@@ -1,0 +1,26 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset]
+roles: [system]
+with: {feed: feed-a, computer: host}
+machines:
+  levels: {start: {bundle: b1}}
+  media: {start: {bundle: b1}}
+  pair: {start: {bundle: b1}}
+  uplevels: {start: {bundle: b1}}
+  stepped: {start: {bundle: b1}}
+schedule:
+  - {after: 1m, act: machine-ac-loss, body: {feed: "{feed}"}}
+  - {after: 5m, act: machine-ac-restore, body: {feed: "{feed}"}}
+steps:
+  - {client: {name: redfishtool, auth: basic, args: [SessionService, login],
+       save: [{name: token, at: /X-Auth-Token}]}}
+  - {client: {name: redfishtool, auth: token, token: "{$token}", args: [Systems, -L, "{system}"], expect: {exit: 0}}}
+  - operator: {act: clock-advance, body: {by: 2m}}
+  - {client: {tool: probe, auth: basic, args: [get, "{system}"], expect: {exit: nonzero}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}"], expect: {exit: nonzero}}}
+  - operator: {act: clock-advance, body: {by: 20m}}
+  - {client: {name: redfishtool, auth: token, token: "{$token}", args: [Systems, -L, "{system}"], expect: {exit: nonzero,
+         status: 401}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}"], expect: {exit: 0}}}
+  - wait: {operatorStatus: true, polls: 1, expect: {excludes: [scheduleFailed]}}

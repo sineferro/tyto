@@ -1,0 +1,548 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package controller
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/platform/profile"
+)
+
+const (
+	maxPolicy   = 1 << 20 // the most a captured length, count or number of seconds may be and still be used
+	maxFailures = maxPolicy
+	maxNextID   = 1 << 31
+)
+
+// policy is the password policy and the lockout the capture's account service holds. A zero bound is not held,
+// and a zero threshold or duration locks nothing out.
+type policy struct {
+	min, max             int
+	threshold            int
+	duration, resetAfter time.Duration
+}
+
+// readPolicy is the policy src captured. A value that is not a whole number within bounds is taken as not captured,
+// and a minimum above the maximum leaves both unheld.
+func readPolicy(src Recorded) policy {
+	var p policy
+	res, ok := src.Captured(accountService)
+	if !ok || res.Status/100 != 2 || len(res.Body) > maxPrivileges {
+		return p
+	}
+	got := map[string]int{}
+	pairs, _ := membersOf(res.Body)
+	for _, m := range pairs {
+		if n, err := strconv.Atoi(string(m.raw)); err == nil && n >= 0 && n <= maxPolicy {
+			got[m.key] = n
+		}
+	}
+	p.min, p.max = got["MinPasswordLength"], got["MaxPasswordLength"]
+	if p.max > 0 && p.min > p.max {
+		p.min, p.max = 0, 0
+	}
+	p.threshold = got["AccountLockoutThreshold"]
+	p.duration = time.Duration(got["AccountLockoutDuration"]) * time.Second
+	p.resetAfter = time.Duration(got["AccountLockoutCounterResetAfter"]) * time.Second
+	return p
+}
+
+// readLinks are the account collection and the role collection src's account service names. The collection is
+// taken only directly below the account service and apart from its other links, so no link can hand another
+// resource to the account model.
+func readLinks(src Recorded) (accounts, roles string) {
+	type link struct {
+		ID string `json:"@odata.id"`
+	}
+	type links struct {
+		Accounts link `json:"Accounts"`
+		Roles    link `json:"Roles"`
+		Map      link `json:"PrivilegeMap"`
+	}
+	var l links
+	if svc, ok := src.Captured(accountService); ok && strictly(svc.Body, &l) != nil {
+		l = links{}
+	}
+	roles = cmp.Or(strings.TrimSuffix(l.Roles.ID, "/"), accountService+"/Roles")
+	accounts = strings.TrimSuffix(l.Accounts.ID, "/")
+	rest, below := strings.CutPrefix(accounts, accountService+"/")
+	if !below || rest == "" || strings.Contains(rest, "/") || accounts == roles ||
+		accounts == strings.TrimSuffix(l.Map.ID, "/") {
+		accounts = ""
+	}
+	return accounts, roles
+}
+
+// unshown says whether r is a character a password may not hold: one no login could present.
+func unshown(r rune) bool {
+	return r < 0x20 || r >= 0x7f && r <= 0x9f || r == utf8.RuneError
+}
+
+// misleading says whether r is a character a name may not hold: one a login could not present, or one that shows
+// as nothing, or as a blank, and so makes a name read as another. Default-ignorable code points are the format
+// characters, the variation selectors and the others Unicode names; the Braille blank is ignorable by no property.
+func misleading(r rune) bool {
+	return unshown(r) || r == 0x2028 || r == 0x2029 || r == 0x2800 ||
+		unicode.In(r, unicode.Cf, unicode.Co, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point,
+			unicode.Noncharacter_Code_Point)
+}
+
+// validName says whether s may name an account. A colon is refused as Basic credentials end the name at one.
+func validName(s string) bool {
+	if s == "" || len(s) > maxCredential || !utf8.ValidString(s) || strings.Contains(s, ":") ||
+		strings.ContainsFunc(s, misleading) {
+		return false
+	}
+	first, _ := utf8.DecodeRuneInString(s)
+	last, _ := utf8.DecodeLastRuneInString(s)
+	return !unicode.IsSpace(first) && !unicode.Is(unicode.M, first) && !unicode.IsSpace(last)
+}
+
+// validPassword says whether s is a password a login could present that the policy allows, counted in characters.
+func (t *table) validPassword(s string) bool {
+	if s == "" || len(s) > maxCredential || !utf8.ValidString(s) || strings.ContainsFunc(s, unshown) {
+		return false
+	}
+	n := utf8.RuneCountInString(s)
+	return n >= t.policy.min && (t.policy.max == 0 || n <= t.policy.max)
+}
+
+// topOf is the property a write's pointer names at the top of the body, unescaped, and whether the pointer goes
+// deeper: any token after the first does, an empty one included.
+func topOf(pointer string) (top string, deeper bool) {
+	tokens, _ := redfish.Tokens(pointer)
+	if len(tokens) == 0 {
+		return "", false
+	}
+	return tokens[0], len(tokens) > 1
+}
+
+// text is v when it is one JSON string the view's own rules would read; a lone surrogate would otherwise decode
+// to U+FFFD.
+func text(v json.RawMessage) (string, bool) {
+	var s string
+	if len(v) == 0 || v[0] != '"' || !redfish.Settable(v) || redfish.Strict(v, len(v), &s) != nil {
+		return "", false
+	}
+	return s, true
+}
+
+// knownRole says whether role names a role this controller holds. It is checked before held joins it into a path.
+func (s *Sim) knownRole(role string) bool {
+	if role == "" || strings.ContainsAny(role, "/?#%\\") || strings.Contains(role, "..") ||
+		strings.ContainsFunc(role, misleading) || !utf8.ValidString(role) {
+		return false
+	}
+	return len(s.held(role)) > 0
+}
+
+func satisfied(sets [][]string, held []string) bool {
+	return slices.ContainsFunc(sets, func(set []string) bool { return len(set) > 0 && covers(held, set) })
+}
+
+// covers says whether held holds every privilege of want.
+func covers(held, want []string) bool {
+	return !slices.ContainsFunc(want, func(p string) bool { return !slices.Contains(held, p) })
+}
+
+func (s *Sim) accountsCollection(path string) bool {
+	return s.accts != "" && (path == s.accts || path == s.accts+"/")
+}
+
+// accountMember is the id of the account path names, in either slash form.
+func (s *Sim) accountMember(path string) (string, bool) {
+	if s.accts == "" {
+		return "", false
+	}
+	id, ok := strings.CutPrefix(path, s.accts+"/")
+	id = strings.TrimSuffix(id, "/")
+	return id, ok && id != "" && !strings.Contains(id, "/")
+}
+
+// mayAccount judges p's write to the account collection or one of its members; handled is false for any other
+// write. ConfigureSelf grants an account only itself, ConfigureUsers manages any account, and no one reaches an
+// account whose role holds a privilege they lack. It requires t.mu held.
+func (s *Sim) mayAccount(p principal, r *Request) (ok, handled bool) {
+	if s.w == nil || s.accts == "" {
+		return false, false
+	}
+	held := s.held(p.role)
+	sets := func(entity, method string, def [][]string) [][]string {
+		if s.priv == nil {
+			return def
+		}
+		got, found := s.priv.needs(entity, method, r.Path)
+		if !found || slices.ContainsFunc(got, func(set []string) bool { return slices.Contains(set, "NoAuth") }) {
+			return def
+		}
+		return got
+	}
+	users := [][]string{{"ConfigureUsers"}}
+	if s.accountsCollection(r.Path) && r.Method == http.MethodPost {
+		return satisfied(sets("ManagerAccountCollection", "POST", users), held), true
+	}
+	id, member := s.accountMember(r.Path)
+	if !member {
+		return false, false
+	}
+	a := s.t.byID(id)
+	own := a != nil && a.name == p.user
+	reach := a == nil || own || covers(held, s.held(a.role))
+	manager := slices.Contains(held, "ConfigureUsers")
+	switch r.Method {
+	case http.MethodDelete:
+		return satisfied(sets("ManagerAccount", "DELETE", users), held) && reach, true
+	case http.MethodPatch:
+		if !manager && slices.ContainsFunc(written(r.Write), func(x Property) bool {
+			return x.Pointer == "/RoleId" || strings.HasPrefix(x.Pointer, "/RoleId/")
+		}) {
+			return false, true
+		}
+		granted := slices.DeleteFunc(slices.Clone(sets("ManagerAccount", "PATCH", [][]string{{"ConfigureUsers"},
+			{"ConfigureSelf"}})), func(set []string) bool { return !own && slices.Contains(set, "ConfigureSelf") })
+		return (manager || satisfied(granted, held)) && reach, true
+	}
+	return false, false
+}
+
+func (t *table) byID(id string) *account {
+	i := slices.IndexFunc(t.accounts, func(a *account) bool { return a.id == id })
+	if i < 0 {
+		return nil
+	}
+	return t.accounts[i]
+}
+
+// dropSessions ends every session whose user keep refuses. It requires t.mu held.
+func (t *table) dropSessions(keep func(user string) bool) {
+	t.live = slices.DeleteFunc(t.live, func(x *session) bool {
+		if keep(x.user) {
+			return false
+		}
+		delete(t.byKey, x.key)
+		return true
+	})
+}
+
+// serveAccounts answers a request of the account collection or one of its members, past authentication, the role
+// check and the write gates. It reports false for any other request, and on a controller that does not model
+// writes, which answers as the capture does.
+func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, bool) {
+	if s.w == nil || s.accts == "" || s.t == nil {
+		return Answer{}, false
+	}
+	if s.accountsCollection(r.Path) {
+		switch r.Method {
+		case http.MethodGet:
+			return s.listAccounts(now), true
+		case http.MethodPost:
+			return s.createAccount(r, p, now), true
+		}
+		return Answer{}, false
+	}
+	id, member := s.accountMember(r.Path)
+	if !member {
+		return Answer{}, false
+	}
+	t := s.t
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	a := t.byID(id)
+	if a == nil {
+		nf := s.notFound(r.Path)
+		nf.Header = Dated(nf.Header, now)
+		return nf, true
+	}
+	f := s.w.Forms
+	switch r.Method {
+	case http.MethodGet:
+		return Answer{Status: http.StatusOK, Header: Dated(typed(s.src.Head(), profile.Redfish), now),
+			Body: s.accountBody(a)}, true
+	case http.MethodDelete:
+		if a.configured {
+			return s.disallowed(r.Method, "GET, PATCH", now), true
+		}
+		t.accounts = slices.DeleteFunc(t.accounts, func(x *account) bool { return x == a })
+		t.dropSessions(func(user string) bool { return user != a.name })
+		return s.reply(f.Done.V, now, ""), true
+	case http.MethodPatch:
+		return s.changePassword(r, a, now), true
+	case http.MethodPut, http.MethodPost:
+		s.record(r.Method, r.Path, "")
+		return s.disallowed(r.Method, "GET, PATCH, DELETE", now), true
+	}
+	return Answer{}, false
+}
+
+// disallowed is the refusal of method on an account resource that allows only allow.
+func (s *Sim) disallowed(method, allow string, now time.Time) Answer {
+	a := s.refused(method, Resource{Header: []wire.Header{{Name: "Allow", Value: allow}}})
+	a.Header = Dated(a.Header, now)
+	return a
+}
+
+// changePassword lands a PATCH of a's password, the one account property a PATCH may set. A refusal never echoes
+// the value. It requires t.mu held.
+func (s *Sim) changePassword(r *Request, a *account, now time.Time) Answer {
+	f := s.w.Forms
+	props := written(r.Write)
+	if r.Write == nil || len(props) == 0 {
+		return s.reply(f.Malformed.V, now, "")
+	}
+	var raw json.RawMessage
+	for _, x := range props {
+		top, deeper := topOf(x.Pointer)
+		if top != "Password" {
+			s.record(r.Method, r.Path, top)
+			return s.reply(f.NotWritable.V, now, top, top)
+		}
+		if deeper {
+			return s.reply(f.TypeError.V, now, top, "", top)
+		}
+		raw = x.Value
+	}
+	if len(raw) == 0 || raw[0] != '"' {
+		return s.reply(f.TypeError.V, now, "Password", "", "Password")
+	}
+	password, ok := text(raw)
+	if !ok || !s.t.validPassword(password) {
+		return s.reply(f.Format.V, now, "Password", "", "Password")
+	}
+	a.password, a.failures = digested(password), 0
+	if !s.w.KeepSessions {
+		s.t.dropSessions(func(user string) bool { return user != a.name })
+	}
+	return s.reply(f.Done.V, now, "")
+}
+
+// accountBody is what an account reads as: never its password or its digest. It requires t.mu held.
+func (s *Sim) accountBody(a *account) []byte {
+	type ref struct {
+		ID string `json:"@odata.id"`
+	}
+	type links struct {
+		Role ref `json:"Role"`
+	}
+	b, _ := json.Marshal(struct { // strings, bools and a null only
+		Type     string    `json:"@odata.type"`
+		ODataID  string    `json:"@odata.id"`
+		ID       string    `json:"Id"`
+		Name     string    `json:"Name"`
+		UserName string    `json:"UserName"`
+		RoleID   string    `json:"RoleId"`
+		Enabled  bool      `json:"Enabled"`
+		Locked   bool      `json:"Locked"`
+		Password *struct{} `json:"Password"` // never set: an account's password is never shown
+		Types    []string  `json:"AccountTypes"`
+		Links    links     `json:"Links"`
+	}{Type: "#ManagerAccount.v1_14_2.ManagerAccount", ODataID: s.accts + "/" + a.id, ID: a.id, Name: "User Account",
+		UserName: a.name, RoleID: a.role, Enabled: a.enabled, Locked: s.t.now().Before(a.lockedTo),
+		Types: []string{"Redfish"}, Links: links{ref{s.roles + "/" + a.role}}})
+	return b
+}
+
+// listAccounts is the account collection: every account, configured and created, under a tag of its own body,
+// which a client's If-Match on a create names.
+func (s *Sim) listAccounts(now time.Time) Answer {
+	s.t.mu.Lock()
+	ids := make([]string, len(s.t.accounts))
+	for i, a := range s.t.accounts {
+		ids[i] = s.accts + "/" + a.id
+	}
+	s.t.mu.Unlock()
+	res, _ := s.src.Captured(s.accts)
+	body := listing(res.Body, []byte(`{}`), s.accts, ids)
+	sum := sha256.Sum256(body)
+	h := append(untagged(res.Header), wire.Header{Name: "ETag", Value: `"` + hex.EncodeToString(sum[:16]) + `"`})
+	return Answer{Status: http.StatusOK, Header: Dated(h, now), Body: body}
+}
+
+// accountProps are the properties a create takes; the first three it must set.
+var accountProps = []string{"UserName", "Password", "RoleId", "Enabled"}
+
+// createAccount lands a create by p, or refuses it whole. A refusal never echoes a value, and one the account
+// rules make is the model's own, never listed as unmodelled.
+func (s *Sim) createAccount(r *Request, p principal, now time.Time) Answer {
+	f := s.w.Forms
+	t := s.t
+	if r.Write == nil {
+		return s.reply(f.Malformed.V, now, "")
+	}
+	vals := map[string]json.RawMessage{}
+	var unknown []string
+	for _, x := range written(r.Write) {
+		top, deeper := topOf(x.Pointer)
+		switch {
+		case !slices.Contains(accountProps, top):
+			if !slices.Contains(unknown, top) {
+				unknown = append(unknown, top)
+			}
+		case deeper:
+			return s.reply(f.TypeError.V, now, top, "", top)
+		default:
+			vals[top] = x.Value
+		}
+	}
+	for _, k := range accountProps {
+		v, ok := vals[k]
+		isBool := string(v) == "true" || string(v) == "false"
+		if ok && (k == "Enabled" && !isBool || k != "Enabled" && (len(v) == 0 || v[0] != '"')) {
+			return s.reply(f.TypeError.V, now, k, "", k)
+		}
+	}
+	for _, k := range accountProps[:3] {
+		if _, ok := vals[k]; !ok {
+			return s.reply(f.Missing.V, now, k, k)
+		}
+	}
+	user, ok := text(vals["UserName"])
+	if !ok || !validName(user) {
+		return s.reply(f.Format.V, now, "UserName", "", "UserName")
+	}
+	role, ok := text(vals["RoleId"])
+	if !ok || !s.knownRole(role) {
+		return s.reply(f.NotInList.V, now, "RoleId", "", "RoleId")
+	}
+	if !covers(s.held(p.role), s.held(role)) {
+		return s.form(t.rules.Forbidden, r.Path, now)
+	}
+	password, ok := text(vals["Password"])
+	if !ok || !t.validPassword(password) {
+		return s.reply(f.Format.V, now, "Password", "", "Password")
+	}
+	if len(unknown) > 0 {
+		s.record(r.Method, r.Path, unknown...)
+		return s.reply(f.NotWritable.V, now, unknown[0], unknown[0])
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if slices.ContainsFunc(t.accounts, func(a *account) bool { return strings.EqualFold(a.name, user) }) {
+		return s.reply(f.Exists.V, now, "UserName", "ManagerAccount", "UserName", "")
+	}
+	if len(t.accounts) >= MaxAccounts {
+		return s.reply(f.Limit.V, now, "")
+	}
+	a := &account{id: strconv.Itoa(t.nextID), name: user, role: role, password: digested(password),
+		enabled: string(vals["Enabled"]) != "false"}
+	t.nextID++
+	t.accounts = append(t.accounts, a)
+	h := append(Dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: s.accts + "/" + a.id})
+	return Answer{Status: http.StatusCreated, Header: h, Body: s.accountBody(a)}
+}
+
+// savedAccounts are every account as a snapshot keeps it, and the id the next create takes.
+func (s *Sim) savedAccounts() ([]Created, int) {
+	if s.t == nil {
+		return nil, 0
+	}
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	var out []Created
+	for _, a := range s.t.accounts {
+		out = append(out, Created{ID: a.id, UserName: a.name, RoleID: a.role, Configured: a.configured,
+			Enabled: a.enabled, Digest: slices.Clone(a.password.d), Failures: a.failures, Failed: a.failed,
+			LockedUntil: a.lockedTo})
+	}
+	return out, s.t.nextID
+}
+
+// restorableAccounts are the accounts cs restore, and the id the next create takes, or ErrDurable for any account
+// this controller could not have saved. A configured account cs leaves out is restored as configured. A controller
+// that does not model writes holds no accounts to restore, and answers nil.
+func (s *Sim) restorableAccounts(cs []Created, next int) ([]*account, int, error) {
+	if s.t == nil || s.w == nil {
+		if len(cs) > 0 || next != 0 {
+			return nil, 0, ErrDurable
+		}
+		return nil, 0, nil
+	}
+	t := s.t
+	t.mu.Lock()
+	var out []*account
+	for _, a := range t.accounts {
+		if a.configured {
+			c := *a
+			c.password, c.failures, c.failed, c.lockedTo = a.initial, 0, time.Time{}, time.Time{}
+			out = append(out, &c)
+		}
+	}
+	t.mu.Unlock()
+	if next < 0 || next > maxNextID {
+		return nil, 0, ErrDurable
+	}
+	confs := len(out)
+	next = max(next, confs+1)
+	seen := map[string]bool{}
+	for _, c := range cs {
+		if len(c.Digest) != sha256.Size || c.Failures < 0 || c.Failures > maxFailures {
+			return nil, 0, ErrDurable
+		}
+		if c.Configured {
+			i := slices.IndexFunc(out[:confs], func(a *account) bool { return a.name == c.UserName })
+			if i < 0 || seen[c.UserName] || out[i].id != c.ID || out[i].role != c.RoleID || !c.Enabled {
+				return nil, 0, ErrDurable
+			}
+			seen[c.UserName] = true
+			a := out[i]
+			a.password, a.failures, a.failed, a.lockedTo = secret{d: slices.Clone(c.Digest)}, c.Failures, c.Failed,
+				c.LockedUntil
+			continue
+		}
+		n, err := strconv.Atoi(c.ID)
+		if err != nil || strconv.Itoa(n) != c.ID || n <= 0 || n >= maxNextID || !validName(c.UserName) ||
+			!s.knownRole(c.RoleID) || slices.ContainsFunc(out, func(a *account) bool {
+			return a.id == c.ID || strings.EqualFold(a.name, c.UserName)
+		}) {
+			return nil, 0, ErrDurable
+		}
+		out = append(out, &account{id: c.ID, name: c.UserName, role: c.RoleID, enabled: c.Enabled,
+			password: secret{d: slices.Clone(c.Digest)}, failures: c.Failures, failed: c.Failed, lockedTo: c.LockedUntil})
+		next = max(next, n+1)
+	}
+	if len(out) > MaxAccounts {
+		return nil, 0, ErrDurable
+	}
+	return out, next, nil
+}
+
+// restoreAccounts puts accounts in place. A session lasts only where its account comes back unchanged, so a
+// restore never hands one account's session to another of the same name.
+func (s *Sim) restoreAccounts(accounts []*account, next int) {
+	t := s.t
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	same := func(user string) bool {
+		i := slices.IndexFunc(t.accounts, func(a *account) bool { return a.name == user })
+		j := slices.IndexFunc(accounts, func(a *account) bool { return a.name == user })
+		if i < 0 || j < 0 {
+			return false
+		}
+		o, n := t.accounts[i], accounts[j]
+		return o.id == n.id && o.role == n.role && o.enabled == n.enabled && sameSecret(n.password, o.password)
+	}
+	t.dropSessions(same)
+	t.accounts, t.nextID = accounts, next
+}
+
+// factoryAccounts leaves only the configured accounts, as configured.
+func (s *Sim) factoryAccounts() {
+	t := s.t
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.accounts = slices.DeleteFunc(t.accounts, func(a *account) bool { return !a.configured })
+	for _, a := range t.accounts {
+		a.password, a.failures, a.failed, a.lockedTo = a.initial, 0, time.Time{}, time.Time{}
+	}
+}

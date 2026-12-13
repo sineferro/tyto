@@ -1,0 +1,8 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+captures: [{machine: refuse}]
+capabilities:
+  reset: {}
+  staged-settings: {object: "{system}/Bios/Pending", livePatch: refuse, copy: full, applyOn: immediate}
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}

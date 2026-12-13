@@ -1,0 +1,1536 @@
+# Roost reference
+
+A roost is a directory that holds one site's characterization data: its families, platform trees, machines, scenarios,
+tools and sanitizer rule files, beside its captures. This page lists every file a roost holds and every key each file takes.
+[first-roost.md](../guides/first-roost.md) builds one from nothing; [capabilities.md](capabilities.md) lists the
+capabilities a controller set switches on; [glossary.md](glossary.md) defines the terms.
+
+A test, `TestSchemaReference` in package `roost`, holds this page to the decoders: it fails when a key any roost file
+decodes is missing here, or when this page names a key no decoder has. Each key table follows a hidden marker naming
+the block it documents.
+
+## Layout
+
+```
+roost.yaml                                   marks the directory a roost
+.gitignore                                   keeps captures/raw/ and captures/sanitized/ out of the roost's history
+families/<family>.yaml                       a family: a baseline, what it adds, its rules
+sanitizer/<name>.yaml                        a sanitizer rule file, which may only make sanitizing stricter
+platforms/<tree>/topology.yaml               the controllers and their joins
+platforms/<tree>/bundles/<bundle>.yaml       a level for each controller, a version for each firmware
+platforms/<tree>/hardware.yaml               the machine: parts, power, signals, wiring, statechart, hosts
+platforms/<tree>/divergences.yaml            stated differences from the hardware (optional)
+platforms/<tree>/states.yaml                 the named states a capture of the tree may show (optional)
+platforms/<tree>/firmware-steps.yaml         which bundle a move may take the node to from which (optional)
+platforms/<tree>/images.yaml                 the firmware images an update service is pushed, by digest (optional)
+platforms/<tree>/controllers/<controller>/<level>.yaml  a controller set: its key, where its templates come from, its
+                                             capabilities and its hand-written binding rows
+machines/<machine>.yaml                      a machine: the oracle a test builds its fixture from
+scenarios/<scenario>.yaml                    a scenario: steps run against every machine that has what it needs
+tools/<tool>.yaml                            a tool under test: how it is built or found, run, and what it writes
+tools/<tool>/                                the sources a tool's build copies (optional)
+goldens/<name>                               the output a client or tool step's standard output must equal (optional)
+captures/sanitized/<name>/                   a sanitized capture, which a set may name
+captures/                                    other captures, which no roost check reads
+```
+
+`tyto roost init DIR` makes the marker, the `.gitignore` and the `families` and `platforms` directories. The other
+directories are optional; a roost without one has none of its kind.
+
+### Rules every file follows
+
+- A file is one YAML document. Anchors, aliases, merge keys, tags outside the core schema and a key given twice are
+  refused.
+- Decoding is strict: a key this page does not list is refused, and so is a value of the wrong type.
+- Every file opens with `apiVersion` and `kind`, below. A file of another kind or version is refused.
+- A key is camelCase (`perPage`, `shutdownTime`). A word a value takes and a name the author chooses are
+  kebab-case (`as-captured`, `host-boot-complete`, `duplicate-name`). A map key that is a word, as the capabilities of
+  a controller set (`virtual-media`), the surfaces of `numbers`, the events of a statechart's `parentEvents` and the
+  `auth` words of a tool's `run.auth`, follows the word rule, not the key rule.
+- A name in the layout (a family, tree, bundle, machine, scenario or tool file name, a controller, a level) starts with a
+  letter or digit and holds letters, digits, `.`, `_` and `-`, at most 128 of them; a tool's, and its source
+  directory's, at most 64.
+- A file or directory whose name starts with `.` is skipped and does not count toward a limit. Anything else that is not
+  laid out as above is refused, and so is a symbolic link where a kind's directory belongs.
+- Errors name the file and a fixed reason, at most with an id the file declares, such as a controller's. They never
+  quote a value.
+
+<!-- keys platform.Header -->
+
+| Key | Holds |
+|---|---|
+| `apiVersion` | `tyto/v1`, the one version this build reads; any other is refused |
+| `kind` | the file's kind, named in each part below |
+
+### Compatibility
+
+Every file of a roost names its format with `apiVersion: tyto/v1`. This is an aim, not a guarantee: tyto tries hard to
+keep it, and where it cannot, the format moves to a new version and the release notes give the migration path. Under the
+aim, a roost that `roost check` passes under one tyto passes under every later one, unless passing it was a bug that the
+release notes name. The format grows only by new optional keys, new kinds of file in new places, new words in a closed
+list (a capability, a need, a value) and higher limits, and a key a file leaves out keeps the meaning it had before.
+Within `tyto/v1` no key, kind or word is renamed, removed or made required,
+no value changes its type or its meaning, no limit falls, and no form written inside a value (a place
+`<path>#<pointer>`, a stated source, a signal, constraint or guard expression, a firmware key
+`<kind>[/<class>].<firmware>`, a placeholder `{name}`, `{$name}` or `${name}`) is read differently. tyto's own `base`
+rule file and `dmtf` baseline may change between releases: a roost rule that `base` comes to cover is reported, not
+refused, and a new value a node needs has a default in the baseline. Decoding stays strict: a tyto refuses a key, kind,
+word or version it does not know, so a roost that uses something added later is refused by an older tyto, by file and
+fixed reason, never read in part: an error names the file and the kind of fault, not the key, since a key is file
+content and errors never quote file content. Client names, their options and operator acts that a scenario names
+follow the harness and the operator API, not this rule. A tool's placeholders and their meaning follow this rule; what
+a tool does is the roost's own. A change this rule does not allow waits for `tyto/v2`, which comes with a way to move
+a roost to it.
+
+A machine, a profile and a scenario's requests describe the Redfish surface. A second surface would come as new keys and
+new kinds of file, never as a change to these.
+
+### Limits
+
+| What | At most |
+|---|---|
+| `roost.yaml` | 4 KiB |
+| a family, machine or scenario file | 384 KiB |
+| families, machines, scenarios | 256 files each, 16 MiB each in all |
+| a tool file | 64 KiB |
+| tool files | 64, 1 MiB in all |
+| a golden | 4 MiB |
+| goldens | 256 files, 64 MiB in all |
+| a tool's source directory | 8192 entries (files and directories), 64 MiB of files, 32 levels of directories |
+| a tool's build steps | 16, each an argv of 1 to 64 arguments of at most 1 KiB |
+| a tool's run `argv` | 1 to 64 arguments of at most 1 KiB; an `auth` fragment 0 to 16 |
+| a tool's `env` | 32 entries, each value at most 1 KiB |
+| a tool's timeouts | build 1 hour (15 minutes if absent), run 15 minutes (2 minutes if absent) |
+| checks of one expect | 64: each pointer of its `at`, each of its `excludes` and each of its `headers`, and one for each of `outcome`, `status`, `exit`, `captured`, `contains` and `golden` that is given |
+| platform trees | 256, with 256 bundles each, and 256 MiB read by one check in all |
+| entries of one platform tree | 4096, its dotfiles not counted |
+| a platform tree file | 384 KiB |
+| sanitizer rule files | 64 files of 256 KiB each, and 16 named by one family |
+| starts one check admits | 1024 |
+
+## `roost.yaml`
+
+`kind: Roost`. It holds `apiVersion` and `kind` and nothing else.
+
+## Families: `families/*.yaml`
+
+`kind: Family`. A family is how one controller family answers, as data. It overlays one of tyto's baselines (today
+`dmtf`); its `defaults` are merged over the baseline's, and each image's `profile` over the defaults. A family is
+named by its file. A name that a baseline or another family has is refused.
+
+<!-- keys profile.family -->
+
+| Key | Holds |
+|---|---|
+| `baseline` | the baseline it overlays: `dmtf` |
+| `defaults` | a profile (below) merged over the baseline's |
+| `images` | the profiles of its BMC images, each merged over `defaults` |
+| `fingerprint` | the marks that tell which controller made an answer |
+| `seeds` | absolute paths a capture reads beside the common ones; at most 256 |
+| `roles` | a map of role to resource path under `/redfish/v1`; at most 32. Scenarios and key rules name resources by role |
+| `key` | where a capture's platform key is read from |
+| `aliases` | members the alias rules read |
+| `sanitizerRules` | the rule files its captures apply after `base`, in order; at most 16, none twice, never `base` |
+
+Each entry of `images` names a BMC image by the parts the image pattern of `key` gives, and no others:
+
+<!-- keys profile.family.images -->
+
+| Key | Holds |
+|---|---|
+| `line` | the image's line |
+| `channel` | its build channel |
+| `version` | its version |
+| `profile` | a profile merged over the family's `defaults` |
+
+<!-- keys profile.Fingerprint -->
+
+| Key | Holds |
+|---|---|
+| `controllers` | the marks of each controller's answers, by controller id; at most 16 |
+| `generated` | the rule for answers the BMC makes itself rather than relays |
+
+A mark left out is not read of that controller. Each value of a mark belongs to one controller, so that it tells them
+apart. `charset` and `pragma` are set on every controller or on none: a family that sets either on some controllers
+only is refused.
+
+<!-- keys profile.Marks -->
+
+| Key | Holds |
+|---|---|
+| `etag` | the hex digits of its ETag, 1 to 64; a zero is refused |
+| `bare` | true: an answer with a charset and no ETag is its own |
+| `charset` | whether its JSON content types carry a charset parameter |
+| `pragma` | whether its answers carry a `Pragma` header |
+| `nameContains` | a name token: a system whose `Name` holds it is this controller's, the relayed one; on at most one controller |
+
+<!-- keys profile.Generated -->
+
+| Key | Holds |
+|---|---|
+| `pathContains` | a path holding this text, with no ETag and a body over several lines, is the BMC's own; at most 256 bytes |
+
+The key is read from the BMC image's name, cut into the parts of an image key by the named groups `line`, `channel` and
+`version` of a pattern, and from the model and the board. A key names both `model` and `board`, or nothing at all.
+
+<!-- keys profile.KeyRule -->
+
+| Key | Holds |
+|---|---|
+| `image` | the member that names the BMC image, and the pattern that cuts it |
+| `model` | the member that names the model |
+| `board` | the member that names the board |
+| `relays` | the image rule of each relayed controller by its id, as `image` is the BMC's; an id with marks, never `bmc` |
+
+A source is a member of the resource a role names. A pattern matches the whole value and is at most 1 KiB. An image
+pattern names the group `version`, and may name `line` and `channel`, and no other group; a model or board pattern names
+no group.
+
+<!-- keys profile.Source profile.ImageSource -->
+
+| Key | Holds |
+|---|---|
+| `role` | a role of `roles` |
+| `pointer` | a JSON Pointer into that resource |
+| `pattern` | a regular expression the value must match whole |
+
+<!-- keys profile.Aliases -->
+
+| Key | Holds |
+|---|---|
+| `sensorNumber` | the JSON Pointer at which a sensor resource gives its number, which a legacy member names |
+
+### What the `dmtf` baseline gives
+
+A roost that declares nothing gets these, each `provisional`, and a run's status lists the ones it uses. A family's
+`defaults` replace any of them.
+
+- Errors: a `redfish` not-found form in the `direct` envelope; error codes and message ids under the prefix
+  `Base.1.20.`, a Base registry version that holds every message tyto answers with; `GeneralError` for the answer to a
+  method a resource does not allow (`errors.notAllowedMessageId`).
+- Sessions: at most 4096; a 30 minute idle timeout; `401` with `WWW-Authenticate: Basic` for a request without a
+  session and for a refused login; `503` when full, `400` for a malformed login, `403` when forbidden, `204` on logout;
+  sessions of type `#Session.v1_9_0.Session` named `User Session`, with tokens of 32 lower-case hex digits.
+- Bodies: a fresh ETag of 20 hex digits for a body a write changes. A family whose fingerprint tells controllers by
+  their ETag digits gives each controller the form it fingerprints, or a fresh tag is told as no controller's.
+- Writes: every write form but `precondition` and `annotated` (below).
+
+### Profiles: `defaults` and `images[].profile`
+
+A profile is how one controller at one image answers what its capture does not show. Every value in a family is written
+as `{value: <value>, from: <source>}`, and a family whose value lacks `from` is refused. A value an image or the
+defaults give replaces the value under it whole, none of its parts kept; one given without its `value`, or as `{}`, is
+refused. A value is known by its place in the profile, not by its keys, so a relayed controller may be named `value` or
+`from`.
+
+<!-- keys profile.Value -->
+
+| Key | Holds |
+|---|---|
+| `value` | the value |
+| `from` | where it came from: `capture`, `manual`, `emulated` or `provisional`, as below; the status lists only values not from a capture |
+
+The `from` words say who stands behind a value, and the status lists the values in use that are not `capture`:
+
+- `capture`: tyto read it from a capture of the machine. It is the only word tyto gives a behaviour: the status never
+  lists such a value.
+- `manual`: the author wrote it in, from a manual or from watching a machine. tyto treats it as it treats `emulated`.
+- `emulated`: the author wrote it in, as a stand-in for what a machine does. It is a label for the author; tyto gives it
+  no behaviour of its own.
+- `provisional`: nothing the roost holds says what the machine does, so tyto chose a default. The status lists it as a
+  value to read before trusting a result.
+
+<!-- keys profile.Profile -->
+
+| Key | Holds |
+|---|---|
+| `errors` | how the BMC answers what it holds no capture for |
+| `queries` | how it answers query parameters |
+| `relays` | how the BMC relays each other controller's tree, by the relayed controller's id; at most 16 |
+| `sessions` | how it authenticates clients and keeps their sessions |
+| `listener` | what its clients can hold |
+| `writes` | how it answers the writes it judges |
+| `bodies` | how it writes the readings in its bodies |
+
+<!-- keys profile.Errors -->
+
+| Key | Holds |
+|---|---|
+| `notFound` | the form of a not-found answer: `page`, `empty` or `redfish` |
+| `members` | the form of a not-found member of a collection, by the collection's type; at most 256 |
+| `page` | the not-found page where the capture holds none; at most 64 KiB |
+| `envelope` | how an error body is written: `wrapped` (a GeneralError around the message) or `direct` (the message's own code) |
+| `code` | the prefix an error code's name follows, as `Base.1.20.` |
+| `messageId` | the prefix an extended message id follows |
+| `notAllowedMessageId` | the message of the answer to a method the resource does not allow, but a DELETE |
+
+<!-- keys profile.Queries -->
+
+| Key | Holds |
+|---|---|
+| `all` | a refusal that answers every query, for an image that reads none; the status then lists no other query value, its relays' included, but `perPage` |
+| `allAfter` | how long the `all` answer takes |
+| `expand` | how `$expand` is answered, by resource type; `""` for every type not named |
+| `perPage` | members per page, by collection type; a type not named is not paged |
+| `select` | the rule for `$select` |
+| `topSkip` | the rule for `$top` and `$skip` |
+| `only` | the rule for `only` |
+| `unknown` | the refusal of a `$` parameter the family does not take |
+| `malformed` | the refusal of a parameter whose value cannot be read |
+| `range` | the refusal of a count past its rule's `most` |
+| `combination` | the refusal of parameters the family takes only alone: `$expand` with `$select`, or `only` with anything |
+
+<!-- keys profile.Rule -->
+
+| Key | Holds |
+|---|---|
+| `support` | `served`, `refused` (answered with `refusal`) or `ignored` (answered as if absent) |
+| `most` | for a count, the largest one served; 0 bounds nothing |
+| `paths` | true: `$select` names properties within properties, `a/b`, too |
+| `refusal` | the answer when the parameter is refused, or on a target it does not apply to |
+
+<!-- keys profile.Expansion -->
+
+| Key | Holds |
+|---|---|
+| `levels` | the deepest `$levels` expanded; 0 expands nothing |
+| `refusal` | the answer to an expand it does not serve |
+| `checked` | true: serve the expand only where every expand of the type in the capture rebuilds from its bodies |
+
+A refusal is a fixed answer. Its status is 200 to 599.
+
+<!-- keys profile.Refusal -->
+
+| Key | Holds |
+|---|---|
+| `status` | the HTTP status |
+| `form` | the body: `page`, `empty` or `redfish` |
+| `messageId` | a Redfish body's message id, without its registry prefix |
+| `location` | a redirect's scheme; the target is the request's host, path and query |
+
+<!-- keys profile.Sessions -->
+
+| Key | Holds |
+|---|---|
+| `cap` | the most live sessions; over 0 |
+| `timeout` | how long a session may idle where the capture holds no usable `SessionTimeout`; over 0 and at most a day |
+| `unauthorized` | the answer to missing, bad or expired credentials; a 4xx |
+| `loginRefused` | the answer to a session create with wrong credentials |
+| `full` | the answer to a session create while the table is full |
+| `malformed` | the answer to a body that is not what the request needs |
+| `forbidden` | the answer to a request the credentials' role may not make |
+| `notFound` | the answer to a session that is not live; none answers it as any path not found |
+| `logout` | the answer to a logout; a 2xx |
+| `session` | the session resource's type and name |
+| `token` | how a session token is printed |
+| `collection` | the session collection's body where the capture holds none; one JSON object |
+
+<!-- keys profile.Answer -->
+
+| Key | Holds |
+|---|---|
+| `status` | the HTTP status, 200 to 599 |
+| `headers` | the head, in order: a list of `[name, value]`, the name an HTTP token and the value on one line |
+| `body` | the body; at most 64 KiB |
+
+<!-- keys profile.Named -->
+
+| Key | Holds |
+|---|---|
+| `type` | the resource's `@odata.type` |
+| `name` | its `Name` |
+
+<!-- keys profile.Token -->
+
+| Key | Holds |
+|---|---|
+| `alphabet` | the token's characters, distinct printable ASCII |
+| `length` | its length; the token holds 96 to 256 bits |
+
+<!-- keys profile.Listener -->
+
+| Key | Holds |
+|---|---|
+| `conns` | the most open connections, over 0; the listener's default where left out. A zero or a negative cap is refused |
+| `guard` | how long a socket may wait on its client, over 0; the listener's default where left out. A zero is refused |
+
+The `dmtf` baseline gives every write form but `precondition` and `annotated`, the standard Base messages, as
+`provisional`, and the run's status lists them as such. A family gives a form only to differ from them, and one it gives
+replaces the baseline's whole. A form is an empty body or a Base message with a status.
+
+<!-- keys profile.Writes -->
+
+| Key | Holds |
+|---|---|
+| `done` | the answer to a write applied |
+| `notReady` | any write while the controller is not ready |
+| `lockdown` | a configuration or firmware write in lockdown |
+| `notWritable` | a property outside the writable set |
+| `notInList` | a value outside the property's allowable values |
+| `typeError` | a value of another JSON type than the property's |
+| `format` | a value longer than the controller holds |
+| `malformed` | a body that is not one JSON object, or an action body naming none of its parameters |
+| `unsupported` | an action the controller does not carry out |
+| `machine` | a write the machine did not carry out |
+| `exists` | a create naming what the controller already holds |
+| `missing` | a create lacking a property it must set |
+| `limit` | a create past the most the controller holds |
+| `precondition` | a PATCH whose `If-Match` names no tag of the resource; without it `If-Match` is taken as it comes |
+| `annotated` | true: a property's refusal is written under `<property>@Message.ExtendedInfo`, with no error object |
+
+<!-- keys profile.Bodies -->
+
+| Key | Holds |
+|---|---|
+| `numbers` | by surface (`sensor-reading`, `legacy`, `listed`, `report`), `as-captured`, `shortest` or `int-string` |
+| `etag` | how a body whose readings changed is tagged |
+| `unreadNull` | true: a reading the controller cannot read is written null, outside metric reports |
+
+<!-- keys profile.ETag -->
+
+| Key | Holds |
+|---|---|
+| `kept` | true: the tag stays the one first served |
+| `digits` | how many hex digits of the body's digest a fresh tag has; none drops the tag |
+| `upper` | true: the digits are upper case |
+| `withoutDateTime` | true: the body's `DateTime` is left out of the digest |
+
+<!-- keys profile.Relay -->
+
+| Key | Holds |
+|---|---|
+| `skew` | how far the relayed `Date` runs behind the BMC's own |
+| `errors` | the relayed controller's errors |
+| `queries` | the relayed controller's queries |
+| `bodies` | the relayed controller's bodies |
+| `notReady` | the body the BMC answers the relayed paths with while the relay is shut, with a 503 |
+| `notReadyMatch` | how a captured answer is told to be the not-ready one: `message-id` (the default) or `status` |
+
+## Sanitizer rule files: `sanitizer/*.yaml`
+
+`kind: SanitizerRules`. A rule file names properties the sanitizer must replace, and parts of a string it must collect,
+beyond tyto's own `base` file. A file from a roost may only replace and collect, so it can only make sanitizing
+stricter. A family names the files its captures apply in
+`sanitizerRules`; a capture applies `base` first, then those, in order.
+
+A name holds lower-case letters, digits, `-` and `_`, 1 to 64 of them, and does not start with `-` or `_`. Dotfiles are
+skipped and do not count toward the 64 files.
+
+<!-- keys rules.RoostFile -->
+
+| Key | Holds |
+|---|---|
+| `revision` | the file's revision, 1 or more |
+| `properties` | its rules |
+| `parts` | its parts: names found inside a string; at most 64 |
+| `credentialHeaders` | header names that carry credentials; letters, digits, `-` and `_`, at most 64 |
+
+<!-- keys rules.RoostRule -->
+
+| Key | Holds |
+|---|---|
+| `property` | the property name, matched without regard to case; printable ASCII, at most 128 bytes |
+| `type` | the resource type the rule is limited to; letters and digits, at most 64 |
+| `suffix` | true: the rule matches every property whose name ends with `property`, without regard to case |
+| `action` | `replace`, the one action a roost's file may take |
+| `class` | the class of the values: `account`, `cert`, `ip`, `mac`, `name`, `secret`, `serial`, `session` or `uuid` |
+| `domain` | true: a `name` value is a domain name whole |
+| `image` | true: a `name` value is an image's name or path, drawn in its own shape with its file extension kept |
+
+<!-- keys rules.RoostPart -->
+
+| Key | Holds |
+|---|---|
+| `type` | the resource type the part is limited to, exactly as the body names it; letters and digits, at most 64 |
+| `property` | the member the part is limited to, matched without regard to case; none: every member of the type |
+| `pattern` | a regular expression of exactly one capture group, at most 512 bytes and compiling to at most 2000 instructions; Go's syntax, which has no backtracking |
+
+A part finds, in each string of a resource of its `type` (and its `property`, where it names one), what the group
+holds in every match of the pattern, and collects each as a `name` drawn in its own shape: letter for letter and digit
+for digit. A group that holds no byte collects nothing. `base` holds two: a system model's configuration suffix, and
+the build token in a firmware image's name.
+
+Matches do not overlap. A pattern that consumes the byte before or after its token, as a boundary class does, can miss a
+second token that shares that byte with the first: two tokens joined by one separator find the first only.
+`type` is matched exactly, so `computersystem` is not `ComputerSystem`; `property` is matched without regard to case.
+
+A part scans a whole string and collects every match of its pattern in it. The pattern's 2000-instruction bound at load
+bounds the cost per byte; the run's own limits on collected values bound how many it keeps.
+
+`roost check` reads every rule file with `base` alone, then each family's list together with `base`. It refuses:
+
+- an action other than `replace`, a class outside the list, or an option its class does not take (`domain` and `image`
+  take `name` only);
+- a part with no type, or a type or property that is no name, or a pattern that is no expression of exactly one capture
+  group or is over 512 bytes or 2000 instructions, or more than 64 parts;
+- a rule an earlier file other than `base` makes dead: one for a property it already rules otherwise;
+- two rules of one property, type and suffix in a file that differ;
+- a family that names a file neither the roost nor tyto holds, `base`, or one file twice.
+
+A part that repeats one of `base` (the same type, property and pattern) is reported alike. A rule for a property
+`base` already rules otherwise is no refusal: `base` applies and the rule never takes effect, so a `base` that comes
+to cover a roost's rule breaks no roost. The check reports the file on standard output, as `sanitizer/<name>.yaml
+holds a rule that base also gives`, and exits 0 if nothing else fails.
+
+## Platform trees: `platforms/<tree>/`
+
+A platform tree describes one machine as tyto models it: its controllers, their firmware levels, the hardware behind
+them and the controller sets that say how each controller answers at each level. A tree holds only authored files; a
+capture lives in a roost machine or in the roost's sanitized captures, which a set names.
+
+### `topology.yaml`
+
+`kind: Topology`.
+
+<!-- keys platform.Topology -->
+
+| Key | Holds |
+|---|---|
+| `controllers` | each controller, by its id |
+| `joins` | how one controller reaches another |
+
+<!-- keys platform.Controller -->
+
+| Key | Holds |
+|---|---|
+| `family` | its family, which names a family file; given for a controller exposed on a network, refused for one seen only through a join |
+| `exposed` | the networks it is exposed on: the word `oob`; none for a controller seen only through a join |
+| `levels` | its firmware levels, oldest first, none twice |
+
+<!-- keys platform.Join -->
+
+| Key | Holds |
+|---|---|
+| `from` | the exposed controller that relays |
+| `to` | the unexposed controller behind it |
+| `mode` | `redirect`, the one mode: `from` redirects a path to `to` |
+| `readiness` | when `to` answers: `host-boot-complete` (once the host has booted) or `always` |
+
+A topology is refused for:
+
+- a controller with no levels, or a level that is no id or is given twice;
+- a controller exposed on a network with no family, or one seen only through a join that names a family;
+- a controller exposed nowhere and joined by none;
+- an unknown mode or readiness;
+- a join between controllers that are not two of its own;
+- a controller joined more than once;
+- a join that is not from an exposed controller to an unexposed one.
+
+### `bundles/*.yaml`
+
+`kind: Bundle`. A bundle is one combination of firmware: a level for every controller of the topology, and a version
+for each component firmware. A tree has at least one bundle; `roost check` loads the tree once for each.
+
+<!-- keys platform.Bundle -->
+
+| Key | Holds |
+|---|---|
+| `controllers` | a level for each controller, one the topology lists |
+| `components` | a version for each firmware, keyed `<kind>[/<class>].<firmware>` |
+
+A node follows its machine's firmware: when a firmware slot becomes active, the node moves itself to the one bundle of
+its tree whose `components` are all the versions the machine's active slots hold. A bundle states only the firmware it
+cares about, and one that states none matches nothing. Where no bundle or several match, the node stays and its status
+lists an `unvalidated` row naming the versions. A tree whose bundles state no version is not matched against. The
+operator's `level` act leaves the active slots holding the versions the bundle it moves to states.
+
+### `firmware-steps.yaml`
+
+`kind: FirmwareSteps`. Optional. Which bundle the `level` act may move a node to from which, and which firmware updates
+a controller takes, so that a platform whose firmware only goes forward, or only by one step, says so. With no file every
+bundle may follow every other and every update is taken. The file is read within the tree's limits. A tree with one
+offers the need `firmware-steps`.
+
+<!-- keys platform.Steps -->
+
+| Key | Holds |
+|---|---|
+| `next` | for every bundle of the tree, once, the bundles a move from it may take the node to; `[]` for none |
+| `refusal` | the name of a refusal the controller sets state in their `firmware-update` `refusals`: how a client sees an update the steps do not allow; given when any set of any bundle takes updates, and then every such set states it, and given only then |
+
+Moving to the bundle the node is at is always allowed and is not written. A list names bundles of the tree, none twice
+and never its own. The node's start is not judged, nor is `restore` or an act on the machine. `roost check` refuses a
+bundle of the tree that is no key, a key or a listed name that is no bundle of the tree, a name repeated or listed in
+its own list, a list or a name written null, and an unknown key. It does not judge a scenario's `level` steps against
+the graph: one the graph does not allow answers 409 when the scenario runs, and the scenario's `expect` says whether
+that was meant. A refusal written null or empty, one that is no name, one a set that takes updates does not state, none
+where a set takes them, and one where no set of the tree does are refused too.
+
+A controller judges a firmware update once its image has been read, before any slot is written, after an armed refusal and
+after the refusals the image's own digest gives. It judges from the bundle whose versions the active slots hold, where one
+bundle alone does, and from the bundle the node serves otherwise: a machine that has just taken another bundle's versions
+is judged from there before the node has self-levelled to it. The update is taken when the versions the machine would hold
+once everything staged is active, with the image's, are those of that bundle or of a bundle in its `next`. Otherwise it
+judges only what would change, so that a firmware off every bundle that the update leaves alone blocks nothing, and
+re-flashing what is running is always taken: each firmware that would change must take the version of that bundle or of
+one bundle in its `next`, the same one for all, wherever either of the two states one. Otherwise it is refused in the form
+`refusal` names, and the run `updates` lists says `"by": "steps"`. tyto never orders version text, so a downgrade is an
+update that leaves a bundle the graph does not allow from here. A firmware neither bundle of the pair states is not held
+to anything, and an image that sets no version is not judged. What is staged counts, an image being applied or pending:
+a pending slot survives a `level` move, which writes only the active slots, and counts toward every later judgement until
+a reset realises it.
+
+### `hardware.yaml`
+
+`kind: Hardware`. The machine behind the controllers. Its names (computers, components, kinds, classes, firmware,
+regions, constraints) are plain names, and none is `node`.
+
+<!-- keys platform.Hardware -->
+
+| Key | Holds |
+|---|---|
+| `sku` | the machine's SKU |
+| `computers` | each computer, by id |
+| `components` | each part, by id; a computer and a component never share an id |
+| `power` | the power graph |
+| `signals` | the signal graph, by `<owner>.<signal>`, the owner a computer or component |
+| `wiring` | what each controller of the topology can reach, by controller id; every controller is named |
+| `firmwareRules` | which reset realises a pending image of each firmware, by `<kind>[/<class>].<firmware>` |
+| `statechart` | the statechart of each computer or component, by id |
+| `hosts` | how each computer's host boots and stops, by computer id |
+
+A computer has no keys of its own: write `host: {}`.
+
+<!-- keys platform.Component -->
+
+| Key | Holds |
+|---|---|
+| `kind` | its kind, as `cpu`, `psu` or `bmc` |
+| `class` | sets it apart from others of its kind that carry their own firmware line |
+| `board` | the component it sits on |
+| `firmware` | its firmware kinds; each needs a firmware rule |
+
+<!-- keys platform.Power -->
+
+| Key | Holds |
+|---|---|
+| `sources` | the feeds, by id |
+| `graph` | which components each feed powers |
+| `constraints` | rules on requests to the hardware, by id |
+
+<!-- keys platform.PowerSource -->
+
+| Key | Holds |
+|---|---|
+| `external` | true: a port the node does not control |
+
+<!-- keys platform.Constraint -->
+
+| Key | Holds |
+|---|---|
+| `when` | `has(<component>)`; always where left out. An empty string is refused |
+| `require` | `count(<kind>, healthy) >= <n>` |
+| `for` | the request it gates: `power-on`, `power-off`, `host-reset`, `dc-cycle` or `ac-cycle` |
+
+A signal's `from` is an expression: a number, another signal's id, `sum(a, b, ...)`, `noise(x, a)` (x plus a draw in
+`[-a, a]`), or `on(<region>, a, b)` (a while the region, as `host.power`, is on, else b).
+
+<!-- keys platform.Signal -->
+
+| Key | Holds |
+|---|---|
+| `from` | the expression |
+
+<!-- keys platform.Wiring -->
+
+| Key | Holds |
+|---|---|
+| `sensors` | patterns `<component>.<signal>` of the sensors it reads, each matching a component |
+| `power` | the computer it powers |
+| `flash` | component patterns it flashes and reports the slots of; one component is flashed by one controller |
+| `boot` | how long it boots after its reset or the return of AC, over zero and at most a day; 30s where left out |
+
+<!-- keys platform.FirmwareRule -->
+
+| Key | Holds |
+|---|---|
+| `realisedBy` | `none`, `host-reset`, `dc-cycle`, `ac-cycle` or `controller-reset` |
+| `applyFor` | how long a flash of this firmware takes where the update runs in phases, at most an hour; the update's own apply time where left out |
+| `interrupted` | what a cut or reset that ends a flash leaves: `fallback` (the other image, the default), `recovery` (the part reads `recovery` as its version) or `dark` (the part answers nothing until it is replaced, so its serial must be bound) |
+| `recovery` | the version a part reads in recovery; stated exactly when `interrupted` is `recovery` |
+
+A chart's parents run from the node to a computer to a component, with no cycle. A parent event it does not list, it
+ignores.
+
+<!-- keys platform.Chart -->
+
+| Key | Holds |
+|---|---|
+| `parent` | the computer or component above it; the node where left out, and always the node for a computer. An empty string is refused |
+| `regions` | its regions: `power`, `boot-progress`, `firmware-activation` |
+| `parentEvents` | what it does with each parent event: `propagate` it, or turn it into the event named; a part holding a controller's own image is on standby power, so no event of a computer may reach it, through the parts above it, as `ac-loss`, `ac-cycle`, `power-off`, `standby` or `dc-cycle` |
+| `guards` | a guard on each event: `mirror(<key>) == <value>` or `!=` |
+
+<!-- keys platform.Host -->
+
+| Key | Holds |
+|---|---|
+| `post` | its POST states in order, each held for its time |
+| `complete` | the state that completes the boot; `SystemHardwareInitializationComplete` where left out. An empty string is refused |
+| `shutdownTime` | how long its OS takes to honour a graceful request, over zero and at most a day; 1s where left out |
+| `powerTime` | how long the computer takes to power on or off, over zero and at most a day; 2s where left out |
+
+<!-- keys platform.PostStep -->
+
+| Key | Holds |
+|---|---|
+| `state` | a boot progress state, named once and apart from `complete` |
+| `for` | how long it is held, as `1s` |
+
+With no `post`, a host steps through two default states a second each. Every timing is at most a day and none is below
+zero, and a `shutdownTime`, `powerTime` or `boot` that is written is over zero: a zero is refused, since leaving the key
+out is how the default is asked for. A POST has at most 64 states.
+
+A hardware file is refused for a firmware with no rule, a board that is not a component, a controller the wiring does not
+name, wiring for a controller the topology does not list, a wiring pattern that is not one or matches nothing, power
+wired to something that is not a computer, a flash two controllers write, a power graph from an undeclared source or to
+a non-component, a signal of nothing the model holds, a statechart parent out of order or in a cycle, and a bundle
+version for no component's firmware.
+
+### `states.yaml`
+
+`kind: States`. Optional. The named states a capture of the tree may show, which an operator at the chassis knows and a
+capture cannot: a fan failed, a supply pulled. `entries` is a map keyed by the state's id, at most 64 of lower-case words
+joined by hyphens, at most 64 characters. A tree that declares a state no capture names is refused, and so is a capture
+that names one the tree does not declare.
+
+<!-- keys platform.States -->
+
+| Key | Holds |
+|---|---|
+| `entries` | the states |
+
+<!-- keys platform.State -->
+
+| Key | Holds |
+|---|---|
+| `what` | what the state is |
+
+### `images.yaml`
+
+`kind: Images`. Optional. What the firmware images pushed to a controller with the `firmware-update` capability are, by
+the SHA-256 digest of their bytes: at most 64 images. An image sets the versions of the firmware it holds, or is refused.
+A digest is 64 lower-case hex digits, given once. No image is stored; the digest alone names it.
+
+<!-- keys platform.Images -->
+
+| Key | Holds |
+|---|---|
+| `images` | the images |
+
+<!-- keys platform.ImageEntry -->
+
+| Key | Holds |
+|---|---|
+| `sha256` | the digest of the image |
+| `sets` | the version each firmware key the image sets, as `<kind>[/<class>].<firmware>`, each naming firmware some component has |
+| `refuse` | instead of `sets`, the name of a refusal the controller sets state in their `firmware-update` `refusals`; exactly one of the two |
+
+An operator can state an image too, with the `update-expect` act, and what it states wins over this file. The
+`update-refuse` act arms one of the set's `refusals` for the next updates, whatever their image is.
+
+A set's `firmware-update` may state a `lock`, the vendor's refusals while an update verifies or applies:
+`manager-reset` refuses the controller's own Manager reset action and `writes` every other write but the update's own,
+each in the `busy` form, which must answer `now`. `writes` locks only the controller's own writes, not those it relays to
+another, and sessions and accounts are never locked. Without `lock` nothing is refused, as the standard has it; an empty
+or null list, an item twice, an unknown item or a `lock` without `phases` is refused.
+[capabilities.md](capabilities.md#firmware-update) gives the key.
+
+### `divergences.yaml`
+
+`kind: Divergences`. Optional. The register of the platform's stated differences from the hardware. A tree whose
+register lists one offers the need `divergences`. `entries` is a map keyed by the difference's id, a name.
+
+<!-- keys platform.Divergences -->
+
+| Key | Holds |
+|---|---|
+| `entries` | the differences |
+
+<!-- keys platform.Divergence -->
+
+| Key | Holds |
+|---|---|
+| `path` | the path it is at |
+| `what` | what differs |
+| `from` | where the statement came from: `capture`, `manual`, `emulated` or `provisional`, as for a profile value |
+
+### Controller sets: `controllers/<controller>/<level>.yaml`
+
+`kind: ControllerSet`. A set is one controller's data at one firmware level, in one file. Its id is
+`<controller>/<level>` and its file is `controllers/<controller>/<level>.yaml`. For each bundle, the tree selects each
+controller's set at the bundle's level. A directory of a controller the topology does not list is refused.
+
+A set takes its templates from exactly one source:
+
+- `captures`: its own captures, 1 to 16, each by reference to a roost machine or to a sanitized capture of the roost, the
+  first the primary. Only an exposed controller's set holds them.
+- `capturedIn`: the set of the exposed controller that joins it, whose capture it was seen in. Only a joined
+  controller's set uses it, and its level must agree with the level the capture records for it.
+- `templatesFrom`: a stand-in, another set of the same controller that has templates of its own.
+
+<!-- keys platform.ControllerSet -->
+
+| Key | Holds |
+|---|---|
+| `key` | the set's key: given on a set of an exposed controller whose family has an `image` key rule, and only there |
+| `captures` | the captures this set's own are, 1 to 16: each a roost machine's, or a sanitized capture of the roost; the first is the primary |
+| `capturedIn` | a set id |
+| `templatesFrom` | a set id |
+| `capabilities` | the capabilities the set switches on, each by name with its parameters; none when left out. [capabilities.md](capabilities.md) lists each with its parameters |
+| `stated` | hand-written binding rows, below; none when left out |
+
+The key names the BMC image a capture of the set was taken from, by the parts the family's image pattern cuts: the
+`line` and the `channel` where the pattern names them, and always the `version`. Only a set of an exposed controller
+whose family has an `image` key rule has one, and there it is required: a set of that controller with no key is
+refused, and so is a key on a set whose controller is seen only through a join or whose family has no image rule, since
+nothing reads it. A start is refused unless the image its capture shows has exactly the parts the key gives.
+
+<!-- keys platform.Key -->
+
+| Key | Holds |
+|---|---|
+| `image` | the image's name, in parts |
+
+<!-- keys platform.Image -->
+
+| Key | Holds |
+|---|---|
+| `line` | the image's line, where the family's pattern names one |
+| `channel` | its build channel, where the pattern names one |
+| `version` | its version |
+
+<!-- keys platform.Capture -->
+
+| Key | Holds |
+|---|---|
+| `machine` | a machine of the roost whose `platform` is this tree |
+| `sanitized` | the name of a sanitized capture of the roost, `captures/sanitized/<name>`; one of `machine` and this |
+| `on` | the machine's switches turned on when it was captured, with `machine` alone; at most 64, none twice |
+| `levels` | the level of each controller it joins, as the capture shows it; at most 64 |
+| `hostPower` | `off` where a sanitized capture shows the host off; left out, the host is on. Not on a `machine` |
+| `states` | the named states the capture shows, each declared in the tree's `states.yaml`; at most 8, none twice |
+| `unit` | an opaque label of the unit the capture was taken from: lower-case letters, digits and hyphens, at most 32; a `capture.json` that records a unit must agree |
+| `defects` | the answers the capture holds that strict JSON refuses, each a defect; at most 64, no path twice |
+
+<!-- keys platform.Defect -->
+
+| Key | Holds |
+|---|---|
+| `path` | a path a machine may hold, with one query at most, which names one answer there; no fragment |
+| `breaks` | how its answers break: `duplicate-name` or `invalid-text`, as below |
+
+`duplicate-name` is a name given twice in an object; `invalid-text` is a string with bytes that are not UTF-8, or an
+escaped lone surrogate.
+
+The first capture is the primary, which a start that names no capture serves, and which the run's validity and a
+scenario start use. The others are listed for a start that names one of them: it is served as that entry, at its levels
+and with its defects. No two captures of a set are the same capture (the same machine with the same switches, or the same
+sanitized capture), and none shows the conditions of another: its levels, host power, states as a set, and unit are not all
+equal. A capture a set does not list is held to the primary's levels. A `capture.json` that records states must record
+exactly the entry's `states`; one that records a unit and an entry that names one must agree on it.
+
+A sanitized capture shows the host off where every stated row of the platform whose source is `host.power` reads `Off` in
+it, and tags hold both ways: one that shows the host off, the primary included, carries `hostPower: off`, and one that
+does not, carries no `hostPower`; serve and `roost check` refuse either kind of mismatch. A tree that binds no `host.power`
+shows nothing of its host's power, so none of its captures may be tagged off. A machine's power is what its file says:
+`hostPower` is refused on a `machine`, and a machine's capture is not held to its power.
+
+A sanitized capture's name is an id: at most 128 of letters, digits, dot, underscore and hyphen, so a capture named by
+its label and time needs no colon. It is opened through the roost a directory at a time, and a symlink at any step, a
+name that is no directory and a capture that carries the marker are refused.
+
+A declaration covers every answer the capture holds at its path, bare or with a query, such as each page of a paged
+collection: each is strict, or breaks the way declared. An answer that breaks is kept as captured and answered as it
+was; no member of it is read as JSON, so nothing binds from it, a query on it answers as one on a body that is not JSON,
+and a replica serves its identities as captured. An answer at another path that breaks, such as a parent's expand that
+inlines a broken member, needs a declaration of its own, whose path carries that answer's query. Each declaration is
+listed in the run's validity as `captured defect`, under the controller that answers its path.
+
+A declaration that does not hold refuses the capture: a path the capture holds no answer at, answers that are all strict,
+or one broken another way. So does an answer that is broken and undeclared. A stated row at a declared path refuses the
+capture, since nothing binds there. A replayed directory and a capture named another way take no declarations.
+
+`roost check` holds every listed capture to the roost, the primary and the others alike, where `serve` imports only the
+one it serves: the machine exists, is of this tree and has the switches; every machine of the tree is named by some
+set's capture; every state the tree declares is named by a capture; and each capture shows levels some bundle of the tree
+that takes its templates from the set is at. In a tree of several exposed controllers the exposing one is the first by
+id: the captures the other exposed controllers' sets list are held to the roost, but are neither held to a bundle's
+levels nor admitted, since no start serves them. A `capture/` or `import/` directory among the sets is refused, as
+is any other entry outside the layout: a capture lives in a roost machine or in the roost's sanitized captures.
+
+The capabilities a set names are the ones its controller runs; each takes the parameters
+[capabilities.md](capabilities.md) gives it, and one named with a null value is refused.
+
+The stated rows are binding rows written by hand: each binds a captured value to the machine's state. A stated row wins
+over a generated row at the same place. A start whose capture holds no answer of the set's controller (a dark relayed
+controller) skips the rows, and its run's validity lists them as `stated rows skipped`, under that controller, so one
+tree serves captures where the controller answered and ones where it was dark. Where the capture holds a resource the
+rows name, answered as another controller's, the rows are not skipped and the start is refused.
+
+<!-- keys platform.StatedRow -->
+
+| Key | Holds |
+|---|---|
+| `at` | the place: `<path>#<pointer>`; each row at a place no other row takes |
+| `source` | what it shows: a region or setting `<owner>.<name>` (`host.power`), a quantity `q:<signal>`, a presence `c:<part>` |
+| `transform` | `floor`, or nothing |
+| `form` | how it writes the value: `as-captured`, `shortest` or `int-string`; none follows the surface's number form |
+| `shared` | true: its name may stand at the places of several quantities, which then share it |
+
+## Machines: `machines/*.yaml`
+
+`kind: Machine`. A machine is plain data: the resources a BMC serves and the way it answers, from which a test builds
+its fixture. A set's primary capture may name one, so it is also the capture a platform tree models. A resource,
+failure or edit with a condition (`when`) is there only in the variants whose switches meet it.
+
+<!-- keys roost.Oracle -->
+
+| Key | Holds |
+|---|---|
+| `family` | its family, the roost's or tyto's |
+| `platform` | the platform tree that models it; optional |
+| `platformId` | the platform id a capture of it records |
+| `switches` | the names of its variants, at most 16; each a lower-case letter, then up to 31 letters, digits or `-` |
+| `identity` | the identifying values its bodies hold |
+| `styles` | how each style writes its answers, by a name the machine picks and its resources name in `style` |
+| `errors` | the error forms its answers name, by name |
+| `errorCodes` | the error object's codes |
+| `answers` | its answers to what is not a resource |
+| `hostOff` | the machine with its host off |
+| `resources` | its resources |
+| `failures` | paths it answers with an error |
+
+<!-- keys roost.Identity -->
+
+| Key | Holds |
+|---|---|
+| `class` | `account`, `cert`, `freetext`, `ip`, `mac`, `name`, `secret`, `serial`, `session`, `timestamp` or `uuid` |
+| `value` | a value of that class |
+
+A header is `[name, value]`, or `[name, value, mark]` for one written only on a resource whose `marks` hold the mark.
+A value that is exactly a fill is filled in as the answer is written. A style's headers take `${type}`, `${length}`,
+`${allow}`, `${link}`, `${date}` and `${skewed}`, and `${etag}` where the style has an `etag`. An error form's take
+`${type}`, `${length}` and `${date}`. A header put first (`first`) takes none. A value holding `${` anywhere that is not
+exactly a fill its place takes is refused, so that a fill added later never changes what a header written now means.
+Each part is at most 256 bytes.
+
+<!-- keys roost.AnswerStyle -->
+
+| Key | Holds |
+|---|---|
+| `encoding` | `compact` (the default), `sorted` (every object by member name) or `indented` |
+| `indent` | the spaces of `indented`, 1 to 8; two where left out. A zero is refused: leave the key out for the default |
+| `etag` | its ETag; none where not given |
+| `contentType` | its content type |
+| `headers` | its 200's head, in order |
+| `skew` | how far behind its true time its `Date` runs, where a header is `${skewed}`; none where not given |
+
+<!-- keys roost.Skew -->
+
+| Key | Holds |
+|---|---|
+| `behind` | at least this far behind, a duration in whole seconds such as `3s`; none where not given |
+| `spread` | and up to this much more, in whole seconds; none where not given |
+
+<!-- keys roost.ETag -->
+
+| Key | Holds |
+|---|---|
+| `digits` | the hex digits, 1 to 64, of a hash of the body |
+| `withPath` | true: the hash covers the path and the body |
+| `seeded` | true: drawn from the seed, not hashed |
+| `upper` | true: upper-case digits |
+| `quoted` | true: in quotes |
+| `weak` | true: weak, `W/"..."`; needs `quoted` |
+| `inBody` | true: the body carries it as `@odata.etag`; ignored when `seeded` |
+
+<!-- keys roost.ErrorForm -->
+
+| Key | Holds |
+|---|---|
+| `contentType` | its content type |
+| `headers` | its head, in order |
+| `body` | its body where an answer gives none; at most 4 KiB |
+
+<!-- keys roost.ErrorCodes -->
+
+| Key | Holds |
+|---|---|
+| `code` | the prefix of the error object's code |
+| `messageId` | the prefix of each message's id |
+| `message` | the error object's message |
+
+<!-- keys roost.Answers -->
+
+| Key | Holds |
+|---|---|
+| `unauthorized` | the answer to a request with no good credentials |
+| `missing` | the answer to a path it does not have, by the prefix it falls under; the first that matches |
+| `select` | the members a `$select` answers with |
+| `top` | the answer to a `$top` |
+| `only` | true: `only` is answered |
+| `expand` | true: `$expand` is answered |
+| `notModified` | the paths a matching `If-None-Match` answers 304, and its form |
+
+<!-- keys roost.Answers.missing -->
+
+| Key | Holds |
+|---|---|
+| `under` | a path prefix; `""` for every path |
+| `form` | an error form of `errors` |
+
+<!-- keys roost.Answers.notModified -->
+
+| Key | Holds |
+|---|---|
+| `form` | an error form of `errors` |
+| `paths` | the paths |
+
+An answer's error object names a code and a message of the Base registry, both required, with the message's
+arguments; `${path}` in an argument is the path asked for, and any other `${name}` in one is refused.
+
+<!-- keys roost.ErrorObject -->
+
+| Key | Holds |
+|---|---|
+| `code` | the code's own part, after the prefix the machine's `errorCodes.code` gives |
+| `messageId` | the registry message, after the prefix the machine's `errorCodes.messageId` gives |
+| `args` | the message's arguments, in order, each as written |
+
+<!-- keys roost.Answer -->
+
+| Key | Holds |
+|---|---|
+| `status` | the HTTP status |
+| `form` | an error form of `errors` |
+| `body` | a body as given |
+| `error` | an error object, as above |
+| `first` | headers `[name, value]` put first, with no fills |
+
+<!-- keys roost.HostOff -->
+
+| Key | Holds |
+|---|---|
+| `dark` | the styles that go dark, each one of `styles` |
+| `status` | the status their resources answer while dark |
+| `form` | the error form they answer in |
+| `edits` | changes to what still answers |
+
+<!-- keys roost.HostOff.edits -->
+
+| Key | Holds |
+|---|---|
+| `when` | its condition |
+| `path` | the resource |
+| `pointer` | the JSON Pointer within it |
+| `value` | the value written there, as YAML |
+
+A resource has exactly one of `body`, `text` and `collection`; `build` needs a `body`.
+
+<!-- keys roost.Resource -->
+
+| Key | Holds |
+|---|---|
+| `when` | its condition: switches, each on, or off after a `!` |
+| `path` | its path under `/redfish`, with no empty, dot or escaped segment, query or fragment |
+| `style` | the style that writes it, one of `styles` |
+| `allow` | its `Allow` header |
+| `marks` | marks that turn on marked headers; at most 8 |
+| `build` | the DMTF schema whose builder writes the body's head, as `ComputerSystem` |
+| `version` | the schema version, as `v1_20_0` |
+| `body` | the body, a JSON object as YAML |
+| `text` | a body that is not JSON |
+| `contentType` | its content type, over the style's where given; an empty string is refused |
+| `collection` | a resource collection |
+
+<!-- keys roost.Collection -->
+
+| Key | Holds |
+|---|---|
+| `type` | the collection's DMTF type, as `SessionCollection` |
+| `name` | its `Name` |
+| `members` | its members' paths, in order |
+| `undescribed` | true: it has no `Description`; otherwise its `Description` is its name |
+
+<!-- keys roost.Failure -->
+
+| Key | Holds |
+|---|---|
+| `when` | its condition |
+| `path` | the path |
+| `status` | the HTTP status |
+| `form` | an error form of `errors` |
+| `body` | a body as given |
+| `error` | an error object, as for an answer |
+
+A machine is refused when it names a family neither the roost nor tyto has, or a platform tree the roost does not have,
+and when a name it uses is not declared, two resources or failures take one path in one variant, or a short field or
+body is over its bound.
+
+### What a machine offers a scenario
+
+`roost check` and the scenario runner derive what each machine offers, so that a scenario runs only where it can:
+
+- every capability that a set of its platform tree switches on, in any bundle;
+- `divergences`, where the tree's register lists one;
+- `firmware-steps`, where the tree has a `firmware-steps.yaml`;
+- `relay` when its family relays one controller, `relays` when it relays two or more;
+- `host-off`, when it has `hostOff`;
+- `ports`, `sensors` and `metric-report`, when a resource it has with every switch off is built as `Port`, `Sensor`
+  or `MetricReport`.
+
+A case written for one relay never runs on a machine with several.
+
+A scenario that takes the act `desync-arm` or `desync-clear` must have `desync` in its `needs`, and one that takes
+`update-expect`, `update-expect-clear`, `update-refuse` or `update-refuse-clear` must have `firmware-update`; `roost check`
+refuses it otherwise.
+
+## Scenarios: `scenarios/*.yaml`
+
+`kind: Scenario`. A scenario is plain data: a list of steps run against each machine that has what it needs. It has no
+branch, no expression and no loop but `each`. A placeholder is a whole name in braces: `{root}`, `{item}`, `{<role>}`
+for each of `roles`, `{<name>}` for each of `with`, and `{$<name>}` for what a step saved earlier. Nothing is evaluated.
+
+<!-- keys roost.Scenario -->
+
+| Key | Holds |
+|---|---|
+| `needs` | the features and capabilities a machine must offer, none twice |
+| `roles` | the family roles whose placeholders it uses; at most 32, never `root` or `item` |
+| `with` | its parameters: a JSON scalar, or a list of strings |
+| `start` | the bundle the node starts on |
+| `machines` | by machine name, a start and parameters of its own |
+| `checks` | named expects, each used by its name where an `expect` goes; see below |
+| `schedule` | operator acts the node holds ahead of time, at most 256; see below |
+| `require` | read-only checks run first; a machine that fails them is not run |
+| `steps` | the steps, at least one unless there is a `schedule`, and never an empty list; with `require`, at most 1024 |
+
+`needs` takes the capability names of [capabilities.md](capabilities.md) and the features above: `relay`, `relays`,
+`ports`, `sensors`, `metric-report`, `host-off`, `divergences` and `firmware-steps`. A need tyto does not know is
+refused; a scenario that no machine of the roost can run is not.
+
+<!-- keys roost.Start roost.BundleStep -->
+
+| Key | Holds |
+|---|---|
+| `bundle` | a bundle of the machine's platform tree |
+
+A machine starts, and moves, on the switches its capture at that bundle turns on: those of the primary capture of the set the
+bundle exposes, when it names the machine, and none otherwise. A scenario cannot name switches.
+
+<!-- keys roost.Override -->
+
+| Key | Holds |
+|---|---|
+| `start` | the machine's own start |
+| `with` | its own values of parameters the scenario declares, each of its kind |
+
+<!-- keys roost.ScheduleEntry -->
+
+| Key | Holds |
+|---|---|
+| `after` | how long after the node is loaded with the entry the act is due, on the node's clock: `0s` to `720h`; needed |
+| `act` | the operation id of the act |
+| `body` | the act's request body, an object |
+
+A `schedule` is what the node does to itself: the entries are loaded into the node before anything is sent to it, by the
+harness after `require` (which reads the capture, not the node) and before the first step, and by `tyto serve --scenario`
+when it starts, and fall due on the node's clock, so one that is advanced
+or rescaled moves them. An entry with `after: 0s` is made at once, in file order, before the first step or request. The
+body fills its placeholders as a step's does, from `{root}`, the roles and `with`, with the machine's own values over the
+scenario's; `{$<name>}` and `{item}` are refused, since nothing has been saved. The schedule belongs to the scenario, not
+to a machine: a machine's `machines` entry changes the `start` and the parameters, not the entries. It may not name
+`clock-advance`, `schedule-add`, `schedule-clear` or `restore`, and holds the bounds of the operator's
+[schedule](../guides/operator.md#schedule-an-act): the act and body must be ones the API takes, and the `schedule-add` that
+holds the entry, its body filled, at most 4 KiB, all of which `roost check` judges as it judges an operator step (a
+wait past the bound is refused in the words of a body
+the API refuses). An act that needs a capability (`desync-arm`,
+`desync-clear`, `update-expect`, `update-expect-clear`, `update-refuse`, `update-refuse-clear`) needs it in `needs`,
+whether a step names it, an entry, or the
+`schedule-add` step that holds it. A scenario with a `schedule` and no steps is a mock for `serve`: a run reports it as not
+applicable.
+
+A step has a `name`, which documents it and is never printed, and exactly one of the six kinds. A step name is a plain
+name, as a file name is, not a sentence. A machine whose platform tree has more than one bundle needs a `start`, in the
+scenario or its `machines` entry: none is guessed, and the scenario fails on that machine without one.
+
+<!-- keys roost.Step -->
+
+| Key | Holds |
+|---|---|
+| `name` | its name |
+| `session` | log in, send requests, log out on every way out |
+| `request` | a session of one request, written short: a `login` and the members of a request, see below |
+| `client` | run a client tool |
+| `operator` | act on the machine |
+| `wait` | poll until a check holds |
+| `bundle` | move the machine to another bundle of its tree |
+
+<!-- keys roost.OneRequest -->
+
+| Key | Holds |
+|---|---|
+| `login` | `admin`, or `{user, password}`, as in a `session` |
+| `method` | as of a request below |
+| `path` | as of a request below |
+| `body` | as of a request below |
+| `match` | as of a request below |
+| `expect` | as of a request below; a check's name may stand in its place |
+| `save` | as of a request below |
+| `each` | as of a request below |
+
+A `request` step is read as the `session` of that login that holds that one request, and no other: `{request: {login:
+admin, method: GET, path: "{system}"}}` is `{session: {login: admin, requests: [{method: GET, path: "{system}"}]}}`. The
+step keeps its `name`, and a step has `request` or `session`, never both. A `require` is a `wait`, so it has no `request`.
+
+<!-- keys roost.Session -->
+
+| Key | Holds |
+|---|---|
+| `login` | `admin`, or `{user, password}` |
+| `requests` | the requests, in order |
+
+<!-- keys roost.Request -->
+
+| Key | Holds |
+|---|---|
+| `method` | `GET`, `POST`, `PATCH`, `PUT` or `DELETE` |
+| `path` | the path, placeholders allowed, with one query after it if the request needs one, as `/redfish/v1/Systems?$top=2` |
+| `body` | a JSON body |
+| `match` | send `If-Match` with the ETag last read: `true` for its own path, or a path |
+| `expect` | what the answer must be |
+| `save` | what it keeps of the answer |
+| `each` | repeat it for each element of a saved list, as `{item}` |
+
+A scenario's `checks` name expects once, for the steps that would write the same one again. Where an `expect` goes (a
+request's, a client's, a `wait`'s), write a check's name in its place: `expect: up` is the check `up`, put there as it is
+written, so `{system}`, `{item}` and `{$name}` in it resolve where it is used, and it is judged as an expect of the answer
+it is put on. An operator's `expect` is a status, not a check, and takes no name. A name is the whole expect, and a check
+is never a name. Nothing is evaluated. Reading refuses a name no check has, a check that no expect uses, an empty
+`checks`, a check not named as a parameter is, and more than 64 checks or more than 16 KiB of their text.
+
+<!-- keys roost.Each -->
+
+| Key | Holds |
+|---|---|
+| `in` | the saved list |
+| `pick` | the pointer to the string of each element that is the item; the element itself where none |
+
+<!-- keys roost.Save -->
+
+| Key | Holds |
+|---|---|
+| `name` | the name it is saved as |
+| `at` | a JSON Pointer to keep the value at |
+| `header` | a header to keep: `ETag`, `Location` or `X-Auth-Token` |
+| `answer` | true: keep the answer whole |
+
+<!-- keys roost.Expect -->
+
+| Key | Holds |
+|---|---|
+| `outcome` | for a Redfish answer: `ok` (a 2xx), `refused` (a 4xx but 404) or `not-found` (404) |
+| `status` | the HTTP status, 100 to 599, never written as 0; not with `outcome` |
+| `exit` | for a client or a tool: `0`, `nonzero`, or any whole number from 1 to 255, written in decimal; the run's exit status must be it |
+| `headers` | for a Redfish answer: the value each named header must have, text with placeholders, or `null` for a header it must not have |
+| `at` | a test of the value at each pointer |
+| `captured` | the body, and with `head`, the status and headers, must be the capture's |
+| `excludes` | texts the body must not hold |
+| `contains` | for a client or a tool: 1 to 64 texts of 1 to 256 bytes that its output must hold |
+| `golden` | for a client or a tool: the name of a file under `goldens/` that its standard output must equal, apart from the white space around either |
+
+A test in `at` is a scalar, `{equal: v}`, `{not: v}`, `{oneOf: [v, ...]}`, `{has: v}` or `{same: <saved name>}`. A scalar
+stands for `{equal: scalar}`, and `{source: <row>}` for `{equal: {source: <row>}}`: a mapping with a `source` member is
+always a source, and one with other members besides it is refused. A mapping that is none of these, an
+object or a list written bare, and a mapping of two members are refused: an object or a list to compare with is written
+`{equal: {...}}` or `{equal: [...]}`. Test words are a closed list, so that a word added later never changes what a
+mapping written now means; inside a test a value is literal JSON, so a key that is a test word there is only a key. A
+value is JSON, or `{source: <row>}`: a row of the operator status, whose value is JSON: text, or a list where the row is
+one.
+`{oneOf: {source: <row>}}` is a value that is one of the elements of a list row, and no other row is taken for a list.
+`null` is the JSON null: a pointer the body lacks does not meet it.
+
+A header name is a letter, then letters, digits and hyphens, at most 64, and names a header without regard to case; no
+two names of one `headers` are one header. A value is a YAML string of printable ASCII, at most 256 bytes, with no space
+at either end, which must be the header's whole value: the lines of a header sent more than once count as one, joined
+with `, `. An empty string is a header sent with no value, and `null` a header not sent. A check of a request's path with
+a query, such as `?$top=2`, is a check of that answer and no other: the query is sent as written, and the capture is
+asked for that exact query.
+
+`head` holds the status and head to the capture's but for `Date`, framing, and an ETag the node re-tags with a rewritten
+body. The framing is `Content-Length`, `Transfer-Encoding` and the `close` of `Connection`, which the node writes for its
+own answer. The ETag is left out of both sides where the answer's body is not the capture's, byte for byte but for
+surrounding white space, since the node tags a body it rewrote afresh, or not at all. Names that differ only in case are
+one header, their lines joined in the byte order of the names.
+
+<!-- keys roost.Captured -->
+
+| Key | Holds |
+|---|---|
+| `bytes` | equal to the capture at a path but for surrounding white space: `true` for its own path, or a path |
+| `json` | equal as JSON, but for the pointers of `except` |
+| `head` | `true`: the status and headers are the capture's too, as below; alone, of the request's own path |
+| `except` | pointers to leave out |
+
+<!-- keys roost.Client -->
+
+| Key | Holds |
+|---|---|
+| `name` | a client the harness carries, as `gofish`, `bmclib` or `redfishtool`; exactly one of `name` and `tool` |
+| `tool` | a tool of the roost, a file under `tools/`; exactly one of `name` and `tool` |
+| `auth` | `basic`, `session` or `token` |
+| `login` | the login, for `basic` or `session` |
+| `token` | the token, for `token`; a session token a request saved is given here, never in `args` |
+| `args` | its arguments, 1 to 32, each at most 256 bytes with no control byte, no `://` and no session token saved by `save`; for a `name` client, options only from `-1 -E -F -I -L -M -P -a -i -l -m` (those are `redfishtool`'s), and for a `tool` client any dash-led argument, since the roost wrote the tool's template too |
+| `data` | a JSON body the client is given as `-d` |
+| `expect` | what the run must come to |
+| `save` | what it keeps |
+
+An act is any write of the operator API but the restore, named by its operation id: the path below `/admin/v1/` with
+`/` as `-`, as `machine-button`, `machine-os`, `clock-advance`, `controller-reset`, `protocol-faults-add` or `pins-set`.
+The operator API's reference document lists them with the members each body takes. The body is an object of the members
+the act takes, and its strings may hold placeholders, a string that is exactly one taking the value's own JSON type. A
+scenario reads whatever act it names; `roost check` then holds each operator step, for each machine that runs the
+scenario, or once for a scenario no machine runs, to the API as a node serves it. The step is refused, with the file and
+the step's index (from 0), when the act is none, when the body is one the act refuses, when the body as the machine's
+values encode it is over 64 KiB, or when `expect` names a status the API does not document for the act. A body is judged
+by its values when every value is known, and by the names of its members alone when one is not: a value saved by an
+earlier step, or a role in a scenario no machine runs, which is checked with its own parameters and no roles.
+
+An operator step with no `expect` must be carried out: the act answers its success status, any 2xx. With `expect`, it
+must answer exactly that status, so a refusal is expected as `expect: {status: 400}` or `{status: 409}`.
+
+<!-- keys roost.Operator -->
+
+| Key | Holds |
+|---|---|
+| `act` | the operation id of the act |
+| `body` | the act's request body, an object |
+| `expect` | the status the act must answer |
+
+<!-- keys roost.OperatorExpect -->
+
+| Key | Holds |
+|---|---|
+| `status` | the HTTP status, 100 to 599, from those the API documents for the act |
+
+<!-- keys roost.Wait -->
+
+| Key | Holds |
+|---|---|
+| `request` | a plain GET to poll |
+| `operatorStatus` | true: poll the operator status instead |
+| `expect` | what must hold |
+| `polls` | at most this many polls, 1 to 1024 |
+| `every` | how far the clock moves after a failed poll; needed for more than one poll, all of them within a day |
+
+A scenario is refused when it is not valid on its own, and by the whole-roost check when it names a role no family has,
+a machine the roost does not have, a bundle or switch a machine that would run it lacks, or a tool the roost does not
+have, or uses a tool in a way its file does not allow.
+
+## Tools: `tools/*.yaml`
+
+`kind: Tool`. A tool is a program the roost brings to be tested against the machines it models: a file `tools/<name>.yaml`
+says how it is built or found, how one run is made, and what it writes. A client step of a scenario names it with `tool:`
+where a built-in client has `name:`. `tools/<name>/` is an optional source directory the build copies; it may hold any
+files (dotfiles are files like the rest there), but no link and no special file. A directory under `tools/` that no
+`build` copies is refused, one of a `prebuilt` tool's name included. A tool file's name is at most 64 bytes, as a client
+step's `tool` is.
+
+`roost check` reads every tool file and walks the source directories within the limits above. It never runs a build.
+
+```yaml
+apiVersion: tyto/v1
+kind: Tool
+build:
+  src: probe                  # optional: the directory under tools/ copied as {src}
+  steps:                      # each an argv, run in order in {src}
+    - [go, build, -trimpath, -o, "{install}/probe", .]
+  exe: probe                  # the executable under {install}
+  timeout: 5m
+run:
+  argv: ["{auth}", -k, --url, "{url}", "{args}"]
+  auth:
+    basic: [--login-file, "{login-file}", --auth, basic]
+    session: [--login-file, "{login-file}", --auth, session]
+    token: [--token-file, "{token-file}"]
+  env: {LC_ALL: C}
+  timeout: 1m
+output: json
+```
+
+<!-- keys roost.Tool -->
+
+| Key | Holds |
+|---|---|
+| `build` | how the tool is built from sources, into tyto's cache; exactly one of `build` and `prebuilt` |
+| `prebuilt` | a tool already installed on the machine that runs the roost |
+| `run` | how one run is made |
+| `output` | `json`: standard output is one JSON document; `text`: bytes |
+
+<!-- keys roost.ToolBuild -->
+
+| Key | Holds |
+|---|---|
+| `src` | a directory under `tools/`, copied fresh for each build; by default the tool's own directory if it has one, else none; a directory it names must be there |
+| `steps` | the commands, 1 to 16, each an argv whose first element is looked up on the build's `PATH` |
+| `exe` | the executable: a clean relative path under `{install}` |
+| `timeout` | the whole build's bound, up to 1 hour; 15 minutes if absent |
+
+<!-- keys roost.ToolPrebuilt -->
+
+| Key | Holds |
+|---|---|
+| `path` | the executable: an absolute, clean path |
+| `sha256` | its SHA-256, 64 lower-case hex digits, checked before the runner uses it |
+
+<!-- keys roost.ToolRun -->
+
+| Key | Holds |
+|---|---|
+| `argv` | the arguments after the executable, with placeholders |
+| `auth` | by `basic`, `session` or `token`, the arguments `{auth}` stands for; at least one |
+| `env` | variables set beside the fixed ones: names of `[A-Z_][A-Z0-9_]{0,63}`, values with placeholders |
+| `timeout` | one run's bound, up to 15 minutes; 2 minutes if absent |
+
+A tool step may use only an `auth` the tool's `run.auth` has, and only gives `data` where `run.argv` has `{data}`.
+
+A run builds a `build` tool into the user's cache, once for each hash of its file and its sources, or into a temp
+directory where the cache cannot be written, within the build's own `timeout`. A tool whose file is not a valid tool, one
+that fails to build, and a `prebuilt` one whose file does not match its hash fail the scenarios that run it; a tool the
+roost does not define is unavailable.
+
+### Placeholders
+
+The set is closed. A placeholder outside it or outside its place, and a brace that is no placeholder, is refused.
+
+| Placeholder | Where | Value |
+|---|---|---|
+| `{args}` | `run.argv`, a whole argument, exactly once | the step's `args`, spliced as separate arguments |
+| `{auth}` | `run.argv`, a whole argument, exactly once | the `run.auth` fragment for the step's `auth` |
+| `{data}` | `run.argv`, a whole argument, at most once | the step's `data`, encoded as JSON; a step with `data` needs it |
+| `{addr}` | `run.argv` and `run.env` | the node's Redfish `host:port` |
+| `{url}` | the same | `https://` and the address |
+| `{install}` | `build.steps`; `run.argv` and `run.env` of a `build` tool | the installed directory |
+| `{src}` | `build.steps` | the copied source directory |
+| `{login-file}` | `run.auth.basic` and `run.auth.session` | a file of mode 0600 holding `{"user": ..., "password": ...}` |
+| `{token-file}` | `run.auth.token` | a file of mode 0600 holding the token's bytes |
+
+A credential reaches a tool only through those files, never its arguments or environment: there is no `{user}`,
+`{password}` or `{token}`. A text of a tool holds no control byte.
+
+### What a tool step may check
+
+A `tool` step is refused by `roost check` when it names a tool the roost does not have, or checks or keeps what the tool's
+`output` cannot give:
+
+| Check | `json` | `text` |
+|---|---|---|
+| `exit`, `contains`, `excludes`, `golden` | yes | yes |
+| `at` | yes, on standard output as JSON | no |
+| `captured` | `json` or `bytes` | `bytes` only |
+| `status`, `outcome`, `headers` | no: a tool reports no Redfish status | no |
+| `save` | `at` or `answer` | no |
+
+### Goldens: `goldens/<name>`
+
+A golden is a file of the expected standard output of a client or tool step, named by the step's `golden` check. Its name
+is an id of the layout: a letter or digit, then letters, digits, `.`, `_` and `-`, at most 128 bytes, with no extension
+implied. The step passes when its output equals the file byte for byte once the white space around each is trimmed;
+nothing inside is normalised, and the file is parsed as nothing. A mismatch fails the step with the check's index and the
+golden's name, and never quotes either side. Output the harness cut short fails as `bound exceeded` and is never compared.
+
+`roost check` refuses a scenario that names a golden the directory lacks, a golden over 4 MiB, more than 256 goldens,
+more than 64 MiB of them in all, and an entry that is no regular file of one link and such a name (a dotfile is
+skipped). It reads no golden's bytes. A golden no scenario names is taken. The count and the total are held by
+`roost check` alone: a run reads each golden again, under the 4 MiB cap of one, and a golden over it fails the step as
+`bound exceeded`, as a golden that has gone or is no regular file fails it as a mismatch.
+
+## `roost check`
+
+`tyto roost check [DIR]` checks the roost at DIR, the working directory by default, as `serve` would at a node's start.
+It reads nothing outside the layout, and of `captures/` only the sanitized captures a set names: one at a time, all of
+them within one budget of bytes, twice the bound serve reads one capture within. In order, it:
+
+1. opens the roost: the marker and the layout;
+2. loads every family over its baseline;
+3. reads every sanitizer rule file with `base`, then each family's list together;
+4. loads every platform tree for each of its bundles;
+5. reads every machine: its family and its platform tree must be there;
+6. reads every tool, and walks the sources it names, running nothing;
+7. lists the goldens, holding each to its limits;
+8. reads every scenario against the families, the machines, the tools and the goldens;
+9. holds every capture every set lists to the roost, and the key of each set of the exposed controller to its family;
+10. admits each start as a node would: each platform tree at each bundle on its exposing set's primary capture, a machine
+   with the switches the capture turns on or a sanitized capture of the roost, each bundle a scenario starts a machine of
+   the tree on, with the switches its capture there turns on, and each capture a set lists beside its primary, which
+   is only admitted, since no start serves it;
+11. holds each operator step and each entry of each schedule of each scenario to the operator API, as described under the
+    operator step above.
+
+### How a start is admitted
+
+Step 10 holds the capture each start serves to the tree that models it, as `tyto serve --platform` does:
+
+- The capture's family is the topology's family of the exposed controller.
+- With an `image` key rule in the family, the image's name, cut into its parts, equals the set's `key.image` in every
+  part: the `line` and `channel` the pattern names, and the `version`. A family with no image rule keys at most one set
+  of the exposed controller by its own capture.
+- Each unexposed controller that answered in the capture has a level in its entry's `levels`. Each entry of
+  `levels` has a `key.relays` rule in the family, and a controller that answered shows that level as the version its
+  rule's pattern cuts.
+- Each exposed controller whose set the bundle selects answered in the capture.
+- The family's profile relays only controllers its `fingerprint` marks, never `bmc`, and every controller that answered
+  a relayed resource. Every join goes to a relayed controller, and every relayed controller has a join from an exposed
+  one. A join with readiness `host-boot-complete` needs its `from` controller to power a computer with a boot progress.
+- A capture shows the tags of its entry: a sanitized capture the host off where `hostPower` is `off` and on where it is
+  not, and, where its `capture.json` records states, exactly the entry's `states`, and, where both it and the entry name
+  a unit, the same `unit`. A capture that records its host's power as changed over its run is the primary's alone.
+- Every write form but `precondition` and `annotated` has an answer, from the baseline or the family; its profile holds
+  no negative limit, and no `connections` trigger of the exposing set's `surface-life` waits for as many connections as
+  the listener's cap, the profile's `conns` or its default raised to at most 65536, which it could never see.
+
+A refusal there prints `<place> is refused: <reason>`. The place is the start's machine file, or `platforms/<tree>`
+for a refusal of the tree's captures, key or joins, or the set file whose capture is sanitized or declares defects, for
+a refusal of that capture or of what it declares, or of its tags; a reason may be followed by a finer one.
+
+A sanitized capture the checkout does not hold is no refusal: the check lists the set that names it on standard output,
+as `<file> names a capture this checkout does not hold`, checks the rest, and exits 0 if nothing else fails. Serve
+refuses it.
+
+The reasons:
+
+| Reason | Exit |
+|---|---|
+| the roost's families do not load | 4 |
+| the platform tree does not load | 4 |
+| the capture it names is missing or refused | 4 |
+| a capture the platform tree lists does not hold | 4 |
+| the capture is not the one the tree's sets are keyed by | 4 |
+| a capture's tags do not hold | 4 |
+| the capture holds no answer of a controller whose set the tree selects | 4 |
+| the capture's family is not among the profiles | 4 |
+| the family's profile relays a controller the node does not serve, or none the capture relays | 4 |
+| a join's readiness needs a host that boots | 4 |
+| the family's profile has a negative limit, or a surface trigger waits for more connections than it allows | 4 |
+| the family's profile gives no form for a write the node must answer | 4 |
+| the platform cannot model the capture | 4 |
+
+### Output and exit codes
+
+`roost check` stops at the first refusal and prints one line naming the place and the reason:
+
+```
+$ tyto roost check site
+tyto roost check: machines/unit2.yaml is a machine of a platform tree that no set of the tree names
+$ echo $?
+4
+```
+
+| Exit | Meaning |
+|---|---|
+| 0 | the roost passed |
+| 2 | usage: a bad argument, or a directory that is not there or cannot be used |
+| 4 | the roost is refused |
+| 5 | an internal error |

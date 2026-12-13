@@ -1,0 +1,21 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relays]
+roles: [nearmgr, farmgr]
+with:
+  nearCode: Base.1.7.1.ResourceNotFound
+  nearId: Base.1.7.1.ResourceNotFound
+  farCode: Base.1.9.0.ResourceNotFound
+  farId: Base.1.9.ResourceNotFound
+machines:
+  pair: {start: {bundle: b1}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{nearmgr}", expect: {captured: {json: true}}}
+        - {method: GET, path: "{nearmgr}/TytoAbsent", expect: {status: 404, at: {/error/code: "{nearCode}",
+            "/error/@Message.ExtendedInfo/0/MessageId": "{nearId}"}}}
+        - {method: GET, path: "{farmgr}", expect: {captured: {json: true}}}
+        - {method: GET, path: "{farmgr}/TytoAbsent", expect: {status: 404, at: {/error/code: "{farCode}",
+            "/error/@Message.ExtendedInfo/0/MessageId": "{farId}"}}}

@@ -1,0 +1,21 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset]
+roles: [image, system]
+start: {bundle: b1}
+with: {next: IMG-ALPHA-STD-L2.bin}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{image}"}, expect: {at: {/Version: IMG-ALPHA-STD-L1.bin}}}}
+steps:
+  - operator: {act: machine-firmware, body: {component: bmc, firmware: image, slot: pending, version: "{next}"}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{image}", expect: {at: {/Version: IMG-ALPHA-STD-L1.bin}}}
+  - operator: {act: controller-reset, body: {controller: bmc}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - wait: {request: {method: GET, path: "{image}"}, expect: {at: {/Version: "{next}"}}, polls: 20, every: 5s}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{image}", expect: {captured: {json: true}, at: {/Version: "{next}"}}}

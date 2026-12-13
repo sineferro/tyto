@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package machine
+
+import (
+	"errors"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/sineferro/tyto/clock"
+)
+
+// ErrSettle is a machine that does not settle within the steps Settle takes, or whose act is refused.
+var ErrSettle = errors.New("machine: the machine does not settle")
+
+// ErrMidBoot is a start state that holds a region at a value its machine does not settle at.
+var ErrMidBoot = errors.New("machine: a start state that holds a region at a value the machine does not settle at")
+
+// maxSettleSteps bounds the instants Settle steps through.
+var maxSettleSteps = 1 << 12
+
+// Settle runs cfg's machine from every region at its chart's start and AC lost, through acts, in virtual time it advances
+// itself to each transition due until none is left. It returns the regions' values it settled at and the regions no
+// event changed. cfg's clock is not used, and its state is read only for what is not a region.
+func Settle(cfg Config, acts []Command) (map[Key]Value, []Key, error) {
+	clk := &settleClock{now: time.Unix(0, 0).UTC()}
+	cfg.Clock, cfg.History = clk, 1<<16
+	given := cfg.State
+	cfg.State = make(map[Key]Value, len(given)+1)
+	for k, v := range given {
+		if k.Class() != RegionKey {
+			cfg.State[k] = v
+		}
+	}
+	cfg.State[UnitPower] = Value{Text: ACOff, Validity: Valid}
+	m, err := newCore(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, c := range acts {
+		if r := m.apply(owned(c)); r.Outcome != Applied {
+			return nil, nil, ErrSettle
+		}
+	}
+	for steps := 0; len(m.sched) > 0; steps++ {
+		if steps == maxSettleSteps {
+			return nil, nil, ErrSettle
+		}
+		clk.now = m.sched[0].Due
+		m.drain(clk.now)
+	}
+	return m.settled()
+}
+
+// Start is the state a machine starts in: cfg's machine settled with every external feed restored and, where cfg.State
+// holds computer powered on, that computer powered on, with cfg.State laid over it. A region cfg.State holds at another
+// value than the settle gives is ErrMidBoot. It also returns the regions neither the settle nor cfg.State moved, each at
+// its start. computer may be empty. A config with no hardware is ErrConfig.
+func Start(cfg Config, computer string) (map[Key]Value, []Key, error) {
+	if cfg.Hardware == nil {
+		return nil, nil, ErrConfig
+	}
+	op := Source{Kind: Operator}
+	var acts []Command
+	for _, id := range slices.Sorted(maps.Keys(cfg.Hardware.Power.Sources)) {
+		if cfg.Hardware.Power.Sources[id].External {
+			acts = append(acts, Command{From: op, Act: Feed{Feed: id, On: true}})
+		}
+	}
+	if on := cfg.State[Region(computer, PowerRegion)]; computer != "" && on.Text == PowerOn {
+		acts = append(acts, Command{From: op, Act: Power{Computer: computer, Op: On}})
+	}
+	settled, untouched, err := Settle(cfg, acts)
+	if err != nil {
+		return nil, nil, err
+	}
+	vals := maps.Clone(cfg.State)
+	if vals == nil {
+		vals = map[Key]Value{}
+	}
+	for k, v := range settled {
+		if was, bound := cfg.State[k]; bound && was != v {
+			return nil, nil, ErrMidBoot
+		}
+		vals[k] = v
+	}
+	return vals, slices.DeleteFunc(untouched, func(k Key) bool { _, bound := cfg.State[k]; return bound }), nil
+}
+
+// settled is the value of each region the machine holds, and the regions no event changed.
+func (m *Core) settled() (map[Key]Value, []Key, error) {
+	m.flush()
+	regions := append([]Key{UnitPower}, m.pl.regions...)
+	vals := m.head.vals
+	out := make(map[Key]Value, len(regions))
+	for _, k := range regions {
+		out[k] = vals[k]
+	}
+	moved := map[Key]bool{}
+	for _, b := range m.hist {
+		for _, e := range b.Events {
+			moved[e.Key] = true
+		}
+	}
+	var still []Key
+	for _, k := range regions {
+		if !moved[k] {
+			still = append(still, k)
+		}
+	}
+	slices.Sort(still)
+	return out, still, nil
+}
+
+// settleClock is the instant Settle has stepped to. A timer it hands out never fires: Settle takes the transitions due
+// from the machine itself.
+type settleClock struct{ now time.Time }
+
+func (c *settleClock) Now() time.Time                              { return c.now }
+func (c *settleClock) After(time.Duration) <-chan time.Time        { return nil }
+func (c *settleClock) NewTimer(time.Duration) clock.Timer          { return idle{} }
+func (c *settleClock) AfterFunc(time.Duration, func()) clock.Timer { return idle{} }
+
+type idle struct{}
+
+func (idle) C() <-chan time.Time { return nil }
+func (idle) Stop() bool          { return false }

@@ -1,0 +1,28 @@
+GET /admin/v1/status
+200 application/json
+{"runValidity":{"mode":{"run":"R-replay"},"unvalidated":[{"controller":"bmc","key":"\u003ck\u0026\u003e","why":"none"}],"pins":[{"controller":"bmc","path":"/s","pointer":"/A","value":{"a":1.50},"at":"2026-03-04T05:06:07.123456789Z"}],"source":[],"warnings":[],"unknown":0,"exposure":false,"uncalibrated":[{"controller":"bmc","values":null}],"fixtures":[{"controller":"bmc","level":"1","taken":"2026-03-04T05:06:07.123456789Z","age":"1h0m0s"}],"unmodelledWrite":[{"method":"PATCH","path":"/s","property":"P","count":2}],"unmodelledUnlisted":3,"requestsDropped":4,"divergences":[{"kind":"zero"},{"kind":"expand-bounds","count":5,"where":"w","what":"x","from":"f"}],"failures":[{"kind":"panic","unit":"admin","marker":"crash-1","at":"2026-03-04T05:06:07.123456789Z"}]}}
+
+GET /admin/v1/requests
+200 application/json
+[{"method":"GET","path":"/a�b","query":"q=\u003c\u0026\u003e","auth":"none","status":0,"at":"2026-03-04T05:06:07.123456789Z","done":"2026-03-04T05:06:07.123456789Z"},{"method":"POST","path":"/p","query":"","auth":"","status":201,"at":"2026-03-04T05:06:07.123456789Z","done":"2026-03-04T05:06:07.123456789Z","fault":"reset","pinned":true}]
+
+GET /admin/v1/clock
+200 application/json
+{"now":"2026-03-04T05:06:07.123456789Z","scale":1.5}
+
+POST /admin/v1/clock/advance
+200 application/json
+{"now":"2026-03-04T05:06:08.123456789Z","scale":1.5}
+
+POST /admin/v1/clock/scale
+200 application/json
+{"now":"2026-03-04T05:06:08.123456789Z","scale":2}
+
+GET /admin/v1/protocol/faults
+200 application/json
+[{"id":1,"kind":"status","probability":1,"status":503,"body":"given","given":"","added":"2026-03-04T05:06:07.123456789Z","applied":0,"holding":0},{"id":2,"kind":"truncate","probability":0.5,"bytes":0,"added":"2026-03-04T05:06:07.123456789Z","applied":2,"holding":1},{"id":3,"kind":"hang","probability":1,"window":{"after":"1s"},"added":"2026-03-04T05:06:07.123456789Z","applied":0,"holding":0},{"id":4,"kind":"latency","probability":1,"window":{"for":"1h0m0s"},"delay":"1m0s","added":"2026-03-04T05:06:07.123456789Z","applied":0,"holding":0}]
+
+POST /admin/v1/protocol/faults/add
+200 application/json
+{"kind":"reset","probability":1,"added":"2026-03-04T12:00:00Z","applied":0,"holding":0}
+

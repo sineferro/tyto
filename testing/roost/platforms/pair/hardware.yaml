@@ -1,0 +1,30 @@
+# One computer, a BMC and two relayed controllers, each flashed through its own controller. Every value is synthetic.
+apiVersion: tyto/v1
+kind: Hardware
+sku: synth-pair
+computers:
+  host: {}
+components:
+  bmc: {kind: bmc, firmware: [image]}
+  chassis: {kind: chassis}
+  nearfw: {kind: relay-controller, firmware: [fw]}
+  farfw: {kind: relay-controller, firmware: [fw]}
+power:
+  sources: {feed-a: {external: true}}
+  graph: {feed-a: []}
+signals:
+  chassis.power0: {from: "on(host.power, 900, 60)"}
+wiring:
+  bmc: {sensors: ["chassis.*"], power: host, flash: [bmc]}
+  near: {flash: [nearfw]}
+  far: {flash: [farfw]}
+firmwareRules:
+  bmc.image: {realisedBy: controller-reset}
+  relay-controller.fw: {realisedBy: controller-reset}
+statechart:
+  host:
+    regions: [power, boot-progress]
+    parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, host-reset: propagate,
+      dc-cycle: propagate, ac-cycle: propagate}
+hosts:
+  host: {complete: OSRunning}

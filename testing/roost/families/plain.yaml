@@ -1,0 +1,9 @@
+apiVersion: tyto/v1
+kind: Family
+baseline: dmtf
+roles:
+  system: /redfish/v1/Systems/1
+  manager: /redfish/v1/Managers/1
+defaults:
+  writes:
+    precondition: {value: {status: 412, form: redfish, messageId: PreconditionFailed}, from: manual}

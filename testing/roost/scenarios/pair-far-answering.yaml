@@ -1,0 +1,22 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relays]
+roles: [nearmgr, farmgr]
+with: {farId: far}
+machines:
+  pair: {start: {bundle: b1}}
+steps:
+  - wait: {operatorStatus: true, polls: 1, expect: {excludes: ["stated rows skipped"]}}
+  - operator: {act: controller-reset, body: {controller: "{farId}"}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{nearmgr}", expect: {status: 200}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/source: {has: {controller: near, name: relay not-ready form, value: "503", from: manual}}}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/source: {has: {controller: far, name: relay not-ready form, value: "503", from: manual}}}}

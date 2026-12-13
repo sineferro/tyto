@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# Prints the version stamp of the module whose root it runs in, failing rather than guessing: a module
+# unpacked inside another repository would otherwise take that repository's tag and hash. Only release
+# tags count, since moving tags such as latest say nothing of the code. The hash is cut at seven by hand,
+# since git's short hash grows with core.abbrev or ambiguity; untracked files make the tree dirty
+# whatever the builder's git config says, since they can be built.
+set -eu
+top=$(git rev-parse --show-toplevel)
+if [ "$top" != "$(pwd -P)" ] || [ ! -f go.mod ]; then
+	echo "version.sh: not at the top of the module's own git tree" >&2
+	exit 1
+fi
+head=$(git rev-parse --verify HEAD)
+hash=$(printf '%s' "$head" | cut -c1-7)
+tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null) || tag=
+status=$(git --no-optional-locks status --porcelain --untracked-files=normal)
+version=${tag:+$tag-}$hash
+if [ -n "$status" ]; then
+	version=$version-dirty
+fi
+printf '%s\n' "$version"

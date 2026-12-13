@@ -1,0 +1,16 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+captures: [{machine: stepped}]
+capabilities:
+  reset: {acts: {"On": on, ForceOff: off, ForceRestart: restart, PowerCycle: dc-cycle}}
+  password-keeps-sessions: {}
+  firmware-update:
+    maxImage: 1048576
+    fetch: {protocols: [HTTP, HTTPS], limit: 1m}
+    refusals:
+      bad-image: {now: {status: 400, form: redfish, messageId: PropertyValueNotInList}}
+      blocked: {now: {status: 409, form: redfish, messageId: OperationNotAllowed}}
+      unknown-image: {task: {phase: verify, messages: [ImageVerificationFailed]}}
+    mismatch: unknown-image
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}

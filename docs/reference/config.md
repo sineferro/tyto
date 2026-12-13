@@ -1,0 +1,179 @@
+<!-- Generated from the code by go test ./internal/cli/command -run '^TestReferences$' -update. Do not edit. -->
+
+# Settings
+
+Each setting of a command, and where it may be given. A value is taken from the command line first,
+then the environment, then the `--config` file, then the default. The file is one YAML mapping of setting names
+to values, at most 1 MiB, and an unknown or repeated key is refused. A credential is read from the environment alone.
+A fixed setting is no setting: its default always stands. Any `TYTO_` variable a command does not read is
+refused, naming it, except those that begin `TYTO_TEST_`, which belong to the tests.
+
+## `tyto capture`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `target` | flag, file |  | https://host[:port] of the BMC; required |
+| `label` | flag, file |  | the label of the run, one path element; required |
+| `controller` | flag, file | `bmc` | the controller's role |
+| `note` | flag, file |  | an operator note |
+| `state` | flag, file |  | the named states the capture shows, comma-separated: at most 8 ids of lower-case words joined by hyphens |
+| `unit` | flag, file |  | the opaque label of the unit the capture is of: lower-case, at most 32 characters |
+| `out` | flag, file |  | the output directory: the sanitized capture, or with --raw the raw one; default: in the roost |
+| `auth` | flag, file | `session` | session or basic |
+| `tls-fingerprint` | flag, file |  | SHA-256 of the expected leaf certificate, in hex, colons allowed |
+| `interval` | file | `250ms` | least time between request starts |
+| `timeout` | file | `60s` | time allowed to each request |
+| `max-body` | file | `64MiB` | largest body kept, in bytes, KiB or MiB; above zero |
+| `backoff-base` | fixed | `5s` | first wait after a failure |
+| `backoff-cap` | fixed | `5m` | longest wait after a failure |
+| `retries` | fixed | `3` | times a failed request is retried |
+| `error-run` | fixed | `5` | error answers in a row that set off a back-off wait and a health check |
+| `max-requests` | flag, file | `50000` | requests after which the run stops |
+| `max-runtime` | flag, file | `2h` | time after which the run stops |
+| `relogin-window` | fixed | `60s` | time within which a second 401 stops the run |
+| `latency-factor` | fixed | `1` | times the previous request's time to wait after its end; 0 turns it off |
+| `health-fails` | fixed | `3` | failed health checks in a row that stop the run |
+| `max-unhealthy` | fixed | `10m` | cumulative unhealthy time that stops the run |
+| `probe-timeout` | fixed | `270s` | time allowed to each probe |
+| `no-probes` | flag, file | `false` | send no probe |
+| `family` | flag, file |  | the platform family, of the roost or tyto's own: its seeds are added and its relay systems named |
+| `roost` | flag, `TYTO_ROOST`, file |  | the roost the run is for; read on each run, never recorded in the capture |
+| `log-pages` | file | `2` | pages fetched after the first, per log entry collection |
+| `log-entries` | file | `20` | entry resources fetched per log entry collection |
+| `max-members` | file | `2000` | members followed per collection over all its pages, but for log entry collections, Registries and JsonSchemas |
+| `max-links` | file | `500000` | links the crawl holds before the run stops; above zero |
+| `max-link-bytes` | file | `256MiB` | bytes of link text the crawl holds before the run stops, in bytes, KiB or MiB; above zero |
+| `pass2` | flag, file | `default` | what the second pass fetches again: default, all or none |
+| `pass2-delay` | file | `60s` | wait before the second pass |
+| `pass2-changes` | fixed | `10000` | changes kept per resource in volatile.json |
+| `user` | `TYTO_USER` |  | a credential |
+| `password` | `TYTO_PASSWORD` |  | a credential |
+| `key` | flag, `TYTO_KEY`, file |  | a file of 32 random bytes, private to its owner, outside any git work tree; optional: without it the run draws a key and throws it away, so its pseudonyms cannot be matched later |
+| `rules` | flag, file |  | names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied; those the --family file names come first |
+| `denylist` | file |  | a file of words the residual scan reports, one per line |
+| `waivers` | file |  | a file of waivers for residual findings |
+| `raw` | flag |  | write the raw capture only, and sanitize nothing |
+| `config` | flag |  | YAML file of flag values |
+| `resume` | flag |  | a capture directory to go on with; only the caps, the pin and the sanitize settings may be given with it |
+
+## `tyto capture sanitize`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `in` | flag, file |  | a capture directory or directory of IPMI dumps; required |
+| `out` | flag, file |  | the output, in the input's form; default: staged in the roost and moved into it when clean |
+| `roost` | flag, `TYTO_ROOST`, file |  | the roost a default output goes into, required without --out, and whose sanitizer directory holds the rule files --rules names |
+| `key` | flag, `TYTO_KEY`, file |  | a file of 32 random bytes, private to its owner, outside any git work tree; optional: without it the run draws a key and throws it away, so its pseudonyms cannot be matched later |
+| `rules` | flag, file |  | names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied |
+| `denylist` | file |  | a file of words the residual scan reports, one per line |
+| `waivers` | file |  | a file of waivers for residual findings |
+| `report` | flag, file |  | the report file; default \<output name\>.sanitize-report.json beside the output |
+| `keep-logs` | file | `false` | keep log entries, swept in place, instead of dropping them |
+| `replace-oui` | file | `false` | replace each MAC's OUI with 02:5A:5A |
+| `time-shift` | file | `0s` | shift every timestamp by this duration |
+| `drop-etags` | file | `false` | drop the ETag of each body the run changed, which hashes the original values |
+| `emit-map` | flag, file |  | a new directory for the identity map, which holds originals: git-ignored, outside the output |
+| `map-in` | flag, file |  | a directory holding the identity map of an earlier run, whose originals join the sweep |
+| `max-input` | file | `4294967296` | the most bytes a capture directory's files and bodies may total; raises 4 GiB |
+| `max-body` | file | `67108864` | the most bytes of one body of a capture directory; raises 64 MiB, up to 1 GiB |
+| `trace` | flag, file |  | a recorded trace directory taken with the input, sanitized with the same mapping |
+| `trace-out` | flag, file |  | the trace's output, a new directory; required with --trace |
+| `metrics` | flag, file |  | an exporter /metrics file taken with the input, sanitized with the same mapping |
+| `metrics-out` | flag, file |  | the metrics file's output, a new file; required with --metrics |
+| `config` | flag |  | YAML file of flag values |
+
+## `tyto capture tag`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `in` | flag |  | the capture directory, raw or sanitized, which must be complete; required |
+| `state` | flag |  | the states the capture shows, comma-separated, in place of any it records |
+| `unit` | flag |  | the opaque label of the unit the capture is of, in place of any it records |
+
+## `tyto capture verify`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `in` | flag |  | the sanitized output: a capture directory or directory of IPMI dumps; required |
+| `roost` | flag, `TYTO_ROOST` |  | the roost whose sanitizer directory holds the rule files the output was made with |
+| `rules` | flag |  | names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied; default: those the output's report lists |
+| `denylist` | flag |  | a file of words the residual scan reports, one per line |
+| `waivers` | flag |  | a file of waivers for residual findings |
+| `max-input` | flag | `4294967296` | the most bytes a capture directory's files and bodies may total; raises 4 GiB |
+| `max-body` | flag | `67108864` | the most bytes of one body of a capture directory; raises 64 MiB, up to 1 GiB |
+
+## `tyto record`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `upstream` | flag, file |  | https://host[:port] of the BMC; required |
+| `label` | flag, file |  | the label of the run, one path element; required |
+| `intent` | flag, file |  | read-only or write; required |
+| `listen` | flag, file | `127.0.0.1:8443` | the loopback address to listen on |
+| `out` | flag, file |  | the output directory; default captures/raw/\<label\>-\<UTC\>/ |
+| `path-rules` | file |  | a YAML file listing patterns that template a path segment |
+| `ca` | file |  | a PEM file of the CAs that verify the upstream |
+| `insecure-upstream` | flag |  | take the upstream's first certificate and pin it for the run |
+| `max-auth-failures` | fixed | `2` | refused logins after which credentials are no longer forwarded |
+| `drain` | fixed | `5m0s` | how long a stop lets requests in flight run |
+| `debug` | flag, file | `false` | write a debug log into the output directory |
+| `config` | flag |  | YAML file of flag values |
+
+## `tyto record ipmi`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `log` | flag |  | the file each call is logged to; required |
+| `ipmitool` | flag | `ipmitool` | the ipmitool to run |
+
+## `tyto record sanitize`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `trace` | flag, file |  | a recorded trace directory |
+| `trace-out` | flag, file |  | the trace's output, a new directory; required with --trace |
+| `metrics` | flag, file |  | an exporter /metrics file |
+| `metrics-out` | flag, file |  | the metrics file's output, a new file; required with --metrics |
+| `roost` | flag, `TYTO_ROOST`, file |  | the roost whose sanitizer directory holds the rule files --rules names |
+| `key` | flag, `TYTO_KEY`, file |  | a file of 32 random bytes, private to its owner, outside any git work tree; optional: without it the run draws a key and throws it away, so its pseudonyms cannot be matched later |
+| `rules` | flag, file |  | names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied |
+| `denylist` | file |  | a file of words the residual scan reports, one per line |
+| `waivers` | file |  | a file of waivers for residual findings |
+| `report` | flag, file |  | the report file; default \<output name\>.sanitize-report.json beside the output |
+| `keep-logs` | file | `false` | keep log entries, swept in place, instead of dropping them |
+| `replace-oui` | file | `false` | replace each MAC's OUI with 02:5A:5A |
+| `time-shift` | file | `0s` | shift every timestamp by this duration |
+| `emit-map` | flag, file |  | a new directory for the identity map, which holds originals: git-ignored, outside the output |
+| `map-in` | flag, file |  | a directory holding the identity map of an earlier run, whose originals join the sweep |
+| `max-input` | file | `4294967296` | the most bytes a capture directory's files and bodies may total; raises 4 GiB |
+| `max-body` | file | `67108864` | the most bytes of one body of a capture directory; raises 64 MiB, up to 1 GiB |
+| `config` | flag |  | YAML file of flag values |
+
+## `tyto record verify`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `denylist` | flag |  | a file of words that must not appear, one a line |
+| `waivers` | flag |  | a file of waived findings, each naming its file relative to the trace |
+
+## `tyto serve`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `replay` | flag, file |  | the capture directory to serve, or to model with --platform; with --platform alone, the tree's own capture is served |
+| `family` | flag, file |  | the capture's controller family; the one the capture records, by default; only with --replay |
+| `roost` | flag, `TYTO_ROOST`, file |  | the roost whose families load beside tyto's own |
+| `addr` | flag, file | `:8443` | the Redfish listener's host:port |
+| `admin-addr` | flag, file | `127.0.0.1:9443` | the operator listener's host:port, or unix:\<path\> |
+| `admin-token` | `TYTO_ADMIN_TOKEN` |  | a credential |
+| `accounts` | flag, file |  | file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated |
+| `count` | flag, file | `1` | the number of nodes to serve, from 1 to 64 |
+| `deployment-id` | flag, file |  | the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own |
+| `inventory` | flag, file |  | the file to write each node's record to |
+| `replay-writes` | flag, file | `refuse` | what a write does: refuse, as the family refuses it, or pin, stored as an operator pin |
+| `platform` | flag, file |  | the platform tree of --roost to model the capture on |
+| `bundle` | flag, file |  | the bundle of the --platform tree the node runs; the tree's only one, by default |
+| `scenario` | flag, file |  | the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family |
+| `machine` | flag, file |  | the machine the scenario starts; the only one it applies to, by default; only with --scenario |
+| `seed` | flag, file |  | the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, the draws of protocol faults and of desync; drawn afresh for each node where not given; status reports it |
+| `config` | flag |  | YAML file of flag values |

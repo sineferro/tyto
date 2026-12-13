@@ -1,0 +1,69 @@
+# Settings stored as written: a whole resource, and a value at a pointer within another. Every value is synthetic.
+apiVersion: tyto/v1
+kind: Machine
+family: plain
+platformId: stored
+platform: stored
+styles:
+  bmc:
+    etag: {digits: 16, quoted: true}
+    contentType: application/json
+    headers:
+      - [Content-Type, "${type}"]
+      - [Content-Length, "${length}"]
+      - [ETag, "${etag}"]
+      - [Allow, "${allow}"]
+      - [OData-Version, "4.0"]
+      - [Date, "${date}"]
+errors:
+  empty: {headers: [[Content-Length, "${length}"], [Date, "${date}"]]}
+answers:
+  missing: [{under: "", form: empty}]
+resources:
+  - path: /redfish/v1
+    style: bmc
+    allow: GET
+    build: ServiceRoot
+    version: v1_22_0
+    body:
+      Id: RootService
+      Name: Root Service
+      Systems: {"@odata.id": /redfish/v1/Systems}
+      Managers: {"@odata.id": /redfish/v1/Managers}
+      Links: {Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish/v1/SessionService/Sessions
+    style: bmc
+    allow: GET, POST
+    collection: {type: SessionCollection, name: Sessions}
+  - path: /redfish/v1/Systems
+    style: bmc
+    allow: GET
+    collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/1]}
+  - path: /redfish/v1/Systems/1
+    style: bmc
+    allow: GET
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: System
+      PowerState: "On"
+      Actions: {"#ComputerSystem.Reset": {target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset}}
+  - path: /redfish/v1/Managers
+    style: bmc
+    allow: GET
+    collection: {type: ManagerCollection, name: Managers, members: [/redfish/v1/Managers/1]}
+  - path: /redfish/v1/Managers/1
+    style: bmc
+    allow: GET, PATCH
+    build: Manager
+    version: v1_25_0
+    body:
+      Name: Manager
+      DateTimeLocalOffset: "+00:00"
+      NetworkProtocol: {"@odata.id": /redfish/v1/Managers/1/NetworkProtocol}
+  - path: /redfish/v1/Managers/1/NetworkProtocol
+    style: bmc
+    allow: GET, PATCH
+    build: ManagerNetworkProtocol
+    version: v1_14_0
+    body: {Name: Protocols, NTP: {ProtocolEnabled: false, NTPServers: []}}

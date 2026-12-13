@@ -1,0 +1,15 @@
+# The Redfish service crashes while a client polls it: the poll is refused, and a poll after the restart is answered.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [surface-life]
+roles: [system]
+schedule:
+  - {after: 1m, act: surface-set, body: {controller: bmc, surface: redfish, state: crashed, for: 1m}}
+steps:
+  - {client: {tool: probe, auth: basic, args: [--timeout, 5s, get, "{system}"], expect: {exit: 0, at: {/PowerState: "On"}}}}
+  - operator: {act: clock-advance, body: {by: 90s}}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/surfaces/0/state: crashed}}}
+  - {client: {tool: probe, auth: basic, args: [--timeout, 5s, get, "{system}"], expect: {exit: nonzero}}}
+  - operator: {act: clock-advance, body: {by: 2m}}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/surfaces/0/state: up}}}
+  - {client: {tool: probe, auth: basic, args: [--timeout, 5s, get, "{system}"], expect: {exit: 0, at: {/PowerState: "On"}}}}

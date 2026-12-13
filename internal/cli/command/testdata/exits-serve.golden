@@ -1,0 +1,5 @@
+Exit codes:
+  0   stopped by a signal
+  2   usage error: a bad flag, setting or address
+  4   the input is refused
+  5   internal error

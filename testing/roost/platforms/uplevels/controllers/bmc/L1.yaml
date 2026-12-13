@@ -1,0 +1,15 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+key: {image: {line: ALPHA, channel: STD, version: L1}}
+captures: [{machine: uplevels}]
+capabilities:
+  reset: {acts: {"On": on, ForceOff: off, ForceRestart: restart}}
+  firmware-update:
+    maxImage: 1048576
+    fetch: {protocols: [HTTP, HTTPS], limit: 1m}
+    refusals:
+      bad-image: {now: {status: 400, form: redfish, messageId: PropertyValueNotInList}}
+      unknown-image: {task: {phase: verify, messages: [ImageVerificationFailed]}}
+    mismatch: unknown-image
+stated:
+  - {at: "/redfish/v1/Systems/Self#/PowerState", source: host.power}

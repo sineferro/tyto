@@ -1,0 +1,65 @@
+name: build
+# The release binary for each target, built, checked and kept as an artifact: on every push to main, by hand, and from
+# the release, which passes its version stamp. Unstamped, a binary reports its commit's hash, from Go's build
+# information. Each system but linux is also built whole, in both tag sets, and vetted with the test hooks, once, on
+# amd64: no file of tyto's own is constrained by architecture, and the untagged set differs only in the release files,
+# which lint vets on linux. Linux needs none of it: the unit workflow builds every package's tests with the hooks, and
+# lint type-checks and vets every package in both tag sets.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      stamp:
+        description: the version stamp the release binaries carry; empty leaves it to Go's build information
+        type: string
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: linux, arch: amd64}
+          - {os: linux, arch: arm64}
+          - {os: darwin, arch: amd64, vet: true}
+          - {os: darwin, arch: arm64}
+          - {os: freebsd, arch: amd64, vet: true}
+          - {os: netbsd, arch: amd64, vet: true}
+          - {os: openbsd, arch: amd64, vet: true}
+    name: build ${{ matrix.os }}/${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: every package builds, in both tag sets, and vets with the test hooks
+        if: matrix.vet
+        run: make cross CROSS_OS=${{ matrix.os }} CROSSVET=testhooks
+      # The only build in the job that writes into the work tree, so the tree is still clean when Go records it.
+      - name: the release binary (no test hooks)
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          STAMP: ${{ inputs.stamp }}
+        run: |
+          flags=()
+          if [ -n "$STAMP" ]; then flags=(-ldflags "-X github.com/sineferro/tyto/internal/version.stamped=$STAMP"); fi
+          CGO_ENABLED=0 go build -trimpath "${flags[@]}" -o "dist/tyto-$GOOS-$GOARCH" .
+      - name: no test hooks, only allowlisted modules, and the right version
+        env:
+          STAMP: ${{ inputs.stamp }}
+        run: scripts/check-release-binary.sh dist/tyto-${{ matrix.os }}-${{ matrix.arch }} "$STAMP"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tyto-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/tyto-${{ matrix.os }}-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 7

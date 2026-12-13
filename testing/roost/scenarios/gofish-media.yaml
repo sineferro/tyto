@@ -1,0 +1,26 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset, virtual-media]
+roles: [manager]
+with: {iso: "http://media.example.net/os/disk1.iso"}
+machines:
+  media: {start: {bundle: b1}}
+  pair: {start: {bundle: b1}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{manager}/VirtualMedia", save: [{name: slot, at: /Members/0/@odata.id}]}
+  - {client: {name: gofish, auth: basic, args: [insert, "{$slot}"], data: {Image: "{iso}", TransferProtocolType: HTTP},
+       expect: {exit: 0}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{$slot}", expect: {at: {/Inserted: true, /Image: "{iso}"}}}
+  - {client: {name: gofish, auth: basic, args: [eject, "{$slot}"], expect: {exit: 0}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{$slot}", expect: {at: {/Inserted: false}}}
+  - {client: {name: gofish, auth: basic, args: [insert, "{$slot}"], data: {Image: "{iso}", TransferProtocolType: NFS},
+       expect: {exit: nonzero, status: 400}}}

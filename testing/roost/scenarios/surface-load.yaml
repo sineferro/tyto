@@ -1,0 +1,55 @@
+# A client that polls faster than the service allows makes it hang, and it answers again after the hang and the restart.
+# The session makes 40 requests with its login and logout, and the probe is the 41st, which the trigger meets.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [surface-life]
+roles: [system]
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+        - {method: GET, path: "{system}"}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/surfaces/0/state: up}}}
+  - {client: {tool: probe, auth: basic, args: [--timeout, 5s, get, "{system}"], expect: {exit: nonzero}}}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/surfaces/0/state: stuck, /surfaces/0/by: trigger}}}
+  - operator: {act: clock-advance, body: {by: 30s}}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/surfaces/0/state: stuck}}}
+  - operator: {act: clock-advance, body: {by: 90s}}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/surfaces/0/state: up}}}
+  - {client: {tool: probe, auth: basic, args: [--timeout, 5s, get, "{system}"], expect: {exit: 0}}}

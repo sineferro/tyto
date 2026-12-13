@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package generate
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/fw"
+	"github.com/sineferro/tyto/platform"
+)
+
+// Errors Initial returns, each in fixed words.
+var (
+	// ErrPart is a row that shows the presence of a computer, which has none.
+	ErrPart = errors.New("generate: a row shows the presence of a computer")
+)
+
+// entry is a captured firmware entry that relates to exactly one resource.
+type entry struct {
+	path, controller, related, version string
+}
+
+const (
+	versionAt = "/Version"
+	related0  = "/RelatedItem/0/@odata.id"
+	related1  = "/RelatedItem/1/@odata.id"
+)
+
+// entries are the firmware entries of rs that give one non-empty version and relate to exactly one resource,
+// named by one text id.
+func entries(rs []Resource) []entry {
+	var out []entry
+	for _, r := range rs {
+		f, err := redfish.Fields(r.Body, "/@odata.type", versionAt, "/RelatedItem", related0, related1)
+		typ, v, rel := f["/@odata.type"], f[versionAt], f[related0]
+		if err != nil || !strings.HasPrefix(typ.Text, "#SoftwareInventory.") || !v.IsText || v.Count != 1 ||
+			v.Text == "" || !rel.IsText || rel.Count != 1 || f["/RelatedItem"].Count != 1 || f[related1].Count != 0 {
+			continue
+		}
+		out = append(out, entry{path: r.Path, controller: r.Controller, related: rel.Text, version: v.Text})
+	}
+	return out
+}
+
+// Initial is b with the firmware rows hw allows added, and the machine's initial state for a node of hw: b's own, which
+// holds each bound slot at its captured version, under the versions bundle gives. No firmware slot starts empty,
+// whatever gives it. b itself is never changed: a second call on the binding returned adds nothing, and one that
+// fails returns none.
+//
+// A firmware row is added for each entry relating to a resource that a stated row ties to one part, and to no
+// other, where the part has one firmware kind and no other entry relates to it: the entry's Version shows the
+// part's active image. A row stated at that place stands instead; a stated row elsewhere that gives the slot
+// another captured value is refused. A row binding a slot, stated or not, is refused unless the controller that
+// answers its place is the one whose wiring flashes the slot: each controller reports only the slots it flashes.
+func (b Binding) Initial(hw *platform.Hardware, bundle map[string]string) (Binding, map[machine.Key]string, error) {
+	for _, r := range b.Rows {
+		if part, ok := r.Source.Part(); ok {
+			if _, computer := hw.Computers[part]; computer {
+				return Binding{}, nil, ErrPart
+			}
+		}
+	}
+	next := b
+	next.Rows, next.Overridden, next.State = slices.Clone(b.Rows), slices.Clone(b.Overridden), maps.Clone(b.State)
+	if err := next.firmware(hw, b.entries); err != nil {
+		return Binding{}, nil, err
+	}
+	slots := map[machine.Key]bool{}
+	for id, c := range hw.Components {
+		for _, f := range c.Firmware {
+			slots[machine.Slot(id, f, machine.Active)], slots[machine.Slot(id, f, machine.Pending)] = true, true
+		}
+	}
+	out := map[machine.Key]string{}
+	put := func(k machine.Key, v string) {
+		if v != "" || !slots[k] {
+			out[k] = v
+		}
+	}
+	for k, v := range next.State {
+		put(k, v)
+	}
+	for s, v := range fw.Versions(hw, bundle) {
+		put(machine.Slot(s.Component, s.Firmware, machine.Active), v)
+	}
+	return next, out, nil
+}
+
+func (b *Binding) firmware(hw *platform.Hardware, es []entry) error {
+	parts, rules := map[string]string{}, map[string]Placement{}
+	for _, r := range b.Rows {
+		if part, ok := r.Source.Part(); ok && r.Rule == StatedRule {
+			if was, seen := parts[r.Path]; seen && was != part {
+				part = ""
+			}
+			parts[r.Path] = part
+		}
+		rules[r.Place()] = r.Rule
+	}
+	relating := map[string]int{} // by part, the entries relating to it
+	for _, e := range es {
+		relating[parts[e.related]]++
+	}
+	for _, e := range es {
+		part := parts[e.related]
+		kinds := hw.Components[part].Firmware
+		if len(kinds) != 1 || relating[part] != 1 {
+			continue
+		}
+		key := machine.Slot(part, kinds[0], machine.Active)
+		r := Row{Path: e.path, Pointer: versionAt, Controller: e.controller, Rule: FirmwareRule, Source: sourceOf(key),
+			Form: AsCaptured, Kind: Enum}
+		switch rule, taken := rules[r.Place()]; {
+		case rule == StatedRule:
+			if !slices.Contains(b.Overridden, r) {
+				b.Overridden = append(b.Overridden, r)
+			}
+			continue
+		case taken:
+			continue
+		}
+		if was, set := b.State[key]; set && was != e.version {
+			return fmt.Errorf("generate: a firmware row %w", ErrQuantity)
+		}
+		b.Rows = append(b.Rows, r)
+		b.State[key] = e.version
+	}
+	byPlace := func(x, y Row) int {
+		return cmp.Or(strings.Compare(x.Path, y.Path), strings.Compare(x.Pointer, y.Pointer))
+	}
+	slices.SortFunc(b.Rows, byPlace)
+	slices.SortFunc(b.Overridden, byPlace)
+	flasher := map[machine.Key]string{}
+	for ctl := range hw.Wiring {
+		for _, s := range fw.Reported(hw, ctl) {
+			for _, slot := range machine.Slots {
+				flasher[machine.Slot(s.Component, s.Firmware, slot)] = ctl
+			}
+		}
+	}
+	for _, r := range b.Rows {
+		k, _ := r.Source.Key()
+		_, computer := hw.Computers[k.Owner()]
+		if ctl, ok := flasher[k]; k.Class() == machine.SlotKey && !computer && (!ok || ctl != r.Controller) {
+			return fmt.Errorf("generate: a row %w", ErrReported)
+		}
+	}
+	return nil
+}

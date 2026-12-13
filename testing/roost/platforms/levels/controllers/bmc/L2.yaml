@@ -1,0 +1,8 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+key: {image: {line: ALPHA, channel: STD, version: L2}}
+captures: [{machine: levels, on: [l2]}]
+capabilities:
+  reset: {acts: {"On": on, ForceOff: off, ForceRestart: restart}}
+stated:
+  - {at: "/redfish/v1/Systems/Self#/PowerState", source: host.power}

@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package machine
+
+import (
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/sineferro/tyto/platform"
+)
+
+// Key names one piece of machine state, and is the key of a platform's initial state. ParseKey is the one reader
+// of a key's text, and the constructors below are the only writers. The text is the key's spelling on disk:
+//
+//	q:<id>                                a signal quantity
+//	f:<target>.<fault>                    a fault on a target, held while it is set
+//	<owner>.<region or item>              a region of the node, a computer or a component, or an item of a computer's mailbox
+//	<computer>.staged.<name>              a setting staged for the next POST
+//	<computer>.setting.<name>             a setting applied
+//	<computer>.media.<slot>               an image attached to a virtual media slot
+//	<component>.<firmware>.<slot>         a firmware slot, active, pending or applying
+type Key string
+
+// String is the key's text.
+func (k Key) String() string { return string(k) }
+
+// ErrKey is a text that is no machine key.
+var ErrKey = errors.New("machine: not a machine key")
+
+// KeyClass is the kind of state a key names.
+type KeyClass uint8
+
+// The classes a key has.
+const (
+	QuantityKey KeyClass = iota + 1
+	FaultKey
+	RegionKey
+	SlotKey
+	StagedKey
+	SettingKey
+	MediaKey
+)
+
+// Words of the key grammar: Unit, the owner of the whole unit's own state, which keys spell "node"; the regions and
+// mailbox items an owner holds; and the slots of a firmware kind.
+const (
+	Unit         = "node"
+	PowerRegion  = "power"
+	BootProgress = "boot-progress"
+	// BootProgressSince is the region holding when a computer's boot progress last changed, in RFC 3339 UTC.
+	BootProgressSince = "boot-progress-since"
+	// OSResponse is the region holding how a computer's OS answers a graceful request, where the operator set it.
+	OSResponse = "os-response"
+	Active     = "active"
+	Pending    = "pending"
+	activation = "firmware-activation"
+
+	// Applying is the slot an image is held in while a flash writes it, which no roost states and no one but the
+	// machine writes: its apply ends it, or an interruption does.
+	Applying = "applying"
+
+	// UnitPower is the key of the whole unit's power region, the one a machine's AC state is held in.
+	UnitPower Key = Unit + "." + PowerRegion
+)
+
+// A computer's mailbox holds its boot request under Region(computer, item): the target, the mode, the boot
+// entry a one-time next-boot target names, and whether the request is Once, Continuous or Disabled.
+const (
+	BootTarget  = "boot-target"
+	BootMode    = "boot-mode"
+	BootNext    = "boot-next"
+	BootEnabled = "boot-enabled"
+)
+
+// The mailbox also holds the boot entry order the computer's firmware reads, as a JSON array of the entries, and
+// the target the last boot complete consumed, with the boot entry a next-boot target named.
+const (
+	BootEntries      = "boot-order"
+	BootConsumed     = "boot-consumed"
+	BootConsumedNext = "boot-consumed-next"
+)
+
+// The words of the machine's own vocabulary. The node's power region has its own states, a computer's four, and
+// a computer's boot request is Once, Continuous or Disabled; a boot progress that has not started is BootNone.
+// Every surface maps these to its own words, and none is spelled as one.
+const (
+	ACOff   = "ac-off"
+	Standby = "standby"
+	Main    = "main"
+
+	PowerOff    = "off"
+	PoweringOn  = "powering-on"
+	PowerOn     = "on"
+	PoweringOff = "powering-off"
+
+	Once       = "once"
+	Continuous = "continuous"
+	Disabled   = "disabled"
+
+	// BootNone is the boot progress of a computer that power loss or a reset has sent back to the start.
+	BootNone = "none"
+)
+
+// The closed word lists of the machine, which the golden holds it to.
+var (
+	// UnitStates are the states of the unit's power region.
+	UnitStates = []string{ACOff, Standby, Main}
+	// PowerStates are the states of a computer's or a component's power region.
+	PowerStates = []string{PowerOff, PoweringOn, PowerOn, PoweringOff}
+	// Enablements are the states of a boot request's enablement.
+	Enablements = []string{Once, Continuous, Disabled}
+	// regionWords are the words a region of a chart or of a computer's own state may be.
+	regionWords = []string{PowerRegion, BootProgress, BootProgressSince, OSResponse, activation}
+	// itemWords are the words of a computer's mailbox.
+	itemWords = []string{BootTarget, BootMode, BootNext, BootEnabled, BootEntries, BootConsumed, BootConsumedNext}
+	// faultWords are the faults a target may have.
+	faultWords = []string{FaultAbsent, FaultPostHang, faultHold, FaultDark, FaultFallback}
+	// Slots are the slots of a firmware kind.
+	Slots = []string{Active, Pending}
+	// classWords are the words that start a setting, staged or applied, or a media slot, after a computer.
+	classWords = []string{stagedWord, settingWord, mediaWord}
+)
+
+const (
+	stagedWord  = "staged"
+	settingWord = "setting"
+	mediaWord   = "media"
+)
+
+type parts struct {
+	class       KeyClass
+	owner, name string
+	slot        string
+}
+
+// decode reads the text of a key, and says whether it is one.
+func decode(s string) (p parts, ok bool) {
+	if !savable(s) {
+		return p, false
+	}
+	if id, is := strings.CutPrefix(s, "q:"); is {
+		return parts{class: QuantityKey, name: id}, id != ""
+	}
+	if rest, is := strings.CutPrefix(s, "f:"); is {
+		i := strings.LastIndexByte(rest, '.')
+		if i < 0 {
+			return p, false
+		}
+		target, fault := rest[:i], rest[i+1:]
+		return parts{class: FaultKey, owner: target, name: fault},
+			slices.Contains(faultWords, fault) && (fault == faultHold && target != "" || platform.IsName(target))
+	}
+	owner, rest, cut := strings.Cut(s, ".")
+	if !cut || !platform.IsName(owner) {
+		return p, false
+	}
+	word, tail, more := strings.Cut(rest, ".")
+	if !more {
+		return parts{class: RegionKey, owner: owner, name: word}, slices.Contains(slices.Concat(regionWords, itemWords), word)
+	}
+	switch word {
+	case stagedWord:
+		return parts{class: StagedKey, owner: owner, name: tail}, tail != ""
+	case settingWord:
+		return parts{class: SettingKey, owner: owner, name: tail}, tail != ""
+	case mediaWord:
+		return parts{class: MediaKey, owner: owner, name: tail}, tail != ""
+	}
+	return parts{class: SlotKey, owner: owner, name: word, slot: tail},
+		platform.IsName(word) && (slices.Contains(Slots, tail) || tail == Applying)
+}
+
+// ParseKey reads a key's text: the one parser of it. It refuses text outside the grammar, naming nothing of it.
+func ParseKey(s string) (Key, error) {
+	if _, ok := decode(s); !ok {
+		return "", ErrKey
+	}
+	return Key(s), nil
+}
+
+func (k Key) parts() parts {
+	if p, ok := decode(string(k)); ok {
+		return p
+	}
+	return parts{}
+}
+
+// Class is what the key names, zero for text that is no key.
+func (k Key) Class() KeyClass { return k.parts().class }
+
+// Owner is the node, computer or component a key belongs to, and the target of a fault; a quantity has none.
+func (k Key) Owner() string { return k.parts().owner }
+
+// Name is the region or item of a region key, the firmware kind of a slot, the name of a setting, the slot of a
+// media attachment, the fault of a fault key and the id of a quantity.
+func (k Key) Name() string { return k.parts().name }
+
+// Slot is the slot, Active or Pending, of a slot key.
+func (k Key) Slot() string { return k.parts().slot }
+
+// Region is the key of one region or mailbox item of owner.
+func Region(owner, region string) Key { return Key(owner + "." + region) }
+
+// Slot is the key of one firmware slot of a component.
+func Slot(component, firmware, slot string) Key { return Key(component + "." + firmware + "." + slot) }
+
+// Quantity is the key of one signal quantity.
+func Quantity(id string) Key { return Key("q:" + id) }
+
+// Attached is the key of the image attached to one virtual media slot of a computer.
+func Attached(computer, slot string) Key { return Key(computer + "." + mediaWord + "." + slot) }
+
+// Staged is the key of a setting a computer applies at its next POST.
+func Staged(computer, name string) Key { return Key(computer + "." + stagedWord + "." + name) }
+
+// Setting is the key of a setting a computer's firmware holds applied.
+func Setting(computer, name string) Key { return Key(computer + "." + settingWord + "." + name) }
+
+// Serial is the key of a component's serial number, a quantity a replace gives anew.
+func Serial(component string) Key { return Quantity(component + ".serial") }
+
+// Faulted is the key of one fault on a target, held while the fault is set.
+func Faulted(target, fault string) Key { return Key("f:" + target + "." + fault) }
+
+// Held is the key of the hold on a signal's quantity.
+func Held(quantity string) Key { return Faulted(quantity, faultHold) }

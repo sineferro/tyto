@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package signal
+
+import (
+	"container/heap"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"maps"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// ErrDefinition is the error Compile returns; it never quotes the definition it refused.
+var ErrDefinition = errors.New("signal: a definition is not one the graph can evaluate")
+
+// A definition is one expression:
+//
+//	expr   = number | name | call | on
+//	call   = ("sum" | "noise") "(" expr { "," expr } ")"
+//	on     = "on" "(" region "," expr "," expr ")"
+//	number = ["-"] 1-9 digits ["." 1-6 digits]
+//	name   = a signal id
+//	region = a region's key, such as host.power
+//
+// sum adds its arguments. noise(x, a) is x plus a draw in [-a, a], in steps of the finest decimal x or a is
+// written with; a is a number, and a signal has at most one draw a tick. on is its first value while the region
+// is on and its second while it is not; it counts as a call of three arguments. A value keeps the most decimals
+// of what it is made from.
+const (
+	maxDefinition = 256
+	maxDepth      = 8
+	maxArgs       = 8
+	unit          = 1_000_000           // values are held in millionths
+	maxValue      = 999_999_999_999_999 // the largest a number can be written, in millionths
+)
+
+var name = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*$`)
+
+// Graph is one node's signals, compiled. It is never changed once compiled.
+type Graph struct {
+	order   []string
+	sigs    map[string]*sig
+	regions []string
+}
+
+type sig struct {
+	expr   *node
+	inputs []string
+	scale  int
+}
+
+type node struct {
+	fn    string // "" for a number or a name
+	ref   string // a signal, or on's region
+	val   int64  // a number, or noise's amplitude, in millionths
+	scale int
+	args  []*node
+}
+
+// Compile compiles each signal's definition, keyed by signal id. It refuses an id that is not a plain dotted
+// name, a definition that is not one, a name of no signal, a cycle, and a value that could leave the range a
+// number can be written in.
+func Compile(defs map[string]string) (*Graph, error) {
+	g := &Graph{sigs: make(map[string]*sig, len(defs))}
+	regions := map[string]struct{}{}
+	for id, def := range defs {
+		if !name.MatchString(id) {
+			return nil, fmt.Errorf("%w: an id that is not a plain name", ErrDefinition)
+		}
+		p := parser{src: def}
+		e, err := p.parse()
+		if err != nil {
+			return nil, err
+		}
+		g.sigs[id] = &sig{expr: e, inputs: slices.Sorted(maps.Keys(p.refs))}
+		maps.Copy(regions, p.regions)
+	}
+	g.regions = slices.Sorted(maps.Keys(regions))
+	if err := g.sort(); err != nil {
+		return nil, err
+	}
+	bound := make(map[string]int64, len(g.sigs))
+	for _, id := range g.order {
+		s := g.sigs[id]
+		b := s.expr.bound(bound)
+		if b > maxValue {
+			return nil, fmt.Errorf("%w: a value out of range", ErrDefinition)
+		}
+		bound[id] = b
+		s.scale = s.expr.decimals(g)
+	}
+	return g, nil
+}
+
+// sort puts each signal after its inputs, taking the least id ready at each step. A signal that reads one no
+// definition gives is never ready, like one in a cycle.
+func (g *Graph) sort() error {
+	waiting := make(map[string]int, len(g.sigs))
+	readers := map[string][]string{}
+	ready := &ids{}
+	for id, s := range g.sigs {
+		waiting[id] = len(s.inputs)
+		for _, in := range s.inputs {
+			readers[in] = append(readers[in], id)
+		}
+		if len(s.inputs) == 0 {
+			heap.Push(ready, id)
+		}
+	}
+	for ready.Len() > 0 {
+		id := heap.Pop(ready).(string)
+		g.order = append(g.order, id)
+		for _, r := range readers[id] {
+			if waiting[r]--; waiting[r] == 0 {
+				heap.Push(ready, r)
+			}
+		}
+	}
+	if len(g.order) != len(g.sigs) {
+		return fmt.Errorf("%w: a cycle or a name of no signal", ErrDefinition)
+	}
+	return nil
+}
+
+type ids []string
+
+func (h ids) Len() int           { return len(h) }
+func (h ids) Less(i, j int) bool { return h[i] < h[j] }
+func (h ids) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *ids) Push(x any)        { *h = append(*h, x.(string)) }
+func (h *ids) Pop() any {
+	old := *h
+	x := old[len(old)-1]
+	*h = old[:len(old)-1]
+	return x
+}
+
+// Regions lists, sorted, every region an on term names.
+func (g *Graph) Regions() []string { return slices.Clone(g.regions) }
+
+// Order lists every signal, each after the signals it reads; ties go by id.
+func (g *Graph) Order() []string { return slices.Clone(g.order) }
+
+// Inputs lists, sorted, the signals id reads.
+func (g *Graph) Inputs(id string) []string {
+	if s, ok := g.sigs[id]; ok {
+		return slices.Clone(s.inputs)
+	}
+	return nil
+}
+
+// Gated lists, sorted, the signals whose value region decides: by an on of it, or through a signal they read.
+func (g *Graph) Gated(region string) []string {
+	gated := map[string]bool{}
+	var out []string
+	for _, id := range g.order {
+		s := g.sigs[id]
+		gated[id] = s.expr.reads(region) || slices.ContainsFunc(s.inputs, func(in string) bool { return gated[in] })
+		if gated[id] {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (n *node) reads(region string) bool {
+	return n.fn == "on" && n.ref == region || slices.ContainsFunc(n.args, func(a *node) bool { return a.reads(region) })
+}
+
+// Tick evaluates, in order, every signal live says may be sampled, at one tick of one seed, as decimal text,
+// with on saying which regions are on. A signal held reads its held text, a number as Number reads one, and every
+// signal reading it reads that value. A signal is left out when it is not live, reads one left out, or would leave
+// the range a number can be written in, which only a held value can drive it to. No definition is long enough for
+// a sum of values within that range to overflow.
+func (g *Graph) Tick(seed uint64, tick int64, live func(id string) bool, on func(region string) bool,
+	held map[string]string) map[string]string {
+	vals := make(map[string]int64, len(g.order))
+	out := make(map[string]string, len(g.order))
+	for _, id := range g.order {
+		s := g.sigs[id]
+		if !live(id) || slices.ContainsFunc(s.inputs, func(in string) bool { _, ok := vals[in]; return !ok }) {
+			continue
+		}
+		if text, ok := held[id]; ok {
+			if n, err := literal(text); err == nil {
+				vals[id], out[id] = n.val, text
+			}
+			continue
+		}
+		if v := s.expr.eval(evaluation{vals, seed, id, tick, on}); abs(v) <= maxValue {
+			vals[id], out[id] = v, format(v, s.scale)
+		}
+	}
+	return out
+}
+
+type evaluation struct {
+	vals map[string]int64
+	seed uint64
+	id   string
+	tick int64
+	on   func(region string) bool
+}
+
+func (n *node) eval(e evaluation) int64 {
+	switch n.fn {
+	case "":
+		if n.ref != "" {
+			return e.vals[n.ref]
+		}
+		return n.val
+	case "sum":
+		var v int64
+		for _, a := range n.args {
+			v += a.eval(e)
+		}
+		return v
+	case "on":
+		if e.on(n.ref) {
+			return n.args[0].eval(e)
+		}
+		return n.args[1].eval(e)
+	}
+	return noised(n.args[0].eval(e), n.val, n.scale, e.seed, e.id, e.tick)
+}
+
+// noised is x plus quantity's draw at tick under seed, in [-a, a] in steps of the scale's last decimal.
+func noised(x, a int64, scale int, seed uint64, quantity string, tick int64) int64 {
+	step := pow10(6 - scale)
+	span := a / step
+	k := int64(draw(seed, quantity, tick)%uint64(2*span+1)) - span //nolint:gosec // span is at most maxValue: no overflow
+	return x + k*step
+}
+
+// bound is the most n's value can be from zero, given each signal's.
+func (n *node) bound(sigs map[string]int64) int64 {
+	switch n.fn {
+	case "":
+		if n.ref != "" {
+			return sigs[n.ref]
+		}
+		return abs(n.val)
+	case "noise":
+		return min(n.args[0].bound(sigs)+n.val, maxValue+1)
+	case "on":
+		return max(n.args[0].bound(sigs), n.args[1].bound(sigs))
+	}
+	var b int64
+	for _, a := range n.args {
+		b = min(b+a.bound(sigs), maxValue+1)
+	}
+	return b
+}
+
+func (n *node) decimals(g *Graph) int {
+	if n.ref != "" && n.fn == "" {
+		return g.sigs[n.ref].scale
+	}
+	d := n.scale
+	for _, a := range n.args {
+		d = max(d, a.decimals(g))
+	}
+	n.scale = d
+	return d
+}
+
+// Number says whether text is a number a definition can write.
+func Number(text string) bool {
+	_, err := literal(text)
+	return err == nil
+}
+
+func literal(text string) (*node, error) {
+	p := parser{src: text}
+	if text == "" {
+		return nil, refuse("a number that is not one")
+	}
+	n, err := p.number()
+	if err != nil || p.pos != len(text) {
+		return nil, refuse("a number that is not one")
+	}
+	return n, nil
+}
+
+// draw is a function of its arguments alone, so a reading does not depend on how often or in what order it was
+// read.
+func draw(seed uint64, quantity string, tick int64) uint64 {
+	h := fnv.New64a()
+	h.Write(strconv.AppendInt([]byte(quantity+"@"), tick, 10))
+	return mix(mix(seed) ^ h.Sum64())
+}
+
+// mix is the SplitMix64 finalizer.
+func mix(z uint64) uint64 {
+	z += 0x9e3779b97f4a7c15
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+	return z ^ (z >> 31)
+}
+
+func format(v int64, scale int) string {
+	sign := ""
+	if v < 0 {
+		sign, v = "-", -v
+	}
+	s := fmt.Sprintf("%s%d", sign, v/unit)
+	if scale > 0 {
+		s += fmt.Sprintf(".%0*d", scale, v%unit/pow10(6-scale))
+	}
+	return s
+}
+
+func pow10(n int) int64 {
+	p := int64(1)
+	for range n {
+		p *= 10
+	}
+	return p
+}
+
+func abs(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+type parser struct {
+	src     string
+	pos     int
+	refs    map[string]struct{}
+	regions map[string]struct{}
+	noises  int
+}
+
+func refuse(why string) error { return fmt.Errorf("%w: %s", ErrDefinition, why) }
+
+func (p *parser) parse() (*node, error) {
+	if len(p.src) > maxDefinition {
+		return nil, refuse("a definition too long")
+	}
+	p.refs, p.regions = map[string]struct{}{}, map[string]struct{}{}
+	n, err := p.expr(0)
+	if err != nil {
+		return nil, err
+	}
+	if p.space(); p.pos != len(p.src) {
+		return nil, refuse("text after the expression")
+	}
+	return n, nil
+}
+
+func (p *parser) space() {
+	for p.pos < len(p.src) && (p.src[p.pos] == ' ' || p.src[p.pos] == '\t') {
+		p.pos++
+	}
+}
+
+func (p *parser) expr(depth int) (*node, error) {
+	p.space()
+	if p.pos == len(p.src) {
+		return nil, refuse("an expression missing")
+	}
+	if c := p.src[p.pos]; c == '-' || c >= '0' && c <= '9' {
+		return p.number()
+	}
+	word, err := p.name()
+	if err != nil {
+		return nil, err
+	}
+	if p.space(); p.pos == len(p.src) || p.src[p.pos] != '(' {
+		p.refs[word] = struct{}{}
+		return &node{ref: word}, nil
+	}
+	if word != "sum" && word != "noise" && word != "on" {
+		return nil, refuse("an unknown function")
+	}
+	if depth == maxDepth {
+		return nil, refuse("calls nested too deep")
+	}
+	p.pos++
+	n := &node{fn: word}
+	if word == "on" {
+		if err := p.region(n); err != nil {
+			return nil, err
+		}
+	}
+	for {
+		a, err := p.expr(depth + 1)
+		if err != nil {
+			return nil, err
+		}
+		if n.args = append(n.args, a); len(n.args) > maxArgs {
+			return nil, refuse("too many arguments")
+		}
+		p.space()
+		if p.pos == len(p.src) {
+			return nil, refuse("a call not closed")
+		}
+		if c := p.src[p.pos]; c == ')' {
+			p.pos++
+			break
+		} else if c != ',' {
+			return nil, refuse("a call not closed")
+		}
+		p.pos++
+	}
+	switch {
+	case word == "noise":
+		return n, p.noise(n)
+	case word == "on" && len(n.args) != 2:
+		return nil, refuse("on takes a region and two values")
+	}
+	return n, nil
+}
+
+func (p *parser) name() (string, error) {
+	p.space()
+	start := p.pos
+	for p.pos < len(p.src) && (strings.IndexByte(".-_", p.src[p.pos]) >= 0 || alnum(p.src[p.pos])) {
+		p.pos++
+	}
+	if word := p.src[start:p.pos]; name.MatchString(word) {
+		return word, nil
+	}
+	return "", refuse("a name that is not one")
+}
+
+func (p *parser) region(n *node) error {
+	r, err := p.name()
+	if err != nil {
+		return err
+	}
+	if p.space(); p.pos == len(p.src) || p.src[p.pos] != ',' {
+		return refuse("on takes a region and two values")
+	}
+	p.pos++
+	n.ref, p.regions[r] = r, struct{}{}
+	return nil
+}
+
+func (p *parser) noise(n *node) error {
+	if p.noises++; p.noises > 1 {
+		return refuse("more than one draw")
+	}
+	if len(n.args) != 2 {
+		return refuse("noise takes two arguments")
+	}
+	a := n.args[1]
+	if a.fn != "" || a.ref != "" || a.val < 0 {
+		return refuse("a noise amplitude that is not a number of zero or more")
+	}
+	n.val, n.scale, n.args = a.val, a.scale, n.args[:1]
+	return nil
+}
+
+func (p *parser) number() (*node, error) {
+	neg := p.src[p.pos] == '-'
+	if neg {
+		p.pos++
+	}
+	whole, ok := p.digits(9)
+	if !ok {
+		return nil, refuse("a number that is not one")
+	}
+	var frac int64
+	scale := 0
+	if p.pos < len(p.src) && p.src[p.pos] == '.' {
+		p.pos++
+		start := p.pos
+		if frac, ok = p.digits(6); !ok {
+			return nil, refuse("a number that is not one")
+		}
+		scale = p.pos - start
+	}
+	v := whole*unit + frac*pow10(6-scale)
+	if neg {
+		v = -v
+	}
+	return &node{val: v, scale: scale}, nil
+}
+
+func (p *parser) digits(most int) (int64, bool) {
+	var v int64
+	start := p.pos
+	for p.pos < len(p.src) && p.src[p.pos] >= '0' && p.src[p.pos] <= '9' {
+		if p.pos-start == most {
+			return 0, false
+		}
+		v = v*10 + int64(p.src[p.pos]-'0')
+		p.pos++
+	}
+	return v, p.pos > start
+}
+
+func alnum(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }

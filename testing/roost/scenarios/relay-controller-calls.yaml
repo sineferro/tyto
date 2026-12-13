@@ -1,0 +1,7 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relay]
+with: {relayed: satellite}
+steps:
+  - operator: {act: controller-lockdown, body: {controller: "{relayed}"}, expect: {status: 400}}
+  - operator: {act: controller-unlock, body: {controller: "{relayed}"}, expect: {status: 400}}

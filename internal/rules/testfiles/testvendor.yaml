@@ -1,0 +1,5 @@
+apiVersion: tyto/v1
+kind: SanitizerRules
+revision: 1
+properties:
+  - {property: RvBuildHash, action: keep}

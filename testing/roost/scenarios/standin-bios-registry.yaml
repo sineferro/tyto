@@ -1,0 +1,9 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [staged-settings]
+steps:
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/source: {has: {controller: bmc, name: BIOS attribute registry, from: provisional,
+        value: "none captured: each attribute judged by its captured kind and enumeration; no registry served"}}}}

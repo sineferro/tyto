@@ -1,0 +1,9 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [metric-report]
+steps:
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/source: {has: {controller: bmc, name: report phase, from: provisional,
+        value: "each entry refreshes where epoch seconds modulo its interval equal its captured Timestamp's"}}}}

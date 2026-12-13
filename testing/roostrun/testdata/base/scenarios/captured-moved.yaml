@@ -1,0 +1,12 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset]
+roles: [image]
+start: {bundle: b1}
+steps:
+  - operator: {act: pins-set, body: {controller: bmc, path: "{image}", pointer: /Version, value: MOVED-NOT-BOUND}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{image}", expect: {at: {/Version: MOVED-NOT-BOUND}}}
+        - {method: GET, path: "{image}", expect: {captured: {json: true}}}

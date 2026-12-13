@@ -1,0 +1,80 @@
+# A machine that only replays: no platform tree, at level L1 of the family's image line. Every value is synthetic.
+apiVersion: tyto/v1
+kind: Machine
+family: levels
+platformId: replay
+styles:
+  bmc:
+    etag: {digits: 16, quoted: true}
+    contentType: application/json
+    headers:
+      - [Content-Type, "${type}"]
+      - [Content-Length, "${length}"]
+      - [ETag, "${etag}"]
+      - [Allow, "${allow}"]
+      - [OData-Version, "4.0"]
+      - [Date, "${date}"]
+errors:
+  empty: {headers: [[Content-Length, "${length}"], [Date, "${date}"]]}
+answers:
+  missing: [{under: "", form: empty}]
+resources:
+  - path: /redfish/v1
+    style: bmc
+    allow: GET
+    build: ServiceRoot
+    version: v1_22_0
+    body:
+      Id: RootService
+      Name: Root Service
+      Systems: {"@odata.id": /redfish/v1/Systems}
+      Chassis: {"@odata.id": /redfish/v1/Chassis}
+      UpdateService: {"@odata.id": /redfish/v1/UpdateService}
+      Links: {Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish/v1/SessionService/Sessions
+    style: bmc
+    allow: GET, POST
+    collection: {type: SessionCollection, name: Sessions}
+  - path: /redfish/v1/Systems
+    style: bmc
+    allow: GET
+    collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/Self]}
+  - path: /redfish/v1/Systems/Self
+    style: bmc
+    allow: GET
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: System
+      Model: LEVELS-SYSTEM
+      PowerState: "On"
+      Actions:
+        "#ComputerSystem.Reset":
+          target: /redfish/v1/Systems/Self/Actions/ComputerSystem.Reset
+          ResetType@Redfish.AllowableValues: ["On", ForceOff, ForceRestart]
+  - path: /redfish/v1/Chassis
+    style: bmc
+    allow: GET
+    collection: {type: ChassisCollection, name: Chassis, members: [/redfish/v1/Chassis/Self]}
+  - path: /redfish/v1/Chassis/Self
+    style: bmc
+    allow: GET
+    build: Chassis
+    version: v1_29_0
+    body: {Name: Chassis, Model: LEVELS-BOARD}
+  - path: /redfish/v1/UpdateService
+    style: bmc
+    allow: GET
+    build: UpdateService
+    version: v1_17_1
+    body: {Name: Update Service, FirmwareInventory: {"@odata.id": /redfish/v1/UpdateService/FirmwareInventory}}
+  - path: /redfish/v1/UpdateService/FirmwareInventory
+    style: bmc
+    allow: GET
+    collection: {type: SoftwareInventoryCollection, name: Firmware, members: [/redfish/v1/UpdateService/FirmwareInventory/Active]}
+  - path: /redfish/v1/UpdateService/FirmwareInventory/Active
+    style: bmc
+    allow: GET
+    build: SoftwareInventory
+    version: v1_15_0
+    body: {Name: Active Image, Version: IMG-ALPHA-STD-L1.bin}

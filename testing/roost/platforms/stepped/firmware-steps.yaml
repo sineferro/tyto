@@ -1,0 +1,7 @@
+apiVersion: tyto/v1
+kind: FirmwareSteps
+refusal: blocked
+next:
+  b1: [b2]
+  b2: [b3]
+  b3: []

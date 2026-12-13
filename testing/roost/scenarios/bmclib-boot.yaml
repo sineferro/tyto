@@ -1,0 +1,26 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset, boot-override]
+roles: [system]
+require:
+  - {wait: {polls: 1, request: {method: GET, path: /redfish/v1/Systems}, expect: {at: {"/Members@odata.count": 1}}}}
+steps:
+  - {client: {name: bmclib, auth: basic, args: [boot, set, pxe, efi], expect: {exit: 0}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/Boot/BootSourceOverrideEnabled: Once,
+             /Boot/BootSourceOverrideTarget: Pxe, /Boot/BootSourceOverrideMode: UEFI}}}
+  - {client: {name: bmclib, auth: session, args: [boot, set, disk], expect: {exit: 0}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/Boot/BootSourceOverrideEnabled: Once,
+             /Boot/BootSourceOverrideTarget: Hdd, /Boot/BootSourceOverrideMode: Legacy}}}
+  - {client: {name: bmclib, auth: basic, args: [boot, set, disk, persistent], expect: {exit: nonzero, status: 400}}}
+  - {client: {name: bmclib, auth: basic, args: [boot, set, bogus], expect: {exit: nonzero}}}
+  - {client: {name: bmclib, auth: basic, args: [boot, set, floppy], expect: {exit: nonzero, status: 400}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/Boot/BootSourceOverrideTarget: Hdd}}}

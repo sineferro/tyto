@@ -1,0 +1,741 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package controller
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json/jsontext"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform/profile"
+)
+
+// Request is one protocol request as a view hands it over: the path and query undecoded, the body read in full.
+// Write is the body of a PATCH, PUT, POST or DELETE as the view parsed it; nil for any other method, and for a
+// body that is not one JSON object within the view's bounds. Unread marks a request whose declared body was over
+// the view's cap: its body was never read, and the view closes the connection once it is answered.
+type Request struct {
+	Method, Path, RawQuery string
+	Header                 []wire.Header
+	Body                   []byte
+	Write                  *Write
+	Unread                 bool
+	Fault                  string // the protocol fault the view applies to it, which the log marks; "" for none
+	// Stream is the body of a request the controller reads itself, exactly Length bytes: Body, Write and Unread are
+	// then not set. A body left unread closes the connection once the request is answered.
+	Stream io.Reader
+	Length int64
+	// Abort ends the reads of Stream at once, as a client that went away would, so that nothing waits on a slow one.
+	Abort func()
+	// Stale gives what a stale surface froze, or nil while it is not stale: a read answers on it in place of the machine.
+	// It is asked as the read takes its view, after any wait, and set for reads alone: a write is judged on the machine
+	// as it stands.
+	Stale  func() *Frozen
+	frozen *Frozen // what Stale gave as the read last took its view
+}
+
+// Frozen is the views a surface froze as it went stale, at At: the exposing controller's own, and that of each relayed
+// controller that keeps a view of its own, by id. A relayed controller that keeps none answers on the truth beneath
+// the exposing controller's.
+type Frozen struct {
+	At      time.Time
+	Own     machine.Instant
+	Relayed map[string]machine.Instant
+}
+
+// Frozen is what r answers on in place of the machine, as Stale gave it when r last took its view; nil for none.
+func (r *Request) Frozen() *Frozen { return r.frozen }
+
+// view is the machine as a read of r is answered on.
+func (s *Sim) view(r *Request) machine.Instant {
+	r.frozen = nil
+	if r.Stale != nil {
+		r.frozen = r.Stale()
+	}
+	if r.frozen != nil {
+		return r.frozen.Own
+	}
+	return s.m.View()
+}
+
+// Answer is what the controller says, before any protocol framing.
+type Answer struct {
+	Status int
+	Header []wire.Header
+	Body   []byte
+	Parts  [][]byte // a body built in parts, written after Body
+	Done   func()   // when set, called once the answer is written or dropped
+	Pinned bool     // an operator's pin changed it, or it set one
+	// Unanswered is no answer at all: the controller is down, and the view drops the connection.
+	Unanswered bool
+}
+
+// Resource is one captured answer, served as it was recorded.
+type Resource struct {
+	Status int
+	Header []wire.Header
+	Body   []byte
+	// Defect is a body the capture holds on purpose that strict JSON refuses: it is answered as captured and read as
+	// JSON by nothing, as one that is no JSON is.
+	Defect bool
+}
+
+// Recorded holds what one controller answered in the capture.
+type Recorded interface {
+	// Captured is the answer captured at path, a resource or a failure.
+	Captured(path string) (Resource, bool)
+	// Query is the answer captured at path with exactly the query string query.
+	Query(path, query string) (Resource, bool)
+	// Example is a captured not-found answer in form f, whose head, and body for a form with no path in it,
+	// stand for any path's.
+	Example(f profile.Form) (Resource, bool)
+	// Head is the head the controller answers with where the capture holds no answer of its own.
+	Head() []wire.Header
+}
+
+// Opaque is src with each defect it holds bodiless, so that a read of one finds no JSON there, as in a body that is not
+// JSON. A controller reads its capture through it, and only its answer to a GET of the defect takes the bytes captured.
+func Opaque(src Recorded) Recorded { return opaque{src} }
+
+type opaque struct{ Recorded }
+
+func (o opaque) Captured(path string) (Resource, bool) {
+	r, ok := o.Recorded.Captured(path)
+	if r.Defect {
+		r.Body = nil
+	}
+	return r, ok
+}
+
+// Relayer answers for another controller's tree, on the exposing controller's view of the machine, while it is open.
+type Relayer interface {
+	Open(snap machine.Instant) bool
+	Relay(ctx context.Context, r *Request, snap machine.Instant) Answer
+	// Failure is the relayed controller's error at status for path, as the relay passes it on.
+	Failure(path string, status int, snap machine.Instant) Answer
+	// NotReady is the body the exposing controller answers a path the relay owns with while it is shut; empty for
+	// the exposing controller's own general error.
+	NotReady() []byte
+	// Queries are how deep an expand inlines the relayed controller's resources.
+	Queries() profile.Queries
+}
+
+// Account is one account that may log in.
+type Account struct {
+	UserName, Password, RoleID string
+}
+
+// Sessions are what a controller that authenticates its clients is built with.
+type Sessions struct {
+	Seed     []byte // session ids and tokens derive from it; empty draws one from the system
+	Accounts []Account
+	// Profile is the family's session limits and the forms its refusals take. Its Timeout is the idle timeout, which a
+	// capture's own SessionTimeout takes the place of in the profile the node gives.
+	Profile profile.Sessions
+	// UnauthorizedPath is the path the Unauthorized body names; an answer to another path names that path there.
+	UnauthorizedPath string
+}
+
+// LogEntry is one request as the controller took it, in arrival order. It never holds a credential.
+type LogEntry struct {
+	Method, Path, RawQuery string
+	Auth                   string // the credential presented: "none", "basic", "token" or "other"
+	Status                 int
+	At, Done               time.Time // on the node clock
+	Fault                  string    // the protocol fault applied to it; "" for none
+	Pinned                 bool      // an operator's pin changed the answer, or the request set one
+}
+
+// Sim is a simulated controller.
+type Sim struct {
+	src       Recorded // the capture as Opaque holds it
+	captured  Recorded // the capture with its defects' bytes, for the answer to a GET of one
+	errs      profile.Errors
+	m         machine.Machine
+	route     func(path string) Relayer
+	reads     *Reads
+	binding   *Binding
+	checks    checks
+	t         *table      // nil for a controller that answers any client, as one reached only through a relay does
+	sessions  string      // the session collection the capture names
+	up        uploadURIs  // the update service's upload targets
+	upd       *updating   // what it holds of its updates; nil where it takes none
+	carried   *updating   // where it takes none, the updates of a controller it replaced that it follows to their end
+	priv      *privileges // what the captured privilege map says writes need; nil where it holds none
+	accts     string      // the account collection the account service names; "" where it names none below itself
+	roles     string      // the role collection
+	pins      Pins
+	pinWrites bool // a PATCH is pinned, not refused
+	writer    turn // held by the one write under way
+
+	w         *Writes
+	rep       *Reports
+	wmu       sync.Mutex // guards the fields below
+	locked    bool
+	downUntil time.Time // the end of the boot that follows a reset, until when the controller answers nothing
+	holding   bool      // down with no end, until Hold's release
+	boot      time.Duration
+	id        string      // the controller's platform id on the machine; "" for one that does not boot on it
+	own       []string    // the parts that hold the controller's own image, which it answers nothing while one is dark
+	rebooted  func()      // is called as each reboot ends, whether or not the machine took a reset of it
+	clk       clock.Clock // the node clock its sessions, boot and dates run on
+	store     []Kept
+	unmod     []Unmodelled
+	unlisted  int
+}
+
+// Option is a setting of New.
+type Option func(*settings)
+
+type settings struct {
+	route     func(path string) Relayer
+	reads     *Reads
+	sessions  *Sessions
+	binding   *Binding
+	pins      Pins
+	pinWrites bool
+	writes    *Writes
+	reports   *Reports
+	boot      time.Duration
+	id        string
+	own       []string
+	rebooted  func()
+}
+
+// WithBootTime makes the controller the machine's controller id: after each reset it boots for boot, answering nothing
+// meanwhile, and resets its own target on the machine. Its machine commands come from id.
+func WithBootTime(id string, boot time.Duration) Option {
+	return func(s *settings) { s.id, s.boot = id, boot }
+}
+
+// WithImage names the parts that hold the controller's own image: while a flash has left one dark, the controller answers
+// nothing, until the part is replaced.
+func WithImage(parts ...string) Option {
+	return func(s *settings) { s.own = slices.Clone(parts) }
+}
+
+// WithRebooted has the controller call fn as each of its reboots ends: a reset by a client or the operator, a factory
+// default, and one with AC. A controller whose own image is dark boots no more than it gives the machine a reset, and
+// calls fn all the same.
+func WithRebooted(fn func()) Option { return func(s *settings) { s.rebooted = fn } }
+
+// WithRelays has the controller relay each request to the relay route names for its path, which answers it; a nil
+// answer is a path of the controller's own.
+func WithRelays(route func(path string) Relayer) Option {
+	return func(s *settings) { s.route = route }
+}
+
+// Pins are an operator's pins on what a controller answers, which bypass what it holds.
+type Pins interface {
+	// Over is body, the resource captured at path, with each pin on it applied, and the pointers of those applied.
+	Over(path string, body []byte) ([]byte, []string)
+	// Write pins each property, in the order given, in the resource captured at path: all of them, or none when it
+	// reports false.
+	Write(path string, set []Property) bool
+}
+
+// WithPins has the controller answer its reads through p and, where writes is set, store each PATCH of a captured
+// resource in p in place of refusing it.
+func WithPins(p Pins, writes bool) Option {
+	return func(s *settings) { s.pins, s.pinWrites = p, writes }
+}
+
+// WithSessions has the controller authenticate its clients and keep their sessions and a log of their requests.
+func WithSessions(ss Sessions) Option { return func(s *settings) { s.sessions = &ss } }
+
+// New returns a controller answering from src, in the error forms errs, whose sessions, boot and dates run on clk,
+// the node's clock, which m shares. It refuses no clock, sessions whose cap or timeout is not positive, and writes with
+// a form it cannot answer.
+func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, opts ...Option) (*Sim, error) {
+	if clk == nil {
+		return nil, errClock
+	}
+	var set settings
+	for _, o := range opts {
+		o(&set)
+	}
+	if set.writes != nil && !set.writes.complete() {
+		return nil, ErrWrites
+	}
+	if set.writes != nil && set.id == "" {
+		return nil, errWriteID
+	}
+	captured := src
+	src = Opaque(src)
+	s := &Sim{src: src, captured: captured, errs: errs, m: m, route: set.route, reads: set.reads, binding: set.binding,
+		pins: set.pins, pinWrites: set.pinWrites, w: set.writes, rep: set.reports,
+		priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted, clk: clk}
+	s.accts, s.roles = readLinks(src)
+	s.sessions = SessionCollection(src)
+	s.up = uploadsOf(src)
+	if set.writes != nil && set.writes.Update != nil {
+		s.upd = newUpdating()
+	}
+	if set.sessions != nil {
+		t, err := newTable(*set.sessions, src, clk.Now)
+		if err != nil {
+			return nil, err
+		}
+		s.t = t
+	}
+	return s, nil
+}
+
+// Do answers one request on a view of the machine of its own. A controller that keeps sessions answers only the open
+// paths without credentials, logs every request, and answers the session table itself; anything else it answers, or
+// relays to the relay that owns the path. While that relay is shut, the path answers 503 in its not-ready form.
+// Writes are taken one at a time in the order they arrive, each from its turn to its answer, so they take effect in
+// the order the log lists them. A write whose context ends while it waits is left unanswered and never takes its
+// turn. A controller whose machine has no AC answers nothing and logs nothing. One down after resetting itself
+// answers no read and logs nothing; one that judges writes answers a write in the family's not-ready form, touching
+// nothing.
+func (s *Sim) Do(ctx context.Context, r *Request) Answer {
+	if s.Down() {
+		return s.booting(r)
+	}
+	// An image takes its turn once it is read, which may be long.
+	if writes[r.Method] && r.Stream == nil {
+		if !s.writer.take(ctx, writeWaits) {
+			return Answer{Unanswered: true}
+		}
+		defer s.writer.give()
+		// A reset may have taken the controller down while the write waited its turn.
+		if s.Down() {
+			return s.booting(r)
+		}
+	}
+	snap := s.view(r)
+	if s.t == nil {
+		if a, refused := s.gate(r, snap); refused {
+			return a
+		}
+		return s.dispatch(ctx, r, snap)
+	}
+	c := presented(r.Header)
+	e := s.t.arrive(r, c.kind)
+	a := s.authorised(ctx, r, c, snap)
+	s.t.finish(e, a.Status, a.Pinned)
+	return a
+}
+
+// booting is the answer to r while the controller is down: none without AC or while held, and as it boots otherwise.
+func (s *Sim) booting(r *Request) Answer {
+	s.wmu.Lock()
+	held := s.holding
+	s.wmu.Unlock()
+	if snap := s.m.View(); s.w == nil || !writes[r.Method] || held || unpowered(snap) || s.bricked(snap) {
+		return Answer{Unanswered: true}
+	}
+	return s.reply(s.w.Forms.NotReady.V, s.clk.Now(), "")
+}
+
+func (s *Sim) authorised(ctx context.Context, r *Request, c credentials, snap machine.Instant) Answer {
+	if r.Method == http.MethodGet && open[r.Path] {
+		if c.kind == "none" || !s.known(c) {
+			// Without credentials an open path is read alone: a query must not reach what credentials guard.
+			alone := *r
+			alone.RawQuery = ""
+			r = &alone
+		}
+		return s.dispatch(ctx, r, snap)
+	}
+	a, ok, p := s.serveSessions(r, c)
+	if ok {
+		return a
+	}
+	if a, refused := s.gate(r, snap); refused {
+		return a
+	}
+	if a, ok := s.serveAccounts(r, p, snap.Now()); ok {
+		return a
+	}
+	return s.dispatch(ctx, r, snap)
+}
+
+func (s *Sim) known(c credentials) bool {
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	_, ok := s.t.authenticate(c)
+	return ok
+}
+
+func (s *Sim) dispatch(ctx context.Context, r *Request, snap machine.Instant) Answer {
+	if a, ok := s.unread(ctx, r); ok {
+		return a
+	}
+	rl := s.relayOf(r.Path)
+	switch {
+	case rl == nil:
+		return s.Answer(ctx, r, snap)
+	case rl.Open(snap):
+		return rl.Relay(ctx, r, snap)
+	}
+	return s.shut(rl, snap)
+}
+
+// relayOf is the relay that answers path, or nil where the controller answers it itself.
+func (s *Sim) relayOf(path string) Relayer {
+	if s.route == nil {
+		return nil
+	}
+	return s.route(path)
+}
+
+// Shut is the answer to path while the relay that owns it is shut, as of snap.
+func (s *Sim) Shut(path string, snap machine.Instant) Answer { return s.shut(s.relayOf(path), snap) }
+
+// shut is the answer to a path rl owns while it is shut: 503 on this controller's own head, in the relay's
+// not-ready form, or this controller's general error where the relay gives none.
+func (s *Sim) shut(rl Relayer, snap machine.Instant) Answer {
+	var body []byte
+	if rl != nil {
+		body = rl.NotReady()
+	}
+	if len(body) == 0 {
+		body = errorBody(s.errs, "GeneralError")
+	}
+	return Answer{Status: http.StatusServiceUnavailable, Header: Dated(typed(s.src.Head(), profile.Redfish), snap.Now()),
+		Body: slices.Clone(body)}
+}
+
+// Answer answers one request as of snap. A read gets what was captured, as the pins make it. A write has no binding
+// behind it in a replay: a path captured as a failure answers it with that failure, and a captured resource refuses
+// it, or in pin mode stores a PATCH of it as pins. Answer is the controller's answer alone: it skips the down check,
+// the sessions and their gate, and the writer turn Do takes, so a write it answers does not wait for an operator's
+// Reset or Restore of this controller and may land in the middle of one. Only a caller that already holds the
+// requester's own turn and credentials, as a relay answering for its owner does, may use it.
+func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answer {
+	if s.upd != nil {
+		switch {
+		case r.Method == http.MethodPost && (s.isPush(r.Path) || s.isFormURI(r.Path)):
+			return s.image(ctx, r, snap)
+		case r.Method == http.MethodPost && s.fetches(r.Path) && (r.Stream != nil || r.Unread):
+			return s.simple(ctx, r, snap)
+		case r.Method == http.MethodGet:
+			if a, ok := s.taskAnswer(r, snap.Now()); ok {
+				return a
+			}
+		}
+	}
+	if s.w != nil && writes[r.Method] {
+		reset := s.w.Manager != "" && r.Path == s.w.Manager+"/Actions/Manager.Reset"
+		if a, refused := s.lockedOut(reset, snap.Now()); refused {
+			return a
+		}
+		if a, taken := s.write(r, snap); taken {
+			return a
+		}
+	}
+	res, ok := s.src.Captured(r.Path)
+	if res.Defect && r.Method == http.MethodGet {
+		res, ok = s.captured.Captured(r.Path)
+	}
+	var pinned []string           // the pointers of the pins applied to res
+	kept, changed := false, false // whether the store changed res, and whether anything did
+	if ok && r.Method == http.MethodGet && res.Status/100 == 2 {
+		captured := res.Body
+		res, pinned, kept = s.bound(r.Path, res, snap)
+		changed = !bytes.Equal(res.Body, captured)
+	}
+	var a Answer
+	switch {
+	case r.Method != http.MethodGet && !writes[r.Method]:
+		a = Answer{Status: http.StatusMethodNotAllowed}
+	case !ok && r.Method != http.MethodGet && s.acts(r.Path):
+		a = s.refused(r.Method, Resource{})
+	case !ok && r.Method == http.MethodGet && r.RawQuery != "" && s.reads != nil && !InSessions(r.Path, s.sessions):
+		c, held := s.src.Query(r.Path, r.RawQuery)
+		if !held {
+			a = s.notFound(r.Path)
+			break
+		}
+		c, pinned, _ := s.bound(r.Path, c, snap)
+		a = answerOf(c)
+		a.Pinned = len(pinned) > 0
+	case !ok:
+		a = s.notFound(r.Path)
+	case r.Method == http.MethodGet && res.Status/100 == 2 && s.reads != nil:
+		var relayed bool
+		if a, relayed = s.read(ctx, r, res, pinned, kept, changed, snap); relayed {
+			return a
+		}
+	case r.Method == http.MethodGet || res.Status/100 != 2:
+		a = Answer{Status: res.Status, Header: slices.Clone(res.Header), Body: res.Body, Pinned: len(pinned) > 0}
+	case r.Method == http.MethodPatch && s.pinWrites && s.pin(r):
+		a = Answer{Status: http.StatusNoContent, Header: typed(s.src.Head(), profile.Empty), Pinned: true}
+	default:
+		a = s.refused(r.Method, res)
+	}
+	a.Header = Dated(firstDate(a.Header), snap.Now())
+	return a
+}
+
+// pin stores a PATCH of a captured resource as pins, one for each property it sets, and reports whether it did.
+func (s *Sim) pin(r *Request) bool {
+	values, ok := patched(r.Body)
+	return ok && s.pins.Write(r.Path, values)
+}
+
+// patched is each property a PATCH body sets, raw, by its JSON pointer, in body order: a member whose value is an
+// object sets the properties within it, and any other value is the property's. The body must be one object nested
+// within the bound, no name given twice, that sets a property and no OData annotation, which describes a resource
+// and is never one of its properties.
+func patched(body []byte) ([]Property, bool) {
+	if !redfish.Object(body) {
+		return nil, false
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(body))
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, false
+	}
+	var out []Property
+	for dec.StackDepth() > 0 {
+		if dec.PeekKind() == '}' {
+			if _, err := dec.ReadToken(); err != nil {
+				return nil, false
+			}
+			continue
+		}
+		name, err := dec.ReadToken()
+		if err != nil || strings.HasPrefix(name.String(), "@odata.") {
+			return nil, false
+		}
+		if dec.PeekKind() == '{' {
+			if _, err := dec.ReadToken(); err != nil {
+				return nil, false
+			}
+			continue
+		}
+		v, err := dec.ReadValue()
+		if err != nil {
+			return nil, false
+		}
+		out = append(out, Property{Pointer: string(dec.StackPointer()), Value: slices.Clone(v)})
+	}
+	return out, len(out) > 0
+}
+
+// firstDate is head with any Date after its first left out, so an answer carries one.
+func firstDate(head []wire.Header) []wire.Header {
+	seen := false
+	return slices.DeleteFunc(slices.Clone(head), func(h wire.Header) bool {
+		if !strings.EqualFold(h.Name, "Date") {
+			return false
+		}
+		dup := seen
+		seen = true
+		return dup
+	})
+}
+
+// writes are the methods a replay refuses as writes; any other but GET is not allowed, and carries no body.
+var writes = map[string]bool{http.MethodPatch: true, http.MethodPut: true, http.MethodPost: true, http.MethodDelete: true}
+
+// acts says whether path is an action of a resource the capture holds, its own or an OEM one, which a write
+// reaches as that resource.
+func (s *Sim) acts(path string) bool {
+	owner, action, ok := strings.Cut(path, "/Actions/")
+	action = strings.TrimPrefix(action, "Oem/")
+	if !ok || action == "" || strings.Contains(action, "/") {
+		return false
+	}
+	res, ok := s.src.Captured(owner)
+	return ok && res.Status/100 == 2
+}
+
+// notFound is the 404 of a path the capture holds none of: in the form the family gives an unknown member of the
+// collection the path's parent is, by the collection's captured type, else in its not-found form. A member is named
+// in either slash form.
+func (s *Sim) notFound(path string) Answer {
+	form := s.errs.NotFound.V
+	member := strings.TrimSuffix(path, "/")
+	if i := strings.LastIndexByte(member, '/'); len(s.errs.Members) > 0 && i > 0 && i < len(member)-1 {
+		if res, ok := s.src.Captured(member[:i]); ok && res.Status/100 == 2 {
+			if f := s.errs.Members[redfish.TypeOf(res.Body)].V; f != 0 {
+				form = f
+			}
+		}
+	}
+	return s.absent(form, path)
+}
+
+// absent is the 404 of a path the capture holds none of, in form.
+func (s *Sim) absent(form profile.Form, path string) Answer {
+	var body []byte
+	switch form {
+	case profile.Page:
+		body = []byte(s.errs.Page.V)
+	case profile.Redfish:
+		parent, name := segments(path)
+		body = errorBody(s.errs, "ResourceNotFound", parent, name)
+	}
+	if ex, ok := s.src.Example(form); ok {
+		if form != profile.Redfish {
+			body = ex.Body
+		}
+		return Answer{Status: http.StatusNotFound, Header: slices.Clone(ex.Header), Body: body}
+	}
+	return Answer{Status: http.StatusNotFound, Header: typed(s.src.Head(), form), Body: body}
+}
+
+// segments are the last two segments of path: the collection and the member it names.
+func segments(path string) (parent, name string) {
+	path = strings.Trim(path, "/")
+	i := strings.LastIndexByte(path, '/')
+	name = path[i+1:]
+	if i > 0 {
+		rest := path[:i]
+		parent = rest[strings.LastIndexByte(rest, '/')+1:]
+	}
+	return parent, name
+}
+
+func (s *Sim) refused(method string, res Resource) Answer {
+	msg := s.errs.NotAllowed.V
+	if method == http.MethodDelete {
+		msg = "ResourceCannotBeDeleted"
+	}
+	h := s.errorHead()
+	for _, a := range res.Header {
+		if strings.EqualFold(a.Name, "Allow") {
+			h = append(h, wire.Header{Name: a.Name, Value: a.Value})
+		}
+	}
+	return Answer{Status: http.StatusMethodNotAllowed, Header: h, Body: errorBody(s.errs, msg)}
+}
+
+// errorHead is the head of a Redfish error this controller answers.
+func (s *Sim) errorHead() []wire.Header {
+	if ex, ok := s.src.Example(profile.Redfish); ok {
+		return slices.Clone(ex.Header)
+	}
+	return typed(s.src.Head(), profile.Redfish)
+}
+
+// typed is head with the Content-Type a body of form f is sent with, in its place: the head's own for an error
+// object, an HTML page's, or none for no body.
+func typed(head []wire.Header, f profile.Form) []wire.Header {
+	out := make([]wire.Header, 0, len(head)+1)
+	set := false
+	for _, h := range head {
+		if !strings.EqualFold(h.Name, "Content-Type") {
+			out = append(out, h)
+			continue
+		}
+		switch f {
+		case profile.Page:
+			out = append(out, wire.Header{Name: h.Name, Value: "text/html"})
+		case profile.Redfish:
+			out = append(out, h)
+		}
+		set = true
+	}
+	if !set && f != profile.Empty {
+		ct := "application/json"
+		if f == profile.Page {
+			ct = "text/html"
+		}
+		out = append(out, wire.Header{Name: "Content-Type", Value: ct})
+	}
+	return out
+}
+
+// Dated is head with its Date at, in RFC 7231 form, where the head has one; at the end where it has none.
+func Dated(head []wire.Header, at time.Time) []wire.Header {
+	date := at.UTC().Format(http.TimeFormat)
+	out := slices.Clone(head)
+	found := false
+	for i, h := range out {
+		if strings.EqualFold(h.Name, "Date") {
+			out[i] = wire.Header{Name: h.Name, Value: date}
+			found = true
+		}
+	}
+	if !found {
+		out = append(out, wire.Header{Name: "Date", Value: date})
+	}
+	return out
+}
+
+// Taken logs r, marked with its fault, as answered with status by a fault in this controller's place, 0 for a request
+// the client got no answer to. Nothing else of the controller sees it.
+func (s *Sim) Taken(r *Request, status int) {
+	if s.t == nil {
+		return
+	}
+	s.t.finish(s.t.arrive(r, presented(r.Header).kind), status, false)
+}
+
+// Failure is the error answer at status to path, in the error form of the controller that answers path: this one's,
+// or for a path a relay owns, that relayed controller's.
+func (s *Sim) Failure(path string, status int) Answer {
+	snap := s.m.View()
+	if rl := s.relayOf(path); rl != nil {
+		return rl.Failure(path, status, snap)
+	}
+	return Answer{Status: status, Header: Dated(s.errorHead(), snap.Now()), Body: errorBody(s.errs, "GeneralError")}
+}
+
+// Expire ends the session r's token names, as its idle timeout would, when a token alone is what r presents.
+func (s *Sim) Expire(r *Request) {
+	c := presented(r.Header)
+	if s.t == nil || c.tokens != 1 || c.authorizations != 0 || len(c.token) > maxCredential {
+		return
+	}
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	if sess, ok := s.t.byKey[sha256.Sum256([]byte(c.token))]; ok {
+		s.t.remove(sess)
+	}
+}
+
+// Sessions is how many sessions the table holds live now, those past their timeout expired first.
+func (s *Sim) Sessions() int {
+	if s.t == nil {
+		return 0
+	}
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	s.t.expire(s.t.now())
+	return len(s.t.live)
+}
+
+// Log is the request log, oldest first: the requests answered, in the order they arrived.
+func (s *Sim) Log() []LogEntry {
+	if s.t == nil {
+		return nil
+	}
+	return s.t.entries()
+}
+
+// Dropped is how many entries the request log gave way to newer ones, so holds no longer.
+func (s *Sim) Dropped() int {
+	if s.t == nil {
+		return 0
+	}
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	return s.t.dropped
+}
+
+var errNoSessions = errors.New("controller: keeps no sessions")
+
+// SetTimeout overrides this unit's session idle timeout, for sessions live and to come.
+func (s *Sim) SetTimeout(d time.Duration) error {
+	if s.t == nil {
+		return errNoSessions
+	}
+	return s.t.setTimeout(d)
+}

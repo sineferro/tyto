@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package machinetest
+
+import (
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/machine"
+)
+
+var _ machine.Machine = (*Machine)(nil)
+
+// Script answers one command, given the state it arrives to, and lists what it changes. Only an applied
+// command may change anything.
+type Script func(c machine.Command, s machine.Instant) (machine.Result, []machine.Change)
+
+// Machine is a scripted machine: it records every command, answers each by its script, and publishes what the
+// script changed as one batch. Without a script every command is invalid. Safe for concurrent use; a script
+// must not call back into its machine.
+type Machine struct {
+	clk      clock.Clock
+	mu       sync.Mutex
+	script   Script
+	state    map[machine.Key]machine.Value // replaced, never changed, so a view may share it
+	seq      uint64
+	batches  []machine.Batch
+	commands []machine.Command
+	more     chan struct{}
+	forgot   uint64 // the last sequence number dropped from batches
+	stopped  bool
+}
+
+// New returns a machine on clk holding state.
+func New(clk clock.Clock, state map[machine.Key]machine.Value) *Machine {
+	m := &Machine{clk: clk, state: map[machine.Key]machine.Value{}, more: make(chan struct{})}
+	maps.Copy(m.state, state)
+	return m
+}
+
+// Script sets how the machine answers commands from now on.
+func (m *Machine) Script(s Script) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.script = s
+}
+
+// Commands lists every command Do received, in order.
+func (m *Machine) Commands() []machine.Command {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]machine.Command, len(m.commands))
+	for i, c := range m.commands {
+		out[i] = copyCommand(c)
+	}
+	return out
+}
+
+// copyCommand copies the slices and maps an act holds, so neither its caller nor a reader of the record can
+// change the other's.
+func copyCommand(c machine.Command) machine.Command {
+	switch a := c.Act.(type) {
+	case machine.BootOrder:
+		a.Entries = slices.Clone(a.Entries)
+		c.Act = a
+	case machine.Stage:
+		a.Settings = maps.Clone(a.Settings)
+		c.Act = a
+	case machine.Boot:
+		a.Order = slices.Clone(a.Order)
+		c.Act = a
+	}
+	return c
+}
+
+// Publish applies changes as one batch caused by cause, as a scheduled transition or another writer would.
+// No changes publish nothing.
+func (m *Machine) Publish(cause machine.Command, changes ...machine.Change) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.publish(copyCommand(cause), changes)
+}
+
+func (m *Machine) publish(cause machine.Command, changes []machine.Change) {
+	if len(changes) == 0 || m.stopped {
+		return
+	}
+	state := maps.Clone(m.state)
+	b := machine.Batch{Cause: cause, At: m.clk.Now()}
+	for _, c := range changes {
+		m.seq++
+		b.Events = append(b.Events, machine.Event{Seq: m.seq, Change: c})
+		if c.Gone {
+			delete(state, c.Key)
+		} else {
+			state[c.Key] = c.Value
+		}
+	}
+	m.state = state
+	m.batches = append(m.batches, b)
+	close(m.more)
+	m.more = make(chan struct{})
+}
+
+func (m *Machine) View() machine.Instant {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.now()
+}
+
+func (m *Machine) now() view { return view{now: m.clk.Now(), seq: m.seq, state: m.state} }
+
+func (m *Machine) Do(c machine.Command) machine.Result {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.commands = append(m.commands, copyCommand(c))
+	if m.script == nil || m.stopped {
+		return machine.Result{Outcome: machine.Invalid}
+	}
+	res, changes := m.script(c, m.now())
+	if res.Outcome != machine.Applied && len(changes) > 0 {
+		panic("machinetest: the script changed state for a command it did not apply")
+	}
+	m.publish(copyCommand(c), changes)
+	return res
+}
+
+// Forget drops every batch that ends at or before seq, as a machine that keeps only recent history does.
+func (m *Machine) Forget(seq uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := 0
+	for i < len(m.batches) && last(m.batches[i]) <= seq {
+		m.forgot = last(m.batches[i])
+		i++
+	}
+	m.batches = m.batches[i:]
+}
+
+// Stop stops the machine's writer: every later command is invalid, nothing more is published, and every
+// channel Events handed out is closed.
+func (m *Machine) Stop() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.stopped {
+		m.stopped = true
+		close(m.more)
+	}
+}
+
+func last(b machine.Batch) uint64 { return b.Events[len(b.Events)-1].Seq }
+
+func (m *Machine) Events(after uint64) ([]machine.Batch, <-chan struct{}, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i, _ := slices.BinarySearchFunc(m.batches, after, func(b machine.Batch, seq uint64) int {
+		if last(b) <= seq {
+			return -1
+		}
+		return 1
+	})
+	out := slices.Clone(m.batches[i:])
+	for j := range out {
+		out[j].Cause = copyCommand(out[j].Cause)
+		out[j].Events = slices.Clone(out[j].Events)
+	}
+	if m.stopped {
+		return out, nil, after >= m.forgot
+	}
+	return out, m.more, after >= m.forgot
+}
+
+type view struct {
+	now   time.Time
+	seq   uint64
+	state map[machine.Key]machine.Value
+}
+
+func (s view) Now() time.Time { return s.now }
+func (s view) Seq() uint64    { return s.seq }
+
+func (s view) Value(key machine.Key) (machine.Value, bool) {
+	v, ok := s.state[key]
+	return v, ok
+}

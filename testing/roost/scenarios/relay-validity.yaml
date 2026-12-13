@@ -1,0 +1,73 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relay, divergences, host-off]
+roles: [system]
+with:
+  computer: host
+  sensor: /redfish/v1/Chassis/1/Sensors/CPU_1
+  divergence: /redfish/v1/Systems/1
+steps:
+  - operator: {act: pins-set, body: {controller: bmc, path: "{sensor}", pointer: /Reading, value: 77.5}}
+  - operator: {act: clock-advance, body: {by: 90s}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect:
+        at:
+          /runValidity/mode/run: L0
+          /runValidity/pins/0/path: "{sensor}"
+          /runValidity/unvalidated: {equal: []}
+          /runValidity/unknown: 0
+          /runValidity/uncalibrated/0/controller: bmc
+          /runValidity/uncalibrated/0/values: {has: session cap}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/fixtures/0/controller: bmc, /runValidity/fixtures/0/level: L1,
+        /runValidity/fixtures/1/controller: satellite, /runValidity/fixtures/1/level: L1}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/divergences: {equal: [{kind: dv-1, where: "{divergence}", what: a stated difference,
+        from: provisional}]}}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/source: {has: {controller: bmc, name: "etag form", value: "16 digits", from: manual}}}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/source: {has: {controller: bmc, name: "host POST sequence", from: provisional,
+        value: "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each"}}}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/source: {has: {controller: bmc, name: "not-found form", from: provisional,
+        value: "redfish"}}}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/source: {has: {controller: bmc, name: "write applied", value: "204 ", from: provisional}}}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/source: {has: {controller: satellite, name: "relay date skew", value: "3s", from: manual}}}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/source: {has: {controller: satellite, name: "relayed error envelope", from: manual,
+        value: "direct"}}}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/source: {has: {controller: satellite, name: "relay not-ready form", from: manual,
+        value: "503"}}}}
+  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 10, every: 1s}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/unvalidated: {equal: [{controller: node, key: "bmc L1, satellite L1",
+        why: no capture was taken in this combination}]}}}
+  - operator: {act: pins-clear, body: {controller: bmc, path: "{sensor}", pointer: /Reading}}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/runValidity/pins: {equal: []}}}}

@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package generate
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/ingest/answerer"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/signal"
+	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/profile"
+)
+
+// errHost is a host whose boot states the machine does not hold for its boot progress.
+var errHost = errors.New("generate: a host states a boot state its machine does not hold")
+
+// The host every computer with a boot progress runs where the platform states none of its own: two POST states held a
+// second each, then boot complete, and an OS that honours a graceful request after a second.
+const (
+	bootComplete   = "SystemHardwareInitializationComplete"
+	postStep       = time.Second
+	osShutdown     = time.Second
+	powerDelay     = 2 * time.Second // to power on or off
+	controllerBoot = 30 * time.Second
+)
+
+// postStates are the default POST states.
+var postStates = []string{"PrimaryProcessorInitializationStarted", "MemoryInitializationStarted"}
+
+// Inputs are what a modelled node derives its machine's start from.
+type Inputs struct {
+	Resources []Resource // every captured resource, as the node serves it
+	Platform  *platform.Platform
+	Aliases   profile.Aliases
+	// Dark are the controllers the capture holds no answer of, whose stated rows it cannot bind.
+	Dark []string
+}
+
+// Derived is what a capture and a platform give a node before its machine is built.
+type Derived struct {
+	Binding Binding
+	Values  map[machine.Key]machine.Value // the machine's initial state, as the capture holds it
+	Systems map[string]string             // the computer each system resource stands for, by its path
+	Hosts   map[string]machine.Host
+	Delays  map[string]machine.Delays
+	// Rows say where the host's timings, the reports' phase and the host-off readings came from, and which stated
+	// files a dark controller's set had skipped.
+	Rows []profile.Sourced
+	// Boot says where the BMC's boot time came from; it follows the rows of the start the node settles.
+	Boot profile.Sourced
+}
+
+// Derive is the binding of in's capture, the values its machine starts at, and the hosts and defaults it runs on.
+func Derive(in Inputs) (Derived, error) {
+	pl := in.Platform
+	held := map[string]bool{}
+	for _, r := range in.Resources {
+		held[r.Path] = true
+	}
+	// A dark controller whose rows name a resource the capture holds is not dark but told apart from no other, and its
+	// rows stay, for the binding to refuse.
+	heldBy := func(rows []platform.StatedRow) bool {
+		return slices.ContainsFunc(rows, func(r platform.StatedRow) bool {
+			path, _, _ := strings.Cut(r.At, "#")
+			return held[path]
+		})
+	}
+	var stated []platform.StatedRow
+	var skipped []profile.Sourced
+	for _, id := range slices.Sorted(maps.Keys(pl.Sets)) {
+		set := pl.Sets[id]
+		if !slices.Contains(in.Dark, id) || len(set.Stated) == 0 || heldBy(set.Stated) {
+			stated = append(stated, set.Stated...)
+			continue
+		}
+		skipped = append(skipped, profile.Sourced{Name: "stated rows skipped",
+			Value: "controllers/" + set.ID + ".yaml", From: profile.Capture, Controller: id})
+	}
+	stated = append(stated, progressRows(in.Resources, pl, stated)...)
+	b, err := Generate(in.Resources, stated, in.Aliases)
+	if err != nil {
+		return Derived{}, err
+	}
+	b, initial, err := b.Initial(&pl.Hardware, pl.Bundle.Components)
+	if err != nil {
+		return Derived{}, err
+	}
+	d := Derived{Binding: b, Values: map[machine.Key]machine.Value{}, Systems: map[string]string{},
+		Hosts: map[string]machine.Host{}, Delays: map[string]machine.Delays{}}
+	for k, v := range initial {
+		d.Values[k] = machine.Value{Text: v, Validity: machine.Valid}
+	}
+	computer := pl.Hardware.Wiring[string(answerer.BMC)].Power
+	gated, err := hostOff(pl.Hardware.Signals, computer)
+	if err != nil {
+		return Derived{}, err
+	}
+	for c := range pl.Hardware.Computers {
+		if !slices.Contains(pl.Hardware.Statechart[c].Regions, machine.BootProgress) {
+			continue
+		}
+		h := hostOf(pl.Hardware.Hosts[c])
+		for _, s := range slices.Concat(h.Post, []machine.Step{{State: h.Complete}}) {
+			if controller.Own(machine.Region(c, machine.BootProgress), s.State) != nil {
+				return Derived{}, errHost
+			}
+		}
+		d.Hosts[c] = h
+		power := orElse(pl.Hardware.Hosts[c].PowerTime, powerDelay)
+		d.Delays[c] = machine.Delays{On: power, Off: power}
+	}
+	for _, r := range b.Rows {
+		sys, ok := strings.CutPrefix(r.Path, "/redfish/v1/Systems/")
+		k, _ := r.Source.Key()
+		_, owned := pl.Hardware.Computers[k.Owner()]
+		if power := k.Class() == machine.RegionKey && k.Name() == machine.PowerRegion; ok && power && owned && sys != "" &&
+			!strings.Contains(sys, "/") {
+			d.Systems[r.Path] = k.Owner()
+		}
+	}
+	d.Rows = append(rowsOf(pl, computer, d.Hosts, len(b.Entries()) > 0, gated), skipped...)
+	boot := BootTime(&pl.Hardware, string(answerer.BMC))
+	d.Boot = profile.Sourced{Name: "controller boot", Value: boot.String(), From: profile.Provisional}
+	if pl.Hardware.Wiring[string(answerer.BMC)].Boot != nil {
+		d.Boot.From = profile.Manual
+	}
+	return d, nil
+}
+
+// orElse is the duration a platform states, or the default where it states none.
+func orElse(stated *time.Duration, def time.Duration) time.Duration {
+	if stated == nil {
+		return def
+	}
+	return *stated
+}
+
+// BootTime is how long controller id boots after its reset, as the platform states it or by default.
+func BootTime(hw *platform.Hardware, id string) time.Duration {
+	return orElse(hw.Wiring[id].Boot, controllerBoot)
+}
+
+// hostOf is the host a computer runs as stated, the defaults where it states nothing.
+func hostOf(stated platform.Host) machine.Host {
+	complete := cmp.Or(stated.Complete, bootComplete)
+	h := machine.Host{Complete: complete, OS: machine.OSHonours, Shutdown: orElse(stated.ShutdownTime, osShutdown)}
+	for _, s := range postOf(stated) {
+		if s.State != complete {
+			h.Post = append(h.Post, machine.Step{State: s.State, For: s.For})
+		}
+	}
+	h.Post = append(h.Post, machine.Step{State: complete})
+	return h
+}
+
+// postOf is the POST a host states, else the default one.
+func postOf(stated platform.Host) []platform.PostStep {
+	if len(stated.Post) > 0 {
+		return stated.Post
+	}
+	out := make([]platform.PostStep, len(postStates))
+	for i, s := range postStates {
+		out[i] = platform.PostStep{State: s, For: postStep}
+	}
+	return out
+}
+
+// rowsOf are the rows that say where the host's timings, the reports' phase and the host-off readings of a node came
+// from.
+func rowsOf(pl *platform.Platform, computer string, hosts map[string]machine.Host, reports bool,
+	gated []string) []profile.Sourced {
+	var out []profile.Sourced
+	if len(hosts) > 0 {
+		c := computer
+		if _, ok := hosts[c]; !ok {
+			c = slices.Sorted(maps.Keys(hosts))[0]
+		}
+		stated := pl.Hardware.Hosts[c]
+		from := func(given bool) profile.From {
+			if given {
+				return profile.Manual
+			}
+			return profile.Provisional
+		}
+		out = append(out, profile.Sourced{Name: "host POST sequence", Value: postText(postOf(stated)),
+			From: from(len(stated.Post) > 0)},
+			profile.Sourced{Name: "host OS response", Value: string(machine.OSHonours) + " after " +
+				orElse(stated.ShutdownTime, osShutdown).String(), From: from(stated.ShutdownTime != nil)},
+			profile.Sourced{Name: "host power delay", Value: orElse(stated.PowerTime, powerDelay).String(),
+				From: from(stated.PowerTime != nil)})
+	}
+	if reports {
+		out = append(out, profile.Sourced{Name: "report phase", Value: "each entry refreshes where epoch seconds modulo " +
+			"its interval equal its captured Timestamp's", From: profile.Provisional})
+	}
+	if len(gated) > 0 {
+		out = append(out, profile.Sourced{Name: "host-off readings", Value: strings.Join(gated, ", ") +
+			": the signal graph's values with the host off", From: profile.Provisional})
+	}
+	return out
+}
+
+// postText is a POST as a source row gives it: its states, then boot complete, and how long each is held.
+func postText(post []platform.PostStep) string {
+	var states []string
+	same := true
+	for _, s := range post {
+		states = append(states, s.State)
+		same = same && s.For == post[0].For
+	}
+	if same {
+		return strings.Join(states, ", ") + ", boot complete, " + post[0].For.String() + " each"
+	}
+	for i, s := range post {
+		states[i] += " " + s.For.String()
+	}
+	return strings.Join(states, ", ") + ", boot complete"
+}
+
+// hostOff lists the signals the power of computer, the BMC's, gates: no capture shows their values with the host off.
+func hostOff(signals map[string]platform.Signal, computer string) ([]string, error) {
+	if computer == "" {
+		return nil, nil
+	}
+	defs := map[string]string{}
+	for id, s := range signals {
+		defs[id] = s.From
+	}
+	g, err := signal.Compile(defs)
+	if err != nil {
+		return nil, err
+	}
+	return g.Gated(machine.Region(computer, machine.PowerRegion).String()), nil
+}
+
+// progressPlaces are where a system shows its boot progress, and the region of its computer each place shows.
+var progressPlaces = []struct{ pointer, region string }{{"/BootProgress/LastState", machine.BootProgress},
+	{"/BootProgress/LastStateTime", machine.BootProgressSince}}
+
+// progressRows bind each system's boot progress, at the places its capture shows it, to its computer's: the last
+// state to the computer's boot progress, and when it was reached to the instant the machine stamps. A system is the
+// path of a stated PowerState row whose computer has a boot progress; a place the platform states already is its own.
+func progressRows(rs []Resource, pl *platform.Platform, stated []platform.StatedRow) []platform.StatedRow {
+	bodies := map[string][]byte{}
+	for _, r := range rs {
+		if _, ok := bodies[r.Path]; !ok {
+			bodies[r.Path] = r.Body
+		}
+	}
+	at := map[string]bool{}
+	for _, r := range stated {
+		at[r.At] = true
+	}
+	var out []platform.StatedRow
+	for _, r := range stated {
+		sys, power := strings.CutSuffix(r.At, "#/PowerState")
+		k, _ := machine.ParseKey(r.Source)
+		c, ofComputer := k.Owner(), k.Class() == machine.RegionKey && k.Name() == machine.PowerRegion
+		id, system := strings.CutPrefix(sys, "/redfish/v1/Systems/")
+		if !power || !ofComputer || !system || id == "" || strings.Contains(id, "/") ||
+			!slices.Contains(pl.Hardware.Statechart[c].Regions, machine.BootProgress) {
+			continue
+		}
+		body, ok := bodies[sys]
+		if !ok {
+			continue
+		}
+		for _, p := range progressPlaces {
+			if place := sys + "#" + p.pointer; !at[place] && shows(body, p.pointer) {
+				out = append(out, platform.StatedRow{At: place, Stated: true, Source: machine.Region(c, p.region).String()})
+				at[place] = true
+			}
+		}
+	}
+	return out
+}
+
+func shows(body []byte, pointer string) bool {
+	var v any
+	if json.Unmarshal(body, &v) != nil {
+		return false
+	}
+	for _, seg := range strings.Split(pointer, "/")[1:] {
+		o, ok := v.(map[string]any)
+		if !ok {
+			return false
+		}
+		v = o[seg]
+	}
+	_, ok := v.(string)
+	return ok
+}

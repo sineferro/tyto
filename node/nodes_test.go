@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package node
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/ingest/answerer"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/machinetest"
+	"github.com/sineferro/tyto/testing/fixtures"
+)
+
+func TestNodeAddresses(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		addr string
+		i    int
+		want string
+		ok   bool
+	}{
+		{"127.0.0.1:8443", 1, "127.0.0.1:8443", true},
+		{"127.0.0.1:8443", 3, "127.0.0.1:8445", true},
+		{":8443", 2, ":8444", true},
+		{"[::1]:9443", 2, "[::1]:9444", true},
+		{"127.0.0.1:0", 5, "127.0.0.1:0", true},
+		{"unix:/run/a.sock", 1, "unix:/run/a.sock", true},
+		{"unix:/run/a.sock", 2, "unix:/run/a.sock.2", true},
+		{"127.0.0.1:65535", 1, "127.0.0.1:65535", true},
+		{"127.0.0.1:65535", 2, "", false},
+		{"127.0.0.1:https", 2, "", false},
+		{"no-port", 2, "", false},
+	} {
+		got, err := nth(c.addr, c.i)
+		if got != c.want || (err == nil) != c.ok {
+			t.Errorf("nth(%q, %d) = %q, %v; want %q, ok %v", c.addr, c.i, got, err, c.want, c.ok)
+		}
+	}
+}
+
+// Both relays of a replay answer from the capture, and neither is supervised: the node lists no relayed controller of a
+// replay to reset or revive, the BMC alone.
+func TestPairReplay(t *testing.T) {
+	t.Parallel()
+	m := pairOf(t)
+	r := replayMachine(t, m, fixtures.CrawlDir)
+	marks := marksOf(m.Families(t), r.store)
+	for id, p := range map[answerer.ID]string{nearID: nearPath, farID: farPath} {
+		got := r.fetch(t, "GET", p)
+		if got.Status != 200 {
+			t.Errorf("GET %s = %d, want 200", p, got.Status)
+		}
+		answeredBy(t, marks, "GET "+p, got, id)
+	}
+	r.n.mu.Lock()
+	listed := slices.Sorted(maps.Keys(r.n.life.controllers()))
+	r.n.mu.Unlock()
+	if !slices.Equal(listed, []string{"bmc"}) {
+		t.Errorf("the replay lists the controllers %v, want the BMC alone", listed)
+	}
+}
+
+// A panic in one relay halts its reports alone: those of the other relay refresh on.
+func TestCrashHaltsItsOwnReports(t *testing.T) {
+	t.Parallel()
+	clk := clock.NewDriven(epoch)
+	ok := func(text string) machine.Value { return machine.Value{Text: text, Validity: machine.Valid} }
+	a, b := machine.Quantity("near.q"), machine.Quantity("far.q")
+	mach := machinetest.New(clk, map[machine.Key]machine.Value{a: ok("0"), b: ok("0")})
+	reports := func(id, of string) *controller.Reports {
+		rep, err := controller.NewReports(mach, clk, []controller.Entry{{ID: id, Of: of, Every: time.Second, Captured: epoch}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	near := &relay{id: nearID, rep: reports("n", "near.q")}
+	far := &relay{id: farID, rep: reports("f", "far.q")}
+	n := &Node{clk: clock.NewScaled(clk), life: &life{relays: map[answerer.ID]*relay{nearID: near, farID: far}}}
+	near.n, far.n = n, n
+	near.crashed(nil)
+	for i := 1; i <= 3; i++ {
+		clk.Advance(time.Second)
+		mach.Publish(machine.Command{}, machine.Change{Key: a, Value: ok(fmt.Sprint(i))},
+			machine.Change{Key: b, Value: ok(fmt.Sprint(i))})
+	}
+	clk.Advance(time.Second)
+	if v, _, _ := near.rep.Read("n"); v.Text != "0" {
+		t.Errorf("the crashed relay's entry reads %q, want it held at 0", v.Text)
+	}
+	if v, _, _ := far.rep.Read("f"); v.Text != "3" {
+		t.Errorf("the other relay's entry reads %q, want it refreshed to 3", v.Text)
+	}
+	if far.down || !near.down {
+		t.Errorf("down: near %v, far %v; want near alone", near.down, far.down)
+	}
+}

@@ -1,0 +1,45 @@
+apiVersion: tyto/v1
+kind: Family
+baseline: dmtf
+fingerprint:
+  controllers:
+    bmc: {etag: 16, pragma: false}
+    satellite: {etag: 10, pragma: true, nameContains: Board_}
+roles:
+  system: /redfish/v1/Systems/1
+  manager: /redfish/v1/Managers/1
+  chassis: /redfish/v1/Chassis/1
+  bmcimage: /redfish/v1/UpdateService/FirmwareInventory/BMC
+  satmgr: /redfish/v1/Managers/Board_0
+key:
+  image:
+    role: bmcimage
+    pointer: /Version
+    pattern: '^RLY-(?P<line>[A-Z]+)-(?P<channel>[A-Z]{3})-(?P<version>L[0-9]+)\.img$'
+  model: {role: system, pointer: /Model}
+  board: {role: chassis, pointer: /Model}
+  relays: {satellite: {role: satmgr, pointer: /FirmwareVersion, pattern: '^SAT-(?P<version>L[0-9]+)$'}}
+defaults:
+  bodies:
+    unreadNull: {value: true, from: manual}
+    etag: {value: {digits: 16}, from: manual}
+  relays:
+    satellite:
+      skew: {value: 3s, from: manual}
+      errors:
+        envelope: {value: direct, from: manual}
+        code: {value: Base.1.6.2., from: manual}
+        messageId: {value: Base.1.6.2., from: manual}
+        notAllowedMessageId: {value: GeneralError, from: manual}
+        notFound: {value: redfish, from: manual}
+      notReady:
+        value: '{"error":{"code":"Base.1.0.ServiceTemporarilyUnavailable","message":"The relay is not ready.","@Message.ExtendedInfo":[{"MessageId":"Base.1.0.ServiceTemporarilyUnavailable"}]}}'
+        from: manual
+      bodies:
+        etag: {value: {digits: 10}, from: manual}
+  writes:
+    precondition: {value: {status: 412, form: redfish, messageId: PreconditionFailed}, from: manual}
+images:
+  - line: ALPHA
+    channel: STD
+    version: L1

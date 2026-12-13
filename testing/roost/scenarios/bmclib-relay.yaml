@@ -1,0 +1,23 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relay, host-off, reset]
+roles: [system]
+steps:
+  - {client: {name: bmclib, auth: basic, args: [power, get], expect: {exit: nonzero}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", save: [{name: name, at: /Name}]}
+  - {client: {name: bmclib, auth: basic, data: {system: "{$name}"}, args: [power, get],
+       expect: {exit: 0, at: {/state: "On"}}}}
+  - session:
+      login: admin
+      requests:
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceOff}, expect: {outcome: ok}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 60, every: 1s}
+  - {client: {name: bmclib, auth: basic, data: {system: "{$name}"}, args: [power, set, "on"],
+       expect: {exit: nonzero, status: 503}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/PowerState: "Off"}}}

@@ -1,0 +1,405 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package machine
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"math"
+	"slices"
+	"strconv"
+	"time"
+	"unicode/utf8"
+
+	"github.com/sineferro/tyto/internal/jsonwalk"
+	"github.com/sineferro/tyto/platform"
+)
+
+// The deepest nesting a snapshot may have: the object, its state, and one entry.
+const maxDepth = 3
+
+// snapshotFormat is the format Save writes and the only one Restore reads.
+const snapshotFormat = 2
+
+type snap struct {
+	Format    int               `json:"format"`
+	SKU       string            `json:"sku"`
+	Seed      uint64            `json:"seed"`
+	Now       time.Time         `json:"now"`
+	State     map[Key]snapValue `json:"state"`
+	Scheduled []snapDue         `json:"scheduled"`
+}
+
+type snapValue struct {
+	Text     string   `json:"text"`
+	Validity Validity `json:"validity"`
+}
+
+type snapDue struct {
+	Due    time.Time `json:"due"`
+	Target string    `json:"target"`
+	Event  string    `json:"event"`
+}
+
+func (m *Core) encode(now time.Time) ([]byte, error) {
+	s := snap{Format: snapshotFormat, SKU: m.id, Seed: m.seed, Now: now.UTC(), State: map[Key]snapValue{}, Scheduled: []snapDue{}}
+	for k, v := range m.head.vals {
+		s.State[k] = snapValue(v)
+	}
+	for _, p := range m.sched {
+		s.Scheduled = append(s.Scheduled, snapDue{p.Due.UTC(), p.Target, p.Event})
+	}
+	return json.Marshal(s)
+}
+
+// Image is a snapshot read and checked, with each signal's validity taken again as install leaves it. Install it once.
+type Image struct {
+	seed  uint64
+	now   time.Time
+	vals  map[Key]Value
+	sched []pending
+}
+
+// Holds says whether the image holds k.
+func (img *Image) Holds(k Key) bool {
+	_, ok := img.vals[k]
+	return ok
+}
+
+// Prepare reads and checks a snapshot, changing nothing and publishing nothing. A snapshot may hold a signal's
+// validity its part's state does not allow, so the image holds each taken again.
+func (m *Core) Prepare(r io.Reader) (*Image, error) {
+	img, err := m.read(r)
+	if err != nil {
+		return nil, err
+	}
+	tx := &txn{base: &view{vals: img.vals}, over: map[Key]cell{}}
+	m.revalidate(tx)
+	for k, c := range tx.over {
+		img.vals[k] = c.v
+	}
+	return img, nil
+}
+
+// Install makes img the machine's state, as one batch. with, if given, runs between the same commands, so that what it
+// puts back of the hooks is of the same instant; no hook is told of the batch. It fails only when the machine is stopped.
+func (m *Core) Install(img *Image, with func()) error {
+	if !m.submit(func() {
+		m.install(img)
+		if with != nil {
+			with()
+		}
+	}) {
+		return ErrStopped
+	}
+	return nil
+}
+
+// install makes img the machine's state.
+func (m *Core) install(img *Image) {
+	now := m.clk.Now()
+	old := m.head
+	keys := slices.Collect(maps.Keys(img.vals))
+	for k := range old.vals {
+		if _, ok := img.vals[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	var events []Event
+	seq := old.seq
+	for _, k := range keys {
+		was, had := old.vals[k]
+		v, has := img.vals[k]
+		if had == has && was == v {
+			continue
+		}
+		seq++
+		events = append(events, Event{Seq: seq, Change: Change{Key: k, Value: v, Gone: !has}})
+	}
+	if events != nil {
+		m.publish(Batch{Cause: Command{From: Source{Kind: Operator}}, At: now, Events: events},
+			&view{seq: seq, vals: img.vals})
+	}
+	sched := make([]pending, len(img.sched))
+	for i, p := range img.sched {
+		sched[i] = pending{Due: now.Add(p.Due.Sub(img.now)), Target: p.Target, Event: p.Event}
+	}
+	m.seed = img.seed
+	m.reschedule(sched)
+}
+
+// read takes a snapshot off r within the limits and checks everything about it that does not depend on the
+// machine's present state. Every refusal is one of the package's errors and quotes nothing of the input.
+func (m *Core) read(r io.Reader) (*Image, error) {
+	data, err := io.ReadAll(io.LimitReader(r, int64(maxSnapshot)+1))
+	switch {
+	case err != nil:
+		return nil, ErrSnapshot
+	case len(data) > maxSnapshot:
+		return nil, ErrTooLarge
+	case !utf8.Valid(data):
+		return nil, ErrSnapshot
+	}
+	limit := min(maxEntries, len(m.pl.held)+(3+2*maxSettings+maxMedia)*len(m.hw.Computers)+maxQuantities)
+	w := walker{w: jsonwalk.New(data), limit: limit}
+	err = w.top()
+	if err == nil {
+		err = w.w.End()
+	}
+	switch {
+	case w.format != "" && w.format != strconv.Itoa(snapshotFormat):
+		return nil, ErrFormat
+	case errors.Is(err, jsonwalk.ErrBound):
+		return nil, ErrTooLarge
+	case err != nil:
+		return nil, ErrSnapshot
+	case w.format == "":
+		return nil, ErrFormat
+	case w.bad || w.sku == nil || w.seed == nil || w.now == nil || w.sched == nil:
+		return nil, ErrSnapshot
+	case *w.sku != m.id:
+		return nil, ErrPlatform
+	}
+	ends := make(map[string]string, len(w.sched))
+	flashes := map[string]bool{}
+	var host []pending
+	for _, d := range w.sched {
+		_, computer := m.hw.Computers[d.Target]
+		_, part := m.hw.Components[d.Target]
+		_, twice := ends[d.Target]
+		rem := d.Due.Sub(*w.now)
+		switch {
+		case rem <= 0 || rem == math.MaxInt64:
+			return nil, ErrSnapshot
+		case d.Event == evApplyDone:
+			if !part || flashes[d.Target] || rem > platform.MaxApply {
+				return nil, ErrSnapshot
+			}
+			flashes[d.Target] = true
+		case !computer:
+			return nil, ErrSnapshot
+		case d.Event == evProgress || d.Event == evShutdown || d.Event == evRestart:
+			host = append(host, d)
+		case twice || !slices.Contains(requestWords, d.Event):
+			return nil, ErrSnapshot
+		default:
+			ends[d.Target] = d.Event
+		}
+	}
+	if !m.check(w.vals, ends) || !m.steady(w.vals, ends, host) || !m.flashing(w.vals, flashes) {
+		return nil, ErrSnapshot
+	}
+	return &Image{seed: *w.seed, now: *w.now, vals: w.vals, sched: w.sched}, nil
+}
+
+// walker reads a snapshot in one pass, building what it holds. A member that is out of place or of the wrong kind
+// marks the snapshot bad and is skipped, since the format may yet show it to be another version's; whatever
+// breaks the limits or the grammar stops the walk at once. It bounds a text as decoded, which jsonwalk, which
+// bounds as written, is given room for: a decoded byte is at most six as written.
+type walker struct {
+	w       *jsonwalk.Walk
+	limit   int    // state entries and transitions together
+	format  string // the format member's number, "?" when it is not one, "" when there is none
+	bad     bool
+	entries int
+	qs      int
+
+	sku   *string
+	seed  *uint64
+	now   *time.Time
+	vals  map[Key]Value
+	sched []pending
+}
+
+var tops = []string{"format", "sku", "seed", "now", "state", "scheduled"}
+
+func (w *walker) text() (string, error) {
+	s, err := w.w.Text(6*maxText + 2)
+	if err == nil && len(s) > maxText {
+		err = jsonwalk.ErrBound
+	}
+	return s, err
+}
+
+func (w *walker) number() (string, error) { return w.w.Number(maxText) }
+
+func (w *walker) members(each func(k string) error) error {
+	return w.w.Members(6*maxText+2, func(k string) error {
+		if len(k) > maxText {
+			return jsonwalk.ErrBound
+		}
+		return each(k)
+	})
+}
+
+func (w *walker) elements(each func() error) error { return w.w.Elements(math.MaxInt, each) }
+
+// skip walks the value next, at depth when it opens an object or list.
+func (w *walker) skip(depth int) error {
+	switch kind := w.w.Kind(); {
+	case kind == '"':
+		_, err := w.text()
+		return err
+	case kind != '{' && kind != '[':
+		_, err := w.w.Raw(maxText)
+		return err
+	case depth > maxDepth:
+		return jsonwalk.ErrShape
+	case kind == '[':
+		return w.elements(func() error { return w.skip(depth + 1) })
+	}
+	return w.members(func(string) error { return w.skip(depth + 1) })
+}
+
+// misplaced marks the snapshot bad and skips the value next.
+func (w *walker) misplaced(depth int) error {
+	w.bad = true
+	return w.skip(depth)
+}
+
+func (w *walker) count() error {
+	if w.entries++; w.entries > w.limit {
+		return jsonwalk.ErrBound
+	}
+	return nil
+}
+
+func (w *walker) top() error {
+	seen := map[string]bool{}
+	return w.members(func(k string) error {
+		if seen[k] {
+			return jsonwalk.ErrShape
+		}
+		if slices.Contains(tops, k) {
+			seen[k] = true
+		}
+		kind := w.w.Kind()
+		switch {
+		case k == "format":
+			switch kind {
+			case '0':
+				n, err := w.number()
+				if err == nil {
+					w.format = n
+				}
+				return err
+			case '{', '[':
+				w.format = "?"
+				return w.skip(2)
+			}
+			err := w.skip(2)
+			if err == nil {
+				w.format = "?"
+			}
+			return err
+		case k == "sku" && kind == '"':
+			s, err := w.text()
+			if err != nil {
+				return err
+			}
+			w.sku = &s
+			return nil
+		case k == "seed" && kind == '0':
+			n, err := w.number()
+			if err != nil {
+				return err
+			}
+			u, err := strconv.ParseUint(n, 10, 64)
+			if err != nil {
+				w.bad = true
+				return nil
+			}
+			w.seed = &u
+			return nil
+		case k == "now" && kind == '"':
+			s, err := w.text()
+			if err != nil {
+				return err
+			}
+			var at time.Time
+			if at.UnmarshalText([]byte(s)) != nil {
+				w.bad = true
+				return nil
+			}
+			w.now = &at
+			return nil
+		case k == "state" && kind == '{':
+			w.vals = map[Key]Value{}
+			return w.members(w.entry)
+		case k == "scheduled" && kind == '[':
+			w.sched = []pending{}
+			return w.elements(w.transition)
+		}
+		return w.misplaced(2)
+	})
+}
+
+// fields walks an object of string members, and returns the named ones; each may be there once.
+func (w *walker) fields(names ...string) (map[string]string, error) {
+	got := make(map[string]string, len(names))
+	err := w.members(func(k string) error {
+		_, dup := got[k]
+		switch {
+		case dup:
+			return jsonwalk.ErrShape
+		case w.w.Kind() != '"' || !slices.Contains(names, k):
+			return w.misplaced(4)
+		}
+		s, err := w.text()
+		got[k] = s
+		return err
+	})
+	return got, err
+}
+
+func (w *walker) entry(k string) error {
+	if err := w.count(); err != nil {
+		return err
+	}
+	// Restore's check refuses any key the machine does not hold, which no text outside the grammar is.
+	key := Key(k)
+	if key.Class() == QuantityKey {
+		if w.qs++; w.qs > maxQuantities {
+			return jsonwalk.ErrBound
+		}
+	}
+	if w.w.Kind() != '{' {
+		return w.misplaced(3)
+	}
+	f, err := w.fields("text", "validity")
+	if err != nil || w.bad {
+		return err
+	}
+	if _, dup := w.vals[key]; dup {
+		return jsonwalk.ErrShape
+	}
+	if len(f) != 2 {
+		w.bad = true
+		return nil
+	}
+	w.vals[key] = Value{Text: f["text"], Validity: Validity(f["validity"])}
+	return nil
+}
+
+func (w *walker) transition() error {
+	if err := w.count(); err != nil {
+		return err
+	}
+	if w.w.Kind() != '{' {
+		return w.misplaced(3)
+	}
+	f, err := w.fields("due", "target", "event")
+	if err != nil || w.bad {
+		return err
+	}
+	var at time.Time
+	if len(f) != 3 || at.UnmarshalText([]byte(f["due"])) != nil {
+		w.bad = true
+		return nil
+	}
+	w.sched = append(w.sched, pending{Due: at, Target: f["target"], Event: f["event"]})
+	return nil
+}

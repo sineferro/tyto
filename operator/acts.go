@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package operator
+
+import (
+	"context"
+	"net/http"
+	"reflect"
+	"sync"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/sineferro/tyto/machine"
+)
+
+// Call is an operator's call on a controller, made outside every request.
+type Call string
+
+const (
+	CallReset          Call = "reset"
+	CallFactoryDefault Call = "factory-default"
+	CallLockdown       Call = "lockdown"
+	CallUnlock         Call = "unlock"
+)
+
+// maxDelay is the longest an OS may be told to delay its answer.
+const maxDelay = 24 * time.Hour
+
+// The bodies of the acts: each member is a string that is not empty, and every one the act names is required.
+type (
+	computerBody struct {
+		Computer string `json:"computer" minLength:"1"`
+	}
+	feedBody struct {
+		Feed string `json:"feed" minLength:"1"`
+	}
+	componentBody struct {
+		Component string `json:"component" minLength:"1"`
+	}
+	replaceBody struct {
+		Component string `json:"component" minLength:"1"`
+		Serial    string `json:"serial" minLength:"1"`
+	}
+	firmwareBody struct {
+		Component string `json:"component" minLength:"1"`
+		Firmware  string `json:"firmware" minLength:"1"`
+		Slot      string `json:"slot" minLength:"1"`
+		Version   string `json:"version" minLength:"1"`
+	}
+	holdBody struct {
+		Signal string `json:"signal" minLength:"1"`
+		Value  string `json:"value" minLength:"1"`
+	}
+	signalBody struct {
+		Signal string `json:"signal" minLength:"1"`
+	}
+	levelBody struct {
+		Bundle string `json:"bundle" minLength:"1"`
+	}
+	controllerBody struct {
+		Controller string `json:"controller" minLength:"1"`
+	}
+)
+
+// osBody is how an OS is told to answer: honouring or ignoring a request, or delaying it by the delay given.
+type osBody struct {
+	Computer string  `json:"computer"`
+	Response string  `json:"response"`
+	Delay    *string `json:"delay,omitempty"`
+}
+
+type (
+	osPlain struct {
+		Computer string `json:"computer" minLength:"1"`
+		Response string `json:"response"`
+	}
+	osDelays struct {
+		Computer string `json:"computer" minLength:"1"`
+		Response string `json:"response"`
+		Delay    string `json:"delay" minLength:"1"`
+	}
+)
+
+func (osPlain) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+	s.Properties["response"].Enum = words2any([]machine.Response{machine.OSHonours, machine.OSIgnores})
+	return s
+}
+
+func (osDelays) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+	s.Properties["response"].Enum = words2any([]machine.Response{machine.OSDelays})
+	return s
+}
+
+// Schema is a one-of by response: a delaying OS is given its delay, and no other is.
+func (osBody) Schema(r huma.Registry) *huma.Schema {
+	plain, delays := r.Schema(reflect.TypeFor[osPlain](), true, ""), r.Schema(reflect.TypeFor[osDelays](), true, "")
+	return &huma.Schema{OneOf: []*huma.Schema{plain, delays}, Discriminator: &huma.Discriminator{
+		PropertyName: "response", Mapping: map[string]string{string(machine.OSHonours): plain.Ref,
+			string(machine.OSIgnores): plain.Ref, string(machine.OSDelays): delays.Ref}}}
+}
+
+// carried is the answer to an act: done, refused as invalid (a 400), or not carried out by the machine (a 409).
+func carried(r machine.Result) error {
+	switch r.Outcome {
+	case machine.Applied:
+		return nil
+	case machine.Invalid:
+		return ErrBody
+	}
+	return ErrConflict
+}
+
+func post(path string) huma.Operation {
+	return huma.Operation{Method: http.MethodPost, Path: path, DefaultStatus: 204}
+}
+
+// act registers a machine act of the body B, when the node has a machine.
+func act[B any](bl *builder, name string, of func(B) machine.Act) {
+	if bl.b.Act == nil {
+		return
+	}
+	add(bl, post("machine/"+name), maxActBytes, func(_ context.Context, in *named[B]) (*ack, error) {
+		return nil, carried(bl.b.Act(of(in.Body)))
+	})
+}
+
+func (bl *builder) acts() {
+	act(bl, "button", func(b computerBody) machine.Act { return machine.Power{Computer: b.Computer, Op: machine.Button} })
+	act(bl, "ac-loss", func(b feedBody) machine.Act { return machine.Feed{Feed: b.Feed} })
+	act(bl, "ac-restore", func(b feedBody) machine.Act { return machine.Feed{Feed: b.Feed, On: true} })
+	act(bl, "ac-cycle", func(b computerBody) machine.Act { return machine.Reset{Target: b.Computer, Class: machine.ACCycle} })
+	act(bl, "reseat", func(b componentBody) machine.Act { return machine.Reseat{Component: b.Component} })
+	act(bl, "replace", func(b replaceBody) machine.Act { return machine.Replace{Component: b.Component, Serial: b.Serial} })
+	act(bl, "firmware", func(b firmwareBody) machine.Act {
+		return machine.WriteSlot{Component: b.Component, Firmware: b.Firmware, Slot: b.Slot, Version: b.Version}
+	})
+	act(bl, "hold", func(b holdBody) machine.Act { return machine.SetSignal{Quantity: b.Signal, Text: b.Value} })
+	act(bl, "release", func(b signalBody) machine.Act { return machine.SetSignal{Quantity: b.Signal} })
+	if bl.b.Act != nil {
+		add(bl, post("machine/os"), maxActBytes, func(_ context.Context, in *named[osBody]) (*ack, error) {
+			var d time.Duration
+			if in.Body.Delay != nil {
+				var err error
+				if d, err = time.ParseDuration(*in.Body.Delay); err != nil || d <= 0 || d > maxDelay {
+					return nil, ErrBody
+				}
+			}
+			return nil, carried(bl.b.Act(machine.OS{Computer: in.Body.Computer, Response: machine.Response(in.Body.Response),
+				Delay: d}))
+		})
+	}
+	if bl.b.Controller != nil {
+		for name, c := range map[string]Call{"reset": CallReset, "factory-default": CallFactoryDefault,
+			"lockdown": CallLockdown, "unlock": CallUnlock} {
+			add(bl, post("controller/"+name), maxActBytes, func(_ context.Context, in *named[controllerBody]) (*ack, error) {
+				return nil, bl.b.Controller(in.Body.Controller, c)
+			})
+		}
+	}
+	if bl.b.Level != nil {
+		add(bl, post("level"), maxActBytes, func(_ context.Context, in *named[levelBody]) (*ack, error) {
+			return nil, bl.b.Level(in.Body.Bundle)
+		})
+	}
+	if bl.b.Snapshot != nil {
+		op := huma.Operation{Method: http.MethodGet, Path: "snapshot", Metadata: map[string]any{"refusals": []int{
+			http.StatusBadRequest}}, Responses: map[string]*huma.Response{"200": {Description: "The node's snapshot",
+			Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{}}}}}}
+		add(bl, op, 0,
+			func(context.Context, *struct{}) (*huma.StreamResponse, error) {
+				s, err := bl.b.Snapshot()
+				if err != nil {
+					return nil, err
+				}
+				return &huma.StreamResponse{Body: func(ctx huma.Context) {
+					ctx.SetHeader("Content-Type", "application/json")
+					_, _ = ctx.BodyWriter().Write(s)
+					_, _ = ctx.BodyWriter().Write([]byte{'\n'})
+				}}, nil
+			})
+	}
+	if bl.b.Restore != nil {
+		if bl.b.RestoreBytes <= 0 {
+			panic("operator: Backend.RestoreBytes is not positive")
+		}
+		var restoring sync.Mutex // one restore body is held at a time
+		op := post("restore")
+		op.SkipValidateBody = true
+		op.RequestBody = &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{
+			"application/json": {Schema: &huma.Schema{}}}}
+		op.Middlewares = huma.Middlewares{func(ctx huma.Context, next func(huma.Context)) {
+			restoring.Lock()
+			defer restoring.Unlock()
+			next(ctx)
+		}}
+		add(bl, op, int64(bl.b.RestoreBytes), func(_ context.Context, in *struct{ RawBody []byte }) (*ack, error) {
+			return nil, bl.b.Restore(in.RawBody)
+		})
+	}
+}

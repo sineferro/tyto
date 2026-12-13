@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package node
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/sineferro/tyto/controller/belief"
+	"github.com/sineferro/tyto/ingest/answerer"
+)
+
+// FuzzReadSnapshot holds the node's snapshot reader to its form: what it takes it reads back the same once written
+// again, and what it refuses it hands back nothing of.
+func FuzzReadSnapshot(f *testing.F) {
+	const durable = `{"store":[{"path":"/redfish/v1/Managers/1/NetworkProtocol","pointer":"/HostName","value":"n"}],` +
+		`"reports":[{"id":"/r#/MetricValues/0/MetricValue","text":"36","validity":"valid","at":"2026-03-04T05:06:07Z"}],` +
+		`"lockdown":true,"accounts":` + oneAccount + `,"nextAccount":2}`
+	for _, s := range []string{
+		`{"format":1,"machine":{"format":1},"controllers":{"bmc":` + durable + `,"satellite":{"store":[],"reports":[],` +
+			`"lockdown":false,"accounts":[],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":` + durable + `,"satellite":{"store":[],"reports":[],` +
+			`"lockdown":false,"accounts":[` + strings.Repeat(`{},`, 20) + `{}],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":` + durable + `,"satellite":{"store":[{"path":"/p","pointer":"/a",` +
+			`"value":{"a":1,"a":2}}],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
+		`{"format":2,"machine":{},"controllers":{"bmc":{},"satellite":{}}}`,
+		`{"machine":{},"controllers":{"bmc":{},"satellite":{}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":{},"satellite":{}},"pins":[]}`,
+		`{"format":1,"format":1,"machine":{},"controllers":{"bmc":{},"satellite":{}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":{},"dpu":{}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":{"store":[{"value":"x"}]},"satellite":{}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":{"reports":[{"at":"not a time"}]},"satellite":{}}}`,
+		`{"format":1,"machine":`, `[]`, ``,
+		`{"format":1,"machine":{},"controllers":{"bmc":{},"satellite":{}},"desync":{"bmc":` + heldState + `}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":{},"satellite":{}},"desync":{"bmc":` + heldState + `,"bmc":{}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":{},"satellite":{}},"desync":{"satellite":` + heldState + `}}`,
+	} {
+		f.Add([]byte(s))
+	}
+	limits := map[string]bounds{"bmc": {store: 4, reports: 4}, "satellite": {store: 4, reports: 4}}
+	believers := map[answerer.ID]*belief.Machine{answerer.BMC: nil}
+	held := map[string]bool{"satellite": true}
+	f.Fuzz(func(t *testing.T, b []byte) {
+		m, ds, states, aside, err := readSnapshot(b, limits, believers, held)
+		if err != nil {
+			if m != nil || ds != nil || states != nil || aside != nil {
+				t.Fatalf("a refused snapshot handed back %q and %+v", m, ds)
+			}
+			return
+		}
+		if len(ds) != len(limits) || !json.Valid(m) || len(states) > len(believers) || states[answerer.BMC] == nil &&
+			len(states) > 0 {
+			t.Fatalf("an accepted snapshot read as %q and %+v", m, ds)
+		}
+		for id, st := range aside {
+			if !held[id] || st == nil {
+				t.Fatalf("an accepted snapshot held %v aside for %s", st, id)
+			}
+		}
+		out := saidAgain(t, m, ds)
+		m2, ds2, _, _, err := readSnapshot(out, limits, believers, held)
+		if err != nil || string(m2) != string(m) || string(saidAgain(t, m2, ds2)) != string(out) {
+			t.Fatalf("an accepted snapshot reads otherwise once written again: %v", err)
+		}
+	})
+}

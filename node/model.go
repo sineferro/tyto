@@ -1,0 +1,487 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package node
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/belief"
+	"github.com/sineferro/tyto/controller/capability"
+	"github.com/sineferro/tyto/ingest/answerer"
+	"github.com/sineferro/tyto/ingest/generate"
+	"github.com/sineferro/tyto/ingest/recorded"
+	"github.com/sineferro/tyto/internal/identity"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/fw"
+	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/profile"
+)
+
+var (
+	errShownTwice = errors.New("node: the binding writes a resource the staged settings show")
+)
+
+// modelRefused is the refusal of a platform that cannot model the capture, for cause.
+func modelRefused(cause error) error { return admission.Refuse(admission.KindModel, cause) }
+
+// model is what a modelled node keeps across its lives: its machine, which is the hardware and outlives every crash
+// of a controller, the binding its controllers write through, and the host whose boot complete opens a gated relay.
+type model struct {
+	m        *machine.Core
+	ids      atomic.Int64                    // the ids of the armed and deferred entries of every controller
+	beliefs  map[answerer.ID]*belief.Machine // the controllers that desync, each over the machine as it believes it
+	b        generate.Binding
+	keysOnce sync.Once
+	keys     map[answerer.ID][]machine.Key // by the controller whose bodies show them
+	pl       *platform.Platform
+	computer string            // the computer the BMC powers; "" for none
+	unset    []profile.Sourced // the regions the node starts at their chart's start, no event or capture having set them
+	host     machine.Host      // the computer the BMC powers, as the machine runs it
+	systems  map[string]string // the computer each system resource stands for, by its path
+	classes  map[controller.Place]controller.WriteRule
+	rows     []profile.Sourced // where the host's timings, the reports' phase and the host-off readings came from
+	bootRow  profile.Sourced   // where the BMC's boot time came from
+	// hostPower is the computer's power as the capture showed it, rendered as a request names it; taken is when the capture
+	// was taken.
+	hostPower string
+	taken     time.Time
+	ledger    *controller.Ledger // the node's firmware updates, which outlive the model
+	bundle    string             // the bundle of the platform tree the node is at
+}
+
+// inputsOf is what a start r, its capture as t serves it, gives a modelled node to derive its machine from.
+func inputsOf(r *admission.Resolved, t *recorded.Tree) generate.Inputs {
+	var rs []generate.Resource
+	for _, r := range t.Store().Resources() {
+		if r.Defect != "" {
+			continue
+		}
+		rs = append(rs, generate.Resource{Path: r.Path, Body: r.Body, Controller: string(cmp.Or(r.Controller, answerer.BMC))})
+	}
+	var dark []string
+	for _, x := range r.Relays() {
+		if !x.Answered {
+			dark = append(dark, x.ID)
+		}
+	}
+	return generate.Inputs{Resources: rs, Platform: r.Platform(), Aliases: r.Table().Rules[r.Store().Family()].Aliases,
+		Dark: dark}
+}
+
+// modelOf builds a modelled node's machine and binding from the start r, its capture as t serves it, so that a replica's
+// own identity is the state its machine starts in.
+func modelOf(r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int, seed []byte,
+	ledger *controller.Ledger) (*model, error) {
+	pl := r.Platform()
+	if _, ok := pl.Sets[string(answerer.BMC)]; !ok || slices.ContainsFunc(answeredRelays(r), func(x admission.Relay) bool {
+		return pl.Sets[x.ID] == nil
+	}) {
+		return nil, modelRefused(nil)
+	}
+	d, err := generate.Derive(inputsOf(r, t))
+	if err != nil {
+		return nil, modelRefused(err)
+	}
+	mo := &model{b: d.Binding, pl: pl, computer: pl.Hardware.Wiring[string(answerer.BMC)].Power,
+		host: d.Hosts[pl.Hardware.Wiring[string(answerer.BMC)].Power], systems: d.Systems, classes: writeClasses(),
+		taken: r.Taken(), rows: d.Rows, bootRow: d.Boot, ledger: ledger, bundle: r.Bundle()}
+	if key := machine.Region(mo.computer, machine.PowerRegion); mo.computer != "" {
+		mo.hostPower = controller.Rendered(key, d.Values[key].Text)
+	}
+	cfg := machine.Config{SKU: pl.Hardware.SKU, Hardware: &pl.Hardware, State: d.Values, Clock: clk,
+		Seed: machineSeed(seed, index), Hosts: d.Hosts, Delays: d.Delays, History: 1 << 12}
+	var untouched []machine.Key
+	if cfg.State, untouched, err = machine.Start(cfg, mo.computer); err != nil {
+		return nil, modelRefused(err)
+	}
+	for _, k := range untouched {
+		mo.unset = append(mo.unset, profile.Sourced{Name: "start of " + k.String(), Value: cfg.State[k].Text,
+			From: profile.Provisional})
+	}
+	if mo.m, err = machine.New(cfg); err != nil {
+		return nil, modelRefused(err)
+	}
+	if mo.beliefs, err = mo.believers(clk, seed, index); err != nil {
+		mo.m.Stop()
+		return nil, modelRefused(err)
+	}
+	return mo, nil
+}
+
+// believers are the wrappers of the machine for the controllers whose sets switch desync on, each with its own rules,
+// drawing from the node's seed, and each hooked to the machine; they live as long as the node, so a controller built
+// anew over one keeps what it held.
+func (mo *model) believers(clk clock.Clock, seed []byte, index int) (map[answerer.ID]*belief.Machine, error) {
+	out := map[answerer.ID]*belief.Machine{}
+	for id, set := range mo.pl.Sets {
+		d := set.Capabilities.Desync
+		if d == nil {
+			continue
+		}
+		b, err := belief.New(mo.m, belief.Config{ID: id, Computer: mo.pl.Hardware.Wiring[id].Power, Effects: d.Effects,
+			Seed: seedOf(seed, "desync", strconv.Itoa(index)), Clock: clk, Next: func() int { return int(mo.ids.Add(1)) }})
+		if err != nil {
+			return nil, err
+		}
+		mo.m.Hook(id, b)
+		out[answerer.ID(id)] = b
+	}
+	return out, nil
+}
+
+// image is the option that has controller id answer nothing while a part holding its own image is dark.
+func (mo *model) image(id answerer.ID) controller.Option {
+	return controller.WithImage(fw.Own(&mo.pl.Hardware, string(id))...)
+}
+
+// dark says whether a part holding the own image of controller id is dark, which leaves it answering nothing.
+func (mo *model) dark(id answerer.ID) bool {
+	view := mo.m.View()
+	return slices.ContainsFunc(fw.Own(&mo.pl.Hardware, string(id)), func(part string) bool {
+		_, dark := view.Value(machine.Faulted(part, machine.FaultDark))
+		return dark
+	})
+}
+
+// machineFor is the machine controller id reads: the node's as the controller believes it where its set desyncs, else
+// m, which is the node's machine, or its stand-in where the node has no model.
+func (mo *model) machineFor(id answerer.ID, m machine.Machine) machine.Machine {
+	if mo == nil {
+		return m
+	}
+	if b, ok := mo.beliefs[id]; ok {
+		return b
+	}
+	return m
+}
+
+// viewFor is the view relayed controller id answers on, given the exposing controller's: the truth beneath it, or the
+// controller's own view where its set desyncs.
+func (mo *model) viewFor(id answerer.ID) func(machine.Instant) machine.Instant {
+	if mo == nil {
+		return belief.Truth
+	}
+	if b, ok := mo.beliefs[id]; ok {
+		return func(machine.Instant) machine.Instant { return b.View() }
+	}
+	return belief.Truth
+}
+
+// The bounds on the copy a stale surface keeps, beside the views, which the machine holds already: the report entries it
+// takes samples of, and the bytes of each value. An entry past either answers from the key it reports on, as the copy
+// holds it, with its captured stamp.
+const (
+	maxSamples    = 1 << 14
+	maxSampleText = 4 << 10
+)
+
+// samplesOf are the samples a surface's copy keeps of held, the most it may and each within its bytes.
+func samplesOf(held []controller.Held) map[string]belief.Sample {
+	samples := map[string]belief.Sample{}
+	for _, h := range held {
+		if len(samples) < maxSamples && len(h.Value.Text) <= maxSampleText {
+			samples[h.ID] = belief.Sample{Value: h.Value, At: h.At}
+		}
+	}
+	return samples
+}
+
+// freeze is how a stale surface takes its copy as it goes stale: the view the exposing controller answers on, that of each
+// relayed controller that keeps a view of its own, and the metric report entries of every controller as they stand. The
+// views lie over one truth, read after every belief, so that the copy is of one instant. It takes no lock of the node's,
+// since a surface calls it with its own locked.
+func (mo *model) freeze(clk clock.Clock, reps map[answerer.ID]*controller.Reports) func() any {
+	return func() any {
+		var held []controller.Held
+		for _, id := range slices.Sorted(maps.Keys(reps)) {
+			if reps[id] != nil {
+				held = append(held, reps[id].Held()...)
+			}
+		}
+		samples := samplesOf(held)
+		beliefs := map[answerer.ID]belief.Beliefs{}
+		for id, b := range mo.beliefs {
+			beliefs[id] = b.Beliefs()
+		}
+		truth := mo.m.View()
+		f := &controller.Frozen{At: truth.Now(), Own: belief.Frozen(beliefs[answerer.BMC].Over(truth), clk, samples),
+			Relayed: map[string]machine.Instant{}}
+		for id, h := range beliefs {
+			if id != answerer.BMC {
+				f.Relayed[string(id)] = belief.Frozen(h.Over(truth), clk, samples)
+			}
+		}
+		return f
+	}
+}
+
+// shownKeys are the machine keys the bodies of controller id show, which the rows of a stale surface compare for it: each
+// row's key, and the absent and dark faults of each part a row shows the presence of.
+func (mo *model) shownKeys(id answerer.ID) []machine.Key {
+	mo.keysOnce.Do(func() {
+		sets := map[answerer.ID]map[machine.Key]bool{}
+		for _, r := range mo.b.Rows {
+			c := answerer.ID(r.Controller)
+			set := sets[c]
+			if set == nil {
+				set = map[machine.Key]bool{}
+				sets[c] = set
+			}
+			if part, ok := r.Source.Part(); ok {
+				set[machine.Faulted(part, machine.FaultAbsent)], set[machine.Faulted(part, machine.FaultDark)] = true, true
+			} else if k, ok := r.Source.Key(); ok {
+				set[k] = true
+			}
+		}
+		mo.keys = map[answerer.ID][]machine.Key{}
+		for c, set := range sets {
+			mo.keys[c] = slices.Sorted(maps.Keys(set))
+		}
+	})
+	return mo.keys[id]
+}
+
+// raise makes every id handed out after past top, as one restored entry holds.
+func (mo *model) raise(top int) {
+	for {
+		if cur := mo.ids.Load(); cur >= int64(top) || mo.ids.CompareAndSwap(cur, int64(top)) {
+			return
+		}
+	}
+}
+
+// bootTime is how long controller id boots after its reset, as the platform states it or by default.
+func (mo *model) bootTime(id answerer.ID) time.Duration {
+	return generate.BootTime(&mo.pl.Hardware, string(id))
+}
+
+// machineSeed is the seed of a node's machine: its own for each node of the replicas' seed.
+func machineSeed(seed []byte, index int) uint64 {
+	sum := sha256.Sum256(identity.Message("machine", string(seed), strconv.Itoa(index)))
+	return binary.BigEndian.Uint64(sum[:8])
+}
+
+// sourced are the values a modelled node runs on that no capture supplied: the host's and the BMC's timings as
+// the platform states them, or by default, and the regions nothing set.
+func (mo *model) sourced() []profile.Sourced {
+	return slices.Concat(mo.rows, mo.unset, []profile.Sourced{mo.bootRow})
+}
+
+// unvalidated is the row that says no capture covers the combination the node runs, with the host as it is, or nil when
+// one does; held is the firmware the machine holds where no capture was taken in it, which the row then names.
+func (mo *model) unvalidated(held map[fw.Slot]string) *operator.Unvalidated {
+	if held != nil {
+		return &operator.Unvalidated{Controller: "node", Key: heldKey(held), Why: "no capture was taken in this combination"}
+	}
+	key := machine.Region(mo.computer, machine.PowerRegion)
+	on, _ := mo.m.View().Value(key)
+	if mo.pl.Covered() && controller.Rendered(key, on.Text) == mo.hostPower {
+		return nil
+	}
+	var levels []string
+	for _, c := range slices.Sorted(maps.Keys(mo.pl.Bundle.Controllers)) {
+		levels = append(levels, c+" "+mo.pl.Bundle.Controllers[c])
+	}
+	return &operator.Unvalidated{Controller: "node", Key: strings.Join(levels, ", "),
+		Why: "no capture was taken in this combination"}
+}
+
+// fixtures are the captures each controller's set was taken from, aged on the node clock now.
+func (mo *model) fixtures(now time.Time) []operator.Fixture {
+	var out []operator.Fixture
+	for _, id := range slices.Sorted(maps.Keys(mo.pl.Sets)) {
+		_, level, _ := strings.Cut(mo.pl.Sets[id].ID, "/")
+		level, _, _ = strings.Cut(level, "/")
+		out = append(out, operator.Fixture{Controller: id, Level: level, Taken: mo.taken, Age: now.Sub(mo.taken).String()})
+	}
+	return out
+}
+
+// divergences are the platform's register of stated differences.
+func (mo *model) divergences() []operator.Divergence {
+	var out []operator.Divergence
+	for _, id := range slices.Sorted(maps.Keys(mo.pl.Divergences.Entries)) {
+		d := mo.pl.Divergences.Entries[id]
+		out = append(out, operator.Divergence{Kind: id, Where: d.Path, What: d.What, From: d.From})
+	}
+	return out
+}
+
+// reports are the metric report entries each controller of t, and each relay in relays, refreshes from the machine, by
+// controller.
+func (mo *model) reports(t *recorded.Tree, relays []admission.Relay, clk clock.Clock) (
+	map[answerer.ID]*controller.Reports, error) {
+	by := map[answerer.ID][]controller.Entry{}
+	for _, e := range mo.b.Entries() {
+		path, _, _ := strings.Cut(e.ID, "#")
+		c := t.Owner(path)
+		by[c] = append(by[c], e)
+	}
+	out := map[answerer.ID]*controller.Reports{}
+	ids := []answerer.ID{answerer.BMC}
+	for _, r := range relays {
+		ids = append(ids, answerer.ID(r.ID))
+	}
+	for _, c := range ids {
+		r, err := controller.NewReports(mo.m, clk, by[c])
+		if err != nil {
+			return nil, modelRefused(err)
+		}
+		out[c] = r
+	}
+	return out, nil
+}
+
+// binding is the controllers' binding on profile p: each path's rows found under its kept form, and each report
+// entry read from the reports of the controller that owns it.
+func (mo *model) binding(t *recorded.Tree, p profile.Profile, reps map[answerer.ID]*controller.Reports) controller.Binding {
+	b := mo.b.Bind(p, func(path string) string { return string(t.Owner(path)) })
+	at := b.At
+	b.At = func(path string) []controller.Bound { return at(t.Kept(path)) }
+	b.Report = func(id string) (machine.Value, time.Time, bool) {
+		path, _, _ := strings.Cut(id, "#")
+		return reps[t.Owner(path)].Read(id)
+	}
+	return b
+}
+
+// writes are the BMC's write path over own, its capture holding paths: the family's forms, its systems' resets, and the classes
+// and code of the capabilities its set names, or fail-closed classes where it names none.
+func (mo *model) writes(own controller.Recorded, paths []string, p profile.Profile) (controller.Option, []profile.Sourced,
+	error) {
+	sys := ""
+	for _, path := range slices.Sorted(maps.Keys(mo.systems)) {
+		if sys == "" && mo.systems[path] == mo.computer {
+			sys = path
+		}
+	}
+	w := controller.Writes{Properties: maps.Clone(mo.classes), Systems: mo.systems,
+		Forms: p.Writes, Manager: capability.ManagerOf(own, sys)}
+	var post []string
+	for _, s := range mo.host.Post {
+		post = append(post, s.State)
+	}
+	set, err := mo.capabilities(answerer.BMC, mo.updating(capability.Context{Source: controller.Opaque(own), Paths: paths,
+		System: sys, Computer: mo.computer, Post: post, Complete: mo.host.Complete, Systems: mo.systems}))
+	if set == nil || err != nil {
+		return controller.WithWrites(w), nil, err
+	}
+	// The staged settings show the live values from the machine; a row there would show them again in the binding's
+	// own encoding.
+	if live := set.Live(); live != "" && slices.ContainsFunc(mo.b.Rows, func(r generate.Row) bool { return r.Path == live }) {
+		return nil, nil, modelRefused(errShownTwice)
+	}
+	return controller.WithWrites(set.Writes(w)), set.Sourced(), nil
+}
+
+// updating gives ctx what a controller of the node judges a firmware update by, the same for each: the hardware, the
+// images, the node's ledger, and the platform's firmware steps over its bundles from the one the node is at.
+func (mo *model) updating(ctx capability.Context) capability.Context {
+	ctx.Hardware, ctx.Images, ctx.Ledger = &mo.pl.Hardware, mo.pl.Images.Entries, mo.ledger
+	ctx.Steps, ctx.Bundles, ctx.Bundle = mo.pl.Steps, mo.pl.Bundles, mo.bundle
+	return ctx
+}
+
+// relayWrites is the write path of the relayed controller id over its capture src, holding paths: the classes and code
+// of the capabilities its set names, in the BMC's family's forms, and the values they run on that no capture supplied;
+// none where it names none, when its writes keep the replay's refusal.
+func (mo *model) relayWrites(id answerer.ID, src controller.Recorded, paths []string, p profile.Profile) (
+	[]controller.Option, []profile.Sourced, error) {
+	set, err := mo.capabilities(id, mo.updating(capability.Context{Source: controller.Opaque(src), Paths: paths}))
+	if set == nil || err != nil {
+		return nil, nil, err
+	}
+	rows := set.Sourced()
+	for i := range rows {
+		rows[i].Controller = string(id)
+	}
+	return []controller.Option{controller.WithWrites(set.Writes(controller.Writes{Forms: p.Writes}))}, rows, nil
+}
+
+// capabilities are the capabilities the set of controller id names, built over ctx with the id and the tier-3
+// enumerations it holds; nil where it names none.
+func (mo *model) capabilities(id answerer.ID, ctx capability.Context) (*capability.Set, error) {
+	s := mo.pl.Sets[string(id)]
+	if s == nil || s.Capabilities.On() == nil {
+		return nil, nil
+	}
+	ctx.ID = string(id)
+	if st := s.Capabilities.StagedSettings; st != nil {
+		ctx.Enumerations = st.Enumerations
+	}
+	set, err := capability.New(ctx, s.Capabilities)
+	if err != nil {
+		return nil, modelRefused(err)
+	}
+	return set, nil
+}
+
+// uncalibrated is the row naming the capacity values of p no capture calibrated, or nil when every one was.
+func uncalibrated(p profile.Profile) []operator.Uncalibrated {
+	var vals []string
+	for _, v := range []struct {
+		name string
+		from profile.From
+	}{{"session cap", p.Sessions.Cap.From}, {"connection cap", p.Listener.Conns.From},
+		{"socket guard", p.Listener.Guard.From}} {
+		if v.from != profile.Capture {
+			vals = append(vals, v.name)
+		}
+	}
+	if len(vals) == 0 {
+		return nil
+	}
+	return []operator.Uncalibrated{{Controller: string(answerer.BMC), Values: vals}}
+}
+
+// refuses says whether a controller of the node that takes firmware updates states the refusal name.
+func (mo *model) refuses(name string) bool { return mo.refusesAs("", name) }
+
+// refusesAs says whether the controller, or any controller where none is named, states the refusal name.
+func (mo *model) refusesAs(controller, name string) bool {
+	for id, s := range mo.pl.Sets {
+		if u := s.Capabilities.FirmwareUpdate; u != nil && (controller == "" || id == controller) {
+			if _, ok := u.Refusals[name]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// flashes says whether the controller, or any controller where none is named, takes updates and flashes the component.
+func (mo *model) flashes(controller, component string) bool {
+	for id, s := range mo.pl.Sets {
+		if s.Capabilities.FirmwareUpdate == nil || controller != "" && id != controller {
+			continue
+		}
+		if slices.ContainsFunc(fw.Reported(&mo.pl.Hardware, id), func(sl fw.Slot) bool { return sl.Component == component }) {
+			return true
+		}
+	}
+	return false
+}
+
+// updates says whether any controller of the node takes firmware updates.
+func (mo *model) updates() bool {
+	for _, s := range mo.pl.Sets {
+		if s.Capabilities.FirmwareUpdate != nil {
+			return true
+		}
+	}
+	return false
+}

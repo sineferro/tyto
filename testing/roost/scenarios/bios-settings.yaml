@@ -1,0 +1,58 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset, staged-settings, post-code]
+roles: [system]
+with: {biosValue: Hybrid}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceOff}, expect: {outcome: ok}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 40, every: 2s}
+  - wait:
+      request: {method: GET, path: "{system}/Oem/Synthetic/PostCode"}
+      expect: {at: {/PostCode: {source: post code while off}}}
+      polls: 1
+  - session:
+      login: admin
+      requests:
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: "On"}, expect: {outcome: ok}}
+  - wait:
+      request: {method: GET, path: "{system}/Oem/Synthetic/PostCode"}
+      expect: {captured: {json: true}}
+      polls: 40
+      every: 2s
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}/Bios", expect: {at: {/Attributes/BootMode: UEFI}}}
+        - {method: PATCH, path: "{system}/Bios/Settings", body: {Attributes: {BootMode: "{biosValue}"}}, expect: {outcome: ok}}
+        - {method: GET, path: "{system}/Bios/Settings", expect: {at: {/Attributes/BootMode: "{biosValue}"}}}
+        - {method: GET, path: "{system}/Bios", expect: {at: {/Attributes/BootMode: UEFI}}}
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceRestart},
+           expect: {outcome: ok}}
+  - wait:
+      request: {method: GET, path: "{system}/Oem/Synthetic/PostCode"}
+      expect: {at: {/PostCode: {oneOf: {source: post codes through POST}}}}
+      polls: 40
+      every: 2s
+  - wait: {request: {method: GET, path: "{system}/Bios"}, expect: {at: {/Attributes/BootMode: "{biosValue}"}}, polls: 40,
+      every: 2s}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}/Bios"}
+        - {method: PATCH, path: "{system}/Bios", match: true, body: {Attributes: {BootMode: UEFI}}, expect: {outcome: ok}}
+        - {method: GET, path: "{system}/Bios/Settings", expect: {at: {/Attributes/BootMode: UEFI}}}
+  - wait: {operatorStatus: true, polls: 1, expect: {excludes: [unmodelledWrite]}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}/Bios"}
+        - {method: PATCH, path: "{system}/Bios", match: true, body: {Attributes: {NoSuchAttribute: x}},
+           expect: {outcome: refused}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/unmodelledWrite: {has: {method: PATCH, path: "{system}/Bios",
+        property: Attributes/NoSuchAttribute, count: 1}}}}

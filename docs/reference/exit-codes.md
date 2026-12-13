@@ -1,0 +1,131 @@
+<!-- Generated from the code by go test ./internal/cli/command -run '^TestReferences$' -update. Do not edit. -->
+
+# Exit codes
+
+A command's exit code says how its run ended. Codes 0 to 5 mean the same for every command: 0 success,
+1 findings in what the run examined, 2 a usage error, 3 the upstream unreachable, 4 a refusal on a safety rule, 5 an
+internal error. Codes 6 to 9 are only ever the code of a program a command runs. Codes from 10 are each command's own.
+A command's `--help` lists the same codes.
+
+## `tyto capture`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | complete and sanitized clean; the session deleted |
+| 1 | complete, but the sanitized output has residual findings: it stays marked, see the report |
+| 2 | usage or configuration error; nothing sent |
+| 3 | target unreachable before login, or its leaf certificate not the pinned one |
+| 4 | refused by policy: the safety guard tripped, a bug; or a --roost that is no roost |
+| 5 | internal error |
+| 10 | partial: stopped by the load contract, a request, runtime or log cap, a signal, or a write error; not sanitized |
+| 11 | authentication failed |
+| 12 | complete, but the logout failed: a session may be left on the BMC |
+| 13 | complete, but sanitizing did not finish: the raw capture is kept; run tyto capture sanitize |
+
+## `tyto capture sanitize`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | clean; the marker was removed |
+| 1 | residual findings: the output stays marked, see the report |
+| 2 | usage error: a bad flag, key, input or path, or a filesystem the operator must fix |
+| 5 | internal error |
+
+## `tyto capture tag`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | the tags are recorded |
+| 2 | usage error: a bad flag, a capture that is not complete, or a path the operator must fix |
+| 5 | internal error |
+
+## `tyto capture verify`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | clean |
+| 1 | residual findings, each named on standard error |
+| 2 | usage error: a bad flag, input or path, or a filesystem the operator must fix |
+| 5 | internal error |
+
+## `tyto record`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | stopped cleanly |
+| 2 | usage or configuration error; nothing sent |
+| 3 | the upstream was never reached |
+| 4 | a request was refused as a relay |
+| 5 | internal error |
+| 10 | a record was lost |
+| 11 | the auth-failure limit was reached |
+| 12 | the upstream's certificate changed mid-run |
+| 13 | the drain cut a request in flight |
+
+## `tyto record ipmi`
+
+| Code | Meaning |
+| ---- | ------- |
+| 2 | usage error, an ipmitool that is not there, or a log that cannot be written; ipmitool is not run |
+| any other | ipmitool's own, or 128 and the signal's number when a signal killed it |
+
+## `tyto record sanitize`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | clean |
+| 1 | residual findings: see the report |
+| 2 | usage error: a bad flag, key, input or path, or a filesystem the operator must fix |
+| 5 | internal error |
+
+## `tyto record summarize`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | reported |
+| 2 | usage error, a trace that is not one the proxy writes, or one past 65536 endpoints or 1048576 connections |
+
+## `tyto record verify`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | clean |
+| 1 | a finding |
+| 2 | usage error, or an output that is not what the trace and its stamp say |
+| 5 | internal error |
+
+## `tyto roost`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | done |
+| 2 | usage error: a bad flag or argument, or a directory that is not there or cannot be used |
+| 4 | the roost is refused |
+| 5 | internal error |
+
+## `tyto roost check`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | done |
+| 2 | usage error: a bad flag or argument, or a directory that is not there or cannot be used |
+| 4 | the roost is refused |
+| 5 | internal error |
+
+## `tyto roost init`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | done |
+| 2 | usage error: a bad flag or argument, or a directory that is not there or cannot be used |
+| 4 | the roost is refused |
+| 5 | internal error |
+
+## `tyto serve`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | stopped by a signal |
+| 2 | usage error: a bad flag, setting or address |
+| 4 | the input is refused |
+| 5 | internal error |

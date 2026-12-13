@@ -1,0 +1,126 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relay]
+roles: [system]
+with:
+  board: /redfish/v1/Systems/Board_0
+  bmcCode: Base.1.20.GeneralError
+  bmcId: Base.1.20.GeneralError
+  relayedCode: Base.1.6.2.GeneralError
+  relayedId: Base.1.6.2.GeneralError
+steps:
+  - operator: {act: protocol-faults-add, body: {kind: status, path: "{system}", status: 503, retryAfter: "5"}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{system}"
+          expect: {status: 503, headers: {Retry-After: "5", Content-Type: "application/json"},
+            at: {/error/code: "{bmcCode}", "/error/@Message.ExtendedInfo/0/MessageId": "{bmcId}"}}
+  - operator: {act: protocol-faults-clear, body: {all: true}}
+  - operator: {act: protocol-faults-add, body: {kind: status, path: "{system}", status: 503, retryAfter: "5", body: empty}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{system}"
+          expect: {status: 503, headers: {Retry-After: "5", Content-Type: null, Content-Length: "0"}}
+  - operator: {act: protocol-faults-clear, body: {all: true}}
+  - operator: {act: protocol-faults-add, body: {kind: status, path: "{system}", status: 503, retryAfter: "5",
+       body: given, given: "[\"busy\"]"}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{system}"
+          expect: {status: 503, headers: {Retry-After: "5"}, at: {"": {equal: [busy]}}}
+  - operator: {act: protocol-faults-clear, body: {all: true}}
+  - operator: {act: protocol-faults-add, body: {kind: status, path: "{system}", status: 429, retryAfter: "5"}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{system}"
+          expect: {status: 429, headers: {Retry-After: "5", Content-Type: "application/json"},
+            at: {/error/code: "{bmcCode}", "/error/@Message.ExtendedInfo/0/MessageId": "{bmcId}"}}
+  - operator: {act: protocol-faults-clear, body: {all: true}}
+  - operator: {act: protocol-faults-add, body: {kind: status, path: "{system}", status: 429, retryAfter: "5", body: empty}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{system}"
+          expect: {status: 429, headers: {Retry-After: "5", Content-Type: null, Content-Length: "0"}}
+  - operator: {act: protocol-faults-clear, body: {all: true}}
+  - operator: {act: protocol-faults-add, body: {kind: status, path: "{system}", status: 429, retryAfter: "5",
+       body: given, given: "[\"busy\"]"}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{system}"
+          expect: {status: 429, headers: {Retry-After: "5"}, at: {"": {equal: [busy]}}}
+  - operator: {act: protocol-faults-clear, body: {all: true}}
+  - operator: {act: protocol-faults-add, body: {kind: status, path: "{board}", status: 503, retryAfter: "5"}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{board}"
+          expect: {status: 503, headers: {Retry-After: "5", Content-Type: "application/json"},
+            at: {/error/code: "{relayedCode}", "/error/@Message.ExtendedInfo/0/MessageId": "{relayedId}"}}
+  - operator: {act: protocol-faults-clear, body: {all: true}}
+  - operator: {act: protocol-faults-add, body: {kind: status, path: "{board}", status: 503, retryAfter: "5", body: empty}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{board}"
+          expect: {status: 503, headers: {Retry-After: "5", Content-Type: null, Content-Length: "0"}}
+  - operator: {act: protocol-faults-clear, body: {all: true}}
+  - operator: {act: protocol-faults-add, body: {kind: status, path: "{board}", status: 503, retryAfter: "5",
+       body: given, given: "[\"busy\"]"}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{board}"
+          expect: {status: 503, headers: {Retry-After: "5"}, at: {"": {equal: [busy]}}}
+  - operator: {act: protocol-faults-clear, body: {all: true}}
+  - operator: {act: protocol-faults-add, body: {kind: status, path: "{board}", status: 429, retryAfter: "5"}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{board}"
+          expect: {status: 429, headers: {Retry-After: "5", Content-Type: "application/json"},
+            at: {/error/code: "{relayedCode}", "/error/@Message.ExtendedInfo/0/MessageId": "{relayedId}"}}
+  - operator: {act: protocol-faults-clear, body: {all: true}}
+  - operator: {act: protocol-faults-add, body: {kind: status, path: "{board}", status: 429, retryAfter: "5", body: empty}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{board}"
+          expect: {status: 429, headers: {Retry-After: "5", Content-Type: null, Content-Length: "0"}}
+  - operator: {act: protocol-faults-clear, body: {all: true}}
+  - operator: {act: protocol-faults-add, body: {kind: status, path: "{board}", status: 429, retryAfter: "5",
+       body: given, given: "[\"busy\"]"}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{board}"
+          expect: {status: 429, headers: {Retry-After: "5"}, at: {"": {equal: [busy]}}}
+  - operator: {act: protocol-faults-clear, body: {all: true}}
+  - operator: {act: protocol-faults-add, body: {kind: status, path: "{system}", status: 503}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {status: 503, headers: {Retry-After: null}}}
+  - operator: {act: protocol-faults-clear, body: {all: true}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {status: 200}}
+        - {method: GET, path: "{board}", expect: {status: 200}}

@@ -1,0 +1,12 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [host-off]
+with: {signals: "chassis.power0, fan1.speed0"}
+machines:
+  pair: {start: {bundle: b1}, with: {signals: chassis.power0}}
+steps:
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/source: {has: {controller: bmc, name: host-off readings, from: provisional,
+        value: "{signals}: the signal graph's values with the host off"}}}}

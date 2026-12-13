@@ -1,0 +1,20 @@
+# A stored setting changes its resource's tag: a write under the tag last read is applied, one under a tag the first
+# write made stale is refused, and one under a tag read afterwards is applied.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [stored-settings]
+roles: [manager]
+machines:
+  pair: {start: {bundle: b1}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{manager}"}, expect: {at: {/DateTimeLocalOffset: "+00:00"}}}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{manager}"}
+        - {method: PATCH, path: "{manager}", match: true, body: {DateTimeLocalOffset: "+01:00"}, expect: {outcome: ok}}
+        - {method: PATCH, path: "{manager}", match: true, body: {DateTimeLocalOffset: "+02:00"}, expect: {status: 412}}
+        - {method: GET, path: "{manager}", expect: {at: {/DateTimeLocalOffset: "+01:00"}}}
+        - {method: PATCH, path: "{manager}", match: true, body: {DateTimeLocalOffset: "+03:00"}, expect: {outcome: ok}}
+        - {method: GET, path: "{manager}", expect: {at: {/DateTimeLocalOffset: "+03:00"}}}

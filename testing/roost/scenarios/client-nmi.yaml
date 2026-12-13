@@ -1,0 +1,17 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset, boot-override]
+roles: [system]
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"},
+      expect: {at: {"/Actions/#ComputerSystem.Reset/ResetType@Redfish.AllowableValues": {has: Nmi}}}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {at: {/BootProgress/LastState: OSRunning}}}}
+steps:
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", setBootOverride, Once, Pxe], expect: {exit: 0}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", reset, Nmi], expect: {exit: 0}}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}",
+           expect: {at: {/PowerState: "On", /BootProgress/LastState: OSRunning, /Boot/BootSourceOverrideEnabled: Once}}}

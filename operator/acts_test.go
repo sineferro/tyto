@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package operator_test
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/operator"
+)
+
+// acting is a backend that records the acts and calls the operator asked for, answering outcome to each act.
+type acting struct {
+	acts     []machine.Act
+	calls    []string
+	restored [][]byte
+	levelled []string
+	outcome  machine.Outcome
+}
+
+func (a *acting) backend() operator.Backend {
+	return operator.Backend{
+		Act: func(x machine.Act) machine.Result {
+			a.acts = append(a.acts, x)
+			return machine.Result{Outcome: a.outcome}
+		},
+		Controller: func(id string, c operator.Call) error {
+			if id != "bmc" && id != "satellite" {
+				return errRefused
+			}
+			a.calls = append(a.calls, id+" "+string(c))
+			return nil
+		},
+		Snapshot: func() ([]byte, error) { return []byte(`{"format":1}`), nil },
+		Level: func(bundle string) error {
+			switch bundle {
+			case "stuck":
+				return fmt.Errorf("%w: the node holds a state the bundle cannot", operator.ErrConflict)
+			case "nosuch":
+				return errRefused
+			}
+			a.levelled = append(a.levelled, bundle)
+			return nil
+		},
+		Restore: func(b []byte) error {
+			if strings.Contains(string(b), "refuse") {
+				return errRefused
+			}
+			a.restored = append(a.restored, bytes.Clone(b))
+			return nil
+		},
+	}
+}
+
+func TestMachineActs(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		path, body string
+		want       machine.Act
+	}{
+		{"/admin/v1/machine/button", `{"computer":"host"}`, machine.Power{Computer: "host", Op: machine.Button}},
+		{"/admin/v1/machine/ac-loss", `{"feed":"feed-a"}`, machine.Feed{Feed: "feed-a"}},
+		{"/admin/v1/machine/ac-restore", `{"feed":"feed-a"}`, machine.Feed{Feed: "feed-a", On: true}},
+		{"/admin/v1/machine/ac-cycle", `{"computer":"host"}`, machine.Reset{Target: "host", Class: machine.ACCycle}},
+		{"/admin/v1/machine/reseat", `{"component":"gpu3"}`, machine.Reseat{Component: "gpu3"}},
+		{"/admin/v1/machine/replace", `{"serial":"SN-1","component":"gpu3"}`,
+			machine.Replace{Component: "gpu3", Serial: "SN-1"}},
+		{"/admin/v1/machine/firmware", `{"component":"gpu3","firmware":"fw","slot":"pending","version":"2.0"}`,
+			machine.WriteSlot{Component: "gpu3", Firmware: "fw", Slot: machine.Pending, Version: "2.0"}},
+		{"/admin/v1/machine/hold", `{"signal":"gpu1.temp0","value":"36.25"}`,
+			machine.SetSignal{Quantity: "gpu1.temp0", Text: "36.25"}},
+		{"/admin/v1/machine/release", `{"signal":"gpu1.temp0"}`, machine.SetSignal{Quantity: "gpu1.temp0"}},
+	}
+	t.Run("each physical act is the machine act its body names, answered 204 when applied", func(t *testing.T) {
+		for _, c := range cases {
+			a := &acting{outcome: machine.Applied}
+			h := handler(secret, a.backend())
+			if w := send(h, "POST", c.path, c.body); w.Code != 204 || w.Body.Len() != 0 {
+				t.Errorf("POST %s = %d %s, want 204", c.path, w.Code, w.Body)
+			}
+			if !reflect.DeepEqual(a.acts, []machine.Act{c.want}) {
+				t.Errorf("POST %s acted %+v, want %+v", c.path, a.acts, c.want)
+			}
+		}
+	})
+	t.Run("an act the machine finds invalid is 400, and one it does not carry out 409", func(t *testing.T) {
+		for _, o := range []struct {
+			outcome machine.Outcome
+			code    int
+		}{{machine.Invalid, 400}, {machine.Refused, 409}, {machine.Unreachable, 409}} {
+			a := &acting{outcome: o.outcome}
+			if w := send(handler(secret, a.backend()), "POST", cases[0].path, cases[0].body); w.Code != o.code {
+				t.Errorf("an act answered %s = %d, want %d", o.outcome, w.Code, o.code)
+			}
+		}
+	})
+	t.Run("a body that is not the act's is 400 and acts on nothing", func(t *testing.T) {
+		for _, c := range []struct{ path, body string }{
+			{"/admin/v1/machine/button", `{}`},
+			{"/admin/v1/machine/button", `{"computer":""}`},
+			{"/admin/v1/machine/button", `{"computer":"host","feed":"feed-a"}`},
+			{"/admin/v1/machine/button", `{"computer":"host","computer":"arm"}`},
+			{"/admin/v1/machine/button", `{"Computer":"host"}`},
+			{"/admin/v1/machine/button", `{"computer":"host","computer":"host"}`},
+			{"/admin/v1/machine/button", `{"computer":7}`},
+			{"/admin/v1/machine/button", `{"computer":"host"} {}`},
+			{"/admin/v1/machine/button", `["host"]`},
+			{"/admin/v1/machine/replace", `{"component":"gpu3"}`},
+			{"/admin/v1/machine/firmware", `{"component":"gpu3","firmware":"fw","slot":"pending"}`},
+			{"/admin/v1/machine/hold", `{"signal":"gpu1.temp0","value":""}`},
+			{"/admin/v1/machine/hold", `{"signal":"gpu1.temp0","value":36.25}`},
+			{"/admin/v1/machine/release", `{"signal":"gpu1.temp0","value":"1"}`},
+			{"/admin/v1/machine/reseat", `{"component":"` + strings.Repeat("g", 5<<10) + `"}`},
+		} {
+			a := &acting{outcome: machine.Applied}
+			want := 400
+			if len(c.body) > 4<<10 {
+				want = 413
+			}
+			if w := send(handler(secret, a.backend()), "POST", c.path, c.body); w.Code != want || len(a.acts) != 0 {
+				t.Errorf("POST %s %.60s = %d acting %+v, want %d and no act", c.path, c.body, w.Code, a.acts, want)
+			}
+		}
+	})
+	t.Run("the acts are POSTs only", func(t *testing.T) {
+		a := &acting{outcome: machine.Applied}
+		if w := send(handler(secret, a.backend()), "GET", "/admin/v1/machine/button", ""); w.Code != 405 {
+			t.Errorf("GET of an act = %d, want 405", w.Code)
+		}
+	})
+}
+
+func TestControllerCalls(t *testing.T) {
+	t.Parallel()
+	t.Run("each call is made of the controller its body names", func(t *testing.T) {
+		a := &acting{}
+		h := handler(secret, a.backend())
+		for _, c := range []struct{ path, body string }{
+			{"/admin/v1/controller/reset", `{"controller":"satellite"}`},
+			{"/admin/v1/controller/factory-default", `{"controller":"bmc"}`},
+			{"/admin/v1/controller/lockdown", `{"controller":"bmc"}`},
+			{"/admin/v1/controller/unlock", `{"controller":"bmc"}`},
+		} {
+			if w := send(h, "POST", c.path, c.body); w.Code != 204 {
+				t.Errorf("POST %s = %d, want 204", c.path, w.Code)
+			}
+		}
+		want := []string{"satellite reset", "bmc factory-default", "bmc lockdown", "bmc unlock"}
+		if !reflect.DeepEqual(a.calls, want) {
+			t.Errorf("calls %v, want %v", a.calls, want)
+		}
+	})
+	t.Run("a call of no controller, or with a body not the call's, is 400 and calls nothing", func(t *testing.T) {
+		a := &acting{}
+		h := handler(secret, a.backend())
+		for _, body := range []string{`{"controller":"dpu"}`, `{}`, `{"controller":"bmc","on":true}`, `{"id":"bmc"}`} {
+			if w := send(h, "POST", "/admin/v1/controller/reset", body); w.Code != 400 {
+				t.Errorf("POST reset %s = %d, want 400", body, w.Code)
+			}
+		}
+		if len(a.calls) != 0 {
+			t.Errorf("calls %v, want none", a.calls)
+		}
+	})
+}
+
+func TestSnapshotAPI(t *testing.T) {
+	t.Parallel()
+	t.Run("a snapshot is the node's, and a restore hands the body to the node whole", func(t *testing.T) {
+		a := &acting{}
+		h := handler(secret, a.backend())
+		if w := send(h, "GET", "/admin/v1/snapshot", ""); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"format":1}` {
+			t.Errorf("GET snapshot = %d %s, want 200 and the node's", w.Code, w.Body)
+		}
+		big := `{"format":1,"pad":"` + strings.Repeat("x", 64<<10) + `"}`
+		if w := send(h, "POST", "/admin/v1/restore", big); w.Code != 204 || len(a.restored) != 1 ||
+			string(a.restored[0]) != big {
+			t.Errorf("POST restore of %d bytes = %d, want 204 and the body handed on whole", len(big), w.Code)
+		}
+	})
+	t.Run("a restore the node refuses is 400", func(t *testing.T) {
+		a := &acting{}
+		if w := send(handler(secret, a.backend()), "POST", "/admin/v1/restore", `"refuse"`); w.Code != 400 {
+			t.Errorf("a refused restore = %d, want 400", w.Code)
+		}
+	})
+	t.Run("a snapshot the node could not answer is 500, and a failure it did not name is a refusal", func(t *testing.T) {
+		b := (&acting{}).backend()
+		b.Snapshot = func() ([]byte, error) { return nil, fmt.Errorf("stopped: %w", operator.ErrUnavailable) }
+		if w := send(handler(secret, b), "GET", "/admin/v1/snapshot", ""); w.Code != 500 || w.Body.Len() != 0 {
+			t.Errorf("a failed snapshot = %d %q, want a bare 500", w.Code, w.Body.String())
+		}
+		b.Snapshot = func() ([]byte, error) { return nil, errors.New("stopped") }
+		if w := send(handler(secret, b), "GET", "/admin/v1/snapshot", ""); w.Code != 400 {
+			t.Errorf("an unnamed failure = %d, want 400", w.Code)
+		}
+	})
+}
+
+func TestLevelAct(t *testing.T) {
+	t.Parallel()
+	t.Run("T-MODEL-317", func(t *testing.T) {
+		t.Run("the act names the bundle the node is to be at, answered 204", func(t *testing.T) {
+			a := &acting{}
+			if w := send(handler(secret, a.backend()), "POST", "/admin/v1/level", `{"bundle":"b2"}`); w.Code != 204 ||
+				w.Body.Len() != 0 || !reflect.DeepEqual(a.levelled, []string{"b2"}) {
+				t.Errorf("level = %d %q moving to %q, want 204 and b2", w.Code, w.Body, a.levelled)
+			}
+		})
+		t.Run("a bundle the node lacks is 400, one it cannot be at in its state 409, and neither moves it", func(t *testing.T) {
+			for bundle, want := range map[string]int{"nosuch": 400, "stuck": 409} {
+				a := &acting{}
+				w := send(handler(secret, a.backend()), "POST", "/admin/v1/level", `{"bundle":"`+bundle+`"}`)
+				if w.Code != want || len(a.levelled) != 0 {
+					t.Errorf("level to %s = %d, want %d", bundle, w.Code, want)
+				}
+			}
+		})
+		t.Run("a body that is not the act's is 400 and moves nothing", func(t *testing.T) {
+			for _, body := range []string{`{}`, `{"bundle":""}`, `{"bundle":"b2","on":["l2"]}`, `{"bundle":7}`, `{"bundle":null}`,
+				`{"bundle":"b2","bundle":"b1"}`, `["b2"]`, `{"bundle":"b2"} {}`} {
+				a := &acting{}
+				w := send(handler(secret, a.backend()), "POST", "/admin/v1/level", body)
+				if w.Code != 400 || len(a.levelled) != 0 {
+					t.Errorf("level %s = %d moving to %q, want 400 and no move", body, w.Code, a.levelled)
+				}
+			}
+		})
+		t.Run("a node with no level to move has no such route", func(t *testing.T) {
+			b := (&acting{}).backend()
+			b.Level = nil
+			if w := send(handler(secret, b), "POST", "/admin/v1/level", `{"bundle":"b2"}`); w.Code != 404 {
+				t.Errorf("level on a node that cannot move = %d, want 404", w.Code)
+			}
+		})
+		t.Run("it is an act a scenario may make", func(t *testing.T) {
+			if err := operator.Check("level", []byte(`{"bundle":"b2"}`)); err != nil {
+				t.Errorf("Check(level) = %v, want nil", err)
+			}
+			if err := operator.Check("level", []byte(`{"bundle":"b2","on":[]}`)); !errors.Is(err, operator.ErrBody) {
+				t.Errorf("Check(level) with a switch = %v, want ErrBody", err)
+			}
+		})
+	})
+}

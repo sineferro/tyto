@@ -1,0 +1,21 @@
+# A boot order the controller accepts and holds back until the next power cycle: a tool that reads it back sees the gap.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [desync, reset, boot-order]
+roles: [system]
+with: {order: [Boot000B, Boot000A], held: [Boot000A, Boot000B]}
+steps:
+  - operator: {act: desync-arm, body: {controller: bmc, effect: boot-order}}
+  - session:
+      login: admin
+      requests:
+        - {method: PATCH, path: "{system}", body: {Boot: {BootOrder: "{order}"}}, expect: {outcome: ok}}
+        - {method: GET, path: "{system}", expect: {at: {/Boot/BootOrder: "{held}"}}}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/desync/controllers/0/controller: bmc,
+      /desync/controllers/0/deferred/0/effect: boot-order, /desync/controllers/0/deferred/0/until: dc-cycle}}}
+  - session:
+      login: admin
+      requests:
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: PowerCycle}, expect: {outcome: ok}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/Boot/BootOrder: "{order}"}}, polls: 30, every: 2s}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/desync/controllers/0/deferred: {equal: []}}}}

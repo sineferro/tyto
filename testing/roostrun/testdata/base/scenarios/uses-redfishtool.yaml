@@ -1,0 +1,6 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset]
+start: {bundle: b1}
+steps:
+  - {client: {name: redfishtool, auth: basic, args: [get, "{root}"], expect: {exit: 0}}}

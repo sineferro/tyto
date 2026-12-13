@@ -1,0 +1,9 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+captures: [{machine: enumerated}]
+capabilities:
+  reset: {acts: {"On": on, ForceOff: off, ForceRestart: restart}}
+  staged-settings: {livePatch: stage, copy: delta, applyOn: next-post, enumerations: {BootMode: [UEFI, Hybrid]}}
+  post-code: {resource: "{system}/Oem/Synthetic/PostCode", pointer: /PostCode, "off": "00", init: ["01", "02"]}
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}

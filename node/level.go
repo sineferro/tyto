@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package node
+
+import (
+	"errors"
+	"maps"
+	"slices"
+	"sync"
+
+	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/belief"
+	"github.com/sineferro/tyto/operator"
+)
+
+// level moves a modelled node to the bundle of its platform tree that Config.Level resolves, so that the node is at
+// that bundle when it returns, or changes nothing; a move to the bundle it is at is none. The move is one step to the
+// node's clients: the requests under way end before the state is taken, and those that come meanwhile wait for the
+// move, refused at their connection once it is made and answered at the old level where it fails.
+//
+// The machine's state, and each controller's durable state, boot, request log and what it holds out of step with the
+// machine, are kept as far as the new level holds them: a controller it does not serve is dark, its state held aside
+// for a level that serves it again. The active slots of the firmware the bundle states hold the versions it states, and
+// the node takes them, as it takes the slots a self-levelling finds.
+// The sessions and the pins are lost. The listeners, certificate, clock, identity, accounts, protocol faults, session
+// timeout override, run validity's failures and unmodelled writes carry on, as across a restart.
+//
+// A bundle the tree lacks, or one the roost cannot serve, is a refusal of the request; a bundle the tree's firmware
+// steps do not let follow the one the node is at, and a level that cannot hold the node's state, are conflicts, and any
+// other failure the node's.
+func (n *Node) level(bundle string) error {
+	n.levelmu.Lock()
+	defer n.unlockLevel()
+	n.mu.Lock()
+	at, pl := n.res.Bundle(), n.res.Platform()
+	n.mu.Unlock()
+	if bundle == at {
+		return nil
+	}
+	res, err := n.cfg.Level(bundle)
+	switch {
+	case err != nil:
+	case !pl.Steps.Follows(at, bundle):
+		return errors.Join(operator.ErrConflict, errNotFollowed)
+	default:
+		if err = n.moveTo(res, true); err == nil {
+			n.placed()
+		}
+	}
+	var refused *admission.Refusal
+	switch {
+	case err == nil, errors.Is(err, admission.ErrNoBundle), errors.As(err, &refused):
+		return err
+	case errors.Is(err, errSnapshot):
+		return errors.Join(operator.ErrConflict, err)
+	}
+	return errors.Join(operator.ErrUnavailable, err)
+}
+
+// errNotFollowed is a move the platform's firmware steps do not take from the bundle the node is at.
+var errNotFollowed = errors.New("node: the platform's firmware steps do not take the node to that bundle from here")
+
+// errCrashed is a move whose life crashed, or was restarted after a crash, while the move waited for its requests.
+var errCrashed = errors.New("node: the controllers crashed during the move")
+
+// errShutdown is a move the end of the node overtook while it waited for its requests.
+var errShutdown = errors.New("node: the node was shut down during the move")
+
+// moveTo makes the node's next life of the start res, carrying the state of this one across. Nothing of the node
+// changes until every step that can fail has passed. The requests under way end without the operator's acts held off,
+// since one may wait on node time that only the operator moves; the state is taken and handed over with them held off.
+//
+// Where stated, the active slots of the firmware the new bundle states hold the versions it states, as an operator's move
+// leaves them; a move the slots made finds them so already.
+func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
+	tree := treeOf(res, n.cfg)
+	mo, err := modelOf(res, tree, n.clk, n.index, n.cfg.Seed, n.ledger)
+	if err != nil {
+		return err
+	}
+	n.mu.Lock()
+	old := n.life
+	n.mu.Unlock()
+	number := old.number + 1
+	l, lim, v, err := n.compose(res, tree, mo, number)
+	if err != nil {
+		mo.m.Stop()
+		return err
+	}
+	open := old.door.close(func() { n.draining(true) })
+	n.draining(false)
+	defer open(false)
+	n.opmu.Lock()
+	was, served, err := n.swap(old, l, mo, number, stated, func() {
+		v.Exposure = n.validity.Exposure
+		n.res, n.tree, n.limits, n.validity = res, tree, lim, v
+	})
+	n.opmu.Unlock()
+	if err != nil {
+		mo.m.Stop()
+		return err
+	}
+	open(true)
+	crashPoint(n.index, "left")
+	old.end()
+	if served {
+		<-old.stopped // a connection made once the act is answered is the new life's
+	}
+	was.m.Stop()
+	// The socket suits the new level's surface before the move is answered, so that a client that connects then is not
+	// refused by the surface the node left.
+	n.suitNow()
+	return nil
+}
+
+// swap makes l, over mo, the node's life number in place of old, with the operator's acts held off, and gives the model it
+// replaced and whether old was serving; set makes the rest of the new level the node's, under the node's lock.
+func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()) (*model, bool, error) {
+	n.mu.Lock()
+	gone, timeout, ended := n.life != old || old.crashed, n.timeout, n.served != nil && n.served.Err() != nil
+	n.mu.Unlock()
+	switch {
+	case ended:
+		return nil, false, errShutdown
+	case gone:
+		return nil, false, errCrashed
+	}
+	if timeout > 0 {
+		if err := l.ctl.SetTimeout(timeout); err != nil {
+			return nil, false, err
+		}
+	}
+	dark, err := n.handOver(old, l, mo)
+	if err == nil && stated {
+		err = mo.stated()
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	carried, over := n.unmodelled()
+	n.mu.Lock()
+	was := n.model
+	set()
+	n.model, n.dark = mo, dark
+	n.life, n.carried, n.unlisted = l.begin(number, n.index), carried, over
+	old.left = true
+	served := old.serving
+	n.mu.Unlock()
+	n.dropPins()
+	if old.surface != nil {
+		old.surface.Stop()
+	}
+	n.poke()
+	return was, served, nil
+}
+
+// handOver makes the state of the life old, and of the controllers held aside, that of the life l and of the machine mo
+// holds, as far as they hold it, and gives the states held aside at l's level. A controller of both lives goes on with
+// its boot and request log, and a relayed one down stays down.
+func (n *Node) handOver(old, l *life, mo *model) (map[string]darkState, error) {
+	snap, err := n.save()
+	if err != nil {
+		return nil, err
+	}
+	crashPoint(n.index, "saved")
+	n.mu.Lock()
+	limits := bounded(old, n.dark) // the state was saved within them; l's controllers check what they take
+	n.mu.Unlock()
+	mo.raise(int(n.model.ids.Load())) // an entry armed at either level keeps an id of its own
+	dark, err := mo.install(l, snap, limits, true)
+	if err != nil {
+		return nil, err
+	}
+	next := l.controllers()
+	for id, sim := range old.controllers() {
+		if to, ok := next[id]; ok {
+			to.Continue(sim)
+		}
+	}
+	for id, r := range old.relays {
+		if _, down := r.current(); down && l.relays[id] != nil {
+			l.relays[id].halt()
+		}
+	}
+	return dark, nil
+}
+
+// darkState is the durable state of a controller the node's level does not serve, held for a level that serves it
+// again, the bounds it was read within, and what it held out of step with the machine, if anything.
+type darkState struct {
+	d      controller.Durable
+	lim    bounds
+	desync *belief.State
+}
+
+// bounded are the bounds of the state of each controller l serves, and of each of dark.
+func bounded(l *life, dark map[string]darkState) map[string]bounds {
+	out := map[string]bounds{}
+	for id, sim := range l.controllers() {
+		out[id] = bounds{store: sim.Storable(), reports: len(sim.Save().Reports)}
+	}
+	for id, s := range dark {
+		out[id] = s.lim
+	}
+	return out
+}
+
+// barrier is a life's door to its controllers, which a move to another level closes: the requests past it end before
+// the move takes the state, and those that come meanwhile wait at it, refused once the node has moved and let in
+// where the move failed.
+type barrier struct {
+	index int // the node's, for the test's hooks
+
+	mu    sync.Mutex
+	in    int           // the requests past it
+	idle  chan struct{} // closed when the last of them leaves; nil when no move waits for that
+	shut  chan struct{} // closed when the move is decided; nil while the door is open
+	moved bool
+	// failed is the life's crash, which ends every request past the door: none of them leaves.
+	failed bool
+	// aborts end the bodies still streaming in to requests past the door, by the request, so that a move never waits on
+	// a slow client.
+	aborts map[int]func()
+	nextID int
+}
+
+// enter lets a request through the door, or refuses it where it comes once the node has moved. One let through
+// leaves, by what enter gives, once it has its answer; abort, where given, ends the body it still streams in should a
+// move close the door first.
+func (b *barrier) enter(abort func()) (leave func(), ok bool) {
+	b.mu.Lock()
+	for b.shut != nil {
+		shut := b.shut
+		b.mu.Unlock()
+		crashPoint(b.index, "barred")
+		<-shut // every move is decided: its deferred open runs on each way out
+		b.mu.Lock()
+	}
+	defer b.mu.Unlock()
+	if b.moved {
+		return nil, false
+	}
+	b.in++
+	id := 0
+	if abort != nil {
+		b.nextID++
+		id = b.nextID
+		if b.aborts == nil {
+			b.aborts = map[int]func(){}
+		}
+		b.aborts[id] = abort
+	}
+	return func() { b.leave(id) }, true
+}
+
+// record lets through what a fault records of a request, or refuses it once the node has moved, as enter does; but it
+// passes a door a move is draining, since the request it records may be one of those the move waits for.
+func (b *barrier) record() bool {
+	b.mu.Lock()
+	for b.shut != nil && b.idle == nil {
+		shut := b.shut
+		b.mu.Unlock()
+		<-shut
+		b.mu.Lock()
+	}
+	defer b.mu.Unlock()
+	if b.moved {
+		return false
+	}
+	b.in++
+	return true
+}
+
+// leave lets out the request entered as id, 0 for one that streams nothing in.
+func (b *barrier) leave(id int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.aborts, id)
+	if b.in--; b.in == 0 && b.idle != nil {
+		close(b.idle)
+		b.idle = nil
+	}
+}
+
+// fail lets a move waiting at the door go on: the life has crashed, and the requests past the door end with it.
+func (b *barrier) fail() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.failed = true
+	if b.idle != nil {
+		close(b.idle)
+		b.idle = nil
+	}
+}
+
+// close shuts the door and waits for the requests past it to leave. What it returns opens the door again, the first
+// time it is called: refusing every request where the node moved, or letting them in where it did not.
+//
+// waiting is called before it waits, where any request is past the door.
+func (b *barrier) close(waiting func()) func(moved bool) {
+	b.mu.Lock()
+	shut := make(chan struct{})
+	b.shut = shut
+	var idle chan struct{}
+	if b.in > 0 && !b.failed {
+		idle = make(chan struct{})
+		b.idle = idle
+	}
+	aborts := slices.Collect(maps.Values(b.aborts))
+	b.mu.Unlock()
+	for _, abort := range aborts {
+		abort()
+	}
+	if idle != nil {
+		waiting()
+		crashPoint(b.index, "drain")
+		<-idle
+	}
+	var once sync.Once
+	return func(moved bool) {
+		once.Do(func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			b.moved, b.shut = moved, nil
+			close(shut)
+		})
+	}
+}

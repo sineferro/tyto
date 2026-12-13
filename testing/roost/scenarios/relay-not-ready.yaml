@@ -1,0 +1,38 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relay, host-off]
+roles: [system]
+with:
+  computer: host
+  behind: /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0/Metrics
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{behind}", expect: {status: 200}}
+  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 10, every: 1s}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{behind}"
+          expect: {status: 503, at: {/error: {equal: {code: Base.1.0.ServiceTemporarilyUnavailable, message: The relay is not ready.,
+            "@Message.ExtendedInfo": [{MessageId: Base.1.0.ServiceTemporarilyUnavailable}]}}}}
+  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{behind}"
+          expect: {status: 503, at: {/error: {equal: {code: Base.1.0.ServiceTemporarilyUnavailable, message: The relay is not ready.,
+            "@Message.ExtendedInfo": [{MessageId: Base.1.0.ServiceTemporarilyUnavailable}]}}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}, polls: 10, every: 1s}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{behind}"
+          expect: {status: 503, at: {/error: {equal: {code: Base.1.0.ServiceTemporarilyUnavailable, message: The relay is not ready.,
+            "@Message.ExtendedInfo": [{MessageId: Base.1.0.ServiceTemporarilyUnavailable}]}}}}
+  - wait: {request: {method: GET, path: "{behind}"}, expect: {status: 200}, polls: 20, every: 1s}

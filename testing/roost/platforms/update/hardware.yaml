@@ -1,0 +1,23 @@
+apiVersion: tyto/v1
+kind: Hardware
+sku: synth
+computers:
+  host: {}
+components:
+  bios: {kind: bios, firmware: [fw]}
+  bmc: {kind: bmc, firmware: [image]}
+  board: {kind: board, firmware: [fw]}
+power:
+  sources: {feed-a: {external: true}}
+  graph: {feed-a: []}
+wiring:
+  bmc: {power: host, flash: [bios, bmc]}
+firmwareRules:
+  bios.fw: {realisedBy: host-reset}
+  bmc.image: {realisedBy: controller-reset}
+  board.fw: {realisedBy: ac-cycle}
+statechart:
+  host:
+    regions: [power, boot-progress]
+    parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, host-reset: propagate,
+      dc-cycle: propagate, ac-cycle: propagate}

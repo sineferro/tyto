@@ -1,0 +1,4 @@
+apiVersion: tyto/v1
+kind: Topology
+controllers:
+  bmc: {family: levels, exposed: [oob], levels: [L1, L2]}

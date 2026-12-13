@@ -1,0 +1,246 @@
+# The formats this package reads: each file, the keys of the types it decodes into, the forms of the types that
+# decode themselves, the free nodes, and the closed word lists its checks hold. A test holds it to the code.
+# Rewrite it with: go test -tags testhooks -run '^TestRoostSchema$' -update
+
+file families/*.yaml defaults, images[].profile kind - reader yaml type profile.Profile
+file families/*.yaml kind Family reader yaml type profile.family
+
+type profile.Aliases
+  sensorNumber string omitempty
+
+type profile.Answer
+  body string omitempty
+  headers [][]string omitempty
+  status int omitempty
+
+type profile.Bodies
+  etag profile.Value[profile.ETag] omitempty
+  numbers map[profile.Surface]profile.Value[profile.Number] omitempty
+  unreadNull profile.Value[bool] omitempty
+
+type profile.ETag
+  digits int omitempty
+  kept bool omitempty
+  upper bool omitempty
+  withoutDateTime bool omitempty
+
+type profile.Errors
+  code profile.Value[string] omitempty
+  envelope profile.Value[profile.Envelope] omitempty
+  members map[string]profile.Value[profile.Form] omitempty
+  messageId profile.Value[string] omitempty
+  notAllowedMessageId profile.Value[string] omitempty
+  notFound profile.Value[profile.Form] omitempty
+  page profile.Value[string] omitempty
+
+type profile.Expansion
+  checked bool omitempty
+  levels int omitempty
+  refusal profile.Refusal omitempty
+
+type profile.Fingerprint
+  controllers map[string]profile.Marks omitempty
+  generated profile.Generated omitempty
+
+type profile.Generated
+  pathContains string omitempty
+
+type profile.ImageSource
+  pattern string inline omitempty
+  pointer string inline omitempty
+  role string inline omitempty
+
+type profile.KeyRule
+  board profile.Source omitempty
+  image profile.ImageSource omitempty
+  model profile.Source omitempty
+  relays map[string]profile.ImageSource omitempty
+
+type profile.Listener
+  conns profile.Value[int] omitempty
+  guard profile.Value[time.Duration] omitempty
+
+type profile.Marks
+  bare bool omitempty
+  charset *bool omitempty
+  etag *int omitempty
+  nameContains string omitempty
+  pragma *bool omitempty
+
+type profile.Named
+  name string
+  type string
+
+type profile.Profile
+  bodies profile.Bodies omitempty
+  errors profile.Errors omitempty
+  listener profile.Listener omitempty
+  queries profile.Queries omitempty
+  relays map[string]profile.Relay omitempty
+  sessions profile.Sessions omitempty
+  writes profile.Writes omitempty
+
+type profile.Queries
+  all profile.Value[profile.Refusal] omitempty
+  allAfter profile.Value[time.Duration] omitempty
+  combination profile.Value[profile.Refusal] omitempty
+  expand map[string]profile.Value[profile.Expansion] omitempty
+  malformed profile.Value[profile.Refusal] omitempty
+  only profile.Value[profile.Rule] omitempty
+  perPage map[string]profile.Value[int] omitempty
+  range profile.Value[profile.Refusal] omitempty
+  select profile.Value[profile.Rule] omitempty
+  topSkip profile.Value[profile.Rule] omitempty
+  unknown profile.Value[profile.Refusal] omitempty
+
+type profile.Refusal
+  form profile.Form omitempty
+  location string omitempty
+  messageId string omitempty
+  status int omitempty
+
+type profile.Relay
+  bodies profile.Bodies omitempty
+  errors profile.Errors omitempty
+  notReady profile.Value[string] omitempty
+  notReadyMatch profile.Value[profile.Match] omitempty
+  queries profile.Queries omitempty
+  skew profile.Value[time.Duration] omitempty
+
+type profile.Rule
+  most int omitempty
+  paths bool omitempty
+  refusal profile.Refusal omitempty
+  support profile.Support omitempty
+
+type profile.Sessions
+  cap profile.Value[int] omitempty
+  collection profile.Value[string] omitempty
+  forbidden profile.Value[profile.Answer] omitempty
+  full profile.Value[profile.Answer] omitempty
+  loginRefused profile.Value[profile.Answer] omitempty
+  logout profile.Value[profile.Answer] omitempty
+  malformed profile.Value[profile.Answer] omitempty
+  notFound profile.Value[profile.Answer] omitempty
+  session profile.Value[profile.Named] omitempty
+  timeout profile.Value[time.Duration] omitempty
+  token profile.Value[profile.Token] omitempty
+  unauthorized profile.Value[profile.Answer] omitempty
+
+type profile.Source
+  pattern string omitempty
+  pointer string omitempty
+  role string omitempty
+
+type profile.Token
+  alphabet string omitempty
+  length int omitempty
+
+type profile.Value[bool]
+  from profile.From
+  value bool
+
+type profile.Value[int]
+  from profile.From
+  value int
+
+type profile.Value[profile.Answer]
+  from profile.From
+  value profile.Answer
+
+type profile.Value[profile.ETag]
+  from profile.From
+  value profile.ETag
+
+type profile.Value[profile.Envelope]
+  from profile.From
+  value profile.Envelope
+
+type profile.Value[profile.Expansion]
+  from profile.From
+  value profile.Expansion
+
+type profile.Value[profile.Form]
+  from profile.From
+  value profile.Form
+
+type profile.Value[profile.Match]
+  from profile.From
+  value profile.Match
+
+type profile.Value[profile.Named]
+  from profile.From
+  value profile.Named
+
+type profile.Value[profile.Number]
+  from profile.From
+  value profile.Number
+
+type profile.Value[profile.Refusal]
+  from profile.From
+  value profile.Refusal
+
+type profile.Value[profile.Rule]
+  from profile.From
+  value profile.Rule
+
+type profile.Value[profile.Token]
+  from profile.From
+  value profile.Token
+
+type profile.Value[string]
+  from profile.From
+  value string
+
+type profile.Value[time.Duration]
+  from profile.From
+  value time.Duration
+
+type profile.Writes
+  annotated profile.Value[bool] omitempty
+  done profile.Value[profile.Refusal] omitempty
+  exists profile.Value[profile.Refusal] omitempty
+  format profile.Value[profile.Refusal] omitempty
+  limit profile.Value[profile.Refusal] omitempty
+  lockdown profile.Value[profile.Refusal] omitempty
+  machine profile.Value[profile.Refusal] omitempty
+  malformed profile.Value[profile.Refusal] omitempty
+  missing profile.Value[profile.Refusal] omitempty
+  notInList profile.Value[profile.Refusal] omitempty
+  notReady profile.Value[profile.Refusal] omitempty
+  notWritable profile.Value[profile.Refusal] omitempty
+  precondition profile.Value[profile.Refusal] omitempty
+  typeError profile.Value[profile.Refusal] omitempty
+  unsupported profile.Value[profile.Refusal] omitempty
+
+type profile.family
+  aliases profile.Aliases inline omitempty
+  apiVersion string
+  baseline string
+  defaults yaml.Node
+  fingerprint profile.Fingerprint inline omitempty
+  images []profile.family.images
+  key profile.KeyRule inline omitempty
+  kind string
+  roles map[string]string inline omitempty
+  sanitizerRules []string inline omitempty
+  seeds []string inline omitempty
+
+type profile.family.images
+  channel string
+  line string
+  profile yaml.Node
+  version string
+
+custom profile.Envelope: direct wrapped
+custom profile.Form: empty page redfish
+custom profile.From: capture emulated manual provisional
+custom profile.Match: message-id status
+custom profile.Number: as-captured int-string shortest
+custom profile.Support: ignored refused served
+custom profile.Surface: legacy listed report sensor-reading
+
+node profile.family.defaults: decoded as a Profile, merged over the baseline's defaults
+node profile.family.images.profile: decoded as a Profile, merged over the family's defaults
+
+words every file apiVersion: tyto/v1

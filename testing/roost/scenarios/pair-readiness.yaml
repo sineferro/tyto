@@ -1,0 +1,53 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relays, host-off]
+roles: [system, nearmgr, farmgr]
+with:
+  computer: host
+  farId: far
+machines:
+  pair: {start: {bundle: b1}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{nearmgr}", expect: {status: 200}}
+        - {method: GET, path: "{farmgr}", expect: {status: 200}}
+  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 10, every: 1s}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{nearmgr}"
+          expect: {status: 503, at: {/error: {equal: {code: Base.1.0.ServiceTemporarilyUnavailable,
+            message: The near controller is not ready., "@Message.ExtendedInfo": [{MessageId: Base.1.0.NearNotReady}]}}}}
+        - {method: GET, path: "{farmgr}", expect: {status: 200}}
+  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{nearmgr}"
+          expect: {status: 503, at: {/error: {equal: {code: Base.1.0.ServiceTemporarilyUnavailable,
+            message: The near controller is not ready., "@Message.ExtendedInfo": [{MessageId: Base.1.0.NearNotReady}]}}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}, polls: 10, every: 1s}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{nearmgr}"
+          expect: {status: 503, at: {/error: {equal: {code: Base.1.0.ServiceTemporarilyUnavailable,
+            message: The near controller is not ready., "@Message.ExtendedInfo": [{MessageId: Base.1.0.NearNotReady}]}}}}
+        - {method: GET, path: "{farmgr}", expect: {status: 200}}
+  - wait: {request: {method: GET, path: "{nearmgr}"}, expect: {status: 200}, polls: 20, every: 1s}
+  - operator: {act: controller-reset, body: {controller: "{farId}"}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{farmgr}"
+          expect: {status: 503, at: {/error: {equal: {code: Base.1.0.ServiceTemporarilyUnavailable,
+            message: The far controller is not ready., "@Message.ExtendedInfo": [{MessageId: Base.1.0.FarNotReady}]}}}}
+        - {method: GET, path: "{nearmgr}", expect: {status: 200}}
+  - wait: {request: {method: GET, path: "{farmgr}"}, expect: {status: 200}, polls: 20, every: 5s}

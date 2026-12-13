@@ -1,0 +1,25 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset]
+roles: [image, system]
+start: {bundle: b1}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{image}", expect: {at: {/Version: IMG-ALPHA-STD-L1.bin}}}
+  - operator: {act: level, body: {bundle: no-such-bundle}, expect: {status: 400}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{image}", expect: {at: {/Version: IMG-ALPHA-STD-L1.bin}}}
+  - operator: {act: level, body: {bundle: b2}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{image}", expect: {captured: {json: true}, at: {/Version: IMG-ALPHA-STD-L2.bin}}}
+  - operator: {act: level, body: {bundle: b1}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{image}", expect: {at: {/Version: IMG-ALPHA-STD-L1.bin}}}

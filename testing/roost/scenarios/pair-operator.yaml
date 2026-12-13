@@ -1,0 +1,27 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relays]
+roles: [system]
+with:
+  nearId: near
+  farId: far
+  nearSystem: /redfish/v1/Systems/Near_0
+  farSystem: /redfish/v1/Systems/Far_0
+machines:
+  pair: {start: {bundle: b1}}
+steps:
+  - operator: {act: controller-reset, body: {controller: "{nearId}"}}
+  - operator: {act: controller-lockdown, body: {controller: "{nearId}"}, expect: {status: 400}}
+  - operator: {act: controller-reset, body: {controller: "{farId}"}}
+  - operator: {act: controller-lockdown, body: {controller: "{farId}"}, expect: {status: 400}}
+  - operator: {act: controller-reset, body: {controller: satellite}, expect: {status: 400}}
+  - operator: {act: clock-advance, body: {by: 1h}}
+  - session:
+      login: admin
+      requests:
+        - {method: PATCH, path: "{nearSystem}", body: {AssetTag: t}, expect: {outcome: refused}}
+        - {method: PATCH, path: "{farSystem}", body: {AssetTag: t}, expect: {status: 405}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/unmodelledWrite: {equal: [{method: PATCH, path: "{nearSystem}", property: AssetTag, count: 1}]}}}

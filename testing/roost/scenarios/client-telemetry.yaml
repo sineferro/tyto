@@ -1,0 +1,35 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [sensors, reset]
+roles: [system, chassis]
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{chassis}/Thermal"},
+      expect: {at: {/Temperatures/0/ReadingCelsius: 30.0, /Fans/0/Reading: 5200}}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{chassis}/Power"},
+      expect: {at: {/PowerControl/0/PowerConsumedWatts: 900}}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"},
+      expect: {at: {"/Actions/#ComputerSystem.Reset/ResetType@Redfish.AllowableValues": {has: ForceOff}}}}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{chassis}", save: [{name: thermal, at: /Thermal/@odata.id}, {name: power, at: /Power/@odata.id}]}
+  - {client: {name: redfishtool, auth: basic, args: [Chassis, -L, "{chassis}", Thermal],
+       expect: {exit: 0, captured: {json: "{$thermal}"}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Chassis, -L, "{chassis}", Power],
+       expect: {exit: 0, captured: {json: "{$power}"}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Chassis, -L, "{chassis}", Sensors],
+       expect: {exit: 0, contains: [Inlet, CPU_1, Power_1]}}}
+  - {client: {name: redfishtool, auth: basic, args: [Chassis, -L, "{chassis}", getPowerReading, consumed],
+       expect: {exit: 0, at: {/PowerConsumedWatts: 900}}}}
+  # 30.5 is what the machine's seeded draw gives after ten seconds: it pins that draw on purpose.
+  - operator: {act: clock-advance, body: {by: 10s}}
+  - {client: {name: redfishtool, auth: basic, args: [Chassis, -L, "{chassis}", Thermal],
+       expect: {exit: 0, captured: {json: "{$thermal}", except: [/Temperatures/0/ReadingCelsius]},
+         at: {/Temperatures/0/ReadingCelsius: 30.5}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Chassis, -L, "{chassis}", Power],
+       expect: {exit: 0, captured: {json: "{$power}"}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", reset, ForceOff], expect: {exit: 0}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 60, every: 1s}
+  - {client: {name: redfishtool, auth: basic, args: [Chassis, -L, "{chassis}", getPowerReading, consumed],
+       expect: {exit: 0, at: {/PowerConsumedWatts: 60}}}}

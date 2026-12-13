@@ -1,0 +1,25 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset, boot-override]
+roles: [system]
+steps:
+  - {client: {name: gofish, auth: basic, args: [boot, "{system}", Once, Pxe, UEFI], expect: {exit: 0}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/Boot/BootSourceOverrideEnabled: Once, /Boot/BootSourceOverrideTarget: Pxe}}}
+  - {client: {name: gofish, auth: basic, args: [boot, "{system}", Once, Hdd], expect: {exit: 0}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/Boot/BootSourceOverrideEnabled: Once, /Boot/BootSourceOverrideTarget: Hdd}}}
+  - {client: {name: gofish, auth: basic, args: [boot, "{system}", Once, UefiShell], expect: {exit: nonzero, status: 400}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/Boot/BootSourceOverrideEnabled: Once, /Boot/BootSourceOverrideTarget: Hdd}}}
+  - {client: {name: gofish, auth: basic, args: [boot, "{system}", Disabled, None], expect: {exit: 0}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/Boot/BootSourceOverrideEnabled: Disabled}}}

@@ -1,0 +1,11 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relay, reset]
+roles: [system]
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: PushPowerButton},
+           expect: {status: 400, at: {"/error/@Message.ExtendedInfo/0/MessageId": "Base.1.20.PropertyValueNotInList"}}}
+  - wait: {operatorStatus: true, polls: 1, expect: {excludes: [unmodelledWrite]}}

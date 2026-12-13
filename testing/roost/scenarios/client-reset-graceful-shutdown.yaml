@@ -1,0 +1,18 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset]
+roles: [system]
+with: {computer: host}
+machines:
+  levels: {start: {bundle: b1}}
+  media: {start: {bundle: b1}}
+  pair: {start: {bundle: b1}}
+  uplevels: {start: {bundle: b1}}
+  stepped: {start: {bundle: b1}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"},
+      expect: {at: {"/Actions/#ComputerSystem.Reset/ResetType@Redfish.AllowableValues": {has: GracefulShutdown}}}}}
+steps:
+  - operator: {act: machine-os, body: {computer: "{computer}", response: honours}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", reset, GracefulShutdown], expect: {exit: 0}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 60, every: 1s}

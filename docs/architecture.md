@@ -1,0 +1,72 @@
+# Architecture
+
+How tyto is put together, in concepts. This page names no packages: each package's comment says what it holds. Read
+[how it works, and why this way](implementation-notes.md) next, for the mechanisms behind these layers and the packages
+that hold them.
+
+## The shape
+
+```
+            roost (data)                          tool under test
+   families, rule files, platform trees,                 |
+   machines, scenarios, sanitized captures               | Redfish and other surfaces
+                |                                        v
+                v                          +--------------------------------+
+   +------------------------+              |  node                          |
+   | loading and admission  |------------->|    surfaces (views)            |
+   | (one bounded reader)   |              |    controllers + capabilities  |
+   +------------------------+              |    machine (shared state)      |
+                                           +---------------+----------------+
+                                                           ^
+   operator API  -- pins, faults, acts, clock, snapshots --+
+   (separate listener, token)
+```
+
+## Layers
+
+- **Formats.** Everything tyto writes and reads has one definition, one bounded reader and one writer: capture
+  directories, traces, sanitize reports, rule files, roost files, snapshots. Other code never parses them its own way.
+- **Loading and admission.** A start either replays a capture on its family, with no platform tree, or models it on a
+  tree at one bundle. Before a node starts, its inputs are resolved and checked together: the roost and its families,
+  the tree and bundle, which selects each controller's set at the bundle's level, the topology and relays, and the
+  capture. The capture is a directory the operator names, or else the one the exposing controller's set references: a
+  roost machine's with the switches it turns on, or a sanitized capture of the roost, either with the defects it holds
+  on purpose declared. A modelled capture must be the one that set is keyed by: in the family the topology gives the
+  exposing controller, from the BMC image the set's key names where the family reads one, at the levels the reference
+  records for the controllers behind it, and holding an answer of every exposed controller. A modelled node then starts
+  in the state its capture showed, settled: the machine is stepped in virtual time until nothing is left to change, and
+  a capture that no settled state matches is refused. A replayed node has no machine and serves its capture as it is.
+  A refusal is one of a closed set of kinds, each with fixed words and an exit code, and names the place in the roost
+  it refuses, where there is one.
+- **Machine.** The state tyto models a machine as holding, regardless of how it is asked: power, resets, boot settings, firmware
+  and keys. It is the truth: surfaces and controllers read and change it through one API. Each controller holds a
+  belief of it, which is what that controller reports. The belief matches the truth unless the controller's platform
+  has a desync capability, and status shows where the two differ.
+- **Controllers.** Each answering controller of a node, with its own identity, readiness, answer forms, durable state
+  and belief of the machine. The BMC and each relayed controller, which answers on behalf of another, are built the
+  same way and run on the node's one clock.
+- **Capabilities.** Generic behaviours (reset, boot override, staged settings, virtual media) that a controller runs
+  when its platform tree names them. They hold no vendor knowledge: parameters come from data.
+- **Surfaces.** A view of the machine in one protocol. The Redfish API is the first. A surface translates, and owns its
+  own life (up, stuck, crashed, restarting) and the copy a stale one answers from, none of the machine's state.
+- **Node.** One machine, its controllers, its surfaces and its operator listener, composed and served.
+- **Operator API.** A separate listener, off the tool under test's network, that observes and steers a run: run
+  validity, pinned values, injected faults, the clock and, on a modelled node, physical acts and snapshots. A restore is
+  all-or-nothing: every part is checked before any changes, so a refused restore leaves the node as it was.
+- **Capture, record, sanitize.** The tools that turn a real unit into data. Capture is read-only toward the BMC; record
+  relays what a client sends. Both write marked output, and they share the sanitizer, because a trace needs the same
+  scrub as a capture.
+- **Roost tooling.** Creating and checking roosts. A check loads each family with its rule files, holds every set's
+  captures and key to the roost, and starts each platform tree at each bundle on its exposing set's primary capture,
+  then each bundle and switches a scenario starts a machine on, as serve starts a node, so it refuses what a node's
+  start would. It also holds each scenario's operator steps to the operator API; see [data-path.md](data-path.md#serve).
+- **Scenario engine.** Runs flows as plain data against a node and reports fixed words and indexes.
+
+## Rules that shape it
+
+- **Data in, behaviour out.** Differences between machines are data. Code changes only to add a generic capability.
+- **One admission.** A start of the roost that serve would refuse fails the roost check, because both run the same
+  start.
+- **Bounded everywhere.** Every boundary where bytes enter is bounded and strict, so a BMC that malfunctions cannot
+  hang or exhaust a run. See [security.md](security.md).
+- **Time is injected.** No logic reads the wall clock, so tests drive time and wait on events.

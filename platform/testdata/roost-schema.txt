@@ -1,0 +1,347 @@
+# The formats this package reads: each file, the keys of the types it decodes into, the forms of the types that
+# decode themselves, the free nodes, and the closed word lists its checks hold. A test holds it to the code.
+# Rewrite it with: go test -tags testhooks -run '^TestRoostSchema$' -update
+
+file bundles/*.yaml kind Bundle reader yaml type platform.Bundle
+file controllers/<controller>/<level>.yaml kind ControllerSet reader yaml type platform.ControllerSet
+file divergences.yaml kind Divergences reader yaml type platform.Divergences
+file firmware-steps.yaml kind FirmwareSteps reader yaml type platform.Steps
+file hardware.yaml kind Hardware reader yaml type platform.Hardware
+file images.yaml kind Images reader yaml type platform.Images
+file states.yaml kind States reader yaml type platform.States
+file topology.yaml kind Topology reader yaml type platform.Topology
+
+type platform.ActivatePhase
+  messages []string omitempty
+
+type platform.ApplyPhase
+  for time.Duration omitempty
+  messages []string omitempty
+
+type platform.BootOrder
+
+type platform.BootOverride
+  enablements []string
+  modes []string
+
+type platform.Bundle
+  apiVersion string inline
+  components map[string]string
+  controllers map[string]string
+  kind string inline
+
+type platform.Capabilities
+  boot-order *platform.BootOrder
+  boot-override *platform.BootOverride
+  desync *platform.Desync
+  firmware-update *platform.FirmwareUpdate
+  mirrored-boot-order *platform.MirroredBootOrder
+  password-keeps-sessions *platform.PasswordKeepsSessions
+  post-code *platform.PostCode
+  reset *platform.Reset
+  staged-settings *platform.StagedSettings
+  stored-settings *platform.StoredSettings
+  surface-life *platform.SurfaceLife
+  virtual-media *platform.VirtualMedia
+
+type platform.Capture
+  defects []platform.Defect omitempty
+  hostPower platform.HostPower omitempty
+  levels map[string]string omitempty
+  machine string omitempty
+  on []string omitempty
+  sanitized string omitempty
+  states []string omitempty
+  unit string omitempty
+
+type platform.Chart
+  guards map[string]string
+  parent string
+  parentEvents map[string]string
+  regions []string
+
+type platform.Component
+  board string
+  class string
+  firmware []string
+  kind string
+
+type platform.Computer
+
+type platform.Constraint
+  for string
+  require string
+  when string
+
+type platform.Controller
+  exposed []string
+  family string omitempty
+  levels []string
+
+type platform.ControllerSet
+  apiVersion string inline
+  capabilities platform.Capabilities
+  capturedIn string
+  captures []platform.Capture omitempty
+  key *platform.Key omitempty
+  kind string inline
+  stated []platform.StatedRow
+  templatesFrom string
+
+type platform.Defect
+  breaks redfish.Fault
+  path string
+
+type platform.Desync
+  effects []platform.DesyncEffect
+
+type platform.DesyncEffect
+  effect string
+  outcome string
+  pattern *platform.DesyncPattern omitempty
+  reports string omitempty
+  until string omitempty
+
+type platform.DesyncPattern
+  every int omitempty
+  offset int omitempty
+  probability float64 omitempty
+
+type platform.Divergence
+  from string
+  path string
+  what string
+
+type platform.Divergences
+  apiVersion string inline
+  entries map[string]platform.Divergence
+  kind string inline
+
+type platform.FirmwareRule
+  applyFor time.Duration omitempty
+  interrupted string omitempty
+  realisedBy string
+  recovery string omitempty
+
+type platform.FirmwareUpdate
+  busy string omitempty
+  fetch *platform.UpdateFetch omitempty
+  fetchFailed string omitempty
+  lock []string omitempty
+  maxImage int64 omitempty
+  mismatch string omitempty
+  phases *platform.PhaseSet omitempty
+  refusals map[string]platform.UpdateRefusal omitempty
+  task platform.UpdateTask omitempty
+  tooLarge string omitempty
+
+type platform.Hardware
+  apiVersion string inline
+  components map[string]platform.Component
+  computers map[string]platform.Computer
+  firmwareRules map[string]platform.FirmwareRule
+  hosts map[string]platform.Host
+  kind string inline
+  power platform.Power
+  signals map[string]platform.Signal
+  sku string
+  statechart map[string]platform.Chart
+  wiring map[string]platform.Wiring
+
+type platform.Host
+  complete string
+  post []platform.PostStep
+  powerTime *time.Duration
+  shutdownTime *time.Duration
+
+type platform.Image
+  channel string omitempty
+  line string omitempty
+  version string
+
+type platform.ImageEntry
+  refuse string omitempty
+  sets map[string]string omitempty
+  sha256 string
+
+type platform.Images
+  apiVersion string inline
+  images []platform.ImageEntry
+  kind string inline
+
+type platform.Join
+  from string
+  mode platform.JoinMode
+  readiness platform.Readiness
+  to string
+
+type platform.Key
+  image platform.Image
+
+type platform.MirroredBootOrder
+  deviceAfter string
+  modePointer string
+  modes []string
+  pointer string
+  resource string
+  showModePointer string
+  showPointer string
+
+type platform.PasswordKeepsSessions
+
+type platform.PhaseSet
+  activate platform.ActivatePhase omitempty
+  apply platform.ApplyPhase omitempty
+  transfer platform.TransferPhase omitempty
+  verify platform.VerifyPhase omitempty
+
+type platform.PostCode
+  init []string
+  off string
+  pointer string
+  resource string
+
+type platform.PostStep
+  for time.Duration
+  state string
+
+type platform.Power
+  constraints map[string]platform.Constraint
+  graph map[string][]string
+  sources map[string]platform.PowerSource
+
+type platform.PowerSource
+  external bool
+
+type platform.Reset
+  acts map[string]platform.ResetAct
+
+type platform.Signal
+  from string
+
+type platform.StagedSettings
+  applyOn string
+  attributes string
+  copy string
+  enumerations map[string][]string omitempty
+  livePatch string
+  object string
+  resource string
+
+type platform.State
+  what string
+
+type platform.StatedRow
+  at string
+  form string
+  shared bool omitempty
+  source string
+  transform string
+
+type platform.States
+  apiVersion string inline
+  entries map[string]platform.State
+  kind string inline
+
+type platform.Steps
+  apiVersion string inline
+  kind string inline
+  next map[string][]string
+  refusal string omitempty
+
+type platform.StoredPointer
+  kind string
+  pointer string
+
+type platform.StoredSettings
+  pointers []platform.StoredPointer
+  resources []string
+
+type platform.Surface
+  restart time.Duration
+  triggers []platform.SurfaceTrigger omitempty
+
+type platform.SurfaceLife
+  redfish *platform.Surface
+
+type platform.SurfaceTrigger
+  for *time.Duration omitempty
+  state string
+  when *platform.SurfaceWhen
+
+type platform.SurfaceWhen
+  connections *int omitempty
+  requests *int omitempty
+  within *time.Duration omitempty
+
+type platform.TaskRefusal
+  messages []string omitempty
+  phase string
+
+type platform.Topology
+  apiVersion string inline
+  controllers map[string]platform.Controller
+  joins []platform.Join
+  kind string inline
+
+type platform.TransferPhase
+  messages []string omitempty
+
+type platform.UpdateFetch
+  limit time.Duration omitempty
+  protocols []string
+
+type platform.UpdateRefusal
+  now *profile.Refusal omitempty
+  task *platform.TaskRefusal omitempty
+
+type platform.UpdateTask
+  collection string omitempty
+  type string omitempty
+
+type platform.VerifyPhase
+  for time.Duration omitempty
+  messages []string omitempty
+
+type platform.VirtualMedia
+  collection string
+  ejectKeepsImage bool
+  protocolOptional bool
+  protocols []string
+
+type platform.Wiring
+  boot *time.Duration
+  flash []string
+  power string
+  sensors []string
+
+type profile.Refusal
+  form profile.Form omitempty
+  location string omitempty
+  messageId string omitempty
+  status int omitempty
+
+custom profile.Form: empty page redfish
+
+words ControllerSet capabilities.desync.effects[].effect: boot-order boot-override firmware-write media power-cycle power-off power-on settings
+words ControllerSet capabilities.desync.effects[].outcome: deferred dropped
+words ControllerSet capabilities.desync.effects[].reports: asked truth
+words ControllerSet capabilities.desync.effects[].until: ac-cycle controller-reset dc-cycle host-reset power-on
+words ControllerSet capabilities.firmware-update.refusals.*.task.phase: activate apply transfer verify
+words ControllerSet capabilities.reset.acts.* values: button dc-cycle host-reset nmi off on restart shutdown
+words ControllerSet capabilities.staged-settings.applyOn: "" immediate next-post
+words ControllerSet capabilities.staged-settings.copy: "" delta full
+words ControllerSet capabilities.staged-settings.livePatch: "" refuse stage
+words ControllerSet capabilities.stored-settings unstored properties: Description Id Name Password
+words ControllerSet capabilities.stored-settings.pointers[].kind: boolean number string
+words ControllerSet capabilities.surface-life.redfish.triggers[].state: crashed restarting stale stuck
+words ControllerSet capabilities.virtual-media.protocols[]: CIFS FTP HTTP HTTPS NFS SCP SFTP TFTP
+words Defect breaks: duplicate-name invalid-text
+words Divergence from: capture emulated manual provisional
+words StatedRow form: as-captured int-string shortest
+words StatedRow source shapes: <owner>.<name> c:<part> q:<signal>
+words StatedRow transform: floor
+words Topology controllers.*.exposed: oob
+words Topology joins[].mode: redirect
+words Topology joins[].readiness: always host-boot-complete
+words every file apiVersion: tyto/v1

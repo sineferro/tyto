@@ -1,0 +1,7 @@
+apiVersion: tyto/v1
+kind: Topology
+controllers:
+  bmc: {family: relayed, exposed: [oob], levels: [L1]}
+  satellite: {exposed: [], levels: [L1]}
+joins:
+  - {from: bmc, to: satellite, mode: redirect, readiness: host-boot-complete}

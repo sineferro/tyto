@@ -1,0 +1,103 @@
+---
+name: dev-workflow
+description: Use when changing tyto's Go code, tests, goldens or gates files.
+---
+
+# Make a change in tyto
+
+`CLAUDE.md` holds the rules and the full check list. This is the order to work in and the traps that cost a rerun.
+
+## Find your way
+
+- `go list -f '{{.ImportPath}}: {{.Doc}}' ./...` prints every package with its one-line purpose. Read the package
+  comment of the one you change; `docs/architecture.md` has the layers, and `internal/dev/layers/layers_test.go` holds
+  the import rules.
+- `testing/` is test support: `fixtures` (synthetic captures built from a seed), `stubbmc` (a scripted BMC), `roost`
+  (the artificial test roost), `gates` (the gate case lists), `testdata` (public mockups and synthetic files only).
+- Goldens sit in each package's `testdata/`; the generated references sit in `docs/reference/`.
+
+## Work in this order
+
+1. Write the tests, positive and negative, and see each fail on an assertion, not on the build.
+2. Implement until they pass.
+3. Regenerate any golden the change moves, read its diff, and rerun without `-update` (below).
+4. Run the checks scoped to what changed (below), then the gates files you touched.
+
+## Scope the checks
+
+Set `t` to each changed package's import path and build `PKGS` with the one-liner under "Verify by exit code" in
+`CLAUDE.md`: the package and everything that imports it, tests included. Then:
+
+```
+go test -tags testhooks -count=1 $PKGS && go test -count=1 $PKGS
+go test -tags testhooks -race -count=1 $PKGS
+```
+
+- `make test`, `make race` and `make gate` split the slow packages (`sanitize`, `node`, `testing/fixtures`) across
+  processes, balanced by `internal/dev/shard/times.txt`. A bare `go test -race ./...` runs each of them in one process
+  and is far slower; use the make targets for whole-tree runs.
+- `make test` trusts Go's test cache; `COUNT=1` reruns everything. `make gate` always reruns, unless `FROM=<file>` hands
+  it a run to judge.
+- Keep `TMPDIR` short (`/tmp` or a short directory under it). Some tests open a unix socket under `t.TempDir()`,
+  and a long path fails them with "cannot listen on an address".
+
+## The testhooks tag, both ways
+
+- Tests run with `-tags testhooks`. Hooks live in `testing/hooks` (`//go:build testhooks`); each package's release side
+  is a `hook.go` (`//go:build !testhooks`) whose functions do nothing.
+- The untagged build is the release build. Run the untagged tests too, and vet and lint both tag sets
+  (`make lint` does). A test that needs a hook goes in a file tagged `testhooks`; one named `*_release_test.go` holds
+  what only the release build does.
+- `release_test.go` pins the modules the release binary may link (`scripts/release-modules.txt`).
+
+## Goldens and drift tests
+
+Regenerate only what the change moves, then `git diff` it and read every line before committing:
+
+| What | Command |
+|---|---|
+| Roost schemas | `go test -tags testhooks ./roost ./platform ./platform/profile ./machine -run '^TestRoostSchema$' -update` |
+| Capability reference | `go test ./platform -run '^TestCapabilityReference$' -update` |
+| CLI and exit-code references | `go test ./internal/cli/command -run '^TestReferences$' -update` |
+| Operator document and encodings | `go test -tags testhooks ./operator -update` |
+
+Node's start, snapshot and derive goldens each take their own flag:
+
+```
+go test -tags testhooks ./node -run '^Test(Start|Snapshot|Derive)Golden$' -start.update -snapshot.update -derive.update
+```
+
+- `TestSchemaDrift` and `TestSchemaReference` (package `roost`) hold `docs/reference/roost.md` and `capabilities.md`
+  to the schema goldens. `roost.md` is hand-written: a new or renamed key needs its row there.
+- `TestHelpIsWhatTheBinaryPrints` holds the CLI reference to the binary's help.
+- Rerun each test without `-update`. A golden that changes on a second run is a nondeterminism bug.
+
+## Gate cases
+
+- Gate cases and their files are described in `CLAUDE.md` ("Test standards", "Verify by exit code"). The next free
+  number in a suite:
+  `git grep -ohE 'T-CAP-[0-9]+' -- testing/gates '*.go' | sort -t- -k3n -u | tail -1`.
+- After editing a gates file: `go test ./internal/dev/gatecheck`, then `make gate GATES=testing/gates/<file>.txt`. The
+  gate fails unless every listed case ran and passed.
+
+## Time and flakes
+
+- Logic takes time from `clock`. In tests use `clock.NewDriven(epoch)`. Before `Advance`, call
+  `BlockUntil(n, timeout)` so the code under test has armed its timers; advancing first is the classic flake.
+- A flaky test is a bug. Fix it, then prove the fix with `-count=500 -run '^TestName$'` on that test alone.
+
+## Depth
+
+Scale tests and review to the change, by the last bullet of `CLAUDE.md`'s "Working with agents". Fuzz only a target
+whose code changed: `go test -tags testhooks -run '^$' -fuzz '^FuzzX$' -fuzztime 2m -parallel 4 ./pkg`.
+
+## Agents
+
+An agent works in a scratch copy made by the recipe in `CLAUDE.md` ("Working with agents"), and branches there with
+`git branch <name> && git symbolic-ref HEAD refs/heads/<name>`. Give it the packages it owns and the checks above.
+
+## Done when
+
+Every check in `CLAUDE.md`'s "Verify by exit code" exits 0 on the changed packages and their importers, both tag sets;
+the gates files you touched pass `make gate`; every regenerated golden's diff has been read; the commit stages explicit
+paths and cites nothing outside the repository.

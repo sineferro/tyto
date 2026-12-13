@@ -1,0 +1,45 @@
+name: unit tests
+# The full test run, tagged and untagged, and the gate cases judged from it: on every push to main, and by hand before a
+# branch merges.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: unit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # The cache is keyed on the pinned client's sums too, so that the build of its module tree a test makes is kept.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            testing/clients/bmclib/go.sum
+      # Uncached, so that the tagged pass is a full run the gate cases can be judged from.
+      - name: test (with and without test hooks)
+        run: |
+          # The CPUs the run has and the GOMAXPROCS Go takes from them, a cgroup's quota included, which set how many
+          # test processes run at once.
+          printf 'package main\n\nimport (\n\t"fmt"\n\t"runtime"\n)\n\nfunc main() { fmt.Println(runtime.GOMAXPROCS(0)) }\n' \
+            > "$RUNNER_TEMP/procs.go"
+          echo "nproc $(nproc), GOMAXPROCS $(go run "$RUNNER_TEMP/procs.go")"
+          make test COUNT=1 JSONDIR=timings
+      - name: gate cases, from the tagged pass
+        run: >-
+          make gate GATES='testing/gates/tools.txt testing/gates/replay.txt testing/gates/model.txt testing/gates/proxy.txt'
+          FROM=timings/test-hooks.json
+      # Every test's events, kept so that test times can be studied across runs; kept when the run fails too.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-timings
+          path: timings/
+          retention-days: 14

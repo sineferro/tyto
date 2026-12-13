@@ -1,0 +1,43 @@
+apiVersion: tyto/v1
+kind: Scenario
+roles: [system, manager, chassis, bmcimage]
+with: {component: bmc}
+machines:
+  levels: {start: {bundle: b1}}
+  media: {start: {bundle: b1}}
+  pair: {start: {bundle: b1}}
+  uplevels: {start: {bundle: b1}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{root}/Systems"}, expect: {outcome: ok}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{root}/Managers"}, expect: {outcome: ok}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{root}/Chassis"}, expect: {outcome: ok}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{root}/UpdateService/FirmwareInventory"}, expect: {outcome: ok}}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{root}/Systems", expect: {captured: {json: true}},
+           save: [{name: systems, at: /Members@odata.count}, {name: systems0, at: /Members/0/@odata.id}]}
+        - {method: GET, path: "{root}/Managers", expect: {captured: {json: true}},
+           save: [{name: managers, at: /Members@odata.count}, {name: managers0, at: /Members/0/@odata.id}]}
+        - {method: GET, path: "{root}/Chassis", expect: {captured: {json: true}},
+           save: [{name: chassis, at: /Members@odata.count}, {name: chassis0, at: /Members/0/@odata.id}]}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, list],
+       expect: {exit: 0, at: {/Members@odata.count: {same: systems}, /Members/0/@odata.id: {same: systems0}}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Managers, list],
+       expect: {exit: 0, at: {/Members@odata.count: {same: managers}, /Members/0/@odata.id: {same: managers0}}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Chassis, list],
+       expect: {exit: 0, at: {/Members@odata.count: {same: chassis}, /Members/0/@odata.id: {same: chassis0}}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}"], expect: {exit: 0, captured: {json: "{system}"}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Managers, -L, "{manager}"],
+       expect: {exit: 0, captured: {json: "{manager}"}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Chassis, -L, "{chassis}"], expect: {exit: 0, captured: {json: "{chassis}"}}}}
+  - {client: {name: redfishtool, auth: basic, args: [raw, GET, "{root}/UpdateService/FirmwareInventory"],
+       expect: {exit: 0, captured: {json: "{root}/UpdateService/FirmwareInventory"}}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{root}/UpdateService/FirmwareInventory", save: [{name: firmware, at: /Members}]}
+        - {method: GET, path: "{item}", each: {in: firmware, pick: /@odata.id}, expect: {captured: {json: true}}}
+  - operator: {act: machine-firmware, body: {component: "{component}", firmware: image, slot: active, version: 9.9.9-test}}
+  - {client: {name: redfishtool, auth: basic, args: [raw, GET, "{bmcimage}"], expect: {exit: 0, at: {/Version: 9.9.9-test}}}}

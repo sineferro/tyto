@@ -1,0 +1,4 @@
+go test fuzz v1
+string("POST")
+string("http://[::1]::/redfish/v1/SessionService/Sessions")
+int(293)

@@ -1,0 +1,15 @@
+apiVersion: tyto/v1
+kind: Hardware
+sku: synth
+computers:
+  host: {}
+power:
+  sources: {feed-a: {external: true}}
+  graph: {feed-a: []}
+wiring:
+  bmc: {power: host}
+statechart:
+  host:
+    regions: [power, boot-progress]
+    parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, host-reset: propagate,
+      dc-cycle: propagate, ac-cycle: propagate}

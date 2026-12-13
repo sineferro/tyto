@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+//go:build testhooks
+
+package node
+
+import (
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/machine"
+	surf "github.com/sineferro/tyto/view/life"
+)
+
+// OnCrashPoint sets a test's hook on node index entering unit, which may block or panic there; nil undoes it.
+func OnCrashPoint(f func(index int, unit string)) { onCrashPoint(f) }
+
+// FailSnapshots has every snapshot the nodes take fail while on is set.
+func FailSnapshots(on bool) { failSnapshots(on) }
+
+// Machine is the machine a modelled node runs now, nil for a replay.
+func (n *Node) Machine() *machine.Core {
+	if mo := n.modelNow(); mo != nil {
+		return mo.m
+	}
+	return nil
+}
+
+// Sim is the controller the node serves now.
+func (n *Node) Sim() *controller.Sim { return n.current() }
+
+// Surface is the life of the Redfish service the node serves now, nil where its level states none.
+func (n *Node) Surface() *surf.Surface { return n.surfaceNow() }
+
+// Bundle is the bundle of the platform tree the node is at.
+func (n *Node) Bundle() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.res.Bundle()
+}
+
+// Lives is how many lives the node has had after its first.
+func (n *Node) Lives() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.life.number
+}

@@ -1,0 +1,16 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relay]
+roles: [system]
+with:
+  bmc: bmc
+  relayed: satellite
+  board: /redfish/v1/Systems/Board_0
+steps:
+  - operator: {act: pins-set, body: {controller: "{relayed}", path: "{system}", pointer: /Name, value: x}, expect: {status: 400}}
+  - operator: {act: pins-set, body: {controller: "{bmc}", path: "{board}", pointer: /Name, value: x}, expect: {status: 400}}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/runValidity/pins: {equal: []}}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {captured: {json: true}}}

@@ -1,0 +1,19 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relays]
+roles: [nearmgr]
+with:
+  farId: far
+  skipped: controllers/far/L1.yaml
+machines:
+  pair: {start: {bundle: b2}}
+steps:
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/source: {has: {controller: far, name: stated rows skipped, value: "{skipped}", from: capture}}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{nearmgr}", expect: {status: 200}}
+  - operator: {act: controller-reset, body: {controller: "{farId}"}, expect: {status: 400}}

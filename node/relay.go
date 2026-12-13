@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package node
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/belief"
+	"github.com/sineferro/tyto/ingest/answerer"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform/profile"
+)
+
+// relay is the exposing controller's way to a relayed controller: it relays the requests the controller owns, on the
+// truth beneath the exposing controller's view of the machine, so both show one instant; a relayed controller that
+// desyncs answers on its own view, read as it answers, which holds what it believes. The owner's head, ETag and bytes
+// pass through as the capture holds them; only the Date is the relay's, skew behind. A relay is open while the host it
+// waits on is at its boot complete, or always where it waits on none. Where it is supervised, a panic in the relayed
+// controller is its crash alone, never the node's: it is listed among the failures, its reports stop, and its paths
+// answer as down until the operator resets it.
+//
+// A relayed write skips the owner's writer turn, down check and gate. Where a turn is ever taken for it, the exposing
+// controller's comes before the owner's, never the reverse.
+type relay struct {
+	n        *Node
+	id       answerer.ID
+	bmc      *controller.Sim // answers for the relayed controller while it is down
+	rep      *controller.Reports
+	skew     time.Duration
+	host     string // the computer whose boot complete opens the relay; "" for a relay always open
+	ready    string
+	notReady []byte // the body the exposing controller answers the relay's paths with while it is shut
+	queries  profile.Queries
+	rebuild  func() (*controller.Sim, error) // nil for a relay that is not supervised
+	view     func(snap machine.Instant) machine.Instant
+
+	mu   sync.Mutex
+	rc   *controller.Sim
+	down bool
+}
+
+func (r *relay) current() (*controller.Sim, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.rc, r.down
+}
+
+func (r *relay) owner() *controller.Sim {
+	rc, _ := r.current()
+	return rc
+}
+
+// Open says whether the relay is open as of the truth beneath snap, whatever the exposing controller believes. The
+// owner's own state is no part of it: an expand inlines a relayed member in its own form while the owner boots, and only
+// a request that reaches the owner finds it down.
+func (r *relay) Open(snap machine.Instant) bool {
+	_, down := r.current()
+	return !down && (r.host == "" || machine.BootComplete(belief.Truth(snap), r.host, r.ready))
+}
+
+func (r *relay) NotReady() []byte { return r.notReady }
+
+func (r *relay) Queries() profile.Queries { return r.queries }
+
+// Relay relays req to the relayed controller, which answers through the BMC's not-ready form while it is down or
+// booting: one that answers nothing leaves the BMC answering, never dropping the connection itself.
+func (r *relay) Relay(ctx context.Context, req *controller.Request, snap machine.Instant) controller.Answer {
+	return r.guard(req.Path, snap, func(rc *controller.Sim) controller.Answer { return rc.Answer(ctx, req, r.viewOf(req, snap)) })
+}
+
+// viewOf is the view the relayed controller answers req on: as of a stale surface's copy where req reads from one, else
+// as view makes it of snap.
+func (r *relay) viewOf(req *controller.Request, snap machine.Instant) machine.Instant {
+	if f := req.Frozen(); f != nil {
+		return r.frozenView(f, snap)
+	}
+	return r.view(snap)
+}
+
+// frozenView is the view the relayed controller shows from the copy f: its own as f holds it where it keeps a view of its
+// own, else as view makes it of snap, the exposing controller's view in f.
+func (r *relay) frozenView(f *controller.Frozen, snap machine.Instant) machine.Instant {
+	if v, ok := f.Relayed[string(r.id)]; ok {
+		return v
+	}
+	return r.view(snap)
+}
+
+// Failure is the owner's error at status for path, dated as Relay dates the owner's answers.
+func (r *relay) Failure(path string, status int, snap machine.Instant) controller.Answer {
+	return r.guard(path, snap, func(rc *controller.Sim) controller.Answer { return rc.Failure(path, status) })
+}
+
+// guard runs ask against the current relayed controller and dates its answer. The BMC answers its not-ready form instead
+// when the controller is down, panics or answers nothing.
+func (r *relay) guard(path string, snap machine.Instant, ask func(*controller.Sim) controller.Answer) (a controller.Answer) {
+	rc, down := r.current()
+	dated := func() controller.Answer {
+		a := ask(rc)
+		a.Header = controller.Dated(a.Header, snap.Now().Add(-r.skew))
+		return a
+	}
+	if r.rebuild == nil {
+		return dated()
+	}
+	if down || rc.Down() {
+		return r.bmc.Shut(path, snap)
+	}
+	defer func() {
+		if recover() != nil {
+			r.crashed(rc)
+			a = r.bmc.Shut(path, snap)
+		}
+	}()
+	crashPoint(r.n.index, string(r.id))
+	if a = dated(); a.Unanswered {
+		return r.bmc.Shut(path, snap)
+	}
+	return a
+}
+
+// halt takes the relayed controller down, its reports halted, as its panic did in the life the node left for another
+// level.
+func (r *relay) halt() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.down = true
+	r.rep.Halt()
+}
+
+// rehalt halts the reports of a relayed controller that went down during its reset, which resumed them.
+func (r *relay) rehalt() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.down {
+		r.rep.Halt()
+	}
+}
+
+// crashed lists a panic in the relayed controller rc, and takes it down once, stopping its reports. A late panic of one
+// the operator has since replaced is listed and touches the one now serving not at all.
+func (r *relay) crashed(rc *controller.Sim) {
+	r.mu.Lock()
+	current := r.rc == rc
+	if current && !r.down {
+		// Halted before the panic is listed and under the lock revive takes, so a reset prompted by the listing revives
+		// after the halt and its boot's pause replaces it.
+		r.rep.Halt()
+	}
+	r.down = r.down || current
+	r.mu.Unlock()
+	marker := r.n.failed(string(r.id))
+	crashPoint(r.n.index, "listed")
+	if !current {
+		r.n.log("%s: a panic in a relayed controller since replaced; the one serving carries on", marker)
+		return
+	}
+	r.n.log("%s: a panic in its relayed controller; it is down until it is reset", marker)
+}
+
+// revive brings a down relayed controller back as after its reset: composed again and booting, its reports refreshing from the
+// first due once it has booted. The writes the old one listed as unmodelled stay listed.
+func (r *relay) revive() error {
+	rc, err := r.rebuild()
+	if err != nil {
+		return err
+	}
+	old := r.owner()
+	r.n.carry(old.Unmodelled(), old.Unlisted(), old.Dropped()+len(old.Log())) // its log goes with it
+	r.mu.Lock()
+	r.rc, r.down = rc, false
+	r.mu.Unlock()
+	rc.Reset()
+	return nil
+}

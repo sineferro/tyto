@@ -1,0 +1,15 @@
+# Holds the client's flow only: where the one-time request is consumed is pinned by the machine's and the capability's own
+# tests.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset, boot-override]
+roles: [system]
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {at: {/BootProgress/LastState: OSRunning}}}}
+steps:
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", setBootOverride, Once, Pxe], expect: {exit: 0}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", reset, ForceRestart], expect: {exit: 0}}}
+  - wait: {request: {method: GET, path: "{system}"},
+      expect: {at: {/BootProgress/LastState: {not: OSRunning}, /Boot/BootSourceOverrideEnabled: Once}}, polls: 60, every: 1s}
+  - wait: {request: {method: GET, path: "{system}"},
+      expect: {at: {/BootProgress/LastState: OSRunning, /Boot/BootSourceOverrideEnabled: Disabled}}, polls: 60, every: 1s}

@@ -1,0 +1,12 @@
+apiVersion: tyto/v1
+kind: Scenario
+roles: [system]
+machines:
+  levels: {start: {bundle: b1}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {at: {/Model: SENTINEL-EXPECTED}}}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {status: 200}}

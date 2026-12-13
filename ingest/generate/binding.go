@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package generate
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/ingest/answerer"
+	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/profile"
+)
+
+// Form is how a row writes its value, in the words a stated row's form and a binding file hold. It is
+// profile.Number as those files spell it, with BySurface for the number form the profile gives the row's surface.
+type Form string
+
+const (
+	BySurface  Form = "surface"     // by the number form the family profile gives the row's surface
+	AsCaptured Form = "as-captured" // keeping the captured literal's JSON type and count of decimals
+	Shortest   Form = "shortest"    // in the fewest digits, an integral value as an integer
+	IntString  Form = "int-string"  // as a string of an integer
+)
+
+// Transform is what a stated row does to its source's value before writing it.
+type Transform string
+
+// Floor takes the greatest integer not above the value.
+const Floor Transform = "floor"
+
+// Row binds one place of a captured body to the machine value of a quantity.
+type Row struct {
+	Path, Pointer string
+	Controller    string // the controller that answers the place's body
+	Rule          Placement
+	Source        Source          // the machine key of the value shown, or the component whose presence it shows
+	Surface       profile.Surface // the place's surface; none for a stated row
+	Form          Form
+	Transform     Transform
+	At            string // a report entry's captured Timestamp, and empty elsewhere
+	Kind          Kind   // what its quantity is; a stated row bound where no quantity is, as its literal reads
+}
+
+// Place is the row's place, path#pointer.
+func (r Row) Place() string { return r.Path + "#" + r.Pointer }
+
+// Binding is a capture's binding: its generated rows and its stated rows, the alias table they came from and the
+// initial state read from it.
+type Binding struct {
+	// Rows are by place: every generated row, each in place of which a stated row stands at its place, and the
+	// stated rows at places nothing was generated for, each of the kind of the quantity it names, else of the kind
+	// its literal reads.
+	Rows []Row
+	// Overridden are the generated rows stated rows replaced, as inferred.
+	Overridden []Row
+	Table      Table
+	// State is each quantity's value at its authoritative alias, by machine key: a gauge, counter or discrete
+	// reading only where it is decimal text; and each region or setting a stated row binds, as captured at its place.
+	// A component's presence holds none: the machine's absent fault says it.
+	State   map[machine.Key]string
+	keys    map[string]Source        // each quantity's machine key, by ID
+	every   map[string]time.Duration // each metric report's interval, by path, where its definition gives one
+	entries []entry                  // the firmware entries Firmware may bind
+}
+
+// Generate binds rs: a row for each place of each quantity of its alias table, and over them the stated rows, each
+// expanded to the captured places it matches. A quantity's machine key is its authoritative place's, or the name a
+// stated row gives that place, which every other place of it then shows; one name stands for several quantities
+// only where every row naming them but one is marked shared, and their values agree. Stated text that gives a key
+// two values is refused. A stated row at a generated row's place stands in its place, with its
+// surface, stamp and, where it states none, its form. The family's aliases say where its sensors give their numbers.
+func Generate(rs []Resource, stated []platform.StatedRow, aliases profile.Aliases) (Binding, error) {
+	over, err := expand(rs, stated)
+	if err != nil {
+		return Binding{}, err
+	}
+	b := Binding{Table: Aliases(rs, aliases), State: map[machine.Key]string{}, keys: map[string]Source{}, every: intervals(rs),
+		entries: entries(rs)}
+	unmarked := map[Source]int{} // by name, the rows naming a quantity's authoritative place that are not marked shared
+	for _, q := range b.Table.Quantities {
+		key := sourceOf(machine.Quantity(q.ID()))
+		if s, ok := over[q.ID()]; ok && s.Source != key {
+			if !s.shared {
+				unmarked[s.Source]++
+			}
+			if unmarked[s.Source] > 1 {
+				return Binding{}, fmt.Errorf("generate: stated row %d %w", s.index, ErrQuantity)
+			}
+			key = s.Source
+		}
+		b.keys[q.ID()] = key
+		k, isKey := key.Key()
+		if !valued(q) || !isKey {
+			continue
+		}
+		value, err := controller.MachineWord(k, q.Value)
+		if err != nil {
+			return Binding{}, fmt.Errorf("generate: stated row %d %w", over[q.ID()].index, ErrWord)
+		}
+		if was, set := b.State[k]; set && was != value {
+			return Binding{}, fmt.Errorf("generate: stated row %d %w", over[q.ID()].index, ErrQuantity)
+		}
+		b.State[k] = value
+	}
+	controllers := map[string]string{}
+	for _, r := range rs {
+		controllers[r.Path] = r.Controller
+	}
+	for _, q := range b.Table.Quantities {
+		for _, p := range q.Places {
+			r := Row{Path: p.Path, Pointer: p.Pointer, Controller: controllers[p.Path], Rule: p.Rule,
+				Source: sourceOf(machine.Quantity(q.ID())), Surface: p.Surface, Form: BySurface, At: p.At, Kind: q.Kind}
+			if p.Surface == 0 {
+				r.Form = AsCaptured
+			}
+			s, ok := over[r.Place()]
+			if !ok {
+				r.Source = b.keys[q.ID()]
+				b.Rows = append(b.Rows, r)
+				continue
+			}
+			b.Overridden = append(b.Overridden, r)
+			s.Surface, s.At, s.Form, s.Kind = r.Surface, r.At, cmp.Or(s.Form, r.Form), r.Kind
+			b.Rows = append(b.Rows, s.Row)
+			delete(over, r.Place())
+		}
+	}
+	kinds := map[Source]Kind{}
+	for _, q := range b.Table.Quantities {
+		kinds[b.keys[q.ID()]] = q.Kind
+	}
+	for _, place := range slices.Sorted(maps.Keys(over)) {
+		s := over[place]
+		s.Form = cmp.Or(s.Form, AsCaptured)
+		s.Kind = cmp.Or(kinds[s.Source], map[byte]Kind{'"': Enum, 't': Bool, 'f': Bool}[s.lit.kind], Gauge)
+		if k, isKey := s.Source.Key(); isKey && k.Class() != machine.QuantityKey && s.lit.kind != 'n' {
+			value, err := controller.MachineWord(k, s.lit.text)
+			if err != nil {
+				return Binding{}, fmt.Errorf("generate: stated row %d %w", s.index, ErrWord)
+			}
+			if was, set := b.State[k]; set && was != value {
+				return Binding{}, fmt.Errorf("generate: stated row %d %w", s.index, ErrQuantity)
+			}
+			b.State[k] = value
+		}
+		b.Rows = append(b.Rows, s.Row)
+	}
+	byPlace := func(x, y Row) int {
+		return cmp.Or(strings.Compare(x.Path, y.Path), strings.Compare(x.Pointer, y.Pointer))
+	}
+	slices.SortFunc(b.Rows, byPlace)
+	slices.SortFunc(b.Overridden, byPlace)
+	return b, nil
+}
+
+// valued says whether q's authoritative value is one the machine can hold: a measure or a state number only as
+// decimal text.
+func valued(q Quantity) bool {
+	switch q.Kind {
+	case Enum, Bool, Duration:
+		return true
+	}
+	return platform.Decimal.MatchString(q.Value)
+}
+
+// Entries are the metric report entries the rows show whose quantities have a value: each named by its place, of
+// the quantity its row shows, refreshed on its report definition's interval, or every second where the definition
+// gives none, in the phase of its captured Timestamp.
+func (b Binding) Entries() []controller.Entry {
+	var out []controller.Entry
+	for _, r := range b.Rows {
+		k, isKey := r.Source.Key()
+		_, valued := b.State[k]
+		at, err := time.Parse(time.RFC3339Nano, r.At)
+		if r.Surface != profile.Report || !isKey || k.Class() != machine.QuantityKey || !valued || err != nil {
+			continue
+		}
+		out = append(out, controller.Entry{ID: r.Place(), Of: k.Name(), Every: cmp.Or(b.every[r.Path], time.Second),
+			Captured: at})
+	}
+	return out
+}
+
+// Bind is the binding as a controller writes it: the rows by path as Bounds gives them, each body tagged by the
+// rule p gives the controller owner names as answering the path.
+func (b Binding) Bind(p profile.Profile, owner func(path string) string) controller.Binding {
+	at := b.Bounds(p)
+	return controller.Binding{At: func(path string) []controller.Bound { return at[path] },
+		ETag: func(path string) profile.ETag { return Bodies(p, owner(path)).ETag.V }}
+}
+
+// Bodies are the body rules p gives the controller c: the exposing controller's own, which "" names too, or those
+// of the relay of c.
+func Bodies(p profile.Profile, c string) profile.Bodies {
+	if c == "" || c == string(answerer.BMC) {
+		return p.Bodies
+	}
+	return p.Relays[c].Bodies
+}
+
+// intervals are the metric reports' intervals by path: each report's definition's RecurrenceInterval, where it
+// names a definition that gives one in whole seconds.
+func intervals(rs []Resource) map[string]time.Duration {
+	bodies := map[string][]byte{}
+	for _, r := range rs {
+		bodies[r.Path] = r.Body
+	}
+	out := map[string]time.Duration{}
+	for _, r := range rs {
+		f, err := redfish.Fields(r.Body, "/@odata.type", "/MetricReportDefinition/@odata.id")
+		typ, def := f["/@odata.type"], f["/MetricReportDefinition/@odata.id"]
+		if err != nil || !typ.IsText || !strings.HasPrefix(typ.Text, "#MetricReport.") || !def.IsText {
+			continue
+		}
+		g, err := redfish.Fields(bodies[def.Text], "/Schedule/RecurrenceInterval")
+		if every, ok := seconds(g["/Schedule/RecurrenceInterval"].Text); err == nil && ok {
+			out[r.Path] = every
+		}
+	}
+	return out
+}
+
+// maxInterval bounds an interval, well within what a duration holds.
+const maxInterval = 1 << 31 // seconds
+
+// seconds is an ISO 8601 duration of days, hours, minutes and whole seconds, and whether d is one, positive and
+// within maxInterval.
+func seconds(d string) (time.Duration, bool) {
+	m := interval.FindStringSubmatch(d)
+	if m == nil {
+		return 0, false
+	}
+	var total int64
+	for i, unit := range []int64{86400, 3600, 60, 1} {
+		if m[i+1] == "" {
+			continue
+		}
+		n, err := strconv.Atoi(m[i+1])
+		if err != nil || n > 1<<20 {
+			return 0, false
+		}
+		total += int64(n) * unit
+	}
+	return time.Duration(total) * time.Second, total > 0 && total <= maxInterval
+}
+
+var interval = regexp.MustCompile(`^P(?:([0-9]+)D)?(?:T(?:([0-9]+)H)?(?:([0-9]+)M)?(?:([0-9]+)S)?)?$`)
+
+// surfaces name the surfaces whose form the family profile gives.
+var surfaces = map[profile.Surface]string{profile.SensorReading: "sensor-reading", profile.Legacy: "legacy",
+	profile.Listed: "listed", profile.Report: "report"}
+
+// Bounds are the rows by path as a controller writes them: each value in the number form p gives the surface of
+// the row's controller, or the row's own, floored where it says so. A
+// bool is written as one and an enum or a duration as a string; a member or a wildcard's value is listed while the
+// component its row names is present. One no row ties to a component is always listed: the captures list members
+// whose own state reads Absent, and the machine holds the presence of components alone. A reading the controller cannot take is
+// written null where p says its controller does, outside the reports; a report entry is read as the controller
+// refreshes it, its Timestamp beside it.
+func (b Binding) Bounds(p profile.Profile) map[string][]controller.Bound {
+	out := map[string][]controller.Bound{}
+	for _, r := range b.Rows {
+		bodies := Bodies(p, r.Controller)
+		n := map[Form]profile.Number{AsCaptured: profile.AsCaptured, Shortest: profile.Shortest,
+			IntString: profile.IntString, BySurface: bodies.Numbers[r.Surface].V}[r.Form]
+		x := controller.Bound{Pointer: r.Pointer, Number: n, Floor: r.Transform == Floor}
+		if part, ok := r.Source.Part(); ok {
+			x.Part = part
+		} else {
+			x.Key, _ = r.Source.Key()
+		}
+		switch {
+		case r.Rule == MemberRule || r.Rule == WildcardRule:
+			x.Kind = controller.Member
+		case r.Kind == Bool:
+			x.Kind = controller.Bool
+		case r.Kind == Enum || r.Kind == Duration:
+			x.Kind = controller.Text
+		}
+		x.Null = x.Kind == controller.Number && r.Surface != profile.Report && bodies.UnreadNull.V
+		if r.Surface == profile.Report && r.At != "" {
+			x.Entry, x.Stamp = r.Place(), r.Pointer[:strings.LastIndexByte(r.Pointer, '/')]+"/Timestamp"
+		}
+		out[r.Path] = append(out[r.Path], x)
+	}
+	return out
+}

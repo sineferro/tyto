@@ -1,0 +1,19 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset]
+roles: [system]
+machines:
+  levels: {start: {bundle: b1}}
+  media: {start: {bundle: b1}}
+  pair: {start: {bundle: b1}}
+  uplevels: {start: {bundle: b1}}
+  stepped: {start: {bundle: b1}}
+checks:
+  up: {outcome: ok}
+  named: {outcome: ok, at: {/Id: {not: null}}}
+  same-id: {outcome: ok, at: {/Id: {same: id}}}
+steps:
+  - {name: read the system, request: {login: admin, method: GET, path: "{system}", expect: up}}
+  - {name: read its id, request: {login: admin, method: GET, path: "{system}", save: [{name: id, at: /Id}], expect: named}}
+  - {name: read it again, request: {login: admin, method: GET, path: "{system}", expect: same-id}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: up, polls: 1}

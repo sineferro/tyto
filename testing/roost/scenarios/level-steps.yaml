@@ -1,0 +1,18 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset, firmware-steps]
+roles: [image, system]
+start: {bundle: b1}
+steps:
+  - operator: {act: level, body: {bundle: b3}, expect: {status: 409}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{image}", expect: {at: {/Version: IMG-ALPHA-STD-L1.bin}}}
+  - operator: {act: level, body: {bundle: b2}}
+  - operator: {act: level, body: {bundle: b3}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{image}", expect: {at: {/Version: IMG-ALPHA-STD-L2.bin}}}
+  - operator: {act: level, body: {bundle: b1}, expect: {status: 409}}

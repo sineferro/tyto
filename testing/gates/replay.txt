@@ -1,0 +1,11 @@
+# Gate cases for the replay node.
+# A suite's package line: NAME ./pkg [./pkg...]: ENTRY, ENTRY...; its cases are Go subtests run in those packages, and in no others.
+# A case line: NAME T-X-NNN: SCENARIO [SCENARIO...]; the case is carried by those scenarios of the roost, and by no Go test.
+# Ranges are PREFIX-a..b. Read by internal/dev/gatecheck.
+REPLAY ./controller/e2e ./ingest/replica ./node ./node/e2e ./operator ./serve: T-REPLAY-020..029, T-REPLAY-040..046, T-REPLAY-060..072, T-REPLAY-080..088, T-REPLAY-106, T-REPLAY-107, T-REPLAY-121, T-REPLAY-200, T-REPLAY-202..204, T-REPLAY-207, T-REPLAY-212..215, T-REPLAY-217..219
+IMPORT ./ingest/importer: T-CAP-082, T-REPLAY-001..011, T-REPLAY-208, T-REPLAY-216
+FAULTS ./node/e2e ./view/https: T-REPLAY-105, T-REPLAY-150, T-REPLAY-152, T-REPLAY-201, T-REPLAY-211, T-REPLAY-220..222
+FAULTS T-REPLAY-104: relay-pins
+FAULTS T-REPLAY-151: status-fault
+FAULTS T-REPLAY-209: relay-status-fault
+FAULTS T-REPLAY-210: relay-report-pins

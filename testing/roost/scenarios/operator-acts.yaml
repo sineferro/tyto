@@ -1,0 +1,19 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset]
+with: {computer: host}
+machines:
+  levels: {start: {bundle: b1}}
+  media: {start: {bundle: b1}}
+  pair: {start: {bundle: b1}}
+  uplevels: {start: {bundle: b1}}
+  stepped: {start: {bundle: b1}}
+steps:
+  - operator: {act: machine-os, body: {computer: no-such, response: ignores}, expect: {status: 400}}
+  - operator: {act: machine-os, body: {computer: "{computer}", response: delays, delay: 5s}}
+  - operator: {act: controller-session-timeout, body: {seconds: 45}}
+  - operator: {act: clock-scale, body: {scale: 2}}
+  - operator: {act: protocol-faults-add, body: {kind: reset}}
+  - operator: {act: schedule-add, body: {after: 1h, act: machine-button, body: {computer: "{computer}"}}}
+  - operator: {act: schedule-clear, body: {id: 99}, expect: {status: 400}}
+  - operator: {act: schedule-clear, body: {all: true}}

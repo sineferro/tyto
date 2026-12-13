@@ -1,0 +1,9 @@
+apiVersion: tyto/v1
+kind: Scenario
+roles: [system]
+needs: [ports]
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {status: 200}}

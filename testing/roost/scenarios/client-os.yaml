@@ -1,0 +1,34 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset]
+roles: [system]
+with: {computer: host}
+machines:
+  levels: {start: {bundle: b1}}
+  media: {start: {bundle: b1}}
+  pair: {start: {bundle: b1}}
+  uplevels: {start: {bundle: b1}}
+  stepped: {start: {bundle: b1}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"},
+      expect: {at: {"/Actions/#ComputerSystem.Reset/ResetType@Redfish.AllowableValues": {has: Nmi}}}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"},
+      expect: {at: {"/Actions/#ComputerSystem.Reset/ResetType@Redfish.AllowableValues": {has: GracefulShutdown}}}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"},
+      expect: {at: {"/Actions/#ComputerSystem.Reset/ResetType@Redfish.AllowableValues": {has: ForceOff}}}}}
+steps:
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", reset, Nmi], expect: {exit: 0}}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/PowerState: "On"}}}
+  - operator: {act: machine-os, body: {computer: "{computer}", response: ignores}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", reset, GracefulShutdown], expect: {exit: 0}}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/PowerState: "On"}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", reset, ForceOff], expect: {exit: 0}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 60, every: 1s}

@@ -1,0 +1,12 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+captures: [{machine: surface}]
+capabilities:
+  reset: {acts: {"On": on, ForceOff: off, ForceRestart: restart, PowerCycle: dc-cycle}}
+  surface-life:
+    redfish:
+      restart: 45s
+      triggers:
+        - {when: {requests: 40, within: 1s}, state: stuck, for: 1m}
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}

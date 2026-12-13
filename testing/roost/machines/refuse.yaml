@@ -1,0 +1,66 @@
+# BIOS settings that a live change refuses, copied whole, and applied at once: the switches stage takes the other way.
+# Every value is synthetic.
+apiVersion: tyto/v1
+kind: Machine
+family: plain
+platformId: refuse
+platform: refuse
+styles:
+  bmc:
+    etag: {digits: 16, quoted: true}
+    contentType: application/json
+    headers:
+      - [Content-Type, "${type}"]
+      - [Content-Length, "${length}"]
+      - [ETag, "${etag}"]
+      - [Allow, "${allow}"]
+      - [OData-Version, "4.0"]
+      - [Date, "${date}"]
+errors:
+  empty: {headers: [[Content-Length, "${length}"], [Date, "${date}"]]}
+answers:
+  missing: [{under: "", form: empty}]
+resources:
+  - path: /redfish/v1
+    style: bmc
+    allow: GET
+    build: ServiceRoot
+    version: v1_22_0
+    body:
+      Id: RootService
+      Name: Root Service
+      Systems: {"@odata.id": /redfish/v1/Systems}
+      Links: {Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish/v1/SessionService/Sessions
+    style: bmc
+    allow: GET, POST
+    collection: {type: SessionCollection, name: Sessions}
+  - path: /redfish/v1/Systems
+    style: bmc
+    allow: GET
+    collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/1]}
+  - path: /redfish/v1/Systems/1
+    style: bmc
+    allow: GET, PATCH
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: System
+      PowerState: "On"
+      Bios: {"@odata.id": /redfish/v1/Systems/1/Bios}
+      Actions: {"#ComputerSystem.Reset": {target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset}}
+  - path: /redfish/v1/Systems/1/Bios
+    style: bmc
+    allow: GET
+    build: Bios
+    version: v1_3_0
+    body:
+      "@Redfish.Settings": {SettingsObject: {"@odata.id": /redfish/v1/Systems/1/Bios/Pending}}
+      Name: BIOS
+      Attributes: {Turbo: true}
+  - path: /redfish/v1/Systems/1/Bios/Pending
+    style: bmc
+    allow: GET, PATCH
+    build: Bios
+    version: v1_3_0
+    body: {Name: BIOS Pending Settings, Attributes: {Turbo: true}}

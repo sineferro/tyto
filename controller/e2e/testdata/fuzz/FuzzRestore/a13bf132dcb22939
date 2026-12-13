@@ -1,0 +1,6 @@
+go test fuzz v1
+string("/redfish/v1/Systems/1/Bios/Settings")
+string("/Attributes/QuietBoot")
+string("\"\"")
+bool(false)
+bool(true)

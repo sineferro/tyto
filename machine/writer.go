@@ -1,0 +1,600 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package machine
+
+import (
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/machine/signal"
+	"github.com/sineferro/tyto/platform"
+)
+
+var _ Machine = (*Core)(nil)
+
+// Core is the machine of one node: one writer goroutine applies each command and each due transition whole.
+//
+// A snapshot Save writes, and Restore reads, is one JSON object:
+//
+//	{"format": 2, "sku": "<id>", "seed": <uint64>, "now": "<RFC 3339>",
+//	 "state": {"<key>": {"text": "<text>", "validity": "<validity>"}},
+//	 "scheduled": [{"due": "<RFC 3339>", "target": "<computer or component>", "event": "<what the transition ends>"}]}
+//
+// A transition ends a power request ("power-on", "power-off") or a reset ("host-reset", "dc-cycle", "ac-cycle"),
+// moves a POST to its next state ("boot-progress"), or is an OS acting on a graceful request ("shutdown",
+// "restart"); its target is the computer. One more ends a firmware apply ("apply-done"), and its target is the
+// component, which then holds an applying slot, and no other does. Restore refuses a transition not due after the
+// snapshot's instant: a save never holds one.
+type Core struct {
+	clk     clock.Clock
+	id      string
+	hw      *platform.Hardware
+	pl      plan
+	delays  map[string]Delays
+	hosts   map[string]Host
+	maxHist int
+
+	jobs chan *job
+	quit chan struct{}
+	done chan struct{}
+	stop sync.Once
+
+	cur atomic.Pointer[view] // the state as readers see it: as of the end of the writer's last step
+
+	mu      sync.Mutex // the history, and with it the publishing of a view
+	hist    []Batch
+	events  int    // in hist
+	bytes   int    // of the keys and texts in hist
+	dropped uint64 // the last sequence number dropped from hist
+	more    chan struct{}
+
+	// Owned by the writer.
+	head   *view   // the state as of the last batch, which the writer's next step builds on
+	held   []Batch // the batches of this step, which readers see once it ends
+	seed   uint64
+	sched  []pending // by due time, then computer
+	timers []clock.Timer
+	next   time.Time // the next tick, when the machine has anything to sample
+	ticker clock.Timer
+
+	hooks map[string]Hook // by controller
+	depth int             // how deep in a cascade of hooks' landings the writer is
+
+	graph  *signal.Graph
+	order  []string            // the signals, in the order they are evaluated
+	inputs map[string][]string // by signal, the signals it reads
+}
+
+// pending is a scheduled transition: the end of the request named by Event, of one computer.
+type pending struct {
+	Due    time.Time
+	Target string
+	Event  string
+}
+
+type job struct {
+	run  func()
+	done chan struct{}
+}
+
+// view is the machine as of one batch; it is never changed once published.
+type view struct {
+	seq  uint64
+	vals map[Key]Value
+}
+
+func (v *view) Seq() uint64 { return v.seq }
+
+func (v *view) Value(key Key) (Value, bool) {
+	val, ok := v.vals[key]
+	return val, ok
+}
+
+// New returns a machine running cfg.
+func New(cfg Config) (*Core, error) {
+	m, err := newCore(cfg)
+	if err != nil {
+		return nil, err
+	}
+	go m.loop()
+	if m.ticking() {
+		m.submit(m.armTick)
+	}
+	return m, nil
+}
+
+// newCore is the machine of cfg, with no writer goroutine started.
+func newCore(cfg Config) (*Core, error) {
+	if cfg.Hardware == nil || cfg.Clock == nil || cfg.History <= 0 {
+		return nil, ErrConfig
+	}
+	if err := checkWords(cfg.Hardware); err != nil {
+		return nil, err
+	}
+	delays := make(map[string]Delays, len(cfg.Delays))
+	for id, d := range cfg.Delays {
+		d.Resets = maps.Clone(d.Resets)
+		delays[id] = d
+	}
+	hosts := make(map[string]Host, len(cfg.Hosts))
+	for id, h := range cfg.Hosts {
+		h.Post = slices.Clone(h.Post)
+		hosts[id] = h
+	}
+	m := &Core{clk: cfg.Clock, id: cfg.SKU, hw: cfg.Hardware, delays: delays, hosts: hosts, maxHist: cfg.History,
+		seed: cfg.Seed,
+		jobs: make(chan *job), quit: make(chan struct{}), done: make(chan struct{}), more: make(chan struct{})}
+	if !m.build() || !savable(cfg.SKU) {
+		return nil, ErrConfig
+	}
+	for k := range m.pl.held {
+		if !savable(string(k)) {
+			return nil, ErrConfig
+		}
+	}
+	vals := maps.Clone(cfg.State)
+	if vals == nil {
+		vals = map[Key]Value{}
+	}
+	for _, k := range m.pl.regions {
+		if _, ok := vals[k]; !ok && k != UnitPower {
+			vals[k] = m.pl.start[k]
+		}
+	}
+	if !m.signals(vals) {
+		return nil, ErrConfig
+	}
+	quantities := 0
+	for k, v := range vals {
+		if k.Class() == 0 || !savable(v.Text) || k.Class() == FaultKey && (k.Name() == FaultDark || k.Name() == FaultFallback) {
+			return nil, ErrConfig
+		}
+		if k.Class() == QuantityKey {
+			quantities++
+		}
+	}
+	if quantities > maxQuantities || len(vals)+len(m.hw.Computers) > maxEntries || !m.check(vals, nil) ||
+		!m.steady(vals, nil, nil) || !m.flashing(vals, nil) {
+		return nil, ErrConfig
+	}
+	if !m.replaceable(vals) {
+		return nil, fmt.Errorf("%w: %w", ErrConfig, ErrUnreplaceable)
+	}
+	m.head = &view{vals: vals}
+	m.cur.Store(m.head)
+	return m, nil
+}
+
+// stamped is a view read at one instant of the clock.
+type stamped struct {
+	*view
+	now time.Time
+}
+
+func (s stamped) Now() time.Time { return s.now }
+
+// View is the machine now: the current view, dated by the clock at this read and not by its last batch.
+func (m *Core) View() Instant { return stamped{m.cur.Load(), m.clk.Now()} }
+
+func (m *Core) Do(c Command) Result {
+	var r Result
+	c = owned(c)
+	if !m.submit(func() { r = m.apply(c) }) {
+		return Result{Outcome: Invalid}
+	}
+	return r
+}
+
+// A Hook runs beside the machine for one controller, on its writer: it is asked before the machine takes a command of
+// the controller's, told of every command and transition the machine took, and shown each step once readers see it. It
+// never calls the machine, and applies a command only through what Took gives it, finitely many: a cascade of landings
+// ends only once every hook stops applying.
+type Hook interface {
+	// Take says whether the machine commits c, a command of the controller's that it would take: changes are what it
+	// would change and targets every key it would set, changed or not. False answers c as applied and commits nothing.
+	Take(c Command, changes []Change, targets []Key, at time.Time) bool
+	// Took is told of each command and transition the machine took at at, a command that changed nothing included,
+	// every key it set, and the machine as it left it. apply applies a command at once, as from its source and at the
+	// same instant, before any other; no reader sees the machine between c and what apply lands.
+	Took(c Command, at time.Time, targets []Key, truth Instant, apply func(Command) Result)
+	// Shown is told once readers see the machine as the writer's step left it, so that what the hook shows of what it
+	// changed in the step is never seen apart from the machine.
+	Shown()
+}
+
+// Hook has h run beside the machine for the controller id, before any command of the controller's it takes after.
+func (m *Core) Hook(id string, h Hook) {
+	m.submit(func() {
+		if m.hooks == nil {
+			m.hooks = map[string]Hook{}
+		}
+		m.hooks[id] = h
+	})
+}
+
+// Events follows Machine; a batch read is a copy.
+func (m *Core) Events(after uint64) ([]Batch, <-chan struct{}, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i, _ := slices.BinarySearchFunc(m.hist, after, func(b Batch, seq uint64) int {
+		if lastSeq(b) <= seq {
+			return -1
+		}
+		return 1
+	})
+	out := slices.Clone(m.hist[i:])
+	for j := range out {
+		out[j].Cause = owned(out[j].Cause)
+		out[j].Events = slices.Clone(out[j].Events)
+	}
+	return out, m.more, m.dropped <= after
+}
+
+// Stop stops the writer: every later command and restore is refused, no transition is applied, every
+// channel Events handed out is closed, and Events hands out none.
+func (m *Core) Stop() {
+	m.stop.Do(func() { close(m.quit) })
+	<-m.done
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.more != nil {
+		close(m.more)
+		m.more = nil
+	}
+}
+
+func weight(b Batch) int {
+	n := 0
+	for _, e := range b.Events {
+		n += len(e.Key) + len(e.Value.Text)
+	}
+	return n
+}
+
+func lastSeq(b Batch) uint64 { return b.Events[len(b.Events)-1].Seq }
+
+// submit queues f for the writer and waits for it. A false answer means the writer has stopped and f did not
+// run: once the writer takes f it always finishes it.
+func (m *Core) submit(f func()) bool {
+	j := &job{run: f, done: make(chan struct{})}
+	select {
+	case m.jobs <- j:
+		<-j.done
+		return true
+	case <-m.quit:
+		return false
+	}
+}
+
+func (m *Core) loop() {
+	defer close(m.done)
+	for {
+		select {
+		case j := <-m.jobs:
+			j.run()
+			m.flush()
+			close(j.done)
+		case <-m.quit:
+			m.disarm()
+			if m.ticker != nil {
+				m.ticker.Stop()
+			}
+			return
+		}
+	}
+}
+
+// savable says whether a snapshot can hold text: Restore reads no longer text, nor any not UTF-8.
+func savable(text string) bool { return len(text) <= maxText && utf8.ValidString(text) }
+
+// fire is every timer's callback: it applies every transition and tick due by now, then arms the timers
+// again, so one that fired early is not lost.
+func (m *Core) fire() {
+	m.submit(func() {
+		m.drain(m.clk.Now())
+		m.arm()
+		if m.ticking() {
+			m.armTick()
+		}
+	})
+}
+
+func (m *Core) disarm() {
+	for _, t := range m.timers {
+		t.Stop()
+	}
+	m.timers = nil
+}
+
+// arm replaces the timers with one per scheduled transition. It runs on the writer, and a delay is never zero:
+// a driven clock runs a callback of no delay inline, which would wait on the writer from the writer.
+func (m *Core) arm() {
+	m.disarm()
+	now := m.clk.Now()
+	for _, p := range m.sched {
+		m.timers = append(m.timers, m.clk.AfterFunc(max(p.Due.Sub(now), time.Nanosecond), m.fire))
+	}
+}
+
+// drain applies, one batch each, every transition and tick due by now, by due time and then computer; a
+// transition due at a tick's instant applies first, so the tick samples what it left.
+func (m *Core) drain(now time.Time) {
+	next := m.next
+	defer func() {
+		if !m.next.Equal(next) {
+			m.armTick()
+		}
+	}()
+	for {
+		due := len(m.sched) > 0 && !m.sched[0].Due.After(now)
+		if m.ticking() && !m.next.After(now) && (!due || m.next.Before(m.sched[0].Due)) {
+			m.tick(m.next, now)
+			m.next = m.next.Add(time.Second)
+			continue
+		}
+		if !due {
+			return
+		}
+		p := m.sched[0]
+		tx := m.begin(p.Due)
+		tx.sched = slices.Clone(m.sched[1:])
+		cause := Command{From: Source{Kind: Scheduler}, Act: Power{Computer: p.Target, Op: On}}
+		guest := Source{Kind: Computer, ID: p.Target}
+		switch p.Event {
+		case evProgress:
+			cause = Command{From: guest, Act: Progress{Computer: p.Target, State: m.step(tx, p.Due, p.Target)}}
+		case evShutdown:
+			m.answer(tx, p.Due, p.Target, p.Event)
+			cause = Command{From: guest, Act: Power{Computer: p.Target, Op: Off}}
+		case evRestart:
+			m.answer(tx, p.Due, p.Target, p.Event)
+			cause = Command{From: guest, Act: Reset{Target: p.Target, Class: HostReset}}
+		case evApplyDone:
+			m.applied(tx, p.Target)
+			cause.Act = Flash{Images: []FlashImage{{Component: p.Target}}}
+		case "power-off":
+			m.end(tx, p.Due, p.Target, p.Event)
+			cause.Act = Power{Computer: p.Target, Op: Off}
+		case string(HostReset), string(DCCycle), string(ACCycle):
+			m.end(tx, p.Due, p.Target, p.Event)
+			cause.Act = Reset{Target: p.Target, Class: ResetClass(p.Event)}
+		default:
+			m.end(tx, p.Due, p.Target, p.Event)
+		}
+		m.commit(tx, cause, p.Due, now)
+	}
+}
+
+// commit publishes what tx changed as one batch, if it changed anything, and takes its schedule. What tx
+// changed may change which signals are valid, so their validity is taken again inside the same batch.
+func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
+	old := m.head
+	changes := m.delta(tx, old)
+	if len(changes) > 0 {
+		vals := make(map[Key]Value, len(old.vals))
+		for k, v := range old.vals {
+			vals[k] = v
+		}
+		events := make([]Event, len(changes))
+		seq := old.seq
+		for i, c := range changes {
+			seq++
+			if c.Gone {
+				delete(vals, c.Key)
+			} else {
+				vals[c.Key] = c.Value
+			}
+			events[i] = Event{Seq: seq, Change: c}
+		}
+		m.publish(Batch{Cause: cause, At: at, Events: events}, &view{seq: seq, vals: vals})
+	}
+	m.reschedule(tx.sched)
+	if len(m.hooks) > 0 {
+		apply := func(c Command) Result {
+			c = owned(c)
+			tx, r := m.run(c, at)
+			if tx != nil {
+				m.commit(tx, c, at, now)
+			}
+			return r
+		}
+		m.depth++
+		for _, id := range slices.Sorted(maps.Keys(m.hooks)) {
+			m.hooks[id].Took(cause, at, tx.order, stamped{m.head, at}, apply)
+		}
+		m.depth--
+	}
+	// Readers see a commit once what lands at it has landed, and no later: a step of many commits is held no longer.
+	if m.depth == 0 {
+		m.flush()
+	}
+}
+
+// delta is what tx changes of the view old, in the order it set the keys, once the validity of the signals is taken
+// again for what it changed.
+func (m *Core) delta(tx *txn, old *view) []Change {
+	m.revalidate(tx)
+	var changes []Change
+	for _, k := range tx.order {
+		c := tx.over[k]
+		was, had := old.vals[k]
+		if c.gone && !had || !c.gone && had && was == c.v {
+			continue
+		}
+		if c.gone {
+			changes = append(changes, Change{Key: k, Gone: true})
+		} else {
+			changes = append(changes, Change{Key: k, Value: c.v})
+		}
+	}
+	return changes
+}
+
+func (m *Core) reschedule(sched []pending) {
+	slices.SortFunc(sched, pending.compare)
+	if !slices.EqualFunc(m.sched, sched, pending.same) {
+		m.sched = sched
+		m.arm()
+	}
+}
+
+// compare orders transitions by due time, then computer, then a fixed rank of their events: a POST step, then a
+// power request or reset, then the OS acting on a graceful request.
+func (p pending) compare(o pending) int {
+	if c := p.Due.Compare(o.Due); c != 0 {
+		return c
+	}
+	if c := strings.Compare(p.Target, o.Target); c != 0 {
+		return c
+	}
+	return rank(p.Event) - rank(o.Event)
+}
+
+func rank(ev string) int {
+	switch ev {
+	case evProgress:
+		return 0
+	case evShutdown, evRestart:
+		return 2
+	}
+	return 1
+}
+
+func (p pending) same(o pending) bool {
+	return p.Due.Equal(o.Due) && p.Target == o.Target && p.Event == o.Event
+}
+
+// publish makes v the machine's state and b its last batch, for the writer alone; flush shows both to readers.
+func (m *Core) publish(b Batch, v *view) {
+	m.head = v
+	m.held = append(m.held, b)
+}
+
+// flush shows readers what the writer published, then the hooks what they hold of it.
+func (m *Core) flush() {
+	if len(m.held) > 0 {
+		m.show()
+	}
+	for _, id := range slices.Sorted(maps.Keys(m.hooks)) {
+		m.hooks[id].Shown()
+	}
+}
+
+// show appends the held batches to the history and makes the writer's state the machine's, together, before waking its
+// watchers: a reader sees an event and what lands at it never apart. The history drops its oldest batches while it is
+// over a limit, but always keeps the last.
+func (m *Core) show() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, b := range m.held {
+		m.hist = append(m.hist, b)
+		m.events, m.bytes = m.events+len(b.Events), m.bytes+weight(b)
+		n := 0
+		for ; n < len(m.hist)-1 && (len(m.hist)-n > m.maxHist || m.events > maxHistEvents || m.bytes > maxHistBytes); n++ {
+			m.events, m.bytes = m.events-len(m.hist[n].Events), m.bytes-weight(m.hist[n])
+		}
+		if n > 0 {
+			m.dropped = lastSeq(m.hist[n-1])
+			clear(m.hist[:n])
+			m.hist = m.hist[n:]
+		}
+	}
+	clear(m.held)
+	m.held = m.held[:0]
+	m.cur.Store(m.head)
+	close(m.more)
+	m.more = make(chan struct{})
+}
+
+// txn is one command's working copy: nothing reaches the machine until it commits.
+type txn struct {
+	at    time.Time // the instant the command or transition applies at
+	base  *view
+	over  map[Key]cell
+	order []Key
+	sched []pending
+}
+
+type cell struct {
+	v    Value
+	gone bool
+}
+
+func (m *Core) begin(at time.Time) *txn {
+	return &txn{at: at, base: m.head, over: map[Key]cell{}, sched: slices.Clone(m.sched)}
+}
+
+func (t *txn) get(k Key) (Value, bool) {
+	if c, ok := t.over[k]; ok {
+		return c.v, !c.gone
+	}
+	v, ok := t.base.vals[k]
+	return v, ok
+}
+
+func (t *txn) text(k Key) string {
+	v, _ := t.get(k)
+	return v.Text
+}
+
+func (t *txn) set(k Key, c cell) {
+	if _, ok := t.over[k]; !ok {
+		t.order = append(t.order, k)
+	}
+	t.over[k] = c
+}
+
+func (t *txn) put(k Key, text string) { t.set(k, cell{v: Value{Text: text, Validity: Valid}}) }
+
+func (t *txn) drop(k Key) { t.set(k, cell{gone: true}) }
+
+// keys are the keys of one class that owner holds, sorted.
+func (t *txn) keys(class KeyClass, owner string) []Key {
+	var out []Key
+	of := func(k Key) bool { return k.Class() == class && k.Owner() == owner }
+	for k := range t.base.vals {
+		if _, over := t.over[k]; !over && of(k) {
+			out = append(out, k)
+		}
+	}
+	for k, c := range t.over {
+		if !c.gone && of(k) {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Save writes the machine as a snapshot, between commands, once every transition due by now is applied. with, if
+// given, runs between the same commands, so that what it reads of the hooks is of the same instant.
+func (m *Core) Save(w io.Writer, with func()) error {
+	var b []byte
+	var err error
+	if !m.submit(func() {
+		now := m.clk.Now()
+		m.drain(now)
+		b, err = m.encode(now)
+		if with != nil {
+			with()
+		}
+	}) {
+		return ErrStopped
+	}
+	if err != nil {
+		return err
+	}
+	n, err := w.Write(b)
+	if err == nil && n < len(b) {
+		err = io.ErrShortWrite
+	}
+	return err
+}

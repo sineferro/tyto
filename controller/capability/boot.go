@@ -1,0 +1,438 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package capability
+
+import (
+	"encoding/json"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
+)
+
+// The pointers of a system's boot override, next boot and order.
+const (
+	enabledAt = "/Boot/BootSourceOverrideEnabled"
+	targetAt  = "/Boot/BootSourceOverrideTarget"
+	modeAt    = "/Boot/BootSourceOverrideMode"
+	nextAt    = "/Boot/BootNext"
+	orderAt   = "/Boot/BootOrder"
+)
+
+// The values a boot override takes where its capability names none.
+var (
+	defaultEnablements = []string{"Disabled", "Once", "Continuous"}
+	defaultModes       = []string{"UEFI", "Legacy"}
+)
+
+// bootOptions are the system's boot options: each one's reference, in captured order, and its display name.
+type bootOptions struct {
+	refs    []string
+	display map[string]string
+}
+
+// optionsOf reads the system's boot options once.
+func (b *building) optionsOf() (*bootOptions, error) {
+	if b.options != nil {
+		return b.options, nil
+	}
+	sys, err := b.systemOf()
+	if err != nil {
+		return nil, err
+	}
+	o := &bootOptions{display: map[string]string{}}
+	paths, ok := members(b.ctx.Source, sys.Boot.BootOptions.ID)
+	if !ok && sys.Boot.BootOptions.ID != "" {
+		return nil, ErrConfig
+	}
+	for _, p := range paths {
+		var opt struct {
+			ID      string `json:"Id"`
+			Ref     string `json:"BootOptionReference"`
+			Display string `json:"DisplayName"`
+		}
+		if !body(b.ctx.Source, p, &opt) || opt.Ref == "" && opt.ID == "" {
+			return nil, ErrConfig
+		}
+		o.refs = append(o.refs, cmpOr(opt.Ref, opt.ID))
+		o.display[cmpOr(opt.Ref, opt.ID)] = opt.Display
+	}
+	b.options = o
+	return o, nil
+}
+
+// boot is the boot-override and boot-order capabilities over the system: the override takes the enablements and
+// modes it lists, a next boot one of the boot options; the order a permutation of them, where the capture shows one.
+type boot struct {
+	system, computer   string
+	override, ordered  bool
+	live               bool      // the capture shows boot options or an order
+	captured           [2]string // the override's target and mode as captured
+	opts               *bootOptions
+	modes, enablements []string
+}
+
+func buildBoot(s *Set, b *building, caps platform.Capabilities) error {
+	sys, err := b.systemOf()
+	if err != nil {
+		return err
+	}
+	opts, err := b.optionsOf()
+	if err != nil {
+		return err
+	}
+	bt := &boot{system: b.ctx.System, computer: b.ctx.Computer, override: caps.BootOverride != nil,
+		ordered: caps.BootOrder != nil && sys.Boot.BootOrder != nil, captured: [2]string{sys.Boot.Target, sys.Boot.Mode},
+		opts: opts, modes: defaultModes, enablements: defaultEnablements}
+	bt.live = opts.refs != nil || bt.ordered
+	if o := caps.BootOverride; o != nil {
+		bt.modes, bt.enablements = cmpList(o.Modes, defaultModes), cmpList(o.Enablements, defaultEnablements)
+	}
+	for _, e := range bt.enablements {
+		if _, err := controller.MachineWord(bt.enabledKey(), e); err != nil {
+			return ErrConfig
+		}
+	}
+	s.parts = append(s.parts, bt)
+	return nil
+}
+
+func cmpList(given, otherwise []string) []string {
+	if len(given) > 0 {
+		return given
+	}
+	return otherwise
+}
+
+func (bt *boot) claims() []controller.Place {
+	var out []controller.Place
+	for _, p := range []string{enabledAt, targetAt, modeAt, nextAt, orderAt} {
+		if bt.override || p == orderAt {
+			out = append(out, controller.Place{Path: bt.system, Pointer: p})
+		}
+	}
+	return out
+}
+
+func (bt *boot) properties(out map[controller.Place]controller.WriteRule) {
+	if !bt.live {
+		return
+	}
+	bound := func(pointers ...string) {
+		for _, p := range pointers {
+			out[controller.Place{Path: bt.system, Pointer: p}] = controller.WriteRule{Class: controller.WriteBound}
+		}
+	}
+	if bt.override {
+		bound(enabledAt, targetAt, modeAt, nextAt)
+	}
+	if bt.ordered {
+		bound(orderAt)
+	}
+}
+
+func (bt *boot) check(p controller.Property) controller.Verdict {
+	switch p.Pointer {
+	case enabledAt:
+		return in(p.Value, bt.enablements)
+	case modeAt:
+		return in(p.Value, bt.modes)
+	case nextAt:
+		if string(p.Value) == "null" {
+			return controller.Passed
+		}
+		return in(p.Value, bt.opts.refs)
+	case orderAt:
+		var order []string
+		if json.Unmarshal(p.Value, &order) != nil || p.Value[0] != '[' {
+			return controller.TypeError
+		}
+		if !permutation(order, bt.opts.refs) {
+			return controller.NotInList
+		}
+		return controller.Passed
+	}
+	return controller.Unjudged
+}
+
+// permutation says whether order holds each of options once and nothing else.
+func permutation(order, options []string) bool {
+	return len(order) == len(options) && unique(order) && !slices.ContainsFunc(order, func(e string) bool {
+		return !slices.Contains(options, e)
+	})
+}
+
+// act is the act a write of the system's boot properties asks for: the order alone, or the request as the machine
+// holds it with the write's values over it, bringing any order with it in the same act.
+func (bt *boot) act(props []controller.Property, snap machine.Instant) machine.Act {
+	enabled := cmpOr(item(snap, bt.computer, machine.BootEnabled), machine.Disabled)
+	target := bt.target(snap)
+	mode := cmpOr(item(snap, bt.computer, machine.BootMode), bt.captured[1])
+	next := item(snap, bt.computer, machine.BootNext)
+	var order []string
+	for _, p := range props {
+		var s string
+		_ = json.Unmarshal(p.Value, &s)
+		switch p.Pointer {
+		case orderAt:
+			_ = json.Unmarshal(p.Value, &order)
+		case enabledAt:
+			enabled, _ = controller.MachineWord(bt.enabledKey(), s)
+		case targetAt:
+			target = s
+		case modeAt:
+			mode = s
+		case nextAt:
+			next = s
+		}
+	}
+	if order != nil && len(props) == 1 {
+		return machine.BootOrder{Computer: bt.computer, Entries: order}
+	}
+	return machine.Boot{Computer: bt.computer, Target: cmpOr(target, bt.captured[0]), Mode: mode, Next: next,
+		Continuous: enabled == machine.Continuous, Disabled: enabled == machine.Disabled, Order: order}
+}
+
+func (bt *boot) enabledKey() machine.Key { return machine.Region(bt.computer, machine.BootEnabled) }
+
+// target is the override target as the system shows it: the request's, else the one the last boot consumed.
+func (bt *boot) target(snap machine.Instant) string {
+	return cmpOr(item(snap, bt.computer, machine.BootTarget), item(snap, bt.computer, machine.BootConsumed))
+}
+
+func (bt *boot) shown(path string, snap machine.Instant) []controller.Property {
+	if path != bt.system || !bt.live {
+		return nil
+	}
+	var out []controller.Property
+	show := func(pointer string, v json.RawMessage) {
+		out = append(out, controller.Property{Pointer: pointer, Value: v})
+	}
+	if bt.override {
+		show(enabledAt, quoted(controller.Rendered(bt.enabledKey(), cmpOr(item(snap, bt.computer, machine.BootEnabled),
+			machine.Disabled))))
+		if t := bt.target(snap); t != "" {
+			show(targetAt, quoted(t))
+		}
+		if mode := item(snap, bt.computer, machine.BootMode); mode != "" {
+			show(modeAt, quoted(mode))
+		}
+		if next := item(snap, bt.computer, machine.BootNext); next != "" {
+			show(nextAt, quoted(next))
+		}
+	}
+	if order := item(snap, bt.computer, machine.BootEntries); order != "" {
+		show(orderAt, json.RawMessage(order))
+	}
+	return out
+}
+
+// mirror is the mirrored-boot-order capability: a resource that holds the boot order and mode as a list of entries
+// of its own, staged to the next POST, where the entries that name a boot option order the system's options.
+type mirror struct {
+	path, pointer, modePointer string
+	showPointer, showMode      string
+	setting                    string // the machine setting its entries are staged to and held in
+	modes                      []string
+	after                      string
+	entries                    []string // as captured at the show pointer
+	computer                   string
+	opts                       *bootOptions
+	order                      []string // the system's boot order as captured
+}
+
+func buildMirror(s *Set, b *building, caps platform.Capabilities) error {
+	c := caps.MirroredBootOrder
+	if c.ModePointer != "" && len(c.Modes) == 0 {
+		return ErrConfig
+	}
+	sys, err := b.systemOf()
+	if err != nil {
+		return err
+	}
+	opts, err := b.optionsOf()
+	if err != nil {
+		return err
+	}
+	at, err := b.resolved(c.Resource)
+	if err != nil {
+		return err
+	}
+	m := &mirror{path: at, pointer: c.Pointer, modePointer: c.ModePointer, showPointer: cmpOr(c.ShowPointer, c.Pointer),
+		showMode: cmpOr(c.ShowModePointer, c.ModePointer), setting: path.Base(at) + c.Pointer, modes: c.Modes,
+		after: c.DeviceAfter, computer: b.ctx.Computer, opts: opts, order: sys.Boot.BootOrder}
+	// A capture that holds no such resource, or no list of entries in it, has no order to mirror.
+	res, ok := b.ctx.Source.Captured(at)
+	var held map[string]json.RawMessage
+	if !ok || res.Status/100 != 2 || len(res.Body) > maxBody || json.Unmarshal(res.Body, &held) != nil {
+		return nil
+	}
+	if v, err := redfish.Locate(res.Body, m.showPointer); err == nil && json.Unmarshal(res.Body[v.Start:v.End],
+		&m.entries) != nil {
+		return nil
+	}
+	s.parts = append(s.parts, m)
+	return nil
+}
+
+func (m *mirror) claims() []controller.Place {
+	var out []controller.Place
+	for _, p := range slices.Compact([]string{m.pointer, m.showPointer, m.modePointer, m.showMode}) {
+		if p != "" && !slices.ContainsFunc(out, func(c controller.Place) bool { return c.Pointer == p }) {
+			out = append(out, controller.Place{Path: m.path, Pointer: p})
+		}
+	}
+	return out
+}
+
+func (m *mirror) properties(out map[controller.Place]controller.WriteRule) {
+	for _, p := range []string{m.modePointer, m.pointer} {
+		if p != "" {
+			out[controller.Place{Path: m.path, Pointer: p}] = controller.WriteRule{Class: controller.WriteBound}
+		}
+	}
+}
+
+func (m *mirror) check(p controller.Property) controller.Verdict {
+	switch p.Pointer {
+	case m.modePointer:
+		mode, ok := single(p.Value)
+		if !ok {
+			return controller.TypeError
+		}
+		return in(quoted(mode), m.modes)
+	case m.pointer:
+		var asked []string
+		if json.Unmarshal(p.Value, &asked) != nil || p.Value[0] != '[' {
+			return controller.TypeError
+		}
+		if len(asked) == 0 || !unique(asked) || slices.ContainsFunc(asked, func(e string) bool {
+			return !slices.Contains(m.entries, e)
+		}) {
+			return controller.NotInList
+		}
+		return controller.Passed
+	}
+	return controller.Unjudged
+}
+
+// act stages the mode and the entries to the next POST: the entries asked for first, the rest after them as held,
+// and, where entries name boot options, the system's order with the options they name first.
+func (m *mirror) act(props []controller.Property, snap machine.Instant) machine.Act {
+	settings := map[string]string{}
+	for _, p := range props {
+		switch p.Pointer {
+		case m.modePointer:
+			settings[machine.BootMode], _ = single(p.Value)
+		case m.pointer:
+			var asked []string
+			_ = json.Unmarshal(p.Value, &asked)
+			fixed := append([]string{}, asked...)
+			for _, e := range m.held(snap) {
+				if !slices.Contains(asked, e) {
+					fixed = append(fixed, e)
+				}
+			}
+			b, _ := json.Marshal(fixed)
+			settings[m.setting] = string(b)
+			if m.after == "" {
+				continue
+			}
+			var first []string
+			for _, e := range asked {
+				if o := m.optionOf(e); o != "" && !slices.Contains(first, o) {
+					first = append(first, o)
+				}
+			}
+			order := first
+			for _, o := range m.orderNow(snap) {
+				if !slices.Contains(first, o) {
+					order = append(order, o)
+				}
+			}
+			if len(order) > 0 {
+				b, _ = json.Marshal(order)
+				settings[machine.BootEntries] = string(b)
+			}
+		}
+	}
+	return machine.Stage{Computer: m.computer, Settings: settings}
+}
+
+// orderNow is the boot order the firmware reads now: the machine's, else the captured one.
+func (m *mirror) orderNow(snap machine.Instant) []string {
+	var order []string
+	if json.Unmarshal([]byte(item(snap, m.computer, machine.BootEntries)), &order) == nil && order != nil {
+		return order
+	}
+	return m.order
+}
+
+// optionOf is the boot option an entry names by its device, "" for an entry that names none.
+func (m *mirror) optionOf(entry string) string {
+	if m.after == "" {
+		return ""
+	}
+	_, device, ok := strings.Cut(entry, m.after)
+	if !ok || device == "" {
+		return ""
+	}
+	for _, o := range m.opts.refs {
+		if strings.Contains(m.opts.display[o], device) {
+			return o
+		}
+	}
+	return ""
+}
+
+// held is the entries the firmware holds now.
+func (m *mirror) held(snap machine.Instant) []string {
+	var order []string
+	if t := text(snap, machine.Setting(m.computer, m.setting)); t != "" && json.Unmarshal([]byte(t), &order) == nil {
+		return order
+	}
+	return m.entries
+}
+
+// shownOrder is the entries as they show the machine's boot order: those that name an option in the order of their
+// options, each other in its place. Until the machine holds an order they are as held.
+func (m *mirror) shownOrder(snap machine.Instant) []string {
+	fixed := slices.Clone(m.held(snap))
+	var order []string
+	if json.Unmarshal([]byte(item(snap, m.computer, machine.BootEntries)), &order) != nil {
+		return fixed
+	}
+	var at []int
+	var mapped []string
+	for i, e := range fixed {
+		if m.optionOf(e) != "" {
+			at, mapped = append(at, i), append(mapped, e)
+		}
+	}
+	slices.SortStableFunc(mapped, func(a, b string) int {
+		return slices.Index(order, m.optionOf(a)) - slices.Index(order, m.optionOf(b))
+	})
+	for k, i := range at {
+		fixed[i] = mapped[k]
+	}
+	return fixed
+}
+
+func (m *mirror) shown(path string, snap machine.Instant) []controller.Property {
+	if path != m.path {
+		return nil
+	}
+	var out []controller.Property
+	if mode := item(snap, m.computer, machine.BootMode); mode != "" && m.showMode != "" {
+		out = append(out, controller.Property{Pointer: m.showMode, Value: quoted(mode)})
+	}
+	if order := m.shownOrder(snap); !slices.Equal(order, m.entries) {
+		b, _ := json.Marshal(order)
+		out = append(out, controller.Property{Pointer: m.showPointer, Value: b})
+	}
+	return out
+}

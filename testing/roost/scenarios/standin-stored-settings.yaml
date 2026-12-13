@@ -1,0 +1,13 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [stored-settings]
+with: {controller: satellite, row: SATELLITE settings stored, kept: Dimm_0}
+machines:
+  pair: {start: {bundle: b1}, with: {controller: near, row: NEAR settings stored}}
+  stored: {with: {controller: bmc, row: BMC settings stored, kept: NetworkProtocol}}
+steps:
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect: {at: {/runValidity/source: {has: {controller: "{controller}", name: "{row}", from: provisional,
+        value: "{kept}: every property but annotations and identity, stored as written"}}}}

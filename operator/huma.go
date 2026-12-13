@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package operator
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"reflect"
+	"strings"
+	"sync"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
+)
+
+// ErrConflict is a refusal that is the node's state, not the request: a 409. ErrUnavailable is a node that could not
+// answer: a 500. Any other error a Backend part returns is a refusal of the request, a 400.
+var (
+	ErrConflict    = errors.New("operator: the request conflicts with the node's state")
+	ErrUnavailable = errors.New("operator: the node could not answer")
+)
+
+// Run modes and failure kinds the status block names.
+const (
+	RunReplay   = "R-replay"
+	RunModelled = "L0"
+	KindPanic   = "panic"
+	KindListen  = "listen"
+)
+
+const (
+	apiPrefix   = "/admin/v1/"
+	maxActBytes = 4 << 10
+)
+
+// bare is an answer that is a status and nothing else: the one error body of the API.
+type bare struct{ status int }
+
+var words = map[int]string{400: "bad-request", 401: "unauthorized", 404: "not-found", 405: "method-not-allowed",
+	409: "conflict", 413: "too-large", 415: "unsupported-media-type", 500: "internal"}
+
+func (e bare) Error() string           { return words[e.status] }
+func (e bare) GetStatus() int          { return e.status }
+func (bare) ContentType(string) string { return "application/json" }
+
+// answer is the status an error from a Backend part is answered with.
+func answer(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrConflict):
+		return bare{http.StatusConflict}
+	case errors.Is(err, ErrUnavailable):
+		return bare{http.StatusInternalServerError}
+	}
+	return bare{http.StatusBadRequest}
+}
+
+// installErrors makes every refusal Huma raises a bare status, once for the process: its constructors are package
+// variables. A status Huma reports as 408 (a stalled body), 422 (a schema) or 500 (a body that failed mid-read) is a
+// 400, as a body this API cannot read always was. answer builds its own 500, so none reaches here from a handler.
+var installErrors = sync.OnceFunc(func() {
+	huma.NewError = func(status int, _ string, _ ...error) huma.StatusError {
+		switch status {
+		case http.StatusRequestTimeout, http.StatusUnprocessableEntity, http.StatusInternalServerError:
+			status = http.StatusBadRequest
+		}
+		return bare{status}
+	}
+	huma.NewErrorWithContext = func(_ huma.Context, status int, msg string, errs ...error) huma.StatusError {
+		return huma.NewError(status, msg, errs...)
+	}
+})
+
+var errNull = errors.New("operator: null where a value is taken")
+
+// nullOnlyRaw refuses JSON null decoded into anything that is not an interface (Huma's schema pass) or a raw JSON
+// value, so a null member, body or discriminator is refused whether or not the schema looks at it.
+var nullOnlyRaw = jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(func(dec *jsontext.Decoder, v any) error {
+	t := reflect.TypeOf(v).Elem()
+	if dec.PeekKind() == 'n' && t.Kind() != reflect.Interface && t != reflect.TypeFor[jsontext.Value]() {
+		return errNull
+	}
+	return errors.ErrUnsupported
+}))
+
+// marshal writes v as json.Marshal of v1 would, and a newline: the same bytes the API always sent.
+func marshal(w io.Writer, v any) error {
+	if _, ok := v.(bare); ok {
+		return nil
+	}
+	if err := jsonv2.MarshalWrite(w, v, json.DefaultOptionsV1()); err != nil {
+		return err
+	}
+	_, err := w.Write([]byte{'\n'})
+	return err
+}
+
+func unmarshal(data []byte, v any) error {
+	return jsonv2.Unmarshal(data, v, jsonv2.RejectUnknownMembers(true), nullOnlyRaw)
+}
+
+var format = huma.Format{Marshal: marshal, Unmarshal: unmarshal}
+
+// builder holds the registration list: what the gate, the mux and the document are all made from.
+type builder struct {
+	api   huma.API
+	mux   *http.ServeMux
+	b     Backend
+	table map[string]route // by path
+}
+
+// route is one registered operation.
+type route struct {
+	method string
+	max    int64 // the most body bytes it reads; 0 when it reads none
+}
+
+func newBuilder(b Backend) *builder {
+	mux := http.NewServeMux()
+	installErrors()
+	cfg := huma.Config{
+		OpenAPI: &huma.OpenAPI{
+			OpenAPI: "3.1.0",
+			Info:    &huma.Info{Title: "tyto operator API", Version: "v1"},
+			Components: &huma.Components{
+				Schemas:         huma.NewMapRegistry("#/components/schemas/", namer),
+				SecuritySchemes: map[string]*huma.SecurityScheme{"bearer": {Type: "http", Scheme: "bearer"}},
+			},
+		},
+		Formats:       map[string]huma.Format{"application/json": format},
+		DefaultFormat: "application/json",
+	}
+	cfg.OnAddOperation = append(cfg.OnAddOperation, documented)
+	return &builder{api: humago.New(mux, cfg), mux: mux, b: b, table: map[string]route{}}
+}
+
+// documented gives an operation body-less answers for each refusal it can make, in place of Huma's error model, and
+// the cap its body is read to, which Huma does not write.
+func documented(_ *huma.OpenAPI, op *huma.Operation) {
+	delete(op.Responses, "default")
+	codes, _ := op.Metadata["refusals"].([]int)
+	for _, c := range append([]int{http.StatusUnauthorized}, codes...) {
+		op.Responses[fmt.Sprint(c)] = &huma.Response{Description: http.StatusText(c) + ", with no body"}
+	}
+	if op.RequestBody != nil {
+		if op.Extensions == nil {
+			op.Extensions = map[string]any{}
+		}
+		op.Extensions["x-max-body-bytes"] = op.MaxBodyBytes
+	}
+}
+
+// add registers one operation behind the mapper, so no plain error reaches Huma, and notes it on the list. An
+// operation that takes a body reads it to max bytes, within the backend's read guard.
+func add[I, O any](bl *builder, op huma.Operation, max int64, h func(context.Context, *I) (*O, error)) {
+	op.OperationID = strings.ReplaceAll(op.Path, "/", "-")
+	op.Path = apiPrefix + op.Path
+	op.Security = []map[string][]string{{"bearer": {}}}
+	extra, _ := op.Metadata["refusals"].([]int) // a refusal of a Backend part no rule below gives it
+	refusals := append([]int{http.StatusInternalServerError}, extra...)
+	if max > 0 {
+		op.MaxBodyBytes, op.BodyReadTimeout = max, bl.b.ReadGuard
+		refusals = append(refusals, http.StatusBadRequest, http.StatusRequestEntityTooLarge)
+		if bl.b.ReadGuard <= 0 {
+			panic("operator: a held part takes a body and Backend.ReadGuard is not positive")
+		}
+	}
+	if op.Method != http.MethodGet {
+		refusals = append(refusals, http.StatusConflict)
+	}
+	op.Metadata = map[string]any{"refusals": refusals}
+	bl.table[op.Path] = route{method: op.Method, max: max}
+	huma.Register(bl.api, op, func(ctx context.Context, in *I) (*O, error) {
+		out, err := h(ctx, in)
+		if err != nil {
+			return nil, answer(err)
+		}
+		if out != nil {
+			// Encoded whole before anything is written, so a value that cannot be is a 500, never half a 200.
+			if f := reflect.ValueOf(out).Elem().FieldByName("Body"); f.IsValid() && f.Kind() != reflect.Func &&
+				marshal(io.Discard, f.Interface()) != nil {
+				return nil, bare{http.StatusInternalServerError}
+			}
+		}
+		return out, nil
+	})
+}
+
+// named is a body, as a handler takes it.
+type named[B any] struct{ Body B }
+
+// reply is a body, as a handler answers it.
+type reply[B any] struct{ Body B }
+
+// ack is no answer: a success with no body.
+type ack = struct{}

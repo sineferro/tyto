@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package machine is the machine API: what every machine offers its observers.
+//
+// A machine holds the truth of one node: power, resets, boot settings, firmware slots and signals. Every surface and
+// controller reads and changes it through this API, and none keeps a copy of its own but the one a stale surface
+// answers reads from, which writes never touch.
+//
+// Core has one writer. It applies each command, and each transition that falls due, whole, and publishes a view that
+// never changes once published, so a reader sees the machine before a step or after it, never inside one. A Hook runs
+// on the same writer for one controller: it may answer a command as applied without the machine taking it, and land
+// what it held back inside a later step, so that no reader, a snapshot included, sees the machine between a step and
+// what the step lands. An operator's physical act is never refused; a request from a controller passes the machine's
+// guards and may be.
+//
+// A snapshot is taken between steps, once every transition due by then is applied. Restoring one is two calls: Prepare
+// reads and checks it within fixed bounds, changing nothing, and Install then makes it the state as one step, failing
+// only on a machine that has stopped. A caller checks everything else it restores alongside between the two, so that a
+// refusal anywhere leaves the machine as it was.
+package machine

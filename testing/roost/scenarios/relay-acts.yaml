@@ -1,0 +1,66 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relay, sensors]
+roles: [system, bmcimage]
+with:
+  computer: host
+  card: /redfish/v1/Systems/Board_0/Processors/Accel_1
+  accel: accel1
+  serial: SYN-ACC-7001
+  sensor: /redfish/v1/Chassis/1/Sensors/CPU_1
+  signal: cpu1.temp0
+  bmcComponent: bmc
+  bmcFirmware: image
+  psu: psu1
+  feed: feed-a
+steps:
+  - operator: {act: machine-replace, body: {component: "{accel}", serial: "{serial}"}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{card}", expect: {at: {/SerialNumber: "{serial}"}}}
+        - {method: GET, path: "{card}/", expect: {at: {/SerialNumber: "{serial}"}}}
+  - operator: {act: machine-reseat, body: {component: "{accel}"}}
+  - wait: {request: {method: GET, path: "{card}"}, expect: {at: {/SerialNumber: "{serial}"}}, polls: 10, every: 1s}
+  - operator: {act: machine-hold, body: {signal: "{signal}", value: "37.75"}}
+  - operator: {act: clock-advance, body: {by: 2s}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{sensor}", expect: {at: {/Reading: 37.8}}}
+        - {method: GET, path: "{bmcimage}", save: [{name: was, at: /Version}], expect: {outcome: ok}}
+  - operator: {act: machine-firmware, body: {component: "{bmcComponent}", firmware: "{bmcFirmware}", slot: pending,
+       version: "7.7"}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{bmcimage}", expect: {at: {/Version: {same: was}}}}
+  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 10, every: 1s}
+  - operator: {act: machine-ac-cycle, body: {computer: "{computer}"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{bmcimage}", expect: {at: {/Version: "7.7"}}}
+  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}, polls: 30, every: 1s}
+  - operator: {act: machine-ac-loss, body: {feed: "{feed}"}}
+  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}"], expect: {exit: nonzero}}}
+  - operator: {act: machine-ac-restore, body: {feed: "{feed}"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/PowerState: "Off"}}}
+  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}, polls: 30, every: 1s}
+  - operator: {act: machine-reseat, body: {component: nothing}, expect: {status: 400}}
+  - operator: {act: machine-hold, body: {signal: "{signal}", value: hot}, expect: {status: 400}}
+  - operator: {act: machine-button, body: {computer: nothing}, expect: {status: 400}}
+  - operator: {act: machine-replace, body: {component: "{psu}", serial: SYN-PSU-1}, expect: {status: 400}}
+  - operator: {act: machine-firmware, body: {component: "{bmcComponent}", firmware: "{bmcFirmware}", slot: nosuch, version: v},
+       expect: {status: 400}}
+  - operator: {act: machine-ac-cycle, body: {computer: nothing}, expect: {status: 400}}

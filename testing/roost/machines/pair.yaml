@@ -1,0 +1,311 @@
+# Two relayed controllers behind one BMC, each with its own answer style, ETag, skew, system, manager, firmware entry and
+# memory collection; the near one opens at the host's boot complete and the far one always. With dark-far on, the far
+# controller answers nothing. Every value is synthetic.
+apiVersion: tyto/v1
+kind: Machine
+family: pair
+platformId: pair
+platform: pair
+switches: [dark-far]
+identity:
+  - {class: serial, value: PAIR-SYS-0001}
+styles:
+  bmc:
+    etag: {digits: 16, quoted: true}
+    contentType: application/json; charset=utf-8
+    headers:
+      - [Content-Type, "${type}"]
+      - [Content-Length, "${length}"]
+      - [ETag, "${etag}"]
+      - [Allow, "${allow}"]
+      - [OData-Version, "4.0"]
+      - [Date, "${date}"]
+  near:
+    encoding: indented
+    indent: 4
+    skew: {behind: 2s}
+    etag: {withPath: true, digits: 6, upper: true, quoted: true}
+    contentType: application/json
+    headers:
+      - [Content-Length, "${length}"]
+      - [Date, "${skewed}"]
+      - [OData-Version, "4.0"]
+      - [OData-Version, "4.0", twice]
+      - [Content-Type, application/json]
+      - [ETag, "${etag}"]
+      - [Allow, "${allow}"]
+  far:
+    encoding: compact
+    skew: {behind: 5s}
+    etag: {seeded: true, digits: 12, upper: true, quoted: true}
+    contentType: application/json
+    headers:
+      - [ETag, "${etag}"]
+      - [Date, "${skewed}"]
+      - [Allow, "${allow}"]
+      - [Content-Length, "${length}"]
+      - [Content-Type, application/json]
+errors:
+  error:
+    contentType: application/json
+    headers: [[Content-Type, "${type}"], [Content-Length, "${length}"], [OData-Version, "4.0"], [Date, "${date}"]]
+  empty:
+    headers: [[Content-Length, "${length}"], [Date, "${date}"]]
+errorCodes: {code: Base.1.3.1., messageId: Base.1.3.1., message: The request failed.}
+answers:
+  unauthorized:
+    status: 401
+    form: error
+    error: {code: GeneralError, messageId: ResourceAtUriUnauthorized, args: ["${path}", Unauthorized]}
+    first: [[WWW-Authenticate, 'Basic realm="pair"']]
+  missing: [{under: "", form: empty}]
+  select: ["@odata.id", "@odata.type"]
+  top: {status: 501, form: error, error: {code: GeneralError, messageId: QueryNotSupportedOnResource, args: ["${path}"]}}
+  expand: true
+hostOff:
+  dark: [near]
+  status: 503
+  form: error
+  edits:
+    - {path: /redfish/v1/Systems/1, pointer: /PowerState, value: "Off"}
+resources:
+  - path: /redfish/v1
+    style: bmc
+    allow: GET
+    build: ServiceRoot
+    version: v1_22_0
+    body:
+      Id: RootService
+      Name: Root Service
+      RedfishVersion: "1.15.0"
+      Systems: {"@odata.id": /redfish/v1/Systems}
+      Chassis: {"@odata.id": /redfish/v1/Chassis}
+      Managers: {"@odata.id": /redfish/v1/Managers}
+      UpdateService: {"@odata.id": /redfish/v1/UpdateService}
+      SessionService: {"@odata.id": /redfish/v1/SessionService}
+      Links: {Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish/v1/SessionService
+    style: bmc
+    allow: GET
+    build: SessionService
+    version: v1_2_0
+    body: {Name: Sessions, ServiceEnabled: true, Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish/v1/SessionService/Sessions
+    style: bmc
+    allow: GET, POST
+    collection: {type: SessionCollection, name: Sessions}
+  - path: /redfish/v1/Systems
+    when: ["!dark-far"]
+    style: bmc
+    allow: GET
+    collection:
+      type: ComputerSystemCollection
+      name: Systems
+      members: [/redfish/v1/Systems/1, /redfish/v1/Systems/Near_0, /redfish/v1/Systems/Far_0]
+  - path: /redfish/v1/Systems
+    when: [dark-far]
+    style: bmc
+    allow: GET
+    collection:
+      type: ComputerSystemCollection
+      name: Systems
+      members: [/redfish/v1/Systems/1, /redfish/v1/Systems/Near_0]
+  - path: /redfish/v1/Systems/1
+    style: bmc
+    allow: GET, PATCH
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: System
+      Model: SYN-SYS-1
+      SerialNumber: PAIR-SYS-0001
+      PowerState: "On"
+      BootProgress: {LastState: OSRunning}
+      Links: {ManagedBy: [{"@odata.id": /redfish/v1/Managers/1}]}
+      Actions:
+        "#ComputerSystem.Reset":
+          target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset
+          ResetType@Redfish.AllowableValues: ["On", ForceOff, ForceRestart]
+  - path: /redfish/v1/Chassis
+    style: bmc
+    allow: GET
+    collection: {type: ChassisCollection, name: Chassis, members: [/redfish/v1/Chassis/1]}
+  - path: /redfish/v1/Chassis/1
+    style: bmc
+    allow: GET
+    build: Chassis
+    version: v1_29_0
+    body: {Name: Chassis, Model: SYN-CHASSIS-1}
+  - path: /redfish/v1/Managers
+    when: ["!dark-far"]
+    style: bmc
+    allow: GET
+    collection:
+      type: ManagerCollection
+      name: Managers
+      members: [/redfish/v1/Managers/1, /redfish/v1/Managers/Near_0, /redfish/v1/Managers/Far_0]
+  - path: /redfish/v1/Managers
+    when: [dark-far]
+    style: bmc
+    allow: GET
+    collection:
+      type: ManagerCollection
+      name: Managers
+      members: [/redfish/v1/Managers/1, /redfish/v1/Managers/Near_0]
+  - path: /redfish/v1/Managers/1
+    style: bmc
+    allow: GET
+    build: Manager
+    version: v1_25_0
+    body: {Name: Manager, ManagerType: BMC, FirmwareVersion: "1.0"}
+  - path: /redfish/v1/UpdateService
+    style: bmc
+    allow: GET
+    build: UpdateService
+    version: v1_17_1
+    body: {Name: Update Service, FirmwareInventory: {"@odata.id": /redfish/v1/UpdateService/FirmwareInventory}}
+  - path: /redfish/v1/UpdateService/FirmwareInventory
+    when: ["!dark-far"]
+    style: bmc
+    allow: GET
+    collection:
+      type: SoftwareInventoryCollection
+      name: Firmware
+      members: [/redfish/v1/UpdateService/FirmwareInventory/BMC, /redfish/v1/UpdateService/FirmwareInventory/Near_0,
+        /redfish/v1/UpdateService/FirmwareInventory/Far_0]
+  - path: /redfish/v1/UpdateService/FirmwareInventory
+    when: [dark-far]
+    style: bmc
+    allow: GET
+    collection:
+      type: SoftwareInventoryCollection
+      name: Firmware
+      members: [/redfish/v1/UpdateService/FirmwareInventory/BMC, /redfish/v1/UpdateService/FirmwareInventory/Near_0]
+  - path: /redfish/v1/UpdateService/FirmwareInventory/BMC
+    style: bmc
+    allow: GET
+    build: SoftwareInventory
+    version: v1_15_0
+    body: {Name: BMC Firmware, Version: PAIR-ALPHA-STD-L1.img}
+    when: ["!dark-far"]
+  - path: /redfish/v1/UpdateService/FirmwareInventory/BMC
+    style: bmc
+    allow: GET
+    build: SoftwareInventory
+    version: v1_15_0
+    body: {Name: BMC Firmware, Version: PAIR-ALPHA-STD-L2.img}
+    when: [dark-far]
+  - path: /redfish/v1/Systems/Near_0
+    style: near
+    allow: GET, PATCH
+    marks: [twice]
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: Near_0
+      PowerState: "On"
+      Processors: {"@odata.id": /redfish/v1/Systems/Near_0/Processors}
+      Memory: {"@odata.id": /redfish/v1/Systems/Near_0/Memory}
+      Links: {ManagedBy: [{"@odata.id": /redfish/v1/Managers/Near_0}]}
+  - path: /redfish/v1/Managers/Near_0
+    style: near
+    allow: GET
+    build: Manager
+    version: v1_25_0
+    body: {Name: Near_0, ManagerType: BMC, FirmwareVersion: NEAR-L1}
+  - path: /redfish/v1/UpdateService/FirmwareInventory/Near_0
+    style: near
+    allow: GET
+    build: SoftwareInventory
+    version: v1_14_0
+    body: {Name: Near_0, Version: "2.0"}
+  - path: /redfish/v1/Systems/Near_0/Memory
+    style: near
+    allow: GET
+    collection:
+      type: MemoryCollection
+      name: Memory
+      members: [/redfish/v1/Systems/Near_0/Memory/Dimm_0, /redfish/v1/Systems/Near_0/Memory/Dimm_1]
+  - path: /redfish/v1/Systems/Near_0/Memory/Dimm_0
+    style: near
+    allow: GET
+    build: Memory
+    version: v1_24_0
+    body: {Name: Dimm 0, CapacityMiB: 1024}
+  - path: /redfish/v1/Systems/Near_0/Memory/Dimm_1
+    style: near
+    allow: GET
+    build: Memory
+    version: v1_24_0
+    body: {Name: Dimm 1, CapacityMiB: 2048}
+  - path: /redfish/v1/Systems/Far_0
+    when: ["!dark-far"]
+    style: far
+    allow: GET
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: Far_0
+      PowerState: "On"
+      Processors: {"@odata.id": /redfish/v1/Systems/Far_0/Processors}
+      Memory: {"@odata.id": /redfish/v1/Systems/Far_0/Memory}
+      Links: {ManagedBy: [{"@odata.id": /redfish/v1/Managers/Far_0}]}
+  - path: /redfish/v1/Managers/Far_0
+    when: ["!dark-far"]
+    style: far
+    allow: GET
+    build: Manager
+    version: v1_25_0
+    body: {Name: Far_0, ManagerType: BMC, FirmwareVersion: FAR-L1}
+  - path: /redfish/v1/UpdateService/FirmwareInventory/Far_0
+    when: ["!dark-far"]
+    style: far
+    allow: GET
+    build: SoftwareInventory
+    version: v1_14_0
+    body: {Name: Far_0, Version: "2.0"}
+  # Far's module ids differ from near's, so no two systems share a module id.
+  - path: /redfish/v1/Systems/Far_0/Memory
+    when: ["!dark-far"]
+    style: far
+    allow: GET
+    collection:
+      type: MemoryCollection
+      name: Memory
+      members: [/redfish/v1/Systems/Far_0/Memory/Dimm_2, /redfish/v1/Systems/Far_0/Memory/Dimm_3]
+  - path: /redfish/v1/Systems/Far_0/Memory/Dimm_2
+    when: ["!dark-far"]
+    style: far
+    allow: GET
+    build: Memory
+    version: v1_24_0
+    body: {Name: Dimm 2, CapacityMiB: 1024}
+  - path: /redfish/v1/Systems/Far_0/Memory/Dimm_3
+    when: ["!dark-far"]
+    style: far
+    allow: GET
+    build: Memory
+    version: v1_24_0
+    body: {Name: Dimm 3, CapacityMiB: 2048}
+  - path: /redfish/v1/Systems/Near_0/Processors
+    style: near
+    allow: GET
+    collection: {type: ProcessorCollection, name: Processors, members: [/redfish/v1/Systems/Near_0/Processors/Cpu_0]}
+  - path: /redfish/v1/Systems/Near_0/Processors/Cpu_0
+    style: near
+    allow: GET
+    build: Processor
+    version: v1_24_0
+    body: {Name: Cpu 0, ProcessorType: CPU, TotalCores: 8, SerialNumber: PAIR-CPU-0001}
+  - path: /redfish/v1/Systems/Far_0/Processors
+    when: ["!dark-far"]
+    style: far
+    allow: GET
+    collection: {type: ProcessorCollection, name: Processors, members: [/redfish/v1/Systems/Far_0/Processors/Cpu_1]}
+  - path: /redfish/v1/Systems/Far_0/Processors/Cpu_1
+    when: ["!dark-far"]
+    style: far
+    allow: GET
+    build: Processor
+    version: v1_24_0
+    body: {Name: Cpu 1, ProcessorType: CPU, TotalCores: 8, SerialNumber: PAIR-CPU-0002}

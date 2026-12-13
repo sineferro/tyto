@@ -1,0 +1,52 @@
+apiVersion: tyto/v1
+kind: Family
+defaults:
+  errors:
+    notFound: {value: redfish, from: provisional}
+    envelope: {value: direct, from: provisional}
+    code: {value: Base.1.20., from: provisional}
+    messageId: {value: Base.1.20., from: provisional}
+    notAllowedMessageId: {value: GeneralError, from: provisional}
+  sessions:
+    cap: {value: 4096, from: provisional}
+    timeout: {value: 30m0s, from: provisional}
+    unauthorized:
+      value:
+        status: 401
+        headers:
+          - [WWW-Authenticate, Basic]
+      from: provisional
+    loginRefused:
+      value:
+        status: 401
+        headers:
+          - [WWW-Authenticate, Basic]
+      from: provisional
+    full: {value: {status: 503}, from: provisional}
+    malformed: {value: {status: 400}, from: provisional}
+    forbidden: {value: {status: 403}, from: provisional}
+    logout: {value: {status: 204}, from: provisional}
+    session:
+      value: {type: '#Session.v1_9_0.Session', name: User Session}
+      from: provisional
+    token:
+      value: {alphabet: 0123456789abcdef, length: 32}
+      from: provisional
+    collection:
+      value: '{"@odata.id":"/redfish/v1/SessionService/Sessions","@odata.type":"#SessionCollection.SessionCollection","Name":"Session Collection"}'
+      from: provisional
+  bodies: {etag: {value: {digits: 20}, from: provisional}}
+  writes:
+    done: {value: {status: 204, form: empty}, from: provisional}
+    notReady: {value: {status: 503, form: redfish, messageId: ServiceTemporarilyUnavailable}, from: provisional}
+    lockdown: {value: {status: 403, form: redfish, messageId: OperationNotAllowed}, from: provisional}
+    notWritable: {value: {status: 400, form: redfish, messageId: PropertyNotWritable}, from: provisional}
+    notInList: {value: {status: 400, form: redfish, messageId: PropertyValueNotInList}, from: provisional}
+    typeError: {value: {status: 400, form: redfish, messageId: PropertyValueTypeError}, from: provisional}
+    format: {value: {status: 400, form: redfish, messageId: PropertyValueFormatError}, from: provisional}
+    malformed: {value: {status: 400, form: redfish, messageId: MalformedJSON}, from: provisional}
+    unsupported: {value: {status: 400, form: redfish, messageId: ActionNotSupported}, from: provisional}
+    machine: {value: {status: 500, form: redfish, messageId: GeneralError}, from: provisional}
+    exists: {value: {status: 400, form: redfish, messageId: ResourceAlreadyExists}, from: provisional}
+    missing: {value: {status: 400, form: redfish, messageId: PropertyMissing}, from: provisional}
+    limit: {value: {status: 400, form: redfish, messageId: CreateLimitReachedForResource}, from: provisional}

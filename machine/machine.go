@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package machine
+
+import "time"
+
+// Instant is the machine as of one event sequence number; a protocol request reads exactly one.
+type Instant interface {
+	// Now is the instant the view was taken, on the machine's clock; its values are those of the last batch by then.
+	Now() time.Time
+	// Seq is the sequence number of the last event the view includes, 0 before the first.
+	Seq() uint64
+	// Value reads one key of machine state; false when the machine holds nothing under it.
+	Value(key Key) (Value, bool)
+}
+
+// Machine is one node's machine. Do applies one command whole before it returns; it never blocks on the
+// clock, and once the machine's writer has stopped it answers Invalid.
+//
+// Events returns, oldest first, every batch holding an event after seq: a batch is never split, so an after in
+// the middle of one returns that batch whole. It also returns a channel closed once a later batch is published,
+// nil when none ever will be, and ok, false when batches after seq were dropped from the history kept.
+type Machine interface {
+	View() Instant
+	Do(c Command) Result
+	Events(after uint64) (batches []Batch, more <-chan struct{}, ok bool)
+}
+
+// Value is one piece of machine state: a region's state, a firmware slot's version or a signal's reading.
+// Text is decimal text for a number, so no float ever rounds it.
+type Value struct {
+	Text     string
+	Validity Validity
+}
+
+// Validity says whether a value can be read; every reason but Valid leaves Text meaningless.
+type Validity string
+
+const (
+	Valid      Validity = "valid"
+	Unpowered  Validity = "unpowered"
+	Absent     Validity = "absent"
+	Failed     Validity = "failed"
+	NotSampled Validity = "not-sampled"
+)
+
+// Change is one key's new value, or its removal when Gone.
+type Change struct {
+	Key   Key
+	Value Value
+	Gone  bool
+}
+
+// Event is one change with its place in the stream.
+type Event struct {
+	Seq uint64
+	Change
+}
+
+// Batch is everything one command changed: one cause, one instant, consecutive sequence numbers. A command
+// that changes nothing publishes no batch.
+type Batch struct {
+	Cause  Command
+	At     time.Time
+	Events []Event
+}

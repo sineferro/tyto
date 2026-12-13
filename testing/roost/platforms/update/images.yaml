@@ -1,0 +1,5 @@
+apiVersion: tyto/v1
+kind: Images
+images:
+  - {sha256: db3e924818a753ece69121176a214a468788efa045894796078fd1802c6d710f, sets: {bmc.image: IMG-ALPHA-STD-L2.bin, bios.fw: "3.1"}}
+  - {sha256: 27bdd8989794b95a5855e1e0e09a80f3887b9695dcf832977b23ae167fdc685e, refuse: bad-image}

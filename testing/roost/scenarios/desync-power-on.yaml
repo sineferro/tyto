@@ -1,0 +1,28 @@
+# A power-on the controller answers and drops: a poll sees no change, and the next attempt takes.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [desync, reset]
+roles: [system]
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceOff}, expect: {outcome: ok}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 30, every: 1s}
+  - operator: {act: desync-arm, body: {controller: bmc, effect: power-on}}
+  - session:
+      login: admin
+      requests:
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: "On"}, expect: {outcome: ok}}
+  - operator: {act: clock-advance, body: {by: 5m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/PowerState: "Off"}}}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/desync/controllers/0/dropped: 1, /desync/controllers/0/armed/0/applied: 1}}}
+  - session:
+      login: admin
+      requests:
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: "On"}, expect: {outcome: ok}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}, polls: 30, every: 1s}
+  - operator: {act: desync-clear, body: {all: true}}

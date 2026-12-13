@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package serve
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+
+	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/internal/config"
+	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/tyto/roost"
+)
+
+// Flags are tyto serve's settings, each read from its flag or the --config file, the roost from TYTO_ROOST too, and
+// --config, read from the command line alone. The operator API's token is the environment's alone.
+var Flags = []config.Flag{
+	{Name: "replay", Help: "the capture directory to serve, or to model with --platform; with --platform alone, the tree's " +
+		"own capture is served"},
+	{Name: "family", Help: "the capture's controller family; the one the capture records, by default; only with --replay"},
+	{Name: "roost", Env: "TYTO_ROOST", Help: "the roost whose families load beside tyto's own"},
+	{Name: "addr", Default: ":8443", Help: "the Redfish listener's host:port"},
+	{Name: "admin-addr", Default: "127.0.0.1:9443", Help: "the operator listener's host:port, or unix:<path>"},
+	{Name: "admin-token", Env: "TYTO_ADMIN_TOKEN", Secret: true},
+	{Name: "accounts", Help: "file of the accounts that may log in, one user:password:role per line; over " +
+		"the settings file; with none, one Administrator is generated"},
+	{Name: "count", Default: "1", Type: "count", Help: "the number of nodes to serve, from 1 to 64"},
+	{Name: "deployment-id", Help: "the deployment the nodes' identities are drawn for; with --count above 1, " +
+		"or set, each node serves its own"},
+	{Name: "inventory", Help: "the file to write each node's record to"},
+	{Name: "replay-writes", Default: "refuse", Help: "what a write does: refuse, as the family refuses it, or pin, " +
+		"stored as an operator pin"},
+	{Name: "platform", Help: "the platform tree of --roost to model the capture on"},
+	{Name: "bundle", Help: "the bundle of the --platform tree the node runs; the tree's only one, by default"},
+	{Name: "scenario", Help: "the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with " +
+		"the machine's own capture; excludes --replay, --platform, --bundle and --family"},
+	{Name: "machine", Help: "the machine the scenario starts; the only one it applies to, by default; only with --scenario"},
+	{Name: "seed", Help: "the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and " +
+		"tokens, the draws of protocol faults and of desync; drawn afresh for each node where not given; status reports it"},
+	{Name: "config", Where: config.Alone, Help: "YAML file of flag values"},
+}
+
+// Env is what tyto serve takes from its process: its output, which names each node's addresses; its log; and the
+// clock, which is the system's when nil.
+type Env struct {
+	Stdout, Stderr io.Writer
+	Clock          clock.Clock
+	// Getenv reads the environment; nil reads none.
+	Getenv func(string) (string, bool)
+}
+
+// Main is tyto serve, given the flags set, by name. It serves until ctx ends or a signal comes, and its error carries
+// the exit code (exit.Code).
+func Main(ctx context.Context, env Env, set map[string]string) error {
+	if env.Clock == nil {
+		env.Clock = clock.Real()
+	}
+	return serve(ctx, env, set)
+}
+
+func refusal(kind exit.Kind, msg string) error {
+	return &exit.Error{Kind: kind, Err: errors.New(msg)}
+}
+
+func serve(ctx context.Context, env Env, set map[string]string) error {
+	cfg, req, dir, many, err := settings(env, set)
+	if err != nil {
+		return err
+	}
+	var r *roost.Roost
+	if dir != "" {
+		if r, err = roost.Open(dir); err != nil {
+			return roostRefused(err)
+		}
+		defer r.Close()
+	}
+	var preload []node.Entry
+	if many.scenario != "" {
+		if req, preload, err = scenarioStart(r, many.table, many.scenario, many.machine, req.Pin); err != nil {
+			return err
+		}
+	}
+	res, err := admission.Resolve(r, req)
+	if refusedAs(err, admission.KindFamily) {
+		return exit.Usagef("--family is needed: the capture records no family this build has profiles for")
+	}
+	if err != nil {
+		return refusedNode(err)
+	}
+	cfg.Log = &locked{w: env.Stderr}
+	cfg.Level = admission.LevelOf(r, req)
+	nodes, err := node.Bind(res, cfg, many.Replicas, env.Clock)
+	if err != nil {
+		return refusedNode(err)
+	}
+	for _, n := range nodes {
+		if node.Preload(n, preload) != nil {
+			closed(nodes)
+			return refusal(exit.Policy, "the scenario's schedule is refused by the node")
+		}
+	}
+	if many.inventory != "" {
+		if err := writeInventory(many.inventory, nodes, firstAdministrator(cfg.Accounts)); err != nil {
+			closed(nodes)
+			return err
+		}
+	}
+	for _, w := range res.Report().Warnings {
+		fmt.Fprintf(cfg.Log, "tyto serve: %s\n", w)
+	}
+	if many.Count > 1 && !many.Deployed {
+		fmt.Fprintln(cfg.Log, "tyto serve: no deployment id: the nodes' identities are drawn for the empty one")
+	}
+	if cfg.Generated {
+		// The password goes in no log: the inventory, readable by its owner alone, is the one place it is written.
+		a, where := cfg.Accounts[0], "name --inventory to have its password written"
+		if many.inventory != "" {
+			where = "its password is in the inventory " + many.inventory
+		}
+		fmt.Fprintf(cfg.Log, "tyto serve: no accounts given: generated the %s %s; %s\n", a.RoleID, a.UserName, where)
+	}
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	for _, n := range nodes {
+		if _, err := fmt.Fprintf(env.Stdout, "redfish %s\nadmin %s\n", n.RedfishAddr(), n.AdminAddr()); err != nil {
+			closed(nodes)
+			return err
+		}
+	}
+	return node.ServeAll(ctx, nodes)
+}
+
+func closed(nodes []*node.Node) {
+	for _, n := range nodes {
+		n.Close()
+	}
+}
+
+// replicaSettings are the settings beyond the node's own: serving more than one node, or one node of a deployment, and
+// the scenario that picks the start, with the families it is judged by.
+type replicaSettings struct {
+	node.Replicas
+	inventory, scenario, machine string
+	table                        profile.Table
+}
+
+const maxCount, maxSeed = 64, 64
+
+// refusedNode is the exit a node that cannot start takes: a refusal as its kind's, a bind failure as a usage error.
+func refusedNode(err error) error {
+	switch {
+	case errors.Is(err, node.ErrIdentities):
+		return exit.Usagef("the capture's identities cannot be drawn apart for so many nodes: serve fewer")
+	case errors.Is(err, node.ErrListen):
+		return exit.Usagef("cannot listen on --addr or --admin-addr")
+	case errors.Is(err, node.ErrPort):
+		return exit.Usagef("--count runs a node's ports past 65535")
+	case errors.Is(err, node.ErrAddr):
+		return exit.Usagef("--addr and --admin-addr must each name an address")
+	case errors.Is(err, node.ErrConfig):
+		return exit.Usagef("the node is missing a setting")
+	}
+	var ref *admission.Refusal
+	if errors.As(err, &ref) {
+		return &exit.Error{Kind: ref.Kind.Exit(), Err: &refusedStart{ref: ref, text: describe(ref, "")}}
+	}
+	return err
+}
+
+// locked serialises the writes of nodes that share one writer.
+type locked struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *locked) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+// settings reads the flags, the environment the settings name, the file --config names and the defaults, in that order.
+// The roost is the directory --roost names, not yet opened.
+func settings(env Env, set map[string]string) (cfg node.Config, req admission.Request, dir string, many replicaSettings,
+	err error) {
+	fail := func(err error) (node.Config, admission.Request, string, replicaSettings, error) {
+		return node.Config{}, admission.Request{}, "", replicaSettings{}, err
+	}
+	eff, rerr := config.Settings(Flags, set, env.Getenv)
+	if errors.Is(rerr, config.ErrFile) {
+		return fail(exit.Usagef("%v", config.ErrFile))
+	}
+	if rerr != nil {
+		return fail(exit.Usagef("a setting or the settings file is not as required: see tyto serve --help"))
+	}
+	replay, platformName := eff["replay"].Val, eff["platform"].Val
+	scenario, machine := eff["scenario"].Val, eff["machine"].Val
+	switch {
+	case scenario != "" && (replay != "" || platformName != "" || eff["bundle"].Val != "" || eff["family"].Val != ""):
+		return fail(exit.Usagef("--scenario starts the node by itself: it excludes --replay, --platform, --bundle and --family"))
+	case scenario != "" && eff["roost"].Val == "":
+		return fail(exit.Usagef("--scenario names a scenario of the roost: name it with --roost"))
+	case machine != "" && scenario == "":
+		return fail(exit.Usagef("--machine names the machine a --scenario starts: name the scenario too"))
+	case scenario != "":
+	case replay == "" && platformName == "":
+		return fail(exit.Usagef("name the capture directory to serve with --replay, or a tree to model with --platform"))
+	case replay == "" && eff["family"].Val != "":
+		return fail(exit.Usagef("--family names the family of the capture --replay serves: the tree's own capture needs none"))
+	case platformName == "" && eff["bundle"].Val != "":
+		return fail(exit.Usagef("--bundle names a bundle of the --platform tree: name the platform too"))
+	case platformName != "" && eff["roost"].Val == "":
+		return fail(exit.Usagef("--platform names a tree of the roost: name it with --roost"))
+	}
+	table, err := families(eff["roost"])
+	if err != nil {
+		return fail(err)
+	}
+	if f := eff["family"]; f.Val != "" && !table.Has(f.Val) {
+		return fail(exit.Usagef("--family names no family this build has profiles for"))
+	}
+	if len(eff["admin-token"].Val) < node.MinToken {
+		return fail(exit.Usagef("set TYTO_ADMIN_TOKEN to the operator API's token, of at least 16 bytes"))
+	}
+	writes := eff["replay-writes"].Val
+	if writes != "refuse" && writes != "pin" {
+		return fail(exit.Usagef("--replay-writes is refuse or pin"))
+	}
+	cfg = node.Config{RedfishAddr: eff["addr"].Val, AdminAddr: eff["admin-addr"].Val, AdminToken: eff["admin-token"].Val}
+	if v := eff["seed"]; v.From != "" {
+		if cfg.Seed, err = hex.DecodeString(v.Val); err != nil || len(cfg.Seed) == 0 || len(cfg.Seed) > maxSeed {
+			return fail(exit.Usagef("--seed is from 1 to 64 bytes, written in hex"))
+		}
+	}
+	many.Count, err = strconv.Atoi(eff["count"].Val)
+	if err != nil || many.Count < 1 || many.Count > maxCount {
+		return fail(exit.Usagef("--count is a number of nodes from 1 to 64"))
+	}
+	d := eff["deployment-id"]
+	if d.From != "" && d.Val == "" {
+		return fail(exit.Usagef("--deployment-id is empty: name the deployment"))
+	}
+	many.Deployment, many.Deployed, many.inventory = d.Val, d.From != "", eff["inventory"].Val
+	if f := eff["inventory"]; f.From != "" && f.Val == "" {
+		return fail(exit.Usagef("--inventory is empty: name the file to write"))
+	}
+	if cfg.Accounts, cfg.Generated, err = accounts(env, eff["accounts"]); err != nil {
+		return fail(err)
+	}
+	many.scenario, many.machine, many.table = scenario, machine, table
+	req = admission.Request{Platform: platformName, Bundle: eff["bundle"].Val, Family: eff["family"].Val, Pin: writes == "pin"}
+	if replay == "" {
+		return cfg, req, eff["roost"].Val, many, nil
+	}
+	if info, err := os.Stat(replay); err != nil {
+		return fail(exit.Usagef("--replay names nothing readable"))
+	} else if !info.IsDir() {
+		return fail(exit.Usagef("--replay names no capture directory"))
+	}
+	req.Capture = &admission.Capture{Dir: replay}
+	return cfg, req, eff["roost"].Val, many, nil
+}
+
+// accountsFrom names each source of the accounts setting as a refusal names it.
+var accountsFrom = map[string]string{"flag": "--accounts", "file": "accounts in the settings file"}
+
+// accounts are the accounts the setting v names, or one generated when nothing names any. The flag wins over the
+// settings file.
+func accounts(env Env, v config.Value) ([]controller.Account, bool, error) {
+	if v.From == "" {
+		return []controller.Account{generated()}, true, nil
+	}
+	from := accountsFrom[v.From]
+	if v.Val == "" {
+		return nil, false, exit.Usagef("%s is empty: name a file of one user:password:role per line", from)
+	}
+	got, loose, err := readAccounts(v.Val)
+	switch {
+	case errors.Is(err, errCRLF):
+		return nil, false, exit.Usagef("%s ends its lines in CR LF: write them with LF alone", from)
+	case err != nil:
+		return nil, false, exit.Usagef("%s names no file of one user:password:role per line, each role "+
+			"Administrator, Operator or ReadOnly", from)
+	case loose:
+		fmt.Fprintln(env.Stderr, "tyto serve: the accounts file is readable by its group or others")
+	}
+	return got, false, nil
+}
+
+// families are tyto's baselines and the families of the roost the setting names, if any.
+func families(v config.Value) (profile.Table, error) {
+	t, err := roost.FamilyTable(v.Val)
+	if err != nil {
+		return profile.Table{}, roostRefused(err)
+	}
+	return t, nil
+}
+
+// roostRefused is the exit a roost that does not open or load takes.
+func roostRefused(err error) error {
+	if errors.Is(err, roost.ErrNoDir) {
+		return exit.Usagef("--roost names no directory")
+	}
+	return refusal(exit.Policy, "--roost is refused: "+strings.TrimPrefix(err.Error(), "roost: "))
+}
+
+// refusedAs says whether err is a refusal of kind k.
+func refusedAs(err error, k admission.Kind) bool {
+	got, ok := admission.KindOf(err)
+	return ok && got == k
+}

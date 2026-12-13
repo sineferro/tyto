@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package node
+
+import (
+	"time"
+
+	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/clock"
+)
+
+// Check says whether a node can start the start r: it starts the node as New does, its model and its first life, and stops
+// it without binding a listener. Whatever a node refuses at its start, the platform's or the family's profile's, is
+// refused here as the node refuses it.
+func Check(r *admission.Resolved) error {
+	n, err := start(r, Config{}, clock.NewDriven(time.Unix(0, 0).UTC()))
+	if err != nil {
+		return err
+	}
+	if n.model != nil {
+		defer n.model.m.Stop()
+	}
+	_, _, _, err = n.compose(n.res, n.tree, n.model, 0)
+	return err
+}

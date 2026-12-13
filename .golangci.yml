@@ -1,0 +1,63 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - forbidigo
+    - gocritic
+    - gosec
+    - govet
+    - lll
+    - staticcheck
+  settings:
+    forbidigo:
+      analyze-types: true
+      forbid:
+        # A reader of a capture directory it did not make uses a bounded open; Open is for a test's own directory.
+        - pattern: ^capdir\.Open$
+          pkg: ^github\.com/sineferro/tyto/internal/format/capdir$
+    lll:
+      line-length: 130
+      tab-width: 4
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      # Tests hard-code fake credentials, skip TLS verification on purpose, and fail on a lost write anyway.
+      - path: _test\.go
+        linters: [errcheck, forbidigo, gosec]
+      # A CLI opening the paths it is given is the point; G304 is for paths that arrive off the network.
+      - linters: [gosec]
+        text: G304
+      # A BMC presents a self-signed certificate; capture records its facts and offers a pin instead.
+      - path: capture/capture\.go
+        linters: [gosec]
+        text: G402
+      # Certificate fingerprints are still shown as SHA-1, so the sweep has to know them.
+      - path: sanitize/plan\.go
+        linters: [gosec]
+        text: G401|G505
+      # The shard tool runs go on the arguments it is given: that is its job.
+      - path: internal/dev/shard/
+        linters: [gosec]
+        text: G204
+      # The node tests' shared helpers log in with a fake account to nodes serving a self-signed certificate.
+      - path: node/nodetest/
+        linters: [gosec]
+        text: G101|G402
+      # WriteAt and EditedRoost write where a test tells them to, which gosec reads as a path that came in from outside.
+      - path: node/nodetest/nodetest\.go|testing/machines/relayed\.go
+        linters: [gosec]
+        text: G703
+      # G104 duplicates errcheck, which owns unchecked errors and honours the preset above.
+      - linters: [gosec]
+        text: G104
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+formatters:
+  enable:
+    - gofmt

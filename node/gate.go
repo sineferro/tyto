@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package node
+
+import (
+	"errors"
+	"net"
+	"sync"
+	"sync/atomic"
+
+	"github.com/sineferro/tyto/view/https"
+	surf "github.com/sineferro/tyto/view/life"
+)
+
+// gate keeps a node's Redfish socket open across its lives: one goroutine accepts on it, and hands each connection,
+// or error, to the life serving. A connection made while the node restarts waits for its next life.
+//
+// It also keeps the socket as the surface it serves says. While the surface is stuck it takes no connection from the
+// socket, so that the kernel completes the handshakes of the clients that come, and no more, and nothing reads them. While
+// the surface is crashed or restarting it closes the listener and keeps the port with a socket that does not listen, so
+// that clients are refused and no other listener takes the port; it listens again when the surface is up. A surface
+// restarted while the listener stayed open loses its backlog the same way. Where it cannot keep the port, it takes each
+// connection and resets it.
+type gate struct {
+	addr    net.Addr // the port the socket is bound to, which it keeps
+	conns   chan accepted
+	shut    chan struct{}
+	poked   chan struct{}
+	wg      sync.WaitGroup
+	surface func() *surf.Surface // the surface of the life serving, nil for none
+	again   func(addr net.Addr) (net.Listener, error)
+	failed  func() // is called when the port cannot be listened on again
+	unheld  func() // is called when the port cannot be kept while the surface refuses
+	index   int    // the node's, for the test's hook
+
+	mu    sync.Mutex
+	of    *surf.Surface // the surface seen is of
+	seen  surf.Status   // the state the socket was last made to suit
+	moved chan struct{} // closed, and replaced, each time seen changes
+	done  chan struct{} // closed once the gate has ended
+}
+
+type accepted struct {
+	c   net.Conn
+	err error
+}
+
+func newGate(ln net.Listener, index int, surface func() *surf.Surface, failed, unheld func()) *gate {
+	g := &gate{addr: ln.Addr(), conns: make(chan accepted), shut: make(chan struct{}), poked: make(chan struct{}, 1),
+		surface: surface, moved: make(chan struct{}), done: make(chan struct{}), failed: failed, unheld: unheld,
+		index: index, again: func(addr net.Addr) (net.Listener, error) { return listenShared("tcp", addr.String()) }}
+	g.wg.Go(func() { g.run(ln) })
+	return g
+}
+
+func (g *gate) close() {
+	close(g.shut)
+	g.wg.Wait()
+}
+
+// settle waits until the socket suits the state s is in, which the gate sees to by itself: whoever changed the state
+// leaves no time between its change and the socket's, where it waits, as the node clock's step does. It returns at once
+// where the gate serves another surface, whose socket s does not decide, and once the gate has ended.
+func (g *gate) settle(s *surf.Surface) {
+	for {
+		want := s.Status()
+		g.mu.Lock()
+		of, seen, moved := g.of, g.seen, g.moved
+		g.mu.Unlock()
+		if g.surface() != s || of == s && same(seen, want) {
+			return
+		}
+		crashPoint(g.index, "settling")
+		select {
+		case <-moved:
+		case <-g.done:
+			return
+		}
+	}
+}
+
+// same says whether a and b are one state of a surface.
+func same(a, b surf.Status) bool {
+	return a.State == b.State && a.Restarts == b.Restarts
+}
+
+// saw notes that the socket suits the state now of s.
+func (g *gate) saw(s *surf.Surface, now surf.Status) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.of, g.seen = s, now
+	close(g.moved)
+	g.moved = make(chan struct{})
+}
+
+// poke has the gate look at its surface again: the life serving has changed.
+func (g *gate) poke() {
+	select {
+	case g.poked <- struct{}{}:
+	default:
+	}
+}
+
+// acceptor is one listener's accepting goroutine. refusing is set before stop is closed for a surface that refuses, so
+// that what it holds then is reset; any other close is the node's, and closes it plainly.
+type acceptor struct {
+	index    int // the node's, for the test's hook
+	ln       net.Listener
+	out      chan accepted
+	stop     chan struct{}
+	refusing atomic.Bool
+}
+
+func (a *acceptor) run() {
+	drop := func(c net.Conn) {
+		if c == nil {
+			return
+		}
+		if a.refusing.Load() {
+			https.Abort(c)
+			return
+		}
+		c.Close()
+	}
+	for {
+		c, err := a.ln.Accept()
+		crashPoint(a.index, "accepted")
+		select {
+		case <-a.stop:
+			drop(c)
+			return
+		default:
+		}
+		select {
+		case a.out <- accepted{c, err}:
+		case <-a.stop:
+			drop(c)
+			return
+		}
+		if errors.Is(err, net.ErrClosed) {
+			return
+		}
+	}
+}
+
+func (g *gate) run(ln net.Listener) {
+	var (
+		cur     *acceptor // nil while the port is held, or once it cannot be listened on again
+		holding *held
+		pend    accepted
+		has     bool
+		dead    bool
+		unheld  bool          // the port could not be kept for the refusal under way
+		of      *surf.Surface // the surface last seen, and the restarts it had counted
+		count   int
+	)
+	listening := func(l net.Listener) {
+		a := &acceptor{index: g.index, ln: l, out: make(chan accepted), stop: make(chan struct{})}
+		cur = a
+		g.wg.Go(a.run)
+	}
+	listening(ln)
+	defer func() {
+		close(g.done)
+		if cur != nil {
+			close(cur.stop)
+			cur.ln.Close()
+		}
+		if holding != nil {
+			holding.Close()
+		}
+		if has && pend.c != nil {
+			pend.c.Close()
+		}
+	}()
+	for {
+		var changed <-chan struct{}
+		now := surf.Status{State: surf.Up}
+		s := g.surface()
+		if s != nil {
+			changed = s.Changed()
+			now = s.Status()
+		}
+		crashPoint(g.index, "suiting")
+		// A surface restarted while its listener stayed open, its stuck state ending within one step of the clock, lost
+		// the clients it had not yet read: its listener goes, with them, and comes back, as a crashed surface's does.
+		restarted := s == of && now.Restarts != count
+		of, count = s, now.Restarts
+		down := now.State == surf.Crashed || now.State == surf.Restarting
+		refuse := down || restarted
+		if refuse && has && pend.c != nil {
+			https.Abort(pend.c)
+			has = false
+		}
+		if refuse && cur != nil && !unheld {
+			if h, err := holdPort(g.addr); err == nil {
+				cur.refusing.Store(true)
+				close(cur.stop)
+				cur.ln.Close()
+				cur, holding = nil, h
+			} else if down {
+				unheld = true
+				g.unheld()
+			}
+		}
+		if !down {
+			unheld = false
+		}
+		if cur == nil && !dead && !down {
+			l, err := g.again(g.addr)
+			if err != nil {
+				g.failed()
+				dead, pend, has = true, accepted{err: ErrListen}, true
+			} else {
+				holding.Close()
+				holding = nil
+				listening(l)
+			}
+		}
+		g.saw(s, now)
+		var recv <-chan accepted
+		var send chan<- accepted
+		switch {
+		case has: // the life holds one that meets a stuck surface itself
+			send = g.conns
+		case !has && cur != nil && now.State != surf.Stuck:
+			recv = cur.out
+		}
+		select {
+		case a := <-recv:
+			crashPoint(g.index, "taken")
+			pend, has = a, true
+		case send <- pend:
+			has = false
+			if errors.Is(pend.err, net.ErrClosed) || dead {
+				return
+			}
+		case <-changed:
+		case <-g.poked:
+		case <-g.shut:
+			return
+		}
+	}
+}

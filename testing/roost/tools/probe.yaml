@@ -1,0 +1,12 @@
+# A synthetic tool for the test roost: it sends one GET and prints the answer as the JSON the node sent.
+apiVersion: tyto/v1
+kind: Tool
+build:
+  steps:
+    - [go, build, -trimpath, -o, "{install}/probe", .]
+  exe: probe
+run:
+  argv: ["{auth}", --url, "{url}", "{args}"]
+  auth:
+    basic: [--login-file, "{login-file}"]
+output: json

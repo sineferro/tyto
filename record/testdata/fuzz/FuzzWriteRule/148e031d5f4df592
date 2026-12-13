@@ -1,0 +1,4 @@
+go test fuzz v1
+string("POST")
+string("/redfish/v1/SessionService/Sessions?\n")
+int(230)

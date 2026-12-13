@@ -1,0 +1,3 @@
+apiVersion: tyto/v1
+kind: Bundle
+controllers: {bmc: L2}

@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package roostrun
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/tyto/scenario"
+)
+
+// The run's own account and operator token, which only the node it serves knows.
+const (
+	adminToken = "roostrun-admin-token" //nolint:gosec // a name for the run's own node, not a credential
+	adminUser  = "roostrun"
+	adminPass  = "roostrun-password"
+)
+
+// The bounds of what the engine reads of the node's operator API.
+const (
+	maxAnswer = 1 << 20 // a status, a clock, an act's answer
+)
+
+var (
+	errAct   = errors.New("roostrun: the node refused the operator's act")
+	errNoAct = errors.New("roostrun: the operator API has no such act")
+	errLevel = errors.New("roostrun: bundle refused")
+)
+
+// served is one node serving a start: stopped by close, on every path out of the run.
+type served struct {
+	n      *node.Node
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// newNode is how a node is made, which a test makes fail.
+var newNode = node.New
+
+// serve is a node of rs, on a driven clock set to at, listening on addresses of its own.
+func serve(ctx context.Context, rs *admission.Resolved, at time.Time, level func(string) (*admission.Resolved, error)) (
+	*served, error) {
+	n, err := newNode(rs, node.Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: adminToken,
+		Seed: []byte("roostrun"), Accounts: []controller.Account{{UserName: adminUser, Password: adminPass,
+			RoleID: "Administrator"}}, Level: level}, clock.NewDriven(at))
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	s := &served{n: n, cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(s.done)
+		_ = n.Serve(ctx) // it ends with the context, and no other end has anyone to tell
+	}()
+	return s, nil
+}
+
+func (s *served) close() {
+	s.cancel()
+	<-s.done
+}
+
+// engine is a served machine as the scenario engine sees it: the operator's acts, status and clock over its operator
+// API, what its capture holds, and the move to another bundle.
+type engine struct {
+	w     *world
+	m     *machine
+	cur   *served
+	tools map[string]scenario.Client // the built-in clients the scenario runs
+	own   map[string]scenario.Client // the roost's tools it runs
+	web   *http.Client               // to the Redfish service
+	admin *http.Client               // to the operator API
+}
+
+var _ scenario.Bench = (*engine)(nil)
+
+// unfollowed has a client hand back a redirect as it came, for the scenario to judge.
+func unfollowed(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+func newEngine(w *world, m *machine, tools, own map[string]scenario.Client) *engine {
+	return &engine{w: w, m: m, tools: tools, own: own,
+		//nolint:gosec // the run's own node, its certificate made for the run
+		web: &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+			Timeout: time.Minute, CheckRedirect: unfollowed},
+		admin: &http.Client{Timeout: time.Minute, CheckRedirect: unfollowed}}
+}
+
+// close stops the node serving now, and the connections to it.
+func (e *engine) close() {
+	e.web.CloseIdleConnections()
+	e.admin.CloseIdleConnections()
+	if e.cur != nil {
+		e.cur.close()
+	}
+}
+
+// play runs s on m, served from rs, with the clients it runs: the node is stopped however the run ends.
+func play(ctx context.Context, w *world, s *roost.Scenario, m *machine, rs *admission.Resolved,
+	tools, own map[string]scenario.Client, res Result) (Result, error) {
+	e := newEngine(w, m, tools, own)
+	defer e.close()
+	var err error
+	if e.cur, err = serve(ctx, rs, epoch, w.levelTo(m)); err != nil {
+		res.Status, res.Why = Fail, whyRun
+		return res, nil
+	}
+	entries, err := s.ScheduleOf(m.name, m.roles)
+	loads := make([]node.Entry, len(entries))
+	for i, x := range entries {
+		loads[i] = node.Entry(x)
+	}
+	if err != nil || node.Preload(e.cur.n, loads) != nil {
+		res.Status, res.Why = Fail, whySchedule
+		return res, nil
+	}
+	rep, err := scenario.Run(ctx, s, e.target())
+	switch {
+	case ctx.Err() != nil:
+		return res, ctx.Err()
+	case err != nil:
+		res.Status, res.Why = Fail, whyRun
+	case rep.Status == scenario.Passed:
+		res.Status = Pass
+	default:
+		res.Status, res.Why = Fail, rep.Failure.String()
+	}
+	return res, nil
+}
+
+// target is where a scenario runs now: the machine's node as it serves at this moment.
+func (e *engine) target() scenario.Target {
+	addr := e.cur.n.RedfishAddr().String()
+	t := scenario.Target{Client: e.web, Redfish: "https://" + addr, Roles: e.m.roles, Machine: e.m.name, Bench: e,
+		Admin: scenario.Login{User: adminUser, Password: adminPass}, Golden: e.w.r.Golden}
+	if len(e.tools)+len(e.own) > 0 {
+		t.Clients, t.Tools, t.ClientAddr = e.tools, e.own, addr
+	}
+	return t
+}
+
+// send is a request to the operator API of the node serving now, and what it answered, cut at limit bytes.
+func (e *engine) send(ctx context.Context, method, path string, body []byte, limit int64) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+e.cur.n.AdminAddr().String()+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	resp, err := e.admin.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return 0, nil, err
+	}
+	if int64(len(b)) > limit {
+		return resp.StatusCode, nil, errLevel
+	}
+	return resp.StatusCode, b, nil
+}
+
+// Operate makes the act of the operator API that a scenario names, by its method and path, and gives the status it answered.
+func (e *engine) Operate(ctx context.Context, act string, body []byte) (int, error) {
+	acts := operator.Acts()
+	i := slices.IndexFunc(acts, func(a operator.Act) bool { return a.Name == act })
+	if i < 0 {
+		return 0, errNoAct
+	}
+	code, _, err := e.send(ctx, acts[i].Method, acts[i].Path, body, maxAnswer)
+	return code, err
+}
+
+// Status is the operator's status document.
+func (e *engine) Status(ctx context.Context) ([]byte, error) {
+	code, body, err := e.send(ctx, http.MethodGet, "/admin/v1/status", nil, maxAnswer)
+	if err != nil || code != http.StatusOK {
+		return nil, errAct
+	}
+	return body, nil
+}
+
+func (e *engine) Captured(path string) ([]byte, bool) { return capturedBody(e.cur.n.Capture(), path) }
+
+func (e *engine) CapturedHead(path string) (int, http.Header, bool) {
+	return capturedHead(e.cur.n.Capture(), path)
+}
+
+func (e *engine) BoundTo(path string) []string { return e.cur.n.BoundTo(path) }
+
+// Level moves the machine to another bundle by the node's own act, which keeps its address.
+func (e *engine) Level(ctx context.Context, bundle string) error {
+	body, err := json.Marshal(struct {
+		Bundle string `json:"bundle"`
+	}{bundle})
+	if err != nil {
+		return errLevel
+	}
+	if code, err := e.Operate(ctx, "level", body); err != nil || code != http.StatusNoContent {
+		return errLevel
+	}
+	return nil
+}
+
+// capturedBody is the body the capture holds at path.
+func capturedBody(store *importer.Store, path string) ([]byte, bool) {
+	res, ok := capturedAt(store, path)
+	return res.Body, ok
+}
+
+// capturedHead is the status and head the capture holds at path.
+func capturedHead(store *importer.Store, path string) (int, http.Header, bool) {
+	res, ok := capturedAt(store, path)
+	h := http.Header{}
+	for _, v := range res.Headers {
+		h.Add(v.Name, v.Value)
+	}
+	return res.Status, h, ok
+}
+
+// capturedAt is the answer a capture holds to path, with or without its one trailing slash. A roost machine's capture holds
+// no answer to a query, so a path that carries one is none.
+func capturedAt(store *importer.Store, path string) (importer.Resource, bool) {
+	res, ok := store.Resource(path)
+	if !ok {
+		res, ok = store.Resource(strings.TrimSuffix(path, "/"))
+	}
+	return res, ok
+}
+
+func (d dataNode) Captured(path string) ([]byte, bool) { return capturedBody(d.store, path) }
+
+// CapturedHead is nothing: a require judges no head, since it sends nothing.
+func (dataNode) CapturedHead(string) (int, http.Header, bool) { return 0, nil, false }

@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package main
+
+import (
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sineferro/tyto/internal/version"
+)
+
+// pkgRun is a go test -json run of the package pkg, in which each of ids passed as a subtest of TestX.
+func pkgRun(pkg string, ids ...string) string {
+	var b strings.Builder
+	for _, id := range ids {
+		fmt.Fprintf(&b, `{"Action":"run","Package":%q,"Test":"TestX/%s"}`+"\n", pkg, id)
+		fmt.Fprintf(&b, `{"Action":"pass","Package":%q,"Test":"TestX/%s"}`+"\n", pkg, id)
+	}
+	fmt.Fprintf(&b, `{"Action":"pass","Package":%q,"Test":"TestX"}`+"\n"+`{"Action":"pass","Package":%q}`+"\n", pkg, pkg)
+	return b.String()
+}
+
+func wantSummary(passed, of int) string {
+	return fmt.Sprintf("gatecheck %s: %d of %d gate cases passed\n", version.String(), passed, of)
+}
+
+// bareGates is a valid gates file in a directory no go.mod is above.
+func bareGates(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "gates.txt")
+	if err := os.WriteFile(p, []byte("GCX ./node: T-GCX-001\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestModuleResolution(t *testing.T) {
+	const mod = "example.com/m"
+	t.Run("a dir is of the module of the go.mod beside the gates file", func(t *testing.T) {
+		code, out, errs := runGate([]string{gatesIn(t, mod, "GCX ./node: T-GCX-001\n")}, pkgRun(mod+"/node", "T-GCX-001"))
+		if code != 0 || out != wantSummary(1, 1) {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and every case passed", code, out, errs)
+		}
+	})
+	t.Run("the go.mod may be above the gates file, its module line quoted and commented", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "testing", "gates"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		gomod := "// the module\n\nmodule \"" + mod + "\" // of gatecheck's test\n\ngo 1.27\n"
+		if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(gomod), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(root, "testing", "gates", "g.txt")
+		if err := os.WriteFile(p, []byte("GCX ./node: T-GCX-001\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, out, _ := runGate([]string{p}, pkgRun(mod+"/node", "T-GCX-001")); code != 0 || out != wantSummary(1, 1) {
+			t.Errorf("exit %d, stdout %q; want 0 and every case passed", code, out)
+		}
+	})
+	t.Run("no go.mod above the gates file is a usage error in fixed words", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "gates.txt")
+		if err := os.WriteFile(p, []byte("GCX ./node: T-GCX-001\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, out, errs := runGate([]string{p}, pkgRun(mod+"/node", "T-GCX-001"))
+		if code != 2 || out != "gatecheck "+version.String()+": "+usageError+"\n" ||
+			errs != "gatecheck: "+p+": no go.mod holds the module its package directories are of\n" {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 2 and the words that name the file", code, out, errs)
+		}
+	})
+	t.Run("a go.mod with no module line is the same error", func(t *testing.T) {
+		p := gatesIn(t, mod, "GCX ./node: T-GCX-001\n")
+		if err := os.WriteFile(filepath.Join(filepath.Dir(p), "go.mod"), []byte("go 1.27\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, _, errs := runGate([]string{p}, ""); code != 2 || !strings.Contains(errs, "no go.mod holds the module") {
+			t.Errorf("exit %d, stderr %q; want 2 and the words that name the module", code, errs)
+		}
+	})
+}
+
+func TestScopedToPackages(t *testing.T) {
+	const mod = "example.com/m"
+	gates := gatesIn(t, mod, "GCX ./node: T-GCX-001\n")
+	t.Run("a case in a package its suite names passes", func(t *testing.T) {
+		if code, out, _ := runGate([]string{gates}, pkgRun(mod+"/node", "T-GCX-001")); code != 0 || out != wantSummary(1, 1) {
+			t.Errorf("exit %d, stdout %q; want 0 and the case passed", code, out)
+		}
+	})
+	for _, other := range []string{mod + "/x/node", mod + "/nodes", mod + "/node/sub", "other.example/m/node"} {
+		t.Run("a case only in "+other+" reads as elsewhere, and the named package is absent", func(t *testing.T) {
+			code, out, _ := runGate([]string{gates}, pkgRun(other, "T-GCX-001"))
+			want := "T-GCX-001\t" + string(Elsewhere) + "\n./node\t" + string(Absent) + "\n" + wantSummary(0, 1)
+			if code != 1 || out != want {
+				t.Errorf("exit %d, stdout %q; want 1 and %q", code, out, want)
+			}
+		})
+	}
+	t.Run("a case in a package its suite names and in one it does not is a duplicate", func(t *testing.T) {
+		code, out, _ := runGate([]string{gates}, pkgRun(mod+"/node", "T-GCX-001")+pkgRun(mod+"/other", "T-GCX-001"))
+		if code != 1 || !listed(out, "T-GCX-001", Duplicate) || listed(out, "T-GCX-001", Elsewhere) {
+			t.Errorf("exit %d, stdout %q; want 1 and a duplicate", code, out)
+		}
+	})
+	t.Run("a case twice in the package its suite names is a duplicate", func(t *testing.T) {
+		code, out, _ := runGate([]string{gates}, pkgRun(mod+"/node", "T-GCX-001", "T-GCX-001#01"))
+		if code != 1 || !listed(out, "T-GCX-001", Duplicate) {
+			t.Errorf("exit %d, stdout %q; want 1 and a duplicate", code, out)
+		}
+	})
+	t.Run("a case that never ran in the packages it ran in reads missing, not elsewhere", func(t *testing.T) {
+		in := `{"Action":"run","Package":"` + mod + `/other","Test":"TestX/T-GCX-001/sub"}` + "\n" +
+			`{"Action":"pass","Package":"` + mod + `/other","Test":"TestX/T-GCX-001/sub"}` + "\n" +
+			`{"Action":"pass","Package":"` + mod + `/other"}` + "\n"
+		if code, out, _ := runGate([]string{gates}, in); code != 1 || !listed(out, "T-GCX-001", Missing) {
+			t.Errorf("exit %d, stdout %q; want 1 and the case missing", code, out)
+		}
+	})
+}
+
+func TestAbsentPackages(t *testing.T) {
+	const mod = "example.com/m"
+	gates := gatesIn(t, mod, "GCX ./a ./b: T-GCX-001\nGCY ./c: T-GCY-001\n")
+	both := pkgRun(mod+"/a", "T-GCX-001") + pkgRun(mod+"/c", "T-GCY-001")
+	t.Run("every named package with a result adds no line", func(t *testing.T) {
+		in := both + pkgRun(mod+"/b")
+		if code, out, _ := runGate([]string{gates}, in); code != 0 || out != wantSummary(2, 2) {
+			t.Errorf("exit %d, stdout %q; want 0 and only the summary", code, out)
+		}
+	})
+	t.Run("a named package with no result is listed, and no case is counted for it", func(t *testing.T) {
+		code, out, _ := runGate([]string{gates}, both)
+		if want := "./b\t" + string(Absent) + "\n" + wantSummary(2, 2); code != 1 || out != want {
+			t.Errorf("exit %d, stdout %q; want 1 and %q", code, out, want)
+		}
+	})
+	t.Run("a package whose stream stops before its result is not in this run", func(t *testing.T) {
+		in := both + `{"Action":"run","Package":"` + mod + `/b","Test":"TestX"}` + "\n"
+		if code, out, _ := runGate([]string{gates}, in); code != 1 || !listed(out, "./b", Absent) {
+			t.Errorf("exit %d, stdout %q; want 1 and ./b not in this run", code, out)
+		}
+	})
+	t.Run("a package two suites name is listed once, in order", func(t *testing.T) {
+		g := gatesIn(t, mod, "GCX ./b ./a: T-GCX-001\nGCY ./a ./c: T-GCY-001\n")
+		_, out, _ := runGate([]string{g}, "")
+		var lines []string
+		for _, l := range strings.Split(out, "\n") {
+			if strings.HasSuffix(l, string(Absent)) {
+				lines = append(lines, l)
+			}
+		}
+		want := []string{"./a\t" + string(Absent), "./b\t" + string(Absent), "./c\t" + string(Absent)}
+		if !slices.Equal(lines, want) {
+			t.Errorf("lines %q, want %q", lines, want)
+		}
+	})
+	t.Run("-suite needs only that suite's packages", func(t *testing.T) {
+		in := pkgRun(mod+"/a", "T-GCX-001") + pkgRun(mod+"/b")
+		if code, out, _ := runGate([]string{"-suite", "GCX", gates}, in); code != 0 || out != wantSummary(1, 1) {
+			t.Errorf("-suite GCX: exit %d, stdout %q; want 0 and only the summary", code, out)
+		}
+		if code, out, _ := runGate([]string{gates}, in); code != 1 || !listed(out, "./c", Absent) {
+			t.Errorf("no -suite: exit %d, stdout %q; want 1 and ./c not in this run", code, out)
+		}
+	})
+}
+
+func TestPackagesFlag(t *testing.T) {
+	a := gatesIn(t, "m", "GCX ./b ./a: T-GCX-001\nGCY ./c: T-GCY-001\n")
+	b := gatesIn(t, "m", "GCZ ./a ./d/e: T-GCZ-001\n")
+	t.Run("the sorted union of the dirs of the files, on one line", func(t *testing.T) {
+		code, out, errs := runGate([]string{"-packages", a, b}, "")
+		if want := "./a ./b ./c ./d/e\n"; code != 0 || out != want || errs != "" {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and %q", code, out, errs, want)
+		}
+	})
+	t.Run("a file of one dir prints it alone", func(t *testing.T) {
+		if code, out, _ := runGate([]string{"-packages", b}, ""); code != 0 || out != "./a ./d/e\n" {
+			t.Errorf("exit %d, stdout %q", code, out)
+		}
+	})
+	for name, args := range map[string][]string{
+		"an invalid file": {"-packages", a, gatesFile(t, "GCX: T-GCX-001\n")},
+		"no module":       {"-packages", bareGates(t)},
+		"no file":         {"-packages"},
+		"with -suite":     {"-packages", "-suite", "GCX", a},
+	} {
+		t.Run(name+" is a usage error", func(t *testing.T) {
+			if code, out, _ := runGate(args, ""); code != 2 || strings.Contains(out, "./") {
+				t.Errorf("exit %d, stdout %q; want 2 and no package", code, out)
+			}
+		})
+	}
+}
+
+// packageProblems are the package lines of suites, of the module at root, that name a directory with no test files, and the
+// suites that name nothing to run: neither a package nor a case carried by scenarios.
+func packageProblems(suites map[string]Suite, root string) []string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(suites)) {
+		if len(suites[name].Dirs) == 0 && len(suites[name].Cases) == 0 {
+			out = append(out, "suite "+name+" names no package")
+		}
+		for _, dir := range suites[name].Dirs {
+			if tests, err := filepath.Glob(filepath.Join(root, dir, "*_test.go")); err != nil || len(tests) == 0 {
+				out = append(out, "suite "+name+" names "+dir+", which holds no test files")
+			}
+		}
+	}
+	return out
+}
+
+func TestPackageProblems(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "full"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "empty"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "full", "x_test.go"), []byte("package x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("a suite of case lines alone has no package and is not a problem", func(t *testing.T) {
+		suites := map[string]Suite{"A": {IDs: []string{"T-GCX-001"}, Cases: map[string][]string{"T-GCX-001": {"s"}}},
+			"B": {IDs: []string{"T-GCX-002"}, Dirs: []string{"./full"}}}
+		if got := packageProblems(suites, root); len(got) != 0 {
+			t.Errorf("problems %q, want none", got)
+		}
+	})
+	t.Run("a package line naming a directory with no tests still is, with or without case lines", func(t *testing.T) {
+		suites := map[string]Suite{"A": {IDs: []string{"T-GCX-001", "T-GCX-002"}, Dirs: []string{"./empty"},
+			Cases: map[string][]string{"T-GCX-002": {"s"}}}, "B": {IDs: []string{"T-GCX-003"}, Dirs: []string{"./nowhere"}}}
+		want := []string{"suite A names ./empty, which holds no test files", "suite B names ./nowhere, which holds no test files"}
+		if got := packageProblems(suites, root); !slices.Equal(got, want) {
+			t.Errorf("problems %q, want %q", got, want)
+		}
+	})
+	t.Run("a suite of nothing is a problem", func(t *testing.T) {
+		if got := packageProblems(map[string]Suite{"A": {}}, root); !slices.Equal(got, []string{"suite A names no package"}) {
+			t.Errorf("problems %q", got)
+		}
+	})
+}
+
+// The repository's gates files name packages that exist and hold tests.
+func TestRepoGatesNamePackages(t *testing.T) {
+	files, err := filepath.Glob("../../../testing/gates/*.txt")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no gates files: %v", err)
+	}
+	for _, f := range files {
+		for _, p := range packageProblems(repoSuites(t, filepath.Base(f)), "../../..") {
+			t.Errorf("%s: %s", filepath.Base(f), p)
+		}
+	}
+}
+
+// scenarioProblems are the disagreements between the scenarios the case lines of the gates files name and the scenario
+// files of a roost: a name with no file, and a file no case line of the gated files names. files is each gates file's
+// suites by file name, and gated the names of those files a run of the gate judges.
+func scenarioProblems(files map[string]map[string]Suite, gated []string, scenarios string) []string {
+	var out []string
+	named := map[string]bool{}
+	for _, file := range slices.Sorted(maps.Keys(files)) {
+		for _, name := range slices.Sorted(maps.Keys(files[file])) {
+			for _, id := range slices.Sorted(maps.Keys(files[file][name].Cases)) {
+				for _, s := range files[file][name].Cases[id] {
+					if _, err := os.Stat(filepath.Join(scenarios, s+".yaml")); err != nil {
+						out = append(out, file+": "+id+" names the scenario "+s+", which the roost does not hold")
+					}
+					if slices.Contains(gated, file) {
+						named[s] = true
+					}
+				}
+			}
+		}
+	}
+	held, _ := filepath.Glob(filepath.Join(scenarios, "*.yaml"))
+	for _, p := range held {
+		if s := strings.TrimSuffix(filepath.Base(p), ".yaml"); !named[s] {
+			out = append(out, "the scenario "+s+" is named by no case line of the gated files")
+		}
+	}
+	return out
+}
+
+func TestScenarioProblems(t *testing.T) {
+	roost := t.TempDir()
+	for _, s := range []string{"a", "b"} {
+		if err := os.WriteFile(filepath.Join(roost, s+".yaml"), []byte("name: "+s+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := func(scenarios ...string) map[string]map[string]Suite {
+		return map[string]map[string]Suite{"g.txt": {"G": {IDs: []string{"T-GCX-001"},
+			Cases: map[string][]string{"T-GCX-001": scenarios}}}}
+	}
+	t.Run("every scenario named and every name held is no problem", func(t *testing.T) {
+		if got := scenarioProblems(files("a", "b"), []string{"g.txt"}, roost); len(got) != 0 {
+			t.Errorf("problems %q, want none", got)
+		}
+	})
+	t.Run("a scenario no case line names is a problem", func(t *testing.T) {
+		want := []string{"the scenario b is named by no case line of the gated files"}
+		if got := scenarioProblems(files("a"), []string{"g.txt"}, roost); !slices.Equal(got, want) {
+			t.Errorf("problems %q, want %q", got, want)
+		}
+	})
+	t.Run("a name the roost does not hold is a problem", func(t *testing.T) {
+		want := []string{"g.txt: T-GCX-001 names the scenario c, which the roost does not hold"}
+		if got := scenarioProblems(files("a", "b", "c"), []string{"g.txt"}, roost); !slices.Equal(got, want) {
+			t.Errorf("problems %q, want %q", got, want)
+		}
+	})
+	t.Run("a file the gate does not judge does not name a scenario", func(t *testing.T) {
+		want := []string{"the scenario a is named by no case line of the gated files",
+			"the scenario b is named by no case line of the gated files"}
+		if got := scenarioProblems(files("a", "b"), nil, roost); !slices.Equal(got, want) {
+			t.Errorf("problems %q, want %q", got, want)
+		}
+	})
+}
+
+// ciGated are the names of the gates files CI's one gate run judges, read from the workflow that runs it, so the two never
+// drift.
+func ciGated(t *testing.T) []string {
+	t.Helper()
+	wf, err := os.ReadFile("../../../.github/workflows/unit.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`make gate GATES='([^']+)'`).FindAllSubmatch(wf, -1)
+	if len(m) != 1 {
+		t.Fatalf("the unit workflow holds %d make gate runs with GATES, want one", len(m))
+	}
+	var out []string
+	for f := range strings.FieldsSeq(string(m[0][1])) {
+		if filepath.Dir(f) != "testing/gates" {
+			t.Fatalf("the unit workflow names %s, which is not a gates file of the repository", f)
+		}
+		out = append(out, filepath.Base(f))
+	}
+	return out
+}
+
+// The repository's case lines name scenarios the test roost holds, and the test roost holds no scenario that no case line
+// of the files CI gates names.
+func TestRepoGatesNameScenarios(t *testing.T) {
+	paths, err := filepath.Glob("../../../testing/gates/*.txt")
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no gates files: %v", err)
+	}
+	files := map[string]map[string]Suite{}
+	for _, p := range paths {
+		files[filepath.Base(p)] = repoSuites(t, filepath.Base(p))
+	}
+	gated := ciGated(t)
+	for _, p := range scenarioProblems(files, gated, "../../../testing/roost/scenarios") {
+		t.Error(p)
+	}
+	if len(scenarioProblems(files, nil, "../../../testing/roost/scenarios")) == 0 {
+		t.Error("the repository's scenarios are named with no gated file: the check judges nothing")
+	}
+}

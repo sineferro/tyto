@@ -1,0 +1,26 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relay]
+roles: [bmcimage]
+with:
+  relayed: satellite
+  bmcComponent: bmc
+  bmcFirmware: image
+  relayComponent: relayctl
+  relayFirmware: fw
+  relayInventory: /redfish/v1/UpdateService/FirmwareInventory/Board_0
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{bmcimage}", save: [{name: bmcWas, at: /Version}], expect: {outcome: ok}}
+  - operator: {act: machine-firmware, body: {component: "{bmcComponent}", firmware: "{bmcFirmware}", slot: pending,
+       version: "7.7"}}
+  - operator: {act: machine-firmware, body: {component: "{relayComponent}", firmware: "{relayFirmware}", slot: pending,
+       version: "6.6"}}
+  - operator: {act: controller-reset, body: {controller: "{relayed}"}}
+  - wait: {request: {method: GET, path: "{relayInventory}"}, expect: {at: {/Version: "6.6"}}, polls: 20, every: 5s}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{bmcimage}", expect: {at: {/Version: {same: bmcWas}}}}

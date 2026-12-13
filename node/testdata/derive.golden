@@ -1,0 +1,340 @@
+== boot b1 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== desync b1 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== enumerated b1 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== levels b1 on []
+row {Path:/redfish/v1/Systems/Self Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value bmc.image.active = "IMG-ALPHA-STD-L1.bin"
+value host.power = "on"
+system /redfish/v1/Systems/Self = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== levels b2 on [l2]
+row {Path:/redfish/v1/Systems/Self Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value bmc.image.active = "IMG-ALPHA-STD-L2.bin"
+value host.power = "on"
+system /redfish/v1/Systems/Self = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== levels b3 on [l2]
+row {Path:/redfish/v1/Systems/Self Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value bmc.image.active = "IMG-ALPHA-STD-L3.bin"
+value host.power = "on"
+system /redfish/v1/Systems/Self = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== media b1 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== media b2 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== pair b1 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/BootProgress/LastState Controller:bmc Rule:stated Source:host.boot-progress Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/1 Pointer:/SerialNumber Controller:bmc Rule:identity Source:q:/redfish/v1/Systems/1#/SerialNumber Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Far_0 Pointer:/PowerState Controller:far Rule:schema-state Source:q:/redfish/v1/Systems/Far_0#/PowerState Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Far_0/Processors/Cpu_1 Pointer:/SerialNumber Controller:far Rule:identity Source:q:/redfish/v1/Systems/Far_0/Processors/Cpu_1#/SerialNumber Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Near_0 Pointer:/PowerState Controller:near Rule:schema-state Source:q:/redfish/v1/Systems/Near_0#/PowerState Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Near_0/Processors/Cpu_0 Pointer:/SerialNumber Controller:near Rule:identity Source:q:/redfish/v1/Systems/Near_0/Processors/Cpu_0#/SerialNumber Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/UpdateService/FirmwareInventory/BMC Pointer:/Version Controller:bmc Rule:stated Source:bmc.image.active Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/UpdateService/FirmwareInventory/Far_0 Pointer:/Version Controller:far Rule:stated Source:farfw.fw.active Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/UpdateService/FirmwareInventory/Near_0 Pointer:/Version Controller:near Rule:stated Source:nearfw.fw.active Surface: Form:as-captured Transform: At: Kind:enum}
+value bmc.image.active = "PAIR-ALPHA-STD-L1.img"
+value farfw.fw.active = "2.0"
+value host.boot-progress = "OSRunning"
+value host.power = "on"
+value nearfw.fw.active = "2.0"
+value q:/redfish/v1/Systems/1#/SerialNumber = "PAIR-SYS-0001"
+value q:/redfish/v1/Systems/Far_0#/PowerState = "On"
+value q:/redfish/v1/Systems/Far_0/Processors/Cpu_1#/SerialNumber = "PAIR-CPU-0002"
+value q:/redfish/v1/Systems/Near_0#/PowerState = "On"
+value q:/redfish/v1/Systems/Near_0/Processors/Cpu_0#/SerialNumber = "PAIR-CPU-0001"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "host-off readings" = "chassis.power0: the signal graph's values with the host off" from provisional
+default "controller boot" = "30s" from provisional
+== pair b2 on [dark-far]
+row {Path:/redfish/v1/Systems/1 Pointer:/BootProgress/LastState Controller:bmc Rule:stated Source:host.boot-progress Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/1 Pointer:/SerialNumber Controller:bmc Rule:identity Source:q:/redfish/v1/Systems/1#/SerialNumber Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Near_0 Pointer:/PowerState Controller:near Rule:schema-state Source:q:/redfish/v1/Systems/Near_0#/PowerState Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Near_0/Processors/Cpu_0 Pointer:/SerialNumber Controller:near Rule:identity Source:q:/redfish/v1/Systems/Near_0/Processors/Cpu_0#/SerialNumber Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/UpdateService/FirmwareInventory/BMC Pointer:/Version Controller:bmc Rule:stated Source:bmc.image.active Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/UpdateService/FirmwareInventory/Near_0 Pointer:/Version Controller:near Rule:stated Source:nearfw.fw.active Surface: Form:as-captured Transform: At: Kind:enum}
+value bmc.image.active = "PAIR-ALPHA-STD-L2.img"
+value farfw.fw.active = "2.0"
+value host.boot-progress = "OSRunning"
+value host.power = "on"
+value nearfw.fw.active = "2.0"
+value q:/redfish/v1/Systems/1#/SerialNumber = "PAIR-SYS-0001"
+value q:/redfish/v1/Systems/Near_0#/PowerState = "On"
+value q:/redfish/v1/Systems/Near_0/Processors/Cpu_0#/SerialNumber = "PAIR-CPU-0001"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "host-off readings" = "chassis.power0: the signal graph's values with the host off" from provisional
+default "stated rows skipped" = "controllers/far/L1.yaml" from capture
+default "controller boot" = "30s" from provisional
+== refuse b1 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== relay b1 on []
+row {Path:/redfish/v1/Chassis/1/Power Pointer:/PowerControl/0/PowerConsumedWatts Controller:bmc Rule:stated Source:q:chassis.power0 Surface:legacy Form:surface Transform: At: Kind:gauge}
+row {Path:/redfish/v1/Chassis/1/Sensors/CPU_1 Pointer:/Reading Controller:bmc Rule:stated Source:q:cpu1.temp0 Surface:sensor-reading Form:surface Transform: At: Kind:gauge}
+row {Path:/redfish/v1/Chassis/1/Sensors/Inlet Pointer:/Reading Controller:bmc Rule:stated Source:q:chassis.inlet0 Surface:sensor-reading Form:surface Transform: At: Kind:gauge}
+row {Path:/redfish/v1/Chassis/1/Sensors/Power_1 Pointer:/Reading Controller:bmc Rule:sensor-reading Source:q:/redfish/v1/Chassis/1/Sensors/Power_1#/Reading Surface:sensor-reading Form:surface Transform: At: Kind:gauge}
+row {Path:/redfish/v1/Chassis/1/Thermal Pointer:/Fans/0/Reading Controller:bmc Rule:stated Source:q:fan1.speed0 Surface:legacy Form:surface Transform: At: Kind:gauge}
+row {Path:/redfish/v1/Chassis/1/Thermal Pointer:/Temperatures/0/ReadingCelsius Controller:bmc Rule:stated Source:q:chassis.exhaust0 Surface:legacy Form:surface Transform: At: Kind:gauge}
+row {Path:/redfish/v1/Systems/1 Pointer:/BootProgress/LastState Controller:bmc Rule:stated Source:host.boot-progress Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/1 Pointer:/IndicatorLED Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1#/IndicatorLED Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0 Pointer:/PowerState Controller:satellite Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors Pointer:/Members/0 Controller:satellite Rule:membership Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_1#/Status/State Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors Pointer:/Members/1 Controller:satellite Rule:membership Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_2#/Status/State Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors Pointer:/Members/2 Controller:satellite Rule:membership Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_3#/Status/State Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors Pointer:/Members/3 Controller:satellite Rule:membership Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_4#/Status/State Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors Pointer:/Members/4 Controller:satellite Rule:membership Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_5#/Status/State Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors Pointer:/Members/5 Controller:satellite Rule:membership Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_6#/Status/State Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors Pointer:/Members/6 Controller:satellite Rule:membership Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_7#/Status/State Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_1 Pointer:/SerialNumber Controller:satellite Rule:stated Source:q:accel1.serial Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_1 Pointer:/Status/State Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_1#/Status/State Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0/Metrics Pointer:/RXBytes Controller:satellite Rule:report-target Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0/Metrics#/RXBytes Surface: Form:as-captured Transform: At: Kind:counter}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_1 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_1#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_2 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_2#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_2 Pointer:/Status/State Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_2#/Status/State Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_0 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_0#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_1 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_1#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_2 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_2#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_3 Pointer:/Status/State Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_3#/Status/State Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_0 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_0#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_1 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_1#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_2 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_2#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_4 Pointer:/Status/State Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_4#/Status/State Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_0 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_0#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_1 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_1#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_2 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_2#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_5 Pointer:/Status/State Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_5#/Status/State Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_0 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_0#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_1 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_1#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_2 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_2#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_6 Pointer:/Status/State Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_6#/Status/State Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_0 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_0#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_1 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_1#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_2 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_2#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_7 Pointer:/Status/State Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_7#/Status/State Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_0 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_0#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_1 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_1#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_2 Pointer:/LinkStatus Controller:satellite Rule:schema-state Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_2#/LinkStatus Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/TelemetryService/MetricReports/Board_0 Pointer:/MetricValues/0/MetricValue Controller:satellite Rule:metric-property Source:q:/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0/Metrics#/RXBytes Surface:report Form:surface Transform: At:2026-01-01T00:00:00Z Kind:counter}
+row {Path:/redfish/v1/UpdateService/FirmwareInventory/BMC Pointer:/Version Controller:bmc Rule:stated Source:bmc.image.active Surface: Form:as-captured Transform: At: Kind:enum}
+row {Path:/redfish/v1/UpdateService/FirmwareInventory/Board_0 Pointer:/Version Controller:satellite Rule:stated Source:relayctl.fw.active Surface: Form:as-captured Transform: At: Kind:enum}
+value accel1.fw.active = "3.1"
+value bios.fw.active = "1.0"
+value bmc.image.active = "RLY-ALPHA-STD-L1.img"
+value host.boot-progress = "OSRunning"
+value host.power = "on"
+value psu1.fw.active = "1.0"
+value psu2.fw.active = "1.0"
+value q:/redfish/v1/Chassis/1/Sensors/Power_1#/Reading = "60.5"
+value q:/redfish/v1/Systems/1#/IndicatorLED = "Off"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_1#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0/Metrics#/RXBytes = "9007199254740993"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_1#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_2#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_2#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_0#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_1#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_2#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_3#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_0#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_1#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_2#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_4#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_0#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_1#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_2#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_5#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_0#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_1#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_2#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_6#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_0#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_1#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_2#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_7#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_0#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_1#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_2#/LinkStatus = "LinkUp"
+value q:accel1.serial = "RELAY-ACC-0001"
+value q:chassis.exhaust0 = "30.0"
+value q:chassis.inlet0 = "24.5"
+value q:chassis.power0 = "900"
+value q:cpu1.temp0 = "35.5"
+value q:fan1.speed0 = "5200"
+value relayctl.fw.active = "2.0"
+system /redfish/v1/Systems/1 = host
+system /redfish/v1/Systems/Board_0 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "report phase" = "each entry refreshes where epoch seconds modulo its interval equal its captured Timestamp's" from provisional
+default "host-off readings" = "chassis.power0, fan1.speed0: the signal graph's values with the host off" from provisional
+default "controller boot" = "30s" from provisional
+== stage b1 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== stepped b1 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value bios.fw.active = "3.0"
+value bmc.image.active = "IMG-ALPHA-STD-L1.bin"
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== stepped b2 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value bios.fw.active = "3.1"
+value bmc.image.active = "IMG-ALPHA-STD-L2.bin"
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== stepped b3 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value bios.fw.active = "3.2"
+value bmc.image.active = "IMG-ALPHA-STD-L3.bin"
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== stored b1 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== surface b1 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== update b1 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== uplevels b1 on []
+row {Path:/redfish/v1/Systems/Self Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value bmc.image.active = "IMG-ALPHA-STD-L1.bin"
+value host.power = "on"
+system /redfish/v1/Systems/Self = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== uplevels b2 on [l2]
+row {Path:/redfish/v1/Systems/Self Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value bmc.image.active = "IMG-ALPHA-STD-L2.bin"
+value host.power = "on"
+system /redfish/v1/Systems/Self = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== uplevels b3 on [l3]
+row {Path:/redfish/v1/Systems/Self Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Kind:enum}
+value bmc.image.active = "IMG-BETA-STD-L1.bin"
+value host.power = "on"
+system /redfish/v1/Systems/Self = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional

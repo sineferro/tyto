@@ -1,0 +1,9 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+capturedIn: bmc/L1
+capabilities:
+  stored-settings: {resources: [/redfish/v1/Systems/Board_0/Memory/Dimm_0]}
+stated:
+  - {at: "/redfish/v1/Systems/Board_0#/PowerState", source: host.power, shared: true}
+  - {at: "/redfish/v1/UpdateService/FirmwareInventory/Board_0#/Version", source: relayctl.fw.active}
+  - {at: "/redfish/v1/Systems/Board_0/Processors/Accel_1#/SerialNumber", source: "q:accel1.serial"}

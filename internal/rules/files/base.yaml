@@ -1,0 +1,170 @@
+apiVersion: tyto/v1
+kind: SanitizerRules
+revision: 6
+properties:
+  - {property: SerialNumber, action: replace, class: serial}
+  - {property: SerialNumber, suffix: true, action: replace, class: serial}
+  - {property: AssetTag, action: replace, class: serial}
+  - {property: Serial, action: replace, class: serial}
+  - {property: EnterpriseSpecificMethod, action: replace, class: serial}
+  - {property: ServiceTag, suffix: true, action: replace, class: serial}
+  - {property: Fingerprint, action: replace, class: serial}
+  - {property: DUID, suffix: true, action: replace, class: serial}
+  - {property: Signature, suffix: true, action: replace, class: serial}
+  - {property: UUID, suffix: true, action: replace, class: uuid}
+  - {property: GUID, suffix: true, action: replace, class: uuid}
+  - {property: MACAddress, suffix: true, action: replace, class: mac}
+  - {property: Address, action: replace, class: ip}
+  - {property: Gateway, suffix: true, action: replace, class: ip}
+  - {property: NameServers, action: replace, class: ip}
+  - {property: StaticNameServers, action: replace, class: ip}
+  - {property: NTPServers, action: replace, class: ip}
+  - {property: SubnetMask, action: replace, class: ip}
+  - {property: IPAddress, suffix: true, action: replace, class: ip}
+  - {property: HostName, action: replace, class: name}
+  - {property: ImageName, type: VirtualMedia, action: replace, class: name, image: true}
+  - {property: FQDN, action: replace, class: name}
+  - {property: AlternativeNames, action: replace, class: name}
+  - {property: DomainName, action: replace, class: name, domain: true}
+  - {property: EmailAddress, action: replace, class: name}
+  - {property: Email, action: replace, class: name}
+  - {property: FromAddress, action: replace, class: name}
+  - {property: ToAddress, action: replace, class: name}
+  - {property: UserName, action: replace, class: account}
+  - {property: Password, suffix: true, action: replace, class: secret}
+  - {property: Passphrase, suffix: true, action: replace, class: secret}
+  - {property: CommunityString, action: replace, class: secret}
+  - {property: AuthenticationKey, action: replace, class: secret}
+  - {property: PrivacyKey, action: replace, class: secret}
+  - {property: PrivateKey, action: replace, class: secret}
+  - {property: Token, suffix: true, action: replace, class: secret}
+  - {property: KeyString, action: replace, class: secret}
+  - {property: Community, suffix: true, action: replace, class: secret}
+  - {property: Secret, suffix: true, action: replace, class: secret}
+  - {property: AuthKey, suffix: true, action: replace, class: secret}
+  - {property: PrivKey, suffix: true, action: replace, class: secret}
+  - {property: SecretKey, action: replace, class: secret}
+  - {property: HttpHeaders, action: replace, class: secret}
+  - {property: PreUpgradeHTTPHeaders, action: replace, class: secret}
+  - {property: Headers, type: Policy, action: replace, class: secret}
+  - {property: AccessKey, action: replace, class: secret}
+  - {property: RegionKey, action: replace, class: secret}
+  - {property: RKeyReadOnlyKey, action: replace, class: secret}
+  - {property: RKeyReadWriteKey, action: replace, class: secret}
+  - {property: EABKey, action: replace, class: secret}
+  - {property: OneTimePasscodeDeliveryAddress, action: replace, class: name}
+  - {property: Destination, action: replace, class: name}
+  - {property: Subject, type: Certificate, action: replace, class: name}
+  - {property: Issuer, type: Certificate, action: replace, class: name}
+  - {property: CommonName, action: replace, class: name}
+  - {property: Organization, action: replace, class: name}
+  - {property: OrganizationalUnit, action: replace, class: name}
+  - {property: PostalAddress, action: replace, class: name}
+  - {property: PhysicalAddress, action: replace, class: name}
+  - {property: City, action: replace, class: name}
+  - {property: Street, action: replace, class: name}
+  - {property: StreetAddress, action: replace, class: name}
+  - {property: Building, action: replace, class: name}
+  - {property: FacilityName, action: replace, class: name}
+  - {property: AdditionalInfo, action: replace, class: name}
+  - {property: ContactName, action: replace, class: name}
+  - {property: Info, action: replace, class: name}
+  - {property: HostKeyId, action: replace, class: name}
+  - {property: UserAuthenticationSource, action: replace, class: name}
+  - {property: PostalCode, action: replace, class: serial}
+  - {property: Floor, action: replace, class: serial}
+  - {property: Room, action: replace, class: serial}
+  - {property: Rack, action: replace, class: serial}
+  - {property: Row, action: replace, class: serial}
+  - {property: PhoneNumber, action: replace, class: serial}
+  - {property: Context, action: replace, class: name}
+  - {property: ServiceAddresses, action: replace, class: name}
+  - {property: BaseDistinguishedNames, action: replace, class: name}
+  - {property: RemoteGroup, action: replace, class: name}
+  - {property: RemoteUser, action: replace, class: account}
+  - {property: ServerAddress, action: replace, class: name}
+  - {property: ServerURI, action: replace, class: name}
+  - {property: ProxyServerURI, action: replace, class: name}
+  - {property: RemoteRedfishServiceUri, action: replace, class: name}
+  - {property: EngineId, action: replace, class: serial}
+  - {property: NQN, action: replace, class: serial}
+  - {property: DurableName, action: replace, class: serial}
+  - {property: WWN, suffix: true, action: replace, class: serial}
+  - {property: WWNN, suffix: true, action: replace, class: serial}
+  - {property: WWPN, suffix: true, action: replace, class: serial}
+  - {property: InitiatorName, action: replace, class: serial}
+  - {property: TargetName, suffix: true, action: replace, class: serial}
+  - {property: AssociatedNetworkAddresses, action: replace, class: mac}
+  - {property: CHAPUsername, suffix: true, action: replace, class: account}
+  - {property: EncryptionKey, action: replace, class: secret}
+  - {property: KerberosKeytab, action: replace, class: secret}
+  - {property: OAuthServiceSigningKeys, action: keep}
+  - {property: Measurement, action: keep}
+  - {property: MeasurementSummary, action: keep}
+  - {property: CertificateString, action: replace, class: cert}
+  - {property: ManufacturingDate, action: replace, class: timestamp}
+  - {property: LastResetTime, action: replace, class: timestamp}
+  - {property: ProductionDate, action: replace, class: timestamp}
+  - {property: TraySlot, action: review}
+  - {property: TrayIndex, action: review}
+  - {property: RackTopologyId, action: review}
+  - {property: MinPasswordLength, action: review}
+  - {property: Version, suffix: true, action: keep}
+  - {property: Model, action: keep}
+  - {property: PartNumber, action: keep}
+  - {property: SparePartNumber, action: keep}
+  - {property: SoftwareId, action: keep}
+  - {property: UefiSignatureOwner, action: keep}
+  - {property: SignatureString, action: keep}
+  - {property: SHA256Password, action: replace, class: secret}
+  - {property: SHA256PasswordSalt, action: replace, class: secret}
+  - {property: MD5v3Key, action: replace, class: secret}
+  - {property: SHA1v3Key, action: replace, class: secret}
+  - {property: IPMIKey, action: replace, class: secret}
+  - {property: SwitchConnection, action: replace, class: mac}
+  - {property: SwitchConnectionID, action: replace, class: mac}
+  - {property: ExpressServiceCode, action: replace, class: serial}
+  - {property: EntitlementID, action: replace, class: serial}
+  - {property: EntitlementId, action: replace, class: serial}
+  - {property: LicenseList, action: replace, class: serial}
+  - {property: SKU, action: replace, class: serial}
+  - {property: ChassisServiceTag, action: replace, class: serial}
+  - {property: NodeID, action: replace, class: serial}
+  - {property: SyslogServer, action: replace, class: ip}
+  - {property: SysLog.N.ServerN, action: replace, class: ip}
+  - {property: Manufacturer, action: vocabulary}
+  - {property: Hash, action: keep}
+  - {property: HashValue, action: keep}
+  - {property: Digest, action: keep}
+  - {property: Thumbprint, action: keep}
+  - {property: MenuPath, action: keep}
+  - property: AdditionalVersions
+    type: SoftwareInventory
+    action: keep
+    members: [BootParameters, Bootloader, FactoryConfiguration, Kernel, Microcode, OSDistribution]
+# Names a product's own strings carry, drawn in their own shape.
+parts:
+  # The configuration suffix a system's model ends in: two letters and three digits after a dash.
+  - {type: ComputerSystem, property: Model, pattern: '-([A-Za-z]{2}[0-9]{3})$'}
+  # A build token in a firmware image's name: two letters, five digits, a letter and two digits, between non-alphanumerics.
+  - {type: SoftwareInventory, pattern: '(?:^|[^A-Za-z0-9])([A-Za-z]{2}[0-9]{5}[A-Za-z][0-9]{2})(?:[^A-Za-z0-9]|$)'}
+placeholders:
+  - "Not Specified"
+  - "N/A"
+  - "NA"
+  - "To Be Filled By O.E.M."
+  - "Unknown"
+  - "None"
+  - "Default string"
+  - "Not Available"
+  - "No Link"
+  - "OpenBMC"
+  - "System Serial Number"
+  - "Administrator"
+  - "root"
+  - "admin"
+  - "Operator"
+  - "ReadOnly"
+  - "Guest"
+  - "anonymous"
+  - "redfish"

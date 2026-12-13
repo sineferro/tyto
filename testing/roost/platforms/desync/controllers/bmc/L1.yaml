@@ -1,0 +1,16 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+captures: [{machine: desync}]
+capabilities:
+  reset: {acts: {"On": on, ForceOff: off, ForceRestart: restart, PowerCycle: dc-cycle}}
+  boot-override: {modes: [UEFI, Legacy], enablements: [Disabled, Once]}
+  boot-order: {}
+  mirrored-boot-order: {resource: "{system}/Oem/Synthetic/BootOrder", pointer: /Order, modePointer: /Mode, modes: [UEFI, Legacy],
+    deviceAfter: "Device "}
+  password-keeps-sessions: {}
+  desync:
+    effects:
+      - {effect: boot-order, outcome: deferred, until: dc-cycle}
+      - {effect: power-on, outcome: dropped}
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}

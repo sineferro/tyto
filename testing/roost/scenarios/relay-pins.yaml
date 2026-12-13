@@ -1,0 +1,40 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relay]
+roles: [system, chassis]
+with:
+  bmc: bmc
+  relayed: satellite
+  counter: /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0/Metrics
+steps:
+  - operator: {act: pins-set, body: {controller: "{bmc}", path: "{system}", pointer: /PowerState, value: Paused}}
+  - operator: {act: pins-set, body: {controller: "{relayed}", path: "{counter}", pointer: /TXBytes, value: 250}}
+  - operator: {act: clock-advance, body: {by: 1s}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/PowerState: Paused}, captured: {json: true, except: [/PowerState]}}}
+        - {method: GET, path: "{counter}", expect: {at: {/TXBytes: 250}}}
+        - {method: GET, path: "{chassis}", expect: {captured: {json: true}}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect:
+        at:
+          /runValidity/pins/0/controller: "{bmc}"
+          /runValidity/pins/0/path: "{system}"
+          /runValidity/pins/0/pointer: /PowerState
+          /runValidity/pins/0/value: Paused
+          /runValidity/pins/1/controller: "{relayed}"
+          /runValidity/pins/1/path: "{counter}"
+          /runValidity/pins/1/pointer: /TXBytes
+          /runValidity/pins/1/value: 250
+  - operator: {act: pins-clear, body: {controller: "{bmc}", path: "{system}", pointer: /PowerState}}
+  - operator: {act: pins-clear, body: {controller: "{relayed}", path: "{counter}", pointer: /TXBytes}}
+  - operator: {act: pins-clear, body: {controller: "{relayed}", path: "{counter}", pointer: /TXBytes}, expect: {status: 400}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/PowerState: "On"}}}
+        - {method: GET, path: "{counter}", expect: {at: {/TXBytes: 100}}}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/runValidity/pins: {equal: []}}}}

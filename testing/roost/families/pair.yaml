@@ -1,0 +1,70 @@
+apiVersion: tyto/v1
+kind: Family
+baseline: dmtf
+fingerprint:
+  controllers:
+    bmc: {etag: 16, bare: true}
+    near: {etag: 6}
+    far: {etag: 12}
+roles:
+  system: /redfish/v1/Systems/1
+  manager: /redfish/v1/Managers/1
+  chassis: /redfish/v1/Chassis/1
+  bmcimage: /redfish/v1/UpdateService/FirmwareInventory/BMC
+  nearmgr: /redfish/v1/Managers/Near_0
+  farmgr: /redfish/v1/Managers/Far_0
+key:
+  image:
+    role: bmcimage
+    pointer: /Version
+    pattern: '^PAIR-(?P<line>[A-Z]+)-(?P<channel>[A-Z]{3})-(?P<version>L[0-9]+)\.img$'
+  model: {role: system, pointer: /Model}
+  board: {role: chassis, pointer: /Model}
+  relays:
+    near: {role: nearmgr, pointer: /FirmwareVersion, pattern: '^NEAR-(?P<version>L[0-9]+)$'}
+    far: {role: farmgr, pointer: /FirmwareVersion, pattern: '^FAR-(?P<version>L[0-9]+)$'}
+defaults:
+  bodies:
+    etag: {value: {digits: 16}, from: manual}
+  relays:
+    near:
+      skew: {value: 2s, from: provisional}
+      errors:
+        envelope: {value: direct, from: manual}
+        code: {value: Base.1.7.1., from: manual}
+        messageId: {value: Base.1.7.1., from: manual}
+        notAllowedMessageId: {value: GeneralError, from: manual}
+        notFound: {value: redfish, from: manual}
+      queries:
+        expand: {"": {value: {levels: 1}, from: manual}}
+      notReady:
+        value: "{\"error\":{\"code\":\"Base.1.0.ServiceTemporarilyUnavailable\",\"message\":\"The near controller is not ready.\",\
+          \"@Message.ExtendedInfo\":[{\"MessageId\":\"Base.1.0.NearNotReady\"}]}}"
+        from: manual
+      bodies:
+        etag: {value: {digits: 6, upper: true}, from: manual}
+    far:
+      skew: {value: 5s, from: provisional}
+      errors:
+        envelope: {value: direct, from: manual}
+        code: {value: Base.1.9.0., from: manual}
+        messageId: {value: Base.1.9., from: manual}
+        notAllowedMessageId: {value: GeneralError, from: manual}
+        notFound: {value: redfish, from: manual}
+      queries:
+        expand: {"": {value: {levels: 2}, from: manual}}
+      notReady:
+        value: "{\"error\":{\"code\":\"Base.1.0.ServiceTemporarilyUnavailable\",\"message\":\"The far controller is not ready.\",\
+          \"@Message.ExtendedInfo\":[{\"MessageId\":\"Base.1.0.FarNotReady\"}]}}"
+        from: manual
+      bodies:
+        etag: {value: {digits: 12, upper: true}, from: manual}
+  writes:
+    precondition: {value: {status: 412, form: redfish, messageId: PreconditionFailed}, from: manual}
+images:
+  - line: ALPHA
+    channel: STD
+    version: L1
+  - line: ALPHA
+    channel: STD
+    version: L2

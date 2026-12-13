@@ -1,0 +1,29 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset]
+roles: [system]
+machines:
+  levels: {start: {bundle: b1}}
+  media: {start: {bundle: b1}}
+  pair: {start: {bundle: b1}}
+  uplevels: {start: {bundle: b1}}
+  stepped: {start: {bundle: b1}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: /redfish/v1/Systems}, expect: {at: {"/Members@odata.count": 1}}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"},
+      expect: {at: {"/Actions/#ComputerSystem.Reset/ResetType@Redfish.AllowableValues": {has: ForceOff}}}}}
+steps:
+  - {client: {name: bmclib, auth: basic, args: [power, get], expect: {exit: 0, at: {/state: "On"}}}}
+  - {client: {name: bmclib, auth: basic, args: [power, set, "on"], expect: {exit: 0}}}
+  - {client: {name: bmclib, auth: basic, args: [power, set, off], expect: {exit: 0}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 60, every: 1s}
+  - {client: {name: bmclib, auth: session, args: [power, get], expect: {exit: 0, at: {/state: "Off"}}}}
+  - {client: {name: bmclib, auth: basic, args: [power, set, "on"], expect: {exit: 0}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}, polls: 60, every: 1s}
+  - {client: {name: bmclib, auth: basic, args: [power, set, cycle], expect: {exit: 0}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}, polls: 60, every: 1s}
+  - {client: {name: bmclib, auth: basic, args: [power, set, soft], expect: {exit: nonzero}}}
+  - {client: {name: bmclib, auth: basic, args: [power, get], expect: {exit: 0, at: {/state: "On"}}}}
+  - {client: {name: bmclib, auth: basic, args: [power, set, bogus], expect: {exit: nonzero}}}
+  - {client: {name: bmclib, auth: basic, login: {user: nobody, password: wrong}, args: [power, get],
+       expect: {exit: nonzero, status: 401}}}

@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package e2e_test
+
+import (
+	"bytes"
+	"context"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/machinetest"
+	"github.com/sineferro/tyto/platform/profile"
+)
+
+const (
+	readingsPath = "/redfish/v1/Chassis/1/Sensors/Readings"
+	readingsBody = `{"@odata.id":"/redfish/v1/Chassis/1/Sensors/Readings","A":52, "B":12.18,"C":"38.375000","D":38.375,` +
+		`"E":88,"F":"x","G":3e5,"H":null,"I":"abc","@odata.etag":"\"capturedtag01\""}`
+	capturedTag = `"capturedtag01"`
+)
+
+// boundSim is a controller answering readingsPath with b, its readings the machine's values.
+func boundSim(t *testing.T, values map[machine.Key]string, b controller.Binding) *controller.Sim {
+	t.Helper()
+	return capturedAs(t, values, b, readingsBody, hdr("ETag", capturedTag, "OData-Version", "4.0"))
+}
+
+// capturedAs is boundSim with readingsPath captured as body under head.
+func capturedAs(t *testing.T, values map[machine.Key]string, b controller.Binding, body string, head []wire.Header,
+) *controller.Sim {
+	t.Helper()
+	clk := clock.NewDriven(epoch)
+	src := held{answers: map[string]controller.Resource{readingsPath: {Status: 200, Body: []byte(body),
+		Header: head}}, head: own}
+	s, err := controller.New(src, wrapped, machinetest.New(clk, readable(values)), clk, controller.WithBinding(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// readable is values as readings the machine holds and can read.
+func readable(values map[machine.Key]string) map[machine.Key]machine.Value {
+	out := map[machine.Key]machine.Value{}
+	for k, v := range values {
+		out[k] = machine.Value{Text: v, Validity: machine.Valid}
+	}
+	return out
+}
+
+func binding(e profile.ETag, bs ...controller.Bound) controller.Binding {
+	return controller.Binding{ETag: func(string) profile.ETag { return e }, At: func(path string) []controller.Bound {
+		if path == readingsPath {
+			return bs
+		}
+		return nil
+	}}
+}
+
+func get(s *controller.Sim, path string) controller.Answer {
+	return s.Do(context.Background(), &controller.Request{Method: "GET", Path: path})
+}
+
+var lower24 = profile.ETag{Digits: 24}
+
+func TestBinding(t *testing.T) {
+	asCaptured, shortest := profile.AsCaptured, profile.Shortest
+	all := []controller.Bound{{Pointer: "/A", Key: "a", Number: asCaptured}, {Pointer: "/B", Key: "b", Number: asCaptured},
+		{Pointer: "/C", Key: "c", Number: asCaptured}, {Pointer: "/D", Key: "d", Number: shortest}}
+	t.Run("a bound property is written from the machine in its form; every other byte is as captured", func(t *testing.T) {
+		for _, c := range []struct {
+			name   string
+			values map[machine.Key]string
+			want   string
+		}{
+			{"moved", map[machine.Key]string{"a": "53", "b": "12.2", "c": "42", "d": "42.000"},
+				`"A":53, "B":12.20,"C":"42.000000","D":42,`},
+			{"rounded half away from zero", map[machine.Key]string{"a": "52.5", "b": "-9.995", "c": "38.6", "d": "-0.50"},
+				`"A":53, "B":-10.00,"C":"38.600000","D":-0.5,`},
+			{"no negative zero", map[machine.Key]string{"a": "-0.4", "b": "-0.001", "c": "-0.000000", "d": "-0.000"},
+				`"A":0, "B":0.00,"C":"0.000000","D":0,`},
+		} {
+			got := get(boundSim(t, c.values, binding(lower24, all...)), readingsPath)
+			want := `{"@odata.id":"/redfish/v1/Chassis/1/Sensors/Readings",` + c.want +
+				`"E":88,"F":"x","G":3e5,"H":null,"I":"abc","@odata.etag":`
+			if got.Status != 200 || len(got.Body) < len(want) || string(got.Body[:len(want)]) != want {
+				t.Errorf("%s: %d %s, want it to begin %s", c.name, got.Status, got.Body, want)
+			}
+		}
+	})
+	t.Run("a value the machine does not hold, or a literal no form writes, is as captured", func(t *testing.T) {
+		values := map[machine.Key]string{"g": "4", "h": "5", "i": "6", "f": "7"}
+		s := boundSim(t, values, binding(lower24, controller.Bound{Pointer: "/A", Key: "absent", Number: asCaptured},
+			controller.Bound{Pointer: "/I", Key: "i", Number: asCaptured},
+			controller.Bound{Pointer: "/F", Key: "f", Number: shortest}, controller.Bound{Pointer: "/Z", Key: "g"},
+			controller.Bound{Pointer: "/C", Key: "i", Number: shortest}))
+		if got := get(s, readingsPath); string(got.Body) != readingsBody || !reflect.DeepEqual(without(got.Header, "Date"),
+			hdr("ETag", capturedTag, "OData-Version", "4.0")) {
+			t.Errorf("%v %s, want the captured head and body", got.Header, got.Body)
+		}
+	})
+	t.Run("a value the machine holds but cannot read is as captured", func(t *testing.T) {
+		clk := clock.NewDriven(epoch)
+		m := machinetest.New(clk, map[machine.Key]machine.Value{"a": {Text: "45", Validity: machine.Unpowered},
+			"b": {Text: "13.01", Validity: machine.Valid}})
+		src := held{answers: map[string]controller.Resource{readingsPath: {Status: 200, Body: []byte(readingsBody),
+			Header: hdr("ETag", capturedTag)}}, head: own}
+		s, err := controller.New(src, wrapped, m, clk, controller.WithBinding(binding(lower24, all[0], all[1])))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := get(s, readingsPath); !bytes.Contains(got.Body, []byte(`"A":52, "B":13.01,`)) {
+			t.Errorf("%s, want A as captured and B from the machine", got.Body)
+		}
+	})
+	t.Run("a changed body is tagged by the rule, in its head and where it repeats its tag", func(t *testing.T) {
+		values := map[machine.Key]string{"a": "53", "b": "12.18", "c": "38.375", "d": "38.375"}
+		for _, e := range []profile.ETag{lower24, {Digits: 10, Upper: true}} {
+			got := get(boundSim(t, values, binding(e, all...)), readingsPath)
+			tag := e.Tag(capturedTag, []byte(readingsBody), got.Body)
+			want := `{"@odata.id":"/redfish/v1/Chassis/1/Sensors/Readings","A":53, "B":12.18,"C":"38.375000","D":38.375,` +
+				`"E":88,"F":"x","G":3e5,"H":null,"I":"abc","@odata.etag":` + jsonQuoted(tag) + `}`
+			if tag == capturedTag || string(got.Body) != want ||
+				!reflect.DeepEqual(without(got.Header, "Date"), hdr("ETag", tag, "OData-Version", "4.0")) {
+				t.Errorf("%+v: %v %s; want ETag %s in the head and the body", e, got.Header, got.Body, tag)
+			}
+		}
+	})
+	t.Run("a body the machine leaves as captured keeps its captured tag", func(t *testing.T) {
+		values := map[machine.Key]string{"a": "52", "b": "12.180", "c": "38.375000", "d": "38.3750"}
+		got := get(boundSim(t, values, binding(lower24, all...)), readingsPath)
+		if string(got.Body) != readingsBody || !reflect.DeepEqual(without(got.Header, "Date"),
+			hdr("ETag", capturedTag, "OData-Version", "4.0")) {
+			t.Errorf("%v %s, want the captured head and body", got.Header, got.Body)
+		}
+	})
+	t.Run("a body's own tag is rewritten only where it repeats the captured head's", func(t *testing.T) {
+		values := map[machine.Key]string{"a": "53"}
+		other := strings.Replace(readingsBody, `\"capturedtag01\"`, `\"othertag02\"`, 1)
+		for name, c := range map[string]struct {
+			body string
+			head []wire.Header
+		}{
+			"a body repeating another tag": {other, hdr("ETag", capturedTag)},
+			"a head with no tag":           {readingsBody, hdr("OData-Version", "4.0")},
+		} {
+			got := get(capturedAs(t, values, binding(lower24, all[0]), c.body, c.head), readingsPath)
+			want := strings.Replace(c.body, `"A":52`, `"A":53`, 1)
+			if string(got.Body) != want || !reflect.DeepEqual(without(got.Header, "Date")[1:], c.head[1:]) {
+				t.Errorf("%s: %v %s; want the moved body with its own tag as captured, and the head's tags as they were",
+					name, got.Header, got.Body)
+			}
+		}
+	})
+	t.Run("a batch's stamp stays, and a form of no digits drops the tag", func(t *testing.T) {
+		values := map[machine.Key]string{"a": "53"}
+		kept := get(boundSim(t, values, binding(profile.ETag{Kept: true, Digits: 24}, all[0])), readingsPath)
+		if !reflect.DeepEqual(without(kept.Header, "Date"), hdr("ETag", capturedTag, "OData-Version", "4.0")) ||
+			string(kept.Body) == readingsBody {
+			t.Errorf("kept: %v %s; want the moved body under the captured tag", kept.Header, kept.Body)
+		}
+		dropped := get(boundSim(t, values, binding(profile.ETag{}, all[0])), readingsPath)
+		if !reflect.DeepEqual(without(dropped.Header, "Date"), hdr("OData-Version", "4.0")) {
+			t.Errorf("no digits: %v, want no ETag", dropped.Header)
+		}
+	})
+	t.Run("a path with nothing bound is as captured, whatever the machine holds", func(t *testing.T) {
+		s := boundSim(t, map[machine.Key]string{"a": "53"}, controller.Binding{ETag: func(string) profile.ETag { return lower24 },
+			At: func(string) []controller.Bound { return nil }})
+		if got := get(s, readingsPath); string(got.Body) != readingsBody {
+			t.Errorf("%s, want the captured body", got.Body)
+		}
+	})
+}
+
+// stubPins pins one member of a body by replacing its captured text.
+type stubPins struct{ pointer, from, to string }
+
+func (p stubPins) Over(_ string, body []byte) ([]byte, []string) {
+	if !bytes.Contains(body, []byte(p.from)) {
+		return body, nil
+	}
+	return bytes.Replace(body, []byte(p.from), []byte(p.to), 1), []string{p.pointer}
+}
+
+func (stubPins) Write(string, []controller.Property) bool { return false }
+
+// A pin wins over the binding at its place and below it, the binding writes the rest, and the body is tagged once.
+func TestBindingUnderPins(t *testing.T) {
+	const body = `{"Fan":{"Reading":5},"A":52,"@odata.etag":"\"capturedtag01\""}`
+	src := held{answers: map[string]controller.Resource{readingsPath: {Status: 200, Body: []byte(body),
+		Header: hdr("ETag", capturedTag)}}, head: own}
+	b := binding(lower24, controller.Bound{Pointer: "/Fan/Reading", Key: "f"}, controller.Bound{Pointer: "/A", Key: "a"})
+	sim := func(pin stubPins) *controller.Sim {
+		clk := clock.NewDriven(epoch)
+		m := machinetest.New(clk, readable(map[machine.Key]string{"a": "53", "f": "6"}))
+		s, err := controller.New(src, wrapped, m, clk, controller.WithBinding(b), controller.WithPins(pin, false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := sim(stubPins{"/Fan", `{"Reading":5}`, `{"Reading":9}`})
+	got := get(s, readingsPath)
+	served := `{"Fan":{"Reading":9},"A":53,"@odata.etag":`
+	tag := lower24.Tag(capturedTag, []byte(body), got.Body)
+	if string(got.Body) != served+jsonQuoted(tag)+"}" || tag == capturedTag || !got.Pinned ||
+		!reflect.DeepEqual(without(got.Header, "Date"), hdr("ETag", tag)) {
+		t.Errorf("%v %s (pinned %v); want %s under one fresh tag %s, marked", got.Header, got.Body, got.Pinned, served, tag)
+	}
+	// A body only the binding changed is tagged afresh too, and no pin marks it.
+	got = get(sim(stubPins{"/Fan", `{"Reading":4}`, `{"Reading":9}`}), readingsPath)
+	moved := `{"Fan":{"Reading":6},"A":53,"@odata.etag":`
+	tag = lower24.Tag(capturedTag, []byte(body), got.Body)
+	if string(got.Body) != moved+jsonQuoted(tag)+"}" || tag == capturedTag || got.Pinned {
+		t.Errorf("%s (pinned %v); want %s under the fresh tag %s, unmarked", got.Body, got.Pinned, moved, tag)
+	}
+}
+
+func jsonQuoted(tag string) string {
+	out := []byte{'"'}
+	for _, c := range []byte(tag) {
+		if c == '"' {
+			out = append(out, '\\')
+		}
+		out = append(out, c)
+	}
+	return string(append(out, '"'))
+}
+
+// A stated form writes a string of an integer, rounded, over a number or a string; a floor takes the greatest
+// integer not above the value first. Neither writes over a literal that is not a plain decimal.
+func TestBindingIntString(t *testing.T) {
+	const body = `{"@odata.id":"/redfish/v1/Chassis/1/Sensors/Readings","A":"38","B":38,"C":"x","D":"38.5"}`
+	for _, c := range []struct {
+		name  string
+		floor bool
+		v     string
+		want  string
+	}{
+		{"rounded", false, "38.5", `"A":"39","B":"39","C":"x","D":"39"`},
+		{"floored", true, "38.9", `"A":"38","B":"38","C":"x","D":"38"`},
+		{"floored below zero", true, "-0.5", `"A":"-1","B":"-1","C":"x","D":"-1"`},
+		{"a whole value floored", true, "-3.000", `"A":"-3","B":"-3","C":"x","D":"-3"`},
+		{"a negative zero floored", true, "-0.000", `"A":"0","B":"0","C":"x","D":"0"`},
+	} {
+		var bs []controller.Bound
+		for _, p := range []string{"/A", "/B", "/C", "/D"} {
+			bs = append(bs, controller.Bound{Pointer: p, Key: "v", Number: profile.IntString, Floor: c.floor})
+		}
+		got := get(capturedAs(t, map[machine.Key]string{"v": c.v}, binding(lower24, bs...), body, nil), readingsPath)
+		want := `{"@odata.id":"/redfish/v1/Chassis/1/Sensors/Readings",` + c.want + "}"
+		if string(got.Body) != want {
+			t.Errorf("%s: %s, want %s", c.name, got.Body, want)
+		}
+	}
+}

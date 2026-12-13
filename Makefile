@@ -1,0 +1,210 @@
+# Local targets that mirror CI (.github/workflows/unit.yml). Plain `make` runs the full check.
+
+SHELL       := bash
+GO          ?= go
+GOLANGCI    ?= github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+GATES       ?= testing/gates/tools.txt
+FUZZTIME    ?= 30s
+SHA256SUM   ?= sha256sum
+PUBDOCS     := internal/rules/files/public-documents.txt
+# The packages whose tests run in several processes at once, each as -shard PACKAGE=COUNT, and the recorded times the split
+# is balanced by (make times rewrites them). The rest run in one process. A package runs in no more processes at once
+# than the machine has CPUs. testing/clients runs as a process of its own, so that its long build of a pinned client
+# starts first, by its recorded time, rather than at the alphabetical tail of the rest.
+SHARDED     := ./capture/e2e=2 ./sanitize/e2e=5 ./node=2 ./node/e2e=3 ./testing/fixtures=2 ./testing/clients=1
+SHARDS      := $(addprefix -shard ,$(SHARDED))
+TIMES       := internal/dev/shard/times.txt
+SHARD        = $(GO) run ./internal/dev/shard -go '$(GO)' $(SHARDS) -times $(TIMES)
+# The packages race leaves out though their test binaries start goroutines, because the concurrency they exercise does not
+# matter. Packages whose test binaries start none are left out unlisted. sanitize/e2e: the sanitizer is single-threaded but
+# for the trace writer, which internal/format/trace keeps under the detector. testing/fixtures: its goroutines are the stub
+# BMC's, which testing/stubbmc keeps under it. ingest/importer, ingest/recorded, ingest/generate and platform/profile
+# start none of their own, and their tests run one at a time (generate's one goroutine only stands in for a failing
+# test); the memo profile shares is internal/clone's, which runs under the detector. capture/e2e: the capture's
+# goroutines (the abandon watcher, the signal handler, the prompt reader) only hand off by channel or cancel, and capture's
+# own tests abandon a run in flight under the detector.
+RACESKIP     = ./sanitize/e2e ./testing/fixtures ./ingest/importer ./ingest/recorded ./ingest/generate \
+	./platform/profile ./capture/e2e
+# The packages race runs though their test binaries hold no go statement of the module's: their tests exist for the
+# detector, and start goroutines themselves or through AfterFunc. clock: its clocks are safe to read while driven.
+# view/life: every method of a surface is safe from any goroutine. internal/atrest: parallel opens of one directory.
+# internal/wire, internal/transport: clients against servers on goroutines of the tests.
+RACEALSO     = ./clock ./view/life ./internal/atrest ./internal/wire ./internal/transport
+# The untagged pass runs the tests the tag leaves out of the build, which -untagged-only finds, and these besides: a
+# file only the release build compiles (built !testhooks) is exercised by no tagged test, and with the release-only
+# tests these are the fewest that fail when one of those files misbehaves, as scripts/release-mutants.sh proves.
+# sanitize/e2e TestEphemeralKey builds its capture and trace through capture's and record's release hooks, and
+# sanitizes them under sanitize's and the trace format's release bounds; TestTraceLogsDropped meets sanitize's release
+# decode budget. internal/version TestVersion reads the version a release binary reports.
+RELEASEALSO  = ./sanitize/e2e=TestEphemeralKey,TestTraceLogsDropped ./internal/version=TestVersion
+# test's untagged pass.
+RELEASEPASS  = $(SHARD) $(PARTARG) -untagged-only testhooks $(addprefix -also ,$(RELEASEALSO)) $(call JSONOUT,test-plain) \
+	-- -timeout 20m $(TESTFLAGS)
+# JSONDIR=<dir> also keeps each run's events as go test -json in that directory, for their times.
+JSONOUT      = $(if $(JSONDIR),-json-out $(JSONDIR)/$(1).json)
+# COUNT=1 runs every test again; without it a test whose package and inputs are unchanged keeps Go's cached result.
+COUNT       ?=
+# PART=k/N runs only part k of N balanced parts of test and race, so that N jobs together run everything once.
+PART        ?=
+PARTARG      = $(if $(PART),-part $(PART))
+TESTFLAGS    = $(if $(COUNT),-count=$(COUNT))
+# The product variables, unset for a step whose command reads none of them, which it would refuse as stale.
+UNREAD       = env -u TYTO_ROOST -u TYTO_KEY -u TYTO_USER -u TYTO_PASSWORD -u TYTO_ADMIN_TOKEN
+# The version stamp, read from git when a target uses it; empty outside a work tree, which leaves the
+# version to Go's build information.
+VERSION      = $(shell scripts/version.sh 2>/dev/null)
+LDFLAGS      = -X github.com/sineferro/tyto/internal/version.stamped=$(VERSION)
+# The gate checker. A gates file names the packages its Go cases run in and the scenarios its case lines are carried by:
+# gatecheck -names lists those scenarios, and it judges a run of the suites and a run of the scenarios.
+GATECHECK    = $(GO) run -ldflags '$(LDFLAGS)' ./internal/dev/gatecheck
+# The scenario runner: the scenarios of a roost, each on the machines that have what it needs.
+GATERUN      = $(GO) run -ldflags '$(LDFLAGS)' ./internal/dev/gaterun
+# The unix systems make cross builds and vets for, and the tag sets it vets: both, or testhooks alone, as CI's build
+# jobs do, since lint vets the untagged set on linux and it differs from the tagged one only in the release files.
+CROSS_OS    ?= linux darwin freebsd netbsd openbsd
+CROSSVET    ?= both
+
+.PHONY: all build check test test-release test-fast test-full test-v race fuzz fmt lint cross spdx gate \
+	scenarios times public-documents clean help
+
+all: check
+
+## check: lint, spdx, test, race, and every scenario of the test roost
+check: lint spdx test race scenarios
+
+## build: the tyto binary, ./tyto, stamped with its version (plain go build falls back to Go's VCS stamp)
+build:
+	$(GO) build -ldflags '$(LDFLAGS)' -o tyto .
+
+## test: run all tests, with the testhooks build tag the tool suites need, then without it, as the release build is
+## compiled, only the tests that the tag leaves out of the build and those RELEASEALSO names (make test-release); the
+## slow packages run in shards. It trusts Go's test cache, which cannot see files outside the module, subprocesses or
+## the network: COUNT=1 bypasses it, and make gate is the run before a merge that does. The timeout covers the root
+## package's release builds on a loaded runner
+test:
+	$(if $(JSONDIR),mkdir -p $(JSONDIR))
+	$(SHARD) $(PARTARG) $(call JSONOUT,test-hooks) -- -tags testhooks -timeout 20m $(TESTFLAGS)
+	$(RELEASEPASS)
+
+## test-release: test's untagged pass alone: the tests the tag leaves out of the build, and those RELEASEALSO names
+test-release:
+	$(if $(JSONDIR),mkdir -p $(JSONDIR))
+	$(RELEASEPASS)
+
+## test-fast: the quick lane, tests that do not skip under -short, with the testhooks tag and again without it
+test-fast:
+	$(GO) test -short -tags testhooks ./...
+	$(GO) test -short ./...
+
+## test-full: the release run: every test, never cached, with the testhooks tag under the race detector, then again without
+## the tag, both sharded; then one unsharded tagged run of the whole tree in a shuffled order, which the shards' fixed
+## split of a package's tests would hide an order dependence from
+test-full:
+	$(SHARD) -- -tags testhooks -race -timeout 40m -count=1
+	$(SHARD) -- -count=1
+	$(GO) test -tags testhooks -count=1 -shuffle=on ./...
+
+## test-v: verbose tests; narrow with RUN=<test name pattern> and/or PKG=./testing/stubbmc
+test-v:
+	$(GO) test -tags testhooks -v -run '$(RUN)' $(or $(PKG),./...)
+
+## race: tests under the race detector, with the testhooks build tag, of the packages whose test binaries start goroutines
+## and RACESKIP does not name, and those RACEALSO names, sharded as test is; the timeout covers the slowest
+## package, the sanitizer's, under the detector. PART=k/N runs one balanced part of N, as CI does in N jobs
+race:
+	$(if $(JSONDIR),mkdir -p $(JSONDIR))
+	$(SHARD) $(PARTARG) -race-needs-go $(addprefix -skip ,$(RACESKIP)) $(addprefix -also ,$(RACEALSO)) \
+		$(call JSONOUT,race) -- -tags testhooks -race -timeout 40m $(TESTFLAGS)
+
+## fuzz: run each fuzz target, with the testhooks build tag, for FUZZTIME (default 30s); CI runs only their seed
+## corpora, as tests
+fuzz:
+	@failed=""; pkgs=$$($(GO) list ./...) || exit 1; for pkg in $$pkgs; do \
+		list=$$($(GO) test -tags testhooks -list '^Fuzz' $$pkg) || { echo "fuzz: cannot list $$pkg"; exit 1; }; \
+		for target in $$(grep '^Fuzz' <<<"$$list" || true); do \
+			echo "$$pkg $$target"; \
+			$(GO) test -tags testhooks -run '^$$' -fuzz "^$$target$$" -fuzztime $(FUZZTIME) $$pkg || \
+				failed="$$failed $$pkg.$$target"; \
+		done; \
+	done; \
+	if [ -n "$$failed" ]; then echo "fuzz failures:$$failed"; exit 1; fi
+
+## fmt: rewrite files with the configured formatters (gofmt)
+fmt:
+	$(GO) run $(GOLANGCI) fmt
+
+## lint: golangci-lint (.golangci.yml): staticcheck, govet, errcheck, gosec, gocritic, forbidigo, and gofmt, over the files of
+## both builds
+lint:
+	$(GO) run $(GOLANGCI) run
+	$(GO) run $(GOLANGCI) run --build-tags testhooks
+
+## cross: every package builds and vets, tests included, on each unix the code targets (CROSS_OS, all of them by
+## default; CI's build jobs name one each), in both tag sets (CROSSVET=testhooks vets the tagged set alone). One
+## architecture serves: no file of tyto's own is constrained by architecture, and the release binary is built for each
+## in CI
+cross:
+	@set -e; for os in $(CROSS_OS); do for tags in '' testhooks; do \
+		echo "cross: $$os $$tags"; export GOOS=$$os GOARCH=amd64; \
+		$(GO) build -tags "$$tags" ./...; \
+		if [ '$(CROSSVET)' = both ] || [ -n "$$tags" ]; then $(GO) vet -tags "$$tags" ./...; fi; \
+	done; done
+
+## spdx: every .go file carries the BSD-3-Clause SPDX header
+spdx:
+	scripts/check-spdx.sh
+
+## gate: the gate before a merge: every suite sharded and run once (-count=1), the scenarios the gates files' case lines
+## name run on tyto's own test roost, and then the cases of each gates file checked against both, all of them before it fails
+## (GATES="a.txt b.txt" names several files, tools.txt by default). ROOST=<dir> runs only the case lines, on that roost's
+## scenarios of those names: a case whose scenarios it lacks is pending, the Go cases are not run, only a failure fails.
+## FROM=<file> judges the Go cases from a run already made instead of running the suites again: the go test -json of
+## every package with the testhooks tag, uncached, as make test COUNT=1 JSONDIR=<dir> leaves in <dir>/test-hooks.json
+gate:
+	@tmp=$$(mktemp -d '$(or $(TMPDIR),/tmp)/gate.XXXXXX') || exit 1; trap 'rm -rf -- "$$tmp"' EXIT; rc=0; \
+	names=$$($(GATECHECK) -names $(GATES)) || exit 2; \
+	if [ -n '$(ROOST)' ] && [ -n '$(FROM)' ]; then echo 'gate: ROOST runs no Go cases, so FROM has none to judge'; exit 2; fi; \
+	if [ -n '$(ROOST)' ]; then \
+		$(UNREAD) $(GO) run . roost check '$(ROOST)' || exit 2; \
+		test -n "$$names" || { echo 'gate: the gates files name no scenario to run on ROOST'; exit 2; }; \
+		$(GATERUN) -json -roost '$(abspath $(ROOST))' $$names > "$$tmp/scen.jsonl" || exit 1; \
+		for g in $(GATES); do $(GATECHECK) -external -scenarios "$$tmp/scen.jsonl" "$$g" || rc=1; done; \
+	else \
+		run='$(FROM)'; \
+		if [ -z "$$run" ]; then run=$$tmp/run.json; \
+			$(SHARD) -json -- -tags testhooks -count=1 -timeout 20m > "$$run" || rc=1; fi; \
+		: > "$$tmp/scen.jsonl"; \
+		if [ -n "$$names" ]; then $(GATERUN) -json -roost testing/roost $$names > "$$tmp/scen.jsonl" || rc=1; fi; \
+		for g in $(GATES); do $(GATECHECK) -scenarios "$$tmp/scen.jsonl" "$$g" < "$$run" || rc=1; done; \
+	fi; exit $$rc
+
+## scenarios: every scenario of a roost on its machines, ROOST=<dir>, tyto's own test roost without it: each scenario runs on
+## every machine that has what it needs, and a scenario that applies to no machine, or a roost with none, fails; the lines
+## it prints say pass, fail or n/a for each scenario and machine
+scenarios: export ROOST := $(or $(ROOST),testing/roost)
+scenarios:
+	@ls "$$ROOST"/machines/*.yaml >/dev/null 2>&1 || { echo 'scenarios: the roost ROOST names holds no machines'; exit 2; }
+	@ls "$$ROOST"/scenarios/*.yaml >/dev/null 2>&1 || { echo 'scenarios: the roost ROOST names holds no scenarios'; exit 2; }
+	$(UNREAD) $(GO) run . roost check "$$ROOST"
+	$(GATERUN) -roost "$$(cd "$$ROOST" && pwd)"
+
+## times: rewrite the recorded test times that balance the shards and parts of test and race, from a run of every test;
+## FROM=<file> takes them from a run already made instead, the test-hooks.json of a CI unit run's test-timings artifact
+times:
+	$(SHARD) $(if $(FROM),-record-from $(FROM),-record -- -tags testhooks -count=1)
+
+## public-documents: rebuild the pinned public documents from an unpacked DMTF Redfish publication, DSP8010=<dir>,
+## keeping the file's header; the checksum the tests pin then changes with it (SHA256SUM='shasum -a 256' on macOS)
+public-documents:
+	@test -d '$(DSP8010)/json-schema' && test -d '$(DSP8010)/registries' || { echo 'set DSP8010'; exit 1; }
+	set -o pipefail; { grep '^#' $(PUBDOCS); $(SHA256SUM) '$(DSP8010)'/json-schema/*.json '$(DSP8010)'/registries/*.json | \
+		cut -d' ' -f1 | LC_ALL=C sort -u; } > $(PUBDOCS).new && mv $(PUBDOCS).new $(PUBDOCS)
+
+## clean: remove the built binary and the test cache
+clean:
+	rm -rf ./tyto
+	$(GO) clean -testcache
+
+## help: list targets
+help:
+	@grep -E '^## ' $(MAKEFILE_LIST) | sed 's/^## //'

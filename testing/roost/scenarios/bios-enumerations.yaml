@@ -1,0 +1,25 @@
+# A staged setting is judged against the enumeration its platform captured: a value outside it is refused whole, and a
+# string attribute that has none is listed in the status as a gap.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [staged-settings, post-code]
+roles: [system]
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}/Bios"}, expect: {at: {/Attributes/Banner: synthetic}}}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: PATCH, path: "{system}/Bios/Settings", body: {Attributes: {BootMode: Hybrid, Quiet: false}},
+           expect: {outcome: ok}}
+        - {method: PATCH, path: "{system}/Bios/Settings", body: {Attributes: {BootMode: Bogus}}, expect: {status: 400}}
+        - {method: GET, path: "{system}/Bios/Settings", expect: {at: {/Attributes/BootMode: Hybrid}}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect:
+        at: {/runValidity/source: {has: {controller: bmc,
+          name: "BIOS enumeration of Banner",
+          value: "none captured: any value of the attribute's type",
+          from: provisional}}}
+        excludes: ["BIOS enumeration of BootMode", "BIOS enumeration of Quiet"]

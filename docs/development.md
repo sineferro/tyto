@@ -1,0 +1,126 @@
+# Development
+
+How tyto is tested and built, for someone who wants to change it. The rules a change must meet are in
+[CONTRIBUTING.md](../CONTRIBUTING.md); [CLAUDE.md](../CLAUDE.md) holds the full check list, and the
+[dev-workflow skill](../.claude/skills/dev-workflow/SKILL.md) the order to work in and the traps that cost a rerun. This
+page explains what the pieces are.
+
+## Test layers
+
+- **Unit tests** sit beside the code, in each package. Most take no network and no files outside `t.TempDir()`.
+- **Gate cases** are subtests named by a case id (`t.Run("T-CAP-042", ...)`), or scenarios that a case line names. The
+  files under `testing/gates/` list them: a package line for each suite of Go cases, with the packages they run in, and
+  a case line, `NAME T-X-001: scenario [scenario...]`, for each case the scenarios carry. An id has one carrier.
+  `make gate GATES=testing/gates/<file>.txt` runs the tests once, and the scenarios the case lines name on the test
+  roost, and fails unless every listed case ran, once, and passed. CI's unit workflow judges `tools.txt`,
+  `replay.txt`, `model.txt` and `proxy.txt` with one `make gate FROM=<file>`, which takes the Go cases from the tagged
+  pass `make test COUNT=1 JSONDIR=<dir>` already made (`<dir>/test-hooks.json`) instead of running the tests again,
+  and still runs the scenarios; it needs `python3` and the network for the scenarios that run a client
+  tool. `make gate ROOST=<dir> GATES=<file>` runs only the case lines, on that roost's scenarios of those names: a
+  case it lacks scenarios for is pending, the Go cases are not run, and only a failure fails. After editing a gates
+  file, run `go test ./internal/dev/gatecheck`, which pins what the files say, among them that every scenario of the
+  test roost is named by a case line.
+- **The test roost**, `testing/roost/`, is a small roost of artificial machines, families and scenarios. Behaviour is
+  proved on it, never on a real product: a new capability needs a machine here that switches it on.
+- **The stub BMC**, `testing/stubbmc`, is a scripted HTTPS server that answers from a DMTF mockup and from rules, and
+  records what it was asked. Tests that need a BMC (capture, record, the client lanes) talk to it.
+- **Fixtures built from a seed**, `testing/fixtures`, turn a vendored DMTF mockup into a raw dump, a capture directory
+  or a trace, with every value invented and the identity values planted where a sanitizer must find them. The seed
+  fixes the output, so a failure reproduces. Nothing it builds is committed; `testing/testdata/` holds only the public
+  mockups and hand-written synthetic files.
+- **Scenarios and machines.** `make scenarios` runs every scenario of a roost (`ROOST=<dir>`; the test roost without it)
+  on every machine that has what it needs, with the same runner `make gate` uses (`internal/dev/gaterun`). It runs the
+  scenario and machine pairs in parallel, one worker for each processor, and prints them in name order. It needs
+  `python3` and the network the first time, for the clients it installs, and a client that cannot be fetched fails it.
+  `GOMAXPROCS=1 make scenarios` runs them one at a time, to reproduce a failure that depends on the order.
+  [run-scenarios.md](guides/run-scenarios.md) is the guide for a roost's user.
+- **Fuzz targets** (`testing.F`) cover the parsers, decoders and guards, seeded from their table cases. Findings stay
+  as seeds under `testdata/fuzz/`, and seeds run as ordinary tests. `go test -tags testhooks -run '^$' -fuzz '^FuzzX$'
+  <pkg>` fuzzes one target; `make fuzz` runs them all and is slow.
+
+## The testhooks tag and the release build
+
+Tests run with `-tags testhooks`, which compiles in the hooks of `testing/hooks`: seams that let a test wait on an event
+instead of on time. A package with a hook has an untagged `hook.go` whose functions do nothing, which is what the
+release binary links, and a tagged file that forwards to `testing/hooks`. Lint and vet cover both tag sets. A test that
+needs a hook lives in a file tagged `testhooks`; a test of what only the release build does, such as its fixed settings,
+lives in a file tagged `!testhooks`, and runs only in the pass without the tag.
+
+## The driven clock
+
+No logic reads the wall clock. Time comes through the `clock` package, and a test passes `clock.NewDriven(epoch)`. A
+driven clock moves only when the test calls `Advance`. Before advancing, the test waits for the code under test to arm
+its timer with `BlockUntil`; advancing first is the classic flake.
+
+## Make targets and CI
+
+`make help` lists every target. The ones that matter day to day:
+
+- `make test` runs every test with the tag, then the untagged pass, `make test-release`, which runs two kinds of test
+  without it. First, the tests the tag leaves out of the build, those in `!testhooks` files: the shard tool's
+  `-untagged-only` finds them by their files' build lines and names, so a new one is picked up. Second, the tests
+  `RELEASEALSO` in the Makefile names, a package whole or tests of it by name. A file only the release build compiles,
+  such as a package's `hook.go`, is exercised by no tagged test, and these are the fewest tests that fail when one of
+  those files misbehaves. `scripts/release-mutants.sh` proves it: it breaks each release file in a copy of the tree,
+  one at a time, and fails unless the untagged pass fails on every one. Run it when a `!testhooks` file changes, or
+  the selection does, and add a mutant for a new release file. The root package's release tests run `go build` or
+  `go list` on the release build themselves, so they hold either way.
+  `make race` runs under the race detector the tagged tests of the packages whose concurrency matters: those whose test
+  binaries start goroutines (`-race-needs-go`: a `go` statement in the module's own non-test code they build), less the
+  ones `RACESKIP` in the Makefile names with the reason each is left out, and the ones `RACEALSO` names, whose tests
+  exist for the detector though the module's code they build has no `go` statement; `make scenarios` runs the test
+  roost's scenarios; `make check` is `lint spdx test race scenarios`. `COUNT=1` bypasses Go's test cache.
+- The slow packages (`SHARDED` in the Makefile) run split across several processes, balanced by the times recorded in
+  `internal/dev/shard/times.txt`, at most as many processes at once as the machine has CPUs, the longest first. A
+  package also runs in no more processes than that: on a machine of two CPUs, a package split four ways runs in two,
+  since a third would only wait and start its own test binary again. `testing/clients` runs in a process of its own so
+  that its long build of a pinned client starts early. `make times` rewrites the times from a full run here;
+  `make times FROM=<file>` takes them from a run already made, such as `test-hooks.json` from a CI unit run's
+  `test-timings` artifact, which weighs the jobs as CI's runner runs them. `JSONDIR=<dir>` keeps a test or race run's
+  events, as `go test -json`, in that directory; CI keeps them as each job's timings artifact. `PART=k/N` runs one of
+  N balanced parts of the whole, so N jobs together run everything once.
+- CI runs the quick checks (`.github/workflows/check.yml`: one job lints with and without the tag and checks SPDX
+  headers, a second runs the simulator's short tests beside it) on every push and pull request. The slow runs go on
+  every push to `main`, and are dispatched by hand on a branch before it merges: the full tests and the gates
+  (`unit.yml`, one `make test COUNT=1`, then `make gate FROM=` over every CI gates file, judged from that run), the race
+  run (`race.yml`, `make race PART=1/2` and `2/2`) and the build (`build.yml`). The build runs one job per target, in
+  parallel: Linux and macOS on amd64 and arm64, and FreeBSD, NetBSD and OpenBSD on amd64. Each builds the release binary
+  for its target (no tags, `CGO_ENABLED=0`, `-trimpath`), checks it with `scripts/check-release-binary.sh` (no test hook
+  linked, only the modules `scripts/release-modules.txt` allows, and the version it will report), and keeps it as an
+  artifact for a week. The amd64 job of each system but Linux also runs `make cross CROSS_OS=<os> CROSSVET=testhooks`,
+  which builds every package in both tag sets and vets the tagged set; one architecture serves, since no file of tyto's
+  own is constrained by architecture. Linux needs no such job: the unit run builds every package's tests with the tag,
+  and lint type-checks and vets every package in both tag sets. Built from `main`, a binary carries no stamp and reports
+  its commit's hash, from Go's build information. The unit and race jobs print the CPUs they have, and keep Go's build
+  and module caches keyed on `go.sum` and the pinned client's `go.sum`, so that the client's build is kept too.
+- A release is published from the releases page. `release.yml` then re-runs no test, but refuses unless the tagged
+  commit is on `main` and already passed all four, and unless the version stamp (`scripts/version.sh`) is the tag and
+  its commit. It calls the build with that stamp, makes an SBOM for each binary, attests them, and attaches the seven
+  binaries, `tyto-<os>-<arch>`, and their SBOMs to the release; if any step fails, the release goes back to a draft.
+- On a pull request, the `full-ci` label runs the slow three (`full.yml`), again on each push while the label is on; its
+  `full suite` job passes only when the label is on and all three passed, so branch protection requires that job and
+  `check`.
+- `make cross` builds and vets every package, in both tag sets, for each unix tyto targets; `CROSS_OS=<os>` narrows
+  it to one, and `CROSSVET=testhooks` vets the tagged set alone.
+
+## Goldens and drift tests
+
+Generated output is pinned by golden files in each package's `testdata/`, and the generated references in
+`docs/reference/` by tests that compare them with the code. A change that moves one regenerates it with `-update`
+(the table of commands is in the dev-workflow skill), and the diff is read line by line before it is committed. Every
+golden test runs again without `-update`, and a golden that changes on the second run is a nondeterminism bug.
+Drift tests keep the hand-written roost schema reference to the strict decoders' keys: a new or renamed key fails the
+test until its row is written.
+
+## How a change is checked
+
+1. The tests for the change come first, each pinning a behaviour so it fails when that breaks, and each fails on an
+   assertion before the code exists.
+2. The change makes them pass in the changed packages and every package that imports them, with the tag and without it,
+   and in the race detector.
+3. `make lint spdx`, and `go vet` in both tag sets, exit 0.
+4. Any gates file the change touched passes `make gate`.
+5. Regenerated goldens have been read, and the files are plain ASCII with lines of at most 130 columns.
+
+CI repeats the whole of it on the pull request. A test that fails now and then is a bug to fix, proved with
+`-count=500 -run '^TestName$'`, not one to rerun.

@@ -1,0 +1,8 @@
+@odata.id=/redfish/v1/Systems/1
+@odata.type=#ComputerSystem.v1_29_0.ComputerSystem
+AssetTag=
+Id=1
+IndicatorLED=Off
+Model=SYN-SYS-1
+Name=System
+PowerState=On

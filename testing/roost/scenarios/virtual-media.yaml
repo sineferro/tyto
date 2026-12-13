@@ -1,0 +1,37 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset, virtual-media]
+roles: [manager]
+with:
+  iso: "http://media.example.net/os/disk1.iso"
+  secure: "https://media.example.net/os/disk1.iso"
+  unparsable: "http://bad host/%q1"
+machines:
+  media: {start: {bundle: b1}}
+  pair: {start: {bundle: b1}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{manager}/VirtualMedia", save: [{name: slot, at: /Members/0/@odata.id}]}
+        - {method: GET, path: "{$slot}", expect: {at: {/Inserted: false}}}
+        - {method: PATCH, path: "{$slot}", match: true, body: {Inserted: true}, expect: {outcome: refused}}
+        - {method: GET, path: "{$slot}", expect: {at: {/Inserted: false}}}
+        - {method: POST, path: "{$slot}/Actions/VirtualMedia.InsertMedia", match: "{$slot}",
+           body: {Image: "{iso}", TransferProtocolType: HTTP}, expect: {outcome: ok}}
+        - {method: GET, path: "{$slot}", expect: {at: {/Inserted: true, /Image: "{iso}"}}}
+        - {method: POST, path: "{$slot}/Actions/VirtualMedia.EjectMedia", match: "{$slot}", body: {}, expect: {outcome: ok}}
+        - {method: GET, path: "{$slot}", expect: {at: {/Inserted: false, /Image: "{iso}"}}}
+        - {method: POST, path: "{$slot}/Actions/VirtualMedia.InsertMedia", match: "{$slot}",
+           body: {Image: "{secure}", TransferProtocolType: HTTPS}, expect: {outcome: ok}}
+        - {method: POST, path: "{$slot}/Actions/VirtualMedia.EjectMedia", match: "{$slot}", body: {}, expect: {outcome: ok}}
+        - {method: POST, path: "{$slot}/Actions/VirtualMedia.InsertMedia", match: "{$slot}",
+           body: {Image: "{iso}", TransferProtocolType: NFS}, expect: {outcome: refused}}
+        - {method: POST, path: "{$slot}/Actions/VirtualMedia.InsertMedia", match: "{$slot}",
+           body: {Image: "{unparsable}", TransferProtocolType: HTTP}, expect: {outcome: refused}}
+  - wait:
+      operatorStatus: true
+      polls: 1
+      expect:
+        at:
+          /runValidity/unmodelledWrite: {has: {method: PATCH, path: "{$slot}", property: Inserted, count: 1}}

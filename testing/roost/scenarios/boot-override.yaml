@@ -1,0 +1,65 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset, boot-override, boot-order]
+roles: [system]
+with: {next: Boot000B, order: [Boot000B, Boot000A], short: [Boot000A]}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}/BootOptions", expect: {at: {"/Members@odata.count": 2}}}
+        - {method: GET, path: "{system}",
+           save: [{name: targets, at: "/Boot/BootSourceOverrideTarget@Redfish.AllowableValues"}]}
+        - {method: PATCH, path: "{system}",
+           body: {Boot: {BootNext: "{next}", BootSourceOverrideEnabled: Once, BootSourceOverrideTarget: UefiBootNext}},
+           expect: {outcome: ok}}
+        - {method: GET, path: "{system}", expect: {at: {/Boot/BootNext: "{next}"}}}
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceRestart}, expect: {outcome: ok}}
+  - wait: {request: {method: GET, path: "{system}"},
+      expect: {at: {/Boot/BootNext: null, /Boot/BootSourceOverrideEnabled: Disabled}}, polls: 30, every: 2s}
+  - session:
+      login: admin
+      requests:
+        - {method: PATCH, path: "{system}", body: {Boot: {BootOrder: "{order}"}}, expect: {outcome: ok}}
+        - {method: GET, path: "{system}", expect: {at: {/Boot/BootOrder: "{order}"}}}
+        - {method: GET, path: "{system}/Oem/Synthetic/BootOrder", expect: {at: {/Order: {equal: [Device 2, Device 1]}}}}
+        - {method: PATCH, path: "{system}", body: {Boot: {BootOrder: "{short}"}}, expect: {outcome: refused}}
+        - {method: GET, path: "{system}", expect: {at: {/Boot/BootOrder: "{order}"}}}
+        - {method: PATCH, path: "{system}",
+           body: {Boot: {BootNext: "{next}", BootSourceOverrideEnabled: Once, BootSourceOverrideTarget: UefiBootNext}},
+           expect: {outcome: ok}}
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceRestart}, expect: {outcome: ok}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/Boot/BootSourceOverrideEnabled: Disabled}}, polls: 30,
+      every: 2s}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/Boot/BootOrder: "{order}"}}}
+        - {method: PATCH, path: "{system}", each: {in: targets},
+           body: {Boot: {BootSourceOverrideEnabled: Once, BootSourceOverrideMode: UEFI, BootSourceOverrideTarget: "{item}"}},
+           expect: {outcome: ok}}
+        - {method: GET, path: "{system}",
+           expect: {at: {/Boot/BootSourceOverrideEnabled: Once, /Boot/BootSourceOverrideTarget: UefiBootNext}}}
+        - {method: PATCH, path: "{system}",
+           body: {Boot: {BootSourceOverrideEnabled: Disabled, BootSourceOverrideMode: UEFI, BootSourceOverrideTarget: None}},
+           expect: {outcome: ok}}
+        - {method: GET, path: "{system}",
+           expect: {at: {/Boot/BootSourceOverrideEnabled: Disabled, /Boot/BootSourceOverrideTarget: None}}}
+        - {method: PATCH, path: "{system}", body: {Boot: {BootSourceOverrideMode: Legacy}}, expect: {outcome: ok}}
+        - {method: GET, path: "{system}",
+           expect: {at: {/Boot/BootSourceOverrideMode: Legacy,
+                  "/Boot/BootSourceOverrideTarget@Redfish.AllowableValues": {same: targets}}}}
+        - {method: PATCH, path: "{system}", body: {Boot: {BootSourceOverrideMode: UEFI}}, expect: {outcome: ok}}
+        - {method: GET, path: "{system}",
+           expect: {at: {/Boot/BootSourceOverrideMode: UEFI,
+                  "/Boot/BootSourceOverrideTarget@Redfish.AllowableValues": {same: targets}}}}
+        - {method: PATCH, path: "{system}",
+           body: {Boot: {BootSourceOverrideEnabled: Once, BootSourceOverrideMode: Floppy, BootSourceOverrideTarget: Hdd}},
+           expect: {outcome: refused}}
+        - {method: PATCH, path: "{system}",
+           body: {Boot: {BootSourceOverrideEnabled: Once, BootSourceOverrideMode: UEFI, BootSourceOverrideTarget: UefiShell}},
+           expect: {outcome: refused}}
+        - {method: PATCH, path: "{system}", body: {LocationIndicatorActive: true}, expect: {outcome: refused}}
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: 1}, expect: {outcome: refused}}
+        - {method: GET, path: "{system}",
+           expect: {at: {/Boot/BootSourceOverrideEnabled: Disabled, /Boot/BootSourceOverrideTarget: None}}}

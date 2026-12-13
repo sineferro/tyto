@@ -1,0 +1,13 @@
+# The same program as probe, printing Name=value lines.
+apiVersion: tyto/v1
+kind: Tool
+build:
+  src: probe
+  steps:
+    - [go, build, -trimpath, -o, "{install}/probe", .]
+  exe: probe
+run:
+  argv: [--text, "{auth}", --url, "{url}", "{args}"]
+  auth:
+    basic: [--login-file, "{login-file}"]
+output: text

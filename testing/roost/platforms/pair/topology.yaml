@@ -1,0 +1,9 @@
+apiVersion: tyto/v1
+kind: Topology
+controllers:
+  bmc: {family: pair, exposed: [oob], levels: [L1, L2]}
+  near: {exposed: [], levels: [L1]}
+  far: {exposed: [], levels: [L1]}
+joins:
+  - {from: bmc, to: near, mode: redirect, readiness: host-boot-complete}
+  - {from: bmc, to: far, mode: redirect, readiness: always}

@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package controller
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// FuzzSimpleRequest holds the SimpleUpdate body reader to what it promises: a body it takes names an address with a host
+// and no login, whose scheme is that of the protocol it names or of one it was given, as a standard decode of the same
+// body reads it; one it refuses is refused by one of its three verdicts, whose value is never more than the body held
+// and never holds a login.
+func FuzzSimpleRequest(f *testing.F) {
+	for _, s := range []string{
+		`{"ImageURI":"https://192.0.2.1/fw.bin","TransferProtocol":"HTTPS"}`,
+		`{"ImageURI":"http://192.0.2.1:8080/fw.bin"}`,
+		`{"ImageURI":"http://192.0.2.1/fw.bin","TransferProtocol":"HTTPS","Username":"u","Password":"p","Oem":{}}`,
+		`{"ImageURI":"https://192.0.2.1/fw.bin","Targets":["/redfish/v1/UpdateService/FirmwareInventory/BMC"]}`,
+		`{"ImageURI":"https://192.0.2.1/fw.bin","@Redfish.OperationApplyTime":"OnReset"}`,
+		`{"ImageURI":"https://192.0.2.1/fw.bin","@Redfish.OperationApplyTime":"Never"}`,
+		`{"ImageURI":"https://user:pw@192.0.2.1/fw.bin"}`,
+		`{"ImageURI":"user:p/w@192.0.2.1/fw.bin","TransferProtocol":"HTTPS"}`,
+		`{"ImageURI":"//192.0.2.1/fw.bin","TransferProtocol":"HTTPS"}`,
+		`{"ImageURI":"http://192.0.2.1/fw.bin","TransferProtocol":"HTTPS"}`,
+		`{"ImageURI":"https://192.0.2.1/a\u202eb"}`,
+		`{"ImageURI":"ftp://192.0.2.1/fw.bin"}`,
+		`{"ImageURI":"https:///fw.bin"}`,
+		`{"ImageURI":"https://192.0.2.1/a b"}`,
+		`{"ImageURI":"/fw.bin","TransferProtocol":"FTP"}`,
+		`{"ImageURI":"https://[::1]:99999/x"}`,
+		`{"ImageURI":"","TransferProtocol":"HTTP"}`,
+		`{"ImageURI":7}`,
+		`{"ImageURI":"https://192.0.2.1/x","ImageURI":"https://192.0.2.2/x"}`,
+		`[]`, `null`, ``, `{`,
+	} {
+		f.Add(s)
+	}
+	protocols := []string{"HTTP", "HTTPS"}
+	f.Fuzz(func(t *testing.T, body string) {
+		u, bad := simpleRequest([]byte(body), protocols)
+		if bad != nil {
+			ok := bad.verdict == Malformed && bad.prop == "" && bad.arg == "" ||
+				bad.verdict == NotInList && bad.prop == "TransferProtocol" ||
+				bad.verdict == FormatError && bad.prop == "ImageURI" && !strings.Contains(bad.arg, "@")
+			if u != nil || !ok || len(bad.arg) > len(body) {
+				t.Fatalf("%q is refused as %+v with %v", body, bad, u)
+			}
+			return
+		}
+		// Members are matched by their exact names, where the standard decoder folds case.
+		var members map[string]json.RawMessage
+		var std struct{ ImageURI, TransferProtocol string }
+		if err := json.Unmarshal([]byte(body), &members); err != nil {
+			t.Fatalf("%q is taken, and the standard decoder refuses it: %v", body, err)
+		}
+		for name, v := range map[string]*string{"ImageURI": &std.ImageURI, "TransferProtocol": &std.TransferProtocol} {
+			if raw, ok := members[name]; ok && string(raw) != "null" && json.Unmarshal(raw, v) != nil {
+				t.Fatalf("%q is taken, and its %s is no text", body, name)
+			}
+		}
+		protocol := std.TransferProtocol
+		if protocol == "" {
+			protocol = map[string]string{"http": "HTTP", "https": "HTTPS"}[u.Scheme]
+		}
+		if u == nil || u.Hostname() == "" || u.User != nil || u.String() == "" || !slices.Contains(protocols, protocol) ||
+			fetchSchemes[protocol] != u.Scheme || len(std.ImageURI) > maxImageURI ||
+			strings.ContainsFunc(std.ImageURI, func(r rune) bool { return r <= ' ' || r >= 0x7f && r <= 0x9f }) {
+			t.Fatalf("%q is taken as %v (standard decode %+v)", body, u, std)
+		}
+	})
+}

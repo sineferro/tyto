@@ -1,0 +1,10 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset]
+roles: [image]
+start: {bundle: b2}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{image}", expect: {at: {/Version: IMG-ALPHA-STD-L2.bin}}}

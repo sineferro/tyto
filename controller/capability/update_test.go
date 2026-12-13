@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package capability_test
+
+import (
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/capability"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/tyto/testing/machines"
+)
+
+func TestFirmwareUpdate(t *testing.T) {
+	t.Run("the update a set gives", func(t *testing.T) {
+		machines.Each(t, []string{"firmware-update"}, func(t *testing.T, m *machines.M) {
+			b := bmcOf(t, m)
+			u := b.set.Writes(controller.Writes{}).Update
+			if u == nil {
+				t.Fatal("a set that names the capability gives no update")
+			}
+			if u.MaxImage != 1<<20 || u.Collection != platform.DefaultTaskCollection || u.Type != platform.DefaultTaskType {
+				t.Errorf("the update is %d bytes into %s of %s, want the set's bound and the defaults", u.MaxImage, u.Collection,
+					u.Type)
+			}
+			images := m.PlatformAt(t, m.Bundles(t)[0]).Images.Entries
+			if len(images) == 0 || len(u.Catalogue) != len(images) || u.Mismatch != "unknown-image" ||
+				u.Refusals["bad-image"].Now == nil ||
+				u.Refusals["unknown-image"].Task == nil {
+				t.Errorf("the update holds %d images and the forms %+v, want the tree's", len(u.Catalogue), u.Refusals)
+			}
+			want := []machine.WriteSlot{{Component: "bios", Firmware: "fw", Slot: "pending", Version: "3.1"},
+				{Component: "bmc", Firmware: "image", Slot: "pending", Version: "2.0"}}
+			got := u.Slots(map[string]string{"bmc.image": "2.0", "bios.fw": "3.1", "board.fw": "9", "bmc.nothing": "1"})
+			if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+				t.Errorf("the pending slots are %+v, want %+v: the parts the controller flashes, in order", got, want)
+			}
+			if got := u.Slots(map[string]string{"board.fw": "9"}); len(got) != 0 {
+				t.Errorf("a version for a part no wiring flashes writes %+v, want none", got)
+			}
+		})
+	})
+	t.Run("a set with nothing to run an update over is refused", func(t *testing.T) {
+		caps := platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{}}
+		for name, ctx := range map[string]capability.Context{"no ledger": {Hardware: &platform.Hardware{}},
+			"no hardware": {Ledger: controller.NewLedger()}} {
+			if _, err := capability.New(ctx, caps); !errors.Is(err, capability.ErrConfig) {
+				t.Errorf("New with %s = %v, want ErrConfig", name, err)
+			}
+		}
+	})
+	t.Run("a set that names no bound, task or type takes the defaults", func(t *testing.T) {
+		ctx := capability.Context{Hardware: &platform.Hardware{}, Ledger: controller.NewLedger()}
+		s, err := capability.New(ctx, platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := s.Writes(controller.Writes{}).Update
+		if u.MaxImage != platform.DefaultMaxImage || u.Collection != platform.DefaultTaskCollection ||
+			u.Type != platform.DefaultTaskType {
+			t.Errorf("the update is %d bytes into %s of %s, want the defaults", u.MaxImage, u.Collection, u.Type)
+		}
+	})
+	t.Run("a set that states phases gives them and the rule of each firmware", func(t *testing.T) {
+		hw := &platform.Hardware{
+			Components: map[string]platform.Component{"bios": {Kind: "bios", Firmware: []string{"fw"}},
+				"gpu1": {Kind: "gpu", Class: "x", Firmware: []string{"fw"}}},
+			Wiring: map[string]platform.Wiring{"": {Flash: []string{"bios", "gpu1"}}},
+			FirmwareRules: map[string]platform.FirmwareRule{"bios.fw": {RealisedBy: "host-reset", ApplyFor: time.Minute,
+				Interrupted: platform.Recovery, Recovery: "BOOT-1"}, "gpu/x.fw": {RealisedBy: "ac-cycle"},
+				"gpu.fw": {RealisedBy: "ac-cycle", ApplyFor: time.Hour}},
+		}
+		phases := &platform.PhaseSet{Transfer: platform.TransferPhase{Messages: []string{"T.1"}},
+			Verify:   platform.VerifyPhase{For: 10 * time.Second, Messages: []string{"V.1"}},
+			Apply:    platform.ApplyPhase{For: 2 * time.Minute},
+			Activate: platform.ActivatePhase{Messages: []string{"W.1"}}}
+		ctx := capability.Context{ID: "", Hardware: hw, Ledger: controller.NewLedger()}
+		on, err := capability.New(ctx, platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{Phases: phases}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := on.Writes(controller.Writes{}).Update
+		want := controller.Phases{Transfer: []string{"T.1"}, Verify: controller.PhaseTime{For: 10 * time.Second,
+			Messages: []string{"V.1"}}, Apply: controller.PhaseTime{For: 2 * time.Minute}, Activate: []string{"W.1"}}
+		if u.Phases == nil || !slices.Equal(u.Phases.Transfer, want.Transfer) || u.Phases.Verify.For != want.Verify.For ||
+			!slices.Equal(u.Phases.Verify.Messages, want.Verify.Messages) || u.Phases.Apply.For != want.Apply.For ||
+			!slices.Equal(u.Phases.Activate, want.Activate) {
+			t.Errorf("the phases are %+v, want %+v", u.Phases, want)
+		}
+		for _, c := range []struct {
+			part, firmware string
+			want           controller.FlashRule
+		}{
+			{"bios", "fw", controller.FlashRule{Apply: time.Minute, Recovery: "BOOT-1"}},
+			{"gpu1", "fw", controller.FlashRule{}},
+			{"nic1", "fw", controller.FlashRule{}},
+		} {
+			if got := u.Rule(c.part, c.firmware); got != c.want {
+				t.Errorf("the rule of %s %s is %+v, want %+v", c.part, c.firmware, got, c.want)
+			}
+		}
+		if u.Phases.LockReset || u.Phases.LockWrites {
+			t.Errorf("a set that states no lock locks %+v", u.Phases)
+		}
+		for _, lock := range [][]string{{"manager-reset"}, {"writes"}, {"writes", "manager-reset"}} {
+			locked, err := capability.New(ctx, platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{Phases: phases,
+				Lock: lock, Busy: "busy", Refusals: map[string]platform.UpdateRefusal{"busy": {Now: &profile.Refusal{
+					Status: 409, Form: profile.Redfish, Message: "ResourceInUse"}}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ph := locked.Writes(controller.Writes{}).Update.Phases
+			if ph.LockReset != slices.Contains(lock, "manager-reset") || ph.LockWrites != slices.Contains(lock, "writes") {
+				t.Errorf("the lock %v gives %+v", lock, ph)
+			}
+		}
+		off, err := capability.New(ctx, platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := off.Writes(controller.Writes{}).Update.Phases; got != nil {
+			t.Errorf("a set that states no phases gives %+v", got)
+		}
+	})
+	t.Run("a set that names a fetch gives it, with its limit by default", func(t *testing.T) {
+		ctx := capability.Context{Hardware: &platform.Hardware{}, Ledger: controller.NewLedger()}
+		for name, c := range map[string]struct {
+			fetch  *platform.UpdateFetch
+			limit  time.Duration
+			failed string
+		}{
+			"none":        {nil, 0, ""},
+			"the default": {&platform.UpdateFetch{Protocols: []string{"HTTPS"}}, platform.DefaultFetchLimit, ""},
+			"a limit stated": {&platform.UpdateFetch{Protocols: []string{"HTTP", "HTTPS"}, Limit: time.Minute}, time.Minute,
+				"bad"},
+		} {
+			bad := map[string]platform.UpdateRefusal{"bad": {Task: &platform.TaskRefusal{Phase: "verify"}}}
+			s, err := capability.New(ctx, platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{Fetch: c.fetch,
+				FetchFailed: c.failed, Refusals: bad}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := s.Writes(controller.Writes{}).Update.FetchFailed; got != c.failed {
+				t.Errorf("%s: the failure form is %q, want %q", name, got, c.failed)
+			}
+			f := s.Writes(controller.Writes{}).Update.Fetch
+			switch {
+			case c.fetch == nil && f != nil:
+				t.Errorf("%s: a fetch %+v where none is stated", name, f)
+			case c.fetch != nil && (f == nil || f.Limit != c.limit || !slices.Equal(f.Protocols, c.fetch.Protocols)):
+				t.Errorf("%s: the fetch is %+v, want the protocols %v and a limit of %v", name, f, c.fetch.Protocols, c.limit)
+			}
+		}
+	})
+	t.Run("a set that names no update gives none", func(t *testing.T) {
+		machines.Each(t, []string{"reset"}, func(t *testing.T, m *machines.M) {
+			b := bmcOf(t, m)
+			if b.caps.FirmwareUpdate == nil && b.set.Writes(controller.Writes{}).Update != nil {
+				t.Error("a set that does not name the capability gives an update")
+			}
+		})
+	})
+}

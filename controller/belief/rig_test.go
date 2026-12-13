@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package belief_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller/belief"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
+)
+
+var (
+	epoch = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+
+	hostPower = machine.Region("host", machine.PowerRegion)
+	hostOrder = machine.Region("host", machine.BootEntries)
+	operator  = machine.Source{Kind: machine.Operator}
+	ctl       = machine.Source{Kind: machine.Controller, ID: "ctl"}
+)
+
+const orderAB, orderBA = `["a","b"]`, `["b","a"]`
+
+// world is a machine of one computer and its firmware, a controller wired to both, and that controller's belief over it.
+type world struct {
+	t    *testing.T
+	clk  *clock.Driven
+	core *machine.Core
+	b    *belief.Machine
+	ids  int
+}
+
+func valid(text string) machine.Value { return machine.Value{Text: text, Validity: machine.Valid} }
+
+// worldOf is a host that is on, with the boot order a, b, under rules, drawing from seed.
+func worldOf(t *testing.T, seed string, rules ...platform.DesyncEffect) *world {
+	t.Helper()
+	const p = "propagate"
+	w := &world{t: t, clk: clock.NewDriven(epoch)}
+	var err error
+	w.core, err = machine.New(machine.Config{SKU: "neutral", Clock: w.clk, History: 1 << 12,
+		Hardware: &platform.Hardware{SKU: "neutral", Computers: map[string]platform.Computer{"host": {}, "other": {}},
+			Components: map[string]platform.Component{"bios": {Kind: "bios", Firmware: []string{"fw"}},
+				"bmc": {Kind: "bmc", Firmware: []string{"image"}}},
+			Power:  platform.Power{Sources: map[string]platform.PowerSource{"feed": {External: true}}},
+			Wiring: map[string]platform.Wiring{"ctl": {Power: "host", Flash: []string{"bios", "bmc"}}, "peer": {Power: "other"}},
+			FirmwareRules: map[string]platform.FirmwareRule{"bios.fw": {RealisedBy: "host-reset"},
+				"bmc.image": {RealisedBy: "controller-reset"}},
+			Statechart: map[string]platform.Chart{"host": {Regions: []string{machine.PowerRegion, machine.BootProgress},
+				ParentEvents: map[string]string{"ac-loss": p, "ac-restore": p, "host-reset": p, "dc-cycle": p, "ac-cycle": p}},
+				"other": {Regions: []string{machine.PowerRegion}, ParentEvents: map[string]string{"ac-loss": p, "ac-restore": p,
+					"host-reset": p, "dc-cycle": p, "ac-cycle": p}},
+				"bios": {Parent: "host", Regions: []string{"firmware-activation"},
+					ParentEvents: map[string]string{"host-reset": p, "dc-cycle": p}}}},
+		State: map[machine.Key]machine.Value{machine.UnitPower: valid(machine.Main), hostPower: valid(machine.PowerOn),
+			machine.Region("host", machine.BootProgress): valid("Booted"), hostOrder: valid(orderAB),
+			machine.Slot("bios", "fw", machine.Active): valid("1.0"), machine.Slot("bmc", "image", machine.Active): valid("1.0"),
+			machine.Region("other", machine.PowerRegion):  valid(machine.PowerOff),
+			machine.Slot("bmc", "image", machine.Pending): valid("2.0")},
+		Hosts: map[string]machine.Host{"host": {Complete: "Booted", OS: machine.OSHonours,
+			Post: []machine.Step{{State: "Init", For: time.Second}, {State: "Booted"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(w.core.Stop)
+	w.b, err = belief.New(w.core, belief.Config{ID: "ctl", Computer: "host", Effects: rules, Seed: []byte(seed),
+		Clock: w.clk, Next: func() int { w.ids++; return w.ids }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.core.Hook("ctl", w.b)
+	return w
+}
+
+// rule is a rule for effect that is armed to apply and shows the truth.
+func rule(effect, outcome string) platform.DesyncEffect {
+	e := platform.DesyncEffect{Effect: effect, Outcome: outcome}
+	if outcome == platform.DesyncDeferred {
+		e.Until = "dc-cycle"
+	}
+	return e
+}
+
+func asked(r platform.DesyncEffect) platform.DesyncEffect {
+	r.Reports = platform.ReportsAsked
+	return r
+}
+
+func patterned(r platform.DesyncEffect, p platform.DesyncPattern) platform.DesyncEffect {
+	r.Pattern = &p
+	return r
+}
+
+// order is the boot order the machine holds.
+func (w *world) order() string {
+	w.t.Helper()
+	v, _ := w.core.View().Value(hostOrder)
+	return v.Text
+}
+
+// arm arms effect for count attempts, 0 for no limit, and returns its id.
+func (w *world) arm(effect string, count int) int {
+	w.t.Helper()
+	id, err := w.b.Arm(belief.Arm{Effect: effect, Count: count})
+	if err != nil {
+		w.t.Fatalf("Arm(%s) = %v", effect, err)
+	}
+	return id
+}
+
+// write asks for a boot order as the controller does.
+func (w *world) write(entries ...string) machine.Result {
+	return w.b.Do(machine.Command{From: ctl, Act: machine.BootOrder{Computer: "host", Entries: entries}})
+}
+
+// operate is an act of the operator on the machine itself, beneath every belief.
+func (w *world) operate(a machine.Act) {
+	w.t.Helper()
+	if r := w.core.Do(machine.Command{From: operator, Act: a}); r.Outcome != machine.Applied {
+		w.t.Fatalf("operator %+v = %+v", a, r)
+	}
+}
+
+func text(s string) *string { return &s }

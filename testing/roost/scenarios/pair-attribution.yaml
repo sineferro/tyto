@@ -1,0 +1,34 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relays]
+machines:
+  pair: {start: {bundle: b1}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{root}/Systems", save: [{name: systems, at: /Members}], expect: {outcome: ok}}
+        - {method: GET, path: "{item}", each: {in: systems, pick: "/@odata.id"}, expect: {status: 200}}
+        - {method: GET, path: "{root}/Managers", save: [{name: managers, at: /Members}], expect: {outcome: ok}}
+        - {method: GET, path: "{item}", each: {in: managers, pick: "/@odata.id"}, expect: {status: 200}}
+        - {method: GET, path: "{root}/Chassis", save: [{name: chassis, at: /Members}], expect: {outcome: ok}}
+        - {method: GET, path: "{item}", each: {in: chassis, pick: "/@odata.id"}, expect: {status: 200}}
+        - {method: GET, path: "{root}/UpdateService/FirmwareInventory", save: [{name: images, at: /Members}],
+           expect: {outcome: ok}}
+        - {method: GET, path: "{item}", each: {in: images, pick: "/@odata.id"}, expect: {status: 200}}
+        - {method: GET, path: "{root}", expect: {status: 200}}
+        - {method: GET, path: "{root}/SessionService", expect: {status: 200}}
+        - {method: GET, path: "{root}/UpdateService", expect: {status: 200}}
+        - {method: GET, path: "{root}/Systems/Near_0/Memory", save: [{name: nearMemory, at: /Members}],
+           expect: {outcome: ok}}
+        - {method: GET, path: "{item}", each: {in: nearMemory, pick: "/@odata.id"}, expect: {status: 200}}
+        - {method: GET, path: "{root}/Systems/Near_0/Processors", save: [{name: nearProcessors, at: /Members}],
+           expect: {outcome: ok}}
+        - {method: GET, path: "{item}", each: {in: nearProcessors, pick: "/@odata.id"}, expect: {status: 200}}
+        - {method: GET, path: "{root}/Systems/Far_0/Memory", save: [{name: farMemory, at: /Members}],
+           expect: {outcome: ok}}
+        - {method: GET, path: "{item}", each: {in: farMemory, pick: "/@odata.id"}, expect: {status: 200}}
+        - {method: GET, path: "{root}/Systems/Far_0/Processors", save: [{name: farProcessors, at: /Members}],
+           expect: {outcome: ok}}
+        - {method: GET, path: "{item}", each: {in: farProcessors, pick: "/@odata.id"}, expect: {status: 200}}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/runValidity/unknown: 0}}}

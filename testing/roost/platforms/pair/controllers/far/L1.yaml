@@ -1,0 +1,5 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+capturedIn: bmc/L1
+stated:
+  - {at: "/redfish/v1/UpdateService/FirmwareInventory/Far_0#/Version", source: farfw.fw.active}

@@ -1,0 +1,446 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package capability is the behaviour a controller's data cannot say, as generic capabilities a controller set
+// switches on by name and parameterises: reset, boot-override, boot-order, mirrored-boot-order, staged-settings,
+// stored-settings, post-code, virtual-media, firmware-update and password-keeps-sessions. A set of them is the
+// controller's behaviour.
+package capability
+
+import (
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/profile"
+)
+
+// ErrConfig is a set of capabilities the capture or its parameters cannot run.
+var ErrConfig = errors.New("capability: the capture or the parameters are not ones the capabilities can run")
+
+// Context is what a set's capabilities run over: the controller, by its id, and its capture; the paths the capture
+// holds of it; the system resource it powers and the computer that stands for; the host's POST states in order and
+// its boot complete state, which post codes follow; and the BIOS attributes the tier-3 data says are enumerations,
+// with the values each takes.
+type Context struct {
+	ID               string
+	Source           controller.Recorded
+	Paths            []string
+	System, Computer string
+	Post             []string
+	Complete         string
+	Enumerations     map[string][]string
+	// Systems are the computers the system resources of the controller stand for, by their paths.
+	Systems map[string]string
+	// Hardware, Images and Ledger are what a firmware update runs over: the node's hardware, the images the tree's
+	// platform names, and the ledger of the node's updates.
+	Hardware *platform.Hardware
+	Images   []platform.ImageEntry
+	Ledger   *controller.Ledger
+	// Steps, Bundles and Bundle are what judges an update by the platform's firmware steps: the graph, every bundle of the
+	// tree by name, and the bundle the node is at. Without Steps an update is judged by nothing.
+	Steps   *platform.Steps
+	Bundles map[string]platform.Bundle
+	Bundle  string
+}
+
+// Set is the capabilities one controller set runs, built over its capture.
+type Set struct {
+	id     string
+	parts  []part
+	owners map[controller.Place]judge // the part that judges and acts on each bound property
+	staged *staged
+	stored *stored
+	post   *post
+	reset  *reset
+	update *controller.Update
+	// keepSessions leaves an account's sessions in place when its password changes.
+	keepSessions bool
+}
+
+// part is one capability as it runs: the places it writes or shows, its classes, and what it shows at a path.
+type part interface {
+	claims() []controller.Place
+	properties(out map[controller.Place]controller.WriteRule)
+	shown(path string, snap machine.Instant) []controller.Property
+}
+
+// judge is a part that judges and acts on the properties it binds.
+type judge interface {
+	check(p controller.Property) controller.Verdict
+	act(props []controller.Property, snap machine.Instant) machine.Act
+}
+
+// The bounds on what a capability reads of its capture.
+const (
+	maxBody    = 4 << 20
+	maxMembers = 256
+)
+
+// builder is how one capability, or the group of them that share a builder, is built from the capture.
+type builder struct {
+	group string
+	build func(*Set, *building, platform.Capabilities) error
+}
+
+// builders build each capability a set names, by its name, in the order the platform declares them: the boot
+// capabilities share the system's boot options, and a mirrored order reads them.
+var builders = map[string]builder{
+	"reset":               {"reset", buildReset},
+	"boot-override":       {"boot", buildBoot},
+	"boot-order":          {"boot", buildBoot},
+	"mirrored-boot-order": {"mirror", buildMirror},
+	"staged-settings":     {"staged", buildStaged},
+	"stored-settings":     {"stored", buildStored},
+	"post-code":           {"post", buildPost},
+	"virtual-media":       {"media", buildMedia},
+	// desync runs in the controller's view of the machine, not in what it shows or judges.
+	"firmware-update": {"update", buildUpdate},
+	"desync":          {"desync", func(*Set, *building, platform.Capabilities) error { return nil }},
+	// surface-life runs in the surfaces' own lives, not in what a controller shows or judges.
+	"surface-life": {"life", func(*Set, *building, platform.Capabilities) error { return nil }},
+	"password-keeps-sessions": {"keep", func(s *Set, _ *building, _ platform.Capabilities) error {
+		s.keepSessions = true
+		return nil
+	}},
+}
+
+// building is one build of a set: its context, and what more than one capability reads of the capture.
+type building struct {
+	ctx     Context
+	system  *systemBody
+	options *bootOptions
+}
+
+// systemBody is what the capabilities read of the system resource.
+type systemBody struct {
+	Boot struct {
+		Enabled     string `json:"BootSourceOverrideEnabled"`
+		Target      string `json:"BootSourceOverrideTarget"`
+		Mode        string `json:"BootSourceOverrideMode"`
+		BootOptions ref
+		BootOrder   []string
+	}
+	Bios, VirtualMedia ref
+}
+
+// New is the set of capabilities caps names, built over ctx. A capability not named does not run, and two that
+// claim one place, or one within another, are refused.
+func New(ctx Context, caps platform.Capabilities) (*Set, error) {
+	s := &Set{id: ctx.ID, owners: map[controller.Place]judge{}}
+	b := &building{ctx: ctx}
+	var built []string
+	for _, name := range caps.On() {
+		c, ok := builders[name]
+		if !ok {
+			return nil, ErrConfig
+		}
+		if slices.Contains(built, c.group) {
+			continue
+		}
+		built = append(built, c.group)
+		if err := c.build(s, b, caps); err != nil {
+			return nil, err
+		}
+	}
+	if overlapping(s.parts) {
+		return nil, ErrConfig
+	}
+	for _, p := range s.parts {
+		j, judges := p.(judge)
+		rules := map[controller.Place]controller.WriteRule{}
+		p.properties(rules)
+		for pl, r := range rules {
+			if judges && r.Class == controller.WriteBound {
+				s.owners[pl] = j
+			}
+		}
+	}
+	return s, nil
+}
+
+// overlapping says whether two parts claim one place, or one within the other, of a resource.
+func overlapping(parts []part) bool {
+	type claim struct {
+		at    controller.Place
+		owner int
+	}
+	byPath := map[string][]claim{}
+	for i, p := range parts {
+		for _, pl := range p.claims() {
+			for _, c := range byPath[pl.Path] {
+				if c.owner != i && (within(pl.Pointer, c.at.Pointer) || within(c.at.Pointer, pl.Pointer)) {
+					return true
+				}
+			}
+			byPath[pl.Path] = append(byPath[pl.Path], claim{pl, i})
+		}
+	}
+	return false
+}
+
+// within says whether pointer is at or below the pointer above.
+func within(pointer, above string) bool {
+	return pointer == above || strings.HasPrefix(pointer, above+"/")
+}
+
+// systemOf is the system resource as captured, read once; an error where the context names none or the capture
+// does not hold it whole.
+func (b *building) systemOf() (*systemBody, error) {
+	if b.system != nil {
+		return b.system, nil
+	}
+	var sys systemBody
+	if b.ctx.System == "" || b.ctx.Computer == "" || !body(b.ctx.Source, b.ctx.System, &sys) {
+		return nil, ErrConfig
+	}
+	b.system = &sys
+	return b.system, nil
+}
+
+// resolved is path with its leading {system} or {manager} replaced by the resource the capture names.
+func (b *building) resolved(path string) (string, error) {
+	if rest, ok := strings.CutPrefix(path, "{system}"); ok {
+		if _, err := b.systemOf(); err != nil {
+			return "", err
+		}
+		return b.ctx.System + rest, nil
+	}
+	if rest, ok := strings.CutPrefix(path, "{manager}"); ok {
+		m := ManagerOf(b.ctx.Source, b.ctx.System)
+		if m == "" {
+			return "", ErrConfig
+		}
+		return m + rest, nil
+	}
+	return path, nil
+}
+
+// Properties classes each property the capabilities write.
+func (s *Set) Properties() map[controller.Place]controller.WriteRule {
+	out := map[controller.Place]controller.WriteRule{}
+	for _, p := range s.parts {
+		p.properties(out)
+	}
+	return out
+}
+
+// Settings names the settings object that takes the writes of each live resource; none where writes of the live
+// resource are refused.
+func (s *Set) Settings() map[string]string {
+	if s.staged == nil || s.staged.refuse {
+		return nil
+	}
+	return map[string]string{s.staged.live: s.staged.pending}
+}
+
+// Live is the current settings resource the staged settings show from the machine; "" where they do not run.
+func (s *Set) Live() string {
+	if s.staged == nil {
+		return ""
+	}
+	return s.staged.live
+}
+
+// Writes is base, a controller's write path, with the set's: its classes under base's, its settings object, its
+// resets over the systems they act on, and, where another capability of it judges, acts or shows, the set as the
+// behaviour.
+func (s *Set) Writes(base controller.Writes) controller.Writes {
+	w := base
+	w.Properties = s.Properties()
+	maps.Copy(w.Properties, base.Properties)
+	w.Settings, w.KeepSessions, w.Update = s.Settings(), s.keepSessions, s.update
+	if s.reset != nil {
+		w.Resets, w.Systems = s, s.reset.systems
+	}
+	if slices.ContainsFunc(s.parts, func(p part) bool {
+		switch p.(type) {
+		case *stored, *reset:
+			return false
+		}
+		return true
+	}) {
+		w.Behaviour = s
+	}
+	return w
+}
+
+// Sourced are the values the capabilities run on that no capture supplied: the settings registry they stand in for,
+// each setting judged with no enumeration, the settings stored as written, and the post codes shown.
+func (s *Set) Sourced() []profile.Sourced {
+	var out []profile.Sourced
+	if s.staged != nil {
+		out = append(out, s.staged.sourced()...)
+	}
+	if s.stored != nil {
+		out = append(out, s.stored.sourced(s.id)...)
+	}
+	if s.post != nil {
+		out = append(out, s.post.sourced()...)
+	}
+	return out
+}
+
+// Act implements controller.Behaviour: the act of the capability that binds the write's properties, nil where they are
+// no one capability's.
+func (s *Set) Act(path string, props []controller.Property, snap machine.Instant) machine.Act {
+	if len(props) == 0 {
+		return nil
+	}
+	owner := s.owners[controller.Place{Path: path, Pointer: props[0].Pointer}]
+	for _, p := range props[1:] {
+		if s.owners[controller.Place{Path: path, Pointer: p.Pointer}] != owner {
+			return nil
+		}
+	}
+	if owner == nil {
+		return nil
+	}
+	return owner.act(props, snap)
+}
+
+// Check implements controller.Behaviour.
+func (s *Set) Check(path string, p controller.Property, _ machine.Instant) controller.Verdict {
+	if owner := s.owners[controller.Place{Path: path, Pointer: p.Pointer}]; owner != nil {
+		return owner.check(p)
+	}
+	return controller.Unjudged
+}
+
+// Shown implements controller.Behaviour: what every capability shows at path.
+func (s *Set) Shown(path string, _ []byte, snap machine.Instant) []controller.Property {
+	var out []controller.Property
+	for _, p := range s.parts {
+		out = append(out, p.shown(path, snap)...)
+	}
+	return out
+}
+
+// actor is a part that carries out actions.
+type actor interface {
+	action(path string, props []controller.Property) controller.Acted
+}
+
+// Action implements controller.Behaviour: the action of the first capability that takes it.
+func (s *Set) Action(path string, props []controller.Property, _ machine.Instant) controller.Acted {
+	for _, p := range s.parts {
+		if a, ok := p.(actor); ok {
+			if acted := a.action(path, props); acted.Verdict != controller.Unjudged {
+				return acted
+			}
+		}
+	}
+	return controller.Acted{}
+}
+
+// body is the captured body at path, decoded into v; false for one the capture does not hold whole.
+func body(src controller.Recorded, path string, v any) bool {
+	res, ok := src.Captured(path)
+	return ok && res.Status/100 == 2 && len(res.Body) <= maxBody && json.Unmarshal(res.Body, v) == nil
+}
+
+type ref struct {
+	ID string `json:"@odata.id"`
+}
+
+// members are the paths a captured collection lists.
+func members(src controller.Recorded, path string) ([]string, bool) {
+	var c struct{ Members []ref }
+	if !body(src, path, &c) || len(c.Members) > maxMembers {
+		return nil, false
+	}
+	out := make([]string, len(c.Members))
+	for i, m := range c.Members {
+		out[i] = m.ID
+	}
+	return out, true
+}
+
+// ManagerOf is the manager the system at system, as src holds it, names first as managing it; "" for none.
+func ManagerOf(src controller.Recorded, system string) string {
+	var sys struct {
+		Links struct{ ManagedBy []ref }
+	}
+	if !body(src, system, &sys) || len(sys.Links.ManagedBy) == 0 {
+		return ""
+	}
+	return sys.Links.ManagedBy[0].ID
+}
+
+// item is the machine's text at the region item of computer, "" for none valid.
+func item(snap machine.Instant, computer, name string) string {
+	return text(snap, machine.Region(computer, name))
+}
+
+func text(snap machine.Instant, key machine.Key) string {
+	v, ok := snap.Value(key)
+	if !ok || v.Validity != machine.Valid {
+		return ""
+	}
+	return v.Text
+}
+
+// kind is the JSON kind of a value: '"', '0', 'b', 'n', '[' or '{'.
+func kind(v []byte) byte {
+	switch c := v[0]; {
+	case c == 't' || c == 'f':
+		return 'b'
+	case c == '-' || c >= '0' && c <= '9':
+		return '0'
+	default:
+		return c
+	}
+}
+
+func quoted(s string) json.RawMessage {
+	b, _ := json.Marshal(s)
+	return b
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// single is the one string v holds, alone or as a list of one.
+func single(v json.RawMessage) (string, bool) {
+	var s string
+	if json.Unmarshal(v, &s) == nil {
+		return s, true
+	}
+	var l []string
+	if json.Unmarshal(v, &l) == nil && len(l) == 1 {
+		return l[0], true
+	}
+	return "", false
+}
+
+// unique says whether no entry of list stands in it twice.
+func unique(list []string) bool {
+	seen := map[string]bool{}
+	for _, e := range list {
+		if seen[e] {
+			return false
+		}
+		seen[e] = true
+	}
+	return true
+}
+
+// in judges a string value against the values a list takes.
+func in(v json.RawMessage, list []string) controller.Verdict {
+	var s string
+	switch {
+	case v[0] != '"' || json.Unmarshal(v, &s) != nil:
+		return controller.TypeError
+	case !slices.Contains(list, s):
+		return controller.NotInList
+	}
+	return controller.Passed
+}

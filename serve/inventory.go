@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package serve
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/internal/exit"
+	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/node"
+)
+
+// record is what a node's inventory says of it: enough for a tool under test to enrol it.
+type record struct {
+	Node     int      `json:"node"`
+	Redfish  string   `json:"redfish"`
+	User     string   `json:"user,omitempty"` // none when no account can log in
+	Password string   `json:"password,omitempty"`
+	Systems  []system `json:"systems"`
+	MACs     []nic    `json:"macs"`
+}
+
+type system struct {
+	Path   string `json:"path"`
+	Serial string `json:"serial"`
+	UUID   string `json:"uuid"`
+}
+
+// nic is one Ethernet interface's MAC, by role: the BMC's own ("bmc") or a host's ("host").
+type nic struct {
+	Role string `json:"role"`
+	Path string `json:"path"`
+	MAC  string `json:"mac"`
+}
+
+// inventory is the record of node n, the index-th.
+func inventory(n *node.Node, index int, a controller.Account) record {
+	r := record{Node: index, Redfish: n.RedfishAddr().String(), User: a.UserName, Password: a.Password,
+		Systems: []system{}, MACs: []nic{}}
+	for _, res := range n.Resources() {
+		if res.Defect != "" {
+			continue
+		}
+		f, err := rf.Fields(res.Body, "/@odata.type", "/SerialNumber", "/UUID", "/MACAddress")
+		if err != nil {
+			continue
+		}
+		typ := f["/@odata.type"].Text
+		switch {
+		case strings.HasPrefix(typ, "#ComputerSystem."):
+			r.Systems = append(r.Systems, system{Path: res.Path, Serial: f["/SerialNumber"].Text, UUID: f["/UUID"].Text})
+		case strings.HasPrefix(typ, "#EthernetInterface.") && f["/MACAddress"].Text != "":
+			role := "host"
+			if strings.HasPrefix(res.Path, "/redfish/v1/Managers/") {
+				role = "bmc"
+			} else if !strings.HasPrefix(res.Path, "/redfish/v1/Systems/") {
+				continue
+			}
+			r.MACs = append(r.MACs, nic{Role: role, Path: res.Path, MAC: f["/MACAddress"].Text})
+		}
+	}
+	return r
+}
+
+// firstAdministrator is the first account an Administrator holds, else the first account, else none.
+func firstAdministrator(as []controller.Account) controller.Account {
+	for _, a := range as {
+		if a.RoleID == "Administrator" {
+			return a
+		}
+	}
+	if len(as) == 0 {
+		return controller.Account{}
+	}
+	return as[0]
+}
+
+// writeInventory writes each node's record, in node order, to path, readable by its owner alone: written whole to a
+// file beside it, then renamed over it. A path that is there and is not a regular file of one link is refused, so the
+// records go nowhere but the file named.
+func writeInventory(path string, nodes []*node.Node, a controller.Account) error {
+	refused := exit.Usagef("--inventory names no regular file it can write")
+	records := make([]record, len(nodes))
+	for i, n := range nodes {
+		records[i] = inventory(n, i+1, a)
+	}
+	b, err := json.MarshalIndent(records, "", "  ") //nolint:gosec // the record is for logging in: its file is 0600
+	if err != nil {
+		return err
+	}
+	if fi, err := os.Lstat(path); err == nil {
+		if st, ok := fi.Sys().(*syscall.Stat_t); !fi.Mode().IsRegular() || !ok || st.Nlink != 1 {
+			return refused
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return refused
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return refused
+	}
+	_, err = f.Write(append(b, '\n'))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return refused
+	}
+	return nil
+}

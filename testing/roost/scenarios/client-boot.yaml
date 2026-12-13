@@ -1,0 +1,29 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset, boot-override]
+roles: [system]
+steps:
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", setBootOverride, Once, Pxe], expect: {exit: 0}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}"],
+       expect: {exit: 0, at: {/Boot/BootSourceOverrideEnabled: Once, /Boot/BootSourceOverrideTarget: Pxe}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", setBootOverride, Disabled, None],
+       expect: {exit: 0}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}"],
+       expect: {exit: 0, at: {/Boot/BootSourceOverrideEnabled: Disabled}}}}
+  - {client: {name: redfishtool, auth: basic, args: [raw, PATCH, "{system}"],
+       data: {Boot: {BootSourceOverrideEnabled: Once, BootSourceOverrideTarget: UefiShell}}, expect: {exit: nonzero, status: 400}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}"],
+       expect: {exit: 0, at: {/Boot/BootSourceOverrideEnabled: Disabled}}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", save: [{name: stale, header: ETag}]}
+        - {method: PATCH, path: "{system}", match: true,
+           body: {Boot: {BootSourceOverrideEnabled: Once, BootSourceOverrideTarget: Hdd}}, expect: {outcome: ok}}
+        - {method: PATCH, path: "{system}", match: "{system}",
+           body: {Boot: {BootSourceOverrideEnabled: Once, BootSourceOverrideTarget: Pxe}}, expect: {status: 412}}
+        - {method: GET, path: "{system}", expect: {at: {/Boot/BootSourceOverrideEnabled: Once, /Boot/BootSourceOverrideTarget: Hdd}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", setBootOverride, Once, Pxe], expect: {exit: 0}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", reset, ForceRestart], expect: {exit: 0}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/Boot/BootSourceOverrideEnabled: Disabled}}, polls: 60,
+         every: 1s}

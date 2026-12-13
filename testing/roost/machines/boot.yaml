@@ -1,0 +1,105 @@
+# Boot override, a boot order, the same order mirrored in an OEM resource, and a reset that allows fewer types than
+# DMTF lists. Every value is synthetic.
+apiVersion: tyto/v1
+kind: Machine
+family: plain
+platformId: boot
+platform: boot
+styles:
+  bmc:
+    etag: {digits: 16, quoted: true}
+    contentType: application/json
+    headers:
+      - [Content-Type, "${type}"]
+      - [Content-Length, "${length}"]
+      - [ETag, "${etag}"]
+      - [Allow, "${allow}"]
+      - [OData-Version, "4.0"]
+      - [Date, "${date}"]
+errors:
+  empty: {headers: [[Content-Length, "${length}"], [Date, "${date}"]]}
+answers:
+  missing: [{under: "", form: empty}]
+resources:
+  - path: /redfish/v1
+    style: bmc
+    allow: GET
+    build: ServiceRoot
+    version: v1_22_0
+    body:
+      Id: RootService
+      Name: Root Service
+      Systems: {"@odata.id": /redfish/v1/Systems}
+      AccountService: {"@odata.id": /redfish/v1/AccountService}
+      Links: {Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish/v1/SessionService/Sessions
+    style: bmc
+    allow: GET, POST
+    collection: {type: SessionCollection, name: Sessions}
+  - path: /redfish/v1/AccountService
+    style: bmc
+    allow: GET
+    build: AccountService
+    version: v1_17_0
+    body:
+      Name: Account Service
+      MinPasswordLength: 8
+      MaxPasswordLength: 20
+      AccountLockoutThreshold: 3
+      AccountLockoutDuration: 30
+      AccountLockoutCounterResetAfter: 30
+      Accounts: {"@odata.id": /redfish/v1/AccountService/Accounts}
+  - path: /redfish/v1/AccountService/Accounts
+    style: bmc
+    allow: GET, POST
+    collection: {type: ManagerAccountCollection, name: Accounts, members: []}
+  - path: /redfish/v1/Systems
+    style: bmc
+    allow: GET
+    collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/1]}
+  - path: /redfish/v1/Systems/1
+    style: bmc
+    allow: GET, PATCH
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: System
+      PowerState: "On"
+      Boot:
+        BootSourceOverrideEnabled: Disabled
+        BootSourceOverrideMode: UEFI
+        BootSourceOverrideTarget: None
+        BootSourceOverrideTarget@Redfish.AllowableValues: [None, Pxe, Hdd, BiosSetup, UefiBootNext]
+        BootOptions: {"@odata.id": /redfish/v1/Systems/1/BootOptions}
+        BootNext: null
+        BootOrder: [Boot000A, Boot000B]
+      Actions:
+        "#ComputerSystem.Reset":
+          target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset
+          ResetType@Redfish.AllowableValues: ["On", ForceOff, ForceRestart]
+      Oem: {Synthetic: {BootOrder: {"@odata.id": /redfish/v1/Systems/1/Oem/Synthetic/BootOrder}}}
+  - path: /redfish/v1/Systems/1/BootOptions
+    style: bmc
+    allow: GET
+    collection:
+      type: BootOptionCollection
+      name: Boot Options
+      members: [/redfish/v1/Systems/1/BootOptions/Boot000A, /redfish/v1/Systems/1/BootOptions/Boot000B]
+  - path: /redfish/v1/Systems/1/BootOptions/Boot000A
+    style: bmc
+    allow: GET, PATCH
+    build: BootOption
+    version: v1_0_5
+    body: {Name: Boot Option, BootOptionReference: Boot000A, DisplayName: Device 1, BootOptionEnabled: true}
+  - path: /redfish/v1/Systems/1/BootOptions/Boot000B
+    style: bmc
+    allow: GET, PATCH
+    build: BootOption
+    version: v1_0_5
+    body: {Name: Boot Option, BootOptionReference: Boot000B, DisplayName: Device 2, BootOptionEnabled: true}
+  - path: /redfish/v1/Systems/1/Oem/Synthetic/BootOrder
+    style: bmc
+    allow: GET, PATCH
+    build: SyntheticBootOrder
+    version: v1_0_0
+    body: {Name: Boot Order, Mode: UEFI, Order: [Device 1, Device 2]}

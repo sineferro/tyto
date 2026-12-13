@@ -1,0 +1,17 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset, virtual-media]
+roles: [manager]
+with: {iso: "http://media.example.net/os/disk1.iso"}
+machines:
+  media: {start: {bundle: b1}}
+  pair: {start: {bundle: b1}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: /redfish/v1/Systems}, expect: {at: {"/Members@odata.count": 1}}}}
+steps:
+  - {client: {name: bmclib, auth: basic, args: [media, set, CD], data: {url: "{iso}"}, expect: {exit: nonzero, status: 400}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{manager}/VirtualMedia", save: [{name: slot, at: /Members/0/@odata.id}]}
+        - {method: GET, path: "{$slot}", expect: {at: {/Inserted: false}}}

@@ -1,0 +1,7 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+capturedIn: bmc/L1
+capabilities:
+  stored-settings: {resources: [/redfish/v1/Systems/Near_0/Memory/Dimm_0]}
+stated:
+  - {at: "/redfish/v1/UpdateService/FirmwareInventory/Near_0#/Version", source: nearfw.fw.active}

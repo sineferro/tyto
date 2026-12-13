@@ -1,0 +1,10 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+captures: [{machine: stored}]
+capabilities:
+  reset: {}
+  stored-settings:
+    resources: [/redfish/v1/Managers/1/NetworkProtocol]
+    pointers: [{pointer: /DateTimeLocalOffset, kind: string}]
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}

@@ -1,0 +1,93 @@
+# Virtual media: two slots that take an image and give it back. Every value is synthetic.
+apiVersion: tyto/v1
+kind: Machine
+family: plain
+platformId: media
+platform: media
+styles:
+  bmc:
+    etag: {digits: 16, quoted: true}
+    contentType: application/json
+    headers:
+      - [Content-Type, "${type}"]
+      - [Content-Length, "${length}"]
+      - [ETag, "${etag}"]
+      - [Allow, "${allow}"]
+      - [OData-Version, "4.0"]
+      - [Date, "${date}"]
+errors:
+  empty: {headers: [[Content-Length, "${length}"], [Date, "${date}"]]}
+answers:
+  missing: [{under: "", form: empty}]
+resources:
+  - path: /redfish/v1
+    style: bmc
+    allow: GET
+    build: ServiceRoot
+    version: v1_22_0
+    body:
+      Id: RootService
+      Name: Root Service
+      Systems: {"@odata.id": /redfish/v1/Systems}
+      Managers: {"@odata.id": /redfish/v1/Managers}
+      Links: {Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish/v1/SessionService/Sessions
+    style: bmc
+    allow: GET, POST
+    collection: {type: SessionCollection, name: Sessions}
+  - path: /redfish/v1/Systems
+    style: bmc
+    allow: GET
+    collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/1]}
+  - path: /redfish/v1/Systems/1
+    style: bmc
+    allow: GET
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: System
+      PowerState: "On"
+      Actions: {"#ComputerSystem.Reset": {target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset}}
+  - path: /redfish/v1/Managers
+    style: bmc
+    allow: GET
+    collection: {type: ManagerCollection, name: Managers, members: [/redfish/v1/Managers/1]}
+  - path: /redfish/v1/Managers/1
+    style: bmc
+    allow: GET
+    build: Manager
+    version: v1_25_0
+    body: {Name: Manager, VirtualMedia: {"@odata.id": /redfish/v1/Managers/1/VirtualMedia}}
+  - path: /redfish/v1/Managers/1/VirtualMedia
+    style: bmc
+    allow: GET
+    collection:
+      type: VirtualMediaCollection
+      name: Virtual Media
+      members: [/redfish/v1/Managers/1/VirtualMedia/Slot1, /redfish/v1/Managers/1/VirtualMedia/Slot2]
+  - path: /redfish/v1/Managers/1/VirtualMedia/Slot1
+    style: bmc
+    allow: GET, PATCH
+    build: VirtualMedia
+    version: v1_7_0
+    body:
+      Name: Slot 1
+      MediaTypes: [CD, USBStick]
+      Inserted: false
+      Image: null
+      Actions:
+        "#VirtualMedia.InsertMedia": {target: /redfish/v1/Managers/1/VirtualMedia/Slot1/Actions/VirtualMedia.InsertMedia}
+        "#VirtualMedia.EjectMedia": {target: /redfish/v1/Managers/1/VirtualMedia/Slot1/Actions/VirtualMedia.EjectMedia}
+  - path: /redfish/v1/Managers/1/VirtualMedia/Slot2
+    style: bmc
+    allow: GET, PATCH
+    build: VirtualMedia
+    version: v1_7_0
+    body:
+      Name: Slot 2
+      MediaTypes: [CD, USBStick]
+      Inserted: false
+      Image: null
+      Actions:
+        "#VirtualMedia.InsertMedia": {target: /redfish/v1/Managers/1/VirtualMedia/Slot2/Actions/VirtualMedia.InsertMedia}
+        "#VirtualMedia.EjectMedia": {target: /redfish/v1/Managers/1/VirtualMedia/Slot2/Actions/VirtualMedia.EjectMedia}

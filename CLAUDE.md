@@ -1,0 +1,187 @@
+# tyto
+
+tyto is a hardware-out-of-the-loop (HOOTL) kit for out-of-band management and the machines behind it. The Redfish API is its
+first and deepest surface. It is vendor- and workflow-agnostic: what makes one machine differ from another is data,
+held in roosts (repositories of families, sanitizer rule files, platform trees, machines, scenarios and captures),
+never code in tyto. Module `github.com/sineferro/tyto`, Go 1.27, unix only (Linux, macOS, the BSDs). Windows is out of
+scope and settled: no Windows code paths, shims, CI, install notes or review findings.
+
+Read `docs/concepts.md` first, then the package comment of the package you are changing. `CONTRIBUTING.md` is the human
+version of the rules below. Rules for this machine alone, if any, are in `CLAUDE.local.md` (git-ignored); read it too
+when it exists.
+
+## Raw data (hard rules)
+
+A BMC capture, a recorded trace, an identity map and a sanitizer key hold real names, addresses, serials and secrets.
+
+- Never read, list, grep, copy, upload or commit raw data. Raw data is:
+  - anything under a `captures/raw/` directory: a roost's, or one a run made at a work tree's root;
+  - any directory holding an `UNSANITIZED` marker file;
+  - any other git-ignored path: `--out`, `--emit-map` and `--trace-out` accept any ignored path;
+  - an identity map (`--emit-map` output) and a sanitizer key file;
+  - an accounts file (`local/` is git-ignored for it);
+  - any further path `CLAUDE.local.md` names.
+- A sanitized capture is not yet safe: it is safe once its report has been read and `tyto capture verify` exits 0.
+  Captures live in a roost, never in tyto. A code owner approves any change under `testing/testdata/` (`CODEOWNERS`).
+- `testing/testdata/` holds only vendored public mockups (`dmtf/`).
+  Fixtures the tests build from a seed are never committed.
+- Errors, logs, test failures and reports describe a possible leak by location, class, length and shape, never by
+  its value.
+- Nothing in tyto names a real vendor's product, a real site, a real unit or a client tool that is not public. Tests
+  ask the machine under test for its values instead of writing a vendor's literals.
+- Agents push or change a remote only when the user asks.
+
+## Verify by exit code
+
+Judge every check by its exit code under `set -euo pipefail`. Never grep output for "PASS" or "ok".
+
+```
+test -z "$(gofmt -l .)"
+go vet ./... && go vet -tags testhooks ./...
+make lint spdx
+go test -tags testhooks -count=1 $PKGS && go test -count=1 $PKGS     # untagged too: the release build's own tests
+go test -tags testhooks -race -count=1 $PKGS
+make gate GATES=testing/gates/<file>.txt                               # a gates file; several, space-separated, share one run
+make gate ROOST=<dir> GATES=<file>                                     # only its case lines, on another roost's scenarios
+go test -count=1 ./internal/dev/gatecheck                              # after changing any gates file
+scripts/release-mutants.sh                                             # after changing a !testhooks file or RELEASEALSO
+```
+
+Plain ASCII in the files a change touches, checked so that a grep that cannot run does not pass:
+
+```
+pat=('*.go' '*.md' '*.yaml' '*.txt' '*.sh' Makefile)
+files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -o --exclude-standard -- "${pat[@]}")
+[ -z "$files" ] || { rc=0; LC_ALL=C grep -nP '[^\x00-\x7F]' $files || rc=$?; test $rc -eq 1; }
+```
+
+- A gates file has two kinds of line. A package line, `NAME ./pkg [./pkg...]: T-X-001, T-X-003..006`, names a suite's Go
+  cases and the packages they run in. A case line, `NAME T-X-007: scenario [scenario...]`, names one case that the
+  scenarios carry, by their names in the test roost. An id has one carrier, never both. `make gate` runs the suites, and
+  the scenarios the case lines name on the test roost, and judges each file against both; it runs `tools.txt` by
+  default. CI's unit workflow judges `tools.txt`, `replay.txt`, `model.txt` and `proxy.txt` with one `make gate
+  FROM=<file>`, which takes the Go cases from the uncached tagged pass of `make test COUNT=1 JSONDIR=<dir>`
+  (`<dir>/test-hooks.json`) instead of running them again. `make gate ROOST=<dir>` runs only the case lines, on that
+  roost's scenarios of those names: a case whose scenarios the roost lacks is pending, which does not fail it, and a
+  failing one fails. A scenario of the test roost that no case line of the CI files names fails `go test
+  ./internal/dev/gatecheck`.
+- `$PKGS` is each changed package `$t` (its import path) and every package that depends on it, directly or not, tests
+  included:
+
+  ```
+  { echo $t; go list -test -f '{{if .ForTest}}{{.ForTest}}{{else}}{{.ImportPath}}{{end}} {{join .Deps " "}}' ./... |
+    awk -v p=$t '{for(i=2;i<=NF;i++) if($i==p){print $1;break}}'; } | grep -v '\.test$' | sort -u
+  ```
+
+- `make check` (lint, spdx, test, race over the whole tree) runs before a merge, not on every change. CI checks lint and
+  the short tests on every push; the full tests (the untagged pass, `make test-release`, runs only the tests the tag
+  leaves out and those `RELEASEALSO` names), the gates (judged from the full tests' tagged pass), the race run (two
+  parallel jobs, `make race PART=k/2`, only the packages whose test binaries start goroutines and those `RACEALSO`
+  names) and the build (a job per target, building and checking the release binary; the amd64 job of each system but
+  linux also runs `make cross CROSS_OS=<os> CROSSVET=testhooks`) run on every push to `main`, and by hand on a branch
+  before it merges. A release from the releases page re-runs none: its commit must be on `main` and have passed them
+  all. It calls the build with its version stamp and ships the seven binaries with an SBOM and an attestation each.
+- A file only the release build compiles (`!testhooks`) is pinned by the untagged pass alone. `scripts/release-mutants.sh`
+  breaks each such file in a copy of the tree and fails unless `make test-release` catches every break: run it when a
+  `!testhooks` file or `RELEASEALSO` changes, and give a new release file a mutant there.
+- Fuzz only the targets whose code changed: `go test -tags testhooks -run '^$' -fuzz '^FuzzX$' <pkg>`. `make fuzz` runs
+  every target and is for milestones. Seeds always run as ordinary tests.
+- A flaky test is a bug. Fix it, and prove the fix with `-count=500` on that test alone (`-run`).
+- Report exit codes, not "green". Whoever merges reruns the checks.
+
+## Code standards
+
+- Tight code: no slop, no API without a caller, no knob nothing sets.
+- Standard library first, then the de facto library for the job: Cobra (only in `internal/cli`), `log/slog`, `os.Root`,
+  `go.yaml.in/yaml/v3` through `internal/yamlread`. Custom code needs a stated reason, as `internal/wire` has:
+  `net/http` canonicalises headers and hides the bytes tyto must record and replay. Avoiding a dependency is not a
+  reason.
+- The release binary links only the modules in `scripts/release-modules.txt`; `release_test.go` enforces it.
+- No wall clock and no `math/rand` in logic. Time comes through the `clock` package. In tests use `clock.Driven` for
+  anything that takes a clock, and `testing/synctest` only to bound a timer that cannot be injected.
+- Vendor-neutral core: a difference between machines is a difference in roost data. New behaviour arrives only as a
+  capability named for what it does, switched on and parameterised from config, proved on an artificial machine in
+  the test roost (`testing/roost/`). Never a branch on a vendor, product or firmware level.
+- New inputs are tyto's own formats. `docs/concepts.md` names the outside forms tyto still reads.
+- Comments:
+  - Doc comments state an exported item's contract: what it does, what it promises, what it hides.
+  - Other comments say why, for choices a reader would not guess.
+  - Never narrate how the code works.
+- Errors: package sentinels in fixed words, matched with `errors.Is`, never quoting input. Exit codes come from
+  `internal/exit`: 0 to 5 shared by every command, 6 to 9 left to a program a command runs, and a tool's own from 10 up,
+  defined beside the code that stops with them and listed in the command's help.
+- Plain ASCII in code, comments and docs (no em dashes, curly quotes or arrows) unless the character is test data.
+  Lines at most 130 columns (`lll`, tab width 4). Every `.go` file starts with `// SPDX-License-Identifier: BSD-3-Clause`.
+
+## Test standards
+
+- Tests first: write the cases, see them fail, then implement.
+- Every behaviour has a test that fails when it breaks: a positive one, a negative one, or both where each catches
+  something the other misses. No near-duplicates.
+- No test passes on a stub's zero values.
+- No tautological test: a test pins behaviour a reader or client relies on, not the code's shape or incidental values.
+- A gate case is a subtest named by its case id, `t.Run("T-CAP-042", ...)`, or a case line naming the scenarios that
+  carry it, and is listed in a `testing/gates/` file. Case ids appear only there and in pull request descriptions. A new
+  case takes the next free number in its suite.
+- A case whose fixture is missing is written anyway and reports pending (a skip whose message starts `PENDING`); it is
+  never silently skipped.
+- Tests run with `-tags testhooks`. Hooks never reach the release build.
+- Test helpers never take names the implementation would naturally use (`session`, `usage`); prefer `login`,
+  `wantUsage`. Tests share the package.
+- Wait on events, never on time. Advancing a driven clock before the code under test reaches its wait point is the
+  classic flake: wait with `Driven.BlockUntil` for the timer to be armed, then advance. Add a hook where no event exists.
+- Parsers, decoders, encoders and guards have native fuzz targets (`testing.F`) seeded from their table cases.
+  Findings stay as seeds under `testdata/fuzz/`.
+
+## Malformed input
+
+The threat model: a BMC malfunctions; it is not an adversary. A roost is trusted: its author is the site that runs it.
+Defend against what a broken BMC does: huge or endless bodies, malformed JSON, odd headers, hangs. Crafted input aimed
+at the sanitizer (tokens shaped like its markers, input built to defeat its recall, CPU traps) is out of scope. The
+hard line: no real secret leaks from realistic BMC output. A review looks for that, and for a broken BMC hanging or
+exhausting a run.
+
+- Errors and logs never quote input bytes; they use a fixed vocabulary, locations and counts.
+- Stream bodies under a size cap. Bound every input per item, per link and in total, by count and by bytes: a count
+  cap alone once let a chain of large links exhaust memory.
+- One bounded parse path per kind of input: hand-written YAML through `internal/yamlread`, bodies through the strict
+  JSON decoder. A second, unbounded decode path, snapshots included, is a hole.
+- Logout and cleanup run on every exit path, panics included (deferred).
+- A run removes only what it made itself, never a parent it found missing. Raw output is never served and never
+  loses its marker except by a clean sanitize, or for a stamped trace output, a clean `record verify`.
+- Fixture builders apply exactly the rules the tool applies, or the fixtures lie.
+- For a memory finding, measure peak RSS before and after the fix.
+
+## Commits
+
+- tyto is self-contained. Code, comments, docs, file names and commit messages never cite documents outside this
+  repository, decision numbers, requirement ids, planning phases or PR numbers. Case ids are the one exception, as
+  subtest names and in gates files, and a pull request description may list them. Write the reason itself, in tyto's
+  own terms.
+- Stage explicit paths. Never `git add -A`, `git add .` or `commit -a`.
+- One change per commit, its message saying what changed and why.
+
+## Working with agents
+
+- An agent works in its own scratch copy, never in this repository. Raw output can sit at any git-ignored path
+  (`--out`, `--emit-map` and `--trace-out` accept any), so the copy leaves out every ignored path, not a list. The
+  patterns are anchored, or an ignored `local/` would also drop `testing/local/`:
+  `rsync -a --exclude-from=<(git -C <this repo> ls-files -oi --exclude-standard --directory |`
+  `sed 's|^|/|') <this repo>/ <scratch>/tyto/`, plus an `--exclude` for each path `CLAUDE.local.md` names. Never
+  `git archive`.
+- In a copy, never run `git checkout`, `switch`, `stash`, `reset`, `restore`, `clean` or `rebase`: an older revision
+  can bring back files the copy left out. Read old versions with `git show <rev>:<path>`. Branch with
+  `git branch <name> && git symbolic-ref HEAD refs/heads/<name>`, which starts the branch at the copy's HEAD.
+- Searches name their paths (`git ls-files -- capture internal node ...`, explicit package directories). Never a
+  whole-tree `grep -r` or `git grep` that relies on an exclusion.
+- Stop only the processes you started, by PID. Never `pkill` or `killall`.
+- Never run `cd` into this repository from a backgrounded command, and leave no files in it.
+- Brief an agent fully: it knows only its prompt. Give it these rules, the scratch directory, the copy recipe, the
+  packages it owns and the checks it must pass. Tell it Windows is out of scope.
+- Two agents never edit the same file at once. `node` and `sanitize` are each one test binary: run their tests one at
+  a time.
+- Never trust an agent's "green": rerun its checks by exit code.
+- Depth scales with the change: a trivial change (Makefile, wrapping, doc tweak) needs only the checks; contained
+  logic needs tests first and one review; a new tool, parser, anything guarding raw data, and concurrency get tests
+  first, a proof that they can pass, a mutation pass, fuzz targets and an adversarial review before and after the
+  implementation.

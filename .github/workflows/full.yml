@@ -1,0 +1,35 @@
+name: full tests
+# The full suite on a pull request carrying the full-ci label, rerun on each push while it does. Branch protection
+# requires the "full suite" job alone: it fails unless the label is on and every run passed, because a job its
+# condition skips would count as passed.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+permissions:
+  contents: read
+concurrency:
+  group: full-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  unit:
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci')
+    uses: ./.github/workflows/unit.yml
+  race:
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci')
+    uses: ./.github/workflows/race.yml
+  build:
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci')
+    uses: ./.github/workflows/build.yml
+  verdict:
+    name: full suite
+    needs: [unit, race, build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: judge
+        env:
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          RESULTS: ${{ needs.unit.result }} ${{ needs.race.result }} ${{ needs.build.result }}
+        run: |
+          if [ "$LABELLED" != true ]; then echo 'add the full-ci label to run the full suite'; exit 1; fi
+          for r in $RESULTS; do [ "$r" = success ] || { echo "a run ended $r"; exit 1; }; done

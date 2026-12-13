@@ -1,0 +1,6 @@
+go test fuzz v1
+string("0")
+string("0")
+string("fw-0-AAA-0.000000000000000000000000000000000000000000000000000000000000000.img")
+string("0")
+string("0")

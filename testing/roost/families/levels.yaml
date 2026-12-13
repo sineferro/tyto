@@ -1,0 +1,63 @@
+apiVersion: tyto/v1
+kind: Family
+baseline: dmtf
+fingerprint:
+  controllers:
+    bmc: {etag: 16, charset: true, pragma: false}
+roles:
+  system: /redfish/v1/Systems/Self
+  chassis: /redfish/v1/Chassis/Self
+  image: /redfish/v1/UpdateService/FirmwareInventory/Active
+key:
+  image:
+    role: image
+    pointer: /Version
+    pattern: '^IMG-(?P<line>[A-Z]+)-(?P<channel>[A-Z]{3})-(?P<version>L[0-9]+)\.bin$'
+  model: {role: system, pointer: /Model}
+  board: {role: chassis, pointer: /Model}
+defaults:
+  bodies:
+    etag: {value: {digits: 16}, from: manual}
+  errors:
+    notFound: {value: page, from: manual}
+    members: {ManagerCollection: {value: page, from: manual}}
+    page: {value: "<html>no such page</html>\n", from: manual}
+    envelope: {value: wrapped, from: manual}
+    code: {value: Base.1.1., from: manual}
+    messageId: {value: Base.1.1., from: manual}
+images:
+  - line: ALPHA
+    channel: STD
+    version: L1
+    profile:
+      errors:
+        members: {ManagerCollection: {value: empty, from: manual}}
+  - line: ALPHA
+    channel: STD
+    version: L2
+    profile:
+      errors:
+        notFound: {value: empty, from: manual}
+        members: {ManagerCollection: {value: empty, from: manual}}
+        code: {value: Base.1.2., from: manual}
+      bodies:
+        etag: {value: {digits: 16, withoutDateTime: true}, from: manual}
+  - line: ALPHA
+    channel: OEM
+    version: L1
+    profile:
+      errors:
+        notFound: {value: redfish, from: manual}
+  - line: BETA
+    channel: STD
+    version: L1
+    profile:
+      errors:
+        members: {ManagerCollection: {value: redfish, from: manual}}
+        code: {value: Base.1.1.0., from: manual}
+  - line: ALPHA
+    channel: STD
+    version: L10
+    profile:
+      errors:
+        notFound: {value: redfish, from: manual}

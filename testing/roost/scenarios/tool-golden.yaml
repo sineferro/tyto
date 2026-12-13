@@ -1,0 +1,11 @@
+apiVersion: tyto/v1
+kind: Scenario
+roles: [system]
+# Machines differ in what a system prints; only the relay machine of this roost has metric-report, which pins one output.
+needs: [metric-report]
+steps:
+  - client:
+      tool: probe-text
+      auth: basic
+      args: [get, "{system}"]
+      expect: {exit: 0, golden: system-text}

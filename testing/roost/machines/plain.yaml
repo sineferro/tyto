@@ -1,0 +1,95 @@
+# The core: one BMC with a system, a chassis and a manager, sessions, the query and not-found answers, a failure,
+# and reset alone. Every value is synthetic.
+apiVersion: tyto/v1
+kind: Machine
+family: plain
+platformId: plain
+identity:
+  - {class: serial, value: PLAIN-SYS-0001}
+styles:
+  bmc:
+    etag: {digits: 16, quoted: true}
+    contentType: application/json
+    headers:
+      - [Content-Type, "${type}"]
+      - [Content-Length, "${length}"]
+      - [ETag, "${etag}"]
+      - [Allow, "${allow}"]
+      - [OData-Version, "4.0"]
+      - [Date, "${date}"]
+errors:
+  error:
+    contentType: application/json
+    headers: [[Content-Type, "${type}"], [Content-Length, "${length}"], [OData-Version, "4.0"], [Date, "${date}"]]
+  empty:
+    headers: [[Content-Length, "${length}"], [Date, "${date}"]]
+errorCodes: {code: Base.1.4.0., messageId: Base.1.4., message: The request failed.}
+answers:
+  unauthorized: {status: 401, form: error, error: {code: GeneralError, messageId: ResourceAtUriUnauthorized, args: ["${path}", Unauthorized]}}
+  missing: [{under: "", form: empty}]
+  select: ["@odata.id", "@odata.type"]
+  top: {status: 501, form: error, error: {code: GeneralError, messageId: QueryNotSupportedOnResource, args: ["${path}"]}}
+  expand: true
+failures:
+  - {path: /redfish/v1/Systems/1/LogServices, status: 500, form: error, error: {code: GeneralError, messageId: InternalError}}
+resources:
+  - path: /redfish/v1
+    style: bmc
+    allow: GET
+    build: ServiceRoot
+    version: v1_22_0
+    body:
+      Id: RootService
+      Name: Root Service
+      RedfishVersion: "1.15.0"
+      Systems: {"@odata.id": /redfish/v1/Systems}
+      Chassis: {"@odata.id": /redfish/v1/Chassis}
+      Managers: {"@odata.id": /redfish/v1/Managers}
+      SessionService: {"@odata.id": /redfish/v1/SessionService}
+      Links: {Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish/v1/Systems
+    style: bmc
+    allow: GET
+    collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/1]}
+  - path: /redfish/v1/Systems/1
+    style: bmc
+    allow: GET, PATCH
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: System
+      SerialNumber: PLAIN-SYS-0001
+      PowerState: "On"
+      LogServices: {"@odata.id": /redfish/v1/Systems/1/LogServices}
+      Links: {Chassis: [{"@odata.id": /redfish/v1/Chassis/1}], ManagedBy: [{"@odata.id": /redfish/v1/Managers/1}]}
+      Actions: {"#ComputerSystem.Reset": {target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset}}
+  - path: /redfish/v1/Chassis
+    style: bmc
+    allow: GET
+    collection: {type: ChassisCollection, name: Chassis, members: [/redfish/v1/Chassis/1]}
+  - path: /redfish/v1/Chassis/1
+    style: bmc
+    allow: GET
+    build: Chassis
+    version: v1_29_0
+    body: {Name: Chassis, ChassisType: RackMount, PowerState: "On"}
+  - path: /redfish/v1/Managers
+    style: bmc
+    allow: GET
+    collection: {type: ManagerCollection, name: Managers, members: [/redfish/v1/Managers/1]}
+  - path: /redfish/v1/Managers/1
+    style: bmc
+    allow: GET
+    build: Manager
+    version: v1_25_0
+    body: {Name: Manager, ManagerType: BMC, FirmwareVersion: "1.0"}
+  - path: /redfish/v1/SessionService
+    style: bmc
+    allow: GET
+    build: SessionService
+    version: v1_2_0
+    body: {Name: Sessions, ServiceEnabled: true, Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish/v1/SessionService/Sessions
+    style: bmc
+    allow: GET, POST
+    collection: {type: SessionCollection, name: Sessions}

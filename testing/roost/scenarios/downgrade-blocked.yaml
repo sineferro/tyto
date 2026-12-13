@@ -1,0 +1,12 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [firmware-update, firmware-steps]
+roles: [system]
+start: {bundle: b2}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: POST, path: /redfish/v1/UpdateService/update, body: tyto-synthetic-image-down, expect: {status: 409}}
+        - {method: POST, path: /redfish/v1/UpdateService/update, body: tyto-synthetic-image-up, expect: {status: 202}}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/updates/refused: 1}}}

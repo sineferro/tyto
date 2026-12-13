@@ -1,0 +1,53 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset]
+roles: [system]
+with: {user: provisioned-r, password: pw-made-4567, role: ReadOnly, short: short}
+machines:
+  levels: {start: {bundle: b1}}
+  media: {start: {bundle: b1}}
+  pair: {start: {bundle: b1}}
+  uplevels: {start: {bundle: b1}}
+  stepped: {start: {bundle: b1}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{root}/AccountService/Accounts"}, expect: {outcome: ok}}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{root}/AccountService", save: [{name: accounts, at: /Accounts/@odata.id}]}
+        - {method: GET, path: "{$accounts}"}
+        - {method: POST, path: "{$accounts}", body: {UserName: "{user}", Password: "{password}", RoleId: "{role}",
+           Enabled: true}, save: [{name: made, header: Location}], expect: {status: 201}}
+        - {method: POST, path: "{$accounts}", body: {UserName: other-r, Password: "{short}", RoleId: "{role}",
+           Enabled: true}, expect: {outcome: refused, excludes: ["{short}"]}}
+  - session:
+      login: {user: "{user}", password: "{password}"}
+      requests:
+        - {method: GET, path: "{system}"}
+        - {method: PATCH, path: "{system}", match: true,
+           body: {Boot: {BootSourceOverrideEnabled: Once, BootSourceOverrideMode: UEFI, BootSourceOverrideTarget: Pxe}},
+           expect: {status: 403}}
+  - session:
+      login: admin
+      requests:
+        - {method: POST, path: "{root}/SessionService/Sessions", body: {UserName: "{user}", Password: wrong-1},
+           expect: {outcome: refused}}
+        - {method: POST, path: "{root}/SessionService/Sessions", body: {UserName: "{user}", Password: wrong-2},
+           expect: {outcome: refused}}
+        - {method: POST, path: "{root}/SessionService/Sessions", body: {UserName: "{user}", Password: wrong-3},
+           expect: {status: 401}, save: [{name: wrong, answer: true}]}
+        - {method: POST, path: "{root}/SessionService/Sessions", body: {UserName: "{user}", Password: "{password}"},
+           expect: {status: 401, at: {"": {same: wrong}}}}
+  - operator: {act: clock-advance, body: {by: 31s}}
+  - session:
+      login: {user: "{user}", password: "{password}"}
+      requests:
+        - {method: GET, path: "{system}"}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{$made}", expect: {at: {/UserName: "{user}", /RoleId: "{role}"}}}
+        - {method: DELETE, path: "{$made}", expect: {outcome: ok}}
+        - {method: POST, path: "{root}/SessionService/Sessions", body: {UserName: "{user}", Password: "{password}"},
+           expect: {status: 401, at: {"": {same: wrong}}}}

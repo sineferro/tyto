@@ -1,0 +1,38 @@
+# Only the stored machine runs this: no other machine of the roost has a stored setting that starts at the offset below.
+# The pair machine needs a start to be judged, and is then not applicable.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [stored-settings]
+roles: [manager]
+with: {controller: bmc}
+machines:
+  pair: {start: {bundle: b1}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{manager}"}, expect: {at: {/DateTimeLocalOffset: "+00:00"}}}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{manager}"}
+        - {method: PATCH, path: "{manager}", match: true, body: {DateTimeLocalOffset: "+01:00"}, expect: {outcome: ok}}
+  - operator: {act: controller-lockdown, body: {controller: "{controller}"}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{manager}"}
+        - {method: PATCH, path: "{manager}", match: true, body: {DateTimeLocalOffset: "+02:00"}, expect: {status: 403}}
+  - operator: {act: controller-unlock, body: {controller: "{controller}"}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{manager}"}
+        - {method: PATCH, path: "{manager}", match: true, body: {DateTimeLocalOffset: "+03:00"}, expect: {outcome: ok}}
+        - {method: GET, path: "{manager}", expect: {at: {/DateTimeLocalOffset: "+03:00"}}}
+  - operator: {act: controller-lockdown, body: {controller: "{controller}"}}
+  - operator: {act: controller-factory-default, body: {controller: "{controller}"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{manager}", expect: {at: {/DateTimeLocalOffset: "+00:00"}}}
+        - {method: PATCH, path: "{manager}", match: true, body: {DateTimeLocalOffset: "+04:00"}, expect: {outcome: ok}}

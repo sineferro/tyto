@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package machine
+
+import (
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/sineferro/tyto/machine/fw"
+)
+
+// Command is one write to machine state, from one source.
+type Command struct {
+	From Source
+	Act  Act
+}
+
+// Source is who issued a command. ID names the controller or computer by its platform id, which the machine
+// checks against that caller's wiring; the operator and the scheduler have none.
+type Source struct {
+	Kind SourceKind
+	ID   string
+}
+
+// SourceKind is the class of a command's issuer.
+type SourceKind string
+
+const (
+	Operator   SourceKind = "operator"
+	Controller SourceKind = "controller"
+	Computer   SourceKind = "computer"
+	Scheduler  SourceKind = "scheduler"
+)
+
+// Act is what a command asks for. Only this package defines acts. An act is not changed once given to Do.
+type Act interface{ act() }
+
+// Result is how the machine answered a command. Constraint is the id of the hardware constraint that refused it.
+type Result struct {
+	Outcome    Outcome
+	Constraint string
+}
+
+// Outcome is a command's result class; every outcome but Applied changed nothing.
+type Outcome string
+
+const (
+	Applied     Outcome = "applied"
+	Refused     Outcome = "refused"     // a request the hardware would not carry out
+	Unreachable Outcome = "unreachable" // outside the caller's wiring or computer
+	Invalid     Outcome = "invalid"     // an unknown target or a malformed argument
+)
+
+// Feed switches an external power feed: AC loss or restore.
+type Feed struct {
+	Feed string
+	On   bool
+}
+
+// Power is a power request to a computer.
+type Power struct {
+	Computer string
+	Op       PowerOp
+}
+
+// PowerOp is one power request. Shutdown and Restart ask the computer's OS, which may ignore them.
+type PowerOp string
+
+const (
+	On       PowerOp = "on"
+	Off      PowerOp = "off"
+	Button   PowerOp = "button"
+	Shutdown PowerOp = "shutdown"
+	Restart  PowerOp = "restart"
+	NMI      PowerOp = "nmi"
+)
+
+// Reset is a reset of one class to a computer, or to a controller for its own reset.
+type Reset struct {
+	Target string
+	Class  ResetClass
+}
+
+// ResetClass is a kind of reset; each firmware kind is realised by one.
+type ResetClass string
+
+const (
+	HostReset       ResetClass = fw.HostReset
+	DCCycle         ResetClass = fw.DCCycle
+	ACCycle         ResetClass = fw.ACCycle
+	ControllerReset ResetClass = fw.ControllerReset
+)
+
+// Reseat pulls a component and puts it back.
+type Reseat struct{ Component string }
+
+// Replace swaps a component for another of the same kind with a new serial, at Serial(Component), which the
+// machine must hold.
+type Replace struct{ Component, Serial string }
+
+// WriteSlot puts an image of one firmware kind of a component into one of its slots. A controller writes only
+// the pending slot; the operator writes any, as a fixture several releases behind needs. An image of a kind no
+// reset need realise lands in the active slot whichever is named.
+type WriteSlot struct{ Component, Firmware, Slot, Version string }
+
+// Flash is a controller writing images into the firmware of components, all of them or, refused, none. Each image is
+// held in its part's applying slot for its For, and then lands in its pending slot, or in its active one where no
+// reset need realise it. A part's apply is one transition, however many of its firmwares it writes: an image for a
+// part already applying joins it, and the apply ends at the later of the two ends. A cut, or a reset that reaches the
+// part, while it applies leaves what the firmware's rule says. An image of no time lands at once.
+type Flash struct{ Images []FlashImage }
+
+// FlashImage is the version a Flash writes into one firmware of a component, and how long the write takes.
+type FlashImage struct {
+	Component, Firmware, Version string
+	For                          time.Duration
+}
+
+// Fault sets a named machine fault on a target, or clears it. Arg is the fault's parameter, such as the state
+// a hung POST holds.
+type Fault struct {
+	Target, Name, Arg string
+	Clear             bool
+}
+
+const (
+	FaultAbsent   = "absent"
+	FaultPostHang = "post-hang"
+	faultHold     = "hold"
+	// FaultDark is a part a flash left dead until it is replaced, and FaultFallback a part whose last flash was
+	// interrupted and left it on its other image until a flash completes or it is replaced. Neither is set by a Fault.
+	FaultDark     = "dark"
+	FaultFallback = "fallback"
+)
+
+// SetSignal holds a signal at a value the operator chose.
+type SetSignal struct{ Quantity, Text string }
+
+// Boot is the boot request a computer consumes at its next boot: a target and mode, opaque to the machine,
+// and the boot entry a one-time next-boot target names. An empty Target clears the request, and an empty Mode
+// the mode; a request that is not Continuous is consumed at boot complete, its mode kept. A Disabled request holds
+// its target and mode, and no boot consumes it.
+type Boot struct {
+	Computer, Target, Mode, Next string
+	Continuous, Disabled         bool
+	Order                        []string // the boot order written with the request; nil leaves it
+}
+
+// BootOrder is the boot entry order a computer's firmware reads.
+type BootOrder struct {
+	Computer string
+	Entries  []string
+}
+
+// Media attaches an image to a virtual media slot of a computer; an empty Image detaches it.
+type Media struct{ Computer, Slot, Image string }
+
+// Stage queues settings a computer applies at its next POST, or applies them now where Now is set. A setting named
+// BootEntries or BootMode is the boot order or mode the mailbox takes then.
+type Stage struct {
+	Computer string
+	Settings map[string]string
+	Now      bool
+}
+
+// Progress is a computer's boot progress reaching a state, as its host backend reports it. The machine issues it
+// as the cause of a POST step; Do takes it from no one.
+type Progress struct{ Computer, State string }
+
+// owned is c with its own copy of every slice and map its act holds, so that no one outside the machine can
+// change a command once given, nor one read from the history.
+func owned(c Command) Command {
+	switch a := c.Act.(type) {
+	case Stage:
+		a.Settings = maps.Clone(a.Settings)
+		c.Act = a
+	case BootOrder:
+		a.Entries = slices.Clone(a.Entries)
+		c.Act = a
+	case Boot:
+		a.Order = slices.Clone(a.Order)
+		c.Act = a
+	}
+	return c
+}
+
+// Tick is the scheduler's 1 s tick, the cause of the batch that samples the signals.
+type Tick struct{}
+
+// OS sets how a computer's OS answers a graceful request from now on: Delay is the time a delaying one takes.
+type OS struct {
+	Computer string
+	Response Response
+	Delay    time.Duration
+}
+
+func (Feed) act()      {}
+func (Power) act()     {}
+func (Reset) act()     {}
+func (Reseat) act()    {}
+func (Replace) act()   {}
+func (WriteSlot) act() {}
+func (Flash) act()     {}
+func (Fault) act()     {}
+func (SetSignal) act() {}
+func (Boot) act()      {}
+func (BootOrder) act() {}
+func (Media) act()     {}
+func (Stage) act()     {}
+func (Progress) act()  {}
+func (Tick) act()      {}
+func (OS) act()        {}

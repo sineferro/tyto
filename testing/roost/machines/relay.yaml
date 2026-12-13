@@ -1,0 +1,1193 @@
+# Two controllers joined by a relay: the relay's own encoding, ETag, head and skew; its resources expanded across the
+# join; seven accelerators with three ports each and their metrics, a memory module, sensors, a processor, accounts, a
+# seven-entry log, and a metric report with an interval holding a counter above 2^53. The BMC resets the host in eight
+# ways short of the power button, overrides and orders the boot, mounts images in two slots, stages BIOS settings
+# applied at the next POST with a post code, keeps accounts and sessions; its thermal and power move with the clock.
+# With the host off the relay goes dark; at the early level there is no relay, and the BMC writes stubs of its own.
+# Every value is synthetic.
+apiVersion: tyto/v1
+kind: Machine
+family: relayed
+platformId: relay
+platform: relay
+switches: [early]
+identity:
+  - {class: mac, value: "02:00:00:5E:71:A4"}
+styles:
+  bmc:
+    etag: {digits: 16, quoted: true}
+    contentType: application/json
+    headers:
+      - [Content-Type, "${type}"]
+      - [Content-Length, "${length}"]
+      - [ETag, "${etag}"]
+      - [Allow, "${allow}"]
+      - [OData-Version, "4.0"]
+      - [Date, "${date}"]
+  relay:
+    skew: {behind: 3s, spread: 5s}
+    encoding: sorted
+    etag: {withPath: true, digits: 10, quoted: true}
+    headers:
+      - [ETag, "${etag}"]
+      - [Content-Type, application/json]
+      - [Allow, "${allow}"]
+      - [Pragma, no-cache]
+      - [Content-Length, "${length}"]
+      - [Date, "${skewed}"]
+  stub:
+    encoding: indented
+    contentType: application/json
+    headers: [[Allow, "${allow}"], [Content-Type, "${type}"], [Content-Length, "${length}"], [Date, "${date}"]]
+errors:
+  error:
+    contentType: application/json
+    headers: [[Content-Type, "${type}"], [Content-Length, "${length}"], [Date, "${date}"]]
+  empty:
+    headers: [[Content-Length, "${length}"], [Date, "${date}"]]
+errorCodes: {code: Base.1.5.0., messageId: Base.1.5.0., message: The request failed.}
+answers:
+  unauthorized: {status: 401, form: error, error: {code: GeneralError, messageId: ResourceAtUriUnauthorized, args: ["${path}", Unauthorized]}}
+  missing: [{under: "", form: empty}]
+  expand: true
+  select: ["@odata.type", "@odata.id"]
+  top: {status: 400, form: error, error: {code: GeneralError, messageId: QueryNotSupported, args: ["${path}"]}}
+  only: true
+  notModified: {form: empty, paths: [/redfish/v1]}
+hostOff:
+  dark: [relay]
+  status: 503
+  form: error
+  edits:
+    - {path: /redfish/v1/Systems/1, pointer: /PowerState, value: "Off"}
+    - {path: /redfish/v1/Chassis/1/Sensors/CPU_1, pointer: /Reading, value: null}
+    - {path: /redfish/v1/Chassis/1/Thermal, pointer: /Fans/0/Reading, value: 900}
+resources:
+  - path: /redfish/v1
+    style: bmc
+    allow: GET
+    build: ServiceRoot
+    version: v1_22_0
+    body:
+      Id: RootService
+      Name: Root Service
+      RedfishVersion: "1.15.0"
+      Systems: {"@odata.id": /redfish/v1/Systems}
+      Chassis: {"@odata.id": /redfish/v1/Chassis}
+      Managers: {"@odata.id": /redfish/v1/Managers}
+      UpdateService: {"@odata.id": /redfish/v1/UpdateService}
+      TelemetryService: {"@odata.id": /redfish/v1/TelemetryService}
+      AccountService: {"@odata.id": /redfish/v1/AccountService}
+      SessionService: {"@odata.id": /redfish/v1/SessionService}
+      Links: {Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish
+    style: bmc
+    allow: GET
+    body: {v1: /redfish/v1/}
+  - path: /redfish/v1/odata
+    style: bmc
+    allow: GET
+    body:
+      "@odata.context": /redfish/v1/$metadata
+      value: [{name: Service, kind: Singleton, url: /redfish/v1/}]
+  - path: /redfish/v1/$metadata
+    style: bmc
+    allow: GET
+    contentType: application/xml
+    text: |
+      <?xml version="1.0" encoding="UTF-8"?>
+      <edmx:Edmx xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx" Version="4.0">
+        <edmx:Reference Uri="/redfish/v1/schema/ServiceRoot_v1.xml">
+          <edmx:Include Namespace="ServiceRoot"/>
+        </edmx:Reference>
+      </edmx:Edmx>
+  - path: /redfish/v1/SessionService
+    style: bmc
+    allow: GET
+    build: SessionService
+    version: v1_2_0
+    body: {Name: Sessions, ServiceEnabled: true, Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish/v1/SessionService/Sessions
+    style: bmc
+    allow: GET, POST
+    collection: {type: SessionCollection, name: Sessions}
+  - path: /redfish/v1/Systems
+    when: ["!early"]
+    style: bmc
+    allow: GET
+    collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/1, /redfish/v1/Systems/Board_0]}
+  - path: /redfish/v1/Systems
+    when: [early]
+    style: bmc
+    allow: GET
+    collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/1]}
+  - path: /redfish/v1/Systems/1
+    style: bmc
+    allow: GET, PATCH
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: System
+      Model: SYN-SYS-1
+      PowerState: "On"
+      BootProgress: {LastState: OSRunning}
+      IndicatorLED: "Off"
+      AssetTag: ""
+      Boot:
+        BootSourceOverrideEnabled: Disabled
+        BootSourceOverrideMode: UEFI
+        BootSourceOverrideTarget: None
+        BootSourceOverrideTarget@Redfish.AllowableValues: [None, Pxe, Hdd, BiosSetup, UefiBootNext]
+        BootOptions: {"@odata.id": /redfish/v1/Systems/1/BootOptions}
+        BootNext: null
+        BootOrder: [Boot000A, Boot000B]
+      Processors: {"@odata.id": /redfish/v1/Systems/1/Processors}
+      Bios: {"@odata.id": /redfish/v1/Systems/1/Bios}
+      Links: {ManagedBy: [{"@odata.id": /redfish/v1/Managers/1}]}
+      EthernetInterfaces: {"@odata.id": /redfish/v1/Systems/1/EthernetInterfaces}
+      LogServices: {"@odata.id": /redfish/v1/Systems/1/LogServices}
+      Actions:
+        "#ComputerSystem.Reset":
+          target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset
+          ResetType@Redfish.AllowableValues:
+            ["On", ForceOn, ForceOff, ForceRestart, GracefulShutdown, GracefulRestart, Nmi, PowerCycle]
+      Oem:
+        Synthetic:
+          BootOrder: {"@odata.id": /redfish/v1/Systems/1/Oem/Synthetic/BootOrder}
+          PostCode: {"@odata.id": /redfish/v1/Systems/1/Oem/Synthetic/PostCode}
+  - path: /redfish/v1/Systems/1/BootOptions
+    style: bmc
+    allow: GET
+    collection:
+      type: BootOptionCollection
+      name: Boot Options
+      members: [/redfish/v1/Systems/1/BootOptions/Boot000A, /redfish/v1/Systems/1/BootOptions/Boot000B]
+  - path: /redfish/v1/Systems/1/BootOptions/Boot000A
+    style: bmc
+    allow: GET, PATCH
+    build: BootOption
+    version: v1_0_5
+    body: {Name: Boot Option, BootOptionReference: Boot000A, DisplayName: Device 1, BootOptionEnabled: true}
+  - path: /redfish/v1/Systems/1/BootOptions/Boot000B
+    style: bmc
+    allow: GET, PATCH
+    build: BootOption
+    version: v1_0_5
+    body: {Name: Boot Option, BootOptionReference: Boot000B, DisplayName: Device 2, BootOptionEnabled: true}
+  - path: /redfish/v1/Systems/1/Oem/Synthetic/BootOrder
+    style: bmc
+    allow: GET, PATCH
+    build: SyntheticBootOrder
+    version: v1_0_0
+    body: {Name: Boot Order, Mode: UEFI, Order: [Device 1, Device 2]}
+  - path: /redfish/v1/Systems/1/Oem/Synthetic/PostCode
+    style: bmc
+    allow: GET
+    build: SyntheticPostCode
+    version: v1_0_0
+    body: {Name: Post Code, PostCode: "AA"}
+  - path: /redfish/v1/Systems/1/Bios
+    style: bmc
+    allow: GET
+    build: Bios
+    version: v1_3_0
+    body:
+      "@Redfish.Settings": {SettingsObject: {"@odata.id": /redfish/v1/Systems/1/Bios/Settings}}
+      Name: BIOS
+      Attributes: {BootMode: UEFI, BootMode@Redfish.AllowableValues: [UEFI, Hybrid], Quiet: true}
+  - path: /redfish/v1/Systems/1/Bios/Settings
+    style: bmc
+    allow: GET, PATCH
+    build: Bios
+    version: v1_3_0
+    body: {Name: BIOS Pending Settings, Attributes: {}}
+  - path: /redfish/v1/Systems/1/EthernetInterfaces
+    style: bmc
+    allow: GET
+    collection:
+      type: EthernetInterfaceCollection
+      name: Interfaces
+      members: [/redfish/v1/Systems/1/EthernetInterfaces/1]
+  - path: /redfish/v1/Systems/1/EthernetInterfaces/1
+    style: bmc
+    allow: GET
+    build: EthernetInterface
+    version: v1_12_6
+    body: {Name: NIC, MACAddress: "02:00:00:5E:71:A4"}
+  - path: /redfish/v1/Systems/1/Processors
+    style: bmc
+    allow: GET
+    collection: {type: ProcessorCollection, name: Processors, members: [/redfish/v1/Systems/1/Processors/1]}
+  - path: /redfish/v1/Systems/1/Processors/1
+    style: bmc
+    allow: GET
+    build: Processor
+    version: v1_24_0
+    body: {Name: CPU, ProcessorType: CPU, Metrics: {"@odata.id": /redfish/v1/Systems/1/Processors/1/ProcessorMetrics}}
+  - path: /redfish/v1/Systems/1/Processors/1/ProcessorMetrics
+    style: bmc
+    allow: GET
+    build: ProcessorMetrics
+    version: v1_7_1
+    body: {Name: CPU Metrics, BandwidthPercent: 5}
+  - path: /redfish/v1/AccountService
+    style: bmc
+    allow: GET
+    build: AccountService
+    version: v1_19_0
+    body:
+      Name: Accounts
+      MinPasswordLength: 8
+      MaxPasswordLength: 20
+      AccountLockoutThreshold: 3
+      AccountLockoutDuration: 30
+      AccountLockoutCounterResetAfter: 30
+      Accounts: {"@odata.id": /redfish/v1/AccountService/Accounts}
+      Roles: {"@odata.id": /redfish/v1/AccountService/Roles}
+  - path: /redfish/v1/AccountService/Accounts
+    style: bmc
+    allow: GET, POST
+    collection: {type: ManagerAccountCollection, name: Accounts, members: [/redfish/v1/AccountService/Accounts/2]}
+  - path: /redfish/v1/AccountService/Accounts/2
+    style: bmc
+    allow: GET, PATCH, DELETE
+    build: ManagerAccount
+    version: v1_14_2
+    body: {Name: Account, UserName: relay-user, RoleId: ReadOnly}
+  - path: /redfish/v1/Systems/1/LogServices
+    style: bmc
+    allow: GET
+    collection: {type: LogServiceCollection, name: Log Services, members: [/redfish/v1/Systems/1/LogServices/Log]}
+  - path: /redfish/v1/Systems/1/LogServices/Log
+    style: bmc
+    allow: GET
+    build: LogService
+    version: v1_9_0
+    body: {Name: System Log}
+  - path: /redfish/v1/Managers/1/EthernetInterfaces
+    style: bmc
+    allow: GET
+    collection: {type: EthernetInterfaceCollection, name: Interfaces, members: [/redfish/v1/Managers/1/EthernetInterfaces/1]}
+  - path: /redfish/v1/Managers/1/EthernetInterfaces/1
+    style: bmc
+    allow: GET
+    build: EthernetInterface
+    version: v1_12_6
+    body: {Name: BMC NIC}
+  - path: /redfish/v1/Managers/1/SerialInterfaces
+    style: bmc
+    allow: GET
+    collection: {type: SerialInterfaceCollection, name: Serial Interfaces, members: [/redfish/v1/Managers/1/SerialInterfaces/1]}
+  - path: /redfish/v1/Managers/1/SerialInterfaces/1
+    style: bmc
+    allow: GET
+    build: SerialInterface
+    version: v1_3_0
+    body: {Name: Serial}
+  - path: /redfish/v1/AccountService/Roles
+    style: bmc
+    allow: GET
+    collection: {type: RoleCollection, name: Roles,
+      members: [/redfish/v1/AccountService/Roles/Administrator, /redfish/v1/AccountService/Roles/ReadOnly]}
+  - path: /redfish/v1/AccountService/Roles/Administrator
+    style: bmc
+    allow: GET
+    build: Role
+    version: v1_3_3
+    body: {Name: Administrator, RoleId: Administrator,
+      AssignedPrivileges: [Login, ConfigureManager, ConfigureUsers, ConfigureSelf, ConfigureComponents]}
+  - path: /redfish/v1/AccountService/Roles/ReadOnly
+    style: bmc
+    allow: GET
+    build: Role
+    version: v1_3_3
+    body: {Name: ReadOnly, RoleId: ReadOnly, AssignedPrivileges: [Login, ConfigureSelf]}
+  - path: /redfish/v1/Chassis
+    when: ["!early"]
+    style: bmc
+    allow: GET
+    collection: {type: ChassisCollection, name: Chassis, members: [/redfish/v1/Chassis/1, /redfish/v1/Chassis/Board_0]}
+  - path: /redfish/v1/Chassis
+    when: [early]
+    style: bmc
+    allow: GET
+    collection: {type: ChassisCollection, name: Chassis, members: [/redfish/v1/Chassis/1]}
+  - path: /redfish/v1/Chassis/1
+    style: bmc
+    allow: GET
+    build: Chassis
+    version: v1_29_0
+    body:
+      Name: Chassis
+      Model: SYN-CHASSIS-1
+      Sensors: {"@odata.id": /redfish/v1/Chassis/1/Sensors}
+      Thermal: {"@odata.id": /redfish/v1/Chassis/1/Thermal}
+      Power: {"@odata.id": /redfish/v1/Chassis/1/Power}
+      Oem: {Synthetic: {Retired: {"@odata.id": /redfish/v1/Chassis/1/Gone}, Moved: {"@odata.id": /redfish/v1/Chassis/1/Away}}}
+  - path: /redfish/v1/Chassis/1/Thermal
+    style: bmc
+    allow: GET
+    build: Thermal
+    version: v1_7_3
+    body:
+      Name: Thermal
+      Temperatures:
+        - {MemberId: "0", Name: Exhaust Temp, ReadingCelsius: 30.0, Status: {State: Enabled, Health: OK}}
+      Fans:
+        - {MemberId: "0", Name: Fan_1, Reading: 5200, ReadingUnits: RPM, Status: {State: Enabled, Health: OK}}
+  - path: /redfish/v1/Chassis/1/Power
+    style: bmc
+    allow: GET
+    build: Power
+    version: v1_7_3
+    body:
+      Name: Power
+      PowerControl:
+        - {MemberId: "0", Name: Chassis Power, PowerConsumedWatts: 900, Status: {State: Enabled, Health: OK}}
+  - when: ["!early"]
+    path: /redfish/v1/Chassis/Board_0
+    style: relay
+    allow: GET
+    build: Chassis
+    version: v1_29_0
+    body: {Name: Board_0}
+  - path: /redfish/v1/Chassis/1/Sensors
+    style: bmc
+    allow: GET
+    collection:
+      type: SensorCollection
+      name: Sensors
+      members: [/redfish/v1/Chassis/1/Sensors/Inlet, /redfish/v1/Chassis/1/Sensors/CPU_1, /redfish/v1/Chassis/1/Sensors/Power_1]
+  - path: /redfish/v1/Chassis/1/Sensors/Inlet
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_14_0
+    body: {Name: Inlet Temp, ReadingType: Temperature, Reading: 24.5, ReadingUnits: Cel,
+      Chassis: {"@odata.id": /redfish/v1/Chassis/1}}
+  - path: /redfish/v1/Chassis/1/Sensors/CPU_1
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_14_0
+    body: {Name: CPU_1, ReadingType: Temperature, Reading: 35.5, ReadingUnits: Cel,
+      Chassis: {"@odata.id": /redfish/v1/Chassis/1}}
+  - path: /redfish/v1/Chassis/1/Sensors/Power_1
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_14_0
+    body: {Name: Power_1, ReadingType: Power, Reading: 60.5, ReadingUnits: W,
+      Chassis: {"@odata.id": /redfish/v1/Chassis/1}}
+  - path: /redfish/v1/Managers
+    when: ["!early"]
+    style: bmc
+    allow: GET
+    collection: {type: ManagerCollection, name: Managers, members: [/redfish/v1/Managers/1, /redfish/v1/Managers/Board_0]}
+  - path: /redfish/v1/Managers
+    when: [early]
+    style: bmc
+    allow: GET
+    collection: {type: ManagerCollection, name: Managers, members: [/redfish/v1/Managers/1]}
+  - path: /redfish/v1/Managers/1
+    style: bmc
+    allow: GET
+    build: Manager
+    version: v1_25_0
+    body:
+      Name: Manager
+      Model: SYN-BMC-1
+      SerialNumber: SYN-BMC-0001
+      UUID: 00000000-0000-4000-8000-0000000000b1
+      ManagerType: BMC
+      LogServices: {"@odata.id": /redfish/v1/Managers/1/LogServices}
+      EthernetInterfaces: {"@odata.id": /redfish/v1/Managers/1/EthernetInterfaces}
+      SerialInterfaces: {"@odata.id": /redfish/v1/Managers/1/SerialInterfaces}
+      NetworkProtocol: {"@odata.id": /redfish/v1/Managers/1/NetworkProtocol}
+      VirtualMedia: {"@odata.id": /redfish/v1/Managers/1/VirtualMedia}
+      Actions:
+        "#Manager.Reset":
+          target: /redfish/v1/Managers/1/Actions/Manager.Reset
+          ResetType@Redfish.AllowableValues: [GracefulRestart, ForceRestart]
+  - path: /redfish/v1/Managers/1/NetworkProtocol
+    style: bmc
+    allow: GET
+    build: ManagerNetworkProtocol
+    version: v1_14_0
+    body: {Name: Protocols, NTP: {ProtocolEnabled: false, NTPServers: []}}
+  - path: /redfish/v1/Managers/1/VirtualMedia
+    style: bmc
+    allow: GET
+    collection:
+      type: VirtualMediaCollection
+      name: Virtual Media
+      members: [/redfish/v1/Managers/1/VirtualMedia/Slot1, /redfish/v1/Managers/1/VirtualMedia/Slot2]
+  - path: /redfish/v1/Managers/1/VirtualMedia/Slot1
+    style: bmc
+    allow: GET, PATCH
+    build: VirtualMedia
+    version: v1_7_0
+    body:
+      Name: Slot 1
+      MediaTypes: [CD, USBStick]
+      Inserted: false
+      Image: null
+      Actions:
+        "#VirtualMedia.InsertMedia": {target: /redfish/v1/Managers/1/VirtualMedia/Slot1/Actions/VirtualMedia.InsertMedia}
+        "#VirtualMedia.EjectMedia": {target: /redfish/v1/Managers/1/VirtualMedia/Slot1/Actions/VirtualMedia.EjectMedia}
+  - path: /redfish/v1/Managers/1/VirtualMedia/Slot2
+    style: bmc
+    allow: GET, PATCH
+    build: VirtualMedia
+    version: v1_7_0
+    body:
+      Name: Slot 2
+      MediaTypes: [CD, USBStick]
+      Inserted: false
+      Image: null
+      Actions:
+        "#VirtualMedia.InsertMedia": {target: /redfish/v1/Managers/1/VirtualMedia/Slot2/Actions/VirtualMedia.InsertMedia}
+        "#VirtualMedia.EjectMedia": {target: /redfish/v1/Managers/1/VirtualMedia/Slot2/Actions/VirtualMedia.EjectMedia}
+  - path: /redfish/v1/Managers/1/LogServices
+    style: bmc
+    allow: GET
+    collection: {type: LogServiceCollection, name: Logs, members: [/redfish/v1/Managers/1/LogServices/Log]}
+  - path: /redfish/v1/Managers/1/LogServices/Log
+    style: bmc
+    allow: GET
+    build: LogService
+    version: v1_8_0
+    body: {Name: Log, Entries: {"@odata.id": /redfish/v1/Managers/1/LogServices/Log/Entries}}
+  - path: /redfish/v1/Managers/1/LogServices/Log/Entries
+    style: bmc
+    allow: GET
+    collection:
+      type: LogEntryCollection
+      name: Entries
+      members:
+        - /redfish/v1/Managers/1/LogServices/Log/Entries/1
+        - /redfish/v1/Managers/1/LogServices/Log/Entries/2
+        - /redfish/v1/Managers/1/LogServices/Log/Entries/3
+        - /redfish/v1/Managers/1/LogServices/Log/Entries/4
+        - /redfish/v1/Managers/1/LogServices/Log/Entries/5
+        - /redfish/v1/Managers/1/LogServices/Log/Entries/6
+        - /redfish/v1/Managers/1/LogServices/Log/Entries/7
+  - path: /redfish/v1/Managers/1/LogServices/Log/Entries/1
+    style: bmc
+    allow: GET
+    build: LogEntry
+    version: v1_22_0
+    body: {Name: Entry, EntryType: Event, Message: "Entry 1"}
+  - path: /redfish/v1/Managers/1/LogServices/Log/Entries/2
+    style: bmc
+    allow: GET
+    build: LogEntry
+    version: v1_22_0
+    body: {Name: Entry, EntryType: Event, Message: "Entry 2"}
+  - path: /redfish/v1/Managers/1/LogServices/Log/Entries/3
+    style: bmc
+    allow: GET
+    build: LogEntry
+    version: v1_22_0
+    body: {Name: Entry, EntryType: Event, Message: "Entry 3"}
+  - path: /redfish/v1/Managers/1/LogServices/Log/Entries/4
+    style: bmc
+    allow: GET
+    build: LogEntry
+    version: v1_22_0
+    body: {Name: Entry, EntryType: Event, Message: "Entry 4"}
+  - path: /redfish/v1/Managers/1/LogServices/Log/Entries/5
+    style: bmc
+    allow: GET
+    build: LogEntry
+    version: v1_22_0
+    body: {Name: Entry, EntryType: Event, Message: "Entry 5"}
+  - path: /redfish/v1/Managers/1/LogServices/Log/Entries/6
+    style: bmc
+    allow: GET
+    build: LogEntry
+    version: v1_22_0
+    body: {Name: Entry, EntryType: Event, Message: "Entry 6"}
+  - path: /redfish/v1/Managers/1/LogServices/Log/Entries/7
+    style: bmc
+    allow: GET
+    build: LogEntry
+    version: v1_22_0
+    body: {Name: Entry, EntryType: Event, Message: "Entry 7"}
+  - path: /redfish/v1/UpdateService
+    style: bmc
+    allow: GET
+    build: UpdateService
+    version: v1_17_1
+    body: {Name: Update Service, FirmwareInventory: {"@odata.id": /redfish/v1/UpdateService/FirmwareInventory}}
+  - path: /redfish/v1/UpdateService/FirmwareInventory
+    style: bmc
+    allow: GET
+    collection:
+      type: SoftwareInventoryCollection
+      name: Firmware
+      members: [/redfish/v1/UpdateService/FirmwareInventory/BMC, /redfish/v1/UpdateService/FirmwareInventory/Board_0]
+  - path: /redfish/v1/UpdateService/FirmwareInventory/BMC
+    style: bmc
+    allow: GET
+    build: SoftwareInventory
+    version: v1_15_0
+    body: {Name: BMC Firmware, Version: RLY-ALPHA-STD-L1.img}
+  - path: /redfish/v1/UpdateService/FirmwareInventory/Board_0
+    when: [early]
+    style: stub
+    allow: GET
+    build: SoftwareInventory
+    version: v1_14_0
+    body: {Name: Board_0, Version: N/A}
+  - path: /redfish/v1/TelemetryService
+    style: bmc
+    allow: GET
+    build: TelemetryService
+    version: v1_4_1
+    body:
+      Name: Telemetry
+      MetricReports: {"@odata.id": /redfish/v1/TelemetryService/MetricReports}
+      MetricReportDefinitions: {"@odata.id": /redfish/v1/TelemetryService/MetricReportDefinitions}
+  - path: /redfish/v1/TelemetryService/MetricReportDefinitions
+    when: ["!early"]
+    style: bmc
+    allow: GET
+    collection: {type: MetricReportDefinitionCollection, name: Definitions,
+      members: [/redfish/v1/TelemetryService/MetricReportDefinitions/Board_0]}
+  - path: /redfish/v1/TelemetryService/MetricReportDefinitions
+    when: [early]
+    style: bmc
+    allow: GET
+    collection: {type: MetricReportDefinitionCollection, name: Definitions, members: []}
+  - path: /redfish/v1/TelemetryService/MetricReports
+    when: ["!early"]
+    style: bmc
+    allow: GET
+    collection: {type: MetricReportCollection, name: Reports, members: [/redfish/v1/TelemetryService/MetricReports/Board_0]}
+  - path: /redfish/v1/TelemetryService/MetricReports
+    when: [early]
+    style: bmc
+    allow: GET
+    collection: {type: MetricReportCollection, name: Reports, members: []}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0
+    style: relay
+    allow: GET, PATCH
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: Board_0
+      PowerState: "On"
+      Processors: {"@odata.id": /redfish/v1/Systems/Board_0/Processors}
+      Memory: {"@odata.id": /redfish/v1/Systems/Board_0/Memory}
+      Links: {ManagedBy: [{"@odata.id": /redfish/v1/Managers/Board_0}]}
+  - when: ["!early"]
+    path: /redfish/v1/Managers/Board_0
+    style: relay
+    allow: GET
+    build: Manager
+    version: v1_25_0
+    body: {Name: Board_0, ManagerType: BMC, FirmwareVersion: SAT-L1}
+  - when: ["!early"]
+    path: /redfish/v1/UpdateService/FirmwareInventory/Board_0
+    style: relay
+    allow: GET
+    build: SoftwareInventory
+    version: v1_14_0
+    body: {Name: Board_0, Version: "2.0"}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors
+    style: relay
+    allow: GET
+    collection:
+      type: ProcessorCollection
+      name: Processors
+      members:
+        - /redfish/v1/Systems/Board_0/Processors/Accel_1
+        - /redfish/v1/Systems/Board_0/Processors/Accel_2
+        - /redfish/v1/Systems/Board_0/Processors/Accel_3
+        - /redfish/v1/Systems/Board_0/Processors/Accel_4
+        - /redfish/v1/Systems/Board_0/Processors/Accel_5
+        - /redfish/v1/Systems/Board_0/Processors/Accel_6
+        - /redfish/v1/Systems/Board_0/Processors/Accel_7
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_1
+    style: relay
+    allow: GET
+    build: Processor
+    version: v1_24_0
+    body:
+      Name: Accelerator
+      ProcessorType: GPU
+      SerialNumber: RELAY-ACC-0001
+      Status: {State: Enabled, Health: OK}
+      Ports: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports}
+      Links: {Chassis: [{"@odata.id": /redfish/v1/Chassis/Board_0}]}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports
+    style: relay
+    allow: GET
+    collection:
+      type: PortCollection
+      name: Ports
+      members:
+        - /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0
+        - /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_1
+        - /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_2
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 9007199254740993, TXBytes: 100}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_1
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_1/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_1/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 9007199254740995, TXBytes: 101}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_2
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_2/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_2/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1102, TXBytes: 2102}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_2
+    style: relay
+    allow: GET
+    build: Processor
+    version: v1_24_0
+    body:
+      Name: Accelerator
+      ProcessorType: GPU
+      Status: {State: Enabled, Health: OK}
+      Ports: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_2/Ports}
+      Links: {Chassis: [{"@odata.id": /redfish/v1/Chassis/Board_0}]}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_2/Ports
+    style: relay
+    allow: GET
+    collection:
+      type: PortCollection
+      name: Ports
+      members:
+        - /redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_0
+        - /redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_1
+        - /redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_2
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_0
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_0/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_0/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1200, TXBytes: 2200}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_1
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_1/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_1/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1201, TXBytes: 2201}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_2
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_2/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_2/Ports/Link_2/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1202, TXBytes: 2202}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_3
+    style: relay
+    allow: GET
+    build: Processor
+    version: v1_24_0
+    body:
+      Name: Accelerator
+      ProcessorType: GPU
+      Status: {State: Enabled, Health: OK}
+      Ports: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_3/Ports}
+      Links: {Chassis: [{"@odata.id": /redfish/v1/Chassis/Board_0}]}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_3/Ports
+    style: relay
+    allow: GET
+    collection:
+      type: PortCollection
+      name: Ports
+      members:
+        - /redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_0
+        - /redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_1
+        - /redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_2
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_0
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_0/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_0/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1300, TXBytes: 2300}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_1
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_1/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_1/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1301, TXBytes: 2301}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_2
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_2/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_3/Ports/Link_2/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1302, TXBytes: 2302}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_4
+    style: relay
+    allow: GET
+    build: Processor
+    version: v1_24_0
+    body:
+      Name: Accelerator
+      ProcessorType: GPU
+      Status: {State: Enabled, Health: OK}
+      Ports: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_4/Ports}
+      Links: {Chassis: [{"@odata.id": /redfish/v1/Chassis/Board_0}]}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_4/Ports
+    style: relay
+    allow: GET
+    collection:
+      type: PortCollection
+      name: Ports
+      members:
+        - /redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_0
+        - /redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_1
+        - /redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_2
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_0
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_0/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_0/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1400, TXBytes: 2400}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_1
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_1/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_1/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1401, TXBytes: 2401}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_2
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_2/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_4/Ports/Link_2/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1402, TXBytes: 2402}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_5
+    style: relay
+    allow: GET
+    build: Processor
+    version: v1_24_0
+    body:
+      Name: Accelerator
+      ProcessorType: GPU
+      Status: {State: Enabled, Health: OK}
+      Ports: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_5/Ports}
+      Links: {Chassis: [{"@odata.id": /redfish/v1/Chassis/Board_0}]}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_5/Ports
+    style: relay
+    allow: GET
+    collection:
+      type: PortCollection
+      name: Ports
+      members:
+        - /redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_0
+        - /redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_1
+        - /redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_2
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_0
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_0/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_0/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1500, TXBytes: 2500}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_1
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_1/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_1/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1501, TXBytes: 2501}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_2
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_2/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_5/Ports/Link_2/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1502, TXBytes: 2502}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_6
+    style: relay
+    allow: GET
+    build: Processor
+    version: v1_24_0
+    body:
+      Name: Accelerator
+      ProcessorType: GPU
+      Status: {State: Enabled, Health: OK}
+      Ports: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_6/Ports}
+      Links: {Chassis: [{"@odata.id": /redfish/v1/Chassis/Board_0}]}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_6/Ports
+    style: relay
+    allow: GET
+    collection:
+      type: PortCollection
+      name: Ports
+      members:
+        - /redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_0
+        - /redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_1
+        - /redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_2
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_0
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_0/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_0/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1600, TXBytes: 2600}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_1
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_1/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_1/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1601, TXBytes: 2601}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_2
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_2/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_6/Ports/Link_2/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1602, TXBytes: 2602}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_7
+    style: relay
+    allow: GET
+    build: Processor
+    version: v1_24_0
+    body:
+      Name: Accelerator
+      ProcessorType: GPU
+      Status: {State: Enabled, Health: OK}
+      Ports: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_7/Ports}
+      Links: {Chassis: [{"@odata.id": /redfish/v1/Chassis/Board_0}]}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_7/Ports
+    style: relay
+    allow: GET
+    collection:
+      type: PortCollection
+      name: Ports
+      members:
+        - /redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_0
+        - /redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_1
+        - /redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_2
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_0
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_0/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_0/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1700, TXBytes: 2700}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_1
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_1/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_1/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1701, TXBytes: 2701}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_2
+    style: relay
+    allow: GET
+    build: Port
+    version: v1_20_0
+    body:
+      Name: Link
+      LinkStatus: LinkUp
+      CurrentSpeedGbps: 50.5
+      Metrics: {"@odata.id": /redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_2/Metrics}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_2/Metrics
+    style: relay
+    allow: GET
+    build: PortMetrics
+    version: v1_9_1
+    body: {Name: Port Metrics, RXBytes: 1702, TXBytes: 2702}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Memory
+    style: relay
+    allow: GET
+    collection: {type: MemoryCollection, name: Memory, members: [/redfish/v1/Systems/Board_0/Memory/Dimm_0]}
+  - when: ["!early"]
+    path: /redfish/v1/Systems/Board_0/Memory/Dimm_0
+    style: relay
+    allow: GET
+    build: Memory
+    version: v1_24_0
+    body: {Name: Dimm, CapacityMiB: 1024}
+  - when: ["!early"]
+    path: /redfish/v1/TelemetryService/MetricReportDefinitions/Board_0
+    style: relay
+    allow: GET
+    build: MetricReportDefinition
+    version: v1_4_7
+    body:
+      Name: Board report
+      MetricReportDefinitionType: Periodic
+      Schedule: {RecurrenceInterval: PT1M}
+      MetricReport: {"@odata.id": /redfish/v1/TelemetryService/MetricReports/Board_0}
+  - when: ["!early"]
+    path: /redfish/v1/TelemetryService/MetricReports/Board_0
+    style: relay
+    allow: GET
+    build: MetricReport
+    version: v1_5_2
+    body:
+      Name: Board report
+      MetricReportDefinition: {"@odata.id": /redfish/v1/TelemetryService/MetricReportDefinitions/Board_0}
+      MetricValues:
+        - MetricId: RX
+          MetricProperty: /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0/Metrics#/RXBytes
+          MetricValue: "9007199254740993"
+          Timestamp: "2026-01-01T00:00:00Z"
+failures:
+  - {path: /redfish/v1/Chassis/1/Gone, status: 404, form: error, error: {code: GeneralError, messageId: ResourceNotFound, args: ["${path}"]}}
+  - {path: /redfish/v1/Chassis/1/Away, status: 404, form: empty}

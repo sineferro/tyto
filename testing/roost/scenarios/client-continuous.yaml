@@ -1,0 +1,23 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset, boot-override]
+roles: [system]
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {at: {/BootProgress/LastState: OSRunning}}}}
+steps:
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", setBootOverride, Continuous, Pxe],
+       expect: {exit: 0}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", reset, ForceRestart], expect: {exit: 0}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/BootProgress/LastState: {not: OSRunning}}},
+      polls: 60, every: 1s}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/BootProgress/LastState: OSRunning}}, polls: 60, every: 1s}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", reset, ForceRestart], expect: {exit: 0}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/BootProgress/LastState: {not: OSRunning}}},
+      polls: 60, every: 1s}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/BootProgress/LastState: OSRunning}}, polls: 60, every: 1s}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}"],
+       expect: {exit: 0, at: {/Boot/BootSourceOverrideEnabled: Continuous, /Boot/BootSourceOverrideTarget: Pxe}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", setBootOverride, Disabled, None],
+       expect: {exit: 0}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}"],
+       expect: {exit: 0, at: {/Boot/BootSourceOverrideEnabled: Disabled}}}}

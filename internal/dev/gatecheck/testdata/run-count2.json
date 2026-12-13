@@ -1,0 +1,29 @@
+{"Time":"2026-11-22T12:00:00Z","Action":"start","Package":"example.com/gatefx/e"}
+{"Time":"2026-11-22T12:00:00Z","Action":"run","Package":"example.com/gatefx/e","Test":"TestRepeated"}
+{"Time":"2026-11-22T12:00:00Z","Action":"output","Package":"example.com/gatefx/e","Test":"TestRepeated","Output":"=== RUN   TestRepeated\n","OutputType":"frame"}
+{"Time":"2026-11-22T12:00:00Z","Action":"run","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-060"}
+{"Time":"2026-11-22T12:00:00Z","Action":"output","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-060","Output":"=== RUN   TestRepeated/T-GCX-060\n","OutputType":"frame"}
+{"Time":"2026-11-22T12:00:00Z","Action":"output","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-060","Output":"--- PASS: TestRepeated/T-GCX-060 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-22T12:00:00Z","Action":"pass","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-060","Elapsed":0}
+{"Time":"2026-11-22T12:00:00Z","Action":"run","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-061"}
+{"Time":"2026-11-22T12:00:00Z","Action":"output","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-061","Output":"=== RUN   TestRepeated/T-GCX-061\n","OutputType":"frame"}
+{"Time":"2026-11-22T12:00:00Z","Action":"output","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-061","Output":"--- PASS: TestRepeated/T-GCX-061 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-22T12:00:00Z","Action":"pass","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-061","Elapsed":0}
+{"Time":"2026-11-22T12:00:00Z","Action":"output","Package":"example.com/gatefx/e","Test":"TestRepeated","Output":"--- PASS: TestRepeated (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-22T12:00:00Z","Action":"pass","Package":"example.com/gatefx/e","Test":"TestRepeated","Elapsed":0}
+{"Time":"2026-11-22T12:00:00Z","Action":"run","Package":"example.com/gatefx/e","Test":"TestRepeated"}
+{"Time":"2026-11-22T12:00:00Z","Action":"output","Package":"example.com/gatefx/e","Test":"TestRepeated","Output":"=== RUN   TestRepeated\n","OutputType":"frame"}
+{"Time":"2026-11-22T12:00:00Z","Action":"run","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-060"}
+{"Time":"2026-11-22T12:00:00Z","Action":"output","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-060","Output":"=== RUN   TestRepeated/T-GCX-060\n","OutputType":"frame"}
+{"Time":"2026-11-22T12:00:00Z","Action":"output","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-060","Output":"    e_test.go:14: second run fails\n","OutputType":"error"}
+{"Time":"2026-11-22T12:00:00Z","Action":"output","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-060","Output":"--- FAIL: TestRepeated/T-GCX-060 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-22T12:00:00Z","Action":"fail","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-060","Elapsed":0}
+{"Time":"2026-11-22T12:00:00Z","Action":"run","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-061"}
+{"Time":"2026-11-22T12:00:00Z","Action":"output","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-061","Output":"=== RUN   TestRepeated/T-GCX-061\n","OutputType":"frame"}
+{"Time":"2026-11-22T12:00:00Z","Action":"output","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-061","Output":"--- PASS: TestRepeated/T-GCX-061 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-22T12:00:00Z","Action":"pass","Package":"example.com/gatefx/e","Test":"TestRepeated/T-GCX-061","Elapsed":0}
+{"Time":"2026-11-22T12:00:00Z","Action":"output","Package":"example.com/gatefx/e","Test":"TestRepeated","Output":"--- FAIL: TestRepeated (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-22T12:00:00Z","Action":"fail","Package":"example.com/gatefx/e","Test":"TestRepeated","Elapsed":0}
+{"Time":"2026-11-22T12:00:00Z","Action":"output","Package":"example.com/gatefx/e","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-11-22T12:00:00Z","Action":"output","Package":"example.com/gatefx/e","Output":"FAIL\texample.com/gatefx/e\t0.002s\n","OutputType":"frame"}
+{"Time":"2026-11-22T12:00:00Z","Action":"fail","Package":"example.com/gatefx/e","Elapsed":0}

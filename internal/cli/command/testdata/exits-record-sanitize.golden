@@ -1,0 +1,5 @@
+Exit codes:
+  0   clean
+  1   residual findings: see the report
+  2   usage error: a bad flag, key, input or path, or a filesystem the operator must fix
+  5   internal error

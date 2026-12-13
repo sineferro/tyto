@@ -1,0 +1,32 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relay, metric-report]
+with:
+  relayed: satellite
+  report: /redfish/v1/TelemetryService/MetricReports/Board_0
+  rx: /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0/Metrics#/RXBytes
+steps:
+  - operator: {act: pins-set, body: {controller: "{relayed}", path: "{report}", pointer: /MetricValues/0/MetricValue, value: "1"},
+       expect: {status: 400}}
+  - operator: {act: pins-set, body: {controller: "{relayed}", path: "{report}", metricProperty: "{rx}", metricId: TransmitMax,
+       value: 1}, expect: {status: 400}}
+  - operator: {act: pins-set, body: {controller: "{relayed}", path: "{report}", metricProperty: "{rx}", value: 40}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{report}", expect: {at: {/MetricValues/0/MetricValue: "40", /MetricValues/0/MetricId: RX}}}
+  - operator: {act: pins-clear, body: {controller: "{relayed}", path: "{report}", metricProperty: "{rx}"}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{report}", expect: {at: {/MetricValues/0/MetricValue: {not: "40"}}}}
+  - operator: {act: pins-set, body: {controller: "{relayed}", path: "{report}", metricProperty: "{rx}", metricId: RX, value: 41}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{report}", expect: {at: {/MetricValues/0/MetricValue: "41", /MetricValues/0/MetricId: RX}}}
+  - operator: {act: pins-clear, body: {controller: "{relayed}", path: "{report}", metricProperty: "{rx}", metricId: RX}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{report}", expect: {at: {/MetricValues/0/MetricValue: "9007199254740993"}}}

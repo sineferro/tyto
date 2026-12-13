@@ -1,0 +1,18 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset]
+roles: [image, system]
+start: {bundle: b1}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{image}", expect: {captured: {json: true}, at: {/Version: IMG-ALPHA-STD-L1.bin}}}
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceOff}, expect: {outcome: ok}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 60, every: 5s}
+  - bundle: {bundle: b2}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{image}", expect: {captured: {json: true}, at: {/Version: IMG-ALPHA-STD-L2.bin}}}
+        - {method: GET, path: "{system}", expect: {captured: {json: true}, at: {/PowerState: "Off"}}}

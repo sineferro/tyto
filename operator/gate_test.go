@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package operator_test
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/sineferro/tyto/operator"
+)
+
+// tally is a body that counts the bytes read from it, and says how long it is declared to be.
+type tally struct {
+	r io.Reader
+	n int
+}
+
+func (t *tally) Read(p []byte) (int, error) {
+	n, err := t.r.Read(p)
+	t.n += n
+	return n, err
+}
+
+// call sends a request whose body is r, declared length bytes long, or undeclared when length is -1.
+func call(h http.Handler, method, target, auth string, r io.Reader, length int64) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, r)
+	req.ContentLength = length
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+// bareAnswer says w is a status and nothing else: no Content-Type, and no body.
+func bareAnswer(t *testing.T, what string, w *httptest.ResponseRecorder, status int) {
+	t.Helper()
+	if w.Code != status || w.Header().Get("Content-Type") != "" || w.Body.Len() != 0 {
+		t.Errorf("%s = %d %q %q, want a bare %d", what, w.Code, w.Header().Get("Content-Type"), w.Body.String(), status)
+	}
+}
+
+// registered is the routes the full backend registers, which the matrices below walk instead of a list of their own.
+func registered(t *testing.T) []operator.Registered {
+	t.Helper()
+	var called int
+	_, regs := operator.Registrations(secret, fullBackend(&called), func([]func()) {})
+	if len(regs) < 20 {
+		t.Fatalf("only %d routes registered", len(regs))
+	}
+	return regs
+}
+
+func fullBackend(called *int) operator.Backend {
+	b := watched(called)
+	b.ReadGuard, b.RestoreBytes = guard, machineMax
+	return b
+}
+
+// sampleOf is a body the route takes, from the table of every route; a route with no row there fails its test.
+func sampleOf(t *testing.T, path string) (method, body string) {
+	t.Helper()
+	for _, r := range routes {
+		if r.path == path {
+			return r.method, r.body
+		}
+	}
+	t.Fatalf("route %s has no sample body in the routes table", path)
+	return "", ""
+}
+
+func TestBeforeAuthentication(t *testing.T) {
+	t.Parallel()
+	t.Run("T-MODEL-075", func(t *testing.T) {
+		var called int
+		reads := &tally{r: strings.NewReader(strings.Repeat("x", 1<<20))}
+		type shape struct {
+			what, method, target string
+			length               int64
+		}
+		var shapes []shape
+		for _, r := range registered(t) {
+			method, body := sampleOf(t, r.Path)
+			shapes = append(shapes, shape{"valid " + r.ID, method, r.Path, int64(len(body))},
+				shape{"over the cap " + r.ID, method, r.Path, r.Max + 1}, shape{"wrong method " + r.ID, "TRACE", r.Path, 0})
+			if method == "GET" {
+				shapes = append(shapes, shape{"HEAD " + r.ID, "HEAD", r.Path, 0})
+			}
+		}
+		for _, p := range []string{"/", "/nothing", "//x", "/admin/v1/%73tatus", "/admin/v1/status/", "/admin/v1/openapi.json",
+			"/admin/v1/openapi.yaml", "/admin/v1/docs"} {
+			shapes = append(shapes, shape{"path " + p, "GET", p, 0})
+		}
+		shapes = append(shapes, shape{"OPTIONS *", "OPTIONS", "*", 0})
+		for _, token := range []string{secret, ""} {
+			for _, auth := range []string{"", "Bearer wrong", "Basic " + secret, "Bearer", "Bearer " + secret + " "} {
+				if token == secret && auth == "Bearer "+secret+" " {
+					continue // not a wrong token everywhere: trailing space is part of it
+				}
+				h := handler(token, watched(&called))
+				for _, s := range shapes {
+					called, reads.n = 0, 0
+					w := call(h, s.method, s.target, auth, reads, s.length)
+					bareAnswer(t, s.what+" with "+auth, w, 401)
+					if w.Header().Get("WWW-Authenticate") != "Bearer" || reads.n != 0 || called != 0 {
+						t.Errorf("%s with %q: WWW-Authenticate %q, %d bytes read, %d calls; want Bearer, none, none",
+							s.what, auth, w.Header().Get("WWW-Authenticate"), reads.n, called)
+					}
+				}
+			}
+		}
+	})
+}
+
+func TestRefusalsAfterAuthentication(t *testing.T) {
+	t.Parallel()
+	t.Run("T-MODEL-076", func(t *testing.T) {
+		var called int
+		full := handler(secret, watched(&called))
+		t.Run("a path the API does not hold is a bare 404, with no body read", func(t *testing.T) {
+			for _, p := range []string{"/", "/nothing", "/admin/v1/status/", "/admin/v2/status", "/admin//v1/status",
+				"/admin/v1/./status", "/admin/v1/%73tatus", "/admin/v1%2Fstatus", "/admin/v1/openapi.yaml", "/admin/v1/docs",
+				"/admin/v1/schemas/Status", "/admin/v1/openapi-3.0.json"} {
+				reads := &tally{r: strings.NewReader("{}")}
+				bareAnswer(t, "GET "+p, call(full, "GET", p, "Bearer "+secret, reads, 2), 404)
+				if reads.n != 0 {
+					t.Errorf("GET %s read %d bytes of a body", p, reads.n)
+				}
+			}
+			bareAnswer(t, "OPTIONS *", call(full, "OPTIONS", "*", "Bearer "+secret, nil, 0), 404)
+		})
+		t.Run("another method, HEAD included, is a bare 405 naming the method the route takes", func(t *testing.T) {
+			for _, r := range registered(t) {
+				for _, m := range []string{"TRACE", "DELETE", "HEAD", "OPTIONS", "GET", "POST"} {
+					if m == r.Method {
+						continue
+					}
+					called = 0
+					w := call(full, m, r.Path, "Bearer "+secret, nil, 0)
+					bareAnswer(t, m+" "+r.ID, w, 405)
+					if w.Header().Get("Allow") != r.Method || called != 0 {
+						t.Errorf("%s %s: Allow %q with %d calls, want %q and none", m, r.ID, w.Header().Get("Allow"), called,
+							r.Method)
+					}
+				}
+			}
+		})
+		t.Run("a declared body over the cap is a bare 413 with no byte read, and the cap itself is served", func(t *testing.T) {
+			for _, r := range registered(t) {
+				if r.Max == 0 {
+					continue
+				}
+				method, body := sampleOf(t, r.Path)
+				called = 0
+				reads := &tally{r: strings.NewReader(strings.Repeat(" ", int(min(r.Max+1, 1<<20))))}
+				bareAnswer(t, r.ID+" over", call(full, method, r.Path, "Bearer "+secret, reads, r.Max+1), 413)
+				if reads.n != 0 || called != 0 {
+					t.Errorf("%s over the cap: %d bytes read, %d calls", r.ID, reads.n, called)
+				}
+				if r.ID == "restore" {
+					continue // its cap is the node's, and sixty megabytes of padding is the cap matrix's
+				}
+				padded := body + strings.Repeat(" ", int(r.Max)-len(body))
+				w := call(full, method, r.Path, "Bearer "+secret, strings.NewReader(padded), r.Max)
+				if w.Code >= 300 || called == 0 {
+					t.Errorf("%s at its cap = %d with %d calls, want it served", r.ID, w.Code, called)
+				}
+			}
+		})
+		t.Run("a GET's body is never read, and an absolute-form target is served as its path", func(t *testing.T) {
+			reads := &tally{r: strings.NewReader("{}")}
+			if w := call(full, "GET", "/admin/v1/status", "Bearer "+secret, reads, 1<<30); w.Code != 200 || reads.n != 0 {
+				t.Errorf("GET with a declared gigabyte = %d after %d bytes, want 200 and none", w.Code, reads.n)
+			}
+			if w := call(full, "GET", "http://host.example/admin/v1/status", "Bearer "+secret, nil, 0); w.Code != 200 {
+				t.Errorf("an absolute-form target = %d, want 200", w.Code)
+			}
+		})
+	})
+	t.Run("T-REPLAY-219", func(t *testing.T) {
+		var calls int
+		b := watched(&calls)
+		b.Act, b.Controller, b.Snapshot, b.Restore = nil, nil, nil, nil
+		replay := handler(secret, b)
+		for _, r := range registered(t) {
+			method, body := sampleOf(t, r.Path)
+			held := strings.HasPrefix(r.ID, "machine-") || r.ID == "snapshot" || r.ID == "restore" ||
+				strings.HasPrefix(r.ID, "controller-") && r.ID != "controller-session-timeout"
+			w := call(replay, method, r.Path, "Bearer "+secret, strings.NewReader(body), int64(len(body)))
+			if held {
+				bareAnswer(t, r.ID+" on a replay node", w, 404)
+			} else if w.Code >= 400 {
+				t.Errorf("%s on a replay node = %d, want it served", r.ID, w.Code)
+			}
+		}
+	})
+}
+
+func newReq(method, target, body string) *http.Request {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+secret)
+	return req
+}
+
+func serve(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}

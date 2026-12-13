@@ -1,0 +1,2 @@
+go test fuzz v1
+string("//91c8:xxa%80000@0000000000")

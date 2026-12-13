@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package scenario_test
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/sineferro/tyto/scenario"
+)
+
+func TestScenarioExitCodes(t *testing.T) {
+	c, tg := oneClient(t)
+	for _, exit := range []int{0, 1, 2, 17, 254, 255} {
+		c.out = scenario.Ran{Exit: exit}
+		for _, want := range []int{0, 1, 2, 17, 254, 255} {
+			rep := scRun(t, "", cStep(fmt.Sprintf("auth: basic, args: [x], expect: {exit: %d}", want)), tg)
+			if (exit == want) != (rep.Status == scenario.Passed) {
+				t.Errorf("a run that exits %d, held to exit %d: %s", exit, want, rep)
+			}
+			if exit != want {
+				scFailed(t, rep, 0, -1, 0, "exit")
+			}
+		}
+		rep := scRun(t, "", cStep("auth: basic, args: [x], expect: {exit: nonzero}"), tg)
+		if (exit != 0) != (rep.Status == scenario.Passed) {
+			t.Errorf("a run that exits %d, held to nonzero: %s", exit, rep)
+		}
+	}
+	t.Run("a number written as text is the same number", func(t *testing.T) {
+		c.out = scenario.Ran{Exit: 17}
+		scPassed(t, scRun(t, "", cStep("auth: basic, args: [x], expect: {exit: \"17\"}"), tg))
+	})
+}

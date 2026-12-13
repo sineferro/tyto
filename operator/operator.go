@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package operator
+
+import (
+	"net"
+	"time"
+
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/belief"
+	"github.com/sineferro/tyto/controller/pins"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/view/https"
+)
+
+// Validity is the run-validity block: what makes a run's results mean less than they appear to.
+type Validity struct {
+	Mode         Mode           `json:"mode"`
+	Unvalidated  []Unvalidated  `json:"unvalidated"`
+	Pins         []pins.Pin     `json:"pins"`
+	Source       []Sourced      `json:"source"`
+	Warnings     []string       `json:"warnings"` // the import's warnings, in fixed words
+	Unknown      int            `json:"unknown"`  // answers no fingerprint of the family names, served as the BMC's
+	Exposure     bool           `json:"exposure"`
+	Uncalibrated []Uncalibrated `json:"uncalibrated,omitempty"`
+	Fixtures     []Fixture      `json:"fixtures,omitempty"`           // a modelled node's alone
+	Unmodelled   []Unmodelled   `json:"unmodelledWrite,omitempty"`    // a modelled node's alone
+	Unlisted     int            `json:"unmodelledUnlisted,omitempty"` // unmodelled writes the list had no room for
+	// Dark are the controllers a level the node was at served and its level now does not: the node holds each one's
+	// durable state aside, for a level that serves it again.
+	Dark []string `json:"dark,omitempty"`
+	// Dropped is how many requests the request log gave way to newer ones, so a client's own may be among them.
+	Dropped int `json:"requestsDropped,omitempty"`
+	// ScheduleFailed is how many scheduled acts the node refused or could not carry out, which a schedule that is clean
+	// has none of.
+	ScheduleFailed int          `json:"scheduleFailed,omitempty"`
+	Divergences    []Divergence `json:"divergences,omitempty"` // none listed until one occurs
+	Failures       []Failure    `json:"failures,omitempty"`    // none listed until one occurs
+}
+
+// Failure is one implementation failure: a panic recovered at a node's boundary, which the node's log names by the
+// same crash marker. It never carries what the panic held, which may be a client's bytes.
+type Failure struct {
+	Kind   string    `json:"kind"`   // what failed: "panic", or "listen" where a socket could not be listened on again
+	Unit   string    `json:"unit"`   // where: "redfish", "admin" or "accept"
+	Marker string    `json:"marker"` // the marker of the log line that tells of it
+	At     time.Time `json:"at"`     // on the node clock
+}
+
+// Divergence is one way the run answers otherwise than the platform would: one seen in the run, and how often, or
+// one the platform's register states, where and what it is and where it came from.
+type Divergence struct {
+	Kind  string `json:"kind"`
+	Count int    `json:"count,omitempty"`
+	Where string `json:"where,omitempty"`
+	What  string `json:"what,omitempty"`
+	From  string `json:"from,omitempty"`
+}
+
+// Uncalibrated is one controller whose profile's capacity values no capture calibrated, and which they are.
+type Uncalibrated struct {
+	Controller string   `json:"controller"`
+	Values     []string `json:"values"`
+}
+
+// Fixture is the capture one controller's set was taken from: its firmware level, when, and its age on the node
+// clock.
+type Fixture struct {
+	Controller string    `json:"controller"`
+	Level      string    `json:"level"`
+	Taken      time.Time `json:"taken"`
+	Age        string    `json:"age"`
+}
+
+// Unmodelled is one write refused because no model stands behind it, and how often it came.
+type Unmodelled struct {
+	Method   string `json:"method"`
+	Path     string `json:"path"`
+	Property string `json:"property"`
+	Count    int    `json:"count"`
+}
+
+// ExpandBounds is the divergence of an expand refused at tyto's own bounds, where the platform would answer it.
+const ExpandBounds = "expand-bounds"
+
+// Unvalidated is one controller running on no profile of its own: the key it has, or none, and what it runs on.
+type Unvalidated struct {
+	Controller string `json:"controller"`
+	Key        string `json:"key"`
+	Why        string `json:"why"`
+}
+
+// Mode is the run mode.
+type Mode struct {
+	Run string `json:"run"`
+}
+
+// Sourced is one value in use that no capture of the platform supplied, and where it came from. Value is text, or a
+// list of text where the row is a list.
+type Sourced struct {
+	Controller string `json:"controller"`
+	Name       string `json:"name"`
+	Value      any    `json:"value"`
+	From       string `json:"from"`
+}
+
+// Request is one request log entry. Times are on the node clock.
+type Request struct {
+	Method string    `json:"method"`
+	Path   string    `json:"path"`
+	Query  string    `json:"query"`
+	Auth   string    `json:"auth"`
+	Status int       `json:"status"`
+	At     time.Time `json:"at"`
+	Done   time.Time `json:"done"`
+	Fault  string    `json:"fault,omitempty"`  // the protocol fault applied to it
+	Pinned bool      `json:"pinned,omitempty"` // a pin changed the answer
+}
+
+// Clock is the node clock as the operator drives it.
+type Clock interface {
+	Now() time.Time
+	Scale() float64
+	Advance(d time.Duration) error
+	SetScale(f float64) error
+}
+
+// Backend is the node the operator API reads and acts on. A part it leaves nil is a route the API does not hold.
+//
+// An error a part returns is a refusal, 400, unless it wraps ErrConflict (409) or ErrUnavailable (500).
+type Backend struct {
+	Validity       func() Validity
+	Seed           string // the seed every draw of the node derives from, in hex, which status reports
+	Requests       func() []Request
+	Clock          Clock
+	SessionTimeout func(time.Duration) error        // overrides the unit's session idle timeout
+	Faults         FaultTable                       // the Redfish listener's protocol faults
+	Pin            func(pins.Pin) error             // pins a value until it is cleared
+	Unpin          func(pins.Target) error          // clears a pin
+	Act            func(machine.Act) machine.Result // a physical act on the node's machine, by the operator
+	Controller     func(id string, c Call) error    // a call on the controller id names
+	Desync         Desyncs                          // what the controllers hold out of step with the machine
+	Updates        Updates                          // the firmware updates the controllers took, and the images expected
+	Surfaces       Surfaces                         // the life of each surface of the controllers
+	Snapshot       func() ([]byte, error)           // the node's snapshot
+	// Level moves the node to the bundle named, of its platform tree, so that it is at that bundle when it returns, or
+	// changes nothing. A bundle the tree lacks, or one the node's roost cannot serve, is a refusal, 400; one that cannot
+	// hold the node's state wraps ErrConflict, and any other failure ErrUnavailable.
+	Level func(bundle string) error
+	// Schedule is the node's schedule of operator acts. It is held by a node that replays too.
+	Schedule Schedule
+	// Restore restores a snapshot of the node, whole, or changes nothing. The bytes it is given are the API's own
+	// buffer, valid only during the call.
+	Restore func([]byte) error
+
+	// RestoreBytes is the most bytes a restore's body may hold. ReadGuard is how long any body may take to arrive.
+	// Both must be positive when the part that takes a body is held.
+	RestoreBytes int
+	ReadGuard    time.Duration
+}
+
+// FaultTable is a listener's protocol faults, as the operator changes them.
+type FaultTable interface {
+	Add(f https.Fault) (https.Listed, error)
+	List() []https.Listed
+	Clear(id int) error
+	ClearAll()
+}
+
+// Desyncs is the node's controllers as the operator arms their desync and reads it. Arm and Clear answer ErrConflict
+// for a controller that cannot desync, and any other error for a request they refuse.
+type Desyncs interface {
+	Arm(controller string, a belief.Arm) (int, error)
+	Clear(id int) error
+	ClearAll()
+	// Report is the report of each controller that can desync, none where none can.
+	Report() []belief.Report
+}
+
+// Updates is the node's firmware updates as the operator states what its images are and reads what ran. Expect answers
+// ErrConflict for a node none of whose controllers takes updates, and for expectations it cannot hold more of or a digest
+// it already holds, and any other error for one it refuses. ClearExpect and ClearExpects answer ErrConflict for a node
+// none of whose controllers takes updates.
+type Updates interface {
+	Expect(e controller.Expectation) (int, error)
+	ClearExpect(id int) error
+	ClearExpects() error
+	// Refuse arms a refusal of the updates it names, and the others answer as the expectations do: ErrConflict for a node
+	// none of whose controllers takes updates, and for refusals it cannot hold more of.
+	Refuse(a controller.Arming) (int, error)
+	ClearRefuse(id int) error
+	ClearRefuses() error
+	Report() controller.UpdateReport
+	Counts() controller.UpdateCounts
+}
+
+// Exposed reports whether a listener bound to a could be reached from outside this host.
+func Exposed(a net.Addr) bool {
+	switch a := a.(type) {
+	case *net.UnixAddr:
+		return false
+	case *net.TCPAddr:
+		return !a.IP.IsLoopback()
+	}
+	return true
+}
+
+// Present is v as status serves it, each empty row present and empty, not absent: the form a test report's header
+// carries too.
+func Present(v Validity) Validity {
+	if v.Source == nil {
+		v.Source = []Sourced{}
+	}
+	if v.Unvalidated == nil {
+		v.Unvalidated = []Unvalidated{}
+	}
+	if v.Warnings == nil {
+		v.Warnings = []string{}
+	}
+	if v.Pins == nil {
+		v.Pins = []pins.Pin{}
+	}
+	return v
+}

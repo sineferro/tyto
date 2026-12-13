@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package node
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/platform"
+)
+
+// refusing is a node of three controllers: one that takes updates, states the refusal a and flashes gpu1, one that takes
+// them and states b and flashes nothing, and one that takes none, which would flash nic1. board1 nothing flashes.
+func refusing() updates {
+	takes := func(form string) *platform.Set {
+		set := &platform.Set{}
+		set.Capabilities.FirmwareUpdate = &platform.FirmwareUpdate{Refusals: map[string]platform.UpdateRefusal{form: {}}}
+		return set
+	}
+	pl := &platform.Platform{Sets: map[string]*platform.Set{"one": takes("a"), "two": takes("b"), "none": {}}}
+	fwOf := platform.Component{Firmware: []string{"fw"}}
+	pl.Hardware.Components = map[string]platform.Component{"gpu1": fwOf, "nic1": fwOf, "board1": fwOf}
+	pl.Hardware.Wiring = map[string]platform.Wiring{"one": {Flash: []string{"gpu*"}}, "none": {Flash: []string{"nic1"}}}
+	n := &Node{model: &model{pl: pl}, ledger: controller.NewLedger(), clk: clock.NewScaled(clock.NewDriven(time.Unix(0, 0)))}
+	return updates{n}
+}
+
+func TestRefuseArming(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		arm  controller.Arming
+		want error
+	}{
+		{"a form one controller states", controller.Arming{Form: "b"}, nil},
+		{"a form the controller named states", controller.Arming{Form: "a", Controller: "one"}, nil},
+		{"a component a controller that takes updates flashes", controller.Arming{Form: "a", Component: "gpu1"}, nil},
+		{"a form no controller states", controller.Arming{Form: "c"}, errNoRefusal},
+		{"a form another controller than the one named states", controller.Arming{Form: "b", Controller: "one"}, errNoRefusal},
+		{"a controller the node lacks", controller.Arming{Form: "a", Controller: "nowhere"}, errController},
+		{"a controller that takes no update", controller.Arming{Form: "a", Controller: "none"}, operator.ErrConflict},
+		{"a component the hardware lacks", controller.Arming{Form: "a", Component: "nowhere"}, errComponent},
+		{"a component nothing flashes", controller.Arming{Form: "a", Component: "board1"}, errComponent},
+		{"a component only a controller that takes no update flashes", controller.Arming{Form: "a", Component: "nic1"},
+			errComponent},
+		{"a component another controller than the one named flashes", controller.Arming{Form: "b", Controller: "two",
+			Component: "gpu1"}, errComponent},
+		{"a component the controller named flashes", controller.Arming{Form: "a", Controller: "one", Component: "gpu1"}, nil},
+		{"a count below none", controller.Arming{Form: "a", Count: -1}, controller.ErrArming},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			u := refusing()
+			if _, err := u.Refuse(c.arm); !errors.Is(err, c.want) {
+				t.Errorf("Refuse(%+v) = %v, want %v", c.arm, err, c.want)
+			}
+			if got := u.Report().Armed; (len(got) == 1) != (c.want == nil) {
+				t.Errorf("Refuse(%+v) left %+v armed", c.arm, got)
+			}
+		})
+	}
+	t.Run("a node whose controllers take no update arms nothing and clears nothing", func(t *testing.T) {
+		u := refusing()
+		u.n.model.pl.Sets = map[string]*platform.Set{"none": {}}
+		if _, err := u.Refuse(controller.Arming{Form: "a"}); !errors.Is(err, operator.ErrConflict) {
+			t.Errorf("Refuse = %v, want a conflict", err)
+		}
+		if err := u.ClearRefuse(1); !errors.Is(err, operator.ErrConflict) {
+			t.Errorf("ClearRefuse = %v, want a conflict", err)
+		}
+		if err := u.ClearRefuses(); !errors.Is(err, operator.ErrConflict) {
+			t.Errorf("ClearRefuses = %v, want a conflict", err)
+		}
+	})
+}

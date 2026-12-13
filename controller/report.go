@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package controller
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/machine"
+)
+
+// ErrEntry is the error NewReports returns for an entry the controller cannot refresh.
+var ErrEntry = errors.New("controller: a report entry the controller cannot refresh")
+
+// Entry is one metric report entry: the quantity Of it reports, its report's interval Every, a whole number of
+// seconds, and the Timestamp it was captured with, which fixes its phase.
+type Entry struct {
+	ID, Of   string
+	Every    time.Duration
+	Captured time.Time
+}
+
+// Reports holds a controller's metric report entries, each refreshed at its phase from the batches of the
+// machine the controller reads: an entry takes its quantity as the machine held it at the refresh's tick, after
+// every batch of that instant. Safe for concurrent use.
+type Reports struct {
+	m   machine.Machine
+	clk clock.Clock
+
+	mu      sync.Mutex
+	entries map[string]*entry
+	follows map[machine.Key]bool          // the keys of the entries' quantities, and the node's power region
+	sources map[machine.Key]machine.Value // each of them, as of seq
+	seq     uint64
+	from    time.Time // no refresh at or before it is taken: the start, the last restart, restore or return of AC
+	paused  time.Time // no refresh before it is taken: the controller boots until then, or is halted
+}
+
+// halted is the instant a halt pauses to, which no clock reaches.
+var halted = time.Date(9999, time.December, 31, 0, 0, 0, 0, time.UTC)
+
+type entry struct {
+	Entry
+	phase time.Duration
+	val   machine.Value
+	at    time.Time
+}
+
+// NewReports returns the entries of a controller reading m on clk, which is the controller's, each holding its
+// quantity's present value as of its last refresh. It refuses an entry with no id, an id or quantity holding '@', an
+// id given twice, a quantity that names an entry or that m lacks, and an interval that is not a whole number of
+// seconds.
+func NewReports(m machine.Machine, clk clock.Clock, entries []Entry) (*Reports, error) {
+	r := &Reports{m: m, clk: clk, entries: map[string]*entry{}, follows: map[machine.Key]bool{},
+		sources: map[machine.Key]machine.Value{}}
+	for _, e := range entries {
+		_, twice := r.entries[e.ID]
+		if e.ID == "" || twice || strings.Contains(e.ID, "@") || strings.Contains(e.Of, "@") ||
+			e.Every < time.Second || e.Every%time.Second != 0 {
+			return nil, ErrEntry
+		}
+		r.entries[e.ID] = &entry{Entry: e, phase: phaseOf(e.Captured, e.Every)}
+	}
+	snap := m.View()
+	for _, e := range r.entries {
+		_, named := r.entries[e.Of]
+		v, held := snap.Value(machine.Quantity(e.Of))
+		if named || !held {
+			return nil, ErrEntry
+		}
+		e.val, e.at = v, lastRefresh(clk.Now(), e.Every, e.phase)
+		r.follows[machine.Quantity(e.Of)] = true
+	}
+	r.follows[machine.UnitPower] = true
+	r.resync(snap)
+	r.from = clk.Now()
+	return r, nil
+}
+
+// Read is entry id's value as of its last refresh, and the instant of that refresh.
+func (r *Reports) Read(id string) (machine.Value, time.Time, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sync()
+	e, ok := r.entries[id]
+	if !ok {
+		return machine.Value{}, time.Time{}, false
+	}
+	return e.val, e.at, true
+}
+
+// Halt stops refreshing, as a controller that is down does: the entries hold while the machine carries on, and a
+// restore never ends it. A pause, which a reset's boot makes, replaces it, and the refreshes missed stay missed.
+func (r *Reports) Halt() { r.pause(halted) }
+
+func (r *Reports) resync(snap machine.Instant) {
+	r.seq = snap.Seq()
+	was := r.dark()
+	defer r.lit(was, r.clk.Now())
+	for k := range r.follows {
+		if v, ok := snap.Value(k); ok {
+			r.sources[k] = v
+		} else {
+			delete(r.sources, k)
+		}
+	}
+}
+
+// sync takes every refresh due by now. A refresh before a batch reads the state before it, so a refresh at a
+// tick reads what every batch of that instant left. Where the machine dropped the history since the last sync,
+// the entries refresh from its present state.
+func (r *Reports) sync() {
+	batches, _, whole := r.m.Events(r.seq)
+	if !whole {
+		r.resync(r.m.View())
+		batches = nil
+	}
+	for _, b := range batches {
+		r.refresh(b.At.Add(-time.Nanosecond))
+		was := r.dark()
+		for _, ev := range b.Events {
+			if r.follows[ev.Key] {
+				if ev.Gone {
+					delete(r.sources, ev.Key)
+				} else {
+					r.sources[ev.Key] = ev.Value
+				}
+			}
+		}
+		r.lit(was, b.At)
+		r.seq = b.Events[len(b.Events)-1].Seq
+	}
+	r.refresh(r.clk.Now())
+}
+
+// dark says whether the machine had no AC as of seq: the controller was unpowered and takes no refresh.
+func (r *Reports) dark() bool {
+	v, ok := r.sources[machine.UnitPower]
+	return ok && v.Text == machine.ACOff
+}
+
+// lit makes AC coming back at at, where the machine was dark before, a start: no refresh due while it was gone is ever
+// taken.
+func (r *Reports) lit(was bool, at time.Time) {
+	if was && !r.dark() && at.After(r.from) {
+		r.from = at
+	}
+}
+
+// refresh takes, for each entry, its last refresh at or before until, if it is after from and not taken yet, unless
+// the machine has no AC. An entry whose quantity the machine no longer holds holds.
+func (r *Reports) refresh(until time.Time) {
+	if r.dark() {
+		return
+	}
+	for _, e := range r.entries {
+		at := lastRefresh(until, e.Every, e.phase)
+		v, held := r.sources[machine.Quantity(e.Of)]
+		if held && at.After(r.from) && !at.Before(r.paused) && at.After(e.at) {
+			e.val, e.at = v, at
+		}
+	}
+}
+
+// Held is every entry as of its last refresh, in id order.
+func (r *Reports) Held() []Held {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sync()
+	out := make([]Held, 0, len(r.entries))
+	for id, e := range r.entries {
+		out = append(out, Held{ID: id, Value: e.val, At: e.at})
+	}
+	slices.SortFunc(out, func(a, b Held) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+// validities are the reasons a value may hold.
+var validities = []machine.Validity{machine.Valid, machine.Unpowered, machine.Absent, machine.Failed, machine.NotSampled}
+
+// maxHeldText bounds the text of a restored entry's value.
+const maxHeldText = 4 << 10
+
+// pause has the entries miss every refresh due before until, as a controller's reboot does, once they have taken
+// those due by now.
+func (r *Reports) pause(until time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sync()
+	r.paused = until
+}
+
+// commit replaces every entry with hs, which prepare took. The entries then refresh from the next refresh due,
+// never from the history the restore replaced. It ends a boot's pause and never a halt.
+func (r *Reports) commit(hs []Held) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, h := range hs {
+		r.entries[h.ID].val, r.entries[h.ID].at = h.Value, h.At
+	}
+	r.resync(r.m.View())
+	r.from = r.clk.Now()
+	if !r.paused.Equal(halted) {
+		r.paused = time.Time{}
+	}
+}
+
+// prepare says whether commit would take hs.
+func (r *Reports) prepare(hs []Held) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.check(hs)
+}
+
+// check takes hs only when it names each entry once, each value one the machine could hold and each instant one of
+// its entry's refreshes, from the one it was captured at to now.
+func (r *Reports) check(hs []Held) error {
+	now := r.clk.Now()
+	seen := map[string]bool{}
+	for _, h := range hs {
+		e, ok := r.entries[h.ID]
+		if !ok || seen[h.ID] || !slices.Contains(validities, h.Value.Validity) || !utf8.ValidString(h.Value.Text) ||
+			len(h.Value.Text) > maxHeldText || h.At.After(now) || h.At.Before(lastRefresh(e.Captured, e.Every, e.phase)) ||
+			!lastRefresh(h.At, e.Every, e.phase).Equal(h.At) {
+			return ErrDurable
+		}
+		seen[h.ID] = true
+	}
+	if len(seen) != len(r.entries) {
+		return ErrDurable
+	}
+	return nil
+}

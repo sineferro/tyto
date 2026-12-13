@@ -1,0 +1,320 @@
+# The formats this package reads: each file, the keys of the types it decodes into, the forms of the types that
+# decode themselves, the free nodes, and the closed word lists its checks hold. A test holds it to the code.
+# Rewrite it with: go test -tags testhooks -run '^TestRoostSchema$' -update
+
+file machines/*.yaml kind Machine reader yaml type roost.Oracle
+file roost.yaml kind Roost reader yaml type platform.Header
+file sanitizer/*.yaml kind SanitizerRules reader yaml type rules.RoostFile
+file scenarios/*.yaml kind Scenario reader yaml type roost.Scenario
+file tools/*.yaml kind Tool reader yaml type roost.Tool
+
+type platform.Header
+  apiVersion string
+  kind string
+
+type roost.Answer
+  body string
+  error *roost.ErrorObject
+  first [][]string
+  form string
+  status int
+
+type roost.AnswerStyle
+  contentType string
+  encoding string
+  etag *roost.ETag
+  headers [][]string
+  indent *int
+  skew *roost.Skew
+
+type roost.Answers
+  expand bool
+  missing []roost.Answers.missing
+  notModified *roost.Answers.notModified
+  only bool
+  select []string
+  top *roost.Answer
+  unauthorized *roost.Answer
+
+type roost.Answers.missing
+  form string
+  under string
+
+type roost.Answers.notModified
+  form string
+  paths []string
+
+type roost.BundleStep
+  bundle string
+
+type roost.Captured
+  bytes roost.PathRef
+  except []string
+  head bool
+  json roost.PathRef
+
+type roost.Client
+  args []string
+  auth string
+  data roost.Doc
+  expect *roost.Expect
+  login *roost.Login
+  name string
+  save []roost.Save
+  token string
+  tool string
+
+type roost.Collection
+  members []string
+  name string
+  type string
+  undescribed bool
+
+type roost.ETag
+  digits int
+  inBody bool
+  quoted bool
+  seeded bool
+  upper bool
+  weak bool
+  withPath bool
+
+type roost.Each
+  in string
+  pick string
+
+type roost.ErrorCodes
+  code string
+  message string
+  messageId string
+
+type roost.ErrorForm
+  body string
+  contentType string
+  headers [][]string
+
+type roost.ErrorObject
+  args []string
+  code string
+  messageId string
+
+type roost.Expect
+  at map[string]roost.Test
+  captured *roost.Captured
+  contains []string
+  excludes []string
+  exit string
+  golden string
+  headers map[string]*roost.HeaderValue
+  outcome string
+  status *int
+
+type roost.Failure
+  body string
+  error *roost.ErrorObject
+  form string
+  path string
+  status int
+  when []string
+
+type roost.HostOff
+  dark []string
+  edits []roost.HostOff.edits
+  form string
+  status int
+
+type roost.HostOff.edits
+  path string
+  pointer string
+  value yaml.Node
+  when []string
+
+type roost.Identity
+  class identity.Class
+  value string
+
+type roost.OneRequest
+  body roost.Doc inline
+  each *roost.Each inline
+  expect *roost.Expect inline
+  login roost.Login
+  match roost.PathRef inline
+  method string inline
+  path string inline
+  save []roost.Save inline
+
+type roost.Operator
+  act string
+  body roost.Doc
+  expect *roost.OperatorExpect
+
+type roost.OperatorExpect
+  status int
+
+type roost.Oracle
+  answers roost.Answers
+  apiVersion string
+  errorCodes roost.ErrorCodes
+  errors map[string]roost.ErrorForm
+  failures []roost.Failure
+  family string
+  hostOff *roost.HostOff
+  identity []roost.Identity
+  kind string
+  platform string
+  platformId string
+  resources []roost.Resource
+  styles map[string]roost.AnswerStyle
+  switches []string
+
+type roost.Override
+  start *roost.Start
+  with map[string]roost.Param
+
+type roost.Request
+  body roost.Doc
+  each *roost.Each
+  expect *roost.Expect
+  match roost.PathRef
+  method string
+  path string
+  save []roost.Save
+
+type roost.Resource
+  allow string
+  body yaml.Node
+  build string
+  collection *roost.Collection
+  contentType string
+  marks []string
+  path string
+  style string
+  text string
+  version string
+  when []string
+
+type roost.Save
+  answer bool
+  at string
+  header string
+  name string
+
+type roost.Scenario
+  apiVersion string
+  checks map[string]roost.Expect
+  kind string
+  machines map[string]roost.Override
+  needs []string
+  require []roost.Step
+  roles []string
+  schedule []roost.ScheduleEntry
+  start *roost.Start
+  steps []roost.Step
+  with map[string]roost.Param
+
+type roost.ScheduleEntry
+  act string
+  after *roost.Duration
+  body roost.Doc
+
+type roost.Session
+  login roost.Login
+  requests []roost.Request
+
+type roost.Skew
+  behind roost.Duration
+  spread roost.Duration
+
+type roost.Start
+  bundle string
+
+type roost.Step
+  bundle *roost.BundleStep
+  client *roost.Client
+  name string
+  operator *roost.Operator
+  request *roost.OneRequest
+  session *roost.Session
+  wait *roost.Wait
+
+type roost.Tool
+  apiVersion string
+  build *roost.ToolBuild
+  kind string
+  output string
+  prebuilt *roost.ToolPrebuilt
+  run roost.ToolRun
+
+type roost.ToolBuild
+  exe string
+  src string
+  steps [][]string
+  timeout *roost.Duration
+
+type roost.ToolPrebuilt
+  path string
+  sha256 string
+
+type roost.ToolRun
+  argv []string
+  auth map[string][]string
+  env map[string]string
+  timeout *roost.Duration
+
+type roost.Wait
+  every roost.Duration
+  expect *roost.Expect
+  operatorStatus bool
+  polls int
+  request *roost.Request
+
+type rules.RoostFile
+  apiVersion string
+  credentialHeaders []string
+  kind string
+  parts []rules.RoostPart
+  properties []rules.RoostRule
+  revision int
+
+type rules.RoostPart
+  pattern string
+  property string
+  type string
+
+type rules.RoostRule
+  action string
+  class string
+  domain bool
+  image bool
+  property string
+  suffix bool
+  type string
+
+custom roost.Doc: any JSON value, as YAML writes it
+custom roost.Duration: a Go duration in a string: 31s, 5m, 1h
+custom roost.Expect: the name of one of the scenario's checks | the mapping of its keys
+custom roost.HeaderValue: a string, or null for a header that is absent
+custom roost.Login: admin | {user, password}
+custom roost.Param: a JSON scalar | a list of strings
+custom roost.PathRef: true | a path
+custom roost.Test: a scalar | {source: a row name} | one member of {not, oneOf, has, same, equal}
+
+node roost.HostOff.edits.value: free YAML, carried as data
+node roost.Resource.body: free YAML, carried as data
+
+words Machine identity[].class: account cert freetext ip mac name secret serial session timestamp uuid
+words Machine styles.*.encoding: "" compact indented sorted
+words SanitizerRules action: replace
+words SanitizerRules class: account cert ip mac name secret serial session uuid
+words Scenario client auth: basic session token
+words Scenario expect exit: 0 1 to 255 nonzero
+words Scenario expect outcome: not-found ok refused
+words Scenario expect.at operators: equal has not oneOf same
+words Scenario needs: boot-order boot-override desync divergences firmware-steps firmware-update host-off metric-report mirrored-boot-order password-keeps-sessions ports post-code relay relays reset sensors staged-settings stored-settings surface-life virtual-media
+words Scenario redfishtool args options: -1 -E -F -I -L -M -P -a -i -l -m
+words Scenario request method: DELETE GET PATCH POST PUT
+words Scenario roles reserved: item root
+words Scenario save header: ETag Location X-Auth-Token
+words Tool output: json text
+words Tool run auth: basic session token
+words every file apiVersion: tyto/v1

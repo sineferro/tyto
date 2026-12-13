@@ -1,0 +1,69 @@
+apiVersion: tyto/v1
+kind: Scenario
+roles: [system, manager]
+machines:
+  levels: {start: {bundle: b1}}
+  media: {start: {bundle: b1}}
+  pair: {start: {bundle: b1}}
+  uplevels: {start: {bundle: b1}}
+  stepped: {start: {bundle: b1}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {excludes: [SimpleStorage]}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{system}/Processors"}, expect: {outcome: ok}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{system}/EthernetInterfaces"}, expect: {outcome: ok}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{system}/LogServices"}, expect: {outcome: ok}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{manager}/EthernetInterfaces"}, expect: {outcome: ok}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{manager}/SerialInterfaces"}, expect: {outcome: ok}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{manager}/NetworkProtocol"}, expect: {outcome: ok}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{root}/AccountService"}, expect: {outcome: ok}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{root}/AccountService/Roles"}, expect: {outcome: ok}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{root}/SessionService"}, expect: {outcome: ok}}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}/Processors", expect: {captured: {json: true}},
+           save: [{name: processors, at: /Members@odata.count}, {name: processors0, at: /Members/0/@odata.id}]}
+        - {method: GET, path: "{$processors0}", save: [{name: processorId, at: /Id}]}
+        - {method: GET, path: "{system}/EthernetInterfaces", expect: {captured: {json: true}},
+           save: [{name: nics, at: /Members@odata.count}, {name: nics0, at: /Members/0/@odata.id}]}
+        - {method: GET, path: "{system}/EthernetInterfaces", save: [{name: nicList, at: /Members}]}
+        - {method: GET, path: "{item}", each: {in: nicList, pick: /@odata.id}, expect: {captured: {json: true}}}
+        - {method: GET, path: "{system}/LogServices", expect: {captured: {json: true}},
+           save: [{name: logs, at: /Members@odata.count}, {name: logs0, at: /Members/0/@odata.id}]}
+        - {method: GET, path: "{manager}/EthernetInterfaces", expect: {captured: {json: true}},
+           save: [{name: ports, at: /Members@odata.count}, {name: ports0, at: /Members/0/@odata.id}]}
+        - {method: GET, path: "{manager}/SerialInterfaces", expect: {captured: {json: true}},
+           save: [{name: serial, at: /Members@odata.count}, {name: serial0, at: /Members/0/@odata.id}]}
+        - {method: GET, path: "{root}/AccountService/Roles", expect: {captured: {json: true}},
+           save: [{name: roles, at: /Members@odata.count}, {name: roles0, at: /Members/0/@odata.id}]}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", Processors, list],
+       expect: {exit: 0, at: {/Members@odata.count: {same: processors}, /Members/0/@odata.id: {same: processors0}}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", Processors, -a],
+       expect: {exit: 0, at: {/Members@odata.count: {same: processors}, /Members/0/Id: {same: processorId}}}}}
+  - {client: {name: redfishtool, auth: basic, args: [SessionService, login], save: [{name: made, at: /SessionLocation}, {name: madeToken, at: /X-Auth-Token}]}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{$made}", save: [{name: me, at: /UserName}]}
+  - {client: {name: redfishtool, auth: basic, args: [AccountService, Accounts, list],
+       expect: {exit: 0, at: {/Members/0/UserName: {same: me}}}}}
+  - {client: {name: redfishtool, auth: token, token: "{$madeToken}", args: [SessionService, logout, -l, "{$made}"],
+       expect: {exit: 0}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", EthernetInterfaces, list],
+       expect: {exit: 0, at: {/Members@odata.count: {same: nics}, /Members/0/@odata.id: {same: nics0}}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", Logs, list],
+       expect: {exit: 0, at: {/Members@odata.count: {same: logs}, /Members/0/@odata.id: {same: logs0}}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Managers, -L, "{manager}", EthernetInterfaces, list],
+       expect: {exit: 0, at: {/Members@odata.count: {same: ports}, /Members/0/@odata.id: {same: ports0}}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Managers, -L, "{manager}", SerialInterfaces, list],
+       expect: {exit: 0, at: {/Members@odata.count: {same: serial}, /Members/0/@odata.id: {same: serial0}}}}}
+  - {client: {name: redfishtool, auth: basic, args: [AccountService, Roles, list],
+       expect: {exit: 0, at: {/Members@odata.count: {same: roles}, /Members/0/@odata.id: {same: roles0}}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Managers, -L, "{manager}", NetworkProtocol],
+       expect: {exit: 0, captured: {json: "{manager}/NetworkProtocol"}}}}
+  - {client: {name: redfishtool, auth: basic, args: [AccountService],
+       expect: {exit: 0, captured: {json: "{root}/AccountService"}}}}
+  - {client: {name: redfishtool, auth: basic, args: [SessionService],
+       expect: {exit: 0, captured: {json: "{root}/SessionService"}}}}
+  - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", SimpleStorage, list], expect: {exit: nonzero}}}

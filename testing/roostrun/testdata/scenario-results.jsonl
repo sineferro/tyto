@@ -1,0 +1,5 @@
+{"scenario":"gofish","machine":"plain","status":"pass","own":false}
+{"scenario":"gofish-boot","machine":"boot","status":"fail","why":"step 3 request 0 check 1: equals","own":false}
+{"scenario":"bmclib-power","machine":"pair","status":"pending","why":"client unfetched","own":false}
+{"scenario":"x","status":"absent"}
+{"results":4}

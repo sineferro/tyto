@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package operator
+
+import (
+	"fmt"
+	"reflect"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/belief"
+	"github.com/sineferro/tyto/controller/pins"
+)
+
+// names are the names of the schemas of the document, one for each Go type that has one, so that a rename in Go
+// never changes the document. A type missing here fails the build of the API.
+var names = map[reflect.Type]string{
+	reflect.TypeFor[bare]():                    "Refusal",
+	reflect.TypeFor[statusBody]():              "Status",
+	reflect.TypeFor[Validity]():                "RunValidity",
+	reflect.TypeFor[Mode]():                    "Mode",
+	reflect.TypeFor[Unvalidated]():             "Unvalidated",
+	reflect.TypeFor[pins.Pin]():                "Pin",
+	reflect.TypeFor[Sourced]():                 "Sourced",
+	reflect.TypeFor[Uncalibrated]():            "Uncalibrated",
+	reflect.TypeFor[Fixture]():                 "Fixture",
+	reflect.TypeFor[Unmodelled]():              "Unmodelled",
+	reflect.TypeFor[Divergence]():              "Divergence",
+	reflect.TypeFor[Failure]():                 "Failure",
+	reflect.TypeFor[Request]():                 "Request",
+	reflect.TypeFor[clockBody]():               "Clock",
+	reflect.TypeFor[advanceBody]():             "Advance",
+	reflect.TypeFor[scaleBody]():               "Scale",
+	reflect.TypeFor[timeoutBody]():             "SessionTimeout",
+	reflect.TypeFor[Fault]():                   "Fault",
+	reflect.TypeFor[Window]():                  "Window",
+	reflect.TypeFor[faultBody]():               "NewFault",
+	reflect.TypeFor[windowBody]():              "NewWindow",
+	reflect.TypeFor[faultLatency]():            "NewLatencyFault",
+	reflect.TypeFor[faultStatus]():             "NewStatusFault",
+	reflect.TypeFor[faultBytes]():              "NewBytesFault",
+	reflect.TypeFor[faultPlain]():              "NewPlainFault",
+	reflect.TypeFor[clearBody]():               "ClearFaults",
+	reflect.TypeFor[clearByID]():               "ClearFaultsByID",
+	reflect.TypeFor[clearByAll]():              "ClearFaultsAll",
+	reflect.TypeFor[pinBody]():                 "SetPin",
+	reflect.TypeFor[pinPointer]():              "SetPinByPointer",
+	reflect.TypeFor[pinMetric]():               "SetPinByMetric",
+	reflect.TypeFor[targetBody]():              "PinTarget",
+	reflect.TypeFor[targetPointer]():           "PinTargetByPointer",
+	reflect.TypeFor[targetMetric]():            "PinTargetByMetric",
+	reflect.TypeFor[computerBody]():            "Computer",
+	reflect.TypeFor[feedBody]():                "Feed",
+	reflect.TypeFor[componentBody]():           "Component",
+	reflect.TypeFor[replaceBody]():             "Replace",
+	reflect.TypeFor[firmwareBody]():            "Firmware",
+	reflect.TypeFor[holdBody]():                "Hold",
+	reflect.TypeFor[signalBody]():              "Signal",
+	reflect.TypeFor[controllerBody]():          "Controller",
+	reflect.TypeFor[levelBody]():               "Level",
+	reflect.TypeFor[osBody]():                  "OSResponse",
+	reflect.TypeFor[osPlain]():                 "OSResponsePlain",
+	reflect.TypeFor[desyncStatus]():            "Desync",
+	reflect.TypeFor[belief.Report]():           "DesyncController",
+	reflect.TypeFor[belief.Armed]():            "DesyncArmed",
+	reflect.TypeFor[belief.Window]():           "ArmWindow",
+	reflect.TypeFor[belief.Deferred]():         "DesyncDeferred",
+	reflect.TypeFor[belief.Differ]():           "DesyncDiffer",
+	reflect.TypeFor[belief.Cause]():            "DesyncCause",
+	reflect.TypeFor[belief.Refusal]():          "DesyncRefusal",
+	reflect.TypeFor[armBody]():                 "ArmDesync",
+	reflect.TypeFor[armedBody]():               "ArmID",
+	reflect.TypeFor[osDelays]():                "OSResponseDelays",
+	reflect.TypeFor[expectBody]():              "ExpectImage",
+	reflect.TypeFor[expectedBody]():            "ExpectedImage",
+	reflect.TypeFor[refuseBody]():              "RefuseUpdate",
+	reflect.TypeFor[controller.ArmedRefusal](): "ArmedRefusal",
+	reflect.TypeFor[controller.UpdateReport](): "Updates",
+	reflect.TypeFor[controller.Expectation]():  "UpdateExpectation",
+	reflect.TypeFor[controller.Run]():          "UpdateRun",
+	reflect.TypeFor[controller.RunOutcome]():   "UpdateOutcome",
+	reflect.TypeFor[controller.UpdateCounts](): "UpdateCounts",
+	reflect.TypeFor[Surface]():                 "SurfaceStatus",
+	reflect.TypeFor[surfaceBody]():             "SetSurface",
+	reflect.TypeFor[Scheduled]():               "Schedule",
+	reflect.TypeFor[Entry]():                   "ScheduleEntry",
+	reflect.TypeFor[scheduleBody]():            "AddSchedule",
+	reflect.TypeFor[scheduleAdded]():           "ScheduleAdded",
+}
+
+func namer(t reflect.Type, _ string) string {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct || t == reflect.TypeFor[time.Time]() {
+		return "" // it takes no schema of its own
+	}
+	n, ok := names[t]
+	if !ok {
+		panic(fmt.Sprintf("operator: the schema of %v has no name in the table", t))
+	}
+	return n
+}
+
+func (Mode) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+	s.Properties["run"].Enum = []any{RunReplay, RunModelled}
+	return s
+}
+
+func (Failure) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+	s.Properties["kind"].Enum = []any{KindPanic, KindListen}
+	return s
+}
+
+func (Sourced) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+	s.Properties["value"] = &huma.Schema{OneOf: []*huma.Schema{{Type: huma.TypeString},
+		{Type: huma.TypeArray, Items: &huma.Schema{Type: huma.TypeString}}}}
+	return s
+}

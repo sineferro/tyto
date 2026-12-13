@@ -1,0 +1,54 @@
+# One computer with a processor, an accelerator board with a relay controller of its own, two supplies and a fan. The
+# accelerator and its board are flashed through the relayed controller, the rest through the BMC. Every value is synthetic.
+apiVersion: tyto/v1
+kind: Hardware
+sku: synth-relay
+computers:
+  host: {}
+components:
+  cpu1: {kind: cpu}
+  bios: {kind: bios, firmware: [fw]}
+  bmc: {kind: bmc, firmware: [image]}
+  board: {kind: board}
+  relayctl: {kind: relay-controller, board: board, firmware: [fw]}
+  accel1: {kind: accelerator, board: board, firmware: [fw]}
+  chassis: {kind: chassis}
+  fan1: {kind: fan}
+  psu1: {kind: psu, firmware: [fw]}
+  psu2: {kind: psu, firmware: [fw]}
+power:
+  sources: {feed-a: {external: true}}
+  graph: {feed-a: [psu1, psu2]}
+  constraints:
+    psu-min: {when: "has(accel1)", require: "count(psu, healthy) >= 1", for: power-on}
+signals:
+  accel1.temp0: {from: "noise(41.0, 1.5)"}
+  cpu1.temp0: {from: "noise(33.25, 0.75)"}
+  chassis.inlet0: {from: "noise(24.5, 0.5)"}
+  chassis.exhaust0: {from: "noise(30.0, 0.5)"}
+  chassis.power0: {from: "on(host.power, 900, 60)"}
+  fan1.speed0: {from: "on(host.power, 5200, 900)"}
+wiring:
+  bmc: {sensors: ["cpu*.*", "psu*.*", "chassis.*", "fan*.*", "accel*.*"], power: host, flash: [bios, bmc, "psu*"]}
+  satellite: {power: host, flash: ["accel*", relayctl]}
+firmwareRules:
+  bios.fw: {realisedBy: host-reset}
+  bmc.image: {realisedBy: controller-reset}
+  accelerator.fw: {realisedBy: ac-cycle}
+  relay-controller.fw: {realisedBy: controller-reset}
+  psu.fw: {realisedBy: ac-cycle}
+statechart:
+  host:
+    regions: [power, boot-progress]
+    parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, host-reset: propagate,
+      dc-cycle: propagate, ac-cycle: propagate}
+    guards: {power-on: "mirror(psu1.power) == on"}
+  psu1: {regions: [power], parentEvents: {ac-loss: propagate, ac-restore: power-on}}
+  psu2: {regions: [power], parentEvents: {ac-loss: propagate, ac-restore: power-on}}
+  cpu1: {parent: host, regions: [power], parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate,
+    power-on: propagate, power-off: propagate, dc-cycle: propagate, ac-cycle: propagate}}
+  accel1: {parent: host, regions: [power, firmware-activation],
+    parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, power-on: propagate,
+      power-off: propagate, dc-cycle: perst, ac-cycle: propagate}}
+hosts:
+  host: {complete: OSRunning}

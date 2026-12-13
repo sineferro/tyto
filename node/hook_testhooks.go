@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+//go:build testhooks
+
+package node
+
+import (
+	"errors"
+	"sync/atomic"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/testing/hooks"
+)
+
+func started() error { return hooks.NodeStart() }
+
+func writeClasses() map[controller.Place]controller.WriteRule { return hooks.NodeWriteClasses() }
+
+// crashing is what crashPoint calls: a test's hook on node index entering unit, which may block or panic there. A test
+// sets it with onCrashPoint, and nil undoes it.
+var crashing atomic.Pointer[func(int, string)]
+
+func crashPoint(index int, unit string) {
+	if f := crashing.Load(); f != nil {
+		(*f)(index, unit)
+	}
+}
+
+func onCrashPoint(f func(int, string)) {
+	if f == nil {
+		crashing.Store(nil)
+		return
+	}
+	crashing.Store(&f)
+}
+
+// snapshotFailing is whether snapshotFault fails a snapshot; a test sets it with failSnapshots.
+var snapshotFailing atomic.Bool
+
+var errSnapshotFault = errors.New("node: a snapshot failed on the test's hook")
+
+func snapshotFault() error {
+	if snapshotFailing.Load() {
+		return errSnapshotFault
+	}
+	return nil
+}
+
+func failSnapshots(on bool) { snapshotFailing.Store(on) }
+
+// livesOn is the clock a node's lives are timed and paused on, which a test sets with timeLivesOn; the wall clock where
+// none is set.
+var livesOn atomic.Pointer[clock.Clock]
+
+func livesClock() clock.Clock {
+	if c := livesOn.Load(); c != nil {
+		return *c
+	}
+	return clock.Real()
+}
+
+func timeLivesOn(c clock.Clock) {
+	if c == nil {
+		livesOn.Store(nil)
+		return
+	}
+	livesOn.Store(&c)
+}

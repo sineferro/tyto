@@ -1,0 +1,20 @@
+apiVersion: tyto/v1
+kind: Scenario
+machines:
+  levels: {start: {bundle: b1}}
+  media: {start: {bundle: b1}}
+  pair: {start: {bundle: b1}}
+  uplevels: {start: {bundle: b1}}
+  stepped: {start: {bundle: b1}}
+steps:
+  - {client: {name: gofish, auth: basic, args: [get, "{root}"], expect: {exit: 0, captured: {json: "{root}"}}}}
+  - {client: {name: gofish, auth: basic, args: [get, /redfish/v1/Systems], expect: {exit: 0, captured: {json: /redfish/v1/Systems}}}}
+  - {client: {name: gofish, auth: session, args: [get, /redfish/v1/Systems], expect: {exit: 0, captured: {json: /redfish/v1/Systems}}}}
+  - {client: {name: gofish, auth: basic, login: {user: nobody, password: wrong}, args: [get, /redfish/v1/Systems],
+       expect: {exit: nonzero, status: 401}}}
+  - {client: {name: gofish, auth: session, login: {user: nobody, password: wrong}, args: [get, /redfish/v1/Systems],
+       expect: {exit: nonzero, status: 401}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{root}/SessionService/Sessions", expect: {at: {/Members@odata.count: 1}}}

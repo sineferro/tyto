@@ -1,0 +1,45 @@
+name: race tests
+# Run on every push to main, and by hand before a branch merges; it is too slow for every push.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: race-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  race:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/2, 2/2]
+    name: race tests ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # The cache is keyed on the pinned client's sums too, so that the build of its module tree a test makes is kept.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            testing/clients/bmclib/go.sum
+      # Two packages at a time: the race detector's memory on a hosted runner.
+      - name: test (race)
+        run: |
+          # The CPUs the run has and the GOMAXPROCS Go takes from them, a cgroup's quota included, which set how many
+          # test processes run at once.
+          printf 'package main\n\nimport (\n\t"fmt"\n\t"runtime"\n)\n\nfunc main() { fmt.Println(runtime.GOMAXPROCS(0)) }\n' \
+            > "$RUNNER_TEMP/procs.go"
+          echo "nproc $(nproc), GOMAXPROCS $(go run "$RUNNER_TEMP/procs.go")"
+          make race PART=${{ matrix.part }} TESTFLAGS=-p=2 JSONDIR=timings
+      # Every test's events, kept so that test times can be studied across runs; kept when the run fails too.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: race-timings-${{ strategy.job-index }}
+          path: timings/
+          retention-days: 14

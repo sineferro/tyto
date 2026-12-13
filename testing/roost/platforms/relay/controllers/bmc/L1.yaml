@@ -1,0 +1,29 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+key: {image: {line: ALPHA, channel: STD, version: L1}}
+captures: [{machine: relay, levels: {satellite: L1}}]
+capabilities:
+  reset:
+    acts:
+      "On": on
+      ForceOn: on
+      ForceOff: off
+      GracefulShutdown: shutdown
+      GracefulRestart: restart
+      Nmi: nmi
+      PowerCycle: dc-cycle
+  boot-override: {modes: [UEFI, Legacy], enablements: [Disabled, Once, Continuous]}
+  boot-order: {}
+  mirrored-boot-order: {resource: "{system}/Oem/Synthetic/BootOrder", pointer: /Order, modePointer: /Mode, modes: [UEFI, Legacy],
+    deviceAfter: "Device "}
+  virtual-media: {collection: /redfish/v1/Managers/1/VirtualMedia, protocols: [HTTP, HTTPS], ejectKeepsImage: true}
+  staged-settings: {livePatch: stage, copy: delta, applyOn: next-post}
+  post-code: {resource: "{system}/Oem/Synthetic/PostCode", pointer: /PostCode, "off": "00", init: ["01", "02"]}
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}
+  - {at: "/redfish/v1/Chassis/1/Sensors/Inlet#/Reading", source: "q:chassis.inlet0"}
+  - {at: "/redfish/v1/UpdateService/FirmwareInventory/BMC#/Version", source: bmc.image.active}
+  - {at: "/redfish/v1/Chassis/1/Thermal#/Temperatures/0/ReadingCelsius", source: "q:chassis.exhaust0"}
+  - {at: "/redfish/v1/Chassis/1/Power#/PowerControl/0/PowerConsumedWatts", source: "q:chassis.power0"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/CPU_1#/Reading", source: "q:cpu1.temp0"}
+  - {at: "/redfish/v1/Chassis/1/Thermal#/Fans/0/Reading", source: "q:fan1.speed0"}

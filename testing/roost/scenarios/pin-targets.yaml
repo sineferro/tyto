@@ -1,0 +1,39 @@
+apiVersion: tyto/v1
+kind: Scenario
+roles: [system]
+with: {bmc: bmc}
+machines:
+  levels: {start: {bundle: b1}}
+  media: {start: {bundle: b1}}
+  pair: {start: {bundle: b1}}
+  uplevels: {start: {bundle: b1}}
+  stepped: {start: {bundle: b1}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {outcome: ok}}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", save: [{name: was, at: /Name}], expect: {outcome: ok}}
+  - operator: {act: pins-set, body: {controller: "{bmc}", path: "{system}/Nothing", pointer: /Name, value: x},
+       expect: {status: 400}}
+  - operator: {act: pins-set, body: {controller: "{bmc}", path: "{system}", pointer: /NoSuchProperty, value: 1},
+       expect: {status: 400}}
+  - operator: {act: pins-set, body: {controller: ipmi, path: "{system}", pointer: /Name, value: x}, expect: {status: 400}}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/runValidity/pins: {equal: []}}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/Name: {same: was}}, excludes: [NoSuchProperty]}}
+  - operator: {act: pins-set, body: {controller: "{bmc}", path: "{system}/", pointer: /Name, value: Pinned}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/Name: Pinned}}}
+  - wait: {operatorStatus: true, polls: 1, expect: {at: {/runValidity/pins/0/path: "{system}"}}}
+  - operator: {act: pins-clear, body: {controller: "{bmc}", path: "{system}", pointer: /Name}}
+  - operator: {act: pins-clear, body: {controller: "{bmc}", path: "{system}", pointer: /Name}, expect: {status: 400}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/Name: {same: was}}}}

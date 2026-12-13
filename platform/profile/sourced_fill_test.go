@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package profile
+
+import (
+	"reflect"
+	"time"
+)
+
+// filled is a Profile with every value set to something non-zero, from source from, and every map holding entries,
+// but for the answer to every query, which would silence the other query rows.
+func filled(from From) Profile {
+	var p Profile
+	fill(reflect.ValueOf(&p).Elem(), from)
+	p.Queries.All.V = Refusal{}
+	return p
+}
+
+func fill(v reflect.Value, from From) {
+	switch t := v.Type(); {
+	case t == reflect.TypeFor[From]():
+		v.SetString(string(from))
+	case t == reflect.TypeFor[time.Duration]():
+		v.SetInt(int64(3 * time.Second))
+	case t == reflect.TypeFor[[][]string]():
+		v.Set(reflect.ValueOf([][]string{{"WWW-Authenticate", "Basic"}}))
+	case v.Kind() == reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				fill(v.Field(i), from)
+			}
+		}
+	case v.Kind() == reflect.Map:
+		v.Set(reflect.MakeMap(t))
+		for _, k := range heldKeys(t.Key()) {
+			e := reflect.New(t.Elem()).Elem()
+			fill(e, from)
+			v.SetMapIndex(k, e)
+		}
+	case v.Kind() == reflect.String:
+		v.SetString("s")
+	case v.Kind() == reflect.Bool:
+		v.SetBool(true)
+	case v.CanInt():
+		v.SetInt(1)
+	}
+}
+
+// heldKeys are the keys a filled map holds.
+func heldKeys(t reflect.Type) []reflect.Value {
+	if t.Kind() == reflect.String {
+		return []reflect.Value{reflect.ValueOf("PortCollection").Convert(t), reflect.ValueOf("rly").Convert(t)}
+	}
+	var out []reflect.Value
+	for i := 1; i <= 4; i++ {
+		out = append(out, reflect.ValueOf(i).Convert(t))
+	}
+	return out
+}

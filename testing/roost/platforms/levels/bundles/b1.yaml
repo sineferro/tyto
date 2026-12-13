@@ -1,0 +1,4 @@
+apiVersion: tyto/v1
+kind: Bundle
+controllers: {bmc: L1}
+components: {bmc.image: IMG-ALPHA-STD-L1.bin}

@@ -1,0 +1,24 @@
+apiVersion: tyto/v1
+kind: Scenario
+needs: [relay, sensors]
+with:
+  bmc: bmc
+  sensor: /redfish/v1/Chassis/1/Sensors/CPU_1
+  signal: cpu1.temp0
+steps:
+  - operator: {act: machine-hold, body: {signal: "{signal}", value: "36.25"}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{sensor}", expect: {at: {/Reading: 36.3}}}
+  - operator: {act: pins-set, body: {controller: "{bmc}", path: "{sensor}", pointer: /Reading, value: 77.5}}
+  - operator: {act: clock-advance, body: {by: 1s}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{sensor}", expect: {at: {/Reading: 77.5}}}
+  - operator: {act: pins-clear, body: {controller: "{bmc}", path: "{sensor}", pointer: /Reading}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{sensor}", expect: {at: {/Reading: 36.3}}}

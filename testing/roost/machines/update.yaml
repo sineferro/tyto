@@ -1,0 +1,94 @@
+# A machine whose update service takes a pushed firmware image. Every value is synthetic.
+apiVersion: tyto/v1
+kind: Machine
+family: plain
+platformId: update
+platform: update
+styles:
+  bmc:
+    etag: {digits: 16, quoted: true}
+    contentType: application/json
+    headers:
+      - [Content-Type, "${type}"]
+      - [Content-Length, "${length}"]
+      - [ETag, "${etag}"]
+      - [Allow, "${allow}"]
+      - [OData-Version, "4.0"]
+      - [Date, "${date}"]
+errors:
+  empty: {headers: [[Content-Length, "${length}"], [Date, "${date}"]]}
+answers:
+  missing: [{under: "", form: empty}]
+resources:
+  - path: /redfish/v1
+    style: bmc
+    allow: GET
+    build: ServiceRoot
+    version: v1_22_0
+    body:
+      Id: RootService
+      Name: Root Service
+      Systems: {"@odata.id": /redfish/v1/Systems}
+      UpdateService: {"@odata.id": /redfish/v1/UpdateService}
+      AccountService: {"@odata.id": /redfish/v1/AccountService}
+      Links: {Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish/v1/SessionService/Sessions
+    style: bmc
+    allow: GET, POST
+    collection: {type: SessionCollection, name: Sessions}
+  - path: /redfish/v1/AccountService
+    style: bmc
+    allow: GET
+    build: AccountService
+    version: v1_17_0
+    body:
+      Name: Account Service
+      MinPasswordLength: 8
+      MaxPasswordLength: 20
+      AccountLockoutThreshold: 3
+      AccountLockoutDuration: 30
+      AccountLockoutCounterResetAfter: 30
+      Accounts: {"@odata.id": /redfish/v1/AccountService/Accounts}
+  - path: /redfish/v1/AccountService/Accounts
+    style: bmc
+    allow: GET, POST
+    collection: {type: ManagerAccountCollection, name: Accounts, members: []}
+  - path: /redfish/v1/Systems
+    style: bmc
+    allow: GET
+    collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/1]}
+  - path: /redfish/v1/Systems/1
+    style: bmc
+    allow: GET
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: System
+      PowerState: "On"
+      Actions:
+        "#ComputerSystem.Reset":
+          target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset
+          ResetType@Redfish.AllowableValues: ["On", ForceOff, ForceRestart, PowerCycle]
+  - path: /redfish/v1/UpdateService
+    style: bmc
+    allow: GET
+    build: UpdateService
+    version: v1_17_1
+    body:
+      Name: Update Service
+      HttpPushUri: /redfish/v1/UpdateService/update
+      MultipartHttpPushUri: /redfish/v1/UpdateService/update-multipart
+      FirmwareInventory: {"@odata.id": /redfish/v1/UpdateService/FirmwareInventory}
+      Actions:
+        "#UpdateService.SimpleUpdate":
+          target: /redfish/v1/UpdateService/Actions/UpdateService.SimpleUpdate
+  - path: /redfish/v1/UpdateService/FirmwareInventory
+    style: bmc
+    allow: GET
+    collection: {type: SoftwareInventoryCollection, name: Firmware, members: [/redfish/v1/UpdateService/FirmwareInventory/BMC]}
+  - path: /redfish/v1/UpdateService/FirmwareInventory/BMC
+    style: bmc
+    allow: GET
+    build: SoftwareInventory
+    version: v1_15_0
+    body: {Name: BMC Firmware, Version: "1.0"}
