@@ -27,7 +27,7 @@ func TestScheduleBounds(t *testing.T) {
 	t.Parallel()
 	t.Run("T-MODEL-396", func(t *testing.T) {
 		t.Run("at most 256 entries are pending, and a cleared one makes room", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			first := 0
 			for i := range 256 {
 				id := scheduled(t, n, "1h", "clock-scale", scaleAct(2))
@@ -44,7 +44,7 @@ func TestScheduleBounds(t *testing.T) {
 			scheduledAs(t, n, 409, "1h", "clock-scale", scaleAct(2))
 		})
 		t.Run("at most 256 finished entries are kept, the oldest given up and counted", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			for range 256 {
 				scheduled(t, n, "1m", "clock-scale", scaleAct(2))
 			}
@@ -64,7 +64,7 @@ func TestScheduleBounds(t *testing.T) {
 			}
 		})
 		t.Run("a pending entry is never given up for a finished one", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			pending := scheduled(t, n, "100h", "clock-scale", scaleAct(2))
 			for range 300 {
 				scheduled(t, n, "1m", "clock-scale", scaleAct(3))
@@ -77,7 +77,7 @@ func TestScheduleBounds(t *testing.T) {
 			}
 		})
 		t.Run("an entry due past the last instant the clock reaches is refused, and nothing is held", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			nearLast(t, n, time.Minute)
 			scheduledAs(t, n, 400, "1m1ns", "clock-scale", scaleAct(2))
 			if got := scheduleOf(t, n); len(got.Entries) != 0 {
@@ -96,7 +96,7 @@ func TestScheduleStops(t *testing.T) {
 	t.Run("T-MODEL-403", func(t *testing.T) {
 		t.Run("an entry never fires once the node has stopped serving", func(t *testing.T) {
 			clk := clock.NewDriven(epoch)
-			n, err := rootCfg(t, "127.0.0.1:0").New(t, clk)
+			n, err := rootCfg(t, testkit.Loopback()).New(t, clk)
 			testkit.Must(t, err)
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)

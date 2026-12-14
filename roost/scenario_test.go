@@ -820,7 +820,8 @@ func scCount(n *yaml.Node) int {
 }
 
 // scNodes is a scenario of n nodes, as the reader counts them: requests with lists of ones for bodies make up all but
-// its own, none of them past what a body may encode.
+// its own, none of them past what a body may encode. It is written in block style, where each node follows a byte
+// that introduces it, so that its structure counts as many nodes as it holds.
 func scNodes(t *testing.T, n int) string {
 	t.Helper()
 	const head = scHead + "steps:\n  - session:\n      login: admin\n      requests:\n"
@@ -829,14 +830,14 @@ func scNodes(t *testing.T, n int) string {
 		t.Fatal(err)
 	}
 	// A request of a list of k ones is k + 7 nodes: the request, its three keys, its two values and the list.
-	const request = "        - {method: POST, path: /redfish/v1, body: [%s]}\n"
+	const request = "        - method: POST\n          path: /redfish/v1\n          body:\n%s"
 	var b strings.Builder
 	for rest := n - scCount(&doc); rest > 0; {
 		k := min(4000, rest-7)
 		if rest-7-k > 0 && rest-7-k < 7 {
 			k -= 8
 		}
-		fmt.Fprintf(&b, request, strings.TrimSuffix(strings.Repeat("1,", k), ","))
+		fmt.Fprintf(&b, request, strings.Repeat("            - 1\n", k))
 		rest -= k + 7
 	}
 	if err := yaml.Unmarshal([]byte(head+b.String()), &doc); err != nil || scCount(&doc) != n {
@@ -873,6 +874,8 @@ func TestScenarioBounds(t *testing.T) {
 		scAt(t, scPad(read, 384<<10), scPad(read, 384<<10+1), "is over the byte limit")
 	})
 	t.Run("64 Ki nodes read; one more is refused", func(t *testing.T) {
+		// Room for the nodes written one to a line, where their structure counts as many as they are.
+		defer roost.SetScenarioFile(2 << 20)()
 		scAt(t, scNodes(t, 64<<10), scNodes(t, 64<<10+1), "takes the nodes over their limit")
 	})
 	t.Run("a mapping of 4096 entries reads; one of 4097 is refused", func(t *testing.T) {

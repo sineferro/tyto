@@ -1,0 +1,15 @@
+# A reading held shows its hold where it is shown, through an AC cycle, until it is released.
+apiVersion: tyto/v1
+kind: Scenario
+roles: [thermal]
+with: {signal: fan1.speed0, computer: host}
+steps:
+  - operator: {act: machine-hold, body: {signal: "{signal}", value: "3000"}}
+  - {request: {login: admin, method: GET, path: "{thermal}", expect: {at: {/Fans/0/Reading: 3000}}}}
+  - operator: {act: machine-release, body: {signal: "{signal}"}}
+  - operator: {act: clock-advance, body: {by: 1s}}
+  - {request: {login: admin, method: GET, path: "{thermal}", expect: {at: {/Fans/0/Reading: 5200}}}}
+  - operator: {act: machine-hold, body: {signal: "{signal}", value: "3000"}}
+  - operator: {act: machine-ac-cycle, body: {computer: "{computer}"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {request: {login: admin, method: GET, path: "{thermal}", expect: {at: {/Fans/0/Reading: 3000}}}}

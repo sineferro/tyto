@@ -64,11 +64,36 @@ func boundedLine(r *bufio.Reader) ([]byte, error) {
 	}
 }
 
+// Place is a refusal of one of a directory's files, at a line of it where Line is above zero. File and Line name the
+// place alone; Err, the cause, may quote the file, so is for errors.Is.
+type Place struct {
+	File string
+	Line int
+	Err  error
+}
+
+func (p *Place) Error() string {
+	if p.Line > 0 {
+		return fmt.Sprintf("capdir: %s line %d: %v", p.File, p.Line, p.Err)
+	}
+	return fmt.Sprintf("capdir: %s: %v", p.File, p.Err)
+}
+
+func (p *Place) Unwrap() error { return p.Err }
+
+// in is err placed in the file name, unless it is placed already.
+func in(name string, err error) error {
+	if _, placed := errors.AsType[*Place](err); err == nil || placed {
+		return err
+	}
+	return &Place{File: name, Err: err}
+}
+
 // EachLink calls f with each link, in order, read from links.jsonl a line at a time, each at most MaxLine bytes.
 func (d *Dir) EachLink(f func(Link) error) error {
 	file, err := atrest.OpenRegular(d.root, "links.jsonl", os.O_RDONLY)
 	if err != nil {
-		return err
+		return in("links.jsonl", err)
 	}
 	defer file.Close()
 	most := d.linkSize
@@ -89,10 +114,10 @@ func (d *Dir) EachLink(f func(Link) error) error {
 		if len(line) > 0 {
 			var l Link
 			if derr := decode(line, &l); derr != nil {
-				return fmt.Errorf("capdir: links.jsonl line %d: %w", n, derr)
+				return &Place{File: "links.jsonl", Line: n, Err: derr}
 			}
 			if cerr := checkLink(l); cerr != nil {
-				return fmt.Errorf("capdir: links.jsonl line %d: %w", n, cerr)
+				return &Place{File: "links.jsonl", Line: n, Err: cerr}
 			}
 			if ferr := f(l); ferr != nil {
 				return ferr
@@ -110,23 +135,23 @@ func (d *Dir) EachLink(f func(Link) error) error {
 func (d *Dir) read() error {
 	data, err := d.file("capture.json", MaxLine)
 	if err != nil {
-		return err
+		return in("capture.json", err)
 	}
 	if d.Capture, err = parseCapture(data); err != nil {
 		return err
 	}
 	if d.Requests, err = d.readRequests(); err != nil {
-		return err
+		return in("requests.jsonl", err)
 	}
 	if d.linkSize, err = d.sized("links.jsonl", MaxLinkFile); err != nil {
-		return err
+		return in("links.jsonl", err)
 	}
 	if d.Probes, err = readLines[Probe](d, "probes.jsonl", MaxLine); err != nil {
-		return err
+		return in("probes.jsonl", err)
 	}
 	for i, p := range d.Probes {
 		if err := checkProbe(p); err != nil {
-			return fmt.Errorf("capdir: probes.jsonl line %d: %w", i+1, err)
+			return &Place{File: "probes.jsonl", Line: i + 1, Err: err}
 		}
 	}
 	most := int64(MaxLinkFile)
@@ -134,16 +159,16 @@ func (d *Dir) read() error {
 		most = min(most, d.bounds.Volatile)
 	}
 	if data, err = d.file("volatile.json", most); err != nil {
-		return err
+		return in("volatile.json", err)
 	}
 	if err := entriesWithin(data); err != nil {
-		return fmt.Errorf("capdir: volatile.json: %w", err)
+		return in("volatile.json", err)
 	}
 	if err := decode(data, &d.Volatile); err != nil {
-		return fmt.Errorf("capdir: volatile.json: %w", err)
+		return in("volatile.json", err)
 	}
 	if err := checkVolatile(d.Volatile); err != nil {
-		return fmt.Errorf("capdir: volatile.json: %w", err)
+		return in("volatile.json", err)
 	}
 	return nil
 }
@@ -152,13 +177,13 @@ func (d *Dir) read() error {
 func parseCapture(data []byte) (Capture, error) {
 	var c Capture
 	if err := checkFormat(data); err != nil {
-		return Capture{}, fmt.Errorf("capdir: capture.json: %w", err)
+		return Capture{}, in("capture.json", err)
 	}
 	if err := decode(data, &c); err != nil {
-		return Capture{}, fmt.Errorf("capdir: capture.json: %w", err)
+		return Capture{}, in("capture.json", err)
 	}
 	if err := checkCapture(c); err != nil {
-		return Capture{}, fmt.Errorf("capdir: capture.json: %w", err)
+		return Capture{}, in("capture.json", err)
 	}
 	return c, nil
 }
@@ -208,13 +233,13 @@ func (d *Dir) readRequests() ([]Request, error) {
 		if len(line) > 0 {
 			var req Request
 			if derr := decode(line, &req); derr != nil {
-				return nil, fmt.Errorf("capdir: %s line %d: %w", name, n, derr)
+				return nil, &Place{File: name, Line: n, Err: derr}
 			}
 			if k := len(out); k > 0 && req.Seq <= out[k-1].Seq {
-				return nil, fmt.Errorf("capdir: %s line %d: seq %d after %d", name, n, req.Seq, out[k-1].Seq)
+				return nil, &Place{File: name, Line: n, Err: fmt.Errorf("seq %d after %d", req.Seq, out[k-1].Seq)}
 			}
 			if cerr := checkRequest(req); cerr != nil {
-				return nil, fmt.Errorf("capdir: %s line %d: %w", name, n, cerr)
+				return nil, &Place{File: name, Line: n, Err: cerr}
 			}
 			headers += len(req.ReqHeaders) + len(req.RespHeaders)
 			reqs, resps = reqs+len(req.ReqHeaders), resps+len(req.RespHeaders)

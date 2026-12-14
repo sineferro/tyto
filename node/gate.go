@@ -125,6 +125,9 @@ func (a *acceptor) run() {
 	for {
 		c, err := a.ln.Accept()
 		crashPoint(a.index, "accepted")
+		if err == nil {
+			acceptedAt(c.LocalAddr())
+		}
 		select {
 		case <-a.stop:
 			drop(c)

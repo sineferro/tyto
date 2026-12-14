@@ -7,11 +7,13 @@ import (
 	"cmp"
 	"encoding/json/jsontext"
 	"maps"
+	"math/big"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
 )
 
@@ -58,8 +60,11 @@ type Resource struct {
 type Place struct {
 	Path, Pointer string
 	Surface       profile.Surface
-	At            string
+	At, Held      string // a report entry's captured Timestamp and value
 	Rule          Placement
+	// Apart says the place was captured reading another value than its quantity's first place, read at another
+	// instant of the crawl.
+	Apart bool
 }
 
 // Quantity is one physical quantity and every place the capture shows it.
@@ -337,6 +342,7 @@ func (b *builder) readings(bd *body) {
 			n := bd.at["/"+seg[1]+"/"+seg[2]+"/SensorNumber"]
 			place := Place{Path: bd.path, Pointer: p, Surface: profile.Legacy, Rule: NumberRule}
 			if id, ok := b.numbers[chassis(bd.path)+" "+n.text]; ok && n.kind == '0' {
+				place.Apart = !sameReading(b.qs[id].Value, lit.text)
 				b.join(id, place)
 			} else {
 				place.Rule = UnjoinedRule
@@ -352,6 +358,7 @@ func (b *builder) readings(bd *body) {
 			place := Place{Path: bd.path, Pointer: sibling, Surface: profile.Listed, Rule: SourceRule}
 			switch {
 			case sensed:
+				place.Apart = !sameReading(b.qs[id].Value, r.text)
 				b.join(id, place)
 			case strings.HasPrefix(bd.typ, "#ThermalMetrics.") && listedReading.MatchString(sibling):
 				place.Rule = UnjoinedRule
@@ -457,7 +464,8 @@ func (b *builder) entries(bd *body) {
 		if value.kind != '"' {
 			continue
 		}
-		place := Place{Path: bd.path, Pointer: entry + "/MetricValue", Surface: profile.Report, Rule: PropertyRule}
+		place := Place{Path: bd.path, Pointer: entry + "/MetricValue", Surface: profile.Report, Held: value.text,
+			Rule: PropertyRule}
 		if stamp.kind == '"' {
 			place.At = stamp.text
 		}
@@ -491,6 +499,18 @@ func (b *builder) add(p Place, kind Kind, value string) string {
 	b.qs[id] = &Quantity{Kind: kind, Value: value, Places: []Place{p}}
 	b.of[id] = id
 	return id
+}
+
+// sameReading says whether two captured readings are one value: plain decimals by what they are worth, however many
+// zeros they carry, and any other text, an exponent's whose size is unbounded included, by its text.
+func sameReading(a, b string) bool {
+	plain := func(s string) bool { return platform.Decimal.MatchString(s) && !strings.ContainsAny(s, "eE") }
+	if !plain(a) || !plain(b) {
+		return a == b
+	}
+	x, _ := new(big.Rat).SetString(a)
+	y, _ := new(big.Rat).SetString(b)
+	return x.Cmp(y) == 0
 }
 
 // join adds the place to quantity id, unless it already shows one.

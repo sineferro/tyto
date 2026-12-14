@@ -15,7 +15,7 @@ import (
 
 // A start the system refuses is reported in fixed words, which repeat neither the address nor a path.
 func TestStartRefusalWords(t *testing.T) {
-	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	busy, err := net.Listen("tcp", testkit.Loopback())
 	testkit.Must(t, err)
 	defer busy.Close()
 	for _, c := range []struct {

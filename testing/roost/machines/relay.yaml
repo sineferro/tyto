@@ -1,10 +1,10 @@
 # Two controllers joined by a relay: the relay's own encoding, ETag, head and skew; its resources expanded across the
 # join; seven accelerators with three ports each and their metrics, a memory module, sensors, a processor, accounts, a
-# seven-entry log, and a metric report with an interval holding a counter above 2^53. The BMC resets the host in eight
-# ways short of the power button, overrides and orders the boot, mounts images in two slots, stages BIOS settings
-# applied at the next POST with a post code, keeps accounts and sessions; its thermal and power move with the clock.
-# With the host off the relay goes dark; at the early level there is no relay, and the BMC writes stubs of its own.
-# Every value is synthetic.
+# seven-entry log, and a metric report with an interval holding a counter above 2^53 and the inlet temperature, which
+# carries a stale mark. The BMC resets the host in eight ways short of the power button, overrides and orders the
+# boot, mounts images in two slots, stages BIOS settings applied at the next POST with a post code, keeps accounts and
+# sessions; its thermal and power move with the clock. With the host off the relay goes dark; at the early level there
+# is no relay, and the BMC writes stubs of its own. Every value is synthetic.
 apiVersion: tyto/v1
 kind: Machine
 family: relayed
@@ -1187,6 +1187,15 @@ resources:
         - MetricId: RX
           MetricProperty: /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0/Metrics#/RXBytes
           MetricValue: "9007199254740993"
+          Timestamp: "2026-01-01T00:00:00Z"
+        - MetricId: Inlet
+          MetricProperty: /redfish/v1/Chassis/1/Sensors/Inlet
+          MetricValue: "24.500000"
+          Timestamp: "2026-01-01T00:00:17Z"
+          Oem: {Synthetic: {MetricValueStale: false}}
+        - MetricId: TX
+          MetricProperty: /redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0/Metrics#/TXBytes
+          MetricValue: "100"
           Timestamp: "2026-01-01T00:00:00Z"
 failures:
   - {path: /redfish/v1/Chassis/1/Gone, status: 404, form: error, error: {code: GeneralError, messageId: ResourceNotFound, args: ["${path}"]}}

@@ -31,6 +31,7 @@ import (
 	"github.com/sineferro/tyto/internal/version"
 	"github.com/sineferro/tyto/internal/wire"
 	proxy "github.com/sineferro/tyto/record"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The paired form's parts, by their path in its output.
@@ -193,8 +194,8 @@ func (b *builder) recordTrace(pl *plan, dir atrest.Dir, read []string) error {
 	defer srv.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	p := &proxy.Proxy{Listen: "127.0.0.1:0", Upstream: &url.URL{Scheme: "https", Host: b.targetURL().Host}, Label: traceLabel,
-		Clock: clk, Out: dir, InsecureUpstream: true, Intent: proxy.IntentReadOnly,
+	p := &proxy.Proxy{Listen: testkit.Loopback(), Upstream: &url.URL{Scheme: "https", Host: b.targetURL().Host},
+		Label: traceLabel, Clock: clk, Out: dir, InsecureUpstream: true, Intent: proxy.IntentReadOnly,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, srv.Addr())
 		}}

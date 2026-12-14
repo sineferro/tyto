@@ -37,21 +37,33 @@ func (w *Walk) Kind() jsontext.Kind { return w.d.PeekKind() }
 
 // Object reads an object whose every name is a key of fields, each there once, and runs the field of each name on
 // its value, which it must read.
-func (w *Walk) Object(fields map[string]func() error) error {
+func (w *Walk) Object(fields map[string]func() error) error { return w.ObjectWith(fields, nil) }
+
+// ObjectWith is Object reading also the names of optional, each there at most once.
+func (w *Walk) ObjectWith(fields, optional map[string]func() error) error {
 	most := 2
 	for name := range fields {
 		most = max(most, 6*len(name)+2)
 	}
+	for name := range optional {
+		most = max(most, 6*len(name)+2)
+	}
 	seen := make(map[string]bool, len(fields))
+	required := 0
 	err := w.Members(most, func(name string) error {
 		f, ok := fields[name]
+		if ok {
+			required++
+		} else {
+			f, ok = optional[name]
+		}
 		if !ok || seen[name] {
 			return ErrShape
 		}
 		seen[name] = true
 		return f()
 	})
-	if err == nil && len(seen) != len(fields) {
+	if err == nil && required != len(fields) {
 		return ErrShape
 	}
 	return err

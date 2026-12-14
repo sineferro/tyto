@@ -206,7 +206,7 @@ func TestListenerLimits(t *testing.T) {
 	t.Run("negative limits are refused", func(t *testing.T) {
 		for _, lim := range []profile.Listener{{Conns: profile.Value[int]{V: -1}},
 			{Guard: profile.Value[time.Duration]{V: -time.Second}}} {
-			cfg := rootCfg(t, "127.0.0.1:0")
+			cfg := rootCfg(t, testkit.Loopback())
 			cfg.Capture = sessionStore(t, sessionCapture(300))
 			cfg.Profiles = withRules(t, func(p *profile.Profile) { p.Listener = lim })
 			n, err := cfg.New(t, clock.NewDriven(epoch))

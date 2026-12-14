@@ -21,6 +21,7 @@ import (
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/clients"
 	"github.com/sineferro/tyto/testing/gopin"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // fakeDriver writes a driver that prints each argument on a line, then the mode and text of the login file it is named,
@@ -316,7 +317,7 @@ func mediaService(t *testing.T, refuseAll bool) (*httptest.Server, *atomic.Bool)
 	t.Helper()
 	closed := new(atomic.Bool)
 	const sys, slot = "/redfish/v1/Systems/1", "/redfish/v1/Systems/1/VirtualMedia/CD"
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testkit.Unstarted(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		user, pass, basic := r.BasicAuth()
 		path := strings.TrimSuffix(r.URL.Path, "/")
@@ -356,6 +357,7 @@ func mediaService(t *testing.T, refuseAll bool) (*httptest.Server, *atomic.Bool)
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
+	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	return srv, closed
 }

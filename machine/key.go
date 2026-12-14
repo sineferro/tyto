@@ -56,6 +56,14 @@ const (
 	Pending    = "pending"
 	activation = "firmware-activation"
 
+	// LinkSet is the region holding the width, in lanes, a component's link is set to train at, and LinkWidth the width
+	// it shows: the set width, capped by the faults standing on the part. HealthRegion is the health a component shows,
+	// and KeptHealth the health a resource that keeps one after its condition ends shows of it.
+	LinkSet      = "link-set"
+	LinkWidth    = "link-width"
+	HealthRegion = "health"
+	KeptHealth   = "health-kept"
+
 	// Applying is the slot an image is held in while a flash writes it, which no roost states and no one but the
 	// machine writes: its apply ends it, or an interruption does.
 	Applying = "applying"
@@ -110,12 +118,15 @@ var (
 	PowerStates = []string{PowerOff, PoweringOn, PowerOn, PoweringOff}
 	// Enablements are the states of a boot request's enablement.
 	Enablements = []string{Once, Continuous, Disabled}
+	// Healths are the healths a part shows and keeps, best first.
+	Healths = []string{HealthOK, HealthWarning, HealthCritical}
 	// regionWords are the words a region of a chart or of a computer's own state may be.
-	regionWords = []string{PowerRegion, BootProgress, BootProgressSince, OSResponse, activation}
+	regionWords = []string{PowerRegion, BootProgress, BootProgressSince, OSResponse, activation, LinkSet, LinkWidth,
+		HealthRegion, KeptHealth}
 	// itemWords are the words of a computer's mailbox.
 	itemWords = []string{BootTarget, BootMode, BootNext, BootEnabled, BootEntries, BootConsumed, BootConsumedNext}
 	// faultWords are the faults a target may have.
-	faultWords = []string{FaultAbsent, FaultPostHang, faultHold, FaultDark, FaultFallback}
+	faultWords = []string{FaultAbsent, FaultPostHang, faultHold, faultOffset, FaultDark, FaultFallback, FaultMisseat}
 	// Slots are the slots of a firmware kind.
 	Slots = []string{Active, Pending}
 	// classWords are the words that start a setting, staged or applied, or a media slot, after a computer.
@@ -149,7 +160,7 @@ func decode(s string) (p parts, ok bool) {
 		}
 		target, fault := rest[:i], rest[i+1:]
 		return parts{class: FaultKey, owner: target, name: fault},
-			slices.Contains(faultWords, fault) && (fault == faultHold && target != "" || platform.IsName(target))
+			slices.Contains(faultWords, fault) && (onSignal(fault) && target != "" || platform.IsName(target))
 	}
 	owner, rest, cut := strings.Cut(s, ".")
 	if !cut || !platform.IsName(owner) {
@@ -223,5 +234,11 @@ func Serial(component string) Key { return Quantity(component + ".serial") }
 // Faulted is the key of one fault on a target, held while the fault is set.
 func Faulted(target, fault string) Key { return Key("f:" + target + "." + fault) }
 
+// onSignal says whether a fault is one on a signal, whose target is a quantity's id.
+func onSignal(fault string) bool { return fault == faultHold || fault == faultOffset }
+
 // Held is the key of the hold on a signal's quantity.
 func Held(quantity string) Key { return Faulted(quantity, faultHold) }
+
+// Biased is the key of the offset on a signal's quantity, whose text is the offset.
+func Biased(quantity string) Key { return Faulted(quantity, faultOffset) }

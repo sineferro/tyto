@@ -56,15 +56,22 @@ a JSON object.
 | `controller-factory-default` | `{"controller": "bmc"}` | 204 | modelled |
 | `controller-lockdown` | `{"controller": "bmc"}` | 204 | modelled |
 | `controller-unlock` | `{"controller": "bmc"}` | 204 | modelled |
+| `controller-reports` | `{"controller": "satellite", "refresh": "stopped"}`; `"running"` resumes | 204 | modelled, a controller that holds metric report entries (409 for one that holds none) |
 | `machine-button` | `{"computer": "host"}` | 204 | modelled |
 | `machine-ac-cycle` | `{"computer": "host"}` | 204 | modelled |
 | `machine-ac-loss` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-ac-restore` | `{"feed": "feed-a"}` | 204 | modelled |
-| `machine-reseat` | `{"component": ...}` | 204 | modelled |
-| `machine-replace` | `{"component": ..., "serial": ...}` | 204 | modelled |
+| `machine-reseat` | `{"component": ...}`: with what it carries | 204 | modelled |
+| `machine-replace` | `{"component": ..., "serial": ...}`: a new part, seated well, with no fault of the old one's | 204 | modelled |
 | `machine-firmware` | `{"component", "firmware", "slot", "version"}` | 204 | modelled |
 | `machine-hold` | `{"signal": ..., "value": ...}` | 204 | modelled |
-| `machine-release` | `{"signal": ...}` | 204 | modelled |
+| `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
+| `machine-freeze` | `{"signal": ...}`: holds it at its last reading | 204 | modelled |
+| `machine-offset` | `{"signal": ..., "by": "-4.5"}`: adds to each reading the model gives it | 204 | modelled |
+| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat | 204 | modelled |
+| `machine-misseat` | `{"component": ...}`: it and what it carries train their links at most at their width seated badly | 204 | modelled, a part that is in (409 for one out) |
+| `machine-link` | `{"component": ..., "width": 4}`: the lanes its link is set to train at, 0 for down | 204 | modelled, a part that is in (409 for one out) |
+| `machine-condition` | `{"component": ..., "health": "critical"}`; `"warning"`; `"ok"` ends it | 204 | modelled |
 | `machine-os` | `{"computer": "host", "response": "honours"}`; `"ignores"`; `"delays"` with `"delay": "5s"` | 204 | modelled |
 | `level` | `{"bundle": "b2"}` | 204 | a modelled node serving a platform tree's own capture |
 | `schedule-add` | `{"after": "5m", "act": ..., "body": {...}}` | 200, `{"id": 1, "due": ...}` | any node |
@@ -73,6 +80,21 @@ a JSON object.
 `level` is not a machine act: it moves the node to another bundle of its platform tree. A node serving a capture of its own
 (`--replay`, with `--platform` or without it), and a node of several identities (`--count` above 1, or a `--deployment-id`),
 have no such route.
+
+`controller-reports` with `stopped` is a controller whose report service hangs: its metric report entries keep the values
+and `Timestamp`s they held, with nothing to mark them stale, while the machine and every other read move on. An entry
+captured with no `Timestamp` is read live and does not stop. `running` takes the entries up again from the first refresh
+due after it, never one missed, nor one due at that very instant. A reboot of the controller restarts its report
+service, so these end a stop: `controller-reset`, `controller-factory-default`, a client's own `Manager.Reset`, an AC loss
+or cycle, a move to another level, and the node's own restart after a panic; a restore ends it too, and no snapshot holds
+one. On a relayed controller down after a panic the act is taken, 204, and changes nothing a client sees: the controller
+stays down, and the `controller-reset` that brings it back ends the stop.
+
+A link shows the width set, capped by the faults standing on its part: none while the part is out, its width seated badly
+while it sits badly; a reseat sets the width back to the link's own. An offset set under a hold or a freeze shows once a
+`machine-release` ends the hold; a second release ends the offset. An offset the signal's range cannot take, such as one
+that could drive it past the largest number it can be written as, is refused 400, and so is one written with a leading
+zero or as `-0`.
 
 `restore` is a write that is no act: `POST /admin/v1/restore` takes a snapshot as its body and answers 204.
 
@@ -140,6 +162,20 @@ $ curl -s -o /dev/null -w '%{http_code}\n' -H "$AUTH" --data-binary @snap.json $
 $ power
 "PowerState":"Off"
 ```
+
+A restore is one instant to the node's clients: the requests under way are answered first, on the state before it,
+and those that come while it waits for them wait too, then are answered on the state it restored, or on the old one
+where it is refused. The one exception is a request whose body is still streaming in, such as a firmware upload: it is
+cut, as at a move, so that a slow client never holds the restore up. A snapshot the node refuses is refused before
+that: it waits for nothing and cuts nothing. The operator API stays open meanwhile, so a request waiting on the node
+clock can be let through with a `clock/advance`.
+
+A restore gives the machine as it was at the snapshot, resumed at the node's own now, which may be earlier or later
+than the snapshot's: a node started afresh, or another run, takes it all the same. What was pending keeps what was left
+of it at the snapshot: a timer of the machine, an account's lock and its window of failed logins, a desync rule's
+window and its deferred effects. History keeps its instants: a metric report entry's date, and when a desync effect
+applied or was refused. On a clock behind the snapshot that history is dated after now, as on a BMC whose clock was
+set back, and a report entry takes its next refresh at the node's now.
 
 On a node that does not model a machine, such as a replay, the machine and controller routes (all but
 `controller/session-timeout`), `snapshot` and `restore` answer 404.
@@ -275,6 +311,11 @@ $ curl -s -H "$AUTH" -d '{"kind": "status", "status": 503, "path": "/redfish/v1/
 
 The first read of `/redfish/v1/Systems` after that answers 503, and the next answers as before. `requests` marks the request
 the fault changed. `protocol/faults/clear` with `{"all": true}` removes the rest.
+
+A `status` fault answers from where it sits: on the controller that answers its path. One on a path a relayed controller
+answers cannot answer while that controller is down or booting, or its relay is shut: the read gets the BMC's not-ready
+form, as any read does then, and the fault keeps its count. One on a path the BMC answers answers whatever the relay's
+state.
 
 ### Desync: a controller that reports state out of step
 

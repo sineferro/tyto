@@ -112,6 +112,29 @@ A command's `--help` lists the same codes.
 | 4 | the roost is refused |
 | 5 | internal error |
 
+## `tyto roost compare`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | every set that lists captures serves what its primary capture holds |
+| 2 | usage error: a bad flag or argument, a set the roost does not have, a roost with no set that lists captures, or a directory that is not there or cannot be used |
+| 4 | the roost is refused, before anything is served |
+| 5 | internal error |
+| 10 | a set serves other than its capture holds |
+| 11 | a set was not compared: its capture is not in this checkout, or no bundle serves it; no set compared differs |
+| 12 | the capture of a served set stopped before it completed; no set compared differs |
+| 13 | a signal ended the run; the sets compared before it are reported |
+
+## `tyto roost gaps`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | the roost says all the capture shows |
+| 1 | gaps were listed |
+| 2 | usage error: a bad flag, or a directory, capture, denylist or waivers file that is not there or cannot be used |
+| 4 | a capture or the roost is refused |
+| 5 | internal error: the capture could not be verified |
+
 ## `tyto roost init`
 
 | Code | Meaning |
@@ -120,6 +143,16 @@ A command's `--help` lists the same codes.
 | 2 | usage error: a bad flag or argument, or a directory that is not there or cannot be used |
 | 4 | the roost is refused |
 | 5 | internal error |
+
+## `tyto roost scaffold`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | done |
+| 2 | usage error: a bad flag, a directory, capture, denylist or waivers file that is not there or cannot be used, or a file that cannot be written |
+| 4 | the capture or the roost is refused, or a file to write is there already |
+| 5 | internal error: the capture could not be verified |
+| 13 | a signal ended the run; nothing was written, unless it says what it wrote could not all be removed |
 
 ## `tyto serve`
 

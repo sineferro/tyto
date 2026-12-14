@@ -72,6 +72,9 @@ not.
    a denylist of them.
 6. Share only what you have reviewed. A clean scan means no known shape was found, not that none is there.
 
+A machine file that `tyto roost scaffold --machine` writes holds bodies copied from a sanitized capture, out of reach of
+its report and of `capture verify`. Review it as you review the capture before you commit or share it.
+
 A sanitized capture still shows, by design, what a tool under test needs and what identifies only a product: the
 manufacturer, model, part numbers, firmware and software versions, and each MAC address's OUI, the vendor's prefix.
 

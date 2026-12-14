@@ -22,10 +22,13 @@ var (
 		{machine.PoweringOff, "PoweringOff"}}
 	enablementWords = []word{{machine.Once, "Once"}, {machine.Continuous, "Continuous"}, {machine.Disabled, "Disabled"}}
 	progressWords   = []word{{machine.BootNone, "None"}}
+	healthWords     = []word{{machine.HealthOK, "OK"}, {machine.HealthWarning, "Warning"},
+		{machine.HealthCritical, "Critical"}}
 )
 
 // wordsAt are the words a key's values are mapped through, nil where the surface spells the machine's text itself:
-// a power region but the node's, a boot request's enablement, and a boot progress, whose other words pass through.
+// a power region but the node's, a boot request's enablement, a boot progress, whose other words pass through, and a
+// part's health, shown or kept.
 func wordsAt(k machine.Key) []word {
 	if k.Class() != machine.RegionKey {
 		return nil
@@ -37,6 +40,8 @@ func wordsAt(k machine.Key) []word {
 		return enablementWords
 	case k.Name() == machine.BootProgress:
 		return progressWords
+	case k.Name() == machine.HealthRegion || k.Name() == machine.KeptHealth:
+		return healthWords
 	}
 	return nil
 }

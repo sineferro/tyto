@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,8 +70,13 @@ type Core struct {
 	depth int             // how deep in a cascade of hooks' landings the writer is
 
 	graph  *signal.Graph
-	order  []string            // the signals, in the order they are evaluated
-	inputs map[string][]string // by signal, the signals it reads
+	order  []string       // the signals, in the order they are evaluated
+	sigIx  map[string]int // by signal, its place in order
+	sigs   []sigPlan      // by place in order
+	parts  []partPlan
+	lay    *layout // the slots: each signal's quantity at its place in order, its hold after them all, then its offset
+	counts []countPlan
+	spare  []slotCell // a committed txn's slot cells, cleared, for the next to take: a tick sets every signal
 }
 
 // pending is a scheduled transition: the end of the request named by Event, of one computer.
@@ -83,19 +89,6 @@ type pending struct {
 type job struct {
 	run  func()
 	done chan struct{}
-}
-
-// view is the machine as of one batch; it is never changed once published.
-type view struct {
-	seq  uint64
-	vals map[Key]Value
-}
-
-func (v *view) Seq() uint64 { return v.seq }
-
-func (v *view) Value(key Key) (Value, bool) {
-	val, ok := v.vals[key]
-	return val, ok
 }
 
 // New returns a machine running cfg.
@@ -149,8 +142,28 @@ func newCore(cfg Config) (*Core, error) {
 			vals[k] = m.pl.start[k]
 		}
 	}
+	// A start that gives a link no set width takes the width it shows as set, as a capture shows it, or else its width.
+	for id, l := range m.pl.links {
+		set, shown := Region(id, LinkSet), Region(id, LinkWidth)
+		if _, ok := vals[set]; !ok {
+			vals[set] = Value{Text: strconv.Itoa(l.width), Validity: Valid}
+			if v, ok := vals[shown]; ok {
+				vals[set] = v
+			}
+		}
+		if _, ok := vals[shown]; !ok {
+			vals[shown] = Value{Text: m.shown(func(k Key) (Value, bool) { v, ok := vals[k]; return v, ok }, id),
+				Validity: Valid}
+		}
+	}
 	if !m.signals(vals) {
 		return nil, ErrConfig
+	}
+	if err := m.counters(); err != nil {
+		return nil, err
+	}
+	if err := m.clearings(vals); err != nil {
+		return nil, err
 	}
 	quantities := 0
 	for k, v := range vals {
@@ -168,7 +181,7 @@ func newCore(cfg Config) (*Core, error) {
 	if !m.replaceable(vals) {
 		return nil, fmt.Errorf("%w: %w", ErrConfig, ErrUnreplaceable)
 	}
-	m.head = &view{vals: vals}
+	m.head = m.lay.view(0, vals)
 	m.cur.Store(m.head)
 	return m, nil
 }
@@ -377,24 +390,13 @@ func (m *Core) drain(now time.Time) {
 // changed may change which signals are valid, so their validity is taken again inside the same batch.
 func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
 	old := m.head
-	changes := m.delta(tx, old)
+	changes, slots := m.diff(tx, old)
 	if len(changes) > 0 {
-		vals := make(map[Key]Value, len(old.vals))
-		for k, v := range old.vals {
-			vals[k] = v
-		}
 		events := make([]Event, len(changes))
-		seq := old.seq
 		for i, c := range changes {
-			seq++
-			if c.Gone {
-				delete(vals, c.Key)
-			} else {
-				vals[c.Key] = c.Value
-			}
-			events[i] = Event{Seq: seq, Change: c}
+			events[i] = Event{Seq: old.seq + uint64(i) + 1, Change: c}
 		}
-		m.publish(Batch{Cause: cause, At: at, Events: events}, &view{seq: seq, vals: vals})
+		m.publish(Batch{Cause: cause, At: at, Events: events}, old.next(old.seq+uint64(len(changes)), changes, slots))
 	}
 	m.reschedule(tx.sched)
 	if len(m.hooks) > 0 {
@@ -416,26 +418,67 @@ func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
 	if m.depth == 0 {
 		m.flush()
 	}
+	m.release(tx)
+}
+
+// release keeps tx's slot cells, cleared, for the next txn: tx is done with once committed.
+func (m *Core) release(tx *txn) {
+	if tx.slots == nil {
+		return
+	}
+	for _, s := range tx.place {
+		if s >= 0 {
+			tx.slots[s] = slotCell{}
+		}
+	}
+	m.spare, tx.slots = tx.slots, nil
 }
 
 // delta is what tx changes of the view old, in the order it set the keys, once the validity of the signals is taken
 // again for what it changed.
 func (m *Core) delta(tx *txn, old *view) []Change {
+	changes, _ := m.diff(tx, old)
+	return changes
+}
+
+// diff is delta, and the slot of each change, or -1 for a key outside them.
+func (m *Core) diff(tx *txn, old *view) ([]Change, []int) {
 	m.revalidate(tx)
-	var changes []Change
-	for _, k := range tx.order {
-		c := tx.over[k]
-		was, had := old.vals[k]
-		if c.gone && !had || !c.gone && had && was == c.v {
-			continue
-		}
-		if c.gone {
-			changes = append(changes, Change{Key: k, Gone: true})
-		} else {
-			changes = append(changes, Change{Key: k, Value: c.v})
+	n := 0
+	for i := range tx.order {
+		if _, ok := tx.change(i, old); ok {
+			n++
 		}
 	}
-	return changes
+	if n == 0 {
+		return nil, nil
+	}
+	changes, slots := make([]Change, 0, n), make([]int, 0, n)
+	for i := range tx.order {
+		if c, ok := tx.change(i, old); ok {
+			changes, slots = append(changes, c), append(slots, tx.place[i])
+		}
+	}
+	return changes, slots
+}
+
+// change is what the i-th key tx set changes of old, if anything.
+func (t *txn) change(i int, old *view) (Change, bool) {
+	k := t.order[i]
+	var c cell
+	var was Value
+	var had bool
+	if s := t.place[i]; s >= 0 {
+		c = t.slots[s].cell
+		was, had = old.slot(s)
+	} else {
+		c = t.over[k]
+		was, had = old.vals[k]
+	}
+	if c.gone {
+		return Change{Key: k, Gone: true}, had
+	}
+	return Change{Key: k, Value: c.v}, !had || was != c.v
 }
 
 func (m *Core) reschedule(sched []pending) {
@@ -483,6 +526,9 @@ func (m *Core) flush() {
 	if len(m.held) > 0 {
 		m.show()
 	}
+	if len(m.hooks) == 0 {
+		return
+	}
 	for _, id := range slices.Sorted(maps.Keys(m.hooks)) {
 		m.hooks[id].Shown()
 	}
@@ -518,8 +564,10 @@ func (m *Core) show() {
 type txn struct {
 	at    time.Time // the instant the command or transition applies at
 	base  *view
-	over  map[Key]cell
+	over  map[Key]cell // what it sets outside the slots
+	slots []slotCell   // what it sets in them, by slot, once it sets any
 	order []Key
+	place []int // by place in order, the key's slot, or -1 for one outside them
 	sched []pending
 }
 
@@ -528,16 +576,33 @@ type cell struct {
 	gone bool
 }
 
+type slotCell struct {
+	cell
+	set bool
+}
+
 func (m *Core) begin(at time.Time) *txn {
-	return &txn{at: at, base: m.head, over: map[Key]cell{}, sched: slices.Clone(m.sched)}
+	tx := &txn{at: at, base: m.head, slots: m.spare, sched: slices.Clone(m.sched)}
+	m.spare = nil
+	return tx
 }
 
 func (t *txn) get(k Key) (Value, bool) {
+	if i, ok := t.base.lay.ix[k]; ok {
+		return t.slot(i)
+	}
 	if c, ok := t.over[k]; ok {
 		return c.v, !c.gone
 	}
 	v, ok := t.base.vals[k]
 	return v, ok
+}
+
+func (t *txn) slot(i int) (Value, bool) {
+	if t.slots != nil && t.slots[i].set {
+		return t.slots[i].v, !t.slots[i].gone
+	}
+	return t.base.slot(i)
 }
 
 func (t *txn) text(k Key) string {
@@ -546,10 +611,27 @@ func (t *txn) text(k Key) string {
 }
 
 func (t *txn) set(k Key, c cell) {
+	if i, ok := t.base.lay.ix[k]; ok {
+		t.setSlot(i, c)
+		return
+	}
 	if _, ok := t.over[k]; !ok {
-		t.order = append(t.order, k)
+		t.order, t.place = append(t.order, k), append(t.place, -1)
+	}
+	if t.over == nil {
+		t.over = map[Key]cell{}
 	}
 	t.over[k] = c
+}
+
+func (t *txn) setSlot(i int, c cell) {
+	if t.slots == nil {
+		t.slots = make([]slotCell, len(t.base.lay.keys))
+	}
+	if !t.slots[i].set {
+		t.order, t.place = append(t.order, t.base.lay.keys[i]), append(t.place, i)
+	}
+	t.slots[i] = slotCell{c, true}
 }
 
 func (t *txn) put(k Key, text string) { t.set(k, cell{v: Value{Text: text, Validity: Valid}}) }
@@ -560,13 +642,15 @@ func (t *txn) drop(k Key) { t.set(k, cell{gone: true}) }
 func (t *txn) keys(class KeyClass, owner string) []Key {
 	var out []Key
 	of := func(k Key) bool { return k.Class() == class && k.Owner() == owner }
-	for k := range t.base.vals {
-		if _, over := t.over[k]; !over && of(k) {
+	// Every caller lists a class before it sets any key of it, but a key the txn has set must still come from what it
+	// set, once, and not at all once dropped, or keys would answer differently by where in a command it is called.
+	for k := range t.base.all() {
+		if of(k) && !slices.Contains(t.order, k) {
 			out = append(out, k)
 		}
 	}
-	for k, c := range t.over {
-		if !c.gone && of(k) {
+	for _, k := range t.order {
+		if _, ok := t.get(k); ok && of(k) {
 			out = append(out, k)
 		}
 	}

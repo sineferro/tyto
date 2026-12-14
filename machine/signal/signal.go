@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,6 +20,7 @@ var ErrDefinition = errors.New("signal: a definition is not one the graph can ev
 
 // A definition is one expression:
 //
+//	def    = expr | "counter" "(" expr ")"
 //	expr   = number | name | call | on
 //	call   = ("sum" | "noise") "(" expr { "," expr } ")"
 //	on     = "on" "(" region "," expr "," expr ")"
@@ -30,6 +32,12 @@ var ErrDefinition = errors.New("signal: a definition is not one the graph can ev
 // written with; a is a number, and a signal has at most one draw a tick. on is its first value while the region
 // is on and its second while it is not; it counts as a call of three arguments. A value keeps the most decimals
 // of what it is made from.
+//
+// counter is a count: at each tick it adds its rate, where that is above zero, to what it last read, from zero where it
+// read nothing, and it stops at the most it can write. A count of a whole rate that last read a whole number is held
+// to 2^63-1, as wide as the byte and energy counts a part keeps; any other stays in the range of a number. It is a
+// whole definition, never a term of one, so nothing noises it; and since a count may reach the top of its range, a sum
+// over one is refused, and a signal reading a count wider than a number reads nothing.
 const (
 	maxDefinition = 256
 	maxDepth      = 8
@@ -44,18 +52,23 @@ var name = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*$`)
 type Graph struct {
 	order   []string
 	sigs    map[string]*sig
+	ordered []*sig // by place in order
 	regions []string
+	bounds  map[string]int64 // the most each signal's value can be from zero, as its definition gives it
 }
 
 type sig struct {
-	expr   *node
-	inputs []string
-	scale  int
+	expr    *node
+	inputs  []string
+	at      []int // the places of inputs in order
+	scale   int
+	counter bool
 }
 
 type node struct {
 	fn    string // "" for a number or a name
 	ref   string // a signal, or on's region
+	at    int    // a signal's place in order
 	val   int64  // a number, or noise's amplitude, in millionths
 	scale int
 	args  []*node
@@ -76,16 +89,26 @@ func Compile(defs map[string]string) (*Graph, error) {
 		if err != nil {
 			return nil, err
 		}
-		g.sigs[id] = &sig{expr: e, inputs: slices.Sorted(maps.Keys(p.refs))}
+		g.sigs[id] = &sig{expr: e, inputs: slices.Sorted(maps.Keys(p.refs)), counter: e.fn == "counter"}
 		maps.Copy(regions, p.regions)
 	}
 	g.regions = slices.Sorted(maps.Keys(regions))
 	if err := g.sort(); err != nil {
 		return nil, err
 	}
+	place := make(map[string]int, len(g.order))
+	for i, id := range g.order {
+		place[id] = i
+	}
 	bound := make(map[string]int64, len(g.sigs))
+	g.bounds = bound
 	for _, id := range g.order {
 		s := g.sigs[id]
+		g.ordered = append(g.ordered, s)
+		for _, in := range s.inputs {
+			s.at = append(s.at, place[in])
+		}
+		s.expr.resolve(place)
 		b := s.expr.bound(bound)
 		if b > maxValue {
 			return nil, fmt.Errorf("%w: a value out of range", ErrDefinition)
@@ -139,6 +162,15 @@ func (h *ids) Pop() any {
 	return x
 }
 
+// Zero is the text a counter resets to, and whether id is a counter.
+func (g *Graph) Zero(id string) (string, bool) {
+	s, ok := g.sigs[id]
+	if !ok || !s.counter {
+		return "", false
+	}
+	return format(0, s.scale), true
+}
+
 // Regions lists, sorted, every region an on term names.
 func (g *Graph) Regions() []string { return slices.Clone(g.regions) }
 
@@ -168,50 +200,103 @@ func (g *Graph) Gated(region string) []string {
 	return out
 }
 
+func (n *node) resolve(place map[string]int) {
+	if n.fn == "" && n.ref != "" {
+		n.at = place[n.ref]
+	}
+	for _, a := range n.args {
+		a.resolve(place)
+	}
+}
+
 func (n *node) reads(region string) bool {
 	return n.fn == "on" && n.ref == region || slices.ContainsFunc(n.args, func(a *node) bool { return a.reads(region) })
 }
 
-// Tick evaluates, in order, every signal live says may be sampled, at one tick of one seed, as decimal text,
-// with on saying which regions are on. A signal held reads its held text, a number as Number reads one, and every
-// signal reading it reads that value. A signal is left out when it is not live, reads one left out, or would leave
-// the range a number can be written in, which only a held value can drive it to. No definition is long enough for
-// a sum of values within that range to overflow.
-func (g *Graph) Tick(seed uint64, tick int64, live func(id string) bool, on func(region string) bool,
-	held map[string]string) map[string]string {
-	vals := make(map[string]int64, len(g.order))
-	out := make(map[string]string, len(g.order))
-	for _, id := range g.order {
-		s := g.sigs[id]
-		if !live(id) || slices.ContainsFunc(s.inputs, func(in string) bool { _, ok := vals[in]; return !ok }) {
+// Sample evaluates, in order, every signal live says may be sampled, at one tick of one seed, as decimal text, with
+// on saying which regions are on, and last the texts the signals last read, which a counter counts on from, or from
+// zero where it read nothing. live, held, offset, last and the texts it returns are by place in Order. A signal held
+// reads its held text, a number as Number reads one, and every signal reading it reads that value. A signal not held,
+// and no counter, with an offset, a number as Shifts takes one, reads the model's value and the offset, written in the
+// finer of their decimals. A signal is left out, with no text, when it is not live, reads one left out, is a counter that
+// last read what it cannot hold, or would be written, rounded to its decimals, past the range a number can be written
+// in, which only a held value, or offsets on the signals it reads, can drive it to. No definition is long enough for a
+// sum of values within that range to overflow.
+func (g *Graph) Sample(seed uint64, tick int64, live []bool, on func(region string) bool, held, offset map[int]string,
+	last []string) []string {
+	vals := make([]int64, len(g.order))
+	out := make([]string, len(g.order))
+	wide := make([]bool, len(g.order)) // a count past the range of a number, which nothing reading it can take
+	for i, id := range g.order {
+		s := g.ordered[i]
+		if !live[i] || slices.ContainsFunc(s.at, func(in int) bool { return out[in] == "" || wide[in] }) {
 			continue
 		}
-		if text, ok := held[id]; ok {
+		if text, ok := held[i]; ok && s.counter && s.scale == 0 {
+			if n, ok := whole(text); ok {
+				out[i] = text
+				vals[i], wide[i] = counted(n)
+				continue
+			}
+		}
+		if text, ok := held[i]; ok {
 			if n, err := literal(text); err == nil {
-				vals[id], out[id] = n.val, text
+				vals[i], out[i] = n.val, text
 			}
 			continue
 		}
-		if v := s.expr.eval(evaluation{vals, seed, id, tick, on}); abs(v) <= maxValue {
-			vals[id], out[id] = v, format(v, s.scale)
+		var was int64
+		scale := s.scale
+		if s.counter && s.scale == 0 && i < len(last) {
+			if n, ok := whole(last[i]); ok || last[i] == "" {
+				// Rounded as any value is written, half away from zero: a held input may be finer than the rate.
+				rate := (max(s.expr.args[0].eval(evaluation{vals, seed, id, tick, on, 0, 0}), 0) + unit/2) / unit
+				n = min(n, math.MaxInt64-rate) + rate
+				out[i] = strconv.FormatInt(n, 10)
+				vals[i], wide[i] = counted(n)
+				continue
+			}
+		}
+		if s.counter && i < len(last) && last[i] != "" {
+			n, err := literal(last[i])
+			if err != nil {
+				// What it cannot count from it reads as it is, as the controller showed it: counting from zero would
+				// show a count that fell, and leaving it out an unreadable count the controller never showed.
+				out[i], wide[i] = last[i], true
+				continue
+			}
+			// Written in its rate's decimals alone, a count read in finer ones would fall.
+			was, scale = max(n.val, 0), max(scale, n.scale)
+		}
+		v := s.expr.eval(evaluation{vals, seed, id, tick, on, was, scale})
+		if text, ok := offset[i]; ok && !s.counter {
+			if n, err := literal(text); err == nil {
+				v, scale = v+n.val, max(scale, n.scale)
+			}
+		}
+		if abs(round(v, scale)) <= maxValue {
+			vals[i], out[i] = v, format(v, scale)
 		}
 	}
 	return out
 }
 
 type evaluation struct {
-	vals map[string]int64
+	vals []int64
 	seed uint64
 	id   string
 	tick int64
 	on   func(region string) bool
+	was  int64 // what a counter last read
+	// scale is the decimals a counter is written in: its rate's, or what it last read's where those are finer.
+	scale int
 }
 
 func (n *node) eval(e evaluation) int64 {
 	switch n.fn {
 	case "":
 		if n.ref != "" {
-			return e.vals[n.ref]
+			return e.vals[n.at]
 		}
 		return n.val
 	case "sum":
@@ -225,6 +310,9 @@ func (n *node) eval(e evaluation) int64 {
 			return n.args[0].eval(e)
 		}
 		return n.args[1].eval(e)
+	case "counter":
+		top := maxValue - maxValue%pow10(6-max(n.scale, e.scale))
+		return min(e.was+max(n.args[0].eval(e), 0), max(top, e.was))
 	}
 	return noised(n.args[0].eval(e), n.val, n.scale, e.seed, e.id, e.tick)
 }
@@ -249,6 +337,11 @@ func (n *node) bound(sigs map[string]int64) int64 {
 		return min(n.args[0].bound(sigs)+n.val, maxValue+1)
 	case "on":
 		return max(n.args[0].bound(sigs), n.args[1].bound(sigs))
+	case "counter":
+		if n.args[0].bound(sigs) > maxValue {
+			return maxValue + 1
+		}
+		return maxValue
 	}
 	var b int64
 	for _, a := range n.args {
@@ -269,10 +362,53 @@ func (n *node) decimals(g *Graph) int {
 	return d
 }
 
-// Number says whether text is a number a definition can write.
-func Number(text string) bool {
+// Takes says whether id can be held at text: a number, or for a count of a whole rate, a whole number to 2^63-1. A
+// count is never held at digits led by a zero, which no count is written with.
+func (g *Graph) Takes(id, text string) bool {
+	s, ok := g.sigs[id]
+	if ok && s.counter && zeroLed(text) {
+		return false
+	}
+	if ok && s.counter && s.scale == 0 {
+		if _, ok := whole(text); ok {
+			return true
+		}
+	}
 	_, err := literal(text)
 	return err == nil
+}
+
+// Shifts says whether id can be offset by text: a number with no zero leading its whole digits and no sign on a zero, of
+// a signal that is no counter, that cannot drive the signal past the range a number can be written in. Offsets on the
+// signals it reads may still drive a reader past it.
+func (g *Graph) Shifts(id, text string) bool {
+	s, ok := g.sigs[id]
+	n, err := literal(text)
+	return ok && !s.counter && err == nil && !zeroLed(text) && (n.val != 0 || text[0] != '-') &&
+		g.bounds[id]+abs(n.val) <= maxValue
+}
+
+// zeroLed says whether text's whole digits are led by a zero that is not their only one.
+func zeroLed(text string) bool {
+	d := strings.TrimPrefix(text, "-")
+	return len(d) > 1 && d[0] == '0' && d[1] != '.'
+}
+
+// counted is a whole count as a value, in millionths, or whether it is wider than a value can be.
+func counted(n int64) (int64, bool) {
+	if n > maxValue/unit {
+		return 0, true
+	}
+	return n * unit, false
+}
+
+// whole is text read as a count: decimal digits alone, at most 2^63-1.
+func whole(text string) (int64, bool) {
+	if text == "" || strings.Trim(text, "0123456789") != "" || zeroLed(text) {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(text, 10, 64)
+	return n, err == nil
 }
 
 func literal(text string) (*node, error) {
@@ -303,16 +439,33 @@ func mix(z uint64) uint64 {
 	return z ^ (z >> 31)
 }
 
+// format writes v as a BMC prints a reading: rounded half away from zero to scale decimals, and with no sign when every
+// digit printed is zero.
 func format(v int64, scale int) string {
-	sign := ""
-	if v < 0 {
-		sign, v = "-", -v
+	neg := v < 0
+	v = abs(round(v, scale)) / pow10(6-scale)
+	var buf [32]byte
+	b := buf[:0]
+	if neg && v != 0 {
+		b = append(b, '-')
 	}
-	s := fmt.Sprintf("%s%d", sign, v/unit)
+	b = strconv.AppendInt(b, v/pow10(scale), 10)
 	if scale > 0 {
-		s += fmt.Sprintf(".%0*d", scale, v%unit/pow10(6-scale))
+		// A leading 1 keeps the fraction's leading zeros, and is dropped.
+		var fb [24]byte
+		frac := strconv.AppendInt(fb[:0], pow10(scale)+v%pow10(scale), 10)
+		b = append(append(b, '.'), frac[1:]...)
 	}
-	return s
+	return string(b)
+}
+
+// round is v rounded half away from zero to scale decimals, still in millionths.
+func round(v int64, scale int) int64 {
+	step := pow10(6 - scale)
+	if v < 0 {
+		return -((-v + step/2) / step * step)
+	}
+	return (v + step/2) / step * step
 }
 
 func pow10(n int) int64 {
@@ -377,8 +530,11 @@ func (p *parser) expr(depth int) (*node, error) {
 		p.refs[word] = struct{}{}
 		return &node{ref: word}, nil
 	}
-	if word != "sum" && word != "noise" && word != "on" {
+	if word != "sum" && word != "noise" && word != "on" && word != "counter" {
 		return nil, refuse("an unknown function")
+	}
+	if word == "counter" && depth > 0 {
+		return nil, refuse("a counter within a definition")
 	}
 	if depth == maxDepth {
 		return nil, refuse("calls nested too deep")
@@ -415,6 +571,8 @@ func (p *parser) expr(depth int) (*node, error) {
 		return n, p.noise(n)
 	case word == "on" && len(n.args) != 2:
 		return nil, refuse("on takes a region and two values")
+	case word == "counter" && len(n.args) != 1:
+		return nil, refuse("counter takes one rate")
 	}
 	return n, nil
 }

@@ -74,6 +74,7 @@ resources:
       Name: Slot 1
       MediaTypes: [CD, USBStick]
       Inserted: false
+      ConnectedVia: NotConnected
       Image: null
       Actions:
         "#VirtualMedia.InsertMedia": {target: /redfish/v1/Managers/1/VirtualMedia/Slot1/Actions/VirtualMedia.InsertMedia}
@@ -87,6 +88,7 @@ resources:
       Name: Slot 2
       MediaTypes: [CD, USBStick]
       Inserted: false
+      ConnectedVia: null
       Image: null
       Actions:
         "#VirtualMedia.InsertMedia": {target: /redfish/v1/Managers/1/VirtualMedia/Slot2/Actions/VirtualMedia.InsertMedia}

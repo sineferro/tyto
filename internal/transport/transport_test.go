@@ -20,6 +20,7 @@ import (
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/transport"
 	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
@@ -224,7 +225,7 @@ func (w *wireTap) take() []byte {
 // answerEveryRequest serves 200 to each request on each connection.
 func answerEveryRequest(t testing.TB) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", testkit.Loopback())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,7 +469,7 @@ func TestHeaders(t *testing.T) {
 // as a keep-alive the server dropped; it counts every request it reads.
 func staleAfterOne(t *testing.T) (addr string, requests func() int) {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", testkit.Loopback())
 	if err != nil {
 		t.Fatal(err)
 	}

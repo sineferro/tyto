@@ -18,7 +18,7 @@ import (
 
 // serveArgs are the arguments that serve path on any free ports.
 func serveArgs(path string, more ...string) []string {
-	return append([]string{"--replay", path, "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0"}, more...)
+	return append([]string{"--replay", path, "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback()}, more...)
 }
 
 // --replay names a capture directory and nothing else; a mockup flag, a setting or a file in its place is exit 2.
@@ -80,6 +80,6 @@ func TestReplayNamesADirectory(t *testing.T) {
 		}
 	})
 	t.Run("a capture named by nothing is refused, exit 2", func(t *testing.T) {
-		refusedWithCode(t, "", 2, "name the capture directory to serve with --replay", "--addr", "127.0.0.1:0")
+		refusedWithCode(t, "", 2, "name the capture directory to serve with --replay", "--addr", testkit.Loopback())
 	})
 }

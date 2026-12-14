@@ -38,7 +38,7 @@ Usage:
 
 Available Commands:
   sanitize    Make a capture directory safe to share
-  tag         Record the named states and the unit a complete capture directory shows
+  tag         Record the named states, the unit and the family a complete capture directory shows
   verify      Run the residual scan alone over a sanitized capture directory or directory of IPMI dumps
 
 Flags:

@@ -181,7 +181,7 @@ func replaying(t *testing.T, s *importer.Store, table profile.Table) *replay {
 func replayingOn(t *testing.T, s *importer.Store, table profile.Table, edit func(*rig)) *replay {
 	t.Helper()
 	clk := clock.NewDriven(epoch)
-	cfg := rig{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: adminSecret, Capture: s,
+	cfg := rig{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret, Capture: s,
 		Profiles: table, Accounts: []controller.Account{replayAccount}}
 	if edit != nil {
 		edit(&cfg)
@@ -199,7 +199,7 @@ func replayingOn(t *testing.T, s *importer.Store, table profile.Table, edit func
 func launchedNodes(t *testing.T, cfg rig, r Replicas, restarts bool) (redfish, admin []string, log *guardedBuffer) {
 	t.Helper()
 	log = &guardedBuffer{}
-	cfg.RedfishAddr, cfg.AdminAddr, cfg.AdminToken, cfg.Log = "127.0.0.1:0", "127.0.0.1:0", adminSecret, log
+	cfg.RedfishAddr, cfg.AdminAddr, cfg.AdminToken, cfg.Log = testkit.Loopback(), testkit.Loopback(), adminSecret, log
 	nodes, err := cfg.Bind(t, r, clock.NewDriven(epoch))
 	if err != nil {
 		t.Fatal(err)
@@ -228,8 +228,8 @@ func capturedCfg(t *testing.T, m *machines.M, on ...string) rig {
 	if err != nil {
 		t.Fatalf("machine %s: %v", m.Name, err)
 	}
-	return rig{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: adminSecret, Capture: s, Profiles: table,
-		Accounts: []controller.Account{replayAccount}, Seed: []byte("modelled"), roost: m.Roost}
+	return rig{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret, Capture: s,
+		Profiles: table, Accounts: []controller.Account{replayAccount}, Seed: []byte("modelled"), roost: m.Roost}
 }
 
 // modelledCfg is capturedCfg modelled on m's platform tree at bundle; with no switches named, those of m's start there.
@@ -485,7 +485,7 @@ func importedMachine(t *testing.T, m *machines.M, form fixtures.Form, on []strin
 func rootCfg(t *testing.T, admin string) rig {
 	t.Helper()
 	table := local.TestRoost(t)
-	return rig{RedfishAddr: "127.0.0.1:0", AdminAddr: admin, AdminToken: adminSecret,
+	return rig{RedfishAddr: testkit.Loopback(), AdminAddr: admin, AdminToken: adminSecret,
 		Capture: importedAs(t, rootDump(t), "plain", table), Profiles: table}
 }
 
@@ -563,7 +563,7 @@ func (s *machineNode) start(bundle string, on []string, at time.Time) error {
 		return err
 	}
 	clk := clock.NewDriven(at)
-	cfg := rig{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: adminSecret, Capture: store,
+	cfg := rig{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret, Capture: store,
 		Profiles: table, Accounts: []controller.Account{replayAccount}, Seed: []byte("scenario"), Bundle: bundle,
 		roost: s.m.Roost}
 	if s.m.Has(machines.Platform) {

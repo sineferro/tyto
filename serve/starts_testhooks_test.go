@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // nodeStarts counts the nodes that start until the test ends.
@@ -23,7 +24,7 @@ func nodeStarts(t *testing.T) func() int32 {
 // The count sees a node that serve starts, so a refusal it finds at none is no blind count.
 func TestNodeStartsCounts(t *testing.T) {
 	started := nodeStarts(t)
-	launched(t, rootDump(t), "--replay", "x", "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0")
+	launched(t, rootDump(t), "--replay", "x", "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback())
 	if started() != 1 {
 		t.Errorf("%d nodes counted started, want 1", started())
 	}

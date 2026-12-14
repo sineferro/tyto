@@ -158,7 +158,7 @@ The answer is one object, `runValidity`. Its members:
 | `unmodelledWrite` | a modelled node's writes no model stands behind, which it refused, each counted |
 | `dark` | the controllers a bundle the node was at served and its bundle now does not, their state held aside |
 | `divergences` | ways the run answers otherwise than the platform would |
-| `failures` | a panic recovered at a node's boundary, or a Redfish port that could not be listened on again, with its marker; absent until one occurs |
+| `failures` | a panic recovered at a node's boundary, which restarts its controllers as their reset does (each keeps its store, lockdown, accounts and metric report entries, unless the crash left them unreadable, when it starts as composed and that panic is listed under its id, and loses its sessions; unlike a reset, their request logs start empty, the old entries counted as dropped; a replay restarts as after an AC restore), or a Redfish port that could not be listened on again, with its marker; absent until one occurs |
 | `requestsDropped` | how many entries the request log gave way to newer ones |
 | `scheduleFailed` | how many scheduled acts failed, the [schedule](operator.md#schedule-an-act) never trying one again |
 

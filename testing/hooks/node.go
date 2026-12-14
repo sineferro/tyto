@@ -4,7 +4,11 @@
 
 package hooks
 
-import "github.com/sineferro/tyto/controller"
+import (
+	"net"
+
+	"github.com/sineferro/tyto/controller"
+)
 
 var nodeStart slot[func() error]
 
@@ -28,3 +32,16 @@ func OnNodeWriteClasses(c map[controller.Place]controller.WriteRule) { nodeClass
 
 // NodeWriteClasses is what a node reads when it builds its model.
 func NodeWriteClasses() map[controller.Place]controller.WriteRule { return nodeClasses.get() }
+
+var nodeAccepted slot[func(local net.Addr)]
+
+// OnNodeAccepted calls f each time a node's Redfish listener at local accepts a connection, before the node takes it:
+// while the surface is stuck it waits there, held. nil undoes it.
+func OnNodeAccepted(f func(local net.Addr)) { nodeAccepted.set(f) }
+
+// NodeAccepted is what a node calls as its Redfish listener accepts a connection.
+func NodeAccepted(local net.Addr) {
+	if f := nodeAccepted.get(); f != nil {
+		f(local)
+	}
+}

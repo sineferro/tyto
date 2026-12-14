@@ -224,15 +224,42 @@ func TestAccountsDurable(t *testing.T) {
 		other.wantShutOut("one failure past a restore that held two", "count-a", "pw-count-01")
 		w.after(policyA.seconds("AccountLockoutCounterResetAfter"))
 		spanned := acctRig(t, families[0], acctTree(acctMap, acctRoles, policyA))
-		spanned.after(policyA.seconds("AccountLockoutCounterResetAfter"))
 		testkit.Must(t, spanned.sim.Restore(w.sim.Save()))
 		spanned.failAs("count-a", false)
-		spanned.wantLogsIn("one failure reset-after past the restored ones", "count-a", "pw-count-01")
-		short := acctRig(t, families[0], acctTree(acctMap, acctRoles, policyA))
-		short.after(policyA.seconds("AccountLockoutCounterResetAfter") - time.Nanosecond)
-		testkit.Must(t, short.sim.Restore(w.sim.Save()))
-		short.failAs("count-a", false)
-		short.wantShutOut("one failure a moment inside reset-after of the restored ones", "count-a", "pw-count-01")
+		spanned.wantLogsIn("one failure past a restore saved reset-after after the restored ones", "count-a",
+			"pw-count-01")
+	})
+	t.Run("a lock and a failure window keep what was left of them at the save, on any clock", func(t *testing.T) {
+		resetAfter, lock := policyA.seconds("AccountLockoutCounterResetAfter"), policyA.seconds("AccountLockoutDuration")
+		w := acctRig(t, families[0], acctTree(acctMap, acctRoles, policyA))
+		w.after(time.Hour)
+		w.enrolled("count-b", "pw-count-02", "Operator")
+		w.enrolled("locked-b", "pw-lock-02", "Operator")
+		w.failTimes("count-b", 2)
+		w.failTimes("locked-b", 3)
+		saved := w.sim.Save()
+		for name, ahead := range map[string]time.Duration{"behind": 0, "ahead": 2 * time.Hour} {
+			inside := acctRig(t, families[0], acctTree(acctMap, acctRoles, policyA))
+			inside.after(ahead)
+			testkit.Must(t, inside.sim.Restore(saved))
+			inside.wantShutOut(name+": a lock just restored", "locked-b", "pw-lock-02")
+			inside.after(min(resetAfter, lock) - time.Nanosecond)
+			inside.wantShutOut(name+": a lock a moment before what was left of it passes", "locked-b", "pw-lock-02")
+			inside.failAs("count-b", false)
+			inside.wantShutOut(name+": one failure a moment inside what was left of the window", "count-b", "pw-count-02")
+			past := acctRig(t, families[0], acctTree(acctMap, acctRoles, policyA))
+			past.after(ahead)
+			testkit.Must(t, past.sim.Restore(saved))
+			for _, a := range past.sim.Save().Accounts {
+				if a.UserName == "count-b" && !a.LockedUntil.IsZero() {
+					t.Errorf("%s: an account restored with no lock holds one until %v", name, a.LockedUntil)
+				}
+			}
+			past.after(max(resetAfter, lock))
+			past.wantLogsIn(name+": a lock once what was left of it passed", "locked-b", "pw-lock-02")
+			past.failAs("count-b", false)
+			past.wantLogsIn(name+": one failure once what was left of the window passed", "count-b", "pw-count-02")
+		}
 	})
 	t.Run("no id is given twice across a save and a restore", func(t *testing.T) {
 		w := acctRig(t, families[0], acctTree(acctMap, acctRoles, policyA))

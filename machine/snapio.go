@@ -45,7 +45,7 @@ type snapDue struct {
 
 func (m *Core) encode(now time.Time) ([]byte, error) {
 	s := snap{Format: snapshotFormat, SKU: m.id, Seed: m.seed, Now: now.UTC(), State: map[Key]snapValue{}, Scheduled: []snapDue{}}
-	for k, v := range m.head.vals {
+	for k, v := range m.head.all() {
 		s.State[k] = snapValue(v)
 	}
 	for _, p := range m.sched {
@@ -62,6 +62,9 @@ type Image struct {
 	sched []pending
 }
 
+// Saved is the instant the snapshot was taken at, on the clock of its instants.
+func (img *Image) Saved() time.Time { return img.now }
+
 // Holds says whether the image holds k.
 func (img *Image) Holds(k Key) bool {
 	_, ok := img.vals[k]
@@ -75,10 +78,10 @@ func (m *Core) Prepare(r io.Reader) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	tx := &txn{base: &view{vals: img.vals}, over: map[Key]cell{}}
+	tx := &txn{base: m.lay.view(0, img.vals)}
 	m.revalidate(tx)
-	for k, c := range tx.over {
-		img.vals[k] = c.v
+	for _, k := range tx.order {
+		img.vals[k], _ = tx.get(k)
 	}
 	return img, nil
 }
@@ -102,7 +105,7 @@ func (m *Core) install(img *Image) {
 	now := m.clk.Now()
 	old := m.head
 	keys := slices.Collect(maps.Keys(img.vals))
-	for k := range old.vals {
+	for k := range old.all() {
 		if _, ok := img.vals[k]; !ok {
 			keys = append(keys, k)
 		}
@@ -111,7 +114,7 @@ func (m *Core) install(img *Image) {
 	var events []Event
 	seq := old.seq
 	for _, k := range keys {
-		was, had := old.vals[k]
+		was, had := old.Value(k)
 		v, has := img.vals[k]
 		if had == has && was == v {
 			continue
@@ -121,7 +124,7 @@ func (m *Core) install(img *Image) {
 	}
 	if events != nil {
 		m.publish(Batch{Cause: Command{From: Source{Kind: Operator}}, At: now, Events: events},
-			&view{seq: seq, vals: img.vals})
+			m.lay.view(seq, img.vals))
 	}
 	sched := make([]pending, len(img.sched))
 	for i, p := range img.sched {

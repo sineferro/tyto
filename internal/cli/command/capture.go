@@ -67,14 +67,17 @@ ignored when --out is given.
 A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST
 name the key file and the roost as --key and --roost do. These settings are keys of the file alone, with no flag: %s.`
 
-const captureTagLong = `Record the named states and the unit a capture shows, after it was taken, as tyto capture --state
-and --unit do when it is taken. At least one of --state and --unit is required.
+const captureTagLong = `Record the named states, the unit and the family a capture shows, after it was taken, as tyto capture
+--state, --unit and --family do when it is taken. At least one of --state, --unit and --family is required.
 
-The states replace any the capture records, and the unit replaces any it records; a flag not given leaves what the capture
-holds. The unit is an opaque label: it follows the same rules as a unit a roost's controller set lists. Only capture.json
-changes. A sanitized capture is tagged in place: capture verify reads the report beside it for its rules alone, so a late tag
-changes nothing it holds the capture to, and it scans the states and the unit as it scans every member. A roost that lists
-the capture holds its tags to what it records.`
+The states replace any the capture records, the unit any unit and the family any family; a flag not given leaves what the
+capture holds. The unit is an opaque label: it follows the same rules as a unit a roost's controller set lists. The family
+is the one the tools read the capture as. A capture that records no family a roost holds, or the wrong one, gets it
+this way before roost gaps or roost scaffold read it. With no roost to look in, tag holds the family to the form of a
+family's name alone: a tool that reads the capture refuses one its roost and tyto lack. Only capture.json changes. A
+sanitized capture is tagged in place: capture verify reads the report beside it for its rules alone, so a late tag
+changes nothing it holds the capture to, and it scans the states, the unit and the family as it scans every member. A
+roost that lists the capture holds its tags to what it records.`
 
 const captureVerifyLong = `Run the residual scan alone over a sanitized capture directory or directory of IPMI dumps,
 as capture sanitize scans what it writes. Nothing is written.
@@ -103,7 +106,7 @@ func captureCommand(environ []string) *cobra.Command {
 			return sanitize.Main(sanitizeEnv(cmd, environ), set)
 		},
 	}.command(environ), tool{
-		use: "tag", short: "Record the named states and the unit a complete capture directory shows",
+		use: "tag", short: "Record the named states, the unit and the family a complete capture directory shows",
 		long: captureTagLong, exits: tagExits, flags: capture.TagFlags, noArgs: true,
 		run: func(cmd *cobra.Command, set map[string]string, _ []string) error { return capture.Tag(set) },
 	}.command(environ), tool{

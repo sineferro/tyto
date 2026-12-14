@@ -128,7 +128,7 @@ func child(cfg string) int {
 			fmt.Printf("memory %d\n", m.Sys)
 		}
 	}()
-	p := &record.Proxy{Listen: "127.0.0.1:0", Upstream: u, Label: label, Clock: clock.NewDriven(epoch), Out: out,
+	p := &record.Proxy{Listen: testkit.Loopback(), Upstream: u, Label: label, Clock: clock.NewDriven(epoch), Out: out,
 		InsecureUpstream: true, Intent: record.IntentWrite}
 	run, err := p.Start(context.Background())
 	if err != nil {

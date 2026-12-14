@@ -117,24 +117,25 @@ type updating struct {
 	flying  map[int]*flight
 	flights int
 	epoch   int // counts the lives a reset ended, so that an update begun in one is not finished in the next
-	// claimed is the life whose update holds the controller, or -1 for none: one a reset overtook holds nothing.
-	claimed int
-	tasks   []task
+	// claimed is the run whose update holds the controller, or 0 for none, and claimedIn the life it began in: one a
+	// reset overtook holds nothing.
+	claimed, claimedIn int
+	tasks              []task
 	// stops end the fetches under way, by the order they began in.
 	stops    map[int]context.CancelFunc
 	nextStop int
 }
 
-func newUpdating() *updating { return &updating{claimed: -1} }
+func newUpdating() *updating { return &updating{} }
 
-// claim says whether the controller was free to begin an update, and holds it if it was.
-func (u *updating) claim() (epoch int, ok bool) {
+// claim says whether the controller was free to begin the update of run, and holds it for run if it was.
+func (u *updating) claim(run int) (epoch int, ok bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.claimed == u.epoch || u.flights > 0 {
+	if u.claimed != 0 && u.claimedIn == u.epoch || u.flights > 0 {
 		return 0, false
 	}
-	u.claimed = u.epoch
+	u.claimed, u.claimedIn = run, u.epoch
 	return u.epoch, true
 }
 
@@ -158,12 +159,17 @@ func (s *Sim) lockedOut(reset bool, now time.Time) (Answer, bool) {
 	return s.reply(*s.w.Update.Refusals[s.w.Update.Busy].Now, now, ""), true
 }
 
-// release lets go of the claim made in the life epoch, if it still holds.
-func (u *updating) release(epoch int) {
+// release lets go of the claim run holds, if it holds one.
+func (u *updating) release(run int) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.claimed == epoch {
-		u.claimed = -1
+	u.letGo(run)
+}
+
+// letGo is release with the controller held.
+func (u *updating) letGo(run int) {
+	if u.claimed == run {
+		u.claimed = 0
 	}
 }
 
@@ -277,11 +283,11 @@ func (s *Sim) image(ctx context.Context, r *Request, snap machine.Instant) Answe
 	case n == 0:
 		return s.endRefused(id, s.reply(s.w.Forms.Malformed.V, now, ""), PhaseTransfer, nil)
 	}
-	epoch, free := s.upd.claim()
+	epoch, free := s.upd.claim(id)
 	if !free {
 		return s.busy(id, r, now)
 	}
-	defer s.upd.release(epoch)
+	defer s.upd.release(id)
 	var (
 		sum [32]byte
 		err error
@@ -303,9 +309,16 @@ func (s *Sim) image(ctx context.Context, r *Request, snap machine.Instant) Answe
 	return s.judgedInTurn(ctx, id, epoch, sum, now, action(r.Path))
 }
 
+// end ends the run id as set says, once the controller has let go of any claim the run holds, so that one who sees it
+// ended may begin another update at once.
+func (s *Sim) end(id int, now time.Time, set func(*Run)) {
+	s.upd.release(id)
+	s.w.Update.Ledger.end(id, now, set)
+}
+
 // endRefused ends the run id as refused in phase, with the answer a, and set to say more of it where it is given.
 func (s *Sim) endRefused(id int, a Answer, phase string, set func(*Run)) Answer {
-	s.w.Update.Ledger.end(id, s.clk.Now(), func(run *Run) {
+	s.end(id, s.clk.Now(), func(run *Run) {
 		run.State, run.Phase = RunRefused, phase
 		if set != nil {
 			set(run)
@@ -316,7 +329,7 @@ func (s *Sim) endRefused(id int, a Answer, phase string, set func(*Run)) Answer 
 
 // endAbandoned ends the run id as abandoned, which is answered with nothing: the client went, or the controller's life ended.
 func (s *Sim) endAbandoned(id int) Answer {
-	s.w.Update.Ledger.end(id, s.clk.Now(), func(run *Run) { run.State = RunAbandoned })
+	s.end(id, s.clk.Now(), func(run *Run) { run.State = RunAbandoned })
 	return Answer{Unanswered: true}
 }
 
@@ -335,7 +348,7 @@ func (s *Sim) judgedInTurn(ctx context.Context, id, epoch int, sum [32]byte, now
 	}
 	defer s.writer.give()
 	if s.Down() || s.upd.lives() != epoch {
-		s.w.Update.Ledger.end(id, s.clk.Now(), func(run *Run) { run.State, run.SHA256 = RunAbandoned, digest })
+		s.end(id, s.clk.Now(), func(run *Run) { run.State, run.SHA256 = RunAbandoned, digest })
 		return Answer{Unanswered: true}
 	}
 	return s.judged(id, digest, sum, now, act)
@@ -364,11 +377,11 @@ func (s *Sim) simple(ctx context.Context, r *Request, snap machine.Instant) Answ
 		}
 		return s.endRefused(id, a, PhaseTransfer, nil)
 	}
-	epoch, free := s.upd.claim()
+	epoch, free := s.upd.claim(id)
 	if !free {
 		return s.busy(id, r, now)
 	}
-	defer s.upd.release(epoch)
+	defer s.upd.release(id)
 	fetching, stop := context.WithCancel(ctx)
 	defer stop()
 	defer s.upd.hold(epoch, stop)()
@@ -401,7 +414,7 @@ func (s *Sim) judged(id int, digest string, sum [32]byte, now time.Time, act str
 	}
 	stated := expecting || len(u.Catalogue) > 0
 	settle := func(set func(*Run)) {
-		u.Ledger.end(id, s.clk.Now(), func(run *Run) {
+		s.end(id, s.clk.Now(), func(run *Run) {
 			run.SHA256 = digest
 			set(run)
 		})

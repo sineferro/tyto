@@ -1,0 +1,16 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+captures: [{machine: riser-default}]
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}
+  - {at: "/redfish/v1/Systems/1/Processors/Accel1#/Status/State", source: "c:accel1"}
+  - {at: "/redfish/v1/Systems/1/Processors/Accel1#/Status/Health", source: accel1.health}
+  - {at: "/redfish/v1/Systems/1/Processors/Accel1#/SerialNumber", source: "q:accel1.serial"}
+  - {at: "/redfish/v1/Chassis/Accel1#/Status/Health", source: accel1.health}
+  - {at: "/redfish/v1/Chassis/1/PCIeDevices/Card1#/Status/State", source: "c:card1"}
+  - {at: "/redfish/v1/Chassis/1/PCIeDevices/Card2#/Status/State", source: "c:card2"}
+  - {at: "/redfish/v1/Chassis/1/PCIeDevices/Card1#/PCIeInterface/LanesInUse", source: card1.link-width}
+  - {at: "/redfish/v1/Chassis/1/PCIeDevices/Card2#/PCIeInterface/LanesInUse", source: card2.link-width}
+  - {at: "/redfish/v1/Chassis/1/Thermal#/Temperatures/0/ReadingCelsius", source: "q:accel1.temp0"}
+  - {at: "/redfish/v1/Chassis/1/Thermal#/Temperatures/1/ReadingCelsius", source: "q:chassis.inlet0"}
+  - {at: "/redfish/v1/Chassis/1/Thermal#/Fans/0/Reading", source: "q:fan1.speed0"}

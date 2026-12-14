@@ -1,0 +1,19 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+captures: [{machine: counted}]
+capabilities:
+  reset: {acts: {"On": on, ForceOff: off, ForceRestart: host-reset}}
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}
+  - {at: "/redfish/v1/Chassis/1/Sensors/CardTemp#/Reading", source: "q:card1.temp0"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/CardErrors#/Reading", source: "q:card1.errors0"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/BusRetrains#/Reading", source: "q:card1.retrains0"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/CardLifetime#/Reading", source: "q:card1.lifetime0"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/Uptime#/Reading", source: "q:chassis.uptime0"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/Energy#/Reading", source: "q:chassis.energy0"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/Inlet#/Reading", source: "q:chassis.inlet0"}
+  - {at: "/redfish/v1/Chassis/1/Oem/Synthetic/Counters#/Errors", source: "q:card1.errors0"}
+  - {at: "/redfish/v1/Chassis/1/Oem/Synthetic/Counters#/Retrains", source: "q:card1.retrains0"}
+  - {at: "/redfish/v1/Chassis/1/Oem/Synthetic/Counters#/Lifetime", source: "q:card1.lifetime0"}
+  - {at: "/redfish/v1/Chassis/1/Oem/Synthetic/Counters#/Uptime", source: "q:chassis.uptime0"}
+  - {at: "/redfish/v1/Chassis/1/Oem/Synthetic/Counters#/Energy", source: "q:chassis.energy0"}

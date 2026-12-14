@@ -19,6 +19,7 @@ import (
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/testing/admitted"
 	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // checkErr is Check's verdict on the start of a node of m modelled at bundle, with the switches on turned on in the capture.
@@ -40,7 +41,7 @@ func startErr(t *testing.T, m *machines.M, bundle string, on ...string) error {
 // bound is what Bind says of a start already resolved: nil when its node binds.
 func bound(t *testing.T, res *admission.Resolved) error {
 	t.Helper()
-	nodes, err := Bind(res, Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: adminSecret},
+	nodes, err := Bind(res, Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret},
 		Replicas{Count: 1}, clock.NewDriven(epoch))
 	for _, n := range nodes {
 		n.Close()
@@ -132,7 +133,7 @@ func TestCheckAgreesWithBind(t *testing.T) {
 // A start that Resolve did not make is no start: Check and Bind refuse it, and a Resolved holds nothing a caller could set.
 func TestCheckRefusesWhatResolveDidNotMake(t *testing.T) {
 	t.Parallel()
-	cfg := Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: adminSecret}
+	cfg := Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret}
 	for name, res := range map[string]*admission.Resolved{"none": nil, "a zero one": {}} {
 		if err := Check(res); !errors.Is(err, ErrConfig) {
 			t.Errorf("%s: Check = %v, want ErrConfig", name, err)
@@ -145,7 +146,7 @@ func TestCheckRefusesWhatResolveDidNotMake(t *testing.T) {
 		}
 	}
 	t.Run("one Resolve made is a start", func(t *testing.T) {
-		res, err := rootCfg(t, "127.0.0.1:0").resolved(t)
+		res, err := rootCfg(t, testkit.Loopback()).resolved(t)
 		if err != nil || Check(res) != nil || bound(t, res) != nil {
 			t.Errorf("a resolved start is refused: %v", err)
 		}
@@ -247,20 +248,10 @@ func TestCheckRefusesTheRelayFirst(t *testing.T) {
 
 // A relayed controller whose stored settings are named by pointer keeps what a client writes at them, over the paths its
 // own capture holds: the write is taken and the bytes served after it are the written ones, and another property is
-// refused as before.
+// refused as before. A snapshot holds the write, so a restore brings it back.
 func TestRelayedStoredPointers(t *testing.T) {
 	t.Parallel()
-	const dimm = "/redfish/v1/Systems/Board_0/Memory/Dimm_0"
-	dir := machines.Crafted(t,
-		machines.Replace("platforms/relay/controllers/satellite/L1.yaml", "{resources: ["+dimm+"]}",
-			"{pointers: [{pointer: /CapacityMiB, kind: number}]}"),
-		machines.Replace("machines/relay.yaml", "    path: "+dimm+"\n    style: relay\n    allow: GET\n",
-			"    path: "+dimm+"\n    style: relay\n    allow: GET, PATCH\n"))
-	ms, err := machines.Of(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "relay" })]
+	m, dimm := pointedRelay(t)
 	bundle := m.Bundles(t)[0]
 	if err := errors.Join(startErr(t, m, bundle), checkErr(t, m, bundle)); err != nil {
 		t.Fatal(err)
@@ -281,6 +272,38 @@ func TestRelayedStoredPointers(t *testing.T) {
 	if got := servedLiteral(t, r, dimm, "/Name"); got != `"Dimm"` {
 		t.Errorf("Name is %s, want it unchanged", got)
 	}
+	snap := snapshotOf(t, r.n)
+	if got := r.fetch(t, "PATCH", dimm, `{"CapacityMiB":4096}`); got.Status/100 != 2 {
+		t.Fatalf("PATCH after the snapshot = %d %s, want it taken", got.Status, got.Body)
+	}
+	if code, body := adminSend(t, r.n, "POST", "/admin/v1/restore", snap); code != 204 {
+		t.Fatalf("restore = %d %s", code, body)
+	}
+	if got := servedLiteral(t, r, dimm, "/CapacityMiB"); got != "2048" {
+		t.Errorf("CapacityMiB is %s after the restore, want the 2048 the snapshot holds", got)
+	}
+}
+
+// pointedRelay is the relay machine with its relayed controller's memory module writable at CapacityMiB, a stored
+// setting named by pointer, and the module's path.
+func pointedRelay(t *testing.T) (*machines.M, string) {
+	t.Helper()
+	const dimm = "/redfish/v1/Systems/Board_0/Memory/Dimm_0"
+	return craftedRelay(t,
+		machines.Replace("platforms/relay/controllers/satellite/L1.yaml", "{resources: ["+dimm+"]}",
+			"{pointers: [{pointer: /CapacityMiB, kind: number}]}"),
+		machines.Replace("machines/relay.yaml", "    path: "+dimm+"\n    style: relay\n    allow: GET\n",
+			"    path: "+dimm+"\n    style: relay\n    allow: GET, PATCH\n")), dimm
+}
+
+// craftedRelay is the relay machine of a test roost made with changes.
+func craftedRelay(t *testing.T, changes ...machines.Change) *machines.M {
+	t.Helper()
+	ms, err := machines.Of(machines.Crafted(t, changes...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "relay" })]
 }
 
 // Only a family that gives no form for a write is the writes refusal: any other failure of a controller to build is no

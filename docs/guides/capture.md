@@ -1,7 +1,8 @@
 # Capture a BMC
 
 Record a BMC's Redfish service with `tyto capture`, make the recording safe to share, and check it. To record what a
-Redfish client sends to a BMC instead, see [record.md](record.md).
+Redfish client sends to a BMC instead, see [record.md](record.md). [characterize.md](characterize.md) walks the
+whole loop a capture starts, from capture to compare, on a simulated unit.
 
 Read [security.md](../security.md) first. A raw capture holds real names, addresses, serials and secrets. It stays on
 the machine where it was taken: never commit it, copy it to a shared place or upload it. A sanitized capture is safe to
@@ -18,7 +19,7 @@ Make a roost to hold the captures, unless you have one. A roost is a directory t
 `.gitignore` keeps `captures/raw/` and `captures/sanitized/` out of its history.
 
 ```
-tyto roost init ~/roosts/lab
+mkdir -p ~/roosts && tyto roost init ~/roosts/lab
 ```
 
 A sanitizer key is optional. Without one, each run draws a fresh key, uses it and throws it away, and logs
@@ -100,9 +101,15 @@ certificate is not the pinned one exits 3 before it logs in.
 
 ### Useful flags
 
-- `--family NAME`: the unit's family, a file of the roost or tyto's `dmtf` baseline. Its seeds join the crawl, and
-  the rule files it names under `sanitizerRules` are applied before those of `--rules`. The capture records the name,
-  and a capture that records none cannot be modelled on a platform tree, and is served only with `--family`.
+- `--family NAME`: the unit's family, a file of the roost or tyto's `dmtf` baseline. Its seeds join the crawl, and the
+  rule files it names under `sanitizerRules` are applied before those of `--rules`. The capture records the name, and
+  the tools read the capture as that family unless `tyto serve --family` names another. A capture that records none, or
+  one the roost does not hold, cannot be modelled on a platform tree, is refused by `tyto roost gaps` and
+  `tyto roost scaffold`, and is served only with `--family`. Give it its family after the fact, in place, with
+  `tyto capture tag --in DIR --family NAME`, before `roost gaps` or `scaffold` reads it. The tag has no roost, so it
+  holds the name to a family's form alone, a letter or digit then at most 127 letters, digits, dots, underscores and
+  hyphens, and a tool that reads the capture refuses a family its roost and tyto lack. `capture verify` scans the family
+  of a sanitized capture tagged so as it scans every member, so a family shaped like an identifier is a finding.
 - `--rules NAMES`: more rule files, comma-separated, each embedded in tyto or in the roost's `sanitizer/` directory.
   `base` is always applied. A file is read before anything is sent, so a bad one exits 2.
 - `--out DIR`: write the sanitized capture there instead of into the roost. It must be new.
@@ -117,11 +124,12 @@ certificate is not the pinned one exits 3 before it logs in.
   an identifier is a finding. Sanitize never rewrites a state: one that holds a value the capture's bodies hold is
   refused, exit 2, and the raw capture must be tagged with another before it is sanitized.
 - `--unit LABEL`: the opaque label of the unit the capture is of: lower-case, at most 32 characters, the label a roost's
-  controller set gives its capture's `unit`. The capture records it in `capture.json` beside the states, and a roost that
-  lists the capture is refused if its entry names another unit; with no unit on one side, nothing is checked. A capture
-  already taken gets it with `tyto capture tag --in DIR --unit LABEL`, which sets or replaces it. `tag` takes `--state`,
-  `--unit` or both, and leaves what a flag does not name. Sanitize refuses a unit that holds a value of the capture, as
-  it does a state. Like `--state`, it is a first-run setting: a resume refuses a changed one.
+  controller set gives its capture's `unit`. The capture records it in `capture.json` beside the states, and a roost
+  that lists the capture is refused if its entry names another unit; with no unit on one side, nothing is checked. A
+  capture already taken gets it with `tyto capture tag --in DIR --unit LABEL`, which sets or replaces it. `tag` takes
+  `--state`, `--unit`, `--family` or any of them together, and leaves what a flag does not name. Sanitize refuses a unit
+  that holds a value of the capture, as it does a state. Like `--state`, it is a first-run setting: a resume refuses a
+  changed one.
 - `--config FILE`: a YAML file of settings. A flag beats the file. Some settings are keys of the file alone, such as
   `interval`, `timeout`, `max-body`, `denylist` and `waivers`; others are fixed. [config.md](../reference/config.md)
   lists each with where it may be given.
@@ -250,11 +258,38 @@ its marker, with exit 4, and one that records no family unless `--family` names 
 [serve.md](serve.md) shows the whole command, and `tyto serve --help` says how a capture is served on its family and who
 may log in.
 
-To model the unit on a platform tree, which makes it move as the machine does, take the capture with `--family` naming
-a family of the roost, then name the sanitized capture in the tree's set, as `captures: [{sanitized: lab1-20261208T130052Z}]`.
-`tyto serve --roost ~/roosts/lab --platform <tree>` then serves it. [first-roost.md](first-roost.md) writes a tree. A
-capture taken with no family of the roost's fails `tyto roost check` with `the capture's family is not among the
-profiles`. A capture of a BMC that serves a body strict JSON refuses, such as one with a name given twice, is refused
-until the set declares that body under `defects`;
-[the roost reference](../reference/roost.md#controller-sets-controllerscontrollerlevelyaml) says how. A checkout that
-lacks the capture still passes `tyto roost check`, which lists the set that names it.
+To model the unit on a platform tree, which makes it move as the machine does, take the capture with `--family` naming a
+family of the roost, then name the sanitized capture in the tree's set, as
+`captures: [{sanitized: lab1-20261208T130052Z}]`. `tyto serve --roost ~/roosts/lab --platform <tree>` then serves it.
+[first-roost.md](first-roost.md) writes a tree. A capture taken with no family of the roost's fails `tyto roost check`
+with `the capture's family is not among the profiles`, until `tyto capture tag --family` records one. A capture of a BMC
+that serves a body strict JSON refuses, such as one with a name given twice, is refused until the set declares that body
+under `defects`; [the roost reference](../reference/roost.md#controller-sets-controllerscontrollerlevelyaml) says how. A
+checkout that lacks the capture still passes `tyto roost check`, which lists the set that names it.
+
+## Compare what is served with what was captured
+
+`tyto roost compare [DIR]` proves that what tyto serves of a roost is what its captures hold. It checks the roost as
+`tyto roost check` does and refuses one that fails, before it serves anything. Then, for each set whose file lists
+captures, or each set `--set` names as `<tree>/<controller>/<level>`, it serves the set's primary capture, the first it
+lists, as `tyto serve --platform` serves the tree, on loopback alone, with the node's time held at the instant the
+capture shows, so that the model answers as captured however long the crawl takes: the capture's start, or the latest
+metric report entry Timestamp it holds where that is later. It captures the node with tyto's own capture into
+a private directory it removes, under the crawl caps the set's capture records, and holds every answer to the captured
+one: status, headers and body, but for what is live: the Date, the session and account collections' members, a metric
+report's times, and the ETag and length that move with them. The other captures a set lists are not compared: no start
+serves them.
+
+```sh
+tyto roost compare ~/roosts/lab --set lab/bmc/L1
+```
+
+A set that serves its capture prints `same`. One that does not prints its differences counted by class, then one line
+each: the resource's path, the class, and the header's name or the JSON pointer into the body. No value is printed,
+from either side. Any difference exits 10. A set is listed as not compared, and exits 11 where no other set differs,
+when the checkout does not hold its sanitized capture or no bundle serves it. One whose served node's capture stopped
+before it completed is listed with the reason, and exits 12. A difference sits where the tree's model answers otherwise than the
+capture, such as a stated row or a capability. `tyto roost compare --help` lists the classes.
+
+Compare proves that served equals captured. It says nothing of how closely a capture, or the model built on it,
+follows the hardware.

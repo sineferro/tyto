@@ -15,7 +15,9 @@ type profile.Answer
 
 type profile.Bodies
   etag profile.Value[profile.ETag] omitempty
+  invalid map[profile.Surface]profile.Value[profile.Invalid] omitempty
   numbers map[profile.Surface]profile.Value[profile.Number] omitempty
+  report profile.Value[profile.EntryForms] omitempty
   unreadNull profile.Value[bool] omitempty
 
 type profile.ETag
@@ -23,6 +25,11 @@ type profile.ETag
   kept bool omitempty
   upper bool omitempty
   withoutDateTime bool omitempty
+
+type profile.EntryForms
+  bools profile.Spelling omitempty
+  invalid string omitempty
+  stale string omitempty
 
 type profile.Errors
   code profile.Value[string] omitempty
@@ -49,6 +56,12 @@ type profile.ImageSource
   pattern string inline omitempty
   pointer string inline omitempty
   role string inline omitempty
+
+type profile.Invalid
+  health string omitempty
+  reading profile.Unread omitempty
+  resource profile.Listing omitempty
+  state string omitempty
 
 type profile.KeyRule
   board profile.Source omitempty
@@ -152,6 +165,10 @@ type profile.Value[profile.ETag]
   from profile.From
   value profile.ETag
 
+type profile.Value[profile.EntryForms]
+  from profile.From
+  value profile.EntryForms
+
 type profile.Value[profile.Envelope]
   from profile.From
   value profile.Envelope
@@ -163,6 +180,10 @@ type profile.Value[profile.Expansion]
 type profile.Value[profile.Form]
   from profile.From
   value profile.Form
+
+type profile.Value[profile.Invalid]
+  from profile.From
+  value profile.Invalid
 
 type profile.Value[profile.Match]
   from profile.From
@@ -235,10 +256,13 @@ type profile.family.images
 custom profile.Envelope: direct wrapped
 custom profile.Form: empty page redfish
 custom profile.From: capture emulated manual provisional
+custom profile.Listing: dropped kept unlisted
 custom profile.Match: message-id status
 custom profile.Number: as-captured int-string shortest
+custom profile.Spelling: as-captured digits words
 custom profile.Support: ignored refused served
 custom profile.Surface: legacy listed report sensor-reading
+custom profile.Unread: last null omitted
 
 node profile.family.defaults: decoded as a Profile, merged over the baseline's defaults
 node profile.family.images.profile: decoded as a Profile, merged over the family's defaults

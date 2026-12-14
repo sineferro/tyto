@@ -38,10 +38,11 @@ that hold them.
   a capture that no settled state matches is refused. A replayed node has no machine and serves its capture as it is.
   A refusal is one of a closed set of kinds, each with fixed words and an exit code, and names the place in the roost
   it refuses, where there is one.
-- **Machine.** The state tyto models a machine as holding, regardless of how it is asked: power, resets, boot settings, firmware
-  and keys. It is the truth: surfaces and controllers read and change it through one API. Each controller holds a
-  belief of it, which is what that controller reports. The belief matches the truth unless the controller's platform
-  has a desync capability, and status shows where the two differ.
+- **Machine.** The state tyto models a machine as holding, regardless of how it is asked: power, resets, boot settings,
+  firmware and keys, its signals and counters, and how its parts are seated, linked and faulted. It is the truth:
+  surfaces and controllers read and change it through one API. Each controller holds a belief of it, which is what that
+  controller reports. The belief matches the truth unless the controller's platform has a desync capability, and status
+  shows where the two differ.
 - **Controllers.** Each answering controller of a node, with its own identity, readiness, answer forms, durable state
   and belief of the machine. The BMC and each relayed controller, which answers on behalf of another, are built the
   same way and run on the node's one clock.
@@ -56,10 +57,13 @@ that hold them.
 - **Capture, record, sanitize.** The tools that turn a real unit into data. Capture is read-only toward the BMC; record
   relays what a client sends. Both write marked output, and they share the sanitizer, because a trace needs the same
   scrub as a capture.
-- **Roost tooling.** Creating and checking roosts. A check loads each family with its rule files, holds every set's
-  captures and key to the roost, and starts each platform tree at each bundle on its exposing set's primary capture,
-  then each bundle and switches a scenario starts a machine on, as serve starts a node, so it refuses what a node's
-  start would. It also holds each scenario's operator steps to the operator API; see [data-path.md](data-path.md#serve).
+- **Roost tooling.** Creating, checking and authoring roosts, and comparing what they serve with their captures.
+  Scaffold writes a platform tree's repetitive files from a sanitized capture, gaps lists what a capture shows that the
+  roost does not say, and compare serves each set and holds what it serves to the capture it names. A check loads each
+  family with its rule files, holds every set's captures and key to the roost, and starts each platform tree at each
+  bundle on its exposing set's primary capture, then each bundle and switches a scenario starts a machine on, as serve
+  starts a node, so it refuses what a node's start would. It also holds each scenario's operator steps to the operator
+  API; see [data-path.md](data-path.md#serve).
 - **Scenario engine.** Runs flows as plain data against a node and reports fixed words and indexes.
 
 ## Rules that shape it

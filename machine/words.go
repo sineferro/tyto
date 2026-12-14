@@ -15,8 +15,7 @@ import (
 // The words of a hardware file the machine transitions on. A hardware file naming any other is no configuration.
 var (
 	// eventWords are the parent events a statechart takes, and the events a guard gates.
-	eventWords = []string{"ac-loss", "ac-restore", "standby", "power-on", "power-off", "perst", "host-reset", "dc-cycle",
-		"ac-cycle", "controller-reset", "reseat"}
+	eventWords = platform.Events
 	// requestWords are the events a constraint may gate.
 	requestWords = []string{"power-on", "power-off", string(HostReset), string(DCCycle), string(ACCycle)}
 	// resetClassWords are the classes a firmware rule's realisedBy may name.
@@ -37,6 +36,10 @@ var (
 	// ErrStandby is a chart that takes a controller's power by the host's: a controller sits on standby power, which only
 	// the loss of AC takes.
 	ErrStandby = errors.New("a chart that takes the host's power from a part holding a controller's own image")
+	// ErrNeverReset is a counter reset on an event its part can never go through.
+	ErrNeverReset = errors.New("a counter reset on an event its part never goes through")
+	// ErrNeverCleared is a condition or a kept health ended by an event no part carrying a health goes through.
+	ErrNeverCleared = errors.New("a health ended by an event no part carrying one goes through")
 )
 
 // hostWords are the events a computer sends its parts, and powerLoss those that end a part's apply.

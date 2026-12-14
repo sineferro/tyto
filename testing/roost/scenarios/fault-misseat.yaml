@@ -1,0 +1,33 @@
+# A riser that sits badly trains the links of the cards it carries narrower than they can. A reseat of it with the host on
+# leaves what the platform states, and one with the host off seats it well.
+apiVersion: tyto/v1
+kind: Scenario
+roles: [host, card, narrowcard]
+with: {riser: riser, computer: host, wide: 16, narrow: 1, hotWide: 16, hotNarrow: 1}
+machines:
+  riser: {with: {hotWide: 8, hotNarrow: 0}}
+steps:
+  - operator: {act: machine-misseat, body: {component: "{riser}"}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{card}", expect: {at: {/PCIeInterface/LanesInUse: 8}}}
+        - {method: GET, path: "{narrowcard}", expect: {at: {/PCIeInterface/LanesInUse: 0}}}
+  - name: hot-reseat
+    operator: {act: machine-reseat, body: {component: "{riser}"}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{card}", expect: {at: {/PCIeInterface/LanesInUse: "{hotWide}"}}}
+        - {method: GET, path: "{narrowcard}", expect: {at: {/PCIeInterface/LanesInUse: "{hotNarrow}"}}}
+  - operator: {act: machine-misseat, body: {component: "{riser}"}}
+  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - wait: {request: {method: GET, path: "{host}"}, expect: {at: {/PowerState: "Off"}}, polls: 30, every: 1s}
+  - name: cold-reseat
+    operator: {act: machine-reseat, body: {component: "{riser}"}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{card}", expect: {at: {/PCIeInterface/LanesInUse: "{wide}"}}}
+        - {method: GET, path: "{narrowcard}", expect: {at: {/PCIeInterface/LanesInUse: "{narrow}"}}}
+  - operator: {act: machine-misseat, body: {component: nothing}, expect: {status: 400}}

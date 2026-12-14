@@ -109,7 +109,7 @@ func TestAtRest(t *testing.T) {
 			root := workTree(t, "/ignored/")
 			b := serveStub(t, script(), newDriven())
 			out := filepath.Join(root, "kept", "run")
-			inv := invoke(t, recordArgs(b.Addr(), out, "--intent", "write", "--listen", "127.0.0.1:0")...)
+			inv := invoke(t, recordArgs(b.Addr(), out, "--intent", "write", "--listen", testkit.Loopback())...)
 			if code := inv.ended(t); code != 2 {
 				t.Errorf("exit %d, want 2", code)
 			}

@@ -231,6 +231,8 @@ var tlAccepted = []tlRow{
 	{"a build timeout of an hour", tlWith(tlOK, "  exe: probe\n", "  exe: probe\n  timeout: 1h\n"), ""},
 	{"a run timeout of 15 minutes", tlWith(tlOK, "output:", "  timeout: 15m\noutput:"), ""},
 	{"a timeout of a nanosecond", tlWith(tlOK, "output:", "  timeout: 1ns\noutput:"), ""},
+	{"a build timeout left empty in a flow mapping, which is none",
+		tlHead + "build: {steps: [[true]], exe: probe, timeout: }\n" + tlRun + "output: json\n", ""},
 	{"64 run arguments", tlArgv("[\"{auth}\", \"{args}\", " + strings.Join(each(62, "a"), ", ") + "]"), ""},
 	{"a run argument of 1024 bytes", tlArgv("[\"{auth}\", \"{args}\", " + strings.Repeat("a", 1024) + "]"), ""},
 	{"an auth fragment of 16 arguments",

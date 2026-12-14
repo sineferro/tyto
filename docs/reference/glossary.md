@@ -46,6 +46,9 @@ states of its tree's `states.yaml` and its unit. No two captures of a set show t
 **Controller set.** One controller's data at one level, in `controllers/<controller>/<level>.yaml`: its key, where its
 templates come from, its capabilities and its stated rows.
 
+**Counter.** A signal whose `from` is `counter(rate)`: a count that climbs while its part can be read, and that the
+hardware model's counter table resets on the events it names.
+
 **Divergence.** A stated difference between what the platform serves and the hardware, listed in the tree's
 `divergences.yaml`. A tree with one offers the need `divergences`.
 
@@ -65,11 +68,14 @@ update is taken.
 
 **Fingerprint.** The marks (ETag digits, charset, `Pragma`, a bare answer) that tell which controller made an answer.
 
+**Gap.** Something a sanitized capture shows that the roost does not yet say, such as an answer form the family does
+not state or a measure no stated row binds. `tyto roost gaps` lists them by class and place, never by value.
+
 **Gate.** A run of the cases a gates file lists, Go tests and scenarios alike, judged by exit code:
 `make gate GATES=<file>`, or `make gate ROOST=<dir> GATES=<file>` for the case lines on another roost.
 
 **Hardware model.** A platform tree's `hardware.yaml`: the machine's computers and components, its power graph,
-signals, wiring, firmware rules, statechart and hosts.
+signals, counter table, links, machine faults, wiring, firmware rules, statechart and hosts.
 
 **Host.** A computer's operating side: its POST states, the state that completes its boot, how its OS answers a
 graceful request, and how long it takes to power on or off.
@@ -87,6 +93,11 @@ the joined one, which answers once the host has booted or always, as its readine
 
 **Machine.** A roost's `machines/<name>.yaml`: the resources a BMC serves and how it answers, as plain data. A test
 builds its fixture from it, and a set's captures name it as a capture its tree models.
+
+**Machine fault.** A fault of the hardware the operator sets on a modelled node: a signal held, frozen or offset, a
+part removed or seated badly, a link set narrower or down, or a part's condition (`warning` or `critical`, not to be
+confused with a capture's condition). The hardware model's `faults` says what a reseat under power leaves and which
+events end a condition.
 
 **Marker.** The `UNSANITIZED` file in a directory of raw output. Serve refuses a marked directory, and only a clean
 sanitize removes the marker.

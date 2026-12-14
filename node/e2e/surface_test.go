@@ -368,10 +368,17 @@ func TestSurfaceAct(t *testing.T) {
 func TestSurfacePort(t *testing.T) {
 	rigs := surfaceRigs(t)
 	t.Run("a crashed surface keeps its port, whatever the address the node is bound to", func(t *testing.T) {
-		for addr, hosts := range map[string][]string{
-			"127.0.0.1:0": {"127.0.0.1"}, "[::1]:0": {"::1"}, "[::]:0": {"127.0.0.1", "::1"}, ":0": {"127.0.0.1", "::1"},
+		own := testkit.Loopback()
+		host, _, _ := net.SplitHostPort(own)
+		for _, c := range []struct {
+			name, addr string
+			hosts      []string
+		}{
+			{"a loopback address of its own", own, []string{host}}, {"[::1]:0", "[::1]:0", []string{"::1"}},
+			{"[::]:0", "[::]:0", []string{"127.0.0.1", "::1"}}, {":0", ":0", []string{"127.0.0.1", "::1"}},
 		} {
-			t.Run(addr, func(t *testing.T) {
+			addr, hosts := c.addr, c.hosts
+			t.Run(c.name, func(t *testing.T) {
 				cfg := rigs(plainLife)
 				cfg.RedfishAddr = addr
 				r := modelServed(t, cfg)

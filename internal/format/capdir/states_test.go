@@ -53,7 +53,7 @@ func TestStatesRoundTrip(t *testing.T) {
 			if err := w.Close(endCapture()); err != nil {
 				t.Fatal(err)
 			}
-			err := capdir.SetTags(dir, c.states, "")
+			err := capdir.SetTags(dir, c.states, "", "")
 			if (err == nil) != c.valid {
 				t.Fatalf("SetTags = %v, want valid %v", err, c.valid)
 			}
@@ -74,7 +74,7 @@ func TestSetTags(t *testing.T) {
 		dir := writeSample(t)
 		before := filesUnder(t, dir)
 		for _, states := range [][]string{{"a", "b"}, {"c"}} {
-			if err := capdir.SetTags(dir, states, ""); err != nil {
+			if err := capdir.SetTags(dir, states, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			if got := opened(t, dir).Capture.States; !slices.Equal(got, states) {
@@ -91,12 +91,29 @@ func TestSetTags(t *testing.T) {
 			t.Errorf("files %v, want %v", after, before)
 		}
 	})
+	t.Run("a family is recorded only as a family's name", func(t *testing.T) {
+		dir := writeSample(t)
+		was := opened(t, dir).Capture.Family
+		for _, bad := range []string{"../x", "a b", "-a", strings.Repeat("a", 129), "a\n"} {
+			if err := capdir.SetTags(dir, nil, "", bad); !errors.Is(err, capdir.ErrUntaggable) {
+				t.Errorf("SetTags of a family of %d bytes that is no name = %v, want %v", len(bad), err, capdir.ErrUntaggable)
+			}
+		}
+		if got := opened(t, dir).Capture.Family; got != was {
+			t.Errorf("a refused tag changed the family")
+		}
+		for _, good := range []string{"dmtf", "A.b_c-1", strings.Repeat("a", 128)} {
+			if err := capdir.SetTags(dir, nil, "", good); err != nil || opened(t, dir).Capture.Family != good {
+				t.Errorf("SetTags of the family %q = %v", good, err)
+			}
+		}
+	})
 	t.Run("a capture that is not complete is refused", func(t *testing.T) {
 		dir, w := started(t)
 		if err := w.Close(func() capdir.Capture { c := endCapture(); c.Stop = capdir.StopMaxRequests; return c }()); err != nil {
 			t.Fatal(err)
 		}
-		if err := capdir.SetTags(dir, []string{"a"}, ""); !errors.Is(err, capdir.ErrIncomplete) {
+		if err := capdir.SetTags(dir, []string{"a"}, "", ""); !errors.Is(err, capdir.ErrIncomplete) {
 			t.Errorf("SetTags = %v, want ErrIncomplete", err)
 		}
 	})
@@ -105,7 +122,7 @@ func TestSetTags(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "capture.json"), []byte("{}"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := capdir.SetTags(dir, []string{"a"}, ""); err == nil || errors.Is(err, capdir.ErrIncomplete) {
+		if err := capdir.SetTags(dir, []string{"a"}, "", ""); err == nil || errors.Is(err, capdir.ErrIncomplete) {
 			t.Errorf("SetTags = %v, want a read refusal", err)
 		}
 	})
@@ -115,7 +132,7 @@ func TestSetTags(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, ".capture.json.tmp"), []byte("cut"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := capdir.SetTags(dir, []string{"a"}, ""); err != nil {
+		if err := capdir.SetTags(dir, []string{"a"}, "", ""); err != nil {
 			t.Fatalf("SetTags = %v", err)
 		}
 		if after := filesUnder(t, dir); len(after) != len(before) {
@@ -125,7 +142,7 @@ func TestSetTags(t *testing.T) {
 	t.Run("a temporary file is not left behind", func(t *testing.T) {
 		dir := writeSample(t)
 		before := filesUnder(t, dir)
-		if err := capdir.SetTags(dir, []string{"a"}, ""); err != nil {
+		if err := capdir.SetTags(dir, []string{"a"}, "", ""); err != nil {
 			t.Fatal(err)
 		}
 		if after := filesUnder(t, dir); len(after) != len(before) {
@@ -143,7 +160,7 @@ func FuzzStates(f *testing.F) {
 	f.Fuzz(func(t *testing.T, text string) {
 		states := strings.Split(text, ",")
 		dir := writeSample(t)
-		err := capdir.SetTags(dir, states, "")
+		err := capdir.SetTags(dir, states, "", "")
 		d, openErr := capdir.Open(dir)
 		if openErr != nil {
 			t.Fatalf("a capture no longer reads after SetTags(%q) = %v: %v", states, err, openErr)

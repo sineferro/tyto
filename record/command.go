@@ -164,9 +164,9 @@ func pathRules(name string) ([]string, error) {
 		return nil, err
 	}
 	var rules []string
-	doc, err := yamlread.New(rulesLimits).Parse(data)
+	_, err = yamlread.New(rulesLimits).Parse(data)
 	if err == nil {
-		err = yamlread.Decode(doc, &rules)
+		err = yamlread.DecodeText(data, &rules)
 	}
 	if errors.Is(err, yamlread.ErrEmpty) {
 		return nil, nil

@@ -232,6 +232,17 @@ func TestLevelHooks(t *testing.T) {
 	})
 }
 
+// A panic while a move takes the state over is the node's crash: the node restarts, serves and answers its operator.
+func TestLevelPanic(t *testing.T) {
+	r := modelServed(t, levelsRig(t))
+	panicsOnce(t, 1, "swapping")
+	if got := nodetest.Within(t, levelLater(r.n, "b2")); got == 204 {
+		t.Error("the move that panicked was answered as made")
+	}
+	servingAgain(t, r.n.RedfishAddr().String())
+	operable(t, r.n)
+}
+
 func TestLevelRestart(t *testing.T) {
 	t.Run("T-MODEL-335", func(t *testing.T) {
 		t.Run("a move asked between a crash and the restart is refused at once, never waiting on the crashed requests",

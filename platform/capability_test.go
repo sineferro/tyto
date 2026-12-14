@@ -204,6 +204,11 @@ func TestHostTimings(t *testing.T) {
 		p.Hardware.Hosts["host"].Post) != 64 {
 		t.Errorf("a POST of 64 states loads %d", len(p.Hardware.Hosts["host"].Post))
 	}
+	unstated := strings.Replace(hosts, "shutdownTime: 3s", "shutdownTime: ", 1)
+	unset := tree(map[string]string{"hardware.yaml": base["hardware.yaml"] + unstated})
+	if h := load(t, unset, b1).Hardware.Hosts["host"]; h.ShutdownTime != nil {
+		t.Errorf("a shutdown left empty loads %v, want none", *h.ShutdownTime)
+	}
 	boot := with("hardware.yaml", "power: host, flash", "power: host, boot: 24h, flash")
 	if p := load(t, tree(map[string]string{"hardware.yaml": boot}), b1); *p.Hardware.Wiring["bmc"].Boot != 24*time.Hour {
 		t.Errorf("controller boot %v, want a day", *p.Hardware.Wiring["bmc"].Boot)

@@ -13,6 +13,9 @@ func waits() {}
 // moved is called when an update moves on in its phases or ends, once its run and its Task show it.
 func moved() {}
 
+// runEnded is called once the ledger shows a run ended.
+func runEnded() {}
+
 // watching is called as an update's watcher starts, and what it returns as the watcher ends.
 func watching() func() { return func() {} }
 

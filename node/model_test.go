@@ -91,10 +91,11 @@ func TestModelListeners(t *testing.T) {
 			was, wasShared := listen, listenShared
 			listen, listenShared = recorded(was), recorded(wasShared)
 			t.Cleanup(func() { listen, listenShared = was, wasShared })
-			firstModelled(t, m)
+			cfg := modelledCfg(t, m, m.Bundles(t)[0])
+			modelServed(t, cfg)
 			mu.Lock()
 			defer mu.Unlock()
-			if !slices.Equal(bound, []string{"tcp 127.0.0.1:0", "tcp 127.0.0.1:0"}) {
+			if !slices.Equal(bound, []string{"tcp " + cfg.RedfishAddr, "tcp " + cfg.AdminAddr}) {
 				t.Errorf("the node bound %v, want the Redfish and operator listeners alone", bound)
 			}
 		})
@@ -296,7 +297,8 @@ func TestAliasesAreTheFamilys(t *testing.T) {
 			return append(recs, legacy)
 		})
 		quantities := func(table profile.Table) int {
-			cfg := rig{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: adminSecret, Seed: []byte("aliases"),
+			cfg := rig{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret,
+				Seed:    []byte("aliases"),
 				Capture: importedAs(t, dump, m.Machine.Family, table), Profiles: table, Platform: m.Machine.Platform,
 				Bundle: m.Bundles(t)[0], roost: m.Roost}
 			return len(servingOn(t, cfg, clock.NewDriven(epoch)).model.b.Table.Quantities)

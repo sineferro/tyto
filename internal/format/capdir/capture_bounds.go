@@ -37,7 +37,7 @@ const (
 func ReadCapture(root *os.Root) (Capture, error) {
 	data, err := atrest.ReadRegular(root, "capture.json", MaxLine)
 	if err != nil {
-		return Capture{}, err
+		return Capture{}, in("capture.json", err)
 	}
 	return parseCapture(data)
 }

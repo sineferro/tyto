@@ -38,14 +38,14 @@ func modelledFrom(t *testing.T, m *machines.M) relayModel {
 
 // line is the command line that models mo's capture, with the settings in extra after it.
 func (mo relayModel) line(extra ...string) []string {
-	return append([]string{"--replay", mo.dump, "--roost", mo.roost, "--family", mo.family, "--addr", "127.0.0.1:0",
-		"--admin-addr", "127.0.0.1:0"}, extra...)
+	return append([]string{"--replay", mo.dump, "--roost", mo.roost, "--family", mo.family, "--addr", testkit.Loopback(),
+		"--admin-addr", testkit.Loopback()}, extra...)
 }
 
 // alone is the command line that models mo's platform on its own capture, with the settings in extra after it.
 func (mo relayModel) alone(extra ...string) []string {
-	return append([]string{"--roost", mo.roost, "--platform", mo.platform, "--addr", "127.0.0.1:0", "--admin-addr",
-		"127.0.0.1:0"}, extra...)
+	return append([]string{"--roost", mo.roost, "--platform", mo.platform, "--addr", testkit.Loopback(), "--admin-addr",
+		testkit.Loopback()}, extra...)
 }
 
 // listening is a node's two addresses, as the wire helpers take them.
@@ -131,7 +131,7 @@ func TestServeModel(t *testing.T) {
 			"a bundle and no platform":     {mo.line("--bundle", mo.bundle), 2, "--platform"},
 			"a platform and no roost":      {unroosted, 2, "--roost"},
 			"a family and no capture":      {mo.alone("--family", mo.family), 2, "--family"},
-			"neither a capture nor a tree": {[]string{"--addr", "127.0.0.1:0"}, 2, "--replay"},
+			"neither a capture nor a tree": {[]string{"--addr", testkit.Loopback()}, 2, "--replay"},
 			"two bundles and none named":   {levels.line("--platform", levels.platform), 2, "name one"},
 			"a platform the roost lacks":   {mo.line("--platform", "none"), 4, "the platform tree does not load"},
 			"a bundle the platform lacks":  {mo.line("--platform", mo.platform, "--bundle", "b9"), 4, "does not load"},

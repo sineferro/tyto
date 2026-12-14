@@ -1,0 +1,29 @@
+# A critical condition on a part shows in each resource that shows its health. An AC cycle ends it where the platform
+# says so, and a replace ends it everywhere; a BMC's reset leaves it.
+apiVersion: tyto/v1
+kind: Scenario
+roles: [accelerator, accelchassis]
+with: {part: accel1, computer: host, controller: bmc, serial: SYN-ACC-0002, cycled: Critical}
+machines:
+  riser: {with: {cycled: OK}}
+steps:
+  - operator: {act: machine-condition, body: {component: "{part}", health: critical}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{accelerator}", expect: {at: {/Status/Health: Critical}}}
+        - {method: GET, path: "{accelchassis}", expect: {at: {/Status/Health: Critical}}}
+  - operator: {act: machine-ac-cycle, body: {computer: "{computer}"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {request: {login: admin, method: GET, path: "{accelerator}", expect: {at: {/Status/Health: "{cycled}"}}}}
+  - {request: {login: admin, method: GET, path: "{accelchassis}", expect: {at: {/Status/Health: "{cycled}"}}}}
+  - operator: {act: machine-replace, body: {component: "{part}", serial: "{serial}"}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{accelerator}", expect: {at: {/Status/Health: OK}}}
+        - {method: GET, path: "{accelchassis}", expect: {at: {/Status/Health: OK}}}
+  - operator: {act: machine-condition, body: {component: "{part}", health: critical}}
+  - operator: {act: controller-reset, body: {controller: "{controller}"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {request: {login: admin, method: GET, path: "{accelerator}", expect: {at: {/Status/Health: Critical}}}}

@@ -206,7 +206,7 @@ func (l *loader) hardware() error {
 	if err := header(name, "Hardware", doc); err != nil {
 		return err
 	}
-	if err := decodeNode(name, "Hardware", doc, &l.p.Hardware); err != nil {
+	if err := decodeNode(name, "Hardware", doc, data, &l.p.Hardware); err != nil {
 		return err
 	}
 	return checkHardware(&l.p.Hardware, &l.p.Topology, &l.p.Bundle)
@@ -276,6 +276,32 @@ func (l *loader) set(sid string) (*setFile, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// CaptureSets are the sets of the tree at the root of fsys whose files list captures, as controller/level ids, sorted:
+// those that no bundle selects too, which a load never reads. Each such file is read as a load reads a set's, within the
+// tree's limits, and only its captures are taken from it.
+func CaptureSets(fsys fs.FS) ([]string, error) {
+	files, err := fs.Glob(fsys, setPath("*/*"))
+	if err != nil {
+		return nil, fmt.Errorf("platform: controllers %w", ErrRead)
+	}
+	r := reader{fsys: fsys}
+	var out []string
+	for _, f := range files {
+		sid := strings.TrimSuffix(strings.TrimPrefix(f, "controllers/"), ".yaml")
+		var s ControllerSet
+		if _, _, ok := parseSet(sid); !ok {
+			continue // the layout holds no such file; a load refuses it
+		}
+		if err := r.decode(f, "ControllerSet", &s, false); err != nil {
+			return nil, err
+		}
+		if len(s.Captures) > 0 {
+			out = append(out, sid)
+		}
+	}
+	return out, nil
 }
 
 // setPath is the file of the set sid.

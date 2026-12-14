@@ -51,7 +51,7 @@ func TestNew(t *testing.T) {
 			"no Redfish address":      func(c *rig) { c.RedfishAddr = "" },
 			"a socket in no such dir": func(c *rig) { c.AdminAddr = "unix:" + filepath.Join(socketDir(t), "x", "a.sock") },
 		} {
-			cfg := rootCfg(t, "127.0.0.1:0")
+			cfg := rootCfg(t, testkit.Loopback())
 			edit(&cfg)
 			if n, err := cfg.New(t, clock.NewDriven(epoch)); err == nil || n != nil {
 				t.Errorf("%s: New = %v, %v; want a refusal", name, n, err)
@@ -86,7 +86,7 @@ func TestNew(t *testing.T) {
 // servedOf is res served on its own clock until the test ends, as one node or as replicas of one deployment.
 func servedOf(t *testing.T, res *admission.Resolved, replicas int) []*replay {
 	t.Helper()
-	cfg := rig{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: adminSecret,
+	cfg := rig{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret,
 		Accounts: []controller.Account{replayAccount}, Seed: []byte("modelled")}.config()
 	nodes, err := Bind(res, cfg, Replicas{Count: replicas, Deployment: "deployment-defects", Deployed: true},
 		clock.NewDriven(epoch))

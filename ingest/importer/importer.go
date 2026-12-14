@@ -4,6 +4,8 @@ package importer
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,6 +41,10 @@ const (
 	FormText    BodyClass = "text"
 	FormOther   BodyClass = "other"
 )
+
+// Split is a request target as the store keys it: the path, the query after the first "?", and whether there is one.
+// Neither is decoded, so that each names the answer as the wire carried it.
+func Split(target string) (path, query string, queried bool) { return strings.Cut(target, "?") }
 
 // Resource is one answer as captured. What a store hands out is a copy.
 type Resource struct {
@@ -126,6 +132,8 @@ type Report struct {
 	States   []string    // the named states a capture directory records; none for other inputs
 	Unit     string      // the unit label a capture directory records; empty for other inputs
 	Moved    bool        // whether a capture directory records the host's power as changed over the run
+	// Crawl is the limits a capture directory's run records, which bounded what it holds; none for other inputs.
+	Crawl *capdir.Limits
 }
 
 // Limits bound an import. A zero field takes its DefaultLimits value; a negative one admits nothing.
@@ -179,3 +187,42 @@ var (
 	// declared.
 	ErrDefect = errors.New("importer: a declared defect does not hold")
 )
+
+// The causes of ErrMalformed, each of which it wraps. A refusal names the rule and, where it has one, the place: a file of
+// the capture directory and its line, a request by its seq, or a record by its index, never the input's bytes.
+var (
+	ErrNoInput   = malformed("the input cannot be found or read")
+	ErrNotDir    = malformed("the input is not a directory")
+	ErrName      = malformed("the capture's name is not one path component")
+	ErrPath      = malformed("a directory on the capture's path is a link, no directory, or changed as it was opened")
+	ErrTree      = malformed("the input's tree cannot be walked")
+	ErrNoFile    = malformed("a file the format requires is missing")
+	ErrFile      = malformed("a file is not one the format reads")
+	ErrLine      = malformed("a line breaks its file's format")
+	ErrBodyFile  = malformed("a body file is missing or differs from its request's record of it")
+	ErrProbeSeq  = malformed("a probe names a seq no request has, or that another probe names")
+	ErrProbeLine = malformed("a probe's request is not a probe of its target")
+	ErrHeader    = malformed("an answer holds a header no writer writes")
+	ErrStrict    = malformed("a body is JSON that the strict decode refuses, and no defect is declared")
+	ErrRoot      = malformed("the service root's body is no JSON its links can be read from")
+)
+
+func malformed(rule string) error { return fmt.Errorf("%w: %s", ErrMalformed, rule) }
+
+// Refusal is an input refused as malformed: Cause, one of ErrMalformed's causes, and the place it points to, if any.
+// Both are fixed words and numbers, so a caller may print it whole.
+type Refusal struct {
+	Cause error
+	Place string
+}
+
+func (r *Refusal) Error() string {
+	if r.Place == "" {
+		return r.Cause.Error()
+	}
+	return r.Cause.Error() + ", at " + r.Place
+}
+
+func (r *Refusal) Unwrap() error { return r.Cause }
+
+func placed(cause error, place string) error { return &Refusal{Cause: cause, Place: place} }

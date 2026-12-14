@@ -20,6 +20,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // limits bound what the stub keeps, so a runaway client fails its test rather than exhausting the machine.
@@ -145,7 +146,11 @@ func (s *Server) listen(p *Pipes) error {
 		return err
 	}
 	s.pipes = p
-	ln, err := s.listenAt("127.0.0.1:0")
+	addr := testkit.Loopback()
+	if s.script.Host != "" {
+		addr = net.JoinHostPort(s.script.Host, "0")
+	}
+	ln, err := s.listenAt(addr)
 	if err != nil {
 		return err
 	}

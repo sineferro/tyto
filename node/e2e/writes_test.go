@@ -160,7 +160,7 @@ func TestWritesOverTheWire(t *testing.T) {
 				{Path: wireSyslog, Pointer: "/EnableSyslog"}: {Class: controller.WriteStored},
 			}}), controller.WithBootTime("bmc", 0))
 	testkit.Must(t, err)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", testkit.Loopback())
 	testkit.Must(t, err)
 	cert, err := https.Certificate(clk.Now())
 	testkit.Must(t, err)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/scenario"
+	"github.com/sineferro/tyto/testing/machines"
 )
 
 // gate is a client that holds each run it is given until its context ends.
@@ -245,5 +246,49 @@ func TestParallelCancel(t *testing.T) {
 	}
 	if len(g.arrived) != 0 {
 		t.Errorf("%d pairs started after the cancel", len(g.arrived))
+	}
+}
+
+// The pairs of a machine run together, in the order its machine first comes, and their results still come in the order
+// of work.
+func TestParallelByMachine(t *testing.T) {
+	a, b := &machine{name: "a"}, &machine{name: "b"}
+	var work []pair
+	for i, m := range []*machine{a, b, a, b} {
+		work = append(work, pair{name: fmt.Sprintf("p%d", i), s: &roost.Scenario{}, m: m})
+	}
+	var ran, got []string
+	do := func(_ context.Context, p pair) (Result, error) {
+		ran = append(ran, p.m.name)
+		return Result{Scenario: p.name, Status: Pass}, nil
+	}
+	if err := runPairs(t.Context(), work, 1, do, func(r Result) { got = append(got, r.Scenario) }); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"a", "a", "b", "b"}; !slices.Equal(ran, want) {
+		t.Errorf("pairs ran on %v, want %v", ran, want)
+	}
+	if want := []string{"p0", "p1", "p2", "p3"}; !slices.Equal(got, want) {
+		t.Errorf("results in order %v, want %v", got, want)
+	}
+}
+
+// A machine's pairs share one reading of it, which the last of them to end lets go.
+func TestMachineHeldByItsPairs(t *testing.T) {
+	w := worldAt(t, machines.Own(t))
+	m := w.machines[0]
+	m.pairs = 2
+	first, err := m.read(w.r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := m.read(w.r); err != nil || again != first {
+		t.Fatalf("a second pair read the machine again: %v", err)
+	}
+	if m.ended(); m.o == nil {
+		t.Fatal("the machine was let go with a pair of it still running")
+	}
+	if m.ended(); m.o != nil {
+		t.Error("the machine is held after its last pair ended")
 	}
 }

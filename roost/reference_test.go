@@ -4,11 +4,13 @@ package roost_test
 
 import (
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/roost"
 )
 
@@ -152,6 +154,30 @@ func TestCaptureOn(t *testing.T) {
 	}
 	if _, err := r.CaptureOn("p1", "b9", "m1"); !errors.Is(err, roost.ErrNoSuchBundle) {
 		t.Errorf("a bundle the tree lacks: %v", err)
+	}
+}
+
+func TestCaptureSets(t *testing.T) {
+	sets := func(t *testing.T, files map[string]string) ([]string, error) {
+		t.Helper()
+		r, err := roost.Open(made(t, files))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		return r.CaptureSets()
+	}
+	files := platformAt("p1", map[string]string{
+		"controllers/ctl/L2.yaml": "apiVersion: tyto/v1\nkind: ControllerSet\ncaptures: [{machine: m1}]\n",
+		"controllers/ctl/L3.yaml": "apiVersion: tyto/v1\nkind: ControllerSet\ntemplatesFrom: ctl/L1\n"})
+	maps.Copy(files, platformAt("p0", nil))
+	got, err := sets(t, files)
+	if want := []string{"p0/ctl/L1", "p1/ctl/L1", "p1/ctl/L2"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("CaptureSets = %q, %v; want %q: each tree's sets that list captures, one no bundle selects too", got, err, want)
+	}
+	files["platforms/p1/controllers/ctl/L3.yaml"] = "apiVersion: tyto/v1\nkind: ControllerSet\nnone: 1\n"
+	if got, err := sets(t, files); !errors.Is(err, platform.ErrMalformed) {
+		t.Errorf("a set file that does not read: CaptureSets = %q, %v; want ErrMalformed", got, err)
 	}
 }
 

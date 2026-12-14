@@ -74,7 +74,7 @@ func dmtfRefuses(t *testing.T, r *replay, s *importer.Store, system string) {
 func TestDMTFCapture(t *testing.T) {
 	t.Parallel()
 	t.Run("a capture on the dmtf family runs as R-replay with its one unvalidated row", func(t *testing.T) {
-		n := serving(t, rig{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: adminSecret,
+		n := serving(t, rig{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret,
 			Capture: dmtfStore(t)})
 		dmtfRuns(t, statusBlock(t, n))
 	})

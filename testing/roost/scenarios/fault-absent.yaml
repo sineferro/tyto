@@ -1,0 +1,34 @@
+# A part pulled off the bus shows absent where its presence is shown, and its readings cannot be read; a reseat puts it
+# back, and an AC cycle does not. A riser pulled takes the cards it carries with it, their links down and refusing a
+# width, and a reseat of it brings them back, seated as the platform states for a reseat with the host on.
+apiVersion: tyto/v1
+kind: Scenario
+roles: [accelerator, card, thermal]
+with: {part: accel1, computer: host, riser: riser, reseated: 16}
+machines:
+  riser: {with: {reseated: 8}}
+steps:
+  - operator: {act: machine-remove, body: {component: "{part}"}}
+  - operator: {act: clock-advance, body: {by: 10s}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{accelerator}", expect: {at: {/Status/State: Absent}}}
+        - {method: GET, path: "{thermal}", expect: {at: {/Temperatures/0/ReadingCelsius: null}}}
+  - operator: {act: machine-reseat, body: {component: "{part}"}}
+  - operator: {act: clock-advance, body: {by: 10s}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{accelerator}", expect: {at: {/Status/State: Enabled}}}
+        - {method: GET, path: "{thermal}", expect: {at: {/Temperatures/0/ReadingCelsius: {not: null}}}}
+  - operator: {act: machine-remove, body: {component: "{riser}"}}
+  - {request: {login: admin, method: GET, path: "{card}", expect: {at: {/Status/State: Absent, /PCIeInterface/LanesInUse: 0}}}}
+  - operator: {act: machine-link, body: {component: card1, width: 4}, expect: {status: 409}}
+  - operator: {act: machine-reseat, body: {component: "{riser}"}}
+  - {request: {login: admin, method: GET, path: "{card}", expect: {at: {/Status/State: Enabled, /PCIeInterface/LanesInUse: "{reseated}"}}}}
+  - operator: {act: machine-remove, body: {component: "{part}"}}
+  - operator: {act: machine-ac-cycle, body: {computer: "{computer}"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {request: {login: admin, method: GET, path: "{accelerator}", expect: {at: {/Status/State: Absent}}}}
+  - operator: {act: machine-remove, body: {component: nothing}, expect: {status: 400}}

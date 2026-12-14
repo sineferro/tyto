@@ -32,7 +32,7 @@ var (
 // Golden is the bytes of the golden name, which is refused when the roost has none of that name, or when it is no regular
 // file of one link, or is over the bytes one may hold. It never waits on a FIFO.
 func (r *Roost) Golden(name string) ([]byte, error) {
-	if !id.MatchString(name) {
+	if !ValidID(name) {
 		return nil, refused(goldens, ErrNoGolden)
 	}
 	label := goldens + "/" + name
@@ -77,7 +77,7 @@ func (r *Roost) checkGoldens() ([]string, error) {
 		switch {
 		case err != nil:
 			return nil, refused(goldens, yamlread.ErrRead)
-		case !id.MatchString(e.Name()) || !fi.Mode().IsRegular() || atrest.Linked(fi):
+		case !ValidID(e.Name()) || !fi.Mode().IsRegular() || atrest.Linked(fi):
 			return nil, refused(goldens, fmt.Errorf("%w: an entry outside the layout", ErrLayout))
 		case fi.Size() > int64(maxGolden):
 			return nil, refused(goldens+"/"+e.Name(), ErrGoldenSize)

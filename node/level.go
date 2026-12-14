@@ -61,11 +61,12 @@ func (n *Node) level(bundle string) error {
 // errNotFollowed is a move the platform's firmware steps do not take from the bundle the node is at.
 var errNotFollowed = errors.New("node: the platform's firmware steps do not take the node to that bundle from here")
 
-// errCrashed is a move whose life crashed, or was restarted after a crash, while the move waited for its requests.
-var errCrashed = errors.New("node: the controllers crashed during the move")
+// errCrashed is a move or a restore whose life crashed, or was restarted after a crash, while it waited for its
+// requests.
+var errCrashed = errors.New("node: the controllers crashed while it waited for the requests under way")
 
-// errShutdown is a move the end of the node overtook while it waited for its requests.
-var errShutdown = errors.New("node: the node was shut down during the move")
+// errShutdown is a move or a restore the end of the node overtook while it waited for its requests.
+var errShutdown = errors.New("node: the node was shut down while it waited for the requests under way")
 
 // moveTo makes the node's next life of the start res, carrying the state of this one across. Nothing of the node
 // changes until every step that can fail has passed. The requests under way end without the operator's acts held off,
@@ -91,12 +92,14 @@ func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 	open := old.door.close(func() { n.draining(true) })
 	n.draining(false)
 	defer open(false)
-	n.opmu.Lock()
-	was, served, err := n.swap(old, l, mo, number, stated, func() {
-		v.Exposure = n.validity.Exposure
-		n.res, n.tree, n.limits, n.validity = res, tree, lim, v
-	})
-	n.opmu.Unlock()
+	was, served, err := func() (*model, bool, error) {
+		n.opmu.Lock()
+		defer n.opmu.Unlock()
+		return n.swap(old, l, mo, number, stated, func() {
+			v.Exposure = n.validity.Exposure
+			n.res, n.tree, n.limits, n.validity = res, tree, lim, v
+		})
+	}()
 	if err != nil {
 		mo.m.Stop()
 		return err
@@ -126,6 +129,7 @@ func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()
 	case gone:
 		return nil, false, errCrashed
 	}
+	crashPoint(n.index, "swapping")
 	if timeout > 0 {
 		if err := l.ctl.SetTimeout(timeout); err != nil {
 			return nil, false, err
@@ -206,9 +210,9 @@ func bounded(l *life, dark map[string]darkState) map[string]bounds {
 	return out
 }
 
-// barrier is a life's door to its controllers, which a move to another level closes: the requests past it end before
-// the move takes the state, and those that come meanwhile wait at it, refused once the node has moved and let in
-// where the move failed.
+// barrier is a life's door to its controllers, which a move to another level or a restore closes: the requests past it
+// end before the state is taken, and those that come meanwhile wait at it, refused once the node has moved and let in
+// where the move failed or after a restore.
 type barrier struct {
 	index int // the node's, for the test's hooks
 

@@ -80,6 +80,8 @@ $ make gate ROOST=/path/to/site GATES=/path/to/site-gates.txt
 ...
 T-X-001	pass	machines=unit1 (roost's own)
 gatecheck <version>: 1 of 1 gate cases passed, 0 not run on a roost
+passed	power-off
+gatecheck <version>: survey: 1 scenarios passed, 0 cases lacking scenarios, 0 scenarios no gates file names
 ```
 
 - A case passes when the scenarios that carry it pass, and its line names the machines they passed on.
@@ -90,6 +92,11 @@ gatecheck <version>: 1 of 1 gate cases passed, 0 not run on a roost
 - Only the roost's own scenarios run, never tyto's. `(roost's own)` after the machines says the roost's file of that
   name is not tyto's own test roost's file, because it differs or tyto has none of that name.
 - Only the case lines run: a roost's run never runs the Go cases of a file.
+
+After judging, the run surveys the roost over every gates file named: a `passed` line for each scenario of the roost
+that passed, a `lacks` line for each case with the scenarios it names that the roost does not hold, and an `unnamed`
+line for each scenario of the roost that no gates file names, so no case judges it. The survey judges nothing: the
+cases alone decide the exit code.
 
 Name tyto's own files, such as `GATES=testing/gates/model.txt`, to hold a roost with a real machine in it to the same
 cases as the test roost: what it does not carry is pending, and what it carries must pass.

@@ -296,7 +296,8 @@ func simpleOf(t *testing.T, r *replay) string {
 // imageServer serves image over TLS on loopback, to whatever asks.
 func imageServer(t *testing.T, h http.HandlerFunc) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewTLSServer(h)
+	srv := testkit.Unstarted(t, h)
+	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	return srv
 }

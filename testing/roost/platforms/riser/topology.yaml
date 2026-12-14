@@ -1,0 +1,4 @@
+apiVersion: tyto/v1
+kind: Topology
+controllers:
+  bmc: {family: riser, exposed: [oob], levels: [L1]}

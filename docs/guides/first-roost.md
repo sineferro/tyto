@@ -3,7 +3,8 @@
 This guide builds a roost from nothing: one family, one machine, the platform tree that models it, a sanitizer rule
 file and a scenario. Every value in it is made up, in the shapes of tyto's own test roost, `testing/roost/`. Each
 step ends with `tyto roost check`, which exits 0 when the roost holds together. [roost.md](../reference/roost.md)
-lists every key; [glossary.md](../reference/glossary.md) defines the terms.
+lists every key; [glossary.md](../reference/glossary.md) defines the terms. With a sanitized capture in hand,
+[author.md](author.md) writes the platform tree's files for you.
 
 Build tyto first, from the repository root:
 

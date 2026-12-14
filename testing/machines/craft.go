@@ -368,7 +368,9 @@ func ModelCases() []ModelCase {
 				"  - {at: \"/redfish/v1/UpdateService/FirmwareInventory/Board_0#/Version\", "+
 				"source: relayctl.fw.active}\n"+
 				"  - {at: \"/redfish/v1/Systems/Board_0/Processors/Accel_1#/SerialNumber\", "+
-				"source: \"q:accel1.serial\"}\n", "stated: []\n"),
+				"source: \"q:accel1.serial\"}\n"+
+				"  - {at: \"/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0/Metrics#/RXBytes\", "+
+				"source: \"q:chassis.rxbytes0\"}\n", "stated: []\n"),
 			Replace("platforms/relay/controllers/bmc/L1.yaml", "captures: [{machine: relay, ",
 				"captures: [{machine: relay, on: [early], ")}, Taken, ""},
 		{"a family that joins a legacy member to its sensor by number, and a row that names the member as it names the sensor",

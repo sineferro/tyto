@@ -44,7 +44,7 @@ type hostileBMC struct {
 
 func newHostile(t *testing.T, cert tls.Certificate, serve func(c net.Conn, br *bufio.Reader, n int)) *hostileBMC {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", testkit.Loopback())
 	testkit.Must(t, err)
 	h := &hostileBMC{ln: ln, heads: make(chan int, 64), ends: make(chan struct{}, 64), heard: make(chan struct{}, 64),
 		stalled: make(chan struct{}, 1), release: make(chan struct{})}

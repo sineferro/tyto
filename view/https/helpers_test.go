@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // seen is one request as the scripted controller received it, body read in full.
@@ -59,7 +60,7 @@ type recorded struct {
 
 func listening(t *testing.T, errs ...error) *recorded {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", testkit.Loopback())
 	if err != nil {
 		t.Fatal(err)
 	}

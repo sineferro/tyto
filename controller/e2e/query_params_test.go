@@ -242,6 +242,18 @@ func TestQueryMalformed(t *testing.T) {
 			asCapturedBody(t, r.get(qSys, query), sysBody)
 		}
 	})
+	t.Run("a query captured as asked, unknown or malformed, is answered as captured, not refused", func(t *testing.T) {
+		asked := map[string]string{"$skiptoken=2": logPage(2, qEntryN, ""), "$top=-1": logPage(3, qEntryN, "")}
+		byTarget := map[string]string{}
+		for query, body := range asked {
+			byTarget[qEntries+"?"+query] = body
+		}
+		seen := qsim(t, capture(), byTarget, served)
+		for query, body := range asked {
+			asCapturedBody(t, seen.get(qEntries, query), body)
+		}
+		refusedWith(t, seen.get(qEntries, "$skiptoken=3"), served.Unknown.V)
+	})
 	t.Run("counts past the most, and levels past the profile's, are refused", func(t *testing.T) {
 		refusedWith(t, r.get(qEntries, "$top=9223372036854775807"), served.Range.V)
 		refusedWith(t, r.get(qCPUs, "$expand=.($levels=4)"), served.Expand[""].V.Refusal)

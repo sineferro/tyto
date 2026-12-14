@@ -26,6 +26,9 @@ type Hardware struct {
 	Components    map[string]Component    `yaml:"components"`
 	Power         Power                   `yaml:"power"`
 	Signals       map[string]Signal       `yaml:"signals"`
+	Counters      map[string]CounterRow   `yaml:"counters"`
+	Links         map[string]Link         `yaml:"links"`
+	Faults        Faults                  `yaml:"faults"`
 	Wiring        map[string]Wiring       `yaml:"wiring"`
 	FirmwareRules map[string]FirmwareRule `yaml:"firmwareRules"`
 	Statechart    map[string]Chart        `yaml:"statechart"`
@@ -52,7 +55,7 @@ type PostStep struct {
 type Computer struct{}
 
 // Component is one part. Class sets a part apart from others of its kind that carry their own firmware line.
-// Firmware lists its firmware kinds.
+// Board is the part that carries it, whose seating its own follows. Firmware lists its firmware kinds.
 type Component struct {
 	Kind     string   `yaml:"kind"`
 	Class    string   `yaml:"class"`
@@ -84,6 +87,52 @@ type Constraint struct {
 type Signal struct {
 	From string `yaml:"from"`
 }
+
+// CounterRow is one row of the counter reset table: the counters it holds, by signal pattern; where they live, the
+// machine or a controller by its id; and the events that reset them as they reach a counter's part, each as the part's
+// chart takes it, or ac-loss or reseat, which reach a part whatever its chart. A counter living in a controller also
+// resets when that controller boots. A counter no row holds never resets.
+type CounterRow struct {
+	Signals []string `yaml:"signals"`
+	Lives   string   `yaml:"lives"`
+	ResetOn []string `yaml:"resetOn,omitempty"`
+}
+
+// InMachine is where a counter lives that no controller's boot resets.
+const InMachine = "machine"
+
+// Link is the link one part, keyed by its id, trains on its bus: the width, in lanes, it trains at seated well, and the
+// most it trains at while it or a part carrying it sits badly, half its width rounded down where not given.
+type Link struct {
+	Width     int  `yaml:"width"`
+	Misseated *int `yaml:"misseated,omitempty"`
+}
+
+// MaxWidth is the widest link a part may state.
+const MaxWidth = 64
+
+// Faults says how the machine's faults end. PoweredReseat is what a reseat of a part with power leaves: ReseatClears, the
+// default, as a reseat without power does; ReseatMisseats, the part badly seated afresh; or ReseatUnchanged. A condition
+// on a part ends at each event of ConditionClearedOn as it reaches the part, beside the operator's clear and a replace;
+// the health a resource keeps after its condition ends falls back to the part's at each event of KeptClearedOn, beside
+// a replace. Each event is one Events names.
+type Faults struct {
+	PoweredReseat      string   `yaml:"poweredReseat,omitempty"`
+	ConditionClearedOn []string `yaml:"conditionClearedOn,omitempty"`
+	KeptClearedOn      []string `yaml:"keptClearedOn,omitempty"`
+}
+
+// The outcomes of a reseat of a part with power.
+const (
+	ReseatClears    = "clear"
+	ReseatMisseats  = "misseat"
+	ReseatUnchanged = "unchanged"
+)
+
+// Events are the events a part goes through: those a statechart takes from its parent, a guard gates, and a counter
+// resets on.
+var Events = []string{"ac-loss", "ac-restore", "standby", "power-on", "power-off", "perst", "host-reset", "dc-cycle",
+	"ac-cycle", "controller-reset", "reseat"}
 
 // Wiring is what one controller can reach: sensors, power, and the flashes it writes, whose slots it reports; and
 // how long it boots after its reset or the return of AC, the node's default where not given.

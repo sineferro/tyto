@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -25,17 +26,53 @@ import (
 // machines is the layout's directory of machines.
 const machines = "machines"
 
-// The limits on a directory of machines, as on one of families: bytes per file, files, and bytes in all; and on one
-// file, its nodes, the entries of one mapping or sequence, and its nesting. The machines of a roost share one budget of
-// nodes. A machine holds at most so many switches, marks on a resource, and bytes in one of its short fields, which
-// a header and an error object are made of, and in a body an answer repeats; its resources and failures are lists,
-// which the width bounds.
+// The limits on a directory of machines: bytes per file, files, and bytes in all; and on one file, its nodes, the
+// entries of one mapping or sequence, and its nesting. The machines of a roost share one budget of nodes, and its
+// scenarios, and its tools, each another of maxRoostNodes. A machine holds at most so many switches, marks on a
+// resource, and bytes in one of its short fields, which a header and an error object are made of, and in a body an
+// answer repeats; its resources and failures are lists, which the width bounds.
+//
+// A machine that holds a whole service's resource tree is far larger than one written by hand: thousands of resources,
+// megabytes of text, single bodies of hundreds of KiB. The file bound is sized so that such a tree fits several times
+// over, and the roost's total so that several machines at the bound fit. The node bound allows a node for every 16
+// bytes, so that the bytes bind first on a file of realistic bodies.
 var (
-	maxMachineFile, maxMachines, maxMachineTotal      = 384 << 10, 256, 16 << 20
-	maxMachineNodes, maxMachineWidth, maxMachineDepth = 64 << 10, 4 << 10, 64
-	maxRoostNodes                                     = 1 << 20
+	maxMachineFile, maxMachines, maxMachineTotal      = 32 << 20, 256, 256 << 20
+	maxMachineNodes, maxMachineWidth, maxMachineDepth = 2 << 20, 16 << 10, 64
+	maxMachineRoostNodes, maxRoostNodes               = 16 << 20, 1 << 20
 	maxSwitches, maxShort, maxMarks, maxBody          = 16, 256, 8, 4 << 10
 )
+
+// MachineBytes is the most bytes a machine file may hold: the reader refuses a larger one.
+func MachineBytes() int { return maxMachineFile }
+
+// FitMachine holds data, a machine file to be written as machines/<name>.yaml, with the roost's machines to the limits
+// they share, as a check reads them: their files, their bytes and their nodes. It reads every machine of the roost.
+func (r *Roost) FitMachine(name string, data []byte) error {
+	label := machines + "/" + name + ".yaml"
+	nodes := nodeReader(maxMachineRoostNodes, maxMachineWidth, maxMachineDepth)
+	if len(data) > maxMachineFile {
+		return refused(label, yamlread.ErrBytes)
+	}
+	if _, err := readMachine(data, nodes); err != nil {
+		return refused(label, err)
+	}
+	ok, err := kind(r.root, machines, machines)
+	if err != nil || !ok {
+		return err
+	}
+	d, err := r.root.OpenRoot(machines)
+	if err != nil {
+		return refused(machines, yamlread.ErrRead)
+	}
+	defer d.Close()
+	names, err := yamlFiles(d.FS(), machines, maxMachines-1)
+	if err != nil {
+		return err
+	}
+	return eachFile(d, machines, names, maxMachines-1, maxMachineFile, maxMachineTotal-len(data), nodes, readMachine,
+		func(string, *Oracle) error { return nil })
+}
 
 // The refusals of a machine, after the yamlread kinds, each naming the file and quoting nothing of it.
 var (
@@ -232,10 +269,10 @@ func ReadMachine(data []byte) (*Oracle, error) {
 	return readMachine(data, nil)
 }
 
-// readMachine is ReadMachine charging the file's nodes to shared, when given.
+// readMachine is ReadMachine charging the file's nodes to shared, when given. Readings of one file at once share one
+// parse, each given its own copy; one that charges a budget parses for itself, as it needs the tree.
 func readMachine(data []byte, shared *yamlread.Reader) (*Oracle, error) {
-	key := fmt.Sprint(maxMachineFile, maxMachineNodes, maxMachineWidth, maxMachineDepth, maxSwitches, maxShort, maxMarks,
-		maxBody, sha256.Sum256(data))
+	key := machineKey(data)
 	if k, ok := machinesRead.Get(key); ok {
 		if shared != nil {
 			if err := shared.Walk(k.Shape.doc()); err != nil {
@@ -244,31 +281,112 @@ func readMachine(data []byte, shared *yamlread.Reader) (*Oracle, error) {
 		}
 		return k.M, nil
 	}
-	doc, err := yamlread.New(yamlread.Limits{Bytes: maxMachineFile, Nodes: maxMachineNodes, Width: maxMachineWidth,
-		Depth: maxMachineDepth, KeyWork: 2 * maxMachineWidth * maxMachineWidth}).Parse(data)
+	if shared != nil {
+		m, kept, err := parseMachine(key, data, shared)
+		if err != nil || !kept {
+			return m, err
+		}
+		return clone.Of(m), nil
+	}
+	flights.Lock()
+	if f, ok := flights.at[key]; ok {
+		f.waiting++
+		flights.Unlock()
+		<-f.done
+		if f.err != nil {
+			return nil, f.err
+		}
+		return clone.Of(f.m), nil
+	}
+	f := &flight{done: make(chan struct{}), err: errNotRead}
+	flights.at[key] = f
+	flights.Unlock()
+	m, kept, waiting, err := f.fly(key, data)
+	if err != nil || !kept && waiting == 0 {
+		return m, err
+	}
+	return clone.Of(m), nil
+}
+
+// machineKey is what a reading of data is known by: its bytes and the bounds it is read within.
+func machineKey(data []byte) string {
+	return fmt.Sprint(maxMachineFile, maxMachineNodes, maxMachineWidth, maxMachineDepth, maxSwitches, maxShort, maxMarks,
+		maxBody, sha256.Sum256(data))
+}
+
+// flights are the readings of machines under way, by key: a reading of a file another is parsing waits for that parse.
+var flights = struct {
+	sync.Mutex
+	at map[string]*flight
+}{at: map[string]*flight{}}
+
+// flight is one parse of a machine, its readers waiting on done for the machine, which none of them changes, or the
+// refusal. A parse that ends in a panic leaves errNotRead.
+type flight struct {
+	done    chan struct{}
+	waiting int
+	m       *Oracle
+	err     error
+}
+
+var errNotRead = errors.New("is not read: its parse failed")
+
+// parse is parseMachine, which a test replaces to hold a parse under way.
+var parse = parseMachine
+
+// fly parses the file of key for the readings waiting on f, and says how many there were once none can join.
+func (f *flight) fly(key string, data []byte) (m *Oracle, kept bool, waiting int, err error) {
+	defer func() {
+		flights.Lock()
+		delete(flights.at, key)
+		waiting = f.waiting
+		flights.Unlock()
+		close(f.done)
+	}()
+	m, kept, err = parse(key, data, nil)
+	f.m, f.err = m, err
+	return m, kept, 0, err
+}
+
+// parseMachine reads data, the file of key, charging its nodes to shared when given, and keeps the machine in the memo
+// when it fits there, saying whether it did: a machine kept is the memo's, and its caller copies it.
+func parseMachine(key string, data []byte, shared *yamlread.Reader) (*Oracle, bool, error) {
+	limits := yamlread.Limits{Bytes: maxMachineFile, Nodes: maxMachineNodes, Width: maxMachineWidth, Depth: maxMachineDepth,
+		KeyWork: 2 * maxMachineWidth * maxMachineWidth}
+	doc, err := yamlread.New(limits).Parse(data)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if shared != nil {
 		if err := shared.Walk(doc); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	if err := yamlread.Header(doc, yamlread.APIVersion, "Machine"); err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	// What is wanted of the tree is taken before the decode, so that the tree is let go while the decoder builds its own.
+	empty, nodes := emptyContentType(doc), nodesIn(doc)
 	var m Oracle
-	if err := yamlread.Decode(doc, &m); err != nil {
-		return nil, err
+	if err := yamlread.DecodeText(data, &m); err != nil {
+		return nil, false, err
 	}
-	if emptyContentType(doc) {
-		return nil, invalid("a resource whose content type is written empty")
+	if empty {
+		return nil, false, invalid("a resource whose content type is written empty")
 	}
 	if err := m.valid(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	machinesRead.Put(key, keptMachine{M: &m, Shape: shapeOf(doc)})
-	return clone.Of(&m), nil
+	// The memo keeps a machine with the shape of its tree, which only a machine it keeps needs: the tree is parsed again
+	// for it then, as it was let go, and never for one too large to keep.
+	if nodes*clone.Size(shaped{}) > machinesRead.Bytes || clone.Size(&m) > machinesRead.Bytes {
+		return &m, false, nil
+	}
+	again, err := yamlread.New(limits).Parse(data)
+	if err != nil {
+		return nil, false, err
+	}
+	return &m, machinesRead.Put(key, keptMachine{M: &m, Shape: shapeOf(again)}), nil
 }
 
 // machinesRead holds the machines read so far by the bytes they were read of and the bounds they were read within: a
@@ -287,6 +405,15 @@ type shape []shaped
 type shaped struct {
 	Kind yaml.Kind
 	N    int
+}
+
+// nodesIn is the nodes of a tree, as its shape holds them.
+func nodesIn(n *yaml.Node) int {
+	c := 1
+	for _, k := range n.Content {
+		c += nodesIn(k)
+	}
+	return c
 }
 
 func shapeOf(doc *yaml.Node) shape {
@@ -351,9 +478,9 @@ func invalid(why string) error { return fmt.Errorf("%w: %s", ErrMachine, why) }
 // in one variant, its short fields are short, and its bodies are JSON.
 func (m *Oracle) valid() error {
 	switch {
-	case !id.MatchString(m.Family):
+	case !ValidID(m.Family):
 		return invalid("no family named")
-	case m.Platform != "" && !id.MatchString(m.Platform):
+	case m.Platform != "" && !ValidID(m.Platform):
 		return invalid("a platform tree that is no id")
 	case len(m.Switches) > maxSwitches || slices.ContainsFunc(m.Switches, func(s string) bool { return !word.MatchString(s) }):
 		return invalid("more switches than allowed, or one that is not a word")
@@ -638,7 +765,7 @@ func together(a, b []string) bool {
 // Machine is the machine named name, read from its file.
 func (r *Roost) Machine(name string) (*Oracle, error) {
 	label := machines + "/" + name + ".yaml"
-	if !id.MatchString(name) {
+	if !ValidID(name) {
 		return nil, refused(machines, yamlread.ErrMissing)
 	}
 	d, err := r.root.OpenRoot(machines)
@@ -661,13 +788,13 @@ func (r *Roost) Machine(name string) (*Oracle, error) {
 // go. Their files share the directory's limits, and their nodes one budget. A roost with no machines directory has
 // none; dotfiles are not read.
 func (r *Roost) EachMachine(f func(name string, m *Oracle) error) error {
-	return each(r, machines, maxMachines, maxMachineFile, maxMachineTotal, maxMachineWidth, maxMachineDepth, readMachine, f)
+	return each(r, machines, maxMachines, maxMachineFile, maxMachineTotal, maxMachineRoostNodes, maxMachineWidth,
+		maxMachineDepth, readMachine, f)
 }
 
 // each reads the files of the roost's directory dir, at most most of them, one at a time in name order, with read, and
-// gives each to f. Their bytes share the limits, their nodes the roost-wide budget, and each is read within width and
-// depth.
-func each[T any](r *Roost, dir string, most, file, total, width, depth int,
+// gives each to f. Their bytes share the limits, their nodes a budget of nodes, and each is read within width and depth.
+func each[T any](r *Roost, dir string, most, file, total, nodes, width, depth int,
 	read func([]byte, *yamlread.Reader) (*T, error), f func(name string, v *T) error) error {
 	ok, err := kind(r.root, dir, dir)
 	if err != nil || !ok {
@@ -682,14 +809,18 @@ func each[T any](r *Roost, dir string, most, file, total, width, depth int,
 	if err != nil {
 		return err
 	}
-	return eachFile(d, dir, names, most, file, total, width, depth, read, f)
+	return eachFile(d, dir, names, most, file, total, nodeReader(nodes, width, depth), read, f)
+}
+
+// nodeReader is a reader that charges what it parses to a budget of nodes, each file read within width and depth.
+func nodeReader(budget, width, depth int) *yamlread.Reader {
+	return yamlread.New(yamlread.Limits{Nodes: budget, Width: width, Depth: depth, KeyWork: budget * width})
 }
 
 // eachFile reads the files names of the directory d, called label in errors, one at a time, with read, and gives each to f.
-func eachFile[T any](d *os.Root, label string, names []string, most, file, total, width, depth int,
+func eachFile[T any](d *os.Root, label string, names []string, most, file, total int, nodes *yamlread.Reader,
 	read func([]byte, *yamlread.Reader) (*T, error), f func(name string, v *T) error) error {
 	files := yamlread.New(yamlread.Limits{Bytes: file, Files: most, Total: total})
-	nodes := yamlread.New(yamlread.Limits{Nodes: maxRoostNodes, Width: width, Depth: depth, KeyWork: maxRoostNodes * width})
 	for _, name := range names {
 		data, err := files.File(d.FS(), name)
 		var v *T

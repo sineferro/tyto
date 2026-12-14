@@ -134,7 +134,7 @@ func (inv *invocation) listenAddr(t *testing.T) string {
 // it listens on.
 func serveCommand(t *testing.T, args ...string) (*invocation, string) {
 	t.Helper()
-	inv := invoke(t, append(args, "--listen", "127.0.0.1:0")...)
+	inv := invoke(t, append(args, "--listen", testkit.Loopback())...)
 	at := inv.listenAddr(t)
 	if at == "" {
 		t.Fatalf("the command ended %d before it listened; stderr %q", inv.ended(t), inv.stderr.String())

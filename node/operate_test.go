@@ -180,17 +180,24 @@ func TestSnapshotWrittenAsRead(t *testing.T) {
 		`"lockdown":true,"accounts":[{"id":"1","userName":"u<>&","roleId":"Administrator","configured":true,` +
 		`"enabled":false,"digest":"` + digestHex + `","failures":3,"failed":"2026-03-04T05:06:07.5Z",` +
 		`"lockedUntil":"2026-03-04T06:06:07Z"}],"nextAccount":9}}}`
-	m, ds, _, _, err := readSnapshot([]byte(in), lim, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out := saidAgain(t, m, ds); string(out) != in {
-		t.Errorf("written again as\n%s\nwant\n%s", out, in)
+	moved := strings.Replace(in, `"nextAccount":9}`, `"nextAccount":9,"moved":["q<&>","r"]}`, 1)
+	for _, in := range []string{in, moved} {
+		m, ds, _, _, err := readSnapshot([]byte(in), lim, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := saidAgain(t, m, ds); string(out) != in {
+			t.Errorf("written again as\n%s\nwant\n%s", out, in)
+		}
 	}
 	for name, edit := range map[string][2]string{
-		"a digest of 31 bytes":    {digestHex, digestHex[2:]},
-		"a digest not hex":        {digestHex, "zz" + digestHex[2:]},
-		"an instant past a month": {"2026-03-04T05:06:07.5Z", "2026-13-04T05:06:07.5Z"},
+		"a digest of 31 bytes":      {digestHex, digestHex[2:]},
+		"a digest not hex":          {digestHex, "zz" + digestHex[2:]},
+		"an instant past a month":   {"2026-03-04T05:06:07.5Z", "2026-13-04T05:06:07.5Z"},
+		"moved twice":               {`"nextAccount":9}`, `"nextAccount":9,"moved":[],"moved":[]}`},
+		"a moved key not a string":  {`"nextAccount":9}`, `"nextAccount":9,"moved":[1]}`},
+		"moved not a list":          {`"nextAccount":9}`, `"nextAccount":9,"moved":"a"}`},
+		"moved in a member's place": {`"lockdown":true,`, `"moved":[],`},
 	} {
 		bad := strings.Replace(in, edit[0], edit[1], 1)
 		if _, _, _, _, err := readSnapshot([]byte(bad), lim, nil, nil); !errors.Is(err, errSnapshot) {

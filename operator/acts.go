@@ -22,6 +22,8 @@ const (
 	CallFactoryDefault Call = "factory-default"
 	CallLockdown       Call = "lockdown"
 	CallUnlock         Call = "unlock"
+	CallReportsStop    Call = "reports-stop" // the controller's metric reports stop refreshing, saying nothing of it
+	CallReportsRun     Call = "reports-run"  // they refresh again, from the next refresh due
 )
 
 // maxDelay is the longest an OS may be told to delay its answer.
@@ -55,13 +57,32 @@ type (
 	signalBody struct {
 		Signal string `json:"signal" minLength:"1"`
 	}
+	offsetBody struct {
+		Signal string `json:"signal" minLength:"1"`
+		By     string `json:"by" minLength:"1"`
+	}
+	linkBody struct {
+		Component string `json:"component" minLength:"1"`
+		Width     int    `json:"width" minimum:"0" maximum:"64"`
+	}
+	conditionBody struct {
+		Component string `json:"component" minLength:"1"`
+		Health    string `json:"health" enum:"ok,warning,critical"`
+	}
 	levelBody struct {
 		Bundle string `json:"bundle" minLength:"1"`
 	}
 	controllerBody struct {
 		Controller string `json:"controller" minLength:"1"`
 	}
+	reportsBody struct {
+		Controller string `json:"controller" minLength:"1"`
+		Refresh    string `json:"refresh" enum:"stopped,running"`
+	}
 )
+
+// refreshes are the calls a reports body's refresh makes.
+var refreshes = map[string]Call{"stopped": CallReportsStop, "running": CallReportsRun}
 
 // osBody is how an OS is told to answer: honouring or ignoring a request, or delaying it by the delay given.
 type osBody struct {
@@ -137,6 +158,16 @@ func (bl *builder) acts() {
 	})
 	act(bl, "hold", func(b holdBody) machine.Act { return machine.SetSignal{Quantity: b.Signal, Text: b.Value} })
 	act(bl, "release", func(b signalBody) machine.Act { return machine.SetSignal{Quantity: b.Signal} })
+	act(bl, "freeze", func(b signalBody) machine.Act { return machine.Freeze{Quantity: b.Signal} })
+	act(bl, "offset", func(b offsetBody) machine.Act { return machine.Offset{Quantity: b.Signal, By: b.By} })
+	act(bl, "remove", func(b componentBody) machine.Act {
+		return machine.Fault{Target: b.Component, Name: machine.FaultAbsent}
+	})
+	act(bl, "misseat", func(b componentBody) machine.Act { return machine.Misseat{Component: b.Component} })
+	act(bl, "link", func(b linkBody) machine.Act { return machine.Link{Component: b.Component, Width: b.Width} })
+	act(bl, "condition", func(b conditionBody) machine.Act {
+		return machine.Condition{Component: b.Component, Health: b.Health}
+	})
 	if bl.b.Act != nil {
 		add(bl, post("machine/os"), maxActBytes, func(_ context.Context, in *named[osBody]) (*ack, error) {
 			var d time.Duration
@@ -157,6 +188,13 @@ func (bl *builder) acts() {
 				return nil, bl.b.Controller(in.Body.Controller, c)
 			})
 		}
+		add(bl, post("controller/reports"), maxActBytes, func(_ context.Context, in *named[reportsBody]) (*ack, error) {
+			c, ok := refreshes[in.Body.Refresh]
+			if !ok {
+				return nil, ErrBody
+			}
+			return nil, bl.b.Controller(in.Body.Controller, c)
+		})
 	}
 	if bl.b.Level != nil {
 		add(bl, post("level"), maxActBytes, func(_ context.Context, in *named[levelBody]) (*ack, error) {

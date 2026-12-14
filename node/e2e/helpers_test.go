@@ -193,7 +193,7 @@ const dupText = `{"@odata.type":"#Thing.v1_0_0.Thing","Name":"first","Name":"sec
 // servedOf is res served on its own clock until the test ends, as one node or as replicas of one deployment.
 func servedOf(t *testing.T, res *admission.Resolved, replicas int) []*replay {
 	t.Helper()
-	cfg := rig{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: adminSecret,
+	cfg := rig{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret,
 		Accounts: []controller.Account{replayAccount}, Seed: []byte("modelled")}.config()
 	nodes, err := node.Bind(res, cfg, node.Replicas{Count: replicas, Deployment: "deployment-defects", Deployed: true},
 		clock.NewDriven(epoch))
@@ -611,7 +611,7 @@ func (r *replay) later(t *testing.T, method, path string, body ...string) <-chan
 func launchedNodes(t *testing.T, cfg rig, r node.Replicas) (redfish, admin []string, log *guardedBuffer) {
 	t.Helper()
 	log = &guardedBuffer{}
-	cfg.RedfishAddr, cfg.AdminAddr, cfg.AdminToken, cfg.Log = "127.0.0.1:0", "127.0.0.1:0", adminSecret, log
+	cfg.RedfishAddr, cfg.AdminAddr, cfg.AdminToken, cfg.Log = testkit.Loopback(), testkit.Loopback(), adminSecret, log
 	nodes, err := cfg.Bind(t, r, clock.NewDriven(epoch))
 	if err != nil {
 		t.Fatal(err)

@@ -1,0 +1,224 @@
+# One BMC with a card's and a chassis's counters and readings, each counter on its sensor, on a second resource and in
+# a periodic metric report but one; a card temperature on a sensor, a legacy thermal member and a listed reading, and a reset
+# that restarts the host, which resets the card. Every value is synthetic.
+apiVersion: tyto/v1
+kind: Machine
+family: counted
+platformId: counted
+platform: counted
+styles:
+  bmc:
+    etag: {digits: 16, quoted: true}
+    contentType: application/json
+    headers:
+      - [Content-Type, "${type}"]
+      - [Content-Length, "${length}"]
+      - [ETag, "${etag}"]
+      - [Allow, "${allow}"]
+      - [OData-Version, "4.0"]
+      - [Date, "${date}"]
+errors:
+  empty: {headers: [[Content-Length, "${length}"], [Date, "${date}"]]}
+answers:
+  missing: [{under: "", form: empty}]
+resources:
+  - path: /redfish/v1
+    style: bmc
+    allow: GET
+    build: ServiceRoot
+    version: v1_22_0
+    body:
+      Id: RootService
+      Name: Root Service
+      Systems: {"@odata.id": /redfish/v1/Systems}
+      Chassis: {"@odata.id": /redfish/v1/Chassis}
+      Managers: {"@odata.id": /redfish/v1/Managers}
+      TelemetryService: {"@odata.id": /redfish/v1/TelemetryService}
+      Links: {Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish/v1/SessionService/Sessions
+    style: bmc
+    allow: GET, POST
+    collection: {type: SessionCollection, name: Sessions}
+  - path: /redfish/v1/Systems
+    style: bmc
+    allow: GET
+    collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/1]}
+  - path: /redfish/v1/Systems/1
+    style: bmc
+    allow: GET
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: System
+      PowerState: "On"
+      Actions:
+        "#ComputerSystem.Reset":
+          target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset
+          ResetType@Redfish.AllowableValues: ["On", ForceOff, ForceRestart]
+  - path: /redfish/v1/Managers
+    style: bmc
+    allow: GET
+    collection: {type: ManagerCollection, name: Managers, members: [/redfish/v1/Managers/1]}
+  - path: /redfish/v1/Managers/1
+    style: bmc
+    allow: GET
+    build: Manager
+    version: v1_25_0
+    body: {Name: Manager, ManagerType: BMC, FirmwareVersion: "1.0"}
+  - path: /redfish/v1/Chassis
+    style: bmc
+    allow: GET
+    collection: {type: ChassisCollection, name: Chassis, members: [/redfish/v1/Chassis/1]}
+  - path: /redfish/v1/Chassis/1
+    style: bmc
+    allow: GET
+    build: Chassis
+    version: v1_29_0
+    body:
+      Name: Chassis
+      Sensors: {"@odata.id": /redfish/v1/Chassis/1/Sensors}
+      Thermal: {"@odata.id": /redfish/v1/Chassis/1/Thermal}
+      ThermalSubsystem: {"@odata.id": /redfish/v1/Chassis/1/ThermalSubsystem}
+      Oem: {Synthetic: {Counters: {"@odata.id": /redfish/v1/Chassis/1/Oem/Synthetic/Counters}}}
+  - path: /redfish/v1/Chassis/1/Sensors
+    style: bmc
+    allow: GET
+    collection:
+      type: SensorCollection
+      name: Sensors
+      members: [/redfish/v1/Chassis/1/Sensors/Inlet, /redfish/v1/Chassis/1/Sensors/CardTemp,
+        /redfish/v1/Chassis/1/Sensors/CardErrors, /redfish/v1/Chassis/1/Sensors/BusRetrains,
+        /redfish/v1/Chassis/1/Sensors/CardLifetime, /redfish/v1/Chassis/1/Sensors/Uptime, /redfish/v1/Chassis/1/Sensors/Energy]
+  - path: /redfish/v1/Chassis/1/Sensors/Inlet
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_14_0
+    body: {Name: Inlet Temp, ReadingType: Temperature, Reading: 24.0, ReadingUnits: Cel, SensorNumber: 2,
+      Chassis: {"@odata.id": /redfish/v1/Chassis/1}}
+  - path: /redfish/v1/Chassis/1/Sensors/CardTemp
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_14_0
+    body: {Name: Card Temp, ReadingType: Temperature, Reading: 40.0, ReadingUnits: Cel, SensorNumber: 1,
+      Chassis: {"@odata.id": /redfish/v1/Chassis/1}}
+  - path: /redfish/v1/Chassis/1/Sensors/CardErrors
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_14_0
+    body: {Name: Card Errors, Reading: 81000,
+      Chassis: {"@odata.id": /redfish/v1/Chassis/1}}
+  - path: /redfish/v1/Chassis/1/Sensors/BusRetrains
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_14_0
+    body: {Name: Bus Retrains, Reading: 55000,
+      Chassis: {"@odata.id": /redfish/v1/Chassis/1}}
+  - path: /redfish/v1/Chassis/1/Sensors/CardLifetime
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_14_0
+    body: {Name: Card Lifetime, Reading: 92000,
+      Chassis: {"@odata.id": /redfish/v1/Chassis/1}}
+  - path: /redfish/v1/Chassis/1/Sensors/Uptime
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_14_0
+    body: {Name: Uptime, Reading: 73000,
+      Chassis: {"@odata.id": /redfish/v1/Chassis/1}}
+  - path: /redfish/v1/Chassis/1/Sensors/Energy
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_14_0
+    body: {Name: Energy, ReadingType: EnergyJoules, Reading: 64000000000, ReadingUnits: J,
+      Chassis: {"@odata.id": /redfish/v1/Chassis/1}}
+  - path: /redfish/v1/Chassis/1/Thermal
+    style: bmc
+    allow: GET
+    build: Thermal
+    version: v1_7_3
+    body:
+      Name: Thermal
+      Temperatures:
+        - {MemberId: "0", Name: Card Temp, SensorNumber: 1, ReadingCelsius: 40.0, Status: {State: Enabled, Health: OK}}
+        - {MemberId: "1", Name: Inlet Temp, SensorNumber: 2, ReadingCelsius: 24.0, Status: {State: Enabled, Health: OK}}
+  - path: /redfish/v1/Chassis/1/ThermalSubsystem
+    style: bmc
+    allow: GET
+    build: ThermalSubsystem
+    version: v1_3_2
+    body: {Name: Thermal Subsystem, ThermalMetrics: {"@odata.id": /redfish/v1/Chassis/1/ThermalSubsystem/ThermalMetrics}}
+  - path: /redfish/v1/Chassis/1/ThermalSubsystem/ThermalMetrics
+    style: bmc
+    allow: GET
+    build: ThermalMetrics
+    version: v1_3_2
+    body:
+      Name: Thermal Metrics
+      TemperatureReadingsCelsius:
+        - {DataSourceUri: /redfish/v1/Chassis/1/Sensors/CardTemp, Reading: 40.0}
+  - path: /redfish/v1/Chassis/1/Oem/Synthetic/Counters
+    style: bmc
+    allow: GET
+    build: SyntheticCounters
+    version: v1_0_0
+    body: {Name: Counters, Errors: 81000, Retrains: 55000, Lifetime: 92000, Uptime: 73000, Energy: 64000000000}
+  - path: /redfish/v1/TelemetryService
+    style: bmc
+    allow: GET
+    build: TelemetryService
+    version: v1_4_1
+    body:
+      Name: Telemetry
+      MetricReports: {"@odata.id": /redfish/v1/TelemetryService/MetricReports}
+      MetricReportDefinitions: {"@odata.id": /redfish/v1/TelemetryService/MetricReportDefinitions}
+  - path: /redfish/v1/TelemetryService/MetricReportDefinitions
+    style: bmc
+    allow: GET
+    collection: {type: MetricReportDefinitionCollection, name: Definitions,
+      members: [/redfish/v1/TelemetryService/MetricReportDefinitions/Counters]}
+  - path: /redfish/v1/TelemetryService/MetricReports
+    style: bmc
+    allow: GET
+    collection: {type: MetricReportCollection, name: Reports, members: [/redfish/v1/TelemetryService/MetricReports/Counters]}
+  - path: /redfish/v1/TelemetryService/MetricReportDefinitions/Counters
+    style: bmc
+    allow: GET
+    build: MetricReportDefinition
+    version: v1_4_7
+    body:
+      Name: Counter report
+      MetricReportDefinitionType: Periodic
+      Schedule: {RecurrenceInterval: PT10S}
+      MetricReport: {"@odata.id": /redfish/v1/TelemetryService/MetricReports/Counters}
+  - path: /redfish/v1/TelemetryService/MetricReports/Counters
+    style: bmc
+    allow: GET
+    build: MetricReport
+    version: v1_5_2
+    body:
+      Name: Counter report
+      MetricReportDefinition: {"@odata.id": /redfish/v1/TelemetryService/MetricReportDefinitions/Counters}
+      MetricValues:
+        - MetricId: Errors
+          MetricProperty: /redfish/v1/Chassis/1/Sensors/CardErrors#/Reading
+          MetricValue: "81000"
+          Timestamp: "2026-01-01T00:00:00Z"
+        - MetricId: Lifetime
+          MetricProperty: /redfish/v1/Chassis/1/Sensors/CardLifetime#/Reading
+          MetricValue: "92000"
+          Timestamp: "2026-01-01T00:00:00Z"
+        - MetricId: Uptime
+          MetricProperty: /redfish/v1/Chassis/1/Sensors/Uptime#/Reading
+          MetricValue: "73000"
+          Timestamp: "2026-01-01T00:00:00Z"
+        - MetricId: Energy
+          MetricProperty: /redfish/v1/Chassis/1/Sensors/Energy#/Reading
+          MetricValue: "64000000000"
+          Timestamp: "2026-01-01T00:00:00Z"

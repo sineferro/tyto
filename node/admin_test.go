@@ -34,7 +34,7 @@ func TestAdminServerGuards(t *testing.T) {
 // The operator listener holds at most its cap of connections; the next is accepted once one closes.
 func TestAdminConnectionCap(t *testing.T) {
 	t.Parallel()
-	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	inner, err := net.Listen("tcp", testkit.Loopback())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestAdminConnectionCap(t *testing.T) {
 func TestAdminOptionsStar(t *testing.T) {
 	t.Parallel()
 	t.Run("T-MODEL-089", func(t *testing.T) {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		ln, err := net.Listen("tcp", testkit.Loopback())
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -157,7 +157,8 @@ spdx:
 ## gate: the gate before a merge: every suite sharded and run once (-count=1), the scenarios the gates files' case lines
 ## name run on tyto's own test roost, and then the cases of each gates file checked against both, all of them before it fails
 ## (GATES="a.txt b.txt" names several files, tools.txt by default). ROOST=<dir> runs only the case lines, on that roost's
-## scenarios of those names: a case whose scenarios it lacks is pending, the Go cases are not run, only a failure fails.
+## scenarios of those names: a case whose scenarios it lacks is pending, the Go cases are not run, only a failure fails;
+## it then lists the scenarios that passed, what each pending case lacks, and the scenarios no gates file names.
 ## FROM=<file> judges the Go cases from a run already made instead of running the suites again: the go test -json of
 ## every package with the testhooks tag, uncached, as make test COUNT=1 JSONDIR=<dir> leaves in <dir>/test-hooks.json
 gate:
@@ -169,6 +170,7 @@ gate:
 		test -n "$$names" || { echo 'gate: the gates files name no scenario to run on ROOST'; exit 2; }; \
 		$(GATERUN) -json -roost '$(abspath $(ROOST))' $$names > "$$tmp/scen.jsonl" || exit 1; \
 		for g in $(GATES); do $(GATECHECK) -external -scenarios "$$tmp/scen.jsonl" "$$g" || rc=1; done; \
+		$(GATECHECK) -survey -roost '$(abspath $(ROOST))' -scenarios "$$tmp/scen.jsonl" $(GATES) || rc=1; \
 	else \
 		run='$(FROM)'; \
 		if [ -z "$$run" ]; then run=$$tmp/run.json; \

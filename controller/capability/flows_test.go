@@ -524,11 +524,24 @@ func TestVirtualMedia(t *testing.T) {
 			one, two := slotsOf(m)
 			for _, bundle := range m.Bundles(t) {
 				b := bmcAt(t, m, bundle)
+				// How an image is connected is shown only where the captured slot shows it, and a slot captured showing
+				// null, as a BMC that does not tell shows it, keeps showing null.
+				wantVia := func(slot, what, want string) {
+					t.Helper()
+					declared := m.Declared(t, slot, "/ConnectedVia")
+					if declared == "" || declared == "null" {
+						want = declared
+					}
+					if got, held := b.at(slot, "/ConnectedVia"); held != (want != "") || got != want {
+						t.Errorf("%s: %s#/ConnectedVia = %s (held %v), want %q", what, slot, got, held, want)
+					}
+				}
 				keeps, protocol := b.caps.VirtualMedia.EjectKeepsImage, b.caps.VirtualMedia.Protocols[0]
 				image, attach := imageOf(protocol), machine.Attached("host", path.Base(one))
 				b.wantDone("InsertMedia", b.write("POST", one+"/Actions/VirtualMedia.InsertMedia", insert(image, protocol)))
 				b.wantAt("after the insert", one, "/Inserted", `true`, "/Image", quoted(image), "/TransferProtocolType",
-					quoted(protocol), "/ConnectedVia", `"URI"`)
+					quoted(protocol))
+				wantVia(one, "after the insert", `"URI"`)
 				if got := b.mailbox(attach); got != image {
 					t.Errorf("the attachment is %q, want the image", got)
 				}
@@ -537,11 +550,16 @@ func TestVirtualMedia(t *testing.T) {
 				if keeps {
 					kept = quoted(image)
 				}
-				b.wantAt("after the eject", one, "/Inserted", `false`, "/Image", kept, "/ConnectedVia", `"NotConnected"`)
+				b.wantAt("after the eject", one, "/Inserted", `false`, "/Image", kept)
+				wantVia(one, "after the eject", `"NotConnected"`)
 				if got := b.mailbox(attach); got != "" {
 					t.Errorf("the attachment %q survived the eject", got)
 				}
 				b.wantAt("a slot never used", two, "/Image", m.Declared(t, two, "/Image"))
+				b.wantDone("InsertMedia", b.write("POST", two+"/Actions/VirtualMedia.InsertMedia", insert(image, protocol)))
+				wantVia(two, "after the insert", `"URI"`)
+				b.wantDone("EjectMedia", b.write("POST", two+"/Actions/VirtualMedia.EjectMedia", `{}`))
+				wantVia(two, "after the eject", `"NotConnected"`)
 				b.wantDone("InsertMedia with credentials", b.write("POST", one+"/Actions/VirtualMedia.InsertMedia",
 					`{"Image":"`+image+`","Password":"pw-secret","TransferProtocolType":"`+protocol+
 						`","UserName":"user-secret"}`))

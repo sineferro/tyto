@@ -20,7 +20,7 @@ func TestPreload(t *testing.T) {
 	t.Parallel()
 	t.Run("T-MODEL-440", func(t *testing.T) {
 		t.Run("entries due at once have answered when it returns, in file order, and the rest wait", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			later := scaleTo("9")
 			later.After = time.Minute
 			// The last of the two sets the scale, so 3 is file order and 2 its reverse.
@@ -45,7 +45,7 @@ func TestPreload(t *testing.T) {
 			}
 		})
 		t.Run("a node not yet serving has them answered too, and goes on to serve them", func(t *testing.T) {
-			n, err := rootCfg(t, "127.0.0.1:0").New(t, clock.NewDriven(epoch))
+			n, err := rootCfg(t, testkit.Loopback()).New(t, clock.NewDriven(epoch))
 			testkit.Must(t, err)
 			t.Cleanup(n.Close)
 			testkit.Must(t, Preload(n, []Entry{scaleTo("4")}))
@@ -60,7 +60,7 @@ func TestPreload(t *testing.T) {
 			advance := Entry{After: time.Minute, Act: "clock-advance", Body: []byte(`{"by":"1s"}`)}
 			past := Entry{After: 721 * time.Hour, Act: "clock-scale", Body: []byte(`{"scale":2}`)}
 			for name, bad := range map[string]Entry{"an act it may not name": advance, "a wait past its bound": past} {
-				n := serving(t, rootCfg(t, "127.0.0.1:0"))
+				n := serving(t, rootCfg(t, testkit.Loopback()))
 				err := Preload(n, []Entry{scaleTo("2"), bad, scaleTo("5")})
 				if !errors.Is(err, ErrPreload) {
 					t.Errorf("%s: Preload = %v, want ErrPreload", name, err)
@@ -74,7 +74,7 @@ func TestPreload(t *testing.T) {
 			}
 		})
 		t.Run("a node closed before it serves fires nothing, and takes no entry", func(t *testing.T) {
-			n, err := rootCfg(t, "127.0.0.1:0").New(t, clock.NewDriven(epoch))
+			n, err := rootCfg(t, testkit.Loopback()).New(t, clock.NewDriven(epoch))
 			testkit.Must(t, err)
 			waits := scaleTo("6")
 			waits.After = time.Minute

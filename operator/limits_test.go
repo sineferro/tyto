@@ -9,12 +9,12 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 func TestBodyCaps(t *testing.T) {
@@ -93,7 +93,8 @@ func TestReadDeadlines(t *testing.T) {
 			var called int
 			b := watched(&called)
 			b.ReadGuard, b.RestoreBytes = 50*time.Millisecond, machineMax
-			srv := httptest.NewServer(operator.Handler(secret, b))
+			srv := testkit.Unstarted(t, operator.Handler(secret, b))
+			srv.Start()
 			defer srv.Close()
 			conn, err := net.Dial("tcp", srv.Listener.Addr().String())
 			if err != nil {

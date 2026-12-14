@@ -11,10 +11,10 @@ words hardware parent actions: ac-cycle ac-loss ac-restore controller-reset dc-c
 words hardware parent events and guard events: ac-cycle ac-loss ac-restore controller-reset dc-cycle host-reset perst power-off power-on reseat standby
 words hardware statechart regions: boot-progress firmware-activation power
 words key classes that follow a computer: media setting staged
-words key faults: absent dark fallback hold post-hang
+words key faults: absent dark fallback hold misseat offset post-hang
 words key firmware slots: active pending
 words key mailbox items: boot-consumed boot-consumed-next boot-enabled boot-mode boot-next boot-order boot-target
-words key regions: boot-progress boot-progress-since firmware-activation os-response power
+words key regions: boot-progress boot-progress-since firmware-activation health health-kept link-set link-width os-response power
 words node power states: ac-off main standby
 words snapshot format: 2
 words snapshot members: format now scheduled seed sku state

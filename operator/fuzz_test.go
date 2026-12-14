@@ -64,6 +64,8 @@ func FuzzOperatorBody(f *testing.F) {
 		`{"controller":"bmc","effect":"power-on","count":0,"window":{"after":"1m","for":"1h"}}`,
 		`{"controller":"bmc","effect":"x","count":-1}`, `{"controller":"bmc","effect":"x","window":{"after":"soon"}}`,
 		`{"controller":"bmc","effect":"x","count":1.5}`)
+	seed("/admin/v1/controller/reports", reportsRefused...)
+	seed("/admin/v1/controller/reports", `{"controller":"satellite","refresh":"running"}`)
 	for _, c := range scheduleCases {
 		seed("/admin/v1/schedule/add", c.body)
 	}

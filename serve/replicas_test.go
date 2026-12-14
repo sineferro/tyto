@@ -14,6 +14,7 @@ import (
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/fixtures"
 	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // refusedWithCode runs tyto serve with args and checks it exits code, naming want, having printed no address.
@@ -27,12 +28,12 @@ func refusedWithCode(t *testing.T, dir string, code int, want string, args ...st
 
 func TestServeCount(t *testing.T) {
 	load := rootDump(t)
-	local := []string{"--replay", "x", "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0"}
+	local := []string{"--replay", "x", "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback()}
 	for _, n := range []string{"0", "65", "two"} {
 		refusedWithCode(t, load, 2, "--count", append(local, "--count", n)...)
 	}
 	refusedWithCode(t, load, 2, "65535", "--replay", "x", "--count", "2", "--addr", "127.0.0.1:65535", "--admin-addr",
-		"127.0.0.1:0")
+		testkit.Loopback())
 	refusedWithCode(t, load, 2, "--inventory", append(local, "--inventory", "")...)
 	refusedWithCode(t, load, 2, "--deployment-id", append(local, "--deployment-id", "")...)
 	refusedWithCode(t, load, 2, "--inventory", append(local, "--inventory", filepath.Join(t.TempDir(), "no", "dir"))...)
@@ -90,7 +91,7 @@ func TestServeInventory(t *testing.T) {
 			t.Fatal(err)
 		}
 		rf, _, _ := launchedNodes(t, load, 2, "--replay", "x", "--count", "2", "--deployment-id", "inv",
-			"--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0", "--accounts", accountsFile(t,
+			"--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback(), "--accounts", accountsFile(t,
 				controller.Account{UserName: "watcher", Password: "watch-pw", RoleID: "ReadOnly"}, replayAccount),
 			"--inventory", path)
 		fi, err := os.Stat(path)
@@ -156,8 +157,8 @@ func TestServeInventory(t *testing.T) {
 		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		refusedWithCode(t, load, 2, "--inventory", "--replay", "x", "--addr", "127.0.0.1:0", "--admin-addr",
-			"127.0.0.1:0", "--inventory", fifo)
+		refusedWithCode(t, load, 2, "--inventory", "--replay", "x", "--addr", testkit.Loopback(), "--admin-addr",
+			testkit.Loopback(), "--inventory", fifo)
 		kept := filepath.Join(dir, "kept")
 		if err := os.WriteFile(kept, []byte("kept"), 0o600); err != nil {
 			t.Fatal(err)
@@ -166,8 +167,8 @@ func TestServeInventory(t *testing.T) {
 		if err := os.Link(kept, linked); err != nil {
 			t.Fatal(err)
 		}
-		refusedWithCode(t, load, 2, "--inventory", "--replay", "x", "--addr", "127.0.0.1:0", "--admin-addr",
-			"127.0.0.1:0", "--inventory", linked)
+		refusedWithCode(t, load, 2, "--inventory", "--replay", "x", "--addr", testkit.Loopback(), "--admin-addr",
+			testkit.Loopback(), "--inventory", linked)
 		if b, err := os.ReadFile(kept); err != nil || string(b) != "kept" {
 			t.Errorf("the other link reads %q, %v; want it untouched", b, err)
 		}
@@ -185,8 +186,8 @@ func TestServeInventory(t *testing.T) {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-		refusedWithCode(t, load, 2, "--inventory", "--replay", "x", "--addr", "127.0.0.1:0", "--admin-addr",
-			"127.0.0.1:0", "--inventory", link)
+		refusedWithCode(t, load, 2, "--inventory", "--replay", "x", "--addr", testkit.Loopback(), "--admin-addr",
+			testkit.Loopback(), "--inventory", link)
 		if b, err := os.ReadFile(target); err != nil || len(b) != 0 {
 			t.Errorf("the link's target holds %q, %v; want it untouched", b, err)
 		}
@@ -200,7 +201,7 @@ func TestServeDeployment(t *testing.T) {
 		t.Setenv("TYTO_TEST_FAMILY", m.Machine.Family)
 		serial := func(deployment string) string {
 			addr, _, _ := launched(t, dump, "--replay", "x", "--roost", m.Roost, "--deployment-id", deployment, "--addr",
-				"127.0.0.1:0", "--admin-addr", "127.0.0.1:0", "--accounts", accountsFile(t, replayAccount))
+				testkit.Loopback(), "--admin-addr", testkit.Loopback(), "--accounts", accountsFile(t, replayAccount))
 			status, body := getWith(t, addr, m.System(), loginAt(t, addr, replayAccount))
 			if status != 200 {
 				t.Fatalf("deployment %s: GET the system = %d", deployment, status)

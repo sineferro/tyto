@@ -89,6 +89,7 @@ refused, naming it, except those that begin `TYTO_TEST_`, which belong to the te
 | `in` | flag |  | the capture directory, raw or sanitized, which must be complete; required |
 | `state` | flag |  | the states the capture shows, comma-separated, in place of any it records |
 | `unit` | flag |  | the opaque label of the unit the capture is of, in place of any it records |
+| `family` | flag |  | the family the capture is read as, in place of any it records |
 
 ## `tyto capture verify`
 
@@ -155,6 +156,33 @@ refused, naming it, except those that begin `TYTO_TEST_`, which belong to the te
 | ------- | -------- | ------- | ------- |
 | `denylist` | flag |  | a file of words that must not appear, one a line |
 | `waivers` | flag |  | a file of waived findings, each naming its file relative to the trace |
+
+## `tyto roost compare`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `set` | flag |  | the sets to compare, comma-separated, each \<tree\>/\<controller\>/\<level\>; every set that lists captures, by default |
+
+## `tyto roost gaps`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `capture` | flag |  | a sanitized capture of the roost, by its name in captures/sanitized or its directory there; every capture of the roost by default |
+| `json` | flag |  | print the gaps as one JSON object |
+| `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
+| `denylist` | flag |  | a file of words the residual scan reports, one per line, as capture verify takes it |
+| `waivers` | flag |  | a file of waivers for residual findings, as capture verify takes it |
+
+## `tyto roost scaffold`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `capture` | flag |  | a sanitized capture of the roost: its name in captures/sanitized, or its directory there; required |
+| `platform` | flag |  | the name of the platform tree to write, which must not be there; required |
+| `machine` | flag |  | the name of a machine to write too, from the capture's answers, which must not be there; the tree's set then names it in place of the capture |
+| `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
+| `denylist` | flag |  | a file of words the residual scan reports, one per line, as capture verify takes it |
+| `waivers` | flag |  | a file of waivers for residual findings, as capture verify takes it |
 
 ## `tyto serve`
 
