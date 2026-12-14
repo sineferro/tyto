@@ -92,11 +92,13 @@ const (
 	ControllerReset ResetClass = fw.ControllerReset
 )
 
-// Reseat pulls a component and puts it back.
+// Reseat pulls a component and puts it back, with every part it carries that did not go out on its own. Under a board
+// that is out, they go back on it and stay out until it comes back.
 type Reseat struct{ Component string }
 
 // Replace swaps a component for another of the same kind with a new serial, at Serial(Component), which the
-// machine must hold.
+// machine must hold. The new part is reseated well, and no fault of the old one stands on it: no misseat, condition,
+// kept health, set link width, or hold, freeze or offset of its signals.
 type Replace struct{ Component, Serial string }
 
 // WriteSlot puts an image of one firmware kind of a component into one of its slots. A controller writes only
@@ -118,7 +120,8 @@ type FlashImage struct {
 }
 
 // Fault sets a named machine fault on a target, or clears it. Arg is the fault's parameter, such as the state
-// a hung POST holds.
+// a hung POST holds. A part taken out, absent, takes out every part it carries; one put back under a board that is out
+// stays out until the board comes back.
 type Fault struct {
 	Target, Name, Arg string
 	Clear             bool
@@ -127,15 +130,51 @@ type Fault struct {
 const (
 	FaultAbsent   = "absent"
 	FaultPostHang = "post-hang"
+	FaultMisseat  = "misseat"
 	faultHold     = "hold"
+	faultOffset   = "offset"
 	// FaultDark is a part a flash left dead until it is replaced, and FaultFallback a part whose last flash was
 	// interrupted and left it on its other image until a flash completes or it is replaced. Neither is set by a Fault.
 	FaultDark     = "dark"
 	FaultFallback = "fallback"
 )
 
-// SetSignal holds a signal at a value the operator chose.
+// SetSignal holds a signal at a value the operator chose. With no text it releases the signal, to be sampled again at
+// the next tick: from its hold or freeze where one stands, and else from its offset. An offset set under a hold shows
+// once a release ends the hold.
 type SetSignal struct{ Quantity, Text string }
+
+// Freeze holds a signal at the reading it last had, as a sensor that stops updating does: valid, and read by
+// everything derived from it.
+type Freeze struct{ Quantity string }
+
+// Offset adds By, decimal text, to each reading the model gives a signal from the next tick, as a sensor reading out of
+// its range does; what reads the signal follows it. A counter takes none, and nor does a signal the offset could drive
+// past the range a number can be written in.
+type Offset struct{ Quantity, By string }
+
+// Link sets the width, in lanes, a component's link trains at, as a layer driving its bus would; 0 is a link down. It
+// holds until a reseat trains the link at its width again. What the link shows is the width set, capped by the faults
+// standing on the part: none while it is out, its width seated badly while it sits badly.
+type Link struct {
+	Component string
+	Width     int
+}
+
+// Misseat leaves a component badly seated: its link and that of every part it carries train at most at their width
+// seated badly, as the platform states it, half their width where it does not, until a reseat seats it.
+type Misseat struct{ Component string }
+
+// Condition sets a condition on a component, with the health it gives the part, HealthWarning or HealthCritical, or
+// ends the part's condition with HealthOK. A part whose condition is critical is not healthy to a power constraint.
+type Condition struct{ Component, Health string }
+
+// The health words of a part.
+const (
+	HealthOK       = "ok"
+	HealthWarning  = "warning"
+	HealthCritical = "critical"
+)
 
 // Boot is the boot request a computer consumes at its next boot: a target and mode, opaque to the machine,
 // and the boot entry a one-time next-boot target names. An empty Target clears the request, and an empty Mode
@@ -204,6 +243,11 @@ func (WriteSlot) act() {}
 func (Flash) act()     {}
 func (Fault) act()     {}
 func (SetSignal) act() {}
+func (Freeze) act()    {}
+func (Offset) act()    {}
+func (Link) act()      {}
+func (Misseat) act()   {}
+func (Condition) act() {}
 func (Boot) act()      {}
 func (BootOrder) act() {}
 func (Media) act()     {}

@@ -80,7 +80,9 @@ One JSON object. The run writes it when it starts, then whole again when it ends
   at most 31 lower-case letters, digits and hyphens. Left out when none was given. A roost that lists the capture refuses
   an entry whose `unit` differs; with no unit on one side nothing is checked.
 - `auth`: `session` or `basic`.
-- `family`: the `--family` whose seeds were added, or empty.
+- `family`: the family the capture is read as: the run's `--family`, whose seeds were added, or one `tyto capture tag`
+  recorded later in its place; empty when neither gave one. The tools read the capture as this family unless
+  `tyto serve --family` names another.
 - `tls`: the unit's certificate and connection: `version`, `cipher`, `leafSha256` (hex), `subject` and `issuer`.
 - `hostState`: each system's `PowerState`, by its path, in `start` and in `end`. `changed` says whether the two
   differ. A map the run never read, because it stopped first, is left out, and so is `changed` unless both were read.
@@ -304,11 +306,12 @@ The reader refuses anything the format does not allow, and its errors never quot
 - a symlink, or a file that is not a regular one;
 - a file, line or body past its bound (see [bounds](../bounds.md)).
 
-`tyto serve` refuses such a capture with exit 4:
+`tyto serve` refuses such a capture with exit 4, naming the rule it breaks and where: a file and line of the directory,
+or a request by its `seq`:
 
 ```console
 $ tyto serve --replay mal --accounts accounts --addr 127.0.0.1:0 --admin-addr 127.0.0.1:0
-tyto serve: the capture it names is missing or refused: importer: the input is not in its format
+tyto serve: the capture it names is missing or refused: importer: the input is not in its format: a line breaks its file's format, at requests.jsonl line 3
 ```
 
 `tyto capture verify` exits 2 on such an input, "the input is not an output it can scan", and exits 2 on a directory

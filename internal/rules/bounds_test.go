@@ -15,6 +15,12 @@ import (
 	"github.com/sineferro/tyto/internal/yamlread"
 )
 
+// block is a rule written in flow style, written in block style: one entry to a line, where the count of nodes made
+// before a file is parsed is exact.
+func block(rule string) string {
+	return strings.ReplaceAll(strings.Trim(rule, "{}"), ", ", "\n    ")
+}
+
 // ruleLines is n rules, each on its own property of the stem and index, of the form given with %s for the property.
 func ruleLines(stem string, from, to int, form string) []string {
 	var out []string
@@ -38,8 +44,8 @@ func TestBounds(t *testing.T) {
 			"nodes": {nodesAt(0), nodesAt(1), yamlread.ErrNodes},
 			"depth": {props("{property: A, action: keep, members: [B]}"), props("{property: A, action: keep, members: [[[B]]]}"),
 				yamlread.ErrDepth},
-			"rules in a file": {props(ruleLines("P", 0, 2048, "{property: %s, action: keep}")...),
-				props(ruleLines("P", 0, 2049, "{property: %s, action: keep}")...), yamlread.ErrWidth},
+			"rules in a file": {props(ruleLines("P", 0, 2048, block("{property: %s, action: keep}"))...),
+				props(ruleLines("P", 0, 2049, block("{property: %s, action: keep}"))...), yamlread.ErrWidth},
 			"a property": {props("{property: " + strings.Repeat("a", 128) + ", action: keep}"),
 				props("{property: " + strings.Repeat("a", 129) + ", action: keep}"), rules.ErrBound},
 			"a type": {props("{property: A, type: " + strings.Repeat("a", 64) + ", action: keep}"),
@@ -89,7 +95,7 @@ func TestBounds(t *testing.T) {
 		t.Run("rules in a set, and files in a set", func(t *testing.T) {
 			var fs []rules.File
 			for i, from := range []int{0, 2048} {
-				fs = append(fs, shipped(t, fmt.Sprintf("f%d", i), props(ruleLines("P", from, from+2048, serial)...)))
+				fs = append(fs, shipped(t, fmt.Sprintf("f%d", i), props(ruleLines("P", from, from+2048, block(serial))...)))
 			}
 			if _, err := rules.New(fs...); err != nil {
 				t.Errorf("4096 rules: %v", err)
@@ -151,8 +157,8 @@ func TestBounds(t *testing.T) {
 // nodesAt is a file of 2048 rules at the node limit, or over it by extra nodes.
 func nodesAt(extra int) string {
 	var rs []string
-	rs = append(rs, ruleLines("P", 0, 1029, "{property: %s, action: replace, class: serial}")...)
-	rs = append(rs, ruleLines("Q", 0, 1019, "{property: %s, action: replace, class: name, domain: true}")...)
+	rs = append(rs, ruleLines("P", 0, 1029, block("{property: %s, action: replace, class: serial}"))...)
+	rs = append(rs, ruleLines("Q", 0, 1019, block("{property: %s, action: replace, class: name, domain: true}"))...)
 	text := props(rs...)
 	if extra > 0 {
 		text += strings.Repeat("x: 1\n", extra)

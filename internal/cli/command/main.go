@@ -18,7 +18,8 @@ import (
 )
 
 const usage = "usage: tyto capture [flags], tyto capture sanitize|verify|tag [flags], tyto record [flags], " +
-	"tyto record sanitize|verify|summarize|ipmi [flags], tyto serve [flags], tyto roost init|check, or tyto --version"
+	"tyto record sanitize|verify|summarize|ipmi [flags], tyto serve [flags], " +
+	"tyto roost init|check|scaffold|gaps|compare [flags], or tyto --version"
 
 var errUsage = &exit.Error{Kind: exit.Usage}
 

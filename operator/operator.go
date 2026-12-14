@@ -42,7 +42,7 @@ type Validity struct {
 // same crash marker. It never carries what the panic held, which may be a client's bytes.
 type Failure struct {
 	Kind   string    `json:"kind"`   // what failed: "panic", or "listen" where a socket could not be listened on again
-	Unit   string    `json:"unit"`   // where: "redfish", "admin" or "accept"
+	Unit   string    `json:"unit"`   // where: "redfish", "admin", "accept", "restart" or a controller's id
 	Marker string    `json:"marker"` // the marker of the log line that tells of it
 	At     time.Time `json:"at"`     // on the node clock
 }

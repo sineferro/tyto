@@ -90,8 +90,10 @@ new kinds of file, never as a change to these.
 | What | At most |
 |---|---|
 | `roost.yaml` | 4 KiB |
-| a family, machine or scenario file | 384 KiB |
-| families, machines, scenarios | 256 files each, 16 MiB each in all |
+| a family or scenario file | 384 KiB |
+| families, scenarios | 256 files each, 16 MiB each in all |
+| a machine file | 32 MiB; 2 Mi YAML nodes, 16384 entries in one mapping or sequence, 64 levels deep |
+| machines | 256 files, 256 MiB and 16 Mi YAML nodes in all |
 | a tool file | 64 KiB |
 | tool files | 64, 1 MiB in all |
 | a golden | 4 MiB |
@@ -275,8 +277,8 @@ The `from` words say who stands behind a value, and the status lists the values 
 | `select` | the rule for `$select` |
 | `topSkip` | the rule for `$top` and `$skip` |
 | `only` | the rule for `only` |
-| `unknown` | the refusal of a `$` parameter the family does not take |
-| `malformed` | the refusal of a parameter whose value cannot be read |
+| `unknown` | the refusal of a `$` parameter the family does not take, where the capture holds no answer to that path and query |
+| `malformed` | the refusal of a parameter whose value cannot be read, where the capture holds no answer to that path and query |
 | `range` | the refusal of a count past its rule's `most` |
 | `combination` | the refusal of parameters the family takes only alone: `$expand` with `$select`, or `only` with anything |
 
@@ -382,9 +384,20 @@ replaces the baseline's whole. A form is an empty body or a Base message with a 
 
 | Key | Holds |
 |---|---|
-| `numbers` | by surface (`sensor-reading`, `legacy`, `listed`, `report`), `as-captured`, `shortest` or `int-string` |
+| `numbers` | by surface (`sensor-reading`, `legacy`, `listed`, `report`), `as-captured`, `shortest` or `int-string`; a `report` entry captured as a string or null is written as a string once its quantity is read, keeps an exponent form it was captured in, and takes `shortest` where it held no number, unless the form is `int-string` |
 | `etag` | how a body whose readings changed is tagged |
 | `unreadNull` | true: a reading the controller cannot read is written null, outside metric reports |
+| `report` | how a metric report entry's value is written beyond its number form |
+| `invalid` | by surface (`sensor-reading`, `legacy`, `listed`), how a reading the controller cannot read is written; a surface left out writes it as `unreadNull` says, and so does one given an empty form, `{}`, which sets aside a form the defaults gave. The metric reports' entries have forms of their own |
+
+<!-- keys profile.Invalid -->
+
+| Key | Holds |
+|---|---|
+| `reading` | `null`, `omitted` (the member left out) or `last` (as the machine last read it); as `unreadNull` says where left out |
+| `state` | the word the `Status/State` beside the reading is written as; as the capture shows where left out |
+| `health` | the word the `Status/Health` beside the reading is written as; as the capture shows where left out |
+| `resource` | `kept`, `dropped` or `unlisted`: whether what holds the reading stays listed. Dropped, a sensor whose reading is a resource's own leaves every array that links it, a collection's members included, on every page of a collection captured in pages, and is not found at its own path, in the family's not-found form; a member holding a reading leaves its array, each count beside them lessened, and the members after it keep the `@odata.id` fragments they were captured with, so a fragment naming the member left out no longer resolves. Each is listed and found again once its reading can be read. Unlisted is dropped with the sensor still answering at its own path, which is provisional: no capture shows a controller doing it. Kept where left out |
 
 <!-- keys profile.ETag -->
 
@@ -394,6 +407,17 @@ replaces the baseline's whole. A form is an empty body or a Base message with a 
 | `digits` | how many hex digits of the body's digest a fresh tag has; none drops the tag |
 | `upper` | true: the digits are upper case |
 | `withoutDateTime` | true: the body's `DateTime` is left out of the digest |
+
+<!-- keys profile.EntryForms -->
+
+Unstated, each form keeps what the capture shows: a boolean keeps its captured spelling, an entry whose quantity
+cannot be read keeps its captured value, and no mark is written.
+
+| Key | Holds |
+|---|---|
+| `bools` | `as-captured`, `words` (`"true"`, `"false"`) or `digits` (`"1"`, `"0"`), for an entry captured as a string |
+| `invalid` | the value, printable and at most 64 bytes, of an entry captured as a string whose quantity the controller cannot read |
+| `stale` | a pointer within an entry, other than `/MetricValue`, to a mark written true while its quantity cannot be read and false while it can, where the entry was captured holding it as a JSON `true` or `false` |
 
 <!-- keys profile.Relay -->
 
@@ -584,6 +608,9 @@ regions, constraints) are plain names, and none is `node`.
 | `components` | each part, by id; a computer and a component never share an id |
 | `power` | the power graph |
 | `signals` | the signal graph, by `<owner>.<signal>`, the owner a computer or component |
+| `counters` | the counter reset table, by row name: which counters reset on which events; a counter no row holds never resets |
+| `links` | each part with a link, by component id: the width it trains at seated well |
+| `faults` | how the machine's faults end on this platform; each fault on its default where left out |
 | `wiring` | what each controller of the topology can reach, by controller id; every controller is named |
 | `firmwareRules` | which reset realises a pending image of each firmware, by `<kind>[/<class>].<firmware>` |
 | `statechart` | the statechart of each computer or component, by id |
@@ -597,7 +624,7 @@ A computer has no keys of its own: write `host: {}`.
 |---|---|
 | `kind` | its kind, as `cpu`, `psu` or `bmc` |
 | `class` | sets it apart from others of its kind that carry their own firmware line |
-| `board` | the component it sits on |
+| `board` | the component that carries it, whose seating its own follows |
 | `firmware` | its firmware kinds; each needs a firmware rule |
 
 <!-- keys platform.Power -->
@@ -623,13 +650,78 @@ A computer has no keys of its own: write `host: {}`.
 | `for` | the request it gates: `power-on`, `power-off`, `host-reset`, `dc-cycle` or `ac-cycle` |
 
 A signal's `from` is an expression: a number, another signal's id, `sum(a, b, ...)`, `noise(x, a)` (x plus a draw in
-`[-a, a]`), or `on(<region>, a, b)` (a while the region, as `host.power`, is on, else b).
+`[-a, a]`), or `on(<region>, a, b)` (a while the region, as `host.power`, is on, else b). A whole `from` may instead be
+`counter(rate)`: a count that adds its rate, where above zero, at each tick while its part can be read, from what it
+last read, and stops at the most it can be written as: 2^63-1 for a whole rate counting from a whole number, else the
+range and decimals of any other value. A whole rate is rounded as any value is written. A count read from a capture it
+cannot count from, such as one past 2^63-1 or written with an exponent, reads as it was captured and counts no further.
+A counter is never noised, a sum over one is refused, and a signal reading a count past that range, or one it does not
+count, reads nothing.
+
+A signal is written with as many decimals as the finest number in its expression, or in a signal it reads, at most 6;
+a counter, with its rate's, or those of the value it last read where they are finer. The value is rounded half away
+from zero to them, and one whose digits written are all zero has no sign: never `-0`.
 
 <!-- keys platform.Signal -->
 
 | Key | Holds |
 |---|---|
 | `from` | the expression |
+
+A row of the counter table resets its counters when a counter's part goes through an event it names: an event as the
+part's chart takes it (`power-off`, or `perst` where a chart turns a reset into one), or, for a part with no chart, as
+the chart of the nearest board carrying it takes it; a computer's own requests and resets, as `power-on`, `power-off`,
+`host-reset`, `dc-cycle` or `ac-cycle`, a cycle that brings it back on also a `power-on`; a loss of AC, which every part goes
+through whatever its chart, as `ac-loss`, `power-off` and, where its chart takes one, `perst`; an AC cycle, a loss of AC
+and its return (`ac-restore`, `ac-cycle`); `reseat`, which the part reseated goes through; or `controller-reset`, which
+the parts a controller flashes go through when it resets. A row naming an event a part it holds never goes through is
+refused. A counter living in a controller also resets each time that controller boots: after its reset, or when AC
+returns. A reset counter reads zero, and counts on from there; a held counter stays at its hold.
+
+<!-- keys platform.CounterRow -->
+
+| Key | Holds |
+|---|---|
+| `signals` | patterns of the counter signals the row holds, each matching one; a signal is held by one row at most |
+| `lives` | `machine`, or the id of the controller of the topology it lives in; `machine` is refused where a controller has that id |
+| `resetOn` | the events that reset its counters, each named once: one of `ac-loss`, `ac-restore`, `standby`, `power-on`, `power-off`, `perst`, `host-reset`, `dc-cycle`, `ac-cycle`, `controller-reset` or `reseat` |
+
+A part's link is set to train at its width, held at `<part>.link-set`; the operator, or a layer driving the bus, may set
+it narrower, `0` for a link down, and a reseat sets it to its width again. What the link shows, held at
+`<part>.link-width`, is the width set, capped by the faults standing on the part: `0` while the part, or a board carrying
+it at any depth, is out; at most its width seated badly while the part, or such a board, sits badly. A fault never widens
+a link, a width set never hides a fault, and once the fault ends the width set shows again. A start may give either; one
+it leaves out it takes from the other, or from the width. A reseat without power seats the part well; with power it
+leaves it as `poweredReseat` says. A board taken out takes out every part it carries, and one put back or reseated
+brings back those that went out with it, not one taken out on its own; a reseat or a replace of a board is a reseat of
+each part it carries. A part put back, reseated or replaced on a board that is out goes back on it, without power, and
+stays out until the board comes back with it. A part out takes no width and no misseat. A board's carrying may not loop.
+
+<!-- keys platform.Link -->
+
+| Key | Holds |
+|---|---|
+| `width` | the lanes it trains at seated well, 1 to 64 |
+| `misseated` | the most lanes it trains at sitting badly, below its width; half its width, rounded down, where left out, so a one-lane link goes down |
+
+A part's condition is held at `<part>.health`, `ok`, `warning` or `critical`, and the worst health a condition gave it
+since it last cleared at `<part>.health-kept`; a stated row shows either, as `OK`, `Warning` or `Critical`. A part whose
+condition is critical is not healthy to a power constraint. A replace ends both, and with them every other fault on the
+part: a misseat, a width set, and a hold, a freeze or an offset of its signals.
+
+An event reaches a part as the counter table's events do, and a part with no chart of its own goes through those its
+nearest board's chart takes, so a card on a riser is power cycled with the riser. A part with no chart on no charted
+board goes through only the node's events, `reseat` and `controller-reset`. An event named in `conditionClearedOn` or
+`keptClearedOn` must reach every part the machine's start gives a health, or, where the start gives none, some part; one
+that cannot is refused.
+
+<!-- keys platform.Faults -->
+
+| Key | Holds |
+|---|---|
+| `poweredReseat` | what a reseat of a part with power leaves: `clear` (seated well, the default), `misseat` (sitting badly, where a misseat shows: the part or one it carries has a link) or `unchanged` (seated as it was); a replace seats the new part well whatever this says. A part has power where its power region is on, else where that of the nearest board carrying it that has one is, else where a computer is on |
+| `conditionClearedOn` | the events that end a part's condition as they reach the part, each named once, from the events `resetOn` takes; none where left out |
+| `keptClearedOn` | the events that return a part's kept health to its health as they reach the part, after any condition they end; none where left out |
 
 <!-- keys platform.Wiring -->
 
@@ -684,7 +776,8 @@ out is how the default is asked for. A POST has at most 64 states.
 A hardware file is refused for a firmware with no rule, a board that is not a component, a controller the wiring does not
 name, wiring for a controller the topology does not list, a wiring pattern that is not one or matches nothing, power
 wired to something that is not a computer, a flash two controllers write, a power graph from an undeclared source or to
-a non-component, a signal of nothing the model holds, a statechart parent out of order or in a cycle, and a bundle
+a non-component, a link of a part that is not a component or of a width out of range, a fault key naming an outcome or
+event that is none, a signal of nothing the model holds, a statechart parent out of order or in a cycle, and a bundle
 version for no component's firmware.
 
 ### `states.yaml`

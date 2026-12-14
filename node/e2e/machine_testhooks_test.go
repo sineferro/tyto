@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -123,7 +124,7 @@ func TestPhysicalActsOperated(t *testing.T) {
 
 func TestModelSnapshot(t *testing.T) {
 	t.Run("the node's snapshot holds each controller's store, report entries and lockdown", func(t *testing.T) {
-		machines.Each(t, []string{machines.Platform, "metric-report"}, func(t *testing.T, m *machines.M) {
+		machines.Each(t, []string{machines.Platform, "metric-report", "relay"}, func(t *testing.T, m *machines.M) {
 			sys, relayed := m.System(), m.RelayID(t)
 			r := modelServed(t, storedAt(t, m))
 			if got := r.fetch(t, "PATCH", sys, `{"AssetTag":"kept-tag"}`); got.Status/100 != 2 {
@@ -152,7 +153,6 @@ func TestModelSnapshot(t *testing.T) {
 					snap)
 			}
 			fresh := modelServed(t, storedAt(t, m))
-			fresh.clk.Advance(3 * time.Second) // no report entry may be restored as refreshed after the node's now
 			if code, body := adminSend(t, fresh.n, "POST", "/admin/v1/restore", snap); code != 204 {
 				t.Fatalf("restore = %d %s", code, body)
 			}
@@ -168,7 +168,7 @@ func TestModelSnapshot(t *testing.T) {
 		})
 	})
 	t.Run("a restore the node could not have saved changes nothing", func(t *testing.T) {
-		machines.Each(t, []string{machines.Platform, "sensors"}, func(t *testing.T, m *machines.M) {
+		machines.Each(t, []string{machines.Platform, "sensors", "relay"}, func(t *testing.T, m *machines.M) {
 			_, signal := m.Sensor(t, m.PlatformAt(t, m.Bundles(t)[0]))
 			r := modelServed(t, storedAt(t, m))
 			good, relayed := snapshotOf(t, r.n), m.RelayID(t)
@@ -210,6 +210,84 @@ func TestModelSnapshot(t *testing.T) {
 	})
 }
 
+// A restore resumes the machine as it was at the save at the node's own now, whatever clock that is: what was pending
+// keeps what was left of it at the save, and history keeps its instants, even ones after now.
+func TestRestoreAcrossClocks(t *testing.T) {
+	m := machines.Named(t, "relay")
+	t.Run("a lock and a report entry", func(t *testing.T) {
+		sys, relayed := m.System(), m.RelayID(t)
+		cfg := modelledCfg(t, m, m.Bundles(t)[0])
+		ahead := modelServed(t, cfg)
+		ahead.clk.Advance(time.Hour)
+		wrong := *ahead
+		wrong.account.Password = "wrong-pw-0000"
+		threshold, err := strconv.Atoi(m.DeclaredMember(t, "/redfish/v1/AccountService", "AccountLockoutThreshold"))
+		if err != nil || threshold <= 0 {
+			t.Fatalf("the account service states no lockout threshold: %v", err)
+		}
+		for range threshold {
+			if got := wrong.fetch(t, "GET", sys); got.Status != 401 {
+				t.Fatalf("a read with a wrong password = %d, want 401", got.Status)
+			}
+		}
+		if !lockedOut(t, ahead, sys) {
+			t.Fatal("the account is not locked after as many failures as its threshold")
+		}
+		snap := snapshotOf(t, ahead.n)
+		held := reportsAt(t, snap, relayed)
+		behind := modelServed(t, cfg)
+		if code, body := adminSend(t, behind.n, "POST", "/admin/v1/restore", snap); code != 204 {
+			t.Fatalf("a restore onto a clock an hour behind = %d %s, want 204", code, body)
+		}
+		if !lockedOut(t, behind, sys) {
+			t.Error("the lock held at the save does not hold once restored onto a clock behind it")
+		}
+		behind.clk.Advance(lockout(t, m) - time.Second)
+		if !lockedOut(t, behind, sys) {
+			t.Error("the lock ended before what was left of it at the save had passed")
+		}
+		if got := reportsAt(t, snapshotOf(t, behind.n), relayed); got != held {
+			t.Errorf("the report entries are dated %s once restored, want %s as saved", got, held)
+		}
+		behind.clk.Advance(time.Second)
+		if got := behind.fetch(t, "GET", sys); got.Status != 200 {
+			t.Errorf("a read once what was left of the lock had passed = %d, want 200", got.Status)
+		}
+		behind.clk.Advance(2 * time.Minute)
+		if got := reportsAt(t, snapshotOf(t, behind.n), relayed); got == held || got > behind.clk.Now().Format(time.RFC3339) {
+			t.Errorf("the report entries are dated %s after the next refreshes, want refreshed at the node's now", got)
+		}
+	})
+}
+
+// lockedOut says whether r's account is refused with its own password.
+func lockedOut(t *testing.T, r *replay, path string) bool {
+	t.Helper()
+	return r.fetch(t, "GET", path).Status == 401
+}
+
+// lockout is how long m's accounts stay locked.
+func lockout(t *testing.T, m *machines.M) time.Duration {
+	t.Helper()
+	d, err := time.ParseDuration(m.DeclaredMember(t, "/redfish/v1/AccountService", "AccountLockoutDuration") + "s")
+	if err != nil || d <= 0 {
+		t.Fatalf("the account service states no lockout: %v", err)
+	}
+	return d
+}
+
+// reportsAt is the instant of the first report entry of controller id that snap holds.
+func reportsAt(t *testing.T, snap, id string) string {
+	t.Helper()
+	var top struct {
+		Controllers map[string]struct{ Reports []struct{ At string } }
+	}
+	if err := json.Unmarshal([]byte(snap), &top); err != nil || len(top.Controllers[id].Reports) == 0 {
+		t.Fatalf("the snapshot holds no report entry of %s: %v", id, err)
+	}
+	return top.Controllers[id].Reports[0].At
+}
+
 // A reset takes the BMC down: it answers no read and every write not ready until its boot ends. A scenario cannot say
 // the write's answer, since a client reads the root first and is dropped before it writes.
 func TestControllerResetBoot(t *testing.T) {
@@ -249,7 +327,7 @@ func entryOf(t *testing.T, r *replay, report string) time.Time {
 func TestModelRestore(t *testing.T) {
 	t.Parallel()
 	t.Run("a restore's report entries stand over the history it replaced", func(t *testing.T) {
-		machines.Each(t, []string{machines.Platform, "metric-report"}, func(t *testing.T, m *machines.M) {
+		machines.Each(t, []string{machines.Platform, "metric-report", "relay"}, func(t *testing.T, m *machines.M) {
 			report := m.Behind("MetricReport", 0)
 			r := firstModelled(t, m)
 			r.clk.Advance(time.Minute)
@@ -272,8 +350,8 @@ func TestModelRestore(t *testing.T) {
 		})
 	})
 	t.Run("a restore lacking a quantity a report entry shows is refused, and changes nothing", func(t *testing.T) {
-		machines.Each(t, []string{machines.Platform, "metric-report"}, func(t *testing.T, m *machines.M) {
-			counter := m.Path("PortMetrics", 0) + "#/RXBytes"
+		machines.Each(t, []string{machines.Platform, "metric-report", "relay", "ports"}, func(t *testing.T, m *machines.M) {
+			counter := m.Path("PortMetrics", 0) + "#/TXBytes"
 			r := firstModelled(t, m)
 			before, seq := snapshotOf(t, r.n), r.n.Machine().View().Seq()
 			var top map[string]any
@@ -283,7 +361,7 @@ func TestModelRestore(t *testing.T) {
 			state := top["machine"].(map[string]any)["state"].(map[string]any)
 			gone := machine.Quantity(counter)
 			if _, ok := state[gone.String()]; !ok {
-				t.Fatalf("the machine holds no %s, the counter a report entry shows", gone)
+				t.Fatalf("the machine holds no %s, the count a report entry shows", gone)
 			}
 			delete(state, gone.String())
 			bad, err := json.Marshal(top)
@@ -409,4 +487,60 @@ func TestNodeClockOnQuietMachine(t *testing.T) {
 			t.Error("no machine moved across the advance, so the case proved nothing about one that does")
 		}
 	})
+}
+
+// A status fault answers from where it sits. One on a path a relayed controller answers cannot answer while that
+// controller boots or its relay is shut: the BMC's not-ready form is what a client reads, as for any read, and the
+// fault keeps its count. One on a path the BMC answers answers whatever the relay's state.
+func TestStatusFaultWhereItSits(t *testing.T) {
+	m := machines.Named(t, "relay")
+	relayed, board, sys := m.RelayID(t), m.Relayed(0), m.System()
+	r := firstModelled(t, m)
+	notReady := func(what string) {
+		t.Helper()
+		got := r.fetch(t, "GET", board)
+		if _, n := value(got.Headers, "Retry-After"); got.Status != 503 || n != 0 || string(got.Body) != string(m.NotReady(t)) {
+			t.Errorf("%s: the relayed path = %d %q, want the not-ready form, no fault's", what, got.Status, got.Body)
+		}
+		if got := r.fetch(t, "GET", sys); got.Status != 503 {
+			t.Errorf("%s: the BMC's own path = %d, want its fault's 503", what, got.Status)
+		}
+	}
+	faulted := func(what string) {
+		t.Helper()
+		got := r.fetch(t, "GET", board)
+		if after, _ := value(got.Headers, "Retry-After"); got.Status != 429 || after != "5" {
+			t.Errorf("%s: the relayed path = %d, Retry-After %q, want the fault's 429", what, got.Status, after)
+		}
+		if got := r.fetch(t, "GET", board); got.Status != 200 {
+			t.Errorf("%s: the relayed path once the fault's count is used = %d, want 200", what, got.Status)
+		}
+	}
+	armed(t, r.n, `{"kind":"status","path":"`+sys+`","status":503}`)
+	armed(t, r.n, `{"kind":"status","path":"`+board+`","status":429,"retryAfter":"5","count":1}`)
+	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"`+relayed+`"}`)
+	notReady("while the relayed controller boots")
+	r.clk.Advance(bootOf(t, m, answerer.ID(relayed)))
+	faulted("once it has booted")
+
+	computer := nodetest.OnlyKey(t, "computers", m.PlatformAt(t, m.Bundles(t)[0]).Hardware.Computers)
+	operated(t, r.n, "button", `{"computer":"`+computer+`"}`)
+	for range 120 {
+		if r.fetch(t, "GET", board).Status == 503 {
+			break
+		}
+		r.clk.Advance(time.Second)
+	}
+	f := armed(t, r.n, `{"kind":"status","path":"`+board+`","status":429,"retryAfter":"5","count":1}`)
+	notReady("while the relay is shut")
+	for _, l := range faultList(t, r.n) {
+		if l.ID == f.ID && l.Applied != 0 {
+			t.Errorf("the fault on the relayed path is listed applied %d times while the relay is shut, want none", l.Applied)
+		}
+	}
+	for _, e := range requestLog(t, r.n) {
+		if e.Path == board && e.Status == 503 && e.Fault != "" {
+			t.Errorf("the request log marks a not-ready read of the relayed path with the fault %q, want none", e.Fault)
+		}
+	}
 }

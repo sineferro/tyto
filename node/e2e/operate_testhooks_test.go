@@ -6,7 +6,9 @@ package e2e_test
 
 import (
 	"fmt"
+	"path"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -194,5 +196,56 @@ func TestReviveCarries(t *testing.T) {
 				t.Errorf("unmodelled %+v after the revive, want %+v kept", rows, want)
 			}
 		})
+	})
+}
+
+// A crash restarts the controllers as their reset does, not as a loss of power: what each keeps across a reset, its store,
+// lockdown and accounts, is the next life's.
+func TestCrashKeepsDurable(t *testing.T) {
+	machines.Each(t, []string{machines.Platform, "relay"}, func(t *testing.T, m *machines.M) {
+		sys, account := m.System(), path.Dir(m.Path("ManagerAccount", 0))+"/1"
+		cfg := storedAt(t, m)
+		var log guardedBuffer
+		cfg.Log = &log
+		r := modelServed(t, cfg)
+		if got := r.fetch(t, "PATCH", sys, `{"AssetTag":"kept-tag"}`); got.Status/100 != 2 {
+			t.Fatalf("PATCH = %d %s", got.Status, got.Body)
+		}
+		if got := r.fetch(t, "PATCH", account, `{"Password":"changed-pw-4567"}`); got.Status/100 != 2 {
+			t.Fatalf("PATCH the password = %d %s", got.Status, got.Body)
+		}
+		adminWant(t, r.n, 204, "POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`)
+		before := controllersOf(t, snapshotOf(t, r.n))
+		var armed atomic.Bool
+		armed.Store(true)
+		faulting(t, func(_ int, unit string) {
+			if unit == "redfish" && armed.CompareAndSwap(true, false) {
+				panic("a view, mid-request")
+			}
+		})
+		addr := r.n.RedfishAddr().String()
+		if status := tried(t, addr, "/redfish/v1"); status != 0 {
+			t.Fatalf("the panicking request was answered %d", status)
+		}
+		servingAgain(t, addr)
+		if got := controllersOf(t, snapshotOf(t, r.n)); got != before {
+			t.Errorf("after the crash the controllers hold %s, want %s", got, before)
+		}
+		changed := *r
+		changed.client, changed.account.Password = wireClient(t, addr), "changed-pw-4567"
+		if got := servedLiteral(t, &changed, sys, "/AssetTag"); got != `"kept-tag"` {
+			t.Errorf("after the crash AssetTag reads %s, want the stored value", got)
+		}
+		if got := changed.fetch(t, "PATCH", sys, `{"AssetTag":"other"}`); got.Status != 403 {
+			t.Errorf("a write after the crash = %d, want the lockdown refusal", got.Status)
+		}
+		old := changed
+		old.account.Password = replayAccount.Password
+		if got := old.fetch(t, "GET", sys); got.Status != 401 {
+			t.Errorf("the password from before the change reads %d after the crash, want 401", got.Status)
+		}
+		if !strings.Contains(log.String(), "with what they keep across one") {
+			t.Errorf("the log %q, want the crash named a reset that keeps what a reset keeps", log.String())
+		}
 	})
 }

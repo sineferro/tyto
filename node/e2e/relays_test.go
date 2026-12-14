@@ -22,6 +22,7 @@ import (
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/fixtures"
 	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // A defect at a path the relayed controller answers is that controller's row of run validity.
@@ -187,8 +188,8 @@ func relayedCfg(t *testing.T, table profile.Table) rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rig{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: adminSecret, Capture: s, Profiles: table,
-		Accounts: nil}
+	return rig{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret, Capture: s,
+		Profiles: table, Accounts: nil}
 }
 
 // A node serves only the relays it composes: a profile that relays a controller it does not serve, or a relayed

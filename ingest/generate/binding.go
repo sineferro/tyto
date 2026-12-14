@@ -46,8 +46,9 @@ type Row struct {
 	Surface       profile.Surface // the place's surface; none for a stated row
 	Form          Form
 	Transform     Transform
-	At            string // a report entry's captured Timestamp, and empty elsewhere
+	At, Held      string // a report entry's captured Timestamp and value, and empty elsewhere
 	Kind          Kind   // what its quantity is; a stated row bound where no quantity is, as its literal reads
+	Apart         bool   // the place was captured reading another value than its quantity's first place
 }
 
 // Place is the row's place, path#pointer.
@@ -118,7 +119,8 @@ func Generate(rs []Resource, stated []platform.StatedRow, aliases profile.Aliase
 	for _, q := range b.Table.Quantities {
 		for _, p := range q.Places {
 			r := Row{Path: p.Path, Pointer: p.Pointer, Controller: controllers[p.Path], Rule: p.Rule,
-				Source: sourceOf(machine.Quantity(q.ID())), Surface: p.Surface, Form: BySurface, At: p.At, Kind: q.Kind}
+				Source: sourceOf(machine.Quantity(q.ID())), Surface: p.Surface, Form: BySurface, At: p.At, Held: p.Held,
+				Kind: q.Kind, Apart: p.Apart}
 			if p.Surface == 0 {
 				r.Form = AsCaptured
 			}
@@ -129,7 +131,7 @@ func Generate(rs []Resource, stated []platform.StatedRow, aliases profile.Aliase
 				continue
 			}
 			b.Overridden = append(b.Overridden, r)
-			s.Surface, s.At, s.Form, s.Kind = r.Surface, r.At, cmp.Or(s.Form, r.Form), r.Kind
+			s.Surface, s.At, s.Held, s.Form, s.Kind = r.Surface, r.At, r.Held, cmp.Or(s.Form, r.Form), r.Kind
 			b.Rows = append(b.Rows, s.Row)
 			delete(over, r.Place())
 		}
@@ -174,18 +176,21 @@ func valued(q Quantity) bool {
 
 // Entries are the metric report entries the rows show whose quantities have a value: each named by its place, of
 // the quantity its row shows, refreshed on its report definition's interval, or every second where the definition
-// gives none, in the phase of its captured Timestamp.
+// gives none, in the phase of its captured Timestamp, and holding its captured value where its quantity can hold it.
 func (b Binding) Entries() []controller.Entry {
 	var out []controller.Entry
 	for _, r := range b.Rows {
 		k, isKey := r.Source.Key()
-		_, valued := b.State[k]
+		_, held := b.State[k]
 		at, err := time.Parse(time.RFC3339Nano, r.At)
-		if r.Surface != profile.Report || !isKey || k.Class() != machine.QuantityKey || !valued || err != nil {
+		if r.Surface != profile.Report || !isKey || k.Class() != machine.QuantityKey || !held || err != nil {
 			continue
 		}
-		out = append(out, controller.Entry{ID: r.Place(), Of: k.Name(), Every: cmp.Or(b.every[r.Path], time.Second),
-			Captured: at})
+		e := controller.Entry{ID: r.Place(), Of: k.Name(), Every: cmp.Or(b.every[r.Path], time.Second), Captured: at}
+		if word, err := controller.MachineWord(k, r.Held); err == nil && valued(Quantity{Kind: r.Kind, Value: r.Held}) {
+			e.Held = machine.Value{Text: word, Validity: machine.Valid}
+		}
+		out = append(out, e)
 	}
 	return out
 }
@@ -194,7 +199,22 @@ func (b Binding) Entries() []controller.Entry {
 // rule p gives the controller owner names as answering the path.
 func (b Binding) Bind(p profile.Profile, owner func(path string) string) controller.Binding {
 	at := b.Bounds(p)
-	return controller.Binding{At: func(path string) []controller.Bound { return at[path] },
+	drops := false
+	var apart map[machine.Key]string
+	for _, bs := range at {
+		drops = drops || slices.ContainsFunc(bs, func(x controller.Bound) bool {
+			return x.Invalid.Resource == profile.Dropped || x.Invalid.Resource == profile.Unlisted
+		})
+		for _, x := range bs {
+			if x.Apart {
+				if apart == nil {
+					apart = map[machine.Key]string{}
+				}
+				apart[x.Key] = b.State[x.Key]
+			}
+		}
+	}
+	return controller.Binding{At: func(path string) []controller.Bound { return at[path] }, Drops: drops, Apart: apart,
 		ETag: func(path string) profile.ETag { return Bodies(p, owner(path)).ETag.V }}
 }
 
@@ -265,7 +285,7 @@ var surfaces = map[profile.Surface]string{profile.SensorReading: "sensor-reading
 // component its row names is present. One no row ties to a component is always listed: the captures list members
 // whose own state reads Absent, and the machine holds the presence of components alone. A reading the controller cannot take is
 // written null where p says its controller does, outside the reports; a report entry is read as the controller
-// refreshes it, its Timestamp beside it.
+// refreshes it, its Timestamp beside it, in the entry forms p gives its controller.
 func (b Binding) Bounds(p profile.Profile) map[string][]controller.Bound {
 	out := map[string][]controller.Bound{}
 	for _, r := range b.Rows {
@@ -287,8 +307,11 @@ func (b Binding) Bounds(p profile.Profile) map[string][]controller.Bound {
 			x.Kind = controller.Text
 		}
 		x.Null = x.Kind == controller.Number && r.Surface != profile.Report && bodies.UnreadNull.V
+		x.Invalid = bodies.Invalid[r.Surface].V // a family states none for the reports, whose entries have forms of their own
+		x.Apart = r.Apart && x.Key != ""
 		if r.Surface == profile.Report && r.At != "" {
 			x.Entry, x.Stamp = r.Place(), r.Pointer[:strings.LastIndexByte(r.Pointer, '/')]+"/Timestamp"
+			x.Forms = bodies.Report.V
 		}
 		out[r.Path] = append(out[r.Path], x)
 	}

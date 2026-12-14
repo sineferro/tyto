@@ -34,7 +34,8 @@ jobs:
           make test COUNT=1 JSONDIR=timings
       - name: gate cases, from the tagged pass
         run: >-
-          make gate GATES='testing/gates/tools.txt testing/gates/replay.txt testing/gates/model.txt testing/gates/proxy.txt'
+          make gate GATES='testing/gates/tools.txt testing/gates/replay.txt testing/gates/model.txt
+          testing/gates/telemetry.txt testing/gates/proxy.txt'
           FROM=timings/test-hooks.json
       # Every test's events, kept so that test times can be studied across runs; kept when the run fails too.
       - uses: actions/upload-artifact@v4

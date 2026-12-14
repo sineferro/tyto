@@ -57,6 +57,22 @@ func OnMove(f func()) func() {
 	return func() { moving.Store(nil) }
 }
 
+// ending is what runEnded calls.
+var ending atomic.Pointer[func()]
+
+func runEnded() {
+	if f := ending.Load(); f != nil {
+		(*f)()
+	}
+}
+
+// OnEnd has f called each time the ledger shows a run ended, until the returned func is called. An update that ends in
+// its phases calls f with the controller's update state locked, so f must not wait there on anything that needs it.
+func OnEnd(f func()) func() {
+	ending.Store(&f)
+	return func() { ending.Store(nil) }
+}
+
 // writeWaiting is what writeWaits calls.
 var writeWaiting atomic.Pointer[func()]
 

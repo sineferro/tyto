@@ -1,0 +1,43 @@
+# One computer with a riser carrying two cards, a wide one and a one-lane one, an accelerator, a fan and a chassis. A
+# riser that sits badly trains its cards' links at half their width, and a reseat of it while the host is on leaves it
+# sitting badly again. A condition on a part ends at an AC cycle, and the accelerator's chassis keeps the health a
+# condition gave it after the condition ends, until an AC cycle. Every value is synthetic.
+apiVersion: tyto/v1
+kind: Hardware
+sku: synth-riser
+computers:
+  host: {}
+components:
+  riser: {kind: riser}
+  card1: {kind: card, board: riser}
+  card2: {kind: card, board: riser}
+  accel1: {kind: accelerator}
+  fan1: {kind: fan}
+  chassis: {kind: chassis}
+links:
+  card1: {width: 16}
+  card2: {width: 1}
+power:
+  sources: {feed-a: {external: true}}
+  graph: {feed-a: []}
+signals:
+  accel1.temp0: {from: "noise(41.0, 1.5)"}
+  chassis.inlet0: {from: "noise(24.5, 0.5)"}
+  fan1.speed0: {from: "5200"}
+faults:
+  poweredReseat: misseat
+  conditionClearedOn: [ac-cycle]
+  keptClearedOn: [ac-cycle]
+wiring:
+  bmc: {sensors: ["accel*.*", "chassis.*", "fan*.*"], power: host}
+statechart:
+  host:
+    regions: [power, boot-progress]
+    parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, host-reset: propagate,
+      dc-cycle: propagate, ac-cycle: propagate}
+  riser: {parent: host, regions: [power], parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate,
+    power-on: propagate, power-off: propagate, dc-cycle: propagate, ac-cycle: propagate}}
+  accel1: {parent: host, regions: [power], parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate,
+    power-on: propagate, power-off: propagate, dc-cycle: propagate, ac-cycle: propagate}}
+hosts:
+  host: {complete: OSRunning}

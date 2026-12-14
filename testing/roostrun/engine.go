@@ -22,6 +22,7 @@ import (
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/scenario"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The run's own account and operator token, which only the node it serves knows.
@@ -55,7 +56,7 @@ var newNode = node.New
 // serve is a node of rs, on a driven clock set to at, listening on addresses of its own.
 func serve(ctx context.Context, rs *admission.Resolved, at time.Time, level func(string) (*admission.Resolved, error)) (
 	*served, error) {
-	n, err := newNode(rs, node.Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: adminToken,
+	n, err := newNode(rs, node.Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminToken,
 		Seed: []byte("roostrun"), Accounts: []controller.Account{{UserName: adminUser, Password: adminPass,
 			RoleID: "Administrator"}}, Level: level}, clock.NewDriven(at))
 	if err != nil {
@@ -97,7 +98,9 @@ func newEngine(w *world, m *machine, tools, own map[string]scenario.Client) *eng
 		//nolint:gosec // the run's own node, its certificate made for the run
 		web: &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
 			Timeout: time.Minute, CheckRedirect: unfollowed},
-		admin: &http.Client{Timeout: time.Minute, CheckRedirect: unfollowed}}
+		// A transport of its own: machines run in parallel, and closing a shared one's idle connections at one's end
+		// broke a request another had just made on one.
+		admin: &http.Client{Transport: &http.Transport{}, Timeout: time.Minute, CheckRedirect: unfollowed}}
 }
 
 // close stops the node serving now, and the connections to it.

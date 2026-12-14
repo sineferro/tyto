@@ -75,6 +75,17 @@ func TestMachineActs(t *testing.T) {
 		{"/admin/v1/machine/hold", `{"signal":"gpu1.temp0","value":"36.25"}`,
 			machine.SetSignal{Quantity: "gpu1.temp0", Text: "36.25"}},
 		{"/admin/v1/machine/release", `{"signal":"gpu1.temp0"}`, machine.SetSignal{Quantity: "gpu1.temp0"}},
+		{"/admin/v1/machine/freeze", `{"signal":"gpu1.temp0"}`, machine.Freeze{Quantity: "gpu1.temp0"}},
+		{"/admin/v1/machine/offset", `{"signal":"gpu1.temp0","by":"-4.5"}`,
+			machine.Offset{Quantity: "gpu1.temp0", By: "-4.5"}},
+		{"/admin/v1/machine/remove", `{"component":"gpu3"}`, machine.Fault{Target: "gpu3", Name: machine.FaultAbsent}},
+		{"/admin/v1/machine/misseat", `{"component":"riser"}`, machine.Misseat{Component: "riser"}},
+		{"/admin/v1/machine/link", `{"component":"gpu3","width":0}`, machine.Link{Component: "gpu3"}},
+		{"/admin/v1/machine/link", `{"component":"gpu3","width":8}`, machine.Link{Component: "gpu3", Width: 8}},
+		{"/admin/v1/machine/condition", `{"component":"gpu3","health":"critical"}`,
+			machine.Condition{Component: "gpu3", Health: machine.HealthCritical}},
+		{"/admin/v1/machine/condition", `{"component":"gpu3","health":"ok"}`,
+			machine.Condition{Component: "gpu3", Health: machine.HealthOK}},
 	}
 	t.Run("each physical act is the machine act its body names, answered 204 when applied", func(t *testing.T) {
 		for _, c := range cases {
@@ -115,6 +126,13 @@ func TestMachineActs(t *testing.T) {
 			{"/admin/v1/machine/hold", `{"signal":"gpu1.temp0","value":""}`},
 			{"/admin/v1/machine/hold", `{"signal":"gpu1.temp0","value":36.25}`},
 			{"/admin/v1/machine/release", `{"signal":"gpu1.temp0","value":"1"}`},
+			{"/admin/v1/machine/offset", `{"signal":"gpu1.temp0"}`},
+			{"/admin/v1/machine/offset", `{"signal":"gpu1.temp0","by":4.5}`},
+			{"/admin/v1/machine/link", `{"component":"gpu3"}`},
+			{"/admin/v1/machine/link", `{"component":"gpu3","width":-1}`},
+			{"/admin/v1/machine/link", `{"component":"gpu3","width":"8"}`},
+			{"/admin/v1/machine/condition", `{"component":"gpu3","health":"Critical"}`},
+			{"/admin/v1/machine/condition", `{"component":"gpu3"}`},
 			{"/admin/v1/machine/reseat", `{"component":"` + strings.Repeat("g", 5<<10) + `"}`},
 		} {
 			a := &acting{outcome: machine.Applied}
@@ -145,12 +163,15 @@ func TestControllerCalls(t *testing.T) {
 			{"/admin/v1/controller/factory-default", `{"controller":"bmc"}`},
 			{"/admin/v1/controller/lockdown", `{"controller":"bmc"}`},
 			{"/admin/v1/controller/unlock", `{"controller":"bmc"}`},
+			{"/admin/v1/controller/reports", `{"controller":"satellite","refresh":"stopped"}`},
+			{"/admin/v1/controller/reports", `{"controller":"satellite","refresh":"running"}`},
 		} {
 			if w := send(h, "POST", c.path, c.body); w.Code != 204 {
 				t.Errorf("POST %s = %d, want 204", c.path, w.Code)
 			}
 		}
-		want := []string{"satellite reset", "bmc factory-default", "bmc lockdown", "bmc unlock"}
+		want := []string{"satellite reset", "bmc factory-default", "bmc lockdown", "bmc unlock", "satellite reports-stop",
+			"satellite reports-run"}
 		if !reflect.DeepEqual(a.calls, want) {
 			t.Errorf("calls %v, want %v", a.calls, want)
 		}
@@ -163,11 +184,21 @@ func TestControllerCalls(t *testing.T) {
 				t.Errorf("POST reset %s = %d, want 400", body, w.Code)
 			}
 		}
+		for _, body := range reportsRefused {
+			if w := send(h, "POST", "/admin/v1/controller/reports", body); w.Code != 400 {
+				t.Errorf("POST reports %s = %d, want 400", body, w.Code)
+			}
+		}
 		if len(a.calls) != 0 {
 			t.Errorf("calls %v, want none", a.calls)
 		}
 	})
 }
+
+// reportsRefused are bodies the reports call refuses: a refresh it does not know, none, or one not a string.
+var reportsRefused = []string{`{"controller":"bmc","refresh":"paused"}`, `{"controller":"bmc"}`,
+	`{"controller":"bmc","refresh":""}`, `{"controller":"bmc","refresh":true}`, `{"refresh":"stopped"}`,
+	`{"controller":"bmc","refresh":"Stopped"}`}
 
 func TestSnapshotAPI(t *testing.T) {
 	t.Parallel()

@@ -14,6 +14,7 @@ import (
 
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/clients"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // asked is what a fake service was asked, in order, as "METHOD path".
@@ -56,7 +57,7 @@ const secret = "BMC-SAYS-SECRET-BYTES"
 func fakeService(t *testing.T) (*httptest.Server, *asked) {
 	t.Helper()
 	s := &asked{auth: map[string]string{}, body: map[string]string{}}
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testkit.Unstarted(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		line := r.Method + " " + strings.TrimSuffix(r.URL.Path, "/")
 		b, _ := io.ReadAll(r.Body)
 		s.mu.Lock()
@@ -119,6 +120,7 @@ func fakeService(t *testing.T) (*httptest.Server, *asked) {
 			_, _ = w.Write([]byte(`{"error":{"code":"x","message":"` + secret + `"}}`))
 		}
 	}))
+	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	return srv, s
 }

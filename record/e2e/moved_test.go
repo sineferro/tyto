@@ -21,7 +21,7 @@ func TestMovedFlagsAreRefused(t *testing.T) {
 		t.Run(f[0], func(t *testing.T) {
 			out := outPath(t)
 			var stderr strings.Builder
-			args := recordArgs(b.Addr(), out, "--intent", "write", "--listen", "127.0.0.1:0", "--"+f[0], f[1])
+			args := recordArgs(b.Addr(), out, "--intent", "write", "--listen", testkit.Loopback(), "--"+f[0], f[1])
 			err := invoked(context.Background(), record.Env{Stdout: &lockedBuffer{}, Stderr: &stderr}, args...)
 			const want = "tyto record: a flag or an argument is unknown or malformed: see tyto record --help\n"
 			if exit.Code(err) != 2 || stderr.String() != want {

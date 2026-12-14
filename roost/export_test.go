@@ -2,6 +2,14 @@
 
 package roost
 
+import (
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/sineferro/tyto/internal/yamlread"
+)
+
 // SetPlatformBytes sets the bytes a check reads of every platform tree in all, until the function it returns
 // restores it.
 func SetPlatformBytes(n int) func() {
@@ -29,9 +37,67 @@ func SetGoldenLimits(file, count, total int) func() {
 	return func() { maxGolden, maxGoldens, maxGoldenTotal = f, c, n }
 }
 
-// SetRoostNodes sets the budget of nodes each kind of a roost's files shares, until the function it returns restores it.
+// SetRoostNodes sets the budget of nodes a roost's scenarios share, and its tools, until the function it returns restores
+// it.
 func SetRoostNodes(n int) func() {
 	was := maxRoostNodes
 	maxRoostNodes = n
 	return func() { maxRoostNodes = was }
+}
+
+// MachineLimits are the bounds a roost's machines are read within: the bytes of one file and of them all, the nodes of
+// one file and of them all, and the entries of one mapping or sequence.
+type MachineLimits struct{ File, Total, Nodes, RoostNodes, Width int }
+
+// DefaultMachineLimits are the bounds machines are read within.
+func DefaultMachineLimits() MachineLimits {
+	return MachineLimits{maxMachineFile, maxMachineTotal, maxMachineNodes, maxMachineRoostNodes, maxMachineWidth}
+}
+
+// SetMachineLimits sets each bound l gives, leaving a zero one as it is, until the function it returns restores them.
+func SetMachineLimits(l MachineLimits) func() {
+	was := DefaultMachineLimits()
+	set := func(to *int, v int) {
+		if v != 0 {
+			*to = v
+		}
+	}
+	set(&maxMachineFile, l.File)
+	set(&maxMachineTotal, l.Total)
+	set(&maxMachineNodes, l.Nodes)
+	set(&maxMachineRoostNodes, l.RoostNodes)
+	set(&maxMachineWidth, l.Width)
+	return func() {
+		maxMachineFile, maxMachineTotal, maxMachineNodes = was.File, was.Total, was.Nodes
+		maxMachineRoostNodes, maxMachineWidth = was.RoostNodes, was.Width
+	}
+}
+
+// SetScenarioFile sets the bytes of one scenario file, until the function it returns restores it.
+func SetScenarioFile(n int) func() {
+	was := maxScenarioFile
+	maxScenarioFile = n
+	return func() { maxScenarioFile = was }
+}
+
+// HoldParses makes each parse of a machine wait for the function it returns, until the test ends, and counts them in
+// parses. waiting is the readings waiting on parses under way.
+func HoldParses(t testing.TB) (parses *atomic.Int32, waiting func() int, release func()) {
+	parses, hold := new(atomic.Int32), make(chan struct{})
+	was := parse
+	parse = func(key string, data []byte, shared *yamlread.Reader) (*Oracle, bool, error) {
+		parses.Add(1)
+		<-hold
+		return was(key, data, shared)
+	}
+	t.Cleanup(func() { parse = was })
+	return parses, func() int {
+		flights.Lock()
+		defer flights.Unlock()
+		n := 0
+		for _, f := range flights.at {
+			n += f.waiting
+		}
+		return n
+	}, sync.OnceFunc(func() { close(hold) })
 }

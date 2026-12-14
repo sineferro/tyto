@@ -122,7 +122,13 @@ var (
 	// unitName is a unit's label. Lower case keeps most serials and asset tags out; sanitize refuses one that holds a
 	// value of the capture.
 	unitName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	// familyName is a family's name, which a roost reads as a name of its layout.
+	familyName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 )
+
+// ValidFamily says whether s is a family's name: a letter or digit, then at most 127 letters, digits, dots, underscores
+// and hyphens.
+func ValidFamily(s string) bool { return familyName.MatchString(s) }
 
 // ValidUnit says whether s is the label of a unit: a lower-case letter, then at most 31 lower-case letters, digits and
 // hyphens. The empty string is no label: a capture with no unit leaves the member out.

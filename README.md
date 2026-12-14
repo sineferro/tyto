@@ -28,7 +28,9 @@ why it is built that way. Then pick what you want to do:
 2. **Write test scenarios**: [write a scenario](docs/guides/scenarios.md).
 3. **Run tests**, a roost's scenarios and gates and tyto's own: [run tests](docs/guides/run-scenarios.md).
 4. **Characterize hardware**, by capturing, sanitizing and verifying a BMC into a roost:
-   [capture a BMC](docs/guides/capture.md). Read the [security page](docs/security.md) before you capture a real one.
+   [the loop, start to finish](docs/guides/characterize.md) walks every step once on a simulated unit;
+   [capture a BMC](docs/guides/capture.md) and [start a platform tree from a capture](docs/guides/author.md) take each
+   in depth. Read the [security page](docs/security.md) before you capture a real one.
 5. **Test a tool against `tyto serve`**: [test a tool](docs/guides/test-a-tool.md), which uses
    [serve a node](docs/guides/serve.md) and [the operator API](docs/guides/operator.md).
 

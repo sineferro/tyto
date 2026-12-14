@@ -10,11 +10,11 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/rules"
 	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform"
@@ -63,11 +63,10 @@ var (
 	ErrSetKey       = errors.New("has a key where its family reads no image name, or none where it reads one")
 )
 
-// id is a name in the layout: a platform tree's or a bundle's.
-var id = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
-
-// ValidID says whether name is an id of the layout, which a sanitized capture is named by.
-func ValidID(name string) bool { return id.MatchString(name) }
+// ValidID says whether name is an id of the layout, a platform tree's, a bundle's or a family's, which a sanitized capture
+// is named by too. It is a family's name as a capture records it, so that every family a capture can be tagged with is
+// one a roost can name.
+func ValidID(name string) bool { return capdir.ValidFamily(name) }
 
 // Roost is an open roost: its directory, its families directory when it has one, its sanitizer directory once it was asked
 // for, and what its platform trees may still be read for.
@@ -224,7 +223,7 @@ func marked(root *os.Root) error {
 		err = yamlread.Header(doc, yamlread.APIVersion, "Roost")
 	}
 	if err == nil {
-		err = yamlread.Decode(doc, new(platform.Header))
+		err = yamlread.DecodeText(data, new(platform.Header))
 	}
 	if err != nil {
 		return refused(marker, err)
@@ -284,7 +283,7 @@ func ruleFiles(dir *os.Root) error {
 			}
 			if name, yaml := strings.CutSuffix(e.Name(), ".yaml"); !yaml || !e.Type().IsRegular() || !rules.ValidName(name) {
 				label := sanitizer
-				if id.MatchString(e.Name()) {
+				if ValidID(e.Name()) {
 					label += "/" + e.Name()
 				}
 				return refused(label, fmt.Errorf("%w: an entry outside the layout", ErrLayout))
@@ -376,14 +375,9 @@ func (r *Roost) Checked() (*Checked, error) {
 	if err != nil {
 		return nil, err
 	}
-	var names []string
-	switch ok, err := kind(r.root, platforms, platforms); {
-	case err != nil:
+	names, err := r.treeNames()
+	if err != nil {
 		return nil, err
-	case ok:
-		if names, err = entries(r.root, platforms, platforms, maxPlatforms, true); err != nil {
-			return nil, err
-		}
 	}
 	trees := map[string]*loaded{}
 	for _, name := range names {
@@ -392,8 +386,8 @@ func (r *Roost) Checked() (*Checked, error) {
 		}
 	}
 	var ms []*seen
-	err = each(r, machines, maxMachines, maxMachineFile, maxMachineTotal, maxMachineWidth, maxMachineDepth, readMachine,
-		func(name string, m *Oracle) error {
+	err = each(r, machines, maxMachines, maxMachineFile, maxMachineTotal, maxMachineRoostNodes, maxMachineWidth,
+		maxMachineDepth, readMachine, func(name string, m *Oracle) error {
 			switch {
 			case !table.Has(m.Family):
 				return refused(machines+"/"+name+".yaml", ErrNoFamily)
@@ -470,7 +464,7 @@ type loaded struct {
 // Platform is the platform tree at bundle. A tree is read for all its bundles at once and once, however many starts
 // name it, its bytes charged to the roost's budget as a check charges them.
 func (r *Roost) Platform(tree, bundle string) (*platform.Platform, error) {
-	if !id.MatchString(tree) {
+	if !ValidID(tree) {
 		return nil, refused(platforms, ErrNoTree)
 	}
 	l, err := r.tree(tree)
@@ -484,9 +478,63 @@ func (r *Roost) Platform(tree, bundle string) (*platform.Platform, error) {
 	return l.platforms[i], nil
 }
 
+// treeNames are the names of the roost's platform trees, sorted.
+func (r *Roost) treeNames() ([]string, error) {
+	switch ok, err := kind(r.root, platforms, platforms); {
+	case err != nil:
+		return nil, err
+	case !ok:
+		return nil, nil
+	}
+	return entries(r.root, platforms, platforms, maxPlatforms, true)
+}
+
+// CaptureSets are the sets of every platform tree whose files list captures, as tree/controller/level, by tree and then
+// by set: those that no bundle selects too, which no check reads past the layout. Each tree is loaded first.
+func (r *Roost) CaptureSets() ([]string, error) {
+	names, err := r.treeNames()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, name := range names {
+		if _, err := r.tree(name); err != nil {
+			return nil, err
+		}
+		sets, err := r.captureSets(name)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range sets {
+			out = append(out, name+"/"+s)
+		}
+	}
+	return out, nil
+}
+
+// captureSets are the sets of the tree name whose files list captures, its reads charged to the roost's.
+func (r *Roost) captureSets(name string) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	dir := platforms + "/" + name
+	tree, err := r.root.OpenRoot(dir)
+	if err != nil {
+		return nil, refused(dir, yamlread.ErrRead)
+	}
+	defer tree.Close()
+	sets, err := platform.CaptureSets(charged{tree.FS(), &r.read})
+	switch {
+	case r.read.left < 0:
+		return nil, refused(platforms, ErrBytes)
+	case err != nil:
+		return nil, fmt.Errorf("roost: %s: %w", dir, err)
+	}
+	return sets, nil
+}
+
 // Owns are the sets of controller that hold a capture of their own, among those the bundles of the tree select.
 func (r *Roost) Owns(tree, controller string) ([]string, error) {
-	if !id.MatchString(tree) {
+	if !ValidID(tree) {
 		return nil, refused(platforms, ErrNoTree)
 	}
 	l, err := r.tree(tree)
@@ -574,7 +622,7 @@ func entries(root *os.Root, dir, label string, most int, dirs bool) ([]string, e
 		if dirs {
 			name, yaml = e.Name(), false
 		}
-		if !id.MatchString(name) || e.IsDir() != dirs || !dirs && !yaml {
+		if !ValidID(name) || e.IsDir() != dirs || !dirs && !yaml {
 			return nil, refused(label, fmt.Errorf("%w: an entry outside the layout", ErrLayout))
 		}
 		names = append(names, name)

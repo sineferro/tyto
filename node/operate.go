@@ -16,6 +16,7 @@ import (
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
+	surf "github.com/sineferro/tyto/view/life"
 )
 
 var (
@@ -107,7 +108,7 @@ func (l *life) controllers() map[string]*controller.Sim {
 }
 
 // call makes an operator's call on a controller of the node's life, outside every request. Only the BMC judges
-// writes, so only it locks down; a down relayed controller comes back composed anew.
+// writes, so only it locks down; a reset brings a down relayed controller back composed anew.
 func (n *Node) call(id string, c operator.Call) error {
 	defer n.operated()()
 	n.mu.Lock()
@@ -122,6 +123,11 @@ func (n *Node) call(id string, c operator.Call) error {
 			return errController
 		}
 		sim.Lockdown(c == operator.CallLockdown)
+		return nil
+	case c == operator.CallReportsStop || c == operator.CallReportsRun:
+		if err := sim.StopReports(c == operator.CallReportsStop); err != nil {
+			return errors.Join(operator.ErrConflict, err)
+		}
 		return nil
 	}
 	if r, ok := l.relays[answerer.ID(id)]; ok {
@@ -347,12 +353,93 @@ func readSnapshot(b []byte, limits map[string]bounds, believers map[answerer.ID]
 // node's state, so it is no part of a snapshot, and one left standing would hide what was restored. A snapshot without
 // AC leaves the controllers unpowered, their sessions gone; one with AC finds them ready, with no boot. The state of a
 // controller held aside is held within its bounds, and checked whole only by a level that serves it again.
+//
+// A restore is one step to the node's clients, as a move to another level is: the requests under way end before the
+// state is taken, and those that come meanwhile wait, answered on the state restored, or on the old one where the
+// restore fails. A body still streaming in, a firmware upload's, is cut, so that a slow client never holds it up; a
+// snapshot the node would refuse is refused before that, and leaves the requests under way alone. The operator's acts
+// are held off only while the state is checked and taken. A panic while it is taken may leave the machine restored and
+// the controllers not; the crash then restarts them with the state they held.
 func (n *Node) restore(b []byte) error {
-	defer n.operated()()
+	n.levelmu.Lock()
+	defer n.unlockLevel()
 	n.mu.Lock()
-	l, dark := n.life, n.dark
+	l := n.life
 	n.mu.Unlock()
-	dark, err := n.model.install(l, b, bounded(l, dark), false)
+	if err := n.restorable(l, b); err != nil {
+		return err
+	}
+	open := l.door.close(func() { n.draining(true) })
+	n.draining(false)
+	defer open(false)
+	var s *surf.Surface
+	changed, err := func() (bool, error) {
+		n.opmu.Lock()
+		defer n.opmu.Unlock()
+		before := n.activesNow()
+		if err := n.restoreIn(l, b); err != nil {
+			return false, err
+		}
+		// Ended before the door opens, as a request let in reads the surface's copy, which until then is the state
+		// before; and with the operator's acts held off, so that a set of the surface made since the state was taken
+		// stands.
+		if s = n.surfaceNow(); s != nil {
+			s.Reset()
+		}
+		crashPoint(n.index, "restored")
+		return !maps.Equal(before, n.activesNow()), nil
+	}()
+	if err != nil {
+		return err
+	}
+	open(false)
+	crashPoint(n.index, "reopened")
+	if s != nil {
+		n.suit(s)
+	}
+	if changed {
+		n.judge()
+	}
+	return nil
+}
+
+// restorable checks the snapshot b as restoreIn would take it, with the operator's acts held off, changing nothing. What
+// it passes is checked again as it is taken: the node may change between the two.
+func (n *Node) restorable(l *life, b []byte) error {
+	n.opmu.Lock()
+	defer n.opmu.Unlock()
+	dark, err := n.serves(l)
+	if err != nil {
+		return err
+	}
+	_, err = n.model.stage(l, b, bounded(l, dark), false)
+	return err
+}
+
+// serves is the state held aside at the node's level, unless l is no longer the life the node serves or the node has
+// ended.
+func (n *Node) serves(l *life) (map[string]darkState, error) {
+	n.mu.Lock()
+	gone, ended, dark := n.life != l || l.crashed, n.served != nil && n.served.Err() != nil, n.dark
+	n.mu.Unlock()
+	switch {
+	case ended:
+		return nil, errors.Join(operator.ErrUnavailable, errShutdown)
+	case gone:
+		return nil, errors.Join(operator.ErrUnavailable, errCrashed)
+	}
+	return dark, nil
+}
+
+// restoreIn makes the snapshot b the state of the node's machine and of the controllers of l, unless l is no longer
+// the life the node serves or the node has ended. It requires opmu held.
+func (n *Node) restoreIn(l *life, b []byte) error {
+	dark, err := n.serves(l)
+	if err != nil {
+		return err
+	}
+	crashPoint(n.index, "restoring")
+	dark, err = n.model.install(l, b, bounded(l, dark), false)
 	if err != nil {
 		return err
 	}
@@ -360,7 +447,6 @@ func (n *Node) restore(b []byte) error {
 	n.dark = dark
 	n.mu.Unlock()
 	n.dropPins()
-	n.endSurface()
 	return nil
 }
 
@@ -374,9 +460,49 @@ func (n *Node) dropPins() {
 // nothing. The snapshot names each controller limits bounds, and no other: a controller of l it does not name keeps the
 // state it was made with, and the state of one l does not serve is given back, to be held aside. Where the snapshot
 // moves the node to another level, what a controller held out of step is fitted to the level's rules: its history of
-// rules the level lacks is dropped, and only what it holds in force must fit.
+// rules the level lacks is dropped, and only what it holds in force must fit; of the quantities it saw move, it keeps
+// those the level holds a place apart for.
 func (mo *model) install(l *life, b []byte, limits map[string]bounds, moving bool) (map[string]darkState, error) {
 	off := mo.acOff()
+	st, err := mo.stage(l, b, limits, moving)
+	if err != nil {
+		return nil, err
+	}
+	if err := mo.m.Install(st.img, func() {
+		for id, b := range mo.beliefs {
+			b.Load(st.states[id])
+		}
+	}); err != nil {
+		return nil, err
+	}
+	for _, s := range st.states {
+		mo.raise(s.Top())
+	}
+	for _, s := range st.aside {
+		mo.raise(s.Top())
+	}
+	cs := l.controllers()
+	for i, id := range st.ids {
+		cs[id].Commit(st.prepared[i])
+	}
+	if !off && mo.acOff() {
+		l.hold()(true)
+	}
+	return st.dark, nil
+}
+
+// staged is a snapshot install has read and checked, whole, and would land.
+type staged struct {
+	img      *machine.Image
+	states   map[answerer.ID]*belief.State
+	aside    map[string]*belief.State
+	ids      []string
+	prepared []controller.Prepared
+	dark     map[string]darkState
+}
+
+// stage reads and checks the snapshot b as install would take it, changing nothing.
+func (mo *model) stage(l *life, b []byte, limits map[string]bounds, moving bool) (staged, error) {
 	cs := l.controllers()
 	held := map[string]bool{}
 	for id := range limits {
@@ -386,31 +512,31 @@ func (mo *model) install(l *life, b []byte, limits map[string]bounds, moving boo
 	}
 	m, ds, states, aside, err := readSnapshot(b, limits, mo.beliefs, held)
 	if err != nil {
-		return nil, err
+		return staged{}, err
 	}
 	for id, s := range states {
 		if moving {
 			mo.beliefs[id].Fit(s)
 		}
 		if err := mo.beliefs[id].Check(s); err != nil {
-			return nil, errors.Join(errSnapshot, err)
+			return staged{}, errors.Join(errSnapshot, err)
 		}
 	}
 	for id, s := range aside {
 		if _, served := cs[id]; served {
 			if s.Pending() {
-				return nil, errSnapshot // still to land on a controller the level serves without desync
+				return staged{}, errSnapshot // still to land on a controller the level serves without desync
 			}
 			delete(aside, id)
 		}
 	}
 	img, err := mo.m.Prepare(bytes.NewReader(m))
 	if err != nil {
-		return nil, errors.Join(errSnapshot, err)
+		return staged{}, errors.Join(errSnapshot, err)
 	}
 	for _, e := range mo.b.Entries() {
 		if !img.Holds(machine.Quantity(e.Of)) {
-			return nil, errSnapshot
+			return staged{}, errSnapshot
 		}
 	}
 	var (
@@ -419,37 +545,26 @@ func (mo *model) install(l *life, b []byte, limits map[string]bounds, moving boo
 		dark     = map[string]darkState{}
 	)
 	for _, id := range slices.Sorted(maps.Keys(ds)) {
+		d := ds[id]
+		// A controller's form states no instant of its own: it was saved with the machine. State held aside is stamped
+		// again at each install and never shifted, which holds because no controller that can go dark holds pending time.
+		d.Saved = img.Saved()
+		ds[id] = d
 		sim, ok := cs[id]
 		if !ok {
 			dark[id] = darkState{d: ds[id], lim: limits[id], desync: aside[id]}
 			continue
 		}
+		if moving {
+			ds[id] = sim.Fit(ds[id])
+		}
 		p, err := sim.Prepare(ds[id])
 		if err != nil {
-			return nil, errors.Join(errSnapshot, err)
+			return staged{}, errors.Join(errSnapshot, err)
 		}
 		ids, prepared = append(ids, id), append(prepared, p)
 	}
-	if err := mo.m.Install(img, func() {
-		for id, b := range mo.beliefs {
-			b.Load(states[id])
-		}
-	}); err != nil {
-		return nil, err
-	}
-	for _, s := range states {
-		mo.raise(s.Top())
-	}
-	for _, s := range aside {
-		mo.raise(s.Top())
-	}
-	for i, id := range ids {
-		cs[id].Commit(prepared[i])
-	}
-	if !off && mo.acOff() {
-		l.hold()(true)
-	}
-	return dark, nil
+	return staged{img: img, states: states, aside: aside, ids: ids, prepared: prepared, dark: dark}, nil
 }
 
 // desyncs is the node's controllers' desync, as the operator arms and reads it: at the node's level, each act waiting

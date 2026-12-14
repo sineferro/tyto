@@ -15,7 +15,13 @@ import (
 
 // Durable is a controller's state as a snapshot keeps it: its configuration store, its report entries and its
 // lockdown. Its readiness is not kept: a restored controller is ready, unless its machine has no AC.
+//
+// A restore resumes the state at the controller's now: what is pending (an account's lock and its failure window)
+// keeps what was left of it at Saved, and history (a report entry's instant) keeps its instant, even one after now.
 type Durable struct {
+	// Saved is the instant the state was saved at, on the clock of its instants; zero for state of the restoring
+	// controller's own now.
+	Saved    time.Time
 	Store    []Kept
 	Reports  []Held
 	Lockdown bool
@@ -24,6 +30,8 @@ type Durable struct {
 	Accounts []Created
 	// NextAccount is the id the next account created takes, so no id is given twice.
 	NextAccount int
+	// Moved are the quantities of the places held apart that have moved since they were captured, sorted.
+	Moved []machine.Key
 }
 
 // Created is one account as a snapshot keeps it: its password only as a digest, and its lockout.
@@ -55,10 +63,11 @@ var ErrDurable = errors.New("controller: durable state this controller could not
 
 // Save is the controller's durable state.
 func (s *Sim) Save() Durable {
-	var d Durable
+	d := Durable{Saved: s.clk.Now()}
 	if s.rep != nil {
 		d.Reports = s.rep.Held()
 	}
+	d.Moved = s.apart.held()
 	// The accounts are read first: a request holds the table while it lists an unmodelled write, which takes wmu.
 	d.Accounts, d.NextAccount = s.savedAccounts()
 	s.wmu.Lock()
@@ -82,6 +91,13 @@ func (s *Sim) Restore(d Durable) error {
 	return nil
 }
 
+// Fit is d, saved by a controller of another level, with only the moves this controller can take: a quantity it holds
+// no place apart for has no captured literal to leave, so its move is dropped.
+func (s *Sim) Fit(d Durable) Durable {
+	d.Moved = s.apart.fit(d.Moved)
+	return d
+}
+
 // Prepared is a durable state the controller has checked, and would take. Commit it once: committing makes its parts
 // the live state, which then moves on.
 type Prepared struct {
@@ -90,6 +106,7 @@ type Prepared struct {
 	accounts []*account // nil when the controller holds none
 	next     int
 	lockdown bool
+	moved    []machine.Key
 }
 
 // Prepare checks d as Restore does, changing nothing: a restored controller is ready, so a state refused here
@@ -102,7 +119,11 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	if err != nil {
 		return Prepared{}, err
 	}
-	accounts, next, err := s.restorableAccounts(d.Accounts, d.NextAccount)
+	var since time.Duration
+	if !d.Saved.IsZero() {
+		since = s.clk.Now().Sub(d.Saved)
+	}
+	accounts, next, err := s.restorableAccounts(d.Accounts, d.NextAccount, since)
 	if err != nil {
 		return Prepared{}, err
 	}
@@ -111,7 +132,11 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 			return Prepared{}, err
 		}
 	}
-	return Prepared{reports: slices.Clone(d.Reports), store: store, accounts: accounts, next: next, lockdown: d.Lockdown}, nil
+	if err := s.apart.check(d.Moved); err != nil {
+		return Prepared{}, err
+	}
+	return Prepared{reports: slices.Clone(d.Reports), store: store, accounts: accounts, next: next, lockdown: d.Lockdown,
+		moved: slices.Clone(d.Moved)}, nil
 }
 
 // Commit makes p the controller's durable state. It cannot fail: what Prepare read is fixed once the controller is
@@ -121,6 +146,7 @@ func (s *Sim) Commit(p Prepared) {
 	if s.rep != nil {
 		s.rep.commit(p.reports)
 	}
+	s.apart.commit(p.moved)
 	if p.accounts != nil {
 		s.restoreAccounts(p.accounts, p.next)
 	}

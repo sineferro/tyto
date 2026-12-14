@@ -224,6 +224,19 @@ func TestUpdatePhases(t *testing.T) {
 			t.Errorf("the run ended as %+v, want completed and done", first)
 		}
 	})
+	t.Run("a SimpleUpdate in phases leaves the controller free as it awaits its activation", func(t *testing.T) {
+		cfg := phased()
+		cfg.Fetch = fetching(t, new(atomic.Int32))().Fetch
+		f := flashRigOf(t, cfg)
+		srv := serve(t, true, plain(served(imgGood)))
+		taskOf(t, f.simple(simpleBody(srv.uri("fw.bin"), "HTTPS")))
+		f.after(verifyFor + applyFor)
+		f.applyDone("v2")
+		f.settles(t, controller.RunRunning, controller.PhaseActivate)
+		if b := f.push(pushURI, imgGood); b.Status != 202 {
+			t.Errorf("an update while a SimpleUpdate awaits its activation = %d, want it taken", b.Status)
+		}
+	})
 	t.Run("a phase of no time is passed at the answer", func(t *testing.T) {
 		cfg := phased()
 		cfg.Phases.Verify.For, cfg.Phases.Apply.For = 0, 0

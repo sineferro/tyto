@@ -17,12 +17,17 @@ import (
 // ErrEntry is the error NewReports returns for an entry the controller cannot refresh.
 var ErrEntry = errors.New("controller: a report entry the controller cannot refresh")
 
+// ErrNoReports is the error StopReports returns for a controller that holds no report entry.
+var ErrNoReports = errors.New("controller: no report entry to refresh")
+
 // Entry is one metric report entry: the quantity Of it reports, its report's interval Every, a whole number of
-// seconds, and the Timestamp it was captured with, which fixes its phase.
+// seconds, the Timestamp it was captured with, which fixes its phase, and the value it was captured holding, where its
+// quantity can hold it.
 type Entry struct {
 	ID, Of   string
 	Every    time.Duration
 	Captured time.Time
+	Held     machine.Value
 }
 
 // Reports holds a controller's metric report entries, each refreshed at its phase from the batches of the
@@ -39,6 +44,7 @@ type Reports struct {
 	seq     uint64
 	from    time.Time // no refresh at or before it is taken: the start, the last restart, restore or return of AC
 	paused  time.Time // no refresh before it is taken: the controller boots until then, or is halted
+	stopped bool      // no refresh is taken until a resume, a reboot or a restore
 }
 
 // halted is the instant a halt pauses to, which no clock reaches.
@@ -51,10 +57,11 @@ type entry struct {
 	at    time.Time
 }
 
-// NewReports returns the entries of a controller reading m on clk, which is the controller's, each holding its
-// quantity's present value as of its last refresh. It refuses an entry with no id, an id or quantity holding '@', an
-// id given twice, a quantity that names an entry or that m lacks, and an interval that is not a whole number of
-// seconds.
+// NewReports returns the entries of a controller reading m on clk, which is the controller's, each holding the value
+// it was captured holding as of its capture, as the unit served it until its next refresh, or where it holds none or
+// was captured after clk's now, its quantity's present value as of its last refresh. It refuses an entry with no id,
+// an id or quantity holding '@', an id given twice, a quantity that names an entry or that m lacks, and an interval
+// that is not a whole number of seconds.
 func NewReports(m machine.Machine, clk clock.Clock, entries []Entry) (*Reports, error) {
 	r := &Reports{m: m, clk: clk, entries: map[string]*entry{}, follows: map[machine.Key]bool{},
 		sources: map[machine.Key]machine.Value{}}
@@ -74,6 +81,9 @@ func NewReports(m machine.Machine, clk clock.Clock, entries []Entry) (*Reports, 
 			return nil, ErrEntry
 		}
 		e.val, e.at = v, lastRefresh(clk.Now(), e.Every, e.phase)
+		if e.Held.Validity != "" && !e.Captured.After(clk.Now()) {
+			e.val, e.at = e.Held, e.Captured
+		}
 		r.follows[machine.Quantity(e.Of)] = true
 	}
 	r.follows[machine.UnitPower] = true
@@ -153,15 +163,17 @@ func (r *Reports) lit(was bool, at time.Time) {
 }
 
 // refresh takes, for each entry, its last refresh at or before until, if it is after from and not taken yet, unless
-// the machine has no AC. An entry whose quantity the machine no longer holds holds.
+// the machine has no AC. An entry dated after now, as a restore from a clock that was ahead leaves it, takes the
+// refresh as a set-back clock's. An entry whose quantity the machine no longer holds holds.
 func (r *Reports) refresh(until time.Time) {
-	if r.dark() {
+	if r.dark() || r.stopped {
 		return
 	}
+	now := r.clk.Now()
 	for _, e := range r.entries {
 		at := lastRefresh(until, e.Every, e.phase)
 		v, held := r.sources[machine.Quantity(e.Of)]
-		if held && at.After(r.from) && !at.Before(r.paused) && at.After(e.at) {
+		if held && at.After(r.from) && !at.Before(r.paused) && (at.After(e.at) || e.at.After(now)) {
 			e.val, e.at = v, at
 		}
 	}
@@ -187,16 +199,31 @@ var validities = []machine.Validity{machine.Valid, machine.Unpowered, machine.Ab
 const maxHeldText = 4 << 10
 
 // pause has the entries miss every refresh due before until, as a controller's reboot does, once they have taken
-// those due by now.
+// those due by now. A reboot restarts what stopped the refresh, so it ends a stop.
 func (r *Reports) pause(until time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sync()
-	r.paused = until
+	r.paused, r.stopped = until, false
+}
+
+// stop stops refreshing, or resumes it from the first refresh due after now: the refreshes missed stay missed.
+func (r *Reports) stop(stop bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.entries) == 0 {
+		return ErrNoReports
+	}
+	r.sync()
+	if r.stopped && !stop {
+		r.from = r.clk.Now()
+	}
+	r.stopped = stop
+	return nil
 }
 
 // commit replaces every entry with hs, which prepare took. The entries then refresh from the next refresh due,
-// never from the history the restore replaced. It ends a boot's pause and never a halt.
+// never from the history the restore replaced. It ends a boot's pause and a stop, and never a halt.
 func (r *Reports) commit(hs []Held) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -204,7 +231,7 @@ func (r *Reports) commit(hs []Held) {
 		r.entries[h.ID].val, r.entries[h.ID].at = h.Value, h.At
 	}
 	r.resync(r.m.View())
-	r.from = r.clk.Now()
+	r.from, r.stopped = r.clk.Now(), false
 	if !r.paused.Equal(halted) {
 		r.paused = time.Time{}
 	}
@@ -217,16 +244,15 @@ func (r *Reports) prepare(hs []Held) error {
 	return r.check(hs)
 }
 
-// check takes hs only when it names each entry once, each value one the machine could hold and each instant one of
-// its entry's refreshes, from the one it was captured at to now.
+// check takes hs only when it names each entry once, each value one the machine could hold and each instant its capture
+// or one of its entry's refreshes since: one after now is history kept from a clock that was ahead.
 func (r *Reports) check(hs []Held) error {
-	now := r.clk.Now()
 	seen := map[string]bool{}
 	for _, h := range hs {
 		e, ok := r.entries[h.ID]
 		if !ok || seen[h.ID] || !slices.Contains(validities, h.Value.Validity) || !utf8.ValidString(h.Value.Text) ||
-			len(h.Value.Text) > maxHeldText || h.At.After(now) || h.At.Before(lastRefresh(e.Captured, e.Every, e.phase)) ||
-			!lastRefresh(h.At, e.Every, e.phase).Equal(h.At) {
+			len(h.Value.Text) > maxHeldText || h.At.Before(lastRefresh(e.Captured, e.Every, e.phase)) ||
+			!lastRefresh(h.At, e.Every, e.phase).Equal(h.At) && !h.At.Equal(e.Captured) {
 			return ErrDurable
 		}
 		seen[h.ID] = true

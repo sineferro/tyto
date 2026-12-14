@@ -1,0 +1,16 @@
+apiVersion: tyto/v1
+kind: Family
+baseline: dmtf
+roles:
+  host: /redfish/v1/Systems/1
+  accelerator: /redfish/v1/Systems/1/Processors/Accel1
+  accelchassis: /redfish/v1/Chassis/Accel1
+  card: /redfish/v1/Chassis/1/PCIeDevices/Card1
+  narrowcard: /redfish/v1/Chassis/1/PCIeDevices/Card2
+  thermal: /redfish/v1/Chassis/1/Thermal
+defaults:
+  bodies:
+    invalid:
+      legacy: {value: {reading: "null"}, from: manual}
+  writes:
+    precondition: {value: {status: 412, form: redfish, messageId: PreconditionFailed}, from: manual}

@@ -1,0 +1,21 @@
+# A frozen reading keeps the value it had where it is shown while the model moves on, through a BMC's reset, until it is
+# released.
+apiVersion: tyto/v1
+kind: Scenario
+roles: [thermal]
+with: {signal: accel1.temp0, controller: bmc}
+steps:
+  - operator: {act: clock-advance, body: {by: 1s}}
+  - operator: {act: machine-freeze, body: {signal: "{signal}"}}
+  - {request: {login: admin, method: GET, path: "{thermal}", save: [{name: frozen, at: /Temperatures/0/ReadingCelsius}]}}
+  - operator: {act: clock-advance, body: {by: 10s}}
+  - {request: {login: admin, method: GET, path: "{thermal}", expect: {at: {/Temperatures/0/ReadingCelsius: {same: frozen}}}}}
+  - operator: {act: machine-release, body: {signal: "{signal}"}}
+  - wait: {request: {method: GET, path: "{thermal}"}, expect: {at: {/Temperatures/0/ReadingCelsius: {not: "{$frozen}"}}},
+      polls: 20, every: 1s}
+  - operator: {act: machine-freeze, body: {signal: "{signal}"}}
+  - {request: {login: admin, method: GET, path: "{thermal}", save: [{name: again, at: /Temperatures/0/ReadingCelsius}]}}
+  - operator: {act: controller-reset, body: {controller: "{controller}"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {request: {login: admin, method: GET, path: "{thermal}", expect: {at: {/Temperatures/0/ReadingCelsius: {same: again}}}}}
+  - operator: {act: machine-freeze, body: {signal: nowhere.temp0}, expect: {status: 400}}

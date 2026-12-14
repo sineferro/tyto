@@ -184,7 +184,8 @@ func (fs *Faults) ClearAll() {
 }
 
 // match is the fault that applies to a request of method at p now, if one does: the first added that matches it and
-// whose draw for this match comes up. A draw that does not come up uses none of the fault's count.
+// whose draw for this match comes up. A draw that does not come up uses none of the fault's count; a match a stand-in
+// answers uses its draw, and gives its count back through unapply.
 func (fs *Faults) match(method, p string) (applied, bool) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
@@ -209,6 +210,17 @@ func (fs *Faults) match(method, p string) (applied, bool) {
 		return applied{e.copied().Fault, e.ID}, true
 	}
 	return applied{}, false
+}
+
+// unapply gives back the count a fault applied to a request it did not answer after all.
+func (fs *Faults) unapply(id int) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	for _, e := range fs.set {
+		if e.ID == id && e.Applied > 0 {
+			e.Applied--
+		}
+	}
 }
 
 // applied is a fault applied to one request, and which of the table's it is.
@@ -451,6 +463,7 @@ func (fl *faulting) hold(conn *tls.Conn, id int) error {
 	}
 	fl.fs.holds(id, 1)
 	defer fl.fs.holds(id, -1)
+	connHeld(conn.LocalAddr())
 	_, _ = io.Copy(io.Discard, conn)
 	return errFaulted
 }

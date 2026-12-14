@@ -6,12 +6,14 @@ package node
 
 import (
 	"bytes"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/machines"
 )
 
@@ -114,4 +116,50 @@ func TestHaltBeforeListed(t *testing.T) {
 			t.Errorf("reset once its panic was listed, the relayed controller's report entry is still held at %v", at)
 		}
 	})
+}
+
+// A relayed controller's own crash and reset keep its durable state, as a crash of the node does; where taking that state
+// panics, the reset brings the controller back as composed.
+func TestRelayedResetKeeps(t *testing.T) {
+	for _, c := range []struct {
+		name, at string // at is where taking what the controller hands on panics, if anywhere
+		want     string
+		failures int
+	}{{"kept", "", "2048", 1}, {"torn state", "keeping", "1024", 2}, {"torn writes and log", "handing", "1024", 2}} {
+		t.Run(c.name, func(t *testing.T) {
+			m, dimm := pointedRelay(t)
+			relayed := m.RelayID(t)
+			var armed atomic.Bool
+			faulting(t, func(_ int, unit string) {
+				switch {
+				case unit == relayed && armed.CompareAndSwap(true, false):
+					panic("the relayed controller, mid-request")
+				case c.at != "" && unit == c.at:
+					panic("a controller torn by the crash")
+				}
+			})
+			clk := clock.NewDriven(epoch)
+			r, _ := stoppable(t, modelledCfg(t, m, m.Bundles(t)[0]), clk)
+			if got := r.fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
+				t.Fatalf("PATCH = %d %s", got.Status, got.Body)
+			}
+			armed.Store(true)
+			if got := r.fetch(t, "GET", dimm); got.Status != 503 {
+				t.Fatalf("the request the relayed controller panicked in = %d, want 503", got.Status)
+			}
+			reset := `{"controller":"` + relayed + `"}`
+			if code, body := adminSend(t, r.n, "POST", "/admin/v1/controller/reset", reset); code != 204 {
+				t.Fatalf("reset of the relayed controller = %d %s", code, body)
+			}
+			clk.Advance(2 * bootOf(t, m, m.RelayAnswerer(t)))
+			if got := servedLiteral(t, r, dimm, "/CapacityMiB"); got != c.want {
+				t.Errorf("CapacityMiB is %s after the relayed controller's crash and reset, want %s", got, c.want)
+			}
+			if fs := r.n.Validity().Failures; len(fs) != c.failures || slices.ContainsFunc(fs, func(f operator.Failure) bool {
+				return f.Unit != relayed
+			}) {
+				t.Errorf("failures %+v, want %d, each the relayed controller's", fs, c.failures)
+			}
+		})
+	}
 }

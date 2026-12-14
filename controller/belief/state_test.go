@@ -91,7 +91,7 @@ func TestDesyncState(t *testing.T) {
 			t.Error("the restored count did not make the second attempt the one dropped")
 		}
 	})
-	t.Run("a restore puts back what was held, every instant moved with the clock", func(t *testing.T) {
+	t.Run("a restore puts back what was held, what is pending moved with the clock, history as it was", func(t *testing.T) {
 		a := midway(t)
 		s, err := a.b.Save()
 		if err != nil || s == nil {
@@ -100,12 +100,9 @@ func TestDesyncState(t *testing.T) {
 		refused := `"refused":[{"id":9,"effect":"settings","outcome":"invalid","at":"2026-03-04T05:06:07Z"}]`
 		b := restored(t, []byte(strings.Replace(string(s), `"refused":[]`, refused, 1)))
 		want := a.b.Report()
-		want.Refused = []belief.Refusal{{ID: 9, Effect: "settings", Outcome: "invalid", At: epoch.Add(time.Hour)}}
+		want.Refused = []belief.Refusal{{ID: 9, Effect: "settings", Outcome: "invalid", At: epoch}}
 		for i := range want.Deferred {
 			want.Deferred[i].At = want.Deferred[i].At.Add(time.Hour)
-		}
-		for i := range want.Differs {
-			want.Differs[i].Cause.At = want.Differs[i].Cause.At.Add(time.Hour)
 		}
 		if got := b.b.Report(); !reflect.DeepEqual(got, want) {
 			t.Errorf("restored report %+v, want %+v", got, want)

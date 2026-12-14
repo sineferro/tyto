@@ -508,7 +508,7 @@ func (s *Sim) listed() ([]wire.Header, []byte) {
 	} else {
 		h = untagged(res.Header)
 	}
-	return h, listing(res.Body, t.rules.Collection, s.sessions, ids)
+	return h, listing(res.Body, t.rules.Collection, s.sessions, ids, nil)
 }
 
 // sessionBody is what a session reads as, typed and named as the family's are: never its token.
@@ -525,8 +525,9 @@ func sessionBody(s *session, as profile.Named, collection string) []byte {
 
 // listing is the session collection listing members: the captured collection's own members in their order with
 // the list and its count in place, or the family's, named as collection, where the capture holds none to follow.
-// Neither's tag or next page is kept, since they named another list.
-func listing(captured, family []byte, collection string, members []string) []byte {
+// Neither's tag or next page is kept, since they named another list; tag, where given, is written in the captured
+// tag's place.
+func listing(captured, family []byte, collection string, members []string, tag []byte) []byte {
 	refs := make([]map[string]string, len(members))
 	for i, m := range members {
 		refs[i] = map[string]string{"@odata.id": m}
@@ -566,7 +567,11 @@ func listing(captured, family []byte, collection string, members []string) []byt
 		case "Members@odata.count":
 			put(p.key, []byte(count))
 			counted = true
-		case "@odata.etag", linkName:
+		case "@odata.etag":
+			if tag != nil {
+				put(p.key, tag)
+			}
+		case linkName:
 		default:
 			put(p.key, p.raw)
 		}

@@ -354,7 +354,7 @@ func (s *Sim) accountBody(a *account) []byte {
 }
 
 // listAccounts is the account collection: every account, configured and created, under a tag of its own body,
-// which a client's If-Match on a create names.
+// which a client's If-Match on a create names. The body repeats the tag where the captured one repeats its own.
 func (s *Sim) listAccounts(now time.Time) Answer {
 	s.t.mu.Lock()
 	ids := make([]string, len(s.t.accounts))
@@ -363,10 +363,43 @@ func (s *Sim) listAccounts(now time.Time) Answer {
 	}
 	s.t.mu.Unlock()
 	res, _ := s.src.Captured(s.accts)
-	body := listing(res.Body, []byte(`{}`), s.accts, ids)
-	sum := sha256.Sum256(body)
-	h := append(untagged(res.Header), wire.Header{Name: "ETag", Value: `"` + hex.EncodeToString(sum[:16]) + `"`})
+	body := listing(res.Body, []byte(`{}`), s.accts, ids, nil)
+	captured, _ := header(res.Header, "ETag")
+	tag := s.accountsTag(captured, res.Body, body)
+	if raw, ok := bodyTag(res.Body); ok {
+		if tag != captured {
+			raw, _ = json.Marshal(tag) // a string
+		}
+		body = listing(res.Body, []byte(`{}`), s.accts, ids, raw)
+	}
+	h := append(untagged(res.Header), wire.Header{Name: "ETag", Value: tag})
 	return Answer{Status: http.StatusOK, Header: Dated(h, now), Body: body}
+}
+
+// accountsTag is the tag of body, the account listing served in place of was, captured with the tag captured: by the
+// family's rule where the controller has one, else a digest of its own.
+func (s *Sim) accountsTag(captured string, was, body []byte) string {
+	if s.binding != nil && s.binding.ETag != nil {
+		if tag := s.binding.ETag(s.accts).Tag(captured, was, body); tag != "" {
+			return tag
+		}
+	}
+	sum := sha256.Sum256(body)
+	return `"` + hex.EncodeToString(sum[:16]) + `"`
+}
+
+// bodyTag is the @odata.etag body holds at its top, as written, and whether it holds one.
+func bodyTag(body []byte) ([]byte, bool) {
+	pairs, err := membersOf(body)
+	if err != nil {
+		return nil, false
+	}
+	for _, p := range pairs {
+		if p.key == "@odata.etag" {
+			return p.raw, true
+		}
+	}
+	return nil, false
 }
 
 // accountProps are the properties a create takes; the first three it must set.
@@ -459,9 +492,10 @@ func (s *Sim) savedAccounts() ([]Created, int) {
 }
 
 // restorableAccounts are the accounts cs restore, and the id the next create takes, or ErrDurable for any account
-// this controller could not have saved. A configured account cs leaves out is restored as configured. A controller
-// that does not model writes holds no accounts to restore, and answers nil.
-func (s *Sim) restorableAccounts(cs []Created, next int) ([]*account, int, error) {
+// this controller could not have saved. A configured account cs leaves out is restored as configured. Each lock and
+// failure time moves by since, so that what was left of it carries on. A controller that does not model writes holds
+// no accounts to restore, and answers nil.
+func (s *Sim) restorableAccounts(cs []Created, next int, since time.Duration) ([]*account, int, error) {
 	if s.t == nil || s.w == nil {
 		if len(cs) > 0 || next != 0 {
 			return nil, 0, ErrDurable
@@ -496,8 +530,8 @@ func (s *Sim) restorableAccounts(cs []Created, next int) ([]*account, int, error
 			}
 			seen[c.UserName] = true
 			a := out[i]
-			a.password, a.failures, a.failed, a.lockedTo = secret{d: slices.Clone(c.Digest)}, c.Failures, c.Failed,
-				c.LockedUntil
+			a.password, a.failures, a.failed, a.lockedTo = secret{d: slices.Clone(c.Digest)}, c.Failures,
+				shifted(c.Failed, since), shifted(c.LockedUntil, since)
 			continue
 		}
 		n, err := strconv.Atoi(c.ID)
@@ -508,13 +542,22 @@ func (s *Sim) restorableAccounts(cs []Created, next int) ([]*account, int, error
 			return nil, 0, ErrDurable
 		}
 		out = append(out, &account{id: c.ID, name: c.UserName, role: c.RoleID, enabled: c.Enabled,
-			password: secret{d: slices.Clone(c.Digest)}, failures: c.Failures, failed: c.Failed, lockedTo: c.LockedUntil})
+			password: secret{d: slices.Clone(c.Digest)}, failures: c.Failures, failed: shifted(c.Failed, since),
+			lockedTo: shifted(c.LockedUntil, since)})
 		next = max(next, n+1)
 	}
 	if len(out) > MaxAccounts {
 		return nil, 0, ErrDurable
 	}
 	return out, next, nil
+}
+
+// shifted is t by d, or none where t is none.
+func shifted(t time.Time, d time.Duration) time.Time {
+	if t.IsZero() {
+		return t
+	}
+	return t.Add(d)
 }
 
 // restoreAccounts puts accounts in place. A session lasts only where its account comes back unchanged, so a

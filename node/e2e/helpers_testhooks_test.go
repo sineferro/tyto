@@ -20,6 +20,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const imageL2 = "IMG-ALPHA-STD-L2.bin"
@@ -215,7 +216,7 @@ func supervised(t *testing.T, index int) *node.Node {
 // supervisedConfig is the settings of the node supervised serves.
 func supervisedConfig(t *testing.T, index int) rig {
 	t.Helper()
-	cfg := rootCfg(t, "127.0.0.1:0")
+	cfg := rootCfg(t, testkit.Loopback())
 	cfg.Capture, cfg.Profiles, cfg.Index = sessionStore(t, sessionCapture(300)), withRules(t, nil), index
 	cfg.Accounts = []controller.Account{nodeAdmin}
 	return cfg

@@ -14,6 +14,7 @@ import (
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/testing/local"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // roostOf is a new roost holding the families given, by file name.
@@ -54,7 +55,7 @@ func TestServeRoost(t *testing.T) {
 				t.Setenv("TYTO_ROOST", dir)
 			}
 			addr, _, _ := launched(t, rootDump(t), append([]string{"--replay", "x", "--family", "forbidding",
-				"--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0"}, args...)...)
+				"--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback()}, args...)...)
 			if got := readAs(t, addr, stranger); got != 403 {
 				t.Errorf("%q: a stranger reads %d, want the family's 403", args, got)
 			}
@@ -65,7 +66,7 @@ func TestServeRoost(t *testing.T) {
 		{
 			const image = "IMG-ALPHA-STD-L1.bin"
 			_, admin, _ := launched(t, "", "--replay", nodetest.LevelsDump(t, image), "--roost", roostDir, "--family",
-				"levels", "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0")
+				"levels", "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback())
 			if got := nodetest.StatusBlock(t, nodetest.TCPAdmin(admin))["unvalidated"]; string(got) != "[]" {
 				t.Errorf("%s: unvalidated %s, want none: its line, channel and level are a row of the family's", image, got)
 			}
@@ -79,19 +80,19 @@ func TestServeRoost(t *testing.T) {
 		}
 		{
 			_, admin, _ := launched(t, "", "--replay", nodetest.LevelsDump(t, "IMG-ALPHA-STD-L1.bin"), "--family",
-				profile.DMTF, "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0")
+				profile.DMTF, "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback())
 			want := `{"controller":"bmc","name":"served on family","value":"` + profile.DMTF + `","from":"embedded"}`
 			if got := nodetest.StatusBlock(t, nodetest.TCPAdmin(admin))["source"]; !strings.Contains(string(got), want) {
 				t.Errorf("source %s, want the row naming tyto's own family", got)
 			}
 		}
 		_, other, _ := launched(t, "", "--replay", nodetest.LevelsDump(t, "IMG-ALPHA-STD-L1.bin"), "--roost", roostDir,
-			"--family", profile.DMTF, "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0")
+			"--family", profile.DMTF, "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback())
 		if got := nodetest.StatusBlock(t, nodetest.TCPAdmin(other))["unknown"]; string(got) != "6" {
 			t.Errorf("a family with no marks: %s answers name no controller, want all six", got)
 		}
 		_, admin, _ := launched(t, "", "--replay", nodetest.LevelsDump(t, "IMG-GAMMA-STD-L1.bin"), "--roost", roostDir,
-			"--family", "levels", "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0")
+			"--family", "levels", "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback())
 		got := nodetest.StatusBlock(t, nodetest.TCPAdmin(admin))["unvalidated"]
 		if !strings.Contains(string(got), "levels GAMMA STD L1") {
 			t.Errorf("a line the family does not list: unvalidated %s, want its key", got)
@@ -100,7 +101,7 @@ func TestServeRoost(t *testing.T) {
 	t.Run("without the roost, its family is none tyto has", func(t *testing.T) {
 		t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
 		code, _, stderr := ranServe(t, rootDump(t), "--replay", "x", "--family", "forbidding", "--addr",
-			"127.0.0.1:0", "--admin-addr", "127.0.0.1:0")
+			testkit.Loopback(), "--admin-addr", testkit.Loopback())
 		if code != 2 || stderr != "tyto serve: --family names no family this build has profiles for\n" {
 			t.Errorf("exit %d, stderr %q; want 2 and --family named", code, stderr)
 		}
@@ -126,7 +127,7 @@ func TestServeRoost(t *testing.T) {
 				"--roost is refused: profile: family dmtf.yaml has the name of another family"},
 		} {
 			code, stdout, stderr := ranServe(t, rootDump(t), "--replay", "x", "--roost", c.dir, "--addr",
-				"127.0.0.1:0", "--admin-addr", "127.0.0.1:0")
+				testkit.Loopback(), "--admin-addr", testkit.Loopback())
 			if code != c.code || stdout != "" || stderr != "tyto serve: "+c.said+"\n" || strings.Contains(stderr, "HUNTER2") {
 				t.Errorf("--roost %s: exit %d, stderr %q; want %d and %q", c.dir, code, stderr, c.code, c.said)
 			}

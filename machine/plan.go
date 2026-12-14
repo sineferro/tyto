@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/machine/signal"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -28,8 +27,14 @@ type plan struct {
 	parts   []string            // every component, sorted
 	under   map[string][]string // by computer, the components with no chart that its controllers flash, sorted
 	rules   []rule              // the power constraints, by id
-	holding map[Key]struct{}    // the key of each signal's hold, whose text is the value it is held at
+	holding map[Key]string      // the key of each signal's hold, whose text is the value it is held at, to its signal
+	offsets map[Key]string      // the key of each signal's offset to its signal
+	links   map[string]link     // each part with a link, by id
+	carries map[string][]string // the parts each part carries, sorted
 }
+
+// link is what a part's link trains at: its width seated well, and seated badly.
+type link struct{ width, misseated int }
 
 // rule is a power constraint read: while the part when names is present, or always when it names none, a
 // request ev needs at least least healthy parts of kind.
@@ -65,7 +70,8 @@ func (m *Core) build() bool {
 	}
 	pl := plan{kids: map[string][]string{}, guards: map[string]map[string]guard{}, held: map[Key]struct{}{UnitPower: {}},
 		owner: map[Key]string{UnitPower: Unit}, start: map[Key]Value{}, boots: map[Key]struct{}{},
-		slots: map[Key]string{}, flashes: map[string][]string{}, holding: map[Key]struct{}{}}
+		slots: map[Key]string{}, flashes: map[string][]string{}, holding: map[Key]string{}, offsets: map[Key]string{},
+		links: map[string]link{}, carries: map[string][]string{}}
 	for id, ch := range hw.Statechart {
 		_, comp := hw.Computers[id]
 		_, part := hw.Components[id]
@@ -109,8 +115,28 @@ func (m *Core) build() bool {
 		}
 	}
 	for id, c := range hw.Components {
-		for _, fault := range []string{FaultAbsent, FaultDark, FaultFallback} {
-			pl.held[Faulted(id, fault)] = struct{}{}
+		for _, k := range []Key{Faulted(id, FaultAbsent), Faulted(id, FaultDark), Faulted(id, FaultFallback),
+			Faulted(id, FaultMisseat), Region(id, HealthRegion), Region(id, KeptHealth)} {
+			pl.held[k] = struct{}{}
+		}
+		if c.Board != "" {
+			pl.carries[c.Board] = append(pl.carries[c.Board], id)
+		}
+		for b, n := c.Board, 0; b != ""; b, n = hw.Components[b].Board, n+1 {
+			if b == id || n > len(hw.Components) {
+				return false
+			}
+		}
+		if l, ok := hw.Links[id]; ok {
+			bad := l.Width / 2
+			if l.Misseated != nil {
+				bad = *l.Misseated
+			}
+			if l.Width < 1 || bad < 0 || bad >= l.Width {
+				return false
+			}
+			pl.links[id] = link{width: l.Width, misseated: bad}
+			pl.held[Region(id, LinkSet)], pl.held[Region(id, LinkWidth)] = struct{}{}, struct{}{}
 		}
 		for _, f := range c.Firmware {
 			class := fw.Class(hw, id, f)
@@ -150,6 +176,9 @@ func (m *Core) build() bool {
 		}
 	}
 	for _, k := range pl.kids {
+		slices.Sort(k)
+	}
+	for _, k := range pl.carries {
 		slices.Sort(k)
 	}
 	for id, ch := range hw.Statechart {
@@ -289,6 +318,8 @@ func stateWords(k Key) []string {
 		return PowerStates
 	case k.Name() == BootEnabled:
 		return Enablements
+	case k.Name() == HealthRegion || k.Name() == KeptHealth:
+		return Healths
 	}
 	return nil
 }
@@ -345,14 +376,25 @@ func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
 				return false
 			}
 		}
-		if k.Class() == RegionKey && k.Name() == BootEnabled && !vocabulary(k, v.Text) ||
+		if l, link := m.pl.links[k.Owner()]; link && k.Class() == RegionKey && k.Name() == LinkSet &&
+			!widthText(v.Text, l.width) {
+			return false
+		}
+		if k.Class() == RegionKey && slices.Contains([]string{BootEnabled, HealthRegion, KeptHealth}, k.Name()) &&
+			!vocabulary(k, v.Text) ||
 			k.Class() == RegionKey && k.Name() == OSResponse && v.Text != osText(respond(Host{}, v.Text)) {
 			return false
 		}
 		if class, slot := m.pl.slots[k]; slot && (v.Text == "" || class == fw.None && k.Slot() == Pending) {
 			return false
 		}
-		if _, hold := m.pl.holding[k]; hold && !signal.Number(v.Text) {
+		if id, hold := m.pl.holding[k]; hold && !m.graph.Takes(id, v.Text) {
+			return false
+		}
+		if id, offset := m.pl.offsets[k]; offset && !m.graph.Shifts(id, v.Text) {
+			return false
+		}
+		if k.Class() == FaultKey && k.Name() == FaultAbsent && v.Text != "" && !m.carriedBy(k.Owner(), v.Text) {
 			return false
 		}
 		owner, isPower := m.pl.owner[k]
@@ -365,6 +407,12 @@ func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
 	}
 	for _, k := range m.pl.regions {
 		if _, ok := vals[k]; !ok {
+			return false
+		}
+	}
+	for id := range m.pl.links {
+		get := func(k Key) (Value, bool) { v, ok := vals[k]; return v, ok }
+		if v, ok := vals[Region(id, LinkWidth)]; !ok || v.Text != m.shown(get, id) {
 			return false
 		}
 	}
@@ -499,4 +547,10 @@ func (m *Core) steady(vals map[Key]Value, ends map[string]string, sched []pendin
 		}
 	}
 	return true
+}
+
+// widthText says whether text is a width a link of width lanes can train at: a whole number of lanes, none to all.
+func widthText(text string, width int) bool {
+	n, err := strconv.Atoi(text)
+	return err == nil && n >= 0 && n <= width && strconv.Itoa(n) == text
 }

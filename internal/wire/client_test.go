@@ -27,6 +27,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/tlscert"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 var epoch = time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
@@ -432,7 +433,7 @@ type peer struct {
 
 func newPeer(t *testing.T, tlsConf *tls.Config) *peer {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", testkit.Loopback())
 	if err != nil {
 		t.Fatal(err)
 	}

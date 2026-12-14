@@ -5,18 +5,21 @@ package roostrun
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/scenario"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
@@ -52,7 +55,7 @@ func servedLate(t *testing.T, w *world, name, bundle string, later func() *world
 	if i < 0 {
 		t.Fatalf("no machine %s", name)
 	}
-	l, _, err := w.r.StartOf(&roost.Scenario{Start: &roost.Start{Bundle: bundle}}, name, w.machines[i].o.Platform)
+	l, _, err := w.r.StartOf(&roost.Scenario{Start: &roost.Start{Bundle: bundle}}, name, w.machines[i].platform)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,6 +135,36 @@ func TestEngineOperate(t *testing.T) {
 	})
 }
 
+// Machines run in parallel, each on its own engine: one engine closing must not close the connections another has open
+// to its node, which would break a request just made on one.
+func TestEngineCloseIsItsOwn(t *testing.T) {
+	var conns atomic.Int32
+	srv := testkit.Unstarted(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	running, ending := newEngine(nil, nil, nil, nil), newEngine(nil, nil, nil, nil)
+	t.Cleanup(running.close)
+	for i := range 2 {
+		resp, err := running.admin.Get(srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if i == 0 {
+			ending.close()
+		}
+	}
+	if n := conns.Load(); n != 1 {
+		t.Errorf("two operator requests of one engine, another engine closing between them, made %d connections; want 1", n)
+	}
+}
+
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
@@ -195,7 +228,9 @@ func TestEngineRedirect(t *testing.T) {
 		}
 		http.Redirect(w, r, "/elsewhere", http.StatusFound)
 	}
-	web, admin := httptest.NewTLSServer(http.HandlerFunc(moved)), httptest.NewServer(http.HandlerFunc(moved))
+	web, admin := testkit.Unstarted(t, http.HandlerFunc(moved)), testkit.Unstarted(t, http.HandlerFunc(moved))
+	web.StartTLS()
+	admin.Start()
 	t.Cleanup(web.Close)
 	t.Cleanup(admin.Close)
 	e := newEngine(nil, nil, nil, nil)

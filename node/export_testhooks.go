@@ -5,7 +5,10 @@
 package node
 
 import (
+	"slices"
+
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/machine"
 	surf "github.com/sineferro/tyto/view/life"
 )
@@ -42,4 +45,12 @@ func (n *Node) Lives() int {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.life.number
+}
+
+// Rows are the rows of the binding the node serves now, none for a replay.
+func (n *Node) Rows() []generate.Row {
+	if mo := n.modelNow(); mo != nil {
+		return slices.Clone(mo.b.Rows)
+	}
+	return nil
 }

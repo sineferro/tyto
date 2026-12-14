@@ -1,0 +1,38 @@
+# The riser platform's hardware with none of its fault data: a reseat while the host is on clears a riser that sits
+# badly, as one with the host off does; a condition ends only by the operator or a replace; and no resource keeps a health
+# after its condition ends. Every value is synthetic.
+apiVersion: tyto/v1
+kind: Hardware
+sku: synth-riser-default
+computers:
+  host: {}
+components:
+  riser: {kind: riser}
+  card1: {kind: card, board: riser}
+  card2: {kind: card, board: riser}
+  accel1: {kind: accelerator}
+  fan1: {kind: fan}
+  chassis: {kind: chassis}
+links:
+  card1: {width: 16}
+  card2: {width: 1}
+power:
+  sources: {feed-a: {external: true}}
+  graph: {feed-a: []}
+signals:
+  accel1.temp0: {from: "noise(41.0, 1.5)"}
+  chassis.inlet0: {from: "noise(24.5, 0.5)"}
+  fan1.speed0: {from: "5200"}
+wiring:
+  bmc: {sensors: ["accel*.*", "chassis.*", "fan*.*"], power: host}
+statechart:
+  host:
+    regions: [power, boot-progress]
+    parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, host-reset: propagate,
+      dc-cycle: propagate, ac-cycle: propagate}
+  riser: {parent: host, regions: [power], parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate,
+    power-on: propagate, power-off: propagate, dc-cycle: propagate, ac-cycle: propagate}}
+  accel1: {parent: host, regions: [power], parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate,
+    power-on: propagate, power-off: propagate, dc-cycle: propagate, ac-cycle: propagate}}
+hosts:
+  host: {complete: OSRunning}

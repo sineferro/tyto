@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
@@ -57,6 +58,10 @@ func TestDescribe(t *testing.T) {
 			"m.yaml is refused: " + model + ": " + machine.ErrEvent.Error()},
 		"the refusal's own place": {&admission.Refusal{Kind: admission.KindPlatform, Where: "platforms/p"},
 			"platforms/p is refused: the platform tree does not load"},
+		"an import's refusal, by its cause and place": {admission.Refuse(admission.KindCapture,
+			fmt.Errorf("%s: %w", canary, &importer.Refusal{Cause: importer.ErrLine, Place: "requests.jsonl line 3"})),
+			"m.yaml is refused: " + admission.Refuse(admission.KindCapture, nil).Error() + ": " + importer.ErrLine.Error() +
+				", at requests.jsonl line 3"},
 		"a platform's sentinel": {admission.Refuse(admission.KindPlatform, fmt.Errorf("%s: %w", canary, platform.ErrReference)),
 			"m.yaml is refused: the platform tree does not load: " + platform.ErrReference.Error()},
 	} {

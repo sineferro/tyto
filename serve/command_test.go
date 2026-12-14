@@ -143,8 +143,8 @@ func TestServeCommand(t *testing.T) {
 func serveReplay(t *testing.T, m *machines.M) {
 	dump := m.Capture(t, fixtures.CrawlDir, m.Tree(t))
 	t.Setenv("TYTO_TEST_FAMILY", m.Machine.Family)
-	addr, _, _ := launched(t, dump, "--replay", "x", "--roost", m.Roost, "--addr", "127.0.0.1:0", "--admin-addr",
-		"127.0.0.1:0")
+	addr, _, _ := launched(t, dump, "--replay", "x", "--roost", m.Roost, "--addr", testkit.Loopback(), "--admin-addr",
+		testkit.Loopback())
 
 	plain, err := net.Dial("tcp", addr)
 	if err != nil {
@@ -209,12 +209,13 @@ func serveReplay(t *testing.T, m *machines.M) {
 func TestServeConfig(t *testing.T) {
 	t.Run("a settings file supplies what no flag or variable sets, and a flag overrides it", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "serve.yaml")
-		conf := "replay: " + rootDump(t) + "\naddr: 127.0.0.1:0\nadmin-addr: \"unix:/nonexistent/dir/a.sock\"\n"
+		conf := "replay: " + rootDump(t) + "\naddr: " + testkit.Loopback() + "\nadmin-addr: \"unix:/nonexistent/dir/a.sock\"\n"
 		if err := os.WriteFile(path, []byte(conf), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, admin, _ := launched(t, "", "--config", path, "--admin-addr", "127.0.0.1:0")
-		if !strings.HasPrefix(admin, "127.0.0.1:") {
+		flag := testkit.Loopback()
+		_, admin, _ := launched(t, "", "--config", path, "--admin-addr", flag)
+		if host, _, _ := net.SplitHostPort(flag); !strings.HasPrefix(admin, host+":") {
 			t.Errorf("admin on %s; want the flag's admin address", admin)
 		}
 	})
@@ -229,7 +230,7 @@ func recordedAs(t *testing.T, m *machines.M, family string) string {
 
 func TestServeFamily(t *testing.T) {
 	m := machines.Named(t, "levels")
-	serving := []string{"--replay", "x", "--roost", m.Roost, "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0"}
+	serving := []string{"--replay", "x", "--roost", m.Roost, "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback()}
 	t.Run("the family the capture records serves it when none is named, its profile selected by its image", func(t *testing.T) {
 		t.Setenv("TYTO_TEST_FAMILY", "")
 		_, admin, _ := launched(t, recordedAs(t, m, m.Machine.Family), serving...)
@@ -268,7 +269,7 @@ func TestServeFamily(t *testing.T) {
 func TestServeWarnings(t *testing.T) {
 	accounts := accountsFile(t, replayAccount)
 	t.Run("the importer's warnings are shown in its fixed words once the node is serving", func(t *testing.T) {
-		_, _, warned := launched(t, "", "--replay", rootDump(t), "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0",
+		_, _, warned := launched(t, "", "--replay", rootDump(t), "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback(),
 			"--accounts", accounts)
 		if warned != "tyto serve: importer: the bodies give no platform key\n" {
 			t.Errorf("stderr %q, want the no-key warning alone", warned)
@@ -291,16 +292,16 @@ func TestServeRefusals(t *testing.T) {
 		code  int
 		want  string
 	}{
-		"no --replay": {[]string{"--addr", "127.0.0.1:0"}, true, rootDump(t), 2, "--replay"},
+		"no --replay": {[]string{"--addr", testkit.Loopback()}, true, rootDump(t), 2, "--replay"},
 		"a family with no profiles": {[]string{"--replay", "x", "--family", "nonesuch"}, true, rootDump(t), 2,
 			"--family"},
 		"an argument":     {[]string{"--replay", "x", "extra"}, true, rootDump(t), 2, "unknown or malformed"},
 		"an unknown flag": {[]string{"--replay", "x", "--bogus"}, true, rootDump(t), 2, "unknown or malformed"},
 		"no admin token":  {[]string{"--replay", "x"}, false, rootDump(t), 2, "TYTO_ADMIN_TOKEN"},
-		"an address it cannot use": {[]string{"--replay", "x", "--addr", "127.0.0.1:0", "--admin-addr", "unix:"}, true,
+		"an address it cannot use": {[]string{"--replay", "x", "--addr", testkit.Loopback(), "--admin-addr", "unix:"}, true,
 			rootDump(t), 2, "cannot listen"},
-		"the importer refuses": {[]string{"--replay", "x", "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0"}, true,
-			marked, 4, "UNSANITIZED"},
+		"the importer refuses": {[]string{"--replay", "x", "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback()},
+			true, marked, 4, "UNSANITIZED"},
 		"a malformed accounts file": {[]string{"--replay", "x", "--accounts", malformed}, true, rootDump(t), 2,
 			"--accounts"},
 		"an accounts file it cannot read": {[]string{"--replay", "x", "--accounts", filepath.Join(t.TempDir(), "none")},
@@ -336,7 +337,7 @@ func TestServeRefusals(t *testing.T) {
 		t.Run("an empty --"+c.flag+" from the "+c.from, func(t *testing.T) {
 			t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
 			code, stdout, stderr := ranServe(t, rootDump(t),
-				append([]string{"--replay", "x", "--" + c.other, "127.0.0.1:0"}, sources[c.from](t, c.flag)...)...)
+				append([]string{"--replay", "x", "--" + c.other, testkit.Loopback()}, sources[c.from](t, c.flag)...)...)
 			const want = "tyto serve: --addr and --admin-addr must each name an address\n"
 			if code != 2 || stdout != "" || stderr != want {
 				t.Errorf("exit %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
@@ -346,7 +347,7 @@ func TestServeRefusals(t *testing.T) {
 	t.Run("the shipped command refuses a path that names nothing as a usage error", func(t *testing.T) {
 		t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
 		absent := filepath.Join(t.TempDir(), "absent")
-		code, _, stderr := ranServe(t, "", "--replay", absent, "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0")
+		code, _, stderr := ranServe(t, "", "--replay", absent, "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback())
 		if want := "tyto serve: --replay names nothing readable\n"; code != 2 || stderr != want {
 			t.Errorf("--replay absent: exit %d, stderr %q; want 2 and %q", code, stderr, want)
 		}
@@ -361,8 +362,10 @@ func TestServeRefusals(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(junk, "capture.json"), []byte("not a capture \x1b[31m\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		code, stdout, stderr := ranServe(t, "", "--replay", junk, "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0")
-		const want = "tyto serve: the capture it names is missing or refused: importer: the input is not in its format\n"
+		code, stdout, stderr := ranServe(t, "", "--replay", junk, "--addr", testkit.Loopback(), "--admin-addr",
+			testkit.Loopback())
+		const want = "tyto serve: the capture it names is missing or refused: importer: the input is not in its format: " +
+			"a file is not one the format reads, at capture.json\n"
 		if code != 4 || stdout != "" || stderr != want {
 			t.Errorf("exit %d, stdout %q, stderr %q; want 4 and %q", code, stdout, stderr, want)
 		}
@@ -395,8 +398,8 @@ func TestServeAccounts(t *testing.T) {
 	factory := controller.Account{UserName: "ADMIN", Password: "ADMIN", RoleID: "Administrator"}
 	start := func(t *testing.T, args ...string) (redfish, admin, warned string) {
 		t.Helper()
-		return launched(t, rootDump(t), append([]string{"--replay", "x", "--addr", "127.0.0.1:0",
-			"--admin-addr", "127.0.0.1:0"}, args...)...)
+		return launched(t, rootDump(t), append([]string{"--replay", "x", "--addr", testkit.Loopback(),
+			"--admin-addr", testkit.Loopback()}, args...)...)
 	}
 	settingsFile := func(t *testing.T, accounts string) string {
 		t.Helper()
@@ -437,7 +440,7 @@ func TestServeAccounts(t *testing.T) {
 		t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
 		started := nodeStarts(t)
 		code, stdout, stderr := ranServe(t, rootDump(t), append([]string{"--replay", "x", "--addr",
-			"127.0.0.1:0", "--admin-addr", "127.0.0.1:0"}, args...)...)
+			testkit.Loopback(), "--admin-addr", testkit.Loopback()}, args...)...)
 		if stdout != "" || started != nil && started() != 0 {
 			t.Errorf("a refused serve wrote %q or started a node, want nothing", stdout)
 		}
@@ -545,14 +548,14 @@ func TestServeReplayWrites(t *testing.T) {
 	t.Run("--replay-writes takes refuse or pin, and nothing else", func(t *testing.T) {
 		t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
 		for _, v := range []string{"Pin", "allow"} {
-			code, _, stderr := ranServe(t, rootDump(t), "--replay", "x", "--addr", "127.0.0.1:0", "--admin-addr",
-				"127.0.0.1:0", "--replay-writes", v)
+			code, _, stderr := ranServe(t, rootDump(t), "--replay", "x", "--addr", testkit.Loopback(), "--admin-addr",
+				testkit.Loopback(), "--replay-writes", v)
 			if code != 2 || !strings.Contains(stderr, "--replay-writes") {
 				t.Errorf("--replay-writes %q: exit %d, stderr %q; want 2 naming the flag", v, code, stderr)
 			}
 		}
-		addr, _, _ := launched(t, rootDump(t), "--replay", "x", "--addr", "127.0.0.1:0", "--admin-addr",
-			"127.0.0.1:0", "--replay-writes", "refuse")
+		addr, _, _ := launched(t, rootDump(t), "--replay", "x", "--addr", testkit.Loopback(), "--admin-addr",
+			testkit.Loopback(), "--replay-writes", "refuse")
 		if addr == "" {
 			t.Error("--replay-writes refuse did not serve")
 		}

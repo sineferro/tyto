@@ -510,7 +510,7 @@ func readScenario(data []byte, shared *yamlread.Reader) (*Scenario, error) {
 		return nil, err
 	}
 	var s Scenario
-	if err := yamlread.Decode(doc, &s); err != nil {
+	if err := yamlread.DecodeText(data, &s); err != nil {
 		return nil, err
 	}
 	if err := s.valid(); err != nil {
@@ -525,6 +525,6 @@ func bad(why string) error { return fmt.Errorf("%w: %s", ErrScenario, why) }
 // go. Their files share the directory's limits, and their nodes the roost-wide budget. A roost with no scenarios
 // directory has none; dotfiles are not read.
 func (r *Roost) EachScenario(f func(name string, s *Scenario) error) error {
-	return each(r, scenarios, maxScenarios, maxScenarioFile, maxScenarioTotal, maxScenarioWidth, maxScenarioDep,
-		readScenario, f)
+	return each(r, scenarios, maxScenarios, maxScenarioFile, maxScenarioTotal, maxRoostNodes, maxScenarioWidth,
+		maxScenarioDep, readScenario, f)
 }

@@ -27,6 +27,32 @@ func compiled(t testing.TB, defs map[string]string) *signal.Graph {
 	return g
 }
 
+// sampled is Sample by signal id, as the tests write the signals: live and held by id, and the texts it returns keyed
+// by id, a signal left out absent.
+func sampled(g *signal.Graph, seed uint64, tick int64, live, on func(string) bool, held map[string]string) map[string]string {
+	return sampledAfter(g, seed, tick, live, on, held, nil)
+}
+
+// sampledAfter is sampled with last, by id, the texts the tick before left.
+func sampledAfter(g *signal.Graph, seed uint64, tick int64, live, on func(string) bool, held,
+	last map[string]string) map[string]string {
+	order := g.Order()
+	alive, holds, was := make([]bool, len(order)), map[int]string{}, make([]string, len(order))
+	for i, id := range order {
+		alive[i], was[i] = live(id), last[id]
+		if text, ok := held[id]; ok {
+			holds[i] = text
+		}
+	}
+	out := map[string]string{}
+	for i, text := range g.Sample(seed, tick, alive, on, holds, nil, was) {
+		if text != "" {
+			out[order[i]] = text
+		}
+	}
+	return out
+}
+
 func everything(string) bool { return true }
 
 // dark has every region off; lit every region on.
@@ -55,7 +81,7 @@ func TestCompile(t *testing.T) {
 	t.Run("noise that reaches the edge of the range is taken", func(t *testing.T) {
 		g := compiled(t, map[string]string{"a.x": "noise(-999999999, 0.999999)"})
 		for tick := range int64(20) {
-			v, err := strconv.ParseFloat(g.Tick(1, tick, everything, dark, nil)["a.x"], 64)
+			v, err := strconv.ParseFloat(sampled(g, 1, tick, everything, dark, nil)["a.x"], 64)
 			if err != nil || v < -999999999.999999 {
 				t.Fatalf("tick %d: %v, %v; want a number in range", tick, v, err)
 			}
@@ -101,6 +127,13 @@ func TestCompile(t *testing.T) {
 			"on nested too deep":                      deepOn,
 			"on that could leave the range":           "sum(on(host.power, 999999999, 0), 999999999)",
 			"two noises across on's branches":         "on(host.power, noise(1, 1), noise(2, 1))",
+			"a counter of no rate":                    "counter()",
+			"a counter of two rates":                  "counter(1, 2)",
+			"a counter inside a sum":                  "sum(counter(1), 1)",
+			"a counter inside on":                     "on(host.power, counter(1), 0)",
+			"noise of a counter":                      "noise(counter(1), 1)",
+			"a counter of a counter":                  "counter(counter(1))",
+			"a rate that could leave the range":       "counter(sum(999999999, 999999999))",
 		} {
 			t.Run(name, func(t *testing.T) {
 				defs := map[string]string{"amb": "21", "x.self": def}
@@ -137,16 +170,16 @@ func TestOn(t *testing.T) {
 	t.Run("on takes its first value while the region is on and its second while it is off", func(t *testing.T) {
 		g := compiled(t, map[string]string{"psu1.in": "on(host.power, 300, 40.5)", "gpu1.temp": "noise(47, 2)",
 			"psu1.load": "on( host.power , sum(gpu1.temp, 200), 0 )", "fan1.rpm": "on(node.power, 9000, 0)"})
-		if got := g.Tick(1, 5, everything, lit, nil); got["psu1.in"] != "300.0" || got["fan1.rpm"] != "9000" {
-			t.Errorf("with every region on, Tick = %v; want 300.0 and 9000", got)
+		if got := sampled(g, 1, 5, everything, lit, nil); got["psu1.in"] != "300.0" || got["fan1.rpm"] != "9000" {
+			t.Errorf("with every region on, Sample = %v; want 300.0 and 9000", got)
 		}
 		on := func(r string) bool { return r == "node.power" }
-		got := g.Tick(1, 5, everything, on, nil)
+		got := sampled(g, 1, 5, everything, on, nil)
 		if got["psu1.in"] != "40.5" || got["psu1.load"] != "0" || got["fan1.rpm"] != "9000" {
-			t.Errorf("with the host off, Tick = %v; want 40.5, 0 and 9000", got)
+			t.Errorf("with the host off, Sample = %v; want 40.5, 0 and 9000", got)
 		}
 		temp, _ := strconv.Atoi(got["gpu1.temp"])
-		if lit := g.Tick(1, 5, everything, lit, nil); lit["psu1.load"] != strconv.Itoa(temp+200) {
+		if lit := sampled(g, 1, 5, everything, lit, nil); lit["psu1.load"] != strconv.Itoa(temp+200) {
 			t.Errorf("with the host on the load is %q, want the temperature's draw %d plus 200", lit["psu1.load"], temp)
 		}
 	})
@@ -165,8 +198,8 @@ func TestOn(t *testing.T) {
 	})
 	t.Run("a signal reading one left out is left out whichever branch on takes", func(t *testing.T) {
 		g := compiled(t, map[string]string{"gpu1.temp": "40", "psu1.load": "on(host.power, 0, gpu1.temp)"})
-		if got := g.Tick(1, 5, func(id string) bool { return id != "gpu1.temp" }, lit, nil); len(got) != 0 {
-			t.Errorf("Tick = %v; want both left out", got)
+		if got := sampled(g, 1, 5, func(id string) bool { return id != "gpu1.temp" }, lit, nil); len(got) != 0 {
+			t.Errorf("Sample = %v; want both left out", got)
 		}
 	})
 }
@@ -190,14 +223,14 @@ func TestGated(t *testing.T) {
 	})
 }
 
-func TestTick(t *testing.T) {
+func TestSample(t *testing.T) {
 	t.Run("constants and sums keep the decimals they are written with", func(t *testing.T) {
 		g := compiled(t, map[string]string{"a.x": "40", "a.y": "-3.25", "a.z": "0.50", "a.s": "sum(a.x, a.y, 2.5)",
 			"a.n": "sum(a.y, -0.75)", "a.r": "a.z"})
-		got := g.Tick(1, 100, everything, dark, nil)
+		got := sampled(g, 1, 100, everything, dark, nil)
 		want := map[string]string{"a.x": "40", "a.y": "-3.25", "a.z": "0.50", "a.s": "39.25", "a.n": "-4.00", "a.r": "0.50"}
 		if !maps.Equal(got, want) {
-			t.Errorf("Tick = %v, want %v", got, want)
+			t.Errorf("Sample = %v, want %v", got, want)
 		}
 	})
 	t.Run("noise stays within its amplitude, in steps of its finest decimal, and moves", func(t *testing.T) {
@@ -205,7 +238,7 @@ func TestTick(t *testing.T) {
 		whole, cents := regexp.MustCompile(`^-?[0-9]+$`), regexp.MustCompile(`^-?[0-9]+\.[0-9]{2}$`)
 		temps, outs := map[string]int{}, map[string]int{}
 		for tick := range int64(1000) {
-			v := g.Tick(7, tick, everything, dark, nil)
+			v := sampled(g, 7, tick, everything, dark, nil)
 			temps[v["gpu1.temp"]]++
 			outs[v["psu1.out"]]++
 			n, err := strconv.ParseFloat(v["gpu1.temp"], 64)
@@ -225,7 +258,7 @@ func TestTick(t *testing.T) {
 	t.Run("noise of no amplitude is its level", func(t *testing.T) {
 		g := compiled(t, map[string]string{"a.x": "noise(33.5, 0)"})
 		for tick := range int64(50) {
-			if got := g.Tick(3, tick, everything, dark, nil)["a.x"]; got != "33.5" {
+			if got := sampled(g, 3, tick, everything, dark, nil)["a.x"]; got != "33.5" {
 				t.Fatalf("tick %d: %q, want 33.5", tick, got)
 			}
 		}
@@ -235,12 +268,12 @@ func TestTick(t *testing.T) {
 		g, again := compiled(t, defs), compiled(t, defs)
 		forward := map[int64]map[string]string{}
 		for tick := range int64(40) {
-			forward[tick] = g.Tick(9, tick, everything, dark, nil)
+			forward[tick] = sampled(g, 9, tick, everything, dark, nil)
 		}
 		sameAcross, sameSeed := 0, 0
 		for tick := int64(39); tick >= 0; tick-- {
-			back := again.Tick(9, tick, everything, dark, nil)
-			back2 := again.Tick(9, tick, func(id string) bool { return id == "gpu1.temp" }, dark, nil)
+			back := sampled(again, 9, tick, everything, dark, nil)
+			back2 := sampled(again, 9, tick, func(id string) bool { return id == "gpu1.temp" }, dark, nil)
 			if !maps.Equal(back, forward[tick]) || back2["gpu1.temp"] != back["gpu1.temp"] {
 				t.Fatalf("tick %d evaluated again, backwards or alone, = %v / %v, want %v", tick, back, back2,
 					forward[tick])
@@ -248,7 +281,7 @@ func TestTick(t *testing.T) {
 			if back["gpu1.temp"] == back["gpu2.temp"] {
 				sameAcross++
 			}
-			if g.Tick(10, tick, everything, dark, nil)["gpu1.temp"] == back["gpu1.temp"] {
+			if sampled(g, 10, tick, everything, dark, nil)["gpu1.temp"] == back["gpu1.temp"] {
 				sameSeed++
 			}
 		}
@@ -256,24 +289,139 @@ func TestTick(t *testing.T) {
 			t.Errorf("of 40 ticks, %d drew the same for two quantities and %d the same under two seeds; want draws "+
 				"keyed by quantity and seed", sameAcross, sameSeed)
 		}
-		if a, b := g.Tick(9, 1, everything, dark, nil)["gpu1.temp"], g.Tick(9, 2, everything, dark, nil)["gpu1.temp"]; a == b &&
-			g.Tick(9, 3, everything, dark, nil)["gpu1.temp"] == a {
+		at := func(tick int64) string { return sampled(g, 9, tick, everything, dark, nil)["gpu1.temp"] }
+		if at(1) == at(2) && at(3) == at(1) {
 			t.Error("three ticks drew the same value; want draws keyed by tick")
 		}
 	})
 	t.Run("a signal not live, and every signal reading it, is left out", func(t *testing.T) {
 		g := compiled(t, map[string]string{"gpu1.temp": "noise(47, 2)", "gpu1.margin": "sum(gpu1.temp, -85)",
 			"psu1.out": "12"})
-		got := g.Tick(1, 5, func(id string) bool { return id != "gpu1.temp" }, dark, nil)
+		got := sampled(g, 1, 5, func(id string) bool { return id != "gpu1.temp" }, dark, nil)
 		if _, ok := got["gpu1.temp"]; ok || len(got) != 1 || got["psu1.out"] != "12" {
-			t.Errorf("Tick with gpu1.temp not live = %v; want only psu1.out", got)
+			t.Errorf("Sample with gpu1.temp not live = %v; want only psu1.out", got)
 		}
-		all := g.Tick(1, 5, everything, dark, nil)
+		all := sampled(g, 1, 5, everything, dark, nil)
 		temp, _ := strconv.Atoi(all["gpu1.temp"])
 		if all["gpu1.margin"] != strconv.Itoa(temp-85) {
-			t.Errorf("Tick = %v; want gpu1.margin to read gpu1.temp's draw of the same tick", all)
+			t.Errorf("Sample = %v; want gpu1.margin to read gpu1.temp's draw of the same tick", all)
 		}
 	})
 }
 
 var epochish = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+
+func TestCounter(t *testing.T) {
+	t.Run("a counter adds its rate at each tick to what it last read, from zero where it read nothing", func(t *testing.T) {
+		g := compiled(t, map[string]string{"gpu1.errors": "counter(2.5)", "gpu1.joules": "counter(on(host.power, 300, 20))"})
+		if got := sampledAfter(g, 1, 5, everything, lit, nil, nil); got["gpu1.errors"] != "2.5" || got["gpu1.joules"] != "300" {
+			t.Errorf("first tick = %v; want one tick's rate of each", got)
+		}
+		got := sampledAfter(g, 1, 6, everything, dark, nil, map[string]string{"gpu1.errors": "10.0", "gpu1.joules": "300"})
+		if got["gpu1.errors"] != "12.5" || got["gpu1.joules"] != "320" {
+			t.Errorf("after 10.0 and 300, with the host off = %v; want 12.5 and 320", got)
+		}
+	})
+	t.Run("a counter never falls: a rate below zero adds nothing", func(t *testing.T) {
+		g := compiled(t, map[string]string{"a.c": "counter(on(host.power, 1, -1))"})
+		if got := sampledAfter(g, 1, 5, everything, dark, nil, map[string]string{"a.c": "7"})["a.c"]; got != "7" {
+			t.Errorf("a counter at 7 with a rate of -1 reads %q, want 7", got)
+		}
+	})
+	t.Run("a counter stops at the most it can be written as: a whole count at 2^63-1, a fractional one in its decimals",
+		func(t *testing.T) {
+			g := compiled(t, map[string]string{"a.c": "counter(5)", "a.d": "counter(0.5)"})
+			got := sampledAfter(g, 1, 5, everything, dark, nil,
+				map[string]string{"a.c": "9223372036854775805", "a.d": "999999999.5"})
+			if got["a.c"] != "9223372036854775807" || got["a.d"] != "999999999.9" {
+				t.Errorf("near the top = %v; want 9223372036854775807 and 999999999.9", got)
+			}
+		})
+	t.Run("a whole count past the range of a number counts on; a signal reading it reads nothing", func(t *testing.T) {
+		g := compiled(t, map[string]string{"a.c": "counter(on(host.power, 300, 20))", "a.r": "a.c"})
+		got := sampledAfter(g, 1, 5, everything, lit, nil, map[string]string{"a.c": "64000000000"})
+		if got["a.c"] != "64000000300" || len(got) != 1 {
+			t.Errorf("Sample = %v; want the count alone at 64000000300", got)
+		}
+		if got := sampledAfter(g, 1, 5, everything, lit, nil, map[string]string{"a.c": "999999699"}); got["a.r"] != "999999999" {
+			t.Errorf("Sample = %v; want the reader at the top of the range", got)
+		}
+		if got := sampledAfter(g, 1, 5, everything, lit, nil, map[string]string{"a.c": "999999700"}); len(got) != 1 {
+			t.Errorf("Sample = %v; want the reader to read nothing one past the top", got)
+		}
+	})
+	t.Run("a counter whose start it cannot count from reads it as it is, and counts no further", func(t *testing.T) {
+		g := compiled(t, map[string]string{"a.c": "counter(1)", "a.f": "counter(0.5)", "a.r": "a.c"})
+		for _, start := range []string{"18446744073709551615", "1.5e3", "9223372036854775808"} {
+			got := sampledAfter(g, 1, 5, everything, dark, nil, map[string]string{"a.c": start, "a.f": start})
+			if got["a.c"] != start || got["a.f"] != start {
+				t.Errorf("from %s, Sample = %v; want both at %s", start, got, start)
+			}
+			if _, ok := got["a.r"]; ok {
+				t.Errorf("from %s, the reader reads %q; want nothing", start, got["a.r"])
+			}
+		}
+		got := sampledAfter(g, 1, 5, everything, dark, nil, map[string]string{"a.f": "1234567890"})
+		if got["a.f"] != "1234567890" {
+			t.Errorf("a fractional counter past its range reads %q, want it as it is", got["a.f"])
+		}
+	})
+	t.Run("a counter last read in finer decimals than its rate's counts on in them", func(t *testing.T) {
+		g := compiled(t, map[string]string{"a.c": "counter(1)", "a.d": "counter(0.5)"})
+		got := sampledAfter(g, 1, 5, everything, dark, nil, map[string]string{"a.c": "4.25", "a.d": "999999999.95"})
+		if got["a.c"] != "5.25" || got["a.d"] != "999999999.99" {
+			t.Errorf("Sample = %v; want 5.25, and the top in its own decimals, 999999999.99", got)
+		}
+	})
+	t.Run("a whole rate read finer than whole is rounded as any value is written", func(t *testing.T) {
+		g := compiled(t, map[string]string{"a.in": "1", "a.c": "counter(a.in)"})
+		for in, want := range map[string]string{"1.5": "12", "1.49": "11", "2.5": "13"} {
+			got := sampledAfter(g, 1, 5, everything, dark, map[string]string{"a.in": in}, map[string]string{"a.c": "10"})
+			if got["a.c"] != want {
+				t.Errorf("a rate held at %s added to 10 reads %q, want %s", in, got["a.c"], want)
+			}
+		}
+	})
+	t.Run("a signal reading a counter reads its new count", func(t *testing.T) {
+		g := compiled(t, map[string]string{"a.c": "counter(3)", "a.r": "a.c"})
+		if got := sampledAfter(g, 1, 5, everything, dark, nil, map[string]string{"a.c": "4"}); got["a.r"] != "7" {
+			t.Errorf("Sample = %v; want the reader at the counter's 7", got)
+		}
+	})
+	t.Run("a held counter reads its held text; released, it counts on from what it last read", func(t *testing.T) {
+		g := compiled(t, map[string]string{"a.c": "counter(3)"})
+		last := map[string]string{"a.c": "4"}
+		if got := sampledAfter(g, 1, 5, everything, dark, map[string]string{"a.c": "50"}, last)["a.c"]; got != "50" {
+			t.Errorf("held at 50, the counter reads %q", got)
+		}
+		if got := sampledAfter(g, 1, 6, everything, dark, nil, map[string]string{"a.c": "50"})["a.c"]; got != "53" {
+			t.Errorf("released at 50, the counter reads %q, want 53", got)
+		}
+	})
+	t.Run("a counter not live is left out and reads nothing new", func(t *testing.T) {
+		g := compiled(t, map[string]string{"a.c": "counter(3)"})
+		none := func(string) bool { return false }
+		if got := sampledAfter(g, 1, 5, none, dark, nil, map[string]string{"a.c": "4"}); len(got) != 0 {
+			t.Errorf("Sample = %v; want it left out", got)
+		}
+	})
+	t.Run("a sum over a counter is refused: a count may reach the top of the range", func(t *testing.T) {
+		if _, err := signal.Compile(map[string]string{"a.c": "counter(1)", "a.s": "sum(a.c, 1)"}); !errors.Is(err,
+			signal.ErrDefinition) {
+			t.Errorf("Compile = %v; want refused", err)
+		}
+	})
+	t.Run("Zero is the text a counter resets to, in its decimals; no other signal has one", func(t *testing.T) {
+		g := compiled(t, map[string]string{"a.c": "counter(0.25)", "a.d": "counter(4)", "a.x": "3.5"})
+		for id, want := range map[string]string{"a.c": "0.00", "a.d": "0"} {
+			if got, ok := g.Zero(id); !ok || got != want {
+				t.Errorf("Zero(%s) = %q, %v; want %q", id, got, ok, want)
+			}
+		}
+		for _, id := range []string{"a.x", "a.none"} {
+			if got, ok := g.Zero(id); ok {
+				t.Errorf("Zero(%s) = %q; want none", id, got)
+			}
+		}
+	})
+}

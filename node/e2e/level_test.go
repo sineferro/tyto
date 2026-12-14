@@ -57,7 +57,7 @@ func levelledIn(t *testing.T, dir, platform string, through func(to leveller) le
 	if through != nil {
 		to = through(to)
 	}
-	cfg := rig{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: adminSecret, Seed: []byte("level"),
+	cfg := rig{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret, Seed: []byte("level"),
 		Accounts: []controller.Account{replayAccount}, Level: to}
 	clk := clock.NewDriven(epoch)
 	n, err := node.New(res, cfg.config(), clk)

@@ -184,7 +184,7 @@ func TestStatedKeys(t *testing.T) {
 }
 
 // The report entries a controller refreshes: those whose quantity holds a value and whose Timestamp reads, each on
-// its definition's interval.
+// its definition's interval, holding the value the capture shows where its quantity can hold it.
 func TestEntries(t *testing.T) {
 	bodies := maps.Clone(stateCapture)
 	bodies[report] = `{"@odata.type":"#MetricReport.v1_5_2.MetricReport","MetricValues":[` +
@@ -197,19 +197,76 @@ func TestEntries(t *testing.T) {
 	}
 	a, _ := time.Parse(time.RFC3339, stampA)
 	want := []controller.Entry{
-		{ID: report + "#/MetricValues/0/MetricValue", Of: "gpu1.temp0", Every: time.Second, Captured: a},
-		{ID: timed + "#/MetricValues/0/MetricValue", Of: gpuChass + "#/SerialNumber", Every: 10 * time.Second, Captured: a},
+		{ID: report + "#/MetricValues/0/MetricValue", Of: "gpu1.temp0", Every: time.Second, Captured: a,
+			Held: machine.Value{Text: "38.375000", Validity: machine.Valid}},
+		{ID: timed + "#/MetricValues/0/MetricValue", Of: gpuChass + "#/SerialNumber", Every: 10 * time.Second, Captured: a,
+			Held: machine.Value{Text: "GPU-1", Validity: machine.Valid}},
 	}
 	got := b.Entries()
 	slices.SortFunc(got, func(x, y controller.Entry) int { return strings.Compare(x.ID, y.ID) })
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("entries %+v,\nwant %+v", got, want)
 	}
+	t.Run("an entry captured holding no value its quantity can hold holds none", func(t *testing.T) {
+		bodies := maps.Clone(bodies)
+		bodies[report] = strings.Replace(bodies[report], `"38.375000"`, `"nan"`, 1)
+		b, err := generate.Generate(resources(bodies, nil), []platform.StatedRow{stated(gpuTemp+"#/Reading", "q:gpu1.temp0")},
+			nums)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(b.Entries(), func(e controller.Entry) bool { return e.Of == "gpu1.temp0" })
+		if i < 0 || b.Entries()[i].Held != (machine.Value{}) {
+			t.Errorf("entries %+v, want the temperature's holding no value", b.Entries())
+		}
+	})
+	t.Run("a stated row at an entry's place keeps the value it was captured holding", func(t *testing.T) {
+		b, err := generate.Generate(resources(bodies, nil), []platform.StatedRow{stated(gpuTemp+"#/Reading", "q:gpu1.temp0"),
+			stated(report+"#/MetricValues/0/MetricValue", "q:gpu1.temp0")}, nums)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(b.Entries(), func(e controller.Entry) bool { return e.ID == want[0].ID })
+		if i < 0 || b.Entries()[i] != want[0] {
+			t.Errorf("entries %+v, want %+v among them", b.Entries(), want[0])
+		}
+	})
 	t.Run("an entry's place names its entry and its stamp", func(t *testing.T) {
 		for _, x := range b.Bounds(profile.Profile{})[report] {
 			if x.Pointer == "/MetricValues/0/MetricValue" && (x.Entry != want[0].ID || x.Stamp != "/MetricValues/0/Timestamp") {
 				t.Errorf("%+v, want its entry and stamp", x)
 			}
+		}
+	})
+	t.Run("an entry's place takes its controller's report entry forms, and no other place takes any", func(t *testing.T) {
+		own, relayed := profile.EntryForms{Bools: profile.Digits, Invalid: "nan", Stale: "/S"}, profile.EntryForms{Invalid: "x"}
+		formed := func(f profile.EntryForms) profile.Bodies {
+			return profile.Bodies{Report: profile.Value[profile.EntryForms]{V: f}}
+		}
+		p := profile.Profile{Bodies: formed(own), Relays: map[string]profile.Relay{"relay": {Bodies: formed(relayed)}}}
+		rs := resources(bodies, nil)
+		for i := range rs {
+			rs[i].Controller = map[bool]string{true: "relay", false: "bmc"}[rs[i].Path == report]
+		}
+		b, err := generate.Generate(rs, []platform.StatedRow{stated(gpuTemp+"#/Reading", "q:gpu1.temp0")}, nums)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]bool{}
+		for path, xs := range b.Bounds(p) {
+			for _, x := range xs {
+				want := map[bool]profile.EntryForms{true: own}[x.Entry != ""]
+				if path == report && x.Entry != "" {
+					want = relayed
+				}
+				if x.Forms != want {
+					t.Errorf("%s#%s takes the forms %+v, want %+v", path, x.Pointer, x.Forms, want)
+				}
+				seen[path] = seen[path] || x.Entry != ""
+			}
+		}
+		if !seen[report] || !seen[timed] {
+			t.Fatalf("entries bound in %v, want in both reports", seen)
 		}
 	})
 	t.Run("an interval past what a duration holds is no interval: the entry refreshes every second", func(t *testing.T) {

@@ -33,6 +33,8 @@ type Request struct {
 	Capture          *Capture
 	Family           string // the capture's family where it is not the one the capture records
 	Pin              bool   // a write is stored as a pin, which a modelled node cannot
+	// Machine reads a machine of the roost by name, for a caller that holds machines read already; nil reads its file.
+	Machine func(name string) (*roost.Oracle, error)
 }
 
 // Relay is a controller the node serves behind the exposing one: when it answers, and the profile it answers by.
@@ -161,12 +163,12 @@ func To(r *roost.Roost, req Request) func(bundle string) (*Resolved, error) {
 // LevelOf is how a node of the start req moves to another bundle of its tree: To, serving each bundle's own capture
 // whatever capture of the roost it started on, since a machine's switches are those of the bundle it started at. A start
 // with no tree, or of a capture directory the operator names, has none; one that levels names no family and no pin, which
-// only a capture directory takes.
+// only a capture directory takes, and reads its machines as the start did.
 func LevelOf(r *roost.Roost, req Request) func(bundle string) (*Resolved, error) {
 	if req.Platform == "" || req.Capture != nil && req.Capture.Dir != "" {
 		return nil
 	}
-	return To(r, Request{Platform: req.Platform})
+	return To(r, Request{Platform: req.Platform, Machine: req.Machine})
 }
 
 // entryOf is the index of the capture c names among those a set lists: a nil c names the primary, and a capture that is
@@ -309,7 +311,11 @@ func capture(r *roost.Roost, table profile.Table, c *Capture, req Request, kind 
 	if c.Sanitized != "" {
 		return sanitized(r, c.Sanitized, opts, decl.at)
 	}
-	m, err := r.Machine(c.Machine)
+	read := r.Machine
+	if req.Machine != nil {
+		read = req.Machine
+	}
+	m, err := read(c.Machine)
 	if err != nil {
 		return nil, importer.Report{}, refuse(kind, where, err)
 	}

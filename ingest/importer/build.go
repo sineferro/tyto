@@ -5,8 +5,11 @@ package importer
 import (
 	"bytes"
 	"cmp"
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sineferro/tyto/ingest/answerer"
@@ -24,10 +27,19 @@ const (
 	systems          = redfishRoot + "/Systems/"
 )
 
-// answer is one answered request of the input: a record in memory or a capture directory's line.
+// answer is one answered request of the input: a record in memory, n its index, or a capture directory's line.
 type answer struct {
 	rec *answerer.Record
+	n   int
 	req *capdir.Request
+}
+
+// place is where a refusal of the answer points: its record's index, or its request's seq.
+func (a answer) place() string {
+	if a.rec != nil {
+		return "record index " + strconv.Itoa(a.n)
+	}
+	return "request seq " + strconv.Itoa(a.req.Seq)
 }
 
 func (a answer) url() string {
@@ -94,18 +106,19 @@ type builder struct {
 // target, that no other probe names.
 func (b *builder) probeLines() error {
 	taken := map[int]bool{}
-	for _, p := range b.dir.Probes {
+	for n, p := range b.dir.Probes {
+		at := "probes.jsonl line " + strconv.Itoa(n+1)
 		line := probeLine{id: p.ID, target: p.Target, outcome: p.Outcome}
 		if p.Seq != nil {
 			i, ok := slices.BinarySearchFunc(b.dir.Requests, *p.Seq, func(r capdir.Request, seq int) int {
 				return cmp.Compare(r.Seq, seq)
 			})
 			if !ok || taken[*p.Seq] {
-				return ErrMalformed
+				return placed(ErrProbeSeq, at)
 			}
 			r := &b.dir.Requests[i]
-			if path, _, _ := strings.Cut(r.URL, "?"); r.Phase != capdir.PhaseProbe || path != p.Target {
-				return ErrMalformed
+			if path, _, _ := Split(r.URL); r.Phase != capdir.PhaseProbe || path != p.Target {
+				return placed(ErrProbeLine, at)
 			}
 			taken[*p.Seq] = true
 			if r.Status != 0 {
@@ -225,7 +238,7 @@ func (b *builder) index() (last map[string]answer, queries map[queryKey]answer, 
 		if strings.Contains(u, "#") {
 			continue
 		}
-		if path, query, ok := strings.Cut(u, "?"); ok {
+		if path, query, ok := Split(u); ok {
 			queries[queryKey{path, query}] = a
 		} else {
 			last[u] = a
@@ -350,7 +363,7 @@ func (b *builder) rootLinks(last map[string]answer) (slashed, unslashed map[stri
 	// One past the caps, so that a root passing them shows.
 	doc, err := redfish.Parse(r.Body, most+1, room+1)
 	if err != nil {
-		return nil, nil, ErrMalformed
+		return nil, nil, placed(ErrRoot, a.place())
 	}
 	var held int64
 	for _, l := range doc.Links {
@@ -361,7 +374,7 @@ func (b *builder) rootLinks(last map[string]answer) (slashed, unslashed map[stri
 	}
 	for _, l := range doc.Links {
 		if ref := redfish.ParseRef(l.Raw); l.Pointer != "/@odata.id" {
-			key, _, _ := strings.Cut(ref.Key, "?")
+			key, _, _ := Split(ref.Key)
 			if ref.Slash {
 				slashed[key] = true
 			} else {
@@ -378,11 +391,11 @@ func (b *builder) resource(a answer) (Resource, error) {
 	if r, ok := b.made[a]; ok {
 		return r, nil
 	}
-	path, query, _ := strings.Cut(a.url(), "?")
+	path, query, _ := Split(a.url())
 	r := Resource{Path: path, Query: query, Status: a.status(), Headers: a.headers()}
 	for _, h := range r.Headers {
 		if !wire.Writable(h.Name, h.Value) {
-			return Resource{}, ErrMalformed
+			return Resource{}, placed(ErrHeader, a.place())
 		}
 	}
 	r.Merged = a.merged(r.Headers)
@@ -391,8 +404,10 @@ func (b *builder) resource(a answer) (Resource, error) {
 		r.Body = a.rec.Body
 	case a.req.Body != nil:
 		var err error
-		if r.Body, err = b.dir.Body(*a.req); err != nil {
+		if r.Body, err = b.dir.Body(*a.req); errors.Is(err, capdir.ErrLimit) {
 			return Resource{}, err
+		} else if err != nil {
+			return Resource{}, placed(ErrBodyFile, a.place())
 		}
 	}
 	if a.req != nil {
@@ -401,7 +416,9 @@ func (b *builder) resource(a answer) (Resource, error) {
 		r.Escaped = slices.Clone(a.req.RawHeaders)
 	}
 	var err error
-	if r.Defect, err = b.strict(path, query, r.Body); err != nil {
+	if r.Defect, err = b.strict(path, query, r.Body); errors.Is(err, ErrStrict) {
+		return Resource{}, placed(err, a.place())
+	} else if err != nil {
 		return Resource{}, err
 	}
 	fp := b.rules().Fingerprint
@@ -464,7 +481,11 @@ func strictBody(body []byte, want redfish.Fault, most int) (redfish.Fault, error
 	case !redfish.Refused(body):
 		return "", nil
 	case want == "":
-		return "", ErrMalformed
+		// The fault, where the body has one alone, is the defect a declaration would name.
+		if got, ok := redfish.StrictFault(body, most); ok {
+			return "", fmt.Errorf("%w, the fault %s", ErrStrict, got)
+		}
+		return "", ErrStrict
 	}
 	if got, ok := redfish.StrictFault(body, most); ok && got == want {
 		return want, nil

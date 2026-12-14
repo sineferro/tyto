@@ -83,16 +83,17 @@ func (m *Memo[T]) Get(key string) (T, bool) {
 	return Of(h.v), true
 }
 
-// Put keeps v for key. The caller gives v up: it must not change it after.
-func (m *Memo[T]) Put(key string, v T) {
+// Put keeps v for key, and says whether it did: not when v alone is over the bytes, or key already has a value. A caller
+// whose v was kept gives it up and must not change it after; one whose v was not keeps it.
+func (m *Memo[T]) Put(key string, v T) bool {
 	size := Size(v)
 	if size > m.Bytes {
-		return
+		return false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.held[key]; ok {
-		return
+		return false
 	}
 	if m.held == nil {
 		m.held = map[string]held[T]{}
@@ -103,6 +104,7 @@ func (m *Memo[T]) Put(key string, v T) {
 		m.size -= m.held[m.order[0]].size
 		delete(m.held, m.order[0])
 	}
+	return true
 }
 
 // Size is about the bytes of memory v holds: its own, and those of everything it reaches, a map's at twice its

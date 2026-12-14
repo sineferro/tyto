@@ -138,16 +138,21 @@ func TestParseGates(t *testing.T) {
 			slices.Contains(s, "T-STUB-219") || s[27] != "T-STUB-222" {
 			t.Errorf("STUB = %v, want 28 cases from T-STUB-001 to T-STUB-222 without T-STUB-213 and T-STUB-219", s)
 		}
-		// 001..006, 010..023, 030..037, 040..056, 060..064, 070..081 and 200..272.
-		if c := got["CAP"]; len(c) != 135 || c[0] != "T-CAP-001" || !slices.Contains(c, "T-CAP-077") || c[131] != "T-CAP-269" ||
-			c[134] != "T-CAP-272" {
-			t.Errorf("CAP = %v, want 135 cases from T-CAP-001 to T-CAP-272", c)
+		// 001..006, 010..023, 030..037, 040..056, 060..064, 070..081 and 200..273.
+		if c := got["CAP"]; len(c) != 136 || c[0] != "T-CAP-001" || !slices.Contains(c, "T-CAP-077") || c[131] != "T-CAP-269" ||
+			c[135] != "T-CAP-273" {
+			t.Errorf("CAP = %v, want 136 cases from T-CAP-001 to T-CAP-273", c)
 		}
 		// 001..012, 020..023, 030..036, 040..051, 060..064, 066..067, 208, 210..245 and 247..285.
 		trace := []string{"T-SAN-037", "T-SAN-065", "T-SAN-200", "T-SAN-207"}
 		if s := got["SAN"]; len(s) != 118 || s[0] != "T-SAN-001" || !slices.Contains(s, "T-SAN-022") || s[117] != "T-SAN-285" ||
 			slices.ContainsFunc(trace, func(c string) bool { return slices.Contains(s, c) }) {
 			t.Errorf("SAN = %v, want 118 cases from T-SAN-001 to T-SAN-285 without the trace cases", s)
+		}
+		// 001..029 and 031..046.
+		if r := got["ROOSTKIT"]; len(r) != 45 || r[0] != "T-ROOST-001" || slices.Contains(r, "T-ROOST-030") ||
+			r[44] != "T-ROOST-046" {
+			t.Errorf("ROOSTKIT = %v, want 45 cases from T-ROOST-001 to T-ROOST-046 without T-ROOST-030", r)
 		}
 	})
 	t.Run("the repository's replay gates file parses", func(t *testing.T) {
@@ -174,9 +179,10 @@ func TestParseGates(t *testing.T) {
 		if c := repoSuites(t, "replay.txt")["FAULTS"].Cases; !reflect.DeepEqual(c, carried) {
 			t.Errorf("FAULTS case lines %v, want %v", c, carried)
 		}
-		// T-CAP-082, 001..011, 208 and 216.
-		if s := got["IMPORT"]; len(s) != 14 || s[0] != "T-CAP-082" || s[11] != "T-REPLAY-011" || s[13] != "T-REPLAY-216" {
-			t.Errorf("IMPORT = %v, want 14 cases from T-CAP-082 to T-REPLAY-216", s)
+		// T-CAP-082, 001..011, 208, 216 and 223.
+		if s := got["IMPORT"]; len(s) != 15 || s[0] != "T-CAP-082" || s[11] != "T-REPLAY-011" || s[13] != "T-REPLAY-216" ||
+			s[14] != "T-REPLAY-223" {
+			t.Errorf("IMPORT = %v, want 15 cases from T-CAP-082 to T-REPLAY-223", s)
 		}
 	})
 	t.Run("the repository's model gates files parse", func(t *testing.T) {
@@ -200,7 +206,7 @@ func TestParseGates(t *testing.T) {
 			!slices.Contains(m, "T-MODEL-435") || !slices.Contains(m, "T-MODEL-436") ||
 			!slices.Contains(m, "T-MODEL-447") || !slices.Contains(m, "T-MODEL-455") || !slices.Contains(m, "T-MODEL-456") ||
 			slices.Contains(m, "T-MODEL-457") {
-			t.Errorf("suites %v, want MODEL alone with 274 cases from T-MODEL-001 to T-MODEL-456 without T-MODEL-012", model)
+			t.Errorf("suites %v, want MODEL with 274 cases from T-MODEL-001 to T-MODEL-456 without T-MODEL-012", model)
 		}
 		cases := repoSuites(t, "model.txt")["MODEL"].Cases
 		if len(cases) != 31 || !slices.Equal(cases["T-MODEL-262"], []string{"relay-not-ready", "relay-reset-type"}) ||
@@ -217,6 +223,24 @@ func TestParseGates(t *testing.T) {
 			!slices.Equal(cases["T-MODEL-436"], []string{"surface-load"}) ||
 			!slices.Equal(cases["T-MODEL-456"], []string{"downgrade-blocked"}) {
 			t.Errorf("MODEL case lines %v, want 31 with T-MODEL-262 carried by relay-not-ready and relay-reset-type", cases)
+		}
+	})
+	t.Run("the repository's telemetry gates file parses", func(t *testing.T) {
+		got := repoGates(t, "telemetry.txt")
+		if len(got) != 2 {
+			t.Errorf("suites %v, want TELEM and FAULT", got)
+		}
+		if tl := got["TELEM"]; !slices.Equal(tl, []string{"T-TELEM-001", "T-TELEM-002", "T-TELEM-003", "T-TELEM-004",
+			"T-TELEM-005", "T-TELEM-006", "T-TELEM-007"}) {
+			t.Errorf("TELEM = %v, want T-TELEM-001 to T-TELEM-007", tl)
+		}
+		faults := repoSuites(t, "telemetry.txt")["FAULT"]
+		if !slices.Equal(faults.IDs, []string{"T-FAULT-001", "T-FAULT-004", "T-FAULT-005", "T-FAULT-006", "T-FAULT-002",
+			"T-FAULT-003"}) ||
+			!slices.Equal(faults.Cases["T-FAULT-002"], []string{"fault-absent", "fault-condition", "fault-freeze", "fault-hold",
+				"fault-link", "fault-range"}) || !slices.Equal(faults.Cases["T-FAULT-003"], []string{"fault-misseat"}) {
+			t.Errorf("FAULT = %+v, want T-FAULT-001 and T-FAULT-004 to T-FAULT-006 in Go, and T-FAULT-002 and T-FAULT-003 "+
+				"carried by the fault scenarios", faults)
 		}
 	})
 	t.Run("the suites that run node's cases run its composition tests too", func(t *testing.T) {

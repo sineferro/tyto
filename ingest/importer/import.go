@@ -11,22 +11,32 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
 )
 
-// refusal is the import's refusal that an error from a reader stands for. It returns a sentinel alone, never the
-// reader's error, which can quote the input or name a local path.
+// refusal is the import's refusal that an error from a reader stands for. It returns a sentinel, placed at most in a
+// file of the format and a line of it, never the reader's error, which can quote the input or name a local path.
 func refusal(err error) error {
 	switch {
-	case errors.Is(err, ErrUnsanitized), errors.Is(err, ErrLimit), errors.Is(err, ErrDefect):
+	case errors.Is(err, ErrUnsanitized), errors.Is(err, ErrLimit), errors.Is(err, ErrDefect), errors.Is(err, ErrMalformed):
 		return err
 	case errors.Is(err, capdir.ErrLimit), errors.Is(err, capdir.ErrLong):
 		return ErrLimit
 	case errors.Is(err, capdir.ErrFormat):
 		return ErrVersion
+	}
+	if p, ok := errors.AsType[*capdir.Place](err); ok {
+		switch {
+		case p.Line > 0:
+			return placed(ErrLine, p.File+" line "+strconv.Itoa(p.Line))
+		case errors.Is(p.Err, fs.ErrNotExist):
+			return placed(ErrNoFile, p.File)
+		}
+		return placed(ErrFile, p.File)
 	}
 	return ErrMalformed
 }
@@ -88,7 +98,7 @@ func input(path string) (given, real string, info fs.FileInfo, err error) {
 		info, err = os.Stat(real)
 	}
 	if err != nil {
-		return "", "", nil, ErrMalformed
+		return "", "", nil, placed(ErrNoInput, "")
 	}
 	return given, real, info, nil
 }
@@ -117,7 +127,7 @@ func unmarked(given string, in *os.Root, entries int) error {
 	case errors.Is(err, ErrLimit):
 		return err
 	case err != nil:
-		return ErrMalformed
+		return placed(ErrTree, "")
 	case marked:
 		return ErrUnsanitized
 	}
@@ -195,7 +205,7 @@ func Import(path string, opts Options) (*Store, Report, error) {
 		return nil, Report{}, err
 	}
 	if !info.IsDir() {
-		return nil, Report{}, ErrMalformed
+		return nil, Report{}, placed(ErrNotDir, "")
 	}
 	s, rep, err := importDir(given, real, opts, lim)
 	if err != nil {
@@ -213,7 +223,7 @@ func ImportRoot(root *os.Root, name string, opts Options) (*Store, Report, error
 		return nil, Report{}, err
 	}
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
-		return nil, Report{}, ErrMalformed
+		return nil, Report{}, placed(ErrName, "")
 	}
 	dir, err := openBelow(root, "captures", "sanitized", name)
 	if err != nil {
@@ -229,7 +239,7 @@ func ImportRoot(root *os.Root, name string, opts Options) (*Store, Report, error
 
 // openBelow opens the directory root holds at the path of names, one component at a time, each opened from the last. A
 // component that is absent makes the whole ErrAbsent; one that is a link, or no directory, or that is not the directory
-// that was looked at once it is open, is ErrMalformed.
+// that was looked at once it is open, is ErrPath.
 func openBelow(root *os.Root, names ...string) (*os.Root, error) {
 	cur := root
 	for _, n := range names {
@@ -251,21 +261,21 @@ func openDir(in *os.Root, name string) (*os.Root, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, ErrAbsent
 	case err != nil || !fi.IsDir():
-		return nil, ErrMalformed
+		return nil, placed(ErrPath, "")
 	}
 	dir, err := in.OpenRoot(name)
 	if err != nil {
-		return nil, ErrMalformed
+		return nil, placed(ErrPath, "")
 	}
 	f, err := dir.Open(".")
 	if err != nil {
 		dir.Close()
-		return nil, ErrMalformed
+		return nil, placed(ErrPath, "")
 	}
 	defer f.Close()
 	if now, err := f.Stat(); err != nil || !os.SameFile(fi, now) {
 		dir.Close()
-		return nil, ErrMalformed
+		return nil, placed(ErrPath, "")
 	}
 	return dir, nil
 }
@@ -285,7 +295,7 @@ func ImportRecords(recs []Record, opts Options) (*Store, Report, error) {
 	b := builder{family: opts.Family, families: opts.Families, label: opts.Label, lim: lim, answers: make([]answer, len(own)),
 		defects: opts.Defects}
 	for i := range own {
-		b.answers[i] = answer{rec: &own[i]}
+		b.answers[i] = answer{rec: &own[i], n: i}
 	}
 	if err := heldWithin(lim, b.answers); err != nil {
 		return nil, Report{}, refusal(err)
@@ -333,7 +343,7 @@ func dirBounds(c capdir.Capture, lim Limits) capdir.Bounds {
 func importDir(given, real string, opts Options, lim Limits) (*Store, Report, error) {
 	root, err := os.OpenRoot(real)
 	if err != nil {
-		return nil, Report{}, err
+		return nil, Report{}, placed(ErrNoInput, "")
 	}
 	defer root.Close()
 	return importRoot(given, root, opts, lim)
@@ -398,6 +408,8 @@ func importRoot(given string, root *os.Root, opts Options, lim Limits) (*Store, 
 		s.volatile, s.hasVolatile = d.Volatile, true
 		rep.Read = d.Read()
 		rep.States, rep.Unit = slices.Clone(d.Capture.States), d.Capture.Unit
+		crawl := d.Capture.Limits
+		rep.Crawl = &crawl
 		rep.Moved = d.Capture.HostState.Changed != nil && *d.Capture.HostState.Changed
 	}
 	return s, rep, err

@@ -1,0 +1,393 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package compare
+
+import (
+	"bytes"
+	"cmp"
+	"crypto/sha256"
+	"iter"
+	"math"
+	"slices"
+	"strings"
+
+	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/internal/format/capdir"
+	"github.com/sineferro/tyto/internal/redfish"
+)
+
+// Class is the kind of a difference.
+type Class string
+
+// The classes of difference, in the order a report counts them. Value, Type, Presence and Length are the comparison walk's
+// own, at a JSON pointer of the body.
+const (
+	Missing  Class = "missing"  // the capture holds an answer that another links, and the crawl never read it
+	Extra    Class = "extra"    // the crawl read a path the capture never held, and was answered other than 404
+	Unsteady Class = "unsteady" // a path the capture never held was answered otherwise when read again
+	Status   Class = "status"
+	Header   Class = "header" // at the header's name; at none, the same headers in another order
+	Value    Class = "value"
+	Type     Class = "type"
+	Presence Class = "presence"
+	Length   Class = "length"
+	More     Class = "more" // changes of one body past the most it reports
+	Form     Class = "form" // the bodies' bytes differ where their JSON does not, or one of them is no JSON
+)
+
+// maxChanges is the most changes of one body a difference is reported for; More stands for the rest.
+const maxChanges = 64
+
+// Classes are the classes in the order a report counts them.
+var Classes = []Class{Missing, Extra, Unsteady, Status, Header, Value, Type, Presence, Length, More, Form}
+
+// Difference is one way a served answer is not the captured one: the resource's path, the header's name or the body's
+// JSON pointer where the class has one, and the class.
+type Difference struct {
+	Path, Where string
+	Class       Class
+}
+
+// Read is one answer as a crawl read it: the target, a path and any query as they were sent, the status, the head less its
+// Date, and the body.
+type Read struct {
+	Path   string
+	Status int
+	Head   []string
+	Body   []byte
+}
+
+// Live says what of the answer at path is live state, which no capture keeps, past the Date of every answer and the
+// session collection and its members, which a crawl's own login makes. A nil Live holds no more.
+type Live func(path string) Moving
+
+// Moving is what of one answer moves: the whole of it, or the values of the headers named, each still given as often,
+// and the body's changes that Body says do.
+type Moving struct {
+	Whole bool
+	Heads []string
+	Body  func(redfish.Change) bool
+}
+
+// Served is what moves in a node served for a compare: its accounts are the run's own, never the captured unit's, and a
+// metric report's times are those of its reading, its ETag and length moving with them; the account collection's ETag
+// moves in its body too, where it repeats it. Only a value or a length moves, but for the account list's entries: a
+// live property dropped or of another type still differs.
+func Served(path string) Moving {
+	moved := func(c redfish.Change) bool { return c.Kind == string(Value) || c.Kind == string(Length) }
+	heads := []string{"ETag", "Content-Length"}
+	switch kept := strings.TrimSuffix(path, "/"); {
+	case strings.HasPrefix(kept, accountsAt+"/"):
+		return Moving{Whole: true}
+	case kept == accountsAt:
+		return Moving{Heads: heads, Body: func(c redfish.Change) bool {
+			return strings.HasPrefix(c.Pointer, "/Members/") ||
+				moved(c) && (c.Pointer == "/Members" || c.Pointer == "/Members@odata.count" || c.Pointer == "/@odata.etag")
+		}}
+	case strings.HasPrefix(kept, reportsAt+"/"):
+		return Moving{Heads: heads, Body: func(c redfish.Change) bool {
+			value, ok := strings.CutPrefix(c.Pointer, "/MetricValues/")
+			_, rest, _ := strings.Cut(value, "/")
+			return moved(c) && (c.Pointer == "/Timestamp" || ok && rest == "Timestamp")
+		}}
+	}
+	return Moving{}
+}
+
+// Diff holds reads, a crawl of a node serving s in the order it read them, to s, and returns the differences sorted. An
+// answer s holds at the path read, through an alias or in either slash form, must be read as captured, but for what live
+// says moves. A path s never held must answer 404, the same on every read and on one more, which get makes. An answer s
+// holds that no crawl read is missing where another answer s holds links it, and read by get otherwise, since a crawl
+// has no way to it. A read with a query is held to the answer s holds for that query, never to its path's, and reaches
+// no path.
+func Diff(s *importer.Store, reads iter.Seq2[Read, error], get func(path string) (Read, error), live Live) ([]Difference,
+	error) {
+	moving := func(path string) Moving {
+		switch {
+		case strings.HasPrefix(strings.TrimSuffix(path, "/"), sessionsAt+"/"):
+			return Moving{Whole: true}
+		case live == nil:
+			return Moving{}
+		}
+		return live(path)
+	}
+	failures := map[string]importer.Resource{}
+	for _, f := range s.Failures() {
+		failures[f.Path] = f
+	}
+	var out []Difference
+	reached := map[string]bool{}
+	// A path never held is kept as its first answer's status and digest alone: its body is no capture's, and may be large.
+	absent := map[string]heard{}
+	var order []string
+	for q, err := range reads {
+		if err != nil {
+			return nil, err
+		}
+		path, query, queried := importer.Split(q.Path)
+		var want importer.Resource
+		var ok bool
+		if queried {
+			// A query's answer is held apart from its path's, and reading it is no read of the path: what differs of it is
+			// named by its target.
+			want, ok = s.Query(path, query)
+			want.Path = q.Path
+		} else {
+			want, ok = held(s, failures, q.Path)
+		}
+		if !ok {
+			if moving(path).Whole {
+				continue
+			}
+			first, seen := absent[q.Path]
+			switch {
+			case !seen:
+				absent[q.Path], order = hear(q), append(order, q.Path)
+			case first != hear(q):
+				out = append(out, Difference{Path: q.Path, Class: Unsteady})
+			}
+			continue
+		}
+		at := path
+		if !queried {
+			at = want.Path
+			reached[at] = true
+		}
+		if m := moving(at); strings.TrimSuffix(at, "/") != sessionsAt && !m.Whole {
+			out = append(out, answer(q, want, m)...)
+		}
+	}
+	for _, p := range order {
+		first := absent[p]
+		if first.status != 404 {
+			out = append(out, Difference{Path: p, Class: Extra})
+			continue
+		}
+		again, err := get(p)
+		if err != nil {
+			return nil, err
+		}
+		if hear(again) != first {
+			out = append(out, Difference{Path: p, Class: Unsteady})
+		}
+	}
+	unread, err := unreadOf(s, reached, get, moving)
+	if err != nil {
+		return nil, err
+	}
+	out = slices.Concat(out, unread)
+	slices.SortStableFunc(out, func(a, b Difference) int {
+		return cmp.Or(strings.Compare(a.Path, b.Path), strings.Compare(a.Where, b.Where),
+			slices.Index(Classes, a.Class)-slices.Index(Classes, b.Class))
+	})
+	return slices.Compact(out), nil
+}
+
+// The collections whose members are the node's own: the sessions a crawl's login makes, and the accounts it is served
+// with; and the metric reports, whose times are those of their reading.
+const (
+	sessionsAt = "/redfish/v1/SessionService/Sessions"
+	accountsAt = "/redfish/v1/AccountService/Accounts"
+	reportsAt  = "/redfish/v1/TelemetryService/MetricReports"
+)
+
+// heard is an answer as a status and a digest of its head and body.
+type heard struct {
+	status int
+	sum    [sha256.Size]byte
+}
+
+func hear(r Read) heard {
+	h := sha256.New()
+	for _, line := range r.Head {
+		h.Write([]byte(line))
+		h.Write([]byte{0})
+	}
+	h.Write([]byte{1})
+	h.Write(r.Body)
+	return heard{status: r.Status, sum: [sha256.Size]byte(h.Sum(nil))}
+}
+
+// held is the answer s holds at path, through an alias or in either slash form, as an answer or a failure.
+func held(s *importer.Store, failures map[string]importer.Resource, path string) (importer.Resource, bool) {
+	kept := path
+	if k, aliased := s.Alias(path); aliased {
+		kept = k
+	}
+	for _, p := range []string{kept, strings.TrimSuffix(kept, "/"), kept + "/"} {
+		if r, ok := s.Resource(p); ok {
+			return r, true
+		}
+		if r, ok := failures[p]; ok {
+			return r, true
+		}
+	}
+	return importer.Resource{}, false
+}
+
+// unreadOf is what differs of the answers s holds that no read reached. One that another held body links, or that a
+// crawl seeds, should have been crawled. One that nothing links, such as a failure reached from a log entry the sanitizer
+// dropped, is read by get, by its path.
+func unreadOf(s *importer.Store, reached map[string]bool, get func(string) (Read, error),
+	moving func(string) Moving) ([]Difference, error) {
+	all := append(s.Resources(), s.Failures()...)
+	linked := map[string]bool{}
+	for _, p := range redfish.Seeds {
+		linked[strings.TrimSuffix(p, "/")] = true
+	}
+	for _, res := range all {
+		links, err := redfish.Links(res.Body)
+		if err != nil {
+			continue
+		}
+		for _, l := range links {
+			// A body's own @odata.id is no way in to it, and a link the crawl never follows is no way in at all.
+			if ref := redfish.ParseRef(l.Raw); l.Rule == "" && !ref.External && ref.Key != strings.TrimSuffix(res.Path, "/") {
+				linked[ref.Key] = true
+			}
+		}
+	}
+	var out []Difference
+	for _, res := range all {
+		switch {
+		case reached[res.Path], moving(res.Path).Whole:
+		case linked[strings.TrimSuffix(res.Path, "/")]:
+			out = append(out, Difference{Path: res.Path, Class: Missing})
+		default:
+			a, err := get(res.Path)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, answer(a, res, moving(res.Path))...)
+		}
+	}
+	return out, nil
+}
+
+// answer is what differs of got from the answer want holds, but for what m says moves.
+func answer(got Read, want importer.Resource, m Moving) []Difference {
+	var out []Difference
+	at := func(where string, c Class) { out = append(out, Difference{Path: want.Path, Where: where, Class: c}) }
+	if got.Status != want.Status {
+		at("", Status)
+	}
+	// A moving header is held out of the order and values compared, since a node may give it anew in another place, and
+	// is held only to being given as often.
+	moving := func(name string) int {
+		return slices.IndexFunc(m.Heads, func(h string) bool { return strings.EqualFold(h, name) })
+	}
+	given := make([]int, len(m.Heads))
+	wantHead := make([]string, 0, len(want.Headers))
+	for _, h := range want.Headers {
+		switch i := moving(h.Name); {
+		case strings.EqualFold(h.Name, "Date"):
+		case i >= 0:
+			given[i]++
+		default:
+			wantHead = append(wantHead, h.Name+": "+h.Value)
+		}
+	}
+	var gotHead []string
+	for _, h := range got.Head {
+		name, _, _ := strings.Cut(h, ": ")
+		if i := moving(name); i >= 0 {
+			given[i]--
+		} else {
+			gotHead = append(gotHead, h)
+		}
+	}
+	for i, n := range given {
+		if n != 0 {
+			at(m.Heads[i], Header)
+		}
+	}
+	if !slices.Equal(gotHead, wantHead) {
+		names := headers(gotHead, wantHead)
+		for _, n := range names {
+			at(n, Header)
+		}
+		if len(names) == 0 {
+			at("", Header)
+		}
+	}
+	if bytes.Equal(got.Body, want.Body) {
+		return out
+	}
+	a, aerr := redfish.Walk(want.Body, redfish.DefaultMaxLinks, redfish.DefaultMaxLinkBytes)
+	b, berr := redfish.Walk(got.Body, redfish.DefaultMaxLinks, redfish.DefaultMaxLinkBytes)
+	if aerr != nil || berr != nil {
+		at("", Form)
+		return out
+	}
+	// Every change is found before the live ones are dropped, so that they take no place from the rest; the walk already
+	// bounds how many there can be.
+	changes, _ := redfish.Compare(a, b, math.MaxInt)
+	if len(changes) == 0 {
+		at("", Form)
+	}
+	if m.Body != nil {
+		changes = slices.DeleteFunc(changes, m.Body)
+	}
+	for _, c := range changes[:min(len(changes), maxChanges)] {
+		at(c.Pointer, Class(c.Kind))
+	}
+	if len(changes) > maxChanges {
+		at("", More)
+	}
+	return out
+}
+
+// headers are the names of the headers whose values, in order, differ between two heads, each once, sorted.
+func headers(a, b []string) []string {
+	values := func(head []string) map[string][]string {
+		m := map[string][]string{}
+		for _, h := range head {
+			name, v, _ := strings.Cut(h, ": ")
+			m[name] = append(m[name], v)
+		}
+		return m
+	}
+	va, vb := values(a), values(b)
+	var names []string
+	for n, x := range va {
+		if !slices.Equal(x, vb[n]) {
+			names = append(names, n)
+		}
+	}
+	for n := range vb {
+		if _, ok := va[n]; !ok {
+			names = append(names, n)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// Crawled is the reads of the capture directory d: each GET of its crawl, its login and its host reads that was
+// answered, in order, its body read as it is reached.
+func Crawled(d *capdir.Dir) iter.Seq2[Read, error] {
+	return func(yield func(Read, error) bool) {
+		for _, q := range d.Requests {
+			if !slices.Contains([]capdir.Phase{"crawl", "session", "host"}, q.Phase) || q.Method != "GET" || q.Status == 0 {
+				continue
+			}
+			body := []byte{}
+			if q.Body != nil {
+				var err error
+				if body, err = d.Body(q); err != nil {
+					yield(Read{}, err)
+					return
+				}
+			}
+			r := Read{Path: q.URL, Status: q.Status, Body: body}
+			for _, h := range q.RespHeaders {
+				if !strings.EqualFold(h[0], "Date") {
+					r.Head = append(r.Head, h[0]+": "+h[1])
+				}
+			}
+			if !yield(r, nil) {
+				return
+			}
+		}
+	}
+}

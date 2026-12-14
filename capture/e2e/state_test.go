@@ -252,12 +252,12 @@ func tagAUnit(t *testing.T) {
 			t.Errorf("capture.json records unit %q and states %v, want u3 and psu2-pulled", got.Unit, got.States)
 		}
 	})
-	// The words are each refusal's own: the neither-flag refusal names both flags, so a flag's name alone tells nothing.
+	// The words are each refusal's own: the no-flag refusal names every flag, so a flag's name alone tells nothing.
 	for name, c := range map[string]struct {
 		set   map[string]string
 		words string
 	}{
-		"neither flag":                   {map[string]string{}, "--state or --unit is required"},
+		"no flag":                        {map[string]string{}, "--state, --unit or --family is required"},
 		"a bad unit":                     {map[string]string{"unit": "Bad_Id"}, "--unit is a"},
 		"a unit over 32":                 {map[string]string{"unit": strings.Repeat("a", 33)}, "--unit is a"},
 		"a good unit beside a bad state": {map[string]string{"unit": "u9", "state": "Bad_Id"}, "--state is at"},
@@ -290,6 +290,77 @@ func tagAUnit(t *testing.T) {
 		}
 		if !reflect.DeepEqual(treeOf(t, stopped), was) {
 			t.Error("a refused tag changed the capture")
+		}
+	})
+}
+
+// A family is tagged after the fact, so that a capture that records none, or the wrong one, is read as its unit's: the
+// tag holds it to a family's name alone, since it has no roost to find the family in.
+func TestTagFamily(t *testing.T) {
+	t.Run("T-CAP-273", func(t *testing.T) {
+		withCredentials(t)
+		b := serve(t, nil)
+		out := filepath.Join(t.TempDir(), "out")
+		args := rawArgs(b.Addr(), out, "--family", "dmtf", "--state", "psu2-pulled", "--unit", "u1")
+		if got := command(t, fileArgs(t, args, true)...); got.code != 0 {
+			t.Fatalf("exit %d, want 0 (stderr %q)", got.code, got.stderr)
+		}
+		before, files := captured(t, out), treeOf(t, out)
+		tag := func(set map[string]string) error {
+			set["in"] = out
+			return capture.Tag(set)
+		}
+		t.Run("a family alone replaces the one recorded, and the states, the unit and the rest are as they were",
+			func(t *testing.T) {
+				if err := tag(map[string]string{"family": "Lab.unit_2-a"}); err != nil {
+					t.Fatalf("Tag = %v", err)
+				}
+				got := captured(t, out)
+				if got.Family != "Lab.unit_2-a" {
+					t.Errorf("capture.json records family %q, want Lab.unit_2-a", got.Family)
+				}
+				got.Family = before.Family
+				if !reflect.DeepEqual(got, before) {
+					t.Errorf("capture.json differs beyond its family:\n%+v\nwas\n%+v", got, before)
+				}
+				after := treeOf(t, out)
+				delete(after, "capture.json")
+				delete(files, "capture.json")
+				if !reflect.DeepEqual(after, files) {
+					t.Error("a file of the capture other than capture.json changed")
+				}
+			})
+		t.Run("states and a unit leave the family as it was", func(t *testing.T) {
+			if err := tag(map[string]string{"state": "fan3-failed", "unit": "u2"}); err != nil {
+				t.Fatalf("Tag = %v", err)
+			}
+			if got := captured(t, out); got.Family != "Lab.unit_2-a" || got.Unit != "u2" {
+				t.Errorf("capture.json records family %q and unit %q, want Lab.unit_2-a and u2", got.Family, got.Unit)
+			}
+		})
+		// The longest name a family file may have is taken, so the tag refuses nothing a roost could hold.
+		longest := "f" + strings.Repeat("a", 127)
+		t.Run("the longest family name is taken", func(t *testing.T) {
+			if err := tag(map[string]string{"family": longest}); err != nil {
+				t.Fatalf("Tag = %v", err)
+			}
+			if got := captured(t, out).Family; got != longest {
+				t.Errorf("capture.json records family %q, want the longest name", got)
+			}
+		})
+		for _, bad := range []string{"-lead", ".hidden", "_lead", "a b", "a/b", "../up", "f\xff", longest + "a"} {
+			t.Run("a family that is no family's name is a usage error, and changes nothing: "+bad, func(t *testing.T) {
+				was := treeOf(t, out)
+				err := tag(map[string]string{"family": bad, "state": "psu2-pulled"})
+				if exit.Code(err) != 2 || err == nil || !strings.Contains(err.Error(), "--family is") ||
+					strings.Contains(err.Error(), bad) {
+					t.Errorf("Tag = %v (exit %d), want a usage error that names --family and does not quote it", err,
+						exit.Code(err))
+				}
+				if !reflect.DeepEqual(treeOf(t, out), was) {
+					t.Error("a refused tag changed the capture")
+				}
+			})
 		}
 	})
 }

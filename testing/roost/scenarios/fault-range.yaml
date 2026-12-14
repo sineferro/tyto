@@ -1,0 +1,18 @@
+# A reading offset out of its range shows where the reading is shown, through a BMC's reset, until it is released.
+apiVersion: tyto/v1
+kind: Scenario
+roles: [thermal]
+with: {signal: fan1.speed0, controller: bmc}
+steps:
+  - operator: {act: machine-offset, body: {signal: "{signal}", by: "-4800"}}
+  - operator: {act: clock-advance, body: {by: 1s}}
+  - {request: {login: admin, method: GET, path: "{thermal}", expect: {at: {/Fans/0/Reading: 400}}}}
+  - operator: {act: machine-release, body: {signal: "{signal}"}}
+  - operator: {act: clock-advance, body: {by: 1s}}
+  - {request: {login: admin, method: GET, path: "{thermal}", expect: {at: {/Fans/0/Reading: 5200}}}}
+  - operator: {act: machine-offset, body: {signal: "{signal}", by: "-4800"}}
+  - operator: {act: controller-reset, body: {controller: "{controller}"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {request: {login: admin, method: GET, path: "{thermal}", expect: {at: {/Fans/0/Reading: 400}}}}
+  - operator: {act: machine-offset, body: {signal: "{signal}", by: hot}, expect: {status: 400}}
+  - operator: {act: machine-offset, body: {signal: nowhere.speed0, by: "1"}, expect: {status: 400}}

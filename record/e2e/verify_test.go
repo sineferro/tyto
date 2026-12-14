@@ -167,7 +167,7 @@ func TestVerify(t *testing.T) {
 		t.Run("no intent exits 2 with nothing written or sent", func(t *testing.T) {
 			b, out := serveStub(t, script(), newDriven()), outPath(t)
 			refusedRun(t, b, out, "--upstream", "https://"+b.Addr(), "--label", label, "--out", out, "--insecure-upstream",
-				"--listen", "127.0.0.1:0")
+				"--listen", testkit.Loopback())
 		})
 		t.Run("read-only: the intent in the header, the role its own record, the read the proxy's and stopped at the "+
 			"match; verify lists the PATCH answered 200 and exits 1", func(t *testing.T) {

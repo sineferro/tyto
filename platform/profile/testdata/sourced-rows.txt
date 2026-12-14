@@ -11,7 +11,9 @@ every query answered after | 3s | manual
 expand levels of PortCollection | 1, where the capture's own expands are rebuilt | manual
 expand levels of rly | 1, where the capture's own expands are rebuilt | manual
 forbidden form | 1 Basic | manual
+legacy invalid form | reading null, state s, health s, resource kept | manual
 legacy number form | shortest | manual
+listed invalid form | reading null, state s, health s, resource kept | manual
 listed number form | shortest | manual
 listener connection cap | 1 | manual
 listener socket guard | 3s | manual
@@ -43,7 +45,9 @@ relayed every query answered after | 3s | manual
 relayed every query | 1 s | manual
 relayed expand levels of PortCollection | 1, where the capture's own expands are rebuilt | manual
 relayed expand levels of rly | 1, where the capture's own expands are rebuilt | manual
+relayed legacy invalid form | reading null, state s, health s, resource kept | manual
 relayed legacy number form | shortest | manual
+relayed listed invalid form | reading null, state s, health s, resource kept | manual
 relayed listed number form | shortest | manual
 relayed malformed parameter | 1 s | manual
 relayed message id | s | manual
@@ -55,15 +59,19 @@ relayed only | refused | manual
 relayed page size of PortCollection | 1 | manual
 relayed page size of rly | 1 | manual
 relayed port member not-found form | page | manual
+relayed report entry forms | booleans words, invalid "s", stale mark at s | manual
 relayed report number form | shortest | manual
 relayed rly member not-found form | page | manual
 relayed select | refused | manual
+relayed sensor-reading invalid form | reading null, state s, health s, resource kept | manual
 relayed sensor-reading number form | shortest | manual
 relayed top and skip | refused | manual
 relayed unknown parameter | 1 s | manual
+report entry forms | booleans words, invalid "s", stale mark at s | manual
 report number form | shortest | manual
 rly member not-found form | page | manual
 select | refused | manual
+sensor-reading invalid form | reading null, state s, health s, resource kept | manual
 sensor-reading number form | shortest | manual
 session cap | 1 | manual
 session collection where none is captured | 1 bytes | manual

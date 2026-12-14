@@ -12,13 +12,15 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // unreached is a target, and whether a connection reached it by now: the test then dials it once itself, and the
 // first connection it accepts is that one only if none came before.
 func unreached(t *testing.T) (target string, reached func() bool) {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := net.Listen("tcp", testkit.Loopback())
 	if err != nil {
 		t.Fatal(err)
 	}

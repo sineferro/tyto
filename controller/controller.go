@@ -80,6 +80,9 @@ type Answer struct {
 	Pinned bool     // an operator's pin changed it, or it set one
 	// Unanswered is no answer at all: the controller is down, and the view drops the connection.
 	Unanswered bool
+	// Standin is this controller's not-ready answer in place of a relayed one that is down, booting or shut: nothing
+	// placed on the relayed controller, such as a fault, answers through it.
+	Standin bool
 }
 
 // Resource is one captured answer, served as it was recorded.
@@ -182,6 +185,7 @@ type Sim struct {
 
 	w         *Writes
 	rep       *Reports
+	apart     *apart
 	wmu       sync.Mutex // guards the fields below
 	locked    bool
 	downUntil time.Time // the end of the boot that follows a reset, until when the controller answers nothing
@@ -277,6 +281,9 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	s := &Sim{src: src, captured: captured, errs: errs, m: m, route: set.route, reads: set.reads, binding: set.binding,
 		pins: set.pins, pinWrites: set.pinWrites, w: set.writes, rep: set.reports,
 		priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted, clk: clk}
+	if set.binding != nil {
+		s.apart = newApart(m, set.binding.Apart)
+	}
 	s.accts, s.roles = readLinks(src)
 	s.sessions = SessionCollection(src)
 	s.up = uploadsOf(src)
@@ -407,7 +414,7 @@ func (s *Sim) shut(rl Relayer, snap machine.Instant) Answer {
 		body = errorBody(s.errs, "GeneralError")
 	}
 	return Answer{Status: http.StatusServiceUnavailable, Header: Dated(typed(s.src.Head(), profile.Redfish), snap.Now()),
-		Body: slices.Clone(body)}
+		Body: slices.Clone(body), Standin: rl != nil}
 }
 
 // Answer answers one request as of snap. A read gets what was captured, as the pins make it. A write has no binding
@@ -438,13 +445,14 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 			return a
 		}
 	}
+	gone := s.unlisting(r.Path, snap) == profile.Dropped // not found while its reading cannot be read
 	res, ok := s.src.Captured(r.Path)
 	if res.Defect && r.Method == http.MethodGet {
 		res, ok = s.captured.Captured(r.Path)
 	}
 	var pinned []string           // the pointers of the pins applied to res
 	kept, changed := false, false // whether the store changed res, and whether anything did
-	if ok && r.Method == http.MethodGet && res.Status/100 == 2 {
+	if ok && !gone && r.Method == http.MethodGet && res.Status/100 == 2 {
 		captured := res.Body
 		res, pinned, kept = s.bound(r.Path, res, snap)
 		changed = !bytes.Equal(res.Body, captured)
@@ -453,6 +461,8 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 	switch {
 	case r.Method != http.MethodGet && !writes[r.Method]:
 		a = Answer{Status: http.StatusMethodNotAllowed}
+	case gone:
+		a = s.notFound(r.Path)
 	case !ok && r.Method != http.MethodGet && s.acts(r.Path):
 		a = s.refused(r.Method, Resource{})
 	case !ok && r.Method == http.MethodGet && r.RawQuery != "" && s.reads != nil && !InSessions(r.Path, s.sessions):
@@ -679,10 +689,14 @@ func (s *Sim) Taken(r *Request, status int) {
 }
 
 // Failure is the error answer at status to path, in the error form of the controller that answers path: this one's,
-// or for a path a relay owns, that relayed controller's.
+// or for a path a relay owns, that relayed controller's, which answers it only while the relay is open: else the
+// answer is the Standin a read gets.
 func (s *Sim) Failure(path string, status int) Answer {
 	snap := s.m.View()
 	if rl := s.relayOf(path); rl != nil {
+		if !rl.Open(snap) {
+			return s.shut(rl, snap)
+		}
 		return rl.Failure(path, status, snap)
 	}
 	return Answer{Status: status, Header: Dated(s.errorHead(), snap.Now()), Body: errorBody(s.errs, "GeneralError")}

@@ -75,9 +75,11 @@ var (
 // Node is one node, listening once New returns. Serve must be called to serve it and release its listeners.
 //
 // A node is supervised: a panic in any of its units is recovered at its boundary, listed in its run validity's
-// failures under a crash marker its log names too, and ends the node's life. The node then starts again as after an
-// AC restore: everything its controllers held is lost, and its listeners, certificate, clock, identity, accounts,
-// operator overrides and run validity carry on.
+// failures under a crash marker its log names too, and ends the node's life. A node that models a machine then starts
+// again as after a reset of its controllers, not a loss of their power: each keeps its durable state (its configuration
+// store, lockdown, accounts and metric report entries) and loses its sessions and its request log. A replay starts
+// again as after an AC restore, keeping nothing. Either way the node's listeners, certificate, clock, identity, operator
+// overrides and run validity carry on.
 type Node struct {
 	redfish, admin net.Listener
 	cert           tls.Certificate
@@ -108,7 +110,7 @@ type Node struct {
 	timeout  time.Duration         // the operator's session timeout override; 0 for none
 	model    *model                // nil for a replay
 	opmu     sync.Mutex            // serialises the operator's acts, calls, snapshots and restores, and each restart
-	levelmu  sync.Mutex            // serialises the level moves, which hold opmu only while they take the state over
+	levelmu  sync.Mutex            // serialises the level moves and restores, which hold opmu only to take the state
 	carried  []operator.Unmodelled // the unmodelled writes of the lives before this one
 	unlisted int                   // and those that found no room
 	dropped  int                   // the request-log entries the controllers of the lives before this one gave way
@@ -118,7 +120,8 @@ type Node struct {
 	// seen is the active firmware versions the node last took into account, and held those no capture was taken in, nil
 	// for none; both are set under mu, and under levelmu by a move or a self-levelling.
 	seen, held map[fw.Slot]string
-	// drains says a move waits for the requests under way; levelled is signalled as it begins to and as a move ends.
+	// drains says a move or a restore waits for the requests under way; levelled is signalled as it begins to and as it
+	// ends.
 	drains   bool
 	levelled *sync.Cond
 	served   context.Context // Serve's: a node it has ended moves no more
@@ -692,8 +695,8 @@ func (n *Node) crash(l *life, unit string) {
 	crashPoint(n.index, "ended")
 	l.door.fail()
 	if n.modelNow() != nil {
-		n.log("%s: a panic in its %s; restarting its controllers, as after their reset: the machine carries on", marker,
-			unit)
+		n.log("%s: a panic in its %s; restarting its controllers, as after their reset, with what they keep across one: "+
+			"the machine carries on", marker, unit)
 		return
 	}
 	n.log("%s: a panic in its %s; restarting as after an AC restore", marker, unit)
@@ -724,8 +727,8 @@ func (n *Node) log(format string, a ...any) {
 	}
 }
 
-// relive starts the node's next life: its controllers composed again from the capture, as after an AC restore. A
-// panic composing them is listed, and the node stops.
+// relive starts the node's next life: its controllers composed again from the capture, as after their reset, each
+// taking the durable state the one it replaces held. A panic composing them is listed, and the node stops.
 func (n *Node) relive() (err error) {
 	defer func() {
 		if recover() != nil {
@@ -737,14 +740,43 @@ func (n *Node) relive() (err error) {
 	n.opmu.Lock()
 	defer n.opmu.Unlock()
 	n.mu.Lock()
-	number := n.life.number + 1
+	was := n.life
+	number := was.number + 1
 	n.mu.Unlock()
+	n.mu.Lock()
+	carried, over, dropped := slices.Clone(n.carried), n.unlisted, n.dropped
+	n.mu.Unlock()
+	kept := map[string]controller.Durable{}
+	olds := was.controllers()
+	for _, id := range slices.Sorted(maps.Keys(olds)) {
+		h, ok := n.leave(id, olds[id], n.model != nil)
+		if !ok {
+			continue
+		}
+		carried, over = folded(carried, over, h.unmodelled, h.unlisted)
+		dropped += h.dropped // the new life's controllers start with empty logs
+		if n.model != nil {
+			kept[id] = h.kept
+		}
+	}
 	l, _, _, err := n.compose(n.res, n.tree, n.model, number)
 	if err != nil {
 		return errors.Join(errRestart, err)
 	}
-	carried, over := n.unmodelled()
-	dropped := n.logDropped() + n.logHeld() // the new life's controllers start with empty logs
+	for id, sim := range l.controllers() {
+		d, ok := kept[id]
+		if !ok {
+			continue
+		}
+		// A panic may leave the state torn, and a restart that stopped on it would turn a crash into the node's end.
+		err := keptFault()
+		if err == nil {
+			err = sim.Restore(d)
+		}
+		if err != nil {
+			n.log("%s: its state could not be given back after the restart; it starts as composed", id)
+		}
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.timeout > 0 {
@@ -752,8 +784,8 @@ func (n *Node) relive() (err error) {
 			return errors.Join(errRestart, err)
 		}
 	}
-	if was := n.life.surface; was != nil {
-		was.Stop()
+	if s := n.life.surface; s != nil {
+		s.Stop()
 	}
 	n.life, n.carried, n.unlisted, n.dropped = l.begin(number, n.index), carried, over, dropped
 	n.restarted()
@@ -763,16 +795,32 @@ func (n *Node) relive() (err error) {
 	return nil
 }
 
-// logHeld is how many request-log entries the node's controllers hold now.
-func (n *Node) logHeld() int {
-	n.mu.Lock()
-	l := n.life
-	n.mu.Unlock()
-	held := 0
-	for _, c := range l.controllers() {
-		held += len(c.Log())
+// handed is what a controller being replaced hands on: its durable state, the unmodelled writes it listed and how many
+// found no room, and how many request-log entries go with it, given way or held.
+type handed struct {
+	kept       controller.Durable
+	unmodelled []controller.Unmodelled
+	unlisted   int
+	dropped    int
+}
+
+// leave is what sim, the controller id being replaced, hands on, its durable state only where durable is set; or false
+// where taking it panicked, which is listed. A controller whose life crashed may be torn, and a replacement that starts
+// as composed, its writes and log entries lost, is no reason to end the node.
+func (n *Node) leave(id string, sim *controller.Sim, durable bool) (h handed, ok bool) {
+	defer func() {
+		if recover() != nil {
+			n.log("%s: a panic taking the state of %s; it starts as composed", n.failed(id), id)
+			h, ok = handed{}, false
+		}
+	}()
+	if durable {
+		crashPoint(n.index, "keeping")
+		h.kept = sim.Save()
 	}
-	return held
+	crashPoint(n.index, "handing")
+	h.unmodelled, h.unlisted, h.dropped = sim.Unmodelled(), sim.Unlisted(), sim.Dropped()+len(sim.Log())
+	return h, true
 }
 
 // logDropped is how many request-log entries the node's controllers gave way, across its lives.

@@ -18,12 +18,15 @@ var surface = map[string]map[string]string{
 	machine.PowerRegion:  {"off": "Off", "powering-on": "PoweringOn", "on": "On", "powering-off": "PoweringOff"},
 	machine.BootEnabled:  {"once": "Once", "continuous": "Continuous", "disabled": "Disabled"},
 	machine.BootProgress: {"none": "None"},
+	machine.HealthRegion: {"ok": "OK", "warning": "Warning", "critical": "Critical"},
+	machine.KeptHealth:   {"ok": "OK", "warning": "Warning", "critical": "Critical"},
 }
 
 func TestWordTable(t *testing.T) {
 	t.Run("the table holds every word of the machine's lists, each spelt otherwise on the surface", func(t *testing.T) {
 		for region, words := range map[string][]string{machine.PowerRegion: machine.PowerStates,
-			machine.BootEnabled: machine.Enablements, machine.BootProgress: {machine.BootNone}} {
+			machine.BootEnabled: machine.Enablements, machine.BootProgress: {machine.BootNone},
+			machine.HealthRegion: machine.Healths, machine.KeptHealth: machine.Healths} {
 			if len(surface[region]) != len(words) {
 				t.Errorf("%s: %d words in the machine's list, %d spelt here", region, len(words), len(surface[region]))
 			}

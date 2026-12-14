@@ -37,8 +37,9 @@ type State struct {
 //	 "overlay": [{"key", "text", "validity", "gone", "entry", "cause": {"id", "effect", "outcome", "by", "at"}}],
 //	 "refused": [{"id", "effect", "outcome", "at"}]}
 //
-// after and for are nanoseconds. Each instant is of the node clock; a restore moves each by as much as the clock has
-// moved since the save, as the machine moves what it has scheduled.
+// after and for are nanoseconds. Each instant is of the node clock. A restore moves what is pending, an armed entry's
+// added and a deferred effect's at, by as much as the clock has moved since the save, as the machine moves what it has
+// scheduled; history, a cause's at and a refusal's at, keeps its instant.
 type stateForm struct {
 	Now      time.Time      `json:"now"`
 	Attempts map[string]int `json:"attempts"`
@@ -422,9 +423,9 @@ func (s *State) Top() int {
 	return top
 }
 
-// Load makes s, checked, what the wrapper holds, every instant moved by as much as the clock has moved since s was
-// saved; none holds nothing. It runs on the machine's writer, beside the restore of the machine, and readers see it once
-// the writer shows its step.
+// Load makes s, checked, what the wrapper holds, what is pending moved by as much as the clock has moved since s was
+// saved and history at its instants; none holds nothing. It runs on the machine's writer, beside the restore of the
+// machine, and readers see it once the writer shows its step.
 func (b *Machine) Load(s *State) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -440,12 +441,6 @@ func (b *Machine) Load(s *State) {
 	}
 	for _, d := range h.deferred {
 		d.at = d.at.Add(shift)
-	}
-	for _, r := range h.overlay {
-		r.cause.At = r.cause.At.Add(shift)
-	}
-	for i := range h.refused {
-		h.refused[i].At = h.refused[i].At.Add(shift)
 	}
 	b.held = h
 }

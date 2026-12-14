@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -84,9 +86,10 @@ func TestRoost(t *testing.T) {
 	})
 	t.Run("roost and each subcommand print their help naming tyto once, exit 0", func(t *testing.T) {
 		for usage, args := range map[string][]string{
-			"tyto roost [flags]":             {"roost"},
-			"tyto roost init DIR [flags]":    {"roost", "init", "--help"},
-			"tyto roost check [DIR] [flags]": {"help", "roost", "check"},
+			"tyto roost [flags]":               {"roost"},
+			"tyto roost init DIR [flags]":      {"roost", "init", "--help"},
+			"tyto roost check [DIR] [flags]":   {"help", "roost", "check"},
+			"tyto roost compare [DIR] [flags]": {"roost", "compare", "--help"},
 		} {
 			code, stdout, stderr := ran(args...)
 			if code != 0 || stderr != "" || !strings.Contains(stdout, "Usage:\n  "+usage+"\n") ||
@@ -304,4 +307,189 @@ func TestRoostCheckInternal(t *testing.T) {
 		errs.String() != "tyto roost check: internal error\n" {
 		t.Errorf("exit %d, stdout %q, stderr %q; want 5 and the fixed words", code, out.String(), errs.String())
 	}
+}
+
+// compared is tyto roost compare run on the roost at dir with args after it: the exit, standard output and standard error.
+func compared(t *testing.T, dir string, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	var out, errs bytes.Buffer
+	code = Main(append([]string{"roost", "compare", dir}, args...), &out, &errs)
+	return code, out.String(), errs.String()
+}
+
+// captureSets are the sets of the roost at dir whose files list captures, as <tree>/<controller>/<level>, sorted: read
+// from the files, as the command does not.
+func captureSets(t *testing.T, dir string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "platforms", "*", "controllers", "*", "*.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, f := range files {
+		body, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(body, []byte("\ncaptures:")) {
+			rel, _ := filepath.Rel(filepath.Join(dir, "platforms"), strings.TrimSuffix(f, ".yaml"))
+			out = append(out, strings.Replace(rel, "/controllers/", "/", 1))
+		}
+	}
+	return out
+}
+
+func TestRoostCompare(t *testing.T) {
+	t.Parallel()
+	own := machines.Own(t)
+	t.Run("T-ROOST-028", func(t *testing.T) {
+		t.Parallel()
+		sets := captureSets(t, own)
+		code, stdout, stderr := compared(t, own)
+		var want strings.Builder
+		for _, s := range sets {
+			want.WriteString(s + ": same\n")
+		}
+		if code != 0 || stdout != want.String() || stderr != "" || len(sets) < 18 {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and each of %q the same", code, stdout, stderr, sets)
+		}
+	})
+	// A difference is planted where the model, not the capture, decides the answer, since the capture is what the node
+	// serves and what it is held to alike.
+	t.Run("T-ROOST-029", func(t *testing.T) {
+		t.Parallel()
+		const set = "pair/bmc/L1"
+		dir := machines.Crafted(t, machines.Replace("platforms/pair/bundles/b1.yaml", `relay-controller.fw: "2.0"`,
+			`relay-controller.fw: "HUNTER2"`))
+		code, stdout, stderr := compared(t, dir, "--set", set)
+		const want = "  /redfish/v1/UpdateService/FirmwareInventory/Near_0 value /Version\n"
+		const words = "tyto roost compare: a set serves other than its capture holds\n"
+		if code != 10 || !strings.HasPrefix(stdout, set+": ") || !strings.Contains(stdout, want) || stderr != words {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 10, %q and %q", code, stdout, stderr, want, words)
+		}
+		if strings.Contains(stdout+stderr, "HUNTER2") {
+			t.Errorf("the output shows the planted value: %q %q", stdout, stderr)
+		}
+	})
+	t.Run("T-ROOST-034", func(t *testing.T) {
+		t.Parallel()
+		// A set no bundle selects, which roost check never reads past the layout, still lists captures.
+		body, err := os.ReadFile(filepath.Join(own, "platforms", "stage", "controllers", "bmc", "L1.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := machines.Crafted(t, machines.Write("platforms/stage/controllers/bmc/L2.yaml", string(body)))
+		if sets := captureSets(t, dir); !slices.Contains(sets, "stage/bmc/L2") {
+			t.Fatalf("the crafted roost lists %q", sets)
+		}
+		code, stdout, stderr := compared(t, dir, "--set", "stage/bmc/L2,stage/bmc/L1,stage/bmc/L2")
+		const out = "stage/bmc/L2: not compared: no bundle serves it\nstage/bmc/L1: same\n"
+		const words = "tyto roost compare: a set was not compared\n"
+		if code != 11 || stdout != out || stderr != words {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 11, each set once, %q and %q", code, stdout, stderr, out, words)
+		}
+	})
+	t.Run("T-ROOST-035", func(t *testing.T) {
+		t.Parallel()
+		// Failures a strained BMC answered, more in a row than set off a capture's back-off and health check.
+		var links, failures strings.Builder
+		for i := range 6 {
+			fmt.Fprintf(&links, ", Busy%d: {\"@odata.id\": /redfish/v1/Systems/1/Busy%d}", i, i)
+			fmt.Fprintf(&failures, "  - {path: /redfish/v1/Systems/1/Busy%d, status: 503, form: empty}\n", i)
+		}
+		const oem = `Oem: {Synthetic: {BootOrder: {"@odata.id": /redfish/v1/Systems/1/Oem/Synthetic/BootOrder}`
+		dir := machines.Crafted(t, machines.Replace("machines/boot.yaml", oem, oem+links.String()),
+			machines.Replace("machines/boot.yaml", "\nanswers:\n", "\nfailures:\n"+failures.String()+"answers:\n"))
+		if code, stdout, stderr := compared(t, dir, "--set", "boot/bmc/L1"); code != 0 || stdout != "boot/bmc/L1: same\n" {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and the set the same", code, stdout, stderr)
+		}
+	})
+	t.Run("T-ROOST-036", func(t *testing.T) {
+		t.Parallel()
+		// More log entries than a capture reads by default.
+		const entries = "/redfish/v1/Managers/1/LogServices/Log/Entries/"
+		var members, resources strings.Builder
+		for i := 8; i <= 25; i++ {
+			fmt.Fprintf(&members, "        - %s%d\n", entries, i)
+			fmt.Fprintf(&resources, "  - path: %s%d\n    style: bmc\n    allow: GET\n    build: LogEntry\n    version: v1_22_0\n"+
+				"    body: {Name: Entry, EntryType: Event, Message: \"Entry %d\"}\n", entries, i, i)
+		}
+		last := "        - " + entries + "7\n"
+		first := "  - path: " + entries + "1\n"
+		dir := machines.Crafted(t, machines.Replace("machines/relay.yaml", last, last+members.String()),
+			machines.Replace("machines/relay.yaml", first, resources.String()+first))
+		if code, stdout, stderr := compared(t, dir, "--set", "relay/bmc/L1"); code != 0 || stdout != "relay/bmc/L1: same\n" {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and the set the same", code, stdout, stderr)
+		}
+	})
+	t.Run("T-ROOST-037", func(t *testing.T) {
+		t.Parallel()
+		dir := filepath.Join(t.TempDir(), "r")
+		if code := Main([]string{"roost", "init", dir}, io.Discard, io.Discard); code != 0 {
+			t.Fatalf("roost init: exit %d", code)
+		}
+		const words = "tyto roost compare: the roost has no set that lists captures, so there is nothing to compare\n"
+		if code, stdout, stderr := compared(t, dir); code != 2 || stdout != "" || stderr != words {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, words)
+		}
+	})
+	t.Run("T-ROOST-038", func(t *testing.T) {
+		t.Parallel()
+		// Bundles that serve the set otherwise, one listed before the first at the levels its primary shows and one after.
+		b1, err := os.ReadFile(filepath.Join(own, "platforms", "pair", "bundles", "b1.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := strings.Replace(string(b1), `relay-controller.fw: "2.0"`, `relay-controller.fw: "9.9"`, 1)
+		dir := machines.Crafted(t,
+			machines.Replace("platforms/pair/topology.yaml", "far: {exposed: [], levels: [L1]}",
+				"far: {exposed: [], levels: [L1, L2]}"),
+			machines.Write("platforms/pair/controllers/far/L2.yaml",
+				"apiVersion: tyto/v1\nkind: ControllerSet\ntemplatesFrom: far/L1\n"),
+			machines.Write("platforms/pair/bundles/a0.yaml", strings.Replace(other, "far: L1}", "far: L2}", 1)),
+			machines.Write("platforms/pair/bundles/b3.yaml", other))
+		if code, stdout, stderr := compared(t, dir, "--set", "pair/bmc/L1"); code != 0 || stdout != "pair/bmc/L1: same\n" {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and the set served at the first bundle at its levels the same",
+				code, stdout, stderr)
+		}
+	})
+	t.Run("T-ROOST-031", func(t *testing.T) {
+		t.Parallel()
+		for _, set := range []string{"HUNTER2/bmc/L1", "stage/bmc/L1,", "stage/bmc", "platforms/stage/controllers/bmc/L1.yaml"} {
+			code, stdout, stderr := compared(t, own, "--set", set)
+			if code != 2 || stdout != "" || !strings.HasPrefix(stderr, "tyto roost compare: --set names ") ||
+				strings.Contains(stderr, "HUNTER2") {
+				t.Errorf("--set %q: exit %d, stdout %q, stderr %q; want 2 and a refusal of --set", set, code, stdout, stderr)
+			}
+		}
+	})
+	t.Run("T-ROOST-032", func(t *testing.T) {
+		t.Parallel()
+		// An act the operator API lacks is refused by roost check alone: the roost loads, and the set would serve.
+		dir := machines.Crafted(t, machines.Replace("scenarios/client-ac-scheduled.yaml",
+			"operator: {act: clock-advance, body: {by: 2m}}", "operator: {act: clock-rewind, body: {by: 2m}}"))
+		const want = "tyto roost compare: scenarios/client-ac-scheduled.yaml step 2 is refused: names an act the operator " +
+			"API does not have, a body it refuses, or a status it does not answer\n"
+		if code, stdout, stderr := compared(t, dir, "--set", "stage/bmc/L1"); code != 4 || stdout != "" || stderr != want {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 4, nothing served and %q", code, stdout, stderr, want)
+		}
+	})
+	t.Run("T-ROOST-033", func(t *testing.T) {
+		t.Parallel()
+		dir := machines.Crafted(t, machines.Replace("platforms/stage/controllers/bmc/L1.yaml", "captures: [{machine: stage}]",
+			"captures: [{sanitized: gone-1, unit: u1}, {machine: stage}]"))
+		code, stdout, stderr := compared(t, dir, "--set", "stage/bmc/L1,pair/bmc/L1")
+		const out = "stage/bmc/L1: not compared: its capture is not in this checkout\npair/bmc/L1: same\n"
+		const words = "tyto roost compare: a set was not compared\n"
+		if code != 11 || stdout != out || stderr != words {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 11, %q and %q", code, stdout, stderr, out, words)
+		}
+		// A set that differs outranks one not compared.
+		dir = machines.Crafted(t, machines.Replace("platforms/stage/controllers/bmc/L1.yaml", "captures: [{machine: stage}]",
+			"captures: [{sanitized: gone-1, unit: u1}, {machine: stage}]"), machines.Replace("platforms/pair/bundles/b1.yaml",
+			`relay-controller.fw: "2.0"`, `relay-controller.fw: "HUNTER2"`))
+		if code, _, _ := compared(t, dir, "--set", "stage/bmc/L1,pair/bmc/L1"); code != 10 {
+			t.Errorf("a set not compared beside one that differs: exit %d, want 10", code)
+		}
+	})
 }

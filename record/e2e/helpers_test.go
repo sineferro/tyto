@@ -21,6 +21,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -150,7 +151,7 @@ func (r *rig) newProxy(upstream string) *record.Proxy {
 		r.t.Fatal(err)
 	}
 	r.out = out.Path
-	return &record.Proxy{Listen: "127.0.0.1:0", Upstream: u, Label: label, Clock: r.clk, Out: out, InsecureUpstream: true,
+	return &record.Proxy{Listen: testkit.Loopback(), Upstream: u, Label: label, Clock: r.clk, Out: out, InsecureUpstream: true,
 		Intent: record.IntentWrite}
 }
 
@@ -811,12 +812,15 @@ func closedAddr(t *testing.T) string {
 	syscall.CloseOnExec(fd)
 	t.Cleanup(func() { syscall.Close(fd) })
 	testkit.Must(t, syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1))
-	testkit.Must(t, syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}))
+	host, _, err := net.SplitHostPort(testkit.Loopback())
+	testkit.Must(t, err)
+	ip := netip.MustParseAddr(host)
+	testkit.Must(t, syscall.Bind(fd, &syscall.SockaddrInet4{Addr: ip.As4()}))
 	sa, err := syscall.Getsockname(fd)
 	testkit.Must(t, err)
 	in, ok := sa.(*syscall.SockaddrInet4)
 	if !ok {
 		t.Fatalf("bound to %T, want an IPv4 address", sa)
 	}
-	return net.JoinHostPort("127.0.0.1", strconv.Itoa(in.Port))
+	return net.JoinHostPort(host, strconv.Itoa(in.Port))
 }

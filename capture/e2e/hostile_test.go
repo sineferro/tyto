@@ -661,9 +661,8 @@ func TestRunBranches(t *testing.T) {
 	}))
 }
 
-// answerDNS answers one query over c, framed as over TCP: 127.0.0.1 for an A query, and no answer for
-// any other.
-func answerDNS(c net.Conn) {
+// answerDNS answers one query over c, framed as over TCP: a for an A query, and no answer for any other.
+func answerDNS(c net.Conn, a netip.Addr) {
 	defer c.Close()
 	var size [2]byte
 	if _, err := io.ReadFull(c, size[:]); err != nil {
@@ -681,7 +680,9 @@ func answerDNS(c net.Conn) {
 	resp := append([]byte{q[0], q[1], 0x81, 0x80, 0, 1, 0, 0, 0, 0, 0, 0}, q[12:end]...)
 	if binary.BigEndian.Uint16(q[end-4:]) == 1 {
 		resp[7] = 1
-		resp = append(resp, 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 127, 0, 0, 1)
+		ip := a.As4()
+		resp = append(resp, 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4)
+		resp = append(resp, ip[:]...)
 	}
 	binary.BigEndian.PutUint16(size[:], uint16(len(resp)))
 	_, _ = c.Write(append(size[:], resp...))
@@ -698,7 +699,7 @@ func TestLookup(t *testing.T) {
 		const took = 7 * time.Millisecond
 		b := serve(t, nil)
 		r, _ := newRun(t, b)
-		_, port, err := net.SplitHostPort(b.Addr())
+		host, port, err := net.SplitHostPort(b.Addr())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -711,7 +712,7 @@ func TestLookup(t *testing.T) {
 				time.Sleep(took)
 			}
 			near, far := net.Pipe()
-			go answerDNS(far)
+			go answerDNS(far, netip.MustParseAddr(host))
 			return near, nil
 		}}
 		clean(t, driven(t, r, b))

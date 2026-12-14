@@ -87,3 +87,39 @@ func TestSurfaceStuckGate(t *testing.T) {
 		wantReset(t, <-hs, "the handshake of a connection taken as the surface stuck, which then restarted")
 	})
 }
+
+// A restore ends the surface's state within the exclusion it takes the state in, the one an operator's surface set
+// takes too: a set that comes while the restore holds it lands after the end, so is the operator's last word.
+func TestSurfaceSetAfterRestore(t *testing.T) {
+	r := modelServed(t, surfaceRig(t, plainLife))
+	snap := snapshotOf(t, r.n)
+	wantSet(t, r.n, "stuck", "")
+	var (
+		once      sync.Once
+		atRestore surf.State
+		held      bool
+	)
+	set := make(chan error, 1)
+	faulting(t, func(node int, unit string) {
+		if node == 1 && unit == "restored" {
+			once.Do(func() {
+				atRestore, held = r.n.surfaceNow().Status().State, !r.n.opmu.TryLock()
+				if !held {
+					r.n.opmu.Unlock()
+				}
+				go func() { set <- (surfaces{r.n}).Set("bmc", redfishSurface, string(surf.Stuck), 0) }()
+			})
+		}
+	})
+	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
+	if err := nodetest.Within(t, set); err != nil {
+		t.Fatalf("the set that came during the restore = %v", err)
+	}
+	if atRestore != surf.Up || !held {
+		t.Errorf("as the restore took the state the surface was %s, the operator's acts held off %v; want up, held",
+			atRestore, held)
+	}
+	if got := r.n.surfaceNow().Status().State; got != surf.Stuck {
+		t.Errorf("the surface set stuck during the restore is %s after it, want stuck", got)
+	}
+}

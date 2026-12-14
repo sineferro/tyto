@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -342,6 +344,42 @@ func TestAccountCreate(t *testing.T) {
 		if first == "" || first != again || after == "" || after == first {
 			t.Errorf("the collection's ETag reads %q, %q, then %q after a create; want one tag, then another", first,
 				again, after)
+		}
+	})
+	t.Run("the collection repeats its tag in its body where the captured one does, and only there", func(t *testing.T) {
+		tree := acctTree(acctMap, acctRoles, policyA)
+		bare := acctRig(t, families[0], tree)
+		if _, ok := valueAt(t, bare.read(acctsPath), "/@odata.etag"); ok {
+			t.Errorf("the collection repeats a tag its capture does not")
+		}
+		res := tree[acctsPath]
+		res.Body = []byte(strings.Replace(string(res.Body), "{", `{"@odata.etag":"\"c1\"",`, 1))
+		tree[acctsPath] = res
+		w := acctRig(t, families[0], tree)
+		var tags []string
+		for i, step := range []string{"before a create", "after one"} {
+			if i > 0 {
+				w.enrolled("maker-h", "pw-h-02468", "Operator")
+			}
+			got := w.read(acctsPath)
+			body, ok := valueAt(t, got, "/@odata.etag")
+			tag := valueOf(got, "ETag")
+			if quoted, _ := json.Marshal(tag); !ok || body != string(quoted) || tag == "" || tag == `"c1"` {
+				t.Errorf("%s: the body's tag reads %s (%v), the head's %q; want the head's own", step, body, ok, tag)
+			}
+			tags = append(tags, tag)
+		}
+		if tags[0] == tags[1] {
+			t.Errorf("the tag %q did not change with the members", tags[0])
+		}
+		f := families[0]
+		rule := func(string) profile.ETag { return profile.ETag{Digits: 10, Upper: true} }
+		ruled := writeRigOn(t, f, tree, controller.WithBinding(controller.Binding{ETag: rule}),
+			controller.WithSessions(sessionsFrom([]byte("seed-accounts-"+f.name), configured, f.rules)))
+		got := ruled.read(acctsPath)
+		body, _ := valueAt(t, got, "/@odata.etag")
+		if tag := valueOf(got, "ETag"); !regexp.MustCompile(`^"[0-9A-F]{10}"$`).MatchString(tag) || body != strconv.Quote(tag) {
+			t.Errorf("under a rule of 10 upper-case digits, the head's tag %q and the body's %s", tag, body)
 		}
 	})
 	t.Run("configured accounts are listed beside created ones and cannot be deleted", func(t *testing.T) {

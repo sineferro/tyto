@@ -396,9 +396,10 @@ func TestLifecycle(t *testing.T) {
 		check := func(t *testing.T, upstream string, dial bool, wantHost, wantSNI string) {
 			t.Helper()
 			r := setup(t, script())
-			_, port, err := net.SplitHostPort(r.bmc.Addr())
+			host, port, err := net.SplitHostPort(r.bmc.Addr())
 			testkit.Must(t, err)
-			r.proxy.Upstream = &url.URL{Scheme: "https", Host: strings.ReplaceAll(upstream, "PORT", port)}
+			at := strings.NewReplacer("HOST", host, "PORT", port)
+			r.proxy.Upstream = &url.URL{Scheme: "https", Host: at.Replace(upstream)}
 			if dial {
 				r.proxy.Dial = dials(r.bmc.Addr())
 			}
@@ -415,7 +416,7 @@ func TestLifecycle(t *testing.T) {
 					hosts = append(hosts, h.Raw)
 				}
 			}
-			wantHost = strings.ReplaceAll(wantHost, "PORT", port)
+			wantHost = at.Replace(wantHost)
 			if len(hosts) != 1 || hosts[0] != "host: "+wantHost {
 				t.Errorf("Host lines %q at the stub, want %q", hosts, "host: "+wantHost)
 			}
@@ -444,7 +445,7 @@ func TestLifecycle(t *testing.T) {
 			check(t, "bmc.test", true, "bmc.test", "bmc.test")
 		})
 		t.Run("by IP literal: Host is the literal and no SNI is sent", func(t *testing.T) {
-			check(t, "127.0.0.1:PORT", false, "127.0.0.1:PORT", "")
+			check(t, "HOST:PORT", false, "HOST:PORT", "")
 		})
 	})
 	t.Run("T-REC-213", func(t *testing.T) {

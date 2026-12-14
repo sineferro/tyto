@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,8 +64,11 @@ func TestRoostTools(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the tool never ran: %v", err)
 		}
-		if lines := strings.Split(strings.TrimSpace(string(got)), "\n"); len(lines) != 1 ||
-			!strings.Contains(lines[0], "--url https://127.0.0.1:") || !strings.HasSuffix(lines[0], " get /redfish/v1") {
+		lines := strings.Split(strings.TrimSpace(string(got)), "\n")
+		_, at, _ := strings.Cut(lines[0], "--url https://")
+		at, _, _ = strings.Cut(at, " ")
+		if addr, err := netip.ParseAddrPort(at); len(lines) != 1 || err != nil || !addr.Addr().IsLoopback() ||
+			!strings.HasSuffix(lines[0], " get /redfish/v1") {
 			t.Errorf("the tool was run as %q", got)
 		}
 	})

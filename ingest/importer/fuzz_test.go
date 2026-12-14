@@ -24,9 +24,19 @@ import (
 
 var fuzzLimits = importer.Limits{Bytes: 1 << 20, Records: 256, Body: 64 << 10, Headers: 64}
 
-// vocabulary is every word a refusal may use.
-var vocabulary = strings.Join([]string{importer.ErrUnsanitized.Error(), importer.ErrVersion.Error(),
-	importer.ErrLimit.Error(), importer.ErrMalformed.Error()}, "\n")
+// vocabulary is every word a refusal may use: the refusals, and the places they name.
+var vocabulary = strings.Join(append([]string{importer.ErrUnsanitized.Error(), importer.ErrVersion.Error(),
+	importer.ErrLimit.Error(), importer.ErrMalformed.Error(), "capture.json", "requests.jsonl line", "links.jsonl line",
+	"probes.jsonl line", "volatile.json", ", at request seq", ", at record index", ", the fault duplicate-name",
+	", the fault invalid-text"}, causeWords()...), "\n")
+
+func causeWords() []string {
+	out := make([]string, len(causes))
+	for i, c := range causes {
+		out[i] = c.Error()
+	}
+	return out
+}
 
 // quotes says whether err holds a run of 12 bytes of input that the vocabulary does not.
 func quotes(err error, input []byte) bool {

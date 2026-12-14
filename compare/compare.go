@@ -1,0 +1,387 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package compare
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/capture"
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/tyto/internal/format/capdir"
+	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/tyto/serve"
+)
+
+// The exits of a run past the shared ones.
+const (
+	ExitDiffers     exit.Kind = 10
+	ExitNotCompared exit.Kind = 11
+	ExitStopped     exit.Kind = 12
+	ExitInterrupted exit.Kind = 13
+)
+
+// Exits are the exit codes of tyto roost compare, as its help lists them.
+var Exits = []exit.Row{
+	{Kind: exit.OK, Words: "every set that lists captures serves what its primary capture holds"},
+	{Kind: exit.Usage, Words: "usage error: a bad flag or argument, a set the roost does not have, a roost with no set " +
+		"that lists captures, or a directory that is not there or cannot be used"},
+	{Kind: exit.Policy, Words: "the roost is refused, before anything is served"},
+	{Kind: exit.Internal, Words: "internal error"},
+	{Kind: ExitDiffers, Words: "a set serves other than its capture holds"},
+	{Kind: ExitNotCompared, Words: "a set was not compared: its capture is not in this checkout, or no bundle serves it; " +
+		"no set compared differs"},
+	{Kind: ExitStopped, Words: "the capture of a served set stopped before it completed; no set compared differs"},
+	{Kind: ExitInterrupted, Words: "a signal ended the run; the sets compared before it are reported"},
+}
+
+// order ranks the ends of a run, the worst first.
+var order = []exit.Kind{exit.Internal, ExitDiffers, ExitStopped, ExitNotCompared}
+
+// maxListed is the most differences a report lists of one set; it counts them all.
+const maxListed = 200
+
+var (
+	errUnknownSet = exit.Usagef("--set names a set the roost does not have: name it <tree>/<controller>/<level>")
+	errNoSets     = exit.Usagef("the roost has no set that lists captures, so there is nothing to compare")
+	errCapture    = errors.New("compare: the capture of the served node did not complete")
+)
+
+// set is a controller set that lists captures, and the start that serves its primary: the first bundle of its tree whose
+// exposing controller takes its templates from it, at the levels the primary shows; none where no bundle serves it.
+type set struct {
+	name, tree, bundle string
+}
+
+// stopped is a capture of the served node that stopped before it completed, for the reason its stop names.
+type stopped struct{ stop capdir.Stop }
+
+func (s *stopped) Error() string {
+	return "compare: the capture of the served node stopped: " + string(s.stop)
+}
+
+// Run compares the sets of the roost at dir that names lists, or every set that lists captures where it lists none, and
+// writes what it found to out. Only a set's primary capture is compared: the others it lists are those no start serves.
+// A roost that roost check refuses is refused, with the check's error, before any set is served. Its error carries the
+// exit code (exit.Code); one that carries none is the roost's refusal, as roost check's is.
+func Run(ctx context.Context, dir string, names []string, out io.Writer, clk clock.Clock) error {
+	// A signal ends the capture under way, so that its directory is removed on the way out.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if _, err := serve.CheckRoost(dir); err != nil {
+		return err
+	}
+	r, err := roost.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	all, err := setsOf(r)
+	switch {
+	case err != nil:
+		return err
+	case len(all) == 0:
+		return errNoSets
+	}
+	chosen := all
+	if len(names) > 0 {
+		chosen = nil
+		for _, n := range names {
+			i := slices.IndexFunc(all, func(s set) bool { return s.name == n })
+			if i < 0 {
+				return errUnknownSet
+			}
+			if !slices.Contains(chosen, all[i]) {
+				chosen = append(chosen, all[i])
+			}
+		}
+	}
+	var ends []exit.Kind
+	for _, s := range chosen {
+		if s.bundle == "" {
+			fmt.Fprintf(out, "%s: not compared: no bundle serves it\n", s.name)
+			ends = append(ends, ExitNotCompared)
+			continue
+		}
+		diffs, err := compared(ctx, r, s, clk)
+		var ref *admission.Refusal
+		var stop *stopped
+		switch {
+		case ctx.Err() != nil:
+			return &exit.Error{Kind: ExitInterrupted, Err: errors.New("a signal ended the run")}
+		case errors.As(err, &ref) && ref.Kind == admission.KindCapture && errors.Is(err, importer.ErrAbsent):
+			fmt.Fprintf(out, "%s: not compared: its capture is not in this checkout\n", s.name)
+			ends = append(ends, ExitNotCompared)
+			continue
+		case errors.As(err, &ref):
+			return err
+		case errors.As(err, &stop):
+			fmt.Fprintf(out, "%s: not compared: the capture of the served node stopped: %s\n", s.name, shown(string(stop.stop)))
+			ends = append(ends, ExitStopped)
+			continue
+		case err != nil:
+			return &exit.Error{Kind: exit.Internal, Err: err}
+		}
+		report(out, s.name, diffs)
+		if len(diffs) > 0 {
+			ends = append(ends, ExitDiffers)
+		}
+	}
+	switch k := exit.Resolve(order, ends...); k {
+	case exit.OK:
+		return nil
+	case ExitDiffers:
+		return &exit.Error{Kind: k, Err: errors.New("a set serves other than its capture holds")}
+	case ExitStopped:
+		return &exit.Error{Kind: k, Err: errors.New("the capture of a served set stopped before it completed")}
+	default:
+		return &exit.Error{Kind: k, Err: errors.New("a set was not compared")}
+	}
+}
+
+// setsOf are the sets of r whose files list captures, by tree and then by set, each with the first start that serves its
+// primary, in the order roost check takes them.
+func setsOf(r *roost.Roost) ([]set, error) {
+	ch, err := r.Checked()
+	if err != nil {
+		return nil, err
+	}
+	names, err := r.CaptureSets()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]set, len(names))
+	for i, n := range names {
+		out[i].name = n
+	}
+	for _, l := range ch.Starts() {
+		p, err := r.Platform(l.Tree, l.Bundle)
+		if err != nil {
+			return nil, err
+		}
+		_, s := p.Exposing()
+		i := slices.IndexFunc(out, func(have set) bool { return have.name == l.Tree+"/"+s.CaptureSet })
+		if i >= 0 && out[i].bundle == "" && atLevels(p, s.Primary()) {
+			out[i].tree, out[i].bundle = l.Tree, l.Bundle
+		}
+	}
+	return out, nil
+}
+
+// atLevels says whether p is at the levels c shows.
+func atLevels(p *platform.Platform, c platform.Capture) bool {
+	return !slices.ContainsFunc(slices.Collect(maps.Keys(c.Levels)), func(k string) bool {
+		return p.Bundle.Controllers[k] != c.Levels[k]
+	})
+}
+
+// compared serves s's primary capture as tyto serve serves its tree at its bundle, captures the node, and diffs the two.
+// The node's time stands at the instant the capture shows, so that it answers as the capture holds however long the crawl
+// takes: on the run's clock, its model would sample its signals anew while the crawl read them.
+func compared(ctx context.Context, r *roost.Roost, s set, clk clock.Clock) ([]Difference, error) {
+	res, err := admission.Resolve(r, admission.Request{Platform: s.tree, Bundle: s.bundle})
+	if err != nil {
+		return nil, err
+	}
+	token, password := secret(), secret()
+	account := controller.Account{UserName: "compare", Password: password, RoleID: "Administrator"}
+	n, err := node.New(res, node.Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: token,
+		Seed: []byte("compare"), Accounts: []controller.Account{account}}, clock.NewDriven(heldAt(res.Taken(), res.Store())))
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = n.Serve(ctx) // it ends with the context, and nothing is left to tell of how
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	tmp, err := os.MkdirTemp("", "tyto-compare-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	target := &url.URL{Scheme: "https", Host: n.RedfishAddr().String()}
+	auth := capture.Auth{Basic: true, User: account.UserName, Password: password}
+	lim := limitsFor(res.Report().Crawl, len(res.Store().Resources())+len(res.Store().Failures()))
+	d, err := recaptured(ctx, target, auth, res, lim, filepath.Join(tmp, "capture"), clk)
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	client := &wire.Client{Addr: target.Host, Dial: (&net.Dialer{}).DialContext, Clock: clk, Timeout: lim.Timeout,
+		MaxBody: lim.MaxBody,
+		//nolint:gosec // the run's own node, its certificate made for the run
+		TLS: &tls.Config{InsecureSkipVerify: true}}
+	defer client.Close()
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(auth.User+":"+auth.Password))
+	return Diff(res.Store(), Crawled(d), func(path string) (Read, error) {
+		return fetched(ctx, client, target.Host, basic, path)
+	}, Served)
+}
+
+// secret is the run's own token or password, which no output carries.
+func secret() string { return rand.Text() }
+
+// limitsFor are the limits of the capture of a node serving a capture that recorded the crawl caps rec, or none, and holds
+// held answers. They are the capture's own defaults, which still end a node that hangs or never stops answering, with
+// pacing, back-off and retries off: they spare a BMC, the node is the run's own, and a failure it replays answers the
+// same every time. The crawl's caps are those the capture records, so that the crawl reads what it read; a machine,
+// which records none, takes caps no fewer than its answers, nor than the defaults.
+func limitsFor(rec *capdir.Limits, held int) capture.Limits {
+	l := capture.DefaultLimits()
+	l.Interval, l.LatencyFactor, l.BackoffBase, l.BackoffCap, l.Retries = 0, 0, 0, 0, 0
+	if rec == nil {
+		l.LogPages, l.LogEntries, l.MaxMembers = max(l.LogPages, held), max(l.LogEntries, held), max(l.MaxMembers, held)
+		return l
+	}
+	l.LogPages, l.LogEntries = rec.LogPages, rec.LogEntries
+	l.MaxLinks, l.MaxLinkBytes = cmp.Or(rec.MaxLinks, l.MaxLinks), cmp.Or(rec.MaxLinkBytes, l.MaxLinkBytes)
+	if rec.MaxMembers != nil {
+		l.MaxMembers = *rec.MaxMembers
+	}
+	return l
+}
+
+// recaptured is a capture of the node at target, its family's seeds crawled, into out, which it opens once the run ends.
+func recaptured(ctx context.Context, target *url.URL, auth capture.Auth, res *admission.Resolved, lim capture.Limits,
+	out string, clk clock.Clock) (*capdir.Dir, error) {
+	dir, err := atrest.Open("", out, "compare", clk.Now())
+	if err != nil {
+		return nil, err
+	}
+	family := res.Store().Family()
+	rules := res.Table().Rules[family]
+	run := &capture.Run{Target: target, Auth: auth, Limits: lim, Clock: clk, Out: dir, Dial: (&net.Dialer{}).DialContext,
+		Resolver: &net.Resolver{}, Platform: "compare", Role: "bmc", Family: rules.Seeds, FamilyName: family,
+		Relay: rules.RelayName()}
+	if err := ended(run.Do(ctx)); err != nil {
+		return nil, err
+	}
+	return capdir.OpenCapture(dir.Path, capdir.DefaultTotal)
+}
+
+// ended is what a capture run's summary and error say of the capture of a served node: none where it completed.
+func ended(sum capture.Summary, err error) error {
+	switch {
+	case err != nil:
+		return err
+	case sum.Stop != capdir.StopComplete:
+		return &stopped{sum.Stop}
+	case sum.Exit != 0:
+		return errCapture
+	}
+	return nil
+}
+
+// fetched is a GET of path from the node, as the capture sends one, read whole within the capture's bound of one body.
+func fetched(ctx context.Context, c *wire.Client, host, basic, path string) (Read, error) {
+	req := &wire.Request{Method: "GET", Target: path, Proto: "HTTP/1.1",
+		Headers: []wire.Header{{Name: "Host", Value: host}, {Name: "Authorization", Value: basic}}}
+	var body []byte
+	resp, _, err := c.Do(ctx, req, func(_ *wire.Response, b io.Reader) error {
+		var err error
+		body, err = io.ReadAll(b)
+		return err
+	})
+	if err != nil {
+		return Read{}, err
+	}
+	r := Read{Path: path, Status: resp.Status, Body: body}
+	for _, h := range resp.Headers {
+		if !strings.EqualFold(h.Name, "Date") {
+			r.Head = append(r.Head, h.Name+": "+h.Value)
+		}
+	}
+	return r, nil
+}
+
+// report writes what a set's compare found: a line that says the set is the same, or that counts its differences by
+// class, then a line for each, up to maxListed.
+func report(out io.Writer, name string, diffs []Difference) {
+	if len(diffs) == 0 {
+		fmt.Fprintf(out, "%s: same\n", name)
+		return
+	}
+	var counts []string
+	for _, c := range Classes {
+		if n := len(slices.DeleteFunc(slices.Clone(diffs), func(d Difference) bool { return d.Class != c })); n > 0 {
+			counts = append(counts, string(c)+" "+strconv.Itoa(n))
+		}
+	}
+	fmt.Fprintf(out, "%s: %d differences: %s\n", name, len(diffs), strings.Join(counts, ", "))
+	for _, d := range diffs[:min(len(diffs), maxListed)] {
+		fmt.Fprintln(out, line(d))
+	}
+	if len(diffs) > maxListed {
+		fmt.Fprintf(out, "  and %d more\n", len(diffs)-maxListed)
+	}
+}
+
+// line is the report's line for d: its path, its class and where it is, each printable ASCII on one line.
+func line(d Difference) string {
+	s := "  " + shown(d.Path) + " " + string(d.Class)
+	if d.Where != "" {
+		s += " " + shown(d.Where)
+	}
+	return s
+}
+
+// shown is s as it is, or quoted in ASCII where it holds a byte that is not printable ASCII or a space.
+func shown(s string) string {
+	if s != "" && !strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return s
+	}
+	return strconv.QuoteToASCII(s)
+}
+
+// heldAt is the instant the capture s shows, which began at start: start, or the latest Timestamp of a metric report entry
+// s holds where that is later, since a refresh during the crawl stamps an entry after the start, and the unit served the
+// entry as captured until its next refresh.
+func heldAt(start time.Time, s *importer.Store) time.Time {
+	at := start
+	for _, r := range s.Resources() {
+		var report struct {
+			MetricValues []struct{ Timestamp string }
+		}
+		if redfish.TypeOf(r.Body) != "MetricReport" || redfish.Strict(r.Body, len(r.Body), &report) != nil {
+			continue
+		}
+		for _, e := range report.MetricValues {
+			if t, err := time.Parse(time.RFC3339Nano, e.Timestamp); err == nil && t.After(at) {
+				at = t
+			}
+		}
+	}
+	return at
+}

@@ -88,6 +88,11 @@ type platform.ControllerSet
   stated []platform.StatedRow
   templatesFrom string
 
+type platform.CounterRow
+  lives string
+  resetOn []string omitempty
+  signals []string
+
 type platform.Defect
   breaks redfish.Fault
   path string
@@ -117,6 +122,11 @@ type platform.Divergences
   entries map[string]platform.Divergence
   kind string inline
 
+type platform.Faults
+  conditionClearedOn []string omitempty
+  keptClearedOn []string omitempty
+  poweredReseat string omitempty
+
 type platform.FirmwareRule
   applyFor time.Duration omitempty
   interrupted string omitempty
@@ -139,9 +149,12 @@ type platform.Hardware
   apiVersion string inline
   components map[string]platform.Component
   computers map[string]platform.Computer
+  counters map[string]platform.CounterRow
+  faults platform.Faults
   firmwareRules map[string]platform.FirmwareRule
   hosts map[string]platform.Host
   kind string inline
+  links map[string]platform.Link
   power platform.Power
   signals map[string]platform.Signal
   sku string
@@ -177,6 +190,10 @@ type platform.Join
 
 type platform.Key
   image platform.Image
+
+type platform.Link
+  misseated *int omitempty
+  width int
 
 type platform.MirroredBootOrder
   deviceAfter string

@@ -27,7 +27,7 @@ type Capture struct {
 	Role       string    `json:"role"`
 	Note       string    `json:"note"`
 	Auth       string    `json:"auth"`   // session or basic, as --auth gave it
-	Family     string    `json:"family"` // the --family whose seeds were added
+	Family     string    `json:"family"` // the family the capture is read as: its run's --family, or a later tag's
 	TLS        TLSFacts  `json:"tls"`
 	HostState  HostState `json:"hostState"`
 	Logout     string    `json:"logout"` // ok, failed, timeout, or none with Basic auth or no session made

@@ -46,11 +46,11 @@ func TestValidUnit(t *testing.T) {
 func TestSetUnit(t *testing.T) {
 	t.Run("the unit is recorded and replaced, and the states beside it are kept", func(t *testing.T) {
 		dir := writeSample(t)
-		if err := capdir.SetTags(dir, []string{"a", "b"}, ""); err != nil {
+		if err := capdir.SetTags(dir, []string{"a", "b"}, "", ""); err != nil {
 			t.Fatal(err)
 		}
 		for _, unit := range []string{"u1", "u2"} {
-			if err := capdir.SetTags(dir, nil, unit); err != nil {
+			if err := capdir.SetTags(dir, nil, unit, ""); err != nil {
 				t.Fatal(err)
 			}
 			c := opened(t, dir).Capture
@@ -61,10 +61,10 @@ func TestSetUnit(t *testing.T) {
 	})
 	t.Run("states set beside a unit leave it as it was", func(t *testing.T) {
 		dir := writeSample(t)
-		if err := capdir.SetTags(dir, nil, "u1"); err != nil {
+		if err := capdir.SetTags(dir, nil, "u1", ""); err != nil {
 			t.Fatal(err)
 		}
-		if err := capdir.SetTags(dir, []string{"c"}, ""); err != nil {
+		if err := capdir.SetTags(dir, []string{"c"}, "", ""); err != nil {
 			t.Fatal(err)
 		}
 		if c := opened(t, dir).Capture; c.Unit != "u1" || !slices.Equal(c.States, []string{"c"}) {
@@ -73,7 +73,7 @@ func TestSetUnit(t *testing.T) {
 	})
 	t.Run("both are set in one write", func(t *testing.T) {
 		dir := writeSample(t)
-		if err := capdir.SetTags(dir, []string{"c"}, "u3"); err != nil {
+		if err := capdir.SetTags(dir, []string{"c"}, "u3", ""); err != nil {
 			t.Fatal(err)
 		}
 		if c := opened(t, dir).Capture; c.Unit != "u3" || !slices.Equal(c.States, []string{"c"}) {
@@ -82,10 +82,10 @@ func TestSetUnit(t *testing.T) {
 	})
 	t.Run("a unit that is no label is refused, and the capture keeps the one it had", func(t *testing.T) {
 		dir := writeSample(t)
-		if err := capdir.SetTags(dir, nil, "u1"); err != nil {
+		if err := capdir.SetTags(dir, nil, "u1", ""); err != nil {
 			t.Fatal(err)
 		}
-		if err := capdir.SetTags(dir, []string{"c"}, "Bad_Unit"); !errors.Is(err, capdir.ErrUntaggable) {
+		if err := capdir.SetTags(dir, []string{"c"}, "Bad_Unit", ""); !errors.Is(err, capdir.ErrUntaggable) {
 			t.Errorf("SetTags = %v, want ErrUntaggable", err)
 		}
 		if c := opened(t, dir).Capture; c.Unit != "u1" || len(c.States) != 0 {
@@ -97,7 +97,7 @@ func TestSetUnit(t *testing.T) {
 		if err := w.Close(func() capdir.Capture { c := endCapture(); c.Stop = capdir.StopMaxRequests; return c }()); err != nil {
 			t.Fatal(err)
 		}
-		if err := capdir.SetTags(dir, nil, "u1"); !errors.Is(err, capdir.ErrIncomplete) {
+		if err := capdir.SetTags(dir, nil, "u1", ""); !errors.Is(err, capdir.ErrIncomplete) {
 			t.Errorf("SetTags = %v, want ErrIncomplete", err)
 		}
 	})
@@ -108,7 +108,7 @@ func TestSetUnit(t *testing.T) {
 				continue
 			}
 			dir := writeSample(t)
-			if err := capdir.SetTags(dir, nil, "u1"); err != nil {
+			if err := capdir.SetTags(dir, nil, "u1", ""); err != nil {
 				t.Fatal(err)
 			}
 			path := filepath.Join(dir, "capture.json")
@@ -150,7 +150,7 @@ func TestUnitRoundTrip(t *testing.T) {
 		}
 		t.Run(c.name, func(t *testing.T) {
 			dir := writeSample(t)
-			err := capdir.SetTags(dir, nil, c.unit)
+			err := capdir.SetTags(dir, nil, c.unit, "")
 			if (err == nil) != c.valid {
 				t.Fatalf("SetTags = %v, want valid %v", err, c.valid)
 			}
@@ -161,28 +161,37 @@ func TestUnitRoundTrip(t *testing.T) {
 	}
 }
 
+// FuzzUnit tags a unit and a family together: the family is held to a family's name, and any text must leave a capture that
+// reads, with both recorded or neither.
 func FuzzUnit(f *testing.F) {
 	for _, c := range unitCases {
-		f.Add(c.unit)
+		f.Add(c.unit, "")
 	}
-	f.Add("\xff")
-	f.Add("u1\n")
-	f.Fuzz(func(t *testing.T, unit string) {
+	f.Add("\xff", "")
+	f.Add("u1\n", "")
+	f.Add("", "relayed")
+	f.Add("u1", "Lab.unit_2-a")
+	f.Add("Bad_Unit", "relayed")
+	f.Add("", "f\xff")
+	f.Add("", "a\x00\"\\")
+	f.Add("", "../x")
+	f.Fuzz(func(t *testing.T, unit, family string) {
 		dir := writeSample(t)
-		err := capdir.SetTags(dir, nil, unit)
+		err := capdir.SetTags(dir, nil, unit, family)
 		d, openErr := capdir.Open(dir)
 		if openErr != nil {
-			t.Fatalf("a capture no longer reads after SetTags(%q) = %v: %v", unit, err, openErr)
+			t.Fatalf("a capture no longer reads after SetTags(%q, %q) = %v: %v", unit, family, err, openErr)
 		}
 		defer d.Close()
-		if unit == "" {
-			return
+		if want := (unit == "" || capdir.ValidUnit(unit)) && (family == "" || capdir.ValidFamily(family)); (err == nil) != want {
+			t.Fatalf("SetTags(%q, %q) = %v, want it taken %v", unit, family, err, want)
 		}
-		if valid := capdir.ValidUnit(unit); (err == nil) != valid {
-			t.Fatalf("SetTags(%q) = %v, but ValidUnit says %v", unit, err, valid)
+		c := d.Capture
+		if err != nil && (c.Unit != "" || c.Family != "") {
+			t.Fatalf("SetTags(%q, %q) = %v left the unit %q and the family %q", unit, family, err, c.Unit, c.Family)
 		}
-		if got := d.Capture.Unit; (err == nil && got != unit) || (err != nil && got != "") {
-			t.Fatalf("SetTags(%q) = %v left the unit %q", unit, err, got)
+		if err == nil && (unit != "" && c.Unit != unit || family != "" && c.Family != family) {
+			t.Fatalf("SetTags(%q, %q) recorded the unit %q and the family %q", unit, family, c.Unit, c.Family)
 		}
 	})
 }

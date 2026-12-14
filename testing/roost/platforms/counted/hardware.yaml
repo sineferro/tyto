@@ -1,0 +1,40 @@
+# One computer with a card under it, and a chassis, with counters that live in the machine and in the BMC, a counter
+# no row names, and readings. The card's counters reset on what reaches the card: one on a loss of its power, one on its
+# own reset, which a host reset is to it, and one on neither. The chassis's energy resets on a loss of AC alone, which
+# reaches the chassis though no chart of it takes events, and counts past the range of other readings. Every value is
+# synthetic.
+apiVersion: tyto/v1
+kind: Hardware
+sku: synth-counted
+computers:
+  host: {}
+components:
+  card1: {kind: card}
+  chassis: {kind: chassis}
+power:
+  sources: {feed-a: {external: true}}
+  graph: {feed-a: []}
+signals:
+  card1.temp0: {from: "noise(40.0, 1.0)"}
+  card1.errors0: {from: "counter(2)"}
+  card1.retrains0: {from: "counter(3)"}
+  card1.lifetime0: {from: "counter(1)"}
+  chassis.uptime0: {from: "counter(1)"}
+  chassis.energy0: {from: "counter(300)"}
+  chassis.inlet0: {from: "noise(24.0, 0.5)"}
+counters:
+  volatile: {signals: ["card*.errors*"], lives: machine, resetOn: [power-off]}
+  link: {signals: ["card*.retrains*"], lives: machine, resetOn: [perst, reseat]}
+  energy: {signals: ["chassis.energy*"], lives: machine, resetOn: [ac-loss]}
+  uptime: {signals: ["chassis.uptime*"], lives: bmc}
+wiring:
+  bmc: {sensors: ["card*.*", "chassis.*"], power: host}
+statechart:
+  host:
+    regions: [power, boot-progress]
+    parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, host-reset: propagate,
+      dc-cycle: propagate, ac-cycle: propagate}
+  card1: {parent: host, regions: [power], parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate,
+    power-on: propagate, power-off: propagate, host-reset: perst, dc-cycle: propagate, ac-cycle: propagate}}
+hosts:
+  host: {complete: OSRunning}

@@ -30,8 +30,11 @@ type media struct {
 	optional  bool // an insert may name no protocol, its image's scheme naming one
 	keepImage bool
 	slots     map[string]string // each slot's id, by its path
-	inserts   map[string]string // the slot each insert action is of, by its target
-	ejects    map[string]string
+	// via are the slots whose captured body shows how the image is connected. A null there is a BMC that does not tell,
+	// and is left as captured.
+	via     map[string]bool
+	inserts map[string]string // the slot each insert action is of, by its target
+	ejects  map[string]string
 }
 
 func buildMedia(s *Set, b *building, caps platform.Capabilities) error {
@@ -52,10 +55,11 @@ func buildMedia(s *Set, b *building, caps platform.Capabilities) error {
 		return ErrConfig
 	}
 	m := &media{computer: b.ctx.Computer, protocols: c.Protocols, optional: c.ProtocolOptional, keepImage: c.EjectKeepsImage,
-		slots: map[string]string{}, inserts: map[string]string{}, ejects: map[string]string{}}
+		slots: map[string]string{}, via: map[string]bool{}, inserts: map[string]string{}, ejects: map[string]string{}}
 	for _, p := range paths {
 		var slot struct {
-			ID      string `json:"Id"`
+			ID      string          `json:"Id"`
+			Via     json.RawMessage `json:"ConnectedVia"`
 			Actions map[string]struct {
 				Target string `json:"target"`
 			}
@@ -63,7 +67,7 @@ func buildMedia(s *Set, b *building, caps platform.Capabilities) error {
 		if !body(b.ctx.Source, p, &slot) || slot.ID == "" {
 			return ErrConfig
 		}
-		m.slots[p] = slot.ID
+		m.slots[p], m.via[p] = slot.ID, slot.Via != nil && string(slot.Via) != "null"
 		if a, ok := slot.Actions["#VirtualMedia.InsertMedia"]; ok {
 			m.inserts[a.Target] = p
 		}
@@ -105,13 +109,16 @@ func (m *media) shown(path string, snap machine.Instant) []controller.Property {
 	if attached {
 		out = append(out, controller.Property{Pointer: imageAt, Value: quoted(image)})
 	}
+	inserted, _ := json.Marshal(attached)
+	out = append(out, controller.Property{Pointer: "/Inserted", Value: inserted})
+	if !m.via[path] {
+		return out
+	}
 	via := "NotConnected"
 	if attached {
 		via = "URI"
 	}
-	inserted, _ := json.Marshal(attached)
-	return append(out, controller.Property{Pointer: "/Inserted", Value: inserted},
-		controller.Property{Pointer: "/ConnectedVia", Value: quoted(via)})
+	return append(out, controller.Property{Pointer: "/ConnectedVia", Value: quoted(via)})
 }
 
 func (m *media) action(path string, props []controller.Property) controller.Acted {

@@ -296,7 +296,8 @@ func (m *Core) constrained(tx *txn, ev string) string {
 		n := 0
 		for _, id := range m.pl.parts {
 			v, charted := tx.get(Region(id, PowerRegion))
-			if m.hw.Components[id].Kind == r.kind && !absent(id) && (!charted || v.Text == PowerOn) {
+			if m.hw.Components[id].Kind == r.kind && !absent(id) && (!charted || v.Text == PowerOn) &&
+				tx.text(Region(id, HealthRegion)) != HealthCritical {
 				n++
 			}
 		}
