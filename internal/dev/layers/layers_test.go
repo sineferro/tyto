@@ -27,6 +27,8 @@ func within(pkg, layer string) bool { return pkg == layer || strings.HasPrefix(p
 // crossing names the layer rule an import of to by from breaks, or "" when it breaks none. Both are module-relative.
 func crossing(from, to string) string {
 	switch {
+	case within(to, "author") && !within(from, "author") && !within(from, "internal/cli"):
+		return "only the command line uses the authoring aids"
 	case within(from, "view") && within(to, "machine"):
 		return "a view reads the machine only through its controller"
 	case within(from, "internal/jsonwalk") && !within(to, "internal/jsonwalk"):
@@ -38,9 +40,10 @@ func crossing(from, to string) string {
 		return "the machine knows nothing that observes or acts on it"
 	case within(from, "machine") && (within(to, "internal/wire") || within(to, "internal/redfish")):
 		return "the machine knows no protocol"
-	case within(to, "node") && !within(to, "node/nodetest") && from != "serve" && from != "testing/roostrun" &&
-		!within(from, "node"):
-		return "only serve and the scenario runner compose nodes"
+	// roost compare serves a set as serve does, in-process, so that the node it captures is the one serve would start.
+	case within(to, "node") && !within(to, "node/nodetest") && from != "serve" && from != "compare" &&
+		from != "testing/roostrun" && !within(from, "node"):
+		return "only serve, roost compare and the scenario runner compose nodes"
 	case within(from, "platform") && (within(to, "machine") || within(to, "controller") || within(to, "view") ||
 		within(to, "operator") || within(to, "node") || within(to, "ingest")):
 		return "platform data knows nothing that reads it"
@@ -105,6 +108,10 @@ func TestScenarioLayerRules(t *testing.T) {
 		from, to, file string
 		broken         bool
 	}{
+		{"internal/cli/command", "author", "roost.go", false},
+		{"author/e2e", "author", "aids_test.go", false},
+		{"node", "author", "node.go", true},
+		{"serve", "author", "serve.go", true},
 		{"roost", "scenario", "scenario.go", true},
 		{"roost", "scenario", "scenario_test.go", true},
 		{"roost", "operator", "scenario.go", true},
@@ -125,6 +132,8 @@ func TestScenarioLayerRules(t *testing.T) {
 		{"node", "admission", "node.go", false},
 		{"serve", "admission", "check.go", false},
 		{"testing/roostrun", "node", "engine.go", false},
+		{"compare", "node", "compare.go", false},
+		{"compare/sub", "node", "compare.go", true},
 		{"testing/clients", "node", "replay.go", true},
 		{"admission", "machine", "resolve.go", true},
 		{"admission", "ingest/generate", "resolve.go", true},
@@ -230,7 +239,7 @@ func TestExternalRules(t *testing.T) {
 // layers are the packages the walk must find, so that none goes unchecked.
 var layers = []string{"machine", "machine/null", "machine/machinetest", "machine/signal", "machine/fw", "controller",
 	"controller/controllertest", "controller/pins", "controller/capability", "view/https", "operator",
-	"node", "platform", "platform/profile", "clock", "serve", "node/nodetest", "roost", "scenario", "admission",
+	"node", "platform", "platform/profile", "clock", "serve", "compare", "node/nodetest", "roost", "scenario", "admission",
 	"testing/build", "testing/machines", "internal/jsonwalk", "ingest/recorded", "ingest/replica"}
 
 // walkLayers reads every Go file of the module at root and returns the layers it found and each import that breaks a rule.

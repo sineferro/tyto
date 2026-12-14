@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -712,6 +713,37 @@ func TestSessionPhaseRoot(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReportCrawl(t *testing.T) {
+	t.Run("a capture directory's crawl caps are the ones it records", func(t *testing.T) {
+		path := passesDir(t)
+		d, err := capdir.OpenCapture(path, capdir.DefaultTotal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := d.Capture.Limits
+		d.Close()
+		if want.LogEntries == 0 || want.MaxLinks == 0 {
+			t.Fatalf("the capture records caps %+v: a zero Crawl would pass", want)
+		}
+		if _, rep := imported(t, path, byMarked()); rep.Crawl == nil || !reflect.DeepEqual(*rep.Crawl, want) {
+			t.Errorf("Crawl = %+v, want %+v", rep.Crawl, want)
+		}
+	})
+	t.Run("records held in memory were crawled under no caps", func(t *testing.T) {
+		recs, _, err := fixtures.Records(dmtfDir, 1, when, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, rep, err := importer.ImportRecords(recs, byMarked())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Crawl != nil {
+			t.Errorf("Crawl = %+v, want none", rep.Crawl)
+		}
+	})
 }
 
 func TestReportTaken(t *testing.T) {

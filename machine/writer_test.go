@@ -1,0 +1,408 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package machine_test
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"math/rand/v2"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
+)
+
+// manyHardware is the signal rig with n more GPU signals, each defined by form from its index.
+func manyHardware(n int, form func(i int) string) *platform.Hardware {
+	hw := sigHardware()
+	for i := range n {
+		hw.Signals[fmt.Sprintf("gpu1.s%d", i)] = platform.Signal{From: form(i)}
+	}
+	return hw
+}
+
+func noised(i int) string { return fmt.Sprintf("noise(%d, 3)", 40+i%20) }
+
+func constant(i int) string { return fmt.Sprintf("%d", 40+i%20) }
+
+// BenchmarkAdvanceLong is a 4 h advance over 500 signals: noise changes nearly every signal at every tick, and still
+// changes none once the first tick has sampled them.
+func BenchmarkAdvanceLong(b *testing.B) {
+	for _, name := range []string{"noise", "still"} {
+		form := map[string]func(int) string{"noise": noised, "still": constant}[name]
+		b.Run(name, func(b *testing.B) {
+			hw := manyHardware(500-len(sigHardware().Signals), form)
+			for range b.N {
+				b.StopTimer()
+				clk := clock.NewDriven(epoch)
+				m := build(b, rigOpts{hw: hw, state: sigOn(), clk: clk})
+				b.StartTimer()
+				clk.Advance(4 * time.Hour)
+				b.StopTimer()
+				m.Stop()
+				b.StartTimer()
+			}
+		})
+	}
+}
+
+// holding is every key a machine holds, read through a snapshot.
+func holding(t testing.TB, m *machine.Core) map[machine.Key]machine.Value {
+	t.Helper()
+	var s struct {
+		State map[machine.Key]struct{ Text, Validity string } `json:"state"`
+	}
+	if err := json.Unmarshal(saved(t, m), &s); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	out := make(map[machine.Key]machine.Value, len(s.State))
+	for k, v := range s.State {
+		out[k] = machine.Value{Text: v.Text, Validity: machine.Validity(v.Validity)}
+	}
+	return out
+}
+
+// fold applies the events of bs to state.
+func fold(state map[machine.Key]machine.Value, bs ...machine.Batch) {
+	for _, b := range bs {
+		for _, e := range b.Events {
+			if e.Gone {
+				delete(state, e.Key)
+			} else {
+				state[e.Key] = e.Value
+			}
+		}
+	}
+}
+
+// stepHardware mixes still, noised and derived signals, so that a step changes some of them.
+var stepHardware = manyHardware(40, func(i int) string {
+	switch {
+	case i%3 == 0:
+		return constant(i)
+	case i%5 == 0:
+		return fmt.Sprintf("sum(gpu1.s%d, gpu1.temp)", i-1)
+	}
+	return noised(i)
+})
+
+// stepper is a signal rig with timed transitions, and a step that issues one command or advance drawn from seed.
+func stepper(t testing.TB, seed uint64) (*machine.Core, func()) {
+	t.Helper()
+	held := []string{"gpu1.temp", "gpu1.s1", "gpu1.s3", "psu1.out"}
+	acts := []machine.Command{
+		cmd(operator, machine.Power{Computer: "host", Op: machine.On}),
+		cmd(operator, machine.Power{Computer: "host", Op: machine.Off}),
+		cmd(bmc, machine.Power{Computer: "host", Op: machine.Shutdown}),
+		cmd(operator, machine.Reset{Target: "host", Class: machine.HostReset}),
+		cmd(operator, machine.Reset{Target: "host", Class: machine.DCCycle}),
+		cmd(operator, machine.Feed{Feed: "feed-a"}),
+		cmd(operator, machine.Feed{Feed: "feed-a", On: true}),
+		gpuGone, gpuBack,
+		cmd(operator, machine.Reseat{Component: "gpu1"}),
+	}
+	r := rand.New(rand.NewPCG(seed, seed>>1))
+	clk := clock.NewDriven(epoch)
+	m := build(t, rigOpts{clk: clk, hw: stepHardware, state: sigOn(), seed: seed,
+		delays: map[string]machine.Delays{"host": {On: 1500 * time.Millisecond, Off: 2 * time.Second,
+			Resets: map[machine.ResetClass]time.Duration{machine.HostReset: time.Second, machine.DCCycle: 3 * time.Second}}},
+		hosts: none(machine.OSDelays)})
+	return m, func() {
+		switch n := r.IntN(len(acts) + 3); {
+		case n < len(acts):
+			m.Do(acts[n])
+		case n == len(acts):
+			text := ""
+			if r.IntN(2) == 0 {
+				text = fmt.Sprint(r.IntN(90))
+			}
+			m.Do(cmd(operator, machine.SetSignal{Quantity: held[r.IntN(len(held))], Text: text}))
+		default:
+			clk.Advance(time.Duration(r.Int64N(int64(20 * time.Second))))
+		}
+	}
+}
+
+// FuzzSteps drives a signal rig through commands and advances drawn from a seed. A plain map, to which each batch is
+// applied as published, is the oracle: after every step the machine holds exactly what the map does, every event
+// changes the key it names, and every view taken earlier still reads as the map did then.
+func FuzzSteps(f *testing.F) {
+	for _, seed := range []uint64{1, 2, 3, 42, 1 << 40} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, seed uint64) {
+		m, step := stepper(t, seed)
+		oracle := holding(t, m)
+		type taken struct {
+			view machine.Instant
+			vals map[machine.Key]machine.Value
+		}
+		var views []taken
+		var after uint64
+		for range 60 {
+			step()
+			for _, b := range since(t, m, after) {
+				for _, e := range b.Events {
+					if was, had := oracle[e.Key]; e.Gone && !had || !e.Gone && had && was == e.Value {
+						t.Fatalf("seq %d changes nothing of %s", e.Seq, e.Key)
+					}
+					fold(oracle, machine.Batch{Events: []machine.Event{e}})
+				}
+				after = lastSeq(b)
+			}
+			if got := holding(t, m); !maps.Equal(got, oracle) {
+				t.Fatalf("after seq %d the machine holds %v, its batches say %v", after, got, oracle)
+			}
+			views = append(views, taken{m.View(), maps.Clone(oracle)})
+		}
+		for _, v := range views {
+			for k, want := range v.vals {
+				if got, ok := v.view.Value(k); !ok || got != want {
+					t.Fatalf("a view of seq %d reads %s as %+v, %v; it read %+v", v.view.Seq(), k, got, ok, want)
+				}
+			}
+			for k := range oracle {
+				if _, had := v.vals[k]; !had {
+					if got, ok := v.view.Value(k); ok {
+						t.Fatalf("a view of seq %d holds %s = %+v, which it lacked", v.view.Seq(), k, got)
+					}
+				}
+			}
+		}
+	})
+}
+
+// A view held across commits reads every key as it did when taken, however many steps the machine takes after.
+func TestHeldView(t *testing.T) {
+	clk := clock.NewDriven(epoch)
+	m := build(t, rigOpts{clk: clk, hw: manyHardware(64, noised), state: sigOn()})
+	clk.Advance(time.Second)
+	held, want := m.View(), holding(t, m)
+	applied(t, m, gpuGone, cmd(operator, machine.SetSignal{Quantity: "psu1.out", Text: "11.5"}))
+	clk.Advance(time.Minute)
+	applied(t, m, gpuBack)
+	clk.Advance(time.Minute)
+	if maps.Equal(holding(t, m), want) {
+		t.Fatal("the machine took no step that changed it")
+	}
+	for k, v := range want {
+		if got, ok := held.Value(k); !ok || got != v {
+			t.Errorf("%s reads %+v, %v; it read %+v", k, got, ok, v)
+		}
+	}
+	if got, ok := held.Value(gpuAbsent); ok {
+		t.Errorf("%s reads %+v, set only after the view was taken", gpuAbsent, got)
+	}
+}
+
+// Readers during a long advance see each step whole: a view stands at the end of a batch and reads what the batches up
+// to it say, and Events hands out whole batches, each following the last. The advance goes in chunks, and each waits
+// until every reader has seen where the last left the machine, so that readers see many steps however few CPUs run.
+func TestReadersSeeWholeSteps(t *testing.T) {
+	clk := clock.NewDriven(epoch)
+	hw := manyHardware(100, noised)
+	m := build(t, rigOpts{clk: clk, hw: hw, state: sigOn()})
+	start := holding(t, m)
+	keys := make([]machine.Key, 0, len(hw.Signals))
+	for id := range hw.Signals {
+		keys = append(keys, machine.Quantity(id))
+	}
+	type seen struct {
+		seq  uint64
+		vals []machine.Value
+	}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	views := make([][]seen, 3)
+	latest := make([]atomic.Uint64, len(views))
+	moved := make(chan struct{}, len(views))
+	for i := range views {
+		wg.Go(func() {
+			for {
+				v := m.View()
+				s := seen{seq: v.Seq(), vals: make([]machine.Value, len(keys))}
+				for j, k := range keys {
+					s.vals[j], _ = v.Value(k)
+				}
+				views[i] = append(views[i], s)
+				latest[i].Store(s.seq)
+				select {
+				case moved <- struct{}{}:
+				default:
+				}
+				bs, more, _ := m.Events(s.seq)
+				if len(bs) > 0 {
+					continue
+				}
+				select {
+				case <-stop:
+					return
+				case <-more:
+				}
+			}
+		})
+	}
+	var torn []string
+	wg.Go(func() {
+		var after uint64
+		for {
+			bs, more, ok := m.Events(after)
+			for _, b := range bs {
+				for j, e := range b.Events {
+					if e.Seq != b.Events[0].Seq+uint64(j) || j == 0 && ok && e.Seq > after+1 {
+						torn = append(torn, fmt.Sprintf("the batch at %v is not whole", b.At))
+					}
+				}
+				after = lastSeq(b)
+			}
+			select {
+			case <-stop:
+				return
+			case <-more:
+			}
+		}
+	})
+	for range 120 {
+		clk.Advance(10 * time.Second)
+		head := m.View().Seq()
+		for i := range latest {
+			for latest[i].Load() < head {
+				<-moved
+			}
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if len(torn) > 0 {
+		t.Fatal(torn[0])
+	}
+	at := map[uint64]map[machine.Key]machine.Value{0: start}
+	state := maps.Clone(start)
+	for _, b := range allBatches(t, m) {
+		fold(state, b)
+		at[lastSeq(b)] = maps.Clone(state)
+	}
+	steps := map[uint64]struct{}{}
+	for _, vs := range views {
+		for _, s := range vs {
+			want, ok := at[s.seq]
+			if !ok {
+				t.Fatalf("a view stands at seq %d, inside a batch", s.seq)
+			}
+			for j, k := range keys {
+				if s.vals[j] != want[k] {
+					t.Fatalf("the view of seq %d reads %s as %+v, its batches say %+v", s.seq, k, s.vals[j], want[k])
+				}
+			}
+			if s.seq > 0 {
+				steps[s.seq] = struct{}{}
+			}
+		}
+	}
+	if len(steps) < 100 || len(at) < 1000 {
+		t.Fatalf("views of %d steps of %d: the readers saw no long advance", len(steps), len(at))
+	}
+}
+
+// decliner is a controller's hook that declines one in four of its commands and, told of a step not of its own
+// landing, lands one or two commands at once: nested commits inside the writer's step.
+type decliner struct {
+	r     *rand.Rand
+	depth int
+}
+
+func (h *decliner) Take(machine.Command, []machine.Change, []machine.Key, time.Time) bool {
+	return h.r.IntN(4) != 0
+}
+
+func (h *decliner) Took(_ machine.Command, _ time.Time, _ []machine.Key, _ machine.Instant,
+	apply func(machine.Command) machine.Result) {
+	if h.depth > 0 || h.r.IntN(3) != 0 {
+		return
+	}
+	h.depth++
+	defer func() { h.depth-- }()
+	acts := []machine.Command{
+		cmd(bmc, machine.Power{Computer: "host", Op: machine.Off}),
+		cmd(bmc, machine.Power{Computer: "host", Op: machine.On}),
+		cmd(bmc, machine.Reset{Target: "host", Class: machine.HostReset}),
+		cmd(operator, machine.SetSignal{Quantity: "gpu1.temp", Text: fmt.Sprint(h.r.IntN(90))}),
+		cmd(operator, machine.SetSignal{Quantity: "gpu1.temp"}),
+		cmd(operator, machine.SetSignal{Quantity: "fan1.rpm", Text: "1234"}),
+		cmd(operator, machine.SetSignal{Quantity: "fan1.rpm"}),
+	}
+	for range 1 + h.r.IntN(2) {
+		apply(acts[h.r.IntN(len(acts))])
+	}
+}
+
+func (*decliner) Shown() {}
+
+// hooked is a stepper with a decliner on the controller, and steps of the controller's own and restores of earlier
+// snapshots between the stepper's. fan1.rpm, the signal evaluated first, is held and released among them.
+func hooked(t testing.TB, seed uint64) (*machine.Core, func()) {
+	m, step := stepper(t, seed)
+	m.Hook("bmc", &decliner{r: rand.New(rand.NewPCG(seed, 99))})
+	r := rand.New(rand.NewPCG(seed, 7))
+	var snaps [][]byte
+	return m, func() {
+		switch r.IntN(10) {
+		case 0:
+			snaps = append(snaps, saved(t, m))
+		case 1:
+			if len(snaps) > 0 {
+				mustRestore(t, m, snaps[r.IntN(len(snaps))])
+			}
+		case 2:
+			m.Do(cmd(bmc, machine.Power{Computer: "host", Op: machine.Off}))
+		case 3:
+			text := ""
+			if r.IntN(2) == 0 {
+				text = fmt.Sprint(r.IntN(50))
+			}
+			m.Do(cmd(operator, machine.SetSignal{Quantity: []string{"fan1.rpm", "gpu1.s1"}[r.IntN(2)], Text: text}))
+		default:
+			step()
+		}
+	}
+}
+
+// Seeded runs publish what they published before a tick sampled signals by place and views shared structure: the
+// digest of their batches and final snapshots, as that code gave it, pins every sample and every change. The hooked
+// runs nest commits inside steps, decline some, and restore.
+func TestSeededRuns(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		run          func(testing.TB, uint64) (*machine.Core, func())
+		seeds, steps int
+		want         string
+	}{
+		{"plain", stepper, 20, 100, "fa4f7e1cf576586758dd7325ca25ed242fdff1f5c9641cabb829eb35b1514ba6"},
+		{"hooked", hooked, 30, 150, "eae73981c993e6f8cecffe0044078b8a70e056dee5cda74e1d616bbed0f318f7"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := sha256.New()
+			enc := json.NewEncoder(h)
+			for seed := range uint64(c.seeds) {
+				m, step := c.run(t, seed)
+				for range c.steps {
+					step()
+				}
+				if err := enc.Encode([]any{allBatches(t, m), string(saved(t, m))}); err != nil {
+					t.Fatal(err)
+				}
+				m.Stop()
+			}
+			if got := hex.EncodeToString(h.Sum(nil)); got != c.want {
+				t.Errorf("seeded runs digest to %s, want %s", got, c.want)
+			}
+		})
+	}
+}

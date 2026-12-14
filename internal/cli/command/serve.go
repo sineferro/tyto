@@ -57,9 +57,10 @@ With --count N it serves N nodes in the one process, node i on the ports --addr 
 i-1 (a port of 0 binds any free one), or on unix:<path>.i; it prints each node's two addresses in turn. Each
 node serves its own identity, drawn from the capture's under --deployment-id and its number, so the same
 deployment id and number always serve the same identity. A panic in one node restarts that node alone, as after
-an AC restore, and is listed in its own run validity. --inventory writes one record per node, mode 0600: its
-address, the first Administrator to log in as, and the serials, UUIDs and MACs it serves. Every node draws its
-own IPv4 addresses from the same 508 reserved ones, so --count times the capture's addresses may not pass 508.`
+a reset of its controllers (on a replay, an AC restore), and is listed in its own run validity. --inventory writes
+one record per node, mode 0600: its address, the first Administrator to log in as, and the serials, UUIDs and MACs it
+serves. Every node draws its own IPv4 addresses from the same 508 reserved ones, so --count times the capture's
+addresses may not pass 508.`
 
 var serveExits = []exit.Row{
 	{Kind: exit.OK, Words: "stopped by a signal"},

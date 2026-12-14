@@ -22,6 +22,18 @@ const (
 	badDefect  = "{path: /redfish/v1/Oem/Bad, breaks: invalid-text}"
 )
 
+func TestCaptureSets(t *testing.T) {
+	unselected := "controllers/bmc/STD-1.0.3.yaml"
+	got, err := platform.CaptureSets(tree(map[string]string{unselected: base[bmcSet], bmc8Set: base[rly2Set]}))
+	if want := []string{"bmc/STD-1.0.1", "bmc/STD-1.0.3"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("CaptureSets = %q, %v; want %q: the sets that list captures, one no bundle selects too", got, err, want)
+	}
+	_, err = platform.CaptureSets(tree(map[string]string{unselected: "apiVersion: tyto/v1\nkind: ControllerSet\nnone: 1\n"}))
+	if !errors.Is(err, platform.ErrMalformed) {
+		t.Errorf("a set file no bundle selects that does not read: CaptureSets = %v, want ErrMalformed", err)
+	}
+}
+
 // A capture a set lists names a machine or a sanitized capture, and may declare the defects it holds.
 func TestCapture(t *testing.T) {
 	loaded := func(ref string) (*platform.Platform, error) {

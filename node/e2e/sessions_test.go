@@ -213,7 +213,7 @@ func TestSessionValidity(t *testing.T) {
 	needsHooks(t)
 	table := withRules(t, func(p *profile.Profile) { p.Sessions = emulatedSessions(p.Sessions) })
 	listed := func(s *importer.Store) []operator.Sourced {
-		cfg := rootCfg(t, "127.0.0.1:0")
+		cfg := rootCfg(t, testkit.Loopback())
 		cfg.Capture, cfg.Profiles = s, table
 		return serving(t, cfg).Validity().Source
 	}

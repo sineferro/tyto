@@ -32,6 +32,7 @@ import (
 	"github.com/sineferro/tyto/testing/admitted"
 	"github.com/sineferro/tyto/testing/fixtures"
 	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -89,7 +90,7 @@ func TestNodeSupervisor(t *testing.T) {
 		})
 	}
 	t.Run("a node lists its first 64 failures, and logs every crash marker", func(t *testing.T) {
-		cfg := rootCfg(t, "127.0.0.1:0")
+		cfg := rootCfg(t, testkit.Loopback())
 		log := &guardedBuffer{}
 		cfg.Capture, cfg.Profiles, cfg.Index, cfg.Log = sessionStore(t, sessionCapture(300)), withRules(t, nil), 2, log
 		// Every life ends at once, so each after the eighth in a row is paused first. Each pause the node asks for is
@@ -166,7 +167,7 @@ func TestNodeSupervisor(t *testing.T) {
 		}
 	})
 	t.Run("a node stopped while it restarts ends cleanly", func(t *testing.T) {
-		cfg := rootCfg(t, "127.0.0.1:0")
+		cfg := rootCfg(t, testkit.Loopback())
 		cfg.Index = 2
 		n, err := cfg.New(t, clock.NewDriven(epoch))
 		if err != nil {
@@ -310,7 +311,7 @@ func noSurface() *surf.Surface { return nil }
 func TestGate(t *testing.T) {
 	t.Parallel()
 	t.Run("closing the gate closes a connection it accepted that no life took", func(t *testing.T) {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		ln, err := net.Listen("tcp", testkit.Loopback())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -332,7 +333,7 @@ func TestGate(t *testing.T) {
 	})
 	t.Run("a connection a life took and gave back is the next life's, and closed with the gate when none takes it",
 		func(t *testing.T) {
-			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			ln, err := net.Listen("tcp", testkit.Loopback())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -356,7 +357,7 @@ func TestGate(t *testing.T) {
 			}
 		})
 	t.Run("a closed door accepts nothing", func(t *testing.T) {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		ln, err := net.Listen("tcp", testkit.Loopback())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -378,7 +379,7 @@ func bootStart(t *testing.T, dir string, at time.Time) (*Node, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := New(res, Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: adminSecret,
+	n, err := New(res, Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret,
 		Accounts: []controller.Account{replayAccount}, Seed: []byte("settle")}, clock.NewDriven(at))
 	if err == nil {
 		t.Cleanup(func() { n.Close() })
@@ -556,7 +557,7 @@ func startedOn(t *testing.T, dir string, req admission.Request) string {
 	res, err := admitted.Resolved(dir, req)
 	var n *Node
 	if err == nil {
-		n, err = New(res, Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: adminSecret,
+		n, err = New(res, Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret,
 			Accounts: []controller.Account{replayAccount}, Seed: []byte("start")}, clock.NewDriven(epoch))
 	}
 	if err != nil {

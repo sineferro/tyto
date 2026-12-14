@@ -86,6 +86,80 @@ func TestModelRestart(t *testing.T) {
 			}
 		})
 	})
+	t.Run("a relayed controller's store outlives a restart, as its reset keeps it", func(t *testing.T) {
+		m, dimm := pointedRelay(t)
+		r, _ := stoppable(t, modelledCfg(t, m, m.Bundles(t)[0]), clock.NewDriven(epoch))
+		if got := r.fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
+			t.Fatalf("PATCH = %d %s", got.Status, got.Body)
+		}
+		r = crashOnce(t, r)
+		if got := servedLiteral(t, r, dimm, "/CapacityMiB"); got != "2048" {
+			t.Errorf("CapacityMiB is %s after a restart, want the 2048 written before it", got)
+		}
+	})
+	t.Run("a restart refused the state a controller kept goes on with it as composed, and says so", func(t *testing.T) {
+		m, dimm := pointedRelay(t)
+		cfg := modelledCfg(t, m, m.Bundles(t)[0])
+		var log guardedBuffer
+		cfg.Log = &log
+		r, _ := stoppable(t, cfg, clock.NewDriven(epoch))
+		if got := r.fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
+			t.Fatalf("PATCH = %d %s", got.Status, got.Body)
+		}
+		refuseKept(true)
+		t.Cleanup(func() { refuseKept(false) })
+		r = crashOnce(t, r)
+		if got := servedLiteral(t, r, dimm, "/CapacityMiB"); got != "1024" {
+			t.Errorf("CapacityMiB is %s after a restart refused what was kept, want the captured 1024", got)
+		}
+		if !strings.Contains(log.String(), "starts as composed") {
+			t.Errorf("the log %q, want the refusal named", log.String())
+		}
+	})
+	t.Run("a restart that panics taking what a controller hands on goes on with it composed, and lists it", func(t *testing.T) {
+		// keeping is taking its durable state; handing, the writes and log entries it hands on.
+		for _, at := range []string{"keeping", "handing"} {
+			m, dimm := pointedRelay(t)
+			cfg := modelledCfg(t, m, m.Bundles(t)[0])
+			var log guardedBuffer
+			cfg.Log = &log
+			r, stop := stoppable(t, cfg, clock.NewDriven(epoch))
+			if got := r.fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
+				t.Fatalf("%s: PATCH = %d %s", at, got.Status, got.Body)
+			}
+			var armed atomic.Bool
+			armed.Store(true)
+			faulting(t, func(_ int, unit string) {
+				switch {
+				case unit == "redfish" && armed.CompareAndSwap(true, false):
+					panic("a view, mid-request")
+				case unit == at:
+					panic("a controller torn by the crash")
+				}
+			})
+			addr := r.n.RedfishAddr().String()
+			if status := tried(t, addr, "/redfish/v1"); status != 0 {
+				t.Fatalf("%s: the panicking request was answered %d", at, status)
+			}
+			servingAgain(t, addr)
+			r = &replay{n: r.n, client: wireClient(t, addr), account: replayAccount}
+			if got := servedLiteral(t, r, dimm, "/CapacityMiB"); got != "1024" {
+				t.Errorf("%s: CapacityMiB is %s after a restart that could not take what was kept, want the captured 1024",
+					at, got)
+			}
+			if !strings.Contains(log.String(), "starts as composed") || strings.Contains(log.String(), "serves no more") {
+				t.Errorf("%s: the log %q, want the state named lost and the node serving", at, log.String())
+			}
+			var units []string
+			for _, f := range r.n.Validity().Failures {
+				units = append(units, f.Unit)
+			}
+			if slices.Sort(units); !slices.Equal(units, []string{"bmc", "redfish", m.RelayID(t)}) {
+				t.Errorf("%s: failures in %v, want the view's panic and each controller's lost state", at, units)
+			}
+			stop()
+		}
+	})
 	t.Run("the unmodelled writes stay listed across a restart", func(t *testing.T) {
 		machines.Each(t, []string{machines.Platform, "relay"}, func(t *testing.T, m *machines.M) {
 			r, _ := stoppable(t, modelledCfg(t, m, m.Bundles(t)[0]), clock.NewDriven(epoch))

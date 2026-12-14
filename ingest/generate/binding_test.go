@@ -8,7 +8,6 @@ import (
 	"context"
 	"maps"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -49,6 +48,7 @@ func written(b generate.Binding, p profile.Profile) controller.Binding {
 		relayed[r.Path] = r.Controller == string(relayIn(p))
 	}
 	return controller.Binding{At: func(path string) []controller.Bound { return at[path] },
+		Apart: b.Bind(p, func(string) string { return "" }).Apart,
 		ETag: func(path string) profile.ETag {
 			if relayed[path] {
 				return p.Relays[string(relayIn(p))].Bodies.ETag.V
@@ -141,109 +141,24 @@ func tagOf(h []wire.Header) string {
 	return ""
 }
 
-// measuredRow says whether a row shows a gauge, a counter or a duration, which accumulates as a counter does: the
-// classes whose aliases a capture takes at different instants, so may disagree.
-func measuredRow(b generate.Binding) map[string]bool {
-	kinds := map[generate.Source]generate.Kind{}
-	for _, q := range b.Table.Quantities {
-		kinds[generate.Source(machine.Quantity(q.ID()))] = q.Kind
-	}
-	out := map[string]bool{}
-	for _, r := range b.Rows {
-		k := kinds[r.Source]
-		out[r.Place()] = k == generate.Gauge || k == generate.Counter || k == generate.Duration
-	}
-	return out
-}
-
-// placeOf is the place a moved pointer of an answer at path shows: the answer's own where it binds one, else that
-// of the outermost object above it naming a resource that binds the place below it.
-func placeOf(path string, body []byte, pointer string, bound map[string]profile.Number) string {
-	place := path + "#" + pointer
-	if _, own := bound[place]; own {
-		return place
-	}
-	best := -1
-	_ = redfish.VisitScalars(body, 1<<20, func(p []byte, kind byte, at redfish.Span) error {
-		prefix, ok := strings.CutSuffix(string(p), "/@odata.id")
-		if !ok || prefix == "" || kind != '"' || !strings.HasPrefix(pointer, prefix+"/") || best >= 0 && len(prefix) >= best {
-			return nil
-		}
-		id := strings.Trim(string(body[at.Start:at.End]), `"`)
-		if _, held := bound[id+"#"+pointer[len(prefix):]]; held {
-			best, place = len(prefix), id+"#"+pointer[len(prefix):]
-		}
-		return nil
-	})
-	return place
-}
-
-// formed says whether is keeps the number form n writes was in: as captured, the JSON type and count of decimals;
-// shortest, a number with no trailing zero in its fraction.
-func formed(n profile.Number, was, is string) bool {
-	if n == profile.Shortest {
-		return is[0] != '"' && (!strings.Contains(is, ".") || !strings.HasSuffix(is, "0"))
-	}
-	dec := func(s string) int {
-		s = strings.Trim(s, `"`)
-		if i := strings.IndexByte(s, '.'); i >= 0 {
-			return len(s) - i - 1
-		}
-		return 0
-	}
-	return (was[0] == '"') == (is[0] == '"') && dec(was) == dec(is)
-}
-
-// roundTrip renders every answer of answers through b with its extracted state and holds the round trip: on the
-// synthetic capture every byte as captured; on a real one every difference at a place bound to a gauge or counter,
-// whose aliases the capture took at different instants, never at the authoritative place the state was read from,
-// and in the number form of its row. It returns how many answers differ.
-func roundTrip(t testing.TB, answers []one, b generate.Binding, named bool) int {
+// roundTrip renders every answer of answers through b with its extracted state and holds the round trip to every byte as
+// captured: a place read at another instant than its quantity shows what it was captured at. It returns how many
+// answers differ.
+func roundTrip(t testing.TB, answers []one, b generate.Binding) int {
 	t.Helper()
-	cb, rows := written(b, tierOne(0)), measuredRow(b)
-	authoritative := map[string]bool{}
-	for _, q := range b.Table.Quantities {
-		authoritative[q.ID()] = true
-	}
-	forms := map[string]profile.Number{}
-	for _, r := range b.Rows {
-		for _, bd := range cb.At(r.Path) {
-			forms[r.Path+"#"+bd.Pointer] = bd.Number
-		}
-	}
+	cb := written(b, tierOne(0))
 	differ := 0
 	for _, a := range answers {
 		got := render(t, a.path, a.res, cb, b.State)
-		if got.Status != a.res.Status {
+		switch {
+		case got.Status != a.res.Status:
 			t.Errorf("%s answers %d, captured %d", a.path, got.Status, a.res.Status)
-			continue
-		}
-		if bytes.Equal(got.Body, a.res.Body) {
-			if tagOf(got.Header) != tagOf(a.res.Header) {
-				t.Errorf("%s: an unchanged body retagged", a.path)
-			}
-			continue
-		}
-		differ++
-		ps, ok := moved(a.res.Body, got.Body)
-		if !named || !ok {
+		case !bytes.Equal(got.Body, a.res.Body):
+			differ++
+			ps, ok := moved(a.res.Body, got.Body)
 			t.Errorf("%s differs from its capture (%d places moved, same shape %v)", a.path, len(ps), ok)
-			continue
-		}
-		was, _ := scalars(a.res.Body)
-		is, _ := scalars(got.Body)
-		for _, p := range ps {
-			place := placeOf(a.path, a.res.Body, p, forms)
-			switch {
-			case p == "/@odata.etag":
-			case !rows[place]:
-				t.Errorf("%s moved, and is no place of a gauge, counter or duration", place)
-			case authoritative[place] && place == a.path+"#"+p:
-				// An expanded member's copy was captured apart from the member's own body, so may differ from it.
-				t.Errorf("%s moved, the authoritative place its state was read from", place)
-			case !formed(forms[place], was[p][1:], is[p][1:]):
-				t.Errorf("%s moved out of its number form", place)
-			}
+		case tagOf(got.Header) != tagOf(a.res.Header):
+			t.Errorf("%s: an unchanged body retagged", a.path)
 		}
 	}
 	return differ
@@ -282,7 +197,7 @@ func roundTripOf(t *testing.T, rs []generate.Resource, answers []one, surfaces .
 		t.Fatalf("%d rows on surfaces %v, %d values: want state and rows on surfaces %v", len(b.Rows),
 			slices.Collect(maps.Keys(held)), len(b.State), surfaces)
 	}
-	n := roundTrip(t, answers, b, false)
+	n := roundTrip(t, answers, b)
 	t.Logf("%d answers, %d rows, %d differ at measured places", len(answers), len(b.Rows), n)
 }
 
@@ -299,7 +214,7 @@ func TestRoundTrip(t *testing.T) {
 	t.Run("T-MODEL-002", func(t *testing.T) {
 		machines.Each(t, nil, func(t *testing.T, m *machines.M) {
 			s, _ := capturedStore(t, m, fixtures.CaptureDirPasses)
-			machineRoundTrip(t, m, s)
+			capturedRoundTrip(t, s)
 		})
 	})
 	t.Run("T-MODEL-003", func(t *testing.T) {
@@ -441,7 +356,7 @@ func TestRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Run("one row per place of every quantity, its rule, surface, source, controller, stamp and kind, by place",
+	t.Run("one row per place of every quantity, its rule, surface, source, controller, stamp, held value and kind, by place",
 		func(t *testing.T) {
 			want := map[string]generate.Row{}
 			for _, q := range generate.Aliases(rs, nums).Quantities {
@@ -455,7 +370,8 @@ func TestRows(t *testing.T) {
 						c = relayID
 					}
 					want[p.Path+"#"+p.Pointer] = generate.Row{Path: p.Path, Pointer: p.Pointer, Controller: c, Rule: p.Rule,
-						Source: generate.Source(machine.Quantity(q.ID())), Surface: p.Surface, Form: form, At: p.At, Kind: q.Kind}
+						Source: generate.Source(machine.Quantity(q.ID())), Surface: p.Surface, Form: form, At: p.At, Held: p.Held,
+						Kind: q.Kind}
 				}
 			}
 			if len(b.Rows) != len(want) || len(b.Overridden) != 0 {
@@ -542,9 +458,8 @@ func TestBounds(t *testing.T) {
 	}
 }
 
-// capturedRoundTrip holds the round trip of capture s and its query and probe answers: strictly, every byte as
-// captured, or under a real capture's rules.
-func capturedRoundTrip(t testing.TB, s *importer.Store, strict bool) {
+// capturedRoundTrip holds the round trip of capture s and its query and probe answers, every byte as captured.
+func capturedRoundTrip(t testing.TB, s *importer.Store) {
 	t.Helper()
 	b, err := generate.Generate(inputs(s), nil, nums)
 	if err != nil {
@@ -567,74 +482,72 @@ func capturedRoundTrip(t testing.TB, s *importer.Store, strict bool) {
 	if queried == 0 || probed == 0 {
 		t.Fatalf("%d queried and %d probed answers; want the capture's probes", queried, probed)
 	}
-	n := roundTrip(t, answers, b, !strict)
+	n := roundTrip(t, answers, b)
 	t.Logf("%d answers (%d queried, %d probed), %d differ at measured places", len(answers), queried, probed, n)
 }
 
-// mockup is the machine of the DMTF's published mockup, external data kept as published, whose copies of a reading
-// disagree with their sensor: the round trip holds it to the rules a real capture gets, and every other machine strictly.
-const mockup = "public-rackmount1"
-
-// machineRoundTrip holds the round trip of s, a capture of m, strictly unless m is the mockup.
-func machineRoundTrip(t testing.TB, m *machines.M, s *importer.Store) {
-	t.Helper()
-	capturedRoundTrip(t, s, m.Name != mockup)
-}
-
-// verdict is a test that records its failure in place of failing the one it stands in.
-type verdict struct {
-	testing.TB
-	failed bool
-}
-
-func (v *verdict) Error(...any)          { v.failed = true }
-func (v *verdict) Errorf(string, ...any) { v.failed = true }
-func (v *verdict) Fatal(...any)          { v.FailNow() }
-func (v *verdict) Fatalf(string, ...any) { v.FailNow() }
-func (v *verdict) FailNow()              { v.failed = true; runtime.Goexit() }
-
-// fails says whether f fails the test it is given. f runs on a goroutine of its own, which a fatal failure ends.
-func fails(t testing.TB, f func(testing.TB)) bool {
-	v := &verdict{TB: t}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		f(v)
-	}()
-	<-done
-	return v.failed
-}
-
-// A mockup states a quantity at copies that disagree with their sensor; the mockup is held to a real capture's rules,
-// and any other machine to every byte.
+// A capture whose copies of a reading disagree with their sensor, read at other instants of the crawl, round-trips to
+// every byte, and a copy follows its sensor from the sensor's first move, back at its captured value too.
 func TestRoundTripOfDisagreeingCopies(t *testing.T) {
+	metrics := c1 + "/ThermalSubsystem/ThermalMetrics"
 	bodies := maps.Clone(capture)
-	bodies[c1+"/ThermalSubsystem/ThermalMetrics"] = strings.Replace(bodies[c1+"/ThermalSubsystem/ThermalMetrics"],
-		`"Reading":52`, `"Reading":57`, 1)
-	rs := resources(bodies, nil)
-	b, err := generate.Generate(rs, nil, nums)
+	bodies[metrics] = strings.Replace(bodies[metrics], `"Reading":52`, `"Reading":57`, 1)
+	b, err := generate.Generate(resources(bodies, nil), nil, nums)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct {
-		name  string
-		named bool
-	}{{"held to every byte, it fails", false}, {"held to a real capture's rules, it passes", true}} {
-		failed := fails(t, func(t testing.TB) { roundTrip(t, craftedAnswers(bodies), b, c.named) })
-		if failed == c.named {
-			t.Errorf("%s: failed %v", c.name, failed)
+	roundTrip(t, craftedAnswers(bodies), b)
+	vals := map[machine.Key]machine.Value{}
+	for k, v := range b.State {
+		vals[k] = machine.Value{Text: v, Validity: machine.Valid}
+	}
+	clk := clock.NewDriven(crawled)
+	m := machinetest.New(clk, vals)
+	s, err := controller.New(one{metrics, controller.Resource{Status: 200, Body: []byte(bodies[metrics])}}, profile.Errors{},
+		m, clk, controller.WithBinding(written(b, tierOne(0))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sensor := machine.Quantity(cpuTemp + "#/Reading")
+	for _, to := range []string{"60", b.State[sensor]} {
+		m.Publish(machine.Command{}, machine.Change{Key: sensor, Value: machine.Value{Text: to, Validity: machine.Valid}})
+		got := s.Do(context.Background(), &controller.Request{Method: "GET", Path: metrics})
+		if !bytes.Contains(got.Body, []byte(`"Reading":`+to)) {
+			t.Errorf("%s once its sensor moved to %s, want the copy at the sensor's value", got.Body, to)
 		}
 	}
-	t.Run("a machine is held to a real capture's rules only if it is the mockup", func(t *testing.T) {
-		m := machines.Named(t, mockup)
-		s, _ := capturedStore(t, m, fixtures.CaptureDirPasses)
-		if fails(t, func(t testing.TB) { machineRoundTrip(t, m, s) }) {
-			t.Errorf("the mockup %s fails its round trip", m.Name)
+}
+
+// A place that shows its quantity at another value than the quantity's first place, read at another instant of the
+// crawl, is held apart, with the value the quantity was captured with; a place that agrees, however it writes the
+// value, is not.
+func TestApartPlaces(t *testing.T) {
+	bodies := map[string]string{}
+	for p, b := range capture {
+		bodies[p] = b
+	}
+	thermal, metrics := c1+"/Thermal", c1+"/ThermalSubsystem/ThermalMetrics"
+	bodies[thermal] = strings.Replace(bodies[thermal], `"Fans":[{"SensorNumber":31,"Reading":6100}]`,
+		`"Fans":[{"SensorNumber":31,"Reading":6000}]`, 1)
+	bodies[metrics] = strings.Replace(bodies[metrics], `"Reading":52}`, `"Reading":53.0}`, 1)
+	b, err := generate.Generate(resources(bodies, nil), nil, nums)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	until := b.Bind(profile.Profile{}, func(string) string { return "" }).Apart
+	for path, bs := range b.Bounds(profile.Profile{}) {
+		for _, x := range bs {
+			if x.Apart {
+				got[path+"#"+x.Pointer] = until[x.Key]
+			}
 		}
-		held := *m
-		held.Name = "other"
-		if !fails(t, func(t testing.TB) { machineRoundTrip(t, &held, s) }) {
-			t.Errorf("a machine other than the mockup, its copies disagreeing, passes a round trip held to every byte")
-		}
-	})
+	}
+	if len(until) != len(got) {
+		t.Errorf("captured values %v, want one for each quantity of a place apart", until)
+	}
+	want := map[string]string{thermal + "#/Fans/0/Reading": "6100", metrics + "#/TemperatureReadingsCelsius/0/Reading": "52"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("places held apart %v, want %v", got, want)
+	}
 }

@@ -467,7 +467,7 @@ func TestOperation(t *testing.T) {
 			var r *rig
 			var at string
 			for try := 0; r == nil; try++ {
-				l, err := net.Listen("tcp", "127.0.0.1:0")
+				l, err := net.Listen("tcp", testkit.Loopback())
 				testkit.Must(t, err)
 				at = l.Addr().String()
 				l.Close()
@@ -505,7 +505,7 @@ func TestOperation(t *testing.T) {
 			}
 		})
 		t.Run("an address already taken is refused at start as a usage error, and nothing is sent", func(t *testing.T) {
-			l, err := net.Listen("tcp", "127.0.0.1:0")
+			l, err := net.Listen("tcp", testkit.Loopback())
 			testkit.Must(t, err)
 			defer l.Close()
 			r := setup(t, script())

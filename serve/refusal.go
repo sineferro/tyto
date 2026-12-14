@@ -33,7 +33,8 @@ type refusedStart struct {
 func (e *refusedStart) Error() string { return e.text }
 func (e *refusedStart) Unwrap() error { return e.ref }
 
-// describe is "<where> is refused: <words>", with ": <reason>" where the cause is one of reasons; where falls back to
+// describe is "<where> is refused: <words>", with ": <reason>" where the cause is one of reasons, or is an import's
+// refusal, whose cause and place are fixed words; where falls back to
 // the refusal's own, and the words stand alone for neither.
 func describe(ref *admission.Refusal, where string) string {
 	if ref.Where != "" {
@@ -42,6 +43,9 @@ func describe(ref *admission.Refusal, where string) string {
 	text := ref.Error()
 	if where != "" {
 		text = where + " is refused: " + text
+	}
+	if r, ok := errors.AsType[*importer.Refusal](ref); ok {
+		return text + ": " + r.Error()
 	}
 	for _, why := range reasons {
 		if errors.Is(ref, why) {

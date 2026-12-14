@@ -497,7 +497,7 @@ func parseLines[T any](data []byte, name string) ([]T, error) {
 	for line := range bytes.Lines(data) {
 		var v T
 		if err := decode(line, &v); err != nil {
-			return nil, fmt.Errorf("capdir: %s line %d: %w", name, len(out)+1, err)
+			return nil, &Place{File: name, Line: len(out) + 1, Err: err}
 		}
 		out = append(out, v)
 	}

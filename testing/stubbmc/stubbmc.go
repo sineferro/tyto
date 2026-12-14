@@ -20,6 +20,7 @@ type Script struct {
 	Sessions    *Sessions   // nil leaves the session collection to the rules and the tree; needs Auth
 	TLS         *TLS        // nil presents one self-signed certificate made for the run
 	TreeDelay   []DelayFrom // its From values must rise
+	Host        string      // the loopback address it listens on; empty takes one of its own
 }
 
 // DelayFrom holds back the status line of each tree answer by Delay, from From after Start on the

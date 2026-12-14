@@ -124,7 +124,7 @@ func TestRelaysShutApart(t *testing.T) {
 }
 
 func TestRelaysFailure(t *testing.T) {
-	a, b := &answering{tag: "A"}, &answering{tag: "B"}
+	a, b := &answering{tag: "A", open: true}, &answering{tag: "B", open: true}
 	s, _ := twoRelays(t, a, b, nil)
 	if got := s.Failure("/a/1", 502); string(got.Body) != "failure of A at /a/1" {
 		t.Errorf("the failure at A's path = %s, want A's", got.Body)
@@ -134,6 +134,15 @@ func TestRelaysFailure(t *testing.T) {
 	}
 	if got := s.Failure("/redfish/v1/x", 502); strings.Contains(string(got.Body), "failure of") || got.Status != 502 {
 		t.Errorf("the failure at an own path = %d %s, want the controller's own", got.Status, got.Body)
+	}
+	a.open, a.notReady = false, "A not ready"
+	if got := s.Failure("/a/1", 502); got.Status != 503 || string(got.Body) != a.notReady || !got.Standin {
+		t.Errorf("the failure at a shut relay's path = %d %s, standin %v; want the not-ready form, standing in",
+			got.Status, got.Body, got.Standin)
+	}
+	if got := s.Failure("/redfish/v1/x", 502); got.Status != 502 || got.Standin {
+		t.Errorf("the failure at an own path beside a shut relay = %d, standin %v; want the controller's own", got.Status,
+			got.Standin)
 	}
 }
 

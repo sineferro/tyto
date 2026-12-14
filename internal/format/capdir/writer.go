@@ -407,11 +407,12 @@ var (
 	ErrUntaggable = errors.New("capdir: no capture.json that can be read and hold the tags")
 )
 
-// SetTags records states as the named states the capture directory dir shows, in place of any it recorded, and unit as its
-// unit, and changes nothing else of it: capture.json is replaced whole, as the writer replaces it. Nil states leave the
-// states it records as they are, and an empty unit its unit. A capture that is not complete is refused. The caller holds
-// dir's lock, so a temporary file found there is one a killed SetTags left.
-func SetTags(dir string, states []string, unit string) error {
+// SetTags records states as the named states the capture directory dir shows, in place of any it recorded, unit as its
+// unit and family as its family, and changes nothing else of it: capture.json is replaced whole, as the writer replaces it.
+// Nil states leave the states it records as they are, an empty unit its unit and an empty family its family. A capture
+// that is not complete is refused, and so is a family that is not a family's name (ValidFamily). The caller holds dir's
+// lock, so a temporary file found there is one a killed SetTags left.
+func SetTags(dir string, states []string, unit, family string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUntaggable, err)
@@ -429,6 +430,12 @@ func SetTags(dir string, states []string, unit string) error {
 	}
 	if unit != "" {
 		c.Unit = unit
+	}
+	if family != "" {
+		if !ValidFamily(family) {
+			return fmt.Errorf("%w: the family is no family's name", ErrUntaggable)
+		}
+		c.Family = family
 	}
 	if err := checkCapture(c); err != nil {
 		return fmt.Errorf("%w: %w", ErrUntaggable, err)

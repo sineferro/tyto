@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package command_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sineferro/tyto/author/authortest"
+	"github.com/sineferro/tyto/internal/cli/command"
+	"github.com/sineferro/tyto/internal/exit"
+)
+
+// run is tyto with args in the environment environ lists, and what it exited with, printed and said.
+func run(args []string, environ ...string) (code int, stdout, stderr string) {
+	var out, errs bytes.Buffer
+	code = command.Run(context.Background(), args, environ, strings.NewReader(""), &out, &errs)
+	return code, out.String(), errs.String()
+}
+
+func TestRoostAuthoringAids(t *testing.T) {
+	t.Run("T-ROOST-009", func(t *testing.T) {
+		dir := authortest.Roost(t, "relay", "cap")
+		code, stdout, stderr := run([]string{"roost", "scaffold", "--roost", dir, "--capture", "cap", "--platform", "scaf"})
+		if code != int(exit.OK) || stderr != "" {
+			t.Fatalf("scaffold exited %d, saying %q", code, stderr)
+		}
+		for _, want := range []string{"platforms/scaf/topology.yaml", "platforms/scaf/controllers/satellite/L1.yaml"} {
+			if !strings.Contains(stdout, want+"\n") {
+				t.Errorf("scaffold printed %q, which does not name %s", stdout, want)
+			}
+		}
+		if code, _, stderr := run([]string{"roost", "check", dir}); code != 0 {
+			t.Errorf("roost check exited %d on what scaffold wrote: %s", code, stderr)
+		}
+		code, stdout, stderr = run([]string{"roost", "scaffold", "--roost", dir, "--capture", "cap", "--platform", "scaf"})
+		if code != int(exit.Policy) || stdout != "" || stderr != "tyto roost scaffold: a file to write is there already\n" {
+			t.Errorf("a second scaffold exited %d, printing %q and saying %q", code, stdout, stderr)
+		}
+	})
+
+	t.Run("T-ROOST-013", func(t *testing.T) {
+		dir := authortest.Roost(t, "relay", "cap")
+		code, stdout, stderr := run([]string{"roost", "scaffold", "--roost", dir, "--capture", "cap", "--platform", "scaf",
+			"--machine", "mach"})
+		if code != int(exit.OK) || !strings.Contains(stdout, "machines/mach.yaml\n") {
+			t.Fatalf("scaffold exited %d, printing %q and saying %q", code, stdout, stderr)
+		}
+		if code, _, stderr := run([]string{"roost", "check", dir}); code != 0 {
+			t.Errorf("roost check exited %d on a scaffold with a machine: %s", code, stderr)
+		}
+	})
+
+	t.Run("T-ROOST-010", func(t *testing.T) {
+		dir := authortest.Roost(t, "plain", "cap")
+		for _, c := range []struct {
+			name    string
+			args    []string
+			environ []string
+			want    int
+		}{
+			{"no capture", []string{"--platform", "scaf"}, nil, int(exit.Usage)},
+			{"no platform tree", []string{"--capture", "cap"}, nil, int(exit.Usage)},
+			{"a platform tree that is no id", []string{"--capture", "cap", "--platform", "../x"}, nil, int(exit.Usage)},
+			{"a flag it does not have", []string{"--capture", "cap", "--platform", "scaf", "--force"}, nil, int(exit.Usage)},
+			{"an argument", []string{"--capture", "cap", "--platform", "scaf", "extra"}, nil, int(exit.Usage)},
+			{"a capture the roost does not hold", []string{"--capture", "absent", "--platform", "scaf"}, nil, int(exit.Usage)},
+			{"a roost that is not there", []string{"--capture", "cap", "--platform", "scaf", "--roost", filepath.Join(dir, "no")},
+				nil, int(exit.Usage)},
+			{"a roost from the environment, written", []string{"--capture", "cap", "--platform", "from-env"},
+				[]string{"TYTO_ROOST=" + dir}, int(exit.OK)},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				args := append([]string{"roost", "scaffold"}, c.args...)
+				if !strings.Contains(strings.Join(c.args, " "), "--roost") && c.environ == nil {
+					args = append(args, "--roost", dir)
+				}
+				if code, _, _ := run(args, c.environ...); code != c.want {
+					t.Errorf("exited %d, want %d", code, c.want)
+				}
+			})
+		}
+		t.Run("a capture that carries the marker is refused as a policy", func(t *testing.T) {
+			dir := authortest.Roost(t, "plain", "cap")
+			if err := os.WriteFile(filepath.Join(dir, "captures/sanitized/cap/UNSANITIZED"), []byte("{}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			code, stdout, stderr := run([]string{"roost", "scaffold", "--roost", dir, "--capture", "cap", "--platform", "scaf"})
+			if code != int(exit.Policy) || stdout != "" || !strings.Contains(stderr, "UNSANITIZED") {
+				t.Errorf("exited %d, printing %q and saying %q", code, stdout, stderr)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "platforms/scaf")); err == nil {
+				t.Error("a refused scaffold left its tree")
+			}
+		})
+		t.Run("a capture whose report is missing is refused as a policy", func(t *testing.T) {
+			dir := authortest.Roost(t, "plain", "cap")
+			if err := os.Remove(filepath.Join(dir, "captures/sanitized/cap.sanitize-report.json")); err != nil {
+				t.Fatal(err)
+			}
+			code, _, stderr := run([]string{"roost", "scaffold", "--roost", dir, "--capture", "cap", "--platform", "scaf"})
+			want := "tyto roost scaffold: the capture's sanitize report is missing or does not verify\n"
+			if code != int(exit.Policy) || stderr != want {
+				t.Errorf("exited %d, saying %q, want %q", code, stderr, want)
+			}
+		})
+	})
+
+	t.Run("T-ROOST-027", func(t *testing.T) {
+		dir := authortest.Roost(t, "plain", "cap")
+		deny := filepath.Join(t.TempDir(), "deny")
+		if err := os.WriteFile(deny, []byte("RootService\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []struct {
+			name string
+			args []string
+			want int
+		}{
+			{"scaffold with a denylist the capture is not clean by",
+				[]string{"scaffold", "--platform", "scaf", "--denylist", deny}, int(exit.Policy)},
+			{"gaps with a denylist the capture is not clean by", []string{"gaps", "--denylist", deny}, int(exit.Policy)},
+			{"gaps with a waivers file that is not there", []string{"gaps", "--waivers", deny + ".absent"}, int(exit.Usage)},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				args := append([]string{"roost"}, c.args...)
+				if code, stdout, _ := run(append(args, "--roost", dir, "--capture", "cap")); code != c.want || stdout != "" {
+					t.Errorf("exited %d printing %q, want %d and nothing", code, stdout, c.want)
+				}
+			})
+		}
+	})
+
+	t.Run("T-ROOST-011", func(t *testing.T) {
+		dir := authortest.Roost(t, "relay", "cap")
+		scaffold := []string{"roost", "scaffold", "--roost", dir, "--capture", "cap", "--platform", "scaf"}
+		if code, _, stderr := run(scaffold); code != 0 {
+			t.Fatalf("scaffold exited %d: %s", code, stderr)
+		}
+		t.Run("gaps are exit 1, listed one a line", func(t *testing.T) {
+			code, stdout, _ := run([]string{"roost", "gaps", "--roost", dir, "--capture", "cap"})
+			counter := strings.Contains(stdout, "cap\tquantity\t") && strings.Contains(stdout, "RXBytes\n")
+			if code != int(exit.Findings) || !counter {
+				t.Errorf("exited %d, printing %q, want the counter's gap and exit 1", code, stdout)
+			}
+		})
+		t.Run("--json is one object of the captures and their gaps", func(t *testing.T) {
+			code, stdout, _ := run([]string{"roost", "gaps", "--roost", dir, "--json"})
+			var got struct {
+				Captures []struct {
+					Capture string
+					Gaps    []struct {
+						Class, File, Pointer string
+						Count                int
+					}
+				}
+			}
+			if err := json.Unmarshal([]byte(stdout), &got); err != nil || code != int(exit.Findings) || len(got.Captures) != 1 ||
+				got.Captures[0].Capture != "cap" || len(got.Captures[0].Gaps) == 0 {
+				t.Errorf("exited %d printing %q: %v", code, stdout, err)
+			}
+		})
+		t.Run("a roost with no captures says so, in text and in --json, and exits 0", func(t *testing.T) {
+			empty := authortest.Empty(t)
+			code, stdout, _ := run([]string{"roost", "gaps", "--roost", empty})
+			if code != 0 || stdout != "the roost holds no captures to compare\n" {
+				t.Errorf("exited %d, printing %q", code, stdout)
+			}
+			code, stdout, _ = run([]string{"roost", "gaps", "--roost", empty, "--json"})
+			if code != 0 || strings.TrimSpace(stdout) != `{"captures":[],"empty":"the roost holds no captures to compare"}` {
+				t.Errorf("exited %d, printing %q", code, stdout)
+			}
+		})
+		t.Run("a capture with no gaps prints no such line and exits 0", func(t *testing.T) {
+			covered := authortest.Roost(t, "plain", "cap")
+			scaffold := []string{"roost", "scaffold", "--roost", covered, "--capture", "cap", "--platform", "scaf"}
+			if code, _, stderr := run(scaffold); code != 0 {
+				t.Fatalf("scaffold exited %d: %s", code, stderr)
+			}
+			if err := os.WriteFile(filepath.Join(covered, "families/plain.yaml"), []byte(coveredFamily), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			code, stdout, _ := run([]string{"roost", "gaps", "--roost", covered})
+			if code != 0 || stdout != "" {
+				t.Errorf("exited %d, printing %q, want 0 and nothing", code, stdout)
+			}
+			code, stdout, _ = run([]string{"roost", "gaps", "--roost", covered, "--json"})
+			if code != 0 || strings.Contains(stdout, "empty") {
+				t.Errorf("exited %d, printing %q, want no empty field", code, stdout)
+			}
+		})
+		t.Run("a capture the roost does not hold is a usage error", func(t *testing.T) {
+			if code, _, _ := run([]string{"roost", "gaps", "--roost", dir, "--capture", "absent"}); code != int(exit.Usage) {
+				t.Errorf("exited %d, want %d", code, exit.Usage)
+			}
+		})
+	})
+}
+
+// coveredFamily is the plain family with the forms the plain machine's capture shows stated.
+const coveredFamily = `apiVersion: tyto/v1
+kind: Family
+baseline: dmtf
+roles:
+  system: /redfish/v1/Systems/1
+  manager: /redfish/v1/Managers/1
+defaults:
+  bodies:
+    etag: {value: {digits: 16}, from: manual}
+  errors:
+    envelope: {value: direct, from: manual}
+    code: {value: Base.1.6.2., from: manual}
+    messageId: {value: Base.1.6.2., from: manual}
+  writes:
+    precondition: {value: {status: 412, form: redfish, messageId: PreconditionFailed}, from: manual}
+`

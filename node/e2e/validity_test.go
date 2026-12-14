@@ -142,7 +142,7 @@ func TestValidity(t *testing.T) {
 	t.Run("T-REPLAY-213", func(t *testing.T) {
 		for _, c := range []struct {
 			admin, exposure string
-		}{{"0.0.0.0:0", "true"}, {"127.0.0.1:0", "false"}} {
+		}{{"0.0.0.0:0", "true"}, {testkit.Loopback(), "false"}} {
 			n := serving(t, rootCfg(t, c.admin))
 			block := statusBlock(t, n)
 			if string(block["exposure"]) != c.exposure || string(block["mode"]) != `{"run":"R-replay"}` {
@@ -225,7 +225,7 @@ func TestValidity(t *testing.T) {
 		}
 	})
 	t.Run("status carries the import's warnings in fixed words and its count of unknown answers", func(t *testing.T) {
-		cfg := rootCfg(t, "127.0.0.1:0")
+		cfg := rootCfg(t, testkit.Loopback())
 		block := statusBlock(t, serving(t, cfg))
 		if string(block["warnings"]) != `["importer: the bodies give no platform key"]` || string(block["unknown"]) != "1" {
 			t.Errorf("warnings %s, unknown %s; want the no-key warning and the root's unknown fingerprint", block["warnings"],
@@ -249,7 +249,7 @@ func TestValidity(t *testing.T) {
 			}
 			return out
 		}
-		cfg := rootCfg(t, "127.0.0.1:0")
+		cfg := rootCfg(t, testkit.Loopback())
 		cfg.Capture = importedAs(t, rootDump(t), "levels", cfg.Profiles)
 		if got := names(serving(t, cfg)); !got["not-found page"] || !got["uncaptured slash form"] {
 			t.Errorf("a capture with no page of its own lists %v, want the profile's page and the slash form", got)
@@ -260,7 +260,7 @@ func TestValidity(t *testing.T) {
 		}
 	})
 	t.Run("status is refused without the token", func(t *testing.T) {
-		n := serving(t, rootCfg(t, "127.0.0.1:0"))
+		n := serving(t, rootCfg(t, testkit.Loopback()))
 		code, b := adminGet(t, n, "/admin/v1/status", "not-the-token")
 		if code != 401 || strings.Contains(string(b), "exposure") {
 			t.Errorf("status with a wrong token = %d %q, want 401 and no block", code, b)

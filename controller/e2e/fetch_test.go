@@ -29,6 +29,7 @@ import (
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // site is a web server an image is fetched from, on loopback, which counts the requests it saw.
@@ -50,7 +51,7 @@ func serve(t *testing.T, secure bool, with func(*site) http.HandlerFunc) *site {
 	s := &site{entered: make(chan struct{}, 8), free: make(chan struct{}), gone: make(chan struct{}),
 		seen: make(chan *http.Request, 8), closed: make(chan struct{}, 8)}
 	h := with(s)
-	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.Server = testkit.Unstarted(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.hits.Add(1)
 		select {
 		case s.seen <- r.Clone(context.Background()):
@@ -762,7 +763,7 @@ func (c *closing) Close() error {
 }
 
 func TestSimpleUpdateStalledServer(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", testkit.Loopback())
 	if err != nil {
 		t.Fatal(err)
 	}

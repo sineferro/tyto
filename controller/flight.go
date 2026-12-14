@@ -117,7 +117,7 @@ func (s *Sim) refusedInPhases(id int, digest, by string, end TaskEnd, writes []m
 	u := s.w.Update
 	if end.Phase == PhaseTransfer {
 		t := s.upd.finishedTask(u.Ledger.task(s.id), true, slices.Concat(u.Phases.Transfer, end.Messages), now, s.clk.Now())
-		u.Ledger.end(id, s.clk.Now(), func(run *Run) {
+		s.end(id, s.clk.Now(), func(run *Run) {
 			run.SHA256, run.State, run.Phase, run.By = digest, RunRefused, PhaseTransfer, by
 			run.Task = taskPath(u.Collection, t.id)
 		})
@@ -407,6 +407,7 @@ func (s *Sim) step(u *updating, f *flight) bool {
 // finish ends the update of f as state in phase, with the Task and the run; the controller is held.
 func (s *Sim) finish(u *updating, f *flight, state, phase string, out *RunOutcome) {
 	delete(u.flying, f.run)
+	u.letGo(f.run)
 	if f.phase == PhaseVerify || f.phase == PhaseApply {
 		u.flights--
 	}

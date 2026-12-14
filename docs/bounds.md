@@ -14,6 +14,16 @@ secret leaks from realistic BMC output.
 Values are cited by the constant or setting that holds them, `package.Name`. A lower-case name is unexported and is
 found in that package's sources. "Exit N" is the command's exit code.
 
+A bound on YAML nodes is checked twice. Before a file is parsed, a pass over its bytes counts the nodes its structure
+could hold, and a file whose count, with what the reader's earlier files already took, is past the bound is refused
+unparsed. The count never falls short of the nodes the parser builds, and on a file written one entry to a line it is
+close to them; flow forms, `{a: 1, b: 2}` and `[1, 2]`, count up to about twice the nodes they hold, so a reader shared
+by several files can refuse a later one written in flow forms though the nodes it holds would fit. The pass does not
+tell a scalar or a comment from structure: each `,`, `{`, `?` and `[`, and each `: `, counts wherever it stands, inside
+a quoted string or after a `#` too. So a file that holds compact JSON as strings, or long comments full of commas, can
+be refused unparsed though the nodes it holds are within the bound, a block scalar (`|`) no less than a quoted one. A
+file that passes is held to the bound exactly once parsed.
+
 ## Capture: what the BMC sends
 
 ### Messages
@@ -157,6 +167,46 @@ before it reads the next, so its peak is one capture's, not the roost's.
 - Files read: 1024 (`platform.maxFiles`), each at most 384 KiB (`platform.maxFile`), 64 MiB in all (`platform.maxTotal`).
 
 Past any of these, the tree is refused and `tyto roost check` exits 4, naming the entry or file.
+
+## Machines
+
+`tyto roost check`, and a node started on a machine, read a roost's machine files under these bounds (`roost` package).
+A machine that holds a whole service's resource tree is large: thousands of resources and several MiB. The bounds leave
+it room to grow several times over.
+
+- One machine file: 32 MiB (`roost.maxMachineFile`); 2 Mi YAML nodes (`roost.maxMachineNodes`), a node for every 16
+  bytes, so that the bytes bind first on a file of realistic bodies; 16384 entries in one mapping or sequence, its
+  resources and failures included (`roost.maxMachineWidth`); 64 levels deep (`roost.maxMachineDepth`).
+- Machine files: 256 (`roost.maxMachines`), 256 MiB in all (`roost.maxMachineTotal`), 16 Mi YAML nodes in all
+  (`roost.maxMachineRoostNodes`).
+
+A file whose structure could hold more nodes than the bounds leave it is refused before it is parsed, at the cost of a
+pass over its bytes ([the model](#the-model)). The machines are read one at a time. On synthetic machines of realistic
+bodies, reading one takes up to about 25 times its bytes of memory at its peak, up to some 400 bytes a node, so up to
+about 750 MiB for a file at the bounds; once read, a machine holds about 9 times its bytes, some 160 bytes a node.
+Machines read are kept for a reading again within 32 MiB of memory (`roost.machinesRead`), so one written from a file
+of more than about 3 MiB is read again each time it is needed; readings of one file at once share one parse. A scenario
+run reads each machine once as it opens the roost, and lets it go; it reads it again when the first of its scenarios
+starts, for them all, and lets it go when the last ends. Past any bound, the roost is refused and `tyto roost check`
+exits 4, naming the file.
+
+## Authoring aids and compare
+
+`tyto roost scaffold` and `tyto roost gaps` read a capture under the capture directory's bounds
+([above](#reading-a-capture-directory)), and bound what they read of the roost and what they write and list (`author`
+package):
+
+- A directory they read, such as `captures/sanitized`: 4096 entries (`author.maxEntries`). Gaps over every capture: 64
+  captures (`author.maxCaptures`). Past either, the command exits 4.
+- Scaffold: 128 files (`author.maxFiles`); a tree file at most 384 KiB (`author.maxFileBytes`), the platform reader's own
+  bound, and 8 MiB in all (`author.maxTotalBytes`); a machine file within the machine bounds above. Past any of these
+  it writes nothing and exits 4. It derives at most 1024 signals (`author.maxSignals`), leaving any further measures
+  for you to bind.
+- Gaps lists at most 4096 gaps of one capture (`author.maxGaps`) and counts the rest as `more`.
+
+`tyto roost compare` captures the served node under the crawl caps the set's capture records, and reports at most 64
+changes of one body (`compare.maxChanges`), the rest as the class `more`, and lists at most 200 differences of one set
+(`compare.maxListed`), counting the rest.
 
 ## Rule files and the sanitizer directory
 

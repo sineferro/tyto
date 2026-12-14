@@ -5,11 +5,15 @@ package command
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/compare"
+	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/serve"
@@ -22,8 +26,8 @@ var roostExits = []exit.Row{
 	{Kind: exit.Internal, Words: "internal error"},
 }
 
-const roostLong = `Make or check a roost: a directory laid out to hold one site's characterization data beside its captures.
-capture and serve take one with --roost.
+const roostLong = `Make, check or compare a roost: a directory laid out to hold one site's characterization data beside its
+captures. capture and serve take one with --roost.
 
   roost.yaml            marks the directory a roost
   .gitignore            keeps captures/raw/ and captures/sanitized/ out of the roost's history
@@ -49,11 +53,47 @@ names a tool the roost lacks, or checks what the tool's output cannot give, is r
 read but the sanitized captures the platform trees name, one at a time, within a byte budget for them all; a tree whose
 capture the checkout does not hold is listed, one line for its set, and the check goes on.`
 
+const roostCompareLong = `Prove that what tyto serves of the roost at DIR, the working directory by default, is what was captured.
+The roost is checked first, as roost check checks it, and refused before anything is served. Then each set whose file
+lists captures, or each that --set names, is served as tyto serve serves its tree: its primary capture, the first it
+lists, at the first bundle whose exposing controller takes its templates from the set, on loopback alone, with its
+time held at the instant the capture shows, so that the model answers as captured however long the crawl takes: the
+capture's start, or the latest metric report entry Timestamp it holds where that is later. The other
+captures a set lists are not compared, since no start serves them. tyto's own capture crawls the served node into a
+private directory it removes, under the crawl caps the capture records, and what it read is held to the capture the
+node was built from: every answer as captured, but for what is live state: its Date, the session and account
+collections' members, a metric report's times, and the ETag and length that move with them. A set is named
+<tree>/<controller>/<level>, as its file under platforms/<tree>/controllers/ is.
+
+Each set gets a line: "same"; "not compared" and why: its capture is not in this checkout, no bundle serves it, or the
+capture of the served node stopped, and the reason it stopped; or its differences counted by class, then one line
+each, at most 200: the resource's path, the class and, for a header, its name, for a body, a JSON pointer. No value
+of either side is shown.
+
+  missing    the capture holds an answer that another links, and the crawl never read it
+  extra      the crawl read a path the capture never held, and was answered other than 404
+  unsteady   a path the capture never held was answered otherwise when read again
+  status     the status
+  header     a header, by its name; with none, the same headers in another order
+  value, type, presence, length
+             a member of the body, at its pointer
+  more       changes of one body past the first 64
+  form       the bodies' bytes differ where their JSON does not, or one of them is no JSON
+
+It proves that served equals captured, and nothing of the hardware the capture was taken from.`
+
+// compareFlags are tyto roost compare's settings.
+var compareFlags = []config.Flag{
+	{Name: "set", Help: "the sets to compare, comma-separated, each <tree>/<controller>/<level>; every set that lists " +
+		"captures, by default"},
+}
+
 // checkRoost is the check roost check runs, which a test may replace.
 var checkRoost = serve.CheckRoost
 
 func roostCommand(environ []string) *cobra.Command {
-	cmd := tool{use: "roost", short: "Make or check a roost", long: roostLong, exits: roostExits, noArgs: true}.command(environ)
+	cmd := tool{use: "roost", short: "Make, check or compare a roost", long: roostLong, exits: roostExits,
+		noArgs: true}.command(environ)
 	cmd.AddCommand(
 		tool{use: "init DIR", short: "Make a directory a roost", long: roostInitLong, exits: roostExits,
 			run: func(cmd *cobra.Command, _ map[string]string, args []string) error {
@@ -79,6 +119,29 @@ func roostCommand(environ []string) *cobra.Command {
 				}
 				return roostExit(err)
 			}}.command(environ),
+		tool{use: "compare [DIR]", short: "Prove that what tyto serves of a roost is what was captured", long: roostCompareLong,
+			exits: compare.Exits, flags: compareFlags,
+			run: func(cmd *cobra.Command, set map[string]string, args []string) error {
+				if len(args) > 1 {
+					return malformed(cmd)
+				}
+				dir := "."
+				if len(args) == 1 {
+					dir = args[0]
+				}
+				var names []string
+				if v, ok := set["set"]; ok {
+					if names = strings.Split(v, ","); slices.Contains(names, "") {
+						return exit.Usagef("--set names an empty set: name each <tree>/<controller>/<level>")
+					}
+				}
+				err := compare.Run(cmd.Context(), dir, names, cmd.OutOrStdout(), clock.Real())
+				if _, own := errors.AsType[*exit.Error](err); own || err == nil {
+					return err
+				}
+				return roostExit(err)
+			}}.command(environ),
+		scaffoldCommand(environ), gapsCommand(environ),
 	)
 	return cmd
 }

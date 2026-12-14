@@ -112,10 +112,14 @@ func Run(ctx context.Context, o Options, emit func(Result)) error {
 		}
 		isOwn := own.differs(r, name)
 		for _, m := range box.machines {
+			m.pairs++
 			work = append(work, pair{name: name, s: s, m: m, own: isOwn})
 		}
 	}
-	do := func(ctx context.Context, p pair) (Result, error) { return box.run(ctx, tools, p.name, p.s, p.m) }
+	do := func(ctx context.Context, p pair) (Result, error) {
+		defer p.m.ended()
+		return box.run(ctx, tools, p.name, p.s, p.m)
+	}
 	return runPairs(ctx, work, o.Jobs, do, emit)
 }
 
@@ -150,9 +154,11 @@ func (p *workerPanic) Unwrap() error {
 	return err
 }
 
-// runPairs runs the pairs with do on up to jobs workers, or one for each processor where jobs is not above zero, and gives
-// emit each result in the order of work, whatever the order they were made in. A pair that fails does not stop the others.
-// The first error or panic of any pair cuts the rest short, and is what the run ends with, once every worker has returned.
+// runPairs runs the pairs with do on up to jobs workers, or one for each processor where jobs is not above zero, and
+// gives emit each result in the order of work, whatever the order they were made in. The pairs of a machine are run
+// together, in the order its machine first comes in work, so that the machines in use at once are few. A pair that
+// fails does not stop the others. The first error or panic of any pair cuts the rest short, and is what the run ends
+// with, once every worker has returned.
 func runPairs(ctx context.Context, work []pair, jobs int, do func(context.Context, pair) (Result, error),
 	emit func(Result)) error {
 	if jobs <= 0 {
@@ -161,13 +167,23 @@ func runPairs(ctx context.Context, work []pair, jobs int, do func(context.Contex
 	ctx, cancel := context.WithCancel(ctx)
 	slots := make([]chan outcome, len(work))
 	queue := make(chan int, len(work))
+	var byMachine []*machine
+	held := map[*machine][]int{}
 	for i, p := range work {
 		slots[i] = make(chan outcome, 1)
 		if p.s == nil {
 			slots[i] <- outcome{res: Result{Scenario: p.name, Status: Absent}}
 			continue
 		}
-		queue <- i
+		if _, ok := held[p.m]; !ok {
+			byMachine = append(byMachine, p.m)
+		}
+		held[p.m] = append(held[p.m], i)
+	}
+	for _, m := range byMachine {
+		for _, i := range held[m] {
+			queue <- i
+		}
 	}
 	close(queue)
 	var wg sync.WaitGroup

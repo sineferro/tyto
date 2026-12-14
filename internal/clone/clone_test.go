@@ -88,13 +88,20 @@ func TestMemo(t *testing.T) {
 	if in := held("a", "b", "c"); !slices.Equal(in, []string{"b", "c"}) {
 		t.Errorf("three values over a count of two keep %v, want the last two", in)
 	}
-	m.Put("d", of(70))
+	if kept := m.Put("d", of(70)); !kept {
+		t.Error("a value within the bytes is said not kept")
+	}
 	if in := held("b", "c", "d"); !slices.Equal(in, []string{"d"}) {
 		t.Errorf("a value that takes the bytes to 150 of 100 keeps %v, want it alone", in)
 	}
-	m.Put("e", of(101))
+	if kept := m.Put("e", of(101)); kept {
+		t.Error("a value over the bytes alone is said kept")
+	}
 	if in := held("d", "e"); !slices.Equal(in, []string{"d"}) {
 		t.Errorf("a value over the bytes alone keeps %v, want it not kept", in)
+	}
+	if kept := m.Put("d", of(30)); kept {
+		t.Error("a value for a key already held is said kept")
 	}
 }
 

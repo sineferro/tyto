@@ -139,7 +139,7 @@ func (c *checker) header() error {
 		return bad("more machines than allowed")
 	}
 	for n, o := range s.Machines {
-		if !id.MatchString(n) {
+		if !ValidID(n) {
 			return bad("a machine that is not named by an id")
 		}
 		if err := c.start(o.Start); err != nil {
@@ -166,7 +166,7 @@ func (c *checker) start(st *Start) error {
 	if st == nil {
 		return nil
 	}
-	if !id.MatchString(st.Bundle) {
+	if !ValidID(st.Bundle) {
 		return bad("a start bundle that is not named by an id")
 	}
 	return nil
@@ -488,7 +488,7 @@ func (c *checker) expect(e *Expect, as answer, item bool) error {
 			return err
 		}
 	}
-	if e.Golden != "" && !id.MatchString(e.Golden) {
+	if e.Golden != "" && !ValidID(e.Golden) {
 		return bad("a golden of a name that is no name of the layout")
 	}
 	return c.captured(e.Captured, as, item)
@@ -761,7 +761,7 @@ func (c *checker) wait(w *Wait) error {
 }
 
 func (c *checker) bundle(b *BundleStep) error {
-	if b.Bundle == "" || len(b.Bundle) > maxText || !strings.Contains(b.Bundle, "{") && !id.MatchString(b.Bundle) {
+	if b.Bundle == "" || len(b.Bundle) > maxText || !strings.Contains(b.Bundle, "{") && !ValidID(b.Bundle) {
 		return bad("a bundle that is no id")
 	}
 	return c.tmpl(b.Bundle, false, false)

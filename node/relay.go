@@ -161,15 +161,20 @@ func (r *relay) crashed(rc *controller.Sim) {
 	r.n.log("%s: a panic in its relayed controller; it is down until it is reset", marker)
 }
 
-// revive brings a down relayed controller back as after its reset: composed again and booting, its reports refreshing from the
-// first due once it has booted. The writes the old one listed as unmodelled stay listed.
+// revive brings a down relayed controller back as after its reset: composed again and booting, with the durable state
+// the old one held where it can be taken, its reports refreshing from the first due once it has booted. The writes the
+// old one listed as unmodelled stay listed.
 func (r *relay) revive() error {
 	rc, err := r.rebuild()
 	if err != nil {
 		return err
 	}
-	old := r.owner()
-	r.n.carry(old.Unmodelled(), old.Unlisted(), old.Dropped()+len(old.Log())) // its log goes with it
+	if h, ok := r.n.leave(string(r.id), r.owner(), true); ok {
+		if rc.Restore(h.kept) != nil {
+			r.n.log("%s: its state could not be given back after its reset; it starts as composed", r.id)
+		}
+		r.n.carry(h.unmodelled, h.unlisted, h.dropped) // its log goes with it
+	}
 	r.mu.Lock()
 	r.rc, r.down = rc, false
 	r.mu.Unlock()

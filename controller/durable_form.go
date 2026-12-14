@@ -17,16 +17,18 @@ import (
 // A controller's durable state is written as one JSON object:
 //
 //	{"store": [{"path", "pointer", "value"}], "reports": [{"id", "text", "validity", "at"}],
-//	 "lockdown": <bool>, "accounts": [<account>], "nextAccount": <int>}
+//	 "lockdown": <bool>, "accounts": [<account>], "nextAccount": <int>, "moved": [<key>]}
 //
 // with each account {"id", "userName", "roleId", "configured", "enabled", "digest", "failures", "failed",
-// "lockedUntil"}, its digest in hex. It is read within bounds, each member there once and no other.
+// "lockedUntil"}, its digest in hex. It is read within bounds, each member there once and no other. "moved" is written
+// only where a quantity moved, so the state of a controller that holds no place apart reads as it always has.
 type durableForm struct {
 	Store       []keptForm    `json:"store"`
 	Reports     []heldForm    `json:"reports"`
 	Lockdown    bool          `json:"lockdown"`
 	Accounts    []accountForm `json:"accounts"`
 	NextAccount int           `json:"nextAccount"`
+	Moved       []machine.Key `json:"moved,omitempty"`
 }
 
 type keptForm struct {
@@ -60,12 +62,13 @@ const (
 	maxField   = 8 << 10
 	maxNumber  = 32
 	maxInstant = 64
+	maxMoved   = 1 << 12 // keys, past what a restore checks against the controller's own
 )
 
 // Encode is d in the form a snapshot keeps it.
 func (d Durable) Encode() ([]byte, error) {
 	f := durableForm{Store: []keptForm{}, Reports: []heldForm{}, Lockdown: d.Lockdown, Accounts: []accountForm{},
-		NextAccount: d.NextAccount}
+		NextAccount: d.NextAccount, Moved: d.Moved}
 	for _, k := range d.Store {
 		f.Store = append(f.Store, keptForm{Path: k.Path, Pointer: k.Pointer, Value: jsontext.Value(k.Value)})
 	}
@@ -84,7 +87,7 @@ func (d Durable) Encode() ([]byte, error) {
 // reports report entries. Whatever it refuses is jsonwalk's refusal.
 func ReadDurable(w *jsonwalk.Walk, store, reports int) (Durable, error) {
 	var d Durable
-	err := w.Object(map[string]func() error{
+	err := w.ObjectWith(map[string]func() error{
 		"store": func() error {
 			return w.Elements(store, func() error {
 				var k Kept
@@ -128,6 +131,14 @@ func ReadDurable(w *jsonwalk.Walk, store, reports int) (Durable, error) {
 			})
 		},
 		"nextAccount": func() (err error) { d.NextAccount, err = w.Int(maxNumber); return err },
+	}, map[string]func() error{
+		"moved": func() error {
+			return w.Elements(maxMoved, func() error {
+				k, err := w.Text(maxField)
+				d.Moved = append(d.Moved, machine.Key(k))
+				return err
+			})
+		},
 	})
 	return d, err
 }

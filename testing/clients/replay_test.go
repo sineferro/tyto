@@ -7,7 +7,6 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/clients"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // seen is one request as the stub took it.
@@ -79,7 +79,8 @@ func (s *stub) requests() []seen {
 func against(t *testing.T, cmds []clients.Command) (*stub, []clients.Result, error) {
 	t.Helper()
 	s := &stub{}
-	srv := httptest.NewTLSServer(s)
+	srv := testkit.Unstarted(t, s)
+	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	res, err := clients.Replay(context.Background(), srv.Client(), srv.URL, cmds)
 	return s, res, err
@@ -186,7 +187,8 @@ func TestReplay(t *testing.T) {
 	})
 	t.Run("an If-Match with no read before it, or an answer over the cap or cut short, ends the replay", func(t *testing.T) {
 		s := &stub{}
-		srv := httptest.NewTLSServer(s)
+		srv := testkit.Unstarted(t, s)
+		srv.StartTLS()
 		defer srv.Close()
 		const notRedfish = "clients: the node did not answer as a Redfish service"
 		for name, c := range map[string]struct {

@@ -38,3 +38,18 @@ func TestUpdatingHold(t *testing.T) {
 		}
 	})
 }
+
+func TestUpdatingClaim(t *testing.T) {
+	t.Run("a run lets go only of the claim it holds", func(t *testing.T) {
+		u := newUpdating()
+		u.claim(1)
+		u.release(1)
+		if _, ok := u.claim(2); !ok {
+			t.Fatal("a claim let go of was still held")
+		}
+		u.release(1)
+		if _, ok := u.claim(3); ok {
+			t.Error("a run let go of a claim another run holds")
+		}
+	})
+}

@@ -1,0 +1,26 @@
+# A link set narrower than it trains shows its width where the part shows its link, through a power cycle of the host;
+# a reseat with the host off trains it again at its width. A misseat caps the width set and never widens it, and a
+# width set while it stands shows capped.
+apiVersion: tyto/v1
+kind: Scenario
+roles: [host, card]
+with: {part: card1, riser: riser, computer: host, width: 16}
+steps:
+  - operator: {act: machine-link, body: {component: "{part}", width: 4}}
+  - {request: {login: admin, method: GET, path: "{card}", expect: {at: {/PCIeInterface/LanesInUse: 4}}}}
+  - name: host-off
+    operator: {act: machine-button, body: {computer: "{computer}"}}
+  - wait: {request: {method: GET, path: "{host}"}, expect: {at: {/PowerState: "Off"}}, polls: 30, every: 1s}
+  - operator: {act: machine-reseat, body: {component: "{part}"}}
+  - {request: {login: admin, method: GET, path: "{card}", expect: {at: {/PCIeInterface/LanesInUse: "{width}"}}}}
+  - operator: {act: machine-link, body: {component: "{part}", width: 4}}
+  - name: host-on
+    operator: {act: machine-button, body: {computer: "{computer}"}}
+  - wait: {request: {method: GET, path: "{host}"}, expect: {at: {/PowerState: "On"}}, polls: 30, every: 1s}
+  - {request: {login: admin, method: GET, path: "{card}", expect: {at: {/PCIeInterface/LanesInUse: 4}}}}
+  - operator: {act: machine-misseat, body: {component: "{riser}"}}
+  - {request: {login: admin, method: GET, path: "{card}", expect: {at: {/PCIeInterface/LanesInUse: 4}}}}
+  - operator: {act: machine-link, body: {component: "{part}", width: 16}}
+  - {request: {login: admin, method: GET, path: "{card}", expect: {at: {/PCIeInterface/LanesInUse: 8}}}}
+  - operator: {act: machine-link, body: {component: "{part}", width: 17}, expect: {status: 400}}
+  - operator: {act: machine-link, body: {component: nothing, width: 1}, expect: {status: 400}}

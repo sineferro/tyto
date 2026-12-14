@@ -21,6 +21,17 @@ func (s *Sim) Lockdown(on bool) {
 	s.locked = on
 }
 
+// StopReports stops the refresh of the controller's metric report entries, as a report service that hangs does: each
+// holds its value and Timestamp, with nothing to say it is stale, while the machine and every live read move on. A resume,
+// or the controller's reset or restore, has them refresh again from the first refresh due after it. A controller that
+// holds no entry answers ErrNoReports.
+func (s *Sim) StopReports(stop bool) error {
+	if s.rep == nil {
+		return ErrNoReports
+	}
+	return s.rep.stop(stop)
+}
+
 // Reset is the controller's own reset. It must not be called from within a request, which resets by reboot.
 func (s *Sim) Reset() {
 	defer s.operate()()

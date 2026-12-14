@@ -8,12 +8,13 @@ import (
 
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // scenarioLine is the command line that serves scenario of the roost at dir, with the settings in extra after it.
 func scenarioLine(dir, scenario string, extra ...string) []string {
-	return append([]string{"--roost", dir, "--scenario", scenario, "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0"},
-		extra...)
+	return append([]string{"--roost", dir, "--scenario", scenario, "--addr", testkit.Loopback(), "--admin-addr",
+		testkit.Loopback()}, extra...)
 }
 
 // steps are a scenario's one step, for the scenarios a test writes.
@@ -80,7 +81,7 @@ func TestServeScenario(t *testing.T) {
 			})
 		}
 		t.Run("--scenario without a roost is refused", func(t *testing.T) {
-			code, stdout, stderr := ranServe(t, "", "--scenario", "relevel-fresh", "--addr", "127.0.0.1:0")
+			code, stdout, stderr := ranServe(t, "", "--scenario", "relevel-fresh", "--addr", testkit.Loopback())
 			if code != 2 || stdout != "" || !strings.Contains(stderr, "--roost") {
 				t.Errorf("exit %d, stdout %q, stderr %q; want 2 naming --roost", code, stdout, stderr)
 			}

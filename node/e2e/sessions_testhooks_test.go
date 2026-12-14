@@ -20,12 +20,13 @@ import (
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // wallNode serves a on the wall clock, returning the node and a stop that ends it and returns what Serve did.
 func wallNode(t *testing.T, a answers) (*node.Node, func() error) {
 	t.Helper()
-	cfg := rootCfg(t, "127.0.0.1:0")
+	cfg := rootCfg(t, testkit.Loopback())
 	cfg.Capture, cfg.Seed, cfg.Profiles = sessionStore(t, a), []byte("node-seed"), withRules(t, nil)
 	cfg.Accounts = []controller.Account{nodeAdmin}
 	n, err := cfg.New(t, clock.Real())

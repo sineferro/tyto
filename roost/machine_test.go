@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -39,27 +42,35 @@ func count(n *yaml.Node) int {
 }
 
 // nodes is a machine of n nodes, as the reader counts them: lists of ones in its root's body make up all but its own.
+// It is written in block style, where each node follows a byte that introduces it, so that its structure counts as
+// many nodes as it holds.
 func nodes(t *testing.T, n int) string {
 	t.Helper()
-	const base = machine + "resources:\n  - {path: /redfish/v1, style: c, body: {"
+	const head = "apiVersion: tyto/v1\nkind: Machine\nfamily: plain\nstyles:\n  c:\n    encoding: compact\nresources:\n" +
+		"  - path: /redfish/v1\n    style: c\n    body:\n"
+	const last, longer = "      z: 1\n", "      z:\n        - 1\n" // two nodes, and three
 	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(base+"}}\n"), &doc); err != nil {
+	if err := yaml.Unmarshal([]byte(head+last), &doc); err != nil {
 		t.Fatal(err)
 	}
 	var b strings.Builder
-	for i, rest := 0, n-count(&doc); rest > 0; i++ {
-		if rest == 2 {
-			b.WriteString("z: 1, ")
-			break
-		}
+	rest, end := n-count(&doc), last
+	if rest == 1 {
+		rest, end = 0, longer
+	}
+	for i := 0; rest > 0; i++ {
 		k := min(4000, rest-2)
 		if rest-2-k == 1 {
 			k--
 		}
-		fmt.Fprintf(&b, "l%d: [%s], ", i, strings.TrimSuffix(strings.Repeat("1, ", k), ", "))
+		fmt.Fprintf(&b, "      l%d:\n%s", i, strings.Repeat("        - 1\n", k))
 		rest -= k + 2
 	}
-	return base + b.String() + "}}\n"
+	text := head + b.String() + end
+	if err := yaml.Unmarshal([]byte(text), &doc); err != nil || count(&doc) != n {
+		t.Fatalf("a machine of %d nodes made of %d, %v", n, count(&doc), err)
+	}
+	return text
 }
 
 // jsonOf is v written as JSON, objects in member order.
@@ -402,7 +413,7 @@ func many(n int) (resources, failures, switches, marks string) {
 		machine + "resources:\n  - {path: /redfish/v1, style: c, text: x, marks: [" + strings.Join(ms, ", ") + "]}\n"
 }
 
-// Each count is met by a machine at it, and refused one past it, at the real bounds.
+// Each count is met by a machine at it, and refused one past it, at the real bounds but for a file's nodes.
 func TestMachineBounds(t *testing.T) {
 	const invalid = "is not a valid machine: "
 	reads := func(t *testing.T, at, past, said string) {
@@ -414,13 +425,15 @@ func TestMachineBounds(t *testing.T) {
 			t.Errorf("one past: %v, want %q", err, said)
 		}
 	}
-	t.Run("a file of 384 KiB reads; one a byte longer is refused", func(t *testing.T) {
-		reads(t, pad(root, 384<<10), pad(root, 384<<10+1), "is over the byte limit")
+	t.Run("a file of 32 MiB reads; one a byte longer is refused", func(t *testing.T) {
+		reads(t, pad(root, 32<<20), pad(root, 32<<20+1), "is over the byte limit")
 	})
-	t.Run("64 Ki nodes read; one more is refused", func(t *testing.T) {
+	t.Run("a file's nodes at the bound read; one more is refused", func(t *testing.T) {
+		// Lowered, as reading millions of nodes takes seconds; TestMachineDefaults pins the bound itself.
+		defer roost.SetMachineLimits(roost.MachineLimits{Nodes: 64 << 10})()
 		reads(t, nodes(t, 64<<10), nodes(t, 64<<10+1), "takes the nodes over their limit")
 	})
-	t.Run("a mapping of 4096 entries reads; one of 4097 is refused", func(t *testing.T) {
+	t.Run("a mapping of 16384 entries reads; one of 16385 is refused", func(t *testing.T) {
 		wide := func(n int) string {
 			var b strings.Builder
 			for i := range n {
@@ -428,7 +441,7 @@ func TestMachineBounds(t *testing.T) {
 			}
 			return machine + "resources:\n  - {path: /redfish/v1, style: c, body: {" + b.String() + "}}\n"
 		}
-		reads(t, wide(4096), wide(4097), "has a mapping or sequence too wide")
+		reads(t, wide(16<<10), wide(16<<10+1), "has a mapping or sequence too wide")
 	})
 	t.Run("a body 64 deep reads; one 65 deep is refused", func(t *testing.T) {
 		nested := func(depth int) string {
@@ -441,14 +454,14 @@ func TestMachineBounds(t *testing.T) {
 		}
 		reads(t, nested(64), nested(65), "is nested too deep")
 	})
-	at, _, _, _ := many(4096)
-	past, _, _, _ := many(4097)
-	t.Run("4096 resources read; 4097 are refused", func(t *testing.T) {
+	at, _, _, _ := many(16 << 10)
+	past, _, _, _ := many(16<<10 + 1)
+	t.Run("16384 resources read; 16385 are refused", func(t *testing.T) {
 		reads(t, at, past, "has a mapping or sequence too wide")
 	})
-	_, at, _, _ = many(4096)
-	_, past, _, _ = many(4097)
-	t.Run("4096 failures read; 4097 are refused", func(t *testing.T) {
+	_, at, _, _ = many(16 << 10)
+	_, past, _, _ = many(16<<10 + 1)
+	t.Run("16384 failures read; 16385 are refused", func(t *testing.T) {
 		reads(t, at, past, "has a mapping or sequence too wide")
 	})
 	_, _, at, _ = many(16)
@@ -579,36 +592,43 @@ func TestEachMachine(t *testing.T) {
 			t.Errorf("256 machines: %d, %v", len(got), err)
 		}
 	})
-	t.Run("machines of 16 MiB in all read; a byte more is refused", func(t *testing.T) {
+	// The bounds are lowered to a sixty-fourth of their own, in the same proportions, so that the roost a case writes
+	// stays small; TestMachineDefaults pins the bounds themselves.
+	t.Run("machines of eight files' bytes in all read; a byte more is refused", func(t *testing.T) {
+		defer roost.SetMachineLimits(roost.MachineLimits{File: 512 << 10, Total: 4 << 20, Nodes: 32 << 10,
+			RoostNodes: 256 << 10})()
 		files := map[string]string{}
-		for i := range 42 {
-			files[fmt.Sprintf("machines/m%02d.yaml", i)] = pad(root, 384<<10)
+		for i := range 7 {
+			files[fmt.Sprintf("machines/m%02d.yaml", i)] = pad(root, 512<<10)
 		}
-		files["machines/z.yaml"] = pad(root, 16<<20-42*384<<10)
+		files["machines/y.yaml"] = pad(root, 512<<10-len(root))
+		files["machines/z.yaml"] = root
 		if _, err := read(t, made(t, files)); err != nil {
-			t.Errorf("16 MiB: %v", err)
+			t.Errorf("4 MiB: %v", err)
 		}
-		files["machines/z.yaml"] = pad(root, 16<<20-42*384<<10+1)
+		files["machines/y.yaml"] = pad(root, 512<<10-len(root)+1)
 		if _, err := read(t, made(t, files)); fmt.Sprint(err) != "roost: machines/z.yaml takes the files over their byte limit" {
 			t.Errorf("a byte more: %v", err)
 		}
 	})
-	t.Run("machines of 1 Mi nodes in all read; a node more is refused", func(t *testing.T) {
+	t.Run("machines of eight files' nodes in all read; a node more is refused", func(t *testing.T) {
+		defer roost.SetMachineLimits(roost.MachineLimits{File: 512 << 10, Total: 4 << 20, Nodes: 32 << 10,
+			RoostNodes: 256 << 10})()
 		var doc yaml.Node
 		if err := yaml.Unmarshal([]byte(root), &doc); err != nil {
 			t.Fatal(err)
 		}
 		small := count(&doc)
 		files := map[string]string{}
-		for i := range 15 {
-			files[fmt.Sprintf("machines/m%02d.yaml", i)] = nodes(t, 64<<10)
+		for i := range 7 {
+			files[fmt.Sprintf("machines/m%02d.yaml", i)] = nodes(t, 32<<10)
 		}
-		files["machines/y.yaml"] = nodes(t, 64<<10-small)
+		files["machines/y.yaml"] = nodes(t, 32<<10-small)
 		files["machines/z.yaml"] = root
 		if _, err := read(t, made(t, files)); err != nil {
-			t.Errorf("1 Mi nodes: %v", err)
+			t.Errorf("256 Ki nodes: %v", err)
 		}
-		files["machines/y.yaml"] = nodes(t, 64<<10-small+1)
+		files["machines/y.yaml"] = nodes(t, 32<<10-small+1)
 		if _, err := read(t, made(t, files)); fmt.Sprint(err) != "roost: machines/z.yaml takes the nodes over their limit" {
 			t.Errorf("a node more: %v", err)
 		}
@@ -791,15 +811,135 @@ func TestMachinesReadAgainChargeTheBudget(t *testing.T) {
 	}
 	defer r.Close()
 	each := func() error { return r.EachMachine(func(string, *roost.Oracle) error { return nil }) }
-	restore := roost.SetRoostNodes(2 * n)
+	restore := roost.SetMachineLimits(roost.MachineLimits{RoostNodes: 2 * n})
 	defer restore()
 	for _, read := range []string{"first", "again"} {
 		if err := each(); err != nil {
 			t.Fatalf("machines of %d nodes, read %s within a budget of as many = %v", 2*n, read, err)
 		}
 	}
-	roost.SetRoostNodes(2*n - 1)
+	roost.SetMachineLimits(roost.MachineLimits{RoostNodes: 2*n - 1})
 	if err := each(); !errors.Is(err, yamlread.ErrNodes) {
 		t.Errorf("machines of %d nodes, read again within a budget of one fewer = %v, want %v", 2*n, err, yamlread.ErrNodes)
+	}
+}
+
+// The bounds a machine is read within, as the roost reference states them.
+func TestMachineDefaults(t *testing.T) {
+	want := roost.MachineLimits{File: 32 << 20, Total: 256 << 20, Nodes: 2 << 20, RoostNodes: 16 << 20, Width: 16 << 10}
+	if got := roost.DefaultMachineLimits(); got != want {
+		t.Errorf("machine bounds = %+v, want %+v", got, want)
+	}
+}
+
+// A machine costs tens of times its bytes to read, not the kilobyte a node that writing its tree out again costs, nor a
+// copy of what the memo does not keep.
+func TestMachineReadCost(t *testing.T) {
+	if roost.RaceDetector {
+		t.Skip("the race detector's bookkeeping is counted with what the read allocates")
+	}
+	var b strings.Builder
+	b.WriteString(machine + "resources:\n")
+	for i := range 4 << 10 {
+		fmt.Fprintf(&b, "  - path: /redfish/v1/Things/%d\n    style: c\n    body:\n", i)
+		fmt.Fprintf(&b, "      \"@odata.id\": /redfish/v1/Things/%d\n      \"@odata.type\": \"#Thing.v1_0_0.Thing\"\n", i)
+		fmt.Fprintf(&b, "      Id: \"%d\"\n      Name: Synthetic thing %d\n", i, i)
+		b.WriteString("      Description: A synthetic thing of the test\n")
+		b.WriteString("      Status: {State: Enabled, Health: OK}\n      Parts:\n")
+		for j := range 16 {
+			fmt.Fprintf(&b, "        - \"@odata.id\": /redfish/v1/Things/%d/Parts/%d\n", i, j)
+		}
+	}
+	data := []byte(b.String())
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := roost.ReadMachine(data)
+	runtime.ReadMemStats(&after)
+	if n := after.TotalAlloc - before.TotalAlloc; err != nil || n > 48*uint64(len(data)) {
+		t.Errorf("a machine of %d bytes: err %v after %d bytes, want nil within %d", len(data), err, n, 48*len(data))
+	}
+}
+
+// A value left empty in a flow mapping is null, in a machine's body as in a scenario's: the two read one text alike.
+func TestNullLeftEmptyAlike(t *testing.T) {
+	const empty = "{Status: {Health: }}"
+	m, err := roost.ReadMachine([]byte(machine + "resources:\n  - {path: /redfish/v1, style: c, body: " + empty + "}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, err := m.Expand(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := roost.ReadScenario([]byte("apiVersion: tyto/v1\nkind: Scenario\nsteps:\n  - session:\n      login: admin\n" +
+		"      requests:\n        - {method: PATCH, path: /redfish/v1, body: " + empty + "}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"Status":{"Health":null}}`
+	if got := jsonOf(x.Resources[0].Body); got != want {
+		t.Errorf("the machine's body reads %s, want %s", got, want)
+	}
+	if got := jsonOf(s.Steps[0].Session.Requests[0].Body.V); got != want {
+		t.Errorf("the scenario's body reads %s, want %s", got, want)
+	}
+}
+
+var readsOnce atomic.Int32
+
+// A reading of a file another reading is parsing waits for that parse rather than parsing again, and is given a copy of
+// its own.
+func TestMachineReadOnce(t *testing.T) {
+	// A file of its own each run, which no memo holds.
+	data := fmt.Appendf(nil, "%s# read at once, run %d\n", root, readsOnce.Add(1))
+	parses, waiting, release := roost.HoldParses(t)
+	defer release()
+	got := make(chan *roost.Oracle, 3)
+	for range 3 {
+		go func() {
+			m, err := roost.ReadMachine(data)
+			if err != nil {
+				t.Error(err)
+			}
+			got <- m
+		}()
+	}
+	for parses.Load() < 1 || waiting() < 2 {
+		runtime.Gosched()
+	}
+	release()
+	a, b, c := <-got, <-got, <-got
+	if n := parses.Load(); n != 1 {
+		t.Fatalf("three readings at once parsed %d times, want once", n)
+	}
+	if a == nil || b == nil || c == nil || !reflect.DeepEqual(a, b) || !reflect.DeepEqual(b, c) {
+		t.Fatal("readings that waited got another machine than the parse's")
+	}
+	a.Resources[0].Path = "/redfish/v1/changed"
+	if b.Resources[0].Path != "/redfish/v1" || c.Resources[0].Path != "/redfish/v1" {
+		t.Error("readings of one parse share a machine")
+	}
+}
+
+// A file dense with nodes, within the byte bound but past the node bound, is refused at the cost of a pass over its
+// bytes, not of the hundreds of bytes a node its tree would take to build.
+func TestMachineCountedFirst(t *testing.T) {
+	if roost.RaceDetector {
+		t.Skip("the race detector's bookkeeping is counted with what the read allocates")
+	}
+	for name, item := range map[string]string{"a list of numbers": "0,", "a mapping of keys left empty": "a,"} {
+		open, end := "[", "0]"
+		if item == "a," {
+			open, end = "{", "a}"
+		}
+		head := machine + "resources:\n  - {path: /redfish/v1, style: c, body: {d: " + open
+		data := []byte(head + strings.Repeat(item, (31<<20-len(head))/2) + end + "}}\n")
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := roost.ReadMachine(data)
+		runtime.ReadMemStats(&after)
+		if n := after.TotalAlloc - before.TotalAlloc; fmt.Sprint(err) != "takes the nodes over their limit" || n > 1<<20 {
+			t.Errorf("%s of %d bytes: %v after %d bytes, want refused for nodes within %d", name, len(data), err, n, 1<<20)
+		}
 	}
 }

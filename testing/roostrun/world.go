@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/sineferro/tyto/admission"
@@ -20,19 +21,54 @@ import (
 // epoch is where each node's driven clock starts: after the Unix epoch a capture of a machine is taken at.
 var epoch = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 
-// world is a roost opened for a run: its table of families and its machines, in name order, read once.
+// world is a roost opened for a run: its table of families and its machines, in name order.
 type world struct {
 	r        *roost.Roost
 	table    profile.Table
 	machines []*machine
 }
 
-// machine is one machine of the roost, with what it offers a scenario and the roles of its family.
+// machine is one machine of the roost, with its platform tree, what it offers a scenario and the roles of its family. Its
+// pairs read it once between them, when the first of them needs it, and the last lets it go: the run holds a machine
+// only while its pairs run, as a machine may be large.
 type machine struct {
-	name   string
-	o      *roost.Oracle
-	offers []string
-	roles  map[string]string
+	name, platform string
+	offers         []string
+	roles          map[string]string
+
+	mu    sync.Mutex
+	pairs int // those not yet ended
+	o     *roost.Oracle
+	err   error
+}
+
+// read is the machine for one of its pairs, read from r once for them all.
+func (m *machine) read(r *roost.Roost) (*roost.Oracle, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.o == nil && m.err == nil {
+		m.o, m.err = r.Machine(m.name)
+	}
+	return m.o, m.err
+}
+
+// ended lets the machine go when the last of its pairs has ended.
+func (m *machine) ended() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pairs--; m.pairs == 0 {
+		m.o, m.err = nil, nil
+	}
+}
+
+// machineOf is how a start of m reads a machine of the roost: m itself as its pairs share it, any other from its file.
+func (w *world) machineOf(m *machine) func(string) (*roost.Oracle, error) {
+	return func(name string) (*roost.Oracle, error) {
+		if name == m.name {
+			return m.read(w.r)
+		}
+		return w.r.Machine(name)
+	}
 }
 
 func open(r *roost.Roost) (*world, error) {
@@ -46,7 +82,8 @@ func open(r *roost.Roost) (*world, error) {
 		if err != nil {
 			return err
 		}
-		w.machines = append(w.machines, &machine{name: name, o: o, offers: offers, roles: table.Rules[o.Family].Roles})
+		w.machines = append(w.machines, &machine{name: name, platform: o.Platform, offers: offers,
+			roles: table.Rules[o.Family].Roles})
 		return nil
 	})
 	switch {
@@ -60,7 +97,9 @@ func open(r *roost.Roost) (*world, error) {
 
 // levelTo is how a node of m moves to another bundle of its platform tree: nothing for a machine with none.
 func (w *world) levelTo(m *machine) func(string) (*admission.Resolved, error) {
-	return admission.LevelOf(w.r, admission.For(roost.Launch{Tree: m.o.Platform, Machine: m.name}))
+	req := admission.For(roost.Launch{Tree: m.platform, Machine: m.name})
+	req.Machine = w.machineOf(m)
+	return admission.LevelOf(w.r, req)
 }
 
 // run is scenario s, named name, on machine m.
@@ -74,7 +113,7 @@ func (w *world) run(ctx context.Context, tools *Registry, name string, s *roost.
 		res.Status, res.Why = NotApplicable, whyNoSteps
 		return res, nil
 	}
-	l, ok, err := w.r.StartOf(s, m.name, m.o.Platform)
+	l, ok, err := w.r.StartOf(s, m.name, m.platform)
 	switch {
 	case err != nil:
 		res.Status, res.Why = Fail, whyNoCapture
@@ -83,7 +122,9 @@ func (w *world) run(ctx context.Context, tools *Registry, name string, s *roost.
 		res.Status, res.Why = Fail, whyNoStart
 		return res, nil
 	}
-	rs, err := admission.Resolve(w.r, admission.For(l))
+	req := admission.For(l)
+	req.Machine = w.machineOf(m)
+	rs, err := admission.Resolve(w.r, req)
 	if err != nil {
 		res.Status, res.Why = Fail, whyNoCapture
 		return res, nil

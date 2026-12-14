@@ -113,6 +113,7 @@ var renderers = map[reflect.Type]func(any) string{
 	reflect.TypeFor[int]():           func(v any) string { return strconv.Itoa(v.(int)) },
 	reflect.TypeFor[bool]():          func(v any) string { return strconv.FormatBool(v.(bool)) },
 	reflect.TypeFor[Number]():        func(v any) string { return numberNames[v.(Number)] },
+	reflect.TypeFor[Invalid]():       func(v any) string { return v.(Invalid).String() },
 	reflect.TypeFor[Rule]():          func(v any) string { return v.(Rule).Support.String() },
 	reflect.TypeFor[Refusal](): func(v any) string {
 		r := v.(Refusal)
@@ -126,6 +127,17 @@ var renderers = map[reflect.Type]func(any) string{
 		return strconv.Itoa(e.Levels)
 	},
 	reflect.TypeFor[ETag](): func(v any) string { return strconv.Itoa(v.(ETag).Digits) + " digits" },
+	reflect.TypeFor[EntryForms](): func(v any) string {
+		f := v.(EntryForms)
+		out := "booleans " + spellingNames[f.Bools]
+		if f.Invalid != "" {
+			out += ", invalid " + strconv.Quote(f.Invalid)
+		}
+		if f.Stale != "" {
+			out += ", stale mark at " + f.Stale
+		}
+		return out
+	},
 	reflect.TypeFor[Answer](): func(v any) string {
 		a := v.(Answer)
 		out := strconv.Itoa(a.Status)

@@ -37,7 +37,7 @@ func TestCapturedBodiesAreReadStrictly(t *testing.T) {
 			{"a name given twice below falls to the family's", `{"Name":"Captured","Oem":{"A":1,"A":2}}`, `"Name":"Family"`},
 			{"a body that is no object falls to the family's", `[]`, `"Name":"Family"`},
 		} {
-			if got := string(listing([]byte(c.captured), family, "/coll", nil)); !strings.Contains(got, c.want) {
+			if got := string(listing([]byte(c.captured), family, "/coll", nil, nil)); !strings.Contains(got, c.want) {
 				t.Errorf("%s: listing %s, want it to hold %s", c.name, got, c.want)
 			}
 		}

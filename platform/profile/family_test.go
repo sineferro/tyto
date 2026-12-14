@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -73,6 +74,9 @@ var vocabulary = []string{
 	"is not a valid family: a token alphabet that is not distinct printable characters",
 	"is not a valid family: more relayed controllers or member forms than allowed",
 	"is not a valid family: a member form not keyed by a collection type",
+	"is not a valid family: a report entry's invalid value that is not printable text of at most 64 bytes",
+	"is not a valid family: a report entry's stale mark that is no pointer",
+	"is not a valid family: a report entry's stale mark at its value",
 	"is not a valid family: a relayed controller not named by an id, or more member forms than allowed",
 	"is not a valid family: a token of under 96 or over 256 bits",
 	"is not a valid family: an ETag of no hex digits or over 64",
@@ -95,6 +99,7 @@ var vocabulary = []string{
 	"is not a valid family: an image pattern with a group that is no part of an image key, or one named twice",
 	"is not a valid family: an image pattern that names no version",
 	"is not a valid family: a relay image of the BMC or of a controller no mark names",
+	"is not a valid family: an invalid form for the reports, or a status word that is not one",
 }
 
 // refusedAs fails unless err is fam.yaml refused in exactly the words said, which must be of the vocabulary.
@@ -168,6 +173,22 @@ func TestFamilies(t *testing.T) {
 		}
 		if got := table.Defaults[profile.DMTF].Errors.NotAllowed; got.V == "" || got.V == "ResourceInUse" {
 			t.Errorf("the baseline's message for a method not allowed is %+v, want its own", got)
+		}
+	})
+	t.Run("a family states its report entry forms, a relayed controller its own, and the baseline none", func(t *testing.T) {
+		table := loads(t, head+"defaults: {bodies: {report: {value: {bools: words, invalid: nan, stale: /Oem/S/Stale}, "+
+			"from: manual}}, relays: {rly: {bodies: {report: {value: {bools: digits}, from: manual}}}}}\n")
+		fam := table.Defaults["fam"]
+		want := profile.Value[profile.EntryForms]{V: profile.EntryForms{Bools: profile.Words, Invalid: "nan",
+			Stale: "/Oem/S/Stale"}, From: profile.Manual}
+		if fam.Bodies.Report != want {
+			t.Errorf("the family's report entry forms are %+v, want %+v", fam.Bodies.Report, want)
+		}
+		if got := fam.Relays["rly"].Bodies.Report.V; got != (profile.EntryForms{Bools: profile.Digits}) {
+			t.Errorf("the relayed controller's report entry forms are %+v, want booleans as digits alone", got)
+		}
+		if got := table.Defaults[profile.DMTF].Bodies.Report; got != (profile.Value[profile.EntryForms]{}) {
+			t.Errorf("the baseline's report entry forms are %+v, want none stated", got)
 		}
 	})
 	t.Run("an image overlays its family's defaults, and a null there removes what they set", func(t *testing.T) {
@@ -333,6 +354,8 @@ func TestFamilyRefusals(t *testing.T) {
 			"defaults: {sessions: {forbidden: {value: {status: 403, HUNTER2: 1}, from: manual}}}\n", "has an unknown field"},
 		{"an unknown name of a value", head + "defaults: {errors: {notFound: {value: HUNTER2, from: manual}}}\n",
 			"has a value of the wrong type"},
+		{"a boolean spelling tyto has none of", head + "defaults: {bodies: {report: {value: {bools: HUNTER2}, from: manual}}}\n",
+			"has a value of the wrong type"},
 		{"an unknown source", head + "defaults: {errors: {notFound: {value: page, from: HUNTER2}}}\n",
 			"has a value of the wrong type"},
 		{"a value of the wrong type", head + "defaults: {sessions: {cap: {value: HUNTER2, from: manual}}}\n",
@@ -390,11 +413,12 @@ func pad(body string, n int) string {
 	return body + "#" + strings.Repeat("x", n-len(body)-2) + "\n"
 }
 
-// entries is a mapping of n entries, each a count from tyto.
-func entries(n int) string {
+// entries is a mapping of n entries indented by indent, each a count from tyto, written one node to a line, where the
+// count of nodes made before a file is parsed is exact.
+func entries(n int, indent string) string {
 	var b strings.Builder
 	for i := range n {
-		fmt.Fprintf(&b, "      T%d: {value: 1, from: manual}\n", i)
+		fmt.Fprintf(&b, "%sT%d:\n%[1]s  value: 1\n%[1]s  from: manual\n", indent, i)
 	}
 	return b.String()
 }
@@ -454,50 +478,59 @@ func TestFamilyBounds(t *testing.T) {
 	})
 	t.Run("a mapping of 4096 entries loads; one of 4097 is refused", func(t *testing.T) {
 		const at = head + "defaults:\n  queries:\n    perPage:\n"
-		table := loads(t, at+entries(4096))
+		table := loads(t, at+entries(4096, "      "))
 		if len(table.Defaults["fam"].Queries.PerPage) != 4096 {
 			t.Errorf("the page sizes hold %d entries, want 4096", len(table.Defaults["fam"].Queries.PerPage))
 		}
-		_, err := famOf(at + entries(4097))
+		_, err := famOf(at + entries(4097, "      "))
 		refusedAs(t, err, "has a mapping or sequence too wide")
 	})
 	t.Run("two mappings of 4096 entries load; a third past 256 is refused for the work of its keys", func(t *testing.T) {
-		page := head + "defaults:\n  queries:\n    perPage:\n" + entries(4096)
+		defer profile.SetFile(1 << 20)() // room for the entries one node to a line
+		page := head + "defaults:\n  queries:\n    perPage:\n" + entries(4096, "      ")
 		relay := "  relays:\n    rly:\n      queries:\n        perPage:\n" +
-			strings.ReplaceAll(entries(4096), "      T", "          T")
+			entries(4096, "          ")
 		loads(t, page+relay)
-		expand := "    expand:\n" + strings.ReplaceAll(entries(257), "{value: 1,", "{value: {levels: 1},")
+		expand := "    expand:\n" + strings.ReplaceAll(entries(257, "      "), "value: 1", "value: {levels: 1}")
 		_, err := famOf(page + expand + relay)
 		refusedAs(t, err, "takes the wide mappings over their limit")
 	})
 	t.Run("a file of 65536 nodes loads; one of 65537 is refused", func(t *testing.T) {
-		// Pages of six nodes an entry, headers of three and up to two cleared pages of two make any count, the file
-		// under its bytes; a full page map and header list beside them reach the count.
+		// Pages of six nodes an entry, headers of three and up to two cleared pages of two make any count; a full page
+		// map and header list beside them reach the count. It is written one node to a line, where the count of nodes
+		// made before a file is parsed is exact, and so past the file's bytes, which are raised for it.
+		defer profile.SetFile(4 << 20)()
 		list := func(n int, item func(int) string) string {
 			var b strings.Builder
 			for i := range n {
-				b.WriteString(item(i) + ", ")
+				b.WriteString(item(i))
 			}
 			return b.String()
 		}
-		page := func(i int) string { return fmt.Sprintf("T%d: {value: 1, from: manual}", i) }
-		header := func(int) string { return "[X, y]" }
-		full := "relays: {rly: {queries: {perPage: {" + list(4096, page) + "}}}}, "
-		refused := "full: {value: {status: 503, headers: [" + list(4096, header) + "]}, from: manual}, "
+		page := func(in string) func(int) string {
+			return func(i int) string { return fmt.Sprintf("%sT%d:\n%[1]s  value: 1\n%[1]s  from: manual\n", in, i) }
+		}
+		header := func(in string) func(int) string {
+			return func(int) string { return in + "- - X\n" + in + "  - y\n" }
+		}
+		sessions := func(status, headers int) string {
+			return fmt.Sprintf("      value:\n        status: %d\n        headers:\n", status) +
+				list(headers, header("          ")) + "      from: manual\n"
+		}
 		sized := func(pages, headers, cleared int) string {
-			clear := list(cleared, func(i int) string { return fmt.Sprintf("C%d: null", i) })
-			return head + "defaults: {" + full + "queries: {perPage: {" + clear + list(pages, page) + "}}, " +
-				"sessions: {" + refused + "forbidden: {value: {status: 403, headers: [" + list(headers, header) +
-				"]}, from: manual}}}\n"
+			clear := list(cleared, func(i int) string { return fmt.Sprintf("      C%d: null\n", i) })
+			return head + "defaults:\n  relays:\n    rly:\n      queries:\n        perPage:\n" +
+				list(4096, page("          ")) + "  queries:\n    perPage:\n" + clear + list(pages, page("      ")) +
+				"  sessions:\n    full:\n" + sessions(503, 4096) + "    forbidden:\n" + sessions(403, headers)
 		}
 		base, _ := shape(t, sized(0, 0, 0))
 		of := func(n int) string {
-			for headers := 0; headers <= 4096; headers++ {
+			for headers := 1; headers <= 4096; headers++ {
 				for cleared := 0; cleared < 3; cleared++ {
-					if left := n - base - 3*headers - 2*cleared; left >= 0 && left%6 == 0 && left/6 <= 4000 {
+					if left := n - base - 3*headers - 2*cleared; left >= 6 && left%6 == 0 && left/6 <= 4000 {
 						body := sized(left/6, headers, cleared)
-						if got, _ := shape(t, body); got != n || len(body) > 384<<10 {
-							t.Fatalf("the file holds %d nodes in %d bytes, want %d", got, len(body), n)
+						if got, _ := shape(t, body); got != n {
+							t.Fatalf("the file holds %d nodes, want %d", got, n)
 						}
 						return body
 					}
@@ -565,6 +598,9 @@ func TestFamilyValues(t *testing.T) {
 		return "{" + b.String() + "}"
 	}
 	member := "{value: page, from: manual}"
+	const invalidEntry, staleMark = "a report entry's invalid value that is not printable text of at most 64 bytes",
+		"a report entry's stale mark that is no pointer"
+	const atEntry = "a report entry's stale mark at its value"
 	const relays, relayID = "more relayed controllers or member forms than allowed",
 		"a relayed controller not named by an id, or more member forms than allowed"
 	for _, c := range []struct {
@@ -668,6 +704,25 @@ func TestFamilyValues(t *testing.T) {
 		{"a token alphabet outside ASCII",
 			"sessions: {token: {value: {alphabet: 0123456789abcde\u00e9, length: 32}, from: manual}}",
 			"a token alphabet that is not distinct printable characters"},
+		{"report entry forms", "bodies: {report: {value: {bools: digits, invalid: nan, stale: /Oem/S/Stale}, from: manual}}",
+			""},
+		{"an invalid entry value of 64 bytes", "bodies: {report: {value: {invalid: " + strings.Repeat("n", 64) +
+			"}, from: manual}}", ""},
+		{"an invalid entry value over 64 bytes", "bodies: {report: {value: {invalid: " + strings.Repeat("n", 65) +
+			"}, from: manual}}", invalidEntry},
+		{"an invalid entry value of a control character", `bodies: {report: {value: {invalid: "n\ta"}, from: manual}}`,
+			invalidEntry},
+		{"an invalid entry value outside ASCII", "bodies: {report: {value: {invalid: n\u00e9}, from: manual}}", invalidEntry},
+		{"a relayed invalid entry value over 64 bytes", "relays: {rly: {bodies: {report: {value: {invalid: " +
+			strings.Repeat("n", 65) + "}, from: manual}}}}", invalidEntry},
+		{"a stale mark that is no pointer", "bodies: {report: {value: {stale: Oem/S}, from: manual}}", staleMark},
+		{"a relayed stale mark that is no pointer", "relays: {rly: {bodies: {report: {value: {stale: /a~2}, from: manual}}}}",
+			staleMark},
+		{"a stale mark at the empty key", "bodies: {report: {value: {stale: /}, from: manual}}", ""},
+		{"a stale mark at the entry's value", "bodies: {report: {value: {stale: /MetricValue}, from: manual}}", atEntry},
+		{"a relayed stale mark at the entry's value",
+			"relays: {rly: {bodies: {report: {value: {stale: /MetricValue}, from: manual}}}}", atEntry},
+		{"a stale mark beside the entry's value", "bodies: {report: {value: {stale: /MetricValueStale}, from: manual}}", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b := head + "defaults: {" + c.defaults + "}\n"
@@ -697,6 +752,9 @@ func served(p profile.Profile) bool {
 	}
 	return ok
 }
+
+// mark is the shape of a stale mark a family may state: a JSON Pointer in printable ASCII, a tilde only escaping.
+var mark = regexp.MustCompile(`^/([ -}]|~[01])*$`)
 
 // FuzzFamily holds the loader to its word: whatever a family file holds, it loads as the family named by its file,
 // with session rules the node takes, or is refused in the vocabulary's words.
@@ -739,6 +797,16 @@ func FuzzFamily(f *testing.F) {
 		head + "fingerprint: {controllers: {bmc: {etag: 24, charset: false, pragma: true}, " +
 			"rly: {bare: true, charset: true, pragma: false}}}\n",
 		head + "sanitizerRules: [acme, base, Acme, acme]\n",
+		head + "defaults: {bodies: {report: {value: {bools: words, invalid: nan, stale: /Oem/S/Stale}, from: manual}}}\n",
+		head + "defaults: {relays: {rly: {bodies: {report: {value: {invalid: \"a\\x7f\", stale: x}, from: manual}}}}}\n",
+		head + "defaults: {bodies: {report: {value: {stale: /MetricValue}, from: manual}}}\n",
+		head + "defaults: {bodies: {report: {value: {stale: /a~0b~1c}, from: manual}}}\n",
+		head + invalidForms,
+		head + "defaults: {bodies: {invalid: {report: {value: {reading: null}, from: manual}}}}\n",
+		head + "defaults: {relays: {rly: {bodies: {invalid: {legacy: {value: {state: 'a b'}, from: manual}}}}}}\n",
+		head + "defaults: {bodies: {invalid: {sensor-reading: {value: {resource: dropped}, from: manual}}}}\n",
+		head + "defaults: {bodies: {invalid: {listed: {value: {resource: unlisted}, from: provisional}}}}\n",
+		head + "defaults: {bodies: {invalid: {listed: {value: {resource: gone}, from: manual}}}}\n",
 	} {
 		f.Add([]byte(seed))
 	}
@@ -763,6 +831,26 @@ func FuzzFamily(f *testing.F) {
 		for k, p := range table.Images {
 			if k.Family == "fam" && !served(p) {
 				t.Fatalf("loaded a level with session rules the node refuses")
+			}
+		}
+		loaded := []profile.Profile{table.Defaults["fam"]}
+		for k, p := range table.Images {
+			if k.Family == "fam" {
+				loaded = append(loaded, p)
+			}
+		}
+		var forms []profile.EntryForms
+		for _, p := range loaded {
+			forms = append(forms, p.Bodies.Report.V)
+			for _, r := range p.Relays {
+				forms = append(forms, r.Bodies.Report.V)
+			}
+		}
+		for _, f := range forms {
+			unmarkable := len(f.Stale) > 256 || !mark.MatchString(f.Stale) || f.Stale == "/MetricValue"
+			if len(f.Invalid) > 64 || strings.ContainsFunc(f.Invalid, func(r rune) bool { return r < ' ' || r > '~' }) ||
+				f.Stale != "" && unmarkable {
+				t.Fatalf("loaded report entry forms a controller cannot write")
 			}
 		}
 		marks := table.Rules["fam"].Fingerprint.Controllers

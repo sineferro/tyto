@@ -12,13 +12,14 @@ import (
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 func TestScheduleFires(t *testing.T) {
 	t.Parallel()
 	t.Run("T-MODEL-393", func(t *testing.T) {
 		t.Run("entries fire in due order, equal ones by id, each at its due instant, under one advance", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			// Each sets the scale, so the last to fire leaves its own: 4 only for due order with ties by id (id order
 			// would leave 5, and the reverse of a tie 2).
 			after := map[int]string{}
@@ -49,7 +50,7 @@ func TestScheduleFires(t *testing.T) {
 			}
 		})
 		t.Run("an entry due when the advance ends fires in it, and one a nanosecond later waits", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			on := scheduled(t, n, "10m", "clock-scale", scaleAct(2))
 			past := scheduled(t, n, "10m1ns", "clock-scale", scaleAct(3))
 			advancedBy(t, n, "10m")
@@ -65,7 +66,7 @@ func TestScheduleFires(t *testing.T) {
 			}
 		})
 		t.Run("an entry is due its wait from the clock as it reads when it is added", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			advancedBy(t, n, "3m")
 			id := scheduled(t, n, "2m", "clock-scale", scaleAct(2))
 			if e := slotOf(t, n, id); !e.Due.Equal(epoch.Add(5 * time.Minute)) {
@@ -79,7 +80,7 @@ func TestScheduleFailed(t *testing.T) {
 	t.Parallel()
 	t.Run("T-MODEL-394", func(t *testing.T) {
 		log := &guardedBuffer{}
-		cfg := rootCfg(t, "127.0.0.1:0")
+		cfg := rootCfg(t, testkit.Loopback())
 		cfg.Log = log
 		n := serving(t, cfg)
 		if _, ok := statusBlock(t, n)["scheduleFailed"]; ok {
@@ -115,7 +116,7 @@ func TestScheduleClear(t *testing.T) {
 	t.Parallel()
 	t.Run("T-MODEL-395", func(t *testing.T) {
 		t.Run("a cleared entry never fires, and the others still do", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			a := scheduled(t, n, "1m", "clock-scale", scaleAct(2))
 			b := scheduled(t, n, "2m", "clock-scale", scaleAct(3))
 			c := scheduled(t, n, "3m", "clock-scale", scaleAct(4))
@@ -131,7 +132,7 @@ func TestScheduleClear(t *testing.T) {
 			}
 		})
 		t.Run("all clears every pending entry and no finished one", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			done := scheduled(t, n, "1m", "clock-scale", scaleAct(2))
 			later := []int{scheduled(t, n, "5m", "clock-scale", scaleAct(3)), scheduled(t, n, "6m", "clock-scale", scaleAct(4))}
 			advancedBy(t, n, "2m")
@@ -150,7 +151,7 @@ func TestScheduleClear(t *testing.T) {
 			}
 		})
 		t.Run("an entry that is finished or unknown cannot be cleared", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			fired := scheduled(t, n, "1m", "clock-scale", scaleAct(2))
 			cleared := scheduled(t, n, "9m", "clock-scale", scaleAct(3))
 			adminWant(t, n, 204, "POST", "/admin/v1/schedule/clear", fmt.Sprintf(`{"id":%d}`, cleared))
@@ -179,20 +180,20 @@ func TestScheduleRefused(t *testing.T) {
 			}
 		})
 		t.Run("an entry whose body the act refuses is refused when it is added, not when it falls due", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			scheduledAs(t, n, 400, "1m", "clock-scale", `{"scale":0}`)
 			scheduledAs(t, n, 400, "1m", "clock-scale", `{"scale":2,"x":1}`)
 			scheduledAs(t, n, 400, "1m", "clock-scale", `{}`)
 		})
 		t.Run("a node that replays holds only the acts it has", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			scheduledAs(t, n, 400, "1m", "machine-ac-loss", `{"feed":"feed-a"}`)
 			scheduledAs(t, n, 400, "1m", "level", `{"bundle":"b2"}`)
 			scheduled(t, n, "1m", "clock-scale", scaleAct(2))
 			scheduled(t, n, "1m", "protocol-faults-add", `{"kind":"reset"}`)
 		})
 		t.Run("an entry that sets the clock's scale fires and the entries after it still do", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			scheduled(t, n, "1m", "clock-scale", scaleAct(10))
 			later := scheduled(t, n, "2m", "protocol-faults-add", `{"kind":"reset"}`)
 			advancedBy(t, n, "5m")
@@ -284,7 +285,7 @@ func TestScheduleAtOnce(t *testing.T) {
 	t.Parallel()
 	t.Run("T-MODEL-444", func(t *testing.T) {
 		t.Run("an entry due at once has been made when its add answers", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			id := scheduled(t, n, "0s", "clock-scale", scaleAct(4))
 			if e := slotOf(t, n, id); e.State != operator.StateFired || e.Status != 200 || scaleOf(t, n) != 4 {
 				t.Errorf("the entry as its add answered is %+v and the scale %v, want fired, answered 200, and 4", e,
@@ -292,7 +293,7 @@ func TestScheduleAtOnce(t *testing.T) {
 			}
 		})
 		t.Run("an entry with a wait has not been made when its add answers", func(t *testing.T) {
-			n := serving(t, rootCfg(t, "127.0.0.1:0"))
+			n := serving(t, rootCfg(t, testkit.Loopback()))
 			id := scheduled(t, n, "1ns", "clock-scale", scaleAct(4))
 			if e := slotOf(t, n, id); e.State != operator.StatePending || scaleOf(t, n) != 1 {
 				t.Errorf("the entry as its add answered is %+v and the scale %v, want pending, and 1", e, scaleOf(t, n))

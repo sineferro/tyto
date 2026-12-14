@@ -216,10 +216,6 @@ func TestRestoredReports(t *testing.T) {
 			hs[0].At = time.Date(2025, 12, 31, 23, 59, 56, 0, time.UTC)
 			return hs
 		}),
-		"an instant to come": with(func(hs []controller.Held) []controller.Held {
-			hs[0].At = hs[0].At.Add(5 * time.Second)
-			return hs
-		}),
 		"text over the cap": with(func(hs []controller.Held) []controller.Held {
 			hs[0].Value.Text = strings.Repeat("9", 4<<10+1)
 			return hs
@@ -243,6 +239,38 @@ func TestRestoredReports(t *testing.T) {
 	if got := sim.Save().Reports; !slices.Equal(got, moved.Reports) {
 		t.Errorf("after the restore the entries are %+v, want %+v", got, moved.Reports)
 	}
+	t.Run("an entry dated after now, as a clock that was ahead left it, holds until the next refresh of now", func(t *testing.T) {
+		g := newFeed()
+		g.tick(1)
+		g.tick(2)
+		behind := build(g, controller.WithWrites(writesWith(formsA, &recBinder{})), controller.WithBootTime("bmc", 0))
+		ahead := with(func(hs []controller.Held) []controller.Held {
+			hs[0].At = hs[0].At.Add(time.Hour)
+			return hs
+		})
+		if err := behind.Restore(ahead); err != nil {
+			t.Fatalf("restore of an entry an hour ahead = %v", err)
+		}
+		if got := behind.Save().Reports; !slices.Equal(got, ahead.Reports) {
+			t.Errorf("after the restore the entries are %+v, want %+v as saved", got, ahead.Reports)
+		}
+		g.tick(8)
+		if got := behind.Save().Reports[0].At; got.After(g.clk.Now()) || !got.After(tickAt(2)) {
+			t.Errorf("the entry is dated %v after the next refreshes, want refreshed by %v", got, g.clk.Now())
+		}
+	})
+	t.Run("a batch at the instant of the last refresh never dates an entry back", func(t *testing.T) {
+		g := newFeed()
+		r := g.reports(t)
+		g.clk.Advance(tickAt(6).Sub(g.clk.Now()))
+		if at := readAll(t, r)["rpt.temp"].at; !at.Equal(tickAt(6)) {
+			t.Fatalf("the entry is dated %v, want the refresh at %v", at, tickAt(6))
+		}
+		g.m.Publish(ticked, machine.Change{Key: machine.UnitPower, Value: ok(machine.ACOff)})
+		if got := readAll(t, r)["rpt.temp"].at; !got.Equal(tickAt(6)) {
+			t.Errorf("after a batch of the same instant the entry is dated %v, want %v", got, tickAt(6))
+		}
+	})
 	t.Run("a controller holding reports alone restores its own save and nothing more", func(t *testing.T) {
 		alone := build(f)
 		d := alone.Save()

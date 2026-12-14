@@ -192,7 +192,7 @@ func parse(name string, data []byte, src Source) (File, error) {
 	var d fileDoc
 	if src == Roost {
 		var rd RoostFile
-		if err := yamlread.Decode(doc, &rd); err != nil {
+		if err := yamlread.DecodeText(data, &rd); err != nil {
 			return File{}, err
 		}
 		d = fileDoc{Revision: rd.Revision, CredentialHeaders: rd.CredentialHeaders, Parts: rd.Parts}
@@ -200,7 +200,7 @@ func parse(name string, data []byte, src Source) (File, error) {
 			d.Properties = append(d.Properties, ruleDoc{Property: r.Property, Type: r.Type, Suffix: r.Suffix,
 				Action: r.Action, Class: r.Class, Domain: r.Domain, Image: r.Image})
 		}
-	} else if err := yamlread.Decode(doc, &d); err != nil {
+	} else if err := yamlread.DecodeText(data, &d); err != nil {
 		return File{}, err
 	}
 	if d.Revision < 1 {

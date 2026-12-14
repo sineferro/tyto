@@ -4,6 +4,7 @@
 //
 //	go test -json ./... | gatecheck [-suite NAME] [-scenarios RESULTS] GATES-FILE
 //	gatecheck -external -scenarios RESULTS [-suite NAME] GATES-FILE
+//	gatecheck -survey -roost DIR -scenarios RESULTS GATES-FILE...
 //	gatecheck -packages GATES-FILE...
 //	gatecheck -names GATES-FILE...
 //
@@ -28,6 +29,12 @@
 //
 // Each problem is listed on standard output with a line for each scenario or machine that held it back, then, whatever
 // the outcome, a summary line that names gatecheck's version.
+//
+// With -survey it says what an external run found of the roost at DIR, over every gates file named: a line "passed\tSCENARIO"
+// for each scenario of the roost that passed, a line "lacks\tCASE\tSCENARIO..." for each case that names scenarios the
+// roost lacks, and a line "unnamed\tSCENARIO" for each scenario of the roost that no gates file names, so that no case
+// judges it. A roost without a scenarios directory holds none. It judges nothing: the exit is 0, or 2 for usage and 1
+// for results that are not a scenario run.
 //
 // With -packages it prints the sorted union of the package directories of the files, on one line, for go test. With
 // -names it prints the sorted union of the scenario names of their case lines.
@@ -74,11 +81,14 @@ func gate(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, string
 	suite := fs.String("suite", "", "check only this suite")
 	results := fs.String("scenarios", "", "the scenario runner's -json results, which judge the cases scenarios carry")
 	external := fs.Bool("external", false, "judge a real roost's results alone: pending does not fail")
+	surveyMode := fs.Bool("survey", false, "list what a run found of a roost: passed, lacked and unnamed scenarios")
+	roost := fs.String("roost", "", "the roost a survey lists the scenarios of")
 	names := fs.Bool("names", false, "print the scenario names of the case lines, for the runner")
 	packages := fs.Bool("packages", false, "print the package directories of the gates files, for go test")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: go test -json ./... | gatecheck [-suite NAME] [-scenarios RESULTS] GATES-FILE")
 		fmt.Fprintln(stderr, "       gatecheck -external -scenarios RESULTS [-suite NAME] GATES-FILE")
+		fmt.Fprintln(stderr, "       gatecheck -survey -roost DIR -scenarios RESULTS GATES-FILE...")
 		fmt.Fprintln(stderr, "       gatecheck -packages GATES-FILE...")
 		fmt.Fprintln(stderr, "       gatecheck -names GATES-FILE...")
 	}
@@ -92,6 +102,30 @@ func gate(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, string
 			return 2, usageSummary
 		}
 		return list(*names, fs.Args(), stdout, stderr)
+	case *surveyMode:
+		if *external || *suite != "" || *packages || *names || *roost == "" || *results == "" || fs.NArg() == 0 {
+			fs.Usage()
+			return 2, usageSummary
+		}
+		f, err := os.Open(*results)
+		if err != nil {
+			fmt.Fprintf(stderr, "gatecheck: %v\n", err)
+			return 2, usageSummary
+		}
+		defer f.Close()
+		run, err := ReadScenarioRun(f)
+		if err != nil {
+			fmt.Fprintf(stderr, "gatecheck: %s: %v\n", *results, err)
+			return 1, refusedScenarios
+		}
+		code, summary, err := survey(*roost, run, fs.Args(), stdout)
+		if err != nil {
+			fmt.Fprintf(stderr, "gatecheck: %v\n", err)
+		}
+		return code, summary
+	case *roost != "":
+		fs.Usage()
+		return 2, usageSummary
 	case fs.NArg() != 1 || *external && *results == "":
 		fs.Usage()
 		return 2, usageSummary

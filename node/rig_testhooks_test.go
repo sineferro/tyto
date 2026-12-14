@@ -16,6 +16,7 @@ import (
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/admitted"
 	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // assembled is the start of a rig whose families a test has edited, from the parts it holds.
@@ -97,7 +98,7 @@ func panicsAfter(t *testing.T, index int, unit string, pass int) {
 // supervisedConfig is the settings of the node supervised serves.
 func supervisedConfig(t *testing.T, index int) rig {
 	t.Helper()
-	cfg := rootCfg(t, "127.0.0.1:0")
+	cfg := rootCfg(t, testkit.Loopback())
 	cfg.Capture, cfg.Profiles, cfg.Index = sessionStore(t, sessionCapture(300)), withRules(t, nil), index
 	cfg.Accounts = []controller.Account{nodeAdmin}
 	return cfg

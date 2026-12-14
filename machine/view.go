@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package machine
+
+import (
+	"iter"
+	"maps"
+)
+
+// view is the machine as of one batch; it is never changed once published.
+//
+// A tick sets every signal's quantity and nothing else, so a view that copied its whole state on each commit made a
+// long advance cost ticks times keys. The keys the signal graph fixes, each signal's quantity, hold and offset, sit
+// instead in slots, in chunks a view shares with the one before it; the rest sit in a map, shared the same way. A
+// commit copies only the chunks it changes, and the map only when it changes a key there.
+type view struct {
+	seq   uint64
+	vals  map[Key]Value // every key outside the slots
+	slots []*chunk
+	lay   *layout
+}
+
+const chunkSize = 32
+
+// chunk is chunkSize slots; a gone cell is a slot whose key the view does not hold.
+type chunk [chunkSize]cell
+
+// layout is the slots of one machine, fixed once its signal graph is compiled.
+type layout struct {
+	ix   map[Key]int
+	keys []Key // by slot
+}
+
+// view is vals as the view of seq; it keeps no reference to vals.
+func (l *layout) view(seq uint64, vals map[Key]Value) *view {
+	v := &view{seq: seq, vals: make(map[Key]Value, len(vals)), lay: l}
+	for i := 0; i < len(l.keys); i += chunkSize {
+		c := new(chunk)
+		for j := range c {
+			c[j].gone = true
+		}
+		v.slots = append(v.slots, c)
+	}
+	for k, val := range vals {
+		if i, ok := l.ix[k]; ok {
+			v.slots[i/chunkSize][i%chunkSize] = cell{v: val}
+		} else {
+			v.vals[k] = val
+		}
+	}
+	return v
+}
+
+func (v *view) Seq() uint64 { return v.seq }
+
+func (v *view) Value(key Key) (Value, bool) {
+	if i, ok := v.lay.ix[key]; ok {
+		return v.slot(i)
+	}
+	val, ok := v.vals[key]
+	return val, ok
+}
+
+func (v *view) text(key Key) string {
+	val, _ := v.Value(key)
+	return val.Text
+}
+
+func (v *view) slot(i int) (Value, bool) {
+	c := v.slots[i/chunkSize][i%chunkSize]
+	return c.v, !c.gone
+}
+
+// all is every key the view holds and its value.
+func (v *view) all() iter.Seq2[Key, Value] {
+	return func(yield func(Key, Value) bool) {
+		for k, val := range v.vals {
+			if !yield(k, val) {
+				return
+			}
+		}
+		for i, k := range v.lay.keys {
+			if val, ok := v.slot(i); ok && !yield(k, val) {
+				return
+			}
+		}
+	}
+}
+
+// next is v with changes made, as the view of seq; at gives each change's slot, or -1 for a key outside them.
+func (v *view) next(seq uint64, changes []Change, at []int) *view {
+	n := &view{seq: seq, vals: v.vals, slots: v.slots, lay: v.lay}
+	ownSlots, ownVals := false, false
+	for i, c := range changes {
+		if s := at[i]; s >= 0 {
+			if !ownSlots {
+				n.slots, ownSlots = append([]*chunk(nil), v.slots...), true
+			}
+			if n.slots[s/chunkSize] == v.slots[s/chunkSize] {
+				fresh := *v.slots[s/chunkSize]
+				n.slots[s/chunkSize] = &fresh
+			}
+			n.slots[s/chunkSize][s%chunkSize] = cell{v: c.Value, gone: c.Gone}
+			continue
+		}
+		if !ownVals {
+			n.vals, ownVals = make(map[Key]Value, len(v.vals)+1), true
+			maps.Copy(n.vals, v.vals)
+		}
+		if c.Gone {
+			delete(n.vals, c.Key)
+		} else {
+			n.vals[c.Key] = c.Value
+		}
+	}
+	return n
+}

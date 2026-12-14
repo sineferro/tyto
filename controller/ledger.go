@@ -299,9 +299,16 @@ func (l *Ledger) begin(controller, target string, now time.Time) int {
 
 // end closes run id as set says, and drops the finished runs past the last maxKept.
 func (l *Ledger) end(id int, now time.Time, set func(*Run)) {
+	found := false
+	defer func() {
+		if found {
+			runEnded()
+		}
+	}()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if i := slices.IndexFunc(l.runs, func(r Run) bool { return r.ID == id }); i >= 0 {
+		found = true
 		r := &l.runs[i]
 		set(r)
 		r.Ended = &now

@@ -290,7 +290,7 @@ func read(data []byte) (*family, error) {
 		return nil, err
 	}
 	var f family
-	if err := yamlread.Decode(doc, &f); err != nil {
+	if err := yamlread.DecodeText(data, &f); err != nil {
 		return nil, err
 	}
 	return &f, nil
@@ -422,11 +422,17 @@ func decoded(n *yaml.Node) (Profile, error) {
 // maxBody is the most bytes of a page or body a profile holds.
 const maxBody = 64 << 10
 
+// maxInvalid bounds the value a report entry whose quantity cannot be read is written with.
+const maxInvalid = 64
+
 // The most controllers a profile relays, and member forms one controller gives.
 const maxRelays, maxMembers = 16, 256
 
 // typeName is a resource type's name, as a body's @odata.type gives it without its namespace's version.
 var typeName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,127}$`)
+
+// statusWord is a word a Status's State or Health is written as.
+var statusWord = regexp.MustCompile(`^[A-Za-z]{1,64}$`)
 
 // relayed is a relayed controller's id, as the platform topology names controllers.
 var relayed = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -440,8 +446,9 @@ func invalid(says string) error { return fmt.Errorf("%w: %s", ErrInvalid, says) 
 // status outside 200 to 599, or none where an answer is always given; an unauthorised answer that is no client error,
 // or a logout that is no success; no session cap, timeout or resource name, or a session collection that is not one
 // JSON object; a header that would break the head or sets the raw line; a page or body over maxBody; a negative
-// connection cap; a duration given that is not over zero and at most a day; and a session token too guessable or
-// longer than any client expects.
+// connection cap; a duration given that is not over zero and at most a day; a report entry's invalid value that is
+// not printable text of at most 64 bytes, or stale mark that is no pointer or falls on the entry's value;
+// and a session token too guessable or longer than any client expects.
 func (p Profile) check() error {
 	w, s := p.Writes, p.Sessions
 	var refusals []Refusal
@@ -451,7 +458,20 @@ func (p Profile) check() error {
 	if len(p.Relays) > maxRelays || len(p.Errors.Members) > maxMembers {
 		return invalid("more relayed controllers or member forms than allowed")
 	}
+	invalids := []map[Surface]Value[Invalid]{p.Bodies.Invalid}
+	for _, r := range p.Relays {
+		invalids = append(invalids, r.Bodies.Invalid)
+	}
+	for _, fs := range invalids {
+		for s, f := range fs {
+			if s == Report || f.V.State != "" && !statusWord.MatchString(f.V.State) ||
+				f.V.Health != "" && !statusWord.MatchString(f.V.Health) {
+				return invalid("an invalid form for the reports, or a status word that is not one")
+			}
+		}
+	}
 	members := slices.Collect(maps.Keys(p.Errors.Members))
+	forms := []EntryForms{p.Bodies.Report.V}
 	bodies := []string{p.Errors.Page.V, s.Collection.V}
 	durations := []Value[time.Duration]{s.Timeout, p.Listener.Guard}
 	queries := []Queries{p.Queries}
@@ -462,10 +482,22 @@ func (p Profile) check() error {
 		members = slices.AppendSeq(members, maps.Keys(r.Errors.Members))
 		bodies = append(bodies, r.Errors.Page.V, r.NotReady.V)
 		durations = append(durations, r.Skew)
+		forms = append(forms, r.Bodies.Report.V)
 		queries = append(queries, r.Queries)
 	}
 	if slices.ContainsFunc(members, func(m string) bool { return !typeName.MatchString(m) }) {
 		return invalid("a member form not keyed by a collection type")
+	}
+	for _, f := range forms {
+		if len(f.Invalid) > maxInvalid || strings.ContainsFunc(f.Invalid, func(r rune) bool { return r < ' ' || r > '~' }) {
+			return invalid("a report entry's invalid value that is not printable text of at most 64 bytes")
+		}
+		if f.Stale != "" && !pointer(f.Stale) {
+			return invalid("a report entry's stale mark that is no pointer")
+		}
+		if f.Stale == "/MetricValue" {
+			return invalid("a report entry's stale mark at its value")
+		}
 	}
 	for _, q := range queries {
 		refusals = append(refusals, q.All.V, q.Unknown.V, q.Malformed.V, q.Range.V, q.Combination.V, q.Select.V.Refusal,
@@ -558,6 +590,9 @@ var (
 	supportNames  = map[Support]string{Refused: "refused", Served: "served", Ignored: "ignored"}
 	surfaceNames  = map[Surface]string{SensorReading: "sensor-reading", Legacy: "legacy", Listed: "listed", Report: "report"}
 	numberNames   = map[Number]string{AsCaptured: "as-captured", Shortest: "shortest", IntString: "int-string"}
+	spellingNames = map[Spelling]string{KeptSpelling: "as-captured", Words: "words", Digits: "digits"}
+	unreadNames   = map[Unread]string{Null: "null", Omitted: "omitted", Last: "last"}
+	listingNames  = map[Listing]string{Kept: "kept", Dropped: "dropped", Unlisted: "unlisted"}
 )
 
 // named sets v to the value names gives text, refusing a name it does not give.
@@ -591,3 +626,12 @@ func (s *Surface) UnmarshalText(text []byte) error { return named(surfaceNames, 
 
 // UnmarshalText reads a Number by its name in a family file.
 func (n *Number) UnmarshalText(text []byte) error { return named(numberNames, text, n) }
+
+// UnmarshalText reads a Spelling by its name in a family file.
+func (s *Spelling) UnmarshalText(text []byte) error { return named(spellingNames, text, s) }
+
+// UnmarshalText reads an Unread by its name in a family file.
+func (u *Unread) UnmarshalText(text []byte) error { return named(unreadNames, text, u) }
+
+// UnmarshalText reads a Listing by its name in a family file.
+func (l *Listing) UnmarshalText(text []byte) error { return named(listingNames, text, l) }

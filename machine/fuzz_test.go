@@ -185,8 +185,11 @@ func FuzzRestoreTicking(f *testing.F) {
 	clk.Advance(3 * time.Second)
 	mustDo(f, m, gpuGone, machine.Applied)
 	mustDo(f, m, cmd(operator, machine.SetSignal{Quantity: "psu1.out", Text: "12.5"}), machine.Applied)
+	mustDo(f, m, cmd(operator, machine.Offset{Quantity: "gpu1.temp", By: "-0.25"}), machine.Applied)
 	blob := saved(f, m)
 	f.Add(blob)
+	f.Add(mutate(f, blob, func(v map[string]any) { entry(v, gpuBias)["text"] = "999999999.999999" }))
+	f.Add(mutate(f, blob, func(v map[string]any) { entry(v, gpuBias)["text"] = "1e3" }))
 	f.Add(mutate(f, blob, func(v map[string]any) {
 		entry(v, machine.Held("psu1.out"))["text"] = "999999999.999999"
 	}))

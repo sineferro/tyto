@@ -41,6 +41,9 @@ func schemaLayout() tagdump.Layout {
 			reflect.TypeFor[Support]():  wordsOf(supportNames),
 			reflect.TypeFor[Surface]():  wordsOf(surfaceNames),
 			reflect.TypeFor[Number]():   wordsOf(numberNames),
+			reflect.TypeFor[Spelling](): wordsOf(spellingNames),
+			reflect.TypeFor[Unread]():   wordsOf(unreadNames),
+			reflect.TypeFor[Listing]():  wordsOf(listingNames),
 			reflect.TypeFor[Match]():    wordsOf(matchNames),
 		},
 		Nodes: map[string]string{

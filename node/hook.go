@@ -5,6 +5,8 @@
 package node
 
 import (
+	"net"
+
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 )
@@ -13,12 +15,19 @@ import (
 // block or panic there.
 func crashPoint(int, string) {}
 
+// acceptedAt is the test's hook on a Redfish listener at local accepting a connection, before the node takes it: it waits
+// there while the surface is stuck.
+func acceptedAt(net.Addr) {}
+
 // started is the test's hook on a node's start, which may refuse it.
 func started() error { return nil }
 
 // writeClasses are where the BMC lands a write to each property the family's data classifies, which only a test sets:
 // none, so that every write to a property is refused as one with a machine effect.
 func writeClasses() map[controller.Place]controller.WriteRule { return nil }
+
+// keptFault is the test's hook on a restart giving a controller the state it kept, which may refuse it.
+func keptFault() error { return nil }
 
 // snapshotFault is the test's hook on a snapshot being taken, which may fail it.
 func snapshotFault() error { return nil }

@@ -128,7 +128,7 @@ func readTool(data []byte, shared *yamlread.Reader) (*Tool, error) {
 		return nil, err
 	}
 	var t Tool
-	if err := yamlread.Decode(doc, &t); err != nil {
+	if err := yamlread.DecodeText(data, &t); err != nil {
 		return nil, err
 	}
 	if err := t.valid(); err != nil {
@@ -182,7 +182,8 @@ func (r *Roost) EachTool(f func(name string, t *Tool) error) error {
 	for i, n := range files {
 		names[i] = n + ".yaml"
 	}
-	return eachFile(d, tools, names, maxTools, maxToolFile, maxToolTotal, maxToolWidth, maxToolDepth, readTool, f)
+	return eachFile(d, tools, names, maxTools, maxToolFile, maxToolTotal, nodeReader(maxRoostNodes, maxToolWidth, maxToolDepth),
+		readTool, f)
 }
 
 // toolLayout lists the directory of tools: the names of its tool files, and of its source directories, each sorted and

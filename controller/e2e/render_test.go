@@ -43,13 +43,25 @@ func staged(t *testing.T, bodies map[string]string, at map[string][]controller.B
 		answers[p] = controller.Resource{Status: 200, Body: []byte(b), Header: hdr("ETag", capturedTag)}
 	}
 	b := controller.Binding{ETag: func(string) profile.ETag { return lower24 },
-		At: func(path string) []controller.Bound { return at[path] }}
+		At: func(path string) []controller.Bound { return at[path] }, Drops: drops(at)}
 	s, err := controller.New(held{answers: answers, head: own}, wrapped, m, clk, append([]controller.Option{
 		controller.WithBinding(b)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return scene{s, m}
+}
+
+// drops says whether a bound of at may leave its resource out.
+func drops(at map[string][]controller.Bound) bool {
+	for _, bs := range at {
+		for _, b := range bs {
+			if b.Invalid.Resource == profile.Dropped || b.Invalid.Resource == profile.Unlisted {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c scene) body(t *testing.T, path string) string {

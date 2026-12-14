@@ -470,8 +470,20 @@ func respond(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader
 		r.Fault = string(f.Kind)
 		switch {
 		case f.Kind == Status:
-			// A request the door refuses is no more logged than one it refuses through Do.
-			if a = override(fl.c, f.Fault, path); !a.Unanswered {
+			a = override(fl.c, f.Fault, path)
+			switch {
+			case a.Unanswered: // a request the door refuses is no more logged than one it refuses through Do
+			case a.Standin:
+				// The fault sits on a relayed controller that cannot answer, so the request goes on as one no fault met.
+				// Its count is lent while the answer is made, since only asking shows a stand-in, a panic's included.
+				// A later fault matching the path stays unmet, as under first-match a request meets one fault at most.
+				if a.Done != nil {
+					a.Done()
+				}
+				fl.fs.unapply(f.id)
+				r.Fault = ""
+				a = asked(ctx, conn, br, c, r)
+			default:
 				fl.c.Taken(r, a.Status)
 			}
 		case f.Kind == Reset:

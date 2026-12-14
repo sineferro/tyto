@@ -27,26 +27,57 @@ func (m *Core) signals(vals map[Key]Value) bool {
 			return false
 		}
 	}
-	m.graph, m.order, m.inputs = g, g.Order(), map[string][]string{}
-	for _, id := range m.order {
-		m.inputs[id] = g.Inputs(id)
+	m.graph, m.order = g, g.Order()
+	n := len(m.order)
+	m.sigIx, m.sigs = make(map[string]int, n), make([]sigPlan, n)
+	m.lay = &layout{ix: make(map[Key]int, 3*n), keys: make([]Key, 3*n)}
+	partIx := map[string]int{}
+	for i, id := range m.order {
+		m.sigIx[id] = i
 		hold := Held(id)
 		if hold.Class() == 0 {
 			return false
 		}
-		m.pl.held[hold] = struct{}{}
-		m.pl.holding[hold] = struct{}{}
+		m.pl.held[hold], m.pl.held[Biased(id)] = struct{}{}, struct{}{}
+		m.pl.holding[hold], m.pl.offsets[Biased(id)] = id, id
+		m.lay.keys[i], m.lay.keys[n+i], m.lay.keys[2*n+i] = Quantity(id), hold, Biased(id)
+		m.lay.ix[Quantity(id)], m.lay.ix[hold], m.lay.ix[Biased(id)] = i, n+i, 2*n+i
 		if _, ok := vals[Quantity(id)]; !ok {
 			vals[Quantity(id)] = Value{Validity: NotSampled}
 		}
+		part, _, _ := strings.Cut(id, ".")
+		p, ok := partIx[part]
+		if !ok {
+			p = len(m.parts)
+			partIx[part] = p
+			region := Region(part, PowerRegion)
+			_, owned := m.pl.owner[region]
+			m.parts = append(m.parts, partPlan{absent: Faulted(part, FaultAbsent), region: region, owned: owned})
+		}
+		m.sigs[i].part = p
+		for _, in := range g.Inputs(id) {
+			m.sigs[i].inputs = append(m.sigs[i].inputs, m.sigIx[in])
+		}
 	}
-	tx := &txn{base: &view{vals: vals}, over: map[Key]cell{}}
+	tx := &txn{base: m.lay.view(0, vals)}
 	m.revalidate(tx)
-	for k, c := range tx.over {
-		vals[k] = c.v
+	for _, k := range tx.order {
+		vals[k], _ = tx.get(k)
 	}
 	m.next = m.clk.Now().Truncate(time.Second).Add(time.Second)
 	return true
+}
+
+// sigPlan is what a tick needs of one signal: its part, and the places of the signals it reads.
+type sigPlan struct {
+	part   int
+	inputs []int
+}
+
+// partPlan is the keys that say whether a part's signals may be sampled.
+type partPlan struct {
+	absent, region Key
+	owned          bool // whether the part has a power region of its own
 }
 
 func (m *Core) ticking() bool { return len(m.order) > 0 }
@@ -62,27 +93,44 @@ func (m *Core) armTick() {
 // the rest.
 func (m *Core) tick(at, now time.Time) {
 	tx := m.begin(at)
+	tx.order, tx.place = make([]Key, 0, len(m.order)), make([]int, 0, len(m.order))
 	valid := m.validities(tx, false)
-	held := map[string]string{}
-	for _, id := range m.order {
-		if v, ok := tx.get(Held(id)); ok {
-			held[id] = v.Text
+	var held, offset map[int]string
+	n := len(m.order)
+	for i := range n {
+		if v, ok := tx.slot(n + i); ok {
+			if held == nil {
+				held = map[int]string{}
+			}
+			held[i] = v.Text
+		}
+		if v, ok := tx.slot(2*n + i); ok {
+			if offset == nil {
+				offset = map[int]string{}
+			}
+			offset[i] = v.Text
 		}
 	}
-	texts := m.graph.Tick(m.seed, at.Unix(), func(id string) bool { return valid[id] == Valid },
-		func(region string) bool {
-			k, err := ParseKey(region)
-			t := tx.text(k)
-			return err == nil && (t == PowerOn || t == Main)
-		}, held)
-	for _, id := range m.order {
-		if valid[id] != Valid {
+	live, last := make([]bool, n), make([]string, n)
+	for i, v := range valid {
+		live[i] = v == Valid
+		was, _ := tx.slot(i)
+		last[i] = was.Text
+	}
+	texts := m.graph.Sample(m.seed, at.Unix(), live, func(region string) bool {
+		k, err := ParseKey(region)
+		t := tx.text(k)
+		return err == nil && (t == PowerOn || t == Main)
+	}, held, offset, last)
+	for i, text := range texts {
+		if valid[i] != Valid {
 			continue
 		}
-		if text, ok := texts[id]; ok {
-			tx.put(Quantity(id), text)
+		if text != "" {
+			tx.setSlot(i, cell{v: Value{Text: text, Validity: Valid}})
 		} else {
-			tx.set(Quantity(id), cell{v: Value{Text: tx.text(Quantity(id)), Validity: NotSampled}})
+			v, _ := tx.slot(i)
+			tx.setSlot(i, cell{v: Value{Text: v.Text, Validity: NotSampled}})
 		}
 	}
 	m.commit(tx, tickCause, at, now)
@@ -92,42 +140,44 @@ func (m *Core) tick(at, now time.Time) {
 // tick, so between ticks a signal keeps its text, and one that may be sampled again is not sampled until then.
 func (m *Core) revalidate(tx *txn) {
 	valid := m.validities(tx, true)
-	for _, id := range m.order {
-		k, r := Quantity(id), valid[id]
-		if v, _ := tx.get(k); v.Validity != r {
-			tx.set(k, cell{v: Value{Text: v.Text, Validity: r}})
+	for i, r := range valid {
+		if v, _ := tx.slot(i); v.Validity != r {
+			tx.setSlot(i, cell{v: Value{Text: v.Text, Validity: r}})
 		}
 	}
 }
 
-// validities is, by signal, why it cannot be sampled, or Valid when it can: its part is absent or unpowered, or
+// validities is, by place in order, why a signal cannot be sampled, or Valid when it can: its part is absent or unpowered, or
 // it reads a signal that cannot be sampled. Between ticks a signal not valid already cannot become so.
-func (m *Core) validities(tx *txn, between bool) map[string]Validity {
-	out := make(map[string]Validity, len(m.order))
-	for _, id := range m.order {
-		r := m.own(tx, id)
-		for _, in := range m.inputs[id] {
+func (m *Core) validities(tx *txn, between bool) []Validity {
+	own := make([]Validity, len(m.parts))
+	for p := range m.parts {
+		own[p] = m.own(tx, p)
+	}
+	out := make([]Validity, len(m.order))
+	for i, s := range m.sigs {
+		r := own[s.part]
+		for _, in := range s.inputs {
 			if r == Valid && out[in] != Valid {
 				r = out[in]
 			}
 		}
-		if v, _ := tx.get(Quantity(id)); between && r == Valid && v.Validity != Valid {
+		if v, _ := tx.slot(i); between && r == Valid && v.Validity != Valid {
 			r = NotSampled
 		}
-		out[id] = r
+		out[i] = r
 	}
 	return out
 }
 
-// own is whether a signal's part lets it be sampled: a part with no power region of its own is powered while
+// own is whether a part lets its signals be sampled: a part with no power region of its own is powered while
 // the node has AC.
-func (m *Core) own(tx *txn, id string) Validity {
-	part, _, _ := strings.Cut(id, ".")
-	if _, ok := tx.get(Faulted(part, FaultAbsent)); ok {
+func (m *Core) own(tx *txn, part int) Validity {
+	p := m.parts[part]
+	if _, ok := tx.get(p.absent); ok {
 		return Absent
 	}
-	k := Region(part, PowerRegion)
-	if _, ok := m.pl.owner[k]; ok && tx.text(k) != PowerOn || !ok && tx.text(UnitPower) == ACOff {
+	if p.owned && tx.text(p.region) != PowerOn || !p.owned && tx.text(UnitPower) == ACOff {
 		return Unpowered
 	}
 	return Valid

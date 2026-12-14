@@ -8,11 +8,16 @@ import (
 )
 
 // filled is a Profile with every value set to something non-zero, from source from, and every map holding entries,
-// but for the answer to every query, which would silence the other query rows.
+// but for the answer to every query, which would silence the other query rows, and an invalid form for the reports,
+// which no family holds.
 func filled(from From) Profile {
 	var p Profile
 	fill(reflect.ValueOf(&p).Elem(), from)
 	p.Queries.All.V = Refusal{}
+	delete(p.Bodies.Invalid, Report)
+	for _, r := range p.Relays {
+		delete(r.Bodies.Invalid, Report)
+	}
 	return p
 }
 

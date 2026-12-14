@@ -59,7 +59,7 @@ func TestStopCut(t *testing.T) {
 			out, err := atrest.Open("", dir, "leveller", at)
 			testkit.Must(t, err)
 			up, _ := url.Parse("https://127.0.0.1:1")
-			p := &Proxy{Listen: "127.0.0.1:0", Upstream: up, Label: "leveller", Out: out, Intent: IntentWrite,
+			p := &Proxy{Listen: testkit.Loopback(), Upstream: up, Label: "leveller", Out: out, Intent: IntentWrite,
 				Clock: clock.NewDriven(at)}
 			s, err := p.newServer()
 			testkit.Must(t, err)

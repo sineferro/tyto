@@ -3,10 +3,12 @@
 package yamlread_test
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"go.yaml.in/yaml/v3"
 
@@ -83,14 +85,71 @@ func FuzzYAML(f *testing.F) {
 		if err := yamlread.New(limits).Walk(doc); err != nil {
 			t.Fatalf("Walk refused what Parse took: %v", err)
 		}
-		for _, v := range []any{new(thing), new(map[string]any), new([]string)} {
-			if err := yamlread.Decode(doc, v); err != nil && err != yamlread.ErrUnknownField && err != yamlread.ErrType {
+		for _, mk := range []func() any{func() any { return new(thing) }, func() any { return new(map[string]any) },
+			func() any { return new([]string) }} {
+			v, w := mk(), mk()
+			err := yamlread.Decode(doc, v)
+			if err != nil && err != yamlread.ErrUnknownField && err != yamlread.ErrType {
 				t.Fatalf("Decode: %v is none of its errors", err)
+			}
+			text := yamlread.DecodeText(data, w)
+			if text != err || err == nil && fmt.Sprint(v) != fmt.Sprint(w) {
+				t.Fatalf("DecodeText = %v and %v, Decode = %v and %v", text, w, err, v)
 			}
 		}
 		if err := yamlread.Header(doc, "v1", "Thing"); err != nil && err != yamlread.ErrVersion &&
 			err != yamlread.ErrKind && err != yamlread.ErrType {
 			t.Fatalf("Header: %v is none of its errors", err)
+		}
+	})
+}
+
+// FuzzMost holds the count Parse refuses a text by before parsing it to never fall short of the nodes the parser
+// builds of it, every document's counted, whatever the text: a count short of them would let a tree past the bound be
+// built after all.
+func FuzzMost(f *testing.F) {
+	for _, seed := range []string{
+		"a", "a: 1", "[a, b]", "{a, b}", "{a: 1, b}", "- a\n- - b", "? a\n: b", "{? a}", "[a: b, c]", "[*a:b]", "[&a :b]",
+		"[!t:x]", `{"a":1}`, "['a':b]", "[[a]:b]", "[a?b]", "a:b", "x: http://h:1/p", "- -1", "---\na\n---\nb", "a\n...\nb",
+		"\xef\xbb\xbf---\na", "a: |\n  b: c\n  - d", "a: &x [1]\nb: *x", "{a: [1, {b: c}], d: }", "- !\n- b", "!", "{0}",
+		"%YAML 1.2\n---\na", "a\r...\rb", "[ :b]", "{ :b}", "[a, :b]", "[a:]", "{a:}", "[a:,b]", "{a:,b}",
+	} {
+		f.Add([]byte(seed))
+	}
+	for _, br := range []string{"\u0085", "\u2028", "\u2029"} {
+		for _, seed := range []string{"-%s-%s- a", "a:%sb:%sc: d", "a%s---%sb", "x:%s- a%s- b"} {
+			f.Add([]byte(strings.ReplaceAll(seed, "%s", br)))
+		}
+	}
+	list := []byte("- a\n- b\n- \u0085c\n- {d: e}\n")
+	little, big := []byte{0xff, 0xfe}, []byte{0xfe, 0xff}
+	for _, u := range utf16.Encode([]rune(string(list))) {
+		little, big = append(little, byte(u), byte(u>>8)), append(big, byte(u>>8), byte(u))
+	}
+	f.Add(little)
+	f.Add(big)
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 64<<10 {
+			return
+		}
+		built := 0
+		var count func(n *yaml.Node)
+		count = func(n *yaml.Node) {
+			built++
+			for _, c := range n.Content {
+				count(c)
+			}
+		}
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		for {
+			var doc yaml.Node
+			if dec.Decode(&doc) != nil {
+				break
+			}
+			count(&doc)
+		}
+		if most := yamlread.Most(data); most < built {
+			t.Fatalf("counted %d nodes of %q, and the parser built %d", most, data, built)
 		}
 	})
 }

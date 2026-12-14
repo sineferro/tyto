@@ -5,10 +5,11 @@ package machine
 import (
 	"path"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/machine/signal"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -78,28 +79,41 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 			m.hang(tx, now, a)
 			break
 		}
+		if a.Name == FaultAbsent {
+			m.pull(tx, a.Target, a.Clear)
+			break
+		}
 		tx.set(Faulted(a.Target, a.Name), cell{v: Value{Validity: Valid}, gone: a.Clear})
 	case Reseat:
 		m.reseat(tx, a.Component)
 	case Replace:
-		m.discard(tx, a.Component)
-		m.reseat(tx, a.Component)
-		tx.put(Serial(a.Component), a.Serial)
+		m.replace(tx, a)
 	case SetSignal:
 		m.hold(tx, a)
+	case Freeze:
+		tx.put(Held(a.Quantity), tx.text(Quantity(a.Quantity)))
+	case Offset:
+		tx.put(Biased(a.Quantity), a.By)
+	case Link:
+		tx.put(Region(a.Component, LinkSet), strconv.Itoa(a.Width))
+	case Misseat:
+		tx.put(Faulted(a.Component, FaultMisseat), "")
+	case Condition:
+		m.condition(tx, a)
 	case OS:
 		tx.put(Region(a.Computer, OSResponse), osText(a.Response, a.Delay))
 	}
 	if r.Outcome != "" {
 		return nil, r
 	}
+	m.relink(tx)
 	return tx, Result{Outcome: Applied}
 }
 
 // gate checks a command's shape and whether its source may make it; ok says it may.
 func (m *Core) gate(c Command) (r Result, ok bool) {
 	hw := m.hw
-	var computer, own string
+	var computer, own, seats string
 	var flash []string
 	var pend bool
 	switch a := c.Act.(type) {
@@ -198,12 +212,35 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 		}
 	case Replace:
 		// A part whose serial nothing binds would be replaced to no effect anyone could see.
-		_, bound := m.head.vals[Serial(a.Component)]
+		_, bound := m.head.Value(Serial(a.Component))
 		if _, known := hw.Components[a.Component]; !known || !bound || a.Serial == "" || !savable(a.Serial) {
 			return invalid, false
 		}
 	case SetSignal:
-		if _, known := m.inputs[a.Quantity]; !known || a.Text != "" && !signal.Number(a.Text) {
+		if _, known := m.sigIx[a.Quantity]; !known || a.Text != "" && !m.graph.Takes(a.Quantity, a.Text) {
+			return invalid, false
+		}
+	case Freeze:
+		// A signal never read has no reading to keep.
+		if _, known := m.sigIx[a.Quantity]; !known || !m.graph.Takes(a.Quantity, m.head.text(Quantity(a.Quantity))) {
+			return invalid, false
+		}
+	case Offset:
+		if !m.graph.Shifts(a.Quantity, a.By) {
+			return invalid, false
+		}
+	case Link:
+		if l, ok := m.pl.links[a.Component]; !ok || a.Width < 0 || a.Width > l.width {
+			return invalid, false
+		}
+		seats = a.Component
+	case Misseat:
+		if !m.misseats(a.Component) {
+			return invalid, false
+		}
+		seats = a.Component
+	case Condition:
+		if _, known := hw.Components[a.Component]; !known || !slices.Contains(Healths, a.Health) {
 			return invalid, false
 		}
 	case OS:
@@ -216,13 +253,17 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 	}
 	switch c.From.Kind {
 	case Operator:
+		// A part off the bus has no link to set and no seat to sit badly in.
+		if _, out := m.head.Value(Faulted(seats, FaultAbsent)); seats != "" && out {
+			return refused(FaultAbsent), false
+		}
 		return r, true
 	case Controller:
 		w, wired := hw.Wiring[c.From.ID]
 		switch {
 		case !wired:
 			return Result{Outcome: Unreachable}, false
-		case m.head.vals[UnitPower].Text == ACOff:
+		case m.head.text(UnitPower) == ACOff:
 			// A controller with no AC is dark: nothing it was asked before the loss may land after it.
 			return Result{Outcome: Refused, Constraint: ACOff}, false
 		case own != "":
@@ -254,6 +295,7 @@ func (m *Core) feed(tx *txn, a Feed) {
 	switch node := tx.text(UnitPower); {
 	case !a.On && node != ACOff:
 		tx.put(UnitPower, ACOff)
+		m.undergo(tx, "", lost...)
 		m.interrupt(tx, m.pl.parts)
 		tx.sched = nil
 		m.fanOut(tx, "", "ac-loss")
@@ -266,6 +308,7 @@ func (m *Core) feed(tx *txn, a Feed) {
 		}
 	case a.On && node == ACOff:
 		tx.put(UnitPower, Standby)
+		m.undergo(tx, "", "ac-restore", string(ACCycle))
 		m.fanOut(tx, "", "ac-restore")
 		m.follow(tx)
 		m.realise(tx, m.pl.parts, string(ACCycle))
@@ -368,6 +411,9 @@ func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 	case constraint != "":
 		return refused(constraint)
 	}
+	if a.Class == ACCycle {
+		m.undergo(tx, "", append(slices.Clone(lost), "ac-restore", string(ACCycle))...)
+	}
 	if a.Class != HostReset && tx.text(key) != PowerOff {
 		m.effect(tx, a.Target, "power-off")
 		m.fanOut(tx, a.Target, "power-off")
@@ -399,8 +445,8 @@ func (m *Core) allows(tx *txn, part, ev string) bool {
 	return ok && v.Validity == Valid && (v.Text == g.text) == g.equal
 }
 
-// end ends, at at, the request or reset ev of a computer, which the computer's children see as a power change,
-// and which starts its POST unless it leaves the computer off.
+// end ends, at at, the request or reset ev of a computer, which the computer and its children go through as a power
+// change, and which starts its POST unless it leaves the computer off.
 func (m *Core) end(tx *txn, at time.Time, computer, ev string) {
 	key := Region(computer, PowerRegion)
 	switch ev {
@@ -411,6 +457,7 @@ func (m *Core) end(tx *txn, at time.Time, computer, ev string) {
 		m.post(tx, at, computer)
 		return
 	default:
+		m.undergo(tx, computer, "power-on")
 		tx.put(key, PowerOn)
 		m.fanOut(tx, computer, "power-on")
 		m.post(tx, at, computer)
@@ -461,6 +508,12 @@ func (m *Core) deliver(tx *txn, part, ev string) {
 }
 
 func (m *Core) effect(tx *txn, part, ev string) {
+	for _, p := range append([]string{part}, m.riders(nil, part)...) {
+		m.undergo(tx, p, ev)
+		if ev == "standby" {
+			m.undergo(tx, p, "power-off") // the part's main power is gone
+		}
+	}
 	pk, bk := Region(part, PowerRegion), Region(part, BootProgress)
 	_, hasPower := tx.get(pk)
 	_, hasBoot := tx.get(bk)
@@ -488,21 +541,247 @@ func (m *Core) effect(tx *txn, part, ev string) {
 	}
 }
 
-// reseat pulls a part and puts it back: it is on the bus again, and it has been without power, which realises its
-// pending images that an AC cycle realises.
+// reseat pulls a part and puts it back, and with it every part it carries that did not go out on its own: each is on
+// the bus again, or, under a part that is out, back on it and out with it. Each has been without power, which
+// realises its pending images that an AC cycle realises, and trains its link at the width it was set to train at.
+// Without power, which a part under one that is out has none of, the part is seated well; with power it is seated as
+// the platform says.
 func (m *Core) reseat(tx *txn, part string) {
-	if _, ok := tx.get(Faulted(part, FaultAbsent)); ok {
-		tx.drop(Faulted(part, FaultAbsent))
+	seated, in := m.putBack(tx, part)
+	for _, p := range seated {
+		m.undergo(tx, p, "reseat")
+		if l, ok := m.pl.links[p]; ok {
+			tx.put(Region(p, LinkSet), strconv.Itoa(l.width))
+		}
 	}
-	m.interrupt(tx, []string{part})
-	m.realise(tx, []string{part}, string(ACCycle))
+	m.interrupt(tx, seated)
+	m.realise(tx, seated, string(ACCycle))
+	outcome := platform.ReseatClears
+	if o := m.hw.Faults.PoweredReseat; o != "" && in && m.powered(tx, part) {
+		outcome = o
+	}
+	if outcome == platform.ReseatUnchanged {
+		return
+	}
+	for _, p := range seated {
+		tx.unmark(p, FaultMisseat)
+	}
+	if outcome == platform.ReseatMisseats && m.misseats(part) {
+		tx.put(Faulted(part, FaultMisseat), "")
+	}
 }
 
-// hold holds a signal at a's text from now and at every tick, or releases it to be sampled at the next tick when
-// the text is empty.
+// replace puts a new part in place of one: reseated, with its serial, and with no fault the old one had standing, on
+// its seating, its health or its signals.
+func (m *Core) replace(tx *txn, a Replace) {
+	m.discard(tx, a.Component)
+	m.reseat(tx, a.Component)
+	tx.put(Serial(a.Component), a.Serial)
+	tx.unmark(a.Component, FaultMisseat)
+	for _, k := range []Key{Region(a.Component, HealthRegion), Region(a.Component, KeptHealth)} {
+		if _, ok := tx.get(k); ok {
+			tx.put(k, HealthOK)
+		}
+	}
+	for _, id := range m.order {
+		if strings.HasPrefix(id, a.Component+".") {
+			for _, k := range []Key{Held(id), Biased(id)} {
+				if _, ok := tx.get(k); ok {
+					tx.drop(k)
+				}
+			}
+		}
+	}
+}
+
+// pull takes a part out, and with it every part it carries that is not out already, marked out by it; or puts it back.
+func (m *Core) pull(tx *txn, part string, back bool) {
+	if back {
+		m.putBack(tx, part)
+		return
+	}
+	for _, p := range m.seated(nil, part) {
+		if _, out := tx.get(Faulted(p, FaultAbsent)); !out || p == part {
+			by := part
+			if p == part {
+				by = ""
+			}
+			tx.set(Faulted(p, FaultAbsent), cell{v: Value{Text: by, Validity: Valid}})
+		}
+	}
+}
+
+// putBack puts a part back, and with it every part it carries that went out with a part above it; a part taken out on
+// its own stays out, with what it carries. Under a part that is out, those it puts back stay out, marked out by the
+// nearest part out above them, and come back with it. It says which parts it put back, the part first, and whether
+// they are in.
+func (m *Core) putBack(tx *txn, part string) ([]string, bool) {
+	by := m.outAbove(tx, part)
+	mark := func(p string) {
+		if by == "" {
+			tx.unmark(p, FaultAbsent)
+		} else {
+			tx.set(Faulted(p, FaultAbsent), cell{v: Value{Text: by, Validity: Valid}})
+		}
+	}
+	mark(part)
+	back := []string{part}
+	for _, p := range m.seated(nil, part)[1:] {
+		if !slices.Contains(back, m.hw.Components[p].Board) {
+			continue
+		}
+		if v, out := tx.get(Faulted(p, FaultAbsent)); out && v.Text == "" {
+			continue
+		}
+		mark(p)
+		back = append(back, p)
+	}
+	return back, by == ""
+}
+
+// carriedBy says whether board carries part, at any depth.
+func (m *Core) carriedBy(part, board string) bool {
+	for b := m.hw.Components[part].Board; b != ""; b = m.hw.Components[b].Board {
+		if b == board {
+			return true
+		}
+	}
+	return false
+}
+
+// outAbove is the nearest part carrying part, at any depth, that is out; "" when none is.
+func (m *Core) outAbove(tx *txn, part string) string {
+	for b := m.hw.Components[part].Board; b != ""; b = m.hw.Components[b].Board {
+		if _, out := tx.get(Faulted(b, FaultAbsent)); out {
+			return b
+		}
+	}
+	return ""
+}
+
+// misseats says whether a misseat of part shows anywhere: it or a part it carries has a link.
+func (m *Core) misseats(part string) bool {
+	_, known := m.hw.Components[part]
+	return known && slices.ContainsFunc(m.seated(nil, part), func(p string) bool { _, ok := m.pl.links[p]; return ok })
+}
+
+// powered says whether a part has power: its own power region's, else that of the nearest part carrying it that has
+// one, else its host's, any computer's.
+func (m *Core) powered(tx *txn, part string) bool {
+	for p := part; p != ""; p = m.hw.Components[p].Board {
+		if v, ok := tx.get(Region(p, PowerRegion)); ok {
+			return v.Text == PowerOn
+		}
+	}
+	for c := range m.hw.Computers {
+		if tx.text(Region(c, PowerRegion)) == PowerOn {
+			return true
+		}
+	}
+	return false
+}
+
+// riders is every part part carries, at any depth, that has no chart of its own and so goes through what its board does.
+func (m *Core) riders(out []string, part string) []string {
+	for _, p := range m.pl.carries[part] {
+		if _, charted := m.hw.Statechart[p]; !charted {
+			out = m.riders(append(out, p), p)
+		}
+	}
+	return out
+}
+
+// seated is part and every part it carries, at any depth.
+func (m *Core) seated(out []string, part string) []string {
+	out = append(out, part)
+	for _, p := range m.pl.carries[part] {
+		out = m.seated(out, p)
+	}
+	return out
+}
+
+// shown is the width a part's link shows, as get reads the state: the width it is set to train at, capped by the
+// faults standing on it: none while it or a part carrying it is out, and its width seated badly while it or a part
+// carrying it sits badly.
+func (m *Core) shown(get func(Key) (Value, bool), part string) string {
+	l := m.pl.links[part]
+	v, _ := get(Region(part, LinkSet))
+	w, _ := strconv.Atoi(v.Text)
+	for p := part; p != ""; p = m.hw.Components[p].Board {
+		if _, out := get(Faulted(p, FaultAbsent)); out {
+			return "0"
+		}
+		if _, bad := get(Faulted(p, FaultMisseat)); bad {
+			w = min(w, l.misseated)
+		}
+	}
+	return strconv.Itoa(w)
+}
+
+// relink shows each link at the width its set width and its faults give it.
+func (m *Core) relink(tx *txn) {
+	for _, id := range m.pl.parts {
+		if _, ok := m.pl.links[id]; !ok {
+			continue
+		}
+		k := Region(id, LinkWidth)
+		if w := m.shown(tx.get, id); tx.text(k) != w {
+			tx.put(k, w)
+		}
+	}
+}
+
+// condition gives a part the health a condition gives it, which the health kept takes where it is worse; one ended
+// leaves the health kept as it was.
+func (m *Core) condition(tx *txn, a Condition) {
+	tx.put(Region(a.Component, HealthRegion), a.Health)
+	kept := Region(a.Component, KeptHealth)
+	was := HealthOK
+	if v, ok := tx.get(kept); ok {
+		was = v.Text
+	}
+	if slices.Index(Healths, a.Health) > slices.Index(Healths, was) {
+		tx.put(kept, a.Health)
+	}
+}
+
+// heal ends, for each part an event reaches, its condition where the platform says the event ends one, and then returns
+// its health kept to its health where the platform says the event does that.
+func (m *Core) heal(tx *txn, part string, evs []string) {
+	f := m.hw.Faults
+	ends := slices.ContainsFunc(evs, func(ev string) bool { return slices.Contains(f.ConditionClearedOn, ev) })
+	keeps := slices.ContainsFunc(evs, func(ev string) bool { return slices.Contains(f.KeptClearedOn, ev) })
+	if !ends && !keeps {
+		return
+	}
+	parts := m.pl.parts
+	if part != "" {
+		parts = []string{part}
+	}
+	for _, p := range parts {
+		h, k := Region(p, HealthRegion), Region(p, KeptHealth)
+		if v, ok := tx.get(h); ok && ends && v.Text != HealthOK {
+			tx.put(h, HealthOK)
+		}
+		now := tx.text(h)
+		if now == "" {
+			now = HealthOK
+		}
+		if v, ok := tx.get(k); ok && keeps && v.Text != now {
+			tx.put(k, now)
+		}
+	}
+}
+
+// hold holds a signal at a's text from now and at every tick. With no text it releases the signal to be sampled at the
+// next tick: from its hold or freeze where one stands, which an offset set beneath it outlasts, and else from its
+// offset.
 func (m *Core) hold(tx *txn, a SetSignal) {
-	k := Faulted(a.Quantity, faultHold)
+	k := Held(a.Quantity)
 	if a.Text == "" {
+		if _, ok := tx.get(k); !ok {
+			k = Biased(a.Quantity)
+		}
 		if _, ok := tx.get(k); ok {
 			tx.drop(k)
 		}
@@ -517,6 +796,10 @@ func (m *Core) hold(tx *txn, a SetSignal) {
 func (m *Core) realiseOwn(tx *txn, controller string) Result {
 	if tx.text(UnitPower) == ACOff {
 		return refused("ac-off")
+	}
+	m.booted(tx, controller)
+	for _, part := range m.pl.flashes[controller] {
+		m.undergo(tx, part, string(ControllerReset))
 	}
 	m.interrupt(tx, m.pl.flashes[controller])
 	m.realise(tx, m.pl.flashes[controller], string(ControllerReset))

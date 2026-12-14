@@ -528,13 +528,15 @@ var TagFlags = []config.Flag{
 	{Name: "in", Help: "the capture directory, raw or sanitized, which must be complete; required"},
 	{Name: "state", Help: "the states the capture shows, comma-separated, in place of any it records"},
 	{Name: "unit", Help: "the opaque label of the unit the capture is of, in place of any it records"},
+	{Name: "family", Help: "the family the capture is read as, in place of any it records"},
 }
 
-// Tag is tyto capture tag, given the flags set, by name: it records the states and the unit the capture directory --in
-// shows, as a run given --state and --unit records them; a flag not given leaves what the capture records. Its error
-// carries the exit code (exit.Code).
+// Tag is tyto capture tag, given the flags set, by name: it records the states, the unit and the family the capture
+// directory --in shows, as a run given --state, --unit and --family records them; a flag not given leaves what the
+// capture records. With no roost to look in, a family is held to the form of a family's name alone. Its error carries the
+// exit code (exit.Code).
 func Tag(set map[string]string) error {
-	in, unit := set["in"], set["unit"]
+	in, unit, family := set["in"], set["unit"], set["family"]
 	var states []string
 	if set["state"] != "" {
 		states = strings.Split(set["state"], ",")
@@ -542,19 +544,22 @@ func Tag(set map[string]string) error {
 	switch {
 	case in == "":
 		return exit.Usagef("--in is required")
-	case set["state"] == "" && unit == "":
-		return exit.Usagef("--state or --unit is required")
+	case set["state"] == "" && unit == "" && family == "":
+		return exit.Usagef("--state, --unit or --family is required")
 	case !capdir.ValidStates(states):
 		return exit.Usagef("--state is at most 8 different ids, each of lower-case words joined by hyphens")
 	case unit != "" && !capdir.ValidUnit(unit):
 		return exit.Usagef("--unit is a lower-case label of at most 32 characters")
+	case family != "" && !roost.ValidID(family):
+		return exit.Usagef("--family is a family's name: a letter or digit, then at most 127 letters, digits, dots, " +
+			"underscores and hyphens")
 	}
 	lock, err := atrest.Lock(in, true)
 	if err != nil {
 		return exit.Usagef("--in is no capture directory, or is locked by another run")
 	}
 	defer lock.Close()
-	switch err := capdir.SetTags(in, states, unit); {
+	switch err := capdir.SetTags(in, states, unit, family); {
 	case err == nil:
 		return nil
 	case errors.Is(err, capdir.ErrIncomplete):

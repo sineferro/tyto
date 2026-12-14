@@ -9,3 +9,10 @@ func SetDecoded(nodes int) func() {
 	maxDecoded = nodes
 	return func() { maxDecoded = was }
 }
+
+// SetFile sets the bytes of one family file, until the function it returns restores it.
+func SetFile(n int) func() {
+	was := maxFile
+	maxFile = n
+	return func() { maxFile = was }
+}

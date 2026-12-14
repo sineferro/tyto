@@ -3,11 +3,13 @@
 package e2e_test
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform/profile"
 )
 
@@ -193,6 +195,65 @@ func TestCapturedPages(t *testing.T) {
 		want := pageOf(qBelowLog, "LogEntryCollection", qEntryN, 1, k, "")
 		answered(t, qsim(t, below, askedBelow, qServed(2)).get(qBelowLog, "$skip=1"), want)
 	})
+}
+
+// entriesOf is the log with only the members numbered ids, under the count n and linking next where it is given.
+func entriesOf(n int, next string, ids ...int) string {
+	refs := make([]string, len(ids))
+	for i, id := range ids {
+		refs[i] = ref(qEntries + "/" + strconv.Itoa(id))
+	}
+	link := ""
+	if next != "" {
+		link = `"Members@odata.nextLink":"` + next + `",`
+	}
+	return `{"@odata.id":"` + qEntries + `","@odata.type":"#LogEntryCollection.LogEntryCollection",` +
+		`"Members@odata.count":` + strconv.Itoa(n) + `,` + link + `"Members":[` + strings.Join(refs, ",") + `]}`
+}
+
+// A collection captured in pages leaves out the members whose reading cannot be read on every page and in every
+// window, and each states the count of the whole collection, so that a client following the links sees as many as
+// it is told.
+func TestCapturedPagesDropped(t *testing.T) {
+	const k = 2
+	bodies, asked := firstPages(k, "")
+	sim := func(drop ...int) *qrig {
+		at := map[string][]controller.Bound{}
+		vals := map[machine.Key]machine.Value{}
+		form := profile.Invalid{Reading: profile.Null, Resource: profile.Dropped}
+		for id := 1; id <= qEntryN; id++ {
+			key := machine.Key("r" + strconv.Itoa(id))
+			at[qEntries+"/"+strconv.Itoa(id)] = []controller.Bound{{Pointer: "/Reading", Key: key, Invalid: form}}
+			vals[key] = valid("1")
+			if slices.Contains(drop, id) {
+				vals[key] = machine.Value{Text: "1", Validity: machine.Unpowered}
+			}
+		}
+		reads := controller.WithQueries(controller.Reads{From: reader{bodies: bodies, asked: asked}, Queries: qServed(2),
+			Bounds: qbound, Bounded: func() {}})
+		return &qrig{t: t, sim: staged(t, bodies, at, vals, reads).sim}
+	}
+	for _, c := range []struct {
+		name  string
+		drop  []int
+		query string
+		want  string
+	}{
+		{"the first page", []int{1, 5}, "", entriesOf(5, skipLink(k), 2)},
+		{"the captured second page", []int{1, 5}, "$skip=2", entriesOf(5, "", 3, 4, 6, 7)},
+		{"a window over every page", []int{1, 5}, "$top=10", entriesOf(5, "", 2, 3, 4, 6, 7)},
+		{"a window skipping one", []int{1, 5}, "$skip=1", entriesOf(5, "", 3, 4, 6, 7)},
+		{"a window of one", []int{1, 5}, "$top=1&$skip=2", entriesOf(5, "", 4)},
+		{"a window past a member left out", []int{1, 5}, "$skip=3", entriesOf(5, "", 6, 7)},
+		{"a window over every page, a later member left out", []int{5}, "$top=10", entriesOf(6, "", 1, 2, 3, 4, 6, 7)},
+		{"the first page, a later member left out", []int{5}, "", entriesOf(6, skipLink(k), 1, 2)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := sim(c.drop...).get(qEntries, c.query); got.status != 200 || got.body != c.want {
+				t.Errorf("?%s = %d %s; want %s", c.query, got.status, got.body, c.want)
+			}
+		})
+	}
 }
 
 // A query answer captured below a session is not served, though its path was captured plain; elsewhere it is.

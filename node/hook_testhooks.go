@@ -6,6 +6,7 @@ package node
 
 import (
 	"errors"
+	"net"
 	"sync/atomic"
 
 	"github.com/sineferro/tyto/clock"
@@ -14,6 +15,8 @@ import (
 )
 
 func started() error { return hooks.NodeStart() }
+
+func acceptedAt(local net.Addr) { hooks.NodeAccepted(local) }
 
 func writeClasses() map[controller.Place]controller.WriteRule { return hooks.NodeWriteClasses() }
 
@@ -48,6 +51,20 @@ func snapshotFault() error {
 }
 
 func failSnapshots(on bool) { snapshotFailing.Store(on) }
+
+// keptRefused is whether keptFault refuses a restart's kept state; a test sets it with refuseKept.
+var keptRefused atomic.Bool
+
+var errKeptFault = errors.New("node: a restart's kept state was refused on the test's hook")
+
+func keptFault() error {
+	if keptRefused.Load() {
+		return errKeptFault
+	}
+	return nil
+}
+
+func refuseKept(on bool) { keptRefused.Store(on) }
 
 // livesOn is the clock a node's lives are timed and paused on, which a test sets with timeLivesOn; the wall clock where
 // none is set.

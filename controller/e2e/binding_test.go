@@ -5,7 +5,9 @@ package e2e_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
@@ -116,6 +119,89 @@ func TestBinding(t *testing.T) {
 		}
 		if got := get(s, readingsPath); !bytes.Contains(got.Body, []byte(`"A":52, "B":13.01,`)) {
 			t.Errorf("%s, want A as captured and B from the machine", got.Body)
+		}
+	})
+	t.Run("a place held apart shows its captured literal until its quantity first moves, then the machine's", func(t *testing.T) {
+		apart := binding(lower24, controller.Bound{Pointer: "/A", Key: "a", Number: asCaptured, Apart: true}, all[1])
+		apart.Apart = map[machine.Key]string{"a": "50"}
+		rig := func(a string) (*controller.Sim, *machinetest.Machine) {
+			clk := clock.NewDriven(epoch)
+			m := machinetest.New(clk, readable(map[machine.Key]string{"a": a, "b": "12.18"}))
+			src := held{answers: map[string]controller.Resource{readingsPath: {Status: 200, Body: []byte(readingsBody),
+				Header: hdr("ETag", capturedTag, "OData-Version", "4.0")}}, head: own}
+			s, err := controller.New(src, wrapped, m, clk, controller.WithBinding(apart))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return s, m
+		}
+		set := func(m *machinetest.Machine, v string) {
+			m.Publish(machine.Command{}, machine.Change{Key: "a", Value: machine.Value{Text: v, Validity: machine.Valid}})
+		}
+		shows := func(s *controller.Sim, want, when string) {
+			t.Helper()
+			if got := get(s, readingsPath); !bytes.Contains(got.Body, []byte(want)) {
+				t.Errorf("%s: %s, want %s", when, got.Body, want)
+			}
+		}
+		s, m := rig("50")
+		if got := get(s, readingsPath); string(got.Body) != readingsBody || valueOf(got, "ETag") != capturedTag {
+			t.Errorf("at the start: %s under %q, want the captured body and tag", got.Body, valueOf(got, "ETag"))
+		}
+		set(m, "53")
+		shows(s, `"A":53, "B":12.18,`, "once moved")
+		set(m, "50")
+		shows(s, `"A":50, "B":12.18,`, "back at the captured value")
+		if got := get(s, readingsPath); valueOf(got, "ETag") == capturedTag {
+			t.Errorf("back at the captured value, the captured tag %q", capturedTag)
+		}
+		started, _ := rig("53")
+		shows(started, `"A":53, "B":12.18,`, "at a start at another value")
+
+		moved := s.Save()
+		if !slices.Equal(moved.Moved, []machine.Key{"a"}) {
+			t.Errorf("saved %v as moved, want a", moved.Moved)
+		}
+		restored, _ := rig("50")
+		testkit.Must(t, restored.Restore(moved))
+		shows(restored, `"A":50, "B":12.18,`, "restored from a state that moved")
+		still, _ := rig("50")
+		unmoved := still.Save()
+		again, am := rig("50")
+		set(am, "53")
+		set(am, "50")
+		shows(again, `"A":50, "B":12.18,`, "moved and back before a restore")
+		testkit.Must(t, again.Restore(unmoved))
+		shows(again, `"A":52, "B":12.18,`, "restored from a state that never moved")
+
+		away, _ := rig("53")
+		testkit.Must(t, away.Restore(controller.Durable{}))
+		shows(away, `"A":53, "B":12.18,`, "restored from a state that lists no move, the machine away from the captured value")
+
+		fitted, _ := rig("50")
+		testkit.Must(t, fitted.Restore(fitted.Fit(controller.Durable{Moved: []machine.Key{"a", "b"}})))
+		shows(fitted, `"A":50, "B":12.18,`, "restored from another level's state that moved a and b")
+
+		// Where the machine dropped the history, whether the quantity moved and came back is unknown, so it is taken as moved.
+		dropped, dm := rig("50")
+		set(dm, "53")
+		set(dm, "50")
+		dm.Forget(dm.View().Seq())
+		shows(dropped, `"A":50, "B":12.18,`, "past a dropped history")
+
+		plain, _ := rig("50")
+		for name, ks := range map[string][]machine.Key{"a key held apart by no place": {"b"}, "a key twice": {"a", "a"}} {
+			if err := plain.Restore(controller.Durable{Moved: ks}); !errors.Is(err, controller.ErrDurable) {
+				t.Errorf("%s: restored with %v", name, err)
+			}
+		}
+		if err := boundSim(t, map[machine.Key]string{"a": "50"}, binding(lower24, all[0])).Restore(
+			controller.Durable{Moved: []machine.Key{"a"}}); !errors.Is(err, controller.ErrDurable) {
+			t.Errorf("a controller holding no place apart restored a moved key with %v", err)
+		}
+		bare := boundSim(t, map[machine.Key]string{"a": "50"}, binding(lower24, all[0]))
+		if err := bare.Restore(bare.Fit(controller.Durable{Moved: []machine.Key{"a"}})); err != nil {
+			t.Errorf("a controller holding no place apart refused another level's moved key, fitted, with %v", err)
 		}
 	})
 	t.Run("a changed body is tagged by the rule, in its head and where it repeats its tag", func(t *testing.T) {

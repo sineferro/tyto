@@ -17,8 +17,10 @@ var names = []string{"a", "A", "0", "host", "gpu1", "psu-2", "nic_1", "Z9-z_0", 
 // every is a key of each class, its owner and names built from n and m.
 func every(n, m string) []machine.Key {
 	return []machine.Key{
-		machine.Quantity(n), machine.Quantity(n + "." + m), machine.Serial(n), machine.Held(n),
+		machine.Quantity(n), machine.Quantity(n + "." + m), machine.Serial(n), machine.Held(n), machine.Biased(n),
 		machine.Faulted(n, machine.FaultAbsent), machine.Faulted(n, machine.FaultPostHang),
+		machine.Faulted(n, machine.FaultMisseat), machine.Region(n, machine.LinkWidth),
+		machine.Region(n, machine.HealthRegion), machine.Region(n, machine.KeptHealth),
 		machine.Region(n, machine.PowerRegion), machine.Region(n, machine.BootProgress),
 		machine.Region(n, machine.BootProgressSince), machine.Region(n, machine.OSResponse),
 		machine.Region(n, machine.BootTarget), machine.Region(n, machine.BootConsumedNext),
@@ -146,7 +148,8 @@ func FuzzParseKey(f *testing.F) {
 	for _, k := range every("host", "name") {
 		f.Add(k.String())
 	}
-	for _, s := range []string{"", "q:", "f:", "node.power", "a.b.c.d", "x.setting.", ".", "..", "q:\xff", "f:a.b.hold"} {
+	for _, s := range []string{"", "q:", "f:", "node.power", "a.b.c.d", "x.setting.", ".", "..", "q:\xff", "f:a.b.hold",
+		"f:a.b.offset", "f:.offset", "f:a.b.misseat", "a.health-kept.x"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {

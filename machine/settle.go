@@ -92,10 +92,9 @@ func Start(cfg Config, computer string) (map[Key]Value, []Key, error) {
 func (m *Core) settled() (map[Key]Value, []Key, error) {
 	m.flush()
 	regions := append([]Key{UnitPower}, m.pl.regions...)
-	vals := m.head.vals
 	out := make(map[Key]Value, len(regions))
 	for _, k := range regions {
-		out[k] = vals[k]
+		out[k], _ = m.head.Value(k)
 	}
 	moved := map[Key]bool{}
 	for _, b := range m.hist {

@@ -615,7 +615,7 @@ func TestExitPrecedence(t *testing.T) {
 		t.Run("[2] a start without an intent", func(t *testing.T) {
 			b, out := serveStub(t, script(), newDriven()), outPath(t)
 			refusedRun(t, b, out, "--upstream", "https://"+b.Addr(), "--label", label, "--out", out, "--insecure-upstream",
-				"--listen", "127.0.0.1:0")
+				"--listen", testkit.Loopback())
 		})
 		t.Run("[3] an upstream never reached", func(t *testing.T) {
 			closed := closedAddr(t)

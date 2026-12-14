@@ -136,6 +136,33 @@ func TestResolveMachine(t *testing.T) {
 	})
 }
 
+// A start reads its machines through the request's reader where it gives one, and a level move of it through the same
+// reader; with none it reads them from their files.
+func TestResolveMachineRead(t *testing.T) {
+	t.Parallel()
+	r := ownRoost(t)
+	var read []string
+	req := admission.Request{Platform: "levels", Bundle: "b2", Capture: &admission.Capture{Machine: "levels", On: []string{"l2"}},
+		Machine: func(name string) (*roost.Oracle, error) {
+			read = append(read, name)
+			return r.Machine(name)
+		}}
+	if _, err := admission.Resolve(r, req); err != nil || !slices.Equal(read, []string{"levels"}) {
+		t.Fatalf("a start read %v, %v; want its machine through the reader", read, err)
+	}
+	if _, err := admission.LevelOf(r, req)("b1"); err != nil || len(read) != 2 {
+		t.Fatalf("a level move read %v, %v; want its machine through the start's reader", read, err)
+	}
+	refused := errors.New("not read")
+	req.Machine = func(string) (*roost.Oracle, error) { return nil, refused }
+	_, err := admission.Resolve(r, req)
+	wantKind(t, "a machine its reader refuses", err, admission.KindReference, "platforms/levels")
+	req.Machine = nil
+	if _, err := admission.Resolve(r, req); err != nil {
+		t.Errorf("a start with no reader: %v, want its machine read from its file", err)
+	}
+}
+
 func TestResolvePin(t *testing.T) {
 	t.Parallel()
 	dir := nodetest.RootDump(t)

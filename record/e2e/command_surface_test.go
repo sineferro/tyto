@@ -34,7 +34,7 @@ func rulesFile(t *testing.T, body string) string {
 // sending nothing to b.
 func refusedCommand(t *testing.T, b *bmc, out string, args ...string) {
 	t.Helper()
-	refusedRun(t, b, out, append(recordArgs(b.Addr(), out, "--intent", "write", "--listen", "127.0.0.1:0"), args...)...)
+	refusedRun(t, b, out, append(recordArgs(b.Addr(), out, "--intent", "write", "--listen", testkit.Loopback()), args...)...)
 }
 
 // refusedRun checks tyto record with args alone exits 2, leaving nothing at out and sending nothing to b.
@@ -114,7 +114,7 @@ func TestCommandFlags(t *testing.T) {
 
 func TestCommandOutput(t *testing.T) {
 	t.Run("a listen address refused, or one in use, leaves no output directory behind", func(t *testing.T) {
-		busy, err := net.Listen("tcp", "127.0.0.1:0")
+		busy, err := net.Listen("tcp", testkit.Loopback())
 		testkit.Must(t, err)
 		defer busy.Close()
 		for _, listen := range []string{"0.0.0.0:0", "localhost:0", "192.0.2.1:8443", busy.Addr().String()} {
@@ -148,7 +148,7 @@ func startCommand(t *testing.T, args ...string) *commandChild {
 // startCommandIn is startCommand run in dir, the working directory's when empty, with env added to its environment.
 func startCommandIn(t *testing.T, dir string, env []string, args ...string) *commandChild {
 	t.Helper()
-	argv, err := json.Marshal(fileArgs(t, append(args, "--listen", "127.0.0.1:0")))
+	argv, err := json.Marshal(fileArgs(t, append(args, "--listen", testkit.Loopback())))
 	testkit.Must(t, err)
 	cmd := exec.Command(os.Args[0])
 	cmd.Dir = dir

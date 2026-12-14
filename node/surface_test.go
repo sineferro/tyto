@@ -166,7 +166,7 @@ func TestBindRedfish(t *testing.T) {
 			var wg sync.WaitGroup
 			for i := range lns {
 				wg.Go(func() {
-					ln, err := bindRedfish("127.0.0.1:0")
+					ln, err := bindRedfish(testkit.Loopback())
 					if err != nil {
 						t.Error(err)
 						return

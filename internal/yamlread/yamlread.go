@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 
@@ -126,10 +127,15 @@ func readMost(f io.Reader, most int) ([]byte, error) {
 	return data, nil
 }
 
-// Parse reads exactly one document as a node tree within the limits.
+// Parse reads exactly one document as a node tree within the limits. A text whose structure alone could hold more nodes
+// than the reader has left of its limit is refused before the parser builds any: the parser has no way to stop partway,
+// and a tree built only to be refused costs hundreds of bytes a node.
 func (r *Reader) Parse(data []byte) (*yaml.Node, error) {
 	if len(data) > r.Bytes {
 		return nil, ErrBytes
+	}
+	if most(data) > r.Nodes-r.nodes {
+		return nil, ErrNodes
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc, more yaml.Node
@@ -145,6 +151,119 @@ func (r *Reader) Parse(data []byte) (*yaml.Node, error) {
 		return nil, err
 	}
 	return &doc, nil
+}
+
+// ends are the bytes after which a token may start.
+var ends = func() (t [256]bool) {
+	for _, c := range []byte(" \t\r\n,[]{}?:\"'") {
+		t[c] = true
+	}
+	return t
+}()
+
+// most is at least the nodes the parser builds of data, every document's counted. A node other than a document and its
+// root follows a byte that introduces it: a key and its value follow a ':', a '?', a '{' or a ',' (two, for a key
+// whose value is left empty); an entry a '-' or a '['. A second document starts at '---' or after '...' at the start of
+// a line, with its root. Each byte is taken as such wherever it stands, in a scalar or a comment too, which only counts
+// more, except where the parser cannot take it so: a ':' inside a plain scalar, followed by no blank and not at the
+// start of a token, and a '-' followed by no blank. A token may also start after the first character of a line: while
+// its buffer starts with a byte order mark, the parser skips a line's first character, whatever it is. A text in UTF-16
+// is counted by its characters, as the parser reads it.
+func most(data []byte) int {
+	if bytes.HasPrefix(data, []byte{0xff, 0xfe}) || bytes.HasPrefix(data, []byte{0xfe, 0xff}) {
+		data = narrowed(data)
+	}
+	blank := func(i int) bool { return i >= len(data) || data[i] == ' ' || data[i] == '\t' || breakAt(data, i) }
+	lineStart := func(i int) bool { return i == 0 || breakBefore(data, i) || data[i-1] == 0xbf }
+	starts := func(lead, i int) bool {
+		return lead == i || data[lead] == '*' || data[lead] == '&' || data[lead] == '!'
+	}
+	n, lead, skipped, second := 2, 0, 0, -1
+	for i, c := range data {
+		// lead is where the token holding i starts: a ':' in a plain scalar does not start one, but one after an alias,
+		// an anchor or a tag may. skipped is where it starts if the parser skipped the line's first character.
+		if i > 0 && (ends[data[i-1]] || breakBefore(data, i)) {
+			lead, skipped = i, i
+		}
+		if i == second {
+			skipped = i
+		}
+		if i == 0 || breakBefore(data, i) || i == len(bom) && bytes.HasPrefix(data, bom) {
+			_, w := utf8.DecodeRune(data[i:])
+			second = i + w
+		}
+		switch c {
+		case ':':
+			if blank(i+1) || starts(lead, i) || starts(skipped, i) {
+				n += 2
+			}
+		case ',', '{', '?':
+			n += 2
+		case '[':
+			n++
+		case '-':
+			if blank(i + 1) {
+				n++
+			}
+			if lineStart(i) && bytes.HasPrefix(data[i:], []byte("---")) {
+				n += 2
+			}
+		case '.':
+			if lineStart(i) && bytes.HasPrefix(data[i:], []byte("...")) {
+				n += 2
+			}
+		}
+	}
+	return n
+}
+
+// bom is a byte order mark in UTF-8.
+var bom = []byte("\ufeff")
+
+// The breaks the parser takes beside CR and LF: NEL, LS and PS.
+var nel, ls, ps = []byte("\u0085"), []byte("\u2028"), []byte("\u2029")
+
+// breakAt says whether a line break starts at i.
+func breakAt(data []byte, i int) bool {
+	if i >= len(data) {
+		return false
+	}
+	if c := data[i]; c == '\n' || c == '\r' {
+		return true
+	}
+	rest := data[i:]
+	return bytes.HasPrefix(rest, nel) || bytes.HasPrefix(rest, ls) || bytes.HasPrefix(rest, ps)
+}
+
+// breakBefore says whether a line break ends just before i.
+func breakBefore(data []byte, i int) bool {
+	head := data[:i]
+	return i > 0 && (head[i-1] == '\n' || head[i-1] == '\r') || bytes.HasSuffix(head, nel) || bytes.HasSuffix(head, ls) ||
+		bytes.HasSuffix(head, ps)
+}
+
+// narrowed is a text in UTF-16, after its byte order mark, a byte for each of its characters: the unit where it is
+// ASCII, a line feed where it is a break, and a byte that introduces no node where it is anything else. A low surrogate
+// is dropped, so a pair makes one byte; the parser refuses one that follows no high surrogate.
+func narrowed(data []byte) []byte {
+	big := data[0] == 0xfe
+	out := make([]byte, 0, len(data)/2)
+	for i := 2; i+1 < len(data); i += 2 {
+		u := uint16(data[i]) | uint16(data[i+1])<<8
+		if big {
+			u = uint16(data[i])<<8 | uint16(data[i+1])
+		}
+		switch {
+		case u == 0x85 || u == 0x2028 || u == 0x2029:
+			out = append(out, '\n')
+		case u < 0x80:
+			out = append(out, byte(u))
+		case u >= 0xdc00 && u <= 0xdfff:
+		default:
+			out = append(out, 'x')
+		}
+	}
+	return out
 }
 
 // Walk counts a tree against the limits and budgets, as Parse does; a tree built from parsed ones, such as a merge,
@@ -309,20 +428,59 @@ func Merge(target, patch *yaml.Node, width int, whole func(*yaml.Node) bool) (*y
 	return out, nil
 }
 
-// Decode decodes doc into v, refusing a field v does not have. A key twice is refused before the decoder sees it.
-// The decoder refuses unknown fields only when it reads text, so the tree is written out and read again, at about a
-// kilobyte per node of the document: callers bound what they decode by its bytes and nodes.
+// Decode decodes doc, a tree with no text of its own such as a merge, into v, refusing a field v does not have. A key
+// twice is refused before the decoder sees it. The decoder refuses unknown fields only when it reads text, so the tree
+// is written out and read again, at about two kilobytes a node: callers bound what they decode by its bytes and nodes. A
+// value left empty is written out as the null it reads as, not as the empty string the writer would make of it, so that
+// a tree means here what its text means to DecodeText.
 func Decode(doc *yaml.Node, v any) error {
 	if anyTwice(doc) {
 		return ErrDuplicate
 	}
-	data, err := yaml.Marshal(doc)
+	data, err := yaml.Marshal(nulled(doc))
 	if err != nil {
 		return ErrType
 	}
+	return decodeText(data, v)
+}
+
+// nulled is doc with each null left empty written as null, copied where it holds one: the writer writes an empty null
+// in a flow mapping as the empty string.
+func nulled(doc *yaml.Node) *yaml.Node {
+	empty := func(n *yaml.Node) bool { return n.Kind == yaml.ScalarNode && n.Value == "" && n.ShortTag() == "!!null" }
+	var holds func(n *yaml.Node) bool
+	holds = func(n *yaml.Node) bool { return empty(n) || slices.ContainsFunc(n.Content, holds) }
+	if !holds(doc) {
+		return doc
+	}
+	var copied func(n *yaml.Node) *yaml.Node
+	copied = func(n *yaml.Node) *yaml.Node {
+		out := *n
+		if empty(n) {
+			out.Value = "null"
+		}
+		out.Content = make([]*yaml.Node, len(n.Content))
+		for i, c := range n.Content {
+			out.Content[i] = copied(c)
+		}
+		return &out
+	}
+	return copied(doc)
+}
+
+// DecodeText decodes data into v, refusing a field v does not have, as Decode does a tree but from the text itself, at a
+// few hundred bytes a node. data must be text Parse has read, which bounds it and refuses a key twice.
+func DecodeText(data []byte, v any) error {
+	return decodeText(data, v)
+}
+
+// decodeText decodes one document of text into v, refusing a field v does not have.
+func decodeText(data []byte, v any) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err = dec.Decode(v); err == nil {
+	err := dec.Decode(v)
+	// A root left empty is written out as no document at all, which decodes as nothing, as the null it is.
+	if err == nil || errors.Is(err, io.EOF) {
 		return nil
 	}
 	// The decoder says an unknown field only in its text; a second decode to tell them apart would double the cost.

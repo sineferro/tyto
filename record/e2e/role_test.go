@@ -134,7 +134,7 @@ func TestNoOwnRequests(t *testing.T) {
 				if status != 201 || token == "" {
 					t.Fatalf("the create: %d, token %q", status, token)
 				}
-				r.bmc.waitRead(t, accountsPath+"/1")
+				r.bmc.roleDone(t)
 				okExchange(t, r, get("/redfish/v1/Systems", r.run.Addr(), "X-Auth-Token: "+token))
 				// An idle hour: the proxy keeps no session alive and probes nothing.
 				for range 60 {

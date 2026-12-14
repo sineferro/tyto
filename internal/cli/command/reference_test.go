@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/sineferro/tyto/capture"
+	"github.com/sineferro/tyto/compare"
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/record"
@@ -49,7 +50,10 @@ var documentedCommands = []documented{
 	{"tyto record verify", recordVerifyExits, record.VerifyFlags},
 	{"tyto roost", roostExits, nil},
 	{"tyto roost check", roostExits, nil},
+	{"tyto roost compare", compare.Exits, compareFlags},
+	{"tyto roost gaps", gapsExits, gapsFlags},
 	{"tyto roost init", roostExits, nil},
+	{"tyto roost scaffold", scaffoldExits, scaffoldFlag},
 	{"tyto serve", serveExits, serve.Flags},
 }
 

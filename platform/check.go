@@ -254,6 +254,25 @@ func checkHardware(h *Hardware, t *Topology, b *Bundle) error {
 		if _, ok := h.Components[comp.Board]; comp.Board != "" && !ok {
 			return reference("a board that is not a component")
 		}
+		for b, n := comp.Board, 0; b != ""; b, n = h.Components[b].Board, n+1 {
+			if b == c || n > len(h.Components) {
+				return malformed("a part carried, at any depth, by itself")
+			}
+		}
+	}
+	for _, c := range slices.Sorted(maps.Keys(h.Links)) {
+		if _, ok := h.Components[c]; !ok {
+			return reference("a link of a part that is not a component")
+		}
+		if w := h.Links[c].Width; w < 1 || w > MaxWidth {
+			return malformed("a link width that is not a whole number of lanes the bus carries")
+		}
+		if bad := h.Links[c].Misseated; bad != nil && (*bad < 0 || *bad >= h.Links[c].Width) {
+			return malformed("a width seated badly that is not below the width seated well")
+		}
+	}
+	if err := checkFaults(h.Faults); err != nil {
+		return malformed(err.Error())
 	}
 	if err := checkWiring(h, t); err != nil {
 		return err
@@ -279,6 +298,9 @@ func checkHardware(h *Hardware, t *Topology, b *Bundle) error {
 		}
 	}
 	if err := checkCharts(h); err != nil {
+		return err
+	}
+	if err := checkCounters(h, t); err != nil {
 		return err
 	}
 	for _, k := range slices.Sorted(maps.Keys(b.Components)) {
@@ -375,6 +397,62 @@ func checkWiring(h *Hardware, t *Topology) error {
 	return nil
 }
 
+// checkCounters requires each row of the counter table to hold counters by patterns that are ones and each match
+// one, matching no signal that is not a counter, no signal held by two rows, to live in the machine or a controller of
+// the topology, and to name each event once, an event a part goes through.
+func checkCounters(h *Hardware, t *Topology) error {
+	const file = "hardware.yaml"
+	held := map[string]bool{}
+	for _, k := range slices.Sorted(maps.Keys(h.Counters)) {
+		r := h.Counters[k]
+		_, ctl := t.Controllers[r.Lives]
+		switch {
+		case !ctl && r.Lives != InMachine:
+			return fmt.Errorf("platform: %s %w: a counter living neither in the machine nor in a controller", file,
+				ErrReference)
+		case ctl && r.Lives == InMachine:
+			return fmt.Errorf("platform: %s %w: a counter living in the machine, which a controller is named", file,
+				ErrMalformed)
+		}
+		seen := map[string]bool{}
+		for _, ev := range r.ResetOn {
+			if !slices.Contains(Events, ev) || seen[ev] {
+				return fmt.Errorf("platform: %s %w: a reset event no part goes through, or one named twice", file, ErrMalformed)
+			}
+			seen[ev] = true
+		}
+		if len(r.Signals) == 0 {
+			return fmt.Errorf("platform: %s %w: a counter row holding no signals", file, ErrMalformed)
+		}
+		mine := map[string]bool{} // what this row holds; one pattern of it may overlap another
+		for _, p := range r.Signals {
+			if _, err := path.Match(p, ""); err != nil {
+				return fmt.Errorf("platform: %s %w: a counter pattern that is not one", file, ErrMalformed)
+			}
+			matched := false
+			for sig := range h.Signals {
+				if ok, _ := path.Match(p, sig); ok {
+					matched, mine[sig] = true, true
+					if !strings.HasPrefix(strings.TrimSpace(h.Signals[sig].From), "counter(") {
+						return fmt.Errorf("platform: %s %w: a counter pattern matching a signal that is not a counter", file,
+							ErrMalformed)
+					}
+				}
+			}
+			if !matched {
+				return fmt.Errorf("platform: %s %w: a counter pattern that matches no signal", file, ErrReference)
+			}
+		}
+		for sig := range mine {
+			if held[sig] {
+				return fmt.Errorf("platform: %s %w: a signal two counter rows hold", file, ErrMalformed)
+			}
+			held[sig] = true
+		}
+	}
+	return nil
+}
+
 // checkCharts requires the statechart's parents to run node, then computer, then component, with no cycle, and
 // its parent events and actions to be known ones.
 func checkCharts(h *Hardware) error {
@@ -456,6 +534,25 @@ func checkHosts(h *Hardware) error {
 	for _, w := range h.Wiring {
 		if !stated(w.Boot) {
 			return malformed("a host timing out of bounds")
+		}
+	}
+	return nil
+}
+
+// checkFaults checks what a platform says its faults do: an outcome of a reseat with power that is one, and events a
+// part goes through, each named once.
+func checkFaults(f Faults) error {
+	if !slices.Contains([]string{"", ReseatClears, ReseatMisseats, ReseatUnchanged}, f.PoweredReseat) {
+		return errors.New("an outcome of a reseat with power that is none")
+	}
+	for _, evs := range [][]string{f.ConditionClearedOn, f.KeptClearedOn} {
+		for i, ev := range evs {
+			if !slices.Contains(Events, ev) {
+				return errors.New("an event no part goes through")
+			}
+			if slices.Contains(evs[:i], ev) {
+				return errors.New("an event named twice")
+			}
 		}
 	}
 	return nil

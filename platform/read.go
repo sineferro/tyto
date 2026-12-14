@@ -97,7 +97,7 @@ func (r *reader) decode(name, kind string, v any, optional bool) error {
 	if err != nil {
 		return err
 	}
-	return decodeNode(name, kind, doc, v)
+	return decodeNode(name, kind, doc, data, v)
 }
 
 // parse reads exactly one YAML document as a node tree, counting it against the tree's limits.
@@ -125,7 +125,7 @@ func header(name, kind string, doc *yaml.Node) error {
 	return nil
 }
 
-func decodeNode(name, kind string, doc *yaml.Node, v any) error {
+func decodeNode(name, kind string, doc *yaml.Node, data []byte, v any) error {
 	if err := header(name, kind, doc); err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func decodeNode(name, kind string, doc *yaml.Node, v any) error {
 	if kind == "Hardware" && emptied(doc) {
 		return fmt.Errorf("platform: %s %w: a value written empty where leaving it out is the default", name, ErrMalformed)
 	}
-	if err := yamlread.Decode(doc, v); err != nil {
+	if err := yamlread.DecodeText(data, v); err != nil {
 		return fmt.Errorf("platform: %s %w", name, said(err))
 	}
 	return nil

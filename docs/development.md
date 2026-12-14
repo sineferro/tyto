@@ -13,9 +13,9 @@ page explains what the pieces are.
   a case line, `NAME T-X-001: scenario [scenario...]`, for each case the scenarios carry. An id has one carrier.
   `make gate GATES=testing/gates/<file>.txt` runs the tests once, and the scenarios the case lines name on the test
   roost, and fails unless every listed case ran, once, and passed. CI's unit workflow judges `tools.txt`,
-  `replay.txt`, `model.txt` and `proxy.txt` with one `make gate FROM=<file>`, which takes the Go cases from the tagged
-  pass `make test COUNT=1 JSONDIR=<dir>` already made (`<dir>/test-hooks.json`) instead of running the tests again,
-  and still runs the scenarios; it needs `python3` and the network for the scenarios that run a client
+  `replay.txt`, `model.txt`, `telemetry.txt` and `proxy.txt` with one `make gate FROM=<file>`, which takes the Go cases
+  from the tagged pass `make test COUNT=1 JSONDIR=<dir>` already made (`<dir>/test-hooks.json`) instead of running the
+  tests again, and still runs the scenarios; it needs `python3` and the network for the scenarios that run a client
   tool. `make gate ROOST=<dir> GATES=<file>` runs only the case lines, on that roost's scenarios of those names: a
   case it lacks scenarios for is pending, the Go cases are not run, and only a failure fails. After editing a gates
   file, run `go test ./internal/dev/gatecheck`, which pins what the files say, among them that every scenario of the

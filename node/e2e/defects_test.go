@@ -6,8 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net/url"
 	"path"
 	"slices"
 	"strconv"
@@ -18,11 +16,11 @@ import (
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/compare"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/format/capdir"
-	rf "github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -279,7 +277,7 @@ func drawnStatuses(t *testing.T, n *node.Node, count int) []int {
 // the time on the systems collection.
 func seededNode(t *testing.T, seed string, index int) *node.Node {
 	t.Helper()
-	cfg := rootCfg(t, "127.0.0.1:0")
+	cfg := rootCfg(t, testkit.Loopback())
 	cfg.Capture, cfg.Seed, cfg.Profiles, cfg.Index = sessionStore(t, sessionCapture(300)), []byte(seed), withRules(t, nil), index
 	cfg.Accounts = []controller.Account{nodeAdmin}
 	n := servingOn(t, cfg, clock.NewDriven(epoch))
@@ -332,49 +330,27 @@ func crawl(t *testing.T, r *replay) (*capdir.Dir, []capdir.Request) {
 	return crawlAt(t, r.n.RedfishAddr().String(), r.account)
 }
 
-// roundTrip crawls the node and diffs the crawl against the capture it serves, both ways: every answer the crawl
-// read is the captured one, status, head and bytes, but for the Date, which is live; and every resource and
-// failure the capture holds was read. A path the capture never held answers the not-found form, the same on every
-// read. The session collection and its members are live state the capture does not keep.
+// roundTrip crawls the node and diffs the crawl against the capture it serves, both ways: every answer the crawl read is
+// the captured one, status, head and bytes, but for the Date, which is live; and every resource and failure the capture
+// holds was read. A path the capture never held answers the not-found form, the same on every read. The session
+// collection and its members are live state the capture does not keep, and nothing else is: the replay's clock is
+// driven and its accounts are the capture's, so the accounts and metric reports that roost compare forgives are held
+// here byte for byte.
 func roundTrip(t *testing.T, r *replay) {
 	t.Helper()
 	d, reqs := crawl(t, r)
-	reads := make([]crawlRead, 0, len(reqs))
-	for _, q := range reqs {
-		path := q.URL
-		if u, err := url.Parse(q.URL); err == nil && u.Path != "" {
-			path = u.Path
-		}
-		body := []byte{}
-		if q.Body != nil {
-			var err error
-			if body, err = d.Body(q); err != nil {
-				t.Fatal(err)
-			}
-		}
-		var got []string
-		for _, h := range q.RespHeaders {
-			if !strings.EqualFold(h[0], "Date") {
-				got = append(got, h[0]+": "+h[1])
-			}
-		}
-		reads = append(reads, crawlRead{path, q.Status, got, body})
+	if len(reqs) == 0 {
+		t.Error("the crawl read nothing")
 	}
-	diffs, read := roundTripDiffs(r.store, reads, func(path string) crawlRead {
+	diffs, err := compare.Diff(r.store, compare.Crawled(d), func(path string) (compare.Read, error) {
 		a := r.fetch(t, "GET", path)
-		return crawlRead{path, a.Status, head(a.Headers), a.Body}
-	})
-	for _, msg := range diffs {
-		t.Error(msg)
+		return compare.Read{Path: path, Status: a.Status, Head: head(a.Headers), Body: a.Body}, nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(read) == 0 {
-		t.Error("the crawl read none of the capture's answers")
-	}
-	for _, msg := range unreadDiffs(r.store, read, func(path string) crawlRead {
-		a := r.fetch(t, "GET", path)
-		return crawlRead{path, a.Status, head(a.Headers), a.Body}
-	}) {
-		t.Error(msg)
+	for _, d := range diffs {
+		t.Errorf("the replay differs from its capture: %s %s %s", d.Path, d.Class, d.Where)
 	}
 	// Time passing changes no byte of a replay: a body is retagged only because a pin or the binding changed it.
 	r.clk.Advance(90 * time.Second)
@@ -388,119 +364,6 @@ func roundTrip(t *testing.T, r *replay) {
 			t.Errorf("after 90 s: %s tagged %s, want the captured %s", res.Path, tag, capturedTag(res.Headers))
 		}
 	}
-}
-
-// unreadDiffs is what is wrong with the answers s holds that read lacks. One that another held body links, or that a
-// crawl seeds, should have been crawled. One that nothing links, such as a failure reached from a log entry the
-// sanitizer dropped, is read by get, by its path, and must answer as captured.
-func unreadDiffs(s *importer.Store, read map[string]bool, get func(path string) crawlRead) []string {
-	all := append(s.Resources(), s.Failures()...)
-	linked := map[string]bool{}
-	for _, p := range rf.Seeds {
-		linked[strings.TrimSuffix(p, "/")] = true
-	}
-	for _, res := range all {
-		links, err := rf.Links(res.Body)
-		if err != nil {
-			continue
-		}
-		for _, l := range links {
-			// A body's own @odata.id is no way in to it, and a link the crawl never follows is no way in at all.
-			if ref := rf.ParseRef(l.Raw); l.Rule == "" && !ref.External && ref.Key != strings.TrimSuffix(res.Path, "/") {
-				linked[ref.Key] = true
-			}
-		}
-	}
-	var diffs []string
-	for _, res := range all {
-		switch {
-		case read[res.Path]:
-		case linked[strings.TrimSuffix(res.Path, "/")]:
-			diffs = append(diffs, fmt.Sprintf("the crawl never read %s, which the capture holds and links", res.Path))
-		default:
-			a := get(res.Path)
-			if msg := mismatch("read the unlinked "+res.Path, a.status, a.head, a.body, res.Status,
-				capturedHead(res.Headers), res.Body); msg != "" {
-				diffs = append(diffs, msg)
-			}
-		}
-	}
-	return diffs
-}
-
-// crawlRead is one GET as read: the path, the status, the head less the Date, and the body.
-type crawlRead struct {
-	path   string
-	status int
-	head   []string
-	body   []byte
-}
-
-// roundTripDiffs is what is wrong with reads of a replay of s, and the kept paths they reached. A path s holds, in
-// either slash form, must answer as captured. A path it never held must answer 404, and alike each time: in every
-// read of it and in again, a read of it after the crawl.
-func roundTripDiffs(s *importer.Store, reads []crawlRead, again func(path string) crawlRead) ([]string, map[string]bool) {
-	failures := map[string]importer.Resource{}
-	for _, f := range s.Failures() {
-		failures[f.Path] = f
-	}
-	var diffs []string
-	reached := map[string]bool{}
-	absent := map[string]crawlRead{}
-	var order []string
-	for _, q := range reads {
-		var want importer.Resource
-		ok := false
-		kept := q.path
-		if k, aliased := s.Alias(q.path); aliased {
-			kept = k
-		}
-		for _, p := range []string{kept, strings.TrimSuffix(kept, "/"), kept + "/"} {
-			if want, ok = s.Resource(p); !ok {
-				want, ok = failures[p]
-			}
-			if ok {
-				kept = want.Path
-				break
-			}
-		}
-		if !ok {
-			if strings.HasPrefix(q.path, sessionsAt+"/") {
-				continue
-			}
-			first, seen := absent[q.path]
-			if !seen {
-				absent[q.path], order = q, append(order, q.path)
-				continue
-			}
-			if msg := mismatch("crawled "+q.path+" again", q.status, q.head, q.body, first.status, first.head,
-				first.body); msg != "" {
-				diffs = append(diffs, msg)
-			}
-			continue
-		}
-		reached[kept] = true
-		if strings.TrimSuffix(kept, "/") == sessionsAt {
-			continue // the session collection is live state too: it lists the sessions live now
-		}
-		if msg := mismatch("crawled "+q.path, q.status, q.head, q.body, want.Status, capturedHead(want.Headers),
-			want.Body); msg != "" {
-			diffs = append(diffs, msg)
-		}
-	}
-	for _, p := range order {
-		first := absent[p]
-		if first.status != 404 {
-			diffs = append(diffs, fmt.Sprintf("the crawl read %s, which the capture does not hold, and got %d, want 404",
-				p, first.status))
-			continue
-		}
-		a := again(p)
-		if msg := mismatch("read "+p+" again", a.status, a.head, a.body, first.status, first.head, first.body); msg != "" {
-			diffs = append(diffs, msg)
-		}
-	}
-	return diffs, reached
 }
 
 func TestProbeRoundTrip(t *testing.T) {
@@ -569,41 +432,6 @@ func TestProbeRoundTrip(t *testing.T) {
 		})
 		check(t, probed)
 	})
-}
-
-// A capture holds an answer that only a link the crawl never follows names: the crawl is not at fault for leaving it
-// unread, and a link it does follow still is.
-func TestUnreadDiffsFollowedLinks(t *testing.T) {
-	t.Parallel()
-	const root = "/redfish/v1"
-	record := func(path, body string) answerer.Record {
-		return answerer.Record{Path: path, Status: 200, Body: []byte(body),
-			Headers: []answerer.Header{{Name: "Content-Length", Value: "2"}}}
-	}
-	for _, c := range []struct {
-		name, link string
-		unread     bool
-	}{
-		{"a link the crawl follows", `"Peer": {"@odata.id": "/redfish/v1/Peer"}`, true},
-		{"a link the crawl skips", `"DataSourceUri": "/redfish/v1/Peer"`, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			s, _, err := importer.ImportRecords([]answerer.Record{record(root, `{`+c.link+`}`), record(root+"/Peer", `{}`)},
-				importer.Options{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			asked := false
-			diffs := unreadDiffs(s, map[string]bool{root: true}, func(path string) crawlRead {
-				asked = true
-				return crawlRead{path: path, status: 200, body: []byte(`{}`)}
-			})
-			never := slices.ContainsFunc(diffs, func(d string) bool { return strings.Contains(d, "never read") })
-			if never != c.unread || asked == c.unread {
-				t.Errorf("never-read finding %v, unlinked read %v; want %v and %v (%q)", never, asked, c.unread, !c.unread, diffs)
-			}
-		})
-	}
 }
 
 func TestRoundTrip(t *testing.T) {

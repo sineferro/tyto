@@ -28,9 +28,16 @@ type Bound struct {
 	Kind    Kind
 	Part    string // the component whose presence the place shows, by its platform id; "" for none
 	Null    bool   // a value the machine holds but cannot read is written null
+	// Invalid is the form of a value the machine holds but cannot read, where its surface states one; it wins over Null.
+	Invalid profile.Invalid
 	// Entry names the metric report entry the place shows, read through the binding's Report, and Stamp is the
-	// pointer of that entry's Timestamp; an entry the Report does not know shows the machine's value at Key.
+	// pointer of that entry's Timestamp; an entry the Report does not know shows the machine's value at Key. Forms
+	// are how the entry's value is written beyond its number form, and where its stale mark sits within the entry.
 	Entry, Stamp string
+	Forms        profile.EntryForms
+	// Apart marks a place read at another instant of the capture than its quantity, so showing another value: it shows
+	// its captured literal until the quantity first moves from the value the binding's Apart gives it, then the machine's.
+	Apart bool
 }
 
 // Kind is what a bound place shows.
@@ -45,11 +52,15 @@ const (
 
 // Binding is what a controller writes from the machine: the bound properties of the resource at each path, and how
 // the controller that owns each path tags a body they changed. Report reads a metric report entry as of its last
-// refresh, and the instant of that refresh; nil reads none.
+// refresh, and the instant of that refresh; nil reads none. Drops says whether a bound of At may leave its resource
+// out; where none may, no read looks for one.
 type Binding struct {
+	Drops  bool
 	At     func(path string) []Bound
 	ETag   func(path string) profile.ETag
 	Report func(id string) (machine.Value, time.Time, bool)
+	// Apart is the value each quantity of a place held apart was captured with.
+	Apart map[machine.Key]string
 }
 
 // Sampled is a view that holds the metric report entries as they stood when it was taken, which a read of it shows in
@@ -123,7 +134,10 @@ const idSuffix = "/@odata.id"
 // below a pinned pointer, and a report entry a pin meets left whole. The places are the resource's own, and those of
 // each resource an object below its top names by its @odata.id, an expanded member say, at that object; where two
 // claim one place, the resource's own or the outer object's is written. Each resource's places are looked up once,
-// and only for an object that holds more than its reference. A body the controller cannot read is left as it is.
+// and only for an object that holds more than its reference; where the binding may leave a resource out, each array
+// element that links one is looked up too, to leave out those left out, and a collection's count is lessened by those
+// on its other pages. A report entry's stale mark is written where its forms place one and the entry was captured
+// holding it as true or false. A body the controller cannot read is left as it is.
 func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []string) []byte {
 	if s.binding == nil || s.binding.At == nil {
 		return body
@@ -167,16 +181,22 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 	type cut struct {
 		span redfish.Span
 		text []byte
+		part bool // the part's absence wrote it
 	}
 	var cuts []cut
 	held := map[string]string{}        // the objects below the top that hold more than their reference
 	stamps := map[string]time.Time{}   // each entry's Timestamp to write, by pointer
-	spans := map[string]redfish.Span{} // each Timestamp's place
+	marks := map[string]bool{}         // each entry's stale mark to write, by pointer
+	spans := map[string]redfish.Span{} // each Timestamp's place, and each Status's State and Health
 	lits := map[string][]byte{}        // and its literal
+	words := map[string]string{}       // each Status's State and Health to write, by pointer
+	var omit []string                  // the places whose member is left out
+	var listed []Bound                 // members left out of their arrays: of parts absent, or holding a reading dropped
 	err = redfish.VisitScalars(body, maxScalars, func(raw []byte, _ byte, at redfish.Span) error {
 		pointer := string(raw)
 		lit := body[at.Start:at.End]
-		if strings.HasSuffix(pointer, "/Timestamp") {
+		if strings.HasSuffix(pointer, "/Timestamp") || strings.HasSuffix(pointer, "/Status/State") ||
+			strings.HasSuffix(pointer, "/Status/Health") {
 			spans[pointer], lits[pointer] = at, lit
 		}
 		b, found := own[pointer]
@@ -204,7 +224,8 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 		}
 		v, ok := snap.Value(b.Key)
 		if b.Entry != "" && report != nil {
-			if meets(pointer[:max(strings.LastIndexByte(pointer, '/'), 0)]) {
+			entry := pointer[:max(strings.LastIndexByte(pointer, '/'), 0)]
+			if meets(entry) {
 				return nil
 			}
 			if ev, t, known := report(b.Entry); known {
@@ -213,9 +234,28 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 					stamps[b.Stamp] = t
 				}
 			}
+			if b.Forms.Stale != "" && ok {
+				marks[entry+b.Forms.Stale] = v.Validity != machine.Valid
+			}
+		}
+		if ok && v.Validity != machine.Valid && b.Key != "" {
+			parent := pointer[:strings.LastIndexByte(pointer, '/')]
+			for member, word := range map[string]string{"/Status/State": b.Invalid.State, "/Status/Health": b.Invalid.Health} {
+				if word != "" {
+					words[parent+member] = word
+				}
+			}
+			leaves := b.Invalid.Resource == profile.Dropped || b.Invalid.Resource == profile.Unlisted
+			if el, ok := element(pointer); ok && leaves && !meets(el) {
+				listed = append(listed, Bound{Pointer: el})
+			}
+			if b.Invalid.Reading == profile.Omitted {
+				omit = append(omit, pointer)
+				return nil
+			}
 		}
 		if text, written := s.placed(b, lit, v, ok, snap); written {
-			cuts = append(cuts, cut{at, text})
+			cuts = append(cuts, cut{at, text, b.Part != ""})
 		}
 		return nil
 	})
@@ -225,12 +265,36 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 	for p, t := range stamps {
 		if at, ok := spans[p]; ok {
 			if text, ok := stamped(lits[p], t); ok {
-				cuts = append(cuts, cut{at, text})
+				cuts = append(cuts, cut{at, text, false})
 			}
 		}
 	}
-	slices.SortFunc(cuts, func(x, y cut) int { return x.span.Start - y.span.Start })
-	var listed []Bound // members whose parts are absent
+	if len(marks) > 0 {
+		at := slices.Sorted(maps.Keys(marks))
+		addrs := make([]redfish.Address, len(at))
+		for i, p := range at {
+			addrs[i] = redfish.Address{Pointer: p}
+		}
+		if places, found, err := redfish.LocateAll(body, addrs); err == nil {
+			for i, p := range at {
+				if lit := string(body[places[i].Start:places[i].End]); found[i] && (lit == "true" || lit == "false") {
+					cuts = append(cuts, cut{places[i], []byte(strconv.FormatBool(marks[p])), false})
+				}
+			}
+		}
+	}
+	for p, word := range words {
+		at, ok := spans[p]
+		if !ok || lits[p][0] != '"' || meets(p) {
+			continue
+		}
+		i := slices.IndexFunc(cuts, func(c cut) bool { return c.span.Start == at.Start })
+		if q, err := jsontext.AppendQuote(nil, word); err == nil && (i < 0 || !cuts[i].part) {
+			cuts = append(slices.DeleteFunc(cuts, func(c cut) bool { return c.span.Start == at.Start }), cut{at, q, false})
+		}
+	}
+	// A stale mark stated over a bound place yields to the place's own value, which was cut first.
+	slices.SortStableFunc(cuts, func(x, y cut) int { return x.span.Start - y.span.Start })
 	member := func(prefix string, m map[string]Bound) {
 		for _, b := range m {
 			b.Pointer = prefix + b.Pointer
@@ -243,14 +307,193 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 	for prefix, id := range held {
 		member(prefix, places(id))
 	}
+	if s.binding.Drops {
+		for at, id := range named {
+			if indexed(at) && !meets(at) && s.unlisting(id, snap) != 0 {
+				listed = append(listed, Bound{Pointer: at})
+			}
+		}
+	}
 	out := make([]byte, 0, len(body))
 	from := 0
 	for _, c := range cuts {
+		if c.span.Start < from {
+			continue
+		}
 		out = append(append(out, body[from:c.span.Start]...), c.text...)
 		from = c.span.End
 	}
 	out = append(out, body[from:]...)
-	return unlisted(out, listed)
+	return unlisted(omitted(out, omit), listed, s.elsewhere(path, body, snap))
+}
+
+// unlisting is how the resource at path is left out as of snap, or 0 where it is not: its own reading, at its top,
+// cannot be read, no pin sets it, and its form leaves it out.
+func (s *Sim) unlisting(path string, snap machine.Instant) profile.Listing {
+	if s.binding == nil || !s.binding.Drops || s.binding.At == nil {
+		return 0
+	}
+	for _, b := range s.binding.At(path) {
+		if l := b.Invalid.Resource; l != profile.Dropped && l != profile.Unlisted || strings.Count(b.Pointer, "/") != 1 ||
+			b.Key == "" {
+			continue
+		}
+		if v, held := snap.Value(b.Key); !held || v.Validity == machine.Valid || s.pinned(path, b.Pointer) {
+			continue
+		}
+		return b.Invalid.Resource
+	}
+	return 0
+}
+
+// pinned says whether a pin sets pointer, or what holds it, in the resource captured at path.
+func (s *Sim) pinned(path, pointer string) bool {
+	if s.pins == nil {
+		return false
+	}
+	res, ok := s.src.Captured(path)
+	if !ok {
+		return false
+	}
+	_, applied := s.pins.Over(path, res.Body)
+	return slices.ContainsFunc(applied, func(at string) bool { return under(pointer, at) || under(at, pointer) })
+}
+
+// elsewhere is how many members of the collection at path, left out as of snap, body, a page or a view of it, does
+// not hold: those of its other captured pages. Its count, which is the collection's, is lessened by them too.
+func (s *Sim) elsewhere(path string, body []byte, snap machine.Instant) int {
+	if s.binding == nil || !s.binding.Drops {
+		return 0
+	}
+	all, paged := s.chain(path)
+	if !paged {
+		return 0
+	}
+	shown := map[string]bool{}
+	for _, it := range memberItems(body) {
+		shown[memberID(it)] = true
+	}
+	n := 0
+	for _, it := range all {
+		if id := memberID(it); !shown[id] && s.unlisting(id, snap) != 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// memberItems are the elements of body's Members, where it has them.
+func memberItems(body []byte) [][]byte {
+	members, err := redfish.Members(body)
+	if err != nil {
+		return nil
+	}
+	i := redfish.Index(members, "Members")
+	if i < 0 {
+		return nil
+	}
+	array := body[members[i].Value.Start:members[i].Value.End]
+	spans, err := redfish.Elements(array)
+	if err != nil {
+		return nil
+	}
+	out := make([][]byte, len(spans))
+	for k, sp := range spans {
+		out[k] = array[sp.Start:sp.End]
+	}
+	return out
+}
+
+// memberID is the resource a member names, or "" where it names none.
+func memberID(item []byte) string {
+	f, err := redfish.Fields(item, idSuffix)
+	if err != nil || f[idSuffix].Count != 1 {
+		return ""
+	}
+	return f[idSuffix].Text
+}
+
+// element is the array element whose member is at pointer, where one holds it.
+func element(pointer string) (string, bool) {
+	parent := pointer[:strings.LastIndexByte(pointer, '/')]
+	return parent, indexed(parent)
+}
+
+// indexed says whether pointer names an array's element.
+func indexed(pointer string) bool {
+	_, err := strconv.Atoi(pointer[strings.LastIndexByte(pointer, '/')+1:])
+	return err == nil
+}
+
+// omitted is body with the member holding the scalar at each of pointers left out of its object. Each is left out
+// from the last back, so that what is left out before it never moves it.
+func omitted(body []byte, pointers []string) []byte {
+	if len(pointers) == 0 {
+		return body
+	}
+	var at []redfish.Span
+	err := redfish.VisitScalars(body, maxScalars, func(p []byte, _ byte, span redfish.Span) error {
+		if slices.Contains(pointers, string(p)) {
+			at = append(at, span)
+		}
+		return nil
+	})
+	if err != nil {
+		return body
+	}
+	slices.SortFunc(at, func(x, y redfish.Span) int { return y.Start - x.Start })
+	for _, v := range at {
+		body = dropMember(body, v)
+	}
+	return body
+}
+
+// dropMember is body without the object member whose value is at: from the comma before it, or where it is the first,
+// to the comma after it and the space beyond. An array's element has no member to drop, and stays.
+func dropMember(body []byte, at redfish.Span) []byte {
+	space := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+	i := at.Start - 1
+	for i > 0 && space(body[i]) {
+		i--
+	}
+	if i < 0 || body[i] != ':' {
+		return body
+	}
+	i--
+	for i > 0 && space(body[i]) {
+		i--
+	}
+	key := i - 1 // the key's closing quote, then back to its opening one
+	for key > 0 && (body[key] != '"' || escaped(body, key)) {
+		key--
+	}
+	j := key - 1
+	for j > 0 && space(body[j]) {
+		j--
+	}
+	if body[j] == ',' {
+		return slices.Delete(body, j, at.End)
+	}
+	k := at.End
+	for k < len(body) && space(body[k]) {
+		k++
+	}
+	if k < len(body) && body[k] == ',' {
+		for k++; k < len(body) && space(body[k]); k++ {
+		}
+	} else {
+		k = at.End
+	}
+	return slices.Delete(body, key, k)
+}
+
+// escaped says whether the quote at i is escaped: an odd count of backslashes runs before it.
+func escaped(body []byte, i int) bool {
+	n := 0
+	for j := i - 1; j >= 0 && body[j] == '\\'; j-- {
+		n++
+	}
+	return n%2 == 1
 }
 
 // gone says whether the part b names is absent, by the machine's absent fault, or dark, which a flash left it. A capture
@@ -269,7 +512,8 @@ func (s *Sim) gone(b Bound, snap machine.Instant) bool {
 
 // placed is the text b writes over lit, the literal captured at its place, from v, the value at its key where held,
 // and whether it writes one. A state shown by a part reads Absent while the part is absent. A value the machine
-// cannot read is written null where b asks for it over a number; any other is left as captured.
+// cannot read is written as a report entry's forms say, or null where b asks for it over a number; any other is left
+// as captured.
 func (s *Sim) placed(b Bound, lit []byte, v machine.Value, held bool, snap machine.Instant) ([]byte, bool) {
 	if b.Part != "" {
 		if lit[0] == '"' && s.gone(b, snap) {
@@ -280,16 +524,20 @@ func (s *Sim) placed(b Bound, lit []byte, v machine.Value, held bool, snap machi
 		}
 	}
 	switch {
-	case !held:
+	case !held, b.Apart && s.apart.holds(b.Key):
 		return nil, false
-	case v.Validity != machine.Valid:
+	case v.Validity != machine.Valid && b.Entry != "" && b.Forms.Invalid != "" && lit[0] == '"':
+		q, err := jsontext.AppendQuote(nil, b.Forms.Invalid)
+		return q, err == nil
+	case v.Validity != machine.Valid && b.Invalid.Reading != profile.Last:
 		number := lit[0] == '-' || lit[0] >= '0' && lit[0] <= '9' || lit[0] == 'n'
-		if b.Null && b.Kind == Number && (number || b.Number == profile.IntString && lit[0] == '"') {
+		null := b.Invalid.Reading == profile.Null || b.Invalid.Reading == 0 && b.Null
+		if null && b.Kind == Number && (number || b.Number == profile.IntString && lit[0] == '"') {
 			return []byte("null"), true
 		}
 		return nil, false
 	case b.Kind == Bool:
-		return boolean(lit, v.Text)
+		return boolean(lit, v.Text, b.Forms.Bools)
 	case b.Kind == Text:
 		if lit[0] != '"' {
 			return nil, false
@@ -304,12 +552,15 @@ func (s *Sim) placed(b Bound, lit []byte, v machine.Value, held bool, snap machi
 	if b.Floor {
 		text = floored(text)
 	}
+	if b.Entry != "" && (lit[0] == '"' || string(lit) == "null") {
+		return entryNumber(b.Number, lit, text)
+	}
 	return number(b.Number, lit, text)
 }
 
 // boolean is v, true or false, written as lit was: a JSON literal, or a string spelling it "true" and "false" or
-// "1" and "0".
-func boolean(lit []byte, v string) ([]byte, bool) {
+// "1" and "0", unless spelt says how a string spells it.
+func boolean(lit []byte, v string, spelt profile.Spelling) ([]byte, bool) {
 	var on bool
 	switch v {
 	case "true", "1":
@@ -319,6 +570,9 @@ func boolean(lit []byte, v string) ([]byte, bool) {
 		return nil, false
 	}
 	words := map[bool]string{true: "true", false: "false"}
+	if as, ok := spellings[spelt]; ok && lit[0] == '"' {
+		lit = as
+	}
 	switch string(lit) {
 	case "true", "false":
 		return []byte(words[on]), true
@@ -328,6 +582,34 @@ func boolean(lit []byte, v string) ([]byte, bool) {
 		return []byte(map[bool]string{true: `"1"`, false: `"0"`}[on]), true
 	}
 	return nil, false
+}
+
+// spellings are the literals boolean writes a string as, for each spelling a family states.
+var spellings = map[profile.Spelling][]byte{profile.Words: []byte(`"true"`), profile.Digits: []byte(`"1"`)}
+
+// entryNumber is v written as a report entry's value, which is a string whatever its form: in lit's exponent form where
+// the captured value held one, else shortest where the form says so or lit, a string or null, holds no number to take
+// its decimals from.
+func entryNumber(form profile.Number, lit []byte, v string) ([]byte, bool) {
+	inner := ""
+	if lit[0] == '"' {
+		inner = string(lit[1 : len(lit)-1])
+	}
+	e, exp := exponentOf(inner)
+	switch {
+	case !decimal(v):
+		return nil, false
+	case form == profile.IntString:
+		return []byte(`"` + rounded(v, 0) + `"`), true
+	case exp:
+		return []byte(`"` + e.write(v, form == profile.Shortest) + `"`), true
+	case form == profile.Shortest || !decimal(inner):
+		if strings.Contains(v, ".") {
+			v = strings.TrimSuffix(strings.TrimRight(v, "0"), ".")
+		}
+		return []byte(`"` + rounded(v, decimals(v)) + `"`), true
+	}
+	return number(form, lit, v)
 }
 
 // stamped is t written as lit, a captured timestamp, was: its count of decimals and its offset, Z where it wrote Z.
@@ -354,9 +636,9 @@ func stamped(lit []byte, t time.Time) ([]byte, bool) {
 }
 
 // unlisted is body with each member of listed left out of its array, and the array's count, where it has one
-// beside it, lessened by those left out. Members of one array are rebuilt from those kept, joined as the first two
-// were.
-func unlisted(body []byte, listed []Bound) []byte {
+// beside it, lessened by those left out, and the count of its Members by those elsewhere besides. Members of one array
+// are rebuilt from those kept, joined as the first two were.
+func unlisted(body []byte, listed []Bound, elsewhere int) []byte {
 	arrays := map[string][]int{}
 	for _, b := range listed {
 		i := strings.LastIndexByte(b.Pointer, '/')
@@ -365,6 +647,9 @@ func unlisted(body []byte, listed []Bound) []byte {
 			continue
 		}
 		arrays[b.Pointer[:i]] = append(arrays[b.Pointer[:i]], n)
+	}
+	if _, ok := arrays["/Members"]; !ok && elsewhere > 0 {
+		arrays["/Members"] = nil
 	}
 	// The deepest arrays first, so leaving out a member never moves an array still to be visited.
 	order := slices.SortedFunc(maps.Keys(arrays), func(x, y string) int {
@@ -392,6 +677,9 @@ func unlisted(body []byte, listed []Bound) []byte {
 			}
 		}
 		dropped := len(elems) - len(kept)
+		if array == "/Members" {
+			dropped += elsewhere
+		}
 		if dropped == 0 {
 			continue
 		}

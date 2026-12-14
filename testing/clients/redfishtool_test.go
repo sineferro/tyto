@@ -23,6 +23,7 @@ import (
 
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/clients"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // pinned is the pinned client, installed once for the package's tests: an install is a venv and a pip run.
@@ -51,8 +52,9 @@ func pinnedTool(t *testing.T) clients.Redfishtool {
 }
 
 // root is a Redfish service reduced to its open root and a system that Basic credentials u and p read.
-func root() *httptest.Server {
-	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func root(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := testkit.Unstarted(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, p, _ := r.BasicAuth()
 		switch {
 		case r.URL.Path == "/redfish/v1/Systems/1" && u == "u" && p == "p":
@@ -65,6 +67,8 @@ func root() *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"@odata.id":"/redfish/v1","Id":"RootService","RedfishVersion":"1.9.0"}`))
 	}))
+	srv.StartTLS()
+	return srv
 }
 
 // fake is a client that writes each argument it is given on a line of its own, then the mode and the text of the
@@ -155,7 +159,7 @@ func TestRedfishtoolPins(t *testing.T) {
 
 func TestRedfishtool(t *testing.T) {
 	tool := pinnedTool(t)
-	srv := root()
+	srv := root(t)
 	defer srv.Close()
 	addr := strings.TrimPrefix(srv.URL, "https://")
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)

@@ -69,10 +69,10 @@ func TestRefusals(t *testing.T) {
 			false, nil},
 		{"total one past", with(func(l *yamlread.Limits) { l.Total = len(one) + len(two) - 1 }), []string{one, two},
 			false, yamlread.ErrTotal},
-		// a document, its sequence and two scalars per file
-		{"nodes at the bound", with(func(l *yamlread.Limits) { l.Nodes = 8 }), []string{"[a, b]", "[c, " + planted + "]"},
+		// a document, its sequence and two scalars per file, written so the count before parsing is exact
+		{"nodes at the bound", with(func(l *yamlread.Limits) { l.Nodes = 8 }), []string{"- a\n- b", "- c\n- " + planted},
 			false, nil},
-		{"nodes one past", with(func(l *yamlread.Limits) { l.Nodes = 7 }), []string{"[a, b]", "[c, " + planted + "]"},
+		{"nodes one past", with(func(l *yamlread.Limits) { l.Nodes = 7 }), []string{"- a\n- b", "- c\n- " + planted},
 			false, yamlread.ErrNodes},
 		{"sequence width at the bound", with(func(l *yamlread.Limits) { l.Width = 3 }), []string{"[a, b, " + planted + "]"},
 			false, nil},
@@ -141,6 +141,9 @@ func TestRefusals(t *testing.T) {
 				if c.decode && i == len(c.files)-1 {
 					if err = yamlread.Header(doc, "v1", "Thing"); err == nil {
 						err = yamlread.Decode(doc, new(thing))
+						if text := yamlread.DecodeText(data, new(thing)); text != err {
+							t.Fatalf("DecodeText = %v, Decode = %v", text, err)
+						}
 					}
 				}
 			}
@@ -253,6 +256,86 @@ func TestCost(t *testing.T) {
 		if n := allocated(func() { err = c.run() }); err != c.want || n > most {
 			t.Errorf("%s: err %v after %d bytes; want %v within %d", name, err, n, c.want, most)
 		}
+	}
+}
+
+// DecodeText reads the text the document was parsed from rather than writing the tree out again, which costs about a
+// kilobyte a node: it costs a few hundred bytes a node, as the decoder's own tree does.
+func TestDecodeTextCost(t *testing.T) {
+	const items, most = 4000, 512
+	var b strings.Builder
+	b.WriteString("list:\n")
+	for i := range items {
+		fmt.Fprintf(&b, "  - {leaf: v%d}\n", i)
+	}
+	text := []byte(b.String())
+	doc := parsed(t, string(text))
+	// the document, its mapping, a key and the list, and a mapping, its key and its value an item
+	bound := uint64(most * (4 + 3*items))
+	var err error
+	if n := allocated(func() { err = yamlread.DecodeText(text, new(outer)) }); err != nil || n > bound {
+		t.Errorf("DecodeText: err %v after %d bytes, want nil within %d", err, n, bound)
+	}
+	if n := allocated(func() { err = yamlread.Decode(doc, new(outer)) }); err != nil || n <= bound {
+		t.Errorf("Decode: err %v after %d bytes, want more than %d, or the case tells the two apart by nothing", err, n, bound)
+	}
+}
+
+// A value left empty reads as null, from the text and from a tree written out again alike: the writer would make an
+// empty string of one in a flow mapping, and no document of an empty root.
+func TestNullLeftEmpty(t *testing.T) {
+	for _, text := range []string{"{Health: }", "{Health}", "{? Health}", "Health:", "Health: !!null", "{Health: ~}"} {
+		var fromText, fromTree map[string]any
+		if err := yamlread.DecodeText([]byte(text), &fromText); err != nil {
+			t.Fatalf("DecodeText(%q) = %v", text, err)
+		}
+		if err := yamlread.Decode(parsed(t, text), &fromTree); err != nil {
+			t.Fatalf("Decode(%q) = %v", text, err)
+		}
+		for _, got := range []map[string]any{fromText, fromTree} {
+			if v, ok := got["Health"]; !ok || v != nil {
+				t.Errorf("%q reads as %#v, want Health null", text, got)
+			}
+		}
+	}
+	root := parsed(t, "!")
+	for name, err := range map[string]error{"DecodeText": yamlread.DecodeText([]byte("!"), new(thing)),
+		"Decode": yamlread.Decode(root, new(thing))} {
+		if err != nil {
+			t.Errorf("%s of an empty root = %v, want it read as null", name, err)
+		}
+	}
+}
+
+// Parse counts what the text's structure could hold before it builds a node, so a text dense with nodes is refused at
+// the cost of a pass over its bytes, not of the tree it would make.
+func TestParseCountsFirst(t *testing.T) {
+	const items = 1000
+	list := []byte(strings.Repeat("- a\n", items)) // the document, the sequence and its items: as many as it counts
+	for _, c := range []struct {
+		nodes int
+		want  error
+	}{{items + 2, nil}, {items + 1, yamlread.ErrNodes}} {
+		if _, err := yamlread.New(with(func(l *yamlread.Limits) { l.Nodes = c.nodes })).Parse(list); err != c.want {
+			t.Errorf("a list of %d within %d nodes: %v, want %v", items, c.nodes, err, c.want)
+		}
+	}
+	dense := []byte("[" + strings.Repeat("0,", 512<<10) + "0]")
+	var err error
+	if n := allocated(func() {
+		_, err = yamlread.New(with(func(l *yamlread.Limits) { l.Bytes, l.Nodes = 2<<20, 64<<10 })).Parse(dense)
+	}); err != yamlread.ErrNodes || n > 64<<10 {
+		t.Errorf("a dense text of %d bytes: %v after %d bytes, want %v within %d", len(dense), err, n, yamlread.ErrNodes, 64<<10)
+	}
+	// a shared reader counts a file against what its earlier files left of the budget
+	r := yamlread.New(with(func(l *yamlread.Limits) { l.Nodes, l.Width = 64<<10, 64<<10 }))
+	if _, err := r.Parse([]byte(strings.Repeat("- a\n", 60<<10))); err != nil {
+		t.Fatal(err)
+	}
+	second := []byte("[" + strings.Repeat("0,", 4<<10) + "0]")
+	if n := allocated(func() { _, err = r.Parse(second) }); err != yamlread.ErrNodes || n > 64<<10 {
+		t.Errorf("a second text of %d bytes past what the first left: %v after %d bytes, want %v within %d", len(second), err,
+			n, yamlread.ErrNodes, 64<<10)
 	}
 }
 
@@ -409,6 +492,9 @@ func TestKnownFields(t *testing.T) {
 	} {
 		if err := yamlread.Decode(parsed(t, text), new(outer)); err != want {
 			t.Errorf("Decode(%q) = %v, want %v", text, err, want)
+		}
+		if err := yamlread.DecodeText([]byte(text), new(outer)); err != want {
+			t.Errorf("DecodeText(%q) = %v, want %v", text, err, want)
 		}
 	}
 }

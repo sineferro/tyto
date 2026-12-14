@@ -160,8 +160,8 @@ func TestReportPins(t *testing.T) {
 	})
 }
 
-// fetchAs sends method on target with h and body, and returns the answer, from any goroutine.
-func fetchAs(c *wire.Client, method, target, body string, h ...wire.Header) (*wire.Response, error) {
+// fetchAs sends method on target with h and body, and returns the answer, from any goroutine; ctx ending ends it.
+func fetchAs(ctx context.Context, c *wire.Client, method, target, body string, h ...wire.Header) (*wire.Response, error) {
 	req := &wire.Request{Method: method, Target: target, Proto: "HTTP/1.1",
 		Headers: append([]wire.Header{{Name: "Host", Value: "bmc"}}, h...)}
 	if body != "" {
@@ -170,7 +170,7 @@ func fetchAs(c *wire.Client, method, target, body string, h ...wire.Header) (*wi
 		req.Body = strings.NewReader(body)
 	}
 	var got []byte
-	resp, _, err := c.Do(context.Background(), req, func(_ *wire.Response, b io.Reader) error {
+	resp, _, err := c.Do(ctx, req, func(_ *wire.Response, b io.Reader) error {
 		var err error
 		got, err = io.ReadAll(b)
 		return err
@@ -225,6 +225,22 @@ func pinnedWriteOrder(t *testing.T, m *machines.M) {
 	)
 	addr := r.n.RedfishAddr().String()
 	reader := wireClient(t, addr)
+	conns := make([]*wire.Client, clients)
+	for c := range conns {
+		conns[c] = wireClient(t, addr)
+	}
+	// A test that ends early, a failsafe's Fatal among them, ends their requests by its context; the clients are
+	// closed only once they are joined, and nothing reports after the test is over.
+	t.Cleanup(func() {
+		wg.Wait()
+		reads.Wait()
+	})
+	// A request the test's end cut short is no failure of its own: the one that ended the test is reported.
+	lost := func(format string, args ...any) {
+		if t.Context().Err() == nil {
+			t.Errorf(format, args...)
+		}
+	}
 	reads.Go(func() {
 		for range 200 {
 			select {
@@ -232,9 +248,9 @@ func pinnedWriteOrder(t *testing.T, m *machines.M) {
 				return
 			default:
 			}
-			got, err := fetchAs(reader, "GET", sys, "", basic...)
+			got, err := fetchAs(t.Context(), reader, "GET", sys, "", basic...)
 			if err != nil {
-				t.Errorf("a read: %v", err)
+				lost("a read: %v", err)
 				return
 			}
 			var v struct{ Name, PowerState any }
@@ -248,16 +264,12 @@ func pinnedWriteOrder(t *testing.T, m *machines.M) {
 			}
 		}
 	})
-	conns := make([]*wire.Client, clients)
-	for c := range conns {
-		conns[c] = wireClient(t, addr)
-	}
 	for c, conn := range conns {
 		wg.Go(func() {
 			for i := range rounds {
-				made, err := fetchAs(conn, "POST", sessionsAt, string(login), basic...)
+				made, err := fetchAs(t.Context(), conn, "POST", sessionsAt, string(login), basic...)
 				if err != nil {
-					t.Errorf("client %d: %v", c, err)
+					lost("client %d: %v", c, err)
 					return
 				}
 				tag := fmt.Sprintf("w=c%d-r%d", c, i)
@@ -265,13 +277,13 @@ func pinnedWriteOrder(t *testing.T, m *machines.M) {
 				mu.Lock()
 				bodies[tag] = body
 				mu.Unlock()
-				if _, err := fetchAs(conn, "PATCH", sys+"?"+tag, body, basic...); err != nil {
-					t.Errorf("client %d: %v", c, err)
+				if _, err := fetchAs(t.Context(), conn, "PATCH", sys+"?"+tag, body, basic...); err != nil {
+					lost("client %d: %v", c, err)
 					return
 				}
 				if loc, _ := value(made.Headers, "Location"); made.Status == 201 && i%3 != 2 {
-					if _, err := fetchAs(conn, "DELETE", loc, "", basic...); err != nil {
-						t.Errorf("client %d: %v", c, err)
+					if _, err := fetchAs(t.Context(), conn, "DELETE", loc, "", basic...); err != nil {
+						lost("client %d: %v", c, err)
 						return
 					}
 				}
@@ -309,7 +321,7 @@ func pinnedWriteOrder(t *testing.T, m *machines.M) {
 		if row.Query != "" {
 			target += "?" + row.Query
 		}
-		got, err := fetchAs(serial.client, row.Method, target, body, basic...)
+		got, err := fetchAs(t.Context(), serial.client, row.Method, target, body, basic...)
 		if err != nil {
 			t.Fatal(err)
 		}

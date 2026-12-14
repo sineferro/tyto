@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // holding is tyto's own roost with the capture of each of the machines' trees taken from a sanitized capture of the roost
@@ -97,9 +98,9 @@ func TestCheckRoostSanitized(t *testing.T) {
 				t.Fatal(err)
 			}
 			launched(t, replay, "--replay", "x", "--roost", dir, "--platform", "stage", "--family", "plain", "--addr",
-				"127.0.0.1:0", "--admin-addr", "127.0.0.1:0")
+				testkit.Loopback(), "--admin-addr", testkit.Loopback())
 			if code, _, stderr := ranServe(t, "", "--roost", dir, "--platform", "stage", "--family", "plain", "--addr",
-				"127.0.0.1:0", "--admin-addr", "127.0.0.1:0"); code == 0 || !strings.Contains(stderr, "capture") {
+				testkit.Loopback(), "--admin-addr", testkit.Loopback()); code == 0 || !strings.Contains(stderr, "capture") {
 				t.Errorf("serving the tree alone exits %d (stderr %q), want it refused", code, stderr)
 			}
 		})
@@ -159,7 +160,7 @@ func TestInventoryDefect(t *testing.T) {
 		t.Fatalf("Resolve = %v", err)
 	}
 	a := controller.Account{UserName: "admin", Password: "inventory-test-password", RoleID: "Administrator"}
-	nodes, err := node.Bind(res, node.Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0",
+	nodes, err := node.Bind(res, node.Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
 		AdminToken: strings.Repeat("t", 32), Seed: []byte("inventory"), Accounts: []controller.Account{a}},
 		node.Replicas{Count: 1}, clock.NewDriven(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)))
 	if err != nil {

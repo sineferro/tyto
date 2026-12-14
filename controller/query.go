@@ -201,7 +201,8 @@ func expansion(q profile.Queries, typ string) profile.Expansion {
 // store changed it and changed whether it is no longer the body captured. An answer that serves its bytes is marked,
 // a $select only where it selects what a pin set; a refusal or a captured answer is not. A captured conditional
 // answer stands for the captured body, so a body changed gets none; a captured answer to a query is served as the
-// binding writes it, but for a body the pins or the store changed, which gets none.
+// binding writes it, ahead of any refusal the rules make of the query, but for a body the pins or the store changed,
+// which gets none.
 func (s *Sim) read(ctx context.Context, r *Request, res Resource, pinned []string, kept, changed bool,
 	snap machine.Instant) (Answer, bool) {
 	rd, plain := s.reads, answerOf(res)
@@ -216,17 +217,19 @@ func (s *Sim) read(ctx context.Context, r *Request, res Resource, pinned []strin
 			return plain, false
 		}
 	}
+	// The family's rules say what the BMC does with a query it was never seen answering, so an answer captured for this
+	// very query comes first, one the rules would refuse included.
+	if r.RawQuery != "" && !InSessions(r.Path, s.sessions) && !kept && len(pinned) == 0 {
+		if c, ok := rd.From.Asked(r.Path, r.RawQuery); ok {
+			return answerOf(s.rendered(r.Path, c, snap)), false
+		}
+	}
 	q, err := redfish.ParseQuery(r.RawQuery)
 	switch {
 	case err != nil:
 		return s.refuse(rd.Queries.Malformed.V, r, plain), false
 	case q.Unknown:
 		return s.refuse(rd.Queries.Unknown.V, r, plain), false
-	}
-	if r.RawQuery != "" && !InSessions(r.Path, s.sessions) && !kept && len(pinned) == 0 {
-		if c, ok := rd.From.Asked(r.Path, r.RawQuery); ok {
-			return answerOf(s.rendered(r.Path, c, snap)), false
-		}
 	}
 	if q.Only && (q.Expand != nil || q.Select != nil || q.Top != nil || q.Skip != nil) ||
 		q.Expand != nil && q.Select != nil {
@@ -356,7 +359,7 @@ func (s *Sim) derive(r *Request, res Resource, plain Answer, pinned []string, q 
 	body, applied, next := res.Body, windowed, -1 // next is where the next page starts, or -1 for none
 	if size := rules.PerPage[typ].V; windowed || size > 0 {
 		var changed bool
-		body, next, changed = s.window(r, res.Body, members, q, windowed, size)
+		body, next, changed = s.window(r, res.Body, members, q, windowed, size, snap)
 		applied = applied || changed
 	}
 	if q.Select != nil && rules.Select.V.Support == profile.Served {
@@ -541,10 +544,11 @@ func (s *Sim) rebuilt(typ string) bool {
 
 // window is body, a collection with members, with its Members cut to those $skip and $top take, counting the
 // members of the captured pages its nextLink leads to, when the profile serves them, and to the page size where
-// it pages the collection. It gives where the next page starts when the page size left members out, else -1, and
-// whether it changed the body or took a window. A skip past the end of a paged collection leaves its last member.
+// it pages the collection, those left out as of snap left out of them. It gives where the next page starts when the
+// page size left members out, else -1, and whether it changed the body or took a window. A skip past the end of a
+// paged collection leaves its last member.
 func (s *Sim) window(r *Request, body []byte, members []redfish.Entry, q redfish.Query, windowed bool,
-	page int) ([]byte, int, bool) {
+	page int, snap machine.Instant) ([]byte, int, bool) {
 	i := redfish.Index(members, "Members")
 	if i < 0 {
 		return body, -1, false
@@ -559,7 +563,18 @@ func (s *Sim) window(r *Request, body []byte, members []redfish.Entry, q redfish
 		items[k] = body[array.Start+sp.Start : array.Start+sp.End]
 	}
 	if l := redfish.Index(members, linkName); windowed && l >= 0 {
-		items = s.pages(r.Path, own(body, r.Path), body[members[l].Value.Start:members[l].Value.End], items)
+		// The link counts the members captured before it, those the binding left out of this page among them.
+		before := len(items)
+		if c, ok := s.src.Captured(r.Path); ok && s.binding != nil && s.binding.Drops {
+			before = len(memberItems(c.Body))
+		}
+		link := body[members[l].Value.Start:members[l].Value.End]
+		joined := s.pages(r.Path, own(body, r.Path), link, slices.Clip(items), before)
+		for _, it := range joined[len(items):] {
+			if s.unlisting(memberID(it), snap) == 0 {
+				items = append(items, it)
+			}
+		}
 	}
 	n := len(items)
 	skip, size := 0, n
@@ -601,9 +616,9 @@ func (s *Sim) window(r *Request, body []byte, members []redfish.Entry, q redfish
 }
 
 // pages are items followed by the members of each captured page link leads to in turn: a page of the collection at
-// own, captured at path with $skip alone, at the count of the members before it. They stop at the first link that
-// is not one, and within the bounds of an expansion.
-func (s *Sim) pages(path, own string, link []byte, items [][]byte) [][]byte {
+// own, captured at path with $skip alone, at the count of the members captured before it, before of them before the
+// first. They stop at the first link that is not one, and within the bounds of an expansion.
+func (s *Sim) pages(path, own string, link []byte, items [][]byte, before int) [][]byte {
 	if InSessions(path, s.sessions) {
 		return items
 	}
@@ -619,7 +634,7 @@ func (s *Sim) pages(path, own string, link []byte, items [][]byte) [][]byte {
 		target, raw, _ := strings.Cut(tok.String(), "?")
 		q, err := redfish.ParseQuery(raw)
 		if strings.TrimSuffix(target, "/") != strings.TrimSuffix(own, "/") || err != nil || q.Skip == nil ||
-			*q.Skip != len(items) || strings.Contains(raw, "&") {
+			*q.Skip != before || strings.Contains(raw, "&") {
 			break
 		}
 		res, ok := s.reads.From.Asked(path, raw)
@@ -640,6 +655,7 @@ func (s *Sim) pages(path, own string, link []byte, items [][]byte) [][]byte {
 			size += sp.End - sp.Start
 			items = append(items, array[sp.Start:sp.End])
 		}
+		before += len(spans)
 		if size > s.reads.Bounds.Bytes {
 			break
 		}
@@ -650,6 +666,23 @@ func (s *Sim) pages(path, own string, link []byte, items [][]byte) [][]byte {
 		link = res.Body[members[l].Value.Start:members[l].Value.End]
 	}
 	return items
+}
+
+// chain is the members of the collection captured at path, those of its first page and of each captured page its link
+// leads to in turn, and whether it was captured in more than one page.
+func (s *Sim) chain(path string) ([][]byte, bool) {
+	res, ok := s.src.Captured(path)
+	if !ok || res.Status/100 != 2 || s.reads == nil {
+		return nil, false
+	}
+	members, err := redfish.Members(res.Body)
+	l := redfish.Index(members, linkName)
+	if err != nil || l < 0 {
+		return nil, false
+	}
+	first := memberItems(res.Body)
+	all := s.pages(path, own(res.Body, path), res.Body[members[l].Value.Start:members[l].Value.End], first, len(first))
+	return all, len(all) > len(first)
 }
 
 // own is the path a collection names itself by, which its next-page link starts with.
