@@ -407,6 +407,14 @@ end the state, and `surface-set` on a controller whose own image is dark is a 40
 the service restarted meanwhile. A shutdown, a reset or a move to another level never waits on a held request. `status`
 lists each surface with its state, when it began, when it ends of itself and what began it.
 
+The service holds its sessions in memory and saves them as it exits cleanly. So a crash, however it came, ends every
+Redfish session, and a login then under way opens none. So does a restart that ends a hang, set over `stuck` or at the end
+of its `for`, since a hung process is killed and saves nothing; `up` set over `stuck` lets the same process go on, with
+its sessions. `restarting` set on a service that is not stuck is a clean restart and keeps them, idling on the node clock
+meanwhile. A reset of the controller ends them too, unless its set has the `reset-keeps-sessions` capability, which names
+[the reboots that end them all the same](../reference/capabilities.md#reset-keeps-sessions). Accounts, settings and event
+subscriptions outlast a crash of the service.
+
 A stale service answers every read, a `HEAD` and a query included, from a copy of what its controller and the
 controllers it relays held when it went stale, and shows nothing the machine did since: not the power, a reading, a
 replaced part, the metric report entries, nor an answer a relayed controller would give. A relayed controller that
@@ -440,8 +448,8 @@ counts as an answer and is logged as one; a controller booting meanwhile answers
 service notices, on Linux only, a client it holds that leaves, and the connection stops counting; elsewhere give a silent
 step reached by `connections` a `for`. The last state is drawn
 from the seed of the node's life, so a restart after a panic or a move to another level draws afresh: self-recovery,
-where the service restarts at once, the request that reached it dropped and its connections reset, and the controller
-restarts with it, its sessions ending, and answers once it has booted; or stuck, where its Redfish service answers
+where the service restarts at once, the request that reached it dropped, its connections reset and its sessions ended, and
+the controller restarts with it and answers once it has booted; or stuck, where its Redfish service answers
 nothing until an act the ladder names ends it: a manager reset through the service, while the service still answers, a
 reset of the controller, or an AC cycle. Any reset of the controller before the restart is made stands for it, and a `surface-set` before it cancels it. A stuck
 state scoped to the surface also ends with a reset of the controller, while one scoped to the controller does not. A

@@ -778,12 +778,13 @@ delays, and "delay" with delays}), the controllers' reset, factory-default, lock
 (POST /admin/v1/controller/...), and GET /admin/v1/snapshot
 and POST /admin/v1/restore of the machine and each controller's durable state, which drops every pin. A reset of a
 controller, by the operator or by the BMC's own Manager.Reset, takes it down for its boot: the BMC then drops every
-connection unanswered, sessions ended, and the relayed controller answers through the BMC's not-ready form. The
-controllers' power is the machine's: while its AC is lost every controller is dark, the BMC dropping every connection
-unanswered, writes included, and their sessions end with it; when the AC comes back each boots as after its reset. An
-AC cycle is a loss and a return at once: the controllers lose their sessions and boot. A restore of a snapshot taken
-without AC leaves them dark, and one taken with it finds them up. A panic in the relayed controller takes it alone
-down, listed among the failures, until the operator resets it. A model is not served with --replay-writes=pin.
+connection unanswered, sessions ended unless its set has reset-keeps-sessions, and the relayed controller answers
+through the BMC's not-ready form. The controllers' power is the machine's: while its AC is lost every controller is
+dark, the BMC dropping every connection unanswered, writes included, and their sessions end with it; when the AC comes
+back each boots as after its reset. An AC cycle is a loss and a return at once: the controllers lose their sessions
+and boot. A restore of a snapshot taken without AC leaves them dark, and one taken with it finds them up. A panic in
+the relayed controller takes it alone down, listed among the failures, until the operator resets it. A model is not
+served with --replay-writes=pin.
 
 --scenario names a scenario of the --roost and serves a node at its start: the machine it applies to (--machine names it,
 and may be left out when there is one), on the bundle the scenario gives it, with the machine's own capture. The

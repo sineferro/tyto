@@ -47,7 +47,10 @@ type Request struct {
 	// Stale gives what a stale surface froze, or nil while it is not stale: a read answers on it in place of the machine.
 	// It is asked as the read takes its view, after any wait, and set for reads alone: a write is judged on the machine
 	// as it stands.
-	Stale  func() *Frozen
+	Stale func() *Frozen
+	// Lost is how many times the surface had lost the sessions it held as it handed the request over, as EndSessions
+	// counts them; 0 for a surface that never does.
+	Lost   int
 	frozen *Frozen // what Stale gave as the read last took its view
 }
 

@@ -68,13 +68,16 @@ type Cause struct {
 // Status is a surface's state at the instant it is read. Until is when the state ends of itself, and zero where only an
 // act or a reset will end it; Cause is zero while the surface is up. Restarts counts the times the surface entered
 // crashed or restarting, each state of a chain the clock passed through included, so that what a process held when it
-// read one count is gone where it reads another. Step is the ladder's step a slow, refusing or silent surface is on.
+// read one count is gone where it reads another. Lost counts the times the process ended without saving what it held in
+// memory: each crash, and each restart or reboot that killed it as it hung. Step is the ladder's step a slow, refusing
+// or silent surface is on.
 type Status struct {
 	State    State
 	Since    time.Time
 	Until    time.Time
 	Cause    Cause
 	Restarts int
+	Lost     int
 	Step     *platform.LadderStep
 }
 
@@ -101,6 +104,9 @@ type Surface struct {
 	windows  []window // one per trigger, counting requests; used only by a trigger of that kind
 	copy     any
 	restarts int
+	lost     int
+	told     int         // the losses onLoss was last told of, and has returned from
+	onLoss   func(n int) // set before the surface is used; nil for none
 	changed  chan struct{}
 	load     *ladder // nil where the surface climbs none
 }
@@ -119,16 +125,35 @@ func New(clk clock.Clock, cfg platform.Surface, freeze func() any, ld *Ladder) *
 	return s
 }
 
+// OnLoss has fn told the count, n, of each loss that Status.Lost counts, before any method that meets a state after the
+// loss returns. fn runs with the surface unlocked, on the goroutine that made or met the loss and, where two do at once,
+// on both, so it must take a count it was told, or one below it, as nothing new. It must not call the surface. OnLoss
+// is called before the surface is used.
+func (s *Surface) OnLoss(fn func(n int)) { s.onLoss = fn }
+
+// release unlocks the surface, and returns once the losses until then are told.
+func (s *Surface) release() {
+	lost, told := s.lost, s.told
+	s.mu.Unlock()
+	if lost == told || s.onLoss == nil {
+		return
+	}
+	s.onLoss(lost)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.told = lost
+}
+
 // Status is the surface's state now.
 func (s *Surface) Status() Status {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.release()
 	s.settle(s.clk.Now())
 	return s.status()
 }
 
 func (s *Surface) status() Status {
-	st := Status{State: s.chain[0].state, Since: s.chain[0].at, Restarts: s.restarts}
+	st := Status{State: s.chain[0].state, Since: s.chain[0].at, Restarts: s.restarts, Lost: s.lost}
 	if len(s.chain) > 1 {
 		st.Until = s.chain[1].at
 	}
@@ -168,7 +193,7 @@ func (s *Surface) Changed() <-chan struct{} {
 // Copy is the copy taken when the surface went stale, while it is stale.
 func (s *Surface) Copy() (any, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.release()
 	s.settle(s.clk.Now())
 	return s.copy, s.chain[0].state == Stale
 }
@@ -186,7 +211,7 @@ func (s *Surface) Set(state State, end time.Duration) error {
 		return ErrSet
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.release()
 	now := s.clk.Now()
 	s.settle(now)
 	s.unload()
@@ -194,15 +219,30 @@ func (s *Surface) Set(state State, end time.Duration) error {
 	return nil
 }
 
-// Reset ends any state at once and counts the triggers and the load afresh, as a controller that boots anew does.
-func (s *Surface) Reset() { s.Rebooted(Recovered) }
+// Reset ends any state at once and counts the triggers and the load afresh, as a restored controller does. No process
+// ends, so a stuck one loses nothing.
+func (s *Surface) Reset() {
+	s.mu.Lock()
+	defer s.release()
+	s.reset(Recovered)
+}
 
 // Rebooted ends the states the controller's reboot by act ends, and counts the triggers afresh: every state an act or a
 // trigger set, and those the load reached where its ladder names act among its clearing acts, or act is Recovered. A
 // reset of the controller also ends a stuck last state scoped to the surface, which other surfaces leave to take it.
+// Whatever it ends, it kills a stuck process.
 func (s *Surface) Rebooted(act string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.release()
+	s.settle(s.clk.Now())
+	if s.chain[0].state == Stuck {
+		s.lost++
+	}
+	s.reset(act)
+}
+
+// reset is the end of the states that a reboot by act ends. The surface is locked.
+func (s *Surface) reset(act string) {
 	now := s.clk.Now()
 	s.settle(now)
 	clears := s.load == nil || act == Recovered || s.load.of.Clearing(act)
@@ -221,7 +261,7 @@ func (s *Surface) Rebooted(act string) {
 // one whose process has died since was never read by this one, however soon the surface came up again.
 func (s *Surface) Request(restarts int) Status {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.release()
 	now := s.clk.Now()
 	s.settle(now)
 	if s.chain[0].state != Up || s.restarts != restarts {
@@ -241,7 +281,7 @@ func (s *Surface) Request(restarts int) Status {
 // Only an up surface counts.
 func (s *Surface) Connected(open int) State {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.release()
 	now := s.clk.Now()
 	s.settle(now)
 	if s.load != nil {
@@ -266,7 +306,7 @@ func (s *Surface) Closed(open int) {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.release()
 	now := s.clk.Now()
 	s.settle(now)
 	s.load.open = open
@@ -280,7 +320,7 @@ func (s *Surface) Answered(served bool) {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.release()
 	now := s.clk.Now()
 	s.settle(now)
 	if s.chain[0].state != Up {
@@ -306,7 +346,7 @@ func (s *Surface) settle(now time.Time) {
 	was := s.chain[0].state
 	for len(s.chain) > 1 && !s.chain[1].at.After(now) {
 		s.chain = s.chain[1:]
-		s.count()
+		s.count(was)
 	}
 	if s.chain[0].state != was {
 		s.entered(was)
@@ -345,7 +385,7 @@ func (s *Surface) begin(now time.Time, state State, end time.Duration, cause Cau
 		chain = append(chain, phase{now.Add(end), Restarting}, phase{now.Add(end + s.restart), Up})
 	}
 	s.chain, s.cause = chain, cause
-	s.count()
+	s.count(was)
 	for _, p := range chain[1:] {
 		if d := p.at.Sub(now); d > 0 { // a timer already due would run wake here, with the surface locked
 			s.timers = append(s.timers, s.clk.AfterFunc(d, s.wake))
@@ -377,14 +417,20 @@ func (s *Surface) moved() {
 	s.changed = make(chan struct{})
 }
 
-// count raises the restarts where the surface has just entered a state its process does not survive, whose connections
-// go with it. The surface is locked.
-func (s *Surface) count() {
-	if st := s.chain[0].state; st == Crashed || st == Restarting {
-		s.restarts++
-		if s.load != nil {
-			s.load.open = 0
-		}
+// count raises the restarts where the surface has just entered, going on from was, a state its process does not survive, whose
+// connections go with it, and the losses where that process did not end cleanly: it crashed, hung until it was killed,
+// or went down with a controller its load had hung. The surface is locked.
+func (s *Surface) count(was State) {
+	st := s.chain[0].state
+	if st != Crashed && st != Restarting {
+		return
+	}
+	s.restarts++
+	if st == Crashed || was == Stuck || s.cause.By == ByLoad {
+		s.lost++
+	}
+	if s.load != nil {
+		s.load.open = 0
 	}
 }
 
@@ -405,7 +451,7 @@ func (s *Surface) Stop() {
 // wake is what a timer runs when a state of the chain is due.
 func (s *Surface) wake() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.release()
 	s.settle(s.clk.Now())
 }
 

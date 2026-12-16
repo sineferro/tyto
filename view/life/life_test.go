@@ -47,11 +47,11 @@ func closed(ch <-chan struct{}) bool {
 	}
 }
 
-// wantStatus fails unless s reads want, its restarts aside: TestRestarts pins those.
+// wantStatus fails unless s reads want, its restarts and losses aside: TestRestarts and TestLosses pin those.
 func wantStatus(t *testing.T, s *life.Surface, want life.Status) {
 	t.Helper()
 	got := s.Status()
-	got.Restarts = 0
+	got.Restarts, got.Lost = 0, 0
 	if got != want {
 		t.Errorf("status %+v, want %+v", got, want)
 	}
@@ -677,6 +677,168 @@ func TestRestarts(t *testing.T) {
 		if got := s.Status().Restarts; got != 1 {
 			t.Errorf("restarts %d after a trigger crashed the surface, want 1", got)
 		}
+	})
+}
+
+// A process that ends cleanly saves what it held in memory; one that crashes, or that is killed as it hangs, loses it.
+func TestLosses(t *testing.T) {
+	type act func(s *life.Surface, clk *clock.Driven)
+	sets := func(states ...life.State) act {
+		return func(s *life.Surface, _ *clock.Driven) {
+			for _, st := range states {
+				set(s, st, 0)
+			}
+		}
+	}
+	crossed := func(state life.State) act {
+		return func(s *life.Surface, clk *clock.Driven) {
+			set(s, state, time.Minute)
+			clk.Advance(time.Minute + restart)
+		}
+	}
+	for name, c := range map[string]struct {
+		act  act
+		want int
+	}{
+		"a clean restart": {func(s *life.Surface, clk *clock.Driven) {
+			set(s, life.Restarting, 0)
+			clk.Advance(restart)
+		}, 0},
+		"a clean restart set again":    {sets(life.Restarting, life.Restarting), 0},
+		"a restart of a stale surface": {sets(life.Stale, life.Restarting), 0},
+		"a stale end":                  {crossed(life.Stale), 0},
+		"stuck, then up":               {sets(life.Stuck, life.Up), 0},
+		"stuck, then a restart":        {sets(life.Stuck, life.Restarting), 1},
+		"a stuck end":                  {crossed(life.Stuck), 1},
+		"a crash":                      {sets(life.Crashed), 1},
+		"a crash for a while":          {crossed(life.Crashed), 1},
+		"a reboot of an up one":        {func(s *life.Surface, _ *clock.Driven) { s.Rebooted(platform.ClearController) }, 0},
+		"a reboot of a stuck one": {func(s *life.Surface, _ *clock.Driven) {
+			set(s, life.Stuck, 0)
+			s.Rebooted(platform.ClearController)
+		}, 1},
+		"a reboot past the end of a hang, its timer late": {func(s *life.Surface, clk *clock.Driven) {
+			set(s, life.Stuck, time.Minute)
+			s.Stop()
+			clk.Advance(time.Hour)
+			s.Rebooted(platform.ClearController)
+		}, 1},
+		"a restore over a stuck one": {func(s *life.Surface, _ *clock.Driven) { set(s, life.Stuck, 0); s.Reset() }, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, clk, _ := surface()
+			c.act(s, clk)
+			if got := s.Status().Lost; got != c.want {
+				t.Errorf("lost %d times, want %d", got, c.want)
+			}
+		})
+	}
+	for state, want := range map[string]int{"crashed": 1, "restarting": 0} {
+		t.Run("a trigger to "+state, func(t *testing.T) {
+			s, _, _ := surface(connections(1, state, nil))
+			s.Connected(2)
+			if got := s.Status().Lost; got != want {
+				t.Errorf("lost %d times, want %d", got, want)
+			}
+		})
+	}
+	for name, c := range map[string]struct {
+		act  func(s *life.Surface)
+		want int
+	}{
+		"a load that the controller recovers from": {func(s *life.Surface) { s.Connected(2) }, 1},
+		"a restart under a load":                   {func(s *life.Surface) { s.Connected(1); set(s, life.Restarting, 0) }, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _, _ := laddered(lastAt(1, 1), "s")
+			c.act(s)
+			if got := s.Status().Lost; got != c.want {
+				t.Errorf("lost %d times, want %d", got, c.want)
+			}
+		})
+	}
+	t.Run("a reboot that leaves the surface stuck by its load", func(t *testing.T) {
+		of := lastAt(0, 0)
+		of.Scope, of.Clears = platform.ScopeController, []string{platform.ClearAC}
+		s, _, _ := laddered(of, "s")
+		if st := s.Connected(1); st != life.Stuck {
+			t.Fatalf("the load reached %s, want stuck", st)
+		}
+		s.Rebooted(platform.ClearController)
+		if st := s.Status(); st.State != life.Stuck || st.Lost != 1 {
+			t.Errorf("status %+v, want it stuck and one loss", st)
+		}
+	})
+}
+
+// What a surface lost is told with the surface free, and before anyone reads a state past the loss.
+func TestLossTold(t *testing.T) {
+	t.Run("once, as the crash begins, though one advance crosses the restart too", func(t *testing.T) {
+		s, clk, _ := surface()
+		told := map[int]time.Duration{}
+		s.OnLoss(func(n int) {
+			if _, again := told[n]; again {
+				t.Errorf("loss %d told again", n)
+			}
+			told[n] = clk.Now().Sub(epoch)
+		})
+		set(s, life.Stuck, time.Minute)
+		if len(told) != 0 {
+			t.Fatalf("told %v of a stuck surface, want nothing yet", told)
+		}
+		clk.Advance(time.Hour)
+		s.Status()
+		if at, ok := told[1]; !ok || len(told) != 1 || at != time.Minute {
+			t.Errorf("told %v, want the one loss as the hang ended", told)
+		}
+	})
+	t.Run("by whoever reads first, where no timer has run", func(t *testing.T) {
+		for name, read := range map[string]func(*life.Surface){
+			"Status":    func(s *life.Surface) { s.Status() },
+			"Request":   func(s *life.Surface) { s.Request(1) },
+			"Connected": func(s *life.Surface) { s.Connected(1) },
+			"Closed":    func(s *life.Surface) { s.Closed(0) },
+			"Answered":  func(s *life.Surface) { s.Answered(true) },
+			"Copy":      func(s *life.Surface) { s.Copy() },
+		} {
+			s, clk, _ := laddered(lastAt(8, 0), "s")
+			told := 0
+			s.OnLoss(func(n int) { told = n })
+			set(s, life.Stuck, time.Minute)
+			s.Stop()
+			clk.Advance(time.Hour)
+			if read(s); told != 1 {
+				t.Errorf("%s returned with %d losses told, want one", name, told)
+			}
+		}
+	})
+	t.Run("again by a reader that comes while the first is still telling", func(t *testing.T) {
+		s, _, _ := surface()
+		entered, leave := make(chan struct{}), make(chan struct{})
+		var mu sync.Mutex
+		told := 0
+		s.OnLoss(func(int) {
+			mu.Lock()
+			told++
+			first := told == 1
+			mu.Unlock()
+			if first {
+				close(entered)
+				<-leave
+			}
+		})
+		done := make(chan struct{})
+		go func() { defer close(done); set(s, life.Crashed, 0) }()
+		select {
+		case <-entered:
+		case <-done:
+			t.Fatal("the crash was told to no one")
+		}
+		if st := s.Status().State; st != life.Crashed || told != 2 {
+			t.Errorf("read %s with the loss told %d times, want crashed and told by the reader too", st, told)
+		}
+		close(leave)
+		<-done
 	})
 }
 

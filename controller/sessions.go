@@ -93,6 +93,7 @@ type table struct {
 	made     uint64
 	live     []*session // in the order they were made
 	byKey    map[[32]byte]*session
+	lost     int // the most EndSessions was given
 	log      []*logged
 	logBytes int
 	dropped  int    // entries the log gave way to newer ones
@@ -450,6 +451,11 @@ func (t *table) create(body []byte, now time.Time) (*session, string, *Answer) {
 	return s, token, nil
 }
 
+// clear ends every session. It requires t.mu held.
+func (t *table) clear() {
+	t.live, t.byKey = nil, map[[32]byte]*session{}
+}
+
 func (t *table) find(id string) *session {
 	i := slices.IndexFunc(t.live, func(s *session) bool { return s.id == id })
 	if i < 0 {
@@ -461,6 +467,20 @@ func (t *table) find(id string) *session {
 func (t *table) remove(s *session) {
 	t.live = slices.DeleteFunc(t.live, func(x *session) bool { return x == s })
 	delete(t.byKey, s.key)
+}
+
+// EndSessions ends every session, as the process that held them has lost what it held lost times in all. A count it was
+// given before, or one below it, ends nothing, and a login its process read before the last loss opens no session.
+func (s *Sim) EndSessions(lost int) {
+	if s.t == nil {
+		return
+	}
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	if lost > s.t.lost {
+		s.t.lost = lost
+		s.t.clear()
+	}
 }
 
 // SessionCollection is the session collection the capture src holds: the one its root names, as
@@ -658,6 +678,9 @@ func (s *Sim) serveSessions(r *Request, c credentials) (Answer, bool, principal)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if r.Method == http.MethodPost && s.collection(r.Path) {
+		if r.Lost < t.lost {
+			return Answer{Unanswered: true}, true, principal{}
+		}
 		now := t.now()
 		made, token, refused := t.create(r.Body, now)
 		if refused != nil {

@@ -520,6 +520,10 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 			Value: at + " " + string(declared[at]), From: "capture"})
 	}
 	l.surface = surfaceOf(mo, clk, mo.freeze(clk, reps), l.ladder(mo.ladder(answerer.BMC), cfg.Seed, answerer.BMC))
+	if l.surface != nil {
+		// The service holds the sessions in memory, so they go with a process that does not exit cleanly.
+		l.surface.OnLoss(func(lost int) { l.ctl.EndSessions(lost) })
+	}
 	if l.ipmi, err = n.ipmiOf(l, mo, p.IPMI, cfg.Seed, clk); err != nil {
 		return nil, https.Limits{}, v, err
 	}

@@ -402,6 +402,19 @@ func TestPasswordKeepsSessions(t *testing.T) {
 	}
 }
 
+// A clean reset keeps the sessions only where the set names the capability for it.
+func TestResetKeepsSessions(t *testing.T) {
+	caps := full()
+	caps.ResetKeepsSessions = &platform.ResetKeepsSessions{}
+	if w := built(t, over(capture()), caps).Writes(controller.Writes{}); !w.ResetKeepsSessions || w.KeepSessions {
+		t.Errorf("a set naming reset-keeps-sessions writes %v for a reset and %v for a password, want it alone",
+			w.ResetKeepsSessions, w.KeepSessions)
+	}
+	if w := built(t, over(capture()), full()).Writes(controller.Writes{}); w.ResetKeepsSessions {
+		t.Error("a set not naming reset-keeps-sessions keeps the sessions across a reset")
+	}
+}
+
 // The boot override takes the enablements and modes its parameters list, or the defaults; a next boot one of the boot
 // options or null; and the boot order a permutation of them. An order written alone is the order's act; with the
 // override it travels in the override's act.

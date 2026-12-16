@@ -123,6 +123,9 @@ type Writes struct {
 	// KeepSessions leaves an account's sessions in place when its password changes; without it a change ends them,
 	// as deleting the account does.
 	KeepSessions bool
+	// ResetKeepsSessions leaves the sessions in place across a reset of the controller, by its manager's action or the
+	// operator's; without it a reset ends them, as every other reboot does with it too.
+	ResetKeepsSessions bool
 	// Logs are the logs the controller grows, and Events the event service that sends what they append; nil for none.
 	Logs   []EventLog
 	Events *Events

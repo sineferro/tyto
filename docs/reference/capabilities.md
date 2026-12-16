@@ -37,6 +37,8 @@ Parameters take these forms:
   it.
 - `password-keeps-sessions`: leaves an account's sessions in place when its password changes, for a machine
   characterised that way; without it a change ends them.
+- `reset-keeps-sessions`: leaves the Redfish sessions in place across a reset of the exposing controller, for a machine
+  characterised that way, whose service saves them as it exits cleanly; without it a reset ends them.
 - `desync`: makes the controller report state out of step with the machine's, for the effects it names.
 - `surface-life`: gives each surface of the exposing controller a life of its own.
 - `load`: gives the controller a load ladder, which its load climbs and falls.
@@ -182,6 +184,17 @@ that way; without it a change ends them.
 
 It takes no parameters: write it `{}`.
 
+## `reset-keeps-sessions`
+
+`reset-keeps-sessions` leaves the Redfish sessions in place across a reset of the exposing controller, for a machine
+characterised that way, whose service saves them as it exits cleanly; without it a reset ends them. It holds for the
+operator's reset and the manager's graceful restart. A forced restart, a loss of AC, a factory default, the boot of a
+controller whose own image was dark until its part was replaced, a restart of one that its load had hung and a reset
+that finds the service stuck are no clean exit, and end them all the same, as do a move to another level and the node's
+own restart after a panic. No reset keeps an IPMI session.
+
+It takes no parameters: write it `{}`.
+
 ## `desync`
 
 `desync` makes the controller report state out of step with the machine's, for the effects it names.
@@ -229,10 +242,11 @@ A surface is up, stuck, crashed, restarting or stale. A stuck surface takes no c
 or restarting one refuses connections on Linux and elsewhere takes them and resets them (over IPMI it refuses on Linux
 where the kernel lets it, and else drops what comes), and a stale one answers from a copy of its controller's state
 taken as it went stale. A crashed surface restarts after `restart`, and a state with a `for` ends when it is over; with
-none it holds until the operator ends it or the controller resets. A trigger is tried only while the surface is up and
-counts afresh when its state ends. The first trigger that fires wins. A `connections` count must be below the connection
-cap of the controller's family. Only the exposing controller has a surface. The set names `redfish`, `ipmi` or both:
-`ipmi` only where it serves IPMI over LAN, with no triggers and no stale state yet.
+none it holds until the operator ends it or the controller resets. A crash ends every Redfish session, and so does a
+restart of a stuck surface, which is killed; a clean restart, `restarting` by itself, keeps them. A trigger is tried
+only while the surface is up and counts afresh when its state ends. The first trigger that fires wins. A `connections`
+count must be below the connection cap of the controller's family. Only the exposing controller has a surface. The set
+names `redfish`, `ipmi` or both: `ipmi` only where it serves IPMI over LAN, with no triggers and no stale state yet.
 
 <!-- keys platform.SurfaceLife -->
 

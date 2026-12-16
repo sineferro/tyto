@@ -1,0 +1,18 @@
+# A session outlives a reset of a controller that saves its sessions as it exits cleanly, and not a loss of its AC.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset-keeps-sessions]
+roles: [system]
+with: {controller: bmc, computer: host}
+machines:
+  integrity: {start: {bundle: b1}}
+steps:
+  - {client: {name: redfishtool, auth: basic, args: [SessionService, login],
+       save: [{name: token, at: /X-Auth-Token}]}}
+  - operator: {act: controller-reset, body: {controller: "{controller}"}}
+  - operator: {act: clock-advance, body: {by: 1m}}
+  - {client: {name: redfishtool, auth: token, token: "{$token}", args: [Systems, -L, "{system}"], expect: {exit: 0}}}
+  - operator: {act: machine-ac-cycle, body: {computer: "{computer}"}}
+  - operator: {act: clock-advance, body: {by: 1m}}
+  - {client: {name: redfishtool, auth: token, token: "{$token}", args: [Systems, -L, "{system}"], expect: {exit: nonzero,
+         status: 401}}}

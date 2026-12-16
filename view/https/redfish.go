@@ -608,7 +608,9 @@ func respond(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader
 	if lv.sf != nil {
 		// Counted and judged in one step: the sweep may not yet have reset the connection of a process that died, and
 		// the process up now, which never read its request, must not count it.
-		if err := lv.heldAt(ctx, raw, conn, br, lv.sf.Request(lv.gen), st != nil, true); err != nil {
+		met := lv.sf.Request(lv.gen)
+		r.Lost = met.Lost // before any hold, under which a reset of the controller may kill the process that read it
+		if err := lv.heldAt(ctx, raw, conn, br, met, st != nil, true); err != nil {
 			return err
 		}
 	}
@@ -625,6 +627,9 @@ func respond(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader
 	}
 	if err := lv.slowed(ctx, raw, conn, br, waits, st != nil); err != nil {
 		return err
+	}
+	if lv.sf != nil && lv.gone(lv.sf.Status()) {
+		return reset(raw)
 	}
 	switch req.Method {
 	case http.MethodPatch, http.MethodPut, http.MethodPost, http.MethodDelete:

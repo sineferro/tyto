@@ -57,6 +57,7 @@ type platform.Capabilities
   password-keeps-sessions *platform.PasswordKeepsSessions
   post-code *platform.PostCode
   reset *platform.Reset
+  reset-keeps-sessions *platform.ResetKeepsSessions
   staged-settings *platform.StagedSettings
   stored-settings *platform.StoredSettings
   surface-life *platform.SurfaceLife
@@ -337,6 +338,8 @@ type platform.PowerSource
 
 type platform.Reset
   acts map[string]platform.ResetAct
+
+type platform.ResetKeepsSessions
 
 type platform.Signal
   from string

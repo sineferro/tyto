@@ -34,14 +34,14 @@ func (s *Sim) StopReports(stop bool) error {
 // Reset is the controller's own reset. It must not be called from within a request, which resets by reboot.
 func (s *Sim) Reset() {
 	defer s.operate()()
-	s.reboot(false, ByControllerReset)
+	s.reboot(false, true, ByControllerReset)
 }
 
 // Recover is the restart of a controller that recovered from its load by itself: a reset in all but the act it is by.
 // It must not be called from within a request.
 func (s *Sim) Recover() {
 	defer s.operate()()
-	s.reboot(false, ByRecovery)
+	s.reboot(false, false, ByRecovery)
 }
 
 // FactoryDefault is a reset that also clears the lockdown and empties the configuration store. The unmodelled
@@ -49,7 +49,7 @@ func (s *Sim) Recover() {
 // which resets by reboot.
 func (s *Sim) FactoryDefault() {
 	defer s.operate()()
-	s.reboot(true, ByControllerReset)
+	s.reboot(true, false, ByControllerReset)
 }
 
 // Hold takes the controller down, answering nothing, once each write under way has ended; a write still waiting its
@@ -65,7 +65,7 @@ func (s *Sim) Hold() func(by string) {
 	return func(by string) {
 		defer give()
 		if by != "" {
-			s.reboot(false, by)
+			s.reboot(false, false, by)
 		}
 		s.wmu.Lock()
 		s.holding = false
@@ -117,14 +117,16 @@ func (s *Sim) Continue(from *Sim) {
 	s.downUntil = until
 }
 
-// reboot drops the sessions and boots the controller, by the act by; from its factory defaults where factory is set.
-func (s *Sim) reboot(factory bool, by string) {
+// reboot boots the controller, by the act by; from its factory defaults where factory is set. Its sessions end, but for
+// those of a platform that keeps them across a reset, where the reset is clean: one its service exits by itself for.
+func (s *Sim) reboot(factory, clean bool, by string) {
 	s.lose()
 	if s.t != nil {
-		s.t.mu.Lock()
-		s.t.live = nil
-		s.t.byKey = map[[32]byte]*session{}
-		s.t.mu.Unlock()
+		if !clean || s.w == nil || !s.w.ResetKeepsSessions {
+			s.t.mu.Lock()
+			s.t.clear()
+			s.t.mu.Unlock()
+		}
 		if factory {
 			s.factoryAccounts()
 		}
@@ -212,9 +214,10 @@ func (s *Sim) reset(r *Request, sys string, snap machine.Instant) Answer {
 // managerResets are the manager reset types that restart a controller.
 var managerResets = []string{"GracefulRestart", "ForceRestart"}
 
-// managerReset is the controller's reset of itself by its manager's action: answered, then the controller is down
-// for its boot, answering nothing, its sessions gone. A type the manager does not advertise is refused as not in its
-// list, and an advertised type that is no restart as unsupported and listed.
+// managerReset is the controller's reset of itself by its manager's action: answered, then the controller is down for
+// its boot, answering nothing, its sessions gone unless the platform keeps them and the restart is not forced. A type
+// the manager does not advertise is refused as not in its list, and an advertised type that is no restart as
+// unsupported and listed.
 func (s *Sim) managerReset(r *Request, now time.Time) Answer {
 	f := s.w.Forms
 	rt, refused := s.resetType(r, s.w.Manager, "Manager.Reset", managerResets, now)
@@ -226,7 +229,7 @@ func (s *Sim) managerReset(r *Request, now time.Time) Answer {
 		return s.reply(f.Unsupported.V, now, "", "Manager.Reset")
 	}
 	a := s.reply(f.Done.V, now, "")
-	s.reboot(false, ByManagerReset)
+	s.reboot(false, rt != "ForceRestart", ByManagerReset)
 	return a
 }
 

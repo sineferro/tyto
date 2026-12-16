@@ -166,12 +166,14 @@ the state ends of itself after a `for`:
 $ curl -s -H "$AUTH" -d '{"controller": "bmc", "surface": "redfish", "state": "crashed", "for": "1m"}' $O/surface/set
 ```
 
-A crashed service refuses connections until its `for` and then its `restart` are over; a stuck one takes
-the connection and answers nothing, so set a timeout on the tool. A stale one answers from a copy of what it held when
-it went stale. The set's own `triggers` do the same unasked: the test roost's `surface` machine hangs the service for a
-minute when a client makes more than forty requests in a second. `GET status` lists each surface's state and what
-began it. A scenario names `needs: [surface-life]`; `surface-crash.yaml` and `surface-load.yaml` of the test roost are
-worked examples. The capability's rules are in [capabilities.md](../reference/capabilities.md#surface-life).
+A crashed service refuses connections until its `for` and then its `restart` are over, and has ended every session, so
+the tool must log in again: a token from before answers 401. The state `restarting` is a clean restart, which keeps the
+sessions. A stuck one takes the connection and answers nothing, so set a timeout on the tool. A stale one answers from a
+copy of what it held when it went stale. The set's own `triggers` do the same unasked: the test roost's `surface` machine
+hangs the service for a minute when a client makes more than forty requests in a second. `GET status` lists each
+surface's state and what began it. A scenario names `needs: [surface-life]`; `surface-crash.yaml` and
+`surface-load.yaml` of the test roost are worked examples. The capability's rules are in
+[capabilities.md](../reference/capabilities.md#surface-life).
 
 A controller whose set has the `load` capability climbs a ladder as the tool presses it: slower answers, then refusals
 at 503, or 429 with `Retry-After`, then connections taken and left silent, then a last state that recovers by itself or

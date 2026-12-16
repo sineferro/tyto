@@ -5,12 +5,15 @@
 package node
 
 import (
+	"context"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/testkit"
 	surf "github.com/sineferro/tyto/view/life"
@@ -108,6 +111,50 @@ func TestSurfaceStuckGate(t *testing.T) {
 		wantReset(t, <-hs, "the handshake of a connection handed over before the restart")
 		testkit.Must(t, <-startedTLS(t, r.n))
 	})
+}
+
+// The sessions are gone by the time the crash returns, with no request to meet it.
+func TestSurfaceLossAtOnce(t *testing.T) {
+	cfg := surfaceRig(t, plainLife)
+	cfg.Accounts = append(cfg.Accounts, nodeAdmin)
+	r := modelServed(t, cfg)
+	ctl, s := r.n.Sim(), r.n.surfaceNow()
+	for range 20 { // since an end that another goroutine makes may come in time once
+		loginToken(t, r.n)
+		if got := ctl.Sessions(); got != 1 {
+			t.Fatalf("%d sessions after a login, want one", got)
+		}
+		err := s.Set(surf.Crashed, 0)
+		got := ctl.Sessions()
+		testkit.Must(t, err)
+		if got != 0 {
+			t.Fatalf("%d sessions as the crash returns, want none", got)
+		}
+		wantSet(t, r.n, "up", "")
+	}
+}
+
+// A login that was under way as its process crashed leaves no session that nobody has the token of.
+func TestSurfaceLoginCrossed(t *testing.T) {
+	r := modelServed(t, surfaceRig(t, plainLife))
+	var once sync.Once
+	faulting(t, func(node int, unit string) {
+		if node == 1 && unit == "redfish" {
+			once.Do(func() {
+				s := r.n.surfaceNow()
+				testkit.Must(t, s.Set(surf.Crashed, 0))
+				testkit.Must(t, s.Set(surf.Up, 0))
+			})
+		}
+	})
+	login := r.request("POST", nodetest.SessionsAt, nil, nodetest.LoginJSON(r.account))
+	resp, _, err := r.client.Do(context.Background(), login, func(*wire.Response, io.Reader) error { return nil })
+	if err == nil {
+		t.Errorf("the login = %d, want its connection reset with its process", resp.Status)
+	}
+	if got := r.n.Sim().Sessions(); got != 0 {
+		t.Errorf("%d sessions after the crash, want none", got)
+	}
 }
 
 // A restore ends the surface's state within the exclusion it takes the state in, the one an operator's surface set

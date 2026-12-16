@@ -179,7 +179,7 @@ func TestIPMISurface(t *testing.T) {
 		l.works("while Redfish is crashed", s)
 		wantSet(t, r.n, "up", "")
 		l.works("after the crash", s)
-		reads(t, "after the crash", r.n, token, 200) // which holds its sessions in its controller
+		reads(t, "after the crash", r.n, token, 401)
 	})
 	t.Run("a reset of the controller ends the sessions of both, and a restore the IPMI ones", func(t *testing.T) {
 		r, l, _, token := open(t)
@@ -200,6 +200,23 @@ func TestIPMISurface(t *testing.T) {
 		if strings.Contains(strings.ToLower(snap), "session") {
 			t.Error("the snapshot tells of sessions")
 		}
+	})
+	t.Run("a reset that a platform's Redfish sessions survive ends the IPMI ones", func(t *testing.T) {
+		cfg := levelRig(t, "surface", ipmiLifed,
+			machines.Replace(surfaceSet, "  surface-life:", "  reset-keeps-sessions: {}\n  surface-life:"))
+		cfg.Accounts = append(cfg.Accounts, nodeAdmin)
+		r := modelServed(t, cfg)
+		l := lanOf(t, r)
+		boot := func() { testkit.Must(t, r.n.clk.Advance(r.n.model.bootTime("bmc"))) }
+		s, token := l.in(replayAccount), loginToken(t, r.n)
+		adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
+		boot()
+		reads(t, "after the reset", r.n, token, 200)
+		l.ended("after the reset", s)
+		wantSet(t, r.n, "stuck", "")
+		adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
+		boot()
+		reads(t, "after a reset of a stuck service", r.n, token, 401)
 	})
 	t.Run("a reset of the controller ends a crash of the surface, the only one with a life", func(t *testing.T) {
 		r := modelServed(t, levelRig(t, "surface", machines.Replace(surfaceSet, "    redfish:\n      restart: 45s\n      "+

@@ -2,8 +2,8 @@
 
 // Package capability is the behaviour a controller's data cannot say, as generic capabilities a controller set
 // switches on by name and parameterises: reset, boot-override, boot-order, mirrored-boot-order, staged-settings,
-// stored-settings, post-code, virtual-media, firmware-update, password-keeps-sessions, attestation, event-log,
-// event-service, certificate-replace and machine-acts. A set of them is the controller's behaviour.
+// stored-settings, post-code, virtual-media, firmware-update, password-keeps-sessions, reset-keeps-sessions,
+// attestation, event-log, event-service, certificate-replace and machine-acts. A set of them is the controller's behaviour.
 package capability
 
 import (
@@ -68,6 +68,8 @@ type Set struct {
 	certificate controller.Place
 	// keepSessions leaves an account's sessions in place when its password changes.
 	keepSessions bool
+	// resetKeeps leaves the sessions in place across a clean reset of the controller.
+	resetKeeps bool
 }
 
 // part is one capability as it runs: the places it writes or shows, its classes, and what it shows at a path.
@@ -119,6 +121,10 @@ var builders = map[string]builder{
 	"load":         {"life", func(*Set, *building, platform.Capabilities) error { return nil }},
 	"password-keeps-sessions": {"keep", func(s *Set, _ *building, _ platform.Capabilities) error {
 		s.keepSessions = true
+		return nil
+	}},
+	"reset-keeps-sessions": {"survive", func(s *Set, _ *building, _ platform.Capabilities) error {
+		s.resetKeeps = true
 		return nil
 	}},
 }
@@ -268,6 +274,7 @@ func (s *Set) Writes(base controller.Writes) controller.Writes {
 	w.Properties = s.Properties()
 	maps.Copy(w.Properties, base.Properties)
 	w.Settings, w.KeepSessions, w.Update = s.Settings(), s.keepSessions, s.update
+	w.ResetKeepsSessions = s.resetKeeps
 	w.Logs, w.Events, w.Certificate = s.logs, s.events, s.certificate
 	if s.reset != nil {
 		w.Resets, w.Systems = s, s.reset.systems

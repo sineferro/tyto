@@ -34,6 +34,7 @@ type observed struct {
 	connected chan life.State
 	opens     chan int // the connections each one taken or closed left open, as the listener told the surface
 	waits     chan struct{}
+	then      func()        // runs once a request is judged, before the listener acts on it; nil for nothing
 	parked    atomic.Bool   // once set, a wait on a change blocks until the test ends, so that no sweep runs
 	park      chan struct{} // closed as the test ends
 }
@@ -68,6 +69,9 @@ func (w *observed) Changed() <-chan struct{} {
 func (w *observed) Request(restarts int) life.Status {
 	st := w.Surface.Request(restarts)
 	tell(w.requested, st.State)
+	if w.then != nil {
+		w.then()
+	}
 	return st
 }
 func (w *observed) Connected(open int) life.State {
@@ -90,10 +94,12 @@ type lent struct {
 	done           chan struct{}
 	calls          atomic.Int32
 	dones          atomic.Int32
+	lost           atomic.Int32 // the Lost of the request last asked
 }
 
 func (c *lent) Do(ctx context.Context, r *controller.Request) controller.Answer {
 	a := c.reachable.Do(ctx, r)
+	c.lost.Store(int32(r.Lost)) //nolint:gosec // a handful
 	c.calls.Add(1)
 	if c.enter != nil {
 		c.enter <- struct{}{}
@@ -408,6 +414,51 @@ func TestSurfaceCrashed(t *testing.T) {
 				if n := len(a.c.seen()); n != 1 {
 					t.Errorf("after %s the controller was asked %d times, want the one request of the connection served", st, n)
 				}
+			}
+		})
+		t.Run("a request tells the controller how often the surface had lost its sessions as it was asked", func(t *testing.T) {
+			a := living(t, defaults.conns)
+			asked := func(what string, want int) {
+				t.Helper()
+				_, br := a.open(t)
+				readAnswer(t, br)
+				if got := int(a.c.lost.Load()); got != want {
+					t.Errorf("%s the controller was told of %d losses, want %d", what, got, want)
+				}
+			}
+			a.set(t, life.Crashed, 0)
+			a.set(t, life.Up, 0)
+			asked("after a crash", 1)
+			a.set(t, life.Restarting, 0)
+			a.set(t, life.Up, 0)
+			asked("after a restart too", 1)
+		})
+		t.Run("a request held by a process that a reset kills tells of the losses before that one", func(t *testing.T) {
+			a := living(t, defaults.conns)
+			c, br := a.open(t)
+			readAnswer(t, br)
+			next(t, a.s.requested)
+			a.set(t, life.Stuck, 0)
+			br = a.request(t, c)
+			if st := next(t, a.s.requested); st != life.Stuck {
+				t.Fatalf("the request met a surface that is %s, want stuck", st)
+			}
+			a.s.Rebooted(life.Recovered)
+			readAnswer(t, br)
+			if lost, now := int(a.c.lost.Load()), a.s.Status().Lost; lost != 0 || now != 1 {
+				t.Errorf("the controller was told of %d losses with %d counted, want 0 and 1", lost, now)
+			}
+		})
+		t.Run("a request whose process crashes once it is read is not asked of the one up after it", func(t *testing.T) {
+			a := living(t, defaults.conns)
+			a.s.then = func() {
+				a.set(t, life.Crashed, 0)
+				a.set(t, life.Up, 0)
+			}
+			_, br := a.open(t)
+			resetUnanswered(t, br, "a request of a process that crashed")
+			if n := a.c.calls.Load(); n != 0 {
+				t.Errorf("the controller was asked %d times, want none", n)
 			}
 		})
 		t.Run("connections open when the surface crashes are reset at once, idle ones too", func(t *testing.T) {
