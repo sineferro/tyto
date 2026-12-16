@@ -17,12 +17,12 @@ func TestAbortedBuildIsNotKept(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		defer close(done)
-		done <- builtOnce(key, aborted, func(string) error { runtime.Goexit(); return nil })
+		done <- BuiltOnce(key, aborted, func(string) error { runtime.Goexit(); return nil })
 	}()
 	if _, returned := <-done; returned {
 		t.Fatal("the aborted build returned")
 	}
-	err := builtOnce(key, out, func(out string) error {
+	err := BuiltOnce(key, out, func(out string) error {
 		if err := os.Mkdir(out, 0o700); err != nil {
 			return err
 		}

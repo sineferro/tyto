@@ -101,9 +101,9 @@ type file struct {
 	data []byte
 }
 
-// builtOnce writes to out, which must not exist yet, what build writes there: built once for each key, which names
+// BuiltOnce writes to out, which must not exist yet, what build writes there: built once for each key, which names
 // everything the build is made of, and copied after.
-func builtOnce(key, out string, build func(out string) error) error {
+func BuiltOnce(key, out string, build func(out string) error) error {
 	for {
 		v, _ := builds.LoadOrStore(key, &built{})
 		b := v.(*built)

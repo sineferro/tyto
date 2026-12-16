@@ -74,6 +74,8 @@ mutant 'a node times its lives on a clock that stands still' node/hook.go \
 mutant 'a trace write is cut short' internal/format/trace/hook.go \
   's/package trace\n/package trace\n\nimport "io"\n/ and '\
 's/\{ return n, nil \}/{ return n \/ 2, io.ErrShortWrite }/'
+mutant 'a scaffold binds one signal fewer' author/hook.go \
+  's/\{ return maxSignals \}/{ return maxSignals - 1 }/'
 mutant 'the version is reported wrong' internal/version/hook.go \
   's/\{ return v \}/{ return v + "-x" }/'
 exit $survived

@@ -425,8 +425,10 @@ func TestMachineBounds(t *testing.T) {
 			t.Errorf("one past: %v, want %q", err, said)
 		}
 	}
-	t.Run("a file of 32 MiB reads; one a byte longer is refused", func(t *testing.T) {
-		reads(t, pad(root, 32<<20), pad(root, 32<<20+1), "is over the byte limit")
+	t.Run("a file at the byte bound reads; one a byte longer is refused", func(t *testing.T) {
+		// Lowered, as the nodes are below; TestMachineDefaults pins the bound itself.
+		defer roost.SetMachineLimits(roost.MachineLimits{File: 1 << 20})()
+		reads(t, pad(root, 1<<20), pad(root, 1<<20+1), "is over the byte limit")
 	})
 	t.Run("a file's nodes at the bound read; one more is refused", func(t *testing.T) {
 		// Lowered, as reading millions of nodes takes seconds; TestMachineDefaults pins the bound itself.

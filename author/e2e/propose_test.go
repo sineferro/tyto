@@ -1740,10 +1740,11 @@ func TestRelayMeasures(t *testing.T) {
 }
 
 // A tree file is held to a machine file's bounds, not to a hand-written file's: a capture of thousands of measures,
-// scaffolded and its proposals applied, binds them all in one set that roost check reads.
+// scaffolded and its proposals applied, binds them all in one set that roost check reads. The rows tried at every
+// resource would pass the tries a binding reads within, so each is tried at its own.
 func TestLargeTree(t *testing.T) {
 	t.Run("T-ROOST-100", func(t *testing.T) {
-		dir := scaffoldProbed(t, "plain", authortest.Sensors(3000)...)
+		dir := scaffoldProbed(t, "plain", authortest.Sensors(4100)...)
 		closes(t, dir, author.Quantity)
 		if size := len(readFile(t, dir, "platforms/scaf/controllers/bmc/L1.yaml")); size <= 384<<10 {
 			t.Errorf("the set is %d bytes, no more than a hand-written file may be: the test proves nothing", size)

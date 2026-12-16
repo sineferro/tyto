@@ -6,6 +6,7 @@ package authortest
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -78,11 +79,13 @@ func CaptureOf(tb testing.TB, dir, from, machine, name string, on ...string) {
 func CaptureOff(tb testing.TB, dir, from, machine, name string) {
 	tb.Helper()
 	m := of(tb, from, machine)
-	tree := m.Tree(tb)
-	if err := tree.Shut([]byte(`{"error":"off"}`)); err != nil {
-		tb.Fatal(err)
-	}
-	captureTree(tb, dir, tree, name, m.Machine.Family, fixtures.CaptureDir)
+	captureTree(tb, dir, m, name, m.Machine.Family, fixtures.CaptureDir, "off", func() *build.Tree {
+		tree := m.Tree(tb)
+		if err := tree.Shut([]byte(`{"error":"off"}`)); err != nil {
+			tb.Fatal(err)
+		}
+		return tree
+	})
 }
 
 // of is the machine of the roost at from.
@@ -107,7 +110,7 @@ func Probed(tb testing.TB, dir, from, machine, name string) {
 	if from != "" {
 		m = of(tb, from, machine)
 	}
-	captureTree(tb, dir, m.Tree(tb), name, m.Machine.Family, fixtures.CaptureDirPasses)
+	captureTree(tb, dir, m, name, m.Machine.Family, fixtures.CaptureDirPasses, "", func() *build.Tree { return m.Tree(tb) })
 }
 
 // Broken is Probed, in place of any capture name the roost holds, with the body at each path giving its first member's
@@ -118,41 +121,64 @@ func Broken(tb testing.TB, dir, from, machine, name string, paths ...string) {
 	if from != "" {
 		m = of(tb, from, machine)
 	}
-	tree := m.Tree(tb)
-	for _, path := range paths {
-		body, ok := tree.Files[path]
-		if !ok || !bytes.HasPrefix(body, []byte(`{"`)) {
-			tb.Fatalf("authortest: the machine serves no object at %s to break", path)
-		}
-		first, _, _ := bytes.Cut(body[1:], []byte(`,`))
-		tree.Files[path] = slices.Concat([]byte("{"), first, []byte(","), body[1:])
-	}
 	if err := os.RemoveAll(filepath.Join(dir, roost.SanitizedDir, name)); err != nil {
 		tb.Fatal(err)
 	}
-	captureTree(tb, dir, tree, name, m.Machine.Family, fixtures.CaptureDirPasses)
+	captureTree(tb, dir, m, name, m.Machine.Family, fixtures.CaptureDirPasses, fmt.Sprintf("broken %q", paths),
+		func() *build.Tree {
+			tree := m.Tree(tb)
+			for _, path := range paths {
+				body, ok := tree.Files[path]
+				if !ok || !bytes.HasPrefix(body, []byte(`{"`)) {
+					tb.Fatalf("authortest: the machine serves no object at %s to break", path)
+				}
+				first, _, _ := bytes.Cut(body[1:], []byte(`,`))
+				tree.Files[path] = slices.Concat([]byte("{"), first, []byte(","), body[1:])
+			}
+			return tree
+		})
 }
 
 func capture(tb testing.TB, dir string, m *machines.M, name, family string, on ...string) {
 	tb.Helper()
-	captureTree(tb, dir, m.Tree(tb, on...), name, family, fixtures.CaptureDir)
+	captureTree(tb, dir, m, name, family, fixtures.CaptureDir, fmt.Sprintf("on %q", on),
+		func() *build.Tree { return m.Tree(tb, on...) })
 }
 
-func captureTree(tb testing.TB, dir string, tree *build.Tree, name, family string, form fixtures.Form) {
+// captureTree adds the sanitized capture name of the tree that tree makes of m, and its report. A capture is made once
+// for the process of each machine file, machine as the caller holds it, family, form and change, which says how tree
+// differs from the machine's own.
+func captureTree(tb testing.TB, dir string, m *machines.M, name, family string, form fixtures.Form, change string,
+	tree func() *build.Tree) {
 	tb.Helper()
-	s := fixtures.SanitizedTree(tb, form, tree, fixtures.Tree{Seed: 7, Now: machines.Crawled, Family: family})
+	src, err := os.ReadFile(filepath.Join(m.Roost, "machines", m.Name+".yaml"))
+	if err != nil {
+		tb.Fatal(err)
+	}
+	held, err := json.Marshal(m.Machine)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	made := filepath.Join(tb.TempDir(), "made")
+	key := fmt.Sprintf("authortest %x %x %q %d %s", sha256.Sum256(src), sha256.Sum256(held), family, form, change)
+	if err := machines.BuiltOnce(key, made, func(made string) error {
+		s := fixtures.SanitizedTree(tb, form, tree(), fixtures.Tree{Seed: 7, Now: machines.Crawled, Family: family})
+		if err := os.CopyFS(filepath.Join(made, "capture"), os.DirFS(s.Dir)); err != nil {
+			return err
+		}
+		return os.Rename(filepath.Join(filepath.Dir(s.Dir), "report.json"), filepath.Join(made, "report.json"))
+	}); err != nil {
+		tb.Fatal(err)
+	}
 	out := filepath.Join(dir, roost.SanitizedDir)
 	if err := os.MkdirAll(out, 0o750); err != nil {
 		tb.Fatal(err)
 	}
-	if err := os.CopyFS(filepath.Join(out, name), os.DirFS(s.Dir)); err != nil {
-		tb.Fatal(err)
+	for from, to := range map[string]string{"capture": name, "report.json": name + ".sanitize-report.json"} {
+		if err := os.Rename(filepath.Join(made, from), filepath.Join(out, to)); err != nil {
+			tb.Fatal(err)
+		}
 	}
-	report, err := os.ReadFile(filepath.Join(filepath.Dir(s.Dir), "report.json"))
-	if err != nil {
-		tb.Fatal(err)
-	}
-	write(tb, filepath.Join(out, name+".sanitize-report.json"), report)
 }
 
 // Tag records the named states the sanitized capture name of the roost at dir shows, as a run given them does.

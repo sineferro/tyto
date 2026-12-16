@@ -151,7 +151,7 @@ func captured(machine, name, family string, off bool, on ...string) Change {
 		}
 		sum := sha256.Sum256(src)
 		key := fmt.Sprintf("captured %x %q %q %v %q", sum, name, family, off, on)
-		return builtOnce(key, filepath.Join(out, name), func(out string) error { return crawled(ms[i], out, family, off, on) })
+		return BuiltOnce(key, filepath.Join(out, name), func(out string) error { return crawled(ms[i], out, family, off, on) })
 	}
 }
 
