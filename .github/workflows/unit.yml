@@ -16,13 +16,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-      # The cache is keyed on the pinned client's sums too, so that the build of its module tree a test makes is kept.
+      # The cache is keyed on the pinned client's sums too, so that the build of its module tree a test makes is kept, and
+      # on this file, as a key is saved once: under race's key this job found only what race had compiled.
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             testing/clients/bmclib/go.sum
+            .github/workflows/unit.yml
       # Uncached, so that the tagged pass is a full run the gate cases can be judged from.
       - name: test (with and without test hooks)
         run: |
