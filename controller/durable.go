@@ -256,6 +256,12 @@ func (s *Sim) land(ks []Kept, sv *Served) {
 	if sv != nil {
 		s.present(sv)
 	}
+	was := s.lan.on(s.store)
+	defer func() {
+		if was && !s.lan.on(s.store) {
+			s.lan.ended++
+		}
+	}()
 	for _, k := range ks {
 		i := slices.IndexFunc(s.store, func(o Kept) bool { return o.Place == k.Place })
 		if i < 0 {

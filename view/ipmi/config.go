@@ -45,6 +45,23 @@ type Config struct {
 	Levels map[Command]ipmi.Privilege
 	// Handlers are the commands served beside the engine's own, which they may not replace.
 	Handlers map[Command]Handler
+	// Ran, where set, is told of each request that is answered, before its answer is given. It is called as a Handler is. The
+	// messages of a login, a ping and a datagram that is dropped are no requests.
+	Ran func(Ran)
+	// Ended, where set, is how many times every session has ended at once, which only rises. A session that opened before its
+	// last rise is gone from all that the engine does or tells. It is called as a Handler is, and by Counts too.
+	Ended func() uint64
+}
+
+// Ran is a request that was answered, as a log may show it: it holds nothing of the data that came or went.
+type Ran struct {
+	Channel uint8
+	Session uint32         // 0 outside a session
+	Level   ipmi.Privilege // the session's as the request came, 0 outside one
+	Command Command
+	Code    uint8     // the completion code
+	Length  int       // how many bytes of data came
+	At      time.Time // when it came
 }
 
 // Suite is a cipher suite offered, by the id ipmi.LookupSuite knows it by.
@@ -87,9 +104,9 @@ type Codes struct {
 // Accounts are the users that may log in. The engine calls it, and what it returns, only from Handle, and holds no lock while
 // it does.
 type Accounts interface {
-	// User is the user of the name, and whether it may log in now; where it may not, the User says nothing. One whose Key or
-	// Login was never set is taken for AccessUnknown. It is asked at RAKP Message 1 and again at Message 3, which is judged
-	// by the second.
+	// User is the user of the name, and whether it may log in now; where it may not, the User says nothing. One whose Key,
+	// Login or Standing was never set is taken for AccessUnknown. It is asked at RAKP Message 1 and again at Message 3, which
+	// is judged by the second.
 	User(name string) (User, Access)
 }
 
@@ -113,4 +130,8 @@ type User struct {
 	// account was locked, disabled or changed meanwhile, the login is refused with Statuses.Disabled. Under cipher suite 0,
 	// which asks for no password, it is not called.
 	Login func(right bool) bool
+	// Standing is the highest level that a session this user opened may have now, zero where it is to end: the account is
+	// gone, disabled, of another password or of no access. It is asked of every open session as each datagram comes, before
+	// the datagram is read. A session whose limit it lowered keeps the lower one.
+	Standing func() ipmi.Privilege
 }

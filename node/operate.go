@@ -16,7 +16,6 @@ import (
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
-	surf "github.com/sineferro/tyto/view/life"
 )
 
 var (
@@ -54,17 +53,11 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 	c := machine.Command{From: machine.Source{Kind: machine.Operator}, Act: a}
 	cycle, ok := a.(machine.Reset)
 	cycles := ok && cycle.Class == machine.ACCycle
+	if rp, ok := a.(machine.Replace); ok {
+		return n.replace(c, rp.Component)
+	}
 	if _, feeds := a.(machine.Feed); !feeds && !cycles {
-		dark := n.model.dark(answerer.BMC)
-		r := n.model.m.Do(c)
-		if rp, ok := a.(machine.Replace); ok && r.Outcome == machine.Applied {
-			n.att.armed.ClearPart(rp.Component)
-		}
-		// The BMC whose own image lights again, its part replaced, boots afresh, and its surface with it.
-		if dark && !n.model.dark(answerer.BMC) {
-			n.endSurface()
-		}
-		return r
+		return n.model.m.Do(c)
 	}
 	off := n.acOff()
 	release := n.holdControllers()
@@ -74,7 +67,31 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 	// A cycle of a machine that had AC returns it in the same instant, so AC reads the same after but the controllers
 	// lost their power.
 	cycledOn := cycles && r.Outcome == machine.Applied && !off
-	release(n.acOff() != off || cycledOn)
+	by := ""
+	if n.acOff() != off || cycledOn {
+		by = controller.ByAC
+	}
+	release(by)
+	return r
+}
+
+// replace is the act c, which replaces part. A BMC whose own image lights again with it boots afresh, as whatever was open
+// with it is over, and is held down across the act so that it answers nothing before that boot.
+func (n *Node) replace(c machine.Command, part string) machine.Result {
+	release := func(string) {}
+	if n.model.dark(answerer.BMC) {
+		release = n.current().Hold()
+	}
+	r := n.model.m.Do(c)
+	if r.Outcome == machine.Applied {
+		n.att.armed.ClearPart(part)
+	}
+	crashPoint(n.index, "act")
+	by := ""
+	if !n.model.dark(answerer.BMC) {
+		by = controller.ByRecovery
+	}
+	release(by)
 	return r
 }
 
@@ -99,17 +116,17 @@ func (mo *model) acOff() bool {
 }
 
 // holdControllers holds each controller of the life down, but a relayed one down after a panic, and gives what
-// releases them, booting them where reboot is set. A relayed controller that panics while held stays down, its reports
-// halted, until the operator resets it.
-func (n *Node) holdControllers() func(reboot bool) {
+// releases them, booting them where by names the act that the reboot is by. A relayed controller that panics while held
+// stays down, its reports halted, until the operator resets it.
+func (n *Node) holdControllers() func(by string) {
 	n.mu.Lock()
 	l := n.life
 	n.mu.Unlock()
 	return l.hold()
 }
 
-func (l *life) hold() func(reboot bool) {
-	var releases []func(bool)
+func (l *life) hold() func(by string) {
+	var releases []func(string)
 	for id, sim := range l.controllers() {
 		r, relayed := l.relays[answerer.ID(id)]
 		if relayed {
@@ -118,16 +135,16 @@ func (l *life) hold() func(reboot bool) {
 			}
 		}
 		release := sim.Hold()
-		releases = append(releases, func(reboot bool) {
-			release(reboot)
+		releases = append(releases, func(by string) {
+			release(by)
 			if relayed {
 				r.rehalt()
 			}
 		})
 	}
-	return func(reboot bool) {
+	return func(by string) {
 		for _, release := range releases {
-			release(reboot)
+			release(by)
 		}
 	}
 }
@@ -439,7 +456,6 @@ func (n *Node) restore(b []byte) error {
 	open := l.door.close(func() { n.draining(true) })
 	n.draining(false)
 	defer open(false)
-	var s *surf.Surface
 	changed, err := func() (bool, error) {
 		n.opmu.Lock()
 		defer n.opmu.Unlock()
@@ -450,8 +466,11 @@ func (n *Node) restore(b []byte) error {
 		// Ended before the door opens, as a request let in reads the surface's copy, which until then is the state
 		// before; and with the operator's acts held off, so that a set of the surface made since the state was taken
 		// stands.
-		if s = n.surfaceNow(); s != nil {
+		for _, s := range l.surfaces() {
 			s.Reset()
+		}
+		if l.ipmi != nil {
+			l.ipmi.engine.End()
 		}
 		crashPoint(n.index, "restored")
 		return !maps.Equal(before, n.activesNow()), nil
@@ -461,7 +480,7 @@ func (n *Node) restore(b []byte) error {
 	}
 	open(false)
 	crashPoint(n.index, "reopened")
-	if s != nil {
+	for _, s := range l.surfaces() {
 		n.suit(s)
 	}
 	if changed {
@@ -559,7 +578,7 @@ func (mo *model) install(index int, l *life, b []byte, limits map[string]bounds,
 		cs[id].Commit(st.prepared[i])
 	}
 	if !off && mo.acOff() {
-		l.hold()(true)
+		l.hold()(controller.ByAC)
 	}
 	return st.dark, nil
 }

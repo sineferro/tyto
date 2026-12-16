@@ -56,9 +56,9 @@ var newNode = node.New
 // serve is a node of rs, on a driven clock set to at, listening on addresses of its own.
 func serve(ctx context.Context, rs *admission.Resolved, at time.Time, level func(string) (*admission.Resolved, error)) (
 	*served, error) {
-	n, err := newNode(rs, node.Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminToken,
-		Seed: []byte("roostrun"), Accounts: []controller.Account{{UserName: adminUser, Password: adminPass,
-			RoleID: "Administrator"}}, Level: level}, clock.NewDriven(at))
+	n, err := newNode(rs, node.Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
+		IPMIAddr: testkit.Loopback(), AdminToken: adminToken, Seed: []byte("roostrun"), Accounts: []controller.Account{{
+			UserName: adminUser, Password: adminPass, RoleID: "Administrator"}}, Level: level}, clock.NewDriven(at))
 	if err != nil {
 		return nil, err
 	}

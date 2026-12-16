@@ -53,19 +53,19 @@ func (s *Sim) FactoryDefault() {
 }
 
 // Hold takes the controller down, answering nothing, once each write under way has ended; a write still waiting its
-// turn is not taken. It stays down until the returned func is called, which boots it where reboot is set. That
-// makes a change to the machine around the controller one step to its clients. It must not be called from within a
-// request.
-func (s *Sim) Hold() func(reboot bool) {
+// turn is not taken. It stays down until the returned func is called, which boots it where by names the act that the
+// reboot is by. That makes a change to the machine around the controller one step to its clients. It must not be called
+// from within a request.
+func (s *Sim) Hold() func(by string) {
 	s.wmu.Lock()
 	s.holding = true
 	s.wmu.Unlock()
 	give := s.operate()
 	s.book.hold()
-	return func(reboot bool) {
+	return func(by string) {
 		defer give()
-		if reboot {
-			s.reboot(false, ByAC)
+		if by != "" {
+			s.reboot(false, by)
 		}
 		s.wmu.Lock()
 		s.holding = false
@@ -75,7 +75,7 @@ func (s *Sim) Hold() func(reboot bool) {
 }
 
 // Continue has the controller go on where from left off, as the one that replaces it at another level of its node: it
-// takes from's request log, and the count of entries the log gave way, in place of its own, and the IPMI keys of the
+// takes from's request logs, and the count of entries each gave way, in place of its own, and the IPMI keys of the
 // accounts that both hold, and boots for what is left of from's boot. from must answer no more requests. It must not be
 // called from within a request.
 func (s *Sim) Continue(from *Sim) {
@@ -86,17 +86,21 @@ func (s *Sim) Continue(from *Sim) {
 			c := *e
 			log[i] = &c
 		}
-		size, dropped := from.t.logBytes, from.t.dropped
+		size, dropped, arrivals := from.t.logBytes, from.t.dropped, from.t.arrivals
 		accounts := make([]account, len(from.t.accounts))
 		for i, a := range from.t.accounts {
 			accounts[i] = *a
 		}
 		from.t.mu.Unlock()
 		s.t.mu.Lock()
-		s.t.log, s.t.logBytes, s.t.dropped = log, size, dropped
+		s.t.log, s.t.logBytes, s.t.dropped, s.t.arrivals = log, size, dropped, arrivals
 		s.t.takeKeys(accounts)
 		s.t.mu.Unlock()
 	}
+	rows, gone := from.ipmiLog.held()
+	s.ipmiLog.mu.Lock()
+	s.ipmiLog.rows, s.ipmiLog.dropped = rows, gone
+	s.ipmiLog.mu.Unlock()
 	s.carryUpdates(from)
 	s.book.carried(from.book)
 	from.wmu.Lock()
@@ -133,6 +137,7 @@ func (s *Sim) reboot(factory bool, by string) {
 	s.book.rebooted(until)
 	s.wmu.Lock()
 	s.downUntil = until
+	s.lan.ended++
 	s.wmu.Unlock()
 	// A controller whose own image is dark does not boot, so its reset realises nothing.
 	if s.id != "" && !s.bricked(s.m.View()) {

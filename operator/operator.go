@@ -29,8 +29,10 @@ type Validity struct {
 	// Dark are the controllers a level the node was at served and its level now does not: the node holds each one's
 	// durable state aside, for a level that serves it again.
 	Dark []string `json:"dark,omitempty"`
-	// Dropped is how many requests the request log gave way to newer ones, so a client's own may be among them.
+	// Dropped is how many requests the log of those over Redfish gave way to newer ones, so a client's own may be among them.
 	Dropped int `json:"requestsDropped,omitempty"`
+	// IPMIDropped is as many of the log of the requests over IPMI.
+	IPMIDropped int `json:"ipmiRequestsDropped,omitempty"`
 	// ScheduleFailed is how many scheduled acts the node refused or could not carry out, which a schedule that is clean
 	// has none of.
 	ScheduleFailed int          `json:"scheduleFailed,omitempty"`
@@ -113,7 +115,7 @@ type Sourced struct {
 	From       string `json:"from"`
 }
 
-// Request is one request log entry. Times are on the node clock.
+// Request is a request of either log. Times are on the node clock.
 type Request struct {
 	Method string    `json:"method"`
 	Path   string    `json:"path"`
@@ -124,6 +126,28 @@ type Request struct {
 	Done   time.Time `json:"done"`
 	Fault  string    `json:"fault,omitempty"`  // the protocol fault applied to it
 	Pinned bool      `json:"pinned,omitempty"` // a pin changed the answer
+	// IPMI is set for a request that came over IPMI, whose method, path, query and auth are empty and whose status is 0.
+	IPMI *IPMIRequest `json:"ipmi,omitempty"`
+}
+
+// IPMIRequest is a request that came over IPMI, with nothing of the data in it or in its answer: the session it came in and
+// that session's privilege level, both 0 where it came in none, the completion code it was answered with, and how many bytes
+// of data it held.
+type IPMIRequest struct {
+	Channel   uint8  `json:"channel"`
+	Session   uint32 `json:"session"`
+	Privilege uint8  `json:"privilege"`
+	NetFn     uint8  `json:"netFn"`
+	Command   uint8  `json:"command"`
+	Code      uint8  `json:"code"`
+	Length    int    `json:"length"`
+}
+
+// IPMILogged is an entry of the log of the requests over IPMI. Times are on the node clock.
+type IPMILogged struct {
+	At   time.Time `json:"at"`
+	Done time.Time `json:"done"`
+	IPMIRequest
 }
 
 // Clock is the node clock as the operator drives it.
@@ -139,8 +163,10 @@ type Clock interface {
 // An error a part returns is a refusal, 400, unless it wraps ErrConflict (409) or ErrUnavailable (500).
 type Backend struct {
 	Validity       func() Validity
-	Seed           string // the seed every draw of the node derives from, in hex, which status reports
-	Requests       func() []Request
+	Seed           string              // the seed every draw of the node derives from, in hex, which status reports
+	Requests       func() []Request    // the requests of every surface, in the order they came
+	RedfishLog     func() []Request    // those over Redfish
+	IPMILog        func() []IPMILogged // those over IPMI
 	Clock          Clock
 	SessionTimeout func(time.Duration) error        // overrides the unit's session idle timeout
 	Faults         FaultTable                       // the Redfish listener's protocol faults

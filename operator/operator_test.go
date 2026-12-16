@@ -227,13 +227,41 @@ func TestRequestsAPI(t *testing.T) {
 				w.Body.String(), want)
 		}
 	})
-	t.Run("an empty log is an empty list, and the log is refused to another method", func(t *testing.T) {
-		h := handler(secret, operator.Backend{Requests: func() []operator.Request { return nil }})
-		if w := send(h, "GET", "/admin/v1/requests", ""); w.Code != 200 || strings.TrimSpace(w.Body.String()) != "[]" {
-			t.Errorf("an empty log = %d %q, want 200 []", w.Code, w.Body.String())
+	t.Run("each surface's log is served at a path of its own, and a request over IPMI beside the others", func(t *testing.T) {
+		q := operator.IPMIRequest{Channel: 1, Session: 9, Privilege: 4, NetFn: 6, Command: 0x3d, Code: 0xc1, Length: 2}
+		h := handler(secret, operator.Backend{
+			Requests:   func() []operator.Request { return []operator.Request{{At: noon, Done: noon, IPMI: &q}} },
+			RedfishLog: func() []operator.Request { return rows[:1] },
+			IPMILog: func() []operator.IPMILogged {
+				return []operator.IPMILogged{{At: noon, Done: noon.Add(time.Second), IPMIRequest: q}}
+			}})
+		const of = `"channel":1,"session":9,"privilege":4,"netFn":6,"command":61,"code":193,"length":2}`
+		for path, want := range map[string]string{
+			"requests": `[{"method":"","path":"","query":"","auth":"","status":0,"at":"2026-03-04T12:00:00Z",` +
+				`"done":"2026-03-04T12:00:00Z","ipmi":{` + of + `}]`,
+			"redfish-requests": `[{"method":"POST","path":"/redfish/v1/SessionService/Sessions","query":"","auth":"none",` +
+				`"status":201,"at":"2026-03-04T12:00:00Z","done":"2026-03-04T12:00:00Z"}]`,
+			"ipmi-requests": `[{"at":"2026-03-04T12:00:00Z","done":"2026-03-04T12:00:01Z",` + of + `]`,
+		} {
+			if w := send(h, "GET", "/admin/v1/"+path, ""); w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
+				t.Errorf("GET %s = %d %s, want %s", path, w.Code, w.Body.String(), want)
+			}
 		}
-		if w := send(h, "DELETE", "/admin/v1/requests", ""); w.Code != 405 {
-			t.Errorf("DELETE requests = %d, want 405", w.Code)
+	})
+	t.Run("an empty log is an empty list, refused to another method, and one the node has not is not found", func(t *testing.T) {
+		none, h := handler(secret, operator.Backend{}), handler(secret, operator.Backend{
+			Requests: func() []operator.Request { return nil }, RedfishLog: func() []operator.Request { return nil },
+			IPMILog: func() []operator.IPMILogged { return nil }})
+		for _, path := range []string{"/admin/v1/requests", "/admin/v1/redfish-requests", "/admin/v1/ipmi-requests"} {
+			if w := send(h, "GET", path, ""); w.Code != 200 || strings.TrimSpace(w.Body.String()) != "[]" {
+				t.Errorf("an empty log at %s = %d %q, want 200 []", path, w.Code, w.Body.String())
+			}
+			if w := send(h, "DELETE", path, ""); w.Code != 405 {
+				t.Errorf("DELETE %s = %d, want 405", path, w.Code)
+			}
+			if w := send(none, "GET", path, ""); w.Code != 404 {
+				t.Errorf("GET %s of a node without it = %d, want 404", path, w.Code)
+			}
 		}
 	})
 }
@@ -331,6 +359,8 @@ func TestSessionTimeoutAPI(t *testing.T) {
 var routes = []struct{ method, path, body string }{
 	{"GET", "/admin/v1/status", ""},
 	{"GET", "/admin/v1/requests", ""},
+	{"GET", "/admin/v1/redfish-requests", ""},
+	{"GET", "/admin/v1/ipmi-requests", ""},
 	{"GET", "/admin/v1/clock", ""},
 	{"POST", "/admin/v1/clock/advance", `{"by":"1s"}`},
 	{"POST", "/admin/v1/clock/scale", `{"scale":2}`},
@@ -393,6 +423,8 @@ func watched(called *int) operator.Backend {
 	return operator.Backend{
 		Validity:       func() operator.Validity { *called++; return operator.Validity{} },
 		Requests:       func() []operator.Request { *called++; return nil },
+		RedfishLog:     func() []operator.Request { *called++; return nil },
+		IPMILog:        func() []operator.IPMILogged { *called++; return nil },
 		Clock:          &counted{steered: steered{now: noon, scale: 1}, called: called},
 		SessionTimeout: func(time.Duration) error { *called++; return nil },
 		Faults:         &noted{called: called},

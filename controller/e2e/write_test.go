@@ -121,7 +121,7 @@ func TestComputerSystemReset(t *testing.T) {
 				down = w.sim.Down()
 				queued = w.write("POST", reset1, resetBody("On"))
 				// A hold the cycle's own act takes and lets go of, which reboots nothing.
-				w.sim.Hold()(false)
+				w.sim.Hold()("")
 				held, afterwards = w.sim.Down(), w.do("GET", sys1, "", basicFor(admin))
 			}))
 		w.wantDone("Reset On as an AC cycle", w.write("POST", reset1, resetBody("On")))

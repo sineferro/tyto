@@ -23,6 +23,7 @@ type session struct {
 	cipher       ipmi.Cipher
 	window       ipmi.Window
 	answered     uint32 // the last sequence number it answered with
+	standing     func() ipmi.Privilege
 }
 
 func (e *Engine) sessionOf(id uint32) *session {

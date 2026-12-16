@@ -163,6 +163,9 @@ type Sessions struct {
 	// IPMI says that the controller serves IPMI over LAN too, at this level of its node or at another that the node may be
 	// moved to, so that it holds each account's password as IPMI needs it, and gives each account an IPMI user id.
 	IPMI bool
+	// LAN is the place that says whether IPMI over LAN is enabled, which the capture must hold as a boolean; none where
+	// nothing turns it off.
+	LAN Place
 }
 
 // LogEntry is one request as the controller took it, in arrival order. It never holds a credential.
@@ -198,6 +201,7 @@ type Sim struct {
 	roles     string      // the role collection
 	pins      Pins
 	pinWrites bool // a PATCH is pinned, not refused
+	ipmiLog   ipmiLog
 	writer    turn // held by the one write under way
 
 	w         *Writes
@@ -206,9 +210,10 @@ type Sim struct {
 	wmu       sync.Mutex // guards the fields below
 	locked    bool
 	downUntil time.Time // the end of the boot that follows a reset, until when the controller answers nothing
-	holding   bool      // down with no end, until Hold's release
-	cycling   bool      // down for an AC cycle it handed on, until the cycle is over
-	cycle     string    // the computer of the AC cycle a request hands on once it gives its turn
+	lan       lanSwitch
+	holding   bool   // down with no end, until Hold's release
+	cycling   bool   // down for an AC cycle it handed on, until the cycle is over
+	cycle     string // the computer of the AC cycle a request hands on once it gives its turn
 	acCycle   func(computer string)
 	boot      time.Duration
 	id        string          // the controller's platform id on the machine; "" for one that does not boot on it
@@ -258,7 +263,7 @@ func WithImage(parts ...string) Option {
 
 // The acts a reboot is by, as WithRebooted names them: a manager reset by a client, a reset or factory default by the
 // operator, one with AC, each by the word a load ladder clears by, and a restart of the controller that recovered from
-// its load by itself.
+// its load by itself or had the part that holds its image replaced.
 const (
 	ByManagerReset    = platform.ClearManager
 	ByControllerReset = platform.ClearController
@@ -342,6 +347,9 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		}
 		t.kept = s.storeNow
 		s.t = t
+		if s.lan, err = lanOf(set.sessions.LAN, src); err != nil {
+			return nil, err
+		}
 	}
 	b, err := s.newLogbook(set.writes)
 	if err != nil {
@@ -832,7 +840,7 @@ func (s *Sim) Sessions() int {
 	return len(s.t.live)
 }
 
-// Log is the request log, oldest first: the requests answered, in the order they arrived.
+// Log is the log of the requests over Redfish, oldest first: those answered, in the order they arrived.
 func (s *Sim) Log() []LogEntry {
 	if s.t == nil {
 		return nil

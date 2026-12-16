@@ -38,12 +38,29 @@ tyto serve --replay ~/roosts/lab/captures/sanitized/lab1-20261208T130052Z --roos
     --accounts accounts --addr 127.0.0.1:8443 --admin-addr 127.0.0.1:9443
 ```
 
-`serve` prints the two addresses it listens on, then runs until it is stopped:
+`serve` prints the addresses it listens on, then runs until it is stopped:
 
 ```
 redfish 127.0.0.1:8443
 admin 127.0.0.1:9443
 ```
+
+Where the platform serves IPMI over LAN, at any of its bundles, a third line names its UDP address. `--ipmi-addr` sets it,
+`:8623` by default, every interface. With `--ipmi-addr 127.0.0.1:8623` the line is:
+
+```
+ipmi 127.0.0.1:8623
+```
+
+A client needs the port named, as its own default is 623:
+
+```
+ipmitool -I lanplus -C 17 -H 127.0.0.1 -p 8623 -U admin -P '<password>' session info active
+```
+
+On every interface, an answer leaves from the address its request was sent to on Linux. On macOS and the BSDs the route
+chooses the address it leaves from, so a client that asks at a second address of the machine may get no answer: name that
+address in `--ipmi-addr`.
 
 The family of the node is the one the capture records. Name another with `--family`, which a capture that records none
 needs. `--roost` lets the roost's own families load beside tyto's. A capture is made with [capture.md](capture.md);
@@ -134,9 +151,9 @@ stored  surface  update  uplevels
 - A name that is not in the roost is refused with exit 4, as `platforms/nope is refused: the platform tree does not
   load`. Naming neither `--replay` nor `--platform` is a usage error, exit 2.
 
-To serve several nodes in one process, give `--count N`. Node `i` takes the ports `--addr` and `--admin-addr` name plus
-`i-1`, and serves its own identity, drawn from the capture's under `--deployment-id` and its number. `--inventory` writes
-a JSON record for each node, at mode 0600: its address, first Administrator and password, and the serials, UUIDs and
+To serve several nodes in one process, give `--count N`. Node `i` takes the ports `--addr`, `--admin-addr` and
+`--ipmi-addr` name plus `i-1`, and serves its own identity, drawn from the capture's under `--deployment-id` and its number. `--inventory` writes
+a JSON record for each node, at mode 0600: its addresses, first Administrator and password, and the serials, UUIDs and
 MACs it serves.
 
 `--test-ca` has a node whose tree attests parts re-sign them under a test certificate authority, whose root is drawn
@@ -170,8 +187,9 @@ The answer is one object, `runValidity`. Its members:
 | `unmodelledWrite` | a modelled node's writes no model stands behind, which it refused, each counted |
 | `dark` | the controllers a bundle the node was at served and its bundle now does not, their state held aside |
 | `divergences` | ways the run answers otherwise than the platform would |
-| `failures` | a panic recovered at a node's boundary, which restarts its controllers as their reset does (each keeps its store, lockdown, accounts and metric report entries, unless the crash left them unreadable, when it starts as composed and that panic is listed under its id, and loses its sessions; unlike a reset, their request logs start empty, the old entries counted as dropped; a replay restarts as after an AC restore), or a Redfish port that could not be listened on again, with its marker; absent until one occurs |
-| `requestsDropped` | how many entries the request log gave way to newer ones |
+| `failures` | a panic recovered at a node's boundary, which restarts its controllers as their reset does (each keeps its store, lockdown, accounts and metric report entries, unless the crash left them unreadable, when it starts as composed and that panic is listed under its id, and loses its sessions; unlike a reset, their request logs start empty, the old entries counted as dropped; a replay restarts as after an AC restore), or a Redfish or IPMI port that could not be listened on again, with its marker; absent until one occurs |
+| `requestsDropped` | how many entries the log of the requests over Redfish gave way to newer ones |
+| `ipmiRequestsDropped` | how many the log of those over IPMI did |
 | `scheduleFailed` | how many scheduled acts failed, the [schedule](operator.md#schedule-an-act) never trying one again |
 
 The members after `exposure` are listed only when they hold something. The full shape is in

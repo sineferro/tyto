@@ -50,7 +50,8 @@ func TestSnapshotGolden(t *testing.T) {
 		if err != nil {
 			continue
 		}
-		n, err := New(res, Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret,
+		n, err := New(res, Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
+			IPMIAddr: testkit.Loopback(), AdminToken: adminSecret,
 			Accounts: []controller.Account{replayAccount}, Seed: []byte("start")}, clock.NewDriven(epoch))
 		if err != nil {
 			continue

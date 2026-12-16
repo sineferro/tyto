@@ -447,6 +447,12 @@ func TestIPMILockout(t *testing.T) {
 
 		w.after(lock)
 		before = w.user(name)
+		w.changed(name, password)
+		w.changed(name, "pw-lock-02")
+		if w.sim.IPMILogin(before, true) {
+			t.Error("a login is let in whose account had another password since it was looked up")
+		}
+		before = w.user(name)
 		w.wantDone("a delete", w.write("DELETE", w.memberOf(name), ""))
 		if w.sim.IPMILogin(before, true) {
 			t.Error("a login of an account that is gone is let in")
@@ -534,4 +540,165 @@ func TestIPMIConcurrent(t *testing.T) {
 	case <-time.After(failsafe):
 		t.Fatal("the two surfaces are still waiting on each other")
 	}
+}
+
+// A session opened over IPMI goes on as long as its account is the one that opened it, at the level of the role that the
+// account has now.
+func TestIPMIStanding(t *testing.T) {
+	const name, password = "oper-a", "pw-standing-1"
+	asked := func(w *wrig, what string, u controller.IPMIUser, want string) {
+		w.t.Helper()
+		if role, ok := w.sim.IPMIStanding(u); role != want || ok != (want != "") {
+			w.t.Errorf("%s: the session stands as %q, %v; want %q", what, role, ok, want)
+		}
+	}
+	opened := func(t *testing.T) (*wrig, controller.IPMIUser) {
+		w := ipmiRig(t)
+		w.enrolled(name, password, "Operator")
+		u := w.user(name)
+		asked(w, "as it opens", u, "Operator")
+		return w, u
+	}
+	t.Run("a lock, and the same password set again, end none", func(t *testing.T) {
+		w, u := opened(t)
+		w.failTimes(name, 3)
+		asked(w, "locked", u, "Operator")
+		w.changed(name, password)
+		asked(w, "of the password it had", u, "Operator")
+	})
+	t.Run("another password ends it, and the one it had does not bring it back", func(t *testing.T) {
+		w, u := opened(t)
+		w.changed(name, password+"b")
+		asked(w, "of another password", u, "")
+		asked(w, "of another password, looked up again", w.user(name), "Operator")
+		w.changed(name, password)
+		asked(w, "of the password it had, set again", u, "")
+	})
+	t.Run("a deleted account ends it, and one of its name and id does not stand for it", func(t *testing.T) {
+		w, u := opened(t)
+		w.wantDone("the delete", w.write("DELETE", w.memberOf(name), ""))
+		asked(w, "deleted", u, "")
+		w.enrolled(name, password, "Operator")
+		if again := w.user(name); again.ID != u.ID {
+			t.Fatalf("the account made again has the user id %d, want %d", again.ID, u.ID)
+		}
+		asked(w, "made again", u, "")
+	})
+	t.Run("a disabled account ends it, and another role sets its level", func(t *testing.T) {
+		for _, c := range []struct {
+			what, want string
+			change     func(*controller.Created)
+		}{
+			{"disabled", "", func(a *controller.Created) { a.Enabled = false }},
+			{"of a lower role", "ReadOnly", func(a *controller.Created) { a.RoleID = "ReadOnly" }},
+		} {
+			w, u := opened(t)
+			d := w.sim.Save()
+			i := slices.IndexFunc(d.Accounts, func(a controller.Created) bool { return a.UserName == name })
+			c.change(&d.Accounts[i])
+			testkit.Must(t, w.sim.Restore(d))
+			asked(w, c.what, u, c.want)
+		}
+	})
+	t.Run("a restore that disables the account or gives it another password, undone by a second, does not bring it back",
+		func(t *testing.T) {
+			for what, change := range map[string]func(*controller.Created){
+				"disabled": func(a *controller.Created) { a.Enabled = false },
+				"of another password": func(a *controller.Created) {
+					a.Digest = slices.Clone(a.Digest)
+					a.Digest[0]++
+				},
+			} {
+				w, u := opened(t)
+				was, between := w.sim.Save(), w.sim.Save()
+				testkit.Must(t, w.sim.Restore(was))
+				asked(w, "restored as it was", u, "Operator")
+				i := slices.IndexFunc(between.Accounts, func(a controller.Created) bool { return a.UserName == name })
+				change(&between.Accounts[i])
+				testkit.Must(t, w.sim.Restore(between))
+				testkit.Must(t, w.sim.Restore(was))
+				asked(w, what+" and then as it was", u, "")
+			}
+		})
+	t.Run("no account at all has none", func(t *testing.T) { asked(ipmiRig(t), "nobody", controller.IPMIUser{}, "") })
+}
+
+func TestIPMILogged(t *testing.T) {
+	const bound = 4096
+	q := controller.IPMIRequest{Channel: 1, Session: 7, Privilege: 3, NetFn: 6, Command: 1, Code: 0xc1}
+	// asked has the rig answer n requests over IPMI that come now, the first of length from.
+	asked := func(w *wrig, n, from int) {
+		for i := range n {
+			q := q
+			q.At, q.Length = w.clk.Now(), from+i
+			w.sim.IPMIAnswered(q, w.sim.Arrival())
+		}
+	}
+	// order is the requests of both surfaces, as they came.
+	order := func(w *wrig) (out string) {
+		for _, e := range w.sim.Requests() {
+			if (e.IPMI == nil) == (e.Redfish == nil) {
+				t.Fatalf("an entry of both surfaces or of neither: %+v", e)
+			}
+			if e.IPMI != nil {
+				out += "i"
+			} else {
+				out += "r"
+			}
+		}
+		return out
+	}
+	wants := func(what string, w *wrig, redfish, gone, ipmi, ipmiGone int) {
+		t.Helper()
+		if a, b := len(w.sim.Log()), len(w.sim.IPMILog()); a != redfish || b != ipmi || len(w.sim.Requests()) != a+b {
+			t.Errorf("%s: the logs hold %d and %d and together %d, want %d and %d", what, a, b, len(w.sim.Requests()),
+				redfish, ipmi)
+		}
+		if a, b := w.sim.Dropped(), w.sim.IPMIDropped(); a != gone || b != ipmiGone {
+			t.Errorf("%s: the logs gave way %d and %d, want %d and %d", what, a, b, gone, ipmiGone)
+		}
+	}
+	t.Run("a request is logged as it was, with the times it came and was answered at", func(t *testing.T) {
+		w := ipmiRig(t)
+		q := q
+		q.At, q.Length = w.clk.Now(), 2
+		came := w.sim.Arrival()
+		w.after(time.Second)
+		w.sim.IPMIAnswered(q, came)
+		q.Done = w.clk.Now()
+		if got := w.sim.IPMILog(); !slices.Equal(got, []controller.IPMIRequest{q}) {
+			t.Errorf("the log holds %+v, want %+v", got, q)
+		}
+	})
+	t.Run("a flood over one surface leaves the log of the other whole", func(t *testing.T) {
+		w := ipmiRig(t)
+		w.read("/redfish/v1")
+		asked(w, bound, 0)
+		w.read("/redfish/v1")
+		wants("at the bound", w, 2, 0, bound, 0)
+		asked(w, 1, bound)
+		wants("one over it", w, 2, 0, bound, 1)
+		if got := w.sim.IPMILog(); len(got) != bound || got[0].Length != 1 || got[bound-1].Length != bound {
+			t.Errorf("the log holds %d entries, want the newest %d", len(got), bound)
+		}
+		for range bound {
+			w.read("/redfish/v1")
+		}
+		wants("flooded over Redfish", w, bound, 2, bound, 1)
+	})
+	t.Run("the requests of both come in order as the clock stands still, and so after a move of the node", func(t *testing.T) {
+		w, next := ipmiRig(t), ipmiRig(t)
+		ask := func(w *wrig) {
+			w.read("/redfish/v1")
+			asked(w, 1, 0)
+			w.read("/redfish/v1")
+			asked(w, 2, 0)
+		}
+		ask(w)
+		next.sim.Continue(w.sim)
+		ask(next)
+		if got := order(next); got != "ririiririi" {
+			t.Errorf("the requests come as %s, want ririiririi", got)
+		}
+	})
 }

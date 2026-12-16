@@ -155,7 +155,7 @@ func (c *call) account(name string, role ipmi.Role) (User, ipmi.Status) {
 	switch {
 	case access == AccessDisabled:
 		return u, st.Disabled
-	case access != AccessGranted || u.Key.IsZero() || u.Login == nil:
+	case access != AccessGranted || u.Key.IsZero() || u.Login == nil || u.Standing == nil:
 		return u, st.UnknownUser
 	case !role.NameOnly() && u.Limit != role.Privilege():
 		return u, st.UnknownUser
@@ -315,7 +315,8 @@ func (c *call) establish(s *setup, m ipmi.RAKP3, u User) []byte {
 	code, _ := s.hand.RAKP4Code(u.Key, ipmi.Key{})
 	limit := min(s.hand.Role.Privilege(), u.Limit, s.reach)
 	e.sessions = append(e.sessions, &session{id: s.system, console: s.console, handle: e.freeHandle(), user: s.hand.User,
-		userID: u.ID, level: min(limit, ipmi.PrivilegeUser), limit: limit, from: c.from, last: c.now, cipher: keys})
+		userID: u.ID, level: min(limit, ipmi.PrivilegeUser), limit: limit, from: c.from, last: c.now, cipher: keys,
+		standing: u.Standing})
 	s.over = true
 	return s.rakp3.keep(c.datagram, rakp4(m, ipmi.StatusOK, s.console, code))
 }

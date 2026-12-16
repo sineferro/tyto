@@ -15,6 +15,8 @@ import (
 // ipmiWith is the base BMC set with its IPMI keys.
 func ipmiWith(keys string) string { return bmcWith("{}\nipmi: " + keys) }
 
+const saidSwitch = "/ipmi/enabledAt: no place, which is a path and the pointer of a member"
+
 var ipmiCases = []struct {
 	name, keys string
 	said       string // after the file, and empty where the tree loads
@@ -22,6 +24,14 @@ var ipmiCases = []struct {
 	{"nothing stated", "{}", ""},
 	{"a channel of nothing", "{channel: {}}", ""},
 	{"the highest of each", "{channel: {number: 11, limit: oem}}", ""},
+	{"a switch", "{enabledAt: \"/redfish/v1/Managers/1/NetworkProtocol#/IPMI/ProtocolEnabled\"}", ""},
+	{"a switch of nothing", "{enabledAt: \"\"}", saidSwitch},
+	{"a switch at no pointer", "{enabledAt: /redfish/v1/Managers/1}", saidSwitch},
+	{"a switch at a whole resource", "{enabledAt: \"/redfish/v1/Managers/1#\"}", saidSwitch},
+	{"a switch at no path", "{enabledAt: \"#/IPMI\"}", saidSwitch},
+	{"a switch at a place by its name", "{enabledAt: \"{manager}#/IPMI\"}", saidSwitch},
+	{"a switch above the root", "{enabledAt: \"/redfish/v1/../v1#/IPMI\"}", saidSwitch},
+	{"a switch of null", "{enabledAt: ~}", "/ipmi: a null, which would read as left out"},
 	{"a null", "~", "/ipmi: a null, which would read as left out"},
 	{"a null within", "{channel: {limit: ~}}", "/ipmi: a null, which would read as left out"},
 	{"a channel of zero", "{channel: {number: 0}}", "/ipmi/channel/number: a channel number outside 1 to 11"},
@@ -57,6 +67,14 @@ func TestIPMISet(t *testing.T) {
 		if i.Channel.Number == nil || *i.Channel.Number != 8 || i.Channel.Limit != profile.Operator {
 			t.Errorf("ipmi %+v", i)
 		}
+		if path, pointer := i.Switch(); path != "" || pointer != "" {
+			t.Errorf("a switch at %q#%q where none is stated", path, pointer)
+		}
+		stated := ipmiWith("{enabledAt: \"/redfish/v1/Managers/1#/IPMI/On\"}")
+		i = load(t, tree(map[string]string{bmcSet: stated}), b1).Sets["bmc"].IPMI
+		if path, pointer := i.Switch(); path != "/redfish/v1/Managers/1" || pointer != "/IPMI/On" {
+			t.Errorf("a switch at %q#%q", path, pointer)
+		}
 	})
 	t.Run("a stand-in serves none of what the set it takes its templates from does", func(t *testing.T) {
 		lender := ipmiWith("{channel: {number: 8}}")
@@ -81,7 +99,7 @@ func TestIPMISet(t *testing.T) {
 }
 
 // ipmiWords are a refusal's fixed words, after the place in the set where they name one.
-var ipmiWords = regexp.MustCompile(`^[a-z ,]+(: (/ipmi(/channel(/number|/limit)?)?: )?[a-z0-9 ,-]+)*$`)
+var ipmiWords = regexp.MustCompile(`^[a-z ,]+(: (/ipmi(/enabledAt|/channel(/number|/limit)?)?: )?[a-z0-9 ,-]+)*$`)
 
 // FuzzIPMISet holds the guard to its word: a set's IPMI keys load with a channel and a limit that a LAN may have, or are
 // refused in fixed words that quote none of the file.

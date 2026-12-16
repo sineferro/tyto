@@ -12,6 +12,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/view/ipmi"
 )
 
 func started() error { return hooks.NodeStart() }
@@ -65,6 +66,32 @@ func keptFault() error {
 }
 
 func refuseKept(on bool) { keptRefused.Store(on) }
+
+// handling are the commands ipmiHandlers adds to the IPMI of each node made, which a test sets with handleIPMI.
+var handling atomic.Pointer[map[ipmi.Command]ipmi.Handler]
+
+func ipmiHandlers() map[ipmi.Command]ipmi.Handler {
+	if hs := handling.Load(); hs != nil {
+		return *hs
+	}
+	return nil
+}
+
+func handleIPMI(hs map[ipmi.Command]ipmi.Handler) {
+	if hs == nil {
+		handling.Store(nil)
+		return
+	}
+	handling.Store(&hs)
+}
+
+// ipmiCounts are the numbers of the engine of the IPMI that n serves now.
+func ipmiCounts(n *Node) ipmi.Counts {
+	n.mu.Lock()
+	v := n.life.ipmi
+	n.mu.Unlock()
+	return v.engine.Counts()
+}
 
 // livesOn is the clock a node's lives are timed and paused on, which a test sets with timeLivesOn; the wall clock where
 // none is set.

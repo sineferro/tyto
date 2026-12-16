@@ -31,6 +31,8 @@ var names = map[reflect.Type]string{
 	reflect.TypeFor[Divergence]():              "Divergence",
 	reflect.TypeFor[Failure]():                 "Failure",
 	reflect.TypeFor[Request]():                 "Request",
+	reflect.TypeFor[IPMIRequest]():             "IPMIRequest",
+	reflect.TypeFor[IPMILogged]():              "IPMILogEntry",
 	reflect.TypeFor[clockBody]():               "Clock",
 	reflect.TypeFor[advanceBody]():             "Advance",
 	reflect.TypeFor[scaleBody]():               "Scale",

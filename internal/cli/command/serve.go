@@ -53,8 +53,11 @@ The operator API's token is read from TYTO_ADMIN_TOKEN only, and holds at least 
 listener off any network the tool under test can reach: loopback (the default) or unix:<path>; status reports
 exposure otherwise. It speaks plain HTTP, not TLS. A clock advance steps at most 24 hours.
 
-With --count N it serves N nodes in the one process, node i on the ports --addr and --admin-addr name plus
-i-1 (a port of 0 binds any free one), or on unix:<path>.i; it prints each node's two addresses in turn. Each
+Where the platform serves IPMI over LAN, at any of its bundles, the node answers it over UDP on --ipmi-addr and
+prints that address after the other two. Elsewhere the flag does nothing.
+
+With --count N it serves N nodes in the one process, node i on the ports --addr, --admin-addr and --ipmi-addr name
+plus i-1 (a port of 0 binds any free one), or on unix:<path>.i; it prints each node's addresses in turn. Each
 node serves its own identity, drawn from the capture's under --deployment-id and its number, so the same
 deployment id and number always serve the same identity. A panic in one node restarts that node alone, as after
 a reset of its controllers (on a replay, an AC restore), and is listed in its own run validity. --inventory writes

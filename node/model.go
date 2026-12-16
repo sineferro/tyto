@@ -56,6 +56,7 @@ const (
 	stepReports      = "a metric report entry is not one the machine can refresh"
 	stepShown        = "the binding writes a resource the staged settings show"
 	stepCapabilities = "a set's capabilities do not build over the capture"
+	stepIPMI         = "the IPMI the BMC's set states cannot be served over the capture"
 )
 
 // modelRefused is the refusal of a platform that cannot model the capture, at step, for cause.

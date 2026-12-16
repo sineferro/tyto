@@ -40,7 +40,7 @@ func message(kind uint8, m interface{ MarshalBinary() ([]byte, error) }) []byte 
 // two: a ping that asks for none, and a RAKP Message 3 that reports an error.
 func (c *call) route() []byte {
 	e := c.e
-	d, err := ipmi.Decode(c.datagram, maxDatagram)
+	d, err := ipmi.Decode(c.datagram, MaxDatagram)
 	switch d := d.(type) {
 	case ipmi.Ping:
 		if d.Tag == 0xff {
@@ -98,8 +98,22 @@ func (c *call) bare(payload []byte, frame func([]byte) ipmi.Datagram) []byte {
 	return bytesOf(ipmi.Encode(frame(reply(m, code, data))))
 }
 
-// execute runs a command if the session, or the lack of one, may. It lets go of the lock while a Handler runs.
+// execute is the answer to a command, which it tells Config.Ran of.
 func (c *call) execute(s *session, m ipmi.Message) (uint8, []byte) {
+	ran := Ran{Channel: c.e.cfg.channel, Command: Command{NetFn: m.NetFn, Number: m.Command}, Length: len(m.Data), At: c.now}
+	if s != nil {
+		ran.Session, ran.Level = s.id, s.level
+	}
+	code, out := c.run(s, m)
+	if tell := c.e.cfg.ran; tell != nil {
+		ran.Code = code
+		c.outside(func() { tell(ran) })
+	}
+	return code, out
+}
+
+// run runs a command if the session, or the lack of one, may. It lets go of the lock while a Handler runs.
+func (c *call) run(s *session, m ipmi.Message) (uint8, []byte) {
 	e := c.e
 	cmd, ok := e.cfg.commands[Command{NetFn: m.NetFn, Number: m.Command}]
 	if !ok {

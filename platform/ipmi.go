@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/platform/profile"
@@ -14,6 +15,8 @@ import (
 // IPMI is what a controller holds for the IPMI over LAN it serves. How it answers is its family's to say.
 type IPMI struct {
 	Channel IPMIChannel `yaml:"channel,omitempty"`
+	// EnabledAt is the place, `<path>#<pointer>`, of the boolean that turns it on and off; left out, nothing turns it off.
+	EnabledAt *string `yaml:"enabledAt,omitempty"`
 }
 
 // IPMIChannel is the LAN channel.
@@ -39,5 +42,18 @@ func (i *IPMI) check() error {
 	if i.Channel.Limit == profile.NoAccess {
 		return errors.New("/ipmi/channel/limit: a level no session has")
 	}
+	path, pointer := i.Switch()
+	if i.EnabledAt != nil && (!strings.HasPrefix(path, "/") || !atPath(path) || !atPointer(pointer)) {
+		return errors.New("/ipmi/enabledAt: no place, which is a path and the pointer of a member")
+	}
 	return nil
+}
+
+// Switch is the path and the pointer of EnabledAt, empty where it is left out.
+func (i *IPMI) Switch() (path, pointer string) {
+	if i.EnabledAt == nil {
+		return "", ""
+	}
+	path, pointer, _ = strings.Cut(*i.EnabledAt, "#")
+	return path, pointer
 }

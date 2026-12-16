@@ -226,15 +226,19 @@ The members of `pattern`:
 `surface-life` gives each surface of the exposing controller a life of its own.
 
 A surface is up, stuck, crashed, restarting or stale. A stuck surface takes no connection and answers nothing, a crashed
-or restarting one refuses connections on Linux and elsewhere takes them and resets them, and a stale one answers from a
-copy of its controller's state taken as it went stale. A crashed surface restarts after `restart`, and a state with a
-`for` ends when it is over; with none it holds until the operator ends it or the controller resets. A trigger is tried
-only while the surface is up and counts afresh when its state ends. The first trigger that fires wins. A `connections`
-count must be below the connection cap of the controller's family. Only the exposing controller has a surface.
+or restarting one refuses connections on Linux and elsewhere takes them and resets them (over IPMI it refuses on Linux
+where the kernel lets it, and else drops what comes), and a stale one answers from a copy of its controller's state
+taken as it went stale. A crashed surface restarts after `restart`, and a state with a `for` ends when it is over; with
+none it holds until the operator ends it or the controller resets. A trigger is tried only while the surface is up and
+counts afresh when its state ends. The first trigger that fires wins. A `connections` count must be below the connection
+cap of the controller's family. Only the exposing controller has a surface. The set names `redfish`, `ipmi` or both:
+`ipmi` only where it serves IPMI over LAN, with no triggers and no stale state yet.
 
 <!-- keys platform.SurfaceLife -->
 
 - `redfish` (object): `redfish` is the life of the controller's `redfish` service.
+- `ipmi` (object): `ipmi` is the life of the `ipmi` over LAN that the controller's set states, which takes no trigger
+  and goes stale by none.
 
 The members of `redfish`:
 
@@ -264,6 +268,8 @@ The members of `when`:
 - `within` (duration): `within` is the window of `requests`: over zero and at most an hour.
 - `connections` (integer): `connections` fires when an accepted connection makes more than this many open at once: from
   1 to 65536, and below the connection cap of the controller's family.
+
+The members of `ipmi` are those of `redfish` of `surface-life` above.
 
 ## `load`
 

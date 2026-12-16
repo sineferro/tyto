@@ -51,7 +51,21 @@ type roster struct {
 	// onLogin runs as a login is told of.
 	onLogin func()
 	shut    bool // it lets in none of the logins it is told of
-	untold  bool // its users have no Login
+	// onStanding runs as a user's standing is asked for.
+	onStanding func()
+	untold     bool // its users have no Login
+	unstood    bool // its users have no Standing
+}
+
+// standing is the limit of the user of the name, and zero where there is none or it may not log in.
+func (r *roster) standing(name string) ipmi.Privilege {
+	if r.onStanding != nil {
+		r.onStanding()
+	}
+	if _, barred := r.access[name]; barred {
+		return 0
+	}
+	return r.users[name].Limit
 }
 
 func (r *roster) User(name string) (view.User, view.Access) {
@@ -60,8 +74,12 @@ func (r *roster) User(name string) (view.User, view.Access) {
 	}
 	u, ok := r.users[name]
 	u.Login = func(right bool) bool { return r.login(name, right) }
+	u.Standing = func() ipmi.Privilege { return r.standing(name) }
 	if r.untold {
 		u.Login = nil
+	}
+	if r.unstood {
+		u.Standing = nil
 	}
 	if !ok {
 		return r.users["root"], view.AccessUnknown // whose User nothing is to be made of

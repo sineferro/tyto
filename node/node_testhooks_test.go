@@ -379,7 +379,8 @@ func bootStart(t *testing.T, dir string, at time.Time) (*Node, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := New(res, Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret,
+	n, err := New(res, Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
+		IPMIAddr: testkit.Loopback(), AdminToken: adminSecret,
 		Accounts: []controller.Account{replayAccount}, Seed: []byte("settle")}, clock.NewDriven(at))
 	if err == nil {
 		t.Cleanup(func() { n.Close() })
@@ -577,7 +578,8 @@ func startedOn(t *testing.T, dir string, req admission.Request) string {
 	res, err := admitted.Resolved(dir, req)
 	var n *Node
 	if err == nil {
-		n, err = New(res, Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret,
+		n, err = New(res, Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
+			IPMIAddr: testkit.Loopback(), AdminToken: adminSecret,
 			Accounts: []controller.Account{replayAccount}, Seed: []byte("start")}, clock.NewDriven(epoch))
 	}
 	if err != nil {

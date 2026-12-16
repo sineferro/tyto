@@ -3,7 +3,11 @@
 package controller
 
 import (
+	"errors"
+	"math"
 	"slices"
+	"sync"
+	"time"
 
 	"github.com/sineferro/tyto/internal/ipmi"
 )
@@ -40,21 +44,180 @@ func (s *Sim) IPMIUser(name string) (IPMIUser, bool) {
 		return IPMIUser{}, false
 	}
 	return IPMIUser{ID: a.user, Name: a.name, Role: a.role, Key: a.password.key, Shut: a.shut(s.t.now()),
-		was: &account{id: a.id, name: a.name, password: secret{d: a.password.d}}}, true
+		was: &account{id: a.id, name: a.name, password: secret{d: a.password.d}, changes: a.changes}}, true
 }
 
 // IPMILogin has a login over IPMI, whose password was right or not, count for the lockout as one over Redfish does, and
 // says whether it is let in. It is judged as the account is now, so that a right login neither opens a lock made since u
-// was asked for nor gets past it. The login of an account that is gone, or whose password is another by now, is refused and
-// counts for nothing.
+// was asked for nor gets past it. The login of an account that is gone, or whose password was set to another since, is
+// refused and counts for nothing.
 func (s *Sim) IPMILogin(u IPMIUser, right bool) bool {
 	if u.was == nil || s.t == nil {
 		return false
 	}
 	s.t.mu.Lock()
 	defer s.t.mu.Unlock()
-	a := s.t.same(u.was)
+	a := s.t.unchanged(u.was)
 	return a != nil && s.t.judge(a, right)
+}
+
+// IPMIStanding is the role of the account of u now, for a session that u opened, and whether the session may go on: not once
+// the account is gone or disabled, or once its password was set to another, even where it has the first again. A lock ends
+// no session, as over Redfish.
+func (s *Sim) IPMIStanding(u IPMIUser) (role string, ok bool) {
+	if u.was == nil || s.t == nil {
+		return "", false
+	}
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	a := s.t.unchanged(u.was)
+	if a == nil || !a.enabled {
+		return "", false
+	}
+	return a.role, true
+}
+
+// IPMIRequest is a request over IPMI as the log of them holds it: nothing of its data but how many bytes there were.
+type IPMIRequest struct {
+	At, Done       time.Time // on the node clock
+	Channel        uint8
+	Session        uint32 // 0 outside a session
+	Privilege      uint8  // the session's level as the request came
+	NetFn, Command uint8
+	Code           uint8 // the completion code it was answered with
+	Length         int
+}
+
+// maxIPMILog is how many requests over IPMI the log of them holds.
+const maxIPMILog = 4096
+
+// ipmiLog is the log of the requests over IPMI, which is apart from Redfish's as the two surfaces are.
+type ipmiLog struct {
+	mu      sync.Mutex
+	rows    []ipmiLogged
+	dropped int // entries the log gave way to newer ones
+}
+
+type ipmiLogged struct {
+	IPMIRequest
+	came uint64 // its place among the requests of every surface
+}
+
+func (l *ipmiLog) held() ([]ipmiLogged, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.rows), l.dropped
+}
+
+// Arrival is the place of a request that comes now, over a surface other than Redfish, among those of every surface.
+func (s *Sim) Arrival() uint64 {
+	if s.t == nil {
+		return 0
+	}
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	s.t.arrivals++
+	return s.t.arrivals
+}
+
+// IPMIAnswered logs a request over IPMI that is answered now and whose Arrival was came. Those logged come in that order.
+func (s *Sim) IPMIAnswered(r IPMIRequest, came uint64) {
+	r.Done = s.clk.Now()
+	l := &s.ipmiLog
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.rows) == maxIPMILog {
+		l.rows = l.rows[1:] // the next append that finds no room copies those left
+		l.dropped++
+	}
+	l.rows = append(l.rows, ipmiLogged{r, came})
+}
+
+// IPMILog is the requests answered over IPMI, in the order they came, oldest first.
+func (s *Sim) IPMILog() []IPMIRequest {
+	rows, _ := s.ipmiLog.held()
+	var out []IPMIRequest
+	for _, r := range rows {
+		out = append(out, r.IPMIRequest)
+	}
+	return out
+}
+
+// IPMIDropped is how many entries the log of the requests over IPMI gave way to newer ones.
+func (s *Sim) IPMIDropped() int {
+	s.ipmiLog.mu.Lock()
+	defer s.ipmiLog.mu.Unlock()
+	return s.ipmiLog.dropped
+}
+
+// Answered is a request of either log: the one member that is not nil.
+type Answered struct {
+	Redfish *LogEntry
+	IPMI    *IPMIRequest
+}
+
+// Requests are those of Log and of IPMILog together, in the order they came.
+func (s *Sim) Requests() []Answered {
+	rows, _ := s.ipmiLog.held()
+	var out []Answered
+	before := func(came uint64) {
+		for ; len(rows) > 0 && rows[0].came < came; rows = rows[1:] {
+			out = append(out, Answered{IPMI: &rows[0].IPMIRequest})
+		}
+	}
+	if s.t != nil {
+		for _, e := range s.t.answered() {
+			before(e.came)
+			out = append(out, Answered{Redfish: &e.LogEntry})
+		}
+	}
+	before(math.MaxUint64)
+	return out
+}
+
+// lanSwitch is what turns IPMI over LAN on and off.
+type lanSwitch struct {
+	at       Place // none for a controller that nothing turns it off on
+	captured bool
+	ended    uint64 // the times that every IPMI session ended: each reboot, and each time that at was set to false
+}
+
+// lanOf is the switch at the place at of src.
+func lanOf(at Place, src Recorded) (lanSwitch, error) {
+	if at == (Place{}) {
+		return lanSwitch{}, nil
+	}
+	res, _ := src.Captured(at.Path) // of no body where there is none
+	switch c := holds(res.Body, []Property{{Pointer: at.Pointer}})[0]; string(c.value) {
+	case "true":
+		return lanSwitch{at: at, captured: true}, nil
+	case "false":
+		return lanSwitch{at: at}, nil
+	}
+	return lanSwitch{}, ErrLAN
+}
+
+// ErrLAN is a place said to enable IPMI over LAN at which the capture holds no boolean.
+var ErrLAN = errors.New("controller: the capture holds no boolean at the place that enables IPMI over LAN")
+
+// on is whether IPMI over LAN is enabled with the store as it is.
+func (l lanSwitch) on(store []Kept) bool {
+	if l.at == (Place{}) {
+		return true
+	}
+	if v, ok := lookup(store)(l.at); ok {
+		return string(v) == "true"
+	}
+	return l.captured
+}
+
+// IPMILAN says whether the controller answers IPMI over LAN now, which it does where that is enabled and the controller is
+// not down, and how many times the IPMI sessions open with it have ended: one opened when the count was lower is over.
+func (s *Sim) IPMILAN() (on bool, ended uint64) {
+	s.wmu.Lock()
+	on, ended = s.lan.on(s.store), s.lan.ended
+	s.wmu.Unlock()
+	return on && !s.Down(), ended
 }
 
 // IPMIRefusal is an account, by its path, that cannot log in over IPMI whatever its role, and why.
@@ -99,6 +262,15 @@ func (s *Sim) IPMIRefusals() []IPMIRefusal {
 func (t *table) same(was *account) *account {
 	a := t.byID(was.id)
 	if a == nil || a.name != was.name || !sameSecret(was.password, a.password) {
+		return nil
+	}
+	return a
+}
+
+// unchanged is same where no other password was set in between either.
+func (t *table) unchanged(was *account) *account {
+	a := t.same(was)
+	if a == nil || a.changes != was.changes {
 		return nil
 	}
 	return a

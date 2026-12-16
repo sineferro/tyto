@@ -3,16 +3,27 @@
 package clients_test
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/internal/cli"
+	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/serve"
 	"github.com/sineferro/tyto/testing/gopin"
+	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // TestGoIPMI runs the tests of the module that holds internal/ipmi to go-ipmi, in place, since they read this one. They
@@ -32,10 +43,12 @@ func TestGoIPMI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	served := []string{"GOIPMI_USER=" + ipmiAccount.UserName, "GOIPMI_PASSWORD=" + ipmiAccount.Password}
 	run := func(name string, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(t.Context(), "go", append([]string{name}, args...)...)
 		cmd.Dir = "goipmi"
 		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
+		cmd.Env = append(cmd.Env, served...)
 		out, err := cmd.Output()
 		var failed *exec.ExitError
 		if errors.As(err, &failed) {
@@ -77,7 +90,64 @@ func TestGoIPMI(t *testing.T) {
 	if got := strings.TrimSpace(string(listed)); got != pinned {
 		t.Fatalf("go-ipmi moved from the pin %s to %s", pinned, got)
 	}
+	at, admin := ipmiNode(t)
+	served = append(served, "GOIPMI_NODE="+at)
 	if _, err := run("test", "-modfile="+modfile, "-count=1", "."); err != nil {
 		t.Error(err)
 	}
+	// The module skips the login where it is told of no node, so the node says whether it was made.
+	_, log := nodetest.AdminGet(t, nodetest.TCPAdmin(admin), "/admin/v1/requests", nodetest.AdminSecret)
+	type row struct{ IPMI struct{ Session uint32 } }
+	var rows []row
+	if err := json.Unmarshal(log, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(rows, func(r row) bool { return r.IPMI.Session != 0 }) {
+		t.Errorf("go-ipmi ran no command in a session of the node: %s", log)
+	}
 }
+
+// ipmiNode serves the node of a platform that serves IPMI, until the test ends, with the one account ipmiAccount, and gives
+// its IPMI and its operator address.
+func ipmiNode(t *testing.T) (ipmi, admin string) {
+	t.Helper()
+	accounts, records := filepath.Join(t.TempDir(), "accounts"), filepath.Join(t.TempDir(), "records")
+	line := strings.Join([]string{ipmiAccount.UserName, ipmiAccount.Password, ipmiAccount.RoleID}, ":") + "\n"
+	testkit.Must(t, os.WriteFile(accounts, []byte(line), 0o600))
+	m := machines.Named(t, "surface")
+	set, _, err := cli.Parse(serve.Flags, []string{"--roost", m.Roost, "--platform", m.Machine.Platform, "--accounts", accounts,
+		"--inventory", records, "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback(),
+		"--ipmi-addr", testkit.Loopback()})
+	testkit.Must(t, err)
+	t.Setenv("TYTO_ADMIN_TOKEN", nodetest.AdminSecret)
+	ctx, cancel := context.WithCancel(context.Background())
+	out, w := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := serve.Main(ctx, serve.Env{Stdout: w, Stderr: io.Discard, Getenv: os.LookupEnv, Clock: clock.Real()}, set)
+		w.Close()
+		done <- err
+	}()
+	t.Cleanup(func() {
+		cancel()
+		out.Close()
+		if err := <-done; err != nil {
+			t.Errorf("the node ended with %v", err)
+		}
+	})
+	for sc := bufio.NewScanner(out); admin == "" && sc.Scan(); {
+		if name, addr, _ := strings.Cut(sc.Text(), " "); name == "admin" {
+			admin = addr
+		}
+	}
+	go func() { _, _ = io.Copy(io.Discard, out) }()
+	b, err := os.ReadFile(records)
+	testkit.Must(t, err)
+	var nodes []struct{ IPMI string }
+	if err := json.Unmarshal(b, &nodes); err != nil || len(nodes) != 1 || nodes[0].IPMI == "" {
+		t.Fatalf("the records of the one node give no address for IPMI: %v", err)
+	}
+	return nodes[0].IPMI, admin
+}
+
+var ipmiAccount = controller.Account{UserName: "console-test", Password: "not-a-secret", RoleID: "Administrator"}

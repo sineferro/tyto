@@ -25,7 +25,9 @@ Reads are `GET` and take no body:
 |---|---|
 | `status` | the run's validity block, as [serve.md](serve.md#read-the-runs-validity) describes; the `seed` the node draws from, in hex, a drawn one included; on a node started with `--roost`, the roost's content digest as `roostDigest`, and its `--roost-revision` label as `roostRevision` when one was given, and `captures`, each sanitized capture of the roost the node has served, by `name` and `digest`, in the order first served; on a node with a controller that can desync, or a dark one that holds desync, a `desync` block too; a `surfaces` block, the state of each surface that has a life of its own, on a node that has one; an `updates` block of the counts of updates under way, refused, or taken with no version set, when any is not nought |
 | `updates` | the firmware updates: the images expected, the refusals armed, the runs the node kept (the last 64, and how many older were dropped) with their state, phase and task, and no image or client byte |
-| `requests` | the requests the node answered: method, path, query, authentication, status, times, and any fault or pin |
+| `requests` | the requests the node answered, over every surface, in the order they came: method, path, query, authentication, status, times, and any fault or pin; one that came over IPMI has its times and an `ipmi` member, which holds what `ipmi-requests` lists, and the others empty |
+| `redfish-requests` | those of them that came over Redfish alone |
+| `ipmi-requests` | those that came over IPMI alone, on a node whose platform serves it at any of its bundles: times, channel, session, level, network function, command, completion code and the length of its data, never the data; a login and a ping are no requests |
 | `clock` | `{"now": ..., "scale": 1}` |
 | `protocol/faults` | the faults in force |
 | `schedule` | the node's schedule: `{"now", "entries": [...], "dropped"}` (below) |
@@ -55,7 +57,7 @@ a JSON object.
 | `update-stall-clear` | `{"id": 1}` or `{"all": true}` | 204 | modelled, a controller whose `firmware-update` has `phases` |
 | `attestation-arm` | `{"part", "symptom"}`, the symptom one of `mismatch`, `missing-certificate` and `recovery` | 204 | modelled, a part a controller's `attestation` names |
 | `attestation-clear` | `{"part", "symptom"}` | 204 | modelled, a part a controller's `attestation` names |
-| `surface-set` | `{"controller", "surface": "redfish", "state"}` with `state` one of `up`, `stuck`, `crashed`, `restarting`, `stale`, and optionally `"for"` (over zero, at most a day, not with `up` or `restarting`) | 204 | modelled, an exposing controller that has `surface-life` or `load` |
+| `surface-set` | `{"controller", "surface": "redfish"` or `"ipmi", "state"}` with `state` one of `up`, `stuck`, `crashed`, `restarting` and, for `redfish` alone, `stale`, and optionally `"for"` (over zero, at most a day, not with `up` or `restarting`) | 204 | modelled, an exposing controller that has `surface-life` or `load` |
 | `controller-session-timeout` | `{"seconds": 600}` | 204 | any node |
 | `controller-reset` | `{"controller": "bmc"}` | 204 | modelled |
 | `controller-factory-default` | `{"controller": "bmc"}` | 204 | modelled |
@@ -183,6 +185,9 @@ IPMI takes a user name of at most 16 bytes and a password of at most 20. An acco
 file's too, and logs in over Redfish alone. At a bundle that serves IPMI, `status` lists each account that cannot log in
 over IPMI, for its name, its password or a restore, as a `no-ipmi-login` divergence with the reason.
 
+A restore ends every IPMI session. So does a restart of the controller, a `replace` that brings back the part holding its
+image, and a move between bundles.
+
 The machine here is off, as the button example left it. Take a snapshot, power it on, then restore:
 
 ```
@@ -267,7 +272,7 @@ What the move keeps and what it loses:
   new bundle, as below; its counts of attempts, its refused landings and the values it believes only for the rules
   the new bundle has, so that a value believed by a rule the new bundle lacks reads true again), a controller's boot
   under way (a BMC that was booting boots on for the rest of its boot), a
-  relayed controller down after a panic (down until a `controller/reset`), the request log, the clock, the node's
+  relayed controller down after a panic (down until a `controller/reset`), the request logs, the clock, the node's
   identity and accounts, the faults in force, the session timeout the operator set, and the failures and unmodelled
   writes `status` lists.
 - Lost, as in a restart of the controllers: every session and every pin.
@@ -414,6 +419,13 @@ the service is up again, so a write under an `If-Match` taken from a read of a s
 precondition form, where the family states one. A state set again while stale keeps the copy it holds. The copy ends
 with the state, after its `for` where it has one, or by an act or a reset of the controller, and the service then shows
 the machine as it is.
+
+Where the set's `surface-life` names `ipmi`, the controller's IPMI service has a life of its own too, set by
+`surface-set` with `"surface": "ipmi"`, and neither service's state touches the other. A stuck one reads each datagram
+and drops it. A crashed or restarting one refuses them on Linux where the kernel lets it, as a closed port does (ICMP
+port unreachable), and elsewhere drops them: on kernels before about 5.10, refusing needs a privilege. A crash or a
+restart ends every IPMI session and no Redfish one. A `stale` one is a 409. It shares its controller's fate: it answers
+nothing while the controller is down, or while the controller's load has left all of it stuck.
 
 ### Controller load
 

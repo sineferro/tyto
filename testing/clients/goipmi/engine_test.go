@@ -27,6 +27,7 @@ func (o one) User(name string) (view.User, view.Access) {
 		return view.User{}, view.AccessUnknown
 	}
 	o.user.Login = func(right bool) bool { return right }
+	o.user.Standing = func() ipmi.Privilege { return o.user.Limit }
 	return o.user, view.AccessGranted
 }
 

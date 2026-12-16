@@ -350,7 +350,11 @@ func (s *Sim) changePassword(r *Request, a *account, now time.Time) Answer {
 	if !ok || !s.t.validPassword(password) {
 		return s.reply(f.Format.V, now, "Password", "", "Password")
 	}
-	a.password, a.failures = s.t.secretOf(password), 0
+	set := s.t.secretOf(password)
+	if !sameSecret(set, a.password) {
+		a.changes++
+	}
+	a.password, a.failures = set, 0
 	if !s.w.KeepSessions {
 		s.t.dropSessions(func(user string) bool { return user != a.name })
 	}
@@ -619,6 +623,14 @@ func (s *Sim) restoreAccounts(accounts []*account, next int) {
 		return o.id == n.id && o.role == n.role && o.enabled == n.enabled && sameSecret(n.password, o.password)
 	}
 	t.dropSessions(same)
+	for _, n := range accounts {
+		if o := t.byID(n.id); o != nil {
+			n.changes = o.changes
+			if o.enabled && !n.enabled || !sameSecret(n.password, o.password) {
+				n.changes++
+			}
+		}
+	}
 	t.accounts, t.nextID = accounts, next
 }
 

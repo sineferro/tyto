@@ -100,14 +100,15 @@ func capabilityNotes() map[string]string {
 			"state needs a second machine. A `pattern` gives `every` or `probability`, never both, and `offset` goes only " +
 			"with `every`, below it. A deferred effect lands as its event happens, in order with every other write, and a " +
 			"later write of the controller's to one of its keys supersedes it.",
-		"SurfaceLife": "A surface is up, stuck, crashed, restarting or stale. A stuck surface takes no connection and " +
-			"answers nothing, a crashed or restarting one refuses connections on Linux and elsewhere takes " +
-			"them and resets them, and a stale one answers from a copy of its controller's state taken as it " +
-			"went stale. A crashed surface restarts after `restart`, and a state with a `for` ends when it is " +
-			"over; with none it holds until the operator ends it or the controller resets. A trigger is tried " +
-			"only while the surface is up and counts afresh when its state ends. The first trigger that fires " +
-			"wins. A `connections` count must be below the connection cap of the controller's family. Only " +
-			"the exposing controller has a surface.",
+		"SurfaceLife": "A surface is up, stuck, crashed, restarting or stale. A stuck surface takes no connection and answers " +
+			"nothing, a crashed or restarting one refuses connections on Linux and elsewhere takes them and resets them " +
+			"(over IPMI it refuses on Linux where the kernel lets it, and else drops what comes), and a stale one answers " +
+			"from a copy of its controller's state taken as it went stale. A crashed surface restarts after `restart`, " +
+			"and a state with a `for` ends when it is over; with none it holds until the operator ends it or the " +
+			"controller resets. A trigger is tried only while the surface is up and counts afresh when its state ends. " +
+			"The first trigger that fires wins. A `connections` count must be below the connection cap of the " +
+			"controller's family. Only the exposing controller has a surface. The set names `redfish`, `ipmi` or both: " +
+			"`ipmi` only where it serves IPMI over LAN, with no triggers and no stale state yet.",
 		"Ladder": "Thresholds are the platform's data; each step's `when` holds as a surface trigger's does, counting the " +
 			"connections of the process up now. A step holds what its time and load leave it, and steps down by itself on " +
 			"the node clock, with no request needed. The exposing controller's slow and refusing steps answer in its " +

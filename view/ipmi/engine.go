@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/ipmi"
 )
 
 // Engine is one surface's sessions, and what answers its datagrams. Handle is one listener's to call, one datagram at a
@@ -25,6 +26,7 @@ type Engine struct {
 	sessions []*session // in the order they opened
 	setups   []*setup   // in the order they began
 	dropped  Dropped
+	ended    uint64 // what Config.Ended was as the sessions were last ended by it
 }
 
 // New is an engine with no sessions. It copies what it keeps of cfg, and wraps ErrConfig where cfg cannot be served, or where
@@ -43,11 +45,11 @@ func New(cfg Config, accounts Accounts, clk clock.Clock) (*Engine, error) {
 	return &Engine{cfg: s, accounts: accounts, clk: clk, rand: newStream(cfg.Seed)}, nil
 }
 
-// maxDatagram is the longest datagram that is read, and maxSetups the most logins kept.
-const (
-	maxDatagram = 1024
-	maxSetups   = 64
-)
+// MaxDatagram is the longest datagram that is read: a longer one is dropped.
+const MaxDatagram = 1024
+
+// maxSetups is the most logins kept.
+const maxSetups = 64
 
 // call is what Handle is doing for one datagram. Its methods run with the engine's lock held unless they say otherwise.
 type call struct {
@@ -60,10 +62,32 @@ type call struct {
 // Handle is the datagram to send back to from in answer to the one that came from there, or nil for none. It keeps no part of
 // datagram, nor of what it returns. A request whose session ends while it runs is answered all the same.
 func (e *Engine) Handle(from netip.AddrPort, datagram []byte) []byte {
-	e.mu.Lock()
+	e.lock()
 	defer e.mu.Unlock()
 	c := &call{e: e, from: from, datagram: datagram, now: e.expire()}
+	c.review()
 	return c.route()
+}
+
+// review ends each session whose user has no standing any more, and lowers the limit of one whose user has less. It lets go of
+// the lock to ask.
+func (c *call) review() {
+	e := c.e
+	if len(e.sessions) == 0 {
+		return
+	}
+	open := slices.Clone(e.sessions)
+	now := make([]ipmi.Privilege, len(open))
+	c.outside(func() {
+		for i, s := range open {
+			now[i] = s.standing()
+		}
+	})
+	for i, s := range open {
+		s.limit = min(s.limit, now[i])
+		s.level = min(s.level, s.limit)
+	}
+	e.sessions = slices.DeleteFunc(e.sessions, func(s *session) bool { return s.limit == 0 })
 }
 
 // outside runs f with the lock let go, which is how a Handler and Accounts are called: they may call End and Counts. When it
@@ -92,6 +116,19 @@ func (e *Engine) expire() time.Time {
 	return now
 }
 
+// lock takes the engine's lock, with every session that Config.Ended has ended gone. A login under way as it rises opens a
+// session that the next call ends.
+func (e *Engine) lock() {
+	var ended uint64
+	if f := e.cfg.ended; f != nil {
+		ended = f()
+	}
+	e.mu.Lock()
+	if ended > e.ended { // not the older of two that were asked for at once
+		e.sessions, e.setups, e.ended = nil, nil, ended
+	}
+}
+
 // End closes every session and forgets every setup. A login that Handle has under way opens no session. What was counted
 // as dropped stays counted.
 func (e *Engine) End() {
@@ -102,7 +139,7 @@ func (e *Engine) End() {
 
 // Counts is what the engine holds now and what it has dropped.
 func (e *Engine) Counts() Counts {
-	e.mu.Lock()
+	e.lock()
 	defer e.mu.Unlock()
 	e.expire()
 	unfinished := 0

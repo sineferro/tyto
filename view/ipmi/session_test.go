@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -377,6 +378,29 @@ func TestEnd(t *testing.T) {
 	if next.ID == old.ID {
 		t.Error("the new session has the id of the old")
 	}
+}
+
+// Ended ends what opened before it rose, whoever asks first, and nothing while it stands.
+func TestEnded(t *testing.T) {
+	var ended atomic.Uint64
+	ended.Store(3)
+	r := serving(t, view.Config{Ended: ended.Load})
+	con := r.console(1)
+	old, half := r.login(con, as("root")), r.begun(con, as("root"), 2)
+	r.works(old)
+	r.holds(1, 1)
+	ended.Add(1)
+	r.holds(0, 0)
+	_, err := half.RAKP3(r.ctx)
+	wantErr(t, "a login that ended", err, status(ipmi.PayloadRAKP4, ipmi.StatusInvalidSessionID))
+	old = r.login(con, as("root"))
+	ended.Add(2)
+	_, err = old.Command(r.ctx, probes, 1)
+	wantErr(t, "a command in a session that ended", err, ipmiclient.ErrSilent)
+	half = r.begun(con, as("root"), 2)
+	r.users.onLogin = func() { ended.Add(1) }
+	_, _ = half.RAKP3(r.ctx)
+	r.holds(0, 0)
 }
 
 // What can take a session or a setup away while the engine has called out of itself. It is all one whether Counts came to see

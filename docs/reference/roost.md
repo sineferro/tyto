@@ -85,7 +85,7 @@ change this rule does not allow waits for `tyto/v2`, which comes with a way to m
 
 A machine, a scenario's requests and every key of a profile but `ipmi` describe the Redfish surface. A second surface
 comes as new keys and new kinds of file, never as a change to these. The keys of IPMI over LAN are the first: `ipmi` in a
-profile and `ipmi` in a controller set. They are read and checked, and nothing answers IPMI on the network yet.
+profile and `ipmi` in a controller set.
 
 ### Limits
 
@@ -441,9 +441,8 @@ cannot be read keeps its captured value, and no mark is written.
 
 #### `ipmi`
 
-How a controller answers IPMI over LAN, where its set says that it serves it (see [IPMI](#ipmi-1)). The keys are read and
-checked, and where the set does, the status lists them as it lists a profile's other values, the defaults as
-`provisional`; nothing answers IPMI on the network yet.
+How a controller answers IPMI over LAN, where its set says that it serves it (see [IPMI](#ipmi-1)). Where the set does,
+the status lists the keys as it lists a profile's other values, the defaults as `provisional`.
 
 ```yaml
 # families/<family>.yaml
@@ -1102,10 +1101,15 @@ rows name, answered as another controller's, the rows are not skipped and the st
 #### IPMI
 
 A set's `ipmi` holds what the controller is set up with. How it answers is its family's [`ipmi`](#ipmi). A null in it is
-refused. The keys are read and checked, and nothing answers IPMI on the network yet.
+refused.
 
 Each level's set states its own `ipmi`, so a controller serves IPMI at the levels whose sets say so. `templatesFrom` does
-not carry it: a stand-in that serves IPMI says so itself.
+not carry it: a stand-in that serves IPMI says so itself. At a level that serves none, the port refuses what comes.
+
+`enabledAt` names the place whose value turns IPMI over LAN off and on, such as
+`/redfish/v1/Managers/1/NetworkProtocol#/IPMI/ProtocolEnabled`. The capture must hold a boolean there. A client writes it
+where the set keeps it, by `stored-settings`. While it is false the controller answers no datagram, and its sessions are
+over.
 
 The set's keys carry no `from`, as its other keys do not. Where the set states `ipmi`, the status lists the channel's
 number and limit in effect, `manual` where the set states it and `provisional` where it is the default.
@@ -1115,6 +1119,7 @@ number and limit in effect, `manual` where the set states it and `provisional` w
 | Key | Holds |
 |---|---|
 | `channel` | the LAN channel |
+| `enabledAt` | the place, a path and a pointer joined by `#`, whose boolean turns IPMI over LAN on; on for good when left out |
 
 <!-- keys platform.IPMIChannel -->
 

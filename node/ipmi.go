@@ -73,21 +73,23 @@ func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 	return cfg
 }
 
-// ipmiAccounts are a controller's accounts as the engine of its IPMI asks for them.
+// ipmiAccounts are the accounts of the BMC a node serves as the engine of its IPMI asks for them. It asks for the controller
+// each time, since a crash or a level move puts another in its place.
 type ipmiAccounts struct {
-	ctl     *controller.Sim
+	n       *Node
 	roles   map[string]profile.Value[profile.Level]
 	lockout bool // a failed login counts toward the account's lockout
 }
 
-// ipmiAccountsOf are the accounts of ctl, as its family's profile p has IPMI use them.
-func ipmiAccountsOf(ctl *controller.Sim, p profile.IPMI) ipmiAccounts {
-	return ipmiAccounts{ctl: ctl, roles: p.Roles, lockout: p.Lockout.V}
+// ipmiAccounts are the accounts of n, as its family's profile p has IPMI use them.
+func (n *Node) ipmiAccounts(p profile.IPMI) ipmiAccounts {
+	return ipmiAccounts{n: n, roles: p.Roles, lockout: p.Lockout.V}
 }
 
 // User is the account of the name. A role that the family does not name has no access.
 func (a ipmiAccounts) User(name string) (ipmi.User, ipmi.Access) {
-	u, _ := a.ctl.IPMIUser(name)
+	u, _ := a.n.current().IPMIUser(name)
+	crashPoint(a.n.index, "ipmi-lookup")
 	switch {
 	case u.Key.IsZero(): // no such account, or one that IPMI may not use, locked or not
 		return ipmi.User{}, ipmi.AccessUnknown
@@ -95,6 +97,22 @@ func (a ipmiAccounts) User(name string) (ipmi.User, ipmi.Access) {
 		return ipmi.User{}, ipmi.AccessDisabled
 	}
 	return ipmi.User{ID: u.ID, Key: u.Key, Limit: a.roles[u.Role].V.Privilege(), Login: func(right bool) bool {
-		return (right || a.lockout) && a.ctl.IPMILogin(u, right)
+		return (right || a.lockout) && a.n.current().IPMILogin(u, right)
+	}, Standing: func() proto.Privilege {
+		role, ok := a.n.current().IPMIStanding(u)
+		if !ok {
+			return 0
+		}
+		return a.roles[role].V.Privilege()
 	}}, ipmi.AccessGranted
+}
+
+// lanSwitch is the place that turns the BMC's IPMI over LAN on and off at the model's level, none where nothing does.
+func (mo *model) lanSwitch() controller.Place {
+	set := mo.ipmi()
+	if set == nil {
+		return controller.Place{}
+	}
+	path, pointer := set.Switch()
+	return controller.Place{Path: path, Pointer: pointer}
 }

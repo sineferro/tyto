@@ -84,7 +84,7 @@ func TestIPMIConfig(t *testing.T) {
 	}
 	// What an engine may be told and no family or set can say is the caller's own.
 	for v, f := range reflect.ValueOf(whole).Fields() {
-		own := slices.Contains([]string{"Seed", "GUID", "Handlers"}, v.Name)
+		own := slices.Contains([]string{"Seed", "GUID", "Handlers", "Ran", "Ended"}, v.Name)
 		if f.IsZero() != own {
 			t.Errorf("%s: stated %v, want %v", v.Name, !f.IsZero(), !own)
 		}

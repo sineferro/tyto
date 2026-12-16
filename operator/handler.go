@@ -63,15 +63,9 @@ func (bl *builder) reads() {
 				Updates: updatesOf(b.Updates), Surfaces: surfacesOf(b.Surfaces)}}, nil
 		})
 	}
-	if b.Requests != nil {
-		add(bl, get("requests"), 0, func(context.Context, *struct{}) (*reply[[]Request], error) {
-			rows := b.Requests()
-			if rows == nil {
-				rows = []Request{}
-			}
-			return &reply[[]Request]{rows}, nil
-		})
-	}
+	lists(bl, "requests", b.Requests)
+	lists(bl, "redfish-requests", b.RedfishLog)
+	lists(bl, "ipmi-requests", b.IPMILog)
 	if b.Clock == nil {
 		return
 	}
@@ -102,6 +96,20 @@ func (bl *builder) reads() {
 			}
 			return now(), nil
 		})
+}
+
+// lists serves the rows that read gives at path, where the node has them.
+func lists[T any](bl *builder, path string, read func() []T) {
+	if read == nil {
+		return
+	}
+	add(bl, get(path), 0, func(context.Context, *struct{}) (*reply[[]T], error) {
+		rows := read()
+		if rows == nil {
+			rows = []T{}
+		}
+		return &reply[[]T]{rows}, nil
+	})
 }
 
 func (bl *builder) timeout() {

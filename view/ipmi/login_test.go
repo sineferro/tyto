@@ -356,6 +356,7 @@ func TestAccountChangesDuringLogin(t *testing.T) {
 		{"locked out", func(a *roster) { a.access["root"] = view.AccessDisabled }, 0x14, stated.Disabled, stated.Integrity, nil},
 		{"of no key", change(func(u *view.User) { u.Key = ipmi.Key{} }), 0x14, stated.UnknownUser, stated.Integrity, nil},
 		{"of no login to tell", func(a *roster) { a.untold = true }, 0x14, stated.UnknownUser, stated.Integrity, nil},
+		{"of no standing to ask for", func(a *roster) { a.unstood = true }, 0x14, stated.UnknownUser, stated.Integrity, nil},
 		{"of no access", change(func(u *view.User) { u.Limit = 0 }), 0x14, stated.Privilege, stated.Integrity, nil},
 		{"of another level than it was looked up with", change(func(u *view.User) { u.Limit = operator }), 0x04,
 			stated.UnknownUser, stated.Integrity, nil},

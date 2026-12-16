@@ -28,6 +28,8 @@ type settings struct {
 	commands    map[Command]entry
 	records     []byte // of every suite offered, as Get Channel Cipher Suites lists them
 	algorithms  []byte // of every suite offered, each once
+	ran         func(Ran)
+	ended       func() uint64
 }
 
 // offered is a suite and the highest level it may be used at, which is the top level where it has no limit.
@@ -47,6 +49,8 @@ func newSettings(cfg Config) (settings, error) {
 		timeout:     cmp.Or(cfg.Timeout, time.Minute),
 		login:       0x04,
 		hide:        cfg.HideUsers,
+		ran:         cfg.Ran,
+		ended:       cfg.Ended,
 		status: Statuses{
 			NoSuite:     cmp.Or(cfg.Statuses.NoSuite, ipmi.StatusNoSuiteMatch),
 			NoResources: cmp.Or(cfg.Statuses.NoResources, ipmi.StatusNoResources),

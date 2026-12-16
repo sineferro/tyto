@@ -114,8 +114,8 @@ func actsAgree(t *testing.T) {
 		}
 	})
 	t.Run("what is no act is none: the reads, the restore, the document, a path and a name of another case", func(t *testing.T) {
-		for _, name := range []string{"status", "requests", "clock", "protocol-faults", "snapshot", "restore", "openapi.json",
-			"machine/button", "Machine-Button", "", "no-such-act"} {
+		for _, name := range []string{"status", "requests", "ipmi-requests", "clock", "protocol-faults", "snapshot", "restore",
+			"openapi.json", "machine/button", "Machine-Button", "", "no-such-act"} {
 			if err := operator.Check(name, []byte(`{}`)); !errors.Is(err, operator.ErrUnknownAct) {
 				t.Errorf("Check(%q) = %v, want ErrUnknownAct", name, err)
 			}

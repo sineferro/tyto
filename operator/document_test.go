@@ -30,6 +30,7 @@ func document(t *testing.T, b operator.Backend) []byte {
 func replayBackend() operator.Backend {
 	b := fullBackend(new(int))
 	b.Act, b.Console, b.Controller, b.Snapshot, b.Restore, b.Level, b.Attestation = nil, nil, nil, nil, nil, nil, nil
+	b.IPMILog = nil
 	return b
 }
 

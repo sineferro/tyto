@@ -158,6 +158,18 @@ the bound on one: a capture at that bound leaves as much for the rest. Past it, 
 capture refused. Importing a capture takes about 4.5 times its bytes of memory, and the check frees each capture
 before it reads the next, so its peak is one capture's, not the roost's.
 
+A node that serves IPMI over LAN reads one datagram at a time, of at most 1024 bytes (`ipmi.MaxDatagram` of `view/ipmi`),
+and drops a longer one. Those that come faster than it answers wait in the socket's buffer, and the kernel drops what does
+not fit.
+
+Each surface has a log of its requests, whose oldest entries give way, and the status counts those that did:
+
+- Redfish: 4096 requests (`controller.maxLog`), and 4 MiB of their methods, paths, queries, kinds of authentication
+  and faults (`controller.maxLogBytes`). Counted as `requestsDropped`.
+- IPMI over LAN: 4096 requests (`controller.maxIPMILog`), which hold no data of theirs. Counted as `ipmiRequestsDropped`.
+
+A flood over one surface takes nothing from the log of the other.
+
 ## Platform trees
 
 `tyto roost check`, and a node started on a tree, read each platform tree under these bounds (`platform` package):

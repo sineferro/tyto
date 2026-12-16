@@ -60,6 +60,9 @@ type account struct {
 	failures         int
 	failed, lockedTo time.Time
 	user             uint8 // its IPMI user id, 0 where Sessions.IPMI is not set
+	// changes is the times it was disabled, which only a restore does, or given another password. A factory default counts
+	// nothing, and a new controller starts this anew: each ends every IPMI session.
+	changes uint64
 }
 
 type session struct {
@@ -92,11 +95,13 @@ type table struct {
 	byKey    map[[32]byte]*session
 	log      []*logged
 	logBytes int
-	dropped  int // entries the log gave way to newer ones
+	dropped  int    // entries the log gave way to newer ones
+	arrivals uint64 // the requests of every surface that have come
 }
 
 type logged struct {
 	LogEntry
+	came uint64 // its place among the requests of every surface
 	done bool
 }
 
@@ -273,8 +278,9 @@ func (t *table) arrive(r *Request, auth string) *logged {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	clip := func(s string) string { return s[:min(len(s), maxLogField)] }
+	t.arrivals++
 	e := &logged{LogEntry: LogEntry{Method: clip(r.Method), Path: clip(r.Path), RawQuery: clip(r.RawQuery), Auth: auth,
-		At: t.now(), Fault: r.Fault}}
+		At: t.now(), Fault: r.Fault}, came: t.arrivals}
 	t.log = append(t.log, e)
 	t.logBytes += size(e.LogEntry)
 	drop := 0
@@ -298,12 +304,22 @@ func (t *table) finish(e *logged, status int, pinned bool) {
 }
 
 func (t *table) entries() []LogEntry {
+	es := t.answered()
+	out := make([]LogEntry, 0, len(es))
+	for _, e := range es {
+		out = append(out, e.LogEntry)
+	}
+	return out
+}
+
+// answered are the entries of the log that are done.
+func (t *table) answered() []logged {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := make([]LogEntry, 0, len(t.log))
+	out := make([]logged, 0, len(t.log))
 	for _, e := range t.log {
 		if e.done {
-			out = append(out, e.LogEntry)
+			out = append(out, *e)
 		}
 	}
 	return out

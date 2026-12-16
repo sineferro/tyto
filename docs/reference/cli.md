@@ -795,8 +795,11 @@ The operator API's token is read from TYTO_ADMIN_TOKEN only, and holds at least 
 listener off any network the tool under test can reach: loopback (the default) or unix:<path>; status reports
 exposure otherwise. It speaks plain HTTP, not TLS. A clock advance steps at most 24 hours.
 
-With --count N it serves N nodes in the one process, node i on the ports --addr and --admin-addr name plus
-i-1 (a port of 0 binds any free one), or on unix:<path>.i; it prints each node's two addresses in turn. Each
+Where the platform serves IPMI over LAN, at any of its bundles, the node answers it over UDP on --ipmi-addr and
+prints that address after the other two. Elsewhere the flag does nothing.
+
+With --count N it serves N nodes in the one process, node i on the ports --addr, --admin-addr and --ipmi-addr name
+plus i-1 (a port of 0 binds any free one), or on unix:<path>.i; it prints each node's addresses in turn. Each
 node serves its own identity, drawn from the capture's under --deployment-id and its number, so the same
 deployment id and number always serve the same identity. A panic in one node restarts that node alone, as after
 a reset of its controllers (on a replay, an AC restore), and is listed in its own run validity. --inventory writes
@@ -824,6 +827,7 @@ Flags:
       --family string           the capture's controller family; the one the capture records, by default; only with --replay
   -h, --help[=true|false]       help for serve
       --inventory string        the file to write each node's record to
+      --ipmi-addr string        the IPMI over LAN listener's host:port, over UDP; only where the platform serves it (default ":8623")
       --machine string          the machine the scenario starts; the only one it applies to, by default; only with --scenario
       --platform string         the platform tree of --roost to model the capture on
       --replay string           the capture directory to serve, or to model with --platform; with --platform alone, the tree's own capture is served
@@ -831,6 +835,6 @@ Flags:
       --roost string            the roost whose families load beside tyto's own
       --roost-revision string   an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty
       --scenario string         the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family
-      --seed string             the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, the draws of protocol faults and of desync; drawn afresh for each node where not given; status reports it
+      --seed string             the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login recorded in one works in the other; drawn afresh for each node where not given; status reports it
       --test-ca[=true|false]    attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root
 ```

@@ -490,17 +490,30 @@ const (
 
 // SurfaceLife gives each surface the exposing controller serves a life of its own, apart from the controller's: it may
 // be stuck, crashed, restarting or stale, by an act of the operator or by a trigger of its own load. A surface is named
-// by its protocol; Redfish is the only one.
+// by its protocol.
 type SurfaceLife struct {
 	// Redfish is the life of the controller's Redfish service.
-	Redfish *Surface `yaml:"redfish"`
+	Redfish *Surface `yaml:"redfish,omitempty"`
+	// IPMI is the life of the IPMI over LAN that the controller's set states, which takes no trigger and goes stale by none.
+	IPMI *Surface `yaml:"ipmi,omitempty"`
 }
 
 func (s *SurfaceLife) check() error {
-	if s.Redfish == nil {
+	if s.Redfish == nil && s.IPMI == nil {
 		return errors.New("a surface life of no surface")
 	}
-	return s.Redfish.check()
+	if s.Redfish != nil {
+		if err := s.Redfish.check(); err != nil {
+			return err
+		}
+	}
+	if s.IPMI == nil {
+		return nil
+	}
+	if len(s.IPMI.Triggers) > 0 {
+		return errors.New("a trigger of the ipmi surface, which has none")
+	}
+	return s.IPMI.check()
 }
 
 // Surface is one surface's life.

@@ -208,6 +208,7 @@ type platform.HostSettings
 
 type platform.IPMI
   channel platform.IPMIChannel omitempty
+  enabledAt *string omitempty
 
 type platform.IPMIChannel
   limit profile.Level omitempty
@@ -384,7 +385,8 @@ type platform.Surface
   triggers []platform.SurfaceTrigger omitempty
 
 type platform.SurfaceLife
-  redfish *platform.Surface
+  ipmi *platform.Surface omitempty
+  redfish *platform.Surface omitempty
 
 type platform.SurfaceTrigger
   for *time.Duration omitempty
