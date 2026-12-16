@@ -67,7 +67,7 @@ jobs:
           subject-path: dist/tyto-*
       # The syft sbom-action runs, called once per binary for an SBOM (SPDX 2.3) of each.
       - id: syft
-        uses: anchore/sbom-action/download-syft@v0.24.3
+        uses: anchore/sbom-action/download-syft@v0.24.4
       - name: SBOMs, from the release binaries
         env:
           SYFT: ${{ steps.syft.outputs.cmd }}
