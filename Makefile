@@ -22,9 +22,12 @@ SHARD        = $(GO) run ./internal/dev/shard -go '$(GO)' $(SHARDS) -times $(TIM
 # start none of their own, and their tests run one at a time (generate's one goroutine only stands in for a failing
 # test); the memo profile shares is internal/clone's, which runs under the detector. capture/e2e: the capture's
 # goroutines (the abandon watcher, the signal handler, the prompt reader) only hand off by channel or cancel, and capture's
-# own tests abandon a run in flight under the detector.
+# own tests abandon a run in flight under the detector. author and author/e2e start none and share nothing: the nodes
+# author/e2e serves beside its tests are raced by node, node/e2e, serve and compare, and the interrupt that ends a scaffold
+# by internal/cli/command. platform and scenario start none either, and the only goroutine their binaries hold is
+# internal/atrest's wait for a lock, which runs under the detector; testing/roostrun races whole scenarios run at once.
 RACESKIP     = ./sanitize/e2e ./testing/fixtures ./ingest/importer ./ingest/recorded ./ingest/generate \
-	./platform/profile ./capture/e2e
+	./platform/profile ./capture/e2e ./author ./author/e2e ./platform ./scenario
 # The packages race runs though their test binaries hold no go statement of the module's: their tests exist for the
 # detector, and start goroutines themselves or through AfterFunc. clock: its clocks are safe to read while driven.
 # view/life: every method of a surface is safe from any goroutine. internal/atrest: parallel opens of one directory.

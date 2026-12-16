@@ -37,10 +37,10 @@ jobs:
           make gate GATES='testing/gates/tools.txt testing/gates/replay.txt testing/gates/model.txt
           testing/gates/telemetry.txt testing/gates/proxy.txt'
           FROM=timings/test-hooks.json
-      # Every test's events, kept so that test times can be studied across runs: kept when the run fails too, but not
-      # from a pull request.
+      # Every test's events, kept so that test times can be studied across runs: from a pull request too, where a slower
+      # suite first shows, and when the run fails.
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'pull_request'
+        if: always()
         with:
           name: test-timings
           path: timings/
