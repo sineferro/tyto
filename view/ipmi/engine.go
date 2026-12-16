@@ -59,7 +59,7 @@ type call struct {
 	now      time.Time // as the lock was last taken
 	access   ipmi.ChannelAccess
 	needs    ipmi.Privilege // the level of the command under way
-	silent   bool           // which is not answered, as its session has ended
+	silent   bool           // which is not answered, as its session ended before it was carried out
 }
 
 // Handle is the datagram to send back to from in answer to the one that came from there, or nil for none. It keeps no part of

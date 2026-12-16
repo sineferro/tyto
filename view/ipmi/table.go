@@ -24,8 +24,9 @@ type Table interface {
 	SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error
 	// Channel is how the channel may be used: now, and once the system is reset.
 	Channel() (active, kept ipmi.ChannelAccess)
-	// SetChannel changes both at once; change says whether it wrote the one that is kept, if only to what it was.
-	SetChannel(change func(active, kept *ipmi.ChannelAccess) bool) error
+	// SetChannel changes both at once; change says whether it wrote the one that is kept, if only to what it was. It gives
+	// the one in force as Channel has it with the change made, whatever comes after.
+	SetChannel(change func(active, kept *ipmi.ChannelAccess) bool) (active ipmi.ChannelAccess, err error)
 }
 
 // The completion codes that IPMI fixes for the user and channel commands.
@@ -166,13 +167,14 @@ func (c *call) setChannelAccess(s *session, data []byte) (uint8, []byte) {
 	if m := mode & ipmi.ModeMask; ofMode != 0 && m != ipmi.ModeDisabled && m != ipmi.ModeAlwaysAvailable {
 		return modeUnserved, nil
 	}
-	code := c.ask(s, func(t Table) error {
+	var now ipmi.ChannelAccess
+	code := c.ask(s, func(t Table) (err error) {
 		if active, kept := t.Channel(); mode&ipmi.ModeNoUserAuth != 0 &&
 			(ofMode == settingActive && active.Mode&ipmi.ModeNoUserAuth == 0 ||
 				ofMode == settingKept && kept.Mode&ipmi.ModeNoUserAuth == 0) {
 			return ipmi.ErrField // authentication that is always there can be turned off by no one
 		}
-		return t.SetChannel(func(active, kept *ipmi.ChannelAccess) bool {
+		now, err = t.SetChannel(func(active, kept *ipmi.ChannelAccess) bool {
 			settings := map[byte]*ipmi.ChannelAccess{settingActive: active, settingKept: kept}
 			if a := settings[ofMode]; a != nil {
 				a.Mode = mode
@@ -182,9 +184,10 @@ func (c *call) setChannelAccess(s *session, data []byte) (uint8, []byte) {
 			}
 			return ofMode == settingKept || ofLimit == settingKept
 		})
+		return err
 	})
 	if code == 0 && ofLimit == settingActive {
-		c.access.Limit = limit
+		c.access.Limit = now.Limit
 		c.review() // now, as a reset may put the limit back before the next datagram
 	}
 	return code, nil

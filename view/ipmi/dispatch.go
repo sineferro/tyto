@@ -4,6 +4,7 @@ package ipmi
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/sineferro/tyto/internal/ipmi"
 )
@@ -37,7 +38,8 @@ func message(kind uint8, m interface{ MarshalBinary() ([]byte, error) }) []byte 
 }
 
 // route sends a datagram where it is read, and gives the answer, if any. Every datagram that gets none is counted, but
-// two: a ping that asks for none, and a RAKP Message 3 that reports an error.
+// those that break no rule: a ping that asks for none, a RAKP Message 3 that reports an error, and a request that Config.Came
+// does not serve or that a fault left without one, though not for want of its session.
 func (c *call) route() []byte {
 	e := c.e
 	d, err := ipmi.Decode(c.datagram, MaxDatagram)
@@ -99,25 +101,109 @@ func (c *call) bare(payload []byte, frame func([]byte) ipmi.Datagram) []byte {
 	if wrong != nil {
 		return c.drop(wrong)
 	}
-	code, data, _ := c.execute(nil, m) // which is answered, as no session of it ends
-	return bytesOf(ipmi.Encode(frame(reply(m, code, data))))
+	return c.answer(nil, m, func(b []byte) []byte { return bytesOf(ipmi.Encode(frame(b))) })
 }
 
-// execute is the answer to a command, which it tells Config.Ran of, or false for none.
-func (c *call) execute(s *session, m ipmi.Message) (uint8, []byte, bool) {
-	ran := Ran{Channel: c.e.cfg.channel, Command: Command{NetFn: m.NetFn, Number: m.Command}, Length: len(m.Data), At: c.now}
+// answer is what send makes of the answer to a request, which is asked of Config.Came first, or nil for none.
+func (c *call) answer(s *session, m ipmi.Message, send func([]byte) []byte) []byte {
+	e := c.e
+	served, f := true, Fault{}
+	if came := e.cfg.came; came != nil {
+		c.outside(func() { f, served = came(Command{NetFn: m.NetFn, Number: m.Command}, s != nil) })
+	}
+	switch {
+	case !served:
+		return nil
+	case f.Kind == FaultExpire:
+		e.sessions = slices.DeleteFunc(e.sessions, func(o *session) bool { return o == s })
+		return c.lost(s, m, f.Kind)
+	case !c.open(s):
+		return c.lost(s, m, f.Kind)
+	case f.Kind == FaultLatency:
+		m.Data = slices.Clone(m.Data)
+		ended := e.ended
+		c.outside(func() {
+			e.cfg.later(f.Delay, func(served bool) []byte { return e.resume(s, m, send, served, ended) })
+		})
+		return nil
+	}
+	return c.carry(s, m, f, send)
+}
+
+// resume answers a request that a FaultLatency held back, as the session and the channel are now. It is called as Handle is.
+func (e *Engine) resume(s *session, m ipmi.Message, send func([]byte) []byte, served bool, ended uint64) []byte {
+	access := e.channel()
+	e.lock()
+	defer e.mu.Unlock()
+	c := &call{e: e, now: e.expire(), access: access}
+	c.review()
+	switch {
+	case !served, s == nil && (access.Disabled() || e.ended != ended):
+		c.unanswered(s, m, FaultLatency)
+		return nil
+	case !c.open(s):
+		return c.lost(s, m, FaultLatency)
+	}
+	return c.carry(s, m, Fault{Kind: FaultLatency}, send)
+}
+
+// open says whether the session is open still, as none always is.
+func (c *call) open(s *session) bool { return s == nil || slices.Contains(c.e.sessions, s) }
+
+// lost drops a request whose session ended before it was carried out. It is told of where a fault applied to it, as that
+// fault has counted it.
+func (c *call) lost(s *session, m ipmi.Message, kind FaultKind) []byte {
+	if kind != "" {
+		c.unanswered(s, m, kind)
+	}
+	return c.drop(&c.e.dropped.Session)
+}
+
+// ranOf is what Config.Ran is told of a request as it is now, with no more than the fault that applied to it.
+func (c *call) ranOf(s *session, m ipmi.Message, kind FaultKind) Ran {
+	r := Ran{Channel: c.e.cfg.channel, Command: Command{NetFn: m.NetFn, Number: m.Command}, Length: len(m.Data), At: c.now,
+		Fault: kind}
 	if s != nil {
-		ran.Session, ran.Level = s.id, s.level
+		r.Session, r.Level = s.id, s.level
 	}
-	code, out := c.run(s, m)
+	return r
+}
+
+// report tells Config.Ran of a request.
+func (c *call) report(r Ran) {
+	if ran := c.e.cfg.ran; ran != nil {
+		c.outside(func() { ran(r) })
+	}
+}
+
+// unanswered tells of a request that a fault left neither carried out nor answered.
+func (c *call) unanswered(s *session, m ipmi.Message, kind FaultKind) {
+	r := c.ranOf(s, m, kind)
+	r.Lost = true
+	c.report(r)
+}
+
+// carry carries a request out under a fault, the zero Fault for none, and gives its answer. A fault that loses or cuts the
+// answer does so after the work.
+func (c *call) carry(s *session, m ipmi.Message, f Fault, send func([]byte) []byte) []byte {
+	ran := c.ranOf(s, m, f.Kind)
+	code, out := f.Code, []byte(nil)
+	if f.Kind != FaultCode {
+		code, out = c.run(s, m)
+	}
 	if c.silent {
-		return 0, nil, false
+		return c.lost(s, m, f.Kind)
 	}
-	if tell := c.e.cfg.ran; tell != nil {
-		ran.Code = code
-		c.outside(func() { tell(ran) })
+	ran.Code = code
+	c.report(ran)
+	b := reply(m, code, out)
+	if f.Kind == FaultTruncate {
+		b = truncated(b, f.Bytes)
 	}
-	return code, out, true
+	if b = send(b); f.Kind == FaultDrop {
+		return nil
+	}
+	return b
 }
 
 // run runs a command if the session, or the lack of one, may. It lets go of the lock while a Handler runs.
@@ -143,4 +229,16 @@ func (c *call) run(s *session, m ipmi.Message) (uint8, []byte) {
 func reply(m ipmi.Message, code uint8, data []byte) []byte {
 	return bytesOf(ipmi.Message{To: m.From, ToLUN: m.FromLUN, From: m.To, FromLUN: m.ToLUN, NetFn: m.NetFn | 1,
 		Sequence: m.Sequence, Command: m.Command, Completion: code, Data: data}.MarshalBinary())
+}
+
+// truncated is an answer cut after so many bytes of data, or, as it is to come short, before its last one; that of an answer
+// with no data is its completion code.
+func truncated(b []byte, data int) []byte {
+	const head, sum = 7, 1 // of the header and the completion code, and of the checksum
+	b = b[:min(head+data, len(b)-sum-1)]
+	var left byte
+	for _, c := range b[3:] { // past what the header's own checksum is of
+		left -= c
+	}
+	return append(b, left)
 }

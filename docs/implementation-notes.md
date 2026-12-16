@@ -144,6 +144,9 @@ rows `by: stale`. See `Request.Stale` in [package controller](../controller/cont
 **Trap.** Deciding when the request arrives breaks a read that waits on node time: it would answer as the surface
 stood when it came, not when it reads.
 
+A stale IPMI surface has its table of users and channel read a copy and write the controller. What a later command reads of
+the machine belongs in that copy. See `tableCopy` in [package node](../node/ipmi_stale.go).
+
 ## Desync
 
 **Guarantee.** Desync (a controller reporting a write as done and dropping or deferring its effect) is a hook beside

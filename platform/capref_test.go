@@ -108,9 +108,9 @@ func capabilityNotes() map[string]string {
 			"controller resets. A crash ends every Redfish session, and so does a restart of a stuck surface, which is " +
 			"killed; a clean restart, `restarting` by itself, keeps them. A trigger is tried only while the " +
 			"surface is up and counts afresh when its state ends. The first trigger that fires wins. A `connections` " +
-			"count must be below the connection cap of the controller's family. Only the exposing controller " +
-			"has a surface. The set names `redfish`, `ipmi` or both: `ipmi` only where it serves IPMI over LAN, " +
-			"with no triggers and no stale state yet.",
+			"count must be below the connection cap of the controller's family, and a `sessions` count below its session cap. " +
+			"Only the exposing controller has a surface. The set names `redfish`, `ipmi` or both: `ipmi` only where it " +
+			"serves IPMI over LAN. `connections` is of `redfish` alone and `sessions` of `ipmi` alone.",
 		"Ladder": "Thresholds are the platform's data; each step's `when` holds as a surface trigger's does, counting the " +
 			"connections of the process up now. A step holds what its time and load leave it, and steps down by itself on " +
 			"the node clock, with no request needed. The exposing controller's slow and refusing steps answer in its " +

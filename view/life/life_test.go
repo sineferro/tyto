@@ -422,6 +422,13 @@ func TestTriggerOnConnections(t *testing.T) {
 		}
 		wantStatus(t, s, life.Status{State: life.Stuck, Since: epoch, Cause: life.Cause{By: life.ByTrigger}})
 	})
+	t.Run("a surface that holds sessions counts those", func(t *testing.T) {
+		n := 2
+		s, _, _ := surface(platform.SurfaceTrigger{When: &platform.SurfaceWhen{Sessions: &n}, State: "stale"})
+		if at, past := s.Connected(2), s.Connected(3); at != life.Up || past != life.Stale {
+			t.Errorf("2 open met %q and 3 %q, want up and stale", at, past)
+		}
+	})
 	t.Run("it fires again only after the surface is up", func(t *testing.T) {
 		s, clk, _ := surface(connections(2, "crashed", dur(time.Minute)))
 		s.Connected(3)

@@ -14,6 +14,7 @@ import (
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/view/https"
+	"github.com/sineferro/tyto/view/ipmi"
 )
 
 // admit holds the capture to the tree it is modelled on: it is the capture the set of the exposing controller is keyed by,
@@ -35,7 +36,8 @@ func (r *Resolved) admit(rt *roost.Roost, tree, exposing string, set *platform.S
 	if s.Family() != pl.Topology.Controllers[exposing].Family {
 		return bad(KindKey)
 	}
-	if connectionsPastCap(set.Capabilities, r.sel.Profile.Listener.Conns.V) {
+	if connectionsPastCap(set.Capabilities, r.sel.Profile.Listener.Conns.V) ||
+		sessionsPastCap(set.Capabilities, r.sel.Profile.IPMI.Sessions.Cap.V) {
 		return refuse(KindLimits, treePath(tree), nil)
 	}
 	rules := r.table.Rules[s.Family()]
@@ -91,6 +93,14 @@ func connectionsPastCap(c platform.Capabilities, conns int) bool {
 	}
 	steps, _ := c.Ladder.Steps()
 	return slices.ContainsFunc(steps, func(s *platform.LadderStep) bool { return past(s.When) })
+}
+
+// sessionsPastCap says whether a trigger of the IPMI surface waits for more sessions than the family lets open at once.
+func sessionsPastCap(c platform.Capabilities, most int) bool {
+	sl := c.SurfaceLife
+	return sl != nil && sl.IPMI != nil && slices.ContainsFunc(sl.IPMI.Triggers, func(t platform.SurfaceTrigger) bool {
+		return t.When.Sessions != nil && *t.When.Sessions >= cmp.Or(most, ipmi.DefaultSessions)
+	})
 }
 
 // hostPowerSource is the source of a stated row that binds the host's power.

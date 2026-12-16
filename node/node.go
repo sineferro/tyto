@@ -578,8 +578,8 @@ func (n *Node) backend() operator.Backend {
 	b := operator.Backend{Validity: n.Validity, Seed: hex.EncodeToString(n.cfg.Seed), Requests: n.requests,
 		RedfishLog:  n.redfishLog,
 		RoostDigest: n.cfg.RoostDigest, RoostRevision: n.cfg.RoostRevision, Captures: n.Served,
-		Clock: acted{n.clk, &n.opmu, n.sched, n}, SessionTimeout: n.setTimeout, Faults: n.faults, Pin: n.pin,
-		Unpin: n.unpin, Schedule: n.sched, ReadGuard: readGuard}
+		Clock: acted{n.clk, &n.opmu, n.sched, n}, SessionTimeout: n.setTimeout,
+		Faults: faultTable{n.faults.Table, n.ipmi != nil}, Pin: n.pin, Unpin: n.unpin, Schedule: n.sched, ReadGuard: readGuard}
 	if n.ipmi != nil {
 		b.IPMILog = n.ipmiLog
 	}
@@ -1193,13 +1193,25 @@ type door struct {
 	took  accepted // the last that Accept gave
 }
 
-func (d *door) Accept() (net.Conn, error) {
+// errDue is what next gives where a word comes first.
+var errDue = errors.New("node: due before a connection came")
+
+func (d *door) Accept() (net.Conn, error) { return d.next(nil, nil, nil) }
+
+// next is Accept until a word comes on due, changed or rebooted, of which each may be nil.
+func (d *door) next(due <-chan time.Time, changed, rebooted <-chan struct{}) (net.Conn, error) {
 	crashPoint(d.index, d.g.hook+"accept")
 	select {
 	case a := <-d.g.conns:
 		crashPoint(d.index, d.g.hook+"handed")
 		d.took = a
 		return a.c, a.err
+	case <-due:
+		return nil, errDue
+	case <-changed:
+		return nil, errDue
+	case <-rebooted:
+		return nil, errDue
 	case <-d.shut:
 		return nil, net.ErrClosed
 	}
@@ -1317,8 +1329,12 @@ func requested(e controller.LogEntry) operator.Request {
 }
 
 func ipmiLogged(e controller.IPMIRequest) operator.IPMILogged {
-	return operator.IPMILogged{At: e.At, Done: e.Done, IPMIRequest: operator.IPMIRequest{Channel: e.Channel, Session: e.Session,
-		Privilege: e.Privilege, NetFn: e.NetFn, Command: e.Command, Code: e.Code, Length: e.Length}}
+	r := operator.IPMIRequest{Channel: e.Channel, Session: e.Session, Privilege: e.Privilege, NetFn: e.NetFn, Command: e.Command,
+		Length: e.Length, Fault: e.Fault}
+	if !e.Lost {
+		r.Code = &e.Code
+	}
+	return operator.IPMILogged{At: e.At, Done: e.Done, IPMIRequest: r}
 }
 
 // modelNow is the model the node runs now, nil for a replay: a level change replaces it.

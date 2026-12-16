@@ -24,6 +24,10 @@ func triggersOf(n int) string {
 
 func surfaceLife(redfish string) string { return "{surface-life: {redfish: " + redfish + "}}" }
 
+func ipmiLife(triggers string) string {
+	return "{surface-life: {ipmi: {restart: 1s, triggers: [" + triggers + "]}}}\nipmi: {}"
+}
+
 func TestSurfaceLifeParameters(t *testing.T) {
 	t.Run("T-MODEL-415", func(t *testing.T) {
 		for _, c := range []struct {
@@ -60,8 +64,19 @@ func TestSurfaceLifeParameters(t *testing.T) {
 				"{surface-life: {redfish: {restart: 0s}, ipmi: {restart: 1s}}}\nipmi: {}", false},
 			{"an ipmi surface with no restart", "{surface-life: {ipmi: {}}}\nipmi: {}", false},
 			{"an ipmi surface left empty", "{surface-life: {redfish: {restart: 1s}, ipmi: null}}\nipmi: {}", false},
-			{"a trigger of the ipmi surface", "{surface-life: {ipmi: {restart: 1s, triggers: " +
-				"[{when: {requests: 5, within: 1s}, state: stuck}]}}}\nipmi: {}", false},
+			{"an ipmi trigger on requests", ipmiLife("{when: {requests: 5, within: 1s}, state: stale, for: 1m}"), true},
+			{"an ipmi trigger on sessions", ipmiLife("{when: {sessions: 1}, state: stuck}"), true},
+			{"an ipmi trigger on connections", ipmiLife("{when: {connections: 1}, state: stuck}"), false},
+			{"a redfish trigger on sessions", surfaceLife("{restart: 1s, triggers: [{when: {sessions: 1}, state: stuck}]}"),
+				false},
+			{"sessions of zero", ipmiLife("{when: {sessions: 0}, state: stuck}"), false},
+			{"sessions past the bound", ipmiLife("{when: {sessions: 65537}, state: stuck}"), false},
+			{"sessions left empty", ipmiLife("{when: {sessions: null}, state: stuck}"), false},
+			{"sessions with a window", ipmiLife("{when: {sessions: 1, within: 1s}, state: stuck}"), false},
+			{"sessions with requests", ipmiLife("{when: {sessions: 1, requests: 1, within: 1s}, state: stuck}"), false},
+			{"sessions with connections", ipmiLife("{when: {sessions: 1, connections: 1}, state: stuck}"), false},
+			{"an ipmi trigger to up", ipmiLife("{when: {sessions: 1}, state: up}"), false},
+			{"nine ipmi triggers", ipmiLife(strings.Repeat("{when: {sessions: 1}, state: stuck}, ", 9)), false},
 			{"triggers and no restart", surfaceLife("{triggers: [{when: {connections: 5}, state: stale}]}"), false},
 			{"a restart of zero", surfaceLife("{restart: 0s}"), false},
 			{"a restart below zero", surfaceLife("{restart: -1s}"), false},

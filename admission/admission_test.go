@@ -24,7 +24,7 @@ var kinds = []struct {
 	{admission.KindRelays, "the family's profile relays a controller the node does not serve, or none the capture relays",
 		exit.Policy},
 	{admission.KindLimits, "the family's profile has a negative limit, or a surface trigger or load step waits for more " +
-		"connections than it allows", exit.Policy},
+		"connections or sessions than it allows", exit.Policy},
 	{admission.KindWrites, "the family's profile gives no form for a write the node must answer", exit.Policy},
 	{admission.KindUsers, "the tree's bundles that serve IPMI differ in the ipmi.users of their family", exit.Policy},
 	{admission.KindModel, "the platform cannot model the capture", exit.Policy},

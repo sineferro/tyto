@@ -460,6 +460,19 @@ func TestIPMIChannelAccess(t *testing.T) {
 			shows(t, "after it", l, 3)
 		})
 	}
+	t.Run("a limit set lowers the open sessions, though a reset puts it back before they ask again", func(t *testing.T) {
+		t.Parallel()
+		r := surfaceAccounts(t)
+		l := lanOf(t, r)
+		s := l.as(replayAccount, proto.PrivilegeAdministrator)
+		l.c.Fence = false // whose ping would be a datagram before the limit is put back
+		l.runs("a limit in force", s, 0, setChannelAccess, 1, 0, 0x83)
+		resets("PowerCycle")(t, r)
+		if got := l.level(s); got != proto.PrivilegeOperator {
+			t.Errorf("the session is at level %d, want %d", got, proto.PrivilegeOperator)
+		}
+		shows(t, "put back", l, 4)
+	})
 	t.Run("the host on again, and its POST, leave in force what was set while it was off", func(t *testing.T) {
 		t.Parallel()
 		r := surfaceAccounts(t)

@@ -27,7 +27,7 @@ Reads are `GET` and take no body:
 | `updates` | the firmware updates: the images expected, the refusals armed, the runs the node kept (the last 64, and how many older were dropped) with their state, phase and task, and no image or client byte |
 | `requests` | the requests the node answered, over every surface, in the order they came: method, path, query, authentication, status, times, and any fault or pin; one that came over IPMI has its times and an `ipmi` member, which holds what `ipmi-requests` lists, and the others empty |
 | `redfish-requests` | those of them that came over Redfish alone |
-| `ipmi-requests` | those that came over IPMI alone, on a node whose platform serves it at any of its bundles: times, channel, session, level, network function, command, completion code and the length of its data, never the data; a login and a ping are no requests |
+| `ipmi-requests` | those that came over IPMI alone, on a node whose platform serves it at any of its bundles: times, channel, session, level, network function, command, completion code, the length of its data, never the data, and any fault; the time of a request that an `ipmi-latency` fault delayed is the end of its wait, not when it came, or when it was dropped; a request that a fault left neither carried out nor answered has no code; a login and a ping are no requests |
 | `clock` | `{"now": ..., "scale": 1}` |
 | `protocol/faults` | the faults in force |
 | `schedule` | the node's schedule: `{"now", "entries": [...], "dropped"}` (below) |
@@ -57,7 +57,7 @@ a JSON object.
 | `update-stall-clear` | `{"id": 1}` or `{"all": true}` | 204 | modelled, a controller whose `firmware-update` has `phases` |
 | `attestation-arm` | `{"part", "symptom"}`, the symptom one of `mismatch`, `missing-certificate` and `recovery` | 204 | modelled, a part a controller's `attestation` names |
 | `attestation-clear` | `{"part", "symptom"}` | 204 | modelled, a part a controller's `attestation` names |
-| `surface-set` | `{"controller", "surface": "redfish"` or `"ipmi", "state"}` with `state` one of `up`, `stuck`, `crashed`, `restarting` and, for `redfish` alone, `stale`, and optionally `"for"` (over zero, at most a day, not with `up` or `restarting`) | 204 | modelled, an exposing controller that has `surface-life` or `load` |
+| `surface-set` | `{"controller", "surface": "redfish"` or `"ipmi", "state"}` with `state` one of `up`, `stuck`, `crashed`, `restarting` and `stale`, and optionally `"for"` (over zero, at most a day, not with `up` or `restarting`) | 204 | modelled, an exposing controller that has `surface-life` or `load` |
 | `controller-session-timeout` | `{"seconds": 600}` | 204 | any node |
 | `controller-reset` | `{"controller": "bmc"}` | 204 | modelled |
 | `controller-factory-default` | `{"controller": "bmc"}` | 204 | modelled |
@@ -363,6 +363,34 @@ answers cannot answer while that controller is down or booting, or its relay is 
 form, as any read does then, and the fault keeps its count. One on a path the BMC answers answers whatever the relay's
 state.
 
+The kinds that begin with `ipmi-` are of IPMI over LAN, and the others of Redfish: a fault never touches the other
+surface. On a node whose platform serves no IPMI at any of its bundles, adding one is a 400. One of IPMI matches by
+`netFn` and `command`, as numbers, in a session or out of one, but for `ipmi-expire`, which matches in a session alone;
+`netFn` alone matches each command of the function, and with neither every request matches. This one loses the answer of
+the next Get Session Info:
+
+```
+$ curl -s -H "$AUTH" -d '{"kind": "ipmi-drop", "netFn": 6, "command": 61, "count": 1}' $O/protocol/faults/add
+```
+
+| Kind | What it does | Is the command carried out? |
+|---|---|---|
+| `ipmi-latency` | has the request wait for `delay` on the node's clock | after the wait, as its session, its level and the surface are then |
+| `ipmi-drop` | loses the answer | yes |
+| `ipmi-code` | answers with the completion code `code` and no data | no, and no privilege level is asked of the session |
+| `ipmi-truncate` | cuts the answer after `bytes` of data, 0 by default, or before its last byte where it has no more; one without data loses its completion code. The packet and its checksums are right for what is left | yes |
+| `ipmi-expire` | ends the session the request came in, which gets no answer; a request outside a session is not matched, and uses none of its `count` | no |
+
+The messages that open a session (Open Session and RAKP) and a ping are no requests, so no fault matches them; Get Channel
+Authentication Capabilities and the other commands that come before a session are. A `delay` of the session timeout or
+more outlasts the session, so its request is lost, unless another keeps the session open. At most 256 requests wait at
+once; one more is dropped, with no row in `ipmi-requests`, and the fault keeps its count.
+
+A request that waits is dropped as the service that holds it ends: as its surface crashes or restarts, cleanly or not, or
+as the controller resets. Where IPMI over LAN is turned off it goes with the next datagram that comes, or at the end of its
+wait. Its count stays used, and it has a row without a code. One that waits as the node moves to another level, or restarts
+after a panic, has no row.
+
 ### Desync: a controller that reports state out of step
 
 A controller whose set has the `desync` capability can answer success to a write or an action and then not do it, or
@@ -437,8 +465,19 @@ Where the set's `surface-life` names `ipmi`, the controller's IPMI service has a
 `surface-set` with `"surface": "ipmi"`, and neither service's state touches the other. A stuck one reads each datagram
 and drops it. A crashed or restarting one refuses them on Linux where the kernel lets it, as a closed port does (ICMP
 port unreachable), and elsewhere drops them: on kernels before about 5.10, refusing needs a privilege. A crash or a
-restart ends every IPMI session and no Redfish one. A `stale` one is a 409. It shares its controller's fate: it answers
+restart ends every IPMI session and no Redfish one. It shares its controller's fate: it answers
 nothing while the controller is down, or while the controller's load has left all of it stuck.
+
+A stale one answers the user and channel commands from a copy of the users and of the channel's access, taken as it went
+stale, and the channel is open or shut to messages, and limits its sessions, as the copy has it. Logins, passwords, Test
+Password and whether a session still stands are judged by the accounts as they are, as over a stale Redfish service. A
+write over IPMI reaches the controller as a live one does, so Redfish shows it at once, while IPMI shows the old value until
+the state ends. A lowered channel limit is no exception: it holds no session and no login until then, and all of them from
+then on. Sessions stay open as the surface goes stale and as it catches up. `status` lists no `desync` row for it.
+
+Its triggers count requests, or the sessions open at once. A request is what `ipmi-requests` lists, so a login, a ping and
+a datagram that is dropped count for nothing. The request or the login that takes the load over its count meets the new
+state: where that answers nothing, it has no answer, no row and no fault.
 
 ### Change accounts over IPMI
 

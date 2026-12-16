@@ -45,6 +45,8 @@ func TestConfig(t *testing.T) {
 		{"a handler that does nothing", handling(0x04, 1, view.Handler{}), false},
 		{"a handler at a level there is not", handling(0x04, 1, view.Handler{Level: 6, Run: run}), false},
 		{"a handler of the engine's own command", handling(app, closeSession, view.Handler{Run: run}), false},
+		{"faults with nothing to hold a request back",
+			view.Config{Came: func(view.Command, bool) (view.Fault, bool) { return view.Fault{}, true }}, false},
 	} {
 		e, err := view.New(c.cfg, &roster{}, clock.NewDriven(time.Unix(0, 0)))
 		switch {

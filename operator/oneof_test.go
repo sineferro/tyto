@@ -16,7 +16,7 @@ import (
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/view/https"
+	"github.com/sineferro/tyto/view/fault"
 )
 
 // rowsOf sends each body to path and says whether the node was reached, against a node that refuses nothing.
@@ -72,7 +72,16 @@ func TestOneOfBodies(t *testing.T) {
 				`{"kind":"latency","delay":"1s"}`, `{"kind":"status","status":503}`, `{"kind":"truncate","bytes":4}`,
 				`{"kind":"hang","bytes":4}`, `{"kind":"reset"}`, `{"kind":"tls"}`, `{"kind":"expire"}`, `{"kind":"stale-etag"}`,
 				`{"kind":"status","status":503,"retryAfter":"5","body":"given","given":"x"}`,
+				`{"kind":"ipmi-latency","delay":"1s"}`, `{"kind":"ipmi-code","code":0}`, `{"kind":"ipmi-truncate","bytes":247}`,
+				`{"kind":"ipmi-drop","netFn":0,"command":0}`, `{"kind":"ipmi-expire","netFn":62,"command":255}`,
 			}, []string{
+				`{"kind":"ipmi-latency"}`, `{"kind":"ipmi-code"}`, `{"kind":"ipmi-code","code":256}`,
+				`{"kind":"ipmi-code","code":-1}`,
+				`{"kind":"ipmi-truncate","bytes":248}`, `{"kind":"ipmi-truncate","bytes":-1}`, `{"kind":"ipmi-drop","bytes":1}`,
+				`{"kind":"ipmi-drop","code":1}`, `{"kind":"ipmi-drop","netFn":7}`, `{"kind":"ipmi-drop","netFn":64}`,
+				`{"kind":"ipmi-drop","command":1}`, `{"kind":"ipmi-drop","netFn":6,"command":256}`, `{"kind":"drop"}`,
+				`{"kind":"ipmi-drop","path":"/a"}`, `{"kind":"ipmi-drop","method":"GET"}`, `{"kind":"reset","netFn":6}`,
+				`{"kind":"ipmi-drop","netFn":null}`,
 				`{"kind":"reset","delay":"1s"}`, `{"kind":"status","status":503,"delay":"1s"}`, `{"kind":"reset","status":503}`,
 				`{"kind":"latency","delay":"1s","retryAfter":"5"}`, `{"kind":"latency","delay":"1s","body":"empty"}`,
 				`{"kind":"latency","delay":"1s","given":"x"}`, `{"kind":"reset","bytes":1}`,
@@ -107,7 +116,8 @@ func TestFaultDefaults(t *testing.T) {
 	h := handler(secret, operator.Backend{Faults: k})
 	send(h, "POST", "/admin/v1/protocol/faults/add", `{"kind":"reset","count":0}`)
 	send(h, "POST", "/admin/v1/protocol/faults/add", `{"kind":"reset","probability":0.5}`)
-	if len(k.added) != 2 || k.added[0].Probability != 1 || k.added[0].Count != 0 || k.added[1].Probability != 0.5 {
+	if len(k.added) != 2 || k.added[0].Rule() != (fault.Rule{Probability: 1}) ||
+		k.added[1].Rule() != (fault.Rule{Probability: 0.5}) {
 		t.Errorf("faults added %+v, want an absent probability as 1, an explicit zero count as sent, and 0.5 as sent", k.added)
 	}
 }
@@ -208,8 +218,8 @@ type refusing struct {
 	steered
 }
 
-func (r *refusing) Add(https.Fault) (https.Listed, error) { return https.Listed{}, r.err }
-func (r *refusing) List() []https.Listed                  { return nil }
+func (r *refusing) Add(fault.Fault) (fault.Listed, error) { return fault.Listed{}, r.err }
+func (r *refusing) List() []fault.Listed                  { return nil }
 func (r *refusing) Clear(int) error                       { return r.err }
 func (r *refusing) ClearAll()                             {}
 func (r *refusing) Advance(time.Duration) error           { return r.err }

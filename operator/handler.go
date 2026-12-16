@@ -15,7 +15,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/view/https"
+	"github.com/sineferro/tyto/view/fault"
 )
 
 // maxAdvance is the longest one advance may step: a modelled node works through the step a second at a time.
@@ -136,15 +136,15 @@ func (bl *builder) faults() {
 	})
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "protocol/faults/add"}, maxActBytes,
 		func(_ context.Context, in *named[faultBody]) (*reply[Fault], error) {
-			fault, err := in.Body.fault()
+			asked, err := in.Body.fault()
 			if err != nil {
 				return nil, err
 			}
-			l, err := f.Add(fault)
+			l, err := f.Add(asked)
 			if err != nil {
 				return nil, err
 			}
-			return &reply[Fault]{listed([]https.Listed{l})[0]}, nil
+			return &reply[Fault]{listed([]fault.Listed{l})[0]}, nil
 		})
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "protocol/faults/clear", DefaultStatus: 204}, maxActBytes,
 		func(_ context.Context, in *named[clearBody]) (*ack, error) {

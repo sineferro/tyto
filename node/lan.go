@@ -16,6 +16,7 @@ import (
 	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/ipmi"
 	surf "github.com/sineferro/tyto/view/life"
 )
@@ -30,10 +31,17 @@ type ipmiLife struct {
 	surface *surf.Surface
 	stated  bool             // the set gives the surface a life, so the operator sets and reads it
 	ladder  *platform.Ladder // the BMC's, nil for none
-	// came is the arrival of the datagram being answered, which the goroutine that calls the engine alone uses.
-	came uint64
-	// serving ends as the life stops being served, and has a write over IPMI that waits for its turn give up. It is the
-	// goroutine's of came too.
+	// What follows is the goroutine's alone that calls the engine.
+	in   *datagram // what is being answered
+	came uint64    // its arrival
+	// restarts are those of the surface as it was last asked whether it answers, and process what ended gave then.
+	restarts int
+	process  uint64
+	fault    int // the id of the fault that its request met
+	delays   delays
+	// rebooted has a word once the controller was reset, of which a surface that is up tells nothing.
+	rebooted chan struct{}
+	// serving ends as the life stops being served, and has a write over IPMI that waits for its turn give up.
 	serving context.Context
 }
 
@@ -44,23 +52,43 @@ func (n *Node) ipmiOf(l *life, mo *model, p profile.IPMI, seed []byte, clk clock
 	if set == nil {
 		return nil, nil
 	}
-	v := &ipmiLife{ladder: mo.ladder(answerer.BMC)}
+	v := &ipmiLife{ladder: mo.ladder(answerer.BMC), delays: delays{clk: clk}, rebooted: make(chan struct{}, 1)}
 	var surface platform.Surface
 	if sl := mo.pl.Sets[string(answerer.BMC)].Capabilities.SurfaceLife; sl != nil && sl.IPMI != nil {
 		surface, v.stated = *sl.IPMI, true
 	}
-	v.surface = surf.New(clk, surface, nil, nil)
+	v.surface = surf.New(clk, surface, func() any { return frozenTable(l.ctl.IPMITable(context.Background(), nil)) }, nil)
 	cfg := ipmiConfig(p, *set)
 	cfg.Seed, cfg.Handlers = seedOf(seed, "ipmi"), ipmiHandlers()
-	cfg.Table = func(may func() error) ipmi.Table { return l.ctl.IPMITable(v.serving, may) }
+	cfg.Table = func(may func() error) ipmi.Table {
+		live := liveTable{l.ctl.IPMITable(v.serving, may)}
+		if kept, stale := v.surface.Copy(); stale {
+			return staleTable{live, kept.(*tableCopy)}
+		}
+		return live
+	}
+	cfg.Came = func(c ipmi.Command, inSession bool) (f ipmi.Fault, served bool) {
+		if !answering(v.surface.Request(v.restarts).State) {
+			return f, false
+		}
+		f, v.fault, _ = fault.Match(n.faults.Table, func(f ipmi.Fault) bool { return f.Matches(c, inSession) })
+		return f, true
+	}
+	cfg.Later = func(d time.Duration, answer func(bool) []byte) {
+		if !v.delays.add(d, v.process, v.in, answer) {
+			n.faults.Unapply(v.fault)
+		}
+	}
+	cfg.Opened = func(sessions int) bool { return answering(v.surface.Connected(sessions)) }
 	cfg.Ran = func(r ipmi.Ran) {
 		l.ctl.IPMIAnswered(controller.IPMIRequest{At: r.At, Channel: r.Channel, Session: r.Session, Privilege: uint8(r.Level),
-			NetFn: r.Command.NetFn, Command: r.Command.Number, Code: r.Code, Length: r.Length}, v.came)
+			NetFn: r.Command.NetFn, Command: r.Command.Number, Code: r.Code, Length: r.Length, Fault: string(r.Fault),
+			Lost: r.Lost}, v.came)
 	}
 	// The sessions are a process's: they end with each restart of the surface, and as the controller ends them.
 	cfg.Ended = func() uint64 {
 		_, ended := l.ctl.IPMILAN()
-		return ended + uint64(v.surface.Status().Restarts) //nolint:gosec // a count is never negative
+		return processOf(ended, v.surface.Status())
 	}
 	var err error
 	if v.engine, err = ipmi.New(cfg, n.ipmiAccounts(p), clk); err != nil {
@@ -146,9 +174,16 @@ func (n *Node) answerIPMI(ctx context.Context, g *gate, l *life) (err error) {
 	d := g.door(n.index).(*door)
 	defer context.AfterFunc(ctx, func() { d.Close() })()
 	l.ipmi.serving = ctx
+	defer l.ipmi.delays.stop()
 	for {
-		c, err := d.Accept()
+		changed := l.ipmi.surface.Changed() // taken first, or a change as the delays are looked at is missed
+		if !l.answerDelayed(n.index, ctx) {
+			return nil
+		}
+		c, err := d.next(l.ipmi.delays.due(), changed, l.ipmi.rebooted)
 		switch {
+		case errors.Is(err, errDue):
+			continue
 		case errors.Is(err, net.ErrClosed):
 			return nil
 		case errors.Is(err, ErrListen):
@@ -160,6 +195,10 @@ func (n *Node) answerIPMI(ctx context.Context, g *gate, l *life) (err error) {
 			continue
 		}
 		in := c.(*datagram)
+		if !l.answerDelayed(n.index, ctx) { // what is due goes first, and what a process held that ended leaves its room
+			d.Return(in)
+			return nil
+		}
 		leave, ok := l.door.enter(nil)
 		if !ok || ctx.Err() != nil {
 			if ok {
@@ -173,13 +212,12 @@ func (n *Node) answerIPMI(ctx context.Context, g *gate, l *life) (err error) {
 	}
 }
 
-// answer has the engine of l answer the datagram in. Nothing answers while the surface is stuck or the controller answers
-// nothing.
+// answer has the engine of l answer the datagram in.
 func (l *life) answer(index int, in *datagram) {
 	v := l.ipmi
-	v.came = l.ctl.Arrival()
+	v.in, v.came = in, l.ctl.Arrival()
 	crashPoint(index, "ipmi")
-	if on, _ := l.ctl.IPMILAN(); !on || v.surface.Status().State != surf.Up || l.hung() {
+	if !l.answersIPMI() {
 		crashPoint(index, "ipmi-dropped")
 		return
 	}
@@ -187,6 +225,50 @@ func (l *life) answer(index int, in *datagram) {
 		_, _ = in.Write(out) // an answer that is lost is asked for again
 	}
 }
+
+// answerDelayed has the engine of l answer what a latency held back until now, and drop what it held back of a process that
+// has ended. It says whether l is served still.
+func (l *life) answerDelayed(index int, ctx context.Context) bool {
+	v := l.ipmi
+	for {
+		l.answersIPMI()
+		w, ok := v.delays.next(v.process)
+		if !ok {
+			return true
+		}
+		leave, ok := l.door.enter(nil)
+		if !ok {
+			return false
+		}
+		if ctx.Err() != nil {
+			leave()
+			return false
+		}
+		v.came = l.ctl.Arrival()
+		if out := w.answer(l.answersIPMI()); out != nil {
+			_, _ = w.in.Write(out)
+		} else {
+			crashPoint(index, "ipmi-dropped")
+		}
+		leave()
+	}
+}
+
+// answersIPMI says whether l answers IPMI now, which nothing does while the surface is stuck or the controller answers nothing.
+func (l *life) answersIPMI() bool {
+	on, ended := l.ctl.IPMILAN()
+	st := l.ipmi.surface.Status()
+	l.ipmi.restarts, l.ipmi.process = st.Restarts, processOf(ended, st)
+	return on && answering(st.State) && !l.hung()
+}
+
+// processOf counts the processes of IPMI that have ended, of a controller that ended so many and of a surface.
+func processOf(ended uint64, st surf.Status) uint64 {
+	return ended + uint64(st.Restarts) //nolint:gosec // a count is never negative
+}
+
+// answering says whether a surface in the state answers, as the machine is or as it was.
+func answering(s surf.State) bool { return s == surf.Up || s == surf.Stale }
 
 // hung says whether the controller's load has left all of it stuck, and not its Redfish service alone.
 func (l *life) hung() bool {

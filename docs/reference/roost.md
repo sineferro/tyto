@@ -1776,7 +1776,8 @@ Step 10 holds the capture each start serves to the tree that models it, as `tyto
   a unit, the same `unit`. A capture that records its host's power as changed over its run is the primary's alone.
 - Every write form but `precondition` and `annotated` has an answer, from the baseline or the family; its profile holds
   no negative limit, and no `connections` trigger of the exposing set's `surface-life` waits for as many connections as
-  the listener's cap, the profile's `conns` or its default raised to at most 65536, which it could never see.
+  the listener's cap, the profile's `conns` or its default raised to at most 65536, nor a `sessions` one for as many as
+  the session cap of the profile's `ipmi`, which it could never see.
 
 A refusal there prints `<place> is refused: <reason>`. The place is the start's machine file, or
 `platforms/<tree>/bundles/<bundle>.yaml with the capture <name>` for a start of a sanitized capture the platform cannot
@@ -1807,7 +1808,7 @@ The reasons:
 | the capture's family is not among the profiles | 4 |
 | the family's profile relays a controller the node does not serve, or none the capture relays | 4 |
 | a join's readiness needs a host that boots | 4 |
-| the family's profile has a negative limit, or a surface trigger or load step waits for more connections than it allows | 4 |
+| the family's profile has a negative limit, or a surface trigger or load step waits for more connections or sessions than it allows | 4 |
 | the family's profile gives no form for a write the node must answer | 4 |
 | the platform cannot model the capture | 4 |
 | the tree's bundles that serve IPMI differ in the ipmi.users of their family | 4 |

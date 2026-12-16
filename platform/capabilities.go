@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -506,7 +507,7 @@ const (
 type SurfaceLife struct {
 	// Redfish is the life of the controller's Redfish service.
 	Redfish *Surface `yaml:"redfish,omitempty"`
-	// IPMI is the life of the IPMI over LAN that the controller's set states, which takes no trigger and goes stale by none.
+	// IPMI is the life of the IPMI over LAN that the controller's set states.
 	IPMI *Surface `yaml:"ipmi,omitempty"`
 }
 
@@ -515,17 +516,14 @@ func (s *SurfaceLife) check() error {
 		return errors.New("a surface life of no surface")
 	}
 	if s.Redfish != nil {
-		if err := s.Redfish.check(); err != nil {
+		if err := s.Redfish.check(false); err != nil {
 			return err
 		}
 	}
-	if s.IPMI == nil {
-		return nil
+	if s.IPMI != nil {
+		return s.IPMI.check(true)
 	}
-	if len(s.IPMI.Triggers) > 0 {
-		return errors.New("a trigger of the ipmi surface, which has none")
-	}
-	return s.IPMI.check()
+	return nil
 }
 
 // Surface is one surface's life.
@@ -548,21 +546,29 @@ type SurfaceTrigger struct {
 	For *time.Duration `yaml:"for,omitempty"`
 }
 
-// SurfaceWhen is the load that fires a trigger: exactly one of Requests with Within, or Connections, each written and not zero.
+// SurfaceWhen is the load that fires a trigger: exactly one of Requests with Within, Connections or Sessions, each written and
+// not zero. Connections are Redfish's and Sessions IPMI's.
 type SurfaceWhen struct {
 	// Requests fires on the request that makes more than this many within the trailing Within of node time: from 1 to
-	// 65536.
+	// 65536. Over IPMI the messages of a login, a ping and what is dropped are no requests.
 	Requests *int `yaml:"requests,omitempty"`
 	// Within is the window of Requests: over zero and at most an hour.
 	Within *time.Duration `yaml:"within,omitempty"`
 	// Connections fires when an accepted connection makes more than this many open at once: from 1 to 65536, and below
 	// the connection cap of the controller's family.
 	Connections *int `yaml:"connections,omitempty"`
+	// Sessions fires when a login over IPMI makes more than this many sessions open at once: from 1, and below the session
+	// cap of the controller's family, which is at most 63.
+	Sessions *int `yaml:"sessions,omitempty"`
 }
 
-func (s *Surface) check() error {
+// Open is how many may be open at once, of Connections or of Sessions, nil for a load of requests.
+func (w *SurfaceWhen) Open() *int { return cmp.Or(w.Connections, w.Sessions) }
+
+// check holds the surface to its form; sessions says whether it is one that holds sessions rather than connections.
+func (s *Surface) check(sessions bool) error {
 	if s.Restart <= 0 || s.Restart > maxSurfaceRestart || len(s.Triggers) > maxSurfaceTriggers ||
-		slices.ContainsFunc(s.Triggers, func(t SurfaceTrigger) bool { return !t.valid() }) {
+		slices.ContainsFunc(s.Triggers, func(t SurfaceTrigger) bool { return !t.valid(sessions) }) {
 		return errors.New("a surface with no restart, or one out of bounds, or a trigger not well formed")
 	}
 	return nil
@@ -685,7 +691,7 @@ func (l *Ladder) check() error {
 func (s *LadderStep) valid(i int) bool {
 	slow, refusing, last := i == 0, i == 1, i == 3
 	switch {
-	case s.When == nil || !s.When.valid():
+	case s.When == nil || !s.When.valid(false):
 	case s.For != nil && (last || *s.For <= 0 || *s.For > MaxSurfaceFor):
 	case slow != (s.Delay != 0) || s.Delay < 0 || s.Delay > maxLoadDelay:
 	case !refusing && (s.Status != 0 || s.RetryAfter != 0):
@@ -934,15 +940,18 @@ func (f *FirmwareUpdate) check() error {
 	return nil
 }
 
-func (t SurfaceTrigger) valid() bool {
-	return t.When != nil && slices.Contains(SurfaceStates, t.State) && t.When.valid() &&
+func (t SurfaceTrigger) valid(sessions bool) bool {
+	return t.When != nil && slices.Contains(SurfaceStates, t.State) && t.When.valid(sessions) &&
 		(t.For == nil || *t.For > 0 && *t.For <= MaxSurfaceFor && t.State != "restarting")
 }
 
-func (w *SurfaceWhen) valid() bool {
+func (w *SurfaceWhen) valid(sessions bool) bool {
 	inCount := func(n *int) bool { return *n >= 1 && *n <= maxSurfaceCount }
-	if w.Connections != nil {
-		return w.Requests == nil && w.Within == nil && inCount(w.Connections)
+	if w.Connections != nil && sessions || w.Sessions != nil && !sessions {
+		return false
+	}
+	if open := w.Open(); open != nil {
+		return w.Requests == nil && w.Within == nil && inCount(open)
 	}
 	return w.Requests != nil && w.Within != nil && inCount(w.Requests) && *w.Within > 0 && *w.Within <= time.Hour
 }

@@ -121,6 +121,8 @@ type IPMIRequest struct {
 	NetFn, Command uint8
 	Code           uint8 // the completion code it was answered with
 	Length         int
+	Fault          string // the fault that applied to it, "" for none
+	Lost           bool   // the fault left it neither carried out nor answered, so that it has no code
 }
 
 // maxIPMILog is how many requests over IPMI the log of them holds.
@@ -155,7 +157,7 @@ func (s *Sim) Arrival() uint64 {
 	return s.t.arrivals
 }
 
-// IPMIAnswered logs a request over IPMI that is answered now and whose Arrival was came. Those logged come in that order.
+// IPMIAnswered logs a request over IPMI that is answered or lost now and whose Arrival was came. Those logged come in that order.
 func (s *Sim) IPMIAnswered(r IPMIRequest, came uint64) {
 	r.Done = s.clk.Now()
 	l := &s.ipmiLog

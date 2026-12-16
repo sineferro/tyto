@@ -242,10 +242,9 @@ func TestIPMISurface(t *testing.T) {
 		if got, want := states(), []string{"bmc redfish up ", "bmc ipmi stuck act"}; !reflect.DeepEqual(got, want) {
 			t.Errorf("status lists %q, want %q", got, want)
 		}
-		ipmiSet(t, r.n, "stale", 409)
 		adminWant(t, r.n, 400, "POST", "/admin/v1/surface/set", `{"controller":"bmc","surface":"web","state":"stuck"}`)
 		if got := states()[1]; got != "bmc ipmi stuck act" {
-			t.Errorf("two refused acts leave the surface %q", got)
+			t.Errorf("a refused act leaves the surface %q", got)
 		}
 	})
 	t.Run("a surface that the set gives no life cannot be set, and is served", func(t *testing.T) {
@@ -510,10 +509,13 @@ func TestIPMIRequestLog(t *testing.T) {
 	logged := func(at time.Time, q operator.IPMIRequest) operator.IPMILogged {
 		return operator.IPMILogged{At: at, Done: at, IPMIRequest: q}
 	}
+	ok, unserved := uint8(0), uint8(0xc1)
 	want := []operator.IPMILogged{
-		logged(epoch, operator.IPMIRequest{Channel: 1, Session: s.ID, Privilege: 2, NetFn: 6, Command: 0x3d, Length: 1}),
-		logged(later, operator.IPMIRequest{Channel: 1, Session: s.ID, Privilege: 2, NetFn: 6, Command: 0x3b, Length: 1}),
-		logged(later, operator.IPMIRequest{Channel: 1, NetFn: 0x0a, Command: 0x77, Code: 0xc1, Length: 10}),
+		logged(epoch, operator.IPMIRequest{
+			Channel: 1, Session: s.ID, Privilege: 2, NetFn: 6, Command: 0x3d, Length: 1, Code: &ok}),
+		logged(later, operator.IPMIRequest{
+			Channel: 1, Session: s.ID, Privilege: 2, NetFn: 6, Command: 0x3b, Length: 1, Code: &ok}),
+		logged(later, operator.IPMIRequest{Channel: 1, NetFn: 0x0a, Command: 0x77, Code: &unserved, Length: 10}),
 	}
 	served := read("ipmi-requests", &rows)
 	if !reflect.DeepEqual(rows, want) {
@@ -753,11 +755,15 @@ func wantAtEvery(t *testing.T, addr string, hosts []string) {
 	if at == nil {
 		t.Fatal("the node has no address for IPMI")
 	}
-	var consoles []*lan
-	for _, host := range hosts {
+	dial := func(host string) net.Conn {
+		t.Helper()
 		conn, err := net.Dial("udp", net.JoinHostPort(host, strconv.Itoa(at.Port)))
 		testkit.Must(t, err)
-		consoles = append(consoles, lanOn(t, conn))
+		return conn
+	}
+	var consoles []*lan
+	for _, host := range hosts {
+		consoles = append(consoles, lanOn(t, dial(host)))
 	}
 	for range 2 {
 		for _, l := range consoles {
@@ -769,6 +775,14 @@ func wantAtEvery(t *testing.T, addr string, hosts []string) {
 		}
 		wantUnreachable(t, "crashed", consoles[0], at)
 		ipmiSet(t, n, "up", 204)
+	}
+	armed(t, n, `{"kind":"ipmi-latency","netFn":6,"command":59,"delay":"3s"}`)
+	for i, host := range hosts {
+		late := patientOn(t, dial(host)).asks(consoles[i], sessionLevel, 4)
+		advanced(t, n, "3s")
+		if err := nodetest.Within(t, late); err != nil {
+			t.Errorf("an answer held back at %s: %v", host, err)
+		}
 	}
 	if got := n.IPMIAddr().String(); got != at.String() {
 		t.Errorf("IPMI is at %s after the crashes, want %s", got, at)

@@ -318,5 +318,13 @@ func (c *call) establish(s *setup, m ipmi.RAKP3, u User) []byte {
 		userID: u.ID, level: min(limit, ipmi.PrivilegeUser), limit: limit, from: c.from, last: c.now, cipher: keys,
 		standing: u.Standing})
 	s.over = true
-	return s.rakp3.keep(c.datagram, rakp4(m, ipmi.StatusOK, s.console, code))
+	answer := s.rakp3.keep(c.datagram, rakp4(m, ipmi.StatusOK, s.console, code))
+	if opened := e.cfg.opened; opened != nil {
+		answered, open := true, len(e.sessions)
+		c.outside(func() { answered = opened(open) })
+		if !answered {
+			return nil
+		}
+	}
+	return answer
 }

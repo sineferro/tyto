@@ -39,6 +39,7 @@ func FuzzCapabilities(f *testing.F) {
 		"{surface-life: {redfish: {restart: 1s, triggers: [{when: {connections: 64}, state: restarting, for: 1s}]}}}",
 		"{surface-life: {redfish: {restart: 1s, triggers: [{when: {connections: 5, requests: 5, within: 1s}, state: stale}]}}}",
 		"{surface-life: {redfish: {restart: 1s, triggers: [{when: {connections: 5, requests: 0}, state: stuck}]}}}",
+		"{surface-life: {ipmi: {restart: 1s, triggers: [{when: {sessions: 5}, state: stale, for: 1s}]}}}",
 		"{surface-life: {redfish: {restart: 61m}}}", "{surface-life: {redfish: {restart: 1s, triggers: [{state: up}]}}}",
 		"{reset-keeps-sessions: {}}", "{reset-keeps-sessions: {for: 1s}}", "{firmware-update: {}}",
 		"{firmware-update: {maxImage: 9999999999}}",

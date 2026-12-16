@@ -803,3 +803,35 @@ func TestUnfinishedLogins(t *testing.T) {
 		wantErr(t, "a setup at the timeout", err, status(ipmi.PayloadRAKP4, ipmi.StatusInvalidSessionID))
 	})
 }
+
+// Each login that opens a session is told of with how many there are, and is answered only where that says so, though its
+// session is open either way.
+func TestOpened(t *testing.T) {
+	var told []int
+	answered := true
+	var r *rig
+	r = serving(t, view.Config{Opened: func(n int) bool {
+		if got := r.engine.Counts().Sessions; got != n { // it holds no lock of the engine's
+			t.Errorf("told of %d sessions with %d open", n, got)
+		}
+		told = append(told, n)
+		return answered
+	}})
+	c := r.console(1)
+	r.login(c, as("root"))
+	if _, err := c.Login(r.ctx, wrong(as("root"))); err == nil {
+		t.Error("a login without the password holds")
+	}
+	answered = false
+	_, err := c.Login(r.ctx, as("oper"))
+	wantErr(t, "a login not to be answered", err, ipmiclient.ErrSilent)
+	if !slices.Equal(told, []int{1, 2}) {
+		t.Errorf("told of %v sessions, want 1 and then 2", told)
+	}
+	r.holds(2, 1) // the setup is of the login without the password, which the console gave up
+}
+
+func wrong(l ipmiclient.Login) ipmiclient.Login {
+	l.Password = "not it"
+	return l
+}

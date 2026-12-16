@@ -12,6 +12,9 @@ import (
 // ErrConfig refuses a Config that no engine can serve. It names the rule broken in fixed words.
 var ErrConfig = errors.New("ipmi: config cannot be served")
 
+// DefaultSessions is Config.Sessions where it is not set.
+const DefaultSessions = 15
+
 // Config is what the surface is told. A field left at its zero value has the default it names.
 type Config struct {
 	// Seed gives every session id, random number and initialization vector: the same seed, clock steps and datagrams make the
@@ -29,7 +32,7 @@ type Config struct {
 	// Suites are the cipher suites offered, in order. The default is 3 and 17, each at every level. A suite without integrity,
 	// 0, 1, 6 or 15, lets anyone who knows a session's id send in it.
 	Suites []Suite
-	// Sessions is the most sessions open at once, up to 63. The default is 15.
+	// Sessions is the most sessions open at once, up to 63. The default is DefaultSessions.
 	Sessions int
 	// Timeout is how long a session may be idle. The default is 60 seconds.
 	Timeout time.Duration
@@ -52,15 +55,26 @@ type Config struct {
 	// asks may, once no other write can come between, whether the session that it is for may still make it, and where may
 	// gives an error it changes nothing and returns that. may is nil where nothing is to be written.
 	Table func(may func() error) Table
-	// Ran, where set, is told of each request that is answered, before its answer is given. It is called as a Handler is. The
-	// messages of a login, a ping and a datagram that is dropped are no requests.
+	// Came, where set, is told of each request as it comes, before anything is done for it. It says whether the request is
+	// served at all, and gives the fault that applies to it, the zero Fault for none and a FaultExpire only for one in a
+	// session. It is called as a Handler is. The messages of a login, a ping and a datagram that is dropped are no requests.
+	Came func(c Command, inSession bool) (Fault, bool)
+	// Later is given what a FaultLatency holds back, and is set where Came is. It calls answer once, after d has passed, as
+	// Handle is called and with whether the request is served still, and sends what that gives as Handle's answer.
+	Later func(d time.Duration, answer func(served bool) []byte)
+	// Opened, where set, is told of each session as it opens, with how many are open then, and says whether the login is
+	// answered. It is called as a Handler is.
+	Opened func(sessions int) bool
+	// Ran, where set, is told of each request that is answered, before its answer is given, and of each that a fault left
+	// without one. It is called as a Handler is.
 	Ran func(Ran)
 	// Ended, where set, is how many times every session has ended at once, which only rises. A session that opened before its
 	// last rise is gone from all that the engine does or tells. It is called as a Handler is, and by Counts too.
 	Ended func() uint64
 }
 
-// Ran is a request that was answered, as a log may show it: it holds nothing of the data that came or went.
+// Ran is a request that was answered, or that met a fault, as a log may show it: it holds nothing of the data that came or
+// went.
 type Ran struct {
 	Channel uint8
 	Session uint32         // 0 outside a session
@@ -68,7 +82,9 @@ type Ran struct {
 	Command Command
 	Code    uint8     // the completion code
 	Length  int       // how many bytes of data came
-	At      time.Time // when it came
+	At      time.Time // when it came, or when its FaultLatency was over
+	Fault   FaultKind // that of the fault that applied, "" for none
+	Lost    bool      // it was not carried out, as the fault had no session left for it, and has no code
 }
 
 // Suite is a cipher suite offered, by the id ipmi.LookupSuite knows it by.

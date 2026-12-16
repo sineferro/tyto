@@ -28,6 +28,9 @@ type settings struct {
 	commands    map[Command]entry
 	records     []byte // of every suite offered, as Get Channel Cipher Suites lists them
 	algorithms  []byte // of every suite offered, each once
+	came        func(c Command, inSession bool) (Fault, bool)
+	later       func(time.Duration, func(bool) []byte)
+	opened      func(int) bool
 	ran         func(Ran)
 	ended       func() uint64
 	table       func(may func() error) Table // nil for none
@@ -46,10 +49,13 @@ func newSettings(cfg Config) (settings, error) {
 		guid:        cfg.GUID,
 		channel:     cmp.Or(cfg.Channel, ipmi.DefaultChannel),
 		limit:       cmp.Or(cfg.Limit, ipmi.DefaultLimit),
-		maxSessions: cmp.Or(cfg.Sessions, 15),
+		maxSessions: cmp.Or(cfg.Sessions, DefaultSessions),
 		timeout:     cmp.Or(cfg.Timeout, time.Minute),
 		login:       0x04,
 		hide:        cfg.HideUsers,
+		came:        cfg.Came,
+		later:       cfg.Later,
+		opened:      cfg.Opened,
 		ran:         cfg.Ran,
 		ended:       cfg.Ended,
 		table:       cfg.Table,
@@ -84,6 +90,8 @@ func newSettings(cfg Config) (settings, error) {
 		return s, refused("number of sessions")
 	case s.timeout < 0:
 		return s, refused("timeout")
+	case cfg.Came != nil && cfg.Later == nil:
+		return s, refused("faults with nothing to hold a request back")
 	}
 	if c := cfg.Capabilities; c != nil {
 		if c.Types&^0x37 != 0 || c.Login > 0x1f {

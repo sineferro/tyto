@@ -399,6 +399,7 @@ type platform.SurfaceTrigger
 type platform.SurfaceWhen
   connections *int omitempty
   requests *int omitempty
+  sessions *int omitempty
   within *time.Duration omitempty
 
 type platform.SymptomForm

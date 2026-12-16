@@ -159,8 +159,8 @@ func TestRefusedNode(t *testing.T) {
 			{admission.KindRelays, exit.Policy,
 				"the family's profile relays a controller the node does not serve, or none the capture relays"},
 			{admission.KindLimits, exit.Policy,
-				"the family's profile has a negative limit, or a surface trigger or load step waits for more connections than " +
-					"it allows"},
+				"the family's profile has a negative limit, or a surface trigger or load step waits for more connections " +
+					"or sessions than it allows"},
 			{admission.KindWrites, exit.Policy, "the family's profile gives no form for a write the node must answer"},
 			{admission.KindModel, exit.Policy, "the platform cannot model the capture"},
 			{admission.KindPin, exit.Usage, "a modelled node judges writes as its family does, so it cannot pin them"},

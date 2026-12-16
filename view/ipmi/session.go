@@ -60,19 +60,15 @@ func (c *call) inSession(p ipmi.Packet) []byte {
 	if wrong != nil {
 		return c.drop(wrong)
 	}
-	code, data, ok := c.execute(s, m)
-	if !ok {
-		return c.drop(&e.dropped.Session)
-	}
-	return c.seal(s, reply(m, code, data))
+	return c.answer(s, m, func(b []byte) []byte { return e.seal(s, b) })
 }
 
 // seal is the packet that carries a message to the console of the session. It works for a session that has ended since, and
 // does not fail: the console's id was checked as the setup began, and the number is never zero.
-func (c *call) seal(s *session, payload []byte) []byte {
+func (e *Engine) seal(s *session, payload []byte) []byte {
 	s.answered = max(1, s.answered+1) // zero is no sequence number
 	p := ipmi.Packet{Type: ipmi.PayloadIPMI, SessionID: s.console, Sequence: s.answered, Payload: payload}
-	return bytesOf(s.cipher.Seal(p, c.e.rand.block()))
+	return bytesOf(s.cipher.Seal(p, e.rand.block()))
 }
 
 // freeHandle is the lowest place that no session has.

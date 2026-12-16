@@ -10,7 +10,7 @@ import (
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/view/https"
+	"github.com/sineferro/tyto/view/fault"
 )
 
 // Validity is the run-validity block: what makes a run's results mean less than they appear to.
@@ -132,16 +132,18 @@ type Request struct {
 }
 
 // IPMIRequest is a request that came over IPMI, with nothing of the data in it or in its answer: the session it came in and
-// that session's privilege level, both 0 where it came in none, the completion code it was answered with, and how many bytes
-// of data it held.
+// that session's privilege level, both 0 where it came in none, the completion code it was answered with, how many bytes of
+// data it held and the kind of the fault that applied to it, if one did. The code is nil where the fault left it neither
+// carried out nor answered.
 type IPMIRequest struct {
 	Channel   uint8  `json:"channel"`
 	Session   uint32 `json:"session"`
 	Privilege uint8  `json:"privilege"`
 	NetFn     uint8  `json:"netFn"`
 	Command   uint8  `json:"command"`
-	Code      uint8  `json:"code"`
+	Code      *uint8 `json:"code,omitempty"`
 	Length    int    `json:"length"`
+	Fault     string `json:"fault,omitempty"`
 }
 
 // IPMILogged is an entry of the log of the requests over IPMI. Times are on the node clock.
@@ -170,7 +172,7 @@ type Backend struct {
 	IPMILog        func() []IPMILogged // those over IPMI
 	Clock          Clock
 	SessionTimeout func(time.Duration) error        // overrides the unit's session idle timeout
-	Faults         FaultTable                       // the Redfish listener's protocol faults
+	Faults         FaultTable                       // the protocol faults of every surface
 	Pin            func(pins.Pin) error             // pins a value until it is cleared
 	Unpin          func(pins.Target) error          // clears a pin
 	Act            func(machine.Act) machine.Result // a physical act on the node's machine, by the operator
@@ -213,10 +215,10 @@ type Captured struct {
 	Digest string `json:"digest"`
 }
 
-// FaultTable is a listener's protocol faults, as the operator changes them.
+// FaultTable is the protocol faults of a node's surfaces, as the operator changes them.
 type FaultTable interface {
-	Add(f https.Fault) (https.Listed, error)
-	List() []https.Listed
+	Add(f fault.Fault) (fault.Listed, error)
+	List() []fault.Listed
 	Clear(id int) error
 	ClearAll()
 }

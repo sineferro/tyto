@@ -20,6 +20,7 @@ import (
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
 )
 
@@ -228,7 +229,8 @@ func TestRequestsAPI(t *testing.T) {
 		}
 	})
 	t.Run("each surface's log is served at a path of its own, and a request over IPMI beside the others", func(t *testing.T) {
-		q := operator.IPMIRequest{Channel: 1, Session: 9, Privilege: 4, NetFn: 6, Command: 0x3d, Code: 0xc1, Length: 2}
+		q := operator.IPMIRequest{Channel: 1, Session: 9, Privilege: 4, NetFn: 6, Command: 0x3d, Code: new(uint8(0xc1)),
+			Length: 2}
 		h := handler(secret, operator.Backend{
 			Requests:   func() []operator.Request { return []operator.Request{{At: noon, Done: noon, IPMI: &q}} },
 			RedfishLog: func() []operator.Request { return rows[:1] },
@@ -449,11 +451,11 @@ func watched(called *int) operator.Backend {
 // noted is a fault table that counts each call into it and holds nothing.
 type noted struct{ called *int }
 
-func (n *noted) Add(f https.Fault) (https.Listed, error) {
+func (n *noted) Add(f fault.Fault) (fault.Listed, error) {
 	*n.called++
-	return https.Listed{ID: 1, Fault: f}, nil
+	return fault.Listed{ID: 1, Fault: f}, nil
 }
-func (n *noted) List() []https.Listed { *n.called++; return nil }
+func (n *noted) List() []fault.Listed { *n.called++; return nil }
 func (n *noted) Clear(int) error      { *n.called++; return nil }
 func (n *noted) ClearAll()            { *n.called++ }
 
@@ -612,7 +614,8 @@ func TestFaultsAPI(t *testing.T) {
 			t.Errorf("adding = %d %s, want 200 %s", w.Code, w.Body.String(), added)
 		}
 		send(h, "POST", "/admin/v1/protocol/faults/add", `{"kind":"reset"}`)
-		if l := fs.List(); len(l) != 2 || l[0].Fault.Code != 503 || l[1].Fault.Kind != https.Reset {
+		if l := fs.List(); len(l) != 2 || l[0].Fault.(https.Fault).Code != 503 ||
+			l[1].Fault.(https.Fault).Kind != https.Reset {
 			t.Fatalf("the table holds %+v, want the two faults added in order", l)
 		}
 		if w := send(h, "POST", "/admin/v1/protocol/faults/clear", `{"id":1}`); w.Code != 204 || len(fs.List()) != 1 {

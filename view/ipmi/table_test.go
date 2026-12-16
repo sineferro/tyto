@@ -71,13 +71,13 @@ func (d *desk) SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error {
 	return d.ask("access %d %s %d", id, given, limit)
 }
 
-func (d *desk) SetChannel(change func(active, kept *ipmi.ChannelAccess) bool) error {
+func (d *desk) SetChannel(change func(active, kept *ipmi.ChannelAccess) bool) (ipmi.ChannelAccess, error) {
 	keeps := d.err == nil && change(&d.active, &d.kept)
 	word := "kept"
 	if keeps {
 		word = "keeping"
 	}
-	return d.ask("channel %02x %d, %s %02x %d", d.active.Mode, d.active.Limit, word, d.kept.Mode, d.kept.Limit)
+	return d.active, d.ask("channel %02x %d, %s %02x %d", d.active.Mode, d.active.Limit, word, d.kept.Mode, d.kept.Limit)
 }
 
 // open is how a channel is used that nothing was set for: always available, without alerts.

@@ -186,6 +186,12 @@ func (n *Node) rebooted(l *life, by string) {
 		s.Rebooted(by)
 		n.suit(s)
 	}
+	if l.ipmi != nil {
+		select {
+		case l.ipmi.rebooted <- struct{}{}:
+		default: // the listener has yet to take the last
+		}
+	}
 }
 
 // surfaceRows has the reports, in out, list what the Redfish surface shows apart from the truth while it is stale: for the
@@ -240,8 +246,7 @@ func (s surfaces) Set(id, surface, state string, end time.Duration) error {
 	}
 	sf := l.surface
 	if surface == ipmiSurface {
-		// A stale one would answer from a copy, and nothing it answers with is copied.
-		if l.ipmi == nil || !l.ipmi.stated || state == string(surf.Stale) {
+		if l.ipmi == nil || !l.ipmi.stated {
 			return operator.ErrConflict
 		}
 		sf = l.ipmi.surface

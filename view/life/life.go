@@ -276,9 +276,9 @@ func (s *Surface) Request(restarts int) Status {
 	return s.status()
 }
 
-// Connected counts a connection the surface accepted, with open the connections its process holds now, this one
-// included, and is the state it meets: a connection that fires a trigger meets the trigger's state, and climbs nothing.
-// Only an up surface counts.
+// Connected counts a connection the surface accepted, or a session it opened where it holds sessions instead, with open
+// those its process holds now, this one included, and is the state it meets: one that fires a trigger meets the trigger's
+// state, and climbs nothing. Only an up surface counts.
 func (s *Surface) Connected(open int) State {
 	s.mu.Lock()
 	defer s.release()
@@ -291,7 +291,7 @@ func (s *Surface) Connected(open int) State {
 		return s.chain[0].state
 	}
 	for i, t := range s.triggers {
-		if t.When.Connections != nil && open > *t.When.Connections {
+		if n := t.When.Open(); n != nil && open > *n {
 			s.fire(now, i)
 			return s.chain[0].state
 		}

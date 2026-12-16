@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package node
+
+import (
+	"github.com/sineferro/tyto/controller"
+	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/view/ipmi"
+)
+
+// tableCopy is what a stale IPMI surface answers from: all that the engine reads of the controller and its machine, taken at
+// one instant. What a later command reads of them goes in it too. Who may log in, and whether a session holds, is no part of
+// it, as Redfish judges them as they are too.
+type tableCopy struct {
+	users        proto.UserTable
+	active, kept proto.ChannelAccess
+}
+
+func frozenTable(t controller.IPMITable) *tableCopy {
+	c := &tableCopy{users: t.Users()}
+	c.active, c.kept = t.Channel()
+	return c
+}
+
+// liveTable is the table of a surface that is up.
+type liveTable struct{ controller.IPMITable }
+
+func (t liveTable) SetChannel(change func(active, kept *proto.ChannelAccess) bool) (active proto.ChannelAccess, err error) {
+	err = t.IPMITable.SetChannel(func(a, kept *proto.ChannelAccess) bool {
+		keeps := change(a, kept)
+		active = *a
+		return keeps
+	})
+	return active, err
+}
+
+// staleTable is the table of a stale surface: it reads the copy, and writes the controller, which goes on.
+type staleTable struct {
+	ipmi.Table
+	copied *tableCopy
+}
+
+func (t staleTable) Users() proto.UserTable { return t.copied.users }
+func (t staleTable) Channel() (active, kept proto.ChannelAccess) {
+	return t.copied.active, t.copied.kept
+}
+
+func (t staleTable) SetChannel(change func(active, kept *proto.ChannelAccess) bool) (proto.ChannelAccess, error) {
+	_, err := t.Table.SetChannel(change)
+	return t.copied.active, err
+}

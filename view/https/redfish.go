@@ -661,7 +661,7 @@ func respond(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader
 				if a.Done != nil {
 					a.Done()
 				}
-				fl.fs.unapply(f.id)
+				fl.fs.Unapply(f.id)
 				r.Fault = ""
 				a = asked(ctx, conn, br, c, r)
 			default:

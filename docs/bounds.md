@@ -160,7 +160,9 @@ before it reads the next, so its peak is one capture's, not the roost's.
 
 A node that serves IPMI over LAN reads one datagram at a time, of at most 1024 bytes (`ipmi.MaxDatagram` of `view/ipmi`),
 and drops a longer one. Those that come faster than it answers wait in the socket's buffer, and the kernel drops what does
-not fit.
+not fit. At most 256 wait for an `ipmi-latency` fault (`node.maxDelayed`), and one more is dropped.
+
+The protocol faults armed on a node are at most 64, over every surface (`fault.MaxFaults` of `view/fault`).
 
 Each surface has a log of its requests, whose oldest entries give way, and the status counts those that did:
 
@@ -362,7 +364,8 @@ controllers it answers for, which cost the state they hold and no more, and a sa
 request keeps nothing of it. The samples are at most 16384, each of at most 4 KiB of text (`node.maxSamples`,
 `node.maxSampleText`); an entry past either shows the value its key held in the copy, with the stamp it was captured
 with. Setting a stale surface stale again keeps its copy, so it never holds two. The rows that status lists for it are at
-most 256 for each controller behind it (`belief.maxDiffers`), and `unlisted` counts the rest.
+most 256 for each controller behind it (`belief.maxDiffers`), and `unlisted` counts the rest. One of IPMI keeps the users,
+of whom there are 16 at most, and the channel's access.
 
 ## Snapshots and restores
 

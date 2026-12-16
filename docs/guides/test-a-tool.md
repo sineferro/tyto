@@ -112,12 +112,18 @@ fault. The kinds are:
 | `hang` | no answer until the tool gives up; with `bytes`, part of the answer is sent first |
 | `expire` | the session the request presents ends before the request is answered |
 | `stale-etag` | an ETag that no longer names its body |
+| `ipmi-latency` | over IPMI, the answer after `delay` |
+| `ipmi-drop` | over IPMI, no answer, though the command was carried out |
+| `ipmi-code` | over IPMI, the completion code `code` in place of an answer |
+| `ipmi-truncate` | over IPMI, an answer cut after `bytes` of data |
+| `ipmi-expire` | over IPMI, no answer to a request in a session, as the session has ended |
 
-A fault matches by `method` and `path`, which is a pattern (`/redfish/v1/*`); with neither it matches every request. It
-applies with `probability` (1 by default) and at most `count` times, and `window` bounds it in time on the node's clock:
-`{"after": "1m", "for": "10m"}` starts a minute from when the fault was added and lasts ten. The members of each kind are
-in [operator-api.json](../reference/operator-api.json). List the faults in force with `GET protocol/faults`, which also
-says how often each applied, and remove them with `protocol/faults/clear`:
+A fault matches by `method` and `path`, which is a pattern (`/redfish/v1/*`), or, for a kind of IPMI, by `netFn` and
+`command`; with neither it matches every request of its surface. [operator.md](operator.md#a-fault-for-one-answer) says
+more of those of IPMI. A fault applies with `probability` (1 by default) and at most `count` times, and `window` bounds it
+in time on the node's clock: `{"after": "1m", "for": "10m"}` starts a minute from when the fault was added and lasts ten.
+The members of each kind are in [operator-api.json](../reference/operator-api.json). List the faults in force with
+`GET protocol/faults`, which also says how often each applied, and remove them with `protocol/faults/clear`:
 
 ```
 $ curl -s -H "$AUTH" -d '{"all": true}' -w '%{http_code}\n' $O/protocol/faults/clear
@@ -171,9 +177,11 @@ the tool must log in again: a token from before answers 401. The state `restarti
 sessions. A stuck one takes the connection and answers nothing, so set a timeout on the tool. A stale one answers from a
 copy of what it held when it went stale. The set's own `triggers` do the same unasked: the test roost's `surface` machine
 hangs the service for a minute when a client makes more than forty requests in a second. `GET status` lists each
-surface's state and what began it. A scenario names `needs: [surface-life]`; `surface-crash.yaml` and
-`surface-load.yaml` of the test roost are worked examples. The capability's rules are in
-[capabilities.md](../reference/capabilities.md#surface-life).
+surface's state and what began it. Where the set gives `ipmi` a life too, `"surface": "ipmi"` does all this to IPMI over
+LAN, and neither touches the other; but a clean restart ends the sessions of IPMI too. A write over a stale IPMI surface,
+such as a user's new name, reaches the controller, while that surface shows the old value until it is up again. A scenario
+names `needs: [surface-life]`; `surface-crash.yaml` and `surface-load.yaml` of the test roost are worked examples. The
+capability's rules are in [capabilities.md](../reference/capabilities.md#surface-life).
 
 A controller whose set has the `load` capability climbs a ladder as the tool presses it: slower answers, then refusals
 at 503, or 429 with `Retry-After`, then connections taken and left silent, then a last state that recovers by itself or
