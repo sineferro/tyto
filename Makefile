@@ -1,4 +1,5 @@
-# Local targets that mirror CI (.github/workflows/unit.yml). Plain `make` runs the full check.
+# Local targets that mirror CI (.github/workflows/unit.yml). Plain `make` only builds, as CodeQL's
+# autobuild runs it; `make check` runs the full check.
 
 SHELL       := bash
 GO          ?= go
@@ -85,7 +86,7 @@ test test-release: export GOGC ?= 400
 .PHONY: all build check test test-release test-fast test-full test-v race fuzz fmt lint cross spdx gate \
 	scenarios times public-documents clean help
 
-all: check
+all: build
 
 ## check: lint, spdx, test, race, and every scenario of the test roost
 check: lint spdx test race scenarios
