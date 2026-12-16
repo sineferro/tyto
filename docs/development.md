@@ -79,8 +79,8 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   that its long build of a pinned client starts early. `make times` rewrites the times from a full run here;
   `make times FROM=<file>` takes them from a run already made, such as `test-hooks.json` from a CI unit run's
   `test-timings` artifact, which weighs the jobs as CI's runner runs them. `JSONDIR=<dir>` keeps a test or race run's
-  events, as `go test -json`, in that directory; CI keeps them as each job's timings artifact, except on a pull
-  request. `PART=k/N` runs one of N balanced parts of the whole, so N jobs together run everything once.
+  events, as `go test -json`, in that directory; CI keeps them for two weeks as each job's timings artifact, on a
+  pull request too. `PART=k/N` runs one of N balanced parts of the whole, so N jobs together run everything once.
 - CI runs the quick checks (`.github/workflows/check.yml`: one job lints with and without the tag and checks SPDX
   headers, a second runs the simulator's short tests beside it) on every push and pull request. The slow runs go on
   every push to `main` and every pull request, and may be dispatched by hand: the full tests and the gates (`unit.yml`,

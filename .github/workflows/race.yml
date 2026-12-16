@@ -37,10 +37,10 @@ jobs:
             > "$RUNNER_TEMP/procs.go"
           echo "nproc $(nproc), GOMAXPROCS $(go run "$RUNNER_TEMP/procs.go")"
           make race PART=${{ matrix.part }} TESTFLAGS=-p=2 JSONDIR=timings
-      # Every test's events, kept so that test times can be studied across runs: kept when the run fails too, but not
-      # from a pull request.
+      # Every test's events, kept so that test times can be studied across runs: from a pull request too, where a slower
+      # suite first shows, and when the run fails.
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'pull_request'
+        if: always()
         with:
           name: race-timings-${{ strategy.job-index }}
           path: timings/
