@@ -2,7 +2,7 @@ Exit codes:
   0   complete and sanitized clean; the session deleted
   1   complete, but the sanitized output has residual findings: it stays marked, see the report
   2   usage or configuration error; nothing sent
-  3   target unreachable before login, or its leaf certificate not the pinned one
+  3   target unreachable before login, or its leaf certificate not the pinned one or not trusted
   4   refused by policy: the safety guard tripped, a bug; or a --roost that is no roost
   5   internal error
   10  partial: stopped by the load contract, a request, runtime or log cap, a signal, or a write error; not sanitized

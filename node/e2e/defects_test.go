@@ -345,7 +345,7 @@ func roundTrip(t *testing.T, r *replay) {
 	diffs, err := compare.Diff(r.store, compare.Crawled(d), func(path string) (compare.Read, error) {
 		a := r.fetch(t, "GET", path)
 		return compare.Read{Path: path, Status: a.Status, Head: head(a.Headers), Body: a.Body}, nil
-	}, nil)
+	}, nil, compare.Bounds{Body: capture.DefaultLimits().MaxBody, Total: 1 << 30})
 	if err != nil {
 		t.Fatal(err)
 	}

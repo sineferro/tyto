@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -35,7 +34,14 @@ func (s *Sim) StopReports(stop bool) error {
 // Reset is the controller's own reset. It must not be called from within a request, which resets by reboot.
 func (s *Sim) Reset() {
 	defer s.operate()()
-	s.reboot(false)
+	s.reboot(false, ByControllerReset)
+}
+
+// Recover is the restart of a controller that recovered from its load by itself: a reset in all but the act it is by.
+// It must not be called from within a request.
+func (s *Sim) Recover() {
+	defer s.operate()()
+	s.reboot(false, ByRecovery)
 }
 
 // FactoryDefault is a reset that also clears the lockdown and empties the configuration store. The unmodelled
@@ -43,7 +49,7 @@ func (s *Sim) Reset() {
 // which resets by reboot.
 func (s *Sim) FactoryDefault() {
 	defer s.operate()()
-	s.reboot(true)
+	s.reboot(true, ByControllerReset)
 }
 
 // Hold takes the controller down, answering nothing, once each write under way has ended; a write still waiting its
@@ -55,14 +61,16 @@ func (s *Sim) Hold() func(reboot bool) {
 	s.holding = true
 	s.wmu.Unlock()
 	give := s.operate()
+	s.book.hold()
 	return func(reboot bool) {
 		defer give()
 		if reboot {
-			s.reboot(false)
+			s.reboot(false, ByAC)
 		}
 		s.wmu.Lock()
 		s.holding = false
 		s.wmu.Unlock()
+		s.book.release()
 	}
 }
 
@@ -84,6 +92,7 @@ func (s *Sim) Continue(from *Sim) {
 		s.t.mu.Unlock()
 	}
 	s.carryUpdates(from)
+	s.book.carried(from.book)
 	from.wmu.Lock()
 	until := from.downUntil
 	from.wmu.Unlock()
@@ -98,9 +107,9 @@ func (s *Sim) Continue(from *Sim) {
 	s.downUntil = until
 }
 
-// reboot drops the sessions and boots the controller; from its factory defaults where factory is set.
-func (s *Sim) reboot(factory bool) {
-	s.abandon(s.upd.lose())
+// reboot drops the sessions and boots the controller, by the act by; from its factory defaults where factory is set.
+func (s *Sim) reboot(factory bool, by string) {
+	s.lose()
 	if s.t != nil {
 		s.t.mu.Lock()
 		s.t.live = nil
@@ -110,10 +119,12 @@ func (s *Sim) reboot(factory bool) {
 			s.factoryAccounts()
 		}
 	}
+	s.lives.Add(1)
 	until := s.clk.Now().Add(s.boot)
 	if s.rep != nil {
 		s.rep.pause(until)
 	}
+	s.book.rebooted(until)
 	s.wmu.Lock()
 	s.downUntil = until
 	s.wmu.Unlock()
@@ -129,10 +140,11 @@ func (s *Sim) reboot(factory bool) {
 	s.wmu.Lock()
 	if factory {
 		s.store, s.locked = nil, false
+		s.present(nil)
 	}
 	s.wmu.Unlock()
 	if s.rebooted != nil {
-		s.rebooted()
+		s.rebooted(by)
 	}
 }
 
@@ -146,9 +158,9 @@ func (s *Sim) resetTarget(r *Request) (string, bool) {
 	return sys, ok
 }
 
-// resetType is the type a reset action's body names, of those the resource at owner advertises for action, or the
-// family's refusal: a body naming anything but one ResetType, one not a string, or one not advertised. A resource
-// that advertises none takes those of fallback.
+// resetType is the type a reset action's body names, of those the resource at owner advertises for action, inline or in
+// its ActionInfo, or the family's refusal: a body naming anything but one ResetType, one not a string, or one not
+// advertised. A resource that advertises none takes those of fallback.
 func (s *Sim) resetType(r *Request, owner, action string, fallback []string, now time.Time) (string, *Answer) {
 	f := s.w.Forms
 	props := written(r.Write)
@@ -162,11 +174,9 @@ func (s *Sim) resetType(r *Request, owner, action string, fallback []string, now
 		a := s.reply(f.TypeError.V, now, "ResetType", argOf(p.Value), "ResetType")
 		return "", &a
 	}
-	vals := fallback
-	res, _ := s.src.Captured(owner)
-	if at, err := redfish.Locate(res.Body, "/Actions/#"+action+"/ResetType@Redfish.AllowableValues"); err == nil {
-		vals = nil
-		_ = json.Unmarshal(res.Body[at.Start:at.End], &vals)
+	vals, stated := Advertised(s.src, owner, action, "ResetType")
+	if !stated {
+		vals = fallback
 	}
 	if !slices.Contains(vals, rt) {
 		a := s.reply(f.NotInList.V, now, "ResetType", argOf(p.Value), "ResetType")
@@ -205,15 +215,50 @@ func (s *Sim) managerReset(r *Request, now time.Time) Answer {
 		return s.reply(f.Unsupported.V, now, "", "Manager.Reset")
 	}
 	a := s.reply(f.Done.V, now, "")
-	s.reboot(false)
+	s.reboot(false, ByManagerReset)
 	return a
+}
+
+// actOn has the machine carry out act, a write's, from the controller, and says whether it did. An AC cycle, which takes
+// the controller's own power, is handed on as the request ends, the controller down from now; with nowhere to hand it,
+// it is not carried out.
+func (s *Sim) actOn(act machine.Act) bool {
+	if r, ok := act.(machine.Reset); ok && r.Class == machine.ACCycle {
+		if s.acCycle == nil {
+			return false
+		}
+		s.wmu.Lock()
+		s.cycling, s.cycle = true, r.Target
+		s.wmu.Unlock()
+		return true
+	}
+	cmd := machine.Command{From: machine.Source{Kind: machine.Controller, ID: s.id}, Act: act}
+	return s.m.Do(cmd).Outcome == machine.Applied
+}
+
+// handOn hands on the AC cycle a request asked for, if one waits, once the request has given its turn. The controller
+// stays down until the cycle is over: a hold some other act lets go of meanwhile does not bring it up.
+func (s *Sim) handOn() {
+	s.wmu.Lock()
+	computer := s.cycle
+	s.cycle = ""
+	s.wmu.Unlock()
+	if computer == "" {
+		return
+	}
+	defer func() {
+		s.wmu.Lock()
+		s.cycling = false
+		s.wmu.Unlock()
+	}()
+	s.acCycle(computer)
 }
 
 // Down says whether the controller is down: its machine without AC, held, its own image dark, or booting after a reset as
 // of the node clock. The machine holds the power and the image; the controller holds only its boot.
 func (s *Sim) Down() bool {
 	s.wmu.Lock()
-	until, held := s.downUntil, s.holding
+	until, held := s.downUntil, s.holding || s.cycling
 	s.wmu.Unlock()
 	snap := s.m.View()
 	return held || unpowered(snap) || s.bricked(snap) || s.clk.Now().Before(until)

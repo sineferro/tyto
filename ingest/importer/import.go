@@ -293,7 +293,7 @@ func ImportRecords(recs []Record, opts Options) (*Store, Report, error) {
 	}
 	own := slices.Clone(recs)
 	b := builder{family: opts.Family, families: opts.Families, label: opts.Label, lim: lim, answers: make([]answer, len(own)),
-		defects: opts.Defects}
+		defects: opts.Defects, keep: opts.Undeclared}
 	for i := range own {
 		b.answers[i] = answer{rec: &own[i], n: i}
 	}
@@ -368,7 +368,7 @@ func importRoot(given string, root *os.Root, opts Options, lim Limits) (*Store, 
 		return nil, Report{}, err
 	}
 	b := builder{family: cmp.Or(opts.Family, d.Capture.Family), families: opts.Families,
-		label: cmp.Or(opts.Label, d.Capture.PlatformID), lim: lim, dir: d, defects: opts.Defects}
+		label: cmp.Or(opts.Label, d.Capture.PlatformID), lim: lim, dir: d, defects: opts.Defects, keep: opts.Undeclared}
 	var sessionRoot *capdir.Request
 	crawledRoot := false
 	for i := range d.Requests {

@@ -4,6 +4,9 @@ package https
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
+	"compress/zlib"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -1293,6 +1296,90 @@ func TestScriptedController(t *testing.T) {
 		}
 		if got := len(ctl.Seen()); got != 3 {
 			t.Errorf("the controller was asked %d times, want once a request", got)
+		}
+	})
+}
+
+// An answer in a content coding is sent coded in it, parts and all, at a fixed level with no time in a gzip header, so
+// the same answer is the same bytes, its head naming the coding and framing the coded length.
+func TestCodedAnswers(t *testing.T) {
+	const plain = `{"Id":"RootService","Name":"Root Service"}`
+	for _, c := range []struct {
+		coding string
+		decode func(io.Reader) (io.Reader, error)
+	}{
+		{"gzip", func(r io.Reader) (io.Reader, error) {
+			z, err := gzip.NewReader(r)
+			if err == nil && (!z.ModTime.IsZero() || z.Name != "" || z.Comment != "" || z.Extra != nil) {
+				err = errors.New("a gzip header that names a time, a name, a comment or more")
+			}
+			return z, err
+		}},
+		{"deflate", func(r io.Reader) (io.Reader, error) { return zlib.NewReader(r) }},
+	} {
+		// The head names a coding of its own, as a roost's line edited by hand might: the coding sent replaces it.
+		addr := started(t, &scripted{answer: controller.Answer{Status: 200, Coding: c.coding,
+			Header: []wire.Header{{Name: "Content-Type", Value: "application/json"}, {Name: "Content-Encoding", Value: "br"},
+				{Name: "Content-Length", Value: "1"}},
+			Body: []byte(plain[:9]), Parts: [][]byte{[]byte(plain[9:])}}})
+		var sent []string
+		for range 2 {
+			conn := tlsDial(t, addr)
+			br := bufio.NewReader(conn)
+			send(t, conn, "HEAD /redfish/v1 HTTP/1.1\r\nHost: x\r\n\r\nGET /redfish/v1 HTTP/1.1\r\nHost: x\r\n\r\n")
+			bare := headOnly(t, br)
+			head, body := readAnswer(t, br)
+			want := []string{"HTTP/1.1 200 OK", "Content-Type: application/json", "Content-Length: " + strconv.Itoa(len(body)),
+				"Content-Encoding: " + c.coding}
+			if !reflect.DeepEqual(head, want) {
+				t.Errorf("%s: head %q, want %q", c.coding, head, want)
+			}
+			if !reflect.DeepEqual(bare, want) {
+				t.Errorf("%s: the HEAD answer's head %q, want the GET's, %q", c.coding, bare, want)
+			}
+			r, err := c.decode(strings.NewReader(body))
+			var got []byte
+			if err == nil {
+				got, err = io.ReadAll(r)
+			}
+			if err != nil || string(got) != plain {
+				t.Errorf("%s: the body decodes to %q (%v), want %q", c.coding, got, err, plain)
+			}
+			sent = append(sent, body)
+		}
+		if sent[0] != sent[1] {
+			t.Errorf("%s: the same answer was coded to other bytes the second time", c.coding)
+		}
+	}
+}
+
+// FuzzCoded holds an answer in gzip or deflate to a body, parts and all, that decodes whole to what it was, coded alike
+// every time, its head the answer's with the coding named last.
+func FuzzCoded(f *testing.F) {
+	for _, s := range []struct {
+		deflate    bool
+		body, part string
+	}{{false, `{"Id":"x"}`, ""}, {true, `{"Id":`, `"x"}`}, {false, "", ""}, {true, "", "\x00\xff"}} {
+		f.Add(s.deflate, []byte(s.body), []byte(s.part))
+	}
+	f.Fuzz(func(t *testing.T, deflate bool, body, part []byte) {
+		a := controller.Answer{Status: 200, Body: body, Parts: [][]byte{part}, Coding: "gzip",
+			Header: []wire.Header{{Name: "A", Value: "1"}, {Name: "content-encoding", Value: "x"}}}
+		decode := func(r io.Reader) (io.ReadCloser, error) { return gzip.NewReader(r) }
+		if deflate {
+			a.Coding, decode = "deflate", zlib.NewReader
+		}
+		got, again := coded(a), coded(a)
+		r, err := decode(bytes.NewReader(got.Body))
+		var plain []byte
+		if err == nil {
+			plain, err = io.ReadAll(r)
+		}
+		want := []wire.Header{{Name: "A", Value: "1"}, {Name: "Content-Encoding", Value: a.Coding}}
+		if err != nil || !bytes.Equal(plain, append(slices.Clone(body), part...)) || len(got.Parts) != 0 ||
+			!bytes.Equal(got.Body, again.Body) || !reflect.DeepEqual(got.Header, want) || len(a.Header) != 2 {
+			t.Errorf("coded(%s) = %d bytes, head %v (%v); want the body decoding whole, coded alike, head %v", a.Coding,
+				len(got.Body), got.Header, err, want)
 		}
 	})
 }

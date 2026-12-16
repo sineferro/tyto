@@ -18,6 +18,7 @@ import (
 type updating struct {
 	expects []controller.Expectation
 	armed   []controller.Arming
+	stalled []controller.Stalling
 	cleared []int
 	all     int
 	err     error
@@ -45,6 +46,17 @@ func (u *updating) ClearRefuse(id int) error {
 	return u.err
 }
 
+func (u *updating) Stall(s controller.Stalling) (int, error) {
+	u.stalled = append(u.stalled, s)
+	return 7, u.err
+}
+
+func (u *updating) ClearStall(id int) error {
+	u.cleared = append(u.cleared, id)
+	return u.err
+}
+
+func (u *updating) ClearStalls() error              { u.all++; return u.err }
 func (u *updating) ClearRefuses() error             { u.all++; return u.err }
 func (u *updating) ClearExpects() error             { u.all++; return u.err }
 func (u *updating) Report() controller.UpdateReport { return u.report }
@@ -145,9 +157,9 @@ func TestUpdateActs(t *testing.T) {
 	})
 	t.Run("the updates read as the ledger holds them, empty lists as lists", func(t *testing.T) {
 		u := &updating{report: controller.UpdateReport{Expected: []controller.Expectation{}, Armed: []controller.ArmedRefusal{},
-			Runs: []controller.Run{}}}
+			Stalls: []controller.ArmedStall{}, Runs: []controller.Run{}}}
 		w := send(handler(secret, u.backend()), "GET", "/admin/v1/updates", "")
-		if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"expected":[],"armed":[],"runs":[],"dropped":0}` {
+		if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"expected":[],"armed":[],"stalls":[],"runs":[],"dropped":0}` {
 			t.Errorf("GET updates = %d %s, want empty lists", w.Code, w.Body)
 		}
 		u.report = controller.UpdateReport{Expected: []controller.Expectation{{ID: 1, SHA256: digest64, Refuse: "x"}},
@@ -273,12 +285,52 @@ func TestRefuseActs(t *testing.T) {
 	t.Run("the updates list what is armed", func(t *testing.T) {
 		u := &updating{report: controller.UpdateReport{Expected: []controller.Expectation{}, Armed: []controller.ArmedRefusal{
 			{ID: 2, Form: "x", Controller: "bmc", Count: 3, Window: &arm.Window{After: "1m0s"}, Applied: 1}},
-			Runs: []controller.Run{}}}
+			Stalls: []controller.ArmedStall{{ID: 3, Phase: "apply", Component: "gpu1", Applied: 2}},
+			Runs:   []controller.Run{}}}
 		w := send(handler(secret, u.backend()), "GET", "/admin/v1/updates", "")
 		const want = `{"expected":[],"armed":[{"id":2,"form":"x","controller":"bmc","count":3,"window":{"after":"1m0s"},` +
-			`"applied":1}],"runs":[],"dropped":0}`
+			`"applied":1}],"stalls":[{"id":3,"phase":"apply","component":"gpu1","applied":2}],"runs":[],"dropped":0}`
 		if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
 			t.Errorf("GET updates = %d %s, want %s", w.Code, w.Body, want)
+		}
+	})
+	t.Run("a stall answers its id and is handed to the node with its phase, count and window read", func(t *testing.T) {
+		for _, c := range []struct {
+			body string
+			want controller.Stalling
+		}{
+			{`{"phase":"verify"}`, controller.Stalling{Phase: "verify", Count: 1}},
+			{`{"phase":"activate","controller":"bmc","component":"gpu1","count":0,"window":{"after":"1m","for":"5m"}}`,
+				controller.Stalling{Phase: "activate", Controller: "bmc", Component: "gpu1", After: time.Minute,
+					For: 5 * time.Minute}},
+		} {
+			u := &updating{}
+			w := send(handler(secret, u.backend()), "POST", "/admin/v1/update/stall", c.body)
+			if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"id":7}` {
+				t.Errorf("POST %s = %d %s, want 200 and the id", c.body, w.Code, w.Body)
+			}
+			if want := []controller.Stalling{c.want}; !reflect.DeepEqual(u.stalled, want) {
+				t.Errorf("POST %s stalled %+v, want %+v", c.body, u.stalled, want)
+			}
+		}
+		u := &updating{}
+		for _, body := range []string{`{}`, `{"phase":"later"}`, `{"phase":"verify","count":-1}`, `{"phase":"apply","x":1}`} {
+			bareAnswer(t, body, send(handler(secret, u.backend()), "POST", "/admin/v1/update/stall", body), 400)
+		}
+		if len(u.stalled) != 0 {
+			t.Errorf("a stall not well formed asked the node for %+v, want nothing", u.stalled)
+		}
+		if w := send(handler(secret, u.backend()), "POST", "/admin/v1/update/stall/clear", `{"id":4}`); w.Code != 204 {
+			t.Errorf("clear by id = %d, want 204", w.Code)
+		}
+		if w := send(handler(secret, u.backend()), "POST", "/admin/v1/update/stall/clear", `{"all":true}`); w.Code != 204 {
+			t.Errorf("clear of all = %d, want 204", w.Code)
+		}
+		if !reflect.DeepEqual(u.cleared, []int{4}) || u.all != 1 {
+			t.Errorf("the node was asked to clear %v and all %d times, want [4] and once", u.cleared, u.all)
+		}
+		if err := operator.Check("update-stall", []byte(`{"phase":"apply","count":2}`)); err != nil {
+			t.Errorf("Check(update-stall) = %v, want the act a scenario may name", err)
 		}
 	})
 }

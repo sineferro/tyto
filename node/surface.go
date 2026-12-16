@@ -3,7 +3,10 @@
 package node
 
 import (
+	"context"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/sineferro/tyto/clock"
@@ -12,23 +15,120 @@ import (
 	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/platform"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
 // redfishSurface is the word the platform and the operator use for the life of the BMC's Redfish service.
 const redfishSurface = "redfish"
 
-// surfaceOf is the life of the BMC's Redfish service that its set at the node's level states, up, or none where it states
-// none or the node replays.
-func surfaceOf(mo *model, clk clock.Clock, freeze func() any) *surf.Surface {
+// surfaceOf is the life of the BMC's Redfish service that its set at the node's level states, up, climbing ld where it is
+// not nil, or none where it states neither a life nor a ladder, or the node replays. A service with a ladder and no life
+// restarts as long as the controller boots.
+func surfaceOf(mo *model, clk clock.Clock, freeze func() any, ld *surf.Ladder) *surf.Surface {
 	if mo == nil {
 		return nil
 	}
 	set := mo.pl.Sets[string(answerer.BMC)]
-	if set == nil || set.Capabilities.SurfaceLife == nil || set.Capabilities.SurfaceLife.Redfish == nil {
+	if set == nil {
 		return nil
 	}
-	return surf.New(clk, *set.Capabilities.SurfaceLife.Redfish, freeze)
+	if sl := set.Capabilities.SurfaceLife; sl != nil && sl.Redfish != nil {
+		return surf.New(clk, *sl.Redfish, freeze, ld)
+	}
+	if ld == nil {
+		return nil
+	}
+	return surf.New(clk, platform.Surface{Restart: mo.bootTime(answerer.BMC)}, freeze, ld)
+}
+
+// ladder is the load ladder the set of controller id states at the model's level, nil for none or a node that replays.
+func (mo *model) ladder(id answerer.ID) *platform.Ladder {
+	if mo == nil || mo.pl.Sets[string(id)] == nil {
+		return nil
+	}
+	return mo.pl.Sets[string(id)].Capabilities.Ladder
+}
+
+// ladder is what controller id of l climbs by of, drawing from the seed of l, which is its own for each life, and
+// recovering through l's recoveries; nil where of is.
+func (l *life) ladder(of *platform.Ladder, seed []byte, id answerer.ID) *surf.Ladder {
+	if of == nil {
+		return nil
+	}
+	return &surf.Ladder{Of: of, Seed: seedOf(seed, "load", string(id)), Recover: func() {
+		l.pmu.Lock()
+		l.pending[id] = true
+		l.pmu.Unlock()
+		select {
+		case l.recovering <- struct{}{}:
+		default: // the recoveries will find id among the pending
+		}
+	}}
+}
+
+// recoveries restarts each controller of l whose load drew a recovery, until ctx ends. A panic restarting one is l's
+// crash, which ends them.
+func (n *Node) recoveries(ctx context.Context, l *life) {
+	defer func() {
+		if recover() != nil {
+			n.crash(l, "recovery")
+		}
+	}()
+	for {
+		select {
+		case <-l.recovering:
+			l.pmu.Lock()
+			ids := slices.Sorted(maps.Keys(l.pending))
+			clear(l.pending)
+			l.pmu.Unlock()
+			for _, id := range ids {
+				n.recover(l, id)
+			}
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// recover restarts controller id of l, which recovered from its load by itself, unless the node serves another life,
+// the controller is down after a panic, or a reboot has ended the restart its draw began. It holds the operator's lock
+// and settles nothing: the life waits for it to end, and a move it makes needs the life to end, so the watch takes
+// what its reboot makes active.
+func (n *Node) recover(l *life, id answerer.ID) {
+	crashPoint(n.index, "recovering")
+	n.opmu.Lock()
+	defer n.opmu.Unlock()
+	n.mu.Lock()
+	current := n.life == l
+	n.mu.Unlock()
+	if !current {
+		return
+	}
+	sf := l.surface
+	if r, ok := l.relays[id]; ok {
+		if _, down := r.current(); down {
+			return
+		}
+		sf = r.load
+	}
+	if st := sf.Status(); st.State != surf.Restarting || st.Cause.By != surf.ByLoad {
+		return
+	}
+	l.controllers()[string(id)].Recover()
+	crashPoint(n.index, "recovered")
+}
+
+// stopSurfaces stops the timers of every surface of l, which no listener follows once l has ended.
+func (l *life) stopSurfaces() {
+	if l.surface != nil {
+		l.surface.Stop()
+	}
+	for _, r := range l.relays {
+		if r.load != nil {
+			r.load.Stop()
+		}
+	}
 }
 
 // surfaceNow is the life of the Redfish service the node serves now, nil where its level states none.
@@ -65,16 +165,17 @@ func (n *Node) suit(s *surf.Surface) {
 	}
 }
 
-// endSurface ends the state of the Redfish service of the life the node serves, as a reset of the controller does.
+// endSurface ends every state of the Redfish service of the life the node serves, as a controller that boots anew does.
 func (n *Node) endSurface() {
 	if s := n.surfaceNow(); s != nil {
-		n.ended(s)
+		s.Reset()
+		n.suit(s)
 	}
 }
 
-// ended ends the state of s, and waits for the socket to suit it.
-func (n *Node) ended(s *surf.Surface) {
-	s.Reset()
+// rebooted ends the states of s that the controller's reboot by the act by ends, and waits for the socket to suit it.
+func (n *Node) rebooted(s *surf.Surface, by string) {
+	s.Rebooted(by)
 	n.suit(s)
 }
 
@@ -138,20 +239,33 @@ func (s surfaces) Set(id, surface, state string, end time.Duration) error {
 	return nil
 }
 
-// List is the surface of each controller that has one, in the order of their ids.
+// List is the surface of each controller that has one, in the order of their ids: the BMC's Redfish service, and that of
+// each relayed controller with a load ladder, as the BMC relays it.
 func (s surfaces) List() []operator.Surface {
-	sf := s.n.surfaceNow()
-	if sf == nil {
-		return nil
+	s.n.mu.Lock()
+	l := s.n.life
+	s.n.mu.Unlock()
+	sfs := map[answerer.ID]*surf.Surface{}
+	if l.surface != nil {
+		sfs[answerer.BMC] = l.surface
 	}
-	st := sf.Status()
-	row := operator.Surface{Controller: string(answerer.BMC), Surface: redfishSurface, State: string(st.State), Since: st.Since}
-	if !st.Until.IsZero() {
-		row.Until = &st.Until
+	for id, r := range l.relays {
+		if r.load != nil {
+			sfs[id] = r.load
+		}
 	}
-	row.By = st.Cause.By
-	if st.Cause.By == surf.ByTrigger {
-		row.Trigger = &st.Cause.Trigger
+	var rows []operator.Surface
+	for _, id := range slices.Sorted(maps.Keys(sfs)) {
+		st := sfs[id].Status()
+		row := operator.Surface{Controller: string(id), Surface: redfishSurface, State: string(st.State), Since: st.Since,
+			By: st.Cause.By}
+		if !st.Until.IsZero() {
+			row.Until = &st.Until
+		}
+		if st.Cause.By == surf.ByTrigger {
+			row.Trigger = &st.Cause.Trigger
+		}
+		rows = append(rows, row)
 	}
-	return []operator.Surface{row}
+	return rows
 }

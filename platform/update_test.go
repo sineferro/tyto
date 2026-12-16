@@ -95,6 +95,37 @@ func TestFirmwareUpdateParameters(t *testing.T) {
 	})
 }
 
+func TestFirmwareUpdateTargets(t *testing.T) {
+	const refusals = "refusals: {bad: {now: {status: 400, form: redfish, messageId: PropertyValueNotInList}}}"
+	t.Run("a set honours targets only in a refusal form it states", func(t *testing.T) {
+		for _, c := range []struct {
+			name, params, want string
+			loads              bool
+		}{
+			{"targets honoured, in a form stated", "{" + refusals + ", targets: bad}", "bad", true},
+			{"nothing stated", "{" + refusals + "}", "", true},
+			{"a form that is not stated", "{" + refusals + ", targets: nowhere}", "", false},
+			{"a form with no refusals at all", "{targets: bad}", "", false},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				p, err := platform.Load(tree(map[string]string{bmcSet: bmcWith("{firmware-update: " + c.params + "}")}), b1)
+				if c.loads != (err == nil) {
+					t.Fatalf("Load = %v; want it to load: %v", err, c.loads)
+				}
+				if err != nil {
+					if !errors.Is(err, platform.ErrMalformed) {
+						t.Errorf("refused as %v, want malformed", err)
+					}
+					return
+				}
+				if got := p.Sets["bmc"].Capabilities.FirmwareUpdate.Targets; got != c.want {
+					t.Errorf("targets read as %q, want %q", got, c.want)
+				}
+			})
+		}
+	})
+}
+
 func TestFirmwareUpdatePhases(t *testing.T) {
 	for _, c := range []struct {
 		name, phases string

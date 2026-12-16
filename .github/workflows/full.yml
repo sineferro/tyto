@@ -1,10 +1,10 @@
 name: full tests
-# The full suite on a pull request carrying the full-ci label, rerun on each push while it does. Branch protection
-# requires the "full suite" job alone: it fails unless the label is on and every run passed, because a job its
-# condition skips would count as passed.
+# The full suite on every pull request, rerun on each push to it: the unit tests and the gates, the race run, and the
+# build, which keeps no artifact from a pull request. Branch protection requires the "full suite" job: it fails unless
+# every run passed, because a job that was skipped would count as passed. A run a newer push or a reopen supersedes
+# ends cancelled rather than failed: the newer run's job is the one branch protection waits on.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
 permissions:
   contents: read
 concurrency:
@@ -12,24 +12,19 @@ concurrency:
   cancel-in-progress: true
 jobs:
   unit:
-    if: contains(github.event.pull_request.labels.*.name, 'full-ci')
     uses: ./.github/workflows/unit.yml
   race:
-    if: contains(github.event.pull_request.labels.*.name, 'full-ci')
     uses: ./.github/workflows/race.yml
   build:
-    if: contains(github.event.pull_request.labels.*.name, 'full-ci')
     uses: ./.github/workflows/build.yml
   verdict:
     name: full suite
     needs: [unit, race, build]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: judge
         env:
-          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           RESULTS: ${{ needs.unit.result }} ${{ needs.race.result }} ${{ needs.build.result }}
         run: |
-          if [ "$LABELLED" != true ]; then echo 'add the full-ci label to run the full suite'; exit 1; fi
           for r in $RESULTS; do [ "$r" = success ] || { echo "a run ended $r"; exit 1; }; done

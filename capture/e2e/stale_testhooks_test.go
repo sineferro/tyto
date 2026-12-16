@@ -466,7 +466,12 @@ func TestResumeSessions(t *testing.T) {
 			policy := stoppedBy(t, b, "policy", nil)
 			hooks.OnCaptureSend(nil)
 			refusedResume(t, b, policy, nil)
-			refusedResume(t, b, stoppedBy(t, b, "pin", func(r *capture.Run) { r.Pin = make([]byte, 32) }), nil)
+			// Refused at its first connection, a run leaves no capture; refused on a later one, it leaves one that ended.
+			swapped := serve(t, func(sc *stubbmc.Script) {
+				sc.TLS = &stubbmc.TLS{Swap: &stubbmc.Swap{Ordinal: 7}}
+				sc.Rules = append(sc.Rules, closing("/redfish"))
+			})
+			refusedResume(t, swapped, stoppedBy(t, swapped, "pin", nil), nil)
 			// The admitting side: a killed capture is resumed.
 			resumedSends(t, b, killedAt(t, b, nil), nil)
 		}))

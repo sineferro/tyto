@@ -8,5 +8,6 @@ machines:
   pair: {start: {bundle: b1}}
   uplevels: {start: {bundle: b1}}
   stepped: {start: {bundle: b1}}
+  integrity: {start: {bundle: b1}}
 steps:
   - {client: {name: redfishtool, auth: basic, args: [versions], expect: {exit: 0, captured: {json: /redfish}}}}

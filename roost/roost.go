@@ -39,6 +39,9 @@ const (
 // SanitizedDir is where a roost keeps its sanitized captures, one directory each with its report beside it.
 const SanitizedDir = "captures/sanitized"
 
+// WaiversDir is where a roost keeps the waivers each sanitized capture's report is verified with, as <capture>.jsonl.
+const WaiversDir = "waivers"
+
 // The limits: the marker's bytes and nesting, the platform trees, the bundles of one tree, which with the tree's
 // other files stay within the files one tree read takes, and the bytes a check reads of every tree in all.
 var maxMarker, maxMarkerDepth, maxPlatforms, maxBundles, maxPlatformBytes = 4 << 10, 8, 256, 256, 256 << 20
@@ -675,28 +678,21 @@ func (f chargedFile) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// PlatformBytes is the most bytes a check reads of the roost's platform trees in all.
+func PlatformBytes() int { return maxPlatformBytes }
+
 // Capabilities are the names of the capabilities the platform tree name switches on, in any set any of its bundles
-// selects, and the need divergences where its register lists one, sorted.
+// selects, and the need divergences where its register lists one, sorted: read with the tree, once and charged to the
+// roost's budget, as its platforms are.
 func (r *Roost) Capabilities(name string) ([]string, error) {
-	dir := platforms + "/" + name
-	tree, err := r.root.OpenRoot(dir)
-	if err != nil {
-		return nil, refused(dir, yamlread.ErrRead)
+	if !ValidID(name) {
+		return nil, refused(platforms, ErrNoTree)
 	}
-	defer tree.Close()
-	bundles, err := entries(tree, "bundles", dir+"/bundles", maxBundles, false)
+	l, err := r.tree(name)
 	if err != nil {
 		return nil, err
 	}
-	var pls []*platform.Platform
-	for _, b := range bundles {
-		p, err := platform.Load(tree.FS(), platform.Selection{Bundle: b})
-		if err != nil {
-			return nil, fmt.Errorf("roost: %s: %w", dir, err)
-		}
-		pls = append(pls, p)
-	}
-	return derivedNeeds(pls), nil
+	return slices.Clone(l.caps), nil
 }
 
 // derivedNeeds are what a platform tree gives a case to need: the capabilities any set of the platforms switches on, and

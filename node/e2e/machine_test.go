@@ -135,7 +135,7 @@ func TestModelTags(t *testing.T) {
 						}
 					default:
 						changed++
-						want := rule.Tag(capturedTag(captured.Headers), captured.Body, a.Body)
+						want := rule.Tag(nil, "", capturedTag(captured.Headers), captured.Body, a.Body)
 						if tag != want || rule.Kept != (tag == capturedTag(captured.Headers)) {
 							t.Errorf("a changed body is tagged %s, want %s by the family's rule (kept %v)", tag, want, rule.Kept)
 						}

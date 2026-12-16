@@ -41,12 +41,15 @@ the capture was taken. The full guide is `docs/guides/capture.md`; the exit code
 2. Capture:
 
    ```
-   tyto capture --target https://<bmc> --label <label> --roost <roost> [--key <key>]
+   tyto capture --target https://<bmc> --tls-fingerprint <sha256> --label <label> --roost <roost> [--key <key>]
    echo "exit $?"
    ```
 
    with `TYTO_USER` and `TYTO_PASSWORD` already in the environment. Without them, and with no terminal to ask on, the
    run exits 2; tell the user to export them.
+
+   Pin the fingerprint the user confirmed for the BMC. With none yet, run without `--tls-fingerprint`: a self-signed
+   certificate is refused with exit 3 before any request, and the run logs its `leafSha256` (step 3).
 
    Read the exit code directly, never through a pipe: `tyto capture ... | tail` reports the exit code of `tail`.
 3. Act on the exit code:
@@ -54,8 +57,9 @@ the capture was taken. The full guide is `docs/guides/capture.md`; the exit code
    - **1**: the sanitized output has residual findings. It stays marked, staged in `captures/raw/<name>.sanitized/`.
      Do not share it. Tell the user where the report is and how many findings it lists.
    - **2**: usage error; nothing was sent. Fix the command line and run again.
-   - **3**: the BMC was unreachable, or its certificate was not the pinned one. Do not drop `--tls-fingerprint` to get
-     past a mismatch; tell the user.
+   - **3**: the BMC was unreachable, or its certificate was not trusted or not the pinned one. The run logs the
+     certificate's `leafSha256`: give it to the user to check against the BMC, and pin it only once they confirm.
+     Never pass `--insecure`, nor drop `--tls-fingerprint` to get past a mismatch, without the user's say.
    - **10**: the run stopped partway (a cap, a signal, the BMC's load). Nothing was sanitized. Resume it with
      `--resume <raw dir> --target <the same target>`, `--key <key>` again if the first run had one, and a raised
      cap if a cap stopped it.

@@ -3,16 +3,26 @@
 package compare
 
 import (
+	"bytes"
+	"cmp"
+	"compress/flate"
+	"compress/gzip"
+	"compress/zlib"
 	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/format/capdir"
+	"github.com/sineferro/tyto/testing/fixtures"
+	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
@@ -48,10 +58,20 @@ const (
 // account collection.
 func heldStore(t *testing.T) *importer.Store {
 	t.Helper()
+	return heldWith(t, heldHead)
+}
+
+// heldWith is heldStore with the systems collection's answer given with head.
+func heldWith(t *testing.T, head []answerer.Header) *importer.Store {
+	t.Helper()
 	var recs []answerer.Record
 	for _, r := range [][2]string{{rootAt, rootBody}, {systemsAt, systemsBody}, {peerAt, peerBody}, {sessionAt, sessionBody},
 		{accountAt, accountBody}, {memberAt, memberBody}, {reportAt, reportBody}, {reportsHeld, counted}, {siblingAt, counted}} {
-		recs = append(recs, answerer.Record{Path: r[0], Status: 200, Headers: heldHead, Body: []byte(r[1])})
+		h := heldHead
+		if r[0] == systemsAt {
+			h = head
+		}
+		recs = append(recs, answerer.Record{Path: r[0], Status: 200, Headers: h, Body: []byte(r[1])})
 	}
 	s, _, err := importer.ImportRecords(recs, importer.Options{})
 	if err != nil {
@@ -236,7 +256,7 @@ func TestDiff(t *testing.T) {
 					return r, nil
 				}
 				return asHeld(path, bodies[path]), nil
-			}, live)
+			}, live, wide)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -268,7 +288,7 @@ func TestDiffCapsOneBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := Diff(s, crawlOf(Read{Path: rootAt, Status: 200, Body: []byte("{" + strings.Join(served, ",") + "}")}),
-		func(string) (Read, error) { t.Fatal("nothing should be read by its path"); return Read{}, nil }, Served)
+		func(string) (Read, error) { t.Fatal("nothing should be read by its path"); return Read{}, nil }, Served, wide)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,14 +302,430 @@ func TestDiffErrors(t *testing.T) {
 	t.Parallel()
 	broken := errors.New("broken")
 	failing := func(yield func(Read, error) bool) { yield(Read{}, broken) }
-	if _, err := Diff(heldStore(t), failing, func(string) (Read, error) { return Read{}, nil }, Served); !errors.Is(err, broken) {
+	if _, err := Diff(heldStore(t), failing, func(string) (Read, error) { return Read{}, nil }, Served, wide); !errors.Is(err,
+		broken) {
 		t.Errorf("a crawl that cannot be read: Diff = %v, want its error", err)
 	}
 	if _, err := Diff(heldStore(t), crawlOf(fullCrawl(nil)...), func(string) (Read, error) {
 		return Read{}, broken
-	}, Served); !errors.Is(err, broken) {
+	}, Served, wide); !errors.Is(err, broken) {
 		t.Errorf("a read by path that fails: Diff = %v, want its error", err)
 	}
+}
+
+const (
+	pagedAt  = "/redfish/v1/Logs"
+	pagedTop = `{"Logs": {"@odata.id": "` + pagedAt + `"}}`
+)
+
+// page is the body of the page of a collection of three members, one to a page, that starts at member skip.
+func page(skip int, member string) string {
+	b := `{"Name": "L", "Members": [` + member + `], "Members@odata.count": 3`
+	if skip < 2 {
+		b += `, "Members@odata.nextLink": "` + pagedAt + `?$skip=` + strconv.Itoa(skip+1) + `"`
+	}
+	return b + "}"
+}
+
+// wide bounds a compare's decoding past any body here.
+var wide = Bounds{Body: 1 << 20, Total: 1 << 30}
+
+// selectedAt is a query of the paged collection that no body links, and tokenAt a page that only its answer links,
+// a page of no members, as a sanitizer that drops a log's entries leaves one.
+const (
+	selectedAt = pagedAt + "?$select=Name"
+	tokenAt    = pagedAt + "?$skiptoken=2"
+	selected   = `{"Name": "L", "Members": [], "@odata.nextLink": "` + tokenAt + `"}`
+	token      = `{"@odata.id": "` + tokenAt + `", "Name": "L", "Members": []}`
+)
+
+// pagedStore is a capture of a root that links a collection captured over three pages, the first at its path and the
+// others at their queries, and of a query of it nothing links, which links one more page.
+func pagedStore(t *testing.T) *importer.Store {
+	t.Helper()
+	recs := []answerer.Record{{Path: rootAt, Status: 200, Headers: heldHead, Body: []byte(pagedTop)},
+		{Path: selectedAt, Status: 200, Headers: heldHead, Body: []byte(selected)},
+		{Path: tokenAt, Status: 200, Headers: heldHead, Body: []byte(token)}}
+	for skip, p := range []string{pagedAt, pagedAt + "?$skip=1", pagedAt + "?$skip=2"} {
+		recs = append(recs, answerer.Record{Path: p, Status: 200, Headers: heldHead,
+			Body: []byte(page(skip, strconv.Itoa(skip+1)))})
+	}
+	s, _, err := importer.ImportRecords(recs, importer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestDiffQueries(t *testing.T) {
+	t.Parallel()
+	t.Run("T-ROOST-076", func(t *testing.T) {
+		paged := func(skip int, member string) Read {
+			r := asHeld(pagedAt, page(skip, member))
+			if skip > 0 {
+				r.Query = "$skip=" + strconv.Itoa(skip)
+			}
+			return r
+		}
+		crawl := []Read{asHeld(rootAt, pagedTop), paged(0, "1"), paged(1, "2"), paged(2, "3")}
+		with := func(more ...Read) []Read { return append(slices.Clone(crawl), more...) }
+		notFound := func(path, query string) Read {
+			return Read{Path: path, Query: query, Status: 404, Head: []string{"Content-Length: 0"}}
+		}
+		slashed := paged(1, "2")
+		slashed.Path += "/"
+		spelled := paged(1, "2")
+		spelled.Query = "%24skip=1"
+		for _, c := range []struct {
+			name  string
+			reads []Read
+			get   map[string]Read // what a read by its target answers, a query and all
+			want  []Difference
+		}{
+			{name: "every page read as captured differs in nothing", reads: crawl},
+			{name: "a page read otherwise differs at the page, named with its query",
+				reads: append(slices.Clone(crawl[:3]), paged(2, "4")),
+				want:  []Difference{{pagedAt + "?$skip=2", "/Members/0", Value}}},
+			{name: "a page read in its path's other slash form", reads: append(slices.Clone(crawl[:2]), slashed, crawl[3])},
+			{name: "a query of a held path the capture never held, though not found",
+				reads: with(notFound(pagedAt, "$skip=3")), want: []Difference{{pagedAt + "?$skip=3", "", Query}}},
+			{name: "the first page unread is missing, though its pages were read",
+				reads: []Read{crawl[0], crawl[2], crawl[3]}, want: []Difference{{pagedAt, "", Missing}}},
+			{name: "a query of a path never held, not found alike when read again by its target",
+				reads: with(notFound(goneAt, "$skip=1")), get: map[string]Read{goneAt + "?$skip=1": notFound(goneAt, "$skip=1")}},
+			{name: "a query of a path never held, answered",
+				reads: with(Read{Path: goneAt, Query: "$skip=1", Status: 200}),
+				want:  []Difference{{goneAt + "?$skip=1", "", Extra}}},
+			{name: "a page read in another spelling of its query, as serve reads it",
+				reads: append(slices.Clone(crawl[:2]), spelled, crawl[3])},
+			{name: "a held page that a held page links, unread, is missing", reads: crawl[:3],
+				want: []Difference{{pagedAt + "?$skip=2", "", Missing}}},
+			{name: "a held query nothing links, unread, is read by its target and held to the capture",
+				reads: crawl, get: map[string]Read{selectedAt: asHeld(pagedAt, strings.Replace(selected, `"L"`, `"M"`, 1))},
+				want: []Difference{{selectedAt, "/Name", Value}}},
+			{name: "a held page that only a page of no members links, unread, is read by its target, as the crawl caps it",
+				reads: crawl, get: map[string]Read{tokenAt: asHeld(pagedAt, strings.Replace(token, `"L"`, `"M"`, 1))},
+				want: []Difference{{tokenAt, "/Name", Value}}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				var asked []string
+				got, err := Diff(pagedStore(t), crawlOf(c.reads...), func(target string) (Read, error) {
+					asked = append(asked, target)
+					if r, ok := c.get[target]; ok {
+						return r, nil
+					}
+					unlinked := map[string]string{selectedAt: selected, tokenAt: token}
+					if _, ok := unlinked[target]; !ok {
+						t.Errorf("%s was read by its target, which nothing here answers", target)
+					}
+					return asHeld(pagedAt, unlinked[target]), nil
+				}, Served, wide)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(got, c.want) {
+					t.Errorf("Diff = %v, want %v", got, c.want)
+				}
+				if !slices.Contains(asked, selectedAt) || !slices.Contains(asked, tokenAt) {
+					t.Errorf("a held query no crawl reaches was never read by its target (%q)", asked)
+				}
+			})
+		}
+		t.Run("a capture read back as it crawled differs in nothing, and its probes' queries are no crawl's to read",
+			func(t *testing.T) {
+				t.Parallel()
+				m := machines.Named(t, "relay")
+				dir := m.Sanitized(t, fixtures.CaptureDirPasses)
+				s, _, err := importer.Import(dir, importer.Options{Family: m.Machine.Family, Families: m.Families(t)})
+				testkit.Must(t, err)
+				queried := func(p importer.Probe) bool { return p.Answer != nil && p.Answer.Query != "" }
+				if !slices.ContainsFunc(s.Probes(), queried) {
+					t.Fatal("the capture holds no probe answered with a query")
+				}
+				d, err := capdir.Open(dir)
+				testkit.Must(t, err)
+				got, err := Diff(s, Crawled(d), func(target string) (Read, error) {
+					t.Errorf("%s was read by its target, though the crawl read every answer it holds", target)
+					return Read{}, nil
+				}, Served, wide)
+				if err != nil || len(got) != 0 {
+					t.Errorf("Diff = %v (%v), want no difference", got, err)
+				}
+			})
+	})
+}
+
+const (
+	codedAt  = "/redfish/v1/Coded"
+	codedTop = `{"Coded": {"@odata.id": "` + codedAt + `"}}`
+	plain    = `{"Name": "C", "Members": [1, 2]}`
+)
+
+// codes are bodies in each content coding a capture decodes, by the name its head gives: deflate as a server sends it
+// zlib-wrapped, and raw.
+func codes(t *testing.T, body string) map[string][]byte {
+	t.Helper()
+	out := map[string][]byte{}
+	for _, name := range []string{"gzip", "x-gzip", "deflate", "raw deflate"} {
+		var b bytes.Buffer
+		var w io.WriteCloser
+		switch name {
+		case "deflate":
+			w = zlib.NewWriter(&b)
+		case "raw deflate":
+			w, _ = flate.NewWriter(&b, flate.DefaultCompression)
+		default:
+			w = gzip.NewWriter(&b)
+		}
+		if _, err := io.WriteString(w, body); err != nil || w.Close() != nil {
+			t.Fatal("the body does not code")
+		}
+		out[name] = b.Bytes()
+	}
+	return out
+}
+
+// codedStore is a capture of a root that links an answer whose body came as coded, in the coding its head names.
+func codedStore(t *testing.T, coding string, coded []byte) *importer.Store {
+	t.Helper()
+	head := []answerer.Header{{Name: "Content-Type", Value: "application/json"}, {Name: "Content-Encoding", Value: coding},
+		{Name: "Content-Length", Value: strconv.Itoa(len(coded))}}
+	s, _, err := importer.ImportRecords([]answerer.Record{{Path: rootAt, Status: 200, Headers: heldHead,
+		Body: []byte(codedTop)}, {Path: codedAt, Status: 200, Headers: head, Body: coded}}, importer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestDiffCoding(t *testing.T) {
+	t.Parallel()
+	t.Run("T-ROOST-077", func(t *testing.T) {
+		coded := codes(t, plain)
+		// written is the read of the coded answer as tyto's capture writes it: decoded, its coding kept beside the head,
+		// which gives the length that came, the held body's.
+		written := func(coding, body string) Read {
+			return Read{Path: codedAt, Status: 200, Head: []string{"Content-Type: application/json", "Content-Length: "},
+				Body: []byte(body), Coding: coding}
+		}
+		asCame := Read{Path: codedAt, Status: 200, Head: []string{"Content-Type: application/json",
+			"Content-Encoding: gzip", "Content-Length: "}, Body: coded["gzip"]}
+		for _, c := range []struct {
+			name, held string // the coding the capture's head names, and the body it holds, coded so where it is empty
+			body       []byte
+			length     int    // the length the read's head gives, where it is not the held body's
+			bounds     Bounds // what the compare decodes, where it is not wide
+			read       Read
+			want       []Difference
+		}{
+			{name: "a gzip body read as a capture writes it", held: "gzip", read: written("gzip", plain)},
+			{name: "a gzip body read as it came, coded", held: "gzip", read: asCame},
+			{name: "an x-gzip body, which a capture writes as gzip", held: "x-gzip", read: written("gzip", plain)},
+			{name: "a deflate body", held: "deflate", read: written("deflate", plain)},
+			{name: "a raw deflate body", held: "raw deflate", read: written("deflate", plain)},
+			{name: "a gzip body read with no coding", held: "gzip", read: written("", plain),
+				want: []Difference{{codedAt, "Content-Encoding", Header}}},
+			{name: "a gzip body read in another coding", held: "gzip", read: written("deflate", plain),
+				want: []Difference{{codedAt, "Content-Encoding", Header}}},
+			{name: "a coded body framed at another length, as coding it again makes it", held: "gzip", length: 1,
+				read: written("gzip", plain)},
+			{name: "a gzip body whose content is read otherwise", held: "gzip",
+				read: written("gzip", `{"Name": "D", "Members": [1, 2]}`), want: []Difference{{codedAt, "/Name", Value}}},
+			{name: "a body that decodes past the body cap, held as it came", held: "gzip", read: written("gzip", plain),
+				bounds: Bounds{Body: int64(len(plain)) - 1, Total: 1 << 30},
+				want:   []Difference{{codedAt, "", Form}, {codedAt, "Content-Encoding", Header}}},
+			{name: "a body that decodes past what the run has left to decode, held as it came", held: "gzip", read: asCame,
+				bounds: Bounds{Body: 1 << 20, Total: 2*int64(len(plain)) - 1},
+				want:   []Difference{{codedAt, "", Form}, {codedAt, "Content-Encoding", Header}}},
+			{name: "bodies that decode to what the run has left to decode", held: "gzip", read: asCame,
+				bounds: Bounds{Body: int64(len(plain)), Total: 2 * int64(len(plain))}},
+			{name: "a body its coding does not decode, held as it came", held: "gzip", body: []byte("not gzip"),
+				read: written("gzip", plain), want: []Difference{{codedAt, "", Form}, {codedAt, "Content-Encoding", Header}}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				body := c.body
+				if body == nil {
+					body = coded[c.held]
+				}
+				coding := strings.TrimPrefix(c.held, "raw ")
+				c.read.Head = slices.Clone(c.read.Head)
+				c.read.Head[len(c.read.Head)-1] += strconv.Itoa(cmp.Or(c.length, len(body)))
+				got, err := Diff(codedStore(t, coding, body), crawlOf(asHeld(rootAt, codedTop), c.read),
+					func(target string) (Read, error) {
+						t.Errorf("%s was read by its target", target)
+						return Read{}, nil
+					}, Served, cmp.Or(c.bounds, wide))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(got, c.want) {
+					t.Errorf("Diff = %v, want %v", got, c.want)
+				}
+			})
+		}
+	})
+}
+
+// A path the capture never held is read in the crawl as a capture writes it, decoded, and again as it came: the two are
+// one answer where they decode alike, in one coding.
+func TestDiffCodedAbsent(t *testing.T) {
+	t.Parallel()
+	coded := codes(t, "<html>none</html>")["gzip"]
+	length := "Content-Length: " + strconv.Itoa(len(coded))
+	crawled := Read{Path: goneAt, Status: 404, Head: []string{"Content-Type: text/html", length},
+		Body: []byte("<html>none</html>"), Coding: "gzip"}
+	again := func(body []byte) Read {
+		return Read{Path: goneAt, Status: 404, Head: []string{"Content-Type: text/html", "Content-Encoding: gzip", length},
+			Body: body}
+	}
+	unsteady := []Difference{{goneAt, "", Unsteady}}
+	plainly := crawled
+	plainly.Coding = ""
+	for _, c := range []struct {
+		name  string
+		again Read
+		want  []Difference
+	}{
+		{"the same page, coded", again(coded), nil},
+		{"another page, coded", again(codes(t, "<html>other</html>")["gzip"]), unsteady},
+		{"the same page, not coded", plainly, unsteady},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := Diff(heldStore(t), crawlOf(append(fullCrawl(nil), crawled)...), func(path string) (Read, error) {
+				if path == goneAt {
+					return c.again, nil
+				}
+				return asHeld(path, peerBody), nil
+			}, Served, wide)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("Diff = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// FuzzUncoded holds a gzip body to its content and its head to the head less its Content-Encoding, where the head names
+// gzip and nothing follows the stream, and any body it does not decode, in a coding a capture does not read or
+// otherwise, head and all, to as it came, as it does a body of no bytes, which a capture writes with its head as it came.
+func FuzzUncoded(f *testing.F) {
+	for _, s := range []struct {
+		coding        string
+		content, tail string
+	}{{"gzip", plain, ""}, {"x-gzip", plain, ""}, {" GZip ", "", ""}, {"gzip", plain, "x"}, {"deflate", plain, ""},
+		{"gzip, gzip", plain, ""}, {"identity", plain, ""}, {"br", plain, ""}, {"", plain, ""}} {
+		f.Add(s.coding, []byte(s.content), []byte(s.tail))
+	}
+	var member bytes.Buffer
+	z := gzip.NewWriter(&member)
+	if _, err := z.Write([]byte("x")); err != nil || z.Close() != nil {
+		f.Fatal("a gzip member does not code")
+	}
+	f.Add("gzip", []byte(plain), member.Bytes())
+	f.Fuzz(func(t *testing.T, coding string, content, tail []byte) {
+		var b bytes.Buffer
+		w := gzip.NewWriter(&b)
+		if _, err := w.Write(content); err != nil || w.Close() != nil {
+			t.Fatal("the content does not code")
+		}
+		body := append(b.Bytes(), tail...)
+		head := []string{"Content-Type: application/json", "Content-Encoding: " + coding}
+		got, h, decoded := uncoded(slices.Clone(head), slices.Clone(body), 1<<20)
+		if got, h, none := uncoded(slices.Clone(head), []byte{}, 1<<20); got != "" || !slices.Equal(h, head) || len(none) != 0 {
+			t.Errorf("uncoded(%q) of no bytes = %q, %q, %d bytes; want the head and body as they came", coding, got, h,
+				len(none))
+		}
+		name := strings.ToLower(strings.TrimSpace(coding))
+		unread := !strings.Contains(name, ",") && !slices.Contains([]string{"", "identity", "gzip", "x-gzip", "deflate"}, name)
+		// A tail that is itself a gzip member decodes after the content.
+		whole := len(tail) == 0
+		switch {
+		case (name == "gzip" || name == "x-gzip") && whole, got != "" && !unread:
+			if got != "gzip" || !slices.Equal(h, head[:1]) || !bytes.HasPrefix(decoded, content) ||
+				whole && len(decoded) != len(content) {
+				t.Errorf("uncoded(%q) = %q, %q, %d bytes; want gzip, the head less its coding, the content", coding, got, h,
+					len(decoded))
+			}
+		case !slices.Equal(h, head) || !bytes.Equal(decoded, body) || got != "":
+			t.Errorf("uncoded(%q) = %q, %q; want no coding, the head and body as they came", coding, got, h)
+		}
+	})
+}
+
+func TestDiffFraming(t *testing.T) {
+	t.Parallel()
+	t.Run("T-ROOST-095", func(t *testing.T) {
+		chunked := []string{"Content-Type: application/json", `ETag: "1"`, "Transfer-Encoding: chunked"}
+		framedTwice := append(slices.Clone(heldHead), answerer.Header{Name: "Transfer-Encoding", Value: "chunked"})
+		for _, c := range []struct {
+			name string
+			head []string
+			held []answerer.Header
+			want []Difference
+		}{
+			{"an answer read with a coding past chunked", []string{"Content-Type: application/json", `ETag: "1"`,
+				"Transfer-Encoding: gzip, chunked"}, nil, []Difference{{systemsAt, "Content-Length", Header},
+				{systemsAt, "Transfer-Encoding", Header}}},
+			{"an answer captured framed both ways, read by length", []string{"Content-Type: application/json", `ETag: "1"`,
+				"Content-Length: 1"}, framedTwice, []Difference{{systemsAt, "Transfer-Encoding", Header}}},
+			{"an answer read framed both ways", []string{"Content-Type: application/json", `ETag: "1"`, "Content-Length: 1",
+				"Transfer-Encoding: chunked"}, nil, []Difference{{systemsAt, "Transfer-Encoding", Header}}},
+			{"an answer read chunked that was captured framed by length", chunked, nil, nil},
+			{"an answer read chunked whose other header differs", []string{"Content-Type: application/json", `ETag: "9"`,
+				"Transfer-Encoding: chunked"}, nil, []Difference{{systemsAt, "ETag", Header}}},
+			{"an answer read chunked whose body differs", chunked, nil, []Difference{{systemsAt, "/Name", Value}}},
+			{"an answer framed by another length", []string{"Content-Type: application/json", `ETag: "1"`,
+				"Content-Length: 2"}, nil, []Difference{{systemsAt, "Content-Length", Header}}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				reads := fullCrawl(func(r *Read) {
+					r.Head = c.head
+					if len(c.want) > 0 && c.want[0].Where == "/Name" {
+						r.Body = []byte(strings.Replace(systemsBody, `"S"`, `"T"`, 1))
+					}
+				})
+				held := heldStore(t)
+				if c.held != nil {
+					held = heldWith(t, c.held)
+				}
+				got, err := Diff(held, crawlOf(reads...), func(string) (Read, error) {
+					return asHeld(peerAt, peerBody), nil
+				}, Served, wide)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(got, c.want) {
+					t.Errorf("Diff = %v, want %v", got, c.want)
+				}
+			})
+		}
+	})
+}
+
+func TestSeedsOf(t *testing.T) {
+	t.Parallel()
+	t.Run("T-ROOST-096", func(t *testing.T) {
+		var recs []answerer.Record
+		for _, r := range [][2]string{{rootAt, rootBody}, {systemsAt, systemsBody}, {peerAt, peerBody},
+			{"/redfish/v1/Seeded", peerBody}, {"/redfish/v1/$metadata", peerBody}, {"/redfish/v1/Peer/Actions/Do", peerBody}} {
+			recs = append(recs, answerer.Record{Path: r[0], Status: 200, Headers: heldHead, Body: []byte(r[1])})
+		}
+		recs = append(recs, answerer.Record{Path: goneAt, Status: 404, Headers: heldHead, Body: []byte(peerBody)})
+		s, _, err := importer.ImportRecords(recs, importer.Options{})
+		testkit.Must(t, err)
+		// The peer is named by a link the crawl never follows, so only a seed reached it, as the failure at gone; the
+		// systems are linked, and no crawl reads an action.
+		want := []string{"/redfish/v1/Seeded", peerAt, goneAt}
+		if got := seedsOf(s, []string{"/redfish/v1/Seeded"}); !slices.Equal(got, want) {
+			t.Errorf("seedsOf = %q, want %q", got, want)
+		}
+	})
 }
 
 // TestCrawledTargets holds a crawl's reads to the answers the store keys them by: a path as it was sent, escapes and all,
@@ -328,18 +764,18 @@ func TestCrawledTargets(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			r.Body = []byte(bodies[r.Path])
+			r.Body = []byte(bodies[sent(r)])
 			out = append(out, r)
 		}
 		return out
 	}
 	held := map[string]string{rootAt: root, escapedAt: escaped, pageAt: page}
-	var paths []string
+	var targets []string
 	for _, r := range crawled(held, rootAt, escapedAt, pageAt) {
-		paths = append(paths, r.Path)
+		targets = append(targets, sent(r))
 	}
-	if want := []string{rootAt, escapedAt, pageAt}; !slices.Equal(paths, want) {
-		t.Errorf("Crawled read %q, want each target as it was sent, %q", paths, want)
+	if want := []string{rootAt, escapedAt, pageAt}; !slices.Equal(targets, want) {
+		t.Errorf("Crawled read %q, want each target as it was sent, %q", targets, want)
 	}
 	for _, c := range []struct {
 		name    string
@@ -360,10 +796,15 @@ func TestCrawledTargets(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := Diff(s, crawlOf(crawled(c.bodies, c.targets...)...), func(path string) (Read, error) {
-				t.Errorf("%s was read by its path", path)
-				return Read{}, nil
-			}, nil)
+			got, err := Diff(s, crawlOf(crawled(c.bodies, c.targets...)...), func(target string) (Read, error) {
+				// A captured answer no crawl read is read by its target; only the refused query goes unread here.
+				if target != refusedAt {
+					t.Errorf("%s was read by its target", target)
+				}
+				r := asHeld(escapedAt, "")
+				r.Query, r.Status = "$skiptoken=2", 404
+				return r, nil
+			}, nil, wide)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -372,4 +813,12 @@ func TestCrawledTargets(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sent is the target r was read at, its query and all.
+func sent(r Read) string {
+	if r.Query == "" {
+		return r.Path
+	}
+	return r.Path + "?" + r.Query
 }

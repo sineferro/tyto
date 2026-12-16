@@ -166,8 +166,8 @@ func TestScaffoldGuards(t *testing.T) {
 				t.Errorf("Scaffold = %v, want %v", err, author.ErrReport)
 			}
 			_, err = author.Find(author.Request{Roost: dir, Capture: "cap", Denylist: list})
-			if !errors.Is(err, author.ErrReport) {
-				t.Errorf("Find = %v, want %v", err, author.ErrReport)
+			if !errors.Is(err, author.ErrFinding) {
+				t.Errorf("Find = %v, want %v", err, author.ErrFinding)
 			}
 			if _, err := os.Stat(filepath.Join(dir, "platforms/scaf")); err == nil {
 				t.Error("a refused scaffold left its tree")
@@ -194,14 +194,14 @@ func TestScaffoldGuards(t *testing.T) {
 	t.Run("T-ROOST-040", func(t *testing.T) {
 		dir := authortest.Roost(t, "plain", "good")
 		authortest.Capture(t, dir, "plain", "refused")
-		if err := os.Remove(filepath.Join(dir, "captures/sanitized/refused.sanitize-report.json")); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "captures/sanitized/refused/UNSANITIZED"), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		t.Run("a refusal over every capture names the capture refused, and only it", func(t *testing.T) {
 			_, err := author.Find(author.Request{Roost: dir})
-			if !errors.Is(err, author.ErrReport) || !strings.Contains(err.Error(), "refused") ||
+			if !errors.Is(err, importer.ErrUnsanitized) || !strings.Contains(err.Error(), "refused") ||
 				strings.Contains(err.Error(), "good") {
-				t.Errorf("Find = %v, want %v naming the refused capture alone", err, author.ErrReport)
+				t.Errorf("Find = %v, want %v naming the refused capture alone", err, importer.ErrUnsanitized)
 			}
 		})
 		t.Run("the other capture alone is read", func(t *testing.T) {

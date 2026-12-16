@@ -4,7 +4,6 @@ package generate
 
 import (
 	"cmp"
-	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -94,7 +93,7 @@ func Generate(rs []Resource, stated []platform.StatedRow, aliases profile.Aliase
 				unmarked[s.Source]++
 			}
 			if unmarked[s.Source] > 1 {
-				return Binding{}, fmt.Errorf("generate: stated row %d %w", s.index, ErrQuantity)
+				return Binding{}, rowErr(s.index, ErrQuantity)
 			}
 			key = s.Source
 		}
@@ -105,10 +104,10 @@ func Generate(rs []Resource, stated []platform.StatedRow, aliases profile.Aliase
 		}
 		value, err := controller.MachineWord(k, q.Value)
 		if err != nil {
-			return Binding{}, fmt.Errorf("generate: stated row %d %w", over[q.ID()].index, ErrWord)
+			return Binding{}, rowErr(over[q.ID()].index, ErrWord)
 		}
 		if was, set := b.State[k]; set && was != value {
-			return Binding{}, fmt.Errorf("generate: stated row %d %w", over[q.ID()].index, ErrQuantity)
+			return Binding{}, rowErr(over[q.ID()].index, ErrQuantity)
 		}
 		b.State[k] = value
 	}
@@ -147,10 +146,10 @@ func Generate(rs []Resource, stated []platform.StatedRow, aliases profile.Aliase
 		if k, isKey := s.Source.Key(); isKey && k.Class() != machine.QuantityKey && s.lit.kind != 'n' {
 			value, err := controller.MachineWord(k, s.lit.text)
 			if err != nil {
-				return Binding{}, fmt.Errorf("generate: stated row %d %w", s.index, ErrWord)
+				return Binding{}, rowErr(s.index, ErrWord)
 			}
 			if was, set := b.State[k]; set && was != value {
-				return Binding{}, fmt.Errorf("generate: stated row %d %w", s.index, ErrQuantity)
+				return Binding{}, rowErr(s.index, ErrQuantity)
 			}
 			b.State[k] = value
 		}

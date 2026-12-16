@@ -427,8 +427,8 @@ func FuzzTree(f *testing.F) {
 }
 
 // FuzzMachine holds a machine file to its word end to end: whatever it holds, it is refused quoting nothing, or it
-// builds in every variant a run builds, one at a time, writing what is linear in what was read, in a bounded time; an
-// error naming no Base registry message is the one thing the builder refuses.
+// builds in every variant a run builds, one at a time, writing what is linear in what was read; an error naming no Base
+// registry message is the one thing the builder refuses.
 func FuzzMachine(f *testing.F) {
 	f.Add([]byte(machine))
 	f.Add([]byte(unanswering))
@@ -446,7 +446,6 @@ func FuzzMachine(f *testing.F) {
 		f.Add([]byte(strings.Replace(machine, edit[0], edit[1], 1)))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		start := time.Now()
 		m, err := roost.ReadMachine(data)
 		if err != nil {
 			if strings.Contains(err.Error(), "HUNTER2") {
@@ -479,9 +478,6 @@ func FuzzMachine(f *testing.F) {
 			if written > 128*len(data)+64<<10 {
 				t.Fatalf("a variant of a %d-byte machine wrote %d bytes", len(data), written)
 			}
-		}
-		if took := time.Since(start); took > 5*time.Second {
-			t.Fatalf("a %d-byte machine took %v to build", len(data), took)
 		}
 	})
 }

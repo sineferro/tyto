@@ -2,8 +2,8 @@
 
 // Package capability is the behaviour a controller's data cannot say, as generic capabilities a controller set
 // switches on by name and parameterises: reset, boot-override, boot-order, mirrored-boot-order, staged-settings,
-// stored-settings, post-code, virtual-media, firmware-update and password-keeps-sessions. A set of them is the
-// controller's behaviour.
+// stored-settings, post-code, virtual-media, firmware-update, password-keeps-sessions, attestation, event-log,
+// event-service, certificate-replace and machine-acts. A set of them is the controller's behaviour.
 package capability
 
 import (
@@ -46,6 +46,8 @@ type Context struct {
 	Steps   *platform.Steps
 	Bundles map[string]platform.Bundle
 	Bundle  string
+	// Attesting is what the attestation capability measures and signs with; nil where the node attests nothing.
+	Attesting *Attesting
 }
 
 // Set is the capabilities one controller set runs, built over its capture.
@@ -57,7 +59,13 @@ type Set struct {
 	stored *stored
 	post   *post
 	reset  *reset
+	acts   *machineActs
 	update *controller.Update
+	attest *attest
+	logs   []controller.EventLog
+	events *controller.Events
+	// certificate is the place that reads back the certificate the service presents; zero where none is replaced.
+	certificate controller.Place
 	// keepSessions leaves an account's sessions in place when its password changes.
 	keepSessions bool
 }
@@ -98,11 +106,17 @@ var builders = map[string]builder{
 	"stored-settings":     {"stored", buildStored},
 	"post-code":           {"post", buildPost},
 	"virtual-media":       {"media", buildMedia},
+	"attestation":         {"attest", buildAttest},
 	// desync runs in the controller's view of the machine, not in what it shows or judges.
-	"firmware-update": {"update", buildUpdate},
-	"desync":          {"desync", func(*Set, *building, platform.Capabilities) error { return nil }},
-	// surface-life runs in the surfaces' own lives, not in what a controller shows or judges.
+	"firmware-update":     {"update", buildUpdate},
+	"event-log":           {"events", buildEvents},
+	"event-service":       {"events", buildEvents},
+	"certificate-replace": {"certified", buildCertified},
+	"machine-acts":        {"acts", buildMachineActs},
+	"desync":              {"desync", func(*Set, *building, platform.Capabilities) error { return nil }},
+	// surface-life and load run in the surfaces' own lives, not in what a controller shows or judges.
 	"surface-life": {"life", func(*Set, *building, platform.Capabilities) error { return nil }},
+	"load":         {"life", func(*Set, *building, platform.Capabilities) error { return nil }},
 	"password-keeps-sessions": {"keep", func(s *Set, _ *building, _ platform.Capabilities) error {
 		s.keepSessions = true
 		return nil
@@ -254,6 +268,7 @@ func (s *Set) Writes(base controller.Writes) controller.Writes {
 	w.Properties = s.Properties()
 	maps.Copy(w.Properties, base.Properties)
 	w.Settings, w.KeepSessions, w.Update = s.Settings(), s.keepSessions, s.update
+	w.Logs, w.Events, w.Certificate = s.logs, s.events, s.certificate
 	if s.reset != nil {
 		w.Resets, w.Systems = s, s.reset.systems
 	}
@@ -320,13 +335,26 @@ func (s *Set) Shown(path string, _ []byte, snap machine.Instant) []controller.Pr
 	return out
 }
 
+// Form implements controller.FormActor: the form the machine acts state of method at path.
+func (s *Set) Form(method, path string, props []controller.Property, _ machine.Instant) controller.Acted {
+	if s.acts == nil {
+		return controller.Acted{}
+	}
+	return s.acts.form(method, path, props)
+}
+
 // actor is a part that carries out actions.
 type actor interface {
 	action(path string, props []controller.Property) controller.Acted
 }
 
 // Action implements controller.Behaviour: the action of the first capability that takes it.
-func (s *Set) Action(path string, props []controller.Property, _ machine.Instant) controller.Acted {
+func (s *Set) Action(path string, props []controller.Property, snap machine.Instant) controller.Acted {
+	if s.attest != nil {
+		if acted := s.attest.action(path, props, snap); acted.Verdict != controller.Unjudged {
+			return acted
+		}
+	}
 	for _, p := range s.parts {
 		if a, ok := p.(actor); ok {
 			if acted := a.action(path, props); acted.Verdict != controller.Unjudged {

@@ -45,6 +45,7 @@ func schemaLayout() tagdump.Layout {
 			reflect.TypeFor[Unread]():   wordsOf(unreadNames),
 			reflect.TypeFor[Listing]():  wordsOf(listingNames),
 			reflect.TypeFor[Match]():    wordsOf(matchNames),
+			reflect.TypeFor[Repeat]():   wordsOf(repeatNames),
 		},
 		Nodes: map[string]string{
 			"profile.family.defaults":       profileNode + "the baseline's defaults",

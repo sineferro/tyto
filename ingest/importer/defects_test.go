@@ -243,3 +243,77 @@ func FuzzStrictBody(f *testing.F) {
 		}
 	})
 }
+
+// An import that lists what a capture holds keeps a body strict JSON refuses that no declaration covers, as a
+// declaration of its one fault would, and reports the declaration that would cover it; a body broken both ways, or one
+// a declaration covers otherwise, is refused still.
+func TestUndeclared(t *testing.T) {
+	base := []rec{native(root, serviceRoot), native(root+"/Systems", `{}`)}
+	expand := root + "/Systems?$expand=."
+	for _, c := range []struct {
+		name string
+		recs []rec
+		opts importer.Options
+		want []importer.Undeclared
+		err  error
+	}{
+		{"a name given twice", []rec{native(dupPath, dupBody), native(dupPath+"?$skip=1", dupBody)}, importer.Options{},
+			[]importer.Undeclared{{At: dupPath, Breaks: redfish.DuplicateName, Answers: 2}}, nil},
+		{"bad text, and an expand broken alone", []rec{native(dupPath, textBody), native(expand, dupBody)}, importer.Options{},
+			[]importer.Undeclared{{At: dupPath, Breaks: redfish.InvalidText, Answers: 1},
+				{At: expand, Breaks: redfish.DuplicateName, Answers: 1}}, nil},
+		{"a declared defect beside one undeclared", []rec{native(dupPath, dupBody), native(root+"/Other", dupBody)},
+			declared(dupPath, redfish.DuplicateName),
+			[]importer.Undeclared{{At: root + "/Other", Breaks: redfish.DuplicateName, Answers: 1}}, nil},
+		{"a strict capture", nil, importer.Options{}, nil, nil},
+		{"both faults", []rec{native(dupPath, bothBody)}, importer.Options{}, nil, importer.ErrStrict},
+		{"a declaration of the other fault", []rec{native(dupPath, dupBody)}, declared(dupPath, redfish.InvalidText), nil,
+			importer.ErrDefect},
+		{"two answers at a path broken two ways: a declaration each", []rec{native(dupPath, dupBody),
+			native(dupPath+"?$skip=1", textBody)}, importer.Options{},
+			[]importer.Undeclared{{At: dupPath, Breaks: redfish.DuplicateName, Answers: 1},
+				{At: dupPath + "?$skip=1", Breaks: redfish.InvalidText, Answers: 1}}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			c.opts.Families, c.opts.Undeclared = markedTable, true
+			s, rep, err := importer.ImportRecords(recordsFrom(append(slices.Clone(base), c.recs...)), c.opts)
+			if !errors.Is(err, c.err) || c.err != nil && s != nil {
+				t.Fatalf("ImportRecords = a store %v, %v; want %v", s != nil, err, c.err)
+			}
+			if c.err != nil {
+				return
+			}
+			if !slices.Equal(rep.Undeclared, c.want) {
+				t.Errorf("undeclared %+v, want %+v", rep.Undeclared, c.want)
+			}
+			kept := map[string]int{}
+			for _, r := range slices.Concat(s.Resources(), s.Failures(), s.Queries()) {
+				if r.Defect != "" {
+					at, asked := r.Path, r.Path+"?"+r.Query
+					named := func(at string) bool {
+						return slices.ContainsFunc(c.want, func(u importer.Undeclared) bool { return u.At == at })
+					}
+					if r.Query != "" && (named(asked) || !named(at)) {
+						at = asked
+					}
+					kept[at]++
+				}
+			}
+			for _, u := range c.want {
+				if kept[u.At] != u.Answers {
+					t.Errorf("answers kept as defects under %s: %d, want %d", u.At, kept[u.At], u.Answers)
+				}
+			}
+			if !maps.Equal(s.Defects(), c.opts.Defects) {
+				t.Errorf("the store's declared defects %v, want only those declared, %v", s.Defects(), c.opts.Defects)
+			}
+		})
+	}
+	t.Run("an import that does not list them refuses the capture", func(t *testing.T) {
+		recs := append(slices.Clone(base), native(dupPath, dupBody))
+		if _, rep, err := importer.ImportRecords(recordsFrom(recs), withTable(importer.Options{})); !errors.Is(err,
+			importer.ErrStrict) || rep.Undeclared != nil {
+			t.Errorf("ImportRecords = %v, %+v; want the capture refused", err, rep.Undeclared)
+		}
+	})
+}

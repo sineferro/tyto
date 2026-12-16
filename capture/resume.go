@@ -94,7 +94,7 @@ func (r *Run) checked() error {
 // the one the run's settings came from.
 func (s *state) locked() error {
 	dir := s.r.Out.Path
-	f, err := atrest.Lock(dir, true)
+	f, err := atrest.Lock(s.r.Clock, dir, true)
 	if err != nil {
 		return exit.Usagef("the capture is locked by another run, or cannot be opened")
 	}
@@ -118,7 +118,7 @@ func (r *Run) anchored() error {
 
 // begun starts a first run: the lock, the directory and its first journal.
 func (s *state) begun() error {
-	f, err := atrest.Lock(s.r.Out.Path, true)
+	f, err := atrest.Lock(s.r.Clock, s.r.Out.Path, true)
 	if err != nil {
 		return err
 	}

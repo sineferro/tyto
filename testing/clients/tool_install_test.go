@@ -543,6 +543,7 @@ func TestToolBuildEntry(t *testing.T) {
 	// the step leaves a directory in the sources that its owner can neither read nor change
 	doc := strings.Replace(built, counter, `'mkdir -p ro/in && touch ro/in/f && chmod 500 ro/in && chmod 0 ro', sh`, 1)
 	dir, cache := makeRoost(t, "probe", doc, map[string]string{"tool.sh": script}), filepath.Join(t.TempDir(), "cache")
+	t.Cleanup(func() { _ = clients.RemoveTree(cache) }) // a failed case may leave the step's directory locked
 	if _, err := installFrom(dir, "probe", cache); err != nil {
 		t.Fatal(err)
 	}
@@ -556,6 +557,7 @@ func TestToolBuildEntry(t *testing.T) {
 	t.Run("and so does a failed one", func(t *testing.T) {
 		failing := strings.Replace(doc, "chmod 0 ro'", "chmod 0 ro; exit 1'", 1)
 		dir, cache := makeRoost(t, "probe", failing, map[string]string{"tool.sh": script}), filepath.Join(t.TempDir(), "cache")
+		t.Cleanup(func() { _ = clients.RemoveTree(cache) })
 		if _, err := installFrom(dir, "probe", cache); !errors.Is(err, clients.ErrToolBuild) {
 			t.Fatal(err)
 		}

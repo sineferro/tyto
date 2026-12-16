@@ -183,6 +183,22 @@ higher-fidelity layer later only has to answer the acts.
 **Trap.** Calling the node's internals from the schedule "to save a round trip" skips validation and locking, and
 gives schedule-only behaviour no test of the API covers.
 
+## The trace writer's holds
+
+**Guarantee.** A recording run's trace stays within the limits every tool that reads a trace whole takes. A line's
+bytes of the trace are held once its place in the queue is taken, sized for the bodies it will name, so the bodies of
+answers after it cannot spend them. Past the limit the lines after are lost, counted in a gap record at the trace's
+end, and their bodies removed. See [package record](../record/doc.go) and `Hold` in
+[internal/format/trace](../internal/format/trace/writer.go).
+
+**Why.** A body is stored as it streams, but its line waits for the writer. When bytes went to whatever reached the
+writer first, the bodies of later answers spent the room earlier lines needed, and under load a run kept none of its
+lines. The writer also keeps room past the limit for the gap and stop records, so a full trace still says what it lost.
+
+**Trap.** Taking a line's bytes when the writer reaches it, rather than when its place is taken, brings the starvation
+back. So does sizing a place without the upload parts its line will name: the line comes out larger than its hold, and
+a second hold races the bodies after it.
+
 ## Raw-data flow
 
 **Guarantee.** Raw output is marked by an `UNSANITIZED` file, its first file, written before any real value. The

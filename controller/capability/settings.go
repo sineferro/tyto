@@ -16,8 +16,8 @@ import (
 )
 
 // staged is the staged-settings capability: the settings a resource holds at one pointer, its BIOS's attributes by
-// default, written to the settings object it links, judged by their captured kinds and the enumerations given, and
-// applied by the machine.
+// default, written to the settings object it links, judged by the attribute registry the capture holds for them, else
+// by their captured kinds and the enumerations given, and applied by the machine.
 type staged struct {
 	live, pending string
 	at            []string // the tokens of the pointer the settings sit at
@@ -30,7 +30,13 @@ type staged struct {
 	kinds         map[string]byte            // each setting's captured JSON kind
 	integral      map[string]bool            // the numeric settings captured as integers
 	enums         map[string][]string
+	registry      map[string]attribute // the captured attribute registry's settings; nil for none
+	registryAt    string               // where the capture holds it
+	failing       bool                 // an apply may fail, showing its message in the current settings
 }
+
+// applyResults is where the current settings show the messages of an apply that failed.
+var applyResults = redfish.Pointer("@Redfish.Settings", "Messages")
 
 func buildStaged(s *Set, b *building, caps platform.Capabilities) error {
 	c := caps.StagedSettings
@@ -74,7 +80,8 @@ func buildStaged(s *Set, b *building, caps platform.Capabilities) error {
 	}
 	st := &staged{live: live, pending: pending, at: tokens, computer: b.ctx.Computer, refuse: c.LivePatch == "refuse",
 		full: c.Copy == "full", now: c.ApplyOn == "immediate", captured: map[string]json.RawMessage{},
-		kinds: map[string]byte{}, integral: map[string]bool{}, enums: b.ctx.Enumerations}
+		kinds: map[string]byte{}, integral: map[string]bool{}, enums: b.ctx.Enumerations, failing: c.ApplyFailure != nil}
+	st.registry, st.registryAt = registry(b.ctx.Source, res.Body)
 	for _, mb := range ms {
 		var name string
 		v := res.Body[at.Start+mb.Value.Start : at.Start+mb.Value.End]
@@ -102,12 +109,16 @@ func (st *staged) claims() []controller.Place {
 	for _, a := range st.attrs {
 		out = append(out, controller.Place{Path: st.live, Pointer: st.pointer(a)})
 	}
+	if st.failing {
+		out = append(out, controller.Place{Path: st.live, Pointer: applyResults})
+	}
 	return out
 }
 
 func (st *staged) properties(out map[controller.Place]controller.WriteRule) {
 	for _, a := range st.attrs {
-		out[controller.Place{Path: st.pending, Pointer: st.pointer(a)}] = controller.WriteRule{Class: controller.WriteBound}
+		out[controller.Place{Path: st.pending, Pointer: st.pointer(a)}] = controller.WriteRule{Class: controller.WriteBound,
+			ReadOnly: st.registry[a].readOnly}
 		if st.refuse {
 			out[controller.Place{Path: st.live, Pointer: st.pointer(a)}] = controller.WriteRule{ReadOnly: true}
 		}
@@ -117,13 +128,32 @@ func (st *staged) properties(out map[controller.Place]controller.WriteRule) {
 func (st *staged) sourced() []profile.Sourced {
 	out := []profile.Sourced{{Name: "BIOS attribute registry", Value: "none captured: each attribute judged by its " +
 		"captured kind and enumeration; no registry served", From: profile.Provisional}}
+	switch {
+	case st.registry != nil:
+		out[0].Value, out[0].From = "captured at "+st.registryAt, profile.Capture
+	case st.registryAt != "":
+		out[0].Value = "named at " + st.registryAt + " but not read whole: each attribute judged by its captured kind " +
+			"and enumeration; no registry served"
+	}
 	for _, a := range st.attrs {
+		if _, registered := st.registry[a]; registered {
+			continue
+		}
 		if _, listed := st.enums[a]; !listed && (st.kinds[a] == '"' || st.kinds[a] == 'n') {
 			out = append(out, profile.Sourced{Name: "BIOS enumeration of " + a, Value: "none captured: any value of the " +
 				"attribute's type", From: profile.Provisional})
 		}
 	}
 	return out
+}
+
+// readBack is v, the value of setting a, as a read shows it: a password reads as null, as the registry's type has it
+// write-only.
+func (st *staged) readBack(a, v string) string {
+	if st.registry[a].kind == "Password" {
+		return "null"
+	}
+	return v
 }
 
 // attribute is the name of the setting a pointer into the settings object names.
@@ -163,14 +193,23 @@ func (st *staged) canonical(name string, v json.RawMessage) string {
 	return string(v)
 }
 
-// check judges a BIOS value by the registry stand-in: an enumeration takes its values, a free string any string, and
-// a number or a boolean its own kind or a string that reads as one.
+// check judges a BIOS value by its registry, then by the registry stand-in: an enumeration takes its values, a free
+// string any string, and a number or a boolean its own kind or a string that reads as one.
 func (st *staged) check(p controller.Property) controller.Verdict {
 	name, ok := st.attribute(p.Pointer)
 	if !ok {
 		return controller.Unjudged
 	}
-	if list, ok := st.enums[name]; ok {
+	// The registry stands in for the enumerations given; where it and the captured kind disagree, the value must
+	// pass both, as a unit would refuse what either refuses. A setting captured null shows no kind to disagree with.
+	registered := controller.Unjudged
+	if a, ok := st.registry[name]; ok {
+		registered = a.judge(p.Value)
+		if registered != controller.Unjudged && (registered != controller.Passed || st.kinds[name] == 'n') {
+			return registered
+		}
+	}
+	if list, ok := st.enums[name]; ok && registered == controller.Unjudged {
 		return in(p.Value, list)
 	}
 	v := p.Value
@@ -218,8 +257,15 @@ func (st *staged) shown(path string, snap machine.Instant) []controller.Property
 	case st.live:
 		for _, a := range st.attrs {
 			if v := value(snap, machine.Setting(st.computer, a)); v != "" {
-				out = append(out, controller.Property{Pointer: st.pointer(a), Value: json.RawMessage(v)})
+				out = append(out, controller.Property{Pointer: st.pointer(a), Value: json.RawMessage(st.readBack(a, v))})
 			}
+		}
+		if id := text(snap, machine.Region(st.computer, machine.ApplyFailed)); id != "" {
+			msg, _ := json.Marshal([]struct {
+				ID       string `json:"MessageId"`
+				Severity string `json:"MessageSeverity"`
+			}{{id, "Critical"}})
+			out = append(out, controller.Property{Pointer: applyResults, Value: msg})
 		}
 		return out
 	case st.pending:
@@ -236,7 +282,7 @@ func (st *staged) shown(path string, snap machine.Instant) []controller.Property
 			if len(attrs) > 1 {
 				attrs = append(attrs, ',')
 			}
-			attrs = append(append(append(attrs, quoted(a)...), ':'), v...)
+			attrs = append(append(append(attrs, quoted(a)...), ':'), st.readBack(a, v)...)
 		}
 	}
 	if len(attrs) > 1 {

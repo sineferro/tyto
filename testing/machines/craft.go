@@ -121,11 +121,16 @@ func NoBMC(tree string) []Change {
 // captures under name, recording family.
 func Captured(machine, name, family string) Change { return captured(machine, name, family, false) }
 
+// CapturedOn is Captured of the machine with the switches on turned on.
+func CapturedOn(machine, name, family string, on ...string) Change {
+	return captured(machine, name, family, false, on...)
+}
+
 // CapturedOff is Captured of the machine with its host off: the dark controllers' resources gone, and the host-off edits
 // made. A machine with no host-off form fails the change.
 func CapturedOff(machine, name, family string) Change { return captured(machine, name, family, true) }
 
-func captured(machine, name, family string, off bool) Change {
+func captured(machine, name, family string, off bool, on ...string) Change {
 	return func(dir string) error {
 		// The roost is read, and refused when it is broken, whether or not its crawl was built before.
 		ms, err := Of(dir)
@@ -145,14 +150,14 @@ func captured(machine, name, family string, off bool) Change {
 			return err
 		}
 		sum := sha256.Sum256(src)
-		key := fmt.Sprintf("captured %x %q %q %v", sum, name, family, off)
-		return builtOnce(key, filepath.Join(out, name), func(out string) error { return crawled(ms[i], out, family, off) })
+		key := fmt.Sprintf("captured %x %q %q %v %q", sum, name, family, off, on)
+		return builtOnce(key, filepath.Join(out, name), func(out string) error { return crawled(ms[i], out, family, off, on) })
 	}
 }
 
-// crawled writes the crawl of m to out, recording family; with off, of the host off.
-func crawled(m *M, out, family string, off bool) error {
-	tree, err := m.TreeOf()
+// crawled writes the crawl of m with the switches on turned on to out, recording family; with off, of the host off.
+func crawled(m *M, out, family string, off bool, on []string) error {
+	tree, err := m.TreeOf(on...)
 	if err != nil {
 		return err
 	}

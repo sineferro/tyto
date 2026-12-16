@@ -44,7 +44,7 @@ writes the raw capture alone, at --out when given, else in the roost, and needs 
 complete is not sanitized; one whose stop allows a resume is sanitized once a resume completes it.
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file. These
-settings are keys of the file alone, with no flag: interval, timeout, max-body, log-pages, log-entries, max-members, max-links, max-link-bytes, pass2-delay, denylist, waivers. These limits are fixed and no setting:
+settings are keys of the file alone, with no flag: ca, interval, timeout, max-body, log-pages, log-entries, max-members, max-links, max-link-bytes, pass2-delay, denylist, waivers. These limits are fixed and no setting:
 backoff-base, backoff-cap, retries, error-run, relogin-window, latency-factor, health-fails, max-unhealthy, probe-timeout, pass2-changes. The environment sets TYTO_ROOST and TYTO_KEY, as --roost and --key do, and the
 credentials alone. Durations are Go durations (250ms, 5m), counts decimal integers, and a boolean
 given in the file is one of 1, t, T, TRUE, true, True, 0, f, F, FALSE, false or False.
@@ -59,7 +59,7 @@ Exit codes:
   0   complete and sanitized clean; the session deleted
   1   complete, but the sanitized output has residual findings: it stays marked, see the report
   2   usage or configuration error; nothing sent
-  3   target unreachable before login, or its leaf certificate not the pinned one
+  3   target unreachable before login, or its leaf certificate not the pinned one or not trusted
   4   refused by policy: the safety guard tripped, a bug; or a --roost that is no roost
   5   internal error
   10  partial: stopped by the load contract, a request, runtime or log cap, a signal, or a write error; not sanitized
@@ -82,6 +82,7 @@ Flags:
       --controller string        the controller's role (default "bmc")
       --family string            the platform family, of the roost or tyto's own: its seeds are added and its relay systems named
   -h, --help[=true|false]        help for capture
+      --insecure[=true|false]    take the target's certificate unverified when nothing pins it
       --key string               a file of 32 random bytes, private to its owner, outside any git work tree; optional: without it the run draws a key and throws it away, so its pseudonyms cannot be matched later
       --label string             the label of the run, one path element; required
       --max-requests count       requests after which the run stops (default 50000)
@@ -425,6 +426,8 @@ captures. capture and serve take one with --roost.
   families/<name>.yaml  a family: one of tyto's baselines, and what the family supplements it with, and the sanitizer
                         rule files its captures apply
   sanitizer/<name>.yaml a sanitizer rule file, which may only make sanitizing stricter
+  waivers/<capture>.jsonl
+                        the waivers a sanitized capture's report is verified with, as it was sanitized with them
   platforms/<name>/     a platform tree
   machines/<name>.yaml  a machine: the oracle a test builds its fixture from
   scenarios/<name>.yaml a scenario: steps run against every machine that has what it needs
@@ -467,6 +470,12 @@ names a tool the roost lacks, or checks what the tool's output cannot give, is r
 read but the sanitized captures the platform trees name, one at a time, within a byte budget for them all; a tree whose
 capture the checkout does not hold is listed, one line for its set, and the check goes on.
 
+A roost that passes is named first on standard output, as "roost sha256:<hex>": the SHA-256 of its tracked content,
+roost.yaml and every file and link under families, goldens, machines, platforms, sanitizer, scenarios and tools, by
+name and bytes, dotfiles left out but in a tool's sources. captures and anything else beside the layout are not
+tracked content. --roost-revision, or TYTO_ROOST_REVISION, adds " revision <label>": an opaque label, such as the
+version control revision a make target fills in; check runs no version control itself.
+
 Exit codes:
   0   done
   2   usage error: a bad flag or argument, or a directory that is not there or cannot be used
@@ -477,7 +486,8 @@ Usage:
   tyto roost check [DIR] [flags]
 
 Flags:
-  -h, --help[=true|false]   help for check
+  -h, --help[=true|false]       help for check
+      --roost-revision string   an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty
 ```
 
 ## `tyto roost compare`
@@ -486,22 +496,30 @@ Flags:
 Prove that what tyto serves of the roost at DIR, the working directory by default, is what was captured.
 The roost is checked first, as roost check checks it, and refused before anything is served. Then each set whose file
 lists captures, or each that --set names, is served as tyto serve serves its tree: its primary capture, the first it
-lists, at the first bundle whose exposing controller takes its templates from the set, on loopback alone, with its
-time held at the instant the capture shows, so that the model answers as captured however long the crawl takes: the
-capture's start, or the latest metric report entry Timestamp it holds where that is later. The other
-captures a set lists are not compared, since no start serves them. tyto's own capture crawls the served node into a
-private directory it removes, under the crawl caps the capture records, and what it read is held to the capture the
-node was built from: every answer as captured, but for what is live state: its Date, the session and account
-collections' members, a metric report's times, and the ETag and length that move with them. A set is named
-<tree>/<controller>/<level>, as its file under platforms/<tree>/controllers/ is.
+lists, at the first bundle whose exposing controller takes its templates from the set, on loopback alone, with its time
+held at the instant the capture shows, so that the model answers as captured however long the crawl takes: the capture's
+start, or the latest metric report entry Timestamp it holds where that is later. The other captures a set lists are not
+compared, since no start serves them. tyto's own capture crawls the served node into a private directory it removes,
+under the crawl caps the capture records (a capture that records no member cap followed every member), from the family's
+seeds and each path the capture holds that none of its answers links, which a seed its family named when it was taken
+reached, and what it read is held to the capture the node was built from: every answer as captured, but for what is live
+state: its Date, the session and account collections' members, a metric report's times, and the ETag and length that
+move with them. A read with a query, such as a page of a collection, is held to the capture's answer to that same query,
+in any spelling serve answers alike. A body that came content-coded is held decoded, as tyto's capture writes it, and
+its coding as its Content-Encoding header; its length, which coding it again moves, is not compared. Nor is the framing
+of an answer either side gave chunked alone, a Transfer-Encoding of chunked and the Content-Length: they are the
+transport's, which a client reads either way, and a node frames every answer by its length. Another transfer coding,
+and an answer framed both ways, are not the transport's, and are compared. A set is named <tree>/<controller>/<level>, as
+its file under platforms/<tree>/controllers/ is.
 
 Each set gets a line: "same"; "not compared" and why: its capture is not in this checkout, no bundle serves it, or the
-capture of the served node stopped, and the reason it stopped; or its differences counted by class, then one line
-each, at most 200: the resource's path, the class and, for a header, its name, for a body, a JSON pointer. No value
+capture of the served node stopped, and the reason it stopped; or its differences counted by class, then one line each,
+at most 200: the resource's path and query, the class and, for a header, its name, for a body, a JSON pointer. No value
 of either side is shown.
 
-  missing    the capture holds an answer that another links, and the crawl never read it
+  missing    the capture holds an answer that another links, a page's included, and the crawl never read it
   extra      the crawl read a path the capture never held, and was answered other than 404
+  query      the crawl read a query of a path the capture holds, and the capture never held that query
   unsteady   a path the capture never held was answered otherwise when read again
   status     the status
   header     a header, by its name; with none, the same headers in another order
@@ -534,9 +552,15 @@ Flags:
 
 ```text
 List what a sanitized capture shows that the roost's family and platform trees do not say. Each capture is
-read only once its sanitize report verifies, with the --denylist and --waivers given, as roost scaffold reads one, and only
-if its family is one the roost or tyto has; tyto capture tag --family records it on a capture that lacks it. Nothing is
-written.
+read only once its sanitize report verifies, with the --denylist given and the capture's waivers, as roost scaffold reads
+one: --waivers, which names one capture's and so needs --capture, or else the roost's waivers/<capture>.jsonl where it
+holds one. It is read only if its family is one the roost or tyto has; tyto capture tag --family records it on a
+capture that lacks it. Nothing is written. A capture --capture names that cannot be read is refused. With every capture
+of the roost, one refused for what is its own (a report that is missing or cannot be held to its rules, its family, or
+a body or file the importer refuses) gets the line "<capture> refused - 1 <why>", in the words of its refusal, and the
+rest are read. A leak is no gap: a capture whose verify finds a value, as a denylist entry it holds, refuses the run,
+as one that carries the UNSANITIZED marker, or whose marker cannot be looked for, does, and as a roost whose sets
+cannot be read does, all with the exit of a policy refusal.
 
 A line holds the capture, the class of the gap, the file of the roost that would say it, how many answers or states show it,
 and where in that file, or for a measure in the capture, it belongs. The classes:
@@ -545,13 +569,23 @@ and where in that file, or for a measure in the capture, it belongs. The classes
   header-order   the headers of the unauthorised answer, which the family states in another order
   etag-form      the ETags of the capture's answers, which the family states no form of
   error-form     the error bodies of its failures: the envelope, the code and the message id, which the family states none of
-  quantity       a measure the capture shows that no stated row of the platform tree binds
+  quantity       a measure the capture shows that no stated row of the platform tree binds, listed at the set of the
+                 controller that answered it, where a row binds it
   state          a named state the capture records that the set's entry for it does not tag
   level          the level of a relayed controller that the set's entry for it does not tag
+  fingerprint    answers the family's fingerprint names no controller of
+  image-key      an inventory member naming the BMC's image, under a family with no image key rule
+  unkeyed        the BMC's image, at /key/image, or the level of a relayed controller that answered, at /key/relays/<id>,
+                 that the family's key cannot read: roost scaffold refuses the capture until it does
+  page-size      a collection the capture shows in pages, of a type the family states no page size of
+  defect         answers at a path that strict JSON refuses, which the set naming the capture does not declare: serve
+                 refuses the capture until it does
   untagged       a capture that no set of any platform tree names
-  unlinked       a set keyed by the image the capture shows that names a machine and no capture, as scaffold --machine
-                 writes one: what the capture shows cannot be compared with what the set binds, so no measure of such a
-                 capture is listed
+  unlinked       a set keyed by the image the capture shows that names a machine and no capture: roost compare holds
+                 what the set binds to the machine, not to the capture, so no measure of such a capture is listed
+  refused        a capture that cannot be read, with why, in a run over every capture
+
+At most 4096 gaps of a class are listed for a capture; a line "<capture> more - <n> -" counts the rest.
 
 A roost that holds no captures prints the line "the roost holds no captures to compare", and --json an "empty" member with
 it. That is no error, so the exit is 0, but it is no claim that anything is covered.
@@ -559,9 +593,56 @@ it. That is no error, so the exit is 0, but it is no claim that anything is cove
 A value of a capture is never printed: a gap is a class, a place in the roost and a count. With --json the output is one
 object of the captures and their gaps.
 
+With --propose, gaps prints in place of the gaps the YAML that would close them, and writes nothing. Each fragment is a
+document headed by comments: "# proposed:" names the capture, the class and the count; "# file:" the file it goes in; "#
+at:" the JSON Pointer it is added at (a list's entries are appended to the list there), "# replaces:" one whose value it
+replaces, or "# create" a new file. "# judgement:" says what is left to decide, "# needs capability:" names what the
+roost cannot state yet, with no YAML where nothing can be, and "# then:" a command to run once it is in. A key the file
+states already is never proposed again. Printed as the capture holds them: resource paths, with a broken body's query (a
+role's path that may be a unit's own id is judged instead), a gauge's reading, a relayed controller's level, collection
+type names, header names and the unauthorised answer's member names. Every other text is a form tyto knows, such as a
+registry's code or a type, or is left blank, and a number in an answer's body is 0. A capture read as a baseline gets a
+new family of its own name. A relayed controller whose level the family's key does not cut from the name its member
+gives is proposed a pattern fitted to the names the family's captures give: the family's own with its version widened to
+any word, the dotted version in a word, the whole name, or a word of the name with a digit, a dotted one first, where it
+cuts every name to a level that is no unit's own, one for them all unless they differ in a dotted version, which each
+capture's level is then cut from: the version alone where the names' words hold more beside it, as a build after a dash
+does, each word holds one dotted version after the same text, and it tells them apart as the words do, so a later build
+of a version seen reads as that version's level; where none does, or the names differ in a word that may be a unit's
+own, as a serial, or in one no version explains, it is judged. An untagged capture is proposed into the set it fits, one
+of a controller its tree gives the capture's family, keyed by the image the capture shows, or by none where the family
+reads none, in a tree whose captures each show its system and chassis model, with the conditions it shows on that tree,
+its unit among them, and the bodies it breaks declared, where the tree takes the entry, holds every relayed controller
+the capture shows, and roost check would model the capture listed; a set that lists a machine and no capture, and that
+gaps lists as unlinked, takes it as its primary, ahead of the machine, where the capture is keyed by an image and each
+machine the set lists shows its system and chassis model, and the set's unlinked judgement says why where it does not. A
+capture keyed by an image, whose model one tree's captures and machines each show, at a level of its BMC that tree holds
+no set of, is proposed into it as a further level set: the set, keyed by the image, listing the capture and binding its
+host's power and image, the level added to the topology, and a new bundle at it, each relay at the level the capture
+shows, its components judged for you to state, as a firmware's version is the capture's own text, where the tree holds a
+set of each, takes the entry, and roost check would model the capture on the bundle; the three go together or not at
+all, and it is never proposed into a tree, or a set, of another model. A capture proposed into a set has its measures
+bound there at once, a row sharing the signal a set of another level of the controller binds the place to, where one
+does by a row of that place alone; and a measure at a place that another bundle selecting the set it would go in binds
+in a set of its own is bound instead in the set that lists the capture, sharing that row's signal, or judged where that
+row is a pattern's, or names a signal the tree does not hold, or where no set of the tree lists the capture, or a set of
+that bundle does, as a second row there would bind the place twice. Each capture of a run reads the roost as what the
+run proposed before it would leave it, and of two whose proposals exclude each other, the first holds. Otherwise, as
+where several fit, no set fits, or a capture of the same conditions is listed, it is judged; a capture of another unit
+is tagged with it by tyto capture tag --unit. Every gap is proposed for or judged, the measures of a capture no set
+names, and no proposal lists, at once; a measure a row of a pattern binds is no gap. Nothing is proposed that would take
+a file past the bytes or nodes its loader reads it within, its tree past a tree's, or the roost's trees past the bytes a
+check reads, with the file written at two spaces to a level, as tyto writes its files, and what the run's other captures
+propose counted: what would is counted in one judged fragment of the file and class, and a signal is proposed only with
+its row, and not past the entries or key work a tree's loader reads. Nor is a measure's row proposed where a check would
+refuse it: past the stated rows a bundle that selects the set may hold, or at a place that a capture the set's bundles
+start, or may start, does not show, but where that capture shows the relay dark and holds none of its set's paths; each
+is counted in one judged fragment of the set and class. With --propose the exit is 1 where anything is proposed or
+judged, and 0 where there is no gap.
+
 Exit codes:
   0   the roost says all the capture shows
-  1   gaps were listed
+  1   gaps were listed, or a capture that cannot be read was, among every capture
   2   usage error: a bad flag, or a directory, capture, denylist or waivers file that is not
       there or cannot be used
   4   a capture or the roost is refused
@@ -571,12 +652,13 @@ Usage:
   tyto roost gaps [flags]
 
 Flags:
-      --capture string      a sanitized capture of the roost, by its name in captures/sanitized or its directory there; every capture of the roost by default
-      --denylist string     a file of words the residual scan reports, one per line, as capture verify takes it
-  -h, --help[=true|false]   help for gaps
-      --json[=true|false]   print the gaps as one JSON object
-      --roost string        the roost; the working directory by default (default ".")
-      --waivers string      a file of waivers for residual findings, as capture verify takes it
+      --capture string         a sanitized capture of the roost, by its name in captures/sanitized or its directory there; every capture of the roost by default
+      --denylist string        a file of words the residual scan reports, one per line, as capture verify takes it
+  -h, --help[=true|false]      help for gaps
+      --json[=true|false]      print the gaps as one JSON object
+      --propose[=true|false]   print the YAML that would close each gap, in place of the gaps; not with --json
+      --roost string           the roost; the working directory by default (default ".")
+      --waivers string         a file of waivers for residual findings, as capture verify takes it
 ```
 
 ## `tyto roost init`
@@ -605,37 +687,44 @@ Write the repetitive files of a roost from one sanitized capture of it, so that 
 from a platform tree that checks and states what is left.
 
 The capture is read only once its sanitize report is beside it and verifies as tyto capture verify verifies it, with the
---denylist and --waivers given, and never if it carries the UNSANITIZED marker. Its family must be one the roost or
-tyto has; tyto capture tag --family records it on a capture that lacks it. What is written, as new files under
-platforms/<platform>/ alone:
+--denylist given and with --waivers, or else the roost's waivers/<capture>.jsonl where it holds one, and never if it
+carries the UNSANITIZED marker. Its family must be one the roost or tyto has; tyto capture tag --family records it on
+a capture that lacks it. What is written, as new files under platforms/<platform>/ alone:
 
-  topology.yaml                   the BMC, and each controller the family's fingerprint tells the capture's answers apart as,
-                                  relayed behind it, with a join to each; a controller the profile of the capture's image
-                                  relays and the capture holds no answer of is joined too, dark in the capture; a join
-                                  waits for the host's boot where the capture shows the host on and past its POST, and
-                                  answers always where it does not
-  hardware.yaml                   the computer, a signal for each measure the capture shows that holds its reading, the
-                                  wiring and statechart the model needs, and the state its boot completes at where the
-                                  capture shows the host on and past its POST
+  topology.yaml                   the BMC, and each controller the capture shows, relayed behind it, with a join to each:
+                                  one that answered, and one dark in it, of which it shows a trace and no answer, at a
+                                  stand-in level; a controller the profile of the capture's image relays that the capture
+                                  shows no trace of is not written; a join waits for the host's boot where the capture
+                                  shows the host on and past its POST, and answers always where it does not
+  hardware.yaml                   the computer, a signal for each gauge and discrete reading the capture shows that holds
+                                  it, the wiring and statechart the model needs, and the state its boot completes at where
+                                  the capture shows the host on and past its POST; a counter is left to gaps --propose,
+                                  which judges the rate one capture cannot show
   bundles/b1.yaml                 the one bundle, each controller at its level
   controllers/<id>/<level>.yaml   a set for each controller: the BMC's names the capture, with its image key where the family
                                   reads one and the level of each relayed controller that answered, as the family's key reads
-                                  it, and every set binds the places the capture shows its host's power, BMC image and
-                                  measures at
+                                  it, and every set binds the places the capture shows its host's power and the readings
+                                  its controller answered at, the BMC's its image too
   divergences.yaml                the stand-ins, listed in a node's status as provisional: the signals, a join that answers
-                                  always for want of a boot to wait on, and the level of each dark relay
+                                  always for want of a boot to wait on, and the level of each dark controller
   states.yaml                     the states the capture records, when it records any
 
 With --machine, machines/<machine>.yaml too: one style for each controller that answered, drawn from the head of its first
-answer, and each answered resource as plain data under its style. Its set then names the machine, not the capture. The
+answer, and each answered resource as plain data under its style. Its set lists the capture first, which compare holds
+the tree to, and the machine beside it, which scenarios start. The
 file holds what the capture shows and no more: the answers to what is missing, and the failures, are for the
 characteriser. A capture too large for a machine file, or one the roost's machines have no room left for, is refused.
 
-A capture is refused where the family's key does not read its BMC's image, or the level of a relayed controller that
+Each relayed controller written is said on standard error, "relay <id> at <level>:", and whether its level is the one
+its answer gives, as the family's key reads it, or a stand-in level, as it answered nothing. A body of the capture
+that strict JSON refuses is declared a defect in the capture's entry, by its path and the way it breaks, and each that
+no set of the roost declared already is said on standard error as "declared a body strict JSON refuses: <path>
+<fault>". A broken body the tree is built from, a system, chassis or manager of any controller, refuses the capture. A
+capture is refused where the family's key does not read its BMC's image, or the level of a relayed controller that
 answered, and where it relays a controller the profile of its image does not. A value the capture cannot give is left
-unstated, and a node served on the files lists it as a stand-in. A platform tree that is there already is never written
-into: if it, or any file to write, is there, nothing is written. A run that fails part way, or that SIGINT or SIGTERM
-ends, removes what it wrote, and says so where it could not.
+unstated, and a node served on the files lists it as a stand-in. A platform tree that is there already is never
+written into: if it, or any file to write, is there, nothing is written.
+A run that fails part way, or that SIGINT or SIGTERM ends, removes what it wrote, and says so where it could not.
 roost check exits 0 on what is written.
 
 Exit codes:
@@ -653,7 +742,7 @@ Flags:
       --capture string      a sanitized capture of the roost: its name in captures/sanitized, or its directory there; required
       --denylist string     a file of words the residual scan reports, one per line, as capture verify takes it
   -h, --help[=true|false]   help for scaffold
-      --machine string      the name of a machine to write too, from the capture's answers, which must not be there; the tree's set then names it in place of the capture
+      --machine string      the name of a machine to write too, from the capture's answers, which must not be there; the tree's set then lists it beside the capture
       --platform string     the name of the platform tree to write, which must not be there; required
       --roost string        the roost; the working directory by default (default ".")
       --waivers string      a file of waivers for residual findings, as capture verify takes it
@@ -725,21 +814,23 @@ Usage:
   tyto serve [flags]
 
 Flags:
-      --accounts string        file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated
-      --addr string            the Redfish listener's host:port (default ":8443")
-      --admin-addr string      the operator listener's host:port, or unix:<path> (default "127.0.0.1:9443")
-      --bundle string          the bundle of the --platform tree the node runs; the tree's only one, by default
-      --config string          YAML file of flag values
-      --count count            the number of nodes to serve, from 1 to 64 (default 1)
-      --deployment-id string   the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own
-      --family string          the capture's controller family; the one the capture records, by default; only with --replay
-  -h, --help[=true|false]      help for serve
-      --inventory string       the file to write each node's record to
-      --machine string         the machine the scenario starts; the only one it applies to, by default; only with --scenario
-      --platform string        the platform tree of --roost to model the capture on
-      --replay string          the capture directory to serve, or to model with --platform; with --platform alone, the tree's own capture is served
-      --replay-writes string   what a write does: refuse, as the family refuses it, or pin, stored as an operator pin (default "refuse")
-      --roost string           the roost whose families load beside tyto's own
-      --scenario string        the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family
-      --seed string            the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, the draws of protocol faults and of desync; drawn afresh for each node where not given; status reports it
+      --accounts string         file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated
+      --addr string             the Redfish listener's host:port (default ":8443")
+      --admin-addr string       the operator listener's host:port, or unix:<path> (default "127.0.0.1:9443")
+      --bundle string           the bundle of the --platform tree the node runs; the tree's only one, by default
+      --config string           YAML file of flag values
+      --count count             the number of nodes to serve, from 1 to 64 (default 1)
+      --deployment-id string    the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own
+      --family string           the capture's controller family; the one the capture records, by default; only with --replay
+  -h, --help[=true|false]       help for serve
+      --inventory string        the file to write each node's record to
+      --machine string          the machine the scenario starts; the only one it applies to, by default; only with --scenario
+      --platform string         the platform tree of --roost to model the capture on
+      --replay string           the capture directory to serve, or to model with --platform; with --platform alone, the tree's own capture is served
+      --replay-writes string    what a write does: refuse, as the family refuses it, or pin, stored as an operator pin (default "refuse")
+      --roost string            the roost whose families load beside tyto's own
+      --roost-revision string   an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty
+      --scenario string         the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family
+      --seed string             the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, the draws of protocol faults and of desync; drawn afresh for each node where not given; status reports it
+      --test-ca[=true|false]    attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root
 ```

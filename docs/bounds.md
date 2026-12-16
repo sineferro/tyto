@@ -164,9 +164,30 @@ before it reads the next, so its peak is one capture's, not the roost's.
 
 - Entries the tree holds: 4096 (`platform.maxEntries`), its directories included. A name that starts with `.` is
   skipped, and does not count.
-- Files read: 1024 (`platform.maxFiles`), each at most 384 KiB (`platform.maxFile`), 64 MiB in all (`platform.maxTotal`).
+- Files read: 1024 (`platform.maxFiles`), each at most 32 MiB (`platform.maxFile`), 256 MiB in all (`platform.maxTotal`),
+  the bounds of a machine file, since a controller that answers thousands of measures binds each in a row of its set and
+  a signal of its hardware file.
+- YAML nodes: 2 Mi in one file (`platform.maxFileNodes`), counted before the file is parsed, and 16 Mi in all
+  (`platform.maxNodes`). Entries in one mapping or sequence: 32 Ki (`platform.maxWidth`), which holds a set to 32768
+  stated rows, and a hardware file to 32768 signals; the sets a bundle selects bind at most 32768 together
+  ([below](#binding-a-capture)).
 
 Past any of these, the tree is refused and `tyto roost check` exits 4, naming the entry or file.
+
+## Binding a capture
+
+A node started on a tree, and `tyto roost check` for each start it models, binds the capture's places under these
+bounds (`ingest/generate` package):
+
+- Stated rows: 32768 (`generate.maxRows`), those of every set the bundle selects together, and the boot progress rows a
+  system's power row derives, two at most for each.
+- A row's place or source: 1 KiB (`generate.maxRowText`); holes in a row: 8 (`generate.maxHoles`).
+- Places the rows bind: 65536 (`generate.maxPlaces`). Paths and pointers tried against the rows: 16 Mi
+  (`generate.maxTries`). A row whose path and pointer hold no hole is tried at that path and pointer alone, so it costs
+  a try and a pointer; one with a hole is tried at every path, and at every pointer of each path it matches.
+
+Past any of these, the start is refused, and `tyto roost check` exits 4, naming the bundle and the capture, and the row
+of the set where one is refused alone, or else which of the rows, tries and places the rows pass together.
 
 ## Machines
 
@@ -198,15 +219,51 @@ package):
 
 - A directory they read, such as `captures/sanitized`: 4096 entries (`author.maxEntries`). Gaps over every capture: 64
   captures (`author.maxCaptures`). Past either, the command exits 4.
-- Scaffold: 128 files (`author.maxFiles`); a tree file at most 384 KiB (`author.maxFileBytes`), the platform reader's own
-  bound, and 8 MiB in all (`author.maxTotalBytes`); a machine file within the machine bounds above. Past any of these
-  it writes nothing and exits 4. It derives at most 1024 signals (`author.maxSignals`), leaving any further measures
-  for you to bind.
+- Scaffold: 128 files (`author.maxFiles`); a tree file at most 32 MiB (`author.maxFileBytes`) and 256 MiB in all
+  (`author.maxTotalBytes`), the platform reader's own bounds; a machine file within the machine bounds above. Past any
+  of these it writes nothing and exits 4. It derives at most 1024 signals (`author.maxSignals`), leaving any further
+  measures for you to bind.
 - Gaps lists at most 4096 gaps of one capture (`author.maxGaps`) and counts the rest as `more`.
+- Gaps `--propose` never proposes what would take a file past the bytes or nodes its loader reads it within (a tree
+  file's above, a family file's 384 KiB and 64 Ki nodes), a tree past its 256 MiB and 16 Mi nodes, or the roost's
+  trees past the 256 MiB a check reads. It sizes a fragment as written at two spaces to a level, as tyto writes its
+  files, the keys on the way to it included, and counts what every capture of the run proposes. What would not fit is
+  counted in one judged fragment of that file and class, and a signal is proposed only with its row. Nor does it propose
+  a measure's row past the 32768 stated rows a bundle may hold (`generate.maxRows`), counting the rows of every set the
+  bundle selects, two more for each row of a system's power, which may derive its boot progress, and what the run
+  proposes, nor past the tries and places the bundle's rows of a pattern leave its rows of one place each; what would
+  pass them is counted in one judged fragment of the set. Nor does it propose a signal past the 32768 entries of a
+  hardware file's `signals`, or the key work of its tree past what the loader reads. What it reads of the captures the
+  set's bundles start, to tell whether each shows a row's place, is at most 64 MiB a run (`author.maxServed`), the
+  captures read within twice an import's bytes; past it, the measure is judged.
 
 `tyto roost compare` captures the served node under the crawl caps the set's capture records, and reports at most 64
 changes of one body (`compare.maxChanges`), the rest as the class `more`, and lists at most 200 differences of one set
 (`compare.maxListed`), counting the rest.
+
+## The roost's digest
+
+`tyto roost check`, `tyto serve --roost` and the scenario runner name a roost by the content digest of its tracked
+content (`roost` package). The walk is bounded above what `roost check` admits, so only a roost the check refuses can
+pass a bound:
+
+- Entries, files, directories and links together: 2 Mi (`roost.maxDigestEntries`).
+- The elements of one name below the roost: 40 (`roost.maxDigestDepth`).
+- Bytes read, of files and of the names links hold: 5 GiB (`roost.maxDigestBytes`), hashed as they stream.
+
+A special file is refused unread. Past any bound the roost is refused in fixed words, and no partial digest is shown.
+
+## A capture's digest
+
+`tyto serve` and the scenario runner name each sanitized capture of a roost they serve by the digest of its content
+(`roost` package), taken once in a node's life, when the node first serves it. Its bounds are those an import of the capture reads within:
+
+- Entries, files and directories together: 2 Mi (`roost.maxCaptureEntries`).
+- Bytes read: 4 GiB (`roost.maxCaptureBytes`), hashed as they stream.
+- Depth: none of its own; the import, which a node makes of the capture first, holds it to its own.
+
+A link or a special file in the capture is refused unread. Past any bound, or at such an entry, the start is refused at
+the set file that names the capture, in fixed words.
 
 ## Rule files and the sanitizer directory
 
@@ -277,8 +334,12 @@ that waits for a request, and cuts one with a request in flight at its drain's e
   parts (`trace.MaxParts`), 8 interim answers (`trace.MaxInterim`).
 - A whole trace, for the tools that hold one whole: 1048576 lines and 4 GiB (`trace.RunLimits`).
 - A stamp's rule files: 64 (`trace.MaxRuleFiles`).
+- Client connections at once: 128 (`record.maxConns`). One past it is closed before its TLS handshake.
 
-A trace reader refuses a trace past its limits.
+A run's trace is held to `trace.RunLimits`. A line's room in it is held once its place is taken, so the bodies of the
+answers after it cannot spend it. Once the trace is at its limits the run says so once in its log, and the lines after
+are lost: their bodies are removed, a gap record at the trace's end counts them, and the run exits 10. The relay goes on
+relaying. A trace reader refuses a trace past its limits.
 
 ## A stale surface
 
@@ -337,3 +398,36 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
   ends it.
 - Tasks held: 16 per controller. Expectations: 64. Runs kept: the last 64 finished, and a count of the rest.
 - Images in a tree: 64. A version: 256 bytes; versions in one image: 64.
+
+## Accounts, settings and certificates
+
+- An account policy a client writes, a minimum or maximum password length or a lockout value: a whole number from 0 to
+  1 Mi (`controller.maxPolicy`), the bound a captured value is used within. The session timeout a client writes: 30 to
+  86400 seconds, as the DMTF schema bounds it. Past either, the family's refusal, which names the property and never
+  the value.
+- An attribute registry staged settings are judged by: 4096 attributes, each enumeration of at most 256 values
+  (`capability.maxRegistered`, `capability.maxRegValues`). A registry past either is not read, each attribute is judged
+  by its captured kind, and the run's validity says so.
+- A replacement certificate: its chain and key at most 16 KiB of PEM (`controller.MaxServed`), as given and as kept; an
+  RSA key of 2048 to 8192 bits. Past either, the family's refusal, which quotes none of it.
+
+## Event logs and the event service
+
+- A log's entries: its model's `capacity`, at most 4096 (`platform.MaxLogCapacity`); logs per controller: 8
+  (`platform.MaxLogs`). Past its capacity a log that wraps drops its oldest, and one that stops appends nothing. A
+  restore reads no more entries than the controller's logs hold together.
+- Subscriptions: the set's `subscriptions`, at most 64. Past it, the family's limit refusal.
+- A subscription's body: 4 KiB (`controller.maxSubscribe`), its destination 1 KiB (`controller.maxDestination`) and its
+  context 256 bytes (`controller.maxContext`). Past any, the family's refusal, which never quotes the body.
+- Events waiting for one destination: 16 (`controller.maxQueued`). Past it, that destination misses the event; no
+  other waits on it.
+- A push: the captured service's `DeliveryRetryAttempts` tries after the first, at most 10, started its
+  `DeliveryRetryIntervalSeconds` apart, at most an hour; each waits the set's `timeout` of node time, at most 5 min, for
+  an answer, follows no redirect, and reads at most 4 KiB of it (`controller.maxPushAnswer`). The node stopping ends
+  it; a move to another level carries it, and what waits, to the controller at the new level.
+- Streams at once: the set's `streams`, at most 16. Past it, 503. Events waiting for one stream's client: 16; a client
+  that falls behind further is cut off. A controller reset, a restore, a move or the node stopping ends every stream.
+- A controller that is down (booting, without AC, or crashed) logs and sends nothing: what the machine does meanwhile
+  is lost to it, its pushes stop and drop what waits for them, and its streams end. One held across an act is down only
+  where the act takes its power; otherwise it keeps its streams and pushes, and logs what happened meanwhile. A restore
+  ends its subscriptions.

@@ -73,6 +73,22 @@ func OnEnd(f func()) func() {
 	return func() { ending.Store(nil) }
 }
 
+// taking is what unlanding calls.
+var taking atomic.Pointer[func()]
+
+func unlanding() {
+	if f := taking.Load(); f != nil {
+		(*f)()
+	}
+}
+
+// OnUnland has f called, with the controller's update state locked, each time a reset or a move is about to take from
+// the controller an update nothing of which has reached the machine, until the returned func is called.
+func OnUnland(f func()) func() {
+	taking.Store(&f)
+	return func() { taking.Store(nil) }
+}
+
 // writeWaiting is what writeWaits calls.
 var writeWaiting atomic.Pointer[func()]
 
@@ -97,6 +113,22 @@ func OnWait(f func()) func() {
 func OnWriteWait(f func()) func() {
 	writeWaiting.Store(&f)
 	return func() { writeWaiting.Store(nil) }
+}
+
+// posts are the functions posted calls, by destination.
+var posts sync.Map
+
+func posted(ctx context.Context, destination string, took bool) {
+	if f, ok := posts.Load(destination); ok {
+		(*f.(*func(context.Context, bool)))(ctx, took)
+	}
+}
+
+// OnPosted has f called each time destination answers a push, with the push's context and whether the answer was a 2xx,
+// until the returned func is called. f runs on the push's worker once it has read the answer, before it judges it.
+func OnPosted(destination string, f func(ctx context.Context, took bool)) func() {
+	posts.Store(destination, &f)
+	return func() { posts.Delete(destination) }
 }
 
 // Comparisons is how many credential comparisons the package has made.

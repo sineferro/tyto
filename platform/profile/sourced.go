@@ -126,7 +126,30 @@ var renderers = map[reflect.Type]func(any) string{
 		}
 		return strconv.Itoa(e.Levels)
 	},
-	reflect.TypeFor[ETag](): func(v any) string { return strconv.Itoa(v.(ETag).Digits) + " digits" },
+	reflect.TypeFor[ETag](): func(v any) string {
+		e := v.(ETag)
+		out := strconv.Itoa(e.Digits) + " digits"
+		if e.Seeded {
+			out += ", seeded"
+		}
+		if e.InBody == AsHeader {
+			out += ", in the body as in the head"
+		}
+		return out
+	},
+	reflect.TypeFor[[][]string](): func(v any) string {
+		h := v.([][]string)
+		if len(h) == 0 {
+			return "no headers"
+		}
+		names := make([]string, len(h))
+		for i, x := range h {
+			if len(x) > 0 {
+				names[i] = x[0]
+			}
+		}
+		return strings.Join(names, ", ")
+	},
 	reflect.TypeFor[EntryForms](): func(v any) string {
 		f := v.(EntryForms)
 		out := "booleans " + spellingNames[f.Bools]

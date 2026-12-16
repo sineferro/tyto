@@ -30,7 +30,7 @@ var (
 
 // rawArgs is a command line of the settings every run needs and nothing else.
 func rawArgs(addr, out string, extra ...string) []string {
-	return append([]string{"--target", "https://" + addr, "--label", "plat", "--out", out, "--no-probes"}, extra...)
+	return append([]string{"--target", "https://" + addr, "--insecure", "--label", "plat", "--out", out, "--no-probes"}, extra...)
 }
 
 func TestMovedFlagsAreRefused(t *testing.T) {
@@ -45,7 +45,8 @@ func TestMovedFlagsAreRefused(t *testing.T) {
 			out := filepath.Join(dir, strings.Repeat("x", i+1))
 			args := rawArgs(b.Addr(), out, "--"+f.name, f.value)
 			if f.name == "platform" {
-				args = []string{"--target", "https://" + b.Addr(), "--platform", "plat", "--out", out, "--no-probes"}
+				args = []string{"--target", "https://" + b.Addr(), "--insecure", "--platform", "plat", "--out", out,
+					"--no-probes"}
 			}
 			got := asGiven(t, args...)
 			if got.code != 2 || got.stderr != malformed {

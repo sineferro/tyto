@@ -175,7 +175,9 @@ func TestCaptureConditions(t *testing.T) {
 	t.Parallel()
 	t.Run("T-MODEL-307", func(t *testing.T) {
 		holds(t,
-			onStage("equal conditions", "[{machine: stage}, {sanitized: far1}]", platform.ErrMalformed),
+			onStage("equal conditions of a machine and a capture", "[{machine: stage}, {sanitized: far1}]", nil),
+			onStage("equal conditions of two captures", "[{machine: stage}, {sanitized: far1, unit: u1}, "+
+				"{sanitized: far2, unit: u1}]", platform.ErrMalformed),
 			onStage("a power alone", "[{machine: stage}, {sanitized: far1, hostPower: off}]", nil),
 			onStage("a unit alone", "[{machine: stage}, {sanitized: far1, unit: u1}]", nil),
 			onStage("states alone", "[{machine: stage}, {sanitized: far1, states: [s1]}]", nil, declared("s1")),
@@ -184,8 +186,8 @@ func TestCaptureConditions(t *testing.T) {
 			onStage("states that differ in one", "[{machine: stage}, {sanitized: far1, states: [s1, s2]}, "+
 				"{sanitized: far2, states: [s1]}]", nil, declared("s1", "s2")),
 			onPair("levels alone", "[{machine: pair, levels: {near: L1, far: L1}}, {sanitized: far1, levels: {near: L1}}]", nil),
-			onPair("the same levels", "[{machine: pair, levels: {near: L1, far: L1}}, "+
-				"{sanitized: far1, levels: {near: L1, far: L1}}]", platform.ErrMalformed),
+			onPair("the same levels of a machine and a capture", "[{machine: pair, levels: {near: L1, far: L1}}, "+
+				"{sanitized: far1, levels: {near: L1, far: L1}}]", nil),
 			onPair("the same levels and another unit", "[{machine: pair, levels: {near: L1, far: L1}}, "+
 				"{sanitized: far1, levels: {near: L1, far: L1}, unit: u1}]", nil))
 	})
@@ -243,7 +245,8 @@ func slicesOf(c []machines.Change) []machines.Change { return append([]machines.
 
 // twoPowers is the pair tree with a capture of it host on and one host off, beside the primary machine.
 func twoPowers(entry string, more ...machines.Change) []machines.Change {
-	return append([]machines.Change{machines.Captured("pair", "pairon", "pair"), machines.CapturedOff("pair", "pairoff", "pair"),
+	return append([]machines.Change{machines.Captured("pair", "pairon", "pair"),
+		machines.CapturedOff("pair", "pairoff", "pair"),
 		machines.Replace(pairSet, pairOne, "captures: [{machine: pair, levels: {near: L1, far: L1}}, "+entry+"]")}, more...)
 }
 

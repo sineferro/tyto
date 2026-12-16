@@ -7,6 +7,7 @@ machines:
   pair: {start: {bundle: b1}}
   uplevels: {start: {bundle: b1}}
   stepped: {start: {bundle: b1}}
+  integrity: {start: {bundle: b1}}
 require:
   - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {excludes: [SimpleStorage]}}}
   - {wait: {polls: 1, request: {method: GET, path: "{system}/Processors"}, expect: {outcome: ok}}}

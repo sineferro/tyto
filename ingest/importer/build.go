@@ -100,6 +100,8 @@ type builder struct {
 	made          map[answer]Resource      // what each answer made, so its body is read and its headers held once
 	defects       map[string]redfish.Fault // the declared defects, by path and, for one answer alone, query
 	broke         map[string]bool          // each declaration an answer broke the declared way
+	keep          bool                     // whether an undeclared broken body is kept, as Options.Undeclared
+	undeclared    map[queryKey]redfish.Fault
 }
 
 // probeLines holds each probe to the line it names: a sent probe's line is a probe line of its own, aimed at its
@@ -207,6 +209,7 @@ func (b *builder) build() (*Store, Report, error) {
 			return nil, Report{}, ErrDefect
 		}
 	}
+	rep.Undeclared = b.needed()
 	s.defects = maps.Clone(b.defects)
 	return s, rep, nil
 }
@@ -409,6 +412,7 @@ func (b *builder) resource(a answer) (Resource, error) {
 		} else if err != nil {
 			return Resource{}, placed(ErrBodyFile, a.place())
 		}
+		r.Coding = a.req.Body.Coding
 	}
 	if a.req != nil {
 		t := a.req.Timing
@@ -446,9 +450,21 @@ func (b *builder) resource(a answer) (Resource, error) {
 }
 
 // strict is the fault of the answer at path with query, as strictBody holds its body to the declaration that covers it,
-// and marks that declaration held by an answer broken the declared way.
+// and marks that declaration held by an answer broken the declared way. Where undeclared bodies are kept, one that no
+// declaration covers and that breaks one way alone is that fault, noted for needed.
 func (b *builder) strict(path, query string, body []byte) (redfish.Fault, error) {
 	at, declared := covering(path, query, b.defects)
+	if !declared && b.keep && redfish.Refused(body) {
+		f, ok := redfish.StrictFault(body, b.lim.Body)
+		if !ok {
+			return "", ErrStrict
+		}
+		if b.undeclared == nil {
+			b.undeclared = map[queryKey]redfish.Fault{}
+		}
+		b.undeclared[queryKey{path, query}] = f
+		return f, nil
+	}
 	f, err := strictBody(body, b.defects[at], b.lim.Body)
 	if declared && f != "" {
 		if b.broke == nil {
@@ -457,6 +473,27 @@ func (b *builder) strict(path, query string, body []byte) (redfish.Fault, error)
 		b.broke[at] = true
 	}
 	return f, err
+}
+
+// needed is the declarations the undeclared broken answers need: one of the path where its bare answer is broken, which
+// covers its queries broken the same way, and one of each other answer alone, as a query's names it before the path's.
+func (b *builder) needed() []Undeclared {
+	byAt := map[string]*Undeclared{}
+	for k, f := range b.undeclared {
+		at := k.path
+		if bare, ok := b.undeclared[queryKey{k.path, ""}]; !ok || bare != f {
+			at += "?" + k.query
+		}
+		if byAt[at] == nil {
+			byAt[at] = &Undeclared{At: at, Breaks: f}
+		}
+		byAt[at].Answers++
+	}
+	var out []Undeclared
+	for _, at := range slices.Sorted(maps.Keys(byAt)) {
+		out = append(out, *byAt[at])
+	}
+	return out
 }
 
 // covering is the declaration that covers the answer at path with query: the one that names its query, else the one

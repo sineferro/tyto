@@ -383,7 +383,7 @@ func servedAs(t *testing.T, r *replay, what string, got *wire.Response, want imp
 		rule = rl.Bodies.ETag.V
 	}
 	captured := capturedTag(want.Headers)
-	if fresh := rule.Tag(captured, want.Body, body); fresh != captured {
+	if fresh := rule.Tag(nil, "", captured, want.Body, body); fresh != captured {
 		want.Headers = slices.Clone(want.Headers)
 		for i, h := range want.Headers {
 			if strings.EqualFold(h.Name, "ETag") {

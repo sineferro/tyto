@@ -26,6 +26,7 @@ import (
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
@@ -33,6 +34,8 @@ import (
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/internal/identity"
 	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/testca"
+	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/machine/null"
@@ -51,6 +54,7 @@ type Config struct {
 	Seed        []byte // every draw of the node derives from it; empty draws one for the node, which status reports
 	Accounts    []controller.Account
 	Generated   bool           // Accounts is the one account serve generated for want of any given
+	TestCA      *testca.CA     // the test CA the node's attested parts sign with; nil serves their evidence as captured
 	Index       int            // the node's number among its replicas, from 1; 0 is a lone node's 1
 	Log         io.Writer      // where the node writes its crash markers; nil for nowhere
 	view        recorded.Store // the capture under the node's own identity; nil serves it as captured
@@ -58,6 +62,9 @@ type Config struct {
 	// of that bundle, admission.ErrNoBundle for one the tree lacks. A node without it has no such act. It is called with the
 	// node's acts held off, once a call.
 	Level func(bundle string) (*admission.Resolved, error)
+
+	// RoostDigest and RoostRevision name the roost the node was started from, as status reports them; empty for none.
+	RoostDigest, RoostRevision string
 }
 
 var listen = net.Listen
@@ -70,6 +77,7 @@ var (
 	ErrConfig = errors.New("node: a setting is missing or too short")
 	ErrListen = errors.New("node: cannot listen on an address")
 	ErrAddr   = errors.New("node: an address is empty")
+	ErrTestCA = errors.New("node: a test CA for a node that attests nothing")
 )
 
 // Node is one node, listening once New returns. Serve must be called to serve it and release its listeners.
@@ -91,10 +99,12 @@ type Node struct {
 	refusedExpands atomic.Int64  // expands refused at the node's own bounds
 	cfg            Config
 	res            *admission.Resolved
+	captures       []operator.Captured // the roost's sanitized captures the node has served, in the order served
 	index          int
 	tree           *recorded.Tree
 	pins           *pins.Pins         // operator state: a restart keeps them
 	ledger         *controller.Ledger // the firmware updates the controllers took, and the images expected
+	att            attestation        // what the controllers attest with, and the symptoms the operator armed
 	sched          *schedule          // operator state: a restart keeps it, and a snapshot does not hold it
 	levels         bool               // the node levels itself: modelled, with a tree to move in
 	retry          chan struct{}      // wakes the watch of the node's firmware after a restart
@@ -136,16 +146,22 @@ func answeredRelays(r *admission.Resolved) []admission.Relay {
 // life is one run of a node's controllers, from its start or its last restart to its end, which ends its context.
 type life struct {
 	ctl     *controller.Sim
-	relays  map[answerer.ID]*relay // a modelled node's way to each relayed controller it serves
-	surface *surf.Surface          // the life of the Redfish service the BMC serves, nil where its set states none
-	number  int                    // 0 for the first
-	ctx     context.Context
-	end     context.CancelFunc
-	crashed bool
-	left    bool          // the node moved to another level, which made the life that serves it next
-	serving bool          // the node's accept loop took the life to serve
-	stopped chan struct{} // closed when the life has stopped serving
-	door    *barrier      // every request of the life passes it
+	relays  map[answerer.ID]*relay          // a modelled node's way to each relayed controller it serves
+	surface *surf.Surface                   // the life of the Redfish service the BMC serves, nil where its set states none
+	loads   func(path string) *surf.Surface // the load ladder of the relayed controller that owns a path, nil for none
+	// pending are the controllers whose load drew a recovery, at most once each, which the life's recoveries restart;
+	// recovering is signalled as one is added.
+	pmu        sync.Mutex
+	pending    map[answerer.ID]bool
+	recovering chan struct{}
+	number     int // 0 for the first
+	ctx        context.Context
+	end        context.CancelFunc
+	crashed    bool
+	left       bool          // the node moved to another level, which made the life that serves it next
+	serving    bool          // the node's accept loop took the life to serve
+	stopped    chan struct{} // closed when the life has stopped serving
+	door       *barrier      // every request of the life passes it
 }
 
 func (l *life) begin(number, index int) *life {
@@ -153,6 +169,9 @@ func (l *life) begin(number, index int) *life {
 	l.stopped = make(chan struct{})
 	l.door = &barrier{index: index}
 	l.ctx, l.end = context.WithCancel(context.Background())
+	for _, sim := range l.controllers() {
+		sim.Follow(l.ctx)
+	}
 	return l
 }
 
@@ -206,13 +225,18 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 	}
 	n := &Node{clk: clock.NewScaled(clk), token: cfg.AdminToken, cfg: cfg, res: r, index: max(cfg.Index, 1), tree: treeOf(r, cfg),
 		ledger: controller.NewLedger()}
+	n.att = attestation{ca: cfg.TestCA, node: max(cfg.Index, 1), armed: capability.NewArmed()}
 	n.pins = pins.NewPins(n.clk.Now)
 	n.sched = newSchedule(n)
 	if r.Platform() != nil {
 		var err error
-		if n.model, err = modelOf(r, n.tree, n.clk, n.index, cfg.Seed, n.ledger); err != nil {
+		if n.model, err = modelOf(r, n.tree, n.clk, n.index, cfg.Seed, n.ledger, n.att); err != nil {
 			return nil, err
 		}
+		n.att.start = n.model.att.start
+	}
+	if cfg.TestCA != nil && !n.attestsAny() {
+		return nil, ErrTestCA
 	}
 	return n, nil
 }
@@ -223,6 +247,11 @@ func (n *Node) bind(clk clock.Clock) error {
 	if err != nil {
 		return err
 	}
+	c, err := n.capturedOf(n.res)
+	if err != nil {
+		return err
+	}
+	n.captures = capturesWith(nil, c)
 	n.life, n.limits, n.validity = l.begin(0, n.index), lim, v
 	n.levelled, n.retry = sync.NewCond(&n.mu), make(chan struct{}, 1)
 	if n.levels = n.model != nil && n.cfg.Level != nil && n.cfg.view == nil; n.levels {
@@ -364,12 +393,25 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 	if _, ok := own.Example(profile.Page); ok || !paged(p.Errors) {
 		rows = slices.DeleteFunc(rows, func(s profile.Sourced) bool { return s.Name == "not-found page" })
 	}
+	for _, f := range []profile.Form{profile.Page, profile.Empty, profile.Redfish} {
+		if _, ok := own.Example(f); ok {
+			rows = slices.DeleteFunc(rows, func(s profile.Sourced) bool { return s.Name == f.String()+" error head" })
+		}
+		for _, ar := range answered {
+			if _, ok := t.Source(answerer.ID(ar.ID)).Example(f); ok {
+				rows = slices.DeleteFunc(rows, func(s profile.Sourced) bool {
+					return s.Controller == ar.ID && s.Name == "relayed "+f.String()+" error head"
+				})
+			}
+		}
+	}
 	sourced = append(sourced, rows...)
 	pinned := controller.WithPins(pins, res.Pinned())
 	opts := []controller.Option{reads(answerer.BMC, p.Queries), controller.WithBinding(binding),
+		controller.WithTagSeed(seedOf(cfg.Seed, "etag", string(answerer.BMC))),
 		controller.WithSessions(controller.Sessions{Seed: cfg.Seed, Accounts: cfg.Accounts, Profile: p.Sessions,
 			UnauthorizedPath: unauthorised}), pinned}
-	l := &life{relays: map[answerer.ID]*relay{}}
+	l := &life{relays: map[answerer.ID]*relay{}, pending: map[answerer.ID]bool{}, recovering: make(chan struct{}, 1)}
 	held := map[answerer.ID][]string{}
 	for _, r := range t.Store().Resources() {
 		held[t.Owner(r.Path)] = append(held[t.Owner(r.Path)], r.Path)
@@ -380,7 +422,8 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 			return nil, https.Limits{}, v, err
 		}
 		opts = append(opts, controller.WithReports(reps[answerer.BMC]),
-			controller.WithBootTime(string(answerer.BMC), mo.bootTime(answerer.BMC)), mo.image(answerer.BMC), w)
+			controller.WithBootTime(string(answerer.BMC), mo.bootTime(answerer.BMC)), mo.image(answerer.BMC), w,
+			controller.WithACCycle(n.cycle))
 		sourced = append(sourced, rows...)
 	}
 	relayed := map[answerer.ID]*relay{}
@@ -401,9 +444,17 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 				r.host, r.ready = mo.computer, mo.host.Complete
 			}
 			r.rep, r.notReady = reps[id], forms[id].Body
+			if ld := l.ladder(mo.ladder(id), cfg.Seed, id); ld != nil {
+				r.load = surf.New(clk, platform.Surface{}, nil, ld)
+				relayOpts = append(relayOpts, controller.WithRebooted(r.load.Rebooted))
+			}
 		}
+		// Each build is the controller composed again after a panic: its lives go on under a seed of their own.
+		var builds atomic.Int64
 		build := func() (*controller.Sim, error) {
-			rc, err := controller.New(t.Source(id), rl.Errors, mo.machineFor(id, m), clk, relayOpts...)
+			seed := seedOf(cfg.Seed, "etag", string(id), strconv.FormatInt(builds.Add(1)-1, 10))
+			rc, err := controller.New(t.Source(id), rl.Errors, mo.machineFor(id, m), clk,
+				append(slices.Clip(relayOpts), controller.WithTagSeed(seed))...)
 			return rc, built(err)
 		}
 		if r.rc, err = build(); err != nil {
@@ -421,6 +472,12 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		}
 		return nil
 	}))
+	l.loads = func(path string) *surf.Surface {
+		if r, ok := relayed[t.Owner(path)]; ok {
+			return r.load
+		}
+		return nil
+	}
 	if res.Pinned() {
 		sourced = append(sourced, profile.Sourced{Name: "pinned write answer", Value: "204 with no body",
 			From: profile.Provisional})
@@ -438,9 +495,9 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		v.Source = append(v.Source, operator.Sourced{Controller: string(t.Owner(path)), Name: "captured defect",
 			Value: at + " " + string(declared[at]), From: "capture"})
 	}
-	l.surface = surfaceOf(mo, clk, mo.freeze(clk, reps))
+	l.surface = surfaceOf(mo, clk, mo.freeze(clk, reps), l.ladder(mo.ladder(answerer.BMC), cfg.Seed, answerer.BMC))
 	if l.surface != nil {
-		opts = append(opts, controller.WithRebooted(func() { n.ended(l.surface) }))
+		opts = append(opts, controller.WithRebooted(func(by string) { n.rebooted(l.surface, by) }))
 	}
 	if l.ctl, err = controller.New(own, p.Errors, mo.machineFor(answerer.BMC, m), clk, opts...); err != nil {
 		return nil, https.Limits{}, v, built(err)
@@ -483,10 +540,15 @@ func listenAdmin(addr string) (net.Listener, error) {
 // backend is the node as the operator API reads and acts on it.
 func (n *Node) backend() operator.Backend {
 	b := operator.Backend{Validity: n.Validity, Seed: hex.EncodeToString(n.cfg.Seed), Requests: n.requests,
+		RoostDigest: n.cfg.RoostDigest, RoostRevision: n.cfg.RoostRevision, Captures: n.Served,
 		Clock: acted{n.clk, &n.opmu, n.sched, n}, SessionTimeout: n.setTimeout, Faults: n.faults, Pin: n.pin,
 		Unpin: n.unpin, Schedule: n.sched, ReadGuard: readGuard}
 	if n.model != nil {
-		b.Act, b.Controller, b.Snapshot, b.Restore = n.act, n.call, n.snapshot, n.restore
+		b.Attestation = attests{n}
+	}
+	if n.model != nil {
+		b.Act, b.Controller, b.Snapshot, b.Restore, b.Log = n.act, n.call, n.snapshot, n.restore, n.appendLog
+		b.ApplyFails = n.applyFails
 		b.Desync = desyncs{n}
 		b.Surfaces = surfaces{n}
 		b.Updates = updates{n}
@@ -679,8 +741,13 @@ func (n *Node) serveLife(ctx context.Context, g *gate, l *life, lim https.Limits
 	if l.surface != nil {
 		opts = append(opts, https.WithSurface(l.surface))
 	}
-	return https.Serve(ctx, g.door(n.index), n.cert, hooked{l.ctl, n.index, l.door, n.serving, l.surface}, lim,
-		func() { n.crash(l, "redfish") }, opts...)
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	wg.Go(func() { n.recoveries(ctx, l) })
+	return https.Serve(ctx, g.door(n.index), n.cert, hooked{l.ctl, n.index, l.door, n.serving, l.surface, l.loads, n.clk},
+		lim, func() { n.crash(l, "redfish") }, opts...)
 }
 
 // crash lists a panic in unit during l, writes its crash marker to the log, and ends l.
@@ -750,6 +817,8 @@ func (n *Node) relive() (err error) {
 	olds := was.controllers()
 	for _, id := range slices.Sorted(maps.Keys(olds)) {
 		h, ok := n.leave(id, olds[id], n.model != nil)
+		// Even where leave panicked: an update the dead controller still held could be woken by a later stall-clear.
+		n.end(id, olds[id])
 		if !ok {
 			continue
 		}
@@ -784,9 +853,7 @@ func (n *Node) relive() (err error) {
 			return errors.Join(errRestart, err)
 		}
 	}
-	if s := n.life.surface; s != nil {
-		s.Stop()
-	}
+	n.life.stopSurfaces()
 	n.life, n.carried, n.unlisted, n.dropped = l.begin(number, n.index), carried, over, dropped
 	n.restarted()
 	if n.gate != nil {
@@ -821,6 +888,18 @@ func (n *Node) leave(id string, sim *controller.Sim, durable bool) (h handed, ok
 	crashPoint(n.index, "handing")
 	h.unmodelled, h.unlisted, h.dropped = sim.Unmodelled(), sim.Unlisted(), sim.Dropped()+len(sim.Log())
 	return h, true
+}
+
+// end ends the updates sim, the controller id being replaced, held, as its reset does; a panic doing so is listed, and
+// the restart goes on, as one taking a torn controller's state does.
+func (n *Node) end(id string, sim *controller.Sim) {
+	defer func() {
+		if recover() != nil {
+			n.log("%s: a panic ending the updates of %s", n.failed(id), id)
+		}
+	}()
+	crashPoint(n.index, "ending")
+	sim.Crashed()
 }
 
 // logDropped is how many request-log entries the node's controllers gave way, across its lives.
@@ -878,8 +957,12 @@ type hooked struct {
 	door  *barrier
 	// now is the controller the node serves now, which takes what a fault records once the node has moved.
 	now func() *controller.Sim
-	// surface is the life of the Redfish service, nil for none: a read it meets while stale is answered from its copy.
+	// surface is the life of the Redfish service, nil for none: a read it meets while stale is answered from its copy,
+	// and a request it meets while loaded answers as its ladder says.
 	surface *surf.Surface
+	// loads is the load ladder of the relayed controller that owns a path, nil for none.
+	loads func(path string) *surf.Surface
+	clk   clock.Clock
 }
 
 // stale is the copy the surface answers from while it is stale, and nil while it is not.
@@ -898,10 +981,68 @@ func (n *Node) serving() *controller.Sim {
 	return n.life.ctl
 }
 
+// Delay is the delay of the slow relayed controller r goes to, which the listener waits out before the BMC takes
+// anything for r, as it does a slow surface's, so that the wait holds nothing of either controller's and the answer is
+// made, and dated, once it is over. A request the BMC answers itself, one it refuses for its credentials among them,
+// waits nothing of the relayed controller's.
+func (h hooked) Delay(r *controller.Request) (time.Duration, clock.Clock) {
+	if ow := h.loads(r.Path); ow != nil {
+		if st := ow.Status(); st.State == surf.Slow && h.Relays(r) {
+			return st.Step.Delay, h.clk
+		}
+	}
+	return 0, nil
+}
+
+// Do answers r, whose delays the listener has waited out.
 func (h hooked) Do(ctx context.Context, r *controller.Request) controller.Answer {
-	if h.surface != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+	if h.surface == nil {
+		return h.do(ctx, r)
+	}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		r.Stale = h.stale
 	}
+	if st := h.surface.Status(); st.State == surf.Refusing {
+		return h.refuse(ctx, r, st.Step)
+	}
+	a := h.do(ctx, r)
+	if !a.Unanswered {
+		h.surface.Answered(a.Status != http.StatusNotFound)
+	}
+	return a
+}
+
+// refuse is the refusal of r while the surface's ladder is on the refusing step st, through the door and logged as
+// answered in the controller's place, which counts on the ladder. A controller that is down answers as it does while
+// down: a ladder state that outlives its reboot answers nothing for it.
+func (h hooked) refuse(ctx context.Context, r *controller.Request, st *platform.LadderStep) controller.Answer {
+	leave, ok := h.door.enter(nil)
+	if !ok {
+		return controller.Answer{Unanswered: true}
+	}
+	return h.through(leave, func() controller.Answer {
+		crashPoint(h.index, "redfish")
+		if h.Down() {
+			return h.Sim.Do(ctx, r)
+		}
+		a := refusal(h.Sim, st)
+		h.Sim.Taken(r, a.Status)
+		h.surface.Answered(true)
+		return a
+	})
+}
+
+// refusal is c's refusal of a request while its ladder is on the refusing step st.
+func refusal(c *controller.Sim, st *platform.LadderStep) controller.Answer {
+	a := c.Unavailable(cmp.Or(st.Status, http.StatusServiceUnavailable))
+	if st.RetryAfter > 0 {
+		a.Header = append(a.Header, wire.Header{Name: "Retry-After", Value: strconv.Itoa(int(st.RetryAfter / time.Second))})
+	}
+	return a
+}
+
+// do is Do through the door.
+func (h hooked) do(ctx context.Context, r *controller.Request) controller.Answer {
 	abort, done := r.Abort, func() {}
 	if abort != nil {
 		// A request that streams its body may go on to fetch, which a move must end as it ends the body.
@@ -952,7 +1093,12 @@ func (h hooked) recorded(f func(*controller.Sim)) {
 // says once it has written it: a move must not end the life while one of its answers is still on its way out. One that
 // panics never leaves: the crash it causes opens the door, once the life is marked crashed.
 func (h hooked) through(leave func(), answer func() controller.Answer) controller.Answer {
+	leave = sync.OnceFunc(leave)
 	a := answer()
+	if a.Feed != nil {
+		// A stream never ends of itself, so it holds no move back: the end of its life ends it.
+		leave()
+	}
 	done := a.Done
 	a.Done = func() {
 		if done != nil {
@@ -1083,4 +1229,41 @@ func (n *Node) Capture() *importer.Store {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.res.Store()
+}
+
+// Served are the roost's sanitized captures the node has served, by name and digest, in the order it first served each.
+func (n *Node) Served() []operator.Captured {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.captures)
+}
+
+// capturedOf is the sanitized capture res serves, by name and digest; none where it serves none. A capture the node has
+// served keeps the digest it was first taken with, so each is hashed once in the node's life, and never holding the
+// node's lock.
+func (n *Node) capturedOf(res *admission.Resolved) (operator.Captured, error) {
+	c := operator.Captured{Name: res.Sanitized()}
+	if c.Name == "" {
+		return c, nil
+	}
+	n.mu.Lock()
+	i := slices.IndexFunc(n.captures, func(h operator.Captured) bool { return h.Name == c.Name })
+	if i >= 0 {
+		c = n.captures[i]
+	}
+	n.mu.Unlock()
+	if i >= 0 {
+		return c, nil
+	}
+	var err error
+	c.Digest, err = res.SanitizedDigest()
+	return c, err
+}
+
+// capturesWith is held with c added, unless it is none or held holds it already.
+func capturesWith(held []operator.Captured, c operator.Captured) []operator.Captured {
+	if c.Name == "" || slices.Contains(held, c) {
+		return held
+	}
+	return append(slices.Clone(held), c)
 }

@@ -100,6 +100,8 @@ var vocabulary = []string{
 	"is not a valid family: an image pattern that names no version",
 	"is not a valid family: a relay image of the BMC or of a controller no mark names",
 	"is not a valid family: an invalid form for the reports, or a status word that is not one",
+	"is not a valid family: an error head of over 64 headers, or with one the node frames or that names one resource",
+	"is not a valid family: a seeded tag that is kept, or of no hex digits or over 64",
 }
 
 // refusedAs fails unless err is fam.yaml refused in exactly the words said, which must be of the vocabulary.

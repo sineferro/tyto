@@ -777,3 +777,23 @@ func TestReportTaken(t *testing.T) {
 		}
 	})
 }
+
+// A body a capture decoded keeps the coding it came in, as an answer and as a query's; one that came as it is has none.
+func TestCaptureDirectoryCoding(t *testing.T) {
+	const systems = root + "/Systems"
+	ds := dirSpec{family: markedFamily, fetches: []fetch{
+		crawled(native(root, serviceRoot)),
+		{phase: "crawl", url: systems, answer: native(systems, `{"Name":"coded"}`), coding: "gzip"},
+		{phase: "crawl", url: systems + "?$top=1", answer: native(systems, `{"Name":"query"}`), coding: "deflate"},
+	}}
+	s, _ := imported(t, captureDir(t, ds), importer.Options{})
+	if r, ok := s.Resource(systems); !ok || r.Coding != "gzip" {
+		t.Errorf("%s: coding %q (found %v), want gzip", systems, r.Coding, ok)
+	}
+	if r, ok := s.Query(systems, "$top=1"); !ok || r.Coding != "deflate" {
+		t.Errorf("%s?$top=1: coding %q (found %v), want deflate", systems, r.Coding, ok)
+	}
+	if r, ok := s.Resource(root); !ok || r.Coding != "" {
+		t.Errorf("%s: coding %q (found %v), want none", root, r.Coding, ok)
+	}
+}

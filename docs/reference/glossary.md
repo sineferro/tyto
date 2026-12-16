@@ -39,7 +39,8 @@ carrying it, in a gates file under `testing/gates/`. A new case takes the next f
 tree, the machine and the scenarios. tyto serves what was characterized, and reports what was not.
 
 **Condition.** What a capture a set lists shows: the levels of the controllers it relays, the host's power, the named
-states of its tree's `states.yaml` and its unit. No two captures of a set show the same conditions.
+states of its tree's `states.yaml` and its unit. No two captures of a set show the same conditions, but a machine and a
+sanitized capture may: a machine made of a capture is listed beside it.
 
 **Controller.** A management controller of a machine, named in the topology: the BMC, or one behind it.
 
@@ -80,6 +81,9 @@ signals, counter table, links, machine faults, wiring, firmware rules, statechar
 **Host.** A computer's operating side: its POST states, the state that completes its boot, how its OS answers a
 graceful request, and how long it takes to power on or off.
 
+**Host fault.** A fault of a host's boot the operator arms with `machine-host-fault`: a POST that hangs, staged settings
+left unread, a boot override ignored once, or no device to boot.
+
 **Identity class.** The class of an identifying value, such as `serial`, `mac` or `secret`. The sanitizer replaces a
 value with a stand-in of its class; a machine's `identity` lists its values by class.
 
@@ -90,6 +94,9 @@ them, and always its version. A controller set's key is the image, and a family'
 the joined one, which answers once the host has booted or always, as its readiness says.
 
 **Level.** A controller's firmware level, named in the topology oldest first.
+
+**Load ladder.** The steps a controller whose set has `load` climbs as its load rises: slower answers, refusals,
+connections taken and left silent, then a last state that recovers by itself or stays stuck until a reset.
 
 **Machine.** A roost's `machines/<name>.yaml`: the resources a BMC serves and how it answers, as plain data. A test
 builds its fixture from it, and a set's captures name it as a capture its tree models.
@@ -137,6 +144,9 @@ that did.
 - `provisional`: nothing the roost holds says what the machine does, so tyto chose a default. The status lists it as a
   value to read before trusting a result.
 
+**Proposal.** The YAML `tyto roost gaps --propose` prints to close a gap, with the file and pointer it belongs at. It is
+printed, never written.
+
 **Raw.** Output that may hold real names, addresses, serials or secrets: a capture or trace before it is sanitized, an
 identity map, a sanitizer key. Raw output carries the marker and is never served.
 
@@ -169,6 +179,8 @@ run against every machine that has what it needs.
 **Stale.** A state of a surface, which answers every read from a copy of its controller's state taken as it went stale.
 A write through it is taken by the machine, and a read shows the old value until the surface catches up.
 
+**Stall.** An update the operator holds in one of its phases with `update-stall`, until a clear lets it go on.
+
 **Stated row.** A hand-written binding in a set's `stated` list, which wins over a generated row at the same place.
 
 **Statechart.** The states and events of each computer and component: its regions, its parent, what it does with each
@@ -181,13 +193,19 @@ what it was asked, for tests that need a BMC and no hardware.
 requests that change the machine through that controller.
 
 **Surface life.** The states a surface can be in, up, stuck, crashed, restarting or stale, and what moves it between
-them: the operator's `surface-set` and the triggers of a controller set's `surface-life`.
+them: the operator's `surface-set`, the triggers of a controller set's `surface-life`, and its load ladder.
 
 **Switch.** A named variant of a roost machine. A resource, failure or edit with a `when` condition is there only while
 its switches are on, or off after a `!`.
 
+**Symptom.** What the operator arms on an attested part with `attestation-arm`: measurements unlike the reference
+(`mismatch`), no certificate (`missing-certificate`), or the recovery image (`recovery`).
+
 **Templates.** The captured answers a controller set is served from: its own capture, the capture of the controller
 that relays it, or a stand-in set's.
+
+**Test CA.** The certificate authority `serve --test-ca` re-signs attested parts under, its root drawn from the
+deployment's id alone. Anyone who knows the id can draw its keys, so it is for tests only.
 
 **Test roost.** tyto's own roost, `testing/roost/`, whose families, trees, machines and scenarios are synthetic. A new
 behaviour is proved on an artificial machine there.

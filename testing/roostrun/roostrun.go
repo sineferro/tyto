@@ -4,6 +4,7 @@ package roostrun
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,8 +12,13 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
+	"syscall"
 
+	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/roost"
 )
 
@@ -50,6 +56,8 @@ type Result struct {
 	Status            Status
 	Why               string
 	Own               bool
+	// Captures are the roost's sanitized captures the machine's node served in the run, by name and digest.
+	Captures []operator.Captured
 }
 
 // The words of a Why that the run itself gives; the engine's own come from scenario.Failure.
@@ -64,6 +72,26 @@ const (
 	whyUnknown    = "unavailable"
 	whyInstalling = "client install failed"
 )
+
+// unmade is the Why of a run that could not be made at stage, for err, in fixed words: the error's own text may carry
+// what the roost holds.
+func unmade(stage string, err error) string {
+	var ref *admission.Refusal
+	cause := "other"
+	switch {
+	case errors.Is(err, node.ErrListen):
+		cause = "cannot listen"
+	case errors.Is(err, node.ErrConfig) || errors.Is(err, node.ErrAddr) || errors.Is(err, node.ErrTestCA):
+		cause = "config refused"
+	case errors.As(err, &ref):
+		cause = "refused " + string(ref.Kind)
+	case errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT):
+		cause = "no space"
+	case errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE):
+		cause = "no descriptors"
+	}
+	return whyRun + " (" + stage + ": " + cause + ")"
+}
 
 // Options say what to run: the roost's directory, the scenarios of it by name or all of them, and the clients to run
 // them with, or none to have Run make its own and remove them when it returns.
@@ -324,6 +352,31 @@ func Line(r Result) []byte {
 	return b.Bytes()
 }
 
+// count is the line that ends a run's results.
+type count struct {
+	Results  int                 `json:"results"`
+	Roost    string              `json:"roost,omitempty"`
+	Revision string              `json:"revision,omitempty"`
+	Captures []operator.Captured `json:"captures,omitempty"`
+}
+
+// MaxCaptures is the most captures a run's count line names, past which a reader refuses it.
+var MaxCaptures = 4096
+
 // Count is the line that ends a run's results, newline ended: the number of result lines before it, which a run cut
-// short lacks.
-func Count(n int) []byte { return fmt.Appendf(nil, "{\"results\":%d}\n", n) }
+// short lacks, then the digest of the roost the run was made on and its revision label, each where there is one, and
+// the sanitized captures of the roost its nodes served, each once, by name and then digest.
+func Count(n int, digest, revision string, captures []operator.Captured) []byte {
+	// A struct of an int, strings and a list of structs of strings always encodes.
+	b, _ := json.Marshal(count{n, digest, revision, Served(captures)})
+	return append(b, '\n')
+}
+
+// Served is each capture of captures once, by name and then digest.
+func Served(captures []operator.Captured) []operator.Captured {
+	captures = slices.Clone(captures)
+	slices.SortFunc(captures, func(a, b operator.Captured) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Digest, b.Digest))
+	})
+	return slices.Compact(captures)
+}

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -26,36 +27,65 @@ const (
 	maxNextID   = 1 << 31
 )
 
-// policy is the password policy and the lockout the capture's account service holds. A zero bound is not held,
-// and a zero threshold or duration locks nothing out.
+// policy is the password policy and the lockout in force. A zero bound is not held, and a zero threshold or
+// duration locks nothing out.
 type policy struct {
 	min, max             int
 	threshold            int
 	duration, resetAfter time.Duration
 }
 
-// readPolicy is the policy src captured. A value that is not a whole number within bounds is taken as not captured,
-// and a minimum above the maximum leaves both unheld.
-func readPolicy(src Recorded) policy {
-	var p policy
+// policyNames are the account service's members that hold the policy.
+var policyNames = []string{"MinPasswordLength", "MaxPasswordLength", "AccountLockoutThreshold", "AccountLockoutDuration",
+	"AccountLockoutCounterResetAfter"}
+
+// capturedPolicy is each policy value src's account service captured, by name. A value that is not a whole number
+// within bounds is taken as not captured.
+func capturedPolicy(src Recorded) map[string]int {
+	got := map[string]int{}
 	res, ok := src.Captured(accountService)
 	if !ok || res.Status/100 != 2 || len(res.Body) > maxPrivileges {
-		return p
+		return got
 	}
-	got := map[string]int{}
 	pairs, _ := membersOf(res.Body)
 	for _, m := range pairs {
-		if n, err := strconv.Atoi(string(m.raw)); err == nil && n >= 0 && n <= maxPolicy {
+		if n, v := counted(m.raw, 0, maxPolicy); v == Passed {
 			got[m.key] = n
 		}
 	}
-	p.min, p.max = got["MinPasswordLength"], got["MaxPasswordLength"]
-	if p.max > 0 && p.min > p.max {
+	return got
+}
+
+// policyOf is the policy got holds, and whether its minimum length is above a held maximum, which leaves both
+// unheld.
+func policyOf(got map[string]int) (policy, bool) {
+	p := policy{min: got["MinPasswordLength"], max: got["MaxPasswordLength"], threshold: got["AccountLockoutThreshold"],
+		duration:   time.Duration(got["AccountLockoutDuration"]) * time.Second,
+		resetAfter: time.Duration(got["AccountLockoutCounterResetAfter"]) * time.Second}
+	clash := p.max > 0 && p.min > p.max
+	if clash {
 		p.min, p.max = 0, 0
 	}
-	p.threshold = got["AccountLockoutThreshold"]
-	p.duration = time.Duration(got["AccountLockoutDuration"]) * time.Second
-	p.resetAfter = time.Duration(got["AccountLockoutCounterResetAfter"]) * time.Second
+	return p, clash
+}
+
+// values are the policy values the capture holds, with each value at gives in its place.
+func (t *table) values(at func(Place) (json.RawMessage, bool)) map[string]int {
+	got := maps.Clone(t.captured)
+	for _, name := range policyNames {
+		pl := Place{accountService, "/" + name}
+		if raw, ok := at(pl); ok {
+			if n, v := setTo(pl, raw); v == Passed {
+				got[name] = n
+			}
+		}
+	}
+	return got
+}
+
+// policy is the policy in force: the captured one with the store's values in their places.
+func (t *table) policy() policy {
+	p, _ := policyOf(t.values(lookup(t.kept())))
 	return p
 }
 
@@ -115,8 +145,8 @@ func (t *table) validPassword(s string) bool {
 	if s == "" || len(s) > maxCredential || !utf8.ValidString(s) || strings.ContainsFunc(s, unshown) {
 		return false
 	}
-	n := utf8.RuneCountInString(s)
-	return n >= t.policy.min && (t.policy.max == 0 || n <= t.policy.max)
+	n, p := utf8.RuneCountInString(s), t.policy()
+	return n >= p.min && (p.max == 0 || n <= p.max)
 }
 
 // topOf is the property a write's pointer names at the top of the body, unescaped, and whether the pointer goes
@@ -353,8 +383,8 @@ func (s *Sim) accountBody(a *account) []byte {
 	return b
 }
 
-// listAccounts is the account collection: every account, configured and created, under a tag of its own body,
-// which a client's If-Match on a create names. The body repeats the tag where the captured one repeats its own.
+// listAccounts is the account collection: every account, configured and created, under a tag of its own body where
+// the captured one came tagged or none was captured. The body repeats the tag where the captured one repeats its own.
 func (s *Sim) listAccounts(now time.Time) Answer {
 	s.t.mu.Lock()
 	ids := make([]string, len(s.t.accounts))
@@ -362,17 +392,24 @@ func (s *Sim) listAccounts(now time.Time) Answer {
 		ids[i] = s.accts + "/" + a.id
 	}
 	s.t.mu.Unlock()
-	res, _ := s.src.Captured(s.accts)
+	res, held := s.src.Captured(s.accts)
 	body := listing(res.Body, []byte(`{}`), s.accts, ids, nil)
 	captured, _ := header(res.Header, "ETag")
 	tag := s.accountsTag(captured, res.Body, body)
-	if raw, ok := bodyTag(res.Body); ok {
-		if tag != captured {
-			raw, _ = json.Marshal(tag) // a string
-		}
+	raw, ok := bodyTag(res.Body)
+	stated := s.inBody(s.accts)
+	if ok && (tag != captured || stated) || !held && stated {
+		raw, _ = json.Marshal(tag) // a string
+		ok = true
+	}
+	if ok {
 		body = listing(res.Body, []byte(`{}`), s.accts, ids, raw)
 	}
-	h := append(untagged(res.Header), wire.Header{Name: "ETag", Value: tag})
+	h := untagged(res.Header)
+	// A BMC that gave its collection no tag is served with none, as every resource captured untagged is.
+	if captured != "" || !held {
+		h = append(h, wire.Header{Name: "ETag", Value: tag})
+	}
 	return Answer{Status: http.StatusOK, Header: Dated(h, now), Body: body}
 }
 
@@ -380,7 +417,7 @@ func (s *Sim) listAccounts(now time.Time) Answer {
 // family's rule where the controller has one, else a digest of its own.
 func (s *Sim) accountsTag(captured string, was, body []byte) string {
 	if s.binding != nil && s.binding.ETag != nil {
-		if tag := s.binding.ETag(s.accts).Tag(captured, was, body); tag != "" {
+		if tag := s.binding.ETag(s.accts).Tag(s.tagKey(), s.accts, captured, was, body); tag != "" {
 			return tag
 		}
 	}

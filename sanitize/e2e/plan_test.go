@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/cli"
 	tyto "github.com/sineferro/tyto/internal/cli/command"
@@ -192,7 +193,7 @@ func TestPlanHeld(t *testing.T) {
 	t.Run("a run told the input is held takes no lock of its own, though a capture holds it", func(t *testing.T) {
 		r := aRoost(t)
 		in, _ := rawIn(t, r, "unit-1")
-		lock, err := atrest.Lock(in, true)
+		lock, err := atrest.Lock(clock.Real(), in, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -205,7 +206,7 @@ func TestPlanHeld(t *testing.T) {
 	t.Run("a run not told so is refused while a capture holds the input, and makes nothing", func(t *testing.T) {
 		r := aRoost(t)
 		in, _ := rawIn(t, r, "unit-1")
-		lock, err := atrest.Lock(in, true)
+		lock, err := atrest.Lock(clock.Real(), in, true)
 		if err != nil {
 			t.Fatal(err)
 		}

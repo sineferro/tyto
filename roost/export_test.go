@@ -101,3 +101,25 @@ func HoldParses(t testing.TB) (parses *atomic.Int32, waiting func() int, release
 		return n
 	}, sync.OnceFunc(func() { close(hold) })
 }
+
+// SetDigestLimits sets the entries, the depth of a name and the bytes the digest walks, until the function it returns
+// restores them.
+func SetDigestLimits(entries, depth int, bytes int64) func() {
+	e, d, b := maxDigestEntries, maxDigestDepth, maxDigestBytes
+	maxDigestEntries, maxDigestDepth, maxDigestBytes = entries, depth, bytes
+	return func() { maxDigestEntries, maxDigestDepth, maxDigestBytes = e, d, b }
+}
+
+// SetCaptureLimits sets the entries and the bytes a capture's digest walks, until the function it returns restores them.
+func SetCaptureLimits(entries int, bytes int64) func() {
+	e, b := maxCaptureEntries, maxCaptureBytes
+	maxCaptureEntries, maxCaptureBytes = entries, bytes
+	return func() { maxCaptureEntries, maxCaptureBytes = e, b }
+}
+
+// FileSum is the digest's hash of the file name of r, as its walk takes a file it listed as regular.
+func FileSum(r *Roost, name string) error {
+	left := int64(1 << 20)
+	_, err := fileSum(r.root, name, &left)
+	return err
+}

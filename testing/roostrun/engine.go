@@ -119,7 +119,7 @@ func play(ctx context.Context, w *world, s *roost.Scenario, m *machine, rs *admi
 	defer e.close()
 	var err error
 	if e.cur, err = serve(ctx, rs, epoch, w.levelTo(m)); err != nil {
-		res.Status, res.Why = Fail, whyRun
+		res.Status, res.Why = Fail, unmade("node", err)
 		return res, nil
 	}
 	entries, err := s.ScheduleOf(m.name, m.roles)
@@ -132,11 +132,12 @@ func play(ctx context.Context, w *world, s *roost.Scenario, m *machine, rs *admi
 		return res, nil
 	}
 	rep, err := scenario.Run(ctx, s, e.target())
+	res.Captures = e.cur.n.Served()
 	switch {
 	case ctx.Err() != nil:
 		return res, ctx.Err()
 	case err != nil:
-		res.Status, res.Why = Fail, whyRun
+		res.Status, res.Why = Fail, unmade("steps", err)
 	case rep.Status == scenario.Passed:
 		res.Status = Pass
 	default:

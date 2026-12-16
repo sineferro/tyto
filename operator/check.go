@@ -124,11 +124,14 @@ func accepting() Backend {
 		Unpin:          func(pins.Target) error { return nil },
 		Act:            func(machine.Act) machine.Result { return machine.Result{Outcome: machine.Applied} },
 		Controller:     func(string, Call) error { return nil },
+		Log:            func(string, string, string) error { return nil },
+		ApplyFails:     func(string, string) error { return nil },
 		Desync:         unarmed{},
 		Updates:        unexpecting{},
 		Surfaces:       unsurfaced{},
 		Level:          func(string) error { return nil },
 		Schedule:       unscheduled{},
+		Attestation:    unattested{},
 		ReadGuard:      time.Minute,
 	}
 }
@@ -150,8 +153,18 @@ func (unexpecting) ClearExpects() error                        { return nil }
 func (unexpecting) Refuse(controller.Arming) (int, error)      { return 1, nil }
 func (unexpecting) ClearRefuse(int) error                      { return nil }
 func (unexpecting) ClearRefuses() error                        { return nil }
+func (unexpecting) Stall(controller.Stalling) (int, error)     { return 0, nil }
+func (unexpecting) ClearStall(int) error                       { return nil }
+func (unexpecting) ClearStalls() error                         { return nil }
 func (unexpecting) Report() controller.UpdateReport            { return controller.UpdateReport{} }
 func (unexpecting) Counts() controller.UpdateCounts            { return controller.UpdateCounts{} }
+
+// unattested is a node's attestation that takes every arm and clear, and runs no test CA.
+type unattested struct{}
+
+func (unattested) Arm(string, string) error   { return nil }
+func (unattested) Clear(string, string) error { return nil }
+func (unattested) Root() []byte               { return nil }
 
 // unscheduled is a schedule that takes every entry and holds nothing.
 type unscheduled struct{}

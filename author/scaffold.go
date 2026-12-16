@@ -24,14 +24,32 @@ import (
 	"github.com/sineferro/tyto/roost"
 )
 
-// Result is what a scaffold wrote: the paths, relative to the roost and sorted.
-type Result struct{ Files []string }
+// Result is what a scaffold wrote: the paths, relative to the roost and sorted, the bodies strict JSON refuses that it
+// declared, and the relayed controllers it wrote, in id order.
+type Result struct {
+	Files    []string
+	Declared []Declared
+	Relays   []Relayed
+}
 
-// The bounds on a scaffold: its files, the bytes of one file of the tree (the platform reader's own bound on a file), all of
-// the tree's, and the signals it derives, which a larger capture leaves for the characteriser to bind; and the bytes of the
+// Relayed is a relayed controller a scaffold wrote, at its level: the one the capture's answer gives, or for a dark one,
+// which answered nothing, a stand-in.
+type Relayed struct {
+	ID, Level string
+	Dark      bool
+}
+
+// Declared is a body a scaffold declared: its path, shown as a gap's pointer is, and the way it breaks.
+type Declared struct {
+	At     string
+	Breaks redfish.Fault
+}
+
+// The bounds on a scaffold: its files, the bytes of one file of the tree and of all of them (the platform reader's own
+// bounds), and the signals it derives, which a larger capture leaves for the characteriser to bind; and the bytes of the
 // machine file, the machine reader's own bound, since a machine holds every answer of the capture.
 var (
-	maxFiles, maxFileBytes, maxTotalBytes, maxSignals = 128, 384 << 10, 8 << 20, 1024
+	maxFiles, maxFileBytes, maxTotalBytes, maxSignals = 128, platform.FileBytes(), platform.TotalBytes(), 1024
 	maxMachineBytes                                   = roost.MachineBytes()
 )
 
@@ -43,7 +61,7 @@ func Scaffold(ctx context.Context, req Request) (Result, error) {
 	if !roost.ValidID(req.Platform) || req.Machine != "" && !roost.ValidID(req.Machine) {
 		return Result{}, ErrTree
 	}
-	o, err := open(req, false)
+	o, err := open(req, false, nil)
 	if err != nil {
 		return Result{}, err
 	}
@@ -65,7 +83,7 @@ func Scaffold(ctx context.Context, req Request) (Result, error) {
 			return Result{}, ErrWrite
 		}
 	}
-	files, err := plan(ctx, o, req)
+	files, relays, err := plan(ctx, o, req)
 	if err != nil {
 		return Result{}, err
 	}
@@ -77,7 +95,11 @@ func Scaffold(ctx context.Context, req Request) (Result, error) {
 		out[i] = f.path
 	}
 	slices.Sort(out)
-	return Result{Files: out}, nil
+	var declared []Declared
+	for _, u := range o.rep.Undeclared {
+		declared = append(declared, Declared{shown(u.At), u.Breaks})
+	}
+	return Result{Files: out, Declared: declared, Relays: relays}, nil
 }
 
 // step ends one step of a scaffold's read and plan: ErrInterrupted where ctx has ended, so that a signal stops a large
@@ -104,8 +126,8 @@ type file struct {
 // shape is what the capture shows of the machine, as the files are made of it.
 type shape struct {
 	name, tree string
-	defects    []platform.Defect // the defects the roost's other trees declare of the capture
-	machine    string            // the machine written beside the tree, which its set names in place of the capture
+	defects    []platform.Defect // the defects the capture's entry declares: other trees', and those of the bodies no set does
+	machine    string            // the machine written beside the tree, which its set lists beside the capture
 	family     string
 	level      string // the BMC's level
 	image      importer.Image
@@ -115,11 +137,12 @@ type shape struct {
 	firmware   *firmware
 	signals    []signal
 	states     []string // the named states the capture records, which its entry tags
+	unit       string   // the unit the capture records it is of, which its entry tags
 	off        bool     // whether the capture shows the host off
 }
 
-// relay is a relayed controller, at the level the capture shows; a dark one answered nothing, so no capture shows its
-// level and the one it is given stands in.
+// relay is a relayed controller the capture shows, at the level it shows; a dark one answered nothing, so no capture shows
+// its level and the one it is given stands in.
 type relay struct {
 	id, level string
 	dark      bool
@@ -134,11 +157,12 @@ type system struct {
 // firmware is where the BMC's image is named, and how.
 type firmware struct{ at, text string }
 
-// signal is a measure the capture shows and a signal that holds it.
-type signal struct{ id, place, value string }
+// signal is a measure the capture shows, the controller that answers it, and a signal that holds it.
+type signal struct{ id, place, value, controller string }
 
 var (
 	systemPath = regexp.MustCompile(`^/redfish/v1/Systems/[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	rootMember = regexp.MustCompile(`^/redfish/v1/(Systems|Chassis|Managers)/[^/]+$`)
 	// number is what a signal's definition may be: a plain number of the graph's own grammar.
 	number = regexp.MustCompile(`^-?[0-9]{1,9}(\.[0-9]{1,6})?$`)
 	slug   = regexp.MustCompile(`[^a-z0-9]+`)
@@ -148,17 +172,27 @@ var (
 		"OSBootStarted"}
 )
 
-// plan is the files of the scaffold the capture gives.
-func plan(ctx context.Context, o *opened, req Request) ([]file, error) {
+// plan is the files of the scaffold the capture gives, and the relays they hold.
+func plan(ctx context.Context, o *opened, req Request) ([]file, []Relayed, error) {
 	sh, err := shapeOf(o, req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := step(ctx, "shaped"); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sh.machine = req.Machine
+	// A body no set declares is declared in the set written, as the declaration by hand would be; but one of a system,
+	// chassis or manager of any controller, which the tree is built from, would leave the tree without what it shows, so the
+	// capture is refused as strict JSON refuses it. A broken member the family's key reads is refused as unkeyed.
 	sh.defects = o.sets.defects()
+	for _, u := range o.rep.Undeclared {
+		if !roost.DefectPathOK(u.At) || rootMember.MatchString(strings.TrimSuffix(u.At, "/")) {
+			return nil, nil, importer.ErrStrict
+		}
+		sh.defects = append(sh.defects, platform.Defect{Path: u.At, Breaks: u.Breaks})
+	}
+	slices.SortFunc(sh.defects, func(a, b platform.Defect) int { return strings.Compare(a.Path, b.Path) })
 	root := "platforms/" + req.Platform + "/"
 	files := []file{
 		{root + "topology.yaml", Emit(sh.topology())},
@@ -177,23 +211,27 @@ func plan(ctx context.Context, o *opened, req Request) ([]file, error) {
 	total := 0
 	for _, f := range files {
 		if total += len(f.data); len(f.data) > maxFileBytes || total > maxTotalBytes {
-			return nil, ErrBounds
+			return nil, nil, ErrBounds
 		}
 	}
 	if err := step(ctx, "emitted"); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if req.Machine != "" {
 		m, err := machineFile(ctx, o, req)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		files = append(files, file{"machines/" + req.Machine + ".yaml", m})
 	}
 	if len(files) > maxFiles {
-		return nil, ErrBounds
+		return nil, nil, ErrBounds
 	}
-	return files, nil
+	var relays []Relayed
+	for _, r := range sh.relays {
+		relays = append(relays, Relayed{r.id, r.level, r.dark})
+	}
+	return files, relays, nil
 }
 
 // shapeOf reads what the files are made of from the capture and the family's rules for it.
@@ -207,9 +245,10 @@ func shapeOf(o *opened, req Request) (*shape, error) {
 			sh.level = img.Version
 		}
 	}
-	if sh.keyed = rules.Key.Image.Pattern != ""; sh.keyed && sh.image.Version == "" {
+	if len(o.unread()) > 0 {
 		return nil, ErrKey
 	}
+	sh.keyed = rules.Key.Image.Pattern != ""
 	var rs []generate.Resource
 	relays := map[string]bool{}
 	bodies := map[string][]byte{}
@@ -225,8 +264,9 @@ func shapeOf(o *opened, req Request) (*shape, error) {
 		rs = append(rs, generate.Resource{Path: r.Path, Body: r.Body, Controller: c})
 		bodies[r.Path] = r.Body
 	}
-	// The profile the capture's image selects says which controllers its BMC relays; one the capture holds no answer of is
-	// dark in it, as a level that relays none shows it, and one the capture answered that it does not relay no tree admits.
+	// The tree holds the controllers the capture shows: those it answered for, and those dark in it, of which it shows a
+	// trace and no answer. A relay the profile names that the capture shows no trace of is of a machine without one. One the
+	// capture answered that the profile the capture's image selects does not relay, no tree admits.
 	p, _ := o.table.Select(profile.Key{Family: sh.family, Line: sh.image.Line, Channel: sh.image.Channel,
 		Version: sh.image.Version})
 	for id := range relays {
@@ -234,23 +274,18 @@ func shapeOf(o *opened, req Request) (*shape, error) {
 			return nil, ErrRelays
 		}
 	}
-	for id := range p.Relays {
-		if _, ok := relays[id]; !ok {
-			relays[id] = false
+	for _, id := range slices.Sorted(maps.Keys(p.Relays)) {
+		shown := s.Relay(rules, id)
+		if shown == importer.Absent {
+			continue
 		}
-	}
-	for _, id := range slices.Sorted(maps.Keys(relays)) {
 		if !roost.ValidID(id) {
 			return nil, ErrCapture
 		}
-		r := relay{id: id, level: "L1", dark: !relays[id]}
-		// A relay that answered is at the level its family's key reads, the one a tree's entry must give it; a capture
-		// whose relay's level the key does not read can be keyed by no tree.
+		// A relay that answered is at the level its family's key reads, the one a tree's entry must give it.
+		r := relay{id: id, level: "L1", dark: shown == importer.Dark}
 		if !r.dark {
-			img, ok := s.RelayImage(id)
-			if !ok {
-				return nil, ErrKey
-			}
+			img, _ := s.RelayImage(id)
 			r.level = img.Version
 		}
 		sh.relays = append(sh.relays, r)
@@ -289,7 +324,7 @@ func shapeOf(o *opened, req Request) (*shape, error) {
 		}
 	}
 	sh.signals = signalsOf(rs, rules.Aliases)
-	sh.states = slices.Sorted(slices.Values(o.rep.States))
+	sh.states, sh.unit = slices.Sorted(slices.Values(o.rep.States)), o.rep.Unit
 	hosts := s.HostState()
 	sh.off = len(sh.systems) > 0 && !slices.ContainsFunc(sh.systems, func(x system) bool { return hosts[x.path] != "Off" })
 	return sh, nil
@@ -300,20 +335,39 @@ func shapeOf(o *opened, req Request) (*shape, error) {
 func signalsOf(rs []generate.Resource, aliases profile.Aliases) []signal {
 	var out []signal
 	seen := map[string]bool{}
+	owners := map[string]string{}
+	for _, r := range rs {
+		owners[r.Path] = r.Controller
+	}
 	for _, q := range generate.Aliases(rs, aliases).Quantities {
 		if q.Kind != generate.Gauge && q.Kind != generate.Discrete || !number.MatchString(q.Value) || len(out) == maxSignals {
 			continue
 		}
-		name := strings.Trim(slug.ReplaceAllString(strings.ToLower(strings.TrimPrefix(q.ID(), "/redfish/v1/")), "-"), "-")
-		name = name[:min(len(name), 96)]
-		base := strings.TrimRight(name[:min(len(name), 90)], "-")
-		for n := 2; seen[name]; n++ {
-			name = base + "-" + strconv.Itoa(n)
+		id, ok := signalName(q.ID(), func(id string) bool { return seen[id] })
+		if !ok {
+			continue
 		}
-		seen[name] = true
-		out = append(out, signal{id: "chassis." + name, place: q.ID(), value: q.Value})
+		seen[id] = true
+		path, _, _ := strings.Cut(q.ID(), "#")
+		out = append(out, signal{id: id, place: q.ID(), value: q.Value, controller: owners[path]})
 	}
 	return out
+}
+
+// signalName is the id of the signal that holds the measure at place: a chassis signal named from the place's path and
+// pointer, numbered on from 2 past any id taken, and whether one is free. A pattern can take every number, so the
+// numbers tried are bounded.
+func signalName(place string, taken func(string) bool) (string, bool) {
+	name := strings.Trim(slug.ReplaceAllString(strings.ToLower(strings.TrimPrefix(place, "/redfish/v1/")), "-"), "-")
+	name = name[:min(len(name), 96)]
+	base := strings.TrimRight(name[:min(len(name), 90)], "-")
+	for n := 2; taken("chassis." + name); n++ {
+		if n > maxSignals+1 {
+			return "", false
+		}
+		name = base + "-" + strconv.Itoa(n)
+	}
+	return "chassis." + name, true
 }
 
 // textAt is the string a JSON body holds at pointer, and whether it holds one.
@@ -442,10 +496,70 @@ func (sh *shape) divergences() Map {
 	return Map{{"apiVersion", "tyto/v1"}, {"kind", "Divergences"}, {"entries", entries}}
 }
 
-func (sh *shape) stateList() List {
-	var out List
-	for _, st := range sh.states {
-		out = append(out, st)
+// entry is the capture's entry in its set, as a scaffold lists it and a proposal adds it: the conditions it shows, and the
+// defects it declares.
+func (sh *shape) entry(capture string) platform.Capture {
+	c := platform.Capture{Sanitized: capture, States: sh.states, Levels: sh.levels(), Defects: sh.defects, Unit: sh.unit}
+	if sh.off {
+		c.HostPower = platform.PowerOff
+	}
+	return c
+}
+
+// levels are the levels of the relays that answered, none where none did.
+func (sh *shape) levels() map[string]string {
+	var out map[string]string
+	for _, r := range sh.relays {
+		if r.dark {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[r.id] = r.level
+	}
+	return out
+}
+
+// entryMap is a set's entry as its file gives it.
+func entryMap(c platform.Capture) Map {
+	out := Map{{"sanitized", c.Sanitized}}
+	if c.Machine != "" {
+		out = Map{{"machine", c.Machine}}
+	}
+	if len(c.On) > 0 {
+		var on List
+		for _, sw := range c.On {
+			on = append(on, sw)
+		}
+		out = append(out, Member{"on", on})
+	}
+	if len(c.Defects) > 0 {
+		var ds List
+		for _, d := range c.Defects {
+			ds = append(ds, Map{{"path", d.Path}, {"breaks", string(d.Breaks)}})
+		}
+		out = append(out, Member{"defects", ds})
+	}
+	if c.HostPower != "" {
+		out = append(out, Member{"hostPower", string(c.HostPower)})
+	}
+	if len(c.States) > 0 {
+		var states List
+		for _, st := range c.States {
+			states = append(states, st)
+		}
+		out = append(out, Member{"states", states})
+	}
+	if len(c.Levels) > 0 {
+		var levels Map
+		for _, id := range slices.Sorted(maps.Keys(c.Levels)) {
+			levels = append(levels, Member{id, c.Levels[id]})
+		}
+		out = append(out, Member{"levels", levels})
+	}
+	if c.Unit != "" {
+		out = append(out, Member{"unit", c.Unit})
 	}
 	return out
 }
@@ -486,33 +600,13 @@ func (sh *shape) set(c setOf, capture string) Map {
 			}
 			out = append(out, Member{"key", Map{{"image", key}}})
 		}
-		held := Map{{"sanitized", capture}}
+		// The capture is the primary, which compare holds the tree to; the machine made of it is listed beside it, for
+		// scenarios to start.
+		held := List{entryMap(sh.entry(capture))}
 		if sh.machine != "" {
-			held = Map{{"machine", sh.machine}}
-		} else if len(sh.defects) > 0 {
-			var ds List
-			for _, d := range sh.defects {
-				ds = append(ds, Map{{"path", d.Path}, {"breaks", string(d.Breaks)}})
-			}
-			held = append(held, Member{"defects", ds})
+			held = append(held, entryMap(platform.Capture{Machine: sh.machine, States: sh.states, Levels: sh.levels()}))
 		}
-		// A machine's power is what its file says, so its entry is not tagged with one.
-		if sh.off && sh.machine == "" {
-			held = append(held, Member{"hostPower", "off"})
-		}
-		if len(sh.states) > 0 {
-			held = append(held, Member{"states", sh.stateList()})
-		}
-		var levels Map
-		for _, r := range sh.relays {
-			if !r.dark {
-				levels = append(levels, Member{r.id, r.level})
-			}
-		}
-		if len(levels) > 0 {
-			held = append(held, Member{"levels", levels})
-		}
-		out = append(out, Member{"captures", List{held}})
+		out = append(out, Member{"captures", held})
 	}
 	if rows := sh.rows(c.id); len(rows) > 0 {
 		out = append(out, Member{"stated", rows})
@@ -521,7 +615,8 @@ func (sh *shape) set(c setOf, capture string) Map {
 }
 
 // rows are the binding rows of controller id's set: the host's power, shown by every system the capture holds, and so
-// shared by every row but the first; the BMC's image; and the signals, which the BMC's set binds.
+// shared by every row but the first; the BMC's image; and the signals of the measures the controller answers, which its
+// own set binds, as it serves them.
 func (sh *shape) rows(id string) List {
 	var out List
 	for i, s := range sh.systems {
@@ -534,14 +629,13 @@ func (sh *shape) rows(id string) List {
 		}
 		out = append(out, row)
 	}
-	if id != "bmc" {
-		return out
-	}
-	if sh.firmware != nil {
+	if sh.firmware != nil && id == string(answerer.BMC) {
 		out = append(out, Map{{"at", sh.firmware.at}, {"source", "bmc.image.active"}})
 	}
 	for _, s := range sh.signals {
-		out = append(out, Map{{"at", s.place}, {"source", "q:" + s.id}})
+		if s.controller == id {
+			out = append(out, Map{{"at", s.place}, {"source", "q:" + s.id}})
+		}
 	}
 	return out
 }

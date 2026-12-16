@@ -3,8 +3,10 @@
 package testkit
 
 import (
+	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -39,4 +41,23 @@ func TestIsolatedStripsTytoVariables(t *testing.T) {
 	if want := []string{child + "=1", "TYTO_TEST_KEPT=y"}; !slices.Equal(got, want) {
 		t.Errorf("TYTO_ variables left %q, want %q", got, want)
 	}
+}
+
+func TestOpenFiles(t *testing.T) {
+	t.Run("a file is among them while it is open, and not once it is closed", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "held")
+		f, err := os.Create(path)
+		Must(t, err)
+		// The kernel names a file by its resolved path, and TMPDIR may lead through a link.
+		path, err = filepath.EvalSymlinks(path)
+		Must(t, err)
+		held := func() bool { return slices.Contains(slices.Collect(maps.Values(OpenFiles(t))), path) }
+		if !held() {
+			t.Errorf("%s is open and not among the open files", path)
+		}
+		Must(t, f.Close())
+		if held() {
+			t.Errorf("%s is closed and among the open files", path)
+		}
+	})
 }

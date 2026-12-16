@@ -12,6 +12,7 @@ var (
 	recordWrite       slot[func(seq int)]
 	recordListen      slot[func()]
 	recordRead        slot[func()]
+	recordTakeOn      slot[func()]
 	recordRoleRequest slot[func(path string, poll func() (bool, <-chan struct{}))]
 	recordRoleStart   slot[func()]
 	traceWrite        slot[func(file string, n int) (int, error)]
@@ -90,6 +91,17 @@ func OnRecordRead(f func()) { recordRead.set(f) }
 // RecordRead is what record calls once it has read a request.
 func RecordRead() {
 	if f := recordRead.get(); f != nil {
+		f()
+	}
+}
+
+// OnRecordTakeOn calls f in the goroutine that accepts a run's client connections each time it begins reading one;
+// f may block. nil undoes it.
+func OnRecordTakeOn(f func()) { recordTakeOn.set(f) }
+
+// RecordTakeOn is what record calls as it begins reading a client connection.
+func RecordTakeOn() {
+	if f := recordTakeOn.get(); f != nil {
 		f()
 	}
 }

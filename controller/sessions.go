@@ -72,7 +72,8 @@ type session struct {
 type table struct {
 	seed     []byte
 	accounts []*account
-	policy   policy
+	captured map[string]int // the captured policy values, by name
+	kept     func() []Kept  // the configuration store as it stands
 	nextID   int
 	unknown  secret // compared against when a login names no account, so a guess costs the same either way
 	rules    ruleSet
@@ -165,7 +166,7 @@ func newTable(ss Sessions, src Recorded, now func() time.Time) (*table, error) {
 			password: digested(a.Password), initial: digested(a.Password), enabled: true, configured: true})
 	}
 	t.nextID = len(ss.Accounts) + 1
-	t.policy = readPolicy(src)
+	t.captured = capturedPolicy(src)
 	return t, nil
 }
 
@@ -227,9 +228,15 @@ func CapturedTimeout(src Recorded) (time.Duration, bool) {
 	return time.Duration(n) * time.Second, true
 }
 
+// timeout is the idle timeout in force: the operator's, else one a write set, else the controller's own.
 func (t *table) timeout() time.Duration {
 	if t.override > 0 {
 		return t.override
+	}
+	if raw, ok := lookup(t.kept())(timeoutAt); ok {
+		if n, v := setTo(timeoutAt, raw); v == Passed {
+			return time.Duration(n) * time.Second
+		}
 	}
 	return t.rules.Timeout
 }
@@ -327,7 +334,7 @@ func (t *table) judge(a *account, right bool) bool {
 		a.failures = 0
 		return true
 	}
-	p := t.policy
+	p := t.policy()
 	if p.threshold <= 0 || p.duration <= 0 {
 		return false
 	}
@@ -526,7 +533,7 @@ func sessionBody(s *session, as profile.Named, collection string) []byte {
 // listing is the session collection listing members: the captured collection's own members in their order with
 // the list and its count in place, or the family's, named as collection, where the capture holds none to follow.
 // Neither's tag or next page is kept, since they named another list; tag, where given, is written in the captured
-// tag's place.
+// tag's place, or last where the listing holds none.
 func listing(captured, family []byte, collection string, members []string, tag []byte) []byte {
 	refs := make([]map[string]string, len(members))
 	for i, m := range members {
@@ -558,7 +565,7 @@ func listing(captured, family []byte, collection string, members []string, tag [
 		b.WriteByte(':')
 		b.Write(raw)
 	}
-	listed, counted := false, false
+	listed, counted, tagged := false, false, false
 	for _, p := range pairs {
 		switch p.key {
 		case "Members":
@@ -570,6 +577,7 @@ func listing(captured, family []byte, collection string, members []string, tag [
 		case "@odata.etag":
 			if tag != nil {
 				put(p.key, tag)
+				tagged = true
 			}
 		case linkName:
 		default:
@@ -581,6 +589,9 @@ func listing(captured, family []byte, collection string, members []string, tag [
 	}
 	if !counted {
 		put("Members@odata.count", []byte(count))
+	}
+	if tag != nil && !tagged {
+		put("@odata.etag", tag)
 	}
 	b.WriteByte('}')
 	return b.Bytes()

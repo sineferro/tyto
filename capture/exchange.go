@@ -10,6 +10,7 @@ import (
 	"compress/gzip"
 	"compress/zlib"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -193,6 +194,9 @@ func (s *state) do(ctx context.Context, c call) (reply, *stop) {
 	if errors.As(err, &refused) && refused.Kind == exit.Policy {
 		err = errRefused
 	}
+	if e, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		err = s.untrusted(e)
+	}
 	if dec != nil {
 		codingErr = cmp.Or(codingErr, dec.err)
 	}
@@ -245,7 +249,7 @@ func (s *state) do(ctx context.Context, c call) (reply, *stop) {
 	switch {
 	case err == errRefused:
 		st = stopped(capdir.StopPolicy)
-	case errors.Is(err, errPin):
+	case errors.Is(err, errPin), errors.Is(err, errUntrusted):
 		st = stopped(capdir.StopPin)
 	case err != nil && ctx.Err() != nil:
 		st = stopped(capdir.StopSignal)
@@ -396,6 +400,7 @@ var told = []struct {
 	words string
 	err   error
 }{{errRefused.Error(), errRefused}, {errEventStream.Error(), errEventStream}, {"pin", errPin},
+	{"untrusted", errUntrusted},
 	{"timeout", wire.ErrTimeout}, {errCoding.Error(), errCoding}, {errRedacted.Error(), errRedacted}}
 
 func bodyOver(maxBody int64) string { return fmt.Sprintf("body over %d bytes", maxBody) }
@@ -621,6 +626,21 @@ func contentCoding(headers []wire.Header) (string, bool) {
 		return "deflate", true
 	}
 	return "", false
+}
+
+// Decoded is body as a capture writes it from an answer with head, and the content coding it was decoded from: gzip or
+// deflate, decoded whole to no more than limit bytes. A body that is not so decoded, being of no bytes, of no coding or
+// of one a capture does not read, or not decoding whole within limit, is as it came, its coding none.
+func Decoded(head []wire.Header, body []byte, limit int64) (string, []byte) {
+	coding, ok := contentCoding(head)
+	if !ok || coding == "" || len(body) == 0 {
+		return "", body
+	}
+	plain, err := io.ReadAll(decodedOf(coding, bytes.NewReader(body), limit))
+	if err != nil {
+		return "", body
+	}
+	return coding, plain
 }
 
 // decoded is a body read decoded from its coding, as far as it decodes and to no more than a bound: at bytes that

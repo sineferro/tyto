@@ -792,10 +792,21 @@ func TestSimpleUpdateStalledServer(t *testing.T) {
 		}
 	}()
 	const fetches = 8
-	closed := make(chan struct{}, fetches)
+	// A fetch dials at most once; each dial says it began, and then whether it connected.
+	closed, began, left := make(chan struct{}, fetches), make(chan struct{}, fetches), make(chan bool, fetches)
 	cfg := fetching(t, new(atomic.Int32), func(u *controller.Update) { u.Fetch.Limit = 20 * time.Millisecond })()
+	var held1st atomic.Bool
+	held1st.Store(true)
 	dialing(cfg.Fetch, func(ctx context.Context, network, addr string) (net.Conn, error) {
+		began <- struct{}{}
+		// A dial held up until its fetch has ended, as a busy scheduler can hold one, connects nothing.
+		if held1st.CompareAndSwap(true, false) {
+			<-ctx.Done()
+			left <- false
+			return nil, ctx.Err()
+		}
 		c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		left <- err == nil
 		if err != nil {
 			return nil, err
 		}
@@ -807,11 +818,26 @@ func TestSimpleUpdateStalledServer(t *testing.T) {
 		wantFailedAt(t, "a server that never finishes the handshake", w.simple(simpleBody("https://"+ln.Addr().String()+"/fw.bin",
 			"HTTPS")))
 	}
-	for i := range fetches {
+	// A dial that begins once its fetch has ended finds its context ended, and connects nothing.
+	opened := 0
+	for range len(began) {
+		select {
+		case ok := <-left:
+			if ok {
+				opened++
+			}
+		case <-time.After(failsafe):
+			t.Fatal("a dial to a server that never finished the handshake went on after its fetch")
+		}
+	}
+	if opened == 0 {
+		t.Fatal("no fetch connected to the server that never finished the handshake")
+	}
+	for i := range opened {
 		select {
 		case <-closed:
 		case <-time.After(failsafe):
-			t.Fatalf("%d of %d connections to a server that never finished the handshake were left open", fetches-i, fetches)
+			t.Fatalf("%d of %d connections to a server that never finished the handshake were left open", opened-i, opened)
 		}
 	}
 	// A dial the fetch began is ended with it, though net/http lets one outlive the request that asked for it.

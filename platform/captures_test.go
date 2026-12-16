@@ -107,7 +107,8 @@ func FuzzCaptures(f *testing.F) {
 		"[{machine: bmc-1, defects: [" + dupDefect + ", " + badDefect + "]}]", "[{sanitized: cap, defects: [{path: /x}]}]",
 		"[{sanitized: cap, defects: [" + dupDefect + ", " + dupDefect + "]}]", "[{sanitized: ../x}]",
 		"[{sanitized: cap, defects: 1}]", "[{sanitized: cap, levels: {rly: REL-1.0}}]",
-		"[{machine: bmc-1}, {sanitized: cap}]", "[{machine: bmc-1}, {machine: bmc-1}]",
+		"[{sanitized: cap, levels: {rly: REL-2.0}}]", "[{machine: bmc-1}, {sanitized: cap}]",
+		"[{machine: bmc-1}, {machine: bmc-1}]",
 		"[{machine: bmc-1, on: [sw1]}, {machine: bmc-1, on: [sw1, sw1]}]", "[{sanitized: a}, {sanitized: a, unit: u1}]",
 		"[{machine: bmc-1}, {sanitized: cap, hostPower: off}]", "[{machine: bmc-1}, {sanitized: cap, hostPower: on}]",
 		"[{machine: bmc-1, hostPower: off}]", "[{sanitized: cap, unit: u1}, {sanitized: cap2, unit: u1}]",
@@ -121,7 +122,7 @@ func FuzzCaptures(f *testing.F) {
 		if err != nil {
 			if !words.MatchString(strings.TrimPrefix(err.Error(), "platform: set bmc/STD-1.0.1 ")) &&
 				!errors.Is(err, platform.ErrMalformed) && !errors.Is(err, platform.ErrTooLarge) &&
-				!errors.Is(err, platform.ErrReference) {
+				!errors.Is(err, platform.ErrReference) && !errors.Is(err, platform.ErrKey) {
 				t.Fatalf("refused as %v", err)
 			}
 			return
@@ -165,6 +166,28 @@ func TestCapturesDiffer(t *testing.T) {
 		{"the same machine twice", "[{machine: bmc-1}, {machine: bmc-1, levels: {rly: REL-1.0}}]", platform.ErrMalformed},
 		{"the same switches in another order", "[{machine: bmc-1, on: [sw1, sw2]}, {machine: bmc-1, on: [sw2, sw1], " +
 			"levels: {rly: REL-1.0}}]", platform.ErrMalformed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p, err := platform.Load(tree(edit(bmcSet, machineRef, "captures: "+c.list)), b1)
+			if !errors.Is(err, c.want) || (c.want == nil) != (p != nil) {
+				t.Fatalf("Load = %v, %v; want %v", p, err, c.want)
+			}
+		})
+	}
+}
+
+// No two captures of a set show the same conditions, but for a machine beside a sanitized capture: the machine is the
+// capture as scenarios start it, so it shows the conditions the capture does.
+func TestCapturesConditions(t *testing.T) {
+	for _, c := range []struct {
+		name, list string
+		want       error
+	}{
+		{"two sanitized captures", "[{sanitized: a}, {sanitized: b}]", platform.ErrMalformed},
+		{"two machines", "[{machine: bmc-1}, {machine: bmc-2}]", platform.ErrMalformed},
+		{"two sanitized captures of other units", "[{sanitized: a, unit: u1}, {sanitized: b, unit: u2}]", nil},
+		{"a sanitized capture, then a machine", "[{sanitized: cap}, {machine: bmc-1}]", nil},
+		{"a machine, then a sanitized capture", "[{machine: bmc-1}, {sanitized: cap}]", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p, err := platform.Load(tree(edit(bmcSet, machineRef, "captures: "+c.list)), b1)

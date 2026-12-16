@@ -237,3 +237,16 @@ func operatedBatches(t *testing.T, n *node.Node, act, body string) []machine.Bat
 	b, _, _ := n.Machine().Events(seq)
 	return b
 }
+
+// takes tells on the channel it gives each push d answers with a 2xx, once the node has read the answer: an event in flight
+// when the node moves is sent again, so a test that moves once a destination has an event waits for this first.
+func takes(t *testing.T, d *sink) <-chan struct{} {
+	t.Helper()
+	ch := make(chan struct{}, 64)
+	t.Cleanup(controller.OnPosted(d.URL, func(_ context.Context, took bool) {
+		if took {
+			ch <- struct{}{}
+		}
+	}))
+	return ch
+}

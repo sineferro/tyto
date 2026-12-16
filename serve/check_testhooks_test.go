@@ -6,6 +6,7 @@ package serve
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -35,6 +36,28 @@ func TestCheckRoostInternalError(t *testing.T) {
 		var e *exit.Error
 		if !refusedAs(err, admission.KindModel) || errors.As(err, &e) || strings.Contains(err.Error(), canary) {
 			t.Errorf("CheckRoost = %v, want the machine refused as the model, quoting nothing", err)
+		}
+	})
+}
+
+// Rows over the bound on stated rows together are refused naming the bound, and no row.
+func TestCheckRoostRowsOver(t *testing.T) {
+	t.Run("T-ROOST-118", func(t *testing.T) {
+		hooks.OnStatedRows(64)
+		defer hooks.OnStatedRows(0)
+		const power = `  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}` + "\n"
+		rows := power
+		for i := range 64 {
+			rows += fmt.Sprintf(`  - {at: "/redfish/v1/Systems/1#/P%d", source: "q:p%d"}`+"\n", i, i)
+		}
+		dir := holding(t, "stage")
+		if err := machines.Replace(setOf("stage"), "stated:\n"+power, "stated:\n"+rows)(dir); err != nil {
+			t.Fatal(err)
+		}
+		const want = "platforms/stage/bundles/b1.yaml with the capture stagecap is refused: the platform cannot model " +
+			"the capture: the stated rows are more than the bound"
+		if _, err := CheckRoost(dir); !refusedAs(err, admission.KindModel) || err.Error() != want {
+			t.Errorf("CheckRoost = %v, want %q", err, want)
 		}
 	})
 }

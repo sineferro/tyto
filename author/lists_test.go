@@ -126,22 +126,22 @@ func TestListedFairly(t *testing.T) {
 		}
 		return n
 	}
-	if none, _ := listed(nil, 5); none == nil {
+	if none, _ := rationed(nil, 5); none == nil {
 		t.Error("no gaps are listed as nil, which JSON writes as null")
 	}
 	for _, c := range []struct {
 		most int
 		want map[string]int
 	}{
-		{5, map[string]int{ETagForm: 1, Quantity: 2, State: 1, Untagged: 1}},
-		{3, map[string]int{ETagForm: 1, Quantity: 1, State: 1}},
-		{8, map[string]int{ETagForm: 1, Quantity: 5, State: 1, Untagged: 1}},
+		{5, map[string]int{ETagForm: 1, Quantity: 5, State: 1, Untagged: 1}},
+		{3, map[string]int{ETagForm: 1, Quantity: 3, State: 1, Untagged: 1}},
+		{1, map[string]int{ETagForm: 1, Quantity: 1, State: 1, Untagged: 1}},
 	} {
-		got, more := listed(slices.Clone(gaps), c.most)
+		got, more := rationed(slices.Clone(gaps), c.most)
 		if !maps.Equal(classes(got), c.want) || more != len(gaps)-len(got) || !slices.IsSortedFunc(got, compareGaps) {
 			t.Errorf("listed of %d = %v, %d more, want the classes %v in order and the rest counted", c.most, got, more, c.want)
 		}
-		if i := slices.IndexFunc(got, func(g Gap) bool { return g.Class == Quantity }); c.most < 8 && got[i].Pointer != "/q0" {
+		if i := slices.IndexFunc(got, func(g Gap) bool { return g.Class == Quantity }); got[i].Pointer != "/q0" {
 			t.Errorf("listed of %d keeps %v of a class, want its first", c.most, got[i])
 		}
 	}

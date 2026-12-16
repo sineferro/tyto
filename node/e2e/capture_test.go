@@ -81,8 +81,8 @@ func TestCapturedNodeSanitizes(t *testing.T) {
 			testkit.Must(t, os.WriteFile(key, []byte("tyto-sanitize-test-key-32-bytes!"), 0o600))
 			settings := filepath.Join(t.TempDir(), "settings.yaml")
 			testkit.Must(t, os.WriteFile(settings, []byte("interval: 0s\npass2-delay: 0s\n"), 0o600))
-			if code, stderr := captureOf(t, "--target", "https://"+r.n.RedfishAddr().String(), "--label", "node", "--roost", dir,
-				"--key", key, "--config", settings); code != 0 {
+			if code, stderr := captureOf(t, "--target", "https://"+r.n.RedfishAddr().String(), "--insecure", "--label", "node",
+				"--roost", dir, "--key", key, "--config", settings); code != 0 {
 				t.Fatalf("the capture exited %d, want 0 (stderr %q)", code, stderr)
 			}
 			raws, err := os.ReadDir(filepath.Join(dir, "captures", "raw"))

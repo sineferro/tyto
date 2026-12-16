@@ -100,7 +100,7 @@ func (r *runner) capture(s *settings, o *options) error {
 	}
 	if in.form == formCapture && !r.held {
 		// A capture run holds its directory exclusively, so a shared lock fails while one runs.
-		lock, err := atrest.Lock(in.resolved, false)
+		lock, err := atrest.Lock(r.clk, in.resolved, false)
 		if err != nil {
 			return exit.Usagef("the input is not usable or a capture holds it")
 		}

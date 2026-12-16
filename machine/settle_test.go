@@ -114,6 +114,26 @@ func TestStart(t *testing.T) {
 				}
 			}
 		})
+		t.Run("a host captured off whose boot progress still reads running starts off, its progress as captured",
+			func(t *testing.T) {
+				// A BMC leaves the last boot's progress in place when the host goes off.
+				cfg := settleCfg()
+				cfg.State[hostPower] = valid(machine.PowerOff)
+				cfg.State[hostBoot] = valid("OSRunning")
+				got, _, err := machine.Start(cfg, "host")
+				if err != nil || got[hostPower].Text != machine.PowerOff || got[hostBoot].Text != "OSRunning" {
+					t.Errorf("Start = %v, %v; want the host off and its progress as captured", got, err)
+				}
+			})
+		t.Run("a host captured off keeps only its boot progress: a part captured off that settles on is refused",
+			func(t *testing.T) {
+				cfg := settleCfg()
+				cfg.State[hostPower] = valid(machine.PowerOff)
+				cfg.State[machine.Region("fan1", machine.PowerRegion)] = valid(machine.PowerOff)
+				if _, _, err := machine.Start(cfg, "host"); !errors.Is(err, machine.ErrMidBoot) {
+					t.Errorf("Start = %v, want the fan captured off refused", err)
+				}
+			})
 		t.Run("a region captured at another value than the machine settles at is refused", func(t *testing.T) {
 			cfg := settleCfg()
 			cfg.State[hostPower] = valid(machine.PowerOn)

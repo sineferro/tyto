@@ -659,29 +659,32 @@ func TestDarkOwnImage(t *testing.T) {
 }
 
 func TestRebooted(t *testing.T) {
-	t.Run("each reboot ends by calling what the controller was told, whether or not its image is dark", func(t *testing.T) {
-		for _, dark := range []bool{false, true} {
-			rebooted := 0
-			count := controller.WithRebooted(func() { rebooted++ })
-			w := updateRig(t, families[0], updated(), controller.WithImage("bmc1"), count)
-			t.Cleanup(w.m.Stop)
-			if dark {
-				w.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}},
-					machine.Change{Key: machine.Faulted("bmc1", machine.FaultDark), Value: ok("")})
+	t.Run("each reboot ends by calling what the controller was told, with its act, whether or not its image is dark",
+		func(t *testing.T) {
+			for _, dark := range []bool{false, true} {
+				var acts []string
+				count := controller.WithRebooted(func(by string) { acts = append(acts, by) })
+				w := updateRig(t, families[0], updated(), controller.WithImage("bmc1"), count)
+				t.Cleanup(w.m.Stop)
+				if dark {
+					w.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}},
+						machine.Change{Key: machine.Faulted("bmc1", machine.FaultDark), Value: ok("")})
+				}
+				if len(acts) != 0 {
+					t.Errorf("dark %v: told of reboots %v before any", dark, acts)
+				}
+				w.sim.Reset()
+				w.sim.FactoryDefault()
+				w.sim.Recover()
+				w.sim.Hold()(true)
+				want := []string{controller.ByControllerReset, controller.ByControllerReset, controller.ByRecovery,
+					controller.ByAC}
+				if !slices.Equal(acts, want) {
+					t.Errorf("dark %v: told of reboots by %v after a reset, a factory default, a recovery and a release "+
+						"with AC, want %v", dark, acts, want)
+				}
 			}
-			if rebooted != 0 {
-				t.Errorf("dark %v: told of %d reboots before any", dark, rebooted)
-			}
-			w.sim.Reset()
-			if rebooted != 1 {
-				t.Errorf("dark %v: told of %d reboots after a reset, want 1", dark, rebooted)
-			}
-			w.sim.FactoryDefault()
-			if rebooted != 2 {
-				t.Errorf("dark %v: told of %d reboots after a factory default, want 2", dark, rebooted)
-			}
-		}
-	})
+		})
 }
 
 func TestUpdateLock(t *testing.T) {

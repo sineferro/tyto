@@ -335,11 +335,12 @@ type reader struct {
 	asked    map[string]string // by path?query
 	relayed  map[string]bool
 	notReady map[string]string
+	codings  map[string]string // the coding each body came in, by path
 }
 
 func (r reader) Resource(path string) (controller.Resource, bool) {
 	b, ok := r.bodies[path]
-	return controller.Resource{Status: 200, Body: []byte(b), Header: hdr("ETag", capturedTag)}, ok
+	return controller.Resource{Status: 200, Body: []byte(b), Header: hdr("ETag", capturedTag), Coding: r.codings[path]}, ok
 }
 
 func (r reader) NotReady(path string) ([]byte, bool) {

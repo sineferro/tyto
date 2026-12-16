@@ -44,7 +44,8 @@ func gitRoost(t *testing.T) string {
 // sanitizingArgs is a command line for a quick run that sanitizes: cliArgs without --raw, which invoked adds.
 func sanitizingArgs(t *testing.T, target string, extra ...string) []string {
 	t.Helper()
-	return fileArgs(t, append([]string{"--target", target, "--label", "plat", "--pass2-delay", "0s"}, extra...), true)
+	return fileArgs(t, append([]string{"--target", target, "--insecure", "--label", "plat", "--pass2-delay", "0s"}, extra...),
+		true)
 }
 
 // asDefault is tyto capture on exactly args, with no --raw, cancelled with ctx.

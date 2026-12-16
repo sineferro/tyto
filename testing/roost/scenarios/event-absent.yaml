@@ -1,0 +1,24 @@
+# A part pulled off the bus shows absent and is logged as removed; a reseat brings it back, and the log takes the
+# entry that clears the removal after it.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [event-log]
+roles: [accelerator, events]
+steps:
+  - {request: {login: admin, method: GET, path: "{events}", expect: {at: {/Members@odata.count: 1}}}}
+  - operator: {act: machine-remove, body: {component: accel1}}
+  - operator: {act: clock-advance, body: {by: 10s}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{accelerator}", expect: {at: {/Status/State: Absent}}}
+        - {method: GET, path: "{events}", expect: {at: {/Members@odata.count: 2, /Members/1/@odata.id: "{events}/2"}}}
+        - {method: GET, path: "{events}/2", expect: {at: {/Severity: Critical, /Message: Accelerator removed}}}
+  - operator: {act: machine-reseat, body: {component: accel1}}
+  - operator: {act: clock-advance, body: {by: 10s}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{accelerator}", expect: {at: {/Status/State: Enabled}}}
+        - {method: GET, path: "{events}", expect: {at: {/Members@odata.count: 3, /Members/2/@odata.id: "{events}/3"}}}
+        - {method: GET, path: "{events}/3", expect: {at: {/Severity: OK, /Message: Accelerator reseated}}}

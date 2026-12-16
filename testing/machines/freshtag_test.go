@@ -44,7 +44,7 @@ func TestFreshTagsKeepTheirController(t *testing.T) {
 					continue
 				}
 				fresh := append([]answerer.Header(nil), r.Headers...)
-				fresh[at].Value = form.Tag(fresh[at].Value, r.Body, []byte(`{"Written":true}`))
+				fresh[at].Value = form.Tag(nil, "", fresh[at].Value, r.Body, []byte(`{"Written":true}`))
 				if got := answerer.Answering(fp, fresh); got != id {
 					t.Errorf("%s: a fresh tag %s in the form %+v is told as %q, want %q", r.Path, fresh[at].Value, form,
 						got, id)

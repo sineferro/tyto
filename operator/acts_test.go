@@ -36,6 +36,20 @@ func (a *acting) backend() operator.Backend {
 			a.calls = append(a.calls, id+" "+string(c))
 			return nil
 		},
+		Log: func(id, log, entry string) error {
+			if id != "bmc" || log != "sel" {
+				return errRefused
+			}
+			a.calls = append(a.calls, id+" log "+log+" "+entry)
+			return nil
+		},
+		ApplyFails: func(id, message string) error {
+			if id != "bmc" || message != "A.1.Failed" {
+				return errRefused
+			}
+			a.calls = append(a.calls, id+" apply-fails "+message)
+			return nil
+		},
 		Snapshot: func() ([]byte, error) { return []byte(`{"format":1}`), nil },
 		Level: func(bundle string) error {
 			switch bundle {
@@ -86,6 +100,12 @@ func TestMachineActs(t *testing.T) {
 			machine.Condition{Component: "gpu3", Health: machine.HealthCritical}},
 		{"/admin/v1/machine/condition", `{"component":"gpu3","health":"ok"}`,
 			machine.Condition{Component: "gpu3", Health: machine.HealthOK}},
+		{"/admin/v1/machine/host-fault", `{"computer":"host","fault":"post-hang","state":"MemoryInit"}`,
+			machine.Fault{Target: "host", Name: machine.FaultPostHang, Arg: "MemoryInit"}},
+		{"/admin/v1/machine/host-fault", `{"computer":"host","fault":"no-bootable-device"}`,
+			machine.Fault{Target: "host", Name: machine.FaultNoBoot}},
+		{"/admin/v1/machine/host-clear", `{"computer":"host","fault":"override-ignored-once"}`,
+			machine.Fault{Target: "host", Name: machine.FaultIgnoreOverride, Clear: true}},
 	}
 	t.Run("each physical act is the machine act its body names, answered 204 when applied", func(t *testing.T) {
 		for _, c := range cases {
@@ -133,6 +153,9 @@ func TestMachineActs(t *testing.T) {
 			{"/admin/v1/machine/link", `{"component":"gpu3","width":"8"}`},
 			{"/admin/v1/machine/condition", `{"component":"gpu3","health":"Critical"}`},
 			{"/admin/v1/machine/condition", `{"component":"gpu3"}`},
+			{"/admin/v1/machine/host-fault", `{"computer":"host","fault":"absent"}`},
+			{"/admin/v1/machine/host-fault", `{"computer":"host"}`},
+			{"/admin/v1/machine/host-clear", `{"computer":"host","fault":"settings-unconsumed","state":"x"}`},
 			{"/admin/v1/machine/reseat", `{"component":"` + strings.Repeat("g", 5<<10) + `"}`},
 		} {
 			a := &acting{outcome: machine.Applied}
@@ -165,13 +188,15 @@ func TestControllerCalls(t *testing.T) {
 			{"/admin/v1/controller/unlock", `{"controller":"bmc"}`},
 			{"/admin/v1/controller/reports", `{"controller":"satellite","refresh":"stopped"}`},
 			{"/admin/v1/controller/reports", `{"controller":"satellite","refresh":"running"}`},
+			{"/admin/v1/controller/log", `{"controller":"bmc","log":"sel","entry":"note"}`},
+			{"/admin/v1/controller/apply-fails", `{"controller":"bmc","message":"A.1.Failed"}`},
 		} {
 			if w := send(h, "POST", c.path, c.body); w.Code != 204 {
 				t.Errorf("POST %s = %d, want 204", c.path, w.Code)
 			}
 		}
 		want := []string{"satellite reset", "bmc factory-default", "bmc lockdown", "bmc unlock", "satellite reports-stop",
-			"satellite reports-run"}
+			"satellite reports-run", "bmc log sel note", "bmc apply-fails A.1.Failed"}
 		if !reflect.DeepEqual(a.calls, want) {
 			t.Errorf("calls %v, want %v", a.calls, want)
 		}
@@ -189,11 +214,33 @@ func TestControllerCalls(t *testing.T) {
 				t.Errorf("POST reports %s = %d, want 400", body, w.Code)
 			}
 		}
+		for _, body := range logRefused {
+			if w := send(h, "POST", "/admin/v1/controller/log", body); w.Code != 400 {
+				t.Errorf("POST log %s = %d, want 400", body, w.Code)
+			}
+		}
+		for _, body := range applyFailsRefused {
+			if w := send(h, "POST", "/admin/v1/controller/apply-fails", body); w.Code != 400 {
+				t.Errorf("POST apply-fails %s = %d, want 400", body, w.Code)
+			}
+		}
 		if len(a.calls) != 0 {
 			t.Errorf("calls %v, want none", a.calls)
 		}
 	})
 }
+
+// applyFailsRefused are bodies the failed apply act refuses: a message the set does not state, or a field missing,
+// empty, past its bound or not its own.
+var applyFailsRefused = []string{`{"controller":"bmc","message":"B.1"}`, `{"controller":"bmc"}`,
+	`{"controller":"bmc","message":""}`, `{"controller":"bmc","message":"` + strings.Repeat("A", 129) + `"}`,
+	`{"controller":"bmc","message":"A.1.Failed","settings":"kept"}`, `{"message":"A.1.Failed"}`}
+
+// logRefused are bodies the log act refuses: one a log the controller does not grow, or with a field missing, empty or
+// not its own.
+var logRefused = []string{`{"controller":"bmc","log":"other","entry":"note"}`, `{"controller":"bmc","log":"sel"}`,
+	`{"controller":"bmc","log":"sel","entry":""}`, `{"controller":"bmc","log":"sel","entry":"note","at":1}`,
+	`{"log":"sel","entry":"note"}`}
 
 // reportsRefused are bodies the reports call refuses: a refresh it does not know, none, or one not a string.
 var reportsRefused = []string{`{"controller":"bmc","refresh":"paused"}`, `{"controller":"bmc"}`,

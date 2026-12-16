@@ -4,6 +4,7 @@ package e2e_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -76,4 +77,35 @@ func serveAs(tb testing.TB, dir, tree string) (redfish string, status map[string
 		tb.Fatal(err)
 	}
 	return redfish, status
+}
+
+// serveExit runs tyto serve on the platform tree of the roost at dir, through the command line, and returns its exit
+// code and what it said once it stops; a node that starts instead fails the test.
+func serveExit(tb testing.TB, dir, tree string) (int, string) {
+	tb.Helper()
+	accounts := filepath.Join(tb.TempDir(), "accounts")
+	if err := os.WriteFile(accounts, []byte("admin:admin-pw-1:Administrator\n"), 0o600); err != nil {
+		tb.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out, in := io.Pipe()
+	code := make(chan int, 1)
+	var said bytes.Buffer
+	go func() {
+		code <- command.Run(ctx, []string{"serve", "--roost", dir, "--platform", tree, "--addr", "127.0.0.1:0",
+			"--admin-addr", "127.0.0.1:0", "--accounts", accounts},
+			[]string{"TYTO_ADMIN_TOKEN=0123456789abcdef0123"}, strings.NewReader(""), in, &said)
+		in.Close()
+	}()
+	for sc := bufio.NewScanner(out); sc.Scan(); {
+		if strings.HasPrefix(sc.Text(), "admin ") {
+			cancel()
+			io.Copy(io.Discard, out)
+			<-code
+			tb.Fatal("tyto serve started")
+		}
+	}
+	c := <-code
+	return c, said.String()
 }

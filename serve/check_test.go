@@ -9,9 +9,11 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/machines"
 )
@@ -64,6 +66,23 @@ func TestDescribe(t *testing.T) {
 				", at requests.jsonl line 3"},
 		"a platform's sentinel": {admission.Refuse(admission.KindPlatform, fmt.Errorf("%s: %w", canary, platform.ErrReference)),
 			"m.yaml is refused: the platform tree does not load: " + platform.ErrReference.Error()},
+		"a row of a set, not the step of the model": {admission.Refuse(admission.KindModel, &node.Unmodelled{Step: "the step",
+			Err: &generate.StatedError{Set: "bmc/L1", Row: 3, Err: fmt.Errorf("%s %w", canary, generate.ErrWord)}}),
+			"m.yaml is refused: " + model + ": row 3 of controllers/bmc/L1.yaml " + generate.ErrWord.Error()},
+		"a row of no index": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w", canary, generate.ErrQuantity)),
+			"m.yaml is refused: " + model + ": a row " + generate.ErrQuantity.Error()},
+		"rows over a bound together": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w", canary, generate.ErrTooLarge)),
+			"m.yaml is refused: " + model + ": the stated rows are over a bound they are read within"},
+		"rows over the bound on tries": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w %w", canary,
+			generate.ErrManyTries, generate.ErrTooLarge)), "m.yaml is refused: " + model + ": " + generate.ErrManyTries.Error()},
+		"rows over the bound on places": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w %w", canary,
+			generate.ErrManyPlaces, generate.ErrTooLarge)),
+			"m.yaml is refused: " + model + ": " + generate.ErrManyPlaces.Error()},
+		"the step of the model where its cause is no sentinel": {admission.Refuse(admission.KindModel,
+			&node.Unmodelled{Step: "the step", Err: errors.New(canary)}), "m.yaml is refused: " + model + ": the step"},
+		"a sentinel, not the step of the model": {admission.Refuse(admission.KindModel,
+			&node.Unmodelled{Step: "the step", Err: machine.ErrStandby}),
+			"m.yaml is refused: " + model + ": " + machine.ErrStandby.Error()},
 	} {
 		if got := describe(c.ref, "m.yaml"); got != c.want || strings.Contains(got, canary) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)

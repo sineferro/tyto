@@ -17,6 +17,10 @@
 // where a power change or a reset reaches the part it writes, as the machine's chart states. A reset of the controller
 // loses its Tasks and abandons the updates still verifying, and reaches the parts it flashes as any reset does.
 //
+// An operator's stall holds an update in the phase it names, the phase's effect on the machine held back with it, so
+// that a test can meet a BMC whose update hangs. A clear runs the held phase whole from then; a reset of the controller
+// or a crash abandons an update held before its activate, and ends a stall in activate, whose update goes on.
+//
 // Where the platform states firmware steps, an update that sets versions is judged against them at acceptance, after
 // the image's own rules, on what the machine would hold once everything staged is active, the slots it writes and the
 // images pending or applying included. It is judged from the one bundle the active slots match, else from the node's. A

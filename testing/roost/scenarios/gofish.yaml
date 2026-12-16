@@ -6,6 +6,7 @@ machines:
   pair: {start: {bundle: b1}}
   uplevels: {start: {bundle: b1}}
   stepped: {start: {bundle: b1}}
+  integrity: {start: {bundle: b1}}
 steps:
   - {client: {name: gofish, auth: basic, args: [get, "{root}"], expect: {exit: 0, captured: {json: "{root}"}}}}
   - {client: {name: gofish, auth: basic, args: [get, /redfish/v1/Systems], expect: {exit: 0, captured: {json: /redfish/v1/Systems}}}}

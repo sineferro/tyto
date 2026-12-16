@@ -92,7 +92,7 @@ func CrawlRun(t *testing.T, addr string, auth capture.Auth, probes bool) *capdir
 	out, err := atrest.Open("", filepath.Join(t.TempDir(), "recrawl"), "replay", Epoch)
 	testkit.Must(t, err)
 	run := &capture.Run{
-		Target: &url.URL{Scheme: "https", Host: addr}, Auth: auth, Probes: probes,
+		Target: &url.URL{Scheme: "https", Host: addr}, Auth: auth, Probes: probes, Insecure: true,
 		Limits: capture.Limits{Timeout: time.Minute, ErrorRun: 1 << 20, MaxRequests: 1 << 16, MaxRuntime: time.Hour,
 			ReloginWindow: time.Minute, MaxBody: 64 << 20, LogPages: 4, LogEntries: 1 << 10, MaxMembers: 1 << 12,
 			MaxLinks: 1 << 20, MaxLinkBytes: 256 << 20, HealthFails: 3, MaxUnhealthy: time.Hour, ProbeTimeout: time.Minute},

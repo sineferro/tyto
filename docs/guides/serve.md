@@ -79,6 +79,11 @@ A modelled node serves the same Redfish surface, with the machine's state bound 
 the system off sees it go off, after the delay the model gives. The operator API gains the machine's acts, the
 controllers' resets and lockdown, and snapshot and restore. A model is not served with `--replay-writes=pin`.
 
+What a client may change beyond the machine's power and boot is what the tree's sets switch on
+([capabilities.md](../reference/capabilities.md)): firmware updates, staged BIOS settings, writes that do machine acts,
+event subscriptions and the event stream, a replaced certificate and attested parts. A client may also write the account
+policy and the session timeout ([operator.md](operator.md#accounts-and-sessions)).
+
 ## Serve a scenario's start
 
 A scenario names where its machine starts. `--scenario` serves a node there, so a tool under test meets the level a
@@ -110,7 +115,8 @@ which firmware level every controller runs.
 
 ```
 $ ls testing/roost/platforms
-boot  desync  enumerated  levels  media  pair  refuse  relay  stage  stepped  stored  surface  update  uplevels
+boot  counted  desync  enumerated  integrity  levels  media  pair  refuse  relay  riser  riser-default  stage  stepped
+stored  surface  update  uplevels
 ```
 
 - A tree with one bundle needs no more than `--platform`.
@@ -132,6 +138,12 @@ To serve several nodes in one process, give `--count N`. Node `i` takes the port
 `i-1`, and serves its own identity, drawn from the capture's under `--deployment-id` and its number. `--inventory` writes
 a JSON record for each node, at mode 0600: its address, first Administrator and password, and the serials, UUIDs and
 MACs it serves.
+
+`--test-ca` has a node whose tree attests parts re-sign them under a test certificate authority, whose root is drawn
+from `--deployment-id`, so that every node of a deployment shares it. A client that trusts the root, which the operator
+API gives at `attestation/root`, can verify each part's chain and signed measurements
+([operator.md](operator.md#attestation)). Anyone who knows the deployment's id can draw its keys: trust the root only in
+a test.
 
 ## Read the run's validity
 

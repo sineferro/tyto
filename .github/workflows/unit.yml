@@ -1,6 +1,6 @@
 name: unit tests
-# The full test run, tagged and untagged, and the gate cases judged from it: on every push to main, and by hand before a
-# branch merges.
+# The full test run, tagged and untagged, and the gate cases judged from it: on every push to main, by hand, and on every
+# pull request, through full.yml.
 on:
   push:
     branches: [main]
@@ -37,9 +37,10 @@ jobs:
           make gate GATES='testing/gates/tools.txt testing/gates/replay.txt testing/gates/model.txt
           testing/gates/telemetry.txt testing/gates/proxy.txt'
           FROM=timings/test-hooks.json
-      # Every test's events, kept so that test times can be studied across runs; kept when the run fails too.
+      # Every test's events, kept so that test times can be studied across runs: kept when the run fails too, but not
+      # from a pull request.
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         with:
           name: test-timings
           path: timings/

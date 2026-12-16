@@ -17,7 +17,7 @@ Examples below use placeholders: `<roost>`, `<label>`, `<capture>` (the director
    ```
    tyto roost init <roost>            # once
    TYTO_USER=<user> TYTO_PASSWORD=<password> \
-       tyto capture --target https://<bmc> --label <label> --roost <roost> --key <keyfile>
+       tyto capture --target https://<bmc> --tls-fingerprint <sha256> --label <label> --roost <roost> --key <keyfile>
    ```
 
    Use the same key for every capture of a site, so pseudonyms stay stable across captures.
@@ -36,6 +36,8 @@ Examples below use placeholders: `<roost>`, `<label>`, `<capture>` (the director
      and level a set, one file `controllers/<controller>/<level>.yaml` holding its key (where its family reads one)
      and the capture reference, its `capabilities` and its `stated` rows;
    - the machine, `machines/<name>.yaml`, naming the family and platform.
+   Then let `tyto roost gaps --roost <roost> --propose` print the mechanical rest: put each fragment where its
+   comments say, settle each `# judgement:`, and take each `# needs capability:` to step 7.
 4. **Check the roost** after each file: `tyto roost check <roost>`. Exit 4 names the file and the refusal.
 5. **Serve it** and read its status. With `--platform` alone the tree serves its own capture reference; on the test
    roost, from a tyto checkout:

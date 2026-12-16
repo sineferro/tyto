@@ -5,6 +5,7 @@ package machine
 import (
 	"encoding/json"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -27,19 +28,38 @@ func (tx *txn) quiet(computer string) {
 	tx.sched = slices.DeleteFunc(tx.sched, func(p pending) bool { return p.Target == computer && p.Event != evApplyDone })
 }
 
-// post starts a computer's POST at at: the settings staged for it apply, and its boot progress takes the first
-// state.
+// post starts a computer's POST at at: the settings staged for it apply, unless a fault leaves them unconsumed, and
+// its boot progress takes the first state.
 func (m *Core) post(tx *txn, at time.Time, computer string) {
 	if len(m.hosts[computer].Post) == 0 {
 		return
 	}
-	for _, k := range tx.keys(StagedKey, computer) {
-		v, _ := tx.get(k)
-		apply(tx, computer, k.Name(), v.Text)
-		tx.drop(k)
+	_, unconsumed := tx.get(Faulted(computer, FaultUnconsumed))
+	if staged := tx.keys(StagedKey, computer); !unconsumed && len(staged) > 0 {
+		if armed, failing := tx.get(Faulted(computer, FaultApplyFails)); failing {
+			tx.drop(Faulted(computer, FaultApplyFails))
+			tx.put(Region(computer, ApplyFailed), armed.Text)
+			for _, k := range staged {
+				if m.hosts[computer].FailureEmpties {
+					tx.drop(k)
+				}
+			}
+		} else {
+			for _, k := range staged {
+				v, _ := tx.get(k)
+				apply(tx, computer, k.Name(), v.Text)
+				tx.drop(k)
+			}
+			if _, failed := tx.get(Region(computer, ApplyFailed)); failed {
+				tx.drop(Region(computer, ApplyFailed))
+			}
+		}
 	}
 	m.enter(tx, at, computer, 0)
 }
+
+// messageID is the form of a message's id.
+var messageID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._]{0,127}$`)
 
 // apply sets one of a computer's settings as its firmware reads it: the boot order and mode in the mailbox, any
 // other among its settings.
@@ -54,10 +74,14 @@ func apply(tx *txn, computer, name, v string) {
 
 // enter moves a computer's boot progress to the i-th state of its POST at at, and on through any held for no
 // time. At the last, boot complete, the computer consumes a one-time boot request; before it, the next step is
-// scheduled.
+// scheduled. A POST that finds nothing to boot ends at the no-boot state in place of boot complete.
 func (m *Core) enter(tx *txn, at time.Time, computer string, i int) {
 	post := m.hosts[computer].Post
 	for ; ; i++ {
+		if _, none := tx.get(Faulted(computer, FaultNoBoot)); none && i == len(post)-1 {
+			progress(tx, computer, m.hosts[computer].NoBoot, at)
+			return
+		}
 		progress(tx, computer, post[i].State, at)
 		if post[i].State == m.hosts[computer].Complete {
 			m.consume(tx, computer)
@@ -74,13 +98,20 @@ func (m *Core) enter(tx *txn, at time.Time, computer string, i int) {
 }
 
 // consume is boot complete taking a computer's boot request: it records the target, and the entry a next-boot
-// target names, and a one-time request is gone.
+// target names, and a one-time request is gone. A host that ignores the request records it ignored, which spends the
+// fault.
 func (m *Core) consume(tx *txn, computer string) {
 	target := tx.text(Region(computer, BootTarget))
 	if target == "" || tx.text(Region(computer, BootEnabled)) == Disabled {
 		return
 	}
 	tx.put(Region(computer, BootConsumed), target)
+	if _, ignore := tx.get(Faulted(computer, FaultIgnoreOverride)); ignore {
+		tx.put(Region(computer, BootIgnored), target)
+		tx.drop(Faulted(computer, FaultIgnoreOverride))
+	} else if _, held := tx.get(Region(computer, BootIgnored)); held {
+		tx.drop(Region(computer, BootIgnored))
+	}
 	if next := tx.text(Region(computer, BootNext)); next != "" {
 		tx.put(Region(computer, BootConsumedNext), next)
 	} else {

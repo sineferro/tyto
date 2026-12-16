@@ -14,7 +14,7 @@ A command's `--help` lists the same codes.
 | 0 | complete and sanitized clean; the session deleted |
 | 1 | complete, but the sanitized output has residual findings: it stays marked, see the report |
 | 2 | usage or configuration error; nothing sent |
-| 3 | target unreachable before login, or its leaf certificate not the pinned one |
+| 3 | target unreachable before login, or its leaf certificate not the pinned one or not trusted |
 | 4 | refused by policy: the safety guard tripped, a bug; or a --roost that is no roost |
 | 5 | internal error |
 | 10 | partial: stopped by the load contract, a request, runtime or log cap, a signal, or a write error; not sanitized |
@@ -130,7 +130,7 @@ A command's `--help` lists the same codes.
 | Code | Meaning |
 | ---- | ------- |
 | 0 | the roost says all the capture shows |
-| 1 | gaps were listed |
+| 1 | gaps were listed, or a capture that cannot be read was, among every capture |
 | 2 | usage error: a bad flag, or a directory, capture, denylist or waivers file that is not there or cannot be used |
 | 4 | a capture or the roost is refused |
 | 5 | internal error: the capture could not be verified |

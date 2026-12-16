@@ -116,16 +116,16 @@ type simpleRefusal struct {
 	prop, arg string
 }
 
-// simpleRequest is the address that a SimpleUpdate body names, over one of protocols, or what refuses it. The address's
-// scheme must be the protocol's where the body names one, and one of protocols' where it does not. It judges the form
-// of the request and never the reach of the address: that is for the fetch.
-func simpleRequest(body []byte, protocols []string) (u *url.URL, bad *simpleRefusal) {
+// simpleRequest is the address that a SimpleUpdate body names, over one of protocols, and the targets it names, or what
+// refuses it. The address's scheme must be the protocol's where the body names one, and one of protocols' where it does
+// not. It judges the form of the request and never the reach of the address: that is for the fetch.
+func simpleRequest(body []byte, protocols []string) (u *url.URL, targets []string, bad *simpleRefusal) {
 	var p simpleParams
 	if jsonv2.Unmarshal(body, &p) != nil || p.ImageURI == "" || !p.valid() {
-		return nil, &simpleRefusal{verdict: Malformed}
+		return nil, nil, &simpleRefusal{verdict: Malformed}
 	}
 	if p.TransferProtocol != "" && !slices.Contains(protocols, p.TransferProtocol) {
-		return nil, &simpleRefusal{NotInList, "TransferProtocol", p.TransferProtocol}
+		return nil, nil, &simpleRefusal{NotInList, "TransferProtocol", p.TransferProtocol}
 	}
 	u, ok := imageURL(p.ImageURI)
 	if ok && p.TransferProtocol != "" {
@@ -135,9 +135,9 @@ func simpleRequest(body []byte, protocols []string) (u *url.URL, bad *simpleRefu
 		ok = slices.ContainsFunc(protocols, func(q string) bool { return fetchSchemes[q] == u.Scheme })
 	}
 	if !ok {
-		return nil, &simpleRefusal{FormatError, "ImageURI", withoutLogin(p.ImageURI)}
+		return nil, nil, &simpleRefusal{FormatError, "ImageURI", withoutLogin(p.ImageURI)}
 	}
-	return u, nil
+	return u, p.Targets, nil
 }
 
 // imageURL is image as an address with a host and no login, no longer than a client has cause to send, and of no

@@ -35,7 +35,11 @@ type Surfaces interface {
 	List() []Surface
 }
 
-var states = []life.State{life.Up, life.Stuck, life.Crashed, life.Restarting, life.Stale}
+// states are those an act sets, and shown those status lists: the steps of a load ladder too.
+var (
+	states = []life.State{life.Up, life.Stuck, life.Crashed, life.Restarting, life.Stale}
+	shown  = append(slices.Clip(states), life.Slow, life.Refusing, life.Silent)
+)
 
 // surfaceBody is the state an act puts a surface in, and for how long.
 type surfaceBody struct {
@@ -51,8 +55,8 @@ func (surfaceBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema
 }
 
 func (Surface) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
-	s.Properties["state"].Enum = words2any(states)
-	s.Properties["by"].Enum = []any{life.ByAct, life.ByTrigger}
+	s.Properties["state"].Enum = words2any(shown)
+	s.Properties["by"].Enum = []any{life.ByAct, life.ByTrigger, life.ByLoad}
 	return s
 }
 

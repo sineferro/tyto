@@ -34,18 +34,25 @@ func FuzzSimpleRequest(f *testing.F) {
 		`{"ImageURI":"","TransferProtocol":"HTTP"}`,
 		`{"ImageURI":7}`,
 		`{"ImageURI":"https://192.0.2.1/x","ImageURI":"https://192.0.2.2/x"}`,
+		`{"ImageURI":"https://192.0.2.1/x","Targets":["/redfish/v1/UpdateService/FirmwareInventory/GPU",""]}`,
+		`{"ImageURI":"https://192.0.2.1/x","Targets":[]}`,
+		`{"ImageURI":"https://192.0.2.1/x","Targets":"/redfish/v1/Managers/1"}`,
+		`{"ImageURI":"https://192.0.2.1/x","Targets":[7]}`,
 		`[]`, `null`, ``, `{`,
 	} {
 		f.Add(s)
 	}
 	protocols := []string{"HTTP", "HTTPS"}
 	f.Fuzz(func(t *testing.T, body string) {
-		u, bad := simpleRequest([]byte(body), protocols)
+		u, targets, bad := simpleRequest([]byte(body), protocols)
+		if len(targets) > maxTargets || slices.ContainsFunc(targets, func(t string) bool { return len(t) > maxTargetLen }) {
+			t.Fatalf("%q names %d targets, one past its bound", body, len(targets))
+		}
 		if bad != nil {
 			ok := bad.verdict == Malformed && bad.prop == "" && bad.arg == "" ||
 				bad.verdict == NotInList && bad.prop == "TransferProtocol" ||
 				bad.verdict == FormatError && bad.prop == "ImageURI" && !strings.Contains(bad.arg, "@")
-			if u != nil || !ok || len(bad.arg) > len(body) {
+			if u != nil || targets != nil || !ok || len(bad.arg) > len(body) {
 				t.Fatalf("%q is refused as %+v with %v", body, bad, u)
 			}
 			return

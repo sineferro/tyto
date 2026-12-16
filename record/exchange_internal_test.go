@@ -3,10 +3,17 @@
 package record
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/sineferro/tyto/internal/format/trace"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 func TestTaskTable(t *testing.T) {
@@ -58,4 +65,73 @@ func TestTaskTable(t *testing.T) {
 			t.Errorf("%d monitors of 2 KiB keep %d MiB in the table", n, kept>>20)
 		}
 	})
+}
+
+func TestDroppedBodies(t *testing.T) {
+	const n = 512 << 10
+	bodies := map[string]func(t *testing.T, x *exch) (resp *recorder, respType, contentType string){
+		"an answer's body": func(t *testing.T, x *exch) (*recorder, string, string) {
+			rec := x.store("bodies/1.resp", MaxBodyStored)
+			fzFeed(t, rec, bytes.Repeat([]byte("a"), n), 32<<10)
+			return rec, "application/octet-stream", ""
+		},
+		"an upload's part": func(t *testing.T, x *exch) (*recorder, string, string) {
+			const ct = "multipart/form-data; boundary=b"
+			body := "--b\r\nContent-Disposition: form-data; name=\"p\"\r\n\r\n" + strings.Repeat("a", n) + "\r\n--b--\r\n"
+			x.s.uploads, x.path, x.cl = []string{"/up"}, "/up", int64(len(body))
+			x.reqRec = x.requestRecorder(ct)
+			fzFeed(t, x.reqRec, []byte(body), 32<<10)
+			return nil, "", ct
+		},
+	}
+	bounds := map[string]struct {
+		stored int64
+		lim    *trace.Limits
+	}{
+		"the sidecars' cap": {n, nil},
+		"the trace's limit": {1 << 30, &trace.Limits{Lines: 1 << 20, Bytes: n + n/2, Cost: 1 << 30}},
+	}
+	for body, stored := range bodies {
+		for bound, b := range bounds {
+			t.Run(body+" lost with its line to the queue's bytes is removed, and what it held of "+bound+" given back",
+				func(t *testing.T) {
+					s, dir, _ := limitedServer(t, b.stored, b.lim, io.Discard, nil)
+					x := &exch{s: s, seq: 1, line: testLine(1)}
+					resp, respType, ct := stored(t, x)
+					s.q.mu.Lock()
+					s.q.bytes = maxQueueBytes
+					s.q.mu.Unlock()
+					x.complete(resp, respType, ct)
+					s.wg.Wait()
+					if left, err := os.ReadDir(filepath.Join(dir, "bodies")); err != nil || len(left) != 0 {
+						t.Errorf("the sidecars %v (%v) are left of a line lost", left, err)
+					}
+					s.q.mu.Lock()
+					s.q.bytes = 0
+					s.q.mu.Unlock()
+					side, err := s.w.Sidecar("bodies/2.resp", MaxBodyStored)
+					testkit.Must(t, err)
+					fzFeed(t, side, bytes.Repeat([]byte("b"), n), 32<<10)
+					if got, err := side.Close(); err != nil || got.Stored != n {
+						t.Errorf("a body of the same length stored after it to %d of %d (%v)", got.Stored, n, err)
+					}
+				})
+		}
+	}
+}
+
+func TestLostAtLimitDebug(t *testing.T) {
+	t.Run("an exchange the trace's limit leaves no room for is named in the debug log by its seq, conn and status",
+		func(t *testing.T) {
+			var debug bytes.Buffer
+			s, _, end := limitedServer(t, 1<<20, &trace.Limits{Lines: 1 << 20, Bytes: 1, Cost: 1 << 30}, io.Discard, &debug)
+			l := testLine(7)
+			l.Status.Code = 503
+			x := &exch{s: s, seq: 7, line: l}
+			x.complete(nil, "", "")
+			end()
+			if got := debug.String(); !strings.Contains(got, `"seq":7,"conn":3,"status":503`) {
+				t.Errorf("the debug log %q does not name seq 7 on conn 3, answered 503", got)
+			}
+		})
 }

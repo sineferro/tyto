@@ -28,6 +28,9 @@ func listening() {}
 // ask that connection whether it has spoken or ended, nil when there is none.
 func roleRequest(string, func() (bool, <-chan struct{})) {}
 
+// takingOn is called in the accepting goroutine as a client connection begins to be read.
+func takingOn() {}
+
 // roleStarted is called in the request's goroutine once its answer has started the role read.
 func roleStarted() {}
 

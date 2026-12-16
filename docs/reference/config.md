@@ -21,6 +21,7 @@ refused, naming it, except those that begin `TYTO_TEST_`, which belong to the te
 | `out` | flag, file |  | the output directory: the sanitized capture, or with --raw the raw one; default: in the roost |
 | `auth` | flag, file | `session` | session or basic |
 | `tls-fingerprint` | flag, file |  | SHA-256 of the expected leaf certificate, in hex, colons allowed |
+| `ca` | file |  | a PEM file of the CAs that verify the target when nothing pins its certificate; default: the system's |
 | `interval` | file | `250ms` | least time between request starts |
 | `timeout` | file | `60s` | time allowed to each request |
 | `max-body` | file | `64MiB` | largest body kept, in bytes, KiB or MiB; above zero |
@@ -53,6 +54,7 @@ refused, naming it, except those that begin `TYTO_TEST_`, which belong to the te
 | `denylist` | file |  | a file of words the residual scan reports, one per line |
 | `waivers` | file |  | a file of waivers for residual findings |
 | `raw` | flag |  | write the raw capture only, and sanitize nothing |
+| `insecure` | flag |  | take the target's certificate unverified when nothing pins it |
 | `config` | flag |  | YAML file of flag values |
 | `resume` | flag |  | a capture directory to go on with; only the caps, the pin and the sanitize settings may be given with it |
 
@@ -157,6 +159,12 @@ refused, naming it, except those that begin `TYTO_TEST_`, which belong to the te
 | `denylist` | flag |  | a file of words that must not appear, one a line |
 | `waivers` | flag |  | a file of waived findings, each naming its file relative to the trace |
 
+## `tyto roost check`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `roost-revision` | flag, `TYTO_ROOST_REVISION` |  | an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty |
+
 ## `tyto roost compare`
 
 | Setting | Given by | Default | Meaning |
@@ -169,6 +177,7 @@ refused, naming it, except those that begin `TYTO_TEST_`, which belong to the te
 | ------- | -------- | ------- | ------- |
 | `capture` | flag |  | a sanitized capture of the roost, by its name in captures/sanitized or its directory there; every capture of the roost by default |
 | `json` | flag |  | print the gaps as one JSON object |
+| `propose` | flag |  | print the YAML that would close each gap, in place of the gaps; not with --json |
 | `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
 | `denylist` | flag |  | a file of words the residual scan reports, one per line, as capture verify takes it |
 | `waivers` | flag |  | a file of waivers for residual findings, as capture verify takes it |
@@ -179,7 +188,7 @@ refused, naming it, except those that begin `TYTO_TEST_`, which belong to the te
 | ------- | -------- | ------- | ------- |
 | `capture` | flag |  | a sanitized capture of the roost: its name in captures/sanitized, or its directory there; required |
 | `platform` | flag |  | the name of the platform tree to write, which must not be there; required |
-| `machine` | flag |  | the name of a machine to write too, from the capture's answers, which must not be there; the tree's set then names it in place of the capture |
+| `machine` | flag |  | the name of a machine to write too, from the capture's answers, which must not be there; the tree's set then lists it beside the capture |
 | `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
 | `denylist` | flag |  | a file of words the residual scan reports, one per line, as capture verify takes it |
 | `waivers` | flag |  | a file of waivers for residual findings, as capture verify takes it |
@@ -191,12 +200,14 @@ refused, naming it, except those that begin `TYTO_TEST_`, which belong to the te
 | `replay` | flag, file |  | the capture directory to serve, or to model with --platform; with --platform alone, the tree's own capture is served |
 | `family` | flag, file |  | the capture's controller family; the one the capture records, by default; only with --replay |
 | `roost` | flag, `TYTO_ROOST`, file |  | the roost whose families load beside tyto's own |
+| `roost-revision` | flag, `TYTO_ROOST_REVISION`, file |  | an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty |
 | `addr` | flag, file | `:8443` | the Redfish listener's host:port |
 | `admin-addr` | flag, file | `127.0.0.1:9443` | the operator listener's host:port, or unix:\<path\> |
 | `admin-token` | `TYTO_ADMIN_TOKEN` |  | a credential |
 | `accounts` | flag, file |  | file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated |
 | `count` | flag, file | `1` | the number of nodes to serve, from 1 to 64 |
 | `deployment-id` | flag, file |  | the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own |
+| `test-ca` | flag, file | `false` | attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root |
 | `inventory` | flag, file |  | the file to write each node's record to |
 | `replay-writes` | flag, file | `refuse` | what a write does: refuse, as the family refuses it, or pin, stored as an operator pin |
 | `platform` | flag, file |  | the platform tree of --roost to model the capture on |

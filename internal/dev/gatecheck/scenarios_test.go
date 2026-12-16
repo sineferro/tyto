@@ -651,8 +651,8 @@ func TestReadsRunnerLines(t *testing.T) {
 	for _, r := range rs {
 		b.Write(roostrun.Line(r))
 	}
-	whole := b.String() + string(roostrun.Count(len(rs)))
-	run, err := ReadScenarioRun(strings.NewReader(whole))
+	whole := b.String() + string(roostrun.Count(len(rs), "", "", nil))
+	run, _, err := ReadScenarioRun(strings.NewReader(whole))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -663,7 +663,7 @@ func TestReadsRunnerLines(t *testing.T) {
 			t.Errorf("%+v read as %+v", r, got)
 		}
 	}
-	if _, err := ReadScenarioRun(strings.NewReader(b.String())); err == nil {
+	if _, _, err := ReadScenarioRun(strings.NewReader(b.String())); err == nil {
 		t.Error("the lines without their count were read")
 	}
 }

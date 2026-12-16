@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
@@ -107,6 +108,10 @@ func prepared(mockup string, seed uint64, now time.Time, plant *Plant) (*builder
 	return b, pl, "fixture-" + filepath.Base(root.Name()), nil
 }
 
+// newCapture records the caps a capture's crawl keeps to as the capture tool's defaults, as a capture run of the machine
+// records them: a recapture held to them follows the log entries the capture holds.
 func newCapture() capdir.Capture {
-	return capdir.Capture{Target: bmcName, Limits: capdir.Limits{MaxMembers: new(redfish.DefaultMaxMembers)}}
+	l := capture.DefaultLimits()
+	return capdir.Capture{Target: bmcName, Limits: capdir.Limits{MaxMembers: new(redfish.DefaultMaxMembers),
+		LogPages: l.LogPages, LogEntries: l.LogEntries}}
 }

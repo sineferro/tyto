@@ -3,9 +3,16 @@
 package compare
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -20,6 +27,7 @@ import (
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 func TestLimitsFor(t *testing.T) {
@@ -37,7 +45,10 @@ func TestLimitsFor(t *testing.T) {
 		{"a capture's recorded crawl caps, and none of its pacing", rec, 1 << 20, func(l *capture.Limits) {
 			l.LogPages, l.LogEntries, l.MaxMembers, l.MaxLinks, l.MaxLinkBytes = 1, 3, 7, 11, 13
 		}},
+		// A capture taken before the member cap was recorded followed every member, which its answers bound.
 		{"a capture that recorded no member or link caps", &capdir.Limits{LogPages: 0, LogEntries: 0}, 1 << 20,
+			func(l *capture.Limits) { l.LogPages, l.LogEntries, l.MaxMembers = 0, 0, 1<<20 }},
+		{"a capture that recorded no member cap, of fewer answers than the default", &capdir.Limits{}, 1,
 			func(l *capture.Limits) { l.LogPages, l.LogEntries = 0, 0 }},
 		{"a machine past the defaults", nil, 1 << 20, func(l *capture.Limits) {
 			l.LogPages, l.LogEntries, l.MaxMembers = 1<<20, 1<<20, 1<<20
@@ -272,4 +283,312 @@ func TestReport(t *testing.T) {
 	if out.String() != want {
 		t.Errorf("report wrote %q, want %q", out.String(), want)
 	}
+}
+
+// stageEdited is tyto's own roost with the stage tree's primary capture a sanitized crawl of the stage machine, the machine
+// gone, and the capture's lines as edit leaves them, given the capture's directory.
+func stageEdited(t *testing.T, edit func(capture string, lines []capdir.Request) []capdir.Request) string {
+	t.Helper()
+	return capturedEdited(t, "stage", "plain", "captures: [{machine: stage}]", "captures: [{sanitized: stagecap}]", edit)
+}
+
+// capturedEdited is stageEdited of tree m, whose set's captures read listed until they read held, of a crawl of the
+// machine m read as family.
+func capturedEdited(t *testing.T, m, family, listed, held string,
+	edit func(capture string, lines []capdir.Request) []capdir.Request) string {
+	t.Helper()
+	dir := machines.Crafted(t, machines.Captured(m, m+"cap", family),
+		machines.Replace("platforms/"+m+"/controllers/bmc/L1.yaml", listed, held), machines.Remove("machines/"+m+".yaml"))
+	capture := filepath.Join(dir, "captures", "sanitized", m+"cap")
+	data, err := os.ReadFile(filepath.Join(capture, "requests.jsonl"))
+	testkit.Must(t, err)
+	var lines []capdir.Request
+	for l := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+		var r capdir.Request
+		testkit.Must(t, json.Unmarshal([]byte(l), &r))
+		lines = append(lines, r)
+	}
+	var out bytes.Buffer
+	for _, r := range edit(capture, lines) {
+		l, err := json.Marshal(r)
+		testkit.Must(t, err)
+		out.Write(append(l, '\n'))
+	}
+	testkit.Must(t, os.WriteFile(filepath.Join(capture, "requests.jsonl"), out.Bytes(), 0o600))
+	return dir
+}
+
+// rewritten writes body as the body of the line r of the capture, and gives r its length as the length that came.
+func rewritten(t *testing.T, capture string, r *capdir.Request, body []byte) {
+	t.Helper()
+	testkit.Must(t, os.WriteFile(filepath.Join(capture, r.Body.File), body, 0o600))
+	sum := sha256.Sum256(body)
+	r.Body.Len, r.Body.SHA256 = len(body), hex.EncodeToString(sum[:])
+	for i, h := range r.RespHeaders {
+		if strings.EqualFold(h[0], "Content-Length") {
+			r.RespHeaders[i][1] = strconv.Itoa(len(body))
+		}
+	}
+}
+
+// systemsLine is the index of the crawl's read of the systems collection among lines.
+func systemsLine(t *testing.T, lines []capdir.Request) int {
+	t.Helper()
+	i := slices.IndexFunc(lines, func(r capdir.Request) bool {
+		return r.Phase == capdir.PhaseCrawl && r.URL == "/redfish/v1/Systems" && r.Body != nil
+	})
+	if i < 0 {
+		t.Fatal("the capture never read the systems collection")
+	}
+	return i
+}
+
+func TestRunPaged(t *testing.T) {
+	t.Parallel()
+	t.Run("T-ROOST-078", func(t *testing.T) {
+		const systems = "/redfish/v1/Systems"
+		// paged is the roost whose capture holds the systems collection over held pages of a collection of three, each
+		// page linking the next.
+		paged := func(t *testing.T, held int) string {
+			return stageEdited(t, func(capture string, lines []capdir.Request) []capdir.Request {
+				i := systemsLine(t, lines)
+				var members struct{ Members []json.RawMessage }
+				b, err := os.ReadFile(filepath.Join(capture, lines[i].Body.File))
+				testkit.Must(t, err)
+				testkit.Must(t, json.Unmarshal(b, &members))
+				body := func(skip int) []byte {
+					p := `{"@odata.id": "` + systems + `", "Name": "Systems", "Members@odata.count": 3, "Members": [` +
+						string(members.Members[0]) + `]`
+					if skip < 2 {
+						p += `, "Members@odata.nextLink": "` + systems + `?$skip=` + strconv.Itoa(skip+1) + `"`
+					}
+					return []byte(p + "}")
+				}
+				rewritten(t, capture, &lines[i], body(0))
+				seq := lines[len(lines)-1].Seq
+				for skip := 1; skip < held; skip++ {
+					p := lines[i]
+					seq++
+					p.Seq, p.URL = seq, systems+"?$skip="+strconv.Itoa(skip)
+					p.RespHeaders = slices.Clone(lines[i].RespHeaders)
+					p.Body = &capdir.Body{File: "bodies/" + strconv.Itoa(seq) + ".json"}
+					rewritten(t, capture, &p, body(skip))
+					lines = append(lines, p)
+				}
+				return lines
+			})
+		}
+		for _, c := range []struct {
+			name string
+			held int
+			want string
+		}{
+			{"a collection captured over three pages, each held to its own page", 3, "stage/bmc/L1: same\n"},
+			{"a page the capture never held, which the page before links", 2,
+				"stage/bmc/L1: 1 differences: query 1\n  " + systems + "?$skip=2 query\n"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				var out strings.Builder
+				err := Run(context.Background(), paged(t, c.held), []string{"stage/bmc/L1"}, &out, clock.Real())
+				if out.String() != c.want {
+					t.Errorf("Run = %v, out %q; want %q", err, out.String(), c.want)
+				}
+			})
+		}
+	})
+}
+
+func TestRunCoded(t *testing.T) {
+	t.Parallel()
+	t.Run("T-ROOST-079", func(t *testing.T) {
+		dir := stageEdited(t, func(capture string, lines []capdir.Request) []capdir.Request {
+			i := systemsLine(t, lines)
+			b, err := os.ReadFile(filepath.Join(capture, lines[i].Body.File))
+			testkit.Must(t, err)
+			var coded bytes.Buffer
+			w := gzip.NewWriter(&coded)
+			_, err = w.Write(b)
+			testkit.Must(t, errors.Join(err, w.Close()))
+			rewritten(t, capture, &lines[i], coded.Bytes())
+			lines[i].RespHeaders = append(lines[i].RespHeaders, [2]string{"Content-Encoding", "gzip"})
+			return lines
+		})
+		var out strings.Builder
+		if err := Run(context.Background(), dir, []string{"stage/bmc/L1"}, &out, clock.Real()); err != nil ||
+			out.String() != "stage/bmc/L1: same\n" {
+			t.Errorf("a body captured gzip-coded, its coding in its head: Run = %v, out %q; want the set the same", err,
+				out.String())
+		}
+	})
+}
+
+func TestRunCodedAsWritten(t *testing.T) {
+	t.Parallel()
+	t.Run("T-ROOST-080", func(t *testing.T) {
+		dir := stageEdited(t, func(capture string, lines []capdir.Request) []capdir.Request {
+			i := systemsLine(t, lines)
+			b, err := os.ReadFile(filepath.Join(capture, lines[i].Body.File))
+			testkit.Must(t, err)
+			var coded bytes.Buffer
+			w := gzip.NewWriter(&coded)
+			_, err = w.Write(b)
+			testkit.Must(t, errors.Join(err, w.Close()))
+			lines[i].Body.Coding = "gzip"
+			for j, h := range lines[i].RespHeaders {
+				if strings.EqualFold(h[0], "Content-Length") {
+					lines[i].RespHeaders[j][1] = strconv.Itoa(coded.Len())
+				}
+			}
+			return lines
+		})
+		var out strings.Builder
+		if err := Run(context.Background(), dir, []string{"stage/bmc/L1"}, &out, clock.Real()); err != nil ||
+			out.String() != "stage/bmc/L1: same\n" {
+			t.Errorf("a body tyto's capture wrote decoded from gzip: Run = %v, out %q; want the set the same", err,
+				out.String())
+		}
+	})
+}
+
+// A capture whose answers came chunked is served framed by length, as a node frames every answer it gives: the framing
+// headers describe the transport, which a client reads either way, and the body is compared whole.
+func TestRunChunked(t *testing.T) {
+	t.Parallel()
+	t.Run("T-ROOST-086", func(t *testing.T) {
+		dir := stageEdited(t, func(_ string, lines []capdir.Request) []capdir.Request {
+			for i := range lines {
+				for j, h := range lines[i].RespHeaders {
+					if strings.EqualFold(h[0], "Content-Length") {
+						lines[i].RespHeaders[j] = [2]string{"Transfer-Encoding", "chunked"}
+					}
+				}
+			}
+			return lines
+		})
+		var out strings.Builder
+		if err := Run(context.Background(), dir, []string{"stage/bmc/L1"}, &out, clock.Real()); err != nil ||
+			out.String() != "stage/bmc/L1: same\n" {
+			t.Errorf("a capture whose answers came chunked: Run = %v, out %q; want the set the same", err, out.String())
+		}
+	})
+}
+
+// added is lines with a crawl line of url, from the resource at from, answered as the line like answered but with body.
+func added(t *testing.T, capture string, lines []capdir.Request, like capdir.Request, url, from, body string) []capdir.Request {
+	t.Helper()
+	r := like
+	r.Seq, r.URL, r.From = lines[len(lines)-1].Seq+1, url, from
+	r.RespHeaders = slices.Clone(like.RespHeaders)
+	r.Body = &capdir.Body{File: "bodies/" + strconv.Itoa(r.Seq) + ".json"}
+	rewritten(t, capture, &r, []byte(body))
+	return append(lines, r)
+}
+
+// A crawl reads what its capture read: a tree the capture reached from a seed its family named then, which the family
+// it is read as now does not, as when a capture is tagged with another family, and every member of a collection a
+// capture taken before the member cap was recorded followed.
+func TestRunAsCrawled(t *testing.T) {
+	t.Parallel()
+	t.Run("T-ROOST-087", func(t *testing.T) {
+		const extra = "/redfish/v1/Extra"
+		dir := stageEdited(t, func(capture string, lines []capdir.Request) []capdir.Request {
+			like := lines[systemsLine(t, lines)]
+			lines = added(t, capture, lines, like, extra, "",
+				`{"@odata.id": "`+extra+`", "Name": "E", "Members": [{"@odata.id": "`+extra+`/1"}]}`)
+			lines = added(t, capture, lines, like, extra+"/1", extra,
+				`{"@odata.id": "`+extra+`/1", "Name": "E1", "Child": {"@odata.id": "`+extra+`/1/C"}}`)
+			return added(t, capture, lines, like, extra+"/1/C", extra+"/1", `{"@odata.id": "`+extra+`/1/C", "Name": "C"}`)
+		})
+		var out strings.Builder
+		if err := Run(context.Background(), dir, []string{"stage/bmc/L1"}, &out, clock.Real()); err != nil ||
+			out.String() != "stage/bmc/L1: same\n" {
+			t.Errorf("a tree reached from a seed of the capture's: Run = %v, out %q; want the set the same", err, out.String())
+		}
+	})
+	t.Run("T-ROOST-094", func(t *testing.T) {
+		const systems = "/redfish/v1/Systems"
+		n := redfish.DefaultMaxMembers + 2
+		dir := stageEdited(t, func(capture string, lines []capdir.Request) []capdir.Request {
+			i := systemsLine(t, lines)
+			like := lines[i]
+			var held struct{ Members []json.RawMessage }
+			b, err := os.ReadFile(filepath.Join(capture, like.Body.File))
+			testkit.Must(t, err)
+			testkit.Must(t, json.Unmarshal(b, &held))
+			members := []string{string(held.Members[0])}
+			for k := range n {
+				members = append(members, `{"@odata.id": "`+systems+`/x`+strconv.Itoa(k)+`"}`)
+			}
+			rewritten(t, capture, &lines[i], []byte(`{"@odata.id": "`+systems+`", "Name": "Systems", "Members@odata.count": `+
+				strconv.Itoa(n+1)+`, "Members": [`+strings.Join(members, ",")+`]}`))
+			for k := range n {
+				at := systems + "/x" + strconv.Itoa(k)
+				lines = added(t, capture, lines, like, at, systems, `{"@odata.id": "`+at+`", "Name": "S"}`)
+			}
+			file := filepath.Join(capture, "capture.json")
+			data, err := os.ReadFile(file)
+			testkit.Must(t, err)
+			uncapped := strings.Replace(string(data), `"maxMembers":`+strconv.Itoa(redfish.DefaultMaxMembers)+`,`, "", 1)
+			if uncapped == string(data) {
+				t.Fatal("the capture records no member cap to take out")
+			}
+			testkit.Must(t, os.WriteFile(file, []byte(uncapped), 0o600))
+			return lines
+		})
+		var out strings.Builder
+		if err := Run(context.Background(), dir, []string{"stage/bmc/L1"}, &out, clock.Real()); err != nil ||
+			out.String() != "stage/bmc/L1: same\n" {
+			t.Errorf("a collection of more members than the default cap, captured with none: Run = %v, out %q; want the "+
+				"set the same", err, out.String())
+		}
+	})
+}
+
+// A capture whose account collection came with no tag is served with none: the node's tag of its own accounts follows
+// the capture's head, as a client reads the head it was given.
+func TestRunAccountsUntagged(t *testing.T) {
+	t.Parallel()
+	t.Run("T-ROOST-097", func(t *testing.T) {
+		const accounts = "/redfish/v1/AccountService/Accounts"
+		dir := capturedEdited(t, "boot", "plain", "captures: [{machine: boot}]", "captures: [{sanitized: bootcap}]",
+			func(_ string, lines []capdir.Request) []capdir.Request {
+				found := false
+				for i := range lines {
+					if strings.TrimSuffix(lines[i].URL, "/") != accounts {
+						continue
+					}
+					n := len(lines[i].RespHeaders)
+					lines[i].RespHeaders = slices.DeleteFunc(lines[i].RespHeaders, func(h [2]string) bool {
+						return strings.EqualFold(h[0], "ETag")
+					})
+					found = found || len(lines[i].RespHeaders) < n
+				}
+				if !found {
+					t.Fatal("the capture holds no tagged account collection to untag")
+				}
+				return lines
+			})
+		var out strings.Builder
+		if err := Run(context.Background(), dir, []string{"boot/bmc/L1"}, &out, clock.Real()); err != nil ||
+			out.String() != "boot/bmc/L1: same\n" {
+			t.Errorf("an account collection captured untagged: Run = %v, out %q; want the set the same", err, out.String())
+		}
+	})
+}
+
+// A capture records the log caps its crawl kept to, so a relayed tree compared with a capture of its own machine follows
+// the log entries the capture holds, and is the same.
+func TestRunRelayedLogs(t *testing.T) {
+	t.Parallel()
+	t.Run("T-ROOST-101", func(t *testing.T) {
+		dir := capturedEdited(t, "relay", "relayed", "captures: [{machine: relay, levels: {satellite: L1}}]",
+			"captures: [{sanitized: relaycap, levels: {satellite: L1}}]",
+			func(_ string, lines []capdir.Request) []capdir.Request { return lines })
+		var out strings.Builder
+		if err := Run(context.Background(), dir, []string{"relay/bmc/L1"}, &out, clock.Real()); err != nil ||
+			out.String() != "relay/bmc/L1: same\n" {
+			t.Errorf("Run = %v, out %q; want the set the same", err, out.String())
+		}
+	})
 }

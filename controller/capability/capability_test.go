@@ -41,6 +41,10 @@ const (
 	policyAt  = "/Oem/Example/Policy"
 	resetAt   = sysAt + "/Actions/ComputerSystem.Reset"
 	accountAt = "/redfish/v1/AccountService/Accounts/1"
+	selAt     = sysAt + "/LogServices/SEL"
+	entriesAt = selAt + "/Entries"
+	rootAt    = "/redfish/v1"
+	eventsAt  = rootAt + "/EventService"
 )
 
 // neutral is a capture of the paths above, each answered 200 with its body.
@@ -70,6 +74,11 @@ func capture() neutral {
 		partAt:    `{"Oem":{"Example":{"Policy":false}}}`,
 		textAt:    `{"Oem":{"Example":{"Policy":"false"}}}`,
 		accountAt: `{"Id":"1","Oem":{"Example":{"Policy":true}}}`,
+		selAt:     `{"Entries":{"@odata.id":"` + entriesAt + `"}}`,
+		entriesAt: `{"Members":[]}`,
+		rootAt:    `{"EventService":{"@odata.id":"` + eventsAt + `"}}`,
+		eventsAt: `{"Subscriptions":{"@odata.id":"` + eventsAt + `/Subscriptions"},"ServerSentEventUri":"` + eventsAt +
+			`/SSE","DeliveryRetryAttempts":3,"DeliveryRetryIntervalSeconds":60}`,
 	}
 }
 
@@ -101,7 +110,11 @@ func full() platform.Capabilities {
 			Pointers: []platform.StoredPointer{{Pointer: policyAt, Kind: "boolean"}}},
 		PostCode: &platform.PostCode{Resource: "{manager}/Oem/Example/Post", Pointer: "/Code", Off: "00",
 			Init: []string{"I1", "I2"}},
-		VirtualMedia: &platform.VirtualMedia{Protocols: []string{"HTTP", "CIFS"}}}
+		VirtualMedia: &platform.VirtualMedia{Protocols: []string{"HTTP", "CIFS"}},
+		EventLog: &platform.EventLog{Logs: map[string]platform.LogModel{"sel": {Service: "{system}/LogServices/SEL",
+			Capacity: 2, Full: "wrap", Entries: map[string]platform.LogEntry{"on": {On: []platform.LogTrigger{
+				{Key: "host.power", To: "on"}}, EntryType: "Event", Severity: "OK", Message: "m"}}}}},
+		EventService: &platform.EventService{Subscriptions: 1, Streams: 1, Timeout: time.Second}}
 }
 
 func built(t *testing.T, ctx capability.Context, caps platform.Capabilities) *capability.Set {
@@ -181,6 +194,23 @@ func TestNew(t *testing.T) {
 		{"no boot complete to follow", nil, nil, func(c *capability.Context) { c.Complete = "" }},
 		{"media slots not captured", without(mediaAt), nil, nil},
 		{"a slot of no id", edited(slotAt, `{"Actions":{}}`), nil, nil},
+		{"a log service not captured", without(selAt), nil, nil},
+		{"a log service that links no entries", edited(selAt, `{"Name":"SEL"}`), nil, nil},
+		{"a log entry on no key", nil, func(c *platform.Capabilities) {
+			c.EventLog.Logs["sel"].Entries["on"].On[0].Key = "power"
+		}, nil},
+		{"an event service and no log", nil, func(c *platform.Capabilities) { c.EventLog = nil }, nil},
+		{"an event service the root does not link", edited(rootAt, `{}`), nil, nil},
+		{"an event service that links no subscriptions", edited(eventsAt, `{"DeliveryRetryAttempts":3,`+
+			`"DeliveryRetryIntervalSeconds":60}`), nil, nil},
+		{"an event service that states no retries", edited(eventsAt, `{"Subscriptions":{"@odata.id":"/s"},`+
+			`"DeliveryRetryIntervalSeconds":60}`), nil, nil},
+		{"an event service that tries again past the bound", edited(eventsAt, `{"Subscriptions":{"@odata.id":"/s"},`+
+			`"DeliveryRetryAttempts":11,"DeliveryRetryIntervalSeconds":60}`), nil, nil},
+		{"an event service that waits past an hour between tries", edited(eventsAt, `{"Subscriptions":{"@odata.id":`+
+			`"/s"},"DeliveryRetryAttempts":0,"DeliveryRetryIntervalSeconds":3601}`), nil, nil},
+		{"an event service that waits no time between tries", edited(eventsAt, `{"Subscriptions":{"@odata.id":"/s"},`+
+			`"DeliveryRetryAttempts":0,"DeliveryRetryIntervalSeconds":0}`), nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			src := c.src
@@ -205,6 +235,40 @@ func TestNew(t *testing.T) {
 			t.Error("a mirrored order not captured is bound")
 		}
 	})
+}
+
+// The event log takes each log at the entries its captured service links, and the event service the retries and the
+// stream its captured service states; an event service at its bounds is taken.
+func TestEventsBuilt(t *testing.T) {
+	w := built(t, over(capture()), full()).Writes(controller.Writes{})
+	if len(w.Logs) != 1 || w.Logs[0].Name != "sel" || w.Logs[0].Service != selAt || w.Logs[0].Entries != entriesAt ||
+		w.Logs[0].Model.Capacity != 2 {
+		t.Errorf("logs %+v, want the SEL at its entries", w.Logs)
+	}
+	want := controller.Events{Subscriptions: eventsAt + "/Subscriptions", Stream: eventsAt + "/SSE",
+		Retries: 3, Interval: time.Minute, EventService: platform.EventService{Subscriptions: 1, Streams: 1,
+			Timeout: time.Second}}
+	if w.Events == nil || *w.Events != want {
+		t.Errorf("events %+v, want %+v", w.Events, want)
+	}
+	src := capture()
+	src[eventsAt] = `{"Subscriptions":{"@odata.id":"/s"},"DeliveryRetryAttempts":10,"DeliveryRetryIntervalSeconds":3600}`
+	if w := built(t, over(src), full()).Writes(controller.Writes{}); w.Events == nil || w.Events.Retries != 10 ||
+		w.Events.Interval != time.Hour || w.Events.Stream != "" {
+		t.Errorf("events %+v, want 10 retries an hour apart and no stream", w.Events)
+	}
+	caps := full()
+	src = capture()
+	src[mgrAt+"/Events"] = `{"Subscriptions":{"@odata.id":"/own"},"DeliveryRetryAttempts":1,` +
+		`"DeliveryRetryIntervalSeconds":1}`
+	caps.EventService.Service = "{manager}/Events"
+	if w := built(t, over(src), caps).Writes(controller.Writes{}); w.Events == nil || w.Events.Subscriptions != "/own" {
+		t.Errorf("events %+v, want the subscriptions of the service it names", w.Events)
+	}
+	caps.EventService = nil
+	if w := built(t, over(capture()), caps).Writes(controller.Writes{}); w.Events != nil || len(w.Logs) != 1 {
+		t.Errorf("a log alone gives events %+v and logs %+v, want the log and no service", w.Events, w.Logs)
+	}
 }
 
 // A capability not named does not run: with the boot override alone, only the system's override is bound, there is no

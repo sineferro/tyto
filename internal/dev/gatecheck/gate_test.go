@@ -145,14 +145,14 @@ func TestParseGates(t *testing.T) {
 		}
 		// 001..012, 020..023, 030..036, 040..051, 060..064, 066..067, 208, 210..245 and 247..285.
 		trace := []string{"T-SAN-037", "T-SAN-065", "T-SAN-200", "T-SAN-207"}
-		if s := got["SAN"]; len(s) != 118 || s[0] != "T-SAN-001" || !slices.Contains(s, "T-SAN-022") || s[117] != "T-SAN-285" ||
+		if s := got["SAN"]; len(s) != 119 || s[0] != "T-SAN-001" || !slices.Contains(s, "T-SAN-022") || s[118] != "T-SAN-286" ||
 			slices.ContainsFunc(trace, func(c string) bool { return slices.Contains(s, c) }) {
-			t.Errorf("SAN = %v, want 118 cases from T-SAN-001 to T-SAN-285 without the trace cases", s)
+			t.Errorf("SAN = %v, want 119 cases from T-SAN-001 to T-SAN-286 without the trace cases", s)
 		}
-		// 001..029 and 031..046.
-		if r := got["ROOSTKIT"]; len(r) != 45 || r[0] != "T-ROOST-001" || slices.Contains(r, "T-ROOST-030") ||
-			r[44] != "T-ROOST-046" {
-			t.Errorf("ROOSTKIT = %v, want 45 cases from T-ROOST-001 to T-ROOST-046 without T-ROOST-030", r)
+		// 001..029, 031..123.
+		if r := got["ROOSTKIT"]; len(r) != 122 || r[0] != "T-ROOST-001" || slices.Contains(r, "T-ROOST-030") ||
+			r[121] != "T-ROOST-123" {
+			t.Errorf("ROOSTKIT = %v, want 122 cases from T-ROOST-001 to T-ROOST-123 without T-ROOST-030", r)
 		}
 	})
 	t.Run("the repository's replay gates file parses", func(t *testing.T) {
@@ -188,10 +188,23 @@ func TestParseGates(t *testing.T) {
 	t.Run("the repository's model gates files parse", func(t *testing.T) {
 		// 001..007, 010, 011, 020..024, 030..032, 040..042, 050, 051, 060..062, 070..079,
 		// 082..093, 200..250, 261..265, 286..299, 303..323, 325..364, 372, 373, 375, 376..386, 389..391, 405..412, 414..422,
-		// 423..434, 393..403, 437..455 and 435, 436; 070, 071, 082..085, 200, 213, 261..265, 286..288, 292, 295, 300..302,
-		// 324, 371, 387, 388, 392, 404, 413, 435, 436 and 456 are case lines.
+		// 423..434, 393..403, 437..455, 457..459 and 435, 436; 070, 071, 082..085, 200, 213, 261..265, 286..288, 292, 295,
+		// 300..302, 324, 371, 387, 388, 392, 404, 413, 435, 436 and 456 are case lines.
 		model := repoGates(t, "model.txt")
-		if m := model["MODEL"]; len(model) != 1 || len(m) != 274 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
+		if a := model["ACCT"]; !slices.Equal(a, []string{"T-ACCT-001", "T-ACCT-002"}) {
+			t.Errorf("ACCT = %v, want T-ACCT-001 and T-ACCT-002", a)
+		}
+		if u := model["UPDATE"]; !slices.Equal(u, []string{"T-UPDATE-001", "T-UPDATE-002"}) {
+			t.Errorf("UPDATE = %v, want T-UPDATE-001 and T-UPDATE-002", u)
+		}
+		if a := model["ACTION"]; !slices.Equal(a, []string{"T-ACTION-001", "T-ACTION-002"}) {
+			t.Errorf("ACTION = %v, want T-ACTION-001..002", a)
+		}
+		if l := model["LOAD"]; !slices.Equal(l, []string{"T-LOAD-001", "T-LOAD-002", "T-LOAD-003", "T-LOAD-004", "T-LOAD-005",
+			"T-LOAD-006"}) {
+			t.Errorf("LOAD = %v, want T-LOAD-001..006", l)
+		}
+		if m := model["MODEL"]; len(model) != 7 || len(m) != 277 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
 			slices.Contains(m, "T-MODEL-012") || !slices.Contains(m, "T-MODEL-093") || slices.Contains(m, "T-MODEL-094") ||
 			!slices.Contains(m, "T-MODEL-316") || !slices.Contains(m, "T-MODEL-376") || !slices.Contains(m, "T-MODEL-391") ||
 			!slices.Contains(m, "T-MODEL-339") || !slices.Contains(m, "T-MODEL-340") || !slices.Contains(m, "T-MODEL-352") ||
@@ -205,8 +218,15 @@ func TestParseGates(t *testing.T) {
 			!slices.Contains(m, "T-MODEL-393") || !slices.Contains(m, "T-MODEL-403") || !slices.Contains(m, "T-MODEL-437") ||
 			!slices.Contains(m, "T-MODEL-435") || !slices.Contains(m, "T-MODEL-436") ||
 			!slices.Contains(m, "T-MODEL-447") || !slices.Contains(m, "T-MODEL-455") || !slices.Contains(m, "T-MODEL-456") ||
-			slices.Contains(m, "T-MODEL-457") {
-			t.Errorf("suites %v, want MODEL with 274 cases from T-MODEL-001 to T-MODEL-456 without T-MODEL-012", model)
+			!slices.Contains(m, "T-MODEL-457") || !slices.Contains(m, "T-MODEL-459") || slices.Contains(m, "T-MODEL-460") {
+			t.Errorf("suites %v, want ACCT, ATTEST, SETTING, UPDATE, ACTION, LOAD, and MODEL with 277 cases from T-MODEL-001 to "+
+				"T-MODEL-459 without T-MODEL-012", model)
+		}
+		if s := model["SETTING"]; !slices.Equal(s, []string{"T-SETTING-001", "T-SETTING-002", "T-SETTING-003"}) {
+			t.Errorf("SETTING = %v, want T-SETTING-001 to T-SETTING-003", s)
+		}
+		if a := model["ATTEST"]; !slices.Equal(a, []string{"T-ATTEST-001", "T-ATTEST-002", "T-ATTEST-003"}) {
+			t.Errorf("ATTEST = %v, want T-ATTEST-001 to T-ATTEST-003", a)
 		}
 		cases := repoSuites(t, "model.txt")["MODEL"].Cases
 		if len(cases) != 31 || !slices.Equal(cases["T-MODEL-262"], []string{"relay-not-ready", "relay-reset-type"}) ||
@@ -227,20 +247,25 @@ func TestParseGates(t *testing.T) {
 	})
 	t.Run("the repository's telemetry gates file parses", func(t *testing.T) {
 		got := repoGates(t, "telemetry.txt")
-		if len(got) != 2 {
-			t.Errorf("suites %v, want TELEM and FAULT", got)
+		if len(got) != 3 {
+			t.Errorf("suites %v, want TELEM, FAULT and EVENT", got)
 		}
 		if tl := got["TELEM"]; !slices.Equal(tl, []string{"T-TELEM-001", "T-TELEM-002", "T-TELEM-003", "T-TELEM-004",
 			"T-TELEM-005", "T-TELEM-006", "T-TELEM-007"}) {
 			t.Errorf("TELEM = %v, want T-TELEM-001 to T-TELEM-007", tl)
 		}
 		faults := repoSuites(t, "telemetry.txt")["FAULT"]
-		if !slices.Equal(faults.IDs, []string{"T-FAULT-001", "T-FAULT-004", "T-FAULT-005", "T-FAULT-006", "T-FAULT-002",
-			"T-FAULT-003"}) ||
+		if !slices.Equal(faults.IDs, []string{"T-FAULT-001", "T-FAULT-004", "T-FAULT-005", "T-FAULT-006", "T-FAULT-007",
+			"T-FAULT-008", "T-FAULT-009", "T-FAULT-010", "T-FAULT-011", "T-FAULT-002", "T-FAULT-003"}) ||
 			!slices.Equal(faults.Cases["T-FAULT-002"], []string{"fault-absent", "fault-condition", "fault-freeze", "fault-hold",
 				"fault-link", "fault-range"}) || !slices.Equal(faults.Cases["T-FAULT-003"], []string{"fault-misseat"}) {
-			t.Errorf("FAULT = %+v, want T-FAULT-001 and T-FAULT-004 to T-FAULT-006 in Go, and T-FAULT-002 and T-FAULT-003 "+
-				"carried by the fault scenarios", faults)
+			t.Errorf("FAULT = %+v, want T-FAULT-001 and T-FAULT-004 to T-FAULT-011 in Go, and "+
+				"T-FAULT-002 and T-FAULT-003 carried by the fault scenarios", faults)
+		}
+		events := repoSuites(t, "telemetry.txt")["EVENT"]
+		if !slices.Equal(events.IDs, []string{"T-EVENT-001", "T-EVENT-002", "T-EVENT-003", "T-EVENT-004", "T-EVENT-006",
+			"T-EVENT-007", "T-EVENT-005"}) || !slices.Equal(events.Cases["T-EVENT-005"], []string{"event-absent"}) {
+			t.Errorf("EVENT = %+v, want T-EVENT-005 carried by event-absent and the rest in Go", events)
 		}
 	})
 	t.Run("the suites that run node's cases run its composition tests too", func(t *testing.T) {

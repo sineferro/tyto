@@ -16,7 +16,14 @@ type Trigger = platform.SurfaceTrigger
 
 // New is a surface that is up on clk, with the restart time and triggers given.
 func New(clk clock.Clock, restart time.Duration, triggers ...Trigger) *life.Surface {
-	return life.New(clk, platform.Surface{Restart: restart, Triggers: triggers}, nil)
+	return life.New(clk, platform.Surface{Restart: restart, Triggers: triggers}, nil, nil)
+}
+
+// Slowed is a surface that is up on clk, with the restart time given, and slow by delay from its first connection on.
+func Slowed(clk clock.Clock, restart, delay time.Duration) *life.Surface {
+	none := 0
+	return life.New(clk, platform.Surface{Restart: restart}, nil, &life.Ladder{Of: &platform.Ladder{
+		Slow: &platform.LadderStep{When: &platform.SurfaceWhen{Connections: &none}, Delay: delay}}})
 }
 
 // Requests is the trigger that puts the surface in state on the request that makes more than n within a window of node time.
