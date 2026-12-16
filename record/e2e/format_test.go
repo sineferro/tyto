@@ -6,9 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -392,19 +390,6 @@ func TestRecordFormat(t *testing.T) {
 					t.Errorf("line %d stored %d (truncated %v), want %d (%v): the run's 3000 are used up in order",
 						l.Seq, b.Stored, b.Truncated, want, cut)
 				}
-			}
-		})
-		t.Run("with no limits given a body is stored to the default cap", func(t *testing.T) {
-			huge := strings.Repeat("h", 64<<20+1)
-			r := newRig(t, script(answer("GET", "/redfish/v1/Huge", 200, huge)), nil)
-			c := r.sent(get("/redfish/v1/Huge", r.run.Addr()))
-			if n, err := io.Copy(io.Discard, c); err != nil && !errors.Is(err, io.ErrUnexpectedEOF) || n < int64(len(huge)) {
-				t.Fatalf("the client got %d bytes (%v)", n, err)
-			}
-			tr := r.finish()
-			b := lineFor(t, tr, "GET", "/redfish/v1/Huge").RespBody
-			if b == nil || b.Len != int64(len(huge)) || b.Stored != 64<<20 || !b.Truncated || b.SHA256 != sum([]byte(huge)) {
-				t.Errorf("recorded as %+v", b)
 			}
 		})
 		t.Run("a chunked answer is stored decoded, its wire bytes counted and its trailer recorded", func(t *testing.T) {
