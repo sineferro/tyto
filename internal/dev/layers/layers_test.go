@@ -188,6 +188,7 @@ func skipped(root, dir string, keep map[string]bool) bool {
 var libraries = []struct{ prefix, from string }{
 	{"github.com/stmcginnis/gofish", "testing"},
 	{"github.com/bmc-toolbox/", "testing/clients/bmclib"},
+	{"github.com/bougou/go-ipmi", "testing/clients/goipmi"},
 }
 
 // external names the rule a file breaks by importing a third-party module, or "" when it breaks none.
@@ -229,6 +230,8 @@ func TestExternalRules(t *testing.T) {
 		{"testing/clients", "github.com/bmc-toolbox/bmclib/v2", "bmclib_test.go", true},
 		{"node", "github.com/bmc-toolbox/bmclib/v2/providers", "scenarios_test.go", true},
 		{"", "github.com/bmc-toolbox/common", "main.go", true},
+		{"testing/clients/goipmi", "github.com/bougou/go-ipmi/pkg/types", "main.go", false},
+		{"internal/ipmi", "github.com/bougou/go-ipmi/pkg/types", "goipmi_test.go", true},
 	} {
 		if rule := external(c.from, c.imported, c.file); (rule != "") != c.broken {
 			t.Errorf("%s/%s importing %s breaks %q, want broken %v", c.from, c.file, c.imported, rule, c.broken)
