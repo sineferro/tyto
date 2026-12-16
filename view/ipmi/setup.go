@@ -25,6 +25,7 @@ type setup struct {
 	accepted bool // RAKP Message 1 was, and hand is what it said
 	fake     bool // it is of a user that is to pass for one with a wrong password
 	hand     ipmi.Handshake
+	login    func(right bool) bool // of the user that RAKP Message 1 was answered for
 	open     exchange
 	rakp1    exchange
 	rakp3    exchange
@@ -154,7 +155,7 @@ func (c *call) account(name string, role ipmi.Role) (User, ipmi.Status) {
 	switch {
 	case access == AccessDisabled:
 		return u, st.Disabled
-	case access != AccessGranted || u.Key.IsZero():
+	case access != AccessGranted || u.Key.IsZero() || u.Login == nil:
 		return u, st.UnknownUser
 	case !role.NameOnly() && u.Limit != role.Privilege():
 		return u, st.UnknownUser
@@ -164,13 +165,13 @@ func (c *call) account(name string, role ipmi.Role) (User, ipmi.Status) {
 	return u, ipmi.StatusOK
 }
 
-// tell tells the Accounts of a login of the setup's user. It says nothing under a suite without authentication, which asks for
-// no password, so that none was shown to be right or wrong. It lets go of the lock.
-func (c *call) tell(s *setup, right bool) {
+// tell tells a user's login of how it went, and says whether the user is let in. It tells nothing under a suite without
+// authentication, which asks for no password, so that none was shown to be right or wrong. It lets go of the lock.
+func (c *call) tell(s *setup, login func(right bool) bool, right bool) bool {
 	if s.suite.Authentication != ipmi.AuthenticationNone {
-		name := s.hand.User
-		c.outside(func() { c.e.accounts.Login(name, right) })
+		c.outside(func() { right = login(right) })
 	}
+	return right
 }
 
 // refuseRAKP1 is the RAKP Message 2 that refuses a RAKP Message 1. The console is zero where there is no setup to know it by.
@@ -218,7 +219,7 @@ func (c *call) answerRAKP1(payload []byte) []byte {
 	s.hand = ipmi.Handshake{Suite: s.suite, ConsoleID: s.console, SystemID: s.system, ConsoleRandom: m.ConsoleRandom,
 		SystemRandom: e.rand.block(), SystemGUID: e.cfg.guid, Role: m.Role, User: m.User}
 	code, _ := s.hand.RAKP2Code(user.Key) // which refuses only a suite or a name that were checked
-	s.accepted = true
+	s.accepted, s.login = true, user.Login
 	return s.rakp1.keep(c.datagram, message(ipmi.PayloadRAKP2, ipmi.RAKP2{Tag: m.Tag, ConsoleID: s.console,
 		SystemRandom: s.hand.SystemRandom, SystemGUID: s.hand.SystemGUID, Code: code}))
 }
@@ -266,7 +267,7 @@ func (c *call) consoleRefuses(s *setup) {
 	}
 	s.over = true
 	if s.accepted && !s.fake {
-		c.tell(s, false)
+		c.tell(s, s.login, false)
 	}
 }
 
@@ -291,12 +292,16 @@ func (c *call) judge(s *setup, m ipmi.RAKP3) []byte {
 		return refuse(st)
 	}
 	right := s.hand.VerifyRAKP3(m.Code, user.Key) == nil
-	c.tell(s, right)
+	in := c.tell(s, user.Login, right)
 	switch {
 	case !e.kept(s):
 		return goneRAKP4(m)
 	case !right:
 		return refuse(e.cfg.status.Integrity)
+	case !in && e.cfg.hide:
+		return refuse(e.cfg.status.Integrity)
+	case !in:
+		return refuse(e.cfg.status.Disabled)
 	case len(e.sessions) >= e.cfg.maxSessions:
 		return refuse(e.cfg.status.NoResources)
 	}

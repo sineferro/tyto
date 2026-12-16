@@ -46,11 +46,17 @@ func LoadBundles(fsys fs.FS, bundles []string) ([]*Platform, error) {
 		}
 	}
 	all := make(map[string]Bundle, len(out))
+	var ipmi []string
 	for i, p := range out {
 		all[bundles[i]] = p.Bundle
+		for c, s := range p.Sets {
+			if s.IPMI != nil {
+				ipmi = append(ipmi, c)
+			}
+		}
 	}
 	for _, p := range out {
-		p.Bundles = all
+		p.Bundles, p.ipmi = all, ipmi
 	}
 	return out, nil
 }

@@ -107,3 +107,40 @@ func FuzzIPMISet(f *testing.F) {
 		}
 	})
 }
+
+// Whether a controller serves IPMI at all is the whole tree's to say, and the same at each of its bundles.
+func TestServesIPMI(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		first, second string // the BMC's set at b1 and at b2
+		want, alone   bool   // alone is b1 loaded without the tree's other bundles
+	}{
+		{"at no bundle", base[bmcSet], standIn(), false, false},
+		{"at the first", ipmiWith("{}"), standIn(), true, true},
+		{"at the second", base[bmcSet], standInWith("{}\nipmi: {}"), true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			files := map[string]string{bmcSet: c.first, bmc8Set: c.second,
+				"bundles/b2.yaml": bundle("bmc: STD-1.0.2, rly: REL-2.0")}
+			pls, err := platform.LoadBundles(tree(files), []string{"b1", "b2"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, p := range pls {
+				if got := p.ServesIPMI("bmc"); got != c.want {
+					t.Errorf("bundle %d says %v, want %v", i+1, got, c.want)
+				}
+				if p.ServesIPMI("rly") || p.ServesIPMI("none") {
+					t.Errorf("bundle %d says that another controller serves IPMI", i+1)
+				}
+			}
+			alone, err := platform.Load(tree(files), b1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := alone.ServesIPMI("bmc"); got != c.alone {
+				t.Errorf("a bundle loaded alone says %v, want %v", got, c.alone)
+			}
+		})
+	}
+}

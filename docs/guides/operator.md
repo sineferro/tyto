@@ -171,6 +171,18 @@ changes nothing, and drops every pin.
 A snapshot bears secrets: each account's password digest, BIOS settings as they were staged or applied, passwords
 included, and, where a certificate was replaced, the replacement's private key in clear PEM. Keep a snapshot file as
 you would keep that key.
+
+Where the BMC's set states `ipmi`, at any bundle of the platform's tree, the node gives each account an IPMI user id, and
+holds its password itself beside the digest, as IPMI over LAN needs it. The snapshot holds the id, and only that there was
+a password. So after a restore an account keeps its Redfish login, but one that was created, or whose password was
+changed, while the node ran can no longer log in over IPMI until its password is set again. An account with its password
+of the accounts file is not affected. A restart of the controllers, and a move between bundles, by way of one that serves
+no IPMI too, keep every id and password.
+
+IPMI takes a user name of at most 16 bytes and a password of at most 20. An account over either is accepted, the accounts
+file's too, and logs in over Redfish alone. At a bundle that serves IPMI, `status` lists each account that cannot log in
+over IPMI, for its name, its password or a restore, as a `no-ipmi-login` divergence with the reason.
+
 The machine here is off, as the button example left it. Take a snapshot, power it on, then restore:
 
 ```

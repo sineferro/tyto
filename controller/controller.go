@@ -160,6 +160,9 @@ type Sessions struct {
 	Profile profile.Sessions
 	// UnauthorizedPath is the path the Unauthorized body names; an answer to another path names that path there.
 	UnauthorizedPath string
+	// IPMI says that the controller serves IPMI over LAN too, at this level of its node or at another that the node may be
+	// moved to, so that it holds each account's password as IPMI needs it, and gives each account an IPMI user id.
+	IPMI bool
 }
 
 // LogEntry is one request as the controller took it, in arrival order. It never holds a credential.

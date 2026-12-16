@@ -40,7 +40,9 @@ it protects, against what, and where the lines are drawn. Read it before you cap
   `/redfish/v1/odata` without credentials, and a session create; everything else needs an account. Accounts come from
   the file `--accounts` names, or the settings file's `accounts` key. A file readable by its group or others is
   accepted with a warning, so keep it at mode 0600. With none given, tyto generates one Administrator and writes its
-  password nowhere but the `--inventory` file. No account ships with tyto.
+  password nowhere but the `--inventory` file. No account ships with tyto. A node keeps the digest of a password a client
+  sets, and where a bundle of its platform serves IPMI, whose logins need it, the password itself: in memory only, never in a
+  log, the status or a snapshot.
 - **Inventory file.** `serve --inventory` writes, for each node, its address, the first Administrator's user and
   password, and the serials, UUIDs and MACs it serves, to a file at mode 0600.
 - **Operator token.** The operator API's token is read from `TYTO_ADMIN_TOKEN` only, never from a flag or a file, and

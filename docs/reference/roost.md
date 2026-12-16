@@ -482,7 +482,7 @@ written below as the status lists it.
 | `commandLevels` | the commands that need another level than the IPMI specification gives them; one that tyto does not serve changes nothing |
 | `roles` | by Redfish role, the highest level its accounts may have, or `none`; a role not named has no access. Where none has any, the status lists `no role has access`. A name is printable ASCII of 1 to 64 bytes |
 | `hideUsers` | true: a login that names no user, or one that may not log in, is answered as one with a wrong password. Offering suite 0, which asks for no password, defeats it; by default `false` |
-| `lockout` | whether a failed IPMI login counts toward the lockout of its account; by default `true` |
+| `lockout` | whether a failed IPMI login counts toward the lockout of its account, which it shares with Redfish; by default `true`. A right one clears the count either way |
 
 <!-- keys profile.IPMIAuthentication -->
 

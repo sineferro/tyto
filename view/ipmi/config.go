@@ -70,7 +70,7 @@ type Statuses struct {
 	NoResources ipmi.Status // every session is taken: ipmi.StatusNoResources
 	Level       ipmi.Status // an Open Session Request for a level there is not: ipmi.StatusInvalidRole
 	UnknownUser ipmi.Status // no such user, or not of the level it is looked up with: ipmi.StatusUnauthorizedName
-	Disabled    ipmi.Status // AccessDisabled: ipmi.StatusUnauthorizedName
+	Disabled    ipmi.Status // AccessDisabled, or User.Login refused: ipmi.StatusUnauthorizedName
 	NameLength  ipmi.Status // a name over 16 bytes, or padded: ipmi.StatusInvalidNameLength
 	Privilege   ipmi.Status // RAKP Message 1 for a level there is not, or of a user with no access: ipmi.StatusUnauthorizedRole
 	Integrity   ipmi.Status // the console does not hold the password: ipmi.StatusInvalidCheckValue
@@ -84,16 +84,13 @@ type Codes struct {
 	Field     uint8 // 0xcc
 }
 
-// Accounts are the users that may log in, and what becomes of their logins. The engine calls it only from Handle, and holds no
-// lock while it does.
+// Accounts are the users that may log in. The engine calls it, and what it returns, only from Handle, and holds no lock while
+// it does.
 type Accounts interface {
-	// User is the user of the name, and whether it may log in now; where it may not, the User says nothing. One whose Key was
-	// never set is taken for AccessUnknown. It is asked at RAKP Message 1 and again at Message 3, which is judged by the
-	// second.
+	// User is the user of the name, and whether it may log in now; where it may not, the User says nothing. One whose Key or
+	// Login was never set is taken for AccessUnknown. It is asked at RAKP Message 1 and again at Message 3, which is judged
+	// by the second.
 	User(name string) (User, Access)
-	// Login tells of a login of the user, once for each: whether the console proved that it holds the password. Under cipher
-	// suite 0, which asks for none, it is not called.
-	Login(name string, right bool)
 }
 
 // Access says whether a name may log in.
@@ -111,4 +108,9 @@ type User struct {
 	ID    uint8 // the user id, up to 63
 	Key   ipmi.Key
 	Limit ipmi.Privilege // the highest level it may have, zero being no access
+	// Login is told of the login that the user was looked up for, once: whether the console proved that it holds the
+	// password. What it returns is whether the user is let in. Where it is not though the password was right, since its
+	// account was locked, disabled or changed meanwhile, the login is refused with Statuses.Disabled. Under cipher suite 0,
+	// which asks for no password, it is not called.
+	Login func(right bool) bool
 }

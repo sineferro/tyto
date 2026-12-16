@@ -26,10 +26,9 @@ func (o one) User(name string) (view.User, view.Access) {
 	if name != o.name {
 		return view.User{}, view.AccessUnknown
 	}
+	o.user.Login = func(right bool) bool { return right }
 	return o.user, view.AccessGranted
 }
-
-func (one) Login(string, bool) {}
 
 // TestEngine has go-ipmi's own client read the cipher suites view/ipmi offers, log in to it and run commands, under each one,
 // and fail to log in with a wrong password.

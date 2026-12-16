@@ -5,6 +5,7 @@ package node
 import (
 	"strconv"
 
+	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/answerer"
 	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/platform"
@@ -70,4 +71,30 @@ func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 		cfg.Levels[ipmi.Command{NetFn: *c.NetFn, Number: *c.Command}] = c.Level.Privilege()
 	}
 	return cfg
+}
+
+// ipmiAccounts are a controller's accounts as the engine of its IPMI asks for them.
+type ipmiAccounts struct {
+	ctl     *controller.Sim
+	roles   map[string]profile.Value[profile.Level]
+	lockout bool // a failed login counts toward the account's lockout
+}
+
+// ipmiAccountsOf are the accounts of ctl, as its family's profile p has IPMI use them.
+func ipmiAccountsOf(ctl *controller.Sim, p profile.IPMI) ipmiAccounts {
+	return ipmiAccounts{ctl: ctl, roles: p.Roles, lockout: p.Lockout.V}
+}
+
+// User is the account of the name. A role that the family does not name has no access.
+func (a ipmiAccounts) User(name string) (ipmi.User, ipmi.Access) {
+	u, _ := a.ctl.IPMIUser(name)
+	switch {
+	case u.Key.IsZero(): // no such account, or one that IPMI may not use, locked or not
+		return ipmi.User{}, ipmi.AccessUnknown
+	case u.Shut:
+		return ipmi.User{}, ipmi.AccessDisabled
+	}
+	return ipmi.User{ID: u.ID, Key: u.Key, Limit: a.roles[u.Role].V.Privilege(), Login: func(right bool) bool {
+		return (right || a.lockout) && a.ctl.IPMILogin(u, right)
+	}}, ipmi.AccessGranted
 }

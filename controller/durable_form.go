@@ -22,9 +22,10 @@ import (
 //	 "logs": [{"name", "captured", "next", "entries": [{"id", "entry", "at"}]}], "served": <PEM>}
 //
 // with each account {"id", "userName", "roleId", "configured", "enabled", "digest", "failures", "failed",
-// "lockedUntil"}, its digest in hex. It is read within bounds, each member there once and no other. "moved" is written
-// only where a quantity moved, "logs" only where the controller grows one, and "served" only where it presents a
-// certificate of its own, so the state of a controller that holds none of them reads as it always has.
+// "lockedUntil"}, its digest in hex, and from a controller that gives IPMI ids "ipmi": {"user", "hadKey"} too. It is read
+// within bounds, each member there once and no other. "moved" is written only where a quantity moved, "logs" only where
+// the controller grows one, and "served" only where it presents a certificate of its own, so the state of a controller
+// that holds none of them reads as it always has.
 type durableForm struct {
 	Store       []keptForm    `json:"store"`
 	Reports     []heldForm    `json:"reports"`
@@ -72,6 +73,13 @@ type accountForm struct {
 	Failures    int       `json:"failures"`
 	Failed      time.Time `json:"failed"`
 	LockedUntil time.Time `json:"lockedUntil"`
+	IPMI        *ipmiForm `json:"ipmi,omitempty"`
+}
+
+// ipmiForm is the account's IPMI user id and whether it had a key, which a snapshot never holds.
+type ipmiForm struct {
+	User   uint8 `json:"user"`
+	HadKey bool  `json:"hadKey"`
 }
 
 // The most bytes of a field of the form as written, quotes included: a string, a number, and an instant. A value in
@@ -94,9 +102,13 @@ func (d Durable) Encode() ([]byte, error) {
 		f.Reports = append(f.Reports, heldForm{ID: h.ID, Text: h.Value.Text, Validity: h.Value.Validity, At: h.At})
 	}
 	for _, a := range d.Accounts {
-		f.Accounts = append(f.Accounts, accountForm{ID: a.ID, UserName: a.UserName, RoleID: a.RoleID,
+		af := accountForm{ID: a.ID, UserName: a.UserName, RoleID: a.RoleID,
 			Configured: a.Configured, Enabled: a.Enabled, Digest: hex.EncodeToString(a.Digest), Failures: a.Failures,
-			Failed: a.Failed, LockedUntil: a.LockedUntil})
+			Failed: a.Failed, LockedUntil: a.LockedUntil}
+		if a.User != 0 {
+			af.IPMI = &ipmiForm{User: a.User, HadKey: a.HadKey}
+		}
+		f.Accounts = append(f.Accounts, af)
 	}
 	for _, l := range d.Logs {
 		lf := logForm{Name: l.Name, Captured: l.Captured, Next: l.Next, Entries: []entryForm{}}
@@ -211,7 +223,7 @@ func readLog(w *jsonwalk.Walk, left *int) (LogKept, error) {
 func readAccount(w *jsonwalk.Walk) (Created, error) {
 	var a Created
 	var digest string
-	err := w.Object(map[string]func() error{
+	err := w.ObjectWith(map[string]func() error{
 		"id":          func() (err error) { a.ID, err = w.Text(maxField); return err },
 		"userName":    func() (err error) { a.UserName, err = w.Text(maxField); return err },
 		"roleId":      func() (err error) { a.RoleID, err = w.Text(maxField); return err },
@@ -221,6 +233,20 @@ func readAccount(w *jsonwalk.Walk) (Created, error) {
 		"failures":    func() (err error) { a.Failures, err = w.Int(maxNumber); return err },
 		"failed":      func() (err error) { a.Failed, err = instant(w); return err },
 		"lockedUntil": func() (err error) { a.LockedUntil, err = instant(w); return err },
+	}, map[string]func() error{
+		"ipmi": func() error {
+			return w.Object(map[string]func() error{
+				"user": func() error {
+					id, err := w.Int(maxNumber)
+					if err == nil && (id < firstUser || id > lastUser) {
+						err = jsonwalk.ErrShape
+					}
+					a.User = uint8(id) //nolint:gosec // within the ids given, or refused
+					return err
+				},
+				"hadKey": func() (err error) { a.HadKey, err = w.Bool(); return err },
+			})
+		},
 	})
 	if err != nil {
 		return a, err

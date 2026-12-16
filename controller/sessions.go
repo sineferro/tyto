@@ -59,6 +59,7 @@ type account struct {
 	initial          secret // a configured account's password as configured
 	failures         int
 	failed, lockedTo time.Time
+	user             uint8 // its IPMI user id, 0 where Sessions.IPMI is not set
 }
 
 type session struct {
@@ -77,6 +78,7 @@ type table struct {
 	nextID   int
 	unknown  secret // compared against when a login names no account, so a guess costs the same either way
 	rules    ruleSet
+	ipmi     bool // Sessions.IPMI
 	// unauthorized is the Unauthorized body cut where it names its path, so an answer names the request's there.
 	unauthorized [][]byte
 	// now reads the node clock. It is read only under mu, so no request stamps the table with a time older than one
@@ -157,13 +159,14 @@ func newTable(ss Sessions, src Recorded, now func() time.Time) (*table, error) {
 	}
 	unknown := derive(unknownLabel, seed, 0)
 	t := &table{seed: seed, rules: r, byKey: map[[32]byte]*session{}, now: now, unknown: secret{d: unknown[:]},
-		unauthorized: [][]byte{r.Unauthorized.Body}}
+		ipmi: ss.IPMI, unauthorized: [][]byte{r.Unauthorized.Body}}
 	if ss.UnauthorizedPath != "" {
 		t.unauthorized = cut(r.Unauthorized.Body, ss.UnauthorizedPath)
 	}
 	for i, a := range ss.Accounts {
+		password := t.secretOf(a.Password)
 		t.accounts = append(t.accounts, &account{id: strconv.Itoa(i + 1), name: a.UserName, role: a.RoleID,
-			password: digested(a.Password), initial: digested(a.Password), enabled: true, configured: true})
+			password: password, initial: password, enabled: true, configured: true, user: t.freeUser(t.accounts)})
 	}
 	t.nextID = len(ss.Accounts) + 1
 	t.captured = capturedPolicy(src)
@@ -312,22 +315,31 @@ type principal struct{ user, role string }
 // login is the account user and password name, if they name one. A user no account holds costs a comparison all
 // the same.
 func (t *table) login(user, password string) (principal, bool) {
-	for _, a := range t.accounts {
-		if a.name == user {
-			right := sameSecret(digested(password), a.password)
-			return principal{a.name, a.role}, t.judge(a, right)
-		}
+	if a := t.named(user); a != nil {
+		right := sameSecret(digested(password), a.password)
+		return principal{a.name, a.role}, t.judge(a, right)
 	}
 	sameSecret(digested(password), t.unknown)
 	return principal{}, false
 }
+
+func (t *table) named(user string) *account {
+	i := slices.IndexFunc(t.accounts, func(a *account) bool { return a.name == user })
+	if i < 0 {
+		return nil
+	}
+	return t.accounts[i]
+}
+
+// shut says whether the account lets no login in, whatever its password.
+func (a *account) shut(now time.Time) bool { return !a.enabled || now.Before(a.lockedTo) }
 
 // judge applies the lockout to a login of a whose password was right or not, and says whether it is let in. A
 // failure while locked neither counts nor lengthens the lock, and a lock starts the count again. It requires t.mu
 // held.
 func (t *table) judge(a *account, right bool) bool {
 	now := t.now()
-	if !a.enabled || now.Before(a.lockedTo) {
+	if a.shut(now) {
 		return false
 	}
 	if right {

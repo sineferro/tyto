@@ -355,6 +355,7 @@ func TestAccountChangesDuringLogin(t *testing.T) {
 		{"gone", func(a *roster) { delete(a.users, "root") }, 0x14, stated.UnknownUser, stated.Integrity, nil},
 		{"locked out", func(a *roster) { a.access["root"] = view.AccessDisabled }, 0x14, stated.Disabled, stated.Integrity, nil},
 		{"of no key", change(func(u *view.User) { u.Key = ipmi.Key{} }), 0x14, stated.UnknownUser, stated.Integrity, nil},
+		{"of no login to tell", func(a *roster) { a.untold = true }, 0x14, stated.UnknownUser, stated.Integrity, nil},
 		{"of no access", change(func(u *view.User) { u.Limit = 0 }), 0x14, stated.Privilege, stated.Integrity, nil},
 		{"of another level than it was looked up with", change(func(u *view.User) { u.Limit = operator }), 0x04,
 			stated.UnknownUser, stated.Integrity, nil},
@@ -376,6 +377,20 @@ func TestAccountChangesDuringLogin(t *testing.T) {
 				r.told(c.told...)
 			})
 		}
+	}
+	for _, c := range []struct {
+		hide bool
+		want ipmi.Status
+	}{{false, stated.Disabled}, {true, stated.Integrity}} {
+		t.Run(fmt.Sprintf("shut as the login is told of, hidden %v", c.hide), func(t *testing.T) {
+			r := serving(t, view.Config{Statuses: stated, HideUsers: c.hide})
+			u := r.begun(r.console(1), as("root"), 2)
+			r.users.shut = true
+			_, err := u.RAKP3(r.ctx)
+			wantErr(t, "RAKP Message 4", err, status(ipmi.PayloadRAKP4, c.want))
+			r.holds(0, 0)
+			r.told("root true")
+		})
 	}
 	t.Run("enabled, where hidden", func(t *testing.T) {
 		r := serving(t, view.Config{HideUsers: true})

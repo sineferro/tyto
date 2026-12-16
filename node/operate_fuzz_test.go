@@ -34,6 +34,9 @@ func FuzzReadSnapshot(f *testing.F) {
 		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
 			`"nextAccount":2,"served":"-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n"}`, 1) +
 			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"lockedUntil":`,
+			`"ipmi":{"user":2,"hadKey":true},"lockedUntil":`, 1) + `,"satellite":{"store":[],"reports":[],"lockdown":false,` +
+			`"accounts":[],"nextAccount":0}}}`,
 		`{"format":2,"machine":{},"controllers":{"bmc":{},"satellite":{}}}`,
 		`{"machine":{},"controllers":{"bmc":{},"satellite":{}}}`,
 		`{"format":1,"machine":{},"controllers":{"bmc":{},"satellite":{}},"pins":[]}`,

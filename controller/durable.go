@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/machine"
 )
@@ -50,6 +51,11 @@ type Created struct {
 	Failures             int       // consecutive failed logins
 	Failed               time.Time // the last of them
 	LockedUntil          time.Time // the end of its lock; zero for none
+	// User is the account's IPMI user id, 0 from a controller that gives none.
+	User uint8
+	// Key is the password as IPMI needs it. A snapshot keeps no more of it than HadKey, from which no key is ever made.
+	Key    ipmi.Key
+	HadKey bool // it holds a key, or lost the one it had
 }
 
 // Kept is one value of the configuration store.

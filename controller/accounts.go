@@ -350,7 +350,7 @@ func (s *Sim) changePassword(r *Request, a *account, now time.Time) Answer {
 	if !ok || !s.t.validPassword(password) {
 		return s.reply(f.Format.V, now, "Password", "", "Password")
 	}
-	a.password, a.failures = digested(password), 0
+	a.password, a.failures = s.t.secretOf(password), 0
 	if !s.w.KeepSessions {
 		s.t.dropSessions(func(user string) bool { return user != a.name })
 	}
@@ -504,8 +504,8 @@ func (s *Sim) createAccount(r *Request, p principal, now time.Time) Answer {
 	if len(t.accounts) >= MaxAccounts {
 		return s.reply(f.Limit.V, now, "")
 	}
-	a := &account{id: strconv.Itoa(t.nextID), name: user, role: role, password: digested(password),
-		enabled: string(vals["Enabled"]) != "false"}
+	a := &account{id: strconv.Itoa(t.nextID), name: user, role: role, password: t.secretOf(password),
+		enabled: string(vals["Enabled"]) != "false", user: t.freeUser(t.accounts)}
 	t.nextID++
 	t.accounts = append(t.accounts, a)
 	h := append(Dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: s.accts + "/" + a.id})
@@ -523,7 +523,8 @@ func (s *Sim) savedAccounts() ([]Created, int) {
 	for _, a := range s.t.accounts {
 		out = append(out, Created{ID: a.id, UserName: a.name, RoleID: a.role, Configured: a.configured,
 			Enabled: a.enabled, Digest: slices.Clone(a.password.d), Failures: a.failures, Failed: a.failed,
-			LockedUntil: a.lockedTo})
+			LockedUntil: a.lockedTo, User: a.user, Key: a.password.key,
+			HadKey: a.password.lost || !a.password.key.IsZero()})
 	}
 	return out, s.t.nextID
 }
@@ -562,12 +563,13 @@ func (s *Sim) restorableAccounts(cs []Created, next int, since time.Duration) ([
 		}
 		if c.Configured {
 			i := slices.IndexFunc(out[:confs], func(a *account) bool { return a.name == c.UserName })
-			if i < 0 || seen[c.UserName] || out[i].id != c.ID || out[i].role != c.RoleID || !c.Enabled {
+			if i < 0 || seen[c.UserName] || out[i].id != c.ID || out[i].role != c.RoleID || !c.Enabled ||
+				t.ipmi && c.User != 0 && c.User != out[i].user {
 				return nil, 0, ErrDurable
 			}
 			seen[c.UserName] = true
 			a := out[i]
-			a.password, a.failures, a.failed, a.lockedTo = secret{d: slices.Clone(c.Digest)}, c.Failures,
+			a.password, a.failures, a.failed, a.lockedTo = t.restored(c, a.initial), c.Failures,
 				shifted(c.Failed, since), shifted(c.LockedUntil, since)
 			continue
 		}
@@ -578,8 +580,12 @@ func (s *Sim) restorableAccounts(cs []Created, next int, since time.Duration) ([
 		}) {
 			return nil, 0, ErrDurable
 		}
-		out = append(out, &account{id: c.ID, name: c.UserName, role: c.RoleID, enabled: c.Enabled,
-			password: secret{d: slices.Clone(c.Digest)}, failures: c.Failures, failed: shifted(c.Failed, since),
+		user, ok := t.restoredUser(c, out)
+		if !ok {
+			return nil, 0, ErrDurable
+		}
+		out = append(out, &account{id: c.ID, name: c.UserName, role: c.RoleID, enabled: c.Enabled, user: user,
+			password: t.restored(c, secret{}), failures: c.Failures, failed: shifted(c.Failed, since),
 			lockedTo: shifted(c.LockedUntil, since)})
 		next = max(next, n+1)
 	}

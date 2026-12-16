@@ -75,8 +75,9 @@ func (s *Sim) Hold() func(reboot bool) {
 }
 
 // Continue has the controller go on where from left off, as the one that replaces it at another level of its node: it
-// takes from's request log, and the count of entries the log gave way, in place of its own, and boots for what is left
-// of from's boot. from must answer no more requests. It must not be called from within a request.
+// takes from's request log, and the count of entries the log gave way, in place of its own, and the IPMI keys of the
+// accounts that both hold, and boots for what is left of from's boot. from must answer no more requests. It must not be
+// called from within a request.
 func (s *Sim) Continue(from *Sim) {
 	if s.t != nil && from.t != nil {
 		from.t.mu.Lock()
@@ -86,9 +87,14 @@ func (s *Sim) Continue(from *Sim) {
 			log[i] = &c
 		}
 		size, dropped := from.t.logBytes, from.t.dropped
+		accounts := make([]account, len(from.t.accounts))
+		for i, a := range from.t.accounts {
+			accounts[i] = *a
+		}
 		from.t.mu.Unlock()
 		s.t.mu.Lock()
 		s.t.log, s.t.logBytes, s.t.dropped = log, size, dropped
+		s.t.takeKeys(accounts)
 		s.t.mu.Unlock()
 	}
 	s.carryUpdates(from)

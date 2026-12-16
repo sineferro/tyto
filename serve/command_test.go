@@ -503,7 +503,7 @@ func TestServeAccounts(t *testing.T) {
 			t.Fatalf("the inventory %q (%v), want one record", b, err)
 		}
 		user, password := records[0].User, records[0].Password
-		if !strings.HasPrefix(line, told+user+";") || !strings.Contains(line, inv) || len(password) < 16 ||
+		if !strings.HasPrefix(line, told+user+";") || !strings.Contains(line, inv) || len(password) != 20 ||
 			strings.Contains(warned, password) {
 			t.Fatalf("stderr %q, want one line naming the generated account and the inventory, never its password", warned)
 		}

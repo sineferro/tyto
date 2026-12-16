@@ -50,6 +50,8 @@ type roster struct {
 	onUser func()
 	// onLogin runs as a login is told of.
 	onLogin func()
+	shut    bool // it lets in none of the logins it is told of
+	untold  bool // its users have no Login
 }
 
 func (r *roster) User(name string) (view.User, view.Access) {
@@ -57,6 +59,10 @@ func (r *roster) User(name string) (view.User, view.Access) {
 		r.onUser()
 	}
 	u, ok := r.users[name]
+	u.Login = func(right bool) bool { return r.login(name, right) }
+	if r.untold {
+		u.Login = nil
+	}
 	if !ok {
 		return r.users["root"], view.AccessUnknown // whose User nothing is to be made of
 	}
@@ -66,11 +72,12 @@ func (r *roster) User(name string) (view.User, view.Access) {
 	return u, view.AccessGranted
 }
 
-func (r *roster) Login(name string, right bool) {
+func (r *roster) login(name string, right bool) bool {
 	r.logins = append(r.logins, fmt.Sprintf("%s %v", name, right))
 	if r.onLogin != nil {
 		r.onLogin()
 	}
+	return right && !r.shut
 }
 
 // rig is an engine on a clock of its own, and the consoles that speak to it.
