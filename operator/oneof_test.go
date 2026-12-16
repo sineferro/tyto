@@ -215,6 +215,13 @@ func (r *refusing) ClearAll()                             {}
 func (r *refusing) Advance(time.Duration) error           { return r.err }
 func (r *refusing) SetScale(float64) error                { return r.err }
 
+// arming is a node's attestation that fails every arm and clear with err.
+type arming struct{ err error }
+
+func (a *arming) Arm(string, string) error   { return a.err }
+func (a *arming) Clear(string, string) error { return a.err }
+func (a *arming) Root() []byte               { return []byte("root") }
+
 func TestAnswers(t *testing.T) {
 	failing := func(err error) operator.Backend {
 		r := &refusing{err: err, steered: steered{now: noon, scale: 1}}
@@ -224,6 +231,8 @@ func TestAnswers(t *testing.T) {
 			Pin:            func(pins.Pin) error { return err },
 			Unpin:          func(pins.Target) error { return err },
 			Controller:     func(string, operator.Call) error { return err },
+			Log:            func(string, string, string) error { return err },
+			ApplyFails:     func(string, string) error { return err },
 			Desync:         &desyncing{err: err},
 			Updates:        &updating{err: err},
 			Surfaces:       &surfacing{err: err},
@@ -231,6 +240,7 @@ func TestAnswers(t *testing.T) {
 			Restore:        func([]byte) error { return err },
 			Level:          func(string) error { return err },
 			Schedule:       &planned{refuse: err},
+			Attestation:    &arming{err: err},
 		}
 	}
 	for _, c := range []struct {
@@ -249,7 +259,7 @@ func TestAnswers(t *testing.T) {
 		for _, r := range routes {
 			if strings.Contains(r.path, "/machine/") || r.path == "/admin/v1/status" || r.path == "/admin/v1/requests" ||
 				r.path == "/admin/v1/clock" || r.path == "/admin/v1/protocol/faults" || r.path == "/admin/v1/updates" ||
-				r.path == "/admin/v1/schedule" {
+				r.path == "/admin/v1/schedule" || r.path == "/admin/v1/attestation/root" {
 				continue // an act answers by its outcome, and a read has no refusal
 			}
 			bareAnswer(t, c.name+" on "+r.path, send(h, r.method, r.path, r.body), c.want)

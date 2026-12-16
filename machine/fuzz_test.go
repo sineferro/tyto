@@ -128,7 +128,7 @@ func same(input, out []byte) string {
 // FuzzRestoreHost holds the same for a machine whose host walks a POST and answers graceful requests, seeded
 // part way through POST with a request in hand and the mailbox full.
 func FuzzRestoreHost(f *testing.F) {
-	o := rigOpts{state: standby(), hosts: none(machine.OSHonours)}
+	o := rigOpts{state: standby(), hosts: failingHost(true)}
 	seed := func(t testing.TB) (*machine.Core, *clock.Driven) {
 		clk := clock.NewDriven(epoch)
 		p := o
@@ -147,6 +147,24 @@ func FuzzRestoreHost(f *testing.F) {
 	booted := build(f, rigOpts{hosts: none(machine.OSHonours)})
 	mustDo(f, booted, shutdown, machine.Applied)
 	f.Add(saved(f, booted))
+	for _, faults := range [][]string{{machine.FaultUnconsumed, machine.FaultIgnoreOverride, machine.FaultNoBoot},
+		{machine.FaultIgnoreOverride}, {machine.FaultApplyFails}} {
+		at := clock.NewDriven(epoch)
+		faulted := build(f, rigOpts{state: standby(), hosts: failingHost(true), clk: at})
+		for _, fault := range faults {
+			arg := ""
+			if fault == machine.FaultApplyFails {
+				arg = "A.1.Failed"
+			}
+			mustDo(f, faulted, cmd(operator, machine.Fault{Target: "host", Name: fault, Arg: arg}), machine.Applied)
+		}
+		mustDo(f, faulted, bootReq("Pxe", "", false), machine.Applied)
+		mustDo(f, faulted, stageQuiet, machine.Applied)
+		mustDo(f, faulted, hostOn, machine.Applied)
+		f.Add(saved(f, faulted))
+		at.Advance(time.Hour)
+		f.Add(saved(f, faulted))
+	}
 	for _, os := range []machine.OS{{Computer: "host", Response: machine.OSDelays, Delay: 5 * time.Second},
 		{Computer: "host", Response: machine.OSIgnores}} {
 		set := build(f, rigOpts{hosts: none(machine.OSHonours)})

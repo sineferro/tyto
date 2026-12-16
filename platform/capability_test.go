@@ -114,6 +114,24 @@ func TestCapabilityParameters(t *testing.T) {
 			"{staged-settings: {resource: '{manager}/Config', object: '{manager}/Config/Pending'}}", true},
 		{"staged settings at a pointer to the root", "{staged-settings: {resource: '{system}', attributes: '/'}}", false},
 		{"staged settings at a pointer badly escaped", "{staged-settings: {attributes: /a~2}}", false},
+		{"staged settings that fail an apply keeping them", "{staged-settings: {applyFailure: {messages: [A.1.Failed, " +
+			"B.1.Bad], settings: kept}}}", true},
+		{"staged settings that fail an apply emptying them", "{staged-settings: {applyFailure: {messages: [A.1.Failed], " +
+			"settings: emptied}}}", true},
+		{"a failed apply leaving the settings otherwise", "{staged-settings: {applyFailure: {messages: [A.1], " +
+			"settings: merged}}}", false},
+		{"a failed apply of no message", "{staged-settings: {applyFailure: {messages: [], settings: kept}}}", false},
+		{"a failed apply of settings applied at once", "{staged-settings: {applyOn: immediate, applyFailure: " +
+			"{messages: [A.1], settings: kept}}}", false},
+		{"a failed apply of a message not an id", "{staged-settings: {applyFailure: {messages: ['a b'], settings: kept}}}",
+			false},
+		{"a failed apply of a message twice", "{staged-settings: {applyFailure: {messages: [A.1, A.1], settings: kept}}}",
+			false},
+		{"a failed apply of 9 messages", "{staged-settings: {applyFailure: {messages: [A.1, A.2, A.3, A.4, A.5, A.6, " +
+			"A.7, A.8, A.9], settings: kept}}}", false},
+		{"certificate replacement of a certificate", "{certificate-replace: {certificate: /redfish/v1/C/1}}", true},
+		{"certificate replacement of no certificate", "{certificate-replace: {}}", false},
+		{"certificate replacement of a certificate at no path", "{certificate-replace: {certificate: C/1}}", false},
 		{"stored settings by pointer", "{stored-settings: {pointers: [{pointer: /Oem/X, kind: boolean}]}}", true},
 		{"stored settings of nothing", "{stored-settings: {}}", false},
 		{"stored settings of another kind", "{stored-settings: {pointers: [{pointer: /X, kind: object}]}}", false},
@@ -158,6 +176,170 @@ func TestCapabilityParameters(t *testing.T) {
 	}
 }
 
+// entry is a log entry of the model, appended on a key's change.
+const entry = "{on: [{key: host.power}], entryType: Event, severity: OK, message: m}"
+
+// logOf is an event log of one log holding entries, with over in its model.
+func logOf(entries, over string) string {
+	return "{event-log: {logs: {sel: {service: '{system}/Log', capacity: 8, full: wrap" + over + ", entries: " + entries +
+		"}}}}"
+}
+
+// entryWith is entry with its fields edited from from to to.
+func entryWith(from, to string) string { return "{e: " + strings.Replace(entry, from, to, 1) + "}" }
+
+// entriesOf is n entries of the model.
+func entriesOf(n int) string {
+	vs := make([]string, n)
+	for i := range vs {
+		vs[i] = fmt.Sprintf("e%d: %s", i, entry)
+	}
+	return "{" + strings.Join(vs, ", ") + "}"
+}
+
+// logsOf is an event log of n logs.
+func logsOf(n int) string {
+	vs := make([]string, n)
+	for i := range vs {
+		vs[i] = fmt.Sprintf("l%d: {service: /redfish/v1/L%d, capacity: 1, full: stop, entries: {e: %s}}", i, i, entry)
+	}
+	return "{event-log: {logs: {" + strings.Join(vs, ", ") + "}}}"
+}
+
+// The parameters of the event logs and the event service load in their forms and at each bound, and are refused one
+// past a bound, in a word the model does not take, or with a trigger that is neither a key nor an event.
+func TestEventParameters(t *testing.T) {
+	sel := "event: {generator: '0x20', sensorType: Fan, sensorNumber: 255, eventType: 111, direction: deassert, " +
+		"data: 'A0FF00'}"
+	for _, c := range []struct {
+		name, caps string
+		loads      bool
+	}{
+		{"a log of every field", logOf(entryWith("severity: OK", "severity: Warning, messageId: A.1.0.B, messageArgs: "+
+			"[x], "+sel), ", firmwareClears: true, type: '#LogEntry.v1_9_0.LogEntry'"), true},
+		{"an entry on an event, one on a key's value, one on its going, and one on none", logOf("{a: {on: [{event: "+
+			"controller-reset}], entryType: SEL, severity: Critical, message: m}, b: {on: [{key: host.power, to: 'on'}], "+
+			"entryType: Oem, severity: OK, message: m}, c: {on: [{key: 'f:board.absent', gone: true}], entryType: Event, "+
+			"severity: OK, message: m}, d: {entryType: Event, severity: OK, message: m}}", ""), true},
+		{"a log of capacity 4096", strings.Replace(logOf(entriesOf(1), ""), "capacity: 8", "capacity: 4096", 1), true},
+		{"a log of capacity 4097", strings.Replace(logOf(entriesOf(1), ""), "capacity: 8", "capacity: 4097", 1), false},
+		{"a log of capacity 0", strings.Replace(logOf(entriesOf(1), ""), "capacity: 8", "capacity: 0", 1), false},
+		{"a log neither wrapping nor stopping", strings.Replace(logOf(entriesOf(1), ""), "full: wrap", "full: grow", 1),
+			false},
+		{"a log not at a path", strings.Replace(logOf(entriesOf(1), ""), "'{system}/Log'", "Log", 1), false},
+		{"a log of an entry type not a type", logOf(entriesOf(1), ", type: LogEntry"), false},
+		{"8 logs", logsOf(8), true},
+		{"9 logs", logsOf(9), false},
+		{"a log of no entries", logOf("{}", ""), false},
+		{"a log of 64 entries", logOf(entriesOf(64), ""), true},
+		{"a log of 65 entries", logOf(entriesOf(65), ""), false},
+		{"an entry of 8 triggers", logOf(entryWith("[{key: host.power}]", "["+strings.Repeat("{key: k}, ", 7)+
+			"{key: k}]"), ""), true},
+		{"an entry of 9 triggers", logOf(entryWith("[{key: host.power}]", "["+strings.Repeat("{key: k}, ", 8)+
+			"{key: k}]"), ""), false},
+		{"an entry of 8 message args", logOf(entryWith("message: m", "message: m, messageArgs: "+listOf(8)), ""), true},
+		{"an entry of 9 message args", logOf(entryWith("message: m", "message: m, messageArgs: "+listOf(9)), ""), false},
+		{"an entry of another type", logOf(entryWith("Event", "Alert"), ""), false},
+		{"an entry of another severity", logOf(entryWith("OK", "Fine"), ""), false},
+		{"an entry of no message", logOf(entryWith("message: m", "message: ''"), ""), false},
+		{"an entry of a message id not well formed", logOf(entryWith("message: m", "message: m, messageId: 'a b'"), ""),
+			false},
+		{"a trigger of a key and an event", logOf(entryWith("{key: host.power}", "{key: host.power, event: "+
+			"controller-reset}"), ""), false},
+		{"a trigger of an event no controller has", logOf(entryWith("{key: host.power}", "{event: power-on}"), ""), false},
+		{"a trigger of neither", logOf(entryWith("{key: host.power}", "{}"), ""), false},
+		{"a trigger of a value and its going", logOf(entryWith("{key: host.power}", "{key: host.power, to: 'on', "+
+			"gone: true}"), ""), false},
+		{"an event of a sensor number past a byte", logOf(entryWith("message: m", "message: m, "+
+			strings.Replace(sel, "255", "256", 1)), ""), false},
+		{"an event of another direction", logOf(entryWith("message: m", "message: m, "+
+			strings.Replace(sel, "deassert", "sideways", 1)), ""), false},
+		{"an event of data not one to three bytes in hex", logOf(entryWith("message: m", "message: m, "+
+			strings.Replace(sel, "A0FF00", "A0FF0011", 1)), ""), false},
+		{"an event service at its bounds", "{event-service: {subscriptions: 64, streams: 16, timeout: 5m}}", true},
+		{"an event service of 65 subscriptions", "{event-service: {subscriptions: 65, streams: 1, timeout: 1s}}", false},
+		{"an event service of no subscription", "{event-service: {subscriptions: 0, streams: 1, timeout: 1s}}", false},
+		{"an event service of 17 streams", "{event-service: {subscriptions: 1, streams: 17, timeout: 1s}}", false},
+		{"an event service of no stream", "{event-service: {subscriptions: 1, streams: 0, timeout: 1s}}", false},
+		{"an event service of a timeout past 5m", "{event-service: {subscriptions: 1, streams: 1, timeout: 5m1s}}", false},
+		{"an event service of no timeout", "{event-service: {subscriptions: 1, streams: 1}}", false},
+		{"an event service at a path of its own", "{event-service: {service: '{manager}/Events', subscriptions: 1, " +
+			"streams: 1, timeout: 1s}}", true},
+		{"an event service not at a path", "{event-service: {service: Events, subscriptions: 1, streams: 1, timeout: 1s}}",
+			false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p, err := platform.Load(tree(map[string]string{bmcSet: bmcWith(c.caps)}), b1)
+			if c.loads != (err == nil) {
+				t.Fatalf("Load = %v; want it to load: %v", err, c.loads)
+			}
+			if err != nil && !errors.Is(err, platform.ErrMalformed) {
+				t.Errorf("refused as %v, want malformed", err)
+			}
+			if c.loads && p.Sets["bmc"].Capabilities.On() == nil {
+				t.Error("loaded with no capability named")
+			}
+		})
+	}
+}
+
+func TestMachineActs(t *testing.T) {
+	t.Run("a set states forms bounded, each once, of a reset act", func(t *testing.T) {
+		const (
+			action   = "{path: '{system}/Actions/Oem/V.Reset', pointer: /ResetType, value: Cycle, act: ac-cycle}"
+			property = "{path: '{system}', pointer: /Oem/V/Mains, value: Cycle, act: ac-cycle}"
+		)
+		with := func(acts ...string) string { return "{machine-acts: {acts: [" + strings.Join(acts, ", ") + "]}}" }
+		by := func(form, method string) string { return strings.TrimSuffix(form, "}") + ", method: " + method + "}" }
+		many := func(n int) []string {
+			var out []string
+			for i := range n {
+				out = append(out, strings.Replace(action, "Cycle", fmt.Sprint("C", i), 1))
+			}
+			return out
+		}
+		for _, c := range []struct {
+			name, caps string
+			loads      bool
+		}{
+			{"an action and a property write", with(action, property), true},
+			{"two values of one action, each its act", with(action, strings.Replace(action, "Cycle, act: ac-cycle",
+				"Off, act: off", 1)), true},
+			{"a reset type doing an AC cycle", "{reset: {acts: {FullPowerCycle: ac-cycle}}}", true},
+			{"an action taken by PATCH, and a resource by POST", with(by(action, "PATCH"),
+				by(property, "POST")), true},
+			{"one form by each method", with(action, by(action, "PATCH")), true},
+			{"a method neither POST nor PATCH", with(by(action, "GET")), false},
+			{"one form with its method stated and implied", with(action, by(action, "POST")),
+				false},
+			{"no form", with(), false},
+			{"one form given twice", with(action, strings.Replace(action, "ac-cycle", "dc-cycle", 1)), false},
+			{"an act no reset does", with(strings.Replace(action, "ac-cycle", "reseat", 1)), false},
+			{"a path that is no resource's", with(strings.Replace(action, "'{system}", "'/elsewhere", 1)), false},
+			{"a pointer that is none", with(strings.Replace(action, "/ResetType", "ResetType", 1)), false},
+			{"a pointer at an annotation", with(strings.Replace(action, "/ResetType", "/ResetType@Redfish.X", 1)), false},
+			{"no value", with(strings.Replace(action, "value: Cycle", "value: ''", 1)), false},
+			{"no act", with(strings.Replace(action, ", act: ac-cycle", "", 1)), false},
+			{"past the bound of forms", with(many(65)...), false},
+			{"at the bound of forms", with(many(64)...), true},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				p, err := platform.Load(tree(map[string]string{bmcSet: bmcWith(c.caps)}), b1)
+				if c.loads != (err == nil) {
+					t.Fatalf("Load = %v; want it to load: %v", err, c.loads)
+				}
+				if err != nil && !errors.Is(err, platform.ErrMalformed) {
+					t.Errorf("refused as %v, want malformed", err)
+				}
+				if err == nil && strings.Contains(c.caps, "machine-acts") &&
+					len(p.Sets["bmc"].Capabilities.MachineActs.Acts) != strings.Count(c.caps, "path:") {
+					t.Errorf("read %+v, want every form", p.Sets["bmc"].Capabilities.MachineActs)
+				}
+			})
+		}
+	})
+}
+
 // A set naming any one capability alone loads, and that one is what is on; the table holds a row for each capability.
 func TestEveryCapabilityLoadsAlone(t *testing.T) {
 	alone := map[string]string{"reset": "{}", "boot-override": "{}", "boot-order": "{}", "staged-settings": "{}",
@@ -165,9 +347,15 @@ func TestEveryCapabilityLoadsAlone(t *testing.T) {
 		"stored-settings":     "{pointers: [{pointer: /X, kind: boolean}]}",
 		"post-code":           "{resource: '{manager}/Post', pointer: /Code, off: '0', init: [a]}",
 		"virtual-media":       "{protocols: [HTTP]}", "password-keeps-sessions": "{}",
-		"desync":          "{effects: [{effect: power-on, outcome: dropped}]}",
-		"surface-life":    "{redfish: {restart: 1s}}",
-		"firmware-update": "{}"}
+		"desync":              "{effects: [{effect: power-on, outcome: dropped}]}",
+		"surface-life":        "{redfish: {restart: 1s}}",
+		"load":                "{silent: {when: {connections: 1}}}",
+		"firmware-update":     "{}",
+		"attestation":         "{parts: [{part: gpu1, integrity: /redfish/v1/ComponentIntegrity/G1}]}",
+		"event-log":           "{logs: {sel: {service: '{system}/Log', capacity: 1, full: stop, entries: {e: " + entry + "}}}}",
+		"event-service":       "{subscriptions: 1, streams: 1, timeout: 1s}",
+		"certificate-replace": "{certificate: '{manager}/NetworkProtocol/HTTPS/Certificates/1'}",
+		"machine-acts":        "{acts: [{path: '{system}/Actions/Oem/V.Reset', pointer: /ResetType, value: X, act: ac-cycle}]}"}
 	if len(alone) != len(platform.CapabilityNames()) {
 		t.Fatalf("%d rows for %d capabilities", len(alone), len(platform.CapabilityNames()))
 	}
@@ -193,9 +381,11 @@ func TestHostTimings(t *testing.T) {
 	if h := p.Hardware.Hosts["host"]; *h.PowerTime != 24*time.Hour || *h.ShutdownTime != 24*time.Hour {
 		t.Errorf("a host of timings of a day loads %+v", p.Hardware.Hosts["host"])
 	}
-	p = load(t, tree(map[string]string{"hardware.yaml": base["hardware.yaml"] + hosts}), b1)
+	p = load(t, tree(map[string]string{"hardware.yaml": base["hardware.yaml"] + strings.Replace(hosts, "complete: C",
+		"complete: C, noBoot: D, settings: {part: bios, firmware: fw, kept: true}", 1)}), b1)
 	h := p.Hardware.Hosts["host"]
 	if len(h.Post) != 2 || h.Post[1] != (platform.PostStep{State: "B", For: 24 * time.Hour}) || h.Complete != "C" ||
+		h.NoBoot != "D" || *h.Settings != (platform.HostSettings{Part: "bios", Firmware: "fw", Kept: true}) ||
 		*h.ShutdownTime != 3*time.Second || *h.PowerTime != 4*time.Second {
 		t.Errorf("host %+v, want it as stated", h)
 	}
@@ -227,6 +417,20 @@ func TestHostTimings(t *testing.T) {
 		{"a shutdown of none", strings.Replace(hosts, "shutdownTime: 3s", "shutdownTime: 0s", 1), platform.ErrMalformed},
 		{"a power delay of none", strings.Replace(hosts, "powerTime: 4s", "powerTime: 0s", 1), platform.ErrMalformed},
 		{"a host that completes at nothing", strings.Replace(hosts, "complete: C", "complete: ''", 1), platform.ErrMalformed},
+		{"a no-boot state of nothing", strings.Replace(hosts, "complete: C", "complete: C, noBoot: ''", 1),
+			platform.ErrMalformed},
+		{"a no-boot state of the POST", strings.Replace(hosts, "complete: C", "complete: C, noBoot: B", 1),
+			platform.ErrMalformed},
+		{"settings held by no part", strings.Replace(hosts, "complete: C",
+			"complete: C, settings: {part: nic, firmware: fw}", 1), platform.ErrReference},
+		{"settings held by a part with no firmware", strings.Replace(hosts, "complete: C",
+			"complete: C, settings: {part: baseboard, firmware: fw}", 1), platform.ErrReference},
+		{"settings held by a firmware the part lacks", strings.Replace(hosts, "complete: C",
+			"complete: C, settings: {part: bios, firmware: me}", 1), platform.ErrReference},
+		{"settings held by a part and no firmware", strings.Replace(hosts, "complete: C",
+			"complete: C, settings: {part: bios}", 1), platform.ErrReference},
+		{"a no-boot state of the boot complete", strings.Replace(hosts, "complete: C", "complete: C, noBoot: C", 1),
+			platform.ErrMalformed},
 		{"a negative shutdown", strings.Replace(hosts, "shutdownTime: 3s", "shutdownTime: -1s", 1), platform.ErrMalformed},
 		{"a power delay past a day", strings.Replace(hosts, "powerTime: 4s", "powerTime: 24h1s", 1), platform.ErrMalformed},
 		{"65 POST states", strings.Replace(hosts, "[{state: A, for: 2s}, {state: B, for: 24h}]", posts(65), 1),

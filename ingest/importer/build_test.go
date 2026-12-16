@@ -126,6 +126,7 @@ type fetch struct {
 	answer      rec // its path is unused; status 0 is no answer
 	noBody      bool
 	sent        [][2]string // the request's headers
+	coding      string      // the content coding the body file records it was decoded from
 }
 
 func crawled(r rec) fetch { return fetch{phase: "crawl", url: r.path, answer: r} }
@@ -262,6 +263,7 @@ func writeCapture(dir string, s dirSpec) error {
 				if line.Body, err = w.Body(seq, resp, strings.NewReader(f.answer.body)); err != nil {
 					return err
 				}
+				line.Body.Coding = f.coding
 			}
 		}
 		if err := w.Add(line); err != nil {

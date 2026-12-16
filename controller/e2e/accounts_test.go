@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/platform/profile"
 )
 
@@ -83,8 +84,10 @@ func acctTree(maps []mapping, roles map[string][]string, p policy) captured {
 	}
 	b, _ := json.Marshal(svc)
 	tree[accountService] = allowing("GET, PATCH", string(b))
-	tree[acctsPath] = allowing("GET, POST", `{"@odata.type":"#ManagerAccountCollection.ManagerAccountCollection",`+
+	accts := allowing("GET, POST", `{"@odata.type":"#ManagerAccountCollection.ManagerAccountCollection",`+
 		`"@odata.id":"`+acctsPath+`","Name":"Accounts Collection","Members":[],"Members@odata.count":0}`)
+	accts.Header = append(accts.Header, wire.Header{Name: "ETag", Value: `"c0"`})
+	tree[acctsPath] = accts
 	return tree
 }
 
@@ -346,6 +349,21 @@ func TestAccountCreate(t *testing.T) {
 				again, after)
 		}
 	})
+	t.Run("a collection captured with no tag is served with none, before a create and after", func(t *testing.T) {
+		tree := acctTree(acctMap, acctRoles, policyA)
+		res := tree[acctsPath]
+		res.Header = slices.DeleteFunc(slices.Clone(res.Header), func(h wire.Header) bool { return h.Name == "ETag" })
+		tree[acctsPath] = res
+		w := acctRig(t, families[0], tree)
+		for i, step := range []string{"before a create", "after one"} {
+			if i > 0 {
+				w.enrolled("maker-h", "pw-h-02468", "Operator")
+			}
+			if got := w.read(acctsPath); got.Status != 200 || len(values(got, "ETag")) != 0 {
+				t.Errorf("%s: %d with tags %q, want the collection untagged as captured", step, got.Status, values(got, "ETag"))
+			}
+		}
+	})
 	t.Run("the collection repeats its tag in its body where the captured one does, and only there", func(t *testing.T) {
 		tree := acctTree(acctMap, acctRoles, policyA)
 		bare := acctRig(t, families[0], tree)
@@ -380,6 +398,69 @@ func TestAccountCreate(t *testing.T) {
 		body, _ := valueAt(t, got, "/@odata.etag")
 		if tag := valueOf(got, "ETag"); !regexp.MustCompile(`^"[0-9A-F]{10}"$`).MatchString(tag) || body != strconv.Quote(tag) {
 			t.Errorf("under a rule of 10 upper-case digits, the head's tag %q and the body's %s", tag, body)
+		}
+	})
+	t.Run("a stated form repeats the tag in the listing even where the capture holds no collection", func(t *testing.T) {
+		f := families[0]
+		tree := acctTree(acctMap, acctRoles, policyA)
+		delete(tree, acctsPath)
+		for _, c := range []struct {
+			rule   profile.ETag
+			inBody bool
+		}{{profile.ETag{Digits: 10, InBody: profile.AsHeader}, true}, {profile.ETag{Digits: 10}, false}} {
+			rule := func(string) profile.ETag { return c.rule }
+			w := writeRigOn(t, f, tree, controller.WithBinding(controller.Binding{ETag: rule}),
+				controller.WithSessions(sessionsFrom([]byte("seed-accounts-"+f.name), configured, f.rules)))
+			got := w.read(acctsPath)
+			body, ok := valueAt(t, got, "/@odata.etag")
+			tag := valueOf(got, "ETag")
+			if quoted, _ := json.Marshal(tag); got.Status != 200 || tag == "" || ok != c.inBody || ok && body != string(quoted) {
+				t.Errorf("%+v: %d, the head's tag %q, the body's %s (%v); want the body to repeat it: %v", c.rule, got.Status,
+					tag, body, ok, c.inBody)
+			}
+		}
+	})
+	t.Run("a stated form repeats a kept tag in the head's form, and with none stated the body keeps its own", func(t *testing.T) {
+		f := families[0]
+		tree := acctTree(acctMap, acctRoles, policyA)
+		res := tree[acctsPath]
+		res.Body = []byte(strings.Replace(string(res.Body), "{", `{"@odata.etag":"c1",`, 1))
+		res.Header = slices.Clone(res.Header)
+		res.Header[slices.IndexFunc(res.Header, func(h wire.Header) bool { return h.Name == "ETag" })].Value = `"c1"`
+		tree[acctsPath] = res
+		for _, c := range []struct {
+			rule profile.ETag
+			want string
+		}{{profile.ETag{Kept: true, InBody: profile.AsHeader}, `"\"c1\""`}, {profile.ETag{Kept: true}, `"c1"`}} {
+			rule := func(string) profile.ETag { return c.rule }
+			w := writeRigOn(t, f, tree, controller.WithBinding(controller.Binding{ETag: rule}),
+				controller.WithSessions(sessionsFrom([]byte("seed-accounts-"+f.name), configured, f.rules)))
+			got := w.read(acctsPath)
+			if body, _ := valueAt(t, got, "/@odata.etag"); valueOf(got, "ETag") != `"c1"` || body != c.want {
+				t.Errorf("%+v: the head's tag %q, the body's %s; want the head's kept and the body's %s", c.rule,
+					valueOf(got, "ETag"), body, c.want)
+			}
+		}
+	})
+	t.Run("the listing's tag is drawn under the seed of the controller's life where the rule is seeded", func(t *testing.T) {
+		f := families[0]
+		tree := acctTree(acctMap, acctRoles, policyA)
+		read := func(seed string) (first, rebooted string) {
+			w := writeRigOn(t, f, tree, controller.WithBinding(controller.Binding{ETag: func(string) profile.ETag {
+				return profile.ETag{Digits: 10, Seeded: true}
+			}}), controller.WithTagSeed([]byte(seed)),
+				controller.WithSessions(sessionsFrom([]byte("seed-accounts-"+f.name), configured, f.rules)))
+			first = valueOf(w.read(acctsPath), "ETag")
+			w.sim.Reset()
+			w.after(bootPause)
+			return first, valueOf(w.read(acctsPath), "ETag")
+		}
+		a, ar := read("seed-a")
+		again, againr := read("seed-a")
+		b, _ := read("seed-b")
+		if !regexp.MustCompile(`^"[0-9a-f]{10}"$`).MatchString(a) || a != again || a == b || ar == a || ar != againr {
+			t.Errorf("seed a: %s, rebooted %s, then %s, %s; seed b: %s; want 10 digits, one tag per seed and life", a, ar,
+				again, againr, b)
 		}
 	})
 	t.Run("configured accounts are listed beside created ones and cannot be deleted", func(t *testing.T) {

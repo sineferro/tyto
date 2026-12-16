@@ -4,8 +4,6 @@ package recorded
 
 import (
 	"encoding/json"
-	"net/url"
-	"slices"
 	"strings"
 	"sync"
 
@@ -32,30 +30,6 @@ func messageID(body []byte) string {
 	return e.Error.Info[0].MessageID
 }
 
-// canonical is raw, a query string, as its parameters each decoded once and ordered, so that two spellings of one
-// set of parameters are one. It reports false for a query with an escape that cannot be read, or that decodes to a
-// control byte, which could pass for the separators of the form.
-func canonical(raw string) (string, bool) {
-	if raw == "" {
-		return "", true
-	}
-	parts := strings.Split(raw, "&")
-	for i, p := range parts {
-		name, value, has := strings.Cut(p, "=")
-		name, nameErr := url.PathUnescape(name)
-		value, valueErr := url.PathUnescape(value)
-		if nameErr != nil || valueErr != nil || strings.ContainsFunc(name+value, func(c rune) bool { return c < ' ' }) {
-			return "", false
-		}
-		parts[i] = name + "\x00" + value
-		if has {
-			parts[i] += "\x00="
-		}
-	}
-	slices.Sort(parts)
-	return strings.Join(parts, "\x01"), true
-}
-
 // asked is one captured answer to a path with a query.
 type asked struct {
 	path   string
@@ -72,7 +46,7 @@ func (t *Tree) askedBy() map[string][]asked {
 	t.queried.once.Do(func() {
 		t.queried.by = map[string][]asked{}
 		for _, q := range t.store.Queries() {
-			if key, ok := canonical(q.Query); ok {
+			if key, ok := redfish.CanonicalQuery(q.Query); ok {
 				t.queried.by[key] = append(t.queried.by[key], asked{q.Path, q})
 			}
 		}
@@ -157,7 +131,7 @@ func (r reader) Expands() []controller.Queried {
 }
 
 func (r reader) Asked(path, raw string) (controller.Resource, bool) {
-	key, ok := canonical(raw)
+	key, ok := redfish.CanonicalQuery(raw)
 	if !ok || !r.reads(path) {
 		return controller.Resource{}, false
 	}

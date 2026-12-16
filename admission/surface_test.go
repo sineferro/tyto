@@ -58,3 +58,36 @@ func TestResolveSurfaceTriggers(t *testing.T) {
 		}
 	})
 }
+
+// A load step on open connections waits for fewer than the family's listener holds open, or it could never be reached.
+func TestResolveLoadThresholds(t *testing.T) {
+	t.Parallel()
+	ladder := func(l string) machines.Change {
+		return machines.Replace("platforms/levels/controllers/bmc/L1.yaml", "capabilities:\n",
+			"capabilities:\n  load: "+l+"\n")
+	}
+	limit := machines.Replace("families/levels.yaml", "defaults:\n",
+		"defaults:\n  listener: {conns: {value: 10, from: manual}}\n")
+	for _, c := range []struct {
+		name, ladder string
+		ok           bool
+	}{
+		{"a step below the listener's cap", "{silent: {when: {connections: 9}}}", true},
+		{"a step at the listener's cap", "{silent: {when: {connections: 10}}}", false},
+		{"a last step past the listener's cap", "{slow: {when: {connections: 3}, delay: 1s}, " +
+			"last: {when: {connections: 11}, recovers: 0}}", false},
+		{"a request count past the cap, which a connection cap does not bound",
+			"{slow: {when: {requests: 5000, within: 1s}, delay: 1s}}", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := resolved(t, "levels", "b1", limit, ladder(c.ladder))
+			if c.ok {
+				if err != nil {
+					t.Fatalf("Resolve = %v, want it admitted", err)
+				}
+				return
+			}
+			wantKind(t, c.name, err, admission.KindLimits, "platforms/levels")
+		})
+	}
+}

@@ -672,7 +672,7 @@ var actName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 // names one fails at check, never on a machine that lacks it.
 var actNeeds = map[string]string{"desync-arm": "desync", "desync-clear": "desync", "update-expect": "firmware-update",
 	"update-expect-clear": "firmware-update", "update-refuse": "firmware-update", "update-refuse-clear": "firmware-update",
-	"surface-set": "surface-life"}
+	"update-stall": "firmware-update", "update-stall-clear": "firmware-update", "surface-set": "surface-life"}
 
 // needs refuses the act that only a machine with a capability can take, where the scenario does not need it.
 func (c *checker) needs(act string) error {

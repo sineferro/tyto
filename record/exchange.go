@@ -351,12 +351,25 @@ func (x *exch) complete(respRec *recorder, respType, contentType string) {
 	held := x.place
 	x.mu.Unlock()
 	q, reqRec, cl := x.s.q, x.reqRec, x.cl
-	place := q.reserve(x.line.T, size(&x.line), held)
-	// A line with no place, or a place past the queue's bytes, is lost: what waits for its bodies keeps none of it.
-	var line *trace.Line
-	if place != nil && place.gap == nil {
-		l := x.line
-		line = &l
+	// The place is sized for the bodies the line will name, so the trace's bytes it holds cover them. The copy has
+	// ended, so the parts the splitter has closed are those it names.
+	sized := x.line
+	if reqRec != nil {
+		sized.ReqBody = &trace.Body{Type: trace.Text(contentType)}
+		if reqRec.parts != nil {
+			sized.ReqBody.Parts = reqRec.parts.parts
+		}
+	}
+	if respRec != nil {
+		sized.RespBody = &trace.Body{Type: trace.Text(respType)}
+	}
+	place := q.reserve(x.line.T, size(&sized), held)
+	// A line with no place, or a place past the queue's bytes or the trace's, is lost: what waits for its bodies
+	// keeps of it only what the debug log says.
+	kept := place != nil && place.gap == nil
+	l := trace.Line{Seq: x.line.Seq, Conn: x.line.Conn, Status: x.line.Status}
+	if kept {
+		l = x.line
 	}
 	finish := func() {
 		var req, resp *trace.Body
@@ -371,16 +384,18 @@ func (x *exch) complete(respRec *recorder, respType, contentType string) {
 			resp = respRec.body(respType)
 		}
 		switch {
-		case line != nil:
+		case kept:
 			if req != nil {
-				line.ReqBody = req
+				l.ReqBody = req
 			}
 			if resp != nil {
-				line.RespBody = resp
+				l.RespBody = resp
 			}
-			q.fill(place, *line)
+			q.fill(place, l)
 		case place != nil:
-			q.fill(place, trace.Line{})
+			reqRec.drop()
+			respRec.drop()
+			q.fill(place, l)
 		}
 	}
 	if !reqRec.pending() && !respRec.pending() {

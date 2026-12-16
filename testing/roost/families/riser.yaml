@@ -8,6 +8,7 @@ roles:
   card: /redfish/v1/Chassis/1/PCIeDevices/Card1
   narrowcard: /redfish/v1/Chassis/1/PCIeDevices/Card2
   thermal: /redfish/v1/Chassis/1/Thermal
+  events: /redfish/v1/Systems/1/LogServices/Log/Entries
 defaults:
   bodies:
     invalid:

@@ -6,7 +6,10 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -49,4 +52,44 @@ func TestStatusAt(t *testing.T) {
 			t.Errorf("StatusBlock of %s: failed %v with %v, want failed %v", c.status, got.fatal, block, c.fails)
 		}
 	}
+}
+
+// joining is a test that tells on erred when it is failed and goes on, and stops where it is failed fatally, without
+// failing the test it wraps.
+type joining struct {
+	testing.TB
+	erred chan struct{}
+	fatal bool
+}
+
+func (j *joining) Error(...any) { close(j.erred) }
+func (j *joining) FailNow()     { j.fatal = true; runtime.Goexit() }
+func (j *joining) Fatal(...any) { j.FailNow() }
+
+func TestJoined(t *testing.T) {
+	t.Run("goroutines still running at the failsafe are reported, then joined before the test stops", func(t *testing.T) {
+		defer nodetest.SetJoinFailsafe(time.Millisecond)()
+		var wg sync.WaitGroup
+		var finished atomic.Bool
+		release := make(chan struct{})
+		wg.Go(func() {
+			<-release
+			finished.Store(true)
+		})
+		got := &joining{TB: t, erred: make(chan struct{})}
+		var early bool
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			defer func() { early = !finished.Load() }()
+			nodetest.Joined(got, &wg)
+		}()
+		nodetest.Within(t, got.erred)
+		close(release)
+		nodetest.Within(t, done)
+		if early || !got.fatal {
+			t.Errorf("Joined left before its goroutines were done: %v, and stopped the test: %v; want neither, and so",
+				early, got.fatal)
+		}
+	})
 }

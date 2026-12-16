@@ -19,8 +19,8 @@ import (
 	"github.com/sineferro/tyto/platform/profile"
 )
 
-// errHost is a host whose boot states the machine does not hold for its boot progress.
-var errHost = errors.New("generate: a host states a boot state its machine does not hold")
+// ErrHost is a host whose boot states the machine does not hold for its boot progress.
+var ErrHost = errors.New("generate: a host states a boot state its machine does not hold")
 
 // The host every computer with a boot progress runs where the platform states none of its own: two POST states held a
 // second each, then boot complete, and an OS that honours a graceful request after a second.
@@ -75,10 +75,12 @@ func Derive(in Inputs) (Derived, error) {
 	}
 	var stated []platform.StatedRow
 	var skipped []profile.Sourced
+	var from []string // the set each stated row is of, by its index
 	for _, id := range slices.Sorted(maps.Keys(pl.Sets)) {
 		set := pl.Sets[id]
 		if !slices.Contains(in.Dark, id) || len(set.Stated) == 0 || heldBy(set.Stated) {
 			stated = append(stated, set.Stated...)
+			from = append(from, slices.Repeat([]string{set.ID}, len(set.Stated))...)
 			continue
 		}
 		skipped = append(skipped, profile.Sourced{Name: "stated rows skipped",
@@ -86,6 +88,10 @@ func Derive(in Inputs) (Derived, error) {
 	}
 	stated = append(stated, progressRows(in.Resources, pl, stated)...)
 	b, err := Generate(in.Resources, stated, in.Aliases)
+	if at, ok := errors.AsType[*indexed](err); ok && at.index < len(from) {
+		first := slices.Index(from, from[at.index])
+		return Derived{}, &StatedError{Set: from[at.index], Row: at.index - first, Err: at.err}
+	}
 	if err != nil {
 		return Derived{}, err
 	}
@@ -108,9 +114,15 @@ func Derive(in Inputs) (Derived, error) {
 			continue
 		}
 		h := hostOf(pl.Hardware.Hosts[c])
-		for _, s := range slices.Concat(h.Post, []machine.Step{{State: h.Complete}}) {
-			if controller.Own(machine.Region(c, machine.BootProgress), s.State) != nil {
-				return Derived{}, errHost
+		if set := pl.Sets[string(answerer.BMC)]; c == computer && set != nil && set.Capabilities.StagedSettings != nil &&
+			set.Capabilities.StagedSettings.ApplyFailure != nil {
+			f := set.Capabilities.StagedSettings.ApplyFailure
+			h.Failures, h.FailureEmpties = slices.Clone(f.Messages), f.Settings == "emptied"
+		}
+		for _, s := range slices.Concat(h.Post, []machine.Step{{State: h.Complete}, {State: cmp.Or(h.NoBoot, h.Complete)}}) {
+			if controller.Own(machine.Region(c, machine.BootProgress), s.State) != nil || s.State == h.NoBoot &&
+				slices.ContainsFunc(h.Post, func(p machine.Step) bool { return p.State == h.NoBoot }) {
+				return Derived{}, ErrHost
 			}
 		}
 		d.Hosts[c] = h
@@ -151,13 +163,17 @@ func BootTime(hw *platform.Hardware, id string) time.Duration {
 // hostOf is the host a computer runs as stated, the defaults where it states nothing.
 func hostOf(stated platform.Host) machine.Host {
 	complete := cmp.Or(stated.Complete, bootComplete)
-	h := machine.Host{Complete: complete, OS: machine.OSHonours, Shutdown: orElse(stated.ShutdownTime, osShutdown)}
+	h := machine.Host{Complete: complete, NoBoot: stated.NoBoot, OS: machine.OSHonours,
+		Shutdown: orElse(stated.ShutdownTime, osShutdown)}
 	for _, s := range postOf(stated) {
 		if s.State != complete {
 			h.Post = append(h.Post, machine.Step{State: s.State, For: s.For})
 		}
 	}
 	h.Post = append(h.Post, machine.Step{State: complete})
+	if s := stated.Settings; s != nil {
+		h.SettingsPart, h.SettingsFirmware, h.KeepSettings = s.Part, s.Firmware, s.Kept
+	}
 	return h
 }
 
@@ -245,6 +261,28 @@ func hostOff(signals map[string]platform.Signal, computer string) ([]string, err
 var progressPlaces = []struct{ pointer, region string }{{"/BootProgress/LastState", machine.BootProgress},
 	{"/BootProgress/LastStateTime", machine.BootProgressSince}}
 
+// RowsLeft is how many more rows a bundle whose sets state rows may state before Derive reads them past the bound on
+// stated rows: the bound, less the rows, and less the boot progress rows each row of a system's power may derive.
+func RowsLeft(rows []platform.StatedRow) int {
+	n := len(rows)
+	for _, r := range rows {
+		if progressing(r) {
+			n += len(progressPlaces)
+		}
+	}
+	return rowBound() - n
+}
+
+// progressing says whether r may derive boot progress rows: a row of a system's PowerState whose source is a computer's
+// power.
+func progressing(r platform.StatedRow) bool {
+	sys, power := strings.CutSuffix(r.At, "#/PowerState")
+	k, _ := machine.ParseKey(r.Source)
+	id, system := strings.CutPrefix(sys, "/redfish/v1/Systems/")
+	return power && system && id != "" && !strings.Contains(id, "/") && k.Class() == machine.RegionKey &&
+		k.Name() == machine.PowerRegion
+}
+
 // progressRows bind each system's boot progress, at the places its capture shows it, to its computer's: the last
 // state to the computer's boot progress, and when it was reached to the instant the machine stamps. A system is the
 // path of a stated PowerState row whose computer has a boot progress; a place the platform states already is its own.
@@ -261,12 +299,10 @@ func progressRows(rs []Resource, pl *platform.Platform, stated []platform.Stated
 	}
 	var out []platform.StatedRow
 	for _, r := range stated {
-		sys, power := strings.CutSuffix(r.At, "#/PowerState")
+		sys, _ := strings.CutSuffix(r.At, "#/PowerState")
 		k, _ := machine.ParseKey(r.Source)
-		c, ofComputer := k.Owner(), k.Class() == machine.RegionKey && k.Name() == machine.PowerRegion
-		id, system := strings.CutPrefix(sys, "/redfish/v1/Systems/")
-		if !power || !ofComputer || !system || id == "" || strings.Contains(id, "/") ||
-			!slices.Contains(pl.Hardware.Statechart[c].Regions, machine.BootProgress) {
+		c := k.Owner()
+		if !progressing(r) || !slices.Contains(pl.Hardware.Statechart[c].Regions, machine.BootProgress) {
 			continue
 		}
 		body, ok := bodies[sys]

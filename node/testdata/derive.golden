@@ -2,7 +2,7 @@
 row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value host.power = "on"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -37,7 +37,7 @@ value q:chassis.energy0 = "64000000000"
 value q:chassis.inlet0 = "24.0"
 value q:chassis.uptime0 = "73000"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -47,7 +47,7 @@ default "controller boot" = "30s" from provisional
 row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value host.power = "on"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -56,17 +56,67 @@ default "controller boot" = "30s" from provisional
 row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value host.power = "on"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
 default "controller boot" = "30s" from provisional
+== integrity b1 on []
+row {Path:/redfish/v1/Chassis/1/TrustedComponents Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/TrustedComponents/RoT1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/TrustedComponents/RoT1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/TrustedComponents/RoT1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/ComponentIntegrity Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/ComponentIntegrity/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/ComponentIntegrity Pointer:/Members/1 Controller:bmc Rule:membership Source:q:/redfish/v1/ComponentIntegrity/Nic1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/ComponentIntegrity/Accel1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/ComponentIntegrity/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/ComponentIntegrity/Nic1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/ComponentIntegrity/Nic1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Systems/1/Processors/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/Accel1 Pointer:/SerialNumber Controller:bmc Rule:stated Source:q:accel1.serial Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/Accel1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1/Processors/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+value accel1.fw.active = "2.0"
+value host.power = "on"
+value nic1.fw.active = "1.0"
+value q:/redfish/v1/Chassis/1/TrustedComponents/RoT1#/Status/State = "Enabled"
+value q:/redfish/v1/ComponentIntegrity/Accel1#/Status/State = "Enabled"
+value q:/redfish/v1/ComponentIntegrity/Nic1#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/1/Processors/Accel1#/Status/State = "Enabled"
+value q:accel1.serial = "SYN-ACC-0001"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "1s" from manual
+== integrity b2 on []
+row {Path:/redfish/v1/Chassis/1/TrustedComponents Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/TrustedComponents/RoT1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/TrustedComponents/RoT1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/TrustedComponents/RoT1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/ComponentIntegrity Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/ComponentIntegrity/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/ComponentIntegrity Pointer:/Members/1 Controller:bmc Rule:membership Source:q:/redfish/v1/ComponentIntegrity/Nic1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/ComponentIntegrity/Accel1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/ComponentIntegrity/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/ComponentIntegrity/Nic1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/ComponentIntegrity/Nic1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Systems/1/Processors/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/Accel1 Pointer:/SerialNumber Controller:bmc Rule:stated Source:q:accel1.serial Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/Accel1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1/Processors/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+value accel1.fw.active = "2.1"
+value host.power = "on"
+value nic1.fw.active = "1.0"
+value q:/redfish/v1/Chassis/1/TrustedComponents/RoT1#/Status/State = "Enabled"
+value q:/redfish/v1/ComponentIntegrity/Accel1#/Status/State = "Enabled"
+value q:/redfish/v1/ComponentIntegrity/Nic1#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/1/Processors/Accel1#/Status/State = "Enabled"
+value q:accel1.serial = "SYN-ACC-0001"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "1s" from manual
 == levels b1 on []
 row {Path:/redfish/v1/Systems/Self Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value bmc.image.active = "IMG-ALPHA-STD-L1.bin"
 value host.power = "on"
 system /redfish/v1/Systems/Self = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -76,7 +126,7 @@ row {Path:/redfish/v1/Systems/Self Pointer:/PowerState Controller:bmc Rule:state
 value bmc.image.active = "IMG-ALPHA-STD-L2.bin"
 value host.power = "on"
 system /redfish/v1/Systems/Self = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -86,7 +136,7 @@ row {Path:/redfish/v1/Systems/Self Pointer:/PowerState Controller:bmc Rule:state
 value bmc.image.active = "IMG-ALPHA-STD-L3.bin"
 value host.power = "on"
 system /redfish/v1/Systems/Self = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -95,7 +145,7 @@ default "controller boot" = "30s" from provisional
 row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value host.power = "on"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -104,7 +154,7 @@ default "controller boot" = "30s" from provisional
 row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value host.power = "on"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -131,7 +181,7 @@ value q:/redfish/v1/Systems/Far_0/Processors/Cpu_1#/SerialNumber = "PAIR-CPU-000
 value q:/redfish/v1/Systems/Near_0#/PowerState = "On"
 value q:/redfish/v1/Systems/Near_0/Processors/Cpu_0#/SerialNumber = "PAIR-CPU-0001"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -154,7 +204,7 @@ value q:/redfish/v1/Systems/1#/SerialNumber = "PAIR-SYS-0001"
 value q:/redfish/v1/Systems/Near_0#/PowerState = "On"
 value q:/redfish/v1/Systems/Near_0/Processors/Cpu_0#/SerialNumber = "PAIR-CPU-0001"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -165,7 +215,7 @@ default "controller boot" = "30s" from provisional
 row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value host.power = "on"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -272,7 +322,7 @@ value q:fan1.speed0 = "5200"
 value relayctl.fw.active = "2.0"
 system /redfish/v1/Systems/1 = host
 system /redfish/v1/Systems/Board_0 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -308,7 +358,7 @@ value q:accel1.temp0 = "41.0"
 value q:chassis.inlet0 = "24.5"
 value q:fan1.speed0 = "5200"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -341,7 +391,7 @@ value q:accel1.temp0 = "41.0"
 value q:chassis.inlet0 = "24.5"
 value q:fan1.speed0 = "5200"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -350,7 +400,7 @@ default "controller boot" = "30s" from provisional
 row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value host.power = "on"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -361,7 +411,7 @@ value bios.fw.active = "3.0"
 value bmc.image.active = "IMG-ALPHA-STD-L1.bin"
 value host.power = "on"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -372,7 +422,7 @@ value bios.fw.active = "3.1"
 value bmc.image.active = "IMG-ALPHA-STD-L2.bin"
 value host.power = "on"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -383,7 +433,7 @@ value bios.fw.active = "3.2"
 value bmc.image.active = "IMG-ALPHA-STD-L3.bin"
 value host.power = "on"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -392,7 +442,7 @@ default "controller boot" = "30s" from provisional
 row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value host.power = "on"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -401,7 +451,7 @@ default "controller boot" = "30s" from provisional
 row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value host.power = "on"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -410,7 +460,7 @@ default "controller boot" = "30s" from provisional
 row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value host.power = "on"
 system /redfish/v1/Systems/1 = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -420,7 +470,7 @@ row {Path:/redfish/v1/Systems/Self Pointer:/PowerState Controller:bmc Rule:state
 value bmc.image.active = "IMG-ALPHA-STD-L1.bin"
 value host.power = "on"
 system /redfish/v1/Systems/Self = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -430,7 +480,7 @@ row {Path:/redfish/v1/Systems/Self Pointer:/PowerState Controller:bmc Rule:state
 value bmc.image.active = "IMG-ALPHA-STD-L2.bin"
 value host.power = "on"
 system /redfish/v1/Systems/Self = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
@@ -440,7 +490,7 @@ row {Path:/redfish/v1/Systems/Self Pointer:/PowerState Controller:bmc Rule:state
 value bmc.image.active = "IMG-BETA-STD-L1.bin"
 value host.power = "on"
 system /redfish/v1/Systems/Self = host
-host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete OS:honours Shutdown:1s Delay:0s}
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional

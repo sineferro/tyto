@@ -1,10 +1,11 @@
 name: build
 # The release binary for each target, built, checked and kept as an artifact: on every push to main, by hand, and from
-# the release, which passes its version stamp. Unstamped, a binary reports its commit's hash, from Go's build
-# information. Each system but linux is also built whole, in both tag sets, and vetted with the test hooks, once, on
-# amd64: no file of tyto's own is constrained by architecture, and the untagged set differs only in the release files,
-# which lint vets on linux. Linux needs none of it: the unit workflow builds every package's tests with the hooks, and
-# lint type-checks and vets every package in both tag sets.
+# the release, which passes its version stamp. A pull request's run (full.yml) builds and checks it, and keeps nothing.
+# Unstamped, a binary reports its commit's hash, from Go's build information. Each system but linux is also built
+# whole, in both tag sets, and vetted with the test hooks, once, on amd64: no file of tyto's own is constrained by
+# architecture, and the untagged set differs only in the release files, which lint vets on linux. Linux needs none of
+# it: the unit workflow builds every package's tests with the hooks, and lint type-checks and vets every package in both
+# tag sets.
 on:
   push:
     branches: [main]
@@ -58,6 +59,7 @@ jobs:
           STAMP: ${{ inputs.stamp }}
         run: scripts/check-release-binary.sh dist/tyto-${{ matrix.os }}-${{ matrix.arch }} "$STAMP"
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           name: tyto-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/tyto-${{ matrix.os }}-${{ matrix.arch }}

@@ -87,6 +87,10 @@ func TestExample(t *testing.T) {
 			t.Fatalf("the page example is %q with head %v (%v), want the first page that names no path of its own, "+
 				"without the headers of its one resource", ex.Body, ex.Header, ok)
 		}
+		coded := New(deflated{withFailures(t, m, described)})
+		if ex, _ := coded.Source(answerer.BMC).Example(profile.Page); ex.Coding != "deflate" {
+			t.Errorf("the page example is in coding %q, want the one its failure came in", ex.Coding)
+		}
 		for _, f := range []profile.Form{profile.Page, profile.Empty, profile.Redfish} {
 			ex, ok := tr.Source(answerer.BMC).Example(f)
 			if !ok {
@@ -99,6 +103,17 @@ func TestExample(t *testing.T) {
 			}
 		}
 	})
+}
+
+// deflated is a capture whose failures each came deflate-coded.
+type deflated struct{ *importer.Store }
+
+func (d deflated) Failures() []importer.Resource {
+	fs := d.Store.Failures()
+	for i := range fs {
+		fs[i].Coding = "deflate"
+	}
+	return fs
 }
 
 func TestSlashPair(t *testing.T) {

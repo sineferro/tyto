@@ -39,19 +39,29 @@ Parameters take these forms:
   characterised that way; without it a change ends them.
 - `desync`: makes the controller report state out of step with the machine's, for the effects it names.
 - `surface-life`: gives each surface of the exposing controller a life of its own.
+- `load`: gives the controller a load ladder, which its load climbs and falls.
 - `firmware-update`: takes a firmware image pushed to the update service.
+- `attestation`: measures the parts it names from the machine and shows the symptoms an operator arms on them.
+- `event-log`: grows the controller's logs from the machine's events, by a model of each.
+- `event-service`: sends what the event logs append as events, by push and on a stream: to each destination subscribed
+  in the subscriptions its captured event service links, and to each client of its captured server-sent event stream.
+- `certificate-replace`: replaces the certificate the controller's Redfish service presents, and keeps its private key,
+  in clear, in every snapshot until a factory default.
+- `machine-acts`: has the writes it states do machine acts.
 
 ## `reset`
 
 `reset` switches a system's reset on, and gives the act each of its ResetTypes does over the defaults.
 
 Each key of `acts` names a `ResetType`, and its value the act that type does. A key the system does not advertise is
-never reached, and a `ResetType` it does not name does what its DMTF definition says.
+never reached, and a `ResetType` it does not name does what its DMTF definition says. A system advertises the values its
+reset action lists inline and those the `ActionInfo` it links to lists, a value either lists counting, as no capture yet
+shows a controller that holds one list over the other.
 
 <!-- keys platform.Reset -->
 
 - `acts` (map of text to word); each value one of `on`, `off`, `shutdown`, `restart`, `nmi`, `button`, `host-reset`,
-  `dc-cycle`.
+  `dc-cycle`, `ac-cycle`.
 
 ## `boot-override`
 
@@ -93,7 +103,10 @@ option's display name; with none, an entry names no option.
 `staged-settings` takes the settings `resource` holds at `attributes`, the system's BIOS and its attributes where not
 given, through the settings object it links: `object` names it, else it is the one linked below the system or the
 resource. `livePatch` says whether a write of the current settings is staged or refused, `copy` whether the settings
-object shows the changes alone or every setting, and `applyOn` whether they apply at the next POST or at once.
+object shows the changes alone or every setting, and `applyOn` whether they apply at the next POST or at once. Where the
+settings name an attribute registry the capture holds, it judges each write in place of `enumerations`, and the
+setting's captured kind too, so a value either refuses is refused; a password reads back as null. Elsewhere each
+setting's captured kind and `enumerations` do.
 
 <!-- keys platform.StagedSettings -->
 
@@ -105,6 +118,17 @@ object shows the changes alone or every setting, and `applyOn` whether they appl
 - `applyOn` (text); one of `next-post`, `immediate`; `next-post` where not given.
 - `enumerations` (map of text to list of text): `enumerations` are the values each BIOS attribute takes where it is an
   enumeration, by the attribute's name.
+- `applyFailure` (object): `applyFailure` is how an apply an operator fails shows, refused with `applyOn: immediate`;
+  none where the set states none.
+
+The members of `applyFailure`:
+
+<!-- keys platform.ApplyFailure -->
+
+- `messages` (list of text): `messages` are the ids of the messages a failed apply may show, at most 8; an operator arms
+  one by its id.
+- `settings` (text): `settings` is `kept` where the staged settings outlive the failure and `emptied` where it empties
+  them.
 
 ## `stored-settings`
 
@@ -241,6 +265,56 @@ The members of `when`:
 - `connections` (integer): `connections` fires when an accepted connection makes more than this many open at once: from
   1 to 65536, and below the connection cap of the controller's family.
 
+## `load`
+
+`load` gives the controller a load ladder, which its load climbs and falls.
+
+Thresholds are the platform's data; each step's `when` holds as a surface trigger's does, counting the connections of
+the process up now. A step holds what its time and load leave it, and steps down by itself on the node clock, with no
+request needed. The exposing controller's slow and refusing steps answer in its listener's place, and its silent and
+stuck states hold connections as a stuck surface does; where its set states no `surface-life`, its surface restarts as
+long as it boots. A last state that recovers restarts the surface at once, its connections reset, until the controller's
+reboot ends it. An act that sets the surface, or a trigger that fires, replaces the state its load reached. A relayed
+controller's ladder states no `connections`, an exposing controller's step above a silent one counts only `connections`,
+and a `connections` count must be below the connection cap of the controller's family. Only on Linux does a silent state
+notice a client it holds that leaves, so that the connection stops counting; on other unix systems a silent step reached
+by `connections` should state `for`, or it holds until an act ends it.
+
+<!-- keys platform.Ladder -->
+
+- `slow` (object): `slow` answers each request `delay` later.
+- `refusing` (object): `refusing` answers each request with the controller's own error at `status`, 503 by default or
+  429, which states `retryAfter`.
+- `silent` (object): `silent` takes connections and reads nothing from them; a step above it counts the connections
+  alone.
+- `last` (object): `last` is the state the ladder ends in, which states `recovers` and no `for`.
+- `servedOnly` (true or false): `servedOnly` counts only the requests the controller answers with anything but 404, a
+  401 or 403 among them; without it every request counts.
+- `scope` (text): `scope` is where a stuck last state holds: `surface`, the default, where a reset of the controller
+  also ends it, or `controller`, where only the acts of `clears` do; one of `surface`, `controller`.
+- `clears` (list of text): `clears` are the acts that end a state the load reached, each once: `manager-reset` (through
+  the Redfish service, while it answers), `controller-reset` and `ac-cycle`, every one by default. Self-recovery always
+  ends it; each one of `manager-reset`, `controller-reset`, `ac-cycle`.
+
+The members of `slow`:
+
+<!-- keys platform.LadderStep -->
+
+- `when` (object): `when` is the load that reaches the step, as a surface trigger states it.
+- `for` (duration): `for` ends the step after this long: over zero and at most a day.
+- `delay` (duration): `delay` is how much later a slow step answers: over zero and at most an hour.
+- `status` (integer): `status` is a refusing step's status: 503 or 429.
+- `retryAfter` (duration): `retryAfter` is the `Retry-After` of a 429, in whole seconds from 1s to a day.
+- `recovers` (number): `recovers` is the chance the last step recovers by itself: from 0 to 1.
+
+The members of `when` are those of `when` of `surface-life` above.
+
+The members of `refusing` are those of `slow` of `load` above.
+
+The members of `silent` are those of `slow` of `load` above.
+
+The members of `last` are those of `slow` of `load` above.
+
 ## `firmware-update`
 
 `firmware-update` takes a firmware image pushed to the update service.
@@ -255,9 +329,14 @@ image the action names over HTTP or HTTPS, with no check of the certificate, no 
 credentials, and following at most three redirects to a protocol it takes, and answers when the fetch is done: the image
 is judged as a pushed one is. A fetch that fails for any reason, a body over `maxImage`, one cut off and one framed only
 by the connection's close included, is refused as `fetchFailed`, which says nothing of the cause. A protocol the action
-names that `fetch` does not take is refused as the family refuses a value outside its list, and an address that is not
-one the controller can read, one with no scheme or whose scheme is not the protocol's included, as one of the wrong
-form, before anything is fetched. A refusal that repeats the address leaves out any login it holds.
+names that `fetch` does not take, or one the action does not advertise, inline or in its `ActionInfo`, where it
+advertises any, is refused as the family refuses a value outside its list, and an address that is not one the controller
+can read, one with no scheme or whose scheme is not the protocol's included, as one of the wrong form, before anything
+is fetched. A refusal that repeats the address leaves out any login it holds. A form's parameters and a `SimpleUpdate`
+may name `Targets`, the inventory resources an update is for. Where `targets` is given, a target whose resource the
+controller's binding shows the version of no slot of is refused in that form, before a `SimpleUpdate` fetches anything,
+and an update writes only the slots its targets name, refused as `mismatch` where its image sets none of them; an empty
+target names nothing.
 
 <!-- keys platform.FirmwareUpdate -->
 
@@ -275,6 +354,10 @@ form, before anything is fetched. A refusal that repeats the address leaves out 
 - `tooLarge` (text): `tooLarge` names the refusal for an image over `maxImage`.
 - `fetchFailed` (text): `fetchFailed` names the refusal for an image that could not be fetched, whatever the cause;
   where not given, a task that ends in `Update.1.0.TransferFailed` in the transfer.
+- `targets` (text): `targets`, where given, has the controller honour the targets an update's request names: it names
+  the refusal for a target, a resource, that shows no firmware the controller flashes, and an update writes only the
+  firmware its targets name, all its image sets where they name none. Where it is not given, the request's targets are
+  read under their bounds and ignored.
 - `phases` (object): `phases`, where given, has an accepted update run in phases on the node clock, each showing its
   messages in the `task`, in place of completing at once. `phases` that state no message and no time are refused.
 - `lock` (list of text): `lock` is what the controller refuses, in the `busy` form, while an update verifies or applies:
@@ -344,3 +427,146 @@ The members of `activate`:
 <!-- keys platform.ActivatePhase -->
 
 - `messages` (list of text).
+
+## `attestation`
+
+`attestation` measures the parts it names from the machine and shows the symptoms an operator arms on them. A part's
+integrity resource shows its measurements as captured while its serial and the active versions of its firmware are those
+the node started with, and drawn from them once either moves. An integrity resource it does not name is served as
+captured.
+
+<!-- keys platform.Attestation -->
+
+- `parts` (list of object): `parts` are the parts measured, at most 64.
+
+Each entry of `parts`:
+
+<!-- keys platform.AttestedPart -->
+
+- `part` (text): `part` is the part's id in the hardware model.
+- `integrity` (text): `integrity` is the path of the integrity resource its measurements are reported in, which no other
+  part names.
+- `shows` (list of object): `shows` are the values each symptom shows while it stands, at most 64.
+
+Each entry of `shows`:
+
+<!-- keys platform.SymptomForm -->
+
+- `symptom` (text): `symptom` is the symptom the form shows for; one of `mismatch`, `missing-certificate`, `recovery`.
+- `at` (text): `at` is the place it shows at, as path#pointer.
+- `value` (text): `value` is the text it shows there.
+
+## `event-log`
+
+`event-log` grows the controller's logs from the machine's events, by a model of each. A log starts with the entries its
+capture holds, oldest first, and appends an entry for each event of the machine its triggers match, dated by the node
+clock; an operator's act appends one by its name. A log the set does not name is served as captured and never grows.
+
+<!-- keys platform.EventLog -->
+
+- `logs` (map of text to object): `logs` are the logs modelled, by a name of their own, from 1 to 8; an operator's act
+  names a log by it.
+
+Each entry of `logs`:
+
+<!-- keys platform.LogModel -->
+
+- `service` (text): `service` is the path of the LogService the log is.
+- `capacity` (integer): `capacity` is the most entries it holds, from 1 to 4096.
+- `full` (text): `full` is what it does when full: `wrap` drops its oldest entry, `stop` appends nothing more.
+- `firmwareClears` (true or false): `firmwareClears` empties it, its ids starting again, when the controller's own
+  firmware changes.
+- `type` (text): `type` is the OData type of the entries it appends, `#LogEntry.v1_15_0.LogEntry` where not given.
+- `entries` (map of text to object): `entries` are the entries it appends, by a name of their own, at most 64; where
+  several match one event, they append in the order of their names.
+
+Each entry of `entries`:
+
+<!-- keys platform.LogEntry -->
+
+- `on` (list of object): `on` are the events that append it, at most 8; with none, only an operator's act does.
+- `entryType` (text): `entryType` is the entry's type: `SEL`, `Oem`, or the generic event entry's.
+- `severity` (text): `severity` is the entry's severity: `OK`, `Warning` or `Critical`.
+- `message` (text): `message` is the text of its message.
+- `messageId` (text): `messageId` is its MessageId, where given.
+- `messageArgs` (list of text): `messageArgs` are the arguments of its message, at most 8.
+- `event` (object): `event` is the event a SEL entry records, where given.
+
+Each entry of `on`:
+
+<!-- keys platform.LogTrigger -->
+
+- `key` (text): `key` is the machine key whose change appends the entry, such as `host.power`, or `f:board.absent` for a
+  fault.
+- `to` (text): `to` is the value `key` takes that appends it; any value where not given.
+- `gone` (true or false): `gone` appends it as `key` goes, in place of `to`.
+- `event` (text): `event` is an event of the controller's own, `controller-reset`, in place of `key`.
+
+The members of `event`:
+
+<!-- keys platform.LogEvent -->
+
+- `generator` (text): `generator` is the GeneratorId of what raised it.
+- `sensorType` (text): `sensorType` is the type of the sensor it is of.
+- `sensorNumber` (integer): `sensorNumber` is the number of its sensor, from 0 to 255.
+- `eventType` (integer): `eventType` is its event type, from 0 to 255.
+- `direction` (text): `direction` is `assert` or `deassert`.
+- `data` (text): `data` is its event data, one to three bytes in hex.
+
+## `event-service`
+
+`event-service` sends what the event logs append as events, by push and on a stream: to each destination subscribed in
+the subscriptions its captured event service links, and to each client of its captured server-sent event stream. A push
+that fails is tried again as the captured service states it.
+
+<!-- keys platform.EventService -->
+
+- `service` (text): `service` is the path of the event service, where the controller's own is not the one the service
+  root links.
+- `subscriptions` (integer): `subscriptions` is the most subscriptions it holds at once, from 1 to 64.
+- `streams` (integer): `streams` is the most stream clients it serves at once, from 1 to 16.
+- `timeout` (duration): `timeout` is how long a push waits for its answer: over zero and at most 5m of node time.
+
+## `certificate-replace`
+
+`certificate-replace` replaces the certificate the controller's Redfish service presents, and keeps its private key, in
+clear, in every snapshot until a factory default. It takes the certificate service's ReplaceCertificate action at the
+target the captured service advertises, for the certificate at `certificate`: a CertificateString holding a PEM
+certificate and its matching private key, an RSA key of 2048 to 8192 bits, an ECDSA key on P-256, P-384 or P-521, or an
+Ed25519 key. Each new connection is presented the replacement; one already open keeps its own. A replacement survives a
+reset, and refuses a move to a level whose set does not replace that certificate until a factory default restores the
+captured one. No refusal quotes a value.
+
+<!-- keys platform.CertificateReplace -->
+
+- `certificate` (text): `certificate` is the path of the captured certificate the service presents; `{manager}` or
+  `{system}` may start it.
+
+## `machine-acts`
+
+`machine-acts` has the writes it states do machine acts.
+
+A form whose `path` is an action takes a POST whose body holds `value` at `pointer` and nothing else; one whose `path`
+is a resource takes a PATCH setting `value` there, through every gate a write passes, and refuses another value as the
+family refuses one outside its list. Any other request is answered as where no form is stated. A form that gives
+`method` is taken by that method alone, an action by a PATCH whose body holds `value` at `pointer` and nothing else, and
+a resource likewise by a POST, each through the gates an action passes, and an action its owner does not list is not
+found by either method. A `method` the captured `Allow` of the resource excludes is refused. An `ac-cycle`, here or of a
+`reset` type, is done as the operator's AC cycle is, once the write is answered: the controllers lose their power and
+answer nothing until their boot ends. Only the BMC hands an AC cycle on: on a relayed controller's set it is refused.
+
+<!-- keys platform.MachineActs -->
+
+- `acts` (list of object): `acts` are the forms, each of one write.
+
+Each entry of `acts`:
+
+<!-- keys platform.MachineAct -->
+
+- `path` (text): `path` is an action's target, taken by a POST, or a resource, a write of which is taken by a PATCH.
+- `pointer` (text): `pointer` is where the body holds the value that names the act: the action's parameter, or the
+  property written.
+- `value` (text): `value` is the text the body holds there.
+- `act` (word): `act` is what the form does, as a reset act.
+- `method` (text): `method`, where given, is the one method, POST or PATCH, that takes the form, in place of the one its
+  path implies.

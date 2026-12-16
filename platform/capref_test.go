@@ -80,6 +80,9 @@ func capabilityWords() map[string][]string {
 		"DesyncEffect.Until":       DesyncUntil,
 		"DesyncEffect.Reports":     {ReportsTruth, ReportsAsked},
 		"SurfaceTrigger.State":     SurfaceStates,
+		"Ladder.Scope":             LoadScopes,
+		"Ladder.Clears":            LoadClears,
+		"SymptomForm.Symptom":      Symptoms,
 	}
 }
 
@@ -88,7 +91,9 @@ func capabilityNotes() map[string]string {
 	quote := func(ws []string) string { return "`" + strings.Join(ws, "`, `") + "`" }
 	return map[string]string{
 		"Reset": "Each key of `acts` names a `ResetType`, and its value the act that type does. A key the system does not " +
-			"advertise is never reached, and a `ResetType` it does not name does what its DMTF definition says.",
+			"advertise is never reached, and a `ResetType` it does not name does what its DMTF definition says. A system " +
+			"advertises the values its reset action lists inline and those the `ActionInfo` it links to lists, a value " +
+			"either lists counting, as no capture yet shows a controller that holds one list over the other.",
 		"Desync": "A set holds one rule for an effect. A deferred rule names `until` and a dropped one does not; a rule " +
 			"that waits for `host-reset`, `dc-cycle` or `power-on` needs a controller that powers a computer, and a " +
 			"power-on never waits for a power-on. An effect of power or a reset reports the truth, since a believed power " +
@@ -103,6 +108,17 @@ func capabilityNotes() map[string]string {
 			"only while the surface is up and counts afresh when its state ends. The first trigger that fires " +
 			"wins. A `connections` count must be below the connection cap of the controller's family. Only " +
 			"the exposing controller has a surface.",
+		"Ladder": "Thresholds are the platform's data; each step's `when` holds as a surface trigger's does, counting the " +
+			"connections of the process up now. A step holds what its time and load leave it, and steps down by itself on " +
+			"the node clock, with no request needed. The exposing controller's slow and refusing steps answer in its " +
+			"listener's place, and its silent and stuck states hold connections as a stuck surface does; where its set " +
+			"states no `surface-life`, its surface restarts as long as it boots. A last state that recovers restarts the " +
+			"surface at once, its connections reset, until the controller's reboot ends it. An act that sets the surface, " +
+			"or a trigger that fires, replaces the state its load reached. A relayed controller's ladder states no " +
+			"`connections`, an exposing controller's step above a silent one counts only `connections`, and a " +
+			"`connections` count must be below the connection cap of the controller's family. Only on Linux does a " +
+			"silent state notice a client it holds that leaves, so that the connection stops counting; on other unix " +
+			"systems a silent step reached by `connections` should state `for`, or it holds until an act ends it.",
 		"FirmwareUpdate": "A controller with it takes an image pushed to the update service's `HttpPushUri` as the request " +
 			"body, or to its `MultipartHttpPushUri` as the `UpdateFile` part of a form, and answers 202 with a `Location` " +
 			"for the task it made. The image is hashed as it streams and kept nowhere. What its SHA-256 digest names is the " +
@@ -114,10 +130,24 @@ func capabilityNotes() map[string]string {
 			"three redirects to a protocol it takes, and answers when the fetch is done: the image is judged as a pushed one " +
 			"is. A fetch that fails for any reason, a body over `maxImage`, one cut off and one framed only by the " +
 			"connection's close included, is refused as `fetchFailed`, which says nothing of the cause. A protocol the " +
-			"action names that `fetch` does not take is refused as the family refuses a value outside its list, and an " +
+			"action names that `fetch` does not take, or one the action does not advertise, inline or in its " +
+			"`ActionInfo`, where it advertises any, is refused as the family refuses a value outside its list, and an " +
 			"address that is not one the controller can read, one with no scheme or whose scheme is not the protocol's " +
 			"included, as one of the wrong form, before anything is fetched. A refusal that repeats the address leaves " +
-			"out any login it holds.",
+			"out any login it holds. A form's parameters and a `SimpleUpdate` may name `Targets`, the inventory resources " +
+			"an update is for. Where `targets` is given, a target whose resource the controller's binding shows the " +
+			"version of no slot of is refused in that form, before a `SimpleUpdate` fetches anything, and an update " +
+			"writes only the slots its targets name, refused as `mismatch` where its image sets none of them; an empty " +
+			"target names nothing.",
+		"MachineActs": "A form whose `path` is an action takes a POST whose body holds `value` at `pointer` and nothing " +
+			"else; one whose `path` is a resource takes a PATCH setting `value` there, through every gate a write passes, " +
+			"and refuses another value as the family refuses one outside its list. Any other request is answered as where " +
+			"no form is stated. A form that gives `method` is taken by that method alone, an action by a PATCH whose body " +
+			"holds `value` at `pointer` and nothing else, and a resource likewise by a POST, each through the gates an " +
+			"action passes, and an action its owner does not list is not found by either method. A `method` the " +
+			"captured `Allow` of the resource excludes is refused. An `ac-cycle`, here or of a `reset` type, is done as " +
+			"the operator's AC cycle is, once the write is answered: the controllers lose their power and answer nothing " +
+			"until their boot ends. Only the BMC hands an AC cycle on: on a relayed controller's set it is refused.",
 		"BootOverride": "Where a list is not given it takes the values the DMTF schema defines for the property.",
 		"StoredSettings": "It never keeps an annotation or the properties " + quote(unstored) + ", and no resource " +
 			"at or under " + quote(notSettings) + ". It names at least one resource or pointer.",
@@ -151,7 +181,7 @@ func renderCapabilities(t reflect.Type, d goDoc, words map[string][]string, note
 	b.WriteString(capabilityHead)
 	fmt.Fprintf(&b, "- A list or map holds at most %d entries, and a value at most %d bytes.\n", maxCapEntries, maxCapValue)
 	b.WriteString("\n<!-- keys platform.Capabilities -->\n\n")
-	used := map[string]bool{}
+	used, seen := map[string]bool{}, map[string]string{}
 	var body bytes.Buffer
 	for f := range t.Fields() {
 		name := yamlKey(f)
@@ -168,7 +198,7 @@ func renderCapabilities(t reflect.Type, d goDoc, words map[string][]string, note
 			used[pt.Name()] = true
 			fmt.Fprintf(&body, "\n%s\n", wrap(n, ""))
 		}
-		if err := params(&body, pt, d, words, used, "platform."+pt.Name(), ""); err != nil {
+		if err := params(&body, pt, d, words, used, seen, name, "platform."+pt.Name(), ""); err != nil {
 			return nil, err
 		}
 	}
@@ -186,13 +216,19 @@ func renderCapabilities(t reflect.Type, d goDoc, words map[string][]string, note
 	return b.Bytes(), nil
 }
 
-// params writes the parameters of the struct pt under the block's marker, then those of each struct it lists.
-func params(b *bytes.Buffer, pt reflect.Type, d goDoc, words map[string][]string, used map[string]bool, block,
-	of string) error {
+// params writes the parameters of the struct pt, of the capability capName, under the block's marker, then those of
+// each struct it lists. A block seen already is named where it was seen and not written again: a block has one marker.
+func params(b *bytes.Buffer, pt reflect.Type, d goDoc, words map[string][]string, used map[string]bool,
+	seen map[string]string, capName, block, of string) error {
 	if pt.NumField() == 0 {
 		b.WriteString("\nIt takes no parameters: write it `{}`.\n")
 		return nil
 	}
+	if first, ok := seen[block]; ok {
+		fmt.Fprintf(b, "\nThe members of `%s` are those of %s above.\n", strings.TrimPrefix(of, "."), first)
+		return nil
+	}
+	seen[block] = "`" + strings.TrimPrefix(of, ".") + "` of `" + capName + "`"
 	switch {
 	case strings.HasPrefix(of, "."):
 		fmt.Fprintf(b, "\nThe members of `%s`:\n", of[1:])
@@ -231,7 +267,7 @@ func params(b *bytes.Buffer, pt reflect.Type, d goDoc, words map[string][]string
 		if f.Type.Kind() == reflect.Pointer || f.Type.Kind() == reflect.Struct {
 			of = "." + of
 		}
-		if err := params(b, in, d, words, used, "platform."+in.Name(), of); err != nil {
+		if err := params(b, in, d, words, used, seen, capName, "platform."+in.Name(), of); err != nil {
 			return err
 		}
 	}

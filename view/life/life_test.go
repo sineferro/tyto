@@ -28,10 +28,13 @@ func connections(n int, state string, end *time.Duration) platform.SurfaceTrigge
 }
 
 // surface is a surface with the triggers, on a driven clock at epoch; its copy is the number of copies taken so far.
+// met is the state a request of the process up now meets.
+func met(s *life.Surface) life.State { return s.Request(s.Status().Restarts).State }
+
 func surface(triggers ...platform.SurfaceTrigger) (*life.Surface, *clock.Driven, *int) {
 	clk := clock.NewDriven(epoch)
 	taken := new(int)
-	s := life.New(clk, platform.Surface{Restart: restart, Triggers: triggers}, func() any { *taken++; return *taken })
+	s := life.New(clk, platform.Surface{Restart: restart, Triggers: triggers}, func() any { *taken++; return *taken }, nil)
 	return s, clk, taken
 }
 
@@ -263,12 +266,12 @@ func TestTriggerOnRequests(t *testing.T) {
 		t.Run("more than 200 in 10s fires on the 201st, not the 200th", func(t *testing.T) {
 			s, _, _ := surface(requests(200, 10*time.Second, "stuck", nil))
 			for i := range 200 {
-				if got := s.Request(); got != life.Up {
+				if got := met(s); got != life.Up {
 					t.Fatalf("request %d met %q", i+1, got)
 				}
 			}
 			ch := s.Changed()
-			if got := s.Request(); got != life.Stuck {
+			if got := met(s); got != life.Stuck {
 				t.Fatalf("request 201 met %q, want stuck", got)
 			}
 			if !closed(ch) {
@@ -279,27 +282,27 @@ func TestTriggerOnRequests(t *testing.T) {
 		t.Run("requests outside the window do not count", func(t *testing.T) {
 			s, clk, _ := surface(requests(3, 10*time.Second, "stuck", nil))
 			for range 3 {
-				s.Request()
+				met(s)
 			}
 			clk.Advance(10 * time.Second)
-			if got := s.Request(); got != life.Up {
+			if got := met(s); got != life.Up {
 				t.Errorf("the 4th request, the first 3 a full window old, met %q", got)
 			}
 		})
 		t.Run("a request just inside the window counts", func(t *testing.T) {
 			s, clk, _ := surface(requests(3, 10*time.Second, "stuck", nil))
 			for range 3 {
-				s.Request()
+				met(s)
 			}
 			clk.Advance(10*time.Second - 1)
-			if got := s.Request(); got != life.Stuck {
+			if got := met(s); got != life.Stuck {
 				t.Errorf("the 4th request, the first 3 a nanosecond short of a window old, met %q", got)
 			}
 		})
 		t.Run("the window slides: a steady rate under the limit never fires", func(t *testing.T) {
 			s, clk, _ := surface(requests(3, 10*time.Second, "stuck", nil))
 			for i := range 100 {
-				if got := s.Request(); got != life.Up {
+				if got := met(s); got != life.Up {
 					t.Fatalf("request %d met %q", i+1, got)
 				}
 				clk.Advance(4 * time.Second)
@@ -308,19 +311,19 @@ func TestTriggerOnRequests(t *testing.T) {
 		t.Run("a request count at its bound fires on the next", func(t *testing.T) {
 			s, _, _ := surface(requests(65536, time.Hour, "crashed", nil))
 			for range 65536 {
-				s.Request()
+				met(s)
 			}
 			if s.Status().State != life.Up {
 				t.Fatal("fired at the bound")
 			}
-			if got := s.Request(); got != life.Crashed {
+			if got := met(s); got != life.Crashed {
 				t.Errorf("request 65537 met %q", got)
 			}
 		})
 		t.Run("a request that fires meets the state, which holds its end and its restart", func(t *testing.T) {
 			s, clk, _ := surface(requests(1, time.Second, "stuck", dur(2*time.Minute)))
-			s.Request()
-			s.Request()
+			met(s)
+			met(s)
 			trig := life.Cause{By: life.ByTrigger}
 			wantStatus(t, s, life.Status{State: life.Stuck, Since: epoch, Until: epoch.Add(2 * time.Minute), Cause: trig})
 			clk.Advance(2 * time.Minute)
@@ -330,50 +333,69 @@ func TestTriggerOnRequests(t *testing.T) {
 		t.Run("requests met while not up do not count, and the count is afresh when it is up again", func(t *testing.T) {
 			s, clk, _ := surface(requests(3, time.Hour, "stuck", dur(time.Minute)))
 			for range 4 {
-				s.Request()
+				met(s)
 			}
 			for range 10 {
-				if got := s.Request(); got != life.Stuck {
+				if got := met(s); got != life.Stuck {
 					t.Fatalf("a request met %q while stuck", got)
 				}
 			}
 			clk.Advance(time.Minute + restart)
 			for i := range 3 {
-				if got := s.Request(); got != life.Up {
+				if got := met(s); got != life.Up {
 					t.Fatalf("request %d after coming up met %q: the old count was kept", i+1, got)
 				}
 			}
-			if got := s.Request(); got != life.Stuck {
+			if got := met(s); got != life.Stuck {
 				t.Errorf("the 4th request after coming up met %q", got)
+			}
+		})
+		t.Run("a request of a process that died since counts toward no trigger, though the surface is up", func(t *testing.T) {
+			s, _, _ := surface(requests(1, time.Hour, "stuck", nil))
+			was := s.Status().Restarts
+			if err := s.Set(life.Crashed, 0); err != nil {
+				t.Fatal(err)
+			}
+			s.Reset()
+			for range 3 {
+				if got := s.Request(was); got.State != life.Up || got.Restarts != was+1 {
+					t.Fatalf("a request of the process that died met %+v, want the surface up after one restart", got)
+				}
+			}
+			if got := met(s); got != life.Up {
+				t.Fatalf("the first request of the process up met %q: the requests of the one that died were counted", got)
+			}
+			if got := met(s); got != life.Stuck {
+				t.Errorf("the second request of the process up met %q, want stuck", got)
 			}
 		})
 		t.Run("a reset counts afresh", func(t *testing.T) {
 			s, _, _ := surface(requests(2, time.Hour, "stuck", nil))
-			s.Request()
-			s.Request()
+			met(s)
+			met(s)
 			s.Reset()
-			if got := s.Request(); got != life.Up {
+			if got := met(s); got != life.Up {
 				t.Errorf("the first request after a reset met %q", got)
 			}
 		})
 		t.Run("the first trigger in order that fires wins", func(t *testing.T) {
 			s, _, _ := surface(requests(2, time.Hour, "stale", nil), requests(2, time.Hour, "crashed", nil),
 				requests(1, time.Hour, "stuck", nil))
-			s.Request()
-			if got := s.Request(); got != life.Stuck {
+			met(s)
+			if got := met(s); got != life.Stuck {
 				t.Fatalf("the second request met %q, want the only trigger past its count", got)
 			}
 			s, _, _ = surface(requests(2, time.Hour, "stale", nil), requests(2, time.Hour, "crashed", nil))
-			s.Request()
-			s.Request()
-			if got := s.Request(); got != life.Stale || s.Status().Cause != (life.Cause{By: life.ByTrigger, Trigger: 0}) {
+			met(s)
+			met(s)
+			if got := met(s); got != life.Stale || s.Status().Cause != (life.Cause{By: life.ByTrigger, Trigger: 0}) {
 				t.Errorf("both fired and %q won with %+v", got, s.Status().Cause)
 			}
 		})
 		t.Run("the cause names the trigger", func(t *testing.T) {
 			s, _, _ := surface(requests(9, time.Hour, "stale", nil), requests(1, time.Hour, "crashed", nil))
-			s.Request()
-			s.Request()
+			met(s)
+			met(s)
 			if c := s.Status().Cause; c != (life.Cause{By: life.ByTrigger, Trigger: 1}) {
 				t.Errorf("cause %+v, want trigger 1", c)
 			}
@@ -381,7 +403,7 @@ func TestTriggerOnRequests(t *testing.T) {
 		t.Run("a surface with no request trigger never fires on requests", func(t *testing.T) {
 			s, _, _ := surface(connections(1, "stuck", nil))
 			for range 100 {
-				if s.Request() != life.Up {
+				if met(s) != life.Up {
 					t.Fatal("fired")
 				}
 			}
@@ -451,11 +473,11 @@ func TestCopy(t *testing.T) {
 	})
 	t.Run("a copy is taken at the trigger, not before", func(t *testing.T) {
 		s, _, taken := surface(requests(1, time.Hour, "stale", nil))
-		s.Request()
+		met(s)
 		if *taken != 0 {
 			t.Fatalf("%d copies taken before the trigger fired", *taken)
 		}
-		s.Request()
+		met(s)
 		if c, ok := s.Copy(); !ok || c != 1 || *taken != 1 {
 			t.Errorf("copy %v, %v after %d taken", c, ok, *taken)
 		}
@@ -507,7 +529,7 @@ func TestCopy(t *testing.T) {
 				return "first"
 			}
 			return nil
-		})
+		}, nil)
 		s.Set(life.Stale, 0)
 		s.Set(life.Up, 0)
 		s.Set(life.Stale, 0)
@@ -529,7 +551,7 @@ func TestCopy(t *testing.T) {
 		}
 	})
 	t.Run("a surface with nothing to copy is stale with a nil copy", func(t *testing.T) {
-		s := life.New(clock.NewDriven(epoch), platform.Surface{Restart: restart}, nil)
+		s := life.New(clock.NewDriven(epoch), platform.Surface{Restart: restart}, nil, nil)
 		s.Set(life.Stale, 0)
 		if c, ok := s.Copy(); !ok || c != nil {
 			t.Errorf("copy %v, %v", c, ok)
@@ -542,21 +564,21 @@ func TestSurfacesApart(t *testing.T) {
 	t.Run("T-MODEL-421", func(t *testing.T) {
 		clk := clock.NewDriven(epoch)
 		cfg := platform.Surface{Restart: restart, Triggers: []platform.SurfaceTrigger{requests(2, time.Hour, "stuck", nil)}}
-		a, b := life.New(clk, cfg, nil), life.New(clk, cfg, nil)
+		a, b := life.New(clk, cfg, nil, nil), life.New(clk, cfg, nil, nil)
 		if err := a.Set(life.Crashed, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 		wantStatus(t, b, life.Status{State: life.Up, Since: epoch})
-		b.Request()
-		b.Request()
+		met(b)
+		met(b)
 		a.Reset()
 		if got := b.Status().State; got != life.Up {
 			t.Errorf("a reset of one moved the other to %q", got)
 		}
-		if got := b.Request(); got != life.Stuck {
+		if got := met(b); got != life.Stuck {
 			t.Errorf("the other's own count was disturbed: met %q", got)
 		}
-		if got := a.Request(); got != life.Up {
+		if got := met(a); got != life.Up {
 			t.Errorf("the first, with two requests fewer, met %q", got)
 		}
 	})
@@ -575,7 +597,7 @@ func TestConcurrent(t *testing.T) {
 			for j := range 300 {
 				switch (i + j) % 5 {
 				case 0:
-					s.Request()
+					met(s)
 				case 1:
 					s.Connected(j % 6)
 				case 2:

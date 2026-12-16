@@ -170,18 +170,28 @@ func (s *Sim) held(role string) []string {
 	return append(r.Assigned, r.Oem...)
 }
 
+// guarded are the services whose writes need one privilege where the map says nothing of them, the one the DMTF's
+// base map names: the settings they hold govern every account and session.
+var guarded = map[string]string{accountService: "ConfigureUsers", servicePath: "ConfigureManager"}
+
 // may says whether role may make the write r, as the captured privilege map says. Where the map says nothing of it,
-// or names no privilege a session must hold, the family's default decides: the roles known to hold a write
-// privilege. ConfigureSelf grants a session its own account only, which no resource here is; ConfigureUsers
-// manages any account.
+// or names no privilege a session must hold, the write needs the privilege guarded names for its service, and
+// elsewhere the family's default decides: the roles known to hold a write privilege. ConfigureSelf grants a session
+// its own account only, which no resource here is; ConfigureUsers manages any account.
 func (s *Sim) may(role string, r *Request) bool {
-	if s.priv == nil {
+	byDefault := func() bool {
+		if need, ok := guarded[r.Path]; ok {
+			return slices.Contains(s.held(role), need)
+		}
 		return writers[role]
+	}
+	if s.priv == nil {
+		return byDefault()
 	}
 	entity := s.entity(r.Path)
 	sets, ok := s.priv.needs(entity, r.Method, r.Path)
 	if !ok || slices.ContainsFunc(sets, func(set []string) bool { return slices.Contains(set, "NoAuth") }) {
-		return writers[role]
+		return byDefault()
 	}
 	held := s.held(role)
 	if entity == "ManagerAccount" && slices.Contains(held, "ConfigureUsers") {

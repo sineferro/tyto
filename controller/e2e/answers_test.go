@@ -5,6 +5,7 @@ package e2e_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -279,6 +280,16 @@ func TestNotFound(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a captured example sent in a coding is sent in it", func(t *testing.T) {
+		coded := page
+		coded.Coding = "gzip"
+		s, _ := sim(held{head: own, answers: collections, examples: map[profile.Form]controller.Resource{profile.Page: coded}},
+			wrapped)
+		if got := ask(s, "GET", "/redfish/v1/Absent"); got.Status != 404 || got.Coding != "gzip" ||
+			string(got.Body) != string(page.Body) {
+			t.Errorf("unknown path = %d in coding %q, %q; want the captured page in its coding", got.Status, got.Coding, got.Body)
+		}
+	})
 	t.Run("with no captured example the profile's page goes out on the controller's head", func(t *testing.T) {
 		s, _ := sim(held{head: own, answers: collections}, wrapped)
 		got := ask(s, "GET", "/redfish/v1/Absent")
@@ -406,4 +417,117 @@ func TestWithRelays(t *testing.T) {
 			t.Errorf("an own path while the relay is shut = %d, want 200", got.Status)
 		}
 	})
+}
+
+// headed is errs with each form in heads given that head, from the manual.
+func headed(errs profile.Errors, heads map[profile.Form][][]string) profile.Errors {
+	errs.Heads = map[profile.Form]profile.Value[[][]string]{}
+	for f, h := range heads {
+		errs.Heads[f] = profile.Value[[][]string]{V: h, From: profile.Manual}
+	}
+	return errs
+}
+
+// headOf is pairs as a head dated at the epoch: its Date in its place, or one at its end.
+func headOf(pairs [][]string) []wire.Header {
+	var out []wire.Header
+	for _, p := range pairs {
+		out = append(out, wire.Header{Name: p[0], Value: p[1]})
+	}
+	return controller.Dated(out, epoch)
+}
+
+func TestErrorHeads(t *testing.T) {
+	redfishHead := [][]string{{"X-Missing", "1"}, {"Date", ""}, {"Content-Type", "application/json"}, {"Content-Length", "0"}}
+	pageHead := [][]string{{"Content-Type", "text/plain"}, {"X-Page", "1"}}
+	emptyHead := [][]string{{"X-Empty", "1"}}
+	heads := map[profile.Form][][]string{profile.Redfish: redfishHead, profile.Page: pageHead, profile.Empty: emptyHead}
+	src := held{head: own, answers: maps.Clone(collections)}
+	src.answers["/redfish/v1"] = root
+	t.Run("an answer not found goes out on its form's head where the capture holds none of that form", func(t *testing.T) {
+		for name, c := range map[string]struct {
+			errs profile.Errors
+			path string
+			want [][]string
+		}{
+			"redfish":                  {direct, "/redfish/v1/Nope", redfishHead},
+			"page":                     {wrapped, "/redfish/v1/Nope", pageHead},
+			"a member of another form": {wrapped, "/redfish/v1/Chassis/9", emptyHead},
+		} {
+			s, _ := sim(src, headed(c.errs, heads))
+			got := ask(s, "GET", c.path)
+			if got.Status != 404 || !reflect.DeepEqual(got.Header, headOf(c.want)) {
+				t.Errorf("%s: GET %s = %d %v, want 404 on %v, its Date the clock's", name, c.path, got.Status, got.Header,
+					c.want)
+			}
+		}
+	})
+	t.Run("the capture's own answer of the form wins over the family's head", func(t *testing.T) {
+		captured := controller.Resource{Status: 404, Header: hdr("X-Captured", "1")}
+		withExample := src
+		withExample.examples = map[profile.Form]controller.Resource{profile.Redfish: captured}
+		s, _ := sim(withExample, headed(direct, heads))
+		if got := ask(s, "GET", "/redfish/v1/Nope"); !reflect.DeepEqual(without(got.Header, "Date"), captured.Header) {
+			t.Errorf("GET = %v, want the captured head %v", got.Header, captured.Header)
+		}
+	})
+	t.Run("a form with no head stated goes out on the controller's own, as before", func(t *testing.T) {
+		s, _ := sim(src, headed(direct, map[profile.Form][][]string{profile.Page: pageHead}))
+		want := append(slices.Clone(own), wire.Header{Name: "Date", Value: epoch.Format(http.TimeFormat)})
+		if got := ask(s, "GET", "/redfish/v1/Nope"); !reflect.DeepEqual(got.Header, want) {
+			t.Errorf("GET = %v, want %v", got.Header, want)
+		}
+	})
+	t.Run("a write refusal goes out on the redfish head where the capture holds no Redfish answer not found", func(t *testing.T) {
+		s, _ := sim(src, headed(wrapped, heads))
+		got := ask(s, "PATCH", "/redfish/v1")
+		want := append(headOf(redfishHead), wire.Header{Name: "Allow", Value: "GET, PATCH"})
+		if got.Status != 405 || !reflect.DeepEqual(got.Header, want) {
+			t.Errorf("PATCH = %d %v, want 405 on %v", got.Status, got.Header, want)
+		}
+		s, _ = sim(src, headed(wrapped, map[profile.Form][][]string{profile.Page: pageHead}))
+		want = append(slices.Clone(own), wire.Header{Name: "Allow", Value: "GET, PATCH"})
+		if got := ask(s, "PATCH", "/redfish/v1"); !reflect.DeepEqual(without(got.Header, "Date"), want) {
+			t.Errorf("PATCH with only a page head = %v, want the controller's own head %v", got.Header, want)
+		}
+	})
+}
+
+// A captured answer whose body came content-coded, a resource or a failure, is answered in that coding, its body as the
+// controller makes it; one that came as it is, in none.
+func TestCodedAnswer(t *testing.T) {
+	src := qheld(capture())
+	coded := src.answers[qSys]
+	coded.Coding = "gzip"
+	src.answers[qSys] = coded
+	const failed = `{"error":"gone"}`
+	src.answers[qGone] = controller.Resource{Status: 404, Body: []byte(failed), Coding: "deflate"}
+	r := qsimOver(t, src, reader{bodies: capture(), codings: map[string]string{qCPU: "deflate"}}, qServed(2), qbound)
+	for _, c := range []struct {
+		path, coding string
+		status       int
+		body         string
+	}{{qSys, "gzip", 200, capture()[qSys]}, {qCPUs, "", 200, capture()[qCPUs]}, {qGone, "deflate", 404, failed}} {
+		a := r.sim.Do(context.Background(), &controller.Request{Method: "GET", Path: c.path})
+		if a.Coding != c.coding || a.Status != c.status || string(a.Body) != c.body {
+			t.Errorf("GET %s = %d in coding %q, %.80q; want the captured body in coding %q", c.path, a.Status, a.Coding,
+				a.Body, c.coding)
+		}
+	}
+	// An answer made from a coded resource is sent in its coding, as the unit codes that resource's answers, and the one
+	// member ?only answers with in the member's; a refusal is the controller's own, and goes uncoded.
+	for _, c := range []struct {
+		path, query, coding string
+		status              int
+	}{{qSys, "$select=Id", "gzip", 200}, {qSys, "$expand=.", "gzip", 200}, {qCPUs, "only", "deflate", 200},
+		{qSys, "$bogus=1", "", 501}} {
+		a := r.sim.Do(context.Background(), &controller.Request{Method: "GET", Path: c.path, RawQuery: c.query})
+		if a.Done != nil {
+			a.Done()
+		}
+		if a.Coding != c.coding || a.Status != c.status {
+			t.Errorf("GET %s?%s = %d in coding %q; want %d in coding %q", c.path, c.query, a.Status, a.Coding, c.status,
+				c.coding)
+		}
+	}
 }

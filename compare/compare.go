@@ -247,8 +247,11 @@ func compared(ctx context.Context, r *roost.Roost, s set, clk clock.Clock) ([]Di
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(auth.User+":"+auth.Password))
 	return Diff(res.Store(), Crawled(d), func(path string) (Read, error) {
 		return fetched(ctx, client, target.Host, basic, path)
-	}, Served)
+	}, Served, Bounds{Body: lim.MaxBody, Total: maxDecoded})
 }
+
+// maxDecoded is the most a compare decodes of coded bodies in all, as the sanitizer bounds its own run.
+const maxDecoded = 1 << 30
 
 // secret is the run's own token or password, which no output carries.
 func secret() string { return rand.Text() }
@@ -257,7 +260,8 @@ func secret() string { return rand.Text() }
 // held answers. They are the capture's own defaults, which still end a node that hangs or never stops answering, with
 // pacing, back-off and retries off: they spare a BMC, the node is the run's own, and a failure it replays answers the
 // same every time. The crawl's caps are those the capture records, so that the crawl reads what it read; a machine,
-// which records none, takes caps no fewer than its answers, nor than the defaults.
+// which records none, takes caps no fewer than its answers, nor than the defaults, and so does a capture taken before
+// its member cap was recorded, which followed every member.
 func limitsFor(rec *capdir.Limits, held int) capture.Limits {
 	l := capture.DefaultLimits()
 	l.Interval, l.LatencyFactor, l.BackoffBase, l.BackoffCap, l.Retries = 0, 0, 0, 0, 0
@@ -267,13 +271,15 @@ func limitsFor(rec *capdir.Limits, held int) capture.Limits {
 	}
 	l.LogPages, l.LogEntries = rec.LogPages, rec.LogEntries
 	l.MaxLinks, l.MaxLinkBytes = cmp.Or(rec.MaxLinks, l.MaxLinks), cmp.Or(rec.MaxLinkBytes, l.MaxLinkBytes)
+	l.MaxMembers = max(l.MaxMembers, held)
 	if rec.MaxMembers != nil {
 		l.MaxMembers = *rec.MaxMembers
 	}
 	return l
 }
 
-// recaptured is a capture of the node at target, its family's seeds crawled, into out, which it opens once the run ends.
+// recaptured is a capture of the node at target, its family's seeds and the capture's own crawled, into out, which it
+// opens once the run ends.
 func recaptured(ctx context.Context, target *url.URL, auth capture.Auth, res *admission.Resolved, lim capture.Limits,
 	out string, clk clock.Clock) (*capdir.Dir, error) {
 	dir, err := atrest.Open("", out, "compare", clk.Now())
@@ -283,8 +289,8 @@ func recaptured(ctx context.Context, target *url.URL, auth capture.Auth, res *ad
 	family := res.Store().Family()
 	rules := res.Table().Rules[family]
 	run := &capture.Run{Target: target, Auth: auth, Limits: lim, Clock: clk, Out: dir, Dial: (&net.Dialer{}).DialContext,
-		Resolver: &net.Resolver{}, Platform: "compare", Role: "bmc", Family: rules.Seeds, FamilyName: family,
-		Relay: rules.RelayName()}
+		Resolver: &net.Resolver{}, Platform: "compare", Role: "bmc", Family: seedsOf(res.Store(), rules.Seeds),
+		FamilyName: family, Relay: rules.RelayName(), Insecure: true} // the run's own node, its certificate made for it
 	if err := ended(run.Do(ctx)); err != nil {
 		return nil, err
 	}

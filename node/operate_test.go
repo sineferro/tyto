@@ -173,7 +173,7 @@ func TestReadSnapshotFieldUnits(t *testing.T) {
 // came, an instant to the nanosecond and a digest as hex.
 func TestSnapshotWrittenAsRead(t *testing.T) {
 	t.Parallel()
-	lim := map[string]bounds{"bmc": {store: 2, reports: 2}}
+	lim := map[string]bounds{"bmc": {store: 2, reports: 2, logs: 2}}
 	const in = `{"format":1,"machine":{"format":2,"state":{"q<&>":{"text":"a<b>&c"}}},"controllers":{"bmc":{` +
 		`"store":[{"path":"/p<x>","pointer":"/a&b","value":{"k":[1.50,"<>&",null]}}],` +
 		`"reports":[{"id":"r&1","text":"<36>","validity":"valid","at":"2026-03-04T05:06:07.123456789Z"}],` +
@@ -181,7 +181,11 @@ func TestSnapshotWrittenAsRead(t *testing.T) {
 		`"enabled":false,"digest":"` + digestHex + `","failures":3,"failed":"2026-03-04T05:06:07.5Z",` +
 		`"lockedUntil":"2026-03-04T06:06:07Z"}],"nextAccount":9}}}`
 	moved := strings.Replace(in, `"nextAccount":9}`, `"nextAccount":9,"moved":["q<&>","r"]}`, 1)
-	for _, in := range []string{in, moved} {
+	const logs = `"logs":[{"name":"sel","captured":3,"next":7,"entries":[{"id":5,"entry":"a<&>",` +
+		`"at":"2026-03-04T05:06:07.5Z"},{"id":6,"entry":"b","at":"2026-03-04T05:06:08Z"}]},` +
+		`{"name":"other","captured":0,"next":1,"entries":[]}]`
+	logged := strings.Replace(in, `"nextAccount":9}`, `"nextAccount":9,`+logs+`}`, 1)
+	for _, in := range []string{in, moved, logged} {
 		m, ds, _, _, err := readSnapshot([]byte(in), lim, nil, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -198,6 +202,15 @@ func TestSnapshotWrittenAsRead(t *testing.T) {
 		"a moved key not a string":  {`"nextAccount":9}`, `"nextAccount":9,"moved":[1]}`},
 		"moved not a list":          {`"nextAccount":9}`, `"nextAccount":9,"moved":"a"}`},
 		"moved in a member's place": {`"lockdown":true,`, `"moved":[],`},
+		"logs twice":                {`"nextAccount":9}`, `"nextAccount":9,"logs":[],"logs":[]}`},
+		"log entries past the bound": {`"nextAccount":9}`, `"nextAccount":9,"logs":[{"name":"a","captured":0,"next":4,` +
+			`"entries":[{"id":1,"entry":"e","at":"2026-03-04T05:06:07Z"},{"id":2,"entry":"e","at":"2026-03-04T05:06:07Z"}]},` +
+			`{"name":"b","captured":0,"next":4,"entries":[{"id":3,"entry":"e","at":"2026-03-04T05:06:07Z"}]}]}`},
+		"a log entry of no id": {`"nextAccount":9}`, `"nextAccount":9,"logs":[{"name":"a","captured":0,"next":2,` +
+			`"entries":[{"entry":"e","at":"2026-03-04T05:06:07Z"}]}]}`},
+		"a log of another member": {`"nextAccount":9}`, `"nextAccount":9,"logs":[{"name":"a","captured":0,"next":1,` +
+			`"entries":[],"size":1}]}`},
+		"logs not a list": {`"nextAccount":9}`, `"nextAccount":9,"logs":{}}`},
 	} {
 		bad := strings.Replace(in, edit[0], edit[1], 1)
 		if _, _, _, _, err := readSnapshot([]byte(bad), lim, nil, nil); !errors.Is(err, errSnapshot) {

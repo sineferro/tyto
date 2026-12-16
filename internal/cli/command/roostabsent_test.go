@@ -32,7 +32,8 @@ func TestRoostCheckAbsentCapture(t *testing.T) {
 	}
 	t.Run("an absent capture is listed on stdout, one line for its set, and the exit is 0", func(t *testing.T) {
 		const want = set + " names a capture this checkout does not hold\n"
-		if code, stdout, stderr := ran(absent()); code != 0 || stdout != want || stderr != "" {
+		code, stdout, stderr := ran(absent())
+		if rest, named := afterDigest(stdout); code != 0 || !named || rest != want || stderr != "" {
 			t.Errorf("exit %d, stdout %q, stderr %q; want 0, %q and nothing", code, stdout, stderr, want)
 		}
 	})

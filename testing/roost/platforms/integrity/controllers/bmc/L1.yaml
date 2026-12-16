@@ -1,0 +1,17 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+captures: [{machine: integrity}]
+capabilities:
+  attestation:
+    parts:
+      - part: accel1
+        integrity: /redfish/v1/ComponentIntegrity/Accel1
+        shows:
+          - {symptom: mismatch, at: "/redfish/v1/ComponentIntegrity/Accel1#/Status/Health", value: Critical}
+          - {symptom: mismatch, at: "/redfish/v1/Systems/1/Processors/Accel1#/Status/Health", value: Critical}
+          - {symptom: missing-certificate, at: "/redfish/v1/ComponentIntegrity/Accel1#/Status/Health", value: Warning}
+          - {symptom: recovery, at: "/redfish/v1/Chassis/1/TrustedComponents/RoT1#/Status/State", value: InTest}
+          - {symptom: recovery, at: "/redfish/v1/ComponentIntegrity/Accel1#/Status/Health", value: Warning}
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}
+  - {at: "/redfish/v1/Systems/1/Processors/Accel1#/SerialNumber", source: "q:accel1.serial"}

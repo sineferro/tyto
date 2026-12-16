@@ -98,8 +98,47 @@ func TestComputerSystemReset(t *testing.T) {
 		for _, name := range platform.ResetActs {
 			writes := writesWith(families[0].forms, &recBinder{})
 			writes.Resets = resetSet(map[string]platform.ResetAct{"On": name})
-			w := writeRig(t, families[0], controller.WithWrites(writes))
+			var cycled []string
+			w := writeRig(t, families[0], controller.WithWrites(writes),
+				controller.WithACCycle(func(computer string) { cycled = append(cycled, computer) }))
 			w.wantDone("Reset On as "+string(name), w.write("POST", reset1, resetBody("On")))
+			if want := map[bool][]string{true: {"host"}}[name == platform.ActACCycle]; !slices.Equal(cycled, want) {
+				t.Errorf("Reset On as %s handed on AC cycles of %v, want %v", name, cycled, want)
+			}
+		}
+	})
+	t.Run("an AC cycle is handed on once answered, the controller down from its answer until the cycle is over; with "+
+		"nowhere to hand it, refused", func(t *testing.T) {
+		writes := writesWith(families[0].forms, &recBinder{})
+		writes.Resets = resetSet(map[string]platform.ResetAct{"On": platform.ActACCycle})
+		var (
+			w                  *wrig
+			down, held         bool
+			queued, afterwards controller.Answer
+		)
+		w = writeRig(t, families[0], controller.WithWrites(writes),
+			controller.WithACCycle(func(string) {
+				down = w.sim.Down()
+				queued = w.write("POST", reset1, resetBody("On"))
+				// A hold the cycle's own act takes and lets go of, which reboots nothing.
+				w.sim.Hold()(false)
+				held, afterwards = w.sim.Down(), w.do("GET", sys1, "", basicFor(admin))
+			}))
+		w.wantDone("Reset On as an AC cycle", w.write("POST", reset1, resetBody("On")))
+		if !down || !held || w.sim.Down() {
+			t.Errorf("the controller down as the cycle is handed on: %v, past a hold let go: %v, after the cycle: %v; "+
+				"want down until the cycle is over", down, held, w.sim.Down())
+		}
+		if !queued.Unanswered || !afterwards.Unanswered {
+			t.Errorf("a write after the answer = %d, and a read past a hold let go = %d; want both unanswered, as "+
+				"without power", queued.Status, afterwards.Status)
+		}
+		w.wantNoCommand("Reset On as an AC cycle handed on")
+		w = writeRig(t, families[0], controller.WithWrites(writes))
+		w.wantRefusal("Reset On as an AC cycle", w.write("POST", reset1, resetBody("On")), families[0].forms.Machine)
+		w.wantNoCommand("Reset On as an AC cycle with nowhere to hand it")
+		if w.sim.Down() {
+			t.Error("a controller that refused an AC cycle is down")
 		}
 	})
 	t.Run("an Nmi is carried to the machine", func(t *testing.T) {

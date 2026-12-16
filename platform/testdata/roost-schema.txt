@@ -14,9 +14,21 @@ file topology.yaml kind Topology reader yaml type platform.Topology
 type platform.ActivatePhase
   messages []string omitempty
 
+type platform.ApplyFailure
+  messages []string
+  settings string
+
 type platform.ApplyPhase
   for time.Duration omitempty
   messages []string omitempty
+
+type platform.Attestation
+  parts []platform.AttestedPart
+
+type platform.AttestedPart
+  integrity string
+  part string
+  shows []platform.SymptomForm omitempty
 
 type platform.BootOrder
 
@@ -31,10 +43,16 @@ type platform.Bundle
   kind string inline
 
 type platform.Capabilities
+  attestation *platform.Attestation
   boot-order *platform.BootOrder
   boot-override *platform.BootOverride
+  certificate-replace *platform.CertificateReplace
   desync *platform.Desync
+  event-log *platform.EventLog
+  event-service *platform.EventService
   firmware-update *platform.FirmwareUpdate
+  load *platform.Ladder
+  machine-acts *platform.MachineActs
   mirrored-boot-order *platform.MirroredBootOrder
   password-keeps-sessions *platform.PasswordKeepsSessions
   post-code *platform.PostCode
@@ -53,6 +71,9 @@ type platform.Capture
   sanitized string omitempty
   states []string omitempty
   unit string omitempty
+
+type platform.CertificateReplace
+  certificate string
 
 type platform.Chart
   guards map[string]string
@@ -122,6 +143,15 @@ type platform.Divergences
   entries map[string]platform.Divergence
   kind string inline
 
+type platform.EventLog
+  logs map[string]platform.LogModel
+
+type platform.EventService
+  service string
+  streams int
+  subscriptions int
+  timeout time.Duration
+
 type platform.Faults
   conditionClearedOn []string omitempty
   keptClearedOn []string omitempty
@@ -142,6 +172,7 @@ type platform.FirmwareUpdate
   mismatch string omitempty
   phases *platform.PhaseSet omitempty
   refusals map[string]platform.UpdateRefusal omitempty
+  targets string omitempty
   task platform.UpdateTask omitempty
   tooLarge string omitempty
 
@@ -163,9 +194,16 @@ type platform.Hardware
 
 type platform.Host
   complete string
+  noBoot string
   post []platform.PostStep
   powerTime *time.Duration
+  settings *platform.HostSettings
   shutdownTime *time.Duration
+
+type platform.HostSettings
+  firmware string
+  kept bool
+  part string
 
 type platform.Image
   channel string omitempty
@@ -191,9 +229,67 @@ type platform.Join
 type platform.Key
   image platform.Image
 
+type platform.Ladder
+  clears []string omitempty
+  last *platform.LadderStep omitempty
+  refusing *platform.LadderStep omitempty
+  scope string omitempty
+  servedOnly bool omitempty
+  silent *platform.LadderStep omitempty
+  slow *platform.LadderStep omitempty
+
+type platform.LadderStep
+  delay time.Duration omitempty
+  for *time.Duration omitempty
+  recovers *float64 omitempty
+  retryAfter time.Duration omitempty
+  status int omitempty
+  when *platform.SurfaceWhen
+
 type platform.Link
   misseated *int omitempty
   width int
+
+type platform.LogEntry
+  entryType string
+  event *platform.LogEvent omitempty
+  message string
+  messageArgs []string omitempty
+  messageId string omitempty
+  on []platform.LogTrigger omitempty
+  severity string
+
+type platform.LogEvent
+  data string
+  direction string
+  eventType int
+  generator string
+  sensorNumber int
+  sensorType string
+
+type platform.LogModel
+  capacity int
+  entries map[string]platform.LogEntry
+  firmwareClears bool omitempty
+  full string
+  service string
+  type string omitempty
+
+type platform.LogTrigger
+  event string omitempty
+  gone bool omitempty
+  key string omitempty
+  to string omitempty
+
+type platform.MachineAct
+  act platform.ResetAct
+  method string omitempty
+  path string
+  pointer string
+  value string
+
+type platform.MachineActs
+  acts []platform.MachineAct
 
 type platform.MirroredBootOrder
   deviceAfter string
@@ -237,6 +333,7 @@ type platform.Signal
   from string
 
 type platform.StagedSettings
+  applyFailure *platform.ApplyFailure omitempty
   applyOn string
   attributes string
   copy string
@@ -290,6 +387,11 @@ type platform.SurfaceWhen
   connections *int omitempty
   requests *int omitempty
   within *time.Duration omitempty
+
+type platform.SymptomForm
+  at string
+  symptom string
+  value string
 
 type platform.TaskRefusal
   messages []string omitempty
@@ -345,7 +447,9 @@ words ControllerSet capabilities.desync.effects[].outcome: deferred dropped
 words ControllerSet capabilities.desync.effects[].reports: asked truth
 words ControllerSet capabilities.desync.effects[].until: ac-cycle controller-reset dc-cycle host-reset power-on
 words ControllerSet capabilities.firmware-update.refusals.*.task.phase: activate apply transfer verify
-words ControllerSet capabilities.reset.acts.* values: button dc-cycle host-reset nmi off on restart shutdown
+words ControllerSet capabilities.load.clears[]: ac-cycle controller-reset manager-reset
+words ControllerSet capabilities.load.scope: controller surface
+words ControllerSet capabilities.reset.acts.* values: ac-cycle button dc-cycle host-reset nmi off on restart shutdown
 words ControllerSet capabilities.staged-settings.applyOn: "" immediate next-post
 words ControllerSet capabilities.staged-settings.copy: "" delta full
 words ControllerSet capabilities.staged-settings.livePatch: "" refuse stage

@@ -23,12 +23,12 @@ func TestBudgetEdgeOfTheLastFile(t *testing.T) {
 	}
 	total := filesTotal(t, dir)
 	t.Run("a budget of the files' total reads them all", func(t *testing.T) {
-		if err := readAll(dir, total); err != nil {
+		if err := readAll(t, dir, total); err != nil {
 			t.Errorf("at %d bytes: %v", total, err)
 		}
 	})
 	t.Run("a budget one byte short refuses with ErrLimit", func(t *testing.T) {
-		if err := readAll(dir, total-1); !errors.Is(err, capdir.ErrLimit) {
+		if err := readAll(t, dir, total-1); !errors.Is(err, capdir.ErrLimit) {
 			t.Errorf("at %d bytes: %v, want ErrLimit", total-1, err)
 		}
 	})

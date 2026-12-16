@@ -315,9 +315,9 @@ func (s *server) serve(ctx context.Context) (int, error) {
 			break
 		}
 		pause = 0
-		c := s.newConn(nc, conf)
-		if !s.track(c) {
-			c.end()
+		c := s.track(nc, conf)
+		if c == nil {
+			_ = nc.Close()
 			continue
 		}
 		s.wg.Add(1)
@@ -424,14 +424,17 @@ func transient(err error) bool {
 	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE)
 }
 
-func (s *server) track(c *conn) bool {
+// track takes nc on as a connection of the run, nil when the run is stopping or at its cap. Only a connection taken
+// on is read, which starts its handshake: one turned away is closed before any.
+func (s *server) track(nc net.Conn, conf *tls.Config) *conn {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopping || len(s.conns) >= maxConns {
-		return false
+		return nil
 	}
+	c := s.newConn(nc, conf)
 	s.conns[c] = struct{}{}
-	return true
+	return c
 }
 
 func (s *server) untrack(c *conn) {

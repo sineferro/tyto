@@ -43,7 +43,7 @@ func TestAbandonEndsAHungLogout(t *testing.T) {
 			Limits: capture.Limits{Timeout: time.Minute, Retries: 3, ErrorRun: 1001, MaxRequests: 1000, MaxRuntime: time.Hour,
 				ReloginWindow: time.Minute, MaxBody: 1 << 20, LogPages: 2, LogEntries: 20, MaxMembers: 200, MaxLinks: 1000,
 				MaxLinkBytes: 1 << 20, HealthFails: 3, MaxUnhealthy: time.Hour, ProbeTimeout: time.Minute},
-			Clock: clk, Out: out, Dial: pipes.Dial, Platform: "plat", Role: "bmc", Abandon: abandon,
+			Clock: clk, Out: out, Dial: pipes.Dial, Platform: "plat", Role: "bmc", Abandon: abandon, Insecure: true,
 			Resolver: &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
 				return nil, errors.New("no name server in tests")
 			}}}

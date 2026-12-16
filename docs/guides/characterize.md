@@ -46,13 +46,14 @@ $ cat > ~/lab-fast.yaml <<'EOF'
 interval: 1ms
 pass2-delay: 1s
 EOF
-$ TYTO_USER=admin TYTO_PASSWORD=example-password-1 tyto capture --target https://127.0.0.1:18443 --label unit1 \
+$ TYTO_USER=admin TYTO_PASSWORD=example-password-1 tyto capture --target https://127.0.0.1:18443 --insecure --label unit1 \
     --family relayed --roost ~/lab --raw --out ~/lab/captures/raw/unit1 --config ~/lab-fast.yaml
 $ kill %1
 ```
 
 The capture is read-only and paced. The config file speeds it up for a node on loopback; leave the pacing at its
-defaults for a real BMC. `--family` adds the family's seeds to the crawl and records the family, which a platform tree,
+defaults for a real BMC. `--insecure` takes the node's own certificate, made for its run, unverified; pin a real BMC's
+with `--tls-fingerprint` instead. `--family` adds the family's seeds to the crawl and records the family, which a platform tree,
 `roost gaps` and `roost scaffold` need. A capture taken without it, or with the wrong one, gets its family afterwards
 with `tyto capture tag --in DIR --family relayed`, before gaps or scaffold read it. `--raw --out` keeps the raw capture
 under a name of your choosing and sanitizes nothing yet. Without them, `tyto capture` sanitizes as it goes, into a name
@@ -104,16 +105,17 @@ unit1	answer-form	families/relayed.yaml	1	/defaults/sessions/unauthorized
 unit1	error-form	families/relayed.yaml	3	/defaults/errors/code
 unit1	error-form	families/relayed.yaml	3	/defaults/errors/envelope
 unit1	error-form	families/relayed.yaml	3	/defaults/errors/messageId
-unit1	unlinked	platforms/unit1/controllers/bmc/L1.yaml	1	/captures/0
-unit1	untagged	-	1	/captures
+unit1	quantity	platforms/unit1/controllers/satellite/L1.yaml	1	/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0/Metrics#/RXBytes
+unit1	quantity	platforms/unit1/controllers/satellite/L1.yaml	1	/redfish/v1/Systems/Board_0/Processors/Accel_1/Ports/Link_0/Metrics#/TXBytes
 $ echo $?
 1
 ```
 
 `gaps` exits 1 when it lists gaps, and 0 when it has none to list; neither is a failure. Each line is a place a file
 could say more: the capture shows errors and refusals whose form the family leaves to its baseline, so they are gaps
-until you state them. The set scaffold wrote names the machine in place of the capture, so
-`gaps` cannot hold the set's bindings to the capture, and says so with `unlinked` and `untagged`. [author.md](author.md)
+until you state them, and two counters the capture shows have no signal a scaffold can hold a reading in, so no row of
+the set binds them. The set scaffold wrote lists the capture, and the machine beside it, so `gaps` holds the set's
+bindings to the capture. [author.md](author.md)
 lists the classes. Closing gaps and replacing stand-ins with what you know of the machine is the hand-written part of
 the loop.
 
@@ -121,11 +123,15 @@ the loop.
 
 ```
 $ tyto roost check ~/lab
+...
 $ echo $?
 0
 ```
 
-`roost check` reads every file and holds each to the rest, as a node would at its start. Run it after every edit.
+`roost check` reads every file and holds each to the rest, as a node would at its start. Run it after every edit. On a
+roost that passes it prints one line first, `roost sha256:<hex>`: the digest of the roost's own files, which moves with
+every edit and names, in a report, the roost it was made on. `--roost-revision` adds a label of your own beside it;
+`make scenarios` and `make gate` fill one in from `git describe` of the roost, when the roost is a git work tree of its own.
 
 ## 8. Serve the model
 
@@ -171,6 +177,7 @@ $ cat > ~/lab-gates.txt <<'EOF'
 LAB T-X-001: power-button
 EOF
 $ make gate ROOST=$HOME/lab GATES=$HOME/lab-gates.txt
+...
 T-X-001	pass	machines=unit1 (roost's own)
 ...
 passed	power-button
@@ -188,7 +195,7 @@ unit1/bmc/L1: same
 ```
 
 Compare serves each set as `tyto serve` would, captures the node with tyto's own capture, and holds every answer to the
-capture the set names: here the machine, whose resources scaffold copied from the sanitized capture. `same` says tyto
+capture the set lists first: here the sanitized capture, which the machine beside it was copied from. `same` says tyto
 serves what the capture holds. It says nothing of the hardware the capture was taken from. A difference is reported by
 path, class and count, never by value; [capture.md](capture.md#compare-what-is-served-with-what-was-captured) lists the
 classes.

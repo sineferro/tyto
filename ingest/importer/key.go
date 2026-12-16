@@ -88,11 +88,15 @@ func (b *builder) platformKey(s *Store, found facts) (Warning, bool) {
 }
 
 // relayImages derives the version of each relayed controller its family's rule gives one, from the answer that controller
-// itself gave: the BMC's answer at the same path is no evidence of it.
+// itself gave: the BMC's answer at the same path is no evidence of it. The answer is found whatever the form of its path,
+// as the member is.
 func (b *builder) relayImages(s *Store, found facts) {
 	for id, rule := range b.rules().Key.Relays {
 		path := b.rules().Roles[rule.Role]
 		r, kept := find(s.resources, path)
+		if !kept {
+			r, kept = find(s.resources, path+"/")
+		}
 		if !kept || r.Controller != answerer.ID(id) {
 			continue
 		}

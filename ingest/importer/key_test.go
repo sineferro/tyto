@@ -274,13 +274,20 @@ func TestLabelOutOfShape(t *testing.T) {
 const relayMgr = root + "/Managers/Board_0"
 
 func TestRelayImage(t *testing.T) {
-	at := func(version string) *importer.Store {
-		recs := append(referenceTree(), relayed(relayMgr, `{"Id": "Board_0", "FirmwareVersion": `+quoted(version)+`}`))
+	held := func(path, version string) *importer.Store {
+		recs := append(referenceTree(), relayed(path, `{"Id": "Board_0", "FirmwareVersion": `+quoted(version)+`}`))
 		s, _ := imported(t, crawlOf(t, label, markedFamily, recs...), importer.Options{})
 		return s
 	}
+	at := func(version string) *importer.Store { return held(relayMgr, version) }
 	t.Run("a relayed controller's level is cut from the member its family's rule reads", func(t *testing.T) {
 		img, ok := at("SAT-L2").RelayImage("satellite")
+		if !ok || img != (importer.Image{Version: "L2"}) {
+			t.Errorf("RelayImage = %+v, %v; want level L2", img, ok)
+		}
+	})
+	t.Run("a member kept in its slashed form alone is read, as the BMC's image is", func(t *testing.T) {
+		img, ok := held(relayMgr+"/", "SAT-L2").RelayImage("satellite")
 		if !ok || img != (importer.Image{Version: "L2"}) {
 			t.Errorf("RelayImage = %+v, %v; want level L2", img, ok)
 		}

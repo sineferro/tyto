@@ -39,7 +39,7 @@ func TestStaleChangedTag(t *testing.T) {
 			}
 			got := r.fetch(t, "GET", sensor)
 			tag, _ := value(got.Headers, "ETag")
-			fresh := rule.Tag(was, captured.Body, got.Body)
+			fresh := rule.Tag(nil, "", was, captured.Body, got.Body)
 			if fresh == was || tag == fresh || tag == was || len(tag) != len(fresh) {
 				t.Errorf("pinned to %s: served under %s, want a stale stand-in for the body's fresh tag %s, not the captured %s",
 					v, tag, fresh, was)

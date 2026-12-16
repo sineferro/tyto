@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -40,6 +41,9 @@ func FuzzFormImage(f *testing.F) {
 	f.Add(fuzzType, formOf([2]string{file, "a"}, [2]string{file, "b"}))
 	f.Add(fuzzType, formOf([2]string{params, `{"x":1}`}, [2]string{file, "image"}))
 	f.Add(fuzzType, formOf([2]string{params, `{"Targets":[],"ForceUpdate":true,"Oem":{}}`}, [2]string{file, "image"}))
+	f.Add(fuzzType, formOf([2]string{params, `{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/GPU",""]}`},
+		[2]string{file, "image"}))
+	f.Add(fuzzType, formOf([2]string{file, "image"}, [2]string{params, `{"Targets":["/a","/b"]}`}))
 	f.Add(fuzzType, formOf([2]string{params, `{"@Redfish.OperationApplyTime":"OnTargetReset"}`}, [2]string{file, "image"}))
 	f.Add(fuzzType, formOf([2]string{`Content-Disposition: form-data; name="OemX"`, "z"}, [2]string{file, "image"}))
 	f.Add(fuzzType, formOf([2]string{file + "\r\nContent-Transfer-Encoding: quoted-printable", "=41=42"}))
@@ -48,11 +52,17 @@ func FuzzFormImage(f *testing.F) {
 	f.Add("text/plain; boundary=tytob", []byte("x"))
 	f.Fuzz(func(t *testing.T, ctype string, body []byte) {
 		r := &tallied{r: bytes.NewReader(body)}
-		sum, err := formImage(r, ctype, fuzzMax)
+		sum, targets, err := formImage(r, ctype, fuzzMax)
+		if len(targets) > maxTargets || slices.ContainsFunc(targets, func(t string) bool { return len(t) > maxTargetLen }) {
+			t.Fatalf("a form names %d targets, one past its bound", len(targets))
+		}
 		if r.n > len(body) {
 			t.Fatalf("read %d bytes of a body of %d", r.n, len(body))
 		}
 		if err != nil {
+			if targets != nil {
+				t.Fatalf("a form refused with %v names targets %q", err, targets)
+			}
 			if !errors.Is(err, errImage) && !errors.Is(err, errTooLarge) && !errors.Is(err, errTransfer) {
 				t.Fatalf("refused with %v, want a fixed error", err)
 			}

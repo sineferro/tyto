@@ -334,7 +334,7 @@ func byteArgs(t *testing.T, target, out string) []string {
 		"--timeout", byteTimeout.String(), "--backoff-base", "2s", "--backoff-cap", "8s", "--retries", "1",
 		"--error-run", "3", "--max-requests", strconv.Itoa(byteMaxRequests), "--max-runtime", "10m",
 		"--latency-factor", "1", "--health-fails", "2", "--max-unhealthy", "1m", "--max-body", strconv.Itoa(byteMaxBody),
-		"--no-probes", "--pass2", "none"}, false)
+		"--no-probes", "--pass2", "none", "--insecure"}, false)
 }
 
 // planOf is a plan's bytes: how each dial is met, then each request's answer in turn.

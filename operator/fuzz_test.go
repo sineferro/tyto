@@ -66,6 +66,10 @@ func FuzzOperatorBody(f *testing.F) {
 		`{"controller":"bmc","effect":"x","count":1.5}`)
 	seed("/admin/v1/controller/reports", reportsRefused...)
 	seed("/admin/v1/controller/reports", `{"controller":"satellite","refresh":"running"}`)
+	seed("/admin/v1/controller/log", logRefused...)
+	seed("/admin/v1/controller/log", `{"controller":"bmc","log":"sel","entry":"note"}`)
+	seed("/admin/v1/controller/apply-fails", applyFailsRefused...)
+	seed("/admin/v1/controller/apply-fails", `{"controller":"bmc","message":"A.1.Failed"}`)
 	for _, c := range scheduleCases {
 		seed("/admin/v1/schedule/add", c.body)
 	}
@@ -81,10 +85,16 @@ func FuzzOperatorBody(f *testing.F) {
 		`{"controller":"bmc","surface":"redfish","state":"asleep"}`,
 		`{"controller":"bmc","surface":"redfish","state":"stuck","for":null}`)
 	seed("/admin/v1/update/expect/clear", `{"id":3}`, `{"all":true}`, `{}`)
+	seed("/admin/v1/attestation/arm", `{"part":"gpu1","symptom":"mismatch"}`, `{"part":"","symptom":"recovery"}`,
+		`{"part":"gpu1"}`, `{"part":7,"symptom":"x"}`)
+	seed("/admin/v1/attestation/clear", `{"part":"gpu1","symptom":"missing-certificate"}`, `{}`)
 	seed("/admin/v1/update/refuse", `{"form":"bad-image"}`,
 		`{"form":"x","controller":"bmc","component":"gpu1","count":0,"window":{"after":"1m","for":"1h"}}`,
 		`{"form":"x","count":-1}`, `{"form":"x","window":{"after":"soon"}}`, `{"form":"x","count":1.5}`, `{"form":""}`, `{}`)
 	seed("/admin/v1/update/refuse/clear", `{"id":3}`, `{"all":true}`, `{}`, `{"id":3,"all":true}`)
+	seed("/admin/v1/update/stall", `{"phase":"verify"}`, `{"phase":"apply","controller":"bmc","count":0,"window":{"for":"1m"}}`,
+		`{"phase":"later"}`, `{}`)
+	seed("/admin/v1/update/stall/clear", `{"id":3}`, `{"all":true}`, `{}`)
 	seed("/admin/v1/pins/set", `{"controller":"bmc","path":"/redfish/v1/Systems/1","pointer":"/IndicatorLED","value":"Lit"}`,
 		` { "value" : { "a" : [ 1 ] } , "path":"/r","controller":"satellite","metricProperty":"/p#/a","metricId":"T" } `,
 		`{"controller":"bmc","path":"/r","pointer":"/N","value":40.50}`, `{"controller":"bmc","path":"/r","pointer":7,"value":1}`)

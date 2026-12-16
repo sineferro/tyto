@@ -701,6 +701,7 @@ func write(ctx context.Context, out string, marker []byte, d *capdir.Dir, c *col
 			if n.Body, err = w.Body(r.Seq, n.RespHeaders, bytes.NewReader(nb)); err != nil {
 				return nil, err
 			}
+			n.Body.Coding = r.Body.Coding // one of the format's words, which tells nothing of the unit
 			res.opaque[n.Body.File], res.pages[n.Body.File] = opaque, page
 		}
 		if err := w.Add(n); err != nil {

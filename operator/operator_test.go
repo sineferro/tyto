@@ -355,19 +355,28 @@ var routes = []struct{ method, path, body string }{
 	{"POST", "/admin/v1/machine/misseat", `{"component":"gpu1"}`},
 	{"POST", "/admin/v1/machine/link", `{"component":"gpu1","width":1}`},
 	{"POST", "/admin/v1/machine/condition", `{"component":"gpu1","health":"ok"}`},
+	{"POST", "/admin/v1/machine/host-fault", `{"computer":"host","fault":"settings-unconsumed"}`},
+	{"POST", "/admin/v1/machine/host-clear", `{"computer":"host","fault":"settings-unconsumed"}`},
 	{"POST", "/admin/v1/machine/os", `{"computer":"host","response":"honours"}`},
 	{"POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`},
 	{"POST", "/admin/v1/controller/factory-default", `{"controller":"bmc"}`},
 	{"POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`},
 	{"POST", "/admin/v1/controller/unlock", `{"controller":"bmc"}`},
 	{"POST", "/admin/v1/controller/reports", `{"controller":"satellite","refresh":"stopped"}`},
+	{"POST", "/admin/v1/controller/log", `{"controller":"bmc","log":"sel","entry":"note"}`},
+	{"POST", "/admin/v1/controller/apply-fails", `{"controller":"bmc","message":"A.1.Failed"}`},
 	{"POST", "/admin/v1/desync/arm", `{"controller":"bmc","effect":"boot-order"}`},
 	{"POST", "/admin/v1/desync/clear", `{"id":1}`},
 	{"POST", "/admin/v1/update/expect", `{"sha256":"` + strings.Repeat("ab", 32) + `","refuse":"x"}`},
 	{"POST", "/admin/v1/update/expect/clear", `{"id":1}`},
 	{"POST", "/admin/v1/update/refuse", `{"form":"bad-image"}`},
 	{"POST", "/admin/v1/update/refuse/clear", `{"id":1}`},
+	{"POST", "/admin/v1/update/stall", `{"phase":"verify"}`},
+	{"POST", "/admin/v1/update/stall/clear", `{"id":1}`},
 	{"GET", "/admin/v1/updates", ""},
+	{"POST", "/admin/v1/attestation/arm", `{"part":"gpu1","symptom":"mismatch"}`},
+	{"POST", "/admin/v1/attestation/clear", `{"part":"gpu1","symptom":"mismatch"}`},
+	{"GET", "/admin/v1/attestation/root", ""},
 	{"POST", "/admin/v1/surface/set", `{"controller":"bmc","surface":"redfish","state":"stuck","for":"1m"}`},
 	{"POST", "/admin/v1/level", `{"bundle":"b2"}`},
 	{"GET", "/admin/v1/schedule", ""},
@@ -389,6 +398,8 @@ func watched(called *int) operator.Backend {
 		Unpin:          func(pins.Target) error { *called++; return nil },
 		Act:            func(machine.Act) machine.Result { *called++; return machine.Result{Outcome: machine.Applied} },
 		Controller:     func(string, operator.Call) error { *called++; return nil },
+		Log:            func(string, string, string) error { *called++; return nil },
+		ApplyFails:     func(string, string) error { *called++; return nil },
 		Desync:         &tallied{called: called},
 		Updates:        &counting{called: called},
 		Surfaces:       &surfacing{n: called},
@@ -396,6 +407,7 @@ func watched(called *int) operator.Backend {
 		Restore:        func([]byte) error { *called++; return nil },
 		Level:          func(string) error { *called++; return nil },
 		Schedule:       &planned{called: called},
+		Attestation:    &attested{called: called},
 	}
 }
 
@@ -427,8 +439,18 @@ func (n *counting) ClearExpects() error                        { *n.called++; re
 func (n *counting) Refuse(controller.Arming) (int, error)      { *n.called++; return 1, nil }
 func (n *counting) ClearRefuse(int) error                      { *n.called++; return nil }
 func (n *counting) ClearRefuses() error                        { *n.called++; return nil }
+func (n *counting) Stall(controller.Stalling) (int, error)     { *n.called++; return 1, nil }
+func (n *counting) ClearStall(int) error                       { *n.called++; return nil }
+func (n *counting) ClearStalls() error                         { *n.called++; return nil }
 func (n *counting) Report() controller.UpdateReport            { *n.called++; return controller.UpdateReport{} }
 func (n *counting) Counts() controller.UpdateCounts            { *n.called++; return controller.UpdateCounts{} }
+
+// attested is a node's attestation that counts each arm and clear and gives a root it was built with.
+type attested struct{ called *int }
+
+func (n *attested) Arm(string, string) error   { *n.called++; return nil }
+func (n *attested) Clear(string, string) error { *n.called++; return nil }
+func (n *attested) Root() []byte               { return []byte("root") }
 
 type counted struct {
 	steered

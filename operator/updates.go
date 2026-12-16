@@ -29,6 +29,15 @@ type refuseBody struct {
 	Window     *windowBody `json:"window,omitempty"`
 }
 
+// stallBody is the stall an act arms: the phase it holds an update in, and the updates it applies to, as a refusal's.
+type stallBody struct {
+	Phase      string      `json:"phase" enum:"transfer,verify,apply,activate"`
+	Controller string      `json:"controller,omitempty" minLength:"1" maxLength:"128"`
+	Component  string      `json:"component,omitempty" minLength:"1" maxLength:"128"`
+	Count      *int        `json:"count,omitempty" minimum:"0"`
+	Window     *windowBody `json:"window,omitempty"`
+}
+
 // expectedBody is the answer to an expectation: the id it is cleared by.
 type expectedBody struct {
 	ID int `json:"id"`
@@ -87,6 +96,30 @@ func (bl *builder) updates() {
 				return nil, u.ClearRefuses()
 			case in.Body.ID != nil:
 				return nil, u.ClearRefuse(*in.Body.ID)
+			}
+			return nil, ErrBody
+		})
+	add(bl, huma.Operation{Method: http.MethodPost, Path: "update/stall"}, maxActBytes,
+		func(_ context.Context, in *named[stallBody]) (*reply[armedBody], error) {
+			b := in.Body
+			n, after, span, err := armShape(b.Count, b.Window)
+			if err != nil {
+				return nil, err
+			}
+			id, err := u.Stall(controller.Stalling{Phase: b.Phase, Controller: b.Controller, Component: b.Component, Count: n,
+				After: after, For: span})
+			if err != nil {
+				return nil, err
+			}
+			return &reply[armedBody]{armedBody{id}}, nil
+		})
+	add(bl, huma.Operation{Method: http.MethodPost, Path: "update/stall/clear", DefaultStatus: 204}, maxActBytes,
+		func(_ context.Context, in *named[clearBody]) (*ack, error) {
+			switch {
+			case in.Body.All != nil:
+				return nil, u.ClearStalls()
+			case in.Body.ID != nil:
+				return nil, u.ClearStall(*in.Body.ID)
 			}
 			return nil, ErrBody
 		})

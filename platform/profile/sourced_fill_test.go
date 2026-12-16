@@ -3,6 +3,7 @@
 package profile
 
 import (
+	"fmt"
 	"reflect"
 	"time"
 )
@@ -58,7 +59,10 @@ func heldKeys(t reflect.Type) []reflect.Value {
 	}
 	var out []reflect.Value
 	for i := 1; i <= 4; i++ {
-		out = append(out, reflect.ValueOf(i).Convert(t))
+		// An enumeration of fewer values names the rest none, which no family can key a map by.
+		if k := reflect.ValueOf(i).Convert(t); fmt.Sprint(k.Interface()) != "none" {
+			out = append(out, k)
+		}
 	}
 	return out
 }

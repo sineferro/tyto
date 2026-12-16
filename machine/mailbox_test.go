@@ -285,9 +285,50 @@ func TestMailboxSnapshot(t *testing.T) {
 		"a POST held at a state with no hang": mutate(t, blob, func(v map[string]any) {
 			delete(stateOf(v), hung.String())
 		}),
+		"a failed apply shown on a host that states none": mutate(t, blob, func(v map[string]any) {
+			stateOf(v)[machine.Region("host", machine.ApplyFailed).String()] = map[string]any{"text": "A.1",
+				"validity": "valid"}
+		}),
+		"a failed apply armed on a host that states none": mutate(t, blob, func(v map[string]any) {
+			stateOf(v)[machine.Faulted("host", machine.FaultApplyFails).String()] = map[string]any{"text": "A.1",
+				"validity": "valid"}
+		}),
+		"a host fault holding text": mutate(t, blob, func(v map[string]any) {
+			stateOf(v)[machine.Faulted("host", machine.FaultUnconsumed).String()] = map[string]any{"text": "x",
+				"validity": "valid"}
+		}),
+		"an emptying on a host whose settings no part holds": mutate(t, blob, func(v map[string]any) {
+			stateOf(v)[machine.Region("host", machine.SettingsEmptied).String()] = map[string]any{"text": "bios",
+				"validity": "valid"}
+		}),
 	} {
 		t.Run(name, func(t *testing.T) { restoreInto(t, data, machine.ErrSnapshot) })
 	}
+	t.Run("no bootable device held on a host that states no no-boot state", func(t *testing.T) {
+		hosts := none(machine.OSHonours)
+		h := hosts["host"]
+		h.NoBoot = ""
+		hosts["host"] = h
+		o := rigOpts{state: standby(), hosts: hosts}
+		data := mutate(t, saved(t, build(t, o)), func(v map[string]any) {
+			stateOf(v)[machine.Faulted("host", machine.FaultNoBoot).String()] = map[string]any{"text": "",
+				"validity": "valid"}
+		})
+		if err := build(t, o).Restore(bytes.NewReader(data)); !errors.Is(err, machine.ErrSnapshot) {
+			t.Errorf("Restore = %v, want %v", err, machine.ErrSnapshot)
+		}
+	})
+	t.Run("a stated failed apply, armed and shown, restores", func(t *testing.T) {
+		clk := clock.NewDriven(epoch)
+		o := rigOpts{state: standby(), hosts: failingHost(true), clk: clk}
+		m := build(t, o)
+		fail := cmd(operator, machine.Fault{Target: "host", Name: machine.FaultApplyFails, Arg: "A.1"})
+		applied(t, m, fail, stageQuiet)
+		booted(t, m, clk)
+		applied(t, m, fail)
+		o.clk = nil
+		restoresInto(t, m, o, "a save with a failure shown and another armed")
+	})
 	t.Run("a quantity named as a mailbox key is no boot order and no hang", func(t *testing.T) {
 		restoreInto(t, mutate(t, blob, func(v map[string]any) {
 			stateOf(v)["q:x.boot-order"] = map[string]any{"text": "1", "validity": "valid"}
@@ -343,4 +384,58 @@ func TestStagedBootOrder(t *testing.T) {
 		{machine.BootMode: ""}} {
 		mustDo(t, m, cmd(bmc, machine.Stage{Computer: "host", Settings: bad}), machine.Invalid)
 	}
+}
+
+// failingHost is the rig's host with failed applies of two messages stated, which empty the staged settings where empties.
+func failingHost(empties bool) map[string]machine.Host {
+	hosts := none(machine.OSHonours)
+	h := hosts["host"]
+	h.Failures, h.FailureEmpties = []string{"A.1", "A.1.Failed"}, empties
+	hosts["host"] = h
+	return hosts
+}
+
+// A failed apply names a message its host states; one that does not, or on no host, is refused, and a clear names none.
+func TestApplyFailsArmed(t *testing.T) {
+	fails := func(target, arg string) machine.Command {
+		return cmd(operator, machine.Fault{Target: target, Name: machine.FaultApplyFails, Arg: arg})
+	}
+	clear := func(arg string) machine.Command {
+		return cmd(operator, machine.Fault{Target: "host", Name: machine.FaultApplyFails, Arg: arg, Clear: true})
+	}
+	m := build(t, rigOpts{state: standby(), hosts: failingHost(true)})
+	for _, arg := range []string{"", "A.2", "kept A.1", "a b"} {
+		mustDo(t, m, fails("host", arg), machine.Invalid)
+	}
+	mustDo(t, m, fails("gpu1", "A.1"), machine.Invalid)
+	armed := machine.Faulted("host", machine.FaultApplyFails)
+	if got := read(m.View(), armed); len(got) != 0 {
+		t.Errorf("refused failures left %+v", got)
+	}
+	mustDo(t, m, fails("host", "A.1.Failed"), machine.Applied)
+	if got := read(m.View(), armed); got[armed] != valid("A.1.Failed") {
+		t.Errorf("an armed failure holds %+v, want its message", got)
+	}
+	mustDo(t, m, clear("A.1.Failed"), machine.Invalid)
+	mustDo(t, m, clear(""), machine.Applied)
+	if got := read(m.View(), armed); len(got) != 0 {
+		t.Errorf("a cleared failure left %+v", got)
+	}
+	mustDo(t, build(t, rigOpts{state: standby(), hosts: none(machine.OSHonours)}), fails("host", "A.1"), machine.Invalid)
+	t.Run("a POST with nothing staged leaves it armed for the next that has", func(t *testing.T) {
+		clk := clock.NewDriven(epoch)
+		m := build(t, rigOpts{state: standby(), hosts: failingHost(false), clk: clk})
+		failed := machine.Region("host", machine.ApplyFailed)
+		applied(t, m, fails("host", "A.1"))
+		booted(t, m, clk)
+		if got := read(m.View(), armed, failed); got[armed] != valid("A.1") || len(got) != 1 {
+			t.Errorf("after a POST with nothing staged %+v, want the failure still armed and none recorded", got)
+		}
+		applied(t, m, stageQuiet)
+		booted(t, m, clk)
+		if got := read(m.View(), armed, failed, quietStaged, quietApplied); len(got) != 2 ||
+			got[failed] != valid("A.1") || got[quietStaged] != valid("Disabled") {
+			t.Errorf("after a POST with a setting staged %+v, want it unapplied and kept, the failure recorded", got)
+		}
+	})
 }

@@ -27,6 +27,13 @@ func FuzzReadSnapshot(f *testing.F) {
 		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
 			`"nextAccount":2,"moved":["/s#/Reading"]}`, 1) + `,"satellite":{"store":[],"reports":[],"lockdown":false,` +
 			`"accounts":[],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
+			`"nextAccount":2,"logs":[{"name":"sel","captured":1,"next":3,"entries":[{"id":2,"entry":"e",`+
+				`"at":"2026-03-04T05:06:07Z"}]}]}`, 1) + `,"satellite":{"store":[],"reports":[],"lockdown":false,` +
+			`"accounts":[],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
+			`"nextAccount":2,"served":"-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n"}`, 1) +
+			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
 		`{"format":2,"machine":{},"controllers":{"bmc":{},"satellite":{}}}`,
 		`{"machine":{},"controllers":{"bmc":{},"satellite":{}}}`,
 		`{"format":1,"machine":{},"controllers":{"bmc":{},"satellite":{}},"pins":[]}`,
@@ -41,7 +48,7 @@ func FuzzReadSnapshot(f *testing.F) {
 	} {
 		f.Add([]byte(s))
 	}
-	limits := map[string]bounds{"bmc": {store: 4, reports: 4}, "satellite": {store: 4, reports: 4}}
+	limits := map[string]bounds{"bmc": {store: 4, reports: 4, logs: 4}, "satellite": {store: 4, reports: 4}}
 	believers := map[answerer.ID]*belief.Machine{answerer.BMC: nil}
 	held := map[string]bool{"satellite": true}
 	f.Fuzz(func(t *testing.T, b []byte) {

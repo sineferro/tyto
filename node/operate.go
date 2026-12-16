@@ -22,6 +22,7 @@ import (
 var (
 	errController = errors.New("node: no such controller")
 	errSnapshot   = errors.New("node: not a snapshot this node could have saved")
+	errUnstated   = errors.New("node: a failed apply the controller's set does not state")
 )
 
 // maxUnmodelled is the most unmodelled writes a node lists, as each of its controllers does.
@@ -33,12 +34,30 @@ const maxUnmodelled = 1024
 // and the controllers.
 func (n *Node) act(a machine.Act) machine.Result {
 	defer n.operated()()
+	return n.actHeld(a)
+}
+
+// cycle is an AC cycle of computer a controller asked for, done as the operator's is once a request has given its turn:
+// the one that asked, or one that took the turn after it. That request is still under way, so the cycle never waits
+// behind a move or a settling, which may wait for it, and the watch takes what the cycle changes; it may wait behind
+// another act of the operator. Only the BMC hands a cycle on: a relayed controller refuses one.
+func (n *Node) cycle(computer string) {
+	n.opmu.Lock()
+	defer n.opmu.Unlock()
+	n.actHeld(machine.Reset{Target: computer, Class: machine.ACCycle})
+}
+
+// actHeld is act with the node's operations already held.
+func (n *Node) actHeld(a machine.Act) machine.Result {
 	c := machine.Command{From: machine.Source{Kind: machine.Operator}, Act: a}
 	cycle, ok := a.(machine.Reset)
 	cycles := ok && cycle.Class == machine.ACCycle
 	if _, feeds := a.(machine.Feed); !feeds && !cycles {
 		dark := n.model.dark(answerer.BMC)
 		r := n.model.m.Do(c)
+		if rp, ok := a.(machine.Replace); ok && r.Outcome == machine.Applied {
+			n.att.armed.ClearPart(rp.Component)
+		}
 		// The BMC whose own image lights again, its part replaced, boots afresh, and its surface with it.
 		if dark && !n.model.dark(answerer.BMC) {
 			n.endSurface()
@@ -132,7 +151,7 @@ func (n *Node) call(id string, c operator.Call) error {
 	}
 	if r, ok := l.relays[answerer.ID(id)]; ok {
 		if _, down := r.current(); down {
-			return r.revive()
+			return r.revive(l.ctx)
 		}
 	}
 	if c == operator.CallReset {
@@ -141,6 +160,40 @@ func (n *Node) call(id string, c operator.Call) error {
 		sim.FactoryDefault()
 	}
 	return nil
+}
+
+// applyFails arms the next apply of the settings the controller id stages to fail with message, which its set states,
+// leaving them as the set says.
+func (n *Node) applyFails(id, message string) error {
+	defer n.operated()()
+	if id != string(answerer.BMC) || n.model.computer == "" {
+		return errController
+	}
+	switch n.actHeld(machine.Fault{Target: n.model.computer, Name: machine.FaultApplyFails, Arg: message}).Outcome {
+	case machine.Applied:
+		return nil
+	case machine.Invalid:
+		return errUnstated
+	}
+	return operator.ErrConflict
+}
+
+// appendLog appends the entry its model names entry to the log named log of the controller id names, as an operator's
+// act with no cause.
+func (n *Node) appendLog(id, log, entry string) error {
+	defer n.operated()()
+	n.mu.Lock()
+	l := n.life
+	n.mu.Unlock()
+	sim, ok := l.controllers()[id]
+	if !ok {
+		return errController
+	}
+	err := sim.AppendLog(log, entry)
+	if errors.Is(err, controller.ErrNotLogged) {
+		return errors.Join(operator.ErrConflict, err)
+	}
+	return err
 }
 
 // unmodelled are the node's unmodelled writes across its lives, and how many found no room in the list.
@@ -266,7 +319,7 @@ func (n *Node) save() ([]byte, error) {
 }
 
 // bounds are the most entries a controller's state may hold: values in its store, and report entries.
-type bounds struct{ store, reports int }
+type bounds struct{ store, reports, logs int }
 
 // maxDurable is the most bytes a restore's body may hold beside the machine's snapshot: the controllers' states, which
 // are also bounded entry by entry.
@@ -309,7 +362,7 @@ func readSnapshot(b []byte, limits map[string]bounds, believers map[answerer.ID]
 				if _, twice := out[id]; !ok || twice {
 					return jsonwalk.ErrShape
 				}
-				d, err := controller.ReadDurable(w, lim.store, lim.reports)
+				d, err := controller.ReadDurable(w, lim.store, lim.reports, lim.logs)
 				out[id] = d
 				return err
 			})
@@ -439,7 +492,7 @@ func (n *Node) restoreIn(l *life, b []byte) error {
 		return err
 	}
 	crashPoint(n.index, "restoring")
-	dark, err = n.model.install(l, b, bounded(l, dark), false)
+	dark, err = n.model.install(n.index, l, b, bounded(l, dark), false)
 	if err != nil {
 		return err
 	}
@@ -447,6 +500,7 @@ func (n *Node) restoreIn(l *life, b []byte) error {
 	n.dark = dark
 	n.mu.Unlock()
 	n.dropPins()
+	n.att.armed.ClearAll()
 	return nil
 }
 
@@ -462,11 +516,16 @@ func (n *Node) dropPins() {
 // moves the node to another level, what a controller held out of step is fitted to the level's rules: its history of
 // rules the level lacks is dropped, and only what it holds in force must fit; of the quantities it saw move, it keeps
 // those the level holds a place apart for.
-func (mo *model) install(l *life, b []byte, limits map[string]bounds, moving bool) (map[string]darkState, error) {
+func (mo *model) install(index int, l *life, b []byte, limits map[string]bounds, moving bool) (map[string]darkState,
+	error) {
 	off := mo.acOff()
 	st, err := mo.stage(l, b, limits, moving)
 	if err != nil {
 		return nil, err
+	}
+	cs := l.controllers()
+	for _, id := range st.ids {
+		cs[id].Restoring()
 	}
 	if err := mo.m.Install(st.img, func() {
 		for id, b := range mo.beliefs {
@@ -475,13 +534,13 @@ func (mo *model) install(l *life, b []byte, limits map[string]bounds, moving boo
 	}); err != nil {
 		return nil, err
 	}
+	crashPoint(index, "installed")
 	for _, s := range st.states {
 		mo.raise(s.Top())
 	}
 	for _, s := range st.aside {
 		mo.raise(s.Top())
 	}
-	cs := l.controllers()
 	for i, id := range st.ids {
 		cs[id].Commit(st.prepared[i])
 	}
@@ -712,6 +771,49 @@ func (u updates) ClearRefuse(id int) error {
 
 func (u updates) ClearRefuses() error {
 	return u.taking(func() error { u.n.ledger.ClearRefuses(); return nil })
+}
+
+// Stall arms the stall s names, at the node's time, as Refuse arms a refusal: the controller and component, where given,
+// must be the node's, the component flashed by a controller the stall may apply to. A node no controller of which, of
+// those it may apply to, runs its updates in phases is a conflict.
+func (u updates) Stall(s controller.Stalling) (int, error) {
+	u.n.opmu.Lock()
+	defer u.n.opmu.Unlock()
+	mo := u.n.model
+	_, ok := mo.pl.Sets[s.Controller]
+	switch {
+	case !mo.phased(""):
+		return 0, operator.ErrConflict
+	case s.Controller != "" && !ok:
+		return 0, errController
+	case !mo.phased(s.Controller):
+		return 0, operator.ErrConflict
+	case s.Component != "" && !mo.flashes(s.Controller, s.Component):
+		return 0, errComponent
+	}
+	id, err := u.n.ledger.Stall(s, u.n.clk.Now())
+	if errors.Is(err, controller.ErrArmFull) {
+		err = errors.Join(operator.ErrConflict, err)
+	}
+	return id, err
+}
+
+func (u updates) ClearStall(id int) error {
+	return u.phasing(func() error { return u.n.ledger.ClearStall(id) })
+}
+
+func (u updates) ClearStalls() error {
+	return u.phasing(func() error { u.n.ledger.ClearStalls(); return nil })
+}
+
+// phasing is f, on a node one of whose controllers runs its updates in phases; on any other, a conflict.
+func (u updates) phasing(f func() error) error {
+	u.n.opmu.Lock()
+	defer u.n.opmu.Unlock()
+	if !u.n.model.phased("") {
+		return operator.ErrConflict
+	}
+	return f()
 }
 
 func (u updates) ClearExpect(id int) error {

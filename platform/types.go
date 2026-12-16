@@ -36,13 +36,25 @@ type Hardware struct {
 }
 
 // Host is how the host of one computer, keyed by its id, boots and stops: its POST states, each held for its time,
-// the state that completes the boot, how long its OS takes to honour a graceful request, and how long the computer
-// takes to power on or off. A field not given takes the node's default.
+// the state that completes the boot, the state a POST that finds nothing to boot ends at instead, how long its OS
+// takes to honour a graceful request, how long the computer takes to power on or off, and the part that holds its
+// settings. A field not given takes the node's default; a host with no no-boot state cannot be left with nothing to
+// boot.
 type Host struct {
 	Post         []PostStep     `yaml:"post"`
 	Complete     string         `yaml:"complete"`
+	NoBoot       string         `yaml:"noBoot"`
+	Settings     *HostSettings  `yaml:"settings"`
 	ShutdownTime *time.Duration `yaml:"shutdownTime"`
 	PowerTime    *time.Duration `yaml:"powerTime"`
+}
+
+// HostSettings names the firmware of a part that holds a host's settings: a change of the image active in it empties
+// the settings staged for the host, unless Kept says they outlive it.
+type HostSettings struct {
+	Part     string `yaml:"part"`
+	Firmware string `yaml:"firmware"`
+	Kept     bool   `yaml:"kept"`
 }
 
 // PostStep is one state of a POST and how long it is held.

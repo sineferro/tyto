@@ -4,6 +4,7 @@ package profile
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -61,7 +62,18 @@ type ETag struct {
 	Upper  bool `yaml:"upper,omitempty"` // the digits are upper case
 	// WithoutDateTime leaves the body's DateTime out of the digest, so a change of it alone keeps the tag.
 	WithoutDateTime bool `yaml:"withoutDateTime,omitempty"`
+	// Seeded draws a fresh tag from the controller's seed, its path and its body, as no public digest of the body.
+	Seeded bool `yaml:"seeded,omitempty"`
+	// InBody is how a body repeats its tag as @odata.etag; none repeats it only where the captured body repeats the
+	// captured tag.
+	InBody Repeat `yaml:"inBody,omitempty"`
 }
+
+// Repeat is the form a body repeats its tag in.
+type Repeat int
+
+// AsHeader repeats the tag as the head gives it, character for character.
+const AsHeader Repeat = iota + 1
 
 // Bodies are how a controller writes the readings in its bodies, by surface, and tags a body they changed.
 type Bodies struct {
@@ -125,9 +137,10 @@ func (f Invalid) String() string {
 	return strings.Join(parts, ", ")
 }
 
-// Tag is the tag of body is, served in place of was, the body captured with the tag captured. Neither the tag a
-// body repeats nor, where the rule leaves it out, its DateTime is digested.
-func (e ETag) Tag(captured string, was, is []byte) string {
+// Tag is the tag of body is at path, served in place of was, the body captured with the tag captured, where a
+// seeded tag is drawn under key. Neither the tag a body repeats nor, where the rule leaves it out, its DateTime is
+// digested.
+func (e ETag) Tag(key []byte, path, captured string, was, is []byte) string {
 	d := e.digested(is)
 	if e.Kept || bytes.Equal(e.digested(was), d) {
 		return captured
@@ -136,7 +149,15 @@ func (e ETag) Tag(captured string, was, is []byte) string {
 		return ""
 	}
 	sum := sha256.Sum256(d)
-	h := hex.EncodeToString(sum[:])[:min(e.Digits, 2*sha256.Size)]
+	drawn := sum[:]
+	if e.Seeded {
+		m := hmac.New(sha256.New, key)
+		m.Write([]byte(path))
+		m.Write([]byte{0})
+		m.Write(d)
+		drawn = m.Sum(nil)
+	}
+	h := hex.EncodeToString(drawn)[:min(e.Digits, 2*sha256.Size)]
 	if e.Upper {
 		h = strings.ToUpper(h)
 	}

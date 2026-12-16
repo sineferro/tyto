@@ -5,13 +5,19 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/tyto/testing/roostrun"
 )
 
 // ScenarioStatus is how one scenario ended on one machine, as the runner's -json lines say.
@@ -40,9 +46,29 @@ type ScenarioResult struct {
 // ScenarioRun is the results of a run, by scenario. An absent scenario has its one line.
 type ScenarioRun map[string][]ScenarioResult
 
-// countKey is the one field of the line that ends a run's results, the number of result lines before it: a run cut
-// short has none, or one that does not match.
-const countKey = "results"
+// countKey is the field of the line that ends a run's results, the number of result lines before it: a run cut short has
+// none, or one that does not match. The line may also name the roost, by roostKey, its revision, by revisionKey, and
+// the roost's sanitized captures the run served, by capturesKey.
+const countKey, roostKey, revisionKey, capturesKey = "results", "roost", "revision", "captures"
+
+// Roost is the roost a run was made on, as its count line names it: its content digest, its revision label where it
+// has one, and the sanitized captures of it the run served. A run whose count line names no roost has none of them.
+type Roost struct {
+	Digest, Revision string
+	Captures         []operator.Captured
+}
+
+// String is the lines a report names the roost by: its own, then one for each capture served.
+func (r Roost) String() string {
+	s := roost.Provenance(r.Digest, r.Revision)
+	for _, c := range r.Captures {
+		s += "\nserved " + c.Name + " " + c.Digest
+	}
+	return s
+}
+
+// digestForm is a roost's content digest.
+var digestForm = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // The bounds on a results file, each refused beyond: a line, the whole input, its lines, and a result's why.
 const (
@@ -74,7 +100,8 @@ var resultKeys = []string{"scenario", "machine", "status", "why", "own"}
 // ReadScenarioRun reads the runner's -json lines, refusing anything outside the format: an unknown field or status, a
 // name that is not a name, a scenario held and absent, a pair twice, a bound passed, or results that do not end in a
 // count line that counts them. Input with no line at all is a run of no results. Errors never quote the input.
-func ReadScenarioRun(r io.Reader) (ScenarioRun, error) {
+func ReadScenarioRun(r io.Reader) (ScenarioRun, Roost, error) {
+	var at Roost
 	sc := bufio.NewScanner(&capped{r, maxResultBytes})
 	sc.Buffer(nil, maxResultLine+1)
 	run := ScenarioRun{}
@@ -82,7 +109,7 @@ func ReadScenarioRun(r io.Reader) (ScenarioRun, error) {
 	rows, counted, held := 0, false, false
 	for lines := 1; sc.Scan(); lines++ {
 		if lines > maxResultLines {
-			return nil, errors.New("too many lines")
+			return nil, Roost{}, errors.New("too many lines")
 		}
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
@@ -90,43 +117,106 @@ func ReadScenarioRun(r io.Reader) (ScenarioRun, error) {
 		}
 		held = true
 		if counted {
-			return nil, fmt.Errorf("line %d: a line after the count", lines)
+			return nil, Roost{}, fmt.Errorf("line %d: a line after the count", lines)
 		}
 		var keys map[string]json.RawMessage
 		if err := json.Unmarshal(line, &keys); err != nil {
-			return nil, fmt.Errorf("line %d: not a JSON object", lines)
+			return nil, Roost{}, fmt.Errorf("line %d: not a JSON object", lines)
 		}
-		if _, ok := keys[countKey]; ok && len(keys) == 1 {
+		if _, ok := keys[countKey]; ok {
 			if n, err := strconv.Atoi(string(keys[countKey])); err != nil || n != rows {
-				return nil, fmt.Errorf("line %d: a count that is not the results'", lines)
+				return nil, Roost{}, fmt.Errorf("line %d: a count that is not the results'", lines)
+			}
+			var err error
+			if at, err = roostOf(keys); err != nil {
+				return nil, Roost{}, fmt.Errorf("line %d: %w", lines, err)
 			}
 			counted = true
 			continue
 		}
 		row, err := decodeResult(line, keys)
 		if err != nil {
-			return nil, fmt.Errorf("line %d: %w", lines, err)
+			return nil, Roost{}, fmt.Errorf("line %d: %w", lines, err)
 		}
 		p := [2]string{row.Scenario, row.Machine}
 		if seen[p] {
-			return nil, fmt.Errorf("line %d: a result twice", lines)
+			return nil, Roost{}, fmt.Errorf("line %d: a result twice", lines)
 		}
 		seen[p] = true
 		rows++
 		run[row.Scenario] = append(run[row.Scenario], row)
 	}
 	if err := sc.Err(); err != nil {
-		return nil, err
+		return nil, Roost{}, err
 	}
 	if held && !counted {
-		return nil, errors.New("no count line: the run was cut short")
+		return nil, Roost{}, errors.New("no count line: the run was cut short")
 	}
 	for name, rows := range run {
 		if len(rows) > 1 && slices.ContainsFunc(rows, func(r ScenarioResult) bool { return r.Status == ScenarioAbsent }) {
-			return nil, fmt.Errorf("scenario %s is absent and has results", name)
+			return nil, Roost{}, fmt.Errorf("scenario %s is absent and has results", name)
 		}
 	}
-	return run, nil
+	return run, at, nil
+}
+
+// roostOf is the roost a count line's fields name: none, or a digest, with a revision label and the captures served
+// beside it.
+func roostOf(keys map[string]json.RawMessage) (Roost, error) {
+	var at Roost
+	for k, v := range keys {
+		var to *string
+		switch k {
+		case countKey:
+			continue
+		case roostKey:
+			to = &at.Digest
+		case revisionKey:
+			to = &at.Revision
+		case capturesKey:
+			var err error
+			if at.Captures, err = capturesOf(v); err != nil {
+				return Roost{}, err
+			}
+			continue
+		default:
+			return Roost{}, errors.New("a count with an unknown field")
+		}
+		if json.Unmarshal(v, to) != nil {
+			return Roost{}, errors.New("a count whose roost is not text")
+		}
+	}
+	_, named := keys[revisionKey]
+	switch {
+	case at.Digest == "" && len(keys) > 1, at.Digest != "" && !digestForm.MatchString(at.Digest):
+		return Roost{}, errors.New("a count whose roost is no digest")
+	case named && (at.Revision == "" || !roost.ValidRevision(at.Revision)):
+		return Roost{}, errors.New("a count whose revision is not a label")
+	}
+	return at, nil
+}
+
+// capturesOf is the captures a count line names: a list, not empty, of objects of a name and a digest alone, in order
+// of name and then digest, each once.
+func capturesOf(v json.RawMessage) ([]operator.Captured, error) {
+	errCaptures := errors.New("a count whose captures are not a list of names and digests, in order")
+	var raw []map[string]json.RawMessage
+	if json.Unmarshal(v, &raw) != nil || len(raw) == 0 || len(raw) > roostrun.MaxCaptures {
+		return nil, errCaptures
+	}
+	out := make([]operator.Captured, len(raw))
+	for i, keys := range raw {
+		c := &out[i]
+		// A field it lacks is nil, which does not unmarshal.
+		if len(keys) != 2 || json.Unmarshal(keys["name"], &c.Name) != nil ||
+			json.Unmarshal(keys["digest"], &c.Digest) != nil || !roost.ValidID(c.Name) || !digestForm.MatchString(c.Digest) {
+			return nil, errCaptures
+		}
+		if i > 0 && cmp.Or(strings.Compare(out[i-1].Name, c.Name), strings.Compare(out[i-1].Digest, c.Digest)) >= 0 {
+			return nil, errCaptures
+		}
+	}
+	return out, nil
 }
 
 // decodeResult is the result a line holds, whose fields are keys.

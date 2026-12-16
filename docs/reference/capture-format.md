@@ -131,7 +131,7 @@ From the example run:
 | `max-links` | 10 | The crawl's links passed `maxLinks` or `maxLinkBytes` |
 | `max-log` | 10 | `requests.jsonl` reached 256 MiB (`capdir.MaxLines`) |
 | `unreachable` | 3 | The BMC could not be reached before the login |
-| `pin` | 3 | The leaf certificate was not the one pinned |
+| `pin` | 3 | The leaf certificate was refused: not the one pinned, or not trusted |
 | `auth` | 11 | The BMC refused the credentials |
 | `policy` | 4 | The safety guard refused a request |
 | `unhealthy` | 10 | Health checks failed in a row |
@@ -173,8 +173,9 @@ first line of the example, laid out here over several lines:
 - `timing_ms`: `dns`, `connect`, `tls`, `ttfb` and `total`, in milliseconds.
 - `reused`: whether the request went on a connection already open.
 - `resent`: `true` on the second send of a request whose reused connection failed before any byte of an answer.
-- `error`: a fixed description of what went wrong, such as `body over 67108864 bytes`, `reset` or
-  `tls handshake failed`. It never quotes the BMC's bytes. Left out when nothing went wrong.
+- `error`: a fixed description of what went wrong, such as `body over 67108864 bytes`, `reset`,
+  `tls handshake failed`, or `untrusted` for a certificate the run did not verify. It never quotes the BMC's bytes.
+  Left out when nothing went wrong.
 
 ### Bodies
 
@@ -187,11 +188,13 @@ Each body is kept in `bodies/<seq><ext>`. The extension follows the first `Conte
 - `.bin` for anything else, or no type.
 
 The line's `body` holds `file`, `len` (bytes) and `sha256` (hex) of the file as written. A body that came gzip or
-deflate coded is written decoded, and `coding` names the coding; the line's headers then name none. A body past
-`--max-body`, as read or as written with its redactions, is kept to that many bytes, and the line's `error` says so,
-unless its reading ended in another error, which the line names instead. Such a body may end within a redaction, as in
-`<reda`, or short of the cap where a secret may have begun. The cap holds the body as first written, so one whose
-final form, its earlier echoes of a secret met later redacted too, would fit can still be cut and say so.
+deflate coded is written decoded, and `coding` names the coding; the line's headers then name none. The sanitizer keeps
+`coding`, and tyto serve sends such a body coded again in it, at the coder's default level, naming the coding and
+framing the length it codes to. A body past `--max-body`, as read or as written with its redactions, is kept to that
+many bytes, and the line's `error` says so, unless its reading ended in another error, which the line names instead.
+Such a body may end within a redaction, as in `<reda`, or short of the cap where a secret may have begun. The cap holds
+the body as first written, so one whose final form, its earlier echoes of a secret met later redacted too, would fit can
+still be cut and say so.
 
 ## links.jsonl
 

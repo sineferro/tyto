@@ -279,6 +279,12 @@ func listed(dir fs.FS) ([]string, error) {
 	return names, nil
 }
 
+// FileBytes is the most bytes a family file may hold.
+func FileBytes() int { return maxFile }
+
+// FileNodes is the most YAML nodes a family file may hold, counted before it is parsed.
+func FileNodes() int { return maxNodes }
+
 // read parses one family file within its limits.
 func read(data []byte) (*family, error) {
 	doc, err := yamlread.New(yamlread.Limits{Bytes: maxFile, Nodes: maxNodes, Width: maxWidth, Depth: maxDepth,
@@ -448,7 +454,8 @@ func invalid(says string) error { return fmt.Errorf("%w: %s", ErrInvalid, says) 
 // JSON object; a header that would break the head or sets the raw line; a page or body over maxBody; a negative
 // connection cap; a duration given that is not over zero and at most a day; a report entry's invalid value that is
 // not printable text of at most 64 bytes, or stale mark that is no pointer or falls on the entry's value;
-// and a session token too guessable or longer than any client expects.
+// a seeded tag that is kept or not of 1 to 64 digits; an error head of over 64 headers, or stating one the node frames
+// or that names one resource; and a session token too guessable or longer than any client expects.
 func (p Profile) check() error {
 	w, s := p.Writes, p.Sessions
 	var refusals []Refusal
@@ -475,6 +482,8 @@ func (p Profile) check() error {
 	bodies := []string{p.Errors.Page.V, s.Collection.V}
 	durations := []Value[time.Duration]{s.Timeout, p.Listener.Guard}
 	queries := []Queries{p.Queries}
+	etags := []ETag{p.Bodies.ETag.V}
+	heads := []map[Form]Value[[][]string]{p.Errors.Heads}
 	for id, r := range p.Relays {
 		if !relayed.MatchString(id) || len(r.Errors.Members) > maxMembers {
 			return invalid("a relayed controller not named by an id, or more member forms than allowed")
@@ -484,6 +493,19 @@ func (p Profile) check() error {
 		durations = append(durations, r.Skew)
 		forms = append(forms, r.Bodies.Report.V)
 		queries = append(queries, r.Queries)
+		etags, heads = append(etags, r.Bodies.ETag.V), append(heads, r.Errors.Heads)
+	}
+	for _, e := range etags {
+		if e.Seeded && (e.Kept || e.Digits < 1 || e.Digits > 2*sha256.Size) {
+			return invalid("a seeded tag that is kept, or of no hex digits or over 64")
+		}
+	}
+	for _, hs := range heads {
+		for _, h := range hs {
+			if err := checkHead(h.V); err != nil {
+				return err
+			}
+		}
 	}
 	if slices.ContainsFunc(members, func(m string) bool { return !typeName.MatchString(m) }) {
 		return invalid("a member form not keyed by a collection type")
@@ -562,6 +584,30 @@ func (p Profile) check() error {
 	return s.Token.V.check()
 }
 
+// maxHead is the most headers an error head holds.
+const maxHead = 64
+
+// framedHeaders are the headers an error head may not state: the node frames the answer itself, and an error answer
+// names no one resource.
+var framedHeaders = map[string]bool{"transfer-encoding": true, "etag": true, "allow": true, "link": true}
+
+// checkHead refuses an error head of more than maxHead headers, one that is not a name and a value on one line, and
+// one framedHeaders names.
+func checkHead(head [][]string) error {
+	if len(head) > maxHead {
+		return invalid("an error head of over 64 headers, or with one the node frames or that names one resource")
+	}
+	for _, h := range head {
+		if len(h) != 2 || !headerName.MatchString(h[0]) || strings.ContainsAny(h[1], "\r\n\x00") {
+			return invalid("a header that is not a name and a value on one line")
+		}
+		if framedHeaders[strings.ToLower(h[0])] {
+			return invalid("an error head of over 64 headers, or with one the node frames or that names one resource")
+		}
+	}
+	return nil
+}
+
 // final reports whether n is a final HTTP status.
 func final(n int) bool { return n >= 200 && n <= 599 }
 
@@ -593,6 +639,7 @@ var (
 	spellingNames = map[Spelling]string{KeptSpelling: "as-captured", Words: "words", Digits: "digits"}
 	unreadNames   = map[Unread]string{Null: "null", Omitted: "omitted", Last: "last"}
 	listingNames  = map[Listing]string{Kept: "kept", Dropped: "dropped", Unlisted: "unlisted"}
+	repeatNames   = map[Repeat]string{AsHeader: "header"}
 )
 
 // named sets v to the value names gives text, refusing a name it does not give.
@@ -635,3 +682,6 @@ func (u *Unread) UnmarshalText(text []byte) error { return named(unreadNames, te
 
 // UnmarshalText reads a Listing by its name in a family file.
 func (l *Listing) UnmarshalText(text []byte) error { return named(listingNames, text, l) }
+
+// UnmarshalText reads a Repeat by its name in a family file.
+func (r *Repeat) UnmarshalText(text []byte) error { return named(repeatNames, text, r) }

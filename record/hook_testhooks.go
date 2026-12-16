@@ -20,6 +20,8 @@ func writing(seq int) { hooks.RecordWrite(seq) }
 
 func read() { hooks.RecordRead() }
 
+func takingOn() { hooks.RecordTakeOn() }
+
 func listening() { hooks.RecordListen() }
 
 func roleRequest(path string, poll func() (bool, <-chan struct{})) {

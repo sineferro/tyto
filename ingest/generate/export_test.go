@@ -25,3 +25,10 @@ func SetStatedBounds(places, tries int) func() {
 	maxPlaces, maxTries = places, tries
 	return func() { maxPlaces, maxTries = p, t }
 }
+
+// SetLiteralIndex sets whether a row of a literal path or pointer is tried there alone, and returns what puts it back.
+func SetLiteralIndex(on bool) func() {
+	was := literalIndex
+	literalIndex = on
+	return func() { literalIndex = was }
+}

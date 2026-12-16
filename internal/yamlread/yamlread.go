@@ -58,6 +58,9 @@ type Reader struct {
 	files, bytes, nodes, keyWork int
 }
 
+// NodesLeft is how many nodes the reader may still count.
+func (r *Reader) NodesLeft() int { return r.Nodes - r.nodes }
+
 // New returns a reader that has read nothing yet.
 func New(l Limits) *Reader { return &Reader{Limits: l} }
 
@@ -160,6 +163,17 @@ var ends = func() (t [256]bool) {
 	}
 	return t
 }()
+
+// Work is the key work of a mapping of width entries, as a reader tallies it.
+func Work(width int) int {
+	if width > smallMap {
+		return width * width
+	}
+	return 0
+}
+
+// Most is the most nodes data may parse to, as a reader counts them before it parses.
+func Most(data []byte) int { return most(data) }
 
 // most is at least the nodes the parser builds of data, every document's counted. A node other than a document and its
 // root follows a byte that introduces it: a key and its value follow a ':', a '?', a '{' or a ',' (two, for a key
@@ -289,9 +303,7 @@ func (r *Reader) Walk(doc *yaml.Node) error {
 		w := len(n.Content)
 		if n.Kind == yaml.MappingNode {
 			w /= 2
-			if w > smallMap {
-				r.keyWork += w * w
-			}
+			r.keyWork += Work(w)
 		}
 		if w > r.Width {
 			return ErrWidth

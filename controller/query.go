@@ -183,7 +183,7 @@ func joined(hs []wire.Header, name string) (string, int) {
 }
 
 func answerOf(res Resource) Answer {
-	return Answer{Status: res.Status, Header: slices.Clone(res.Header), Body: res.Body}
+	return Answer{Status: res.Status, Header: slices.Clone(res.Header), Body: res.Body, Coding: res.Coding}
 }
 
 // expansion is the rule q gives an expand of a resource of type typ.
@@ -296,17 +296,22 @@ func (s *Sim) only(ctx context.Context, r *Request, res Resource, plain Answer, 
 	member := array[spans[0].Start:spans[0].End]
 	path, ok := redfish.Reference(member)
 	if !ok {
-		return derived(plain, member), false
+		return s.derived(r.Path, plain, member), false
 	}
 	one, ok := s.reads.From.Resource(path)
 	rl := s.relayOf(path)
+	logged, held, grown := s.logged(path)
 	switch {
+	case grown && !held:
+		return plain, false
+	case grown:
+		return s.derived(path, plain, logged), false
 	case s.t != nil && InSessions(path, s.sessions):
 		b, ok := s.live(path)
 		if !ok {
 			return plain, false
 		}
-		return derived(plain, b), false
+		return s.derived(path, plain, b), false
 	case !ok:
 		return plain, false
 	case rl != nil && !rl.Open(snap):
@@ -321,9 +326,13 @@ func (s *Sim) only(ctx context.Context, r *Request, res Resource, plain Answer, 
 	return a, false
 }
 
-// derived is plain with body in place of its own, which is no longer the one its ETag names.
-func derived(plain Answer, body []byte) Answer {
+// derived is plain, the answer at path, with body in place of its own, which is no longer the one its ETag names: the
+// body repeats no tag either where the family says that a body repeats the tag its head gives.
+func (s *Sim) derived(path string, plain Answer, body []byte) Answer {
 	plain.Header = slices.DeleteFunc(plain.Header, func(h wire.Header) bool { return strings.EqualFold(h.Name, "ETag") })
+	if s.inBody(path) {
+		body = withoutTag(body)
+	}
 	plain.Body = body
 	return plain
 }
@@ -387,7 +396,7 @@ func (s *Sim) derive(r *Request, res Resource, plain Answer, pinned []string, q 
 	if !applied && q.Expand == nil {
 		return plain
 	}
-	return derived(plain, body)
+	return s.derived(r.Path, plain, body)
 }
 
 // expanded is the answer to the expand e of body, a resource of type typ, written in parts.
@@ -395,6 +404,9 @@ func (s *Sim) expanded(r *Request, plain Answer, body []byte, e redfish.Expand, 
 	snap machine.Instant) Answer {
 	if ex.Checked && !s.checked(typ) {
 		return s.refuse(ex.Refusal, r, plain)
+	}
+	if s.inBody(r.Path) {
+		body = withoutTag(body)
 	}
 	parts, inlined, err := s.inline(body, e, typ, ex.Checked, snap)
 	switch {
@@ -406,7 +418,7 @@ func (s *Sim) expanded(r *Request, plain Answer, body []byte, e redfish.Expand, 
 	case err != nil:
 		return plain
 	}
-	a := derived(plain, nil)
+	a := s.derived(r.Path, plain, nil)
 	a.Parts, a.Pinned = parts, a.Pinned || inlined
 	return a
 }
@@ -457,6 +469,12 @@ func (s *Sim) inline(body []byte, e redfish.Expand, typ string, checked bool, sn
 		if snap != nil && s.t != nil && InSessions(path, s.sessions) {
 			b, ok := s.live(path)
 			return b, e.Levels, ok
+		}
+		if b, held, grown := s.logged(path); snap != nil && grown {
+			if !held && checked {
+				unresolved = true
+			}
+			return b, e.Levels, held
 		}
 		res, ok := rd.From.Resource(path)
 		if ok && snap != nil {

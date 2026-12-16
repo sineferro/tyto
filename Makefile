@@ -49,7 +49,12 @@ PART        ?=
 PARTARG      = $(if $(PART),-part $(PART))
 TESTFLAGS    = $(if $(COUNT),-count=$(COUNT))
 # The product variables, unset for a step whose command reads none of them, which it would refuse as stale.
-UNREAD       = env -u TYTO_ROOST -u TYTO_KEY -u TYTO_USER -u TYTO_PASSWORD -u TYTO_ADMIN_TOKEN
+UNREAD       = env -u TYTO_ROOST -u TYTO_KEY -u TYTO_USER -u TYTO_PASSWORD -u TYTO_ADMIN_TOKEN -u TYTO_ROOST_REVISION
+# The revision label a run on a roost reports beside the roost's digest: what git says of the roost's work tree, read here
+# since tyto runs no git; empty where the roost is not the top of a work tree of its own, whose revision would be that
+# of a repository around it. ROOST_REVISION=<label> gives another.
+ROOST_REVISION = $(shell top=$$(git -C '$(1)' rev-parse --show-toplevel 2>/dev/null) && \
+	[ "$$top" = "$$(cd '$(1)' 2>/dev/null && pwd -P)" ] && git -C '$(1)' describe --always --dirty --abbrev=40 2>/dev/null)
 # The version stamp, read from git when a target uses it; empty outside a work tree, which leaves the
 # version to Go's build information.
 VERSION      = $(shell scripts/version.sh 2>/dev/null)
@@ -156,7 +161,8 @@ spdx:
 
 ## gate: the gate before a merge: every suite sharded and run once (-count=1), the scenarios the gates files' case lines
 ## name run on tyto's own test roost, and then the cases of each gates file checked against both, all of them before it fails
-## (GATES="a.txt b.txt" names several files, tools.txt by default). ROOST=<dir> runs only the case lines, on that roost's
+## (GATES="a.txt b.txt" names several files, tools.txt by default); a run that fails first lists every test and package it
+## failed, gate case or not. ROOST=<dir> runs only the case lines, on that roost's
 ## scenarios of those names: a case whose scenarios it lacks is pending, the Go cases are not run, only a failure fails;
 ## it then lists the scenarios that passed, what each pending case lacks, and the scenarios no gates file names.
 ## FROM=<file> judges the Go cases from a run already made instead of running the suites again: the go test -json of
@@ -166,17 +172,19 @@ gate:
 	names=$$($(GATECHECK) -names $(GATES)) || exit 2; \
 	if [ -n '$(ROOST)' ] && [ -n '$(FROM)' ]; then echo 'gate: ROOST runs no Go cases, so FROM has none to judge'; exit 2; fi; \
 	if [ -n '$(ROOST)' ]; then \
-		$(UNREAD) $(GO) run . roost check '$(ROOST)' || exit 2; \
+		rev='$(call ROOST_REVISION,$(ROOST))'; \
+		$(UNREAD) $(GO) run . roost check --roost-revision "$$rev" '$(ROOST)' || exit 2; \
 		test -n "$$names" || { echo 'gate: the gates files name no scenario to run on ROOST'; exit 2; }; \
-		$(GATERUN) -json -roost '$(abspath $(ROOST))' $$names > "$$tmp/scen.jsonl" || exit 1; \
+		$(GATERUN) -json -roost-revision "$$rev" -roost '$(abspath $(ROOST))' $$names > "$$tmp/scen.jsonl" || exit 1; \
 		for g in $(GATES); do $(GATECHECK) -external -scenarios "$$tmp/scen.jsonl" "$$g" || rc=1; done; \
 		$(GATECHECK) -survey -roost '$(abspath $(ROOST))' -scenarios "$$tmp/scen.jsonl" $(GATES) || rc=1; \
 	else \
 		run='$(FROM)'; \
 		if [ -z "$$run" ]; then run=$$tmp/run.json; \
-			$(SHARD) -json -- -tags testhooks -count=1 -timeout 20m > "$$run" || rc=1; fi; \
+			$(SHARD) -json -- -tags testhooks -count=1 -timeout 20m > "$$run" || { rc=1; $(GATECHECK) -failed < "$$run"; }; fi; \
 		: > "$$tmp/scen.jsonl"; \
-		if [ -n "$$names" ]; then $(GATERUN) -json -roost testing/roost $$names > "$$tmp/scen.jsonl" || rc=1; fi; \
+		if [ -n "$$names" ]; then $(GATERUN) -json -roost-revision '$(call ROOST_REVISION,testing/roost)' \
+			-roost testing/roost $$names > "$$tmp/scen.jsonl" || rc=1; fi; \
 		for g in $(GATES); do $(GATECHECK) -scenarios "$$tmp/scen.jsonl" "$$g" < "$$run" || rc=1; done; \
 	fi; exit $$rc
 
@@ -187,8 +195,8 @@ scenarios: export ROOST := $(or $(ROOST),testing/roost)
 scenarios:
 	@ls "$$ROOST"/machines/*.yaml >/dev/null 2>&1 || { echo 'scenarios: the roost ROOST names holds no machines'; exit 2; }
 	@ls "$$ROOST"/scenarios/*.yaml >/dev/null 2>&1 || { echo 'scenarios: the roost ROOST names holds no scenarios'; exit 2; }
-	$(UNREAD) $(GO) run . roost check "$$ROOST"
-	$(GATERUN) -roost "$$(cd "$$ROOST" && pwd)"
+	$(UNREAD) $(GO) run . roost check --roost-revision '$(call ROOST_REVISION,$(ROOST))' "$$ROOST"
+	$(GATERUN) -roost-revision '$(call ROOST_REVISION,$(ROOST))' -roost "$$(cd "$$ROOST" && pwd)"
 
 ## times: rewrite the recorded test times that balance the shards and parts of test and race, from a run of every test;
 ## FROM=<file> takes them from a run already made instead, the test-hooks.json of a CI unit run's test-timings artifact

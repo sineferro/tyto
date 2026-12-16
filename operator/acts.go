@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -79,7 +80,41 @@ type (
 		Controller string `json:"controller" minLength:"1"`
 		Refresh    string `json:"refresh" enum:"stopped,running"`
 	}
+	logBody struct {
+		Controller string `json:"controller" minLength:"1"`
+		Log        string `json:"log" minLength:"1"`
+		Entry      string `json:"entry" minLength:"1"`
+	}
+	// A failed apply of the staged settings a controller applies, armed for the next, showing the message named.
+	applyFailsBody struct {
+		Controller string `json:"controller" minLength:"1"`
+		Message    string `json:"message" minLength:"1" maxLength:"128"`
+	}
+	// A host fault armed: a hung POST names the state it holds at, and no other fault names one.
+	hostFaultBody struct {
+		Computer string `json:"computer" minLength:"1"`
+		Fault    string `json:"fault"`
+		State    string `json:"state,omitempty"`
+	}
+	hostClearBody struct {
+		Computer string `json:"computer" minLength:"1"`
+		Fault    string `json:"fault"`
+	}
 )
+
+func (hostFaultBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+	return faultsOf(s, machine.HostFaults)
+}
+
+// A clear also disarms a failed apply, which its own act arms.
+func (hostClearBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+	return faultsOf(s, append(slices.Clone(machine.HostFaults), machine.FaultApplyFails))
+}
+
+func faultsOf(s *huma.Schema, faults []string) *huma.Schema {
+	s.Properties["fault"].Enum = words2any(faults)
+	return s
+}
 
 // refreshes are the calls a reports body's refresh makes.
 var refreshes = map[string]Call{"stopped": CallReportsStop, "running": CallReportsRun}
@@ -168,6 +203,12 @@ func (bl *builder) acts() {
 	act(bl, "condition", func(b conditionBody) machine.Act {
 		return machine.Condition{Component: b.Component, Health: b.Health}
 	})
+	act(bl, "host-fault", func(b hostFaultBody) machine.Act {
+		return machine.Fault{Target: b.Computer, Name: b.Fault, Arg: b.State}
+	})
+	act(bl, "host-clear", func(b hostClearBody) machine.Act {
+		return machine.Fault{Target: b.Computer, Name: b.Fault, Clear: true}
+	})
 	if bl.b.Act != nil {
 		add(bl, post("machine/os"), maxActBytes, func(_ context.Context, in *named[osBody]) (*ack, error) {
 			var d time.Duration
@@ -195,6 +236,17 @@ func (bl *builder) acts() {
 			}
 			return nil, bl.b.Controller(in.Body.Controller, c)
 		})
+		if bl.b.Log != nil {
+			add(bl, post("controller/log"), maxActBytes, func(_ context.Context, in *named[logBody]) (*ack, error) {
+				return nil, bl.b.Log(in.Body.Controller, in.Body.Log, in.Body.Entry)
+			})
+		}
+		if bl.b.ApplyFails != nil {
+			add(bl, post("controller/apply-fails"), maxActBytes,
+				func(_ context.Context, in *named[applyFailsBody]) (*ack, error) {
+					return nil, bl.b.ApplyFails(in.Body.Controller, in.Body.Message)
+				})
+		}
 	}
 	if bl.b.Level != nil {
 		add(bl, post("level"), maxActBytes, func(_ context.Context, in *named[levelBody]) (*ack, error) {

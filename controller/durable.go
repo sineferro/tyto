@@ -4,8 +4,10 @@ package controller
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"slices"
 	"time"
 
@@ -13,8 +15,8 @@ import (
 	"github.com/sineferro/tyto/machine"
 )
 
-// Durable is a controller's state as a snapshot keeps it: its configuration store, its report entries and its
-// lockdown. Its readiness is not kept: a restored controller is ready, unless its machine has no AC.
+// Durable is a controller's state as a snapshot keeps it: its configuration store, its report entries, its lockdown and
+// the logs it grows. Its readiness is not kept: a restored controller is ready, unless its machine has no AC.
 //
 // A restore resumes the state at the controller's now: what is pending (an account's lock and its failure window)
 // keeps what was left of it at Saved, and history (a report entry's instant) keeps its instant, even one after now.
@@ -32,6 +34,11 @@ type Durable struct {
 	NextAccount int
 	// Moved are the quantities of the places held apart that have moved since they were captured, sorted.
 	Moved []machine.Key
+	// Logs are the logs the controller grows.
+	Logs []LogKept
+	// Served is the PEM certificate and key the controller's service presents in place of the node's own; nil for
+	// none. The snapshot bears the key.
+	Served []byte
 }
 
 // Created is one account as a snapshot keeps it: its password only as a digest, and its lockout.
@@ -68,11 +75,15 @@ func (s *Sim) Save() Durable {
 		d.Reports = s.rep.Held()
 	}
 	d.Moved = s.apart.held()
+	d.Logs = s.book.kept()
 	// The accounts are read first: a request holds the table while it lists an unmodelled write, which takes wmu.
 	d.Accounts, d.NextAccount = s.savedAccounts()
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	d.Lockdown = s.locked
+	if s.served != nil {
+		d.Served = slices.Clone(s.served.PEM)
+	}
 	for _, k := range s.store {
 		d.Store = append(d.Store, Kept{Place: k.Place, Value: slices.Clone(k.Value)})
 	}
@@ -107,6 +118,8 @@ type Prepared struct {
 	next     int
 	lockdown bool
 	moved    []machine.Key
+	logs     []LogKept
+	served   *Served
 }
 
 // Prepare checks d as Restore does, changing nothing: a restored controller is ready, so a state refused here
@@ -116,6 +129,10 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 		return Prepared{}, ErrDurable
 	}
 	store, err := s.restorable(d.Store)
+	if err != nil {
+		return Prepared{}, err
+	}
+	served, err := s.servedOf(d.Served, store)
 	if err != nil {
 		return Prepared{}, err
 	}
@@ -135,8 +152,11 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	if err := s.apart.check(d.Moved); err != nil {
 		return Prepared{}, err
 	}
+	if err := s.book.check(d.Logs); err != nil {
+		return Prepared{}, err
+	}
 	return Prepared{reports: slices.Clone(d.Reports), store: store, accounts: accounts, next: next, lockdown: d.Lockdown,
-		moved: slices.Clone(d.Moved)}, nil
+		moved: slices.Clone(d.Moved), logs: slices.Clone(d.Logs), served: served}, nil
 }
 
 // Commit makes p the controller's durable state. It cannot fail: what Prepare read is fixed once the controller is
@@ -147,40 +167,89 @@ func (s *Sim) Commit(p Prepared) {
 		s.rep.commit(p.reports)
 	}
 	s.apart.commit(p.moved)
+	s.book.commit(p.logs)
 	if p.accounts != nil {
 		s.restoreAccounts(p.accounts, p.next)
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	s.store, s.locked, s.downUntil = p.store, p.lockdown, time.Time{}
+	s.present(p.served)
 }
+
+// servedOf is the pair a snapshot keeps as PEM, checked against store, the values it keeps: a pair needs a set that
+// presents one, and its chain kept where the certificate reads back; a chain kept there needs its pair.
+func (s *Sim) servedOf(pemPair []byte, store []Kept) (*Served, error) {
+	at := -1
+	if s.w != nil {
+		at = slices.IndexFunc(store, func(k Kept) bool { return k.Place == s.w.Certificate })
+	}
+	if pemPair == nil {
+		if at >= 0 {
+			return nil, ErrDurable
+		}
+		return nil, nil
+	}
+	sv, err := ParseServed(pemPair)
+	var certs string
+	if err != nil || at < 0 || json.Unmarshal(store[at].Value, &certs) != nil || certs != sv.Certs {
+		return nil, ErrDurable
+	}
+	return sv, nil
+}
+
+// present makes sv what the controller's service presents to each new connection; nil for the node's own. It is
+// called with wmu held, so that a snapshot sees the pair and the certificate kept with it together.
+func (s *Sim) present(sv *Served) {
+	s.served = sv
+	if sv == nil {
+		s.presented.Store(nil)
+		return
+	}
+	s.presented.Store(&sv.pair)
+}
+
+// Certificate is what the controller's service presents to a new connection; nil for the node's own.
+func (s *Sim) Certificate() *tls.Certificate { return s.presented.Load() }
 
 // restorable is ks as the store holds them, or ErrDurable for one a PATCH could not have stored.
 func (s *Sim) restorable(ks []Kept) ([]Kept, error) {
 	seen := map[Place]bool{}
 	var store []Kept
 	for _, k := range ks {
-		p, ok := s.w.Properties[k.Place]
+		setting := s.setting(k.Place)
+		p := s.rule(k.Place, setting)
 		res, held := s.src.Captured(k.Path)
 		kept := p.Class == WriteStored || p.Class == WriteActed
-		if !ok || !kept || p.ReadOnly || seen[k.Place] || !held || res.Status/100 != 2 || len(k.Value) > MaxValue ||
+		if !kept || p.ReadOnly || seen[k.Place] || !held || res.Status/100 != 2 ||
+			p.Class == WriteStored && !Allows(res.Header, http.MethodPatch) || len(k.Value) > MaxValue ||
 			len(bytes.Trim(k.Value, ws)) != len(k.Value) || !redfish.Settable(k.Value) || !lands(res.Body, k.Pointer) {
 			return nil, ErrDurable
 		}
 		prop := Property{Pointer: k.Pointer, Value: k.Value}
-		if s.refusal(prop, holds(res.Body, []Property{prop})[0]) != nil {
+		if s.weighed(k.Place, prop, holds(res.Body, []Property{prop})[0], setting) != nil {
 			return nil, ErrDurable
 		}
 		seen[k.Place] = true
 		store = append(store, Kept{Place: k.Place, Value: slices.Clone(k.Value)})
 	}
+	if s.clash(store, lookup(nil)) != "" {
+		return nil, ErrDurable
+	}
 	return store, nil
 }
 
 // keep puts each of ks in the configuration store, over any value at its place.
-func (s *Sim) keep(ks []Kept) {
+func (s *Sim) keep(ks []Kept) { s.land(ks, nil) }
+
+// land puts each of ks in the configuration store, over any value at its place, and has the service present sv
+// unless it is nil, in one hold of wmu.
+func (s *Sim) land(ks []Kept, sv *Served) {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
+	if sv != nil {
+		s.present(sv)
+	}
 	for _, k := range ks {
 		i := slices.IndexFunc(s.store, func(o Kept) bool { return o.Place == k.Place })
 		if i < 0 {

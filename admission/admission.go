@@ -50,8 +50,8 @@ var reasons = map[Kind]struct {
 	KindFamily:   {"the capture's family is not among the profiles", exit.Policy},
 	KindRelays: {"the family's profile relays a controller the node does not serve, or none the capture relays",
 		exit.Policy},
-	KindLimits: {"the family's profile has a negative limit, or a surface trigger waits for more connections than it " +
-		"allows", exit.Policy},
+	KindLimits: {"the family's profile has a negative limit, or a surface trigger or load step waits for more connections " +
+		"than it allows", exit.Policy},
 	KindWrites: {"the family's profile gives no form for a write the node must answer", exit.Policy},
 	KindModel:  {"the platform cannot model the capture", exit.Policy},
 	KindPin:    {"a modelled node judges writes as its family does, so it cannot pin them", exit.Usage},

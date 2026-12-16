@@ -21,8 +21,9 @@ var checkCaptureBytes = 2 * importer.DefaultLimits().Bytes
 
 // CheckRoost checks the roost at dir as roost.Checked does, and then holds each start the roost declares to the start a
 // node makes of it: resolved as serve resolves it, and checked as a node starts. Each capture a set lists beside its
-// primary is resolved so too, but not checked as a node starts, which serve does only of the capture it serves. The roost
-// is opened once, and its sanitized captures are read one at a time, all of them within one budget of bytes. A start whose
+// primary is held so too, at the bundle it starts on, so that what a check takes a node can model whichever capture of
+// a set it serves. The roost is opened once, and its sanitized captures are read one at a time, all of them within one
+// budget of bytes. A start whose
 // sanitized capture the checkout does not hold is not refused: its set's file is listed in the report, and the rest of the
 // check goes on. The report is the lines to print for what the check found that is no refusal.
 func CheckRoost(dir string) (report []string, err error) {
@@ -37,9 +38,9 @@ func CheckRoost(dir string) (report []string, err error) {
 	if err != nil {
 		return nil, err
 	}
-	check := func(s roost.Launch, modelled bool) error {
+	check := func(s roost.Launch) error {
 		res, err := admission.Resolve(r, admission.For(s))
-		if err == nil && modelled {
+		if err == nil {
 			err = node.Check(res)
 		}
 		var ref *admission.Refusal
@@ -54,13 +55,8 @@ func CheckRoost(dir string) (report []string, err error) {
 		}
 		return nil
 	}
-	for _, s := range ch.Starts() {
-		if err := check(s, true); err != nil {
-			return nil, err
-		}
-	}
-	for _, s := range ch.Entries() {
-		if err := check(s, false); err != nil {
+	for _, s := range append(ch.Starts(), ch.Entries()...) {
+		if err := check(s); err != nil {
 			return nil, err
 		}
 	}
@@ -109,8 +105,11 @@ func refusedStartOf(s roost.Launch, err error) error {
 		return ErrInternal
 	}
 	where := ""
-	if s.Machine != "" {
+	switch {
+	case s.Machine != "":
 		where = "machines/" + s.Machine + ".yaml"
+	case s.Sanitized != "":
+		where = "platforms/" + s.Tree + "/bundles/" + s.Bundle + ".yaml with the capture " + s.Sanitized
 	}
 	return &refusedStart{ref: ref, text: describe(ref, where)}
 }

@@ -4,6 +4,7 @@ package platform_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -44,17 +45,53 @@ func TestTreeDepth(t *testing.T) {
 	}
 }
 
-// A tree file is decoded at several hundred times its size, so the default bound is 384 KiB.
+// A tree file is held to a machine file's bounds: 32 MiB, and 2 Mi nodes counted before it is parsed, each file alone
+// and the tree's in all.
 func TestFileBound(t *testing.T) {
+	// The padding is comment lines of 1 KiB, as one line of megabytes takes the parser seconds.
 	padded := func(n int) map[string]string {
 		d := divergence("x")["divergences.yaml"]
-		return map[string]string{"divergences.yaml": d + "#" + strings.Repeat("x", n-len(d)-2) + "\n"}
+		line := "#" + strings.Repeat("x", 1<<10-2) + "\n"
+		pad := strings.Repeat(line, (n-len(d))/len(line))
+		return map[string]string{"divergences.yaml": d + pad + "#" + strings.Repeat("x", n-len(d)-len(pad)-2) + "\n"}
 	}
-	if _, err := platform.Load(tree(padded(384<<10)), b1); err != nil {
-		t.Errorf("Load = %v for a file of 384 KiB", err)
+	if _, err := platform.Load(tree(padded(32<<20)), b1); err != nil {
+		t.Errorf("Load = %v for a file of 32 MiB", err)
 	}
-	_, err := platform.Load(tree(padded(384<<10+1)), b1)
+	_, err := platform.Load(tree(padded(32<<20+1)), b1)
 	if !errors.Is(err, platform.ErrTooLarge) || !strings.Contains(err.Error(), "divergences.yaml") {
-		t.Errorf("Load = %v, want a file of 384 KiB and a byte refused as too large", err)
+		t.Errorf("Load = %v, want a file of 32 MiB and a byte refused as too large", err)
+	}
+	// Each entry's where is a list of 16 Ki numbers, which the count before the parse takes as two nodes each, for the
+	// number and the comma.
+	nodes := func(entries int) map[string]string {
+		var b strings.Builder
+		b.WriteString("apiVersion: tyto/v1\nkind: Divergences\nentries:\n")
+		for i := range entries {
+			fmt.Fprintf(&b, "  dv-%d: {path: [%s0], what: y, from: provisional}\n", i, strings.Repeat("0,", 16<<10-1))
+		}
+		return map[string]string{"divergences.yaml": b.String()}
+	}
+	_, err = platform.Load(tree(nodes(48)), b1)
+	if !errors.Is(err, platform.ErrMalformed) || errors.Is(err, platform.ErrTooLarge) {
+		t.Errorf("Load = %v, want a file of 48 lists of 16 Ki numbers read, and refused only for its type", err)
+	}
+	_, err = platform.Load(tree(nodes(72)), b1)
+	if !errors.Is(err, platform.ErrTooLarge) || !strings.Contains(err.Error(), "nodes") {
+		t.Errorf("Load = %v, want a file of 72 lists of 16 Ki numbers refused as too many nodes", err)
+	}
+	// The tree's nodes are counted in all, past each file's.
+	defer platform.SetLimits(32<<20, 256<<20, 1024, 32<<10, 512<<10)()
+	_, err = platform.Load(tree(nodes(48)), b1)
+	if !errors.Is(err, platform.ErrTooLarge) || !strings.Contains(err.Error(), "nodes") {
+		t.Errorf("Load = %v, want a file within its own bound refused where the tree's nodes are spent", err)
+	}
+	// The tree's nodes left are counted before the file is parsed: a file past them is refused before the parser could
+	// find its broken end.
+	broken := nodes(48)
+	broken["divergences.yaml"] += "  dv-x: [\n"
+	_, err = platform.Load(tree(broken), b1)
+	if !errors.Is(err, platform.ErrTooLarge) || !strings.Contains(err.Error(), "nodes") {
+		t.Errorf("Load = %v, want a file past the tree's nodes left refused before it is parsed", err)
 	}
 }

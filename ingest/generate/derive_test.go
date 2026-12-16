@@ -3,6 +3,9 @@
 package generate_test
 
 import (
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,5 +112,76 @@ func TestDeriveRows(t *testing.T) {
 		if got, ok := rows[name]; ok {
 			t.Errorf("with nothing to list the node lists %s as %+v", name, got)
 		}
+	}
+}
+
+// A host whose no-boot state is a word the controller shows for another of the machine's is refused.
+func TestDeriveNoBoot(t *testing.T) {
+	for state, ok := range map[string]bool{"SetupEntered": true, "None": false} {
+		_, err := generate.Derive(generate.Inputs{Platform: hosted(map[string]platform.Host{"host": {NoBoot: state}}, 0)})
+		if (err == nil) != ok {
+			t.Errorf("a no-boot state %s: %v, want taken %v", state, err, ok)
+		}
+	}
+}
+
+// A stated row refused is named by the set that states it and its index there, never by its text; rows over a bound
+// only together name none.
+func TestDeriveStatedAt(t *testing.T) {
+	rs := resources(details, nil)
+	set := func(id string, rows ...platform.StatedRow) *platform.Set {
+		return &platform.Set{ID: id, ControllerSet: platform.ControllerSet{Stated: rows}}
+	}
+	pl := hosted(nil, 0)
+	pl.Sets = map[string]*platform.Set{
+		"acc": set("acc/L1", stated(gpuTemp+"#/Reading", "q:gpu1.temp0"), stated(gpu2Temp+"#/Reading", "q:gpu2.temp0")),
+		"bmc": set("bmc/L2", stated(thermal+"#/Temperatures/0/ReadingCelsius", "q:cpu1.temp0"),
+			stated(thermal+"#/Temperatures/0/Missing", "q:zq9canary")),
+	}
+	_, err := generate.Derive(generate.Inputs{Resources: rs, Platform: pl})
+	at, ok := errors.AsType[*generate.StatedError](err)
+	if !ok || at.Set != "bmc/L2" || at.Row != 1 || !errors.Is(err, generate.ErrUnplaced) ||
+		strings.Contains(err.Error(), "zq9canary") || strings.Contains(err.Error(), "Missing") {
+		t.Errorf("Derive = %v, want row 1 of bmc/L2 matching no captured place, quoting none of it", err)
+	}
+	pl.Sets["bmc"].Stated = pl.Sets["bmc"].Stated[:1]
+	if _, err := generate.Derive(generate.Inputs{Resources: rs, Platform: pl}); err != nil {
+		t.Errorf("Derive without the row = %v, want it taken", err)
+	}
+	pl.Sets["bmc"].Stated = slices.Repeat(pl.Sets["bmc"].Stated, 1<<15)
+	_, err = generate.Derive(generate.Inputs{Resources: rs, Platform: pl})
+	if _, named := errors.AsType[*generate.StatedError](err); named || !errors.Is(err, generate.ErrTooLarge) {
+		t.Errorf("Derive of rows over the bound together = %v, want them over it, naming no row", err)
+	}
+}
+
+// The rows a bundle has room for are the bound on stated rows less those it states, and less the boot progress rows a
+// system's power row may derive: one more row passes the bound, as Derive reads it, and one fewer does not.
+func TestRowsLeft(t *testing.T) {
+	const system = "/redfish/v1/Systems/1"
+	power := stated(system+"#/PowerState", "host.power")
+	if left := generate.RowsLeft(nil); left != 1<<15 {
+		t.Fatalf("RowsLeft of none = %d, want the bound, 32768", left)
+	}
+	bodies := map[string]string{system: `{"PowerState":"On","BootProgress":{"LastState":"OSRunning",` +
+		`"LastStateTime":"2026-01-01T00:00:00Z"}}`}
+	left := generate.RowsLeft([]platform.StatedRow{power})
+	rows := []platform.StatedRow{power}
+	for i := range left + 1 {
+		at := fmt.Sprintf("/redfish/v1/Chassis/1/Sensors/S%05d", i)
+		bodies[at] = sensor(fmt.Sprintf("S%05d", i), "Temperature", "Cel", "30", 0)
+		rows = append(rows, stated(at+"#/Reading", fmt.Sprintf("q:s%d.temp", i)))
+	}
+	pl := hosted(nil, 0)
+	rs := resources(bodies, nil)
+	for n, over := range map[int]bool{left: false, left + 1: true} {
+		pl.Sets = map[string]*platform.Set{"bmc": {ID: "bmc/L1", ControllerSet: platform.ControllerSet{Stated: rows[:1+n]}}}
+		_, err := generate.Derive(generate.Inputs{Resources: rs, Platform: pl})
+		if errors.Is(err, generate.ErrTooLarge) != over {
+			t.Errorf("%d rows beside the power row, of %d left: %v, want over the bound %v", n, left, err, over)
+		}
+	}
+	if left != 1<<15-3 {
+		t.Errorf("RowsLeft of a system's power row = %d, want the bound less it and the two rows it may derive", left)
 	}
 }

@@ -25,6 +25,7 @@ import (
 
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 var start = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -458,15 +459,6 @@ func entryNames(t *testing.T, dir string) []string {
 	return out
 }
 
-func openFiles(t *testing.T) int {
-	t.Helper()
-	entries, err := os.ReadDir("/proc/self/fd")
-	if err != nil {
-		t.Skip("no /proc/self/fd")
-	}
-	return len(entries)
-}
-
 func TestAdd(t *testing.T) {
 	readBack := func(t *testing.T, dir string, w *capdir.Writer) *capdir.Dir {
 		t.Helper()
@@ -643,7 +635,7 @@ func TestAdd(t *testing.T) {
 	}
 	t.Run("leaves no file open", func(t *testing.T) {
 		writeSample(t)
-		before := openFiles(t)
+		before := testkit.OpenFiles(t)
 		dir := writeSample(t)
 		d, err := capdir.Open(dir)
 		if err != nil {
@@ -661,8 +653,10 @@ func TestAdd(t *testing.T) {
 		if _, err := capdir.Open(dir); err == nil {
 			t.Fatal("Open = nil, want an error")
 		}
-		if after := openFiles(t); after != before {
-			t.Fatalf("%d files open after writing and reading a capture, %d before", after, before)
+		for fd, target := range testkit.OpenFiles(t) {
+			if before[fd] != target {
+				t.Errorf("%s is open after writing and reading a capture, on descriptor %s", target, fd)
+			}
 		}
 	})
 }

@@ -106,7 +106,7 @@ new kinds of file, never as a change to these.
 | checks of one expect | 64: each pointer of its `at`, each of its `excludes` and each of its `headers`, and one for each of `outcome`, `status`, `exit`, `captured`, `contains` and `golden` that is given |
 | platform trees | 256, with 256 bundles each, and 256 MiB read by one check in all |
 | entries of one platform tree | 4096, its dotfiles not counted |
-| a platform tree file | 384 KiB |
+| a platform tree file | 32 MiB, and 2 Mi YAML nodes |
 | sanitizer rule files | 64 files of 256 KiB each, and 16 named by one family |
 | starts one check admits | 1024 |
 
@@ -265,6 +265,7 @@ The `from` words say who stands behind a value, and the status lists the values 
 | `code` | the prefix an error code's name follows, as `Base.1.20.` |
 | `messageId` | the prefix an extended message id follows |
 | `notAllowedMessageId` | the message of the answer to a method the resource does not allow, but a DELETE |
+| `heads` | by form (`page`, `empty`, `redfish`), the head of an error answer in that form, as `[name, value]` pairs in order, where the capture holds no not-found answer of the form to take it from; the `redfish` one also heads the controller's other Redfish errors there, a method not allowed and a write's refusal. A `Content-Length` and a `Date` keep their places and are filled in. At most 64 headers; `Transfer-Encoding`, `ETag`, `Allow` and `Link` are refused. A form left out takes the head of the controller's own answers |
 
 <!-- keys profile.Queries -->
 
@@ -407,6 +408,8 @@ replaces the baseline's whole. A form is an empty body or a Base message with a 
 | `digits` | how many hex digits of the body's digest a fresh tag has; none drops the tag |
 | `upper` | true: the digits are upper case |
 | `withoutDateTime` | true: the body's `DateTime` is left out of the digest |
+| `seeded` | true: a fresh tag is the HMAC-SHA256 of the path and the body under the controller's seed, which the run's seed gives each controller and each life of it, in place of the body's digest; needs `digits`, 1 to 64, and refuses `kept` |
+| `inBody` | `header`: a body that repeats its tag as `@odata.etag` repeats the tag its head gives, character for character, wherever it is served, and leaves it out where the head carries none; a body captured without one never gains one, but the account collection's where none is captured. Left out, a body repeats a fresh tag only where it repeated the captured one |
 
 <!-- keys profile.EntryForms -->
 
@@ -759,8 +762,21 @@ ignores.
 |---|---|
 | `post` | its POST states in order, each held for its time |
 | `complete` | the state that completes the boot; `SystemHardwareInitializationComplete` where left out. An empty string is refused |
+| `noBoot` | the state a POST that finds nothing to boot ends at, in place of `complete`; none where left out |
+| `settings` | the firmware of a part that holds the host's settings, below; none where left out |
 | `shutdownTime` | how long its OS takes to honour a graceful request, over zero and at most a day; 1s where left out |
 | `powerTime` | how long the computer takes to power on or off, over zero and at most a day; 2s where left out |
+
+<!-- keys platform.HostSettings -->
+
+| Key | Holds |
+|---|---|
+| `part` | a component with firmware |
+| `firmware` | one of the part's firmware: a change of the image active in it, and no other of the part's, empties the settings staged for the host |
+| `kept` | `true` where the staged settings outlive that change; they are emptied where left out |
+
+An emptying is listed in run validity as a `settings-emptied` divergence, naming the host and the part. The record is
+machine state: a restore carries the one its snapshot holds and drops one it does not.
 
 <!-- keys platform.PostStep -->
 
@@ -918,10 +934,12 @@ escaped lone surrogate.
 
 The first capture is the primary, which a start that names no capture serves, and which the run's validity and a
 scenario start use. The others are listed for a start that names one of them: it is served as that entry, at its levels
-and with its defects. No two captures of a set are the same capture (the same machine with the same switches, or the same
-sanitized capture), and none shows the conditions of another: its levels, host power, states as a set, and unit are not all
-equal. A capture a set does not list is held to the primary's levels. A `capture.json` that records states must record
-exactly the entry's `states`; one that records a unit and an entry that names one must agree on it.
+and with its defects. No two captures of a set are the same capture (the same machine with the same switches, or the
+same sanitized capture), and none shows the conditions of another: its levels, host power, states as a set, and unit are
+not all equal. A machine and a sanitized capture are not held to that: a machine made of a capture is listed beside it,
+so that compare holds the tree to the capture and scenarios start the machine. A capture a set does not list is held to
+the primary's levels. A `capture.json` that records states must record exactly the entry's `states`; one that records a
+unit and an entry that names one must agree on it.
 
 A sanitized capture shows the host off where every stated row of the platform whose source is `host.power` reads `Off` in
 it, and tags hold both ways: one that shows the host off, the primary included, carries `hostPower: off`, and one that
@@ -1176,7 +1194,8 @@ body is over its bound.
 A case written for one relay never runs on a machine with several.
 
 A scenario that takes the act `desync-arm` or `desync-clear` must have `desync` in its `needs`, and one that takes
-`update-expect`, `update-expect-clear`, `update-refuse` or `update-refuse-clear` must have `firmware-update`; `roost check`
+`update-expect`, `update-expect-clear`, `update-refuse`, `update-refuse-clear`, `update-stall` or `update-stall-clear` must
+have `firmware-update`; `roost check`
 refuses it otherwise.
 
 ## Scenarios: `scenarios/*.yaml`
@@ -1239,7 +1258,8 @@ to a machine: a machine's `machines` entry changes the `start` and the parameter
 holds the entry, its body filled, at most 4 KiB, all of which `roost check` judges as it judges an operator step (a
 wait past the bound is refused in the words of a body
 the API refuses). An act that needs a capability (`desync-arm`,
-`desync-clear`, `update-expect`, `update-expect-clear`, `update-refuse`, `update-refuse-clear`) needs it in `needs`,
+`desync-clear`, `update-expect`, `update-expect-clear`, `update-refuse`, `update-refuse-clear`, `update-stall`,
+`update-stall-clear`) needs it in `needs`,
 whether a step names it, an entry, or the
 `schedule-add` step that holds it. A scenario with a `schedule` and no steps is a mock for `serve`: a run reports it as not
 applicable.
@@ -1557,8 +1577,8 @@ them within one budget of bytes, twice the bound serve reads one capture within.
 9. holds every capture every set lists to the roost, and the key of each set of the exposed controller to its family;
 10. admits each start as a node would: each platform tree at each bundle on its exposing set's primary capture, a machine
    with the switches the capture turns on or a sanitized capture of the roost, each bundle a scenario starts a machine of
-   the tree on, with the switches its capture there turns on, and each capture a set lists beside its primary, which
-   is only admitted, since no start serves it;
+   the tree on, with the switches its capture there turns on, and each capture a set lists beside its primary, on the
+   first bundle that takes it, held as a start of it is, so that a node can model whichever capture of a set it serves;
 11. holds each operator step and each entry of each schedule of each scenario to the operator API, as described under the
     operator step above.
 
@@ -1576,7 +1596,11 @@ Step 10 holds the capture each start serves to the tree that models it, as `tyto
 - Each exposed controller whose set the bundle selects answered in the capture.
 - The family's profile relays only controllers its `fingerprint` marks, never `bmc`, and every controller that answered
   a relayed resource. Every join goes to a relayed controller, and every relayed controller has a join from an exposed
-  one. A join with readiness `host-boot-complete` needs its `from` controller to power a computer with a boot progress.
+  one, but for one the tree's topology does not hold and the capture shows no trace of: the machine has none, and the
+  node serves none. A trace is an answer, a failure at a path that names the controller, or a link there that nothing
+  answered; a path names it where it is the member the family's key reads its level from, or a segment holds the
+  `nameContains` mark of its fingerprint. A join with readiness `host-boot-complete` needs its `from` controller to power
+  a computer with a boot progress.
 - A capture shows the tags of its entry: a sanitized capture the host off where `hostPower` is `off` and on where it is
   not, and, where its `capture.json` records states, exactly the entry's `states`, and, where both it and the entry name
   a unit, the same `unit`. A capture that records its host's power as changed over its run is the primary's alone.
@@ -1584,9 +1608,16 @@ Step 10 holds the capture each start serves to the tree that models it, as `tyto
   no negative limit, and no `connections` trigger of the exposing set's `surface-life` waits for as many connections as
   the listener's cap, the profile's `conns` or its default raised to at most 65536, which it could never see.
 
-A refusal there prints `<place> is refused: <reason>`. The place is the start's machine file, or `platforms/<tree>`
-for a refusal of the tree's captures, key or joins, or the set file whose capture is sanitized or declares defects, for
-a refusal of that capture or of what it declares, or of its tags; a reason may be followed by a finer one.
+A refusal there prints `<place> is refused: <reason>`. The place is the start's machine file, or
+`platforms/<tree>/bundles/<bundle>.yaml with the capture <name>` for a start of a sanitized capture the platform cannot
+model, or `platforms/<tree>` for a refusal of the tree's captures, key or joins, or the set file whose capture is
+sanitized or declares defects, for a refusal of that capture or of what it declares, or of its tags; a reason may be
+followed by a finer one. The platform cannot model a capture for a stated row, named as `row <n> of
+controllers/<controller>/<level>.yaml` by its index in the set's `stated`, and how it is refused, such as `matches no
+captured place`; for the stated rows of the bundle over a bound together, naming which: `the stated rows are more than
+the bound`, `are tried at more paths and pointers than the bound` or `bind more places than the bound`; for a word of the
+hardware the machine does not take; or, where nothing finer is known, for the step of the model that refused it, such
+as `the machine does not start at the state the capture shows`.
 
 A sanitized capture the checkout does not hold is no refusal: the check lists the set that names it on standard output,
 as `<file> names a capture this checkout does not hold`, checks the rest, and exits 0 if nothing else fails. Serve
@@ -1606,11 +1637,46 @@ The reasons:
 | the capture's family is not among the profiles | 4 |
 | the family's profile relays a controller the node does not serve, or none the capture relays | 4 |
 | a join's readiness needs a host that boots | 4 |
-| the family's profile has a negative limit, or a surface trigger waits for more connections than it allows | 4 |
+| the family's profile has a negative limit, or a surface trigger or load step waits for more connections than it allows | 4 |
 | the family's profile gives no form for a write the node must answer | 4 |
 | the platform cannot model the capture | 4 |
 
 ### Output and exit codes
+
+A roost that passes is named first on standard output, by its content digest, and the revision label beside it when one
+is given:
+
+```
+$ tyto roost check --roost-revision v1.4-2-g9c1d site
+roost sha256:5f0c...e1 revision v1.4-2-g9c1d
+```
+
+The digest is the SHA-256, in hex, of the roost's tracked content: `roost.yaml`, and every file and link under
+`families`, `goldens`, `machines`, `platforms`, `sanitizer`, `scenarios` and `tools`. Names that start with `.` are left
+out, as the layout skips them, but within a tool's source directory, whose build copies them. Each file counts by its
+name below the roost and its bytes, and each link by its name and the name it holds, never what it reaches. Names are
+taken as the bytes they are, in any encoding. They are taken in a fixed order: `roost.yaml`, then the kinds' directories
+in the order above, each directory's entries in the byte order of their names. A file's mode counts for nothing, but for
+the owner's exec bit of a file under `tools/<tool>/`, which the tool's build keeps; a directory with nothing in it and
+the roost's own place count for nothing either. `captures/`, the `.gitignore` and
+anything else beside the layout are not tracked content, so a capture changes no digest. The same digest is computed
+by `tyto serve --roost`, whose status reports it as `roostDigest`, and by the scenario runner of `make scenarios` and
+`make gate`, whose reports name it; [bounds.md](../bounds.md#the-roosts-digest) gives its bounds.
+
+A sanitized capture a node serves is named by a digest of its own: `sha256:` and the SHA-256, in hex, of the sorted
+lines `<path> NUL <SHA-256 of the file, hex> LF`, one for each file of the capture. That is the form of its sanitize
+report's `outputSha256`, which covers the capture alone for a sanitize that wrote no trace and no metrics beside it: so a
+capture as such a sanitize wrote it has its report's digest, and one sanitized with a trace or metrics output does not.
+It is taken from the capture as it stands, not read from the report, so it also names a capture `tyto capture tag`
+changed since. `tyto serve` takes each capture's digest once in a node's life, and reports each capture the node has
+served, the one it started on and each a move of bundle took it to, in its status's `captures`, by `name` and
+`digest`; the scenario runner names those its nodes served after its results. `roost check` takes no capture digest.
+[bounds.md](../bounds.md#a-captures-digest) gives its bounds.
+
+`--roost-revision`, or `TYTO_ROOST_REVISION`, is an opaque label shown beside the digest: at most 128 bytes of
+printable ASCII with no space, none when empty. tyto reads nothing into it and runs no version control: the make targets
+fill it from `git describe` of the roost, where the roost is the top of a git work tree of its own, and leave it empty
+elsewhere; `ROOST_REVISION=<label>` gives another. Status reports it as `roostRevision`.
 
 `roost check` stops at the first refusal and prints one line naming the place and the reason:
 
@@ -1624,6 +1690,6 @@ $ echo $?
 | Exit | Meaning |
 |---|---|
 | 0 | the roost passed |
-| 2 | usage: a bad argument, or a directory that is not there or cannot be used |
+| 2 | usage: a bad argument or revision label, or a directory that is not there or cannot be used |
 | 4 | the roost is refused |
 | 5 | an internal error |

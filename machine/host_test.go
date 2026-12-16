@@ -14,12 +14,14 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
 )
 
 const (
 	cpuInit  = "PrimaryProcessorInitializationStarted"
 	memInit  = "MemoryInitializationStarted"
 	complete = "SystemHardwareInitializationComplete"
+	noBoot   = "SetupEntered"
 )
 
 var (
@@ -49,7 +51,8 @@ var (
 
 // none is the rig's host run by timers and canned progress, its OS answering graceful requests by os.
 func none(os machine.Response) map[string]machine.Host {
-	return map[string]machine.Host{"host": {Post: post, Complete: complete, OS: os, Shutdown: shutdownFor, Delay: delayFor}}
+	return map[string]machine.Host{"host": {Post: post, Complete: complete, NoBoot: noBoot, OS: os, Shutdown: shutdownFor,
+		Delay: delayFor}}
 }
 
 func bootReq(target, next string, continuous bool) machine.Command {
@@ -666,6 +669,25 @@ func TestHostConfig(t *testing.T) {
 			OS: machine.OSIgnores}}, false},
 		{"boot complete named with no POST", map[string]machine.Host{"host": {Complete: complete,
 			OS: machine.OSIgnores}}, false},
+		{"a no-boot state", map[string]machine.Host{"host": {Post: post, Complete: complete, NoBoot: noBoot,
+			OS: machine.OSIgnores}}, true},
+		{"a no-boot state named as no progress", map[string]machine.Host{"host": {Post: post, Complete: complete,
+			NoBoot: machine.BootNone, OS: machine.OSIgnores}}, false},
+		{"a no-boot state of the POST", map[string]machine.Host{"host": {Post: post, Complete: complete, NoBoot: memInit,
+			OS: machine.OSIgnores}}, false},
+		{"a no-boot state with no POST", map[string]machine.Host{"host": {NoBoot: noBoot, OS: machine.OSIgnores}}, false},
+		{"settings held by a firmware of the part", map[string]machine.Host{"host": {Post: post, Complete: complete,
+			SettingsPart: "bios", SettingsFirmware: "fw", OS: machine.OSIgnores}}, true},
+		{"settings held by a firmware the part lacks", map[string]machine.Host{"host": {Post: post, Complete: complete,
+			SettingsPart: "bios", SettingsFirmware: "me", OS: machine.OSIgnores}}, false},
+		{"settings held by a part and no firmware", map[string]machine.Host{"host": {Post: post, Complete: complete,
+			SettingsPart: "bios", OS: machine.OSIgnores}}, false},
+		{"failed applies of messages", map[string]machine.Host{"host": {Post: post, Complete: complete,
+			Failures: []string{"A.1", "B.2"}, OS: machine.OSIgnores}}, true},
+		{"a failed apply of a message not an id", map[string]machine.Host{"host": {Post: post, Complete: complete,
+			Failures: []string{"a b"}, OS: machine.OSIgnores}}, false},
+		{"a failed apply with no POST", map[string]machine.Host{"host": {Failures: []string{"A.1"},
+			OS: machine.OSIgnores}}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			tryNew(t, c.name, machine.Config{SKU: "rig", Hardware: rigHardware(), State: standby(), Hosts: c.hosts}, c.ok)
@@ -976,5 +998,57 @@ func TestBootComplete(t *testing.T) {
 		if got := machine.BootComplete(c.s, c.host, complete); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// A change of the image active in the firmware that holds a host's settings empties those staged, and records the part,
+// unless the host keeps them; a rewrite of the same image, another firmware of the part, another part's change, and a
+// change with nothing staged leave them, and record nothing.
+func TestSettingsAcrossImage(t *testing.T) {
+	emptied := machine.Region("host", machine.SettingsEmptied)
+	write := func(part, firmware, version string) machine.Command {
+		return cmd(operator, machine.WriteSlot{Component: part, Firmware: firmware, Slot: machine.Active, Version: version})
+	}
+	settingsHost := func(keep bool) map[string]machine.Host {
+		hosts := none(machine.OSHonours)
+		h := hosts["host"]
+		h.SettingsPart, h.SettingsFirmware, h.KeepSettings = "bios", "fw", keep
+		hosts["host"] = h
+		return hosts
+	}
+	twoImages := rigHardware()
+	bios := twoImages.Components["bios"]
+	bios.Firmware = []string{"fw", "me"}
+	twoImages.Components["bios"] = bios
+	twoImages.FirmwareRules["bios.me"] = platform.FirmwareRule{RealisedBy: "host-reset"}
+	o := rigOpts{hw: twoImages, state: standby(), hosts: settingsHost(false)}
+	m := build(t, o)
+	applied(t, m, write("bios", "fw", "1.5"))
+	if got := read(m.View(), emptied); len(got) != 0 {
+		t.Errorf("after a change with nothing staged %+v, want no emptying recorded", got)
+	}
+	applied(t, m, stageQuiet, write("bios", "fw", "2.0"))
+	if got := read(m.View(), quietStaged, emptied); len(got) != 1 || got[emptied] != valid("bios") {
+		t.Errorf("after the settings part's change %+v, want the staged setting gone and the part recorded", got)
+	}
+	restoresInto(t, m, o, "a save holding the emptying")
+	applied(t, m, stageQuiet, write("bios", "fw", "2.0"), write("gpu1", "fw", "9.0"), write("bios", "me", "3.0"))
+	if got := read(m.View(), quietStaged); got[quietStaged] != valid("Disabled") {
+		t.Errorf("after a rewrite of the same image, another firmware of the part and another part's change %+v, "+
+			"want the staged setting kept", got)
+	}
+	kept := build(t, rigOpts{state: standby(), hosts: settingsHost(true)})
+	applied(t, kept, stageQuiet, write("bios", "fw", "2.0"))
+	if got := read(kept.View(), quietStaged, emptied); len(got) != 1 || got[quietStaged] != valid("Disabled") {
+		t.Errorf("a host that keeps its settings, after the part's change: %+v, want the staged setting kept", got)
+	}
+	cut, clk := driven(t, rigOpts{hw: flashRules(platform.FirmwareRule{Interrupted: platform.Recovery, Recovery: "BOOT-1"}),
+		state: flashState(), hosts: map[string]machine.Host{"host": {OS: machine.OSHonours, SettingsPart: "gpu1",
+			SettingsFirmware: "fw"}}})
+	applied(t, cut, flash(bmc, "gpu1", "2", time.Minute), stageQuiet)
+	clk.Advance(20 * time.Second)
+	applied(t, cut, cutAC())
+	if got := read(cut.View(), quietStaged, emptied); len(got) != 1 || got[emptied] != valid("gpu1") {
+		t.Errorf("after a flash cut to the part's recovery image %+v, want the staged setting gone and the part recorded", got)
 	}
 }

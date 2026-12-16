@@ -57,11 +57,12 @@ func TestLoop(t *testing.T) {
 		for i, s := range steps {
 			got := sh.run(s)
 			if !matches(s.want, sh.shown(got)) {
-				t.Fatalf("$ %s\nprinted:\n%s\nthe guide shows:\n%s", s.line, strings.Join(sh.shown(got), "\n"),
-					strings.Join(s.want, "\n"))
+				t.Fatalf("$ %s\nprinted:\n%s\nthe guide shows:\n%s\nand it wrote to stderr:\n%s", s.line,
+					strings.Join(sh.shown(got), "\n"), strings.Join(s.want, "\n"), sh.stderr.String())
 			}
 			if sh.code != 0 && (i+1 == len(steps) || steps[i+1].line != "echo $?") {
-				t.Fatalf("$ %s\nexited %d, and the guide does not show it", s.line, sh.code)
+				t.Fatalf("$ %s\nexited %d, and the guide does not show it; it wrote to stderr:\n%s", s.line, sh.code,
+					sh.stderr.String())
 			}
 		}
 	})
@@ -167,6 +168,7 @@ type shell struct {
 	code           int                    // the exit of the last command
 	job            func() ([]string, int) // stops the node in the background, if one is, for what it printed and its exit
 	tools          string                 // the directory of the make targets' tools, once built
+	stderr         bytes.Buffer           // what the last command wrote to its stderr, which the guide does not show
 }
 
 // private is a line written to a file only its owner reads, as the guides write an accounts file.
@@ -183,6 +185,7 @@ func (sh *shell) run(s step) []string {
 		return []string{strconv.Itoa(code)}
 	}
 	sh.code = 0
+	sh.stderr.Reset()
 	if m := private.FindStringSubmatch(s.line); m != nil {
 		sh.must(os.WriteFile(sh.expand(m[2]), []byte(m[1]+"\n"), 0o600))
 		return nil
@@ -196,7 +199,7 @@ func (sh *shell) run(s step) []string {
 	case len(words) > 1 && words[0] == "tyto" && words[len(words)-1] == "&":
 		return sh.background(words[1:len(words)-1], env)
 	case len(words) > 0 && words[0] == "tyto":
-		sh.code = command.Run(sh.t.Context(), words[1:], env, strings.NewReader(""), &out, io.Discard)
+		sh.code = command.Run(sh.t.Context(), words[1:], env, strings.NewReader(""), &out, &sh.stderr)
 	case s.line == "kill %1" && sh.job != nil:
 		return sh.stop()
 	case len(words) == 3 && words[0] == "cp":
@@ -320,7 +323,7 @@ func (sh *shell) must(err error) {
 
 // scenarios is make scenarios ROOST=dir: roost check, then the scenario runner the target runs.
 func (sh *shell) scenarios(dir string, out io.Writer) int {
-	if command.Run(sh.t.Context(), []string{"roost", "check", dir}, nil, strings.NewReader(""), out, io.Discard) != 0 {
+	if command.Run(sh.t.Context(), []string{"roost", "check", dir}, nil, strings.NewReader(""), out, &sh.stderr) != 0 {
 		return 2
 	}
 	return exitOf(sh.tool("gaterun", out, "-roost", dir))
@@ -333,7 +336,7 @@ func (sh *shell) gate(dir, file string, out io.Writer) int {
 	if sh.tool("gatecheck", &names, "-names", file) != nil {
 		return 2
 	}
-	if command.Run(sh.t.Context(), []string{"roost", "check", dir}, nil, strings.NewReader(""), out, io.Discard) != 0 ||
+	if command.Run(sh.t.Context(), []string{"roost", "check", dir}, nil, strings.NewReader(""), out, &sh.stderr) != 0 ||
 		names.Len() == 0 {
 		return 2
 	}

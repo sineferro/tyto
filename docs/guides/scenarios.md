@@ -239,7 +239,7 @@ is the scenario's, not a machine's, and a `start` in `machines` only picks the b
 schedule and no steps is a mock for `serve`, and a run reports it as not applicable.
 
 An entry may not name `clock-advance`, `schedule-add`, `schedule-clear` or `restore`, and an act that needs a capability
-(`desync-arm`, `update-expect`, `update-refuse`, and the acts that clear them) needs it in `needs`, as it does in a
+(`desync-arm`, `update-expect`, `update-refuse`, `update-stall`, and the acts that clear them) needs it in `needs`, as it does in a
 step, including the
 act a `schedule-add` step holds. A failed entry does not stop the run: the node counts it in `scheduleFailed` of its
 status, and a scenario can read it there.

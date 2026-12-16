@@ -139,6 +139,22 @@ const (
 	FaultFallback = "fallback"
 )
 
+// The faults a host takes besides a hung POST, each until it is cleared: its POST leaves the settings staged for it
+// unapplied, the next boot that consumes a boot request boots the default device instead (a fault spent by that boot),
+// or its POST finds nothing to boot and ends at the host's no-boot state.
+const (
+	FaultUnconsumed     = "settings-unconsumed"
+	FaultIgnoreOverride = "override-ignored-once"
+	FaultNoBoot         = "no-bootable-device"
+)
+
+// FaultApplyFails is a host's next POST that has settings staged failing to apply them, a fault spent by that POST. Its
+// Arg is the id of the message the failure shows, one of those its host states; a clear names none.
+const FaultApplyFails = "settings-apply-fails"
+
+// HostFaults are the faults a host takes, a hung POST first.
+var HostFaults = []string{FaultPostHang, FaultUnconsumed, FaultIgnoreOverride, FaultNoBoot}
+
 // SetSignal holds a signal at a value the operator chose. With no text it releases the signal, to be sampled again at
 // the next tick: from its hold or freeze where one stands, and else from its offset. An offset set under a hold shows
 // once a release ends the hold.

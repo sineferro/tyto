@@ -6,6 +6,7 @@ machines:
   pair: {start: {bundle: b1}}
   uplevels: {start: {bundle: b1}}
   stepped: {start: {bundle: b1}}
+  integrity: {start: {bundle: b1}}
 steps:
   - {client: {name: redfishtool, auth: basic, args: [root], expect: {exit: 0, captured: {json: "{root}"}}}}
   - {client: {name: redfishtool, auth: basic, args: [Systems, list], expect: {exit: 0, at: {/Members@odata.count: {not: 0}}}}}

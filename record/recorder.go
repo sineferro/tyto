@@ -109,6 +109,22 @@ func (r *recorder) body(typ string) *trace.Body {
 	return &b
 }
 
+// drop removes the sidecars of a body no line names, and gives back what they held of the trace. It is for once
+// body has closed them.
+func (r *recorder) drop() {
+	if r == nil {
+		return
+	}
+	if r.side != nil {
+		r.side.Drop()
+	}
+	if r.parts != nil {
+		for _, side := range r.parts.kept {
+			side.Drop()
+		}
+	}
+}
+
 // held says whether the request holds a place in the queue for its bodies, taking one if it can.
 func (x *exch) held() bool {
 	x.mu.Lock()

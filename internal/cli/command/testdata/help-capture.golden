@@ -9,7 +9,7 @@ writes the raw capture alone, at --out when given, else in the roost, and needs 
 complete is not sanitized; one whose stop allows a resume is sanitized once a resume completes it.
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file. These
-settings are keys of the file alone, with no flag: interval, timeout, max-body, log-pages, log-entries, max-members, max-links, max-link-bytes, pass2-delay, denylist, waivers. These limits are fixed and no setting:
+settings are keys of the file alone, with no flag: ca, interval, timeout, max-body, log-pages, log-entries, max-members, max-links, max-link-bytes, pass2-delay, denylist, waivers. These limits are fixed and no setting:
 backoff-base, backoff-cap, retries, error-run, relogin-window, latency-factor, health-fails, max-unhealthy, probe-timeout, pass2-changes. The environment sets TYTO_ROOST and TYTO_KEY, as --roost and --key do, and the
 credentials alone. Durations are Go durations (250ms, 5m), counts decimal integers, and a boolean
 given in the file is one of 1, t, T, TRUE, true, True, 0, f, F, FALSE, false or False.
@@ -24,7 +24,7 @@ Exit codes:
   0   complete and sanitized clean; the session deleted
   1   complete, but the sanitized output has residual findings: it stays marked, see the report
   2   usage or configuration error; nothing sent
-  3   target unreachable before login, or its leaf certificate not the pinned one
+  3   target unreachable before login, or its leaf certificate not the pinned one or not trusted
   4   refused by policy: the safety guard tripped, a bug; or a --roost that is no roost
   5   internal error
   10  partial: stopped by the load contract, a request, runtime or log cap, a signal, or a write error; not sanitized
@@ -47,6 +47,7 @@ Flags:
       --controller string        the controller's role (default "bmc")
       --family string            the platform family, of the roost or tyto's own: its seeds are added and its relay systems named
   -h, --help[=true|false]        help for capture
+      --insecure[=true|false]    take the target's certificate unverified when nothing pins it
       --key string               a file of 32 random bytes, private to its owner, outside any git work tree; optional: without it the run draws a key and throws it away, so its pseudonyms cannot be matched later
       --label string             the label of the run, one path element; required
       --max-requests count       requests after which the run stops (default 50000)

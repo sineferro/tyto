@@ -1,5 +1,6 @@
 # A machine whose update service takes a pushed image, at three levels: L1 and, with l2 on, L2 of one image line, and
-# with l3 on, L1 of another, which takes no update. Every value is synthetic.
+# with l3 on, L1 of another, which takes no update. Its system holds an event log of two entries, and its event service
+# takes subscriptions and serves a stream. Every value is synthetic.
 apiVersion: tyto/v1
 kind: Machine
 family: levels
@@ -33,6 +34,7 @@ resources:
       Systems: {"@odata.id": /redfish/v1/Systems}
       Chassis: {"@odata.id": /redfish/v1/Chassis}
       UpdateService: {"@odata.id": /redfish/v1/UpdateService}
+      EventService: {"@odata.id": /redfish/v1/EventService}
       Links: {Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
   - path: /redfish/v1/SessionService/Sessions
     style: bmc
@@ -51,10 +53,61 @@ resources:
       Name: System
       Model: LEVELS-SYSTEM
       PowerState: "On"
+      LogServices: {"@odata.id": /redfish/v1/Systems/Self/LogServices}
       Actions:
         "#ComputerSystem.Reset":
           target: /redfish/v1/Systems/Self/Actions/ComputerSystem.Reset
           ResetType@Redfish.AllowableValues: ["On", ForceOff, ForceRestart]
+  - path: /redfish/v1/Systems/Self/LogServices
+    style: bmc
+    allow: GET
+    collection: {type: LogServiceCollection, name: Log Services, members: [/redfish/v1/Systems/Self/LogServices/Log1]}
+  - path: /redfish/v1/Systems/Self/LogServices/Log1
+    style: bmc
+    allow: GET
+    build: LogService
+    version: v1_9_0
+    body:
+      Name: Event Log
+      DateTime: "2026-01-01T00:00:00+02:00"
+      Entries: {"@odata.id": /redfish/v1/Systems/Self/LogServices/Log1/Entries}
+      Actions:
+        "#LogService.ClearLog": {target: /redfish/v1/Systems/Self/LogServices/Log1/Actions/LogService.ClearLog}
+  - path: /redfish/v1/Systems/Self/LogServices/Log1/Entries
+    style: bmc
+    allow: GET
+    collection:
+      type: LogEntryCollection
+      name: Entries
+      members: [/redfish/v1/Systems/Self/LogServices/Log1/Entries/1, /redfish/v1/Systems/Self/LogServices/Log1/Entries/2]
+  - path: /redfish/v1/Systems/Self/LogServices/Log1/Entries/1
+    style: bmc
+    allow: GET
+    build: LogEntry
+    version: v1_15_0
+    body: {Name: Log Entry 1, EntryType: Event, Severity: OK, Message: Captured entry one}
+  - path: /redfish/v1/Systems/Self/LogServices/Log1/Entries/2
+    style: bmc
+    allow: GET
+    build: LogEntry
+    version: v1_15_0
+    body: {Name: Log Entry 2, EntryType: Event, Severity: OK, Message: Captured entry two}
+  - path: /redfish/v1/EventService
+    style: bmc
+    allow: GET
+    build: EventService
+    version: v1_10_0
+    body:
+      Name: Event Service
+      ServiceEnabled: true
+      DeliveryRetryAttempts: 2
+      DeliveryRetryIntervalSeconds: 30
+      ServerSentEventUri: /redfish/v1/EventService/SSE
+      Subscriptions: {"@odata.id": /redfish/v1/EventService/Subscriptions}
+  - path: /redfish/v1/EventService/Subscriptions
+    style: bmc
+    allow: GET, POST
+    collection: {type: EventDestinationCollection, name: Event Subscriptions}
   - path: /redfish/v1/Chassis
     style: bmc
     allow: GET

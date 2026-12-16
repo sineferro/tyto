@@ -135,7 +135,7 @@ func (w *world) run(ctx context.Context, tools *Registry, name string, s *roost.
 			if ctx.Err() != nil {
 				return res, ctx.Err()
 			}
-			res.Status, res.Why = Fail, whyRun
+			res.Status, res.Why = Fail, unmade("require", err)
 			return res, nil
 		}
 		switch rep.Status {

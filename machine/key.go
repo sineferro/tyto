@@ -81,12 +81,17 @@ const (
 	BootEnabled = "boot-enabled"
 )
 
-// The mailbox also holds the boot entry order the computer's firmware reads, as a JSON array of the entries, and
-// the target the last boot complete consumed, with the boot entry a next-boot target named.
+// The mailbox also holds the boot entry order the computer's firmware reads, as a JSON array of the entries, the
+// target the last boot complete consumed, with the boot entry a next-boot target named, the target that boot
+// ignored, booting the default device, where it ignored it, the part whose image change last emptied the settings
+// staged for the computer, and the message the last apply of them failed with, until one succeeds.
 const (
 	BootEntries      = "boot-order"
 	BootConsumed     = "boot-consumed"
 	BootConsumedNext = "boot-consumed-next"
+	BootIgnored      = "boot-ignored"
+	SettingsEmptied  = "settings-emptied"
+	ApplyFailed      = "apply-failed"
 )
 
 // The words of the machine's own vocabulary. The node's power region has its own states, a computer's four, and
@@ -124,9 +129,11 @@ var (
 	regionWords = []string{PowerRegion, BootProgress, BootProgressSince, OSResponse, activation, LinkSet, LinkWidth,
 		HealthRegion, KeptHealth}
 	// itemWords are the words of a computer's mailbox.
-	itemWords = []string{BootTarget, BootMode, BootNext, BootEnabled, BootEntries, BootConsumed, BootConsumedNext}
+	itemWords = []string{BootTarget, BootMode, BootNext, BootEnabled, BootEntries, BootConsumed, BootConsumedNext,
+		BootIgnored, SettingsEmptied, ApplyFailed}
 	// faultWords are the faults a target may have.
-	faultWords = []string{FaultAbsent, FaultPostHang, faultHold, faultOffset, FaultDark, FaultFallback, FaultMisseat}
+	faultWords = []string{FaultAbsent, FaultPostHang, faultHold, faultOffset, FaultDark, FaultFallback, FaultMisseat,
+		FaultUnconsumed, FaultIgnoreOverride, FaultNoBoot, FaultApplyFails}
 	// Slots are the slots of a firmware kind.
 	Slots = []string{Active, Pending}
 	// classWords are the words that start a setting, staged or applied, or a media slot, after a computer.

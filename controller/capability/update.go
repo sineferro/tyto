@@ -34,6 +34,7 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 			Limit: cmp.Or(p.Fetch.Limit, platform.DefaultFetchLimit)}
 		u.FetchFailed = p.FetchFailed
 	}
+	u.Targets = p.Targets
 	for name, r := range p.Refusals {
 		out := controller.UpdateRefusal{Now: r.Now}
 		if r.Task != nil {

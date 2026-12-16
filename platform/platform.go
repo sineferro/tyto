@@ -22,9 +22,32 @@ var (
 	ErrKey        = errors.New("has a key that disagrees with its primary capture")
 )
 
-// The limits on what Load reads: bytes per file and in total, files, entries in one mapping or sequence, and
-// YAML nodes in total. A file is decoded at several hundred times its size, so one is at most 384 KiB.
-var maxFile, maxTotal, maxFiles, maxWidth, maxNodes = 384 << 10, 64 << 20, 1024, 32 << 10, 4 << 20
+// The limits on what Load reads: bytes per file and in total, files, entries in one mapping or sequence, and YAML nodes
+// in one file and in total. A tree whose controller answers thousands of measures binds each in a row of its set and a
+// signal of its hardware, so a file of a tree is held to the bounds a machine file is, its nodes counted before it is
+// parsed.
+var (
+	maxFile, maxTotal, maxFiles, maxWidth = 32 << 20, 256 << 20, 1024, 32 << 10
+	maxFileNodes, maxNodes                = 2 << 20, 16 << 20
+)
+
+// FileBytes is the most bytes a file of a tree may hold: Load refuses a larger one.
+func FileBytes() int { return maxFile }
+
+// TotalBytes is the most bytes the files of a tree may hold in all.
+func TotalBytes() int { return maxTotal }
+
+// Width is the most entries a mapping or a sequence of a tree's file may hold.
+func Width() int { return maxWidth }
+
+// KeyWork is the most key work, as yamlread tallies it, the files of a tree may take in all.
+func KeyWork() int { return 2 * maxWidth * maxWidth }
+
+// TreeNodes is the most YAML nodes the files of a tree may hold in all.
+func TreeNodes() int { return maxNodes }
+
+// FileNodes is the most YAML nodes a file of a tree may hold, as counted before it is parsed.
+func FileNodes() int { return maxFileNodes }
 
 // maxEntries is the most entries a tree holds, its directories included and its dotfiles not.
 var maxEntries = 4096

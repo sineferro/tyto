@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -59,6 +60,34 @@ func TestDebugLogOffTheDataPath(t *testing.T) {
 	})
 }
 
+func TestLimitWarningOffTheDataPath(t *testing.T) {
+	t.Run("lines the trace's limit refuses are lost and counted while the run's log holds its warning, which it then "+
+		"has once", func(t *testing.T) {
+		log := &stuckLog{entered: make(chan struct{}, 1), release: make(chan struct{})}
+		// Room for the last records, and not for a line's bytes held.
+		s, dir, end := limitedServer(t, 1<<20, &trace.Limits{Lines: 1 << 20, Bytes: 17 << 10, Cost: 1 << 30}, log, nil)
+		// On the data path, these would wait for the release below, which comes only once they have returned.
+		s.q.push(testLine(1))
+		s.q.push(testLine(2))
+		if s.q.hold() {
+			t.Error("a place for bodies is held past the trace's limit")
+		}
+		<-log.entered
+		close(log.release)
+		end()
+		log.mu.Lock()
+		defer log.mu.Unlock()
+		if got := strings.Count(log.got.String(), "the trace is at its limits"); got != 1 {
+			t.Errorf("the run's log %q warns of the limit %d times, want once", log.got.String(), got)
+		}
+		tr, _ := readTrace(t, dir)
+		if len(tr.Lines) != 0 || len(tr.Gaps) != 1 || tr.Gaps[0].Lost != 2 || tr.Stop == nil || s.gaps != 2 {
+			t.Errorf("%d lines, gaps %+v, stop %v, %d counted lost; want none, one gap of both, a stop, 2",
+				len(tr.Lines), tr.Gaps, tr.Stop, s.gaps)
+		}
+	})
+}
+
 func TestLineSize(t *testing.T) {
 	hash := sha256.Sum256(nil)
 	empty := hex.EncodeToString(hash[:])
@@ -101,6 +130,11 @@ func TestLineSize(t *testing.T) {
 			}
 			return l
 		},
+		"a label of control characters": func(seq int) trace.Line {
+			l := base(seq)
+			l.Label = strings.Repeat("\x01", 1<<10)
+			return l
+		},
 		"an upload's parts, each with the shortest headers": func(seq int) trace.Line {
 			l := base(seq)
 			l.ReqBody = &trace.Body{SHA256: empty, Reason: trace.ReasonUpload, Type: "multipart/form-data; boundary=b"}
@@ -111,14 +145,27 @@ func TestLineSize(t *testing.T) {
 			return l
 		},
 	}
-	t.Run("what a line counts against the queue is no less than what it writes", func(t *testing.T) {
+	// The writer may write a gap before a line, and the role, after its bytes were held.
+	before := func() int64 {
+		w, dir := testTrace(t, "records")
+		defer w.Close()
+		path := filepath.Join(dir, trace.File)
+		start, err := os.Stat(path)
+		testkit.Must(t, err)
+		testkit.Must(t, w.Role(strings.Repeat(`"`, trace.MaxRole)))
+		testkit.Must(t, w.Gap(trace.Gap{Lost: math.MaxInt, From: math.MaxFloat64, To: math.MaxFloat64}))
+		end, err := os.Stat(path)
+		testkit.Must(t, err)
+		return end.Size() - start.Size()
+	}()
+	t.Run("what a line counts is no less than what it writes and the longest gap and role written before it", func(t *testing.T) {
 		w, dir := testTrace(t, "leveller")
 		defer w.Close()
 		path := filepath.Join(dir, trace.File)
 		seq := 0
 		for name, build := range lines {
 			seq++
-			before, err := os.Stat(path)
+			at, err := os.Stat(path)
 			testkit.Must(t, err)
 			l := build(seq)
 			if err := w.Add(l); err != nil {
@@ -126,8 +173,8 @@ func TestLineSize(t *testing.T) {
 			}
 			after, err := os.Stat(path)
 			testkit.Must(t, err)
-			if written := after.Size() - before.Size(); size(&l) < written {
-				t.Errorf("%s: counted %d bytes, wrote %d", name, size(&l), written)
+			if written := after.Size() - at.Size(); size(&l) < written+before {
+				t.Errorf("%s: counted %d bytes, wrote %d after %d of records", name, size(&l), written, before)
 			}
 		}
 	})

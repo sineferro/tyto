@@ -55,8 +55,9 @@ func Settle(cfg Config, acts []Command) (map[Key]Value, []Key, error) {
 
 // Start is the state a machine starts in: cfg's machine settled with every external feed restored and, where cfg.State
 // holds computer powered on, that computer powered on, with cfg.State laid over it. A region cfg.State holds at another
-// value than the settle gives is ErrMidBoot. It also returns the regions neither the settle nor cfg.State moved, each at
-// its start. computer may be empty. A config with no hardware is ErrConfig.
+// value than the settle gives is ErrMidBoot, but for the boot progress of a computer it holds off. It also returns the
+// regions neither the settle nor cfg.State moved, each at its start. computer may be empty. A config with no hardware is
+// ErrConfig.
 func Start(cfg Config, computer string) (map[Key]Value, []Key, error) {
 	if cfg.Hardware == nil {
 		return nil, nil, ErrConfig
@@ -80,12 +81,22 @@ func Start(cfg Config, computer string) (map[Key]Value, []Key, error) {
 		vals = map[Key]Value{}
 	}
 	for k, v := range settled {
-		if was, bound := cfg.State[k]; bound && was != v {
+		was, bound := cfg.State[k]
+		switch {
+		case bound && was != v && stale(cfg.State, k):
+			continue
+		case bound && was != v:
 			return nil, nil, ErrMidBoot
 		}
 		vals[k] = v
 	}
 	return vals, slices.DeleteFunc(untouched, func(k Key) bool { _, bound := cfg.State[k]; return bound }), nil
+}
+
+// stale says whether k is the boot progress of a computer state holds off: a BMC leaves the last boot's progress in
+// place when the host goes off, so it is served as captured.
+func stale(state map[Key]Value, k Key) bool {
+	return k.Class() == RegionKey && k.Name() == BootProgress && state[Region(k.Owner(), PowerRegion)].Text == PowerOff
 }
 
 // settled is the value of each region the machine holds, and the regions no event changed.

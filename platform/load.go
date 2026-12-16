@@ -242,10 +242,20 @@ func (l *loader) set(sid string) (*setFile, error) {
 	if err := checkSet(file, &s.ControllerSet); err != nil {
 		return nil, err
 	}
+	if ld := s.Capabilities.Ladder; ld != nil && !ld.fits(l.joined(controller)) {
+		return nil, fmt.Errorf("platform: %s %w: a load ladder counting connections a relayed controller never holds, "+
+			"or requests past a silent step that reads none", file, ErrMalformed)
+	}
 	if d := s.Capabilities.Desync; d != nil && l.p.Hardware.Wiring[controller].Power == "" &&
 		slices.ContainsFunc(d.Effects, func(e DesyncEffect) bool { return slices.Contains(hostEvents, e.Until) }) {
 		return nil, fmt.Errorf("platform: %s %w: a desync rule that waits for an event of a computer the controller "+
 			"does not power", file, ErrMalformed)
+	}
+	if a := s.Capabilities.Attestation; a != nil && slices.ContainsFunc(a.Parts, func(p AttestedPart) bool {
+		_, ok := l.p.Hardware.Components[p.Part]
+		return !ok
+	}) {
+		return nil, fmt.Errorf("platform: %s %w: an attested part the hardware does not hold", file, ErrReference)
 	}
 	if u := s.Capabilities.FirmwareUpdate; u != nil {
 		for _, im := range l.p.Images.Entries {
@@ -325,8 +335,8 @@ func (l *loader) joined(controller string) bool {
 }
 
 // joinedBy reports whether exposing joins to controller.
-func (l *loader) joinedBy(exposing, controller string) bool {
-	return slices.ContainsFunc(l.p.Topology.Joins, func(j Join) bool { return j.From == exposing && j.To == controller })
+func (p *Platform) joinedBy(exposing, controller string) bool {
+	return slices.ContainsFunc(p.Topology.Joins, func(j Join) bool { return j.From == exposing && j.To == controller })
 }
 
 // resolve finds the set whose capture supplies s's templates, from its one template source.
@@ -351,7 +361,7 @@ func (l *loader) source(s *setFile) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if !l.joinedBy(t.controller, s.controller) {
+		if !l.p.joinedBy(t.controller, s.controller) {
 			return "", fmt.Errorf("platform: set %s %w: its capturedIn does not expose it", s.id, ErrReference)
 		}
 		if !t.own {
@@ -392,7 +402,7 @@ func (l *loader) selectSet(s *setFile, selected map[string]*setFile) error {
 	if l.joined(s.controller) {
 		for _, c := range slices.Sorted(maps.Keys(selected)) {
 			e := selected[c]
-			if e.own && l.joinedBy(c, s.controller) && e.Captures[0].Levels[s.controller] == s.level {
+			if e.own && l.p.joinedBy(c, s.controller) && e.Captures[0].Levels[s.controller] == s.level {
 				templates = e.id
 				break
 			}
@@ -404,23 +414,27 @@ func (l *loader) selectSet(s *setFile, selected map[string]*setFile) error {
 	return nil
 }
 
-// checkCaptures holds the captures a set lists to the topology and the platform's states: at most maxCaptures, each of one
-// capture, with levels of controllers the set's controller joins, each at a level the topology has, and no two the same
-// capture or showing the same conditions.
 func (l *loader) checkCaptures(s *setFile) error {
-	bad := func(err error, what string) error { return fmt.Errorf("platform: set %s %w: %s", s.id, err, what) }
-	if len(s.Captures) > maxCaptures {
+	return l.p.CheckCaptures(s.controller, s.id, s.Captures)
+}
+
+// CheckCaptures holds the captures the set id of controller lists to the platform's topology and states, as its loader
+// does: at most maxCaptures, each of one capture, with levels of controllers the set's controller joins, each at a level
+// the topology has, and no two the same capture or showing the same conditions.
+func (p *Platform) CheckCaptures(controller, id string, cs []Capture) error {
+	bad := func(err error, what string) error { return fmt.Errorf("platform: set %s %w: %s", id, err, what) }
+	if len(cs) > maxCaptures {
 		return bad(ErrMalformed, "more captures than a set lists")
 	}
-	for i, c := range s.Captures {
-		if err := l.checkCapture(s, c, bad); err != nil {
+	for i, c := range cs {
+		if err := p.checkCapture(controller, c, bad); err != nil {
 			return err
 		}
-		for _, d := range s.Captures[:i] {
+		for _, d := range cs[:i] {
 			if sameCapture(c, d) {
 				return bad(ErrMalformed, "a capture listed twice")
 			}
-			if sameConditions(c, d) {
+			if SameConditions(c, d) {
 				return bad(ErrMalformed, "two captures that show the same conditions")
 			}
 		}
@@ -428,8 +442,8 @@ func (l *loader) checkCaptures(s *setFile) error {
 	return nil
 }
 
-func (l *loader) checkCapture(s *setFile, c Capture, bad func(error, string) error) error {
-	t := &l.p.Topology
+func (p *Platform) checkCapture(controller string, c Capture, bad func(error, string) error) error {
+	t := &p.Topology
 	if (c.Machine == "") == (c.Sanitized == "") {
 		return bad(ErrMalformed, "a capture of a machine or of a sanitized capture, and not of both or neither")
 	}
@@ -452,7 +466,7 @@ func (l *loader) checkCapture(s *setFile, c Capture, bad func(error, string) err
 		return bad(ErrMalformed, "states that are not at most 8 distinct ids")
 	}
 	for _, name := range c.States {
-		if _, ok := l.p.States.Entries[name]; !ok {
+		if _, ok := p.States.Entries[name]; !ok {
 			return bad(ErrReference, "a state the platform does not declare")
 		}
 	}
@@ -471,7 +485,7 @@ func (l *loader) checkCapture(s *setFile, c Capture, bad func(error, string) err
 		seen[sw] = true
 	}
 	for _, k := range slices.Sorted(maps.Keys(c.Levels)) {
-		if !l.joinedBy(s.controller, k) || !slices.Contains(t.Controllers[k].Levels, c.Levels[k]) {
+		if !p.joinedBy(controller, k) || !slices.Contains(t.Controllers[k].Levels, c.Levels[k]) {
 			return bad(ErrReference, "a capture level of a controller it does not join, or of a level it lacks")
 		}
 	}
@@ -484,9 +498,12 @@ func sameCapture(a, b Capture) bool {
 		slices.Equal(slices.Sorted(slices.Values(a.On)), slices.Sorted(slices.Values(b.On)))
 }
 
-// sameConditions says whether a and b show the same conditions: levels, host power, states as a set, and unit.
-func sameConditions(a, b Capture) bool {
-	return maps.Equal(a.Levels, b.Levels) && a.HostPower == b.HostPower && a.Unit == b.Unit &&
+// SameConditions says whether a and b show the same conditions, which no two captures of a set may: levels, host power,
+// states as a set, and unit. A machine and a sanitized capture never do: a machine made of a capture is listed beside it,
+// for scenarios to start while compare holds the tree to the capture.
+func SameConditions(a, b Capture) bool {
+	return (a.Machine == "") == (b.Machine == "") && maps.Equal(a.Levels, b.Levels) && a.HostPower == b.HostPower &&
+		a.Unit == b.Unit &&
 		slices.Equal(slices.Sorted(slices.Values(a.States)), slices.Sorted(slices.Values(b.States)))
 }
 

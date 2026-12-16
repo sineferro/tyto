@@ -20,6 +20,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/roost"
@@ -32,6 +33,7 @@ var Flags = []config.Flag{
 		"own capture is served"},
 	{Name: "family", Help: "the capture's controller family; the one the capture records, by default; only with --replay"},
 	{Name: "roost", Env: "TYTO_ROOST", Help: "the roost whose families load beside tyto's own"},
+	RevisionFlag,
 	{Name: "addr", Default: ":8443", Help: "the Redfish listener's host:port"},
 	{Name: "admin-addr", Default: "127.0.0.1:9443", Help: "the operator listener's host:port, or unix:<path>"},
 	{Name: "admin-token", Env: "TYTO_ADMIN_TOKEN", Secret: true},
@@ -40,6 +42,9 @@ var Flags = []config.Flag{
 	{Name: "count", Default: "1", Type: "count", Help: "the number of nodes to serve, from 1 to 64"},
 	{Name: "deployment-id", Help: "the deployment the nodes' identities are drawn for; with --count above 1, " +
 		"or set, each node serves its own"},
+	{Name: "test-ca", Default: "false", Type: "bool", Bare: "true", Help: "attest with a test CA whose root is drawn " +
+		"from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed " +
+		"under it; the operator API gives its root"},
 	{Name: "inventory", Help: "the file to write each node's record to"},
 	{Name: "replay-writes", Default: "refuse", Help: "what a write does: refuse, as the family refuses it, or pin, " +
 		"stored as an operator pin"},
@@ -51,6 +56,19 @@ var Flags = []config.Flag{
 	{Name: "seed", Help: "the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and " +
 		"tokens, the draws of protocol faults and of desync; drawn afresh for each node where not given; status reports it"},
 	{Name: "config", Where: config.Alone, Help: "YAML file of flag values"},
+}
+
+// RevisionFlag is the opaque label of a roost's revision, which status and roost check show beside its digest.
+var RevisionFlag = config.Flag{Name: "roost-revision", Env: "TYTO_ROOST_REVISION", Help: "an opaque label of the " +
+	"roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty"}
+
+// Revision is the revision label the settings eff give, none where they give the empty one.
+func Revision(eff config.Effective) (string, error) {
+	v := eff[RevisionFlag.Name].Val
+	if !roost.ValidRevision(v) {
+		return "", exit.Usagef("--roost-revision is at most 128 bytes of printable ASCII, with no space")
+	}
+	return v, nil
 }
 
 // Env is what tyto serve takes from its process: its output, which names each node's addresses; its log; and the
@@ -99,6 +117,11 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	}
 	if err != nil {
 		return refusedNode(err)
+	}
+	if r != nil {
+		if cfg.RoostDigest, err = r.Digest(); err != nil {
+			return roostRefused(err)
+		}
 	}
 	cfg.Log = &locked{w: env.Stderr}
 	cfg.Level = admission.LevelOf(r, req)
@@ -170,6 +193,8 @@ func refusedNode(err error) error {
 		return exit.Usagef("--count runs a node's ports past 65535")
 	case errors.Is(err, node.ErrAddr):
 		return exit.Usagef("--addr and --admin-addr must each name an address")
+	case errors.Is(err, node.ErrTestCA):
+		return exit.Usagef("--test-ca serves a platform that attests its parts: this one attests none")
 	case errors.Is(err, node.ErrConfig):
 		return exit.Usagef("the node is missing a setting")
 	}
@@ -240,6 +265,12 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 		return fail(exit.Usagef("--replay-writes is refuse or pin"))
 	}
 	cfg = node.Config{RedfishAddr: eff["addr"].Val, AdminAddr: eff["admin-addr"].Val, AdminToken: eff["admin-token"].Val}
+	if cfg.RoostRevision, err = Revision(eff); err != nil {
+		return fail(err)
+	}
+	if cfg.RoostRevision != "" && eff["roost"].Val == "" {
+		return fail(exit.Usagef("--roost-revision labels the roost: name it with --roost"))
+	}
 	if v := eff["seed"]; v.From != "" {
 		if cfg.Seed, err = hex.DecodeString(v.Val); err != nil || len(cfg.Seed) == 0 || len(cfg.Seed) > maxSeed {
 			return fail(exit.Usagef("--seed is from 1 to 64 bytes, written in hex"))
@@ -254,6 +285,13 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 		return fail(exit.Usagef("--deployment-id is empty: name the deployment"))
 	}
 	many.Deployment, many.Deployed, many.inventory = d.Val, d.From != "", eff["inventory"].Val
+	if on, perr := strconv.ParseBool(eff["test-ca"].Val); perr != nil {
+		return fail(exit.Usagef("--test-ca is true or false"))
+	} else if on {
+		if cfg.TestCA, err = testca.New(d.Val); err != nil {
+			return fail(exit.Usagef("--test-ca draws its root from --deployment-id: name the deployment"))
+		}
+	}
 	if f := eff["inventory"]; f.From != "" && f.Val == "" {
 		return fail(exit.Usagef("--inventory is empty: name the file to write"))
 	}

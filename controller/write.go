@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -65,6 +66,12 @@ type Behaviour interface {
 	Action(path string, props []Property, snap machine.Instant) Acted
 }
 
+// FormActor is a Behaviour that states forms that are neither a POST of an action nor a PATCH of a resource.
+type FormActor interface {
+	// Form carries out the form of method at path with the parameters props; Unjudged for one it does not state.
+	Form(method, path string, props []Property, snap machine.Instant) Acted
+}
+
 // Verdict is a family's judgement of a value or an action.
 type Verdict int
 
@@ -84,12 +91,18 @@ const (
 )
 
 // Acted is what a family makes of an action: its verdict, the parameter a refusal names, the machine act an
-// accepted one carries out, nil for none, and the values it keeps in the configuration store.
+// accepted one carries out, nil for none, the values it keeps in the configuration store, and the body an accepted
+// one answers with where the action's schema gives it a result, nil for the family's done form.
 type Acted struct {
 	Verdict  Verdict
 	Property string
 	Act      machine.Act
 	Keep     []Kept
+	Body     []byte
+	// Serve is the certificate and key the controller's service presents from then on; nil changes nothing.
+	Serve *Served
+	// Secret marks the property a refusal names as one whose value it must not quote.
+	Secret bool
 }
 
 // Writes are what a controller judges writes by, and where it lands the ones it accepts.
@@ -102,11 +115,17 @@ type Writes struct {
 	Forms      profile.Writes      // the family's answers
 	// Update is what takes a firmware image pushed to the update service; nil refuses every upload as unsupported.
 	Update *Update
+	// Certificate is the place that reads back the certificate the service presents, which a snapshot keeps with its
+	// key; zero for none.
+	Certificate Place
 	// Manager is the controller's own manager resource, whose reset action restarts it; "" for none.
 	Manager string
 	// KeepSessions leaves an account's sessions in place when its password changes; without it a change ends them,
 	// as deleting the account does.
 	KeepSessions bool
+	// Logs are the logs the controller grows, and Events the event service that sends what they append; nil for none.
+	Logs   []EventLog
+	Events *Events
 }
 
 // ErrWrites is a write path missing a form a write the controller answers needs.
@@ -158,9 +177,15 @@ func (s *Sim) Storable() int {
 	if s.w == nil {
 		return 0
 	}
+	places := slices.Collect(maps.Keys(s.w.Properties))
+	for pl := range ranges {
+		if _, ok := s.w.Properties[pl]; !ok {
+			places = append(places, pl)
+		}
+	}
 	n := 0
-	for _, r := range s.w.Properties {
-		if (r.Class == WriteStored || r.Class == WriteActed) && !r.ReadOnly {
+	for _, pl := range places {
+		if r := s.rule(pl, s.setting(pl)); (r.Class == WriteStored || r.Class == WriteActed) && !r.ReadOnly {
 			n++
 		}
 	}
@@ -195,11 +220,31 @@ func written(w *Write) []Property {
 	}
 	var out []Property
 	for _, p := range w.Props {
-		if !strings.Contains(p.Pointer, "@odata.") && !strings.Contains(p.Pointer, "@Redfish.") {
+		if !annotated(p.Pointer) {
 			out = append(out, p)
 		}
 	}
 	return out
+}
+
+// parameters are the parameters of an action request: its properties, a parameter that links a resource among them
+// by the @odata.id it names, and no other annotation.
+func parameters(w *Write) []Property {
+	if w == nil {
+		return nil
+	}
+	var out []Property
+	for _, p := range w.Props {
+		link, isLink := strings.CutSuffix(p.Pointer, "/@odata.id")
+		if !annotated(p.Pointer) || isLink && link != "" && !annotated(link) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func annotated(pointer string) bool {
+	return strings.Contains(pointer, "@odata.") || strings.Contains(pointer, "@Redfish.")
 }
 
 // identifyOnly says whether r is a PATCH of the identify indicator alone, of a resource of the controller's own.
@@ -263,6 +308,12 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 	now := snap.Now()
 	f := s.w.Forms
 	sys, isReset := s.resetTarget(r)
+	if a, ok := s.subscriptions(r, now); ok {
+		return a, true
+	}
+	if a, ok := s.stated(r, snap); ok {
+		return a, true
+	}
 	switch {
 	case r.Method == http.MethodPost && s.upload(r.Path):
 		s.record(r.Method, r.Path, "")
@@ -274,6 +325,9 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 	case r.Method == http.MethodPost && s.acts(r.Path):
 		if !s.advertised(r.Path) {
 			return s.reply(f.Unsupported.V, now, "", action(r.Path)), true
+		}
+		if a, cleared := s.clearsLog(r, now); cleared {
+			return a, true
 		}
 		if a, acted := s.act(r, snap); acted {
 			return a, true
@@ -298,7 +352,7 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 	if !ok {
 		return Answer{}, false
 	}
-	if !allows(res.Header, r.Method) {
+	if !Allows(res.Header, r.Method) {
 		a := s.refused(r.Method, res)
 		a.Header = Dated(a.Header, now)
 		return a, true
@@ -311,11 +365,14 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 	if !wellFormed(props) {
 		return s.reply(f.Malformed.V, now, ""), true
 	}
+	held := holds(res.Body, props)
 	rules := make([]WriteRule, len(props))
+	settings := make([]bool, len(props))
 	var unclassified []string
 	schema := schemaOf(res.Body)
 	for i, p := range props {
-		rules[i] = s.w.Properties[Place{target, p.Pointer}]
+		settings[i] = s.settingAt(Place{target, p.Pointer}, held[i].isValue)
+		rules[i] = s.rule(Place{target, p.Pointer}, settings[i])
 		rules[i].ReadOnly = rules[i].ReadOnly || schemaReadOnly(schema, p.Pointer)
 		if (rules[i].Class == WriteEffect || rules[i].Class == WriteActed) && !rules[i].ReadOnly {
 			unclassified = append(unclassified, name(p))
@@ -330,7 +387,11 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 			return refuse(f.NotWritable.V, name(p), name(p)), true
 		}
 	}
-	held := holds(res.Body, props)
+	// A resource holding state only an action sets, such as a certificate, may be sent what that action takes, a
+	// private key among it: no refusal of a write to it quotes a value.
+	secret := slices.ContainsFunc(slices.Collect(maps.Keys(s.w.Properties)), func(pl Place) bool {
+		return pl.Path == target && s.w.Properties[pl].Class == WriteActed
+	})
 	for i, p := range props {
 		v := Unjudged
 		if s.w.Behaviour != nil && rules[i].Class == WriteBound {
@@ -338,11 +399,22 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 		}
 		bad := s.verdict(v)
 		if v == Unjudged {
-			bad = s.refusal(p, held[i])
+			bad = s.weighed(Place{target, p.Pointer}, p, held[i], settings[i])
+		}
+		arg := argOf(p.Value)
+		if settings[i] || secret {
+			arg = ""
 		}
 		if bad != nil {
-			return refuse(*bad, name(p), argOf(p.Value), name(p)), true
+			return refuse(*bad, name(p), arg, name(p)), true
 		}
+	}
+	set := make([]Kept, len(props))
+	for i, p := range props {
+		set[i] = Kept{Place: Place{target, p.Pointer}, Value: p.Value}
+	}
+	if bad := s.clash(set, lookup(s.storeNow())); bad != "" {
+		return refuse(f.NotInList.V, bad, "", bad), true
 	}
 	if len(unclassified) > 0 {
 		return refuse(f.NotWritable.V, unclassified[0], unclassified[0]), true
@@ -364,8 +436,7 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 		if act == nil {
 			return s.reply(f.Machine.V, now, ""), true
 		}
-		cmd := machine.Command{From: machine.Source{Kind: machine.Controller, ID: s.id}, Act: act}
-		if res := s.m.Do(cmd); res.Outcome != machine.Applied {
+		if !s.actOn(act) {
 			return s.reply(f.Machine.V, now, ""), true
 		}
 	}
@@ -405,7 +476,7 @@ func (s *Sim) actBy(fam Behaviour, r *Request, snap machine.Instant) (Answer, bo
 		return Answer{}, false
 	}
 	now := snap.Now()
-	props := written(r.Write)
+	props := parameters(r.Write)
 	if r.Write == nil && len(bytes.TrimSpace(r.Body)) > 0 || len(props) > 0 && !wellFormed(props) {
 		return s.reply(s.w.Forms.Malformed.V, now, ""), true
 	}
@@ -413,24 +484,51 @@ func (s *Sim) actBy(fam Behaviour, r *Request, snap machine.Instant) (Answer, bo
 	if acted.Verdict == Unjudged {
 		return Answer{}, false
 	}
+	return s.carryOut(acted, props, now), true
+}
+
+// stated carries out a form the family's code states that is neither a POST of an action nor a PATCH of a resource, and
+// says whether the code took it; one it does not state, or with a body it cannot read, is left as where none is stated.
+func (s *Sim) stated(r *Request, snap machine.Instant) (Answer, bool) {
+	fa, ok := s.w.Behaviour.(FormActor)
+	action := strings.Contains(r.Path, "/Actions/")
+	props := written(r.Write)
+	if !ok || (r.Method != http.MethodPatch || !action) && (r.Method != http.MethodPost || action) || !wellFormed(props) {
+		return Answer{}, false
+	}
+	// An action its owner does not list is not found by either method.
+	if action && s.acts(r.Path) && !s.advertised(r.Path) {
+		return Answer{}, false
+	}
+	acted := fa.Form(r.Method, r.Path, props, snap)
+	if acted.Verdict == Unjudged {
+		return Answer{}, false
+	}
+	return s.carryOut(acted, props, snap.Now()), true
+}
+
+// carryOut is the answer to a write the family's code judged as acted, with props: its refusal, or its act carried out
+// and its values kept.
+func (s *Sim) carryOut(acted Acted, props []Property, now time.Time) Answer {
 	if bad := s.verdict(acted.Verdict); bad != nil {
 		if acted.Property == "" {
-			return s.reply(*bad, now, ""), true
+			return s.reply(*bad, now, "")
 		}
 		arg := ""
-		if i := slices.IndexFunc(props, func(p Property) bool { return p.Pointer == "/"+acted.Property }); i >= 0 {
+		if i := slices.IndexFunc(props, func(p Property) bool { return p.Pointer == "/"+acted.Property }); i >= 0 &&
+			!acted.Secret {
 			arg = argOf(props[i].Value)
 		}
-		return s.reply(*bad, now, acted.Property, arg, acted.Property), true
+		return s.reply(*bad, now, acted.Property, arg, acted.Property)
 	}
-	if acted.Act != nil {
-		cmd := machine.Command{From: machine.Source{Kind: machine.Controller, ID: s.id}, Act: acted.Act}
-		if res := s.m.Do(cmd); res.Outcome != machine.Applied {
-			return s.reply(s.w.Forms.Machine.V, now, ""), true
-		}
+	if acted.Act != nil && !s.actOn(acted.Act) {
+		return s.reply(s.w.Forms.Machine.V, now, "")
 	}
-	s.keep(acted.Keep)
-	return s.reply(s.w.Forms.Done.V, now, ""), true
+	s.land(acted.Keep, acted.Serve)
+	if acted.Body != nil {
+		return Answer{Status: http.StatusOK, Header: Dated(typed(s.src.Head(), profile.Redfish), now), Body: acted.Body}
+	}
+	return s.reply(s.w.Forms.Done.V, now, "")
 }
 
 func wellFormed(props []Property) bool {
@@ -539,7 +637,8 @@ func kind(v json.RawMessage) byte {
 	}
 }
 
-func allows(h []wire.Header, method string) bool {
+// Allows says whether the Allow of the headers h lists method; headers with no Allow list none.
+func Allows(h []wire.Header, method string) bool {
 	for _, x := range h {
 		if strings.EqualFold(x.Name, "Allow") {
 			for m := range strings.SplitSeq(x.Value, ",") {
@@ -594,12 +693,15 @@ func (s *Sim) upload(path string) bool {
 	return path != "" && (path == s.up.push || path == s.up.form || path == s.up.simple)
 }
 
+// updateService is where a capture holds the update service.
+const updateService = "/redfish/v1/UpdateService"
+
 // uploadURIs are the upload targets the update service names: its push URI, its multipart push URI and its SimpleUpdate
 // action.
 type uploadURIs struct{ push, form, simple string }
 
 func uploadsOf(src Recorded) uploadURIs {
-	res, ok := src.Captured("/redfish/v1/UpdateService")
+	res, ok := src.Captured(updateService)
 	var u struct {
 		Push    string `json:"HttpPushUri"`
 		Multi   string `json:"MultipartHttpPushUri"`

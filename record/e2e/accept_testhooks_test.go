@@ -5,6 +5,8 @@
 package e2e_test
 
 import (
+	"bufio"
+	"crypto/tls"
 	"errors"
 	"net"
 	"os"
@@ -104,4 +106,36 @@ func TestAccept(t *testing.T) {
 			t.Errorf("the run ended %d (%v), want 5", e.code, e.err)
 		}
 	})
+}
+
+func TestTurnedAway(t *testing.T) {
+	t.Run("a connection past the cap is closed and refused its handshake, however long the run takes to turn it away",
+		func(t *testing.T) {
+			defer limitConns(t, 2)()
+			r := newRig(t, script(), nil)
+			dialled := make(chan struct{})
+			var taken atomic.Int64
+			hooks.OnRecordTakeOn(func() {
+				if taken.Add(1) > 2 {
+					<-dialled
+				}
+			})
+			t.Cleanup(func() { hooks.OnRecordTakeOn(nil) })
+			for range 2 {
+				frameOne(t, bufio.NewReader(r.sent(keptGet("/redfish/v1/", r.run.Addr()))), "GET")
+			}
+			c, err := tls.DialWithDialer(&net.Dialer{Timeout: failsafe}, "tcp", r.run.Addr(), r.clientTLS())
+			close(dialled)
+			var timeout net.Error
+			switch {
+			case err == nil:
+				r.track(c)
+				t.Error("a connection past the cap finished its handshake")
+			case errors.As(err, &timeout) && timeout.Timeout():
+				t.Errorf("a connection past the cap was left open: %v", err)
+			}
+			if tr := r.finish(); len(tr.Lines) != 2 {
+				t.Errorf("%d lines, want the two served", len(tr.Lines))
+			}
+		})
 }

@@ -35,22 +35,22 @@ func filesTotal(t *testing.T, dir string) int64 {
 	return n
 }
 
-// openBytes opens dir under a budget of most bytes and no other bound, as an importer does a directory.
-func openBytes(dir string, most int64) (*capdir.Dir, error) {
+// openBytes opens dir under a budget of most bytes and no other bound, as an importer does a directory. The root it
+// reads through is closed as the test ends, as an importer's is when it is done.
+func openBytes(t *testing.T, dir string, most int64) (*capdir.Dir, error) {
+	t.Helper()
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
-	d, err := capdir.OpenRoot(root, capdir.Bounds{Bytes: most})
-	if err != nil {
-		root.Close()
-	}
-	return d, err
+	t.Cleanup(func() { root.Close() })
+	return capdir.OpenRoot(root, capdir.Bounds{Bytes: most})
 }
 
 // readAll opens dir bounded to most bytes and reads every file and body, as an import does.
-func readAll(dir string, most int64) error {
-	d, err := openBytes(dir, most)
+func readAll(t *testing.T, dir string, most int64) error {
+	t.Helper()
+	d, err := openBytes(t, dir, most)
 	if err != nil {
 		return err
 	}
@@ -72,17 +72,17 @@ func TestOpenRootBudget(t *testing.T) {
 	dir := writeSample(t)
 	total := filesTotal(t, dir)
 	t.Run("a budget of the files' total reads them all", func(t *testing.T) {
-		if err := readAll(dir, total); err != nil {
+		if err := readAll(t, dir, total); err != nil {
 			t.Errorf("at %d bytes: %v", total, err)
 		}
 	})
 	t.Run("a budget one short refuses with ErrLimit", func(t *testing.T) {
-		if err := readAll(dir, total-1); !errors.Is(err, capdir.ErrLimit) {
+		if err := readAll(t, dir, total-1); !errors.Is(err, capdir.ErrLimit) {
 			t.Errorf("at %d bytes: %v, want ErrLimit", total-1, err)
 		}
 	})
 	t.Run("a budget of nothing refuses before the first file is read", func(t *testing.T) {
-		if _, err := openBytes(dir, 0); !errors.Is(err, capdir.ErrLimit) {
+		if _, err := openBytes(t, dir, 0); !errors.Is(err, capdir.ErrLimit) {
 			t.Errorf("at 0 bytes: %v, want ErrLimit", err)
 		}
 	})
@@ -91,7 +91,7 @@ func TestOpenRootBudget(t *testing.T) {
 		if err := os.Truncate(filepath.Join(grown, "links.jsonl"), 1<<28); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := openBytes(grown, 1<<20); !errors.Is(err, capdir.ErrLimit) {
+		if _, err := openBytes(t, grown, 1<<20); !errors.Is(err, capdir.ErrLimit) {
 			t.Errorf("a links.jsonl of 256 MiB under 1 MiB: %v, want ErrLimit", err)
 		}
 	})
@@ -302,7 +302,7 @@ func TestOpenRootStreams(t *testing.T) {
 func TestEachLinkCharged(t *testing.T) {
 	for _, grown := range []bool{false, true} {
 		dir := writeSample(t)
-		d, err := openBytes(dir, 1<<30)
+		d, err := openBytes(t, dir, 1<<30)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -396,7 +396,7 @@ func TestBodyChargedOnce(t *testing.T) {
 	dir := writeSample(t)
 	total := filesTotal(t, dir)
 	twice := func(most int64) error {
-		d, err := openBytes(dir, most)
+		d, err := openBytes(t, dir, most)
 		if err != nil {
 			return err
 		}
@@ -458,10 +458,10 @@ func TestBodyNamedAgain(t *testing.T) {
 	}
 	extra := int64(named["body"].(map[string]any)["len"].(float64))
 	total := filesTotal(t, dir)
-	if err := readAll(dir, total); !errors.Is(err, capdir.ErrLimit) {
+	if err := readAll(t, dir, total); !errors.Is(err, capdir.ErrLimit) {
 		t.Errorf("at the files' total: %v, want ErrLimit for the body named twice", err)
 	}
-	if err := readAll(dir, total+extra); err != nil {
+	if err := readAll(t, dir, total+extra); err != nil {
 		t.Errorf("at the total with the body counted twice: %v", err)
 	}
 }

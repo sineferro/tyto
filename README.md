@@ -38,7 +38,7 @@ Testing a specific tool: [record a client](docs/guides/record.md) to see what it
 
 ## Where it is going
 
-[ROADMAP.md](ROADMAP.md): a complete management controller, then IPMI, then a host behind the controller.
+[ROADMAP.md](ROADMAP.md): IPMI, then a host behind the controller.
 
 ## Read
 

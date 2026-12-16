@@ -26,12 +26,14 @@ func TestRoost(t *testing.T) {
 		code = Main(args, &out, &errs)
 		return code, out.String(), errs.String()
 	}
-	t.Run("roost init then roost check, of the directory named or the working one, exit 0 in silence", func(t *testing.T) {
+	t.Run("init then check, of the directory named or the working one, exit 0 with the digest alone", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "r")
-		for _, args := range [][]string{{"roost", "init", dir}, {"roost", "check", dir}} {
-			if code, stdout, stderr := ran(args...); code != 0 || stdout != "" || stderr != "" {
-				t.Errorf("%q: exit %d, stdout %q, stderr %q; want 0 and nothing", args, code, stdout, stderr)
-			}
+		if code, stdout, stderr := ran("roost", "init", dir); code != 0 || stdout != "" || stderr != "" {
+			t.Errorf("roost init: exit %d, stdout %q, stderr %q; want 0 and nothing", code, stdout, stderr)
+		}
+		code, stdout, stderr := ran("roost", "check", dir)
+		if code != 0 || stdout != provenance(t, dir, "") || stderr != "" {
+			t.Errorf("roost check: exit %d, stdout %q, stderr %q; want 0 and the digest alone", code, stdout, stderr)
 		}
 		t.Chdir(dir)
 		if code, _, stderr := ran("roost", "check"); code != 0 {
@@ -122,9 +124,10 @@ func TestRoostCheckScenarios(t *testing.T) {
 		}
 		return ran("roost", "check", dir)
 	}
-	t.Run("a roost whose scenario is valid checks, exit 0 in silence", func(t *testing.T) {
-		if code, stdout, stderr := check(t, head+step); code != 0 || stdout != "" || stderr != "" {
-			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and nothing", code, stdout, stderr)
+	t.Run("a roost whose scenario is valid checks, exit 0 with the digest alone", func(t *testing.T) {
+		code, stdout, stderr := check(t, head+step)
+		if rest, named := afterDigest(stdout); code != 0 || !named || rest != "" || stderr != "" {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and the digest alone", code, stdout, stderr)
 		}
 	})
 	for _, c := range []struct{ name, body, want string }{
@@ -174,8 +177,8 @@ func TestRoostCheckTools(t *testing.T) {
 	}
 	t.Run("a roost of a tool and a scenario that runs it checks, and runs no build", func(t *testing.T) {
 		code, stdout, stderr := check(t, map[string]string{"tools/t.yaml": tool, "scenarios/s.yaml": scenario})
-		if code != 0 || stdout != "" || stderr != "" {
-			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and nothing", code, stdout, stderr)
+		if rest, named := afterDigest(stdout); code != 0 || !named || rest != "" || stderr != "" {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and the digest alone", code, stdout, stderr)
 		}
 	})
 	for _, c := range []struct {
@@ -210,22 +213,24 @@ func TestRoostCheckModels(t *testing.T) {
 		code = Main([]string{"roost", "check", dir}, &out, &errs)
 		return code, out.String(), errs.String()
 	}
-	t.Run("tyto's own roost checks, exit 0 in silence", func(t *testing.T) {
-		if code, stdout, stderr := ran(machines.Own(t)); code != 0 || stdout != "" || stderr != "" {
-			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and nothing", code, stdout, stderr)
+	t.Run("tyto's own roost checks, exit 0 with the digest alone", func(t *testing.T) {
+		code, stdout, stderr := ran(machines.Own(t))
+		if rest, named := afterDigest(stdout); code != 0 || !named || rest != "" || stderr != "" {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and the digest alone", code, stdout, stderr)
 		}
 	})
 	t.Run("a rule file holding a rule base also gives is a notice on stdout, exit 0", func(t *testing.T) {
 		const want = "sanitizer/acme.yaml holds a rule that base also gives\n"
 		file := "apiVersion: tyto/v1\nkind: SanitizerRules\nrevision: 1\n" +
 			"properties:\n  - {property: SerialNumber, action: replace, class: name}\n"
-		if code, stdout, stderr := ran(machines.Crafted(t, machines.Write("sanitizer/acme.yaml", file))); code != 0 ||
-			stdout != want || stderr != "" {
+		code, stdout, stderr := ran(machines.Crafted(t, machines.Write("sanitizer/acme.yaml", file)))
+		if rest, named := afterDigest(stdout); code != 0 || !named || rest != want || stderr != "" {
 			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and %q", code, stdout, stderr, want)
 		}
 	})
-	t.Run("a machine its platform tree cannot model is refused, exit 4, naming the machine", func(t *testing.T) {
-		const want = "tyto roost check: machines/stage.yaml is refused: the platform cannot model the capture\n"
+	t.Run("a machine its platform tree cannot model is refused, exit 4, naming the machine and the step", func(t *testing.T) {
+		const want = "tyto roost check: machines/stage.yaml is refused: the platform cannot model the capture: " +
+			"a set's capabilities do not build over the capture\n"
 		dir := machines.Crafted(t, machines.Replace("platforms/stage/hardware.yaml", "regions: [power, boot-progress]",
 			"regions: [power]"))
 		if code, stdout, stderr := ran(dir); code != 4 || stdout != "" || stderr != want {

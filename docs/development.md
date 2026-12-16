@@ -12,14 +12,16 @@ page explains what the pieces are.
   files under `testing/gates/` list them: a package line for each suite of Go cases, with the packages they run in, and
   a case line, `NAME T-X-001: scenario [scenario...]`, for each case the scenarios carry. An id has one carrier.
   `make gate GATES=testing/gates/<file>.txt` runs the tests once, and the scenarios the case lines name on the test
-  roost, and fails unless every listed case ran, once, and passed. CI's unit workflow judges `tools.txt`,
-  `replay.txt`, `model.txt`, `telemetry.txt` and `proxy.txt` with one `make gate FROM=<file>`, which takes the Go cases
-  from the tagged pass `make test COUNT=1 JSONDIR=<dir>` already made (`<dir>/test-hooks.json`) instead of running the
-  tests again, and still runs the scenarios; it needs `python3` and the network for the scenarios that run a client
-  tool. `make gate ROOST=<dir> GATES=<file>` runs only the case lines, on that roost's scenarios of those names: a
-  case it lacks scenarios for is pending, the Go cases are not run, and only a failure fails. After editing a gates
-  file, run `go test ./internal/dev/gatecheck`, which pins what the files say, among them that every scenario of the
-  test roost is named by a case line.
+  roost, and fails unless every listed case ran, once, and passed. A failed case is listed with the errors its tests
+  reported, and a run that failed anything else lists every test and package it failed (`gatecheck -failed`): a test
+  with its errors, a package with its build's output, its first panic, or the last of its own output. CI's unit
+  workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt` and `proxy.txt` with one
+  `make gate FROM=<file>`, which takes the Go cases from the tagged pass `make test COUNT=1 JSONDIR=<dir>` already made
+  (`<dir>/test-hooks.json`) instead of running the tests again, and still runs the scenarios; it needs `python3` and
+  the network for the scenarios that run a client tool. `make gate ROOST=<dir> GATES=<file>` runs only the case lines,
+  on that roost's scenarios of those names: a case it lacks scenarios for is pending, the Go cases are not run, and
+  only a failure fails. After editing a gates file, run `go test ./internal/dev/gatecheck`, which pins what the files
+  say, among them that every scenario of the test roost is named by a case line.
 - **The test roost**, `testing/roost/`, is a small roost of artificial machines, families and scenarios. Behaviour is
   proved on it, never on a real product: a new capability needs a machine here that switches it on.
 - **The stub BMC**, `testing/stubbmc`, is a scripted HTTPS server that answers from a DMTF mockup and from rules, and
@@ -77,29 +79,30 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   that its long build of a pinned client starts early. `make times` rewrites the times from a full run here;
   `make times FROM=<file>` takes them from a run already made, such as `test-hooks.json` from a CI unit run's
   `test-timings` artifact, which weighs the jobs as CI's runner runs them. `JSONDIR=<dir>` keeps a test or race run's
-  events, as `go test -json`, in that directory; CI keeps them as each job's timings artifact. `PART=k/N` runs one of
-  N balanced parts of the whole, so N jobs together run everything once.
+  events, as `go test -json`, in that directory; CI keeps them as each job's timings artifact, except on a pull
+  request. `PART=k/N` runs one of N balanced parts of the whole, so N jobs together run everything once.
 - CI runs the quick checks (`.github/workflows/check.yml`: one job lints with and without the tag and checks SPDX
   headers, a second runs the simulator's short tests beside it) on every push and pull request. The slow runs go on
-  every push to `main`, and are dispatched by hand on a branch before it merges: the full tests and the gates
-  (`unit.yml`, one `make test COUNT=1`, then `make gate FROM=` over every CI gates file, judged from that run), the race
-  run (`race.yml`, `make race PART=1/2` and `2/2`) and the build (`build.yml`). The build runs one job per target, in
+  every push to `main` and every pull request, and may be dispatched by hand: the full tests and the gates (`unit.yml`,
+  one `make test COUNT=1`, then `make gate FROM=` over every CI gates file, judged from that run), the race run
+  (`race.yml`, `make race PART=1/2` and `2/2`) and the build (`build.yml`). The build runs one job per target, in
   parallel: Linux and macOS on amd64 and arm64, and FreeBSD, NetBSD and OpenBSD on amd64. Each builds the release binary
   for its target (no tags, `CGO_ENABLED=0`, `-trimpath`), checks it with `scripts/check-release-binary.sh` (no test hook
   linked, only the modules `scripts/release-modules.txt` allows, and the version it will report), and keeps it as an
-  artifact for a week. The amd64 job of each system but Linux also runs `make cross CROSS_OS=<os> CROSSVET=testhooks`,
-  which builds every package in both tag sets and vets the tagged set; one architecture serves, since no file of tyto's
-  own is constrained by architecture. Linux needs no such job: the unit run builds every package's tests with the tag,
-  and lint type-checks and vets every package in both tag sets. Built from `main`, a binary carries no stamp and reports
-  its commit's hash, from Go's build information. The unit and race jobs print the CPUs they have, and keep Go's build
-  and module caches keyed on `go.sum` and the pinned client's `go.sum`, so that the client's build is kept too.
+  artifact for a week, except on a pull request. The amd64 job of each system but Linux also runs `make cross
+  CROSS_OS=<os> CROSSVET=testhooks`, which builds every package in both tag sets and vets the tagged set; one
+  architecture serves, since no file of tyto's own is constrained by architecture. Linux needs no such job: the unit run
+  builds every package's tests with the tag, and lint type-checks and vets every package in both tag sets. Built from
+  `main`, a binary carries no stamp and reports its commit's hash, from Go's build information. The unit and race jobs
+  print the CPUs they have, and keep Go's build and module caches keyed on `go.sum` and the pinned client's `go.sum`, so
+  that the client's build is kept too.
 - A release is published from the releases page. `release.yml` then re-runs no test, but refuses unless the tagged
   commit is on `main` and already passed all four, and unless the version stamp (`scripts/version.sh`) is the tag and
   its commit. It calls the build with that stamp, makes an SBOM for each binary, attests them, and attaches the seven
   binaries, `tyto-<os>-<arch>`, and their SBOMs to the release; if any step fails, the release goes back to a draft.
-- On a pull request, the `full-ci` label runs the slow three (`full.yml`), again on each push while the label is on; its
-  `full suite` job passes only when the label is on and all three passed, so branch protection requires that job and
-  `check`.
+- On a pull request, `full.yml` runs the slow three, again on each push to it; its `full suite` job passes only when all
+  three passed, so branch protection requires that job and `check`. A run a newer event supersedes ends cancelled, not
+  failed. It runs no lint or short tests: `check` ran those on the commit already.
 - `make cross` builds and vets every package, in both tag sets, for each unix tyto targets; `CROSS_OS=<os>` narrows
   it to one, and `CROSSVET=testhooks` vets the tagged set alone.
 

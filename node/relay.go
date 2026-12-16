@@ -4,6 +4,7 @@ package node
 
 import (
 	"context"
+	"net/http"
 	"sync"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform/profile"
+	surf "github.com/sineferro/tyto/view/life"
 )
 
 // relay is the exposing controller's way to a relayed controller: it relays the requests the controller owns, on the
@@ -36,6 +38,7 @@ type relay struct {
 	queries  profile.Queries
 	rebuild  func() (*controller.Sim, error) // nil for a relay that is not supervised
 	view     func(snap machine.Instant) machine.Instant
+	load     *surf.Surface // the load ladder the relayed controller climbs, nil for none
 
 	mu   sync.Mutex
 	rc   *controller.Sim
@@ -66,9 +69,23 @@ func (r *relay) NotReady() []byte { return r.notReady }
 func (r *relay) Queries() profile.Queries { return r.queries }
 
 // Relay relays req to the relayed controller, which answers through the BMC's not-ready form while it is down or
-// booting: one that answers nothing leaves the BMC answering, never dropping the connection itself.
+// booting: one that answers nothing leaves the BMC answering, never dropping the connection itself. A relayed controller
+// with a load ladder counts each request it is relayed, and answers through the BMC's not-ready form in any state its
+// load reached but slow, whose delay the node waited out before the BMC took the request.
 func (r *relay) Relay(ctx context.Context, req *controller.Request, snap machine.Instant) controller.Answer {
-	return r.guard(req.Path, snap, func(rc *controller.Sim) controller.Answer { return rc.Answer(ctx, req, r.viewOf(req, snap)) })
+	ask := func(rc *controller.Sim) controller.Answer { return rc.Answer(ctx, req, r.viewOf(req, snap)) }
+	if r.load == nil {
+		return r.guard(req.Path, snap, ask)
+	}
+	if st := r.load.Status(); st.State != surf.Up && st.State != surf.Slow {
+		r.load.Answered(true)
+		return r.bmc.Shut(req.Path, snap)
+	}
+	a := r.guard(req.Path, snap, ask)
+	if !a.Standin && !a.Unanswered {
+		r.load.Answered(a.Status != http.StatusNotFound)
+	}
+	return a
 }
 
 // viewOf is the view the relayed controller answers req on: as of a stale surface's copy where req reads from one, else
@@ -149,6 +166,7 @@ func (r *relay) crashed(rc *controller.Sim) {
 		// Halted before the panic is listed and under the lock revive takes, so a reset prompted by the listing revives
 		// after the halt and its boot's pause replaces it.
 		r.rep.Halt()
+		rc.Stop()
 	}
 	r.down = r.down || current
 	r.mu.Unlock()
@@ -162,9 +180,9 @@ func (r *relay) crashed(rc *controller.Sim) {
 }
 
 // revive brings a down relayed controller back as after its reset: composed again and booting, with the durable state
-// the old one held where it can be taken, its reports refreshing from the first due once it has booted. The writes the
-// old one listed as unmodelled stay listed.
-func (r *relay) revive() error {
+// the old one held where it can be taken, its reports refreshing from the first due once it has booted, following the
+// machine until ctx ends. The writes the old one listed as unmodelled stay listed.
+func (r *relay) revive(ctx context.Context) error {
 	rc, err := r.rebuild()
 	if err != nil {
 		return err
@@ -175,6 +193,7 @@ func (r *relay) revive() error {
 		}
 		r.n.carry(h.unmodelled, h.unlisted, h.dropped) // its log goes with it
 	}
+	rc.Follow(ctx)
 	r.mu.Lock()
 	r.rc, r.down = rc, false
 	r.mu.Unlock()

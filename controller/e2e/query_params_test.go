@@ -146,8 +146,8 @@ func TestQueryParameters(t *testing.T) {
 	})
 }
 
-// The order a query is answered in: a malformed parameter anywhere, an unknown one, the capture's answer to the whole
-// query, the combination rule, then each parameter's rule.
+// The order a query is answered in: the capture's answer to the whole query, a malformed parameter anywhere, an unknown
+// one, the combination rule, then each parameter's rule.
 func TestQueryPrecedence(t *testing.T) {
 	served, off := qServed(2), qOff()
 	t.Run("refusals in order", func(t *testing.T) {
@@ -176,6 +176,14 @@ func TestQueryPrecedence(t *testing.T) {
 		r := qsim(t, capture(), map[string]string{qCPUs + "?$expand=.&$select=Id": answer}, served)
 		asCapturedBody(t, r.get(qCPUs, "$expand=.&$select=Id"), answer)
 		refusedWith(t, r.get(qCPUs, "$expand=.&$select=Name"), served.Combination.V)
+	})
+	t.Run("the capture's answer to a query comes before the malformed and unknown refusals", func(t *testing.T) {
+		answer := `{"@odata.id":"` + qEntries + `","Id":"paged"}`
+		r := qsim(t, capture(), map[string]string{qEntries + "?$skiptoken=2": answer, qEntries + "?$top=x": answer}, served)
+		asCapturedBody(t, r.get(qEntries, "$skiptoken=2"), answer)
+		asCapturedBody(t, r.get(qEntries, "$top=x"), answer)
+		refusedWith(t, r.get(qEntries, "$skiptoken=3"), served.Unknown.V)
+		refusedWith(t, r.get(qEntries, "$top=y"), served.Malformed.V)
 	})
 	t.Run("a query changes nothing where the path or method takes none", func(t *testing.T) {
 		src := qheld(capture())
@@ -381,4 +389,27 @@ func TestQueriesUnread(t *testing.T) {
 			t.Errorf("a level answering queries with its page = %d %.100q, want 404 and the page", got.status, got.body)
 		}
 	})
+}
+
+// A body a query derives goes out with no ETag, and repeats none in itself where the family states that the body
+// repeats its tag; as captured where it does not.
+func TestDerivedBodyTag(t *testing.T) {
+	tagged := func(body string) string {
+		return strings.Replace(body, `{"@odata.id"`, `{"@odata.etag":"\"capturedtag01\"","@odata.id"`, 1)
+	}
+	bodies := capture()
+	bodies[qSys], bodies[qCPUs] = tagged(sysBody), tagged(cpusBody)
+	for _, q := range []struct{ path, query, holds string }{{qSys, "$select=Id", `"Id":"1"`}, {qCPUs, "$expand=.", `"Id":"1"`}} {
+		for _, c := range []struct {
+			rule profile.ETag
+			kept bool
+		}{{profile.ETag{Digits: 12, InBody: profile.AsHeader}, false}, {profile.ETag{Digits: 12}, true}} {
+			got := qsim(t, bodies, nil, qServed(2), controller.WithBinding(binding(c.rule))).get(q.path, q.query)
+			if got.status != 200 || got.tag() != "" || strings.Contains(got.body, "capturedtag01") != c.kept ||
+				!strings.Contains(got.body, q.holds) {
+				t.Errorf("%s %+v: %d %v %s; want no ETag, and the body's own kept: %v", q.query, c.rule, got.status, got.head,
+					got.body, c.kept)
+			}
+		}
+	}
 }

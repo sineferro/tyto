@@ -19,9 +19,10 @@ type item struct {
 	gap    *trace.Gap
 	role   string
 	stop   *trace.Stop
-	size   int64
-	place  bool // a line's place, counted against the queue
-	filled bool // a line's place has its line, or the gap it became
+	size   int64 // of a line's place, also the trace's bytes held for it, so bodies stored after it do not spend them
+	place  bool  // a line's place, counted against the queue
+	filled bool  // a line's place has its line, or what the debug log says of the line it lost
+	over   bool  // a line's place the trace's limit refused
 	t      float64
 	debug  *exchangeEvent // what the debug log says of a line's place that became a gap
 }
@@ -41,6 +42,7 @@ type queue struct {
 	closed  bool
 	given   bool  // the run gave up on the writer, which takes no more
 	over    bool  // the trace refused a line for its limits: no body is stored from then on
+	warned  bool  // the writer's alone: the run's log has said the trace is at its limits
 	holding *item // taken by the writer and not yet written
 	wake    chan struct{}
 	done    chan struct{}
@@ -82,7 +84,8 @@ const (
 
 // size bounds what a line takes written, from what it holds of a hostile peer's choosing, its lists and texts: a
 // byte is written as at most two, escaped, or as four thirds of one in base64, which also costs a text a few
-// bytes of its own, counted in its list entry's.
+// bytes of its own, counted in its list entry's. A byte of the label, which no peer chooses, may be written as six.
+// What it bounds the line by covers the gap and the role the writer may write before it, once its bytes are held.
 func size(l *trace.Line) int64 {
 	n := int64(0)
 	fields := func(hs []trace.Field) {
@@ -114,7 +117,7 @@ func size(l *trace.Line) int64 {
 		}
 	}
 	n += int64(len(l.RawPath) + len(l.RawQuery) + len(l.Path) + len(l.Method) + len(l.ReqHeaders.ContentType) +
-		len(l.RespHeaders.Location) + len(l.RespHeaders.RetryAfter))
+		len(l.RespHeaders.Location) + len(l.RespHeaders.RetryAfter) + 3*len(l.Label))
 	return 2*n + 2<<10
 }
 
@@ -146,10 +149,15 @@ func (q *queue) reserve(t float64, n int64, held bool) *item {
 	}
 	q.flushLost()
 	it := &item{t: t, place: true}
-	if q.bytes+n > maxQueueBytes {
+	switch {
+	case q.bytes+n > maxQueueBytes:
 		it.gap = &trace.Gap{Lost: 1, From: t, To: t}
 		q.s.lost()
-	} else {
+	case !q.s.w.Hold(n):
+		it.gap = &trace.Gap{Lost: 1, From: t, To: t}
+		it.over, q.over = true, true
+		q.s.lost()
+	default:
 		it.size = n
 		q.bytes += n
 	}
@@ -157,28 +165,27 @@ func (q *queue) reserve(t float64, n int64, held bool) *item {
 	return it
 }
 
-// fill puts a line in the place reserved for it, or, with the queue's bytes spent by what its bodies added,
-// turns the place into a gap.
+// fill puts a line in the place reserved for it, which was sized for it, or, where the place is a gap, keeps what the
+// debug log says of the line.
 func (q *queue) fill(it *item, l trace.Line) {
-	n := size(&l)
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	switch {
-	case it.gap != nil:
-	case q.bytes-it.size+n > maxQueueBytes:
-		q.bytes -= it.size
-		it.size = 0
-		it.gap = &trace.Gap{Lost: 1, From: l.T, To: l.T}
-		q.s.lost()
-	default:
-		q.bytes += n - it.size
-		it.line, it.size = &l, n
-	}
-	if it.line == nil {
+	if it.gap == nil {
+		it.line = &l
+	} else {
 		it.debug = debugOf(l)
 	}
 	it.filled = true
 	q.signal()
+}
+
+// warn says, the first time, that the trace refused a line for its limits. The writer alone calls it, so a log that
+// holds its write holds no client.
+func (q *queue) warn() {
+	if !q.warned {
+		q.warned = true
+		q.s.log.Warn("the trace is at its limits: the lines after it are lost")
+	}
 }
 
 // push queues a line whose place is not held.
@@ -267,6 +274,9 @@ func (q *queue) write(it *item) {
 	switch {
 	case it.gap != nil:
 		q.pending = mergeGap(q.pending, it.gap)
+		if it.over {
+			q.warn()
+		}
 		if it.debug != nil {
 			s.debugExchange(it.debug)
 		}
@@ -274,23 +284,25 @@ func (q *queue) write(it *item) {
 		l := *it.line
 		s.debugExchange(debugOf(l))
 		if q.full {
+			w.Unhold(it.size)
 			q.refused(l)
 			return
 		}
 		if q.pending != nil {
 			if err := w.Gap(*q.pending); err != nil {
+				w.Unhold(it.size)
 				q.pending = merge(q.pending, 1, l.T, l.T)
 				s.lost()
 				return
 			}
 			q.pending = nil
 		}
-		if err := w.Add(l); errors.Is(err, trace.ErrOver) {
+		if err := w.AddHeld(l, it.size); errors.Is(err, trace.ErrOver) {
 			q.full = true
 			q.mu.Lock()
 			q.over = true
 			q.mu.Unlock()
-			s.log.Warn("the trace is at its limits: the lines after it are lost")
+			q.warn()
 			q.refused(l)
 			return
 		} else if err != nil {
@@ -319,7 +331,13 @@ func (q *queue) write(it *item) {
 func (q *queue) refused(l trace.Line) {
 	q.pending = merge(q.pending, 1, l.T, l.T)
 	q.s.lost()
-	for _, b := range []*trace.Body{l.ReqBody, l.RespBody} {
+	q.drop(l.ReqBody, l.RespBody)
+}
+
+// drop removes the sidecars of bodies no line names. The writer's bytes they hold are not given back: it takes no
+// more once it refuses a line.
+func (q *queue) drop(bodies ...*trace.Body) {
+	for _, b := range bodies {
 		if b == nil {
 			continue
 		}

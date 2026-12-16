@@ -156,13 +156,15 @@ func (m *Core) build() bool {
 	}
 	for id := range hw.Computers {
 		for _, item := range []string{BootTarget, BootMode, BootNext, BootEnabled, BootEntries, BootConsumed,
-			BootConsumedNext} {
+			BootConsumedNext, BootIgnored, SettingsEmptied, ApplyFailed} {
 			pl.held[Region(id, item)] = struct{}{}
 		}
 	}
 	for id, h := range m.hosts {
-		if len(h.Post) > 0 {
-			pl.held[Faulted(id, FaultPostHang)] = struct{}{}
+		for _, f := range append(slices.Clone(HostFaults), FaultApplyFails) {
+			if len(h.Post) > 0 && (f != FaultNoBoot || h.NoBoot != "") {
+				pl.held[Faulted(id, f)] = struct{}{}
+			}
 		}
 		pl.held[Region(id, OSResponse)] = struct{}{}
 	}
@@ -252,10 +254,19 @@ func (m *Core) runs(id string, h Host) bool {
 	ch, ok := m.hw.Statechart[id]
 	if _, computer := m.hw.Computers[id]; !computer || !ok ||
 		!slices.Contains([]Response{OSHonours, OSIgnores, OSDelays}, h.OS) || h.Shutdown < 0 || h.Delay < 0 ||
-		len(h.Post) > 0 && !slices.Contains(ch.Regions, BootProgress) {
+		len(h.Post) > 0 && !slices.Contains(ch.Regions, BootProgress) ||
+		(h.SettingsPart != "" || h.SettingsFirmware != "") &&
+			!slices.Contains(m.hw.Components[h.SettingsPart].Firmware, h.SettingsFirmware) ||
+		len(h.Failures) > 0 && len(h.Post) == 0 || slices.ContainsFunc(h.Failures, func(id string) bool {
+		return !messageID.MatchString(id)
+	}) {
 		return false
 	}
 	if len(h.Post) == 0 && h.Complete != "" || len(h.Post) > 0 && h.Complete != h.Post[len(h.Post)-1].State {
+		return false
+	}
+	if h.NoBoot != "" && (len(h.Post) == 0 || h.NoBoot == BootNone || !savable(h.NoBoot) ||
+		slices.ContainsFunc(h.Post, func(s Step) bool { return s.State == h.NoBoot })) {
 		return false
 	}
 	for i, s := range h.Post {
@@ -331,17 +342,29 @@ func vocabulary(k Key, word string) bool {
 }
 
 // mailboxText says whether text is one the mailbox can hold at k: a computer's boot order a list of entries, none
-// empty, and its hang a state of its POST short of boot complete.
+// empty, its hang a state of its POST short of boot complete, a failed apply armed or shown one its host states, the
+// settings emptied by the part that holds them, and its other faults no text.
 func (m *Core) mailboxText(k Key, text string) bool {
 	for c, h := range m.hosts {
 		if k == Faulted(c, FaultPostHang) {
 			return text != h.Complete && slices.ContainsFunc(h.Post, func(s Step) bool { return s.State == text })
+		}
+		if k == Faulted(c, FaultApplyFails) || k == Region(c, ApplyFailed) {
+			return slices.Contains(h.Failures, text)
+		}
+		if k == Region(c, SettingsEmptied) {
+			return h.SettingsPart != "" && text == h.SettingsPart
+		}
+		if k.Owner() == c && k.Class() == FaultKey && slices.Contains(HostFaults, k.Name()) {
+			return text == ""
 		}
 	}
 	if _, computer := m.hw.Computers[k.Owner()]; !computer {
 		return true
 	}
 	switch {
+	case k.Class() == RegionKey && (k.Name() == ApplyFailed || k.Name() == SettingsEmptied):
+		return false
 	case k.Class() == RegionKey && k.Name() == BootEntries:
 		return stagedText(BootEntries, text)
 	case k.Class() == StagedKey:
@@ -541,7 +564,7 @@ func (m *Core) steady(vals map[Key]Value, ends map[string]string, sched []pendin
 		boot := vals[Region(id, BootProgress)].Text
 		hung, isHung := vals[Faulted(id, FaultPostHang)]
 		walking := len(h.Post) > 0 && !busy && vals[Region(id, PowerRegion)].Text == PowerOn && boot != h.Complete &&
-			(!isHung || hung.Text != boot)
+			(!isHung || hung.Text != boot) && (h.NoBoot == "" || boot != h.NoBoot)
 		if walking != seen[pending{Target: id, Event: evProgress}] {
 			return false
 		}

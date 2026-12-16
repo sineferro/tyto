@@ -17,10 +17,12 @@
 // A case carried by scenarios is judged from RESULTS, the -json lines of the scenario runner, alone: it passes when
 // every scenario passed on a machine and failed on none. A scenario that is n/a on every machine fails. RESULTS ends in
 // a line that counts the results before it, {"results":N}; a file without one, or whose count is not theirs, was cut
-// short and is refused. A case with a scenario RESULTS holds no line of is missing, in every run. A case with a scenario
-// the roost lacks, which RESULTS says in an absent line, is missing too, and one with a pending scenario is pending;
-// both fail the run. A Go subtest of such a case's ID is a problem of its own (a leftover) and never changes the case's
-// status.
+// short and is refused. The count line may name the roost the run was made on, "roost" its content digest and
+// "revision" its label beside it, and "captures" the roost's sanitized captures the run served; a run that names one is
+// reported first by a line "roost DIGEST [revision LABEL]", then a line "served NAME DIGEST" for each capture.
+// A case with a scenario RESULTS holds no line of is missing, in every run. A case with a scenario the roost lacks,
+// which RESULTS says in an absent line, is missing too, and one with a pending scenario is pending; both fail the run.
+// A Go subtest of such a case's ID is a problem of its own (a leftover) and never changes the case's status.
 //
 // With -external it judges a real roost's results alone, reading no go test run: the case lines only, a case with a
 // scenario the roost lacks is pending, and pending does not fail the run. Package lines are counted as not run on a
@@ -85,17 +87,26 @@ func gate(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, string
 	roost := fs.String("roost", "", "the roost a survey lists the scenarios of")
 	names := fs.Bool("names", false, "print the scenario names of the case lines, for the runner")
 	packages := fs.Bool("packages", false, "print the package directories of the gates files, for go test")
+	failedMode := fs.Bool("failed", false, "list every test and package the run failed, gate case or not")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: go test -json ./... | gatecheck [-suite NAME] [-scenarios RESULTS] GATES-FILE")
 		fmt.Fprintln(stderr, "       gatecheck -external -scenarios RESULTS [-suite NAME] GATES-FILE")
 		fmt.Fprintln(stderr, "       gatecheck -survey -roost DIR -scenarios RESULTS GATES-FILE...")
 		fmt.Fprintln(stderr, "       gatecheck -packages GATES-FILE...")
 		fmt.Fprintln(stderr, "       gatecheck -names GATES-FILE...")
+		fmt.Fprintln(stderr, "       go test -json ./... | gatecheck -failed")
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2, usageSummary
 	}
 	switch {
+	case *failedMode:
+		if *packages || *names || *surveyMode || *external || *suite != "" || *results != "" || *roost != "" ||
+			fs.NArg() != 0 {
+			fs.Usage()
+			return 2, usageSummary
+		}
+		return listFailed(stdin, stdout, stderr)
 	case *packages || *names:
 		if *packages && *names || *suite != "" || *results != "" || *external || fs.NArg() == 0 {
 			fs.Usage()
@@ -113,7 +124,7 @@ func gate(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, string
 			return 2, usageSummary
 		}
 		defer f.Close()
-		run, err := ReadScenarioRun(f)
+		run, _, err := ReadScenarioRun(f)
 		if err != nil {
 			fmt.Fprintf(stderr, "gatecheck: %s: %v\n", *results, err)
 			return 1, refusedScenarios
@@ -161,9 +172,13 @@ func gate(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, string
 			return 2, usageSummary
 		}
 		defer f.Close()
-		if scenarios, err = ReadScenarioRun(f); err != nil {
+		var at Roost
+		if scenarios, at, err = ReadScenarioRun(f); err != nil {
 			fmt.Fprintf(stderr, "gatecheck: %s: %v\n", *results, err)
 			return 1, refusedScenarios
+		}
+		if at.Digest != "" {
+			fmt.Fprintln(stdout, at)
 		}
 	}
 	var verdicts []Verdict
@@ -195,7 +210,11 @@ func gate(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, string
 			}
 			total += len(s.IDs)
 			for _, p := range Check(goIDs, run.Results(func(pkg string) bool { return s.has(g.module, pkg) })) {
-				verdicts = append(verdicts, Verdict{Problem: p})
+				v := Verdict{Problem: p}
+				if p.Status == Fail {
+					v.Details = run.Errors(p.ID)
+				}
+				verdicts = append(verdicts, v)
 			}
 			ran := run.Results(func(string) bool { return true })
 			for _, id := range s.IDs {
@@ -351,4 +370,28 @@ func modulePath(gomod []byte) string {
 		}
 	}
 	return ""
+}
+
+// listFailed lists what the run on stdin failed, and says how much: exit 1 where it failed anything.
+func listFailed(stdin io.Reader, stdout, stderr io.Writer) (int, string) {
+	run, err := ReadRun(stdin)
+	if err != nil {
+		fmt.Fprintf(stderr, "gatecheck: %v\n", err)
+		return 1, refused
+	}
+	lines, tests, pkgs := run.Failed()
+	if pkgs == 0 {
+		return 0, "the run failed nothing"
+	}
+	for _, l := range lines {
+		fmt.Fprintln(stdout, l)
+	}
+	return 1, fmt.Sprintf("the run failed %d %s in %d %s", tests, plural(tests, "test"), pkgs, plural(pkgs, "package"))
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return word
+	}
+	return word + "s"
 }
