@@ -70,6 +70,11 @@ defaults:
       level: {value: 0xd4, from: provisional}
       length: {value: 0xc7, from: provisional}
       field: {value: 0xcc, from: provisional}
+      busy: {value: 0xc0, from: provisional}
+      state: {value: 0xd5, from: provisional}
+      range: {value: 0xc9, from: provisional}
+      absent: {value: 0xcb, from: provisional}
+      samePassword: {value: 0x00, from: provisional}
     roles:
       Administrator: {value: administrator, from: provisional}
       Operator: {value: operator, from: provisional}

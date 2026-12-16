@@ -40,6 +40,8 @@ type Durable struct {
 	// Served is the PEM certificate and key the controller's service presents in place of the node's own; nil for
 	// none. The snapshot bears the key.
 	Served []byte
+	// Channel is how the IPMI channel may be used after a reset, nil where that was never set.
+	Channel *ipmi.ChannelAccess
 }
 
 // Created is one account as a snapshot keeps it: its password only as a digest, and its lockout.
@@ -56,6 +58,9 @@ type Created struct {
 	// Key is the password as IPMI needs it. A snapshot keeps no more of it than HadKey, from which no key is ever made.
 	Key    ipmi.Key
 	HadKey bool // it holds a key, or lost the one it had
+	// Size is the bytes, 16 or 20, that the password was given in over IPMI, 0 where it was not.
+	Size   uint8
+	Access *uint8 // the bits of its access over IPMI, nil for those an account is made with
 }
 
 // Kept is one value of the configuration store.
@@ -82,6 +87,7 @@ func (s *Sim) Save() Durable {
 	}
 	d.Moved = s.apart.held()
 	d.Logs = s.book.kept()
+	d.Channel = s.channel.held()
 	// The accounts are read first: a request holds the table while it lists an unmodelled write, which takes wmu.
 	d.Accounts, d.NextAccount = s.savedAccounts()
 	s.wmu.Lock()
@@ -126,6 +132,7 @@ type Prepared struct {
 	moved    []machine.Key
 	logs     []LogKept
 	served   *Served
+	channel  *ipmi.ChannelAccess
 }
 
 // Prepare checks d as Restore does, changing nothing: a restored controller is ready, so a state refused here
@@ -161,8 +168,11 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	if err := s.book.check(d.Logs); err != nil {
 		return Prepared{}, err
 	}
+	if err := s.channel.check(d.Channel); err != nil {
+		return Prepared{}, err
+	}
 	return Prepared{reports: slices.Clone(d.Reports), store: store, accounts: accounts, next: next, lockdown: d.Lockdown,
-		moved: slices.Clone(d.Moved), logs: slices.Clone(d.Logs), served: served}, nil
+		moved: slices.Clone(d.Moved), logs: slices.Clone(d.Logs), served: served, channel: d.Channel}, nil
 }
 
 // Commit makes p the controller's durable state. It cannot fail: what Prepare read is fixed once the controller is
@@ -174,6 +184,7 @@ func (s *Sim) Commit(p Prepared) {
 	}
 	s.apart.commit(p.moved)
 	s.book.commit(p.logs)
+	s.channel.restore(p.channel)
 	if p.accounts != nil {
 		s.restoreAccounts(p.accounts, p.next)
 	}

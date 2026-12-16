@@ -34,6 +34,11 @@ defaults:
       level: {value: 0xd6, from: manual}
       length: {value: 0xc8, from: manual}
       field: {value: 0xc9, from: manual}
+      busy: {value: 0xcf, from: manual}
+      state: {value: 0xcd, from: manual}
+      range: {value: 0xcc, from: manual}
+      absent: {value: 0xca, from: manual}
+      samePassword: {value: 0xce, from: manual}
     commandLevels:
       value:
         - {netFn: 0x06, command: 0x3d, level: operator}

@@ -24,11 +24,7 @@ func TestStanding(t *testing.T) {
 		}
 		return r, c, s, other
 	}
-	limited := func(r *rig, name string, level ipmi.Privilege) {
-		u := r.users.users[name]
-		u.Limit = level
-		r.users.users[name] = u
-	}
+	limited := func(r *rig, name string, level ipmi.Privilege) { r.users.limit(name, level) }
 	t.Run("a session whose user stands no more ends at the next datagram, whoever sends it", func(t *testing.T) {
 		r, _, s, other := raised(t)
 		r.users.access["root"] = view.AccessDisabled

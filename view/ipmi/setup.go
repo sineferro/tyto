@@ -82,17 +82,17 @@ func (e *Engine) begin(s *setup) {
 
 // choose is the first suite offered that the request proposes, at the level it asks for, which the channel may keep it below.
 // Where it asks for none, it is the first of those that reach the highest level.
-func (e *Engine) choose(m ipmi.OpenRequest) (offered, ipmi.Privilege, bool) {
+func (c *call) choose(m ipmi.OpenRequest) (offered, ipmi.Privilege, bool) {
 	var best offered
 	var top ipmi.Privilege
-	for _, o := range e.cfg.suites {
+	for _, o := range c.e.cfg.suites {
 		if !proposes(m, o.Suite) || o.limit < m.Privilege {
 			continue
 		}
 		if m.Privilege != 0 {
-			return o, min(m.Privilege, e.cfg.limit), true
+			return o, min(m.Privilege, c.access.Limit), true
 		}
-		if reach := min(o.limit, e.cfg.limit); reach > top {
+		if reach := min(o.limit, c.access.Limit); reach > top {
 			best, top = o, reach
 		}
 	}
@@ -127,7 +127,7 @@ func (c *call) answerOpen(payload []byte) []byte {
 	refuse := func(st ipmi.Status) []byte {
 		return message(ipmi.PayloadOpenResponse, ipmi.OpenResponse{Tag: m.Tag, Status: st, ConsoleID: m.ConsoleID})
 	}
-	suite, level, found := e.choose(m)
+	suite, level, found := c.choose(m)
 	switch {
 	case m.ConsoleID == 0:
 		return refuse(ipmi.StatusInvalidSessionID) // no packet of a session can be addressed to it
@@ -139,7 +139,7 @@ func (c *call) answerOpen(payload []byte) []byte {
 		return refuse(e.cfg.status.NoResources)
 	}
 	s := &setup{from: c.from, created: c.now, console: m.ConsoleID, system: e.newID(), suite: suite.Suite,
-		reach: min(suite.limit, e.cfg.limit)}
+		reach: min(suite.limit, c.access.Limit)}
 	e.begin(s)
 	return s.open.keep(c.datagram, message(ipmi.PayloadOpenResponse, ipmi.OpenResponse{Tag: m.Tag, Privilege: level,
 		ConsoleID: s.console, SystemID: s.system, Authentication: suite.Authentication, Integrity: suite.Integrity,

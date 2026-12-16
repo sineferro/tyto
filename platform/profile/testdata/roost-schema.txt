@@ -81,9 +81,14 @@ type profile.IPMIAuthentication
   login []profile.LoginStatus omitempty
 
 type profile.IPMICodes
+  absent profile.Value[uint8] omitempty
+  busy profile.Value[uint8] omitempty
   field profile.Value[uint8] omitempty
   length profile.Value[uint8] omitempty
   level profile.Value[uint8] omitempty
+  range profile.Value[uint8] omitempty
+  samePassword profile.Value[uint8] omitempty
+  state profile.Value[uint8] omitempty
   unserved profile.Value[uint8] omitempty
 
 type profile.IPMISessions

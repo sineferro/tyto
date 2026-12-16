@@ -33,7 +33,8 @@ type secret struct {
 	d []byte
 	// key is the password as IPMI needs it, zero for none. It is held with the digest so that neither outlives the other.
 	key  ipmi.Key
-	lost bool // there was a key, or may have been, that a restore did not give back
+	lost bool  // there was a key, or may have been, that a restore did not give back
+	size uint8 // the bytes that IPMI gave it in, 16 or 20, and 0 for one that was not set over IPMI
 }
 
 func digested(s string) secret {

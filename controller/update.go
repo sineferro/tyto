@@ -344,7 +344,7 @@ func (s *Sim) image(ctx context.Context, r *Request, snap machine.Instant) Answe
 	if !ok {
 		return s.untargeted(id, now)
 	}
-	return s.judgedInTurn(ctx, id, epoch, sum, named, now, action(r.Path))
+	return s.judgedInTurn(ctx, r, id, epoch, sum, named, now)
 }
 
 // slotName names one firmware of one component.
@@ -427,9 +427,10 @@ func (s *Sim) busy(id int, r *Request, now time.Time) Answer {
 }
 
 // judgedInTurn judges the image of digest sum in its turn at writes, once it has been read: an update that a reset or the
-// controller's being down overtook while it was is abandoned, and sets nothing.
-func (s *Sim) judgedInTurn(ctx context.Context, id, epoch int, sum [32]byte, named map[slotName]bool, now time.Time,
-	act string) Answer {
+// controller's being down overtook while it was is abandoned, and sets nothing. It is refused where
+// its account is gone by then, or has a role that may not make it.
+func (s *Sim) judgedInTurn(ctx context.Context, r *Request, id, epoch int, sum [32]byte, named map[slotName]bool,
+	now time.Time) Answer {
 	digest := hex.EncodeToString(sum[:])
 	if !s.writer.take(ctx, writeWaits) {
 		return s.endAbandoned(id)
@@ -439,7 +440,21 @@ func (s *Sim) judgedInTurn(ctx context.Context, id, epoch int, sum [32]byte, nam
 		s.end(id, s.clk.Now(), func(run *Run) { run.State, run.SHA256 = RunAbandoned, digest })
 		return Answer{Unanswered: true}
 	}
-	return s.judged(id, digest, sum, named, now, act)
+	if !s.mayStill(r) {
+		return s.endRefused(id, s.form(s.t.rules.Forbidden, r.Path, s.clk.Now()), PhaseTransfer, nil)
+	}
+	return s.judged(id, digest, sum, named, now, action(r.Path))
+}
+
+// mayStill says whether the account that r was authenticated as may make it with the role it has now.
+func (s *Sim) mayStill(r *Request) bool {
+	if s.t == nil {
+		return true
+	}
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	a := s.t.byID(r.by)
+	return a != nil && s.may(a.role, r)
 }
 
 // simple answers a SimpleUpdate: it reads the body, fetches the image it names, and then judges it as it would one
@@ -485,7 +500,7 @@ func (s *Sim) simple(ctx context.Context, r *Request, snap machine.Instant) Answ
 		a, task := s.fetchFailed(s.clk.Now())
 		return s.endRefused(id, a, PhaseTransfer, task)
 	}
-	return s.judgedInTurn(ctx, id, epoch, sum, named, s.clk.Now(), action(r.Path))
+	return s.judgedInTurn(ctx, r, id, epoch, sum, named, s.clk.Now())
 }
 
 // fetchProtocols are the protocols a SimpleUpdate may name: those the fetch reads, and of them only those the action

@@ -40,6 +40,9 @@ var ownCommands = map[Command]entry{
 // request is on.
 func (e *Engine) thisChannel(n byte) bool { return n&0x0f == 0x0e || n&0x0f == e.cfg.channel }
 
+// modeOfLogin are the bits of the login status that are the channel's mode, in which they have the same places.
+const modeOfLogin = ipmi.ModeNoMessageAuth | ipmi.ModeNoUserAuth
+
 // capabilities is Get Channel Authentication Capabilities. A request that asks for the IPMI 2.0 data gets it.
 func (c *call) capabilities(_ *session, data []byte) (uint8, []byte) {
 	e := c.e
@@ -54,7 +57,7 @@ func (c *call) capabilities(_ *session, data []byte) (uint8, []byte) {
 	if data[0]&0x80 != 0 {
 		types, extended = types|0x80, 2
 	}
-	return 0, []byte{e.cfg.channel, types, e.cfg.login, extended, 0, 0, 0, 0}
+	return 0, []byte{e.cfg.channel, types, e.cfg.login&^modeOfLogin | c.access.Mode&modeOfLogin, extended, 0, 0, 0, 0}
 }
 
 // cipherSuites is Get Channel Cipher Suites: the records of the suites offered, or the algorithms that they use, 16 bytes to

@@ -18,7 +18,7 @@ const ipmiWhole = "{authentication: {value: {authTypes: [none, md2, md5, passwor
 	"cipherSuites: {value: [{id: 17, limit: operator}, {id: 0x03}], from: manual}, " +
 	"sessions: {cap: {value: 63, from: manual}, timeout: {value: 24h, from: manual}}, " +
 	"statuses: {noSuite: {value: 0x12, from: manual}, integrity: {value: 255, from: manual}}, " +
-	"codes: {unserved: {value: 0xd5, from: manual}}, " +
+	"codes: {unserved: {value: 0xd5, from: manual}, samePassword: {value: 0xce, from: manual}}, " +
 	"commandLevels: {value: [{netFn: 0, command: 0, level: callback}, {netFn: 0x06, command: 0x3d, level: oem}, " +
 	"{netFn: 0x3e, command: 0x38, level: user}], from: manual}, " +
 	"roles: {ReadOnly: {value: none, from: manual}, Operator: null, Auditor: {value: callback, from: manual}}, " +
@@ -110,11 +110,22 @@ func TestIPMIRefusals(t *testing.T) {
 	for group, names := range map[string][]string{
 		"statuses": {"noSuite", "noResources", "noSuchLevel", "unknownUser", "disabled", "nameLength", "levelRefused",
 			"integrity"},
-		"codes": {"unserved", "level", "length", "field"}} {
+		"codes": {"unserved", "level", "length", "field", "busy", "state", "range", "absent"}} {
 		for _, name := range names {
 			_, err := famOf(withIPMI("{" + group + ": {" + name + ": {value: 0x00, from: manual}}}"))
 			refusedAs(t, err, valid("/defaults/ipmi/"+group+"/"+name+
 				"/value: a refusal of code zero, which says that all is well"))
+		}
+	}
+	for _, same := range []string{"", "codes: {samePassword: {value: 0, from: manual}}"} {
+		got := loads(t, withIPMI("{"+same+"}")).Defaults["fam"]
+		if c := got.IPMI.Codes.SamePassword; c.V != 0 || (c.From == profile.Manual) != (same != "") {
+			t.Errorf("{%s}: the code of the same password is %+v, want zero", same, c)
+		}
+		if !slices.ContainsFunc(got.Sourced(profile.Scope{IPMI: true}), func(s profile.Sourced) bool {
+			return s.Name == "IPMI code of the password a user has" && s.Value == "0x00"
+		}) {
+			t.Errorf("{%s}: the code of the same password is not listed as zero", same)
 		}
 	}
 	for _, c := range []struct{ name, keys, said string }{
@@ -151,7 +162,8 @@ func TestIPMIRead(t *testing.T) {
 		t.Errorf("suites %+v", suites)
 	}
 	if i.Sessions.Cap.V != 63 || i.Sessions.Timeout.V != 24*time.Hour || i.Statuses.NoSuite.V != 0x12 ||
-		i.Statuses.Integrity.V != 255 || i.Statuses.Disabled.From != profile.Provisional || i.Codes.Unserved.V != 0xd5 {
+		i.Statuses.Integrity.V != 255 || i.Statuses.Disabled.From != profile.Provisional || i.Codes.Unserved.V != 0xd5 ||
+		i.Codes.SamePassword.V != 0xce {
 		t.Errorf("sessions %+v, statuses %+v, codes %+v", i.Sessions, i.Statuses, i.Codes)
 	}
 	if len(levels) != 3 || *levels[1].NetFn != 6 || *levels[1].Command != 0x3d || levels[1].Level != profile.OEM {
@@ -213,7 +225,9 @@ func TestIPMIBaseline(t *testing.T) {
 		"status where no cipher suite matches", "status where every session is taken", "status of a level there is not",
 		"status of an unknown user", "status of a disabled user", "status of a name too long", "status of a level not allowed",
 		"status of a wrong password", "code of a command not served", "code of a level too low", "code of a wrong length",
-		"code of an invalid field", "level of role Administrator", "level of role Operator", "level of role ReadOnly",
+		"code of an invalid field", "code of a controller that takes no write now",
+		"code of a write refused in the present state", "code of a user id there is not", "code of a user id without a user",
+		"code of the password a user has", "level of role Administrator", "level of role Operator", "level of role ReadOnly",
 		"unknown users hidden", "failed logins count to lockout"}; !slices.Equal(got, want) {
 		t.Errorf("the baseline states %q, want %q", got, want)
 	}

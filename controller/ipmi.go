@@ -22,12 +22,13 @@ const (
 type IPMIUser struct {
 	// ID is the user id: the lowest that was free when the account was made, and the account's for as long as it exists,
 	// over a crash, a level move and a restore. Only a snapshot that holds no id for it has it given another.
-	ID         uint8
-	Name, Role string
+	ID    uint8
+	Name  string
+	Limit ipmi.Privilege // the highest level it may have over a LAN; zero for none
 	// Key is zero for an account that IPMI may not use: its password is over 20 bytes, or it has none, or a restore lost the
 	// key.
 	Key  ipmi.Key
-	Shut bool // the account is disabled or locked
+	Shut bool // the account is disabled or locked, or may not use IPMI messaging
 	// was is what same knows the account by: a pointer, so that the digest it leads to shows in no print.
 	was *account
 }
@@ -43,8 +44,10 @@ func (s *Sim) IPMIUser(name string) (IPMIUser, bool) {
 	if a == nil {
 		return IPMIUser{}, false
 	}
-	return IPMIUser{ID: a.user, Name: a.name, Role: a.role, Key: a.password.key, Shut: a.shut(s.t.now()),
-		was: &account{id: a.id, name: a.name, password: secret{d: a.password.d}, changes: a.changes}}, true
+	limit := s.t.limitOf(a)
+	return IPMIUser{ID: a.user, Name: a.name, Limit: limit, Key: a.password.key,
+		Shut: a.shut(s.t.now()) || a.access&ipmi.AccessMessaging == 0,
+		was:  &account{id: a.id, name: a.name, password: secret{d: a.password.d}, changes: a.changes}}, true
 }
 
 // IPMILogin has a login over IPMI, whose password was right or not, count for the lockout as one over Redfish does, and
@@ -61,20 +64,29 @@ func (s *Sim) IPMILogin(u IPMIUser, right bool) bool {
 	return a != nil && s.t.judge(a, right)
 }
 
-// IPMIStanding is the role of the account of u now, for a session that u opened, and whether the session may go on: not once
-// the account is gone or disabled, or once its password was set to another, even where it has the first again. A lock ends
-// no session, as over Redfish.
-func (s *Sim) IPMIStanding(u IPMIUser) (role string, ok bool) {
+// limitOf is the highest level that a may have over a LAN, which is no callback connection. It requires t.mu held.
+func (t *table) limitOf(a *account) ipmi.Privilege {
+	limit := t.levels[a.role]
+	if a.access&ipmi.AccessCallback != 0 {
+		return min(limit, ipmi.PrivilegeCallback)
+	}
+	return limit
+}
+
+// IPMIStanding is the highest level that the account of u may have now, for a session that u opened, and zero where the
+// session may not go on: once the account is gone, renamed or disabled, or may not use IPMI messaging, or once its password
+// was set to another, even where it has the first again. A lock ends no session, as over Redfish.
+func (s *Sim) IPMIStanding(u IPMIUser) ipmi.Privilege {
 	if u.was == nil || s.t == nil {
-		return "", false
+		return 0
 	}
 	s.t.mu.Lock()
 	defer s.t.mu.Unlock()
 	a := s.t.unchanged(u.was)
-	if a == nil || !a.enabled {
-		return "", false
+	if a == nil || !a.enabled || a.access&ipmi.AccessMessaging == 0 {
+		return 0
 	}
-	return a.role, true
+	return s.t.limitOf(a)
 }
 
 // IPMIRequest is a request over IPMI as the log of them holds it: nothing of its data but how many bytes there were.
@@ -290,11 +302,13 @@ func (t *table) secretOf(password string) secret {
 // configured has its key again; any other has only the key that c was handed in process.
 func (t *table) restored(c Created, initial secret) secret {
 	s := secret{d: slices.Clone(c.Digest)}
-	switch {
-	case !t.ipmi:
-	case sameSecret(s, initial):
-		return initial
-	default:
+	if !t.ipmi {
+		return s
+	}
+	s.size = c.Size
+	if sameSecret(s, initial) {
+		s.key, s.lost = initial.key, initial.lost
+	} else {
 		s.key = c.Key
 		s.lost = c.Key.IsZero() && (c.HadKey || c.User == 0)
 	}
@@ -324,6 +338,19 @@ func (t *table) restoredUser(c Created, accounts []*account) (uint8, bool) {
 		return t.freeUser(accounts), true
 	}
 	return c.User, c.User >= firstUser && c.User <= lastUser && !hasUser(accounts, c.User)
+}
+
+// accessOf are the access bits of the account that c keeps.
+func (t *table) accessOf(c Created) uint8 {
+	if !t.ipmi || c.Access == nil {
+		return defaultAccess
+	}
+	return *c.Access
+}
+
+// keepsIPMI says whether what c keeps of its use over IPMI is what a controller could have saved.
+func (c Created) keepsIPMI() bool {
+	return (c.Size == 0 || c.Size == 16 || c.Size == 20) && (c.Access == nil || *c.Access&^ipmi.AccessBits == 0)
 }
 
 // takeKeys takes the IPMI keys of the accounts of from that t has too, each with the same password.

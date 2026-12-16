@@ -3,11 +3,13 @@
 package node
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/answerer"
 	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/view/ipmi"
@@ -21,6 +23,19 @@ func (mo *model) ipmi() *platform.IPMI {
 	return mo.pl.Sets[string(answerer.BMC)].IPMI
 }
 
+// channelLimit names the row of the highest level that a session on the channel may have.
+const channelLimit = "IPMI channel limit"
+
+// limitNow puts the channel's limit in force now in its row, with a client as its source where one set another than the set's.
+// It is none where the node moved to a level without IPMI meanwhile.
+func limitNow(rows []operator.Sourced, c platform.IPMIChannel, now proto.Privilege) {
+	_, stated := c.InEffect()
+	i := slices.IndexFunc(rows, func(r operator.Sourced) bool { return r.Name == channelLimit })
+	if i >= 0 && now != 0 && now != stated.Privilege() {
+		rows[i].Value, rows[i].From = (profile.NoAccess + profile.Level(now)).String(), "client"
+	}
+}
+
 // channelRows say what channel a set's IPMI is served on, and whether the set states it.
 func channelRows(c platform.IPMIChannel) []profile.Sourced {
 	from := func(stated bool) profile.From {
@@ -32,7 +47,7 @@ func channelRows(c platform.IPMIChannel) []profile.Sourced {
 	number, limit := c.InEffect()
 	return []profile.Sourced{
 		{Name: "IPMI channel number", Value: strconv.Itoa(int(number)), From: from(c.Number != nil)},
-		{Name: "IPMI channel limit", Value: limit.String(), From: from(c.Limit != 0)}}
+		{Name: channelLimit, Value: limit.String(), From: from(c.Limit != 0)}}
 }
 
 // ipmiConfig is what the engine of a controller's IPMI is told by its family's profile p and its set s, both of which
@@ -50,7 +65,8 @@ func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 			Level: proto.Status(st.NoSuchLevel.V), UnknownUser: proto.Status(st.UnknownUser.V),
 			Disabled: proto.Status(st.Disabled.V), NameLength: proto.Status(st.NameLength.V),
 			Privilege: proto.Status(st.LevelRefused.V), Integrity: proto.Status(st.Integrity.V)},
-		Codes: ipmi.Codes{Unserved: co.Unserved.V, Privilege: co.Level.V, Length: co.Length.V, Field: co.Field.V},
+		Codes: ipmi.Codes{Unserved: co.Unserved.V, Privilege: co.Level.V, Length: co.Length.V, Field: co.Field.V,
+			Busy: co.Busy.V, State: co.State.V, Range: co.Range.V, Absent: co.Absent.V, SamePassword: co.SamePassword.V},
 	}
 	for _, c := range p.CipherSuites.V {
 		cfg.Suites = append(cfg.Suites, ipmi.Suite{ID: *c.ID, Limit: c.Limit.Privilege()})
@@ -77,16 +93,15 @@ func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 // each time, since a crash or a level move puts another in its place.
 type ipmiAccounts struct {
 	n       *Node
-	roles   map[string]profile.Value[profile.Level]
 	lockout bool // a failed login counts toward the account's lockout
 }
 
 // ipmiAccounts are the accounts of n, as its family's profile p has IPMI use them.
 func (n *Node) ipmiAccounts(p profile.IPMI) ipmiAccounts {
-	return ipmiAccounts{n: n, roles: p.Roles, lockout: p.Lockout.V}
+	return ipmiAccounts{n: n, lockout: p.Lockout.V}
 }
 
-// User is the account of the name. A role that the family does not name has no access.
+// User is the account of the name.
 func (a ipmiAccounts) User(name string) (ipmi.User, ipmi.Access) {
 	u, _ := a.n.current().IPMIUser(name)
 	crashPoint(a.n.index, "ipmi-lookup")
@@ -96,15 +111,33 @@ func (a ipmiAccounts) User(name string) (ipmi.User, ipmi.Access) {
 	case u.Shut:
 		return ipmi.User{}, ipmi.AccessDisabled
 	}
-	return ipmi.User{ID: u.ID, Key: u.Key, Limit: a.roles[u.Role].V.Privilege(), Login: func(right bool) bool {
+	return ipmi.User{ID: u.ID, Key: u.Key, Limit: u.Limit, Login: func(right bool) bool {
 		return (right || a.lockout) && a.n.current().IPMILogin(u, right)
-	}, Standing: func() proto.Privilege {
-		role, ok := a.n.current().IPMIStanding(u)
-		if !ok {
-			return 0
-		}
-		return a.roles[role].V.Privilege()
-	}}, ipmi.AccessGranted
+	}, Standing: func() proto.Privilege { return a.n.current().IPMIStanding(u) }}, ipmi.AccessGranted
+}
+
+// ipmiLevels are the levels of the roles of the family's profile p. A role that it does not name has no access.
+func ipmiLevels(p profile.IPMI) map[string]proto.Privilege {
+	out := map[string]proto.Privilege{}
+	for role, l := range p.Roles {
+		out[role] = l.V.Privilege()
+	}
+	return out
+}
+
+// ipmiChannel is how the IPMI channel may be used until it is set, at the model's level: always, without alerts, which tyto
+// does not send, and as the family's profile p says of its logins. It is none where the level serves no IPMI.
+func (mo *model) ipmiChannel(p profile.IPMI) proto.ChannelAccess {
+	set := mo.ipmi()
+	if set == nil {
+		return proto.ChannelAccess{}
+	}
+	mode := proto.ModeNoAlerts | proto.ModeAlwaysAvailable
+	for _, l := range p.Authentication.V.Login {
+		mode |= 1 << l & (proto.ModeNoUserAuth | proto.ModeNoMessageAuth)
+	}
+	_, limit := set.Channel.InEffect()
+	return proto.ChannelAccess{Mode: mode, Limit: limit.Privilege()}
 }
 
 // lanSwitch is the place that turns the BMC's IPMI over LAN on and off at the model's level, none where nothing does.

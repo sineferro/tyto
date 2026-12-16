@@ -25,15 +25,16 @@ var (
 	armBMC   = machine.Source{Kind: machine.Controller, ID: "armbmc"}
 	sched    = machine.Source{Kind: machine.Scheduler}
 
-	nodePower = machine.Region(machine.Unit, machine.PowerRegion)
-	hostPower = machine.Region("host", machine.PowerRegion)
-	hostBoot  = machine.Region("host", machine.BootProgress)
-	hostSince = machine.Region("host", machine.BootProgressSince)
-	armPower  = machine.Region("arm", machine.PowerRegion)
-	gpuActive = machine.Slot("gpu1", "fw", machine.Active)
-	gpuStaged = machine.Slot("gpu1", "fw", machine.Pending)
-	bioActive = machine.Slot("bios", "fw", machine.Active)
-	bioStaged = machine.Slot("bios", "fw", machine.Pending)
+	nodePower  = machine.Region(machine.Unit, machine.PowerRegion)
+	hostPower  = machine.Region("host", machine.PowerRegion)
+	hostBoot   = machine.Region("host", machine.BootProgress)
+	hostSince  = machine.Region("host", machine.BootProgressSince)
+	hostResets = machine.Region("host", machine.Resets)
+	armPower   = machine.Region("arm", machine.PowerRegion)
+	gpuActive  = machine.Slot("gpu1", "fw", machine.Active)
+	gpuStaged  = machine.Slot("gpu1", "fw", machine.Pending)
+	bioActive  = machine.Slot("bios", "fw", machine.Active)
+	bioStaged  = machine.Slot("bios", "fw", machine.Pending)
 
 	// The parts of the rig below the node with a power region, in the order a cascade visits them.
 	rigParts = []string{"fan1", "host", "gpu1", "nic1", "nicport", "pex1", "pexport", "sbcard", "psu1"}

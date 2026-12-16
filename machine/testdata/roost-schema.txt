@@ -14,7 +14,7 @@ words key classes that follow a computer: media setting staged
 words key faults: absent dark fallback hold misseat no-bootable-device offset override-ignored-once post-hang settings-apply-fails settings-unconsumed
 words key firmware slots: active pending
 words key mailbox items: apply-failed boot-consumed boot-consumed-next boot-enabled boot-ignored boot-mode boot-next boot-order boot-target settings-emptied
-words key regions: boot-progress boot-progress-since firmware-activation health health-kept link-set link-width os-response power
+words key regions: boot-progress boot-progress-since firmware-activation health health-kept link-set link-width os-response power resets
 words node power states: ac-off main standby
 words snapshot format: 2
 words snapshot members: format now scheduled seed sku state

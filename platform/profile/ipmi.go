@@ -82,6 +82,12 @@ type IPMICodes struct {
 	Level    Value[uint8] `yaml:"level,omitempty" sourced:"code of a level too low"`
 	Length   Value[uint8] `yaml:"length,omitempty" sourced:"code of a wrong length"`
 	Field    Value[uint8] `yaml:"field,omitempty" sourced:"code of an invalid field"`
+	Busy     Value[uint8] `yaml:"busy,omitempty" sourced:"code of a controller that takes no write now"`
+	State    Value[uint8] `yaml:"state,omitempty" sourced:"code of a write refused in the present state"`
+	Range    Value[uint8] `yaml:"range,omitempty" sourced:"code of a user id there is not"`
+	Absent   Value[uint8] `yaml:"absent,omitempty" sourced:"code of a user id without a user"`
+	// SamePassword answers a password that the user has already. Zero says that it was set.
+	SamePassword Value[uint8] `yaml:"samePassword,omitempty" sourced:"code of the password a user has,zero=0x00"`
 }
 
 // Level is a privilege level as a roost names it. The zero Level is none given, which is not NoAccess.
@@ -236,7 +242,7 @@ func (i IPMI) check(at string) error {
 const noValue = "a null where IPMI needs a value"
 
 // checkGiven refuses a value that the family took away, which would leave a default in effect that nothing lists, and a
-// status or a code of zero. v is a group of IPMI's values at at.
+// status or a code of zero, but for one whose zero says something. v is a group of IPMI's values at at.
 func checkGiven(v reflect.Value, at string, bad func(place, says string) error) error {
 	for n := range v.NumField() {
 		f := v.Type().Field(n)
@@ -256,7 +262,7 @@ func checkGiven(v reflect.Value, at string, bad func(place, says string) error) 
 		switch {
 		case from == "" && !tg.optional:
 			return bad(place, noValue)
-		case from != "" && val == any(uint8(0)):
+		case from != "" && val == any(uint8(0)) && tg.zero == "":
 			return bad(place+"/value", "a refusal of code zero, which says that all is well")
 		}
 	}

@@ -1,9 +1,14 @@
 IPMI authentication capabilities | IPMI 1.5 types md2; login null-names | manual
 IPMI cipher suites | 1 at callback | manual
 IPMI code of a command not served | 0x01 | manual
+IPMI code of a controller that takes no write now | 0x01 | manual
 IPMI code of a level too low | 0x01 | manual
+IPMI code of a user id there is not | 0x01 | manual
+IPMI code of a user id without a user | 0x01 | manual
+IPMI code of a write refused in the present state | 0x01 | manual
 IPMI code of a wrong length | 0x01 | manual
 IPMI code of an invalid field | 0x01 | manual
+IPMI code of the password a user has | 0x01 | manual
 IPMI command levels | 0x01/0x01 at callback | manual
 IPMI failed logins count to lockout | true | manual
 IPMI level of role PortCollection | callback | manual

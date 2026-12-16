@@ -45,6 +45,13 @@ type Config struct {
 	Levels map[Command]ipmi.Privilege
 	// Handlers are the commands served beside the engine's own, which they may not replace.
 	Handlers map[Command]Handler
+	// Table, where set, gives what the user and channel commands read and write, which are served only then. It is asked for
+	// each time, and it and what it gives are called as a Handler is. How the channel may be used is then as Table says, and
+	// not as Limit does: a datagram outside a session is dropped while the channel takes no IPMI message, but for a ping, and
+	// no session has a level over the channel's limit. A session that this lowered keeps the lower level. A write of the table
+	// asks may, once no other write can come between, whether the session that it is for may still make it, and where may
+	// gives an error it changes nothing and returns that. may is nil where nothing is to be written.
+	Table func(may func() error) Table
 	// Ran, where set, is told of each request that is answered, before its answer is given. It is called as a Handler is. The
 	// messages of a login, a ping and a datagram that is dropped are no requests.
 	Ran func(Ran)
@@ -99,6 +106,12 @@ type Codes struct {
 	Privilege uint8 // the session's level is too low, or there is no session: 0xd4
 	Length    uint8 // 0xc7
 	Field     uint8 // 0xcc
+	// Those of a request that Table refuses.
+	Busy         uint8 // ipmi.ErrBusy: 0xc0
+	State        uint8 // ipmi.ErrState: 0xd5
+	Range        uint8 // ipmi.ErrRange: 0xc9
+	Absent       uint8 // ipmi.ErrNoUser: 0xcb
+	SamePassword uint8 // ipmi.ErrSamePassword: 0, as though it were set
 }
 
 // Accounts are the users that may log in. The engine calls it, and what it returns, only from Handle, and holds no lock while

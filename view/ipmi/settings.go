@@ -30,6 +30,7 @@ type settings struct {
 	algorithms  []byte // of every suite offered, each once
 	ran         func(Ran)
 	ended       func() uint64
+	table       func(may func() error) Table // nil for none
 }
 
 // offered is a suite and the highest level it may be used at, which is the top level where it has no limit.
@@ -51,6 +52,7 @@ func newSettings(cfg Config) (settings, error) {
 		hide:        cfg.HideUsers,
 		ran:         cfg.Ran,
 		ended:       cfg.Ended,
+		table:       cfg.Table,
 		status: Statuses{
 			NoSuite:     cmp.Or(cfg.Statuses.NoSuite, ipmi.StatusNoSuiteMatch),
 			NoResources: cmp.Or(cfg.Statuses.NoResources, ipmi.StatusNoResources),
@@ -62,10 +64,15 @@ func newSettings(cfg Config) (settings, error) {
 			Integrity:   cmp.Or(cfg.Statuses.Integrity, ipmi.StatusInvalidCheckValue),
 		},
 		codes: Codes{
-			Unserved:  cmp.Or(cfg.Codes.Unserved, 0xc1),
-			Privilege: cmp.Or(cfg.Codes.Privilege, 0xd4),
-			Length:    cmp.Or(cfg.Codes.Length, 0xc7),
-			Field:     cmp.Or(cfg.Codes.Field, 0xcc),
+			Unserved:     cmp.Or(cfg.Codes.Unserved, 0xc1),
+			Privilege:    cmp.Or(cfg.Codes.Privilege, 0xd4),
+			Length:       cmp.Or(cfg.Codes.Length, 0xc7),
+			Field:        cmp.Or(cfg.Codes.Field, 0xcc),
+			Busy:         cmp.Or(cfg.Codes.Busy, 0xc0),
+			State:        cmp.Or(cfg.Codes.State, 0xd5),
+			Range:        cmp.Or(cfg.Codes.Range, 0xc9),
+			Absent:       cmp.Or(cfg.Codes.Absent, 0xcb),
+			SamePassword: cfg.Codes.SamePassword,
 		},
 	}
 	switch {
@@ -119,9 +126,11 @@ func (s *settings) offer(suites []Suite) error {
 // addCommands adds the Handlers to the engine's own commands, and then sets the levels that are overridden.
 func (s *settings) addCommands(cfg Config) error {
 	s.commands = maps.Clone(ownCommands)
+	if cfg.Table != nil {
+		maps.Copy(s.commands, tableCommands)
+	}
 	for k, h := range cfg.Handlers {
-		_, taken := ownCommands[k]
-		if !ipmi.IsRequest(k.NetFn) || h.Run == nil || h.Level > ipmi.PrivilegeOEM || taken {
+		if _, taken := s.commands[k]; taken || !ipmi.IsRequest(k.NetFn) || h.Run == nil || h.Level > ipmi.PrivilegeOEM {
 			return refused("handler")
 		}
 		s.commands[k] = entry{h.Level, adapt(h)}

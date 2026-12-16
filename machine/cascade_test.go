@@ -86,7 +86,7 @@ func TestACLoss(t *testing.T) {
 				set(pw("fan1"), machine.PowerOff),
 				set(hostPower, machine.PowerOff),
 				set(hostBoot, machine.BootNone),
-				set(hostSince, stampAt(epoch)),
+				set(hostSince, stampAt(epoch)), set(hostResets, "1"),
 				set(pw("gpu1"), machine.PowerOff),
 				set(pw("nic1"), machine.PowerOff),
 				set(pw("nicport"), machine.PowerOff),
@@ -191,7 +191,7 @@ func TestParentEvents(t *testing.T) {
 		wantBatches(t, since(t, m, seq), batch(hostOffEnds, epoch.Add(time.Second),
 			set(hostPower, machine.PowerOff),
 			set(hostBoot, machine.BootNone),
-			set(hostSince, stampAt(epoch.Add(time.Second))),
+			set(hostSince, stampAt(epoch.Add(time.Second))), set(hostResets, "1"),
 			set(pw("gpu1"), machine.PowerOff),
 			set(pw("nic1"), machine.PowerOff),
 			set(pw("nicport"), machine.PowerOff),
@@ -211,13 +211,15 @@ func TestParentEvents(t *testing.T) {
 		m := build(t, rigOpts{clk: clk, hw: twinHardware(), state: state,
 			delays: map[string]machine.Delays{"host": {Off: time.Second}}})
 		mustDo(t, m, armOff, machine.Applied)
-		wantBatches(t, allBatches(t, m), batch(armOff, epoch, set(armPower, machine.PowerOff)))
-		mustDo(t, m, hostOff, machine.Applied)
+		wantBatches(t, allBatches(t, m), batch(armOff, epoch, set(armPower, machine.PowerOff),
+			set(machine.Region("arm", machine.Resets), "1")))
 		seq := m.View().Seq()
-		wantBatches(t, since(t, m, 1), batch(hostOff, epoch, set(hostPower, machine.PoweringOff)))
+		mustDo(t, m, hostOff, machine.Applied)
+		wantBatches(t, since(t, m, seq), batch(hostOff, epoch, set(hostPower, machine.PoweringOff)))
+		seq = m.View().Seq()
 		clk.Advance(time.Second)
 		wantBatches(t, since(t, m, seq), batch(cmd(sched, machine.Power{Computer: "host", Op: machine.Off}),
-			epoch.Add(time.Second), set(hostPower, machine.PowerOff), set(nodePower, machine.Standby)))
+			epoch.Add(time.Second), set(hostPower, machine.PowerOff), set(hostResets, "1"), set(nodePower, machine.Standby)))
 		seq = m.View().Seq()
 		mustDo(t, m, armOn, machine.Applied)
 		wantBatches(t, since(t, m, seq), batch(armOn, epoch.Add(time.Second),
@@ -228,7 +230,7 @@ func TestParentEvents(t *testing.T) {
 		hw, state, chain := deep(12, stop)
 		m := build(t, rigOpts{hw: hw, state: state})
 		mustDo(t, m, hostOff, machine.Applied)
-		want := []machine.Change{set(hostPower, machine.PowerOff)}
+		want := []machine.Change{set(hostPower, machine.PowerOff), set(hostResets, "1")}
 		for _, c := range chain[:stop] {
 			want = append(want, set(pw(c), machine.PowerOff))
 		}
@@ -316,7 +318,7 @@ func guarded() (*platform.Hardware, map[machine.Key]machine.Value) {
 func TestResets(t *testing.T) {
 	followers := []string{"gpu1", "nic1", "nicport", "pex1", "pexport"}
 	outage := []machine.Change{set(hostPower, machine.PowerOff), set(hostBoot, machine.BootNone),
-		set(hostSince, stampAt(epoch))}
+		set(hostSince, stampAt(epoch)), set(hostResets, "2")} // its power goes, and then it is reset
 	back := []machine.Change{set(hostPower, machine.PowerOn)}
 	for _, p := range followers {
 		outage, back = append(outage, set(pw(p), machine.PowerOff)), append(back, set(pw(p), machine.PowerOn))
@@ -331,7 +333,7 @@ func TestResets(t *testing.T) {
 		start, end []machine.Change
 	}{
 		{"a host reset sends boot progress back and keeps power", bmc, machine.HostReset, time.Second,
-			[]machine.Change{set(hostBoot, machine.BootNone), set(hostSince, stampAt(epoch))}, nil},
+			[]machine.Change{set(hostBoot, machine.BootNone), set(hostSince, stampAt(epoch)), set(hostResets, "1")}, nil},
 		{"a DC cycle drops the host's power, and the parts that follow it, until it ends", bmc, machine.DCCycle,
 			2 * time.Second, outage, back},
 		{"an AC cycle drops the host's power, and the parts that follow it, until it ends", operator, machine.ACCycle,
@@ -567,7 +569,7 @@ func TestMootResets(t *testing.T) {
 		m := build(t, rigOpts{})
 		mustDo(t, m, reset(bmc, machine.DCCycle), machine.Applied)
 		wantBatches(t, allBatches(t, m), batch(reset(bmc, machine.DCCycle), epoch, set(hostBoot, machine.BootNone),
-			set(hostSince, stampAt(epoch))))
+			set(hostSince, stampAt(epoch)), set(hostResets, "2")))
 	})
 }
 

@@ -155,6 +155,7 @@ func (m *Core) build() bool {
 		pl.flashes[ctl] = slices.Compact(pl.flashes[ctl])
 	}
 	for id := range hw.Computers {
+		pl.held[Region(id, Resets)] = struct{}{}
 		for _, item := range []string{BootTarget, BootMode, BootNext, BootEnabled, BootEntries, BootConsumed,
 			BootConsumedNext, BootIgnored, SettingsEmptied, ApplyFailed} {
 			pl.held[Region(id, item)] = struct{}{}
@@ -405,7 +406,8 @@ func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
 		}
 		if k.Class() == RegionKey && slices.Contains([]string{BootEnabled, HealthRegion, KeptHealth}, k.Name()) &&
 			!vocabulary(k, v.Text) ||
-			k.Class() == RegionKey && k.Name() == OSResponse && v.Text != osText(respond(Host{}, v.Text)) {
+			k.Class() == RegionKey && k.Name() == OSResponse && v.Text != osText(respond(Host{}, v.Text)) ||
+			k.Class() == RegionKey && k.Name() == Resets && !countText(v.Text) {
 			return false
 		}
 		if class, slot := m.pl.slots[k]; slot && (v.Text == "" || class == fw.None && k.Slot() == Pending) {

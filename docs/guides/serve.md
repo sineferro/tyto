@@ -62,6 +62,11 @@ On every interface, an answer leaves from the address its request was sent to on
 chooses the address it leaves from, so a client that asks at a second address of the machine may get no answer: name that
 address in `--ipmi-addr`.
 
+Its users are the accounts of Redfish, and a client can change them there too:
+[operator.md](operator.md#change-accounts-over-ipmi) tells what each command does to an account. The accounts of the
+`--accounts` file keep their names and roles and are never deleted, but a client can disable each of them over IPMI, the last
+administrator included: a factory default brings them back as the file has them.
+
 The family of the node is the one the capture records. Name another with `--family`, which a capture that records none
 needs. `--roost` lets the roost's own families load beside tyto's. A capture is made with [capture.md](capture.md);
 it is safe to serve once `tyto capture verify` exits 0 on it.
@@ -205,6 +210,7 @@ The `source` list holds only values no capture supplied, so a value the capture 
   or from watching a BMC; tyto gives `emulated` no behaviour of its own.
 - `provisional`: nothing the roost holds says what this machine does, so tyto chose a default. It may differ from the
   real machine.
+- `client`: a client set it while the node ran, as the IPMI channel's limit.
 
 A `provisional` row is the one to read. The `boot` platform of the test roost lists, for the BMC, a controller boot of
 `30s` and a host power delay of `2s`, both `provisional`: a test that depends on how long a real controller takes to

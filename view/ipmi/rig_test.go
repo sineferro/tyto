@@ -68,6 +68,13 @@ func (r *roster) standing(name string) ipmi.Privilege {
 	return r.users[name].Limit
 }
 
+// limit gives the user of the name another limit.
+func (r *roster) limit(name string, level ipmi.Privilege) {
+	u := r.users[name]
+	u.Limit = level
+	r.users[name] = u
+}
+
 func (r *roster) User(name string) (view.User, view.Access) {
 	if r.onUser != nil {
 		r.onUser()

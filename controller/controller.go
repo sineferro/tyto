@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
@@ -52,6 +53,7 @@ type Request struct {
 	// counts them; 0 for a surface that never does.
 	Lost   int
 	frozen *Frozen // what Stale gave as the read last took its view
+	by     string  // the id of the account it was authenticated as
 }
 
 // Frozen is the views a surface froze as it went stale, at At: the exposing controller's own, and that of each relayed
@@ -169,6 +171,10 @@ type Sessions struct {
 	// LAN is the place that says whether IPMI over LAN is enabled, which the capture must hold as a boolean; none where
 	// nothing turns it off.
 	LAN Place
+	// Levels are the highest level over IPMI of an account of each role. A role not named has no access.
+	Levels map[string]ipmi.Privilege
+	// Channel is how the IPMI channel may be used until it is set.
+	Channel ipmi.ChannelAccess
 }
 
 // LogEntry is one request as the controller took it, in arrival order. It never holds a credential.
@@ -205,7 +211,8 @@ type Sim struct {
 	pins      Pins
 	pinWrites bool // a PATCH is pinned, not refused
 	ipmiLog   ipmiLog
-	writer    turn // held by the one write under way
+	channel   *channel // nil where Sessions.IPMI is not set
+	writer    turn     // held by the one write under way
 
 	w         *Writes
 	rep       *Reports
@@ -353,6 +360,13 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		if s.lan, err = lanOf(set.sessions.LAN, src); err != nil {
 			return nil, err
 		}
+		if t.ipmi {
+			var systems map[string]string
+			if s.w != nil {
+				systems = s.w.Systems
+			}
+			s.channel = newChannel(m, systems, set.sessions.Channel)
+		}
 	}
 	b, err := s.newLogbook(set.writes)
 	if err != nil {
@@ -426,6 +440,7 @@ func (s *Sim) authorised(ctx context.Context, r *Request, c credentials, snap ma
 	if ok {
 		return a
 	}
+	r.by = p.id
 	if a, refused := s.gate(r, snap); refused {
 		return a
 	}

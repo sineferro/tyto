@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+//go:build testhooks
+
+package e2e_test
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/tyto/testing/testkit"
+)
+
+// A write takes its turn behind the one under way: one whose life ends as it waits is not taken, and one that the turn comes
+// to once the controller is down is not either.
+func TestIPMIWriteWaits(t *testing.T) {
+	for what, c := range map[string]struct {
+		by   string // what lets go of the controller
+		ends bool
+		want error
+	}{
+		"its life ends":             {ends: true, want: ipmi.ErrEnded},
+		"the controller boots then": {by: controller.ByControllerReset, want: ipmi.ErrEnded},
+		"the controller goes on":    {},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := ipmiRig(t)
+			waits := make(chan struct{}, 1)
+			defer controller.OnWriteWait(func() { waits <- struct{}{} })()
+			ctx, end := context.WithCancel(t.Context())
+			defer end()
+			release := w.sim.Hold()
+			wrote := make(chan error, 1)
+			go func() { wrote <- w.sim.IPMITable(ctx, func() error { return nil }).Enable(viewerID, false) }()
+			got := func() {
+				t.Helper()
+				select {
+				case err := <-wrote:
+					wantIs(t, "the write", err, c.want)
+				case <-time.After(failsafe):
+					t.Fatal("the write never ends")
+				}
+			}
+			select {
+			case <-waits:
+			case <-time.After(failsafe):
+				t.Fatal("the write does not wait")
+			}
+			if c.ends {
+				end()
+				got()
+				release(c.by)
+			} else {
+				release(c.by)
+				got()
+			}
+			if enabled := w.entry(viewerID).Enabled; enabled != (c.want != nil) {
+				t.Errorf("the account is enabled: %v", enabled)
+			}
+		})
+	}
+}
+
+// An update that locks writes locks those of the channel, and leaves the accounts to be written, as over Redfish.
+func TestIPMIUpdateLock(t *testing.T) {
+	ss := sessionsFrom([]byte("seed-ipmi"), configured, families[0].rules)
+	ss.IPMI, ss.Levels, ss.Channel = true, levelsA, channelA
+	for _, locks := range []bool{false, true} {
+		t.Run(fmt.Sprintf("its lock %v", locks), func(t *testing.T) {
+			cfg := phased()
+			cfg.Busy = "busy"
+			cfg.Refusals["busy"] = controller.UpdateRefusal{Now: &profile.Refusal{Status: 409, Form: profile.Redfish,
+				Message: "ResourceInUse"}}
+			cfg.Phases.LockWrites = locks
+			f := flashRigOn(t, tagged(), cfg, controller.WithManager(managerAt), controller.WithSessions(ss))
+			set := func() error {
+				return f.table().SetChannel(func(a, _ *ipmi.ChannelAccess) bool { a.Limit = ipmi.PrivilegeUser; return false })
+			}
+			f.push(pushURI, imgGood)
+			f.wantRun(t, "in the verify", controller.RunRunning, controller.PhaseVerify)
+			want := error(nil)
+			if locks {
+				want = ipmi.ErrBusy
+			}
+			wantIs(t, "the channel set in the verify", set(), want)
+			testkit.Must(t, f.table().SetPassword(viewerID, "pw-under-01", false))
+			f.after(verifyFor)
+			f.wantRun(t, "in the apply", controller.RunRunning, controller.PhaseApply)
+			f.applyDone("v2")
+			f.settles(t, controller.RunRunning, controller.PhaseActivate)
+			testkit.Must(t, set())
+		})
+	}
+}

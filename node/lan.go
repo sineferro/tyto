@@ -32,6 +32,9 @@ type ipmiLife struct {
 	ladder  *platform.Ladder // the BMC's, nil for none
 	// came is the arrival of the datagram being answered, which the goroutine that calls the engine alone uses.
 	came uint64
+	// serving ends as the life stops being served, and has a write over IPMI that waits for its turn give up. It is the
+	// goroutine's of came too.
+	serving context.Context
 }
 
 // ipmiOf is the IPMI that l serves of mo, its family's profile p, or nil for a level that serves none. Its engine draws from
@@ -49,6 +52,7 @@ func (n *Node) ipmiOf(l *life, mo *model, p profile.IPMI, seed []byte, clk clock
 	v.surface = surf.New(clk, surface, nil, nil)
 	cfg := ipmiConfig(p, *set)
 	cfg.Seed, cfg.Handlers = seedOf(seed, "ipmi"), ipmiHandlers()
+	cfg.Table = func(may func() error) ipmi.Table { return l.ctl.IPMITable(v.serving, may) }
 	cfg.Ran = func(r ipmi.Ran) {
 		l.ctl.IPMIAnswered(controller.IPMIRequest{At: r.At, Channel: r.Channel, Session: r.Session, Privilege: uint8(r.Level),
 			NetFn: r.Command.NetFn, Command: r.Command.Number, Code: r.Code, Length: r.Length}, v.came)
@@ -141,6 +145,7 @@ func (n *Node) answerIPMI(ctx context.Context, g *gate, l *life) (err error) {
 	}()
 	d := g.door(n.index).(*door)
 	defer context.AfterFunc(ctx, func() { d.Close() })()
+	l.ipmi.serving = ctx
 	for {
 		c, err := d.Accept()
 		switch {

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/platform/profile"
@@ -60,15 +61,16 @@ type account struct {
 	failures         int
 	failed, lockedTo time.Time
 	user             uint8 // its IPMI user id, 0 where Sessions.IPMI is not set
-	// changes is the times it was disabled, which only a restore does, or given another password. A factory default counts
-	// nothing, and a new controller starts this anew: each ends every IPMI session.
+	access           uint8 // the bits of its access over IPMI
+	// changes is the times it was disabled, renamed, or given another password. A factory default counts nothing, and a new
+	// controller starts this anew: each ends every IPMI session.
 	changes uint64
 }
 
 type session struct {
-	id, user, role string
-	key            [32]byte // the digest of its token
-	last           time.Time
+	id, user string
+	key      [32]byte // the digest of its token
+	last     time.Time
 }
 
 // table is a controller's sessions and its request log, which one lock keeps whole: every change to either is
@@ -82,6 +84,7 @@ type table struct {
 	unknown  secret // compared against when a login names no account, so a guess costs the same either way
 	rules    ruleSet
 	ipmi     bool // Sessions.IPMI
+	levels   map[string]ipmi.Privilege
 	// unauthorized is the Unauthorized body cut where it names its path, so an answer names the request's there.
 	unauthorized [][]byte
 	// now reads the node clock. It is read only under mu, so no request stamps the table with a time older than one
@@ -165,14 +168,15 @@ func newTable(ss Sessions, src Recorded, now func() time.Time) (*table, error) {
 	}
 	unknown := derive(unknownLabel, seed, 0)
 	t := &table{seed: seed, rules: r, byKey: map[[32]byte]*session{}, now: now, unknown: secret{d: unknown[:]},
-		ipmi: ss.IPMI, unauthorized: [][]byte{r.Unauthorized.Body}}
+		ipmi: ss.IPMI, levels: ss.Levels, unauthorized: [][]byte{r.Unauthorized.Body}}
 	if ss.UnauthorizedPath != "" {
 		t.unauthorized = cut(r.Unauthorized.Body, ss.UnauthorizedPath)
 	}
 	for i, a := range ss.Accounts {
 		password := t.secretOf(a.Password)
 		t.accounts = append(t.accounts, &account{id: strconv.Itoa(i + 1), name: a.UserName, role: a.RoleID,
-			password: password, initial: password, enabled: true, configured: true, user: t.freeUser(t.accounts)})
+			password: password, initial: password, enabled: true, configured: true, user: t.freeUser(t.accounts),
+			access: defaultAccess})
 	}
 	t.nextID = len(ss.Accounts) + 1
 	t.captured = capturedPolicy(src)
@@ -326,15 +330,17 @@ func (t *table) answered() []logged {
 	return out
 }
 
-// principal is who a request's credentials name.
-type principal struct{ user, role string }
+// principal is who a request's credentials name: an account, by its id, with the role it has as they are read.
+type principal struct{ id, user, role string }
+
+func (a *account) principal() principal { return principal{a.id, a.name, a.role} }
 
 // login is the account user and password name, if they name one. A user no account holds costs a comparison all
 // the same.
 func (t *table) login(user, password string) (principal, bool) {
 	if a := t.named(user); a != nil {
 		right := sameSecret(digested(password), a.password)
-		return principal{a.name, a.role}, t.judge(a, right)
+		return a.principal(), t.judge(a, right)
 	}
 	sameSecret(digested(password), t.unknown)
 	return principal{}, false
@@ -424,8 +430,12 @@ func (t *table) authenticate(c credentials) (principal, bool) {
 	if !ok {
 		return principal{}, false
 	}
+	a := t.named(s.user)
+	if a == nil {
+		return principal{}, false
+	}
 	s.last = now
-	return principal{s.user, s.role}, true
+	return a.principal(), true
 }
 
 // create makes a session from a login body: the body is read first, then the credentials, then the table's room.
@@ -445,7 +455,7 @@ func (t *table) create(body []byte, now time.Time) (*session, string, *Answer) {
 	t.made++
 	id := idMAC(t.seed, t.made)
 	token := printed(tokenMAC(t.seed, t.made), t.rules.Token)
-	s := &session{id: hex.EncodeToString(id[:8]), user: p.user, role: p.role, key: sha256.Sum256([]byte(token)), last: now}
+	s := &session{id: hex.EncodeToString(id[:8]), user: p.user, key: sha256.Sum256([]byte(token)), last: now}
 	t.live = append(t.live, s)
 	t.byKey[s.key] = s
 	return s, token, nil

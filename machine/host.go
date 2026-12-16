@@ -7,6 +7,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -348,4 +349,10 @@ func progress(tx *txn, computer, state string, at time.Time) {
 	}
 	tx.put(key, state)
 	tx.put(Region(computer, BootProgressSince), at.UTC().Format(time.RFC3339))
+}
+
+// countText says whether v is how a computer's resets are counted.
+func countText(v string) bool {
+	n, err := strconv.ParseUint(v, 10, 64)
+	return err == nil && n > 0 && strconv.FormatUint(n, 10) == v
 }

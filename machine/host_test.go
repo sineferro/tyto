@@ -919,6 +919,73 @@ func TestBootProgressSince(t *testing.T) {
 	})
 }
 
+// A computer's count of resets moves with each reset and each time its power goes, at once or after a delay and whoever asks,
+// and stays as it is through all else, its POST's every step included.
+func TestResetCount(t *testing.T) {
+	count := func(m *machine.Core) string { return read(m.View(), hostResets)[hostResets].Text }
+	at := func(os machine.Response, d time.Duration) map[string]machine.Host {
+		hosts := none(os)
+		h := hosts["host"]
+		h.Shutdown = d
+		hosts["host"] = h
+		return hosts
+	}
+	slow := map[string]machine.Delays{"host": {Off: time.Second,
+		Resets: map[machine.ResetClass]time.Duration{machine.HostReset: time.Second}}}
+	for _, c := range []struct {
+		name  string
+		act   machine.Command
+		hosts map[string]machine.Host
+		slow  map[string]machine.Delays
+		moves bool
+	}{
+		{"a reset by the controller", reset(bmc, machine.HostReset), at(machine.OSHonours, 0), nil, true},
+		{"a reset by the operator that takes time", reset(operator, machine.HostReset), at(machine.OSHonours, 0), slow, true},
+		{"a reset of a host without a POST", reset(bmc, machine.HostReset), nil, nil, true},
+		{"a DC cycle", reset(bmc, machine.DCCycle), at(machine.OSHonours, 0), nil, true},
+		{"the OS's own restart, at once", restart, at(machine.OSHonours, 0), nil, true},
+		{"the OS's own restart, in its time", restart, at(machine.OSHonours, time.Second), nil, true},
+		{"a restart that the OS ignores", restart, at(machine.OSIgnores, 0), nil, false},
+		{"the OS's own shutdown", shutdown, at(machine.OSHonours, time.Second), nil, true},
+		{"the power off, in its time", hostOff, at(machine.OSHonours, 0), slow, true},
+		{"the power on, where it is on", hostOn, at(machine.OSHonours, 0), nil, false},
+		{"an NMI", nmi, at(machine.OSHonours, 0), nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, clk := driven(t, rigOpts{hosts: c.hosts, delays: c.slow})
+			mustDo(t, m, c.act, machine.Applied)
+			clk.Advance(time.Minute)
+			after := count(m)
+			if moved := after != ""; moved != c.moves {
+				t.Errorf("the count is %q, and it is to move: %v", after, c.moves)
+			}
+			mustDo(t, m, hostOn, machine.Applied)
+			clk.Advance(time.Minute)
+			if got := count(m); got != after {
+				t.Errorf("power and a whole POST move the count from %q to %q", after, got)
+			}
+			mustDo(t, m, hostOff, machine.Applied)
+			clk.Advance(time.Minute)
+			if got := count(m); got == after {
+				t.Errorf("the power going leaves the count at %q", got)
+			}
+		})
+	}
+	t.Run("a snapshot keeps it, and no count that is none", func(t *testing.T) {
+		m := build(t, rigOpts{})
+		applied(t, m, reset(bmc, machine.HostReset), reset(bmc, machine.HostReset))
+		other := build(t, rigOpts{})
+		mustRestore(t, other, saved(t, m))
+		if got := count(other); got != "2" {
+			t.Errorf("restored the count is %q, want 2", got)
+		}
+		for _, bad := range []string{"", "0", "-1", "02", "two"} {
+			tryRestore(t, mutate(t, saved(t, m), func(v map[string]any) { entry(v, hostResets)["text"] = bad }),
+				machine.ErrSnapshot)
+		}
+	})
+}
+
 func osSet(r machine.Response, d time.Duration) machine.Command {
 	return cmd(operator, machine.OS{Computer: "host", Response: r, Delay: d})
 }

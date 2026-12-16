@@ -7,9 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"math"
 	"slices"
 	"time"
 
+	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
@@ -19,13 +21,15 @@ import (
 //
 //	{"store": [{"path", "pointer", "value"}], "reports": [{"id", "text", "validity", "at"}],
 //	 "lockdown": <bool>, "accounts": [<account>], "nextAccount": <int>, "moved": [<key>],
-//	 "logs": [{"name", "captured", "next", "entries": [{"id", "entry", "at"}]}], "served": <PEM>}
+//	 "logs": [{"name", "captured", "next", "entries": [{"id", "entry", "at"}]}], "served": <PEM>,
+//	 "ipmiChannel": {"mode", "limit"}}
 //
 // with each account {"id", "userName", "roleId", "configured", "enabled", "digest", "failures", "failed",
-// "lockedUntil"}, its digest in hex, and from a controller that gives IPMI ids "ipmi": {"user", "hadKey"} too. It is read
-// within bounds, each member there once and no other. "moved" is written only where a quantity moved, "logs" only where
-// the controller grows one, and "served" only where it presents a certificate of its own, so the state of a controller
-// that holds none of them reads as it always has.
+// "lockedUntil"}, its digest in hex, and from a controller that gives IPMI ids "ipmi": {"user", "hadKey", "size", "access"}
+// too. It is read within bounds, each member there once and no other. "moved" is written only where a quantity moved, "logs"
+// only where the controller grows one, "served" only where it presents a certificate of its own, and "ipmiChannel", "size"
+// and "access" only where they were set over IPMI, so the state of a controller that holds none of them reads as it always
+// has.
 type durableForm struct {
 	Store       []keptForm    `json:"store"`
 	Reports     []heldForm    `json:"reports"`
@@ -35,6 +39,12 @@ type durableForm struct {
 	Moved       []machine.Key `json:"moved,omitempty"`
 	Logs        []logForm     `json:"logs,omitempty"`
 	Served      string        `json:"served,omitempty"`
+	IPMIChannel *channelForm  `json:"ipmiChannel,omitempty"`
+}
+
+type channelForm struct {
+	Mode  uint8 `json:"mode"`
+	Limit uint8 `json:"limit"`
 }
 
 type logForm struct {
@@ -76,10 +86,13 @@ type accountForm struct {
 	IPMI        *ipmiForm `json:"ipmi,omitempty"`
 }
 
-// ipmiForm is the account's IPMI user id and whether it had a key, which a snapshot never holds.
+// ipmiForm is the account's IPMI user id, whether it had a key, which a snapshot never holds, the size that its password was
+// set in, and its access bits.
 type ipmiForm struct {
-	User   uint8 `json:"user"`
-	HadKey bool  `json:"hadKey"`
+	User   uint8  `json:"user"`
+	HadKey bool   `json:"hadKey"`
+	Size   uint8  `json:"size,omitzero"`
+	Access *uint8 `json:"access,omitempty"`
 }
 
 // The most bytes of a field of the form as written, quotes included: a string, a number, and an instant. A value in
@@ -95,6 +108,9 @@ const (
 func (d Durable) Encode() ([]byte, error) {
 	f := durableForm{Store: []keptForm{}, Reports: []heldForm{}, Lockdown: d.Lockdown, Accounts: []accountForm{},
 		NextAccount: d.NextAccount, Moved: d.Moved, Served: string(d.Served)}
+	if c := d.Channel; c != nil {
+		f.IPMIChannel = &channelForm{Mode: c.Mode, Limit: uint8(c.Limit)}
+	}
 	for _, k := range d.Store {
 		f.Store = append(f.Store, keptForm{Path: k.Path, Pointer: k.Pointer, Value: jsontext.Value(k.Value)})
 	}
@@ -106,7 +122,7 @@ func (d Durable) Encode() ([]byte, error) {
 			Configured: a.Configured, Enabled: a.Enabled, Digest: hex.EncodeToString(a.Digest), Failures: a.Failures,
 			Failed: a.Failed, LockedUntil: a.LockedUntil}
 		if a.User != 0 {
-			af.IPMI = &ipmiForm{User: a.User, HadKey: a.HadKey}
+			af.IPMI = &ipmiForm{User: a.User, HadKey: a.HadKey, Size: a.Size, Access: a.Access}
 		}
 		f.Accounts = append(f.Accounts, af)
 	}
@@ -191,6 +207,17 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 			d.Served = []byte(s)
 			return err
 		},
+		"ipmiChannel": func() error {
+			d.Channel = &ipmi.ChannelAccess{}
+			return w.Object(map[string]func() error{
+				"mode": func() (err error) { d.Channel.Mode, err = octet(w); return err },
+				"limit": func() error {
+					limit, err := octet(w)
+					d.Channel.Limit = ipmi.Privilege(limit)
+					return err
+				},
+			})
+		},
 	})
 	return d, err
 }
@@ -235,7 +262,7 @@ func readAccount(w *jsonwalk.Walk) (Created, error) {
 		"lockedUntil": func() (err error) { a.LockedUntil, err = instant(w); return err },
 	}, map[string]func() error{
 		"ipmi": func() error {
-			return w.Object(map[string]func() error{
+			return w.ObjectWith(map[string]func() error{
 				"user": func() error {
 					id, err := w.Int(maxNumber)
 					if err == nil && (id < firstUser || id > lastUser) {
@@ -245,6 +272,13 @@ func readAccount(w *jsonwalk.Walk) (Created, error) {
 					return err
 				},
 				"hadKey": func() (err error) { a.HadKey, err = w.Bool(); return err },
+			}, map[string]func() error{
+				"size": func() (err error) { a.Size, err = octet(w); return err },
+				"access": func() error {
+					access, err := octet(w)
+					a.Access = &access
+					return err
+				},
 			})
 		},
 	})
@@ -255,6 +289,15 @@ func readAccount(w *jsonwalk.Walk) (Created, error) {
 		return a, jsonwalk.ErrShape
 	}
 	return a, nil
+}
+
+// octet reads a number of one byte.
+func octet(w *jsonwalk.Walk) (uint8, error) {
+	n, err := w.Int(maxNumber)
+	if err == nil && (n < 0 || n > math.MaxUint8) {
+		err = jsonwalk.ErrShape
+	}
+	return uint8(n), err //nolint:gosec // within a byte, or refused
 }
 
 func instant(w *jsonwalk.Walk) (time.Time, error) {

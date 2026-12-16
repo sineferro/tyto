@@ -478,7 +478,7 @@ written below as the status lists it.
 | `sessions` | the bounds on its sessions |
 | `statuses` | the status code that refuses the setup of a session, by what is wrong |
 | `codes` | the completion code that refuses a command, by what is wrong |
-| `commandLevels` | the commands that need another level than the IPMI specification gives them; one that tyto does not serve changes nothing |
+| `commandLevels` | the commands that need another level than the IPMI specification gives them; one that tyto does not serve changes nothing. See the warning below |
 | `roles` | by Redfish role, the highest level its accounts may have, or `none`; a role not named has no access. Where none has any, the status lists `no role has access`. A name is printable ASCII of 1 to 64 bytes |
 | `hideUsers` | true: a login that names no user, or one that may not log in, is answered as one with a wrong password. Offering suite 0, which asks for no password, defeats it; by default `false` |
 | `lockout` | whether a failed IPMI login counts toward the lockout of its account, which it shares with Redfish; by default `true`. A right one clears the count either way |
@@ -507,7 +507,8 @@ The value is reported whole: what it leaves out is reported as not there. It cha
 | `cap` | the most sessions open at once, 1 to 63; by default `15` |
 | `timeout` | how long a session may idle, over 0 and at most a day; by default `1m0s` |
 
-A status and a code are a byte, and not 0, which says that all is well. The defaults are the IPMI specification's.
+A status and a code are a byte, and not 0, which says that all is well, unless the table says so.
+The defaults are the IPMI specification's.
 
 <!-- keys profile.IPMIStatuses -->
 
@@ -530,6 +531,11 @@ A status and a code are a byte, and not 0, which says that all is well. The defa
 | `level` | a session at too low a level, or none; by default `0xd4` |
 | `length` | a request of the wrong length; by default `0xc7` |
 | `field` | a request with an invalid field; by default `0xcc` |
+| `busy` | a write of the channel's access while an update locks the controller's writes, which a write of an account does not wait for; by default `0xc0` |
+| `state` | a write that the present state refuses: in lockdown, or one that the account cannot take, as another role for one that the node was started with; by default `0xd5` |
+| `range` | a user id of 0, or past the last; by default `0xc9` |
+| `absent` | a password, or access, for a user id that has no user; by default `0xcb` |
+| `samePassword` | a password set that the user has already; by default `0x00`, which says that it was set |
 
 <!-- keys profile.CommandLevel -->
 
@@ -540,6 +546,11 @@ Each key is required.
 | `netFn` | the network function of the request: even, at most `0x3e`, and neither `0x2c` nor `0x2e`, whose commands are named by the body of the request too |
 | `command` | the command's number. The two that a client asks before it has a session, `0x38` and `0x54` of function `0x06`, are refused |
 | `level` | the level a session needs for it |
+
+Stating a level below administrator for `0x43`, `0x45` or `0x47` of function `0x06` hands the account table over to
+every user of that level: Set User Access gives any of them the administrator's role, and Set User Password sets any
+password, an administrator's included. A test of a password, which `0x47` makes too, counts towards no lockout and is not
+slowed down, so a user of that level can also guess at the passwords of others.
 
 ## Sanitizer rule files: `sanitizer/*.yaml`
 
@@ -1111,8 +1122,12 @@ not carry it: a stand-in that serves IPMI says so itself. At a level that serves
 where the set keeps it, by `stored-settings`. While it is false the controller answers no datagram, and its sessions are
 over.
 
+`limit` and the family's `authentication` are the channel's access until a client sets it. The
+[operator guide](../guides/operator.md#change-accounts-over-ipmi) tells what IPMI changes.
+
 The set's keys carry no `from`, as its other keys do not. Where the set states `ipmi`, the status lists the channel's
-number and limit in effect, `manual` where the set states it and `provisional` where it is the default.
+number and the limit in force, each `manual` where the set states it and `provisional` where it is the default. A limit that
+a client set over IPMI is listed as from `client`.
 
 <!-- keys platform.IPMI -->
 

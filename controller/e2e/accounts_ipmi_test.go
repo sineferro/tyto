@@ -22,11 +22,23 @@ import (
 // roomy is a policy under which a password may be too long for an IPMI key, with the lockout of policyA.
 var roomy = policyA.with("MinPasswordLength", 1, "MaxPasswordLength", 64)
 
+// levelsA are the levels of the roles over IPMI, and channelA how its channel may be used, until a test sets another.
+var (
+	levelsA = map[string]ipmi.Privilege{"Administrator": ipmi.PrivilegeAdministrator, "Operator": ipmi.PrivilegeOperator,
+		"ReadOnly": ipmi.PrivilegeUser}
+	channelA = ipmi.ChannelAccess{Mode: 0x22, Limit: ipmi.PrivilegeAdministrator}
+)
+
 // ipmiRig is an account rig whose controller serves IPMI, with more accounts configured after the rig's own.
 func ipmiRig(t *testing.T, more ...controller.Account) *wrig {
 	t.Helper()
+	return ipmiRigOf(t, levelsA, more...)
+}
+
+func ipmiRigOf(t *testing.T, levels map[string]ipmi.Privilege, more ...controller.Account) *wrig {
+	t.Helper()
 	ss := sessionsFrom([]byte("seed-ipmi"), append(slices.Clone(configured), more...), families[0].rules)
-	ss.IPMI = true
+	ss.IPMI, ss.Levels, ss.Channel = true, levels, channelA
 	return writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss))
 }
 
@@ -548,8 +560,8 @@ func TestIPMIStanding(t *testing.T) {
 	const name, password = "oper-a", "pw-standing-1"
 	asked := func(w *wrig, what string, u controller.IPMIUser, want string) {
 		w.t.Helper()
-		if role, ok := w.sim.IPMIStanding(u); role != want || ok != (want != "") {
-			w.t.Errorf("%s: the session stands as %q, %v; want %q", what, role, ok, want)
+		if level := w.sim.IPMIStanding(u); level != levelsA[want] {
+			w.t.Errorf("%s: the session stands at level %d, want %q's", what, level, want)
 		}
 	}
 	opened := func(t *testing.T) (*wrig, controller.IPMIUser) {

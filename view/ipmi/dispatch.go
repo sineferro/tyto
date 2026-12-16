@@ -48,6 +48,9 @@ func (c *call) route() []byte {
 		}
 		return bytesOf(ipmi.Encode(ipmi.Pong{Tag: d.Tag, Enterprise: ipmi.ASFEnterprise, Entities: ipmi.EntitiesIPMI}))
 	case ipmi.Legacy:
+		if c.access.Disabled() {
+			return c.drop(&e.dropped.Unserved)
+		}
 		return c.bare(d.Payload, func(b []byte) ipmi.Datagram { return ipmi.Legacy{Payload: b} })
 	case ipmi.Packet:
 		return c.packet(d)
@@ -64,6 +67,8 @@ func (c *call) packet(p ipmi.Packet) []byte {
 	switch {
 	case p.SessionID != 0:
 		return c.inSession(p)
+	case c.access.Disabled():
+		return c.drop(&c.e.dropped.Unserved)
 	case p.Type == ipmi.PayloadIPMI:
 		return c.bare(p.Payload, func(b []byte) ipmi.Datagram { return ipmi.Packet{Payload: b} })
 	case p.Type == ipmi.PayloadOpenRequest:
@@ -94,22 +99,25 @@ func (c *call) bare(payload []byte, frame func([]byte) ipmi.Datagram) []byte {
 	if wrong != nil {
 		return c.drop(wrong)
 	}
-	code, data := c.execute(nil, m)
+	code, data, _ := c.execute(nil, m) // which is answered, as no session of it ends
 	return bytesOf(ipmi.Encode(frame(reply(m, code, data))))
 }
 
-// execute is the answer to a command, which it tells Config.Ran of.
-func (c *call) execute(s *session, m ipmi.Message) (uint8, []byte) {
+// execute is the answer to a command, which it tells Config.Ran of, or false for none.
+func (c *call) execute(s *session, m ipmi.Message) (uint8, []byte, bool) {
 	ran := Ran{Channel: c.e.cfg.channel, Command: Command{NetFn: m.NetFn, Number: m.Command}, Length: len(m.Data), At: c.now}
 	if s != nil {
 		ran.Session, ran.Level = s.id, s.level
 	}
 	code, out := c.run(s, m)
+	if c.silent {
+		return 0, nil, false
+	}
 	if tell := c.e.cfg.ran; tell != nil {
 		ran.Code = code
 		c.outside(func() { tell(ran) })
 	}
-	return code, out
+	return code, out, true
 }
 
 // run runs a command if the session, or the lack of one, may. It lets go of the lock while a Handler runs.
@@ -122,6 +130,7 @@ func (c *call) run(s *session, m ipmi.Message) (uint8, []byte) {
 	if s == nil && cmd.level > 0 || s != nil && cmd.level > s.level {
 		return e.cfg.codes.Privilege, nil
 	}
+	c.needs = cmd.level
 	code, out := cmd.run(c, s, m.Data)
 	if len(out) > maxData {
 		return tooLong, nil

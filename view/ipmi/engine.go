@@ -57,20 +57,34 @@ type call struct {
 	from     netip.AddrPort
 	datagram []byte
 	now      time.Time // as the lock was last taken
+	access   ipmi.ChannelAccess
+	needs    ipmi.Privilege // the level of the command under way
+	silent   bool           // which is not answered, as its session has ended
 }
 
 // Handle is the datagram to send back to from in answer to the one that came from there, or nil for none. It keeps no part of
-// datagram, nor of what it returns. A request whose session ends while it runs is answered all the same.
+// datagram, nor of what it returns. A request whose session ends while it runs is answered all the same, but for a write that
+// Table refuses as its session has ended.
 func (e *Engine) Handle(from netip.AddrPort, datagram []byte) []byte {
+	access := e.channel()
 	e.lock()
 	defer e.mu.Unlock()
-	c := &call{e: e, from: from, datagram: datagram, now: e.expire()}
+	c := &call{e: e, from: from, datagram: datagram, now: e.expire(), access: access}
 	c.review()
 	return c.route()
 }
 
-// review ends each session whose user has no standing any more, and lowers the limit of one whose user has less. It lets go of
-// the lock to ask.
+// channel is how the channel may be used now. The lock is not held.
+func (e *Engine) channel() ipmi.ChannelAccess {
+	if e.cfg.table == nil {
+		return ipmi.ChannelAccess{Mode: ipmi.ModeAlwaysAvailable | e.cfg.login&modeOfLogin, Limit: e.cfg.limit}
+	}
+	active, _ := e.cfg.table(nil).Channel()
+	return active
+}
+
+// review ends each session whose user has no standing any more, and lowers the limit of one whose user or whose channel has
+// less. It lets go of the lock to ask.
 func (c *call) review() {
 	e := c.e
 	if len(e.sessions) == 0 {
@@ -84,7 +98,7 @@ func (c *call) review() {
 		}
 	})
 	for i, s := range open {
-		s.limit = min(s.limit, now[i])
+		s.limit = min(s.limit, now[i], c.access.Limit)
 		s.level = min(s.level, s.limit)
 	}
 	e.sessions = slices.DeleteFunc(e.sessions, func(s *session) bool { return s.limit == 0 })

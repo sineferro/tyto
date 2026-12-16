@@ -556,6 +556,10 @@ func (m *Core) effect(tx *txn, part, ev string) {
 			progress(tx, part, BootNone, tx.at)
 		}
 		tx.quiet(part)
+		if _, computer := m.hw.Computers[part]; computer {
+			n, _ := strconv.ParseUint(tx.text(Region(part, Resets)), 10, 64)
+			tx.put(Region(part, Resets), strconv.FormatUint(n+1, 10))
+		}
 		tx.unread = append(tx.unread, part)
 	case "power-on":
 		if hasPower {

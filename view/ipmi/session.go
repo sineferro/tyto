@@ -60,7 +60,10 @@ func (c *call) inSession(p ipmi.Packet) []byte {
 	if wrong != nil {
 		return c.drop(wrong)
 	}
-	code, data := c.execute(s, m)
+	code, data, ok := c.execute(s, m)
+	if !ok {
+		return c.drop(&e.dropped.Session)
+	}
 	return c.seal(s, reply(m, code, data))
 }
 

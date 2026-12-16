@@ -602,12 +602,19 @@ func TestAccountDelete(t *testing.T) {
 			w.wantUnmodelled("deletes")
 		})
 	})
-	t.Run("an account may delete itself, and its session ends with it", func(t *testing.T) {
-		w := acctRig(t, families[0], acctTree(acctMap, acctRoles, policyA))
-		loc := w.enrolled("self-m", "pw-m-11223", "Administrator")
-		tok, _ := w.login(controller.Account{UserName: "self-m", Password: "pw-m-11223"})
-		w.wantDone("the account's DELETE of itself", w.write("DELETE", loc, "", bearing(tok)))
-		w.wantForm("A: a read with its token after", w.do("GET", systemsPath, "", bearing(tok)), rulesA.Unauthorized)
+	t.Run("an account may not delete itself, and goes on", func(t *testing.T) {
+		forAccounts(t, func(f family, w *wrig, p policy) {
+			self := controller.Account{UserName: "self-m", Password: "pw-m-11223", RoleID: "Administrator"}
+			loc := w.enrolled(self.UserName, self.Password, self.RoleID)
+			tok, _ := w.login(self)
+			w.wantForbidden("the DELETE of itself by its session", w.write("DELETE", loc, "", bearing(tok)))
+			w.wantForbidden("the DELETE of itself by Basic", w.write("DELETE", loc, "", basicFor(self)))
+			if !slices.Contains(w.roster(), loc) {
+				t.Errorf("%s: the account is gone", f.name)
+			}
+			w.wantReads(f.name+": its session", tok)
+			w.wantLogsIn("the account after its DELETEs", self.UserName, self.Password)
+		})
 	})
 }
 

@@ -13,8 +13,10 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/tyto/testing/testkit"
 	"github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -55,7 +57,8 @@ func TestIPMIConfig(t *testing.T) {
 		HideUsers:    true,
 		Statuses: ipmi.Statuses{NoSuite: 0x04, NoResources: 0x0b, Level: 0x12, UnknownUser: 0x0e, Disabled: 0x02,
 			NameLength: 0x0d, Privilege: 0x09, Integrity: 0x10},
-		Codes: ipmi.Codes{Unserved: 0xd5, Privilege: 0xd6, Length: 0xc8, Field: 0xc9},
+		Codes: ipmi.Codes{Unserved: 0xd5, Privilege: 0xd6, Length: 0xc8, Field: 0xc9, Busy: 0xcf, State: 0xcd, Range: 0xcc,
+			Absent: 0xca, SamePassword: 0xce},
 		Levels: map[ipmi.Command]proto.Privilege{{NetFn: 0x06, Number: 0x3d}: proto.PrivilegeOperator,
 			{NetFn: 0x00, Number: 0x01}: proto.PrivilegeCallback},
 	}
@@ -84,7 +87,7 @@ func TestIPMIConfig(t *testing.T) {
 	}
 	// What an engine may be told and no family or set can say is the caller's own.
 	for v, f := range reflect.ValueOf(whole).Fields() {
-		own := slices.Contains([]string{"Seed", "GUID", "Handlers", "Ran", "Ended"}, v.Name)
+		own := slices.Contains([]string{"Seed", "GUID", "Handlers", "Table", "Ran", "Ended"}, v.Name)
 		if f.IsZero() != own {
 			t.Errorf("%s: stated %v, want %v", v.Name, !f.IsZero(), !own)
 		}
@@ -166,6 +169,44 @@ func TestIPMIInValidity(t *testing.T) {
 	}
 }
 
+// The status has the channel's limit that is in force, and says whether a client set it.
+func TestIPMILimitInValidity(t *testing.T) {
+	t.Parallel()
+	for name, stated := range map[string]string{"surface": "administrator from provisional", "counted": "operator from manual"} {
+		n, err := levelRig(t, name).New(t, clock.NewDriven(time.Unix(0, 0)))
+		testkit.Must(t, err)
+		shows := func(what, want string) {
+			t.Helper()
+			var got []string
+			for _, s := range n.Validity().Source {
+				if s.Name == "IPMI channel limit" {
+					got = append(got, s.Value.(string)+" from "+s.From)
+				}
+			}
+			if !slices.Equal(got, []string{want}) {
+				t.Errorf("%s, %s: %q, want %q", name, what, got, want)
+			}
+		}
+		set := func(level proto.Privilege) {
+			testkit.Must(t, n.current().IPMITable(t.Context(), func() error { return nil }).SetChannel(
+				func(active, kept *proto.ChannelAccess) bool {
+					active.Limit, kept.Limit = level, proto.PrivilegeCallback
+					return true
+				}))
+		}
+		_, before := n.current().IPMITable(t.Context(), nil).Channel()
+		shows("as stated", stated)
+		set(proto.PrivilegeUser)
+		shows("set", "user from client")
+		set(before.Limit)
+		shows("set as stated", stated)
+	}
+	rows := []operator.Sourced{{Name: channelLimit, Value: "administrator", From: "manual"}}
+	if limitNow(rows, platform.IPMIChannel{}, 0); rows[0].From != "manual" {
+		t.Errorf("without a channel the row is %+v, want it left as it is", rows[0])
+	}
+}
+
 // FuzzIPMIConfig holds the family's guard to the engine: whatever IPMI keys a family loads with, the engine takes.
 func FuzzIPMIConfig(f *testing.F) {
 	for _, keys := range []string{"{}", "{authentication: {value: {authTypes: [none, oem], login: [anonymous]}, from: manual}}",
@@ -175,6 +216,8 @@ func FuzzIPMIConfig(f *testing.F) {
 		"{sessions: {cap: {value: 63, from: manual}, timeout: {value: 1ns, from: manual}}}",
 		"{sessions: {cap: {value: 64, from: manual}}}", "{statuses: {noSuchLevel: {value: 255, from: manual}}}",
 		"{codes: {field: {value: 0, from: manual}}}",
+		"{codes: {samePassword: {value: 0, from: manual}, absent: {value: 0xca, from: manual}}}",
+		"{commandLevels: {value: [{netFn: 6, command: 0x47, level: operator}], from: manual}}",
 		"{commandLevels: {value: [{netFn: 0x3e, command: 255, level: oem}], from: manual}}",
 		"{commandLevels: {value: [{netFn: 6, command: 0x54, level: user}], from: manual}}",
 		"{commandLevels: {value: [{netFn: 6, command: 1, level: none}], from: manual}}"} {

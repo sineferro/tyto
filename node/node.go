@@ -433,7 +433,8 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 	opts := []controller.Option{reads(answerer.BMC, p.Queries), controller.WithBinding(binding),
 		controller.WithTagSeed(seedOf(cfg.Seed, "etag", string(answerer.BMC))),
 		controller.WithSessions(controller.Sessions{Seed: cfg.Seed, Accounts: cfg.Accounts, Profile: p.Sessions,
-			UnauthorizedPath: unauthorised, IPMI: mo != nil && mo.pl.ServesIPMI(string(answerer.BMC)), LAN: mo.lanSwitch()}),
+			UnauthorizedPath: unauthorised, IPMI: mo != nil && mo.pl.ServesIPMI(string(answerer.BMC)), LAN: mo.lanSwitch(),
+			Levels: ipmiLevels(p.IPMI), Channel: mo.ipmiChannel(p.IPMI)}),
 		pinned}
 	l := &life{relays: map[answerer.ID]*relay{}, pending: map[answerer.ID]bool{}, recovering: make(chan struct{}, 1)}
 	held := map[answerer.ID][]string{}
@@ -1268,8 +1269,11 @@ func (n *Node) Validity() operator.Validity {
 		}
 		v.Fixtures = mo.fixtures(n.clk.Now())
 		v.Divergences = append(v.Divergences, mo.divergences()...)
-		if mo.ipmi() != nil {
-			for _, r := range n.current().IPMIRefusals() {
+		if set := mo.ipmi(); set != nil {
+			ctl := n.current()
+			channel, _ := ctl.IPMITable(context.Background(), nil).Channel()
+			limitNow(v.Source, set.Channel, channel.Limit)
+			for _, r := range ctl.IPMIRefusals() {
 				v.Divergences = append(v.Divergences, operator.Divergence{Kind: operator.NoIPMILogin, Where: r.Path, What: r.Why})
 			}
 		}

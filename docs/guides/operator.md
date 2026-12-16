@@ -175,11 +175,11 @@ included, and, where a certificate was replaced, the replacement's private key i
 you would keep that key.
 
 Where the BMC's set states `ipmi`, at any bundle of the platform's tree, the node gives each account an IPMI user id, and
-holds its password itself beside the digest, as IPMI over LAN needs it. The snapshot holds the id, and only that there was
-a password. So after a restore an account keeps its Redfish login, but one that was created, or whose password was
-changed, while the node ran can no longer log in over IPMI until its password is set again. An account with its password
-of the accounts file is not affected. A restart of the controllers, and a move between bundles, by way of one that serves
-no IPMI too, keep every id and password.
+holds its password itself beside the digest, as IPMI over LAN needs it. The snapshot holds the id, what IPMI set of the
+account's access, and only that there was a password. So after a restore an account keeps its Redfish login, but one that
+was created, or whose password was changed, while the node ran can no longer log in over IPMI until its password is set
+again. An account with its password of the accounts file is not affected. A restart of the controllers, and a move between
+bundles, by way of one that serves no IPMI too, keep every id and password.
 
 IPMI takes a user name of at most 16 bytes and a password of at most 20. An account over either is accepted, the accounts
 file's too, and logs in over Redfish alone. At a bundle that serves IPMI, `status` lists each account that cannot log in
@@ -434,6 +434,48 @@ and drops it. A crashed or restarting one refuses them on Linux where the kernel
 port unreachable), and elsewhere drops them: on kernels before about 5.10, refusing needs a privilege. A crash or a
 restart ends every IPMI session and no Redfish one. A `stale` one is a 409. It shares its controller's fate: it answers
 nothing while the controller is down, or while the controller's load has left all of it stuck.
+
+### Change accounts over IPMI
+
+A platform that serves IPMI over LAN has one set of accounts. An IPMI user is a Redfish account, in either direction, and a
+change over one surface holds on the other at once. User 1 is the null user, which is disabled and stays so; 2 to 17 are the
+accounts. These commands need the administrator's level, except where the table says otherwise:
+
+| Command | What it does |
+|---|---|
+| Get Channel Info, Get Channel Access | tell of the LAN channel and its access; a user may ask |
+| Get User Access | a user's access, and the counts of users; an operator may ask |
+| Get User Name | the first 16 bytes of the account's name, or zeros for an id without a user; an operator may ask |
+| Set User Name | renames an account that a client made, and ends its sessions; no name deletes it. On an id without a user it makes an account of the role at the lowest level, disabled, without a password and with messaging off, so that it logs in over IPMI once Set User Access turns that on. One made over Redfish has it on. The name that Get User Name gives changes nothing when written back, cut or not |
+| Set User Password | sets a password of 16 or 20 bytes, under the account policy, and ends the account's sessions as a Redfish write does; tests one; enables or disables the account, which Redfish shows as `Enabled` |
+| Set User Access | gives the account the role that the family maps to the level. Where no role has the level, or several do, it is refused. The account's Redfish sessions stay open and have the new role from their next request; its IPMI sessions are lowered where the new level is lower, and never raised. With messaging off the account has no login over IPMI, and Redfish is unchanged |
+| Set Channel Access | sets whether the channel takes messages, and its highest level |
+
+An account that the node was started with keeps its name and its role, and no client deletes it, over either surface: a
+Set User Access that would give it another role changes nothing. It can be disabled, the last administrator too. Over
+Redfish no request deletes the account whose token or password it carries either: it is answered as one that the role does
+not allow.
+
+A write is refused in lockdown. One that waits behind other writes is judged again as its turn comes: where its session
+has ended by then, as its account was deleted, disabled or given another password, or the controller restarted, it changes
+nothing and has no answer, and where the session was lowered below the command's level it is refused for that. Setting the
+password that an account has succeeds and ends nothing, unless the family says otherwise. A test of a password is no
+login, and does not count towards the lockout.
+
+The channel has two settings. The one in force is put back to the one that is kept by every reset of the host, one that
+its OS carries out included, or its power going off, and by a restart of the controller, a move between bundles, a crash
+or a restore. The one that is kept outlasts all of these, and a snapshot holds it once a client has set it. A factory
+default puts both back to what the platform states.
+
+A channel with messaging disabled answers a ping and nothing else outside a session: no login is taken. Sessions already
+open go on, and an administrator's can enable it again. With none open, where only the setting in force was disabled, restart
+the host over Redfish, or restart the controller:
+
+```
+curl -s -H "$AUTH" -d '{"controller": "bmc"}' $O/controller/reset
+```
+
+Where the kept setting was disabled too, only a factory default or a restore of a snapshot from before brings it back.
 
 ### Controller load
 

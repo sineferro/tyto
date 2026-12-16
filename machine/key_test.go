@@ -22,7 +22,7 @@ func every(n, m string) []machine.Key {
 		machine.Faulted(n, machine.FaultMisseat), machine.Region(n, machine.LinkWidth),
 		machine.Region(n, machine.HealthRegion), machine.Region(n, machine.KeptHealth),
 		machine.Region(n, machine.PowerRegion), machine.Region(n, machine.BootProgress),
-		machine.Region(n, machine.BootProgressSince), machine.Region(n, machine.OSResponse),
+		machine.Region(n, machine.BootProgressSince), machine.Region(n, machine.OSResponse), machine.Region(n, machine.Resets),
 		machine.Region(n, machine.BootTarget), machine.Region(n, machine.BootConsumedNext),
 		machine.Slot(n, m, machine.Active), machine.Slot(n, m, machine.Pending),
 		machine.Staged(n, m), machine.Setting(n, m+".x.y"), machine.Attached(n, m),

@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package controller
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"github.com/sineferro/tyto/internal/ipmi"
+)
+
+// nullUser is the IPMI user id of the user without a name, which is disabled and can be given nothing.
+const nullUser = 1
+
+// defaultAccess are the access bits of an account that none were set for.
+const defaultAccess = ipmi.AccessMessaging
+
+// IPMITable is the accounts and the channel as the user and channel commands of IPMI read and write them. A write passes the
+// gates that an account write over Redfish does and takes its turn among them. ipmi.ErrEnded refuses it where ctx ends first
+// or the controller is down, as either ends IPMI's sessions or silences it, and ipmi.ErrState in lockdown and on a controller
+// that takes no writes.
+type IPMITable struct {
+	s   *Sim
+	ctx context.Context
+	may func() error
+}
+
+// IPMITable is the table of a controller that serves IPMI. Each write asks may in its turn, when no other can change an
+// account, whether the one who asked for it still may, and changes nothing where it gives an error, which the write then
+// returns.
+func (s *Sim) IPMITable(ctx context.Context, may func() error) IPMITable {
+	return IPMITable{s, ctx, may}
+}
+
+// Users are the accounts, by their IPMI user ids.
+func (i IPMITable) Users() ipmi.UserTable {
+	t := i.s.t
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := ipmi.UserTable{Max: lastUser}
+	for _, a := range t.accounts {
+		out.Users = append(out.Users, ipmi.UserEntry{ID: a.user, Name: a.name, Enabled: a.enabled, Fixed: a.configured,
+			Access: a.access, Limit: t.levels[a.role]})
+	}
+	return out
+}
+
+// write runs f in the turn of a write, once the gates let it by.
+func (i IPMITable) write(f func() error) error {
+	s := i.s
+	if s.w == nil {
+		return ipmi.ErrState
+	}
+	if !s.writer.take(i.ctx, writeWaits) {
+		return ipmi.ErrEnded
+	}
+	defer s.writer.give()
+	if s.Down() {
+		return ipmi.ErrEnded
+	}
+	if err := i.may(); err != nil {
+		return err
+	}
+	s.wmu.Lock()
+	locked := s.locked
+	s.wmu.Unlock()
+	if locked {
+		return ipmi.ErrState
+	}
+	return f()
+}
+
+// change has f change the account of a user id, with t.mu held. Where there is none, a request that asks for what an id
+// without a user has changes nothing, which is no error.
+func (i IPMITable) change(id uint8, nothing bool, f func(t *table, a *account) error) error {
+	return i.write(func() error {
+		t := i.s.t
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		a, err := t.user(id)
+		switch {
+		case err == nil:
+			return f(t, a)
+		case nothing && !errors.Is(err, ipmi.ErrRange):
+			return nil
+		}
+		return err
+	})
+}
+
+// user is the account of an IPMI user id.
+func (t *table) user(id uint8) (*account, error) {
+	switch {
+	case id < nullUser || id > lastUser:
+		return nil, ipmi.ErrRange
+	case id == nullUser:
+		return nil, ipmi.ErrState
+	}
+	if n := slices.IndexFunc(t.accounts, func(a *account) bool { return a.user == id }); n >= 0 {
+		return t.accounts[n], nil
+	}
+	return nil, ipmi.ErrNoUser
+}
+
+// SetName names a user. A name for an id that has none makes an account, disabled, without a password or IPMI messaging, and
+// of the role at the lowest level, and an empty name deletes the account: one that the controller was configured with can be
+// neither renamed nor deleted, as over Redfish. The name that a user is shown to have, which is cut, is the one it has.
+func (i IPMITable) SetName(id uint8, name string) error {
+	return i.write(func() error {
+		s, t := i.s, i.s.t
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		a, err := t.user(id)
+		switch {
+		case errors.Is(err, ipmi.ErrRange):
+			return err
+		case a == nil && name == "" || a != nil && a.shown() == name:
+			return nil
+		case id == nullUser || a != nil && a.configured:
+			return ipmi.ErrState
+		case name == "":
+			t.delete(a)
+			return nil
+		case !validName(name) || t.taken(name, a):
+			return ipmi.ErrField
+		case a != nil:
+			t.end(a)
+			a.name = name
+			return nil
+		}
+		role, err := s.lowestRole()
+		if err == nil {
+			t.add(&account{name: name, role: role, password: t.secretOf(""), user: id})
+		}
+		return err
+	})
+}
+
+// SetPassword sets a password, which the account policy judges, as one over Redfish. It ends nothing where the user has the
+// password already, and gives back the key that a restore lost.
+func (i IPMITable) SetPassword(id uint8, password string, wide bool) error {
+	return i.change(id, false, func(t *table, a *account) error {
+		if !t.validPassword(password) {
+			return ipmi.ErrField
+		}
+		set := t.secretOf(password)
+		set.size = sizeOf(wide)
+		if sameSecret(set, a.password) {
+			a.password = set
+			return ipmi.ErrSamePassword
+		}
+		t.setPassword(a, set, i.s.w.KeepSessions)
+		return nil
+	})
+}
+
+// sizeOf is the size a password is given in over IPMI.
+func sizeOf(wide bool) uint8 {
+	if wide {
+		return 20
+	}
+	return 16
+}
+
+// TestPassword says whether a user has a password, and has it in the size that it was set with, if that was over IPMI. It is
+// no login, so that the lockout is not concerned.
+func (i IPMITable) TestPassword(id uint8, password string, wide bool) error {
+	t := i.s.t
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	a, err := t.user(id)
+	switch {
+	case err != nil:
+		return err
+	case a.password.size != 0 && a.password.size != sizeOf(wide):
+		return ipmi.ErrPasswordSize
+	case !sameSecret(t.secretOf(password), a.password):
+		return ipmi.ErrPassword
+	}
+	return nil
+}
+
+// shown is the name of a as IPMI has room for it.
+func (a *account) shown() string { return a.name[:min(len(a.name), maxIPMIName)] }
+
+// Enable enables or disables an account, which Redfish then shows as Enabled. Disabling it ends its sessions.
+func (i IPMITable) Enable(id uint8, on bool) error {
+	return i.change(id, !on, func(t *table, a *account) error {
+		if !on {
+			t.end(a)
+		}
+		a.enabled = on
+		return nil
+	})
+}
+
+// SetAccess gives an account the one role of a level, unless its role has that level already, and sets its access bits. It is
+// refused whole for a level that no role has, or more than one, and for another level of an account that the controller was
+// configured with, which keeps its role.
+func (i IPMITable) SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error {
+	return i.change(id, limit == 0 && (bits == nil || *bits == 0), func(t *table, a *account) error {
+		if limit != t.levels[a.role] {
+			role, err := i.s.roleOf(limit)
+			if err != nil || a.configured {
+				return ipmi.ErrState
+			}
+			a.role = role
+		}
+		if bits != nil {
+			a.access = *bits
+		}
+		return nil
+	})
+}
+
+// Channel is how the channel may be used.
+func (i IPMITable) Channel() (active, kept ipmi.ChannelAccess) {
+	return i.s.channel.access(i.s.lives.Load())
+}
+
+// SetChannel changes how the channel may be used; change says whether it wrote the kept one, if only to what it was. Unlike an
+// account write, a lock that an update has on writes refuses it, with ipmi.ErrBusy.
+func (i IPMITable) SetChannel(change func(active, kept *ipmi.ChannelAccess) bool) error {
+	return i.write(func() error {
+		if _, refused := i.s.lockedOut(false, i.s.clk.Now()); refused {
+			return ipmi.ErrBusy
+		}
+		i.s.channel.change(i.s.lives.Load(), change)
+		return nil
+	})
+}
+
+// roleOf is the role that this controller holds at a level, where there is one and no more.
+func (s *Sim) roleOf(level ipmi.Privilege) (string, error) {
+	var found []string
+	for role, l := range s.t.levels {
+		if l == level && s.knownRole(role) {
+			found = append(found, role)
+		}
+	}
+	if len(found) != 1 {
+		return "", ipmi.ErrState
+	}
+	return found[0], nil
+}
+
+// lowestRole is the role at the lowest level that any has.
+func (s *Sim) lowestRole() (string, error) {
+	var lowest ipmi.Privilege
+	for role, l := range s.t.levels {
+		if l != 0 && (lowest == 0 || l < lowest) && s.knownRole(role) {
+			lowest = l
+		}
+	}
+	return s.roleOf(lowest)
+}
