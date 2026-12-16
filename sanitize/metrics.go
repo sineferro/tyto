@@ -78,13 +78,11 @@ type expo struct {
 
 	fams      map[string]*metricFamily
 	mf        *metricFamily // the family last named, kept from line to line as the parser keeps it
-	metric    bool          // a series has been started, so a line of labels alone has one to add to
+	metric    bool          // the line has named its metric
 	labelsMap bool          // the parser has made the map a summary's or histogram's labels are put in
 	count     bool          // the family last named was a histogram's, by its _count name
 	sum       bool          // or by its _sum name
 	bucket    float64       // the le of the histogram line, NaN without one
-	braces    bool          // the line began with its labels
-	named     bool          // and named its metric among them
 	seen      map[string]struct{}
 	buf       []byte
 
@@ -104,7 +102,7 @@ func metricsText(data []byte, sweep func(string) string) ([]byte, bool) {
 	}
 	for {
 		start := r.i
-		r.braces, r.named = false, false
+		r.metric = false
 		if !r.skipBlank() {
 			break
 		}
@@ -114,7 +112,6 @@ func metricsText(data []byte, sweep func(string) string) ([]byte, bool) {
 			ok = r.comment(start)
 		case '\n':
 		case '{':
-			r.braces = true
 			ok = r.labels()
 		default:
 			ok = r.sample()
@@ -373,13 +370,13 @@ func (r *expo) labels() bool {
 			return false
 		}
 		if r.c != '=' {
-			if !r.braces || r.named || r.c != ',' && r.c != '}' || !r.family(name) {
+			if r.metric || r.c != ',' && r.c != '}' || !r.family(name) {
 				return false
 			}
 			if !r.mf.typed {
 				r.mf.typed, r.mf.kind = true, kindUntyped
 			}
-			r.metric, r.named = true, true
+			r.metric = true
 			if r.c == ',' {
 				continue
 			}

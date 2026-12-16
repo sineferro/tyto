@@ -132,11 +132,11 @@ var exposedCases = []struct {
 	{"x{\"a.b\"=\"c\"} 1\n", true},
 	{"x{\"a\xff\"=\"c\"} 1\n", false},
 	{"x{a:b=\"c\"} 1\n", false},
-	{"x 1\n{a=\"b\"} 2\n", true},
+	{"x 1\n{a=\"b\"} 2\n", false},
 	{"{a=\"b\"} 2\n", false},
 	{"# HELP x h\n{a=\"b\"} 2\n", false},
 	{"# TYPE x gauge\n{} 2\n", false},
-	{"y 1\n# HELP x \n{} 1\n", true},
+	{"y 1\n# HELP x \n{} 1\n", false},
 	{"# TYPE s summary\ns{quantile=\"0.5\"} 1\n", true},
 	{"# TYPE s summary\ns{quantile=\"x\"} 1\n", false},
 	{"# TYPE s summary\ns{quantile=\"0x1p-1\"} 1\n", false},
@@ -159,8 +159,7 @@ var exposedCases = []struct {
 	{"# TYPE h histogram\n{le=\"1\",\"h\"} -1\n", false},
 	{"# TYPE h histogram\nx 1\n{\"h_bucket\"} -0.5\n", true},
 	{"# TYPE h histogram\nh_bucket{le=\"1\"} 1\nx 1\n{\"h_bucket\"} -0.5\n", false},
-	{"# TYPE h histogram\n# HELP h_count c\nh 1\n{} -1\n", true},
-	{"# TYPE h histogram\nh 1\n# HELP h_count c\n{} -1\n", false},
+	{"# TYPE h histogram\n# HELP h_count c\nh 1\n{} -1\n", false},
 }
 
 // The reader takes exactly what the exposition library takes.
@@ -183,17 +182,13 @@ func familiesOf(t testing.TB, s string, mapped func(string) string) map[string]*
 	if err != nil {
 		t.Fatalf("%q is not read: %v", s, err)
 	}
-	// A line of labels alone adds to the series before it, which a family then holds twice.
-	done := map[*dto.LabelPair]bool{}
 	for _, f := range fams {
 		if f.Help != nil {
 			f.Help = proto.String(mapped(f.GetHelp()))
 		}
 		for _, m := range f.Metric {
 			for _, l := range m.Label {
-				if !done[l] {
-					l.Value, done[l] = proto.String(mapped(l.GetValue())), true
-				}
+				l.Value = proto.String(mapped(l.GetValue()))
 			}
 		}
 	}
