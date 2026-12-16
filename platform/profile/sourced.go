@@ -123,6 +123,7 @@ var renderers = map[reflect.Type]func(any) string{
 	reflect.TypeFor[bool]():               func(v any) string { return strconv.FormatBool(v.(bool)) },
 	reflect.TypeFor[uint8]():              func(v any) string { return fmt.Sprintf("0x%02x", v) },
 	reflect.TypeFor[Level]():              func(v any) string { return v.(Level).String() },
+	reflect.TypeFor[IPMIUsers]():          func(v any) string { return v.(IPMIUsers).String() },
 	reflect.TypeFor[IPMIAuthentication](): func(v any) string { return v.(IPMIAuthentication).String() },
 	reflect.TypeFor[[]CipherSuite]():      func(v any) string { return suitesText(v.([]CipherSuite)) },
 	reflect.TypeFor[[]CommandLevel]():     func(v any) string { return commandLevelsText(v.([]CommandLevel)) },

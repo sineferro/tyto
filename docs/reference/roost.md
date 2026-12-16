@@ -479,9 +479,25 @@ written below as the status lists it.
 | `statuses` | the status code that refuses the setup of a session, by what is wrong |
 | `codes` | the completion code that refuses a command, by what is wrong |
 | `commandLevels` | the commands that need another level than the IPMI specification gives them; one that tyto does not serve changes nothing. See the warning below |
-| `roles` | by Redfish role, the highest level its accounts may have, or `none`; a role not named has no access. Where none has any, the status lists `no role has access`. A name is printable ASCII of 1 to 64 bytes |
+| `users` | whose the users of IPMI are: `joined`, the accounts of Redfish, or `split`, a table of their own. See [below](#a-user-table-of-its-own); by default `joined` |
+| `roles` | by Redfish role, the highest level its accounts may have, where `split` those of the accounts file alone, or `none`; a role not named has no access. Where none has any, the status lists `no role has access`. A name is printable ASCII of 1 to 64 bytes |
 | `hideUsers` | true: a login that names no user, or one that may not log in, is answered as one with a wrong password. Offering suite 0, which asks for no password, defeats it; by default `false` |
-| `lockout` | whether a failed IPMI login counts toward the lockout of its account, which it shares with Redfish; by default `true`. A right one clears the count either way |
+| `lockout` | whether a failed IPMI login counts toward the lockout of its account, which it shares with Redfish unless the users are `split`; by default `true`. A right one clears the count either way |
+
+##### A user table of its own
+
+With `users: {value: split, from: manual}` the table starts with the accounts that the node is started with, under the same
+ids, passwords and levels, and from then on neither surface changes what the other has. An account made over Redfish has no
+login over IPMI, and a user made over IPMI none over Redfish. Each table counts its own failed logins and has its own locks.
+One account policy, the one that the account service shows, says for both what a password may be and when a login locks.
+
+A user made over IPMI has a level and no role, so `roles` has no say in it.
+
+Whose the users are is one fact of a platform, as its bundles that serve IPMI have it. Nothing says how a controller turns
+one form into the other, so a tree where two of them differ is refused, by `roost check` and by a start at any of its
+bundles, each bundle named with its form: `platforms/<tree> is refused: the tree's bundles that serve IPMI differ in the
+ipmi.users of their family: b1 joined, b2 split`. What the family says for a bundle without IPMI counts for nothing: a
+controller there carries the users along in the platform's form. A restore of a snapshot taken with the other form is refused.
 
 <!-- keys profile.IPMIAuthentication -->
 
@@ -1764,7 +1780,7 @@ Step 10 holds the capture each start serves to the tree that models it, as `tyto
 
 A refusal there prints `<place> is refused: <reason>`. The place is the start's machine file, or
 `platforms/<tree>/bundles/<bundle>.yaml with the capture <name>` for a start of a sanitized capture the platform cannot
-model, or `platforms/<tree>` for a refusal of the tree's captures, key or joins, or the set file whose capture is
+model, or `platforms/<tree>` for a refusal of the tree's captures, key, joins or `users` of IPMI, or the set file whose capture is
 sanitized or declares defects, for a refusal of that capture or of what it declares, or of its tags; a reason may be
 followed by a finer one. The platform cannot model a capture for a stated row, named as `row <n> of
 controllers/<controller>/<level>.yaml` by its index in the set's `stated`, and how it is refused, such as `matches no
@@ -1794,6 +1810,7 @@ The reasons:
 | the family's profile has a negative limit, or a surface trigger or load step waits for more connections than it allows | 4 |
 | the family's profile gives no form for a write the node must answer | 4 |
 | the platform cannot model the capture | 4 |
+| the tree's bundles that serve IPMI differ in the ipmi.users of their family | 4 |
 
 ### Output and exit codes
 

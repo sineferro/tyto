@@ -75,6 +75,7 @@ defaults:
       range: {value: 0xc9, from: provisional}
       absent: {value: 0xcb, from: provisional}
       samePassword: {value: 0x00, from: provisional}
+    users: {value: joined, from: provisional}
     roles:
       Administrator: {value: administrator, from: provisional}
       Operator: {value: operator, from: provisional}

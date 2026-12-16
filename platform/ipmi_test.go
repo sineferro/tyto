@@ -5,6 +5,7 @@ package platform_test
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -126,16 +127,28 @@ func FuzzIPMISet(f *testing.F) {
 	})
 }
 
+// servedAt are the bundles that have the BMC serve IPMI, each with the set it selects.
+func servedAt(p *platform.Platform) string {
+	var out []string
+	for b, s := range p.IPMISets("bmc") {
+		out = append(out, b+" "+s.ID)
+	}
+	slices.Sort(out)
+	return strings.Join(out, ", ")
+}
+
 // Whether a controller serves IPMI at all is the whole tree's to say, and the same at each of its bundles.
 func TestServesIPMI(t *testing.T) {
 	for _, c := range []struct {
 		name          string
 		first, second string // the BMC's set at b1 and at b2
-		want, alone   bool   // alone is b1 loaded without the tree's other bundles
+		want          string // the bundles that serve it, as the tree loaded whole has them
+		alone         string // and as b1 loaded without the tree's other bundles does
 	}{
-		{"at no bundle", base[bmcSet], standIn(), false, false},
-		{"at the first", ipmiWith("{}"), standIn(), true, true},
-		{"at the second", base[bmcSet], standInWith("{}\nipmi: {}"), true, false},
+		{"at no bundle", base[bmcSet], standIn(), "", ""},
+		{"at the first", ipmiWith("{}"), standIn(), "b1 bmc/STD-1.0.1", "b1 bmc/STD-1.0.1"},
+		{"at the second", base[bmcSet], standInWith("{}\nipmi: {}"), "b2 bmc/STD-1.0.2", ""},
+		{"at both", ipmiWith("{}"), standInWith("{}\nipmi: {}"), "b1 bmc/STD-1.0.1, b2 bmc/STD-1.0.2", "b1 bmc/STD-1.0.1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			files := map[string]string{bmcSet: c.first, bmc8Set: c.second,
@@ -145,8 +158,8 @@ func TestServesIPMI(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i, p := range pls {
-				if got := p.ServesIPMI("bmc"); got != c.want {
-					t.Errorf("bundle %d says %v, want %v", i+1, got, c.want)
+				if got := p.ServesIPMI("bmc"); got != (c.want != "") || servedAt(p) != c.want {
+					t.Errorf("bundle %d says %v, at %q, want %q", i+1, got, servedAt(p), c.want)
 				}
 				if p.ServesIPMI("rly") || p.ServesIPMI("none") {
 					t.Errorf("bundle %d says that another controller serves IPMI", i+1)
@@ -156,8 +169,8 @@ func TestServesIPMI(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := alone.ServesIPMI("bmc"); got != c.alone {
-				t.Errorf("a bundle loaded alone says %v, want %v", got, c.alone)
+			if got := alone.ServesIPMI("bmc"); got != (c.alone != "") || servedAt(alone) != c.alone {
+				t.Errorf("a bundle loaded alone says %v, at %q, want %q", got, servedAt(alone), c.alone)
 			}
 		})
 	}

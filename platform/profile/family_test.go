@@ -120,7 +120,7 @@ var vocabulary = []string{
 
 // ipmiPlace is the place a refusal names, of IPMI's keys alone: those of the format and indexes, and no key a file chose.
 var ipmiPlace = regexp.MustCompile(`^(is not a valid family: )/(?:defaults|images/[0-9]+/profile)/ipmi` +
-	`(?:/(?:authentication|cipherSuites|sessions|statuses|codes|commandLevels|roles|hideUsers|lockout)` +
+	`(?:/(?:authentication|cipherSuites|sessions|statuses|codes|commandLevels|roles|hideUsers|users|lockout)` +
 	`(?:/[a-zA-Z]+|/[0-9]+)*)?: `)
 
 // refusedAs fails unless err is fam.yaml refused in exactly the words said, which must be of the vocabulary.

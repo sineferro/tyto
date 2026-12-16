@@ -16,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/platform/profile"
@@ -545,39 +546,35 @@ func (s *Sim) createAccount(r *Request, p principal, now time.Time) Answer {
 	return Answer{Status: http.StatusCreated, Header: h, Body: s.accountBody(a)}
 }
 
-// savedAccounts are every account as a snapshot keeps it, and the id the next create takes.
-func (s *Sim) savedAccounts() ([]Created, int) {
-	if s.t == nil {
-		return nil, 0
-	}
-	s.t.mu.Lock()
-	defer s.t.mu.Unlock()
+// saved are every account as a snapshot keeps it, and the id the next create takes.
+func (t *table) saved() ([]Created, int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	var out []Created
-	for _, a := range s.t.accounts {
+	for _, a := range t.accounts {
 		c := Created{ID: a.id, UserName: a.name, RoleID: a.role, Configured: a.configured,
 			Enabled: a.enabled, Digest: slices.Clone(a.password.d), Failures: a.failures, Failed: a.failed,
 			LockedUntil: a.lockedTo, User: a.user, Key: a.password.key,
-			HadKey: a.password.lost || !a.password.key.IsZero(), Size: a.password.size}
+			HadKey: a.password.lost || !a.password.key.IsZero(), Size: a.password.size, Level: a.level}
 		if a.access != defaultAccess {
 			c.Access = new(a.access)
 		}
 		out = append(out, c)
 	}
-	return out, s.t.nextID
+	return out, t.nextID
 }
 
-// restorableAccounts are the accounts cs restore, and the id the next create takes, or ErrDurable for any account
-// this controller could not have saved. A configured account cs leaves out is restored as configured. Each lock and
-// failure time moves by since, so that what was left of it carries on. A controller that does not model writes holds
-// no accounts to restore, and answers nil.
-func (s *Sim) restorableAccounts(cs []Created, next int, since time.Duration) ([]*account, int, error) {
-	if s.t == nil || s.w == nil {
+// restorableAccounts are the accounts cs restore in t, which is either table, and the id the next create takes, or ErrDurable
+// for any account this controller could not have saved. A configured account cs leaves out is restored as configured. Each
+// lock and failure time moves by since, so that what was left of it carries on. A controller that does not model writes
+// holds no accounts to restore, and answers nil.
+func (s *Sim) restorableAccounts(t *table, cs []Created, next int, since time.Duration) ([]*account, int, error) {
+	if t == nil || s.w == nil {
 		if len(cs) > 0 || next != 0 {
 			return nil, 0, ErrDurable
 		}
 		return nil, 0, nil
 	}
-	t := s.t
 	t.mu.Lock()
 	var out []*account
 	for _, a := range t.accounts {
@@ -595,12 +592,17 @@ func (s *Sim) restorableAccounts(cs []Created, next int, since time.Duration) ([
 	next = max(next, confs+1)
 	seen := map[string]bool{}
 	for _, c := range cs {
+		// Where the users of IPMI are apart each of them has its id, and no account has one. Joined, an account may have none:
+		// the controller that saved it may have served no IPMI.
+		if s.split() && (t == s.t) != (c.User == 0) {
+			return nil, 0, ErrDurable
+		}
 		if len(c.Digest) != sha256.Size || c.Failures < 0 || c.Failures > maxFailures || !c.keepsIPMI() {
 			return nil, 0, ErrDurable
 		}
 		if c.Configured {
 			i := slices.IndexFunc(out[:confs], func(a *account) bool { return a.name == c.UserName })
-			if i < 0 || seen[c.UserName] || out[i].id != c.ID || out[i].role != c.RoleID ||
+			if i < 0 || seen[c.UserName] || out[i].id != c.ID || out[i].role != c.RoleID || c.Level != 0 ||
 				!t.ipmi && !c.Enabled || t.ipmi && c.User != 0 && c.User != out[i].user {
 				return nil, 0, ErrDurable
 			}
@@ -613,7 +615,7 @@ func (s *Sim) restorableAccounts(cs []Created, next int, since time.Duration) ([
 		}
 		n, err := strconv.Atoi(c.ID)
 		if err != nil || strconv.Itoa(n) != c.ID || n <= 0 || n >= maxNextID || !validName(c.UserName) ||
-			!s.knownRole(c.RoleID) || slices.ContainsFunc(out, func(a *account) bool {
+			!s.ranked(t, c) || slices.ContainsFunc(out, func(a *account) bool {
 			return a.id == c.ID || strings.EqualFold(a.name, c.UserName)
 		}) {
 			return nil, 0, ErrDurable
@@ -623,14 +625,23 @@ func (s *Sim) restorableAccounts(cs []Created, next int, since time.Duration) ([
 			return nil, 0, ErrDurable
 		}
 		out = append(out, &account{id: c.ID, name: c.UserName, role: c.RoleID, enabled: c.Enabled, user: user,
-			access: t.accessOf(c), password: t.restored(c, secret{}), failures: c.Failures, failed: shifted(c.Failed, since),
-			lockedTo: shifted(c.LockedUntil, since)})
+			access: t.accessOf(c), level: c.Level, password: t.restored(c, secret{}), failures: c.Failures,
+			failed: shifted(c.Failed, since), lockedTo: shifted(c.LockedUntil, since)})
 		next = max(next, n+1)
 	}
 	if len(out) > MaxAccounts {
 		return nil, 0, ErrDurable
 	}
 	return out, next, nil
+}
+
+// ranked says whether the account that c keeps, created in t, has what gives it its rights there: a role of this controller,
+// or in a table of IPMI's own a level.
+func (s *Sim) ranked(t *table, c Created) bool {
+	if t == s.t {
+		return c.Level == 0 && s.knownRole(c.RoleID)
+	}
+	return c.RoleID == "" && c.Level <= ipmi.PrivilegeOEM
 }
 
 // shifted is t by d, or none where t is none.
@@ -641,10 +652,9 @@ func shifted(t time.Time, d time.Duration) time.Time {
 	return t.Add(d)
 }
 
-// restoreAccounts puts accounts in place. A session lasts only where its account comes back unchanged, so a
+// restore puts accounts in place. A session lasts only where its account comes back unchanged, so a
 // restore never hands one account's session to another of the same name.
-func (s *Sim) restoreAccounts(accounts []*account, next int) {
-	t := s.t
+func (t *table) restore(accounts []*account, next int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	same := func(user string) bool {
@@ -674,10 +684,16 @@ func (a *account) reset() {
 	a.password, a.failures, a.failed, a.lockedTo = a.initial, 0, time.Time{}, time.Time{}
 }
 
-// factoryAccounts leaves only the configured accounts, as configured, and the IPMI channel as stated.
+// factoryAccounts leaves only the configured accounts, as configured, in each table, and the IPMI channel as stated.
 func (s *Sim) factoryAccounts() {
 	s.channel.restore(nil)
-	t := s.t
+	s.t.factory()
+	if s.split() {
+		s.users.factory()
+	}
+}
+
+func (t *table) factory() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.accounts = slices.DeleteFunc(t.accounts, func(a *account) bool { return !a.configured })

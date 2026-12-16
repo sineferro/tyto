@@ -7,7 +7,32 @@ package node
 import (
 	"strings"
 	"testing"
+
+	"github.com/sineferro/tyto/controller"
+	proto "github.com/sineferro/tyto/internal/ipmi"
 )
+
+// A crash keeps what clients set in either table, and IPMI's key of it.
+func TestIPMISplitCrash(t *testing.T) {
+	r := modelServed(t, levelRig(t, "surface", splitUsers("plain")))
+	l := lanOf(t, r)
+	made := controller.Account{UserName: "made", Password: "made-pw-0123"}
+	l.enrols(l.as(replayAccount, proto.PrivilegeAdministrator), 5, made)
+	panicsOnce(t, 1, "redfish")
+	addr := r.n.RedfishAddr().String()
+	tried(t, addr, "/redfish/v1")
+	servingAgain(t, addr)
+	l = lanOf(t, r)
+	if got := l.userID(l.in(made)); got != 5 {
+		t.Errorf("after the crash the user has the id %d, want 5", got)
+	}
+	if got := r.redfish(t, made); got != 401 {
+		t.Errorf("after the crash Redfish answers a user of IPMI's own %d, want 401", got)
+	}
+	if got := lostKeys(r.n); len(got) != 0 {
+		t.Errorf("the status lists %q without a key", got)
+	}
+}
 
 func TestIPMIAccountsCrash(t *testing.T) {
 	log := &guardedBuffer{}

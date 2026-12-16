@@ -40,8 +40,16 @@ type Durable struct {
 	// Served is the PEM certificate and key the controller's service presents in place of the node's own; nil for
 	// none. The snapshot bears the key.
 	Served []byte
+	// IPMIUsers are the users of IPMI where they are a table of their own, nil where they are the accounts.
+	IPMIUsers *IPMIUsers
 	// Channel is how the IPMI channel may be used after a reset, nil where that was never set.
 	Channel *ipmi.ChannelAccess
+}
+
+// IPMIUsers are the users of IPMI as Accounts and NextAccount are the accounts.
+type IPMIUsers struct {
+	Users []Created
+	Next  int
 }
 
 // Created is one account as a snapshot keeps it: its password only as a digest, and its lockout.
@@ -61,6 +69,8 @@ type Created struct {
 	// Size is the bytes, 16 or 20, that the password was given in over IPMI, 0 where it was not.
 	Size   uint8
 	Access *uint8 // the bits of its access over IPMI, nil for those an account is made with
+	// Level is the highest level of a user made over IPMI where IPMI's users are a table of their own. It has no role.
+	Level ipmi.Privilege
 }
 
 // Kept is one value of the configuration store.
@@ -89,7 +99,13 @@ func (s *Sim) Save() Durable {
 	d.Logs = s.book.kept()
 	d.Channel = s.channel.held()
 	// The accounts are read first: a request holds the table while it lists an unmodelled write, which takes wmu.
-	d.Accounts, d.NextAccount = s.savedAccounts()
+	if s.t != nil {
+		d.Accounts, d.NextAccount = s.t.saved()
+	}
+	if s.split() {
+		d.IPMIUsers = &IPMIUsers{}
+		d.IPMIUsers.Users, d.IPMIUsers.Next = s.users.saved()
+	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	d.Lockdown = s.locked
@@ -128,6 +144,8 @@ type Prepared struct {
 	store    []Kept
 	accounts []*account // nil when the controller holds none
 	next     int
+	users    []*account // nil where IPMI's users are the accounts
+	nextUser int
 	lockdown bool
 	moved    []machine.Key
 	logs     []LogKept
@@ -153,9 +171,20 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	if !d.Saved.IsZero() {
 		since = s.clk.Now().Sub(d.Saved)
 	}
-	accounts, next, err := s.restorableAccounts(d.Accounts, d.NextAccount, since)
+	accounts, next, err := s.restorableAccounts(s.t, d.Accounts, d.NextAccount, since)
 	if err != nil {
 		return Prepared{}, err
+	}
+	// Nothing says how a controller turns one form into the other, so neither is made of the other.
+	if (d.IPMIUsers != nil) != s.split() {
+		return Prepared{}, ErrDurable
+	}
+	var users []*account
+	var nextUser int
+	if d.IPMIUsers != nil {
+		if users, nextUser, err = s.restorableAccounts(s.users, d.IPMIUsers.Users, d.IPMIUsers.Next, since); err != nil {
+			return Prepared{}, err
+		}
 	}
 	if s.rep != nil {
 		if err := s.rep.prepare(d.Reports); err != nil {
@@ -171,8 +200,9 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	if err := s.channel.check(d.Channel); err != nil {
 		return Prepared{}, err
 	}
-	return Prepared{reports: slices.Clone(d.Reports), store: store, accounts: accounts, next: next, lockdown: d.Lockdown,
-		moved: slices.Clone(d.Moved), logs: slices.Clone(d.Logs), served: served, channel: d.Channel}, nil
+	return Prepared{reports: slices.Clone(d.Reports), store: store, accounts: accounts, next: next, users: users,
+		nextUser: nextUser, lockdown: d.Lockdown, moved: slices.Clone(d.Moved), logs: slices.Clone(d.Logs), served: served,
+		channel: d.Channel}, nil
 }
 
 // Commit makes p the controller's durable state. It cannot fail: what Prepare read is fixed once the controller is
@@ -186,7 +216,10 @@ func (s *Sim) Commit(p Prepared) {
 	s.book.commit(p.logs)
 	s.channel.restore(p.channel)
 	if p.accounts != nil {
-		s.restoreAccounts(p.accounts, p.next)
+		s.t.restore(p.accounts, p.next)
+	}
+	if p.users != nil {
+		s.users.restore(p.users, p.nextUser)
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()

@@ -185,6 +185,10 @@ IPMI takes a user name of at most 16 bytes and a password of at most 20. An acco
 file's too, and logs in over Redfish alone. At a bundle that serves IPMI, `status` lists each account that cannot log in
 over IPMI, for its name, its password or a restore, as a `no-ipmi-login` divergence with the reason.
 
+Where the family keeps IPMI's users in a table of their own, all of this is said of those users. The snapshot holds them
+beside the accounts, at a bundle that serves no IPMI too, the status lists one as `IPMI user <id>`, and of a password set
+over Redfish the node holds the digest alone.
+
 A restore ends every IPMI session. So does a restart of the controller, a `replace` that brings back the part holding its
 image, and a move between bundles.
 
@@ -437,8 +441,9 @@ nothing while the controller is down, or while the controller's load has left al
 
 ### Change accounts over IPMI
 
-A platform that serves IPMI over LAN has one set of accounts. An IPMI user is a Redfish account, in either direction, and a
-change over one surface holds on the other at once. User 1 is the null user, which is disabled and stays so; 2 to 17 are the
+A platform that serves IPMI over LAN has one set of accounts, unless its family gives IPMI [a user table of its
+own](#where-ipmi-has-users-of-its-own). An IPMI user is a Redfish account, in either direction, and a change over one surface
+holds on the other at once. User 1 is the null user, which is disabled and stays so; 2 to 17 are the
 accounts. These commands need the administrator's level, except where the table says otherwise:
 
 | Command | What it does |
@@ -461,6 +466,21 @@ has ended by then, as its account was deleted, disabled or given another passwor
 nothing and has no answer, and where the session was lowered below the command's level it is refused for that. Setting the
 password that an account has succeeds and ends nothing, unless the family says otherwise. A test of a password is no
 login, and does not count towards the lockout.
+
+#### Where IPMI has users of its own
+
+The `IPMI users` row of the status says `split` where the family has it so. The table starts with the accounts that the node
+was started with, and from then on no command here changes a Redfish account or ends a session of one, and no Redfish
+request changes a user. The commands work as above, but for these:
+
+- Set User Name makes a user without access, disabled and with messaging off: give it a level with Set User Access. Its name
+  may be one that a Redfish account has.
+- Set User Access gives a user any level, whatever the family's roles have.
+- Failed logins count and lock on the surface that they came over. The account policy that Redfish shows holds for both.
+
+A user that the node was started with keeps its name and its level here too, and a factory default puts both tables back.
+
+#### The channel
 
 The channel has two settings. The one in force is put back to the one that is kept by every reset of the host, one that
 its OS carries out included, or its power going off, and by a restart of the controller, a move between bundles, a crash

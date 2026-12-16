@@ -46,13 +46,14 @@ func LoadBundles(fsys fs.FS, bundles []string) ([]*Platform, error) {
 		}
 	}
 	all := make(map[string]Bundle, len(out))
-	var ipmi []string
+	ipmi := map[string]map[string]*Set{}
 	for i, p := range out {
 		all[bundles[i]] = p.Bundle
-		for c, s := range p.Sets {
-			if s.IPMI != nil {
-				ipmi = append(ipmi, c)
+		for c, sets := range p.ipmi {
+			if ipmi[c] == nil {
+				ipmi[c] = map[string]*Set{}
 			}
+			maps.Copy(ipmi[c], sets)
 		}
 	}
 	for _, p := range out {
@@ -168,6 +169,12 @@ func (l *loader) load(sel Selection) (*Platform, error) {
 	for _, c := range controllers {
 		if err := l.selectSet(selected[c], selected); err != nil {
 			return nil, err
+		}
+	}
+	p.ipmi = map[string]map[string]*Set{}
+	for c, s := range p.Sets {
+		if s.IPMI != nil {
+			p.ipmi[c] = map[string]*Set{sel.Bundle: s}
 		}
 	}
 	if p.Steps != nil {

@@ -74,6 +74,7 @@ type profile.IPMI
   roles map[string]profile.Value[profile.Level] omitempty
   sessions profile.IPMISessions omitempty
   statuses profile.IPMIStatuses omitempty
+  users profile.Value[profile.IPMIUsers] omitempty
 
 type profile.IPMIAuthentication
   authTypes []profile.AuthType omitempty
@@ -251,6 +252,10 @@ type profile.Value[profile.IPMIAuthentication]
   from profile.From
   value profile.IPMIAuthentication
 
+type profile.Value[profile.IPMIUsers]
+  from profile.From
+  value profile.IPMIUsers
+
 type profile.Value[profile.Invalid]
   from profile.From
   value profile.Invalid
@@ -335,6 +340,7 @@ custom profile.AuthType: md2 md5 none oem password
 custom profile.Envelope: direct wrapped
 custom profile.Form: empty page redfish
 custom profile.From: capture emulated manual provisional
+custom profile.IPMIUsers: joined split
 custom profile.Level: administrator callback none oem operator user
 custom profile.Listing: dropped kept unlisted
 custom profile.LoginStatus: anonymous null-names other-names per-message-auth-off user-level-auth-off

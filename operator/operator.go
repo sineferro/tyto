@@ -90,8 +90,9 @@ const ExpandBounds = "expand-bounds"
 // carries the record its snapshot holds, and drops one it does not.
 const SettingsEmptied = "settings-emptied"
 
-// NoIPMILogin is the divergence of an account, Where, that logs in over Redfish alone though the node serves IPMI: What says
-// whether IPMI cannot take its name or its password, or a restore did not bring the password back.
+// NoIPMILogin is the divergence of an account, Where, that cannot log in over IPMI though the node serves it: its path, or its
+// user id where IPMI's users are a table of their own. What says whether IPMI cannot take its name or its password, or a
+// restore did not bring the password back.
 const NoIPMILogin = "no-ipmi-login"
 
 // Unvalidated is one controller running on no profile of its own: the key it has, or none, and what it runs on.

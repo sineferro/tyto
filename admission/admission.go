@@ -35,6 +35,8 @@ const (
 	KindTemplates Kind = "templates"
 	// KindTags is a capture whose entry's tags do not hold: its host power or its states are not what the capture shows.
 	KindTags Kind = "tags"
+	// KindUsers is a tree whose bundles that serve IPMI differ in whose its users are, for a *UsersError.
+	KindUsers Kind = "users"
 )
 
 // reasons are each kind's words and exit: the one table every refusal is printed and exited from.
@@ -61,6 +63,7 @@ var reasons = map[Kind]struct {
 	KindKey:       {"the capture is not the one the tree's sets are keyed by", exit.Policy},
 	KindTemplates: {"the capture holds no answer of a controller whose set the tree selects", exit.Policy},
 	KindTags:      {"a capture's tags do not hold", exit.Policy},
+	KindUsers:     {"the tree's bundles that serve IPMI differ in the ipmi.users of their family", exit.Policy},
 }
 
 // Refusal is a refusal to start. Its words are its kind's alone and quote nothing; Unwrap gives the cause. Where is the

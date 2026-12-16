@@ -76,7 +76,7 @@ func (s *Sim) Hold() func(by string) {
 
 // Continue has the controller go on where from left off, as the one that replaces it at another level of its node: it
 // takes from's request logs, and the count of entries each gave way, in place of its own, and the IPMI keys of the
-// accounts that both hold, and boots for what is left of from's boot. from must answer no more requests. It must not be
+// users of IPMI that both hold, and boots for what is left of from's boot. from must answer no more requests. It must not be
 // called from within a request.
 func (s *Sim) Continue(from *Sim) {
 	if s.t != nil && from.t != nil {
@@ -87,15 +87,11 @@ func (s *Sim) Continue(from *Sim) {
 			log[i] = &c
 		}
 		size, dropped, arrivals := from.t.logBytes, from.t.dropped, from.t.arrivals
-		accounts := make([]account, len(from.t.accounts))
-		for i, a := range from.t.accounts {
-			accounts[i] = *a
-		}
 		from.t.mu.Unlock()
 		s.t.mu.Lock()
 		s.t.log, s.t.logBytes, s.t.dropped, s.t.arrivals = log, size, dropped, arrivals
-		s.t.takeKeys(accounts)
 		s.t.mu.Unlock()
+		s.users.takeKeys(from.users)
 	}
 	rows, gone := from.ipmiLog.held()
 	s.ipmiLog.mu.Lock()

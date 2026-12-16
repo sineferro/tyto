@@ -151,11 +151,13 @@ func TestIPMIInValidity(t *testing.T) {
 	for name, want := range map[string][]string{
 		"counted": {"IPMI cipher suites: 17, 3 at operator, 8 at user from manual",
 			"IPMI level of role Administrator: administrator from provisional", "IPMI channel number: 8 from manual",
+			"IPMI users: split from manual",
 			"IPMI channel limit: operator from manual"},
 		"surface": {"IPMI authentication capabilities: no IPMI 1.5 type; login other-names from provisional",
 			"IPMI cipher suites: 3, 17 from provisional", "IPMI session cap: 15 from provisional",
 			"IPMI status of an unknown user: 0x0d from provisional", "IPMI code of a level too low: 0xd4 from provisional",
-			"IPMI channel number: 1 from provisional", "IPMI channel limit: administrator from provisional"},
+			"IPMI users: joined from provisional", "IPMI channel number: 1 from provisional",
+			"IPMI channel limit: administrator from provisional"},
 	} {
 		got := rows(name)
 		for _, row := range want {
@@ -217,6 +219,7 @@ func FuzzIPMIConfig(f *testing.F) {
 		"{sessions: {cap: {value: 64, from: manual}}}", "{statuses: {noSuchLevel: {value: 255, from: manual}}}",
 		"{codes: {field: {value: 0, from: manual}}}",
 		"{codes: {samePassword: {value: 0, from: manual}, absent: {value: 0xca, from: manual}}}",
+		"{users: {value: split, from: manual}}",
 		"{commandLevels: {value: [{netFn: 6, command: 0x47, level: operator}], from: manual}}",
 		"{commandLevels: {value: [{netFn: 0x3e, command: 255, level: oem}], from: manual}}",
 		"{commandLevels: {value: [{netFn: 6, command: 0x54, level: user}], from: manual}}",

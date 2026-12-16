@@ -327,7 +327,7 @@ func TestIPMIKeysDurable(t *testing.T) {
 func (w *wrig) refused(word string) (out []string) {
 	for _, r := range w.sim.IPMIRefusals() {
 		if strings.Contains(r.Why, word) {
-			out = append(out, r.Path)
+			out = append(out, r.Where)
 		}
 	}
 	return out

@@ -16,10 +16,10 @@ const nullUser = 1
 // defaultAccess are the access bits of an account that none were set for.
 const defaultAccess = ipmi.AccessMessaging
 
-// IPMITable is the accounts and the channel as the user and channel commands of IPMI read and write them. A write passes the
-// gates that an account write over Redfish does and takes its turn among them. ipmi.ErrEnded refuses it where ctx ends first
-// or the controller is down, as either ends IPMI's sessions or silences it, and ipmi.ErrState in lockdown and on a controller
-// that takes no writes.
+// IPMITable is the users of IPMI, which are the accounts unless they are a table of their own, and the channel, as the user and
+// channel commands of IPMI read and write them. A write passes the gates that an account write over Redfish does and takes
+// its turn among them. ipmi.ErrEnded refuses it where ctx ends first or the controller is down, as either ends IPMI's sessions
+// or silences it, and ipmi.ErrState in lockdown and on a controller that takes no writes.
 type IPMITable struct {
 	s   *Sim
 	ctx context.Context
@@ -33,15 +33,15 @@ func (s *Sim) IPMITable(ctx context.Context, may func() error) IPMITable {
 	return IPMITable{s, ctx, may}
 }
 
-// Users are the accounts, by their IPMI user ids.
+// Users are the users, by their ids.
 func (i IPMITable) Users() ipmi.UserTable {
-	t := i.s.t
+	t := i.s.users
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	out := ipmi.UserTable{Max: lastUser}
 	for _, a := range t.accounts {
 		out.Users = append(out.Users, ipmi.UserEntry{ID: a.user, Name: a.name, Enabled: a.enabled, Fixed: a.configured,
-			Access: a.access, Limit: t.levels[a.role]})
+			Access: a.access, Limit: t.levelOf(a)})
 	}
 	return out
 }
@@ -75,7 +75,7 @@ func (i IPMITable) write(f func() error) error {
 // without a user has changes nothing, which is no error.
 func (i IPMITable) change(id uint8, nothing bool, f func(t *table, a *account) error) error {
 	return i.write(func() error {
-		t := i.s.t
+		t := i.s.users
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		a, err := t.user(id)
@@ -104,11 +104,12 @@ func (t *table) user(id uint8) (*account, error) {
 }
 
 // SetName names a user. A name for an id that has none makes an account, disabled, without a password or IPMI messaging, and
-// of the role at the lowest level, and an empty name deletes the account: one that the controller was configured with can be
-// neither renamed nor deleted, as over Redfish. The name that a user is shown to have, which is cut, is the one it has.
+// of the role at the lowest level, or without access where the users are a table of their own. An empty name deletes the
+// account. One that the controller was configured with can be neither renamed nor deleted, as over Redfish. The name that a
+// user is shown to have, which is cut, is the one it has.
 func (i IPMITable) SetName(id uint8, name string) error {
 	return i.write(func() error {
-		s, t := i.s, i.s.t
+		s, t := i.s, i.s.users
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		a, err := t.user(id)
@@ -129,11 +130,14 @@ func (i IPMITable) SetName(id uint8, name string) error {
 			a.name = name
 			return nil
 		}
-		role, err := s.lowestRole()
-		if err == nil {
-			t.add(&account{name: name, role: role, password: t.secretOf(""), user: id})
+		made := &account{name: name, password: t.secretOf(""), user: id}
+		if !s.split() {
+			if made.role, err = s.lowestRole(); err != nil {
+				return err
+			}
 		}
-		return err
+		t.add(made)
+		return nil
 	})
 }
 
@@ -166,7 +170,7 @@ func sizeOf(wide bool) uint8 {
 // TestPassword says whether a user has a password, and has it in the size that it was set with, if that was over IPMI. It is
 // no login, so that the lockout is not concerned.
 func (i IPMITable) TestPassword(id uint8, password string, wide bool) error {
-	t := i.s.t
+	t := i.s.users
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	a, err := t.user(id)
@@ -195,15 +199,21 @@ func (i IPMITable) Enable(id uint8, on bool) error {
 	})
 }
 
-// SetAccess gives an account the one role of a level, unless its role has that level already, and sets its access bits. It is
-// refused whole for a level that no role has, or more than one, and for another level of an account that the controller was
-// configured with, which keeps its role.
+// SetAccess gives a user a level, unless it has it already, and sets its access bits. An account gets the one role of the
+// level, and is refused whole where no role has it, or more than one. So is another level for one that the controller was
+// configured with, in either table.
 func (i IPMITable) SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error {
 	return i.change(id, limit == 0 && (bits == nil || *bits == 0), func(t *table, a *account) error {
-		if limit != t.levels[a.role] {
+		switch {
+		case limit == t.levelOf(a):
+		case a.configured:
+			return ipmi.ErrState
+		case i.s.split():
+			a.level = limit
+		default:
 			role, err := i.s.roleOf(limit)
-			if err != nil || a.configured {
-				return ipmi.ErrState
+			if err != nil {
+				return err
 			}
 			a.role = role
 		}

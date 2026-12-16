@@ -44,6 +44,7 @@ defaults:
         - {netFn: 0x06, command: 0x3d, level: operator}
         - {netFn: 0x00, command: 0x01, level: callback}
       from: manual
+    users: {value: split, from: manual}
     roles:
       Operator: {value: administrator, from: manual}
       ReadOnly: {value: none, from: manual}

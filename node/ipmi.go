@@ -51,7 +51,7 @@ func channelRows(c platform.IPMIChannel) []profile.Sourced {
 }
 
 // ipmiConfig is what the engine of a controller's IPMI is told by its family's profile p and its set s, both of which
-// loaded. Two of the profile's values are none of the engine's: Roles and Lockout are for the accounts it asks.
+// loaded. Three of the profile's values are none of the engine's: Users, Roles and Lockout are for the accounts it asks.
 func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 	st, co := p.Statuses, p.Codes
 	number, limit := s.Channel.InEffect()

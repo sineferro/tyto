@@ -47,6 +47,7 @@ func schemaLayout() tagdump.Layout {
 			reflect.TypeFor[Match]():       wordsOf(matchNames),
 			reflect.TypeFor[Repeat]():      wordsOf(repeatNames),
 			reflect.TypeFor[Level]():       wordsOf(levelNames),
+			reflect.TypeFor[IPMIUsers]():   wordsOf(ipmiUsersNames),
 			reflect.TypeFor[AuthType]():    wordsOf(authTypeNames),
 			reflect.TypeFor[LoginStatus](): wordsOf(loginStatusNames),
 		},

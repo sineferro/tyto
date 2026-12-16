@@ -169,6 +169,8 @@ func TestRefusedNode(t *testing.T) {
 			{admission.KindTemplates, exit.Policy,
 				"the capture holds no answer of a controller whose set the tree selects"},
 			{admission.KindTags, exit.Policy, "a capture's tags do not hold"},
+			{admission.KindUsers, exit.Policy,
+				"the tree's bundles that serve IPMI differ in the ipmi.users of their family"},
 		} {
 			got := fmt.Errorf("context: %w", admission.Refuse(c.kind, errors.New(canary)))
 			err := refusedNode(got)

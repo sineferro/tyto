@@ -84,7 +84,8 @@ func TestIPMIAccounts(t *testing.T) {
 			t.Run(c.name, func(t *testing.T) {
 				r := surfaceEdited(t, c.edit, ipmiOperator)
 				if c.stated {
-					cfg := levelRig(t, "counted", withAccounts("counted")...)
+					cfg := levelRig(t, "counted", append(withAccounts("counted"), machines.Replace("families/counted.yaml",
+						"{value: split,", "{value: joined,"))...)
 					cfg.Accounts = append(cfg.Accounts, ipmiOperator)
 					r = modelServed(t, cfg)
 				}

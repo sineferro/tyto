@@ -95,3 +95,22 @@ func TestServeIPMI(t *testing.T) {
 			"2", "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback(), "--ipmi-addr", "127.0.0.1:65535")
 	})
 }
+
+// Bundles that serve IPMI and differ in whose its users are, which no move could take from one to the other, are refused by
+// their names before a node starts.
+func TestIPMIUsersDiffer(t *testing.T) {
+	const last = "withoutDateTime: true}, from: manual}\n"
+	const set = "platforms/levels/controllers/bmc/"
+	dir := machines.Crafted(t, machines.Replace(set+"L1.yaml", "stated:", "ipmi: {}\nstated:"),
+		machines.Replace(set+"L2.yaml", "stated:", "ipmi: {}\nstated:"),
+		machines.Replace("families/levels.yaml", last, last+"      ipmi: {users: {value: split, from: manual}}\n"))
+	const want = "platforms/levels is refused: the tree's bundles that serve IPMI differ in the ipmi.users of their family: " +
+		"b1 joined, b2 split, b3 split"
+	if _, err := CheckRoost(dir); err == nil || err.Error() != want {
+		t.Errorf("CheckRoost = %v, want %q", err, want)
+	}
+	t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
+	t.Setenv("TYTO_TEST_FAMILY", "")
+	refusedWithCode(t, "", 4, want, "--roost", dir, "--platform", "levels", "--bundle", "b1", "--addr", testkit.Loopback(),
+		"--admin-addr", testkit.Loopback(), "--ipmi-addr", testkit.Loopback())
+}

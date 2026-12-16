@@ -171,6 +171,8 @@ type Sessions struct {
 	// LAN is the place that says whether IPMI over LAN is enabled, which the capture must hold as a boolean; none where
 	// nothing turns it off.
 	LAN Place
+	// SplitUsers says that the users of IPMI are a table of their own, which starts as Accounts are. It counts only with IPMI.
+	SplitUsers bool
 	// Levels are the highest level over IPMI of an account of each role. A role not named has no access.
 	Levels map[string]ipmi.Privilege
 	// Channel is how the IPMI channel may be used until it is set.
@@ -200,6 +202,7 @@ type Sim struct {
 	lives     atomic.Uint64 // the reboots since, each a life of its own tags
 	checks    checks
 	t         *table      // nil for a controller that answers any client, as one reached only through a relay does
+	users     *table      // the users of IPMI: t, or a table of their own, which has no session and no request
 	sessions  string      // the session collection the capture names
 	up        uploadURIs  // the update service's upload targets
 	upd       *updating   // what it holds of its updates; nil where it takes none
@@ -356,11 +359,11 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 			return nil, err
 		}
 		t.kept = s.storeNow
-		s.t = t
+		s.t, s.users = t, t.usersOf(*set.sessions)
 		if s.lan, err = lanOf(set.sessions.LAN, src); err != nil {
 			return nil, err
 		}
-		if t.ipmi {
+		if s.users.ipmi {
 			var systems map[string]string
 			if s.w != nil {
 				systems = s.w.Systems

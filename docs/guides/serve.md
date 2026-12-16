@@ -63,8 +63,9 @@ chooses the address it leaves from, so a client that asks at a second address of
 address in `--ipmi-addr`.
 
 Its users are the accounts of Redfish, and a client can change them there too:
-[operator.md](operator.md#change-accounts-over-ipmi) tells what each command does to an account. The accounts of the
-`--accounts` file keep their names and roles and are never deleted, but a client can disable each of them over IPMI, the last
+[operator.md](operator.md#change-accounts-over-ipmi) tells what each command does to an account. A family may give IPMI
+users of its own instead, which start as the accounts of the `--accounts` file, so that each logs in over both. The accounts
+of the file keep their names and roles and are never deleted, but a client can disable each of them over IPMI, the last
 administrator included: a factory default brings them back as the file has them.
 
 The family of the node is the one the capture records. Name another with `--family`, which a capture that records none

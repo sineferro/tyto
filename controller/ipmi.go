@@ -4,6 +4,7 @@ package controller
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"sync"
@@ -17,6 +18,20 @@ const (
 	firstUser = 2
 	lastUser  = firstUser + MaxAccounts - 1
 )
+
+// usersOf is the table of the users of IPMI: t, or where they are split one that starts as t does, under the same policy.
+// Being apart, the two share no lockout, and nothing done to a user of one ends a session of the other.
+func (t *table) usersOf(ss Sessions) *table {
+	if !ss.IPMI || !ss.SplitUsers {
+		return t
+	}
+	u := &table{ipmi: true, levels: ss.Levels, captured: t.captured, kept: t.kept, now: t.now}
+	u.configure(ss.Accounts)
+	return u
+}
+
+// split says whether the users of IPMI are a table of their own.
+func (s *Sim) split() bool { return s.users != s.t }
 
 // IPMIUser is an account as IPMI over LAN sees it, as it was when it was asked for.
 type IPMIUser struct {
@@ -38,15 +53,15 @@ func (s *Sim) IPMIUser(name string) (IPMIUser, bool) {
 	if s.t == nil {
 		return IPMIUser{}, false
 	}
-	s.t.mu.Lock()
-	defer s.t.mu.Unlock()
-	a := s.t.named(name)
+	s.users.mu.Lock()
+	defer s.users.mu.Unlock()
+	a := s.users.named(name)
 	if a == nil {
 		return IPMIUser{}, false
 	}
-	limit := s.t.limitOf(a)
+	limit := s.users.limitOf(a)
 	return IPMIUser{ID: a.user, Name: a.name, Limit: limit, Key: a.password.key,
-		Shut: a.shut(s.t.now()) || a.access&ipmi.AccessMessaging == 0,
+		Shut: a.shut(s.users.now()) || a.access&ipmi.AccessMessaging == 0,
 		was:  &account{id: a.id, name: a.name, password: secret{d: a.password.d}, changes: a.changes}}, true
 }
 
@@ -58,15 +73,23 @@ func (s *Sim) IPMILogin(u IPMIUser, right bool) bool {
 	if u.was == nil || s.t == nil {
 		return false
 	}
-	s.t.mu.Lock()
-	defer s.t.mu.Unlock()
-	a := s.t.unchanged(u.was)
-	return a != nil && s.t.judge(a, right)
+	s.users.mu.Lock()
+	defer s.users.mu.Unlock()
+	a := s.users.unchanged(u.was)
+	return a != nil && s.users.judge(a, right)
+}
+
+// levelOf is the level of a: its role's, or its own where it has no role. It requires t.mu held.
+func (t *table) levelOf(a *account) ipmi.Privilege {
+	if a.role == "" {
+		return a.level
+	}
+	return t.levels[a.role]
 }
 
 // limitOf is the highest level that a may have over a LAN, which is no callback connection. It requires t.mu held.
 func (t *table) limitOf(a *account) ipmi.Privilege {
-	limit := t.levels[a.role]
+	limit := t.levelOf(a)
 	if a.access&ipmi.AccessCallback != 0 {
 		return min(limit, ipmi.PrivilegeCallback)
 	}
@@ -80,13 +103,13 @@ func (s *Sim) IPMIStanding(u IPMIUser) ipmi.Privilege {
 	if u.was == nil || s.t == nil {
 		return 0
 	}
-	s.t.mu.Lock()
-	defer s.t.mu.Unlock()
-	a := s.t.unchanged(u.was)
+	s.users.mu.Lock()
+	defer s.users.mu.Unlock()
+	a := s.users.unchanged(u.was)
 	if a == nil || !a.enabled || a.access&ipmi.AccessMessaging == 0 {
 		return 0
 	}
-	return s.t.limitOf(a)
+	return s.users.limitOf(a)
 }
 
 // IPMIRequest is a request over IPMI as the log of them holds it: nothing of its data but how many bytes there were.
@@ -232,8 +255,9 @@ func (s *Sim) IPMILAN() (on bool, ended uint64) {
 	return on && !s.Down(), ended
 }
 
-// IPMIRefusal is an account, by its path, that cannot log in over IPMI whatever its role, and why.
-type IPMIRefusal struct{ Path, Why string }
+// IPMIRefusal is an account that cannot log in over IPMI whatever its level, and why: by its path, or by its user id where
+// IPMI's users are a table of their own.
+type IPMIRefusal struct{ Where, Why string }
 
 // Why an account cannot log in over IPMI, the reason that no password mends first.
 const (
@@ -245,15 +269,15 @@ const (
 // maxIPMIName is the most bytes of a user name in IPMI's login.
 const maxIPMIName = 16
 
-// IPMIRefusals are the accounts that log in over Redfish alone, though the controller holds keys for IPMI.
+// IPMIRefusals are the users of IPMI that cannot log in there, of a controller that holds keys for it.
 func (s *Sim) IPMIRefusals() []IPMIRefusal {
-	if s.t == nil || !s.t.ipmi {
+	if s.t == nil || !s.users.ipmi {
 		return nil
 	}
-	s.t.mu.Lock()
-	defer s.t.mu.Unlock()
+	s.users.mu.Lock()
+	defer s.users.mu.Unlock()
 	var out []IPMIRefusal
-	for _, a := range s.t.accounts {
+	for _, a := range s.users.accounts {
 		var why string
 		switch {
 		case len(a.name) > maxIPMIName:
@@ -265,7 +289,11 @@ func (s *Sim) IPMIRefusals() []IPMIRefusal {
 		default:
 			continue
 		}
-		out = append(out, IPMIRefusal{Path: s.accts + "/" + a.id, Why: why})
+		where := s.accts + "/" + a.id
+		if s.split() {
+			where = fmt.Sprintf("IPMI user %d", a.user)
+		}
+		out = append(out, IPMIRefusal{Where: where, Why: why})
 	}
 	return out
 }
@@ -354,13 +382,21 @@ func (c Created) keepsIPMI() bool {
 }
 
 // takeKeys takes the IPMI keys of the accounts of from that t has too, each with the same password.
-func (t *table) takeKeys(from []account) {
+func (t *table) takeKeys(from *table) {
 	if !t.ipmi {
 		return
 	}
-	for i := range from {
-		if a := t.same(&from[i]); a != nil && !from[i].password.key.IsZero() {
-			a.password = from[i].password
+	from.mu.Lock()
+	held := make([]account, len(from.accounts))
+	for i, a := range from.accounts {
+		held[i] = *a
+	}
+	from.mu.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i := range held {
+		if a := t.same(&held[i]); a != nil && !held[i].password.key.IsZero() {
+			a.password = held[i].password
 		}
 	}
 }

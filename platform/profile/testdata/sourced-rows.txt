@@ -24,6 +24,7 @@ IPMI status of an unknown user | 0x01 | manual
 IPMI status where every session is taken | 0x01 | manual
 IPMI status where no cipher suite matches | 0x01 | manual
 IPMI unknown users hidden | true | manual
+IPMI users | joined | manual
 action not supported | 1 s | manual
 combination of parameters | 1 s | manual
 count out of range | 1 s | manual

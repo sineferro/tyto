@@ -168,15 +168,26 @@ func (r *replay) enrolled(t *testing.T, a controller.Account) {
 	}
 }
 
+// splitUsers has a family of the test roost keep IPMI's users in a table of their own.
+func splitUsers(family string) machines.Change {
+	return machines.Replace("families/"+family+".yaml", "\ndefaults:\n",
+		"\ndefaults:\n  ipmi: {users: {value: split, from: manual}}\n")
+}
+
 // levelsAccounts is the levels machine with an account service, and IPMI served at the levels, L1 of bundle b1 and L2 of b2.
 func levelsAccounts(t *testing.T, levels ...string) rig {
 	t.Helper()
+	return levelRig(t, "levels", levelsServing(levels...)...)
+}
+
+// levelsServing are the changes that make the levels machine that of levelsAccounts.
+func levelsServing(levels ...string) []machines.Change {
 	changes := withAccounts("levels")
 	for _, level := range levels {
 		changes = append(changes, machines.Replace("platforms/levels/controllers/bmc/"+level+".yaml", "stated:",
 			"ipmi: {}\nstated:"))
 	}
-	return levelRig(t, "levels", changes...)
+	return changes
 }
 
 // ipmiWritten is a node of two levels whose client made an account and changed the password of the configured one, as they
@@ -318,12 +329,14 @@ func TestIPMIAccountsThroughALevelWithout(t *testing.T) {
 // A platform that serves IPMI at no level of its tree shows nothing of it.
 func TestIPMIServedNowhere(t *testing.T) {
 	t.Parallel()
-	r, _, _, _ := ipmiWritten(t, &guardedBuffer{})
-	r.enrolled(t, controller.Account{UserName: "wide", Password: "far-too-long-for-a-key", RoleID: "Operator"})
-	if snap := snapshotOf(t, r.n); strings.Contains(snap, `"ipmi"`) {
-		t.Error("the snapshot tells of IPMI")
-	}
-	if got := lostKeys(r.n); len(got) != 0 {
-		t.Errorf("the status lists %q", got)
+	for users, changes := range map[string][]machines.Change{"joined": nil, "split": {splitUsers("levels")}} {
+		r := modelServed(t, levelRig(t, "levels", append(withAccounts("levels"), changes...)...))
+		r.enrolled(t, controller.Account{UserName: "wide", Password: "far-too-long-for-a-key", RoleID: "Operator"})
+		if snap := snapshotOf(t, r.n); strings.Contains(snap, `"ipmi`) {
+			t.Errorf("%s: the snapshot tells of IPMI", users)
+		}
+		if got := lostKeys(r.n); len(got) != 0 {
+			t.Errorf("%s: the status lists %q", users, got)
+		}
 	}
 }

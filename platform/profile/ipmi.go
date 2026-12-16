@@ -27,6 +27,8 @@ type IPMI struct {
 	Codes        IPMICodes            `yaml:"codes,omitempty"`
 	// CommandLevels override the levels that commands need.
 	CommandLevels Value[[]CommandLevel] `yaml:"commandLevels,omitempty" sourced:"command levels,optional"`
+	// Users says whether the users of IPMI are the accounts of Redfish or a table of their own.
+	Users Value[IPMIUsers] `yaml:"users,omitempty" sourced:"users"`
 	// Roles are the highest level an account of each role may have. A role not named has no access.
 	Roles map[string]Value[Level] `yaml:"roles,omitempty" sourced:"level of role {key}"`
 	// HideUsers answers a login that names no user as one whose password is wrong.
@@ -109,6 +111,18 @@ func (l Level) String() string { return levelNames[l] }
 // Privilege is the level as IPMI numbers it, zero for no access and where none is given.
 func (l Level) Privilege() ipmi.Privilege { return ipmi.Privilege(max(l, NoAccess) - NoAccess) }
 
+// IPMIUsers is whose the users of IPMI are. The zero IPMIUsers is none given.
+type IPMIUsers uint8
+
+// Whose the users of IPMI are.
+const (
+	Joined IPMIUsers = iota + 1 // Redfish's accounts: what one surface changes of one, the other has at once
+	Split                       // IPMI's own: they start as the accounts configured, and neither surface changes the other's
+)
+
+// String is the choice as a family names it.
+func (u IPMIUsers) String() string { return ipmiUsersNames[u] }
+
 // AuthType is an IPMI 1.5 authentication type, by its number, which is also its bit in what a controller reports.
 type AuthType uint8
 
@@ -136,7 +150,8 @@ const (
 var (
 	levelNames = map[Level]string{NoAccess: "none", Callback: "callback", User: "user", Operator: "operator",
 		Administrator: "administrator", OEM: "oem"}
-	authTypeNames = map[AuthType]string{AuthNone: "none", AuthMD2: "md2", AuthMD5: "md5", AuthPassword: "password",
+	ipmiUsersNames = map[IPMIUsers]string{Joined: "joined", Split: "split"}
+	authTypeNames  = map[AuthType]string{AuthNone: "none", AuthMD2: "md2", AuthMD5: "md5", AuthPassword: "password",
 		AuthOEM: "oem"}
 	loginStatusNames = map[LoginStatus]string{AnonymousLogin: "anonymous", NullNames: "null-names", OtherNames: "other-names",
 		UserLevelAuthOff: "user-level-auth-off", PerMessageAuthOff: "per-message-auth-off"}
@@ -144,6 +159,9 @@ var (
 
 // UnmarshalText reads a Level by its name in a roost.
 func (l *Level) UnmarshalText(text []byte) error { return named(levelNames, text, l) }
+
+// UnmarshalText reads an IPMIUsers by its name in a family file.
+func (u *IPMIUsers) UnmarshalText(text []byte) error { return named(ipmiUsersNames, text, u) }
 
 // UnmarshalText reads an AuthType by its name in a family file.
 func (a *AuthType) UnmarshalText(text []byte) error { return named(authTypeNames, text, a) }

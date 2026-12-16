@@ -21,6 +21,7 @@ const ipmiWhole = "{authentication: {value: {authTypes: [none, md2, md5, passwor
 	"codes: {unserved: {value: 0xd5, from: manual}, samePassword: {value: 0xce, from: manual}}, " +
 	"commandLevels: {value: [{netFn: 0, command: 0, level: callback}, {netFn: 0x06, command: 0x3d, level: oem}, " +
 	"{netFn: 0x3e, command: 0x38, level: user}], from: manual}, " +
+	"users: {value: split, from: manual}, " +
 	"roles: {ReadOnly: {value: none, from: manual}, Operator: null, Auditor: {value: callback, from: manual}}, " +
 	"hideUsers: {value: true, from: manual}, lockout: {value: false, from: manual}}"
 
@@ -91,6 +92,8 @@ var ipmiRefusals = []struct{ name, keys, at, said string }{
 		"a role whose name is not printable text of 1 to 64 bytes"},
 	{"a role at a null", "{roles: {zq9: {value: ~, from: manual}}}", "/roles", "a null within a value"},
 	{"a switch at a null", "{hideUsers: {value: ~, from: manual}}", "/hideUsers", "a null within a value"},
+	{"users at a null", "{users: {value: ~, from: manual}}", "/users", "a null within a value"},
+	{"a null for the users", "{users: ~}", "/users", "a null where IPMI needs a value"},
 	{"a null for IPMI whole", "~", "", "a null where IPMI needs a value"},
 	{"a null for a group", "{sessions: ~}", "/sessions/cap", "a null where IPMI needs a value"},
 	{"a null for a value", "{statuses: {disabled: ~}}", "/statuses/disabled", "a null where IPMI needs a value"},
@@ -139,6 +142,8 @@ func TestIPMIRefusals(t *testing.T) {
 		{"a level by its number", "{roles: {Operator: {value: 3, from: manual}}}", "has a value of the wrong type"},
 		{"an authentication type there is not", "{authentication: {value: {authTypes: [sha1]}, from: manual}}",
 			"has a value of the wrong type"},
+		{"users that are neither", "{users: {value: both, from: manual}}", "has a value of the wrong type"},
+		{"users by their number", "{users: {value: 2, from: manual}}", "has a value of the wrong type"},
 		{"a login status there is not", "{authentication: {value: {login: [guest]}, from: manual}}",
 			"has a value of the wrong type"},
 		{"a value without its source", "{lockout: {value: true}}", valid("a value without its source")},
@@ -171,6 +176,9 @@ func TestIPMIRead(t *testing.T) {
 	}
 	if !i.HideUsers.V || i.Lockout.V || i.Lockout.From != profile.Manual {
 		t.Errorf("hidden users %+v, lockout %+v", i.HideUsers, i.Lockout)
+	}
+	if i.Users.V != profile.Split || i.Users.From != profile.Manual {
+		t.Errorf("users %+v", i.Users)
 	}
 	longest := strings.Repeat("r", 64)
 	l := loads(t, withIPMI("{roles: {"+longest+": {value: operator, from: manual}}}")).Defaults["fam"].IPMI
@@ -209,8 +217,8 @@ func TestIPMIBaseline(t *testing.T) {
 			t.Errorf("a %s may have level %d, want %d", role, got, want)
 		}
 	}
-	if len(i.Roles) != 3 || !i.Lockout.V {
-		t.Errorf("roles %v, lockout %v", i.Roles, i.Lockout)
+	if len(i.Roles) != 3 || !i.Lockout.V || i.Users.V != profile.Joined {
+		t.Errorf("roles %v, lockout %v, users %v", i.Roles, i.Lockout, i.Users)
 	}
 	var got []string
 	for _, s := range loads(t, head).Defaults["fam"].Sourced(profile.Scope{IPMI: true}) {
@@ -227,8 +235,8 @@ func TestIPMIBaseline(t *testing.T) {
 		"status of a wrong password", "code of a command not served", "code of a level too low", "code of a wrong length",
 		"code of an invalid field", "code of a controller that takes no write now",
 		"code of a write refused in the present state", "code of a user id there is not", "code of a user id without a user",
-		"code of the password a user has", "level of role Administrator", "level of role Operator", "level of role ReadOnly",
-		"unknown users hidden", "failed logins count to lockout"}; !slices.Equal(got, want) {
+		"code of the password a user has", "users", "level of role Administrator", "level of role Operator",
+		"level of role ReadOnly", "unknown users hidden", "failed logins count to lockout"}; !slices.Equal(got, want) {
 		t.Errorf("the baseline states %q, want %q", got, want)
 	}
 }
@@ -246,6 +254,7 @@ func TestIPMISourced(t *testing.T) {
 		"IPMI command levels":                       "0x00/0x00 at callback, 0x06/0x3d at oem, 0x3e/0x38 at user",
 		"IPMI session cap":                          "63",
 		"IPMI status where no cipher suite matches": "0x12",
+		"IPMI users":                                "split",
 		"IPMI level of role ReadOnly":               "none",
 		"IPMI failed logins count to lockout":       "false",
 	} {

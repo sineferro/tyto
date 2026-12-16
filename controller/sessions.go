@@ -53,15 +53,16 @@ var (
 )
 
 type account struct {
-	id, name, role   string
+	id, name, role   string // it has no role where IPMI made it in a table of its own
 	password         secret
 	enabled          bool
 	configured       bool
 	initial          secret // a configured account's password as configured
 	failures         int
 	failed, lockedTo time.Time
-	user             uint8 // its IPMI user id, 0 where Sessions.IPMI is not set
-	access           uint8 // the bits of its access over IPMI
+	user             uint8          // its IPMI user id, 0 where Sessions.IPMI is not set
+	access           uint8          // the bits of its access over IPMI
+	level            ipmi.Privilege // its highest level over IPMI, where it has no role to give it one
 	// changes is the times it was disabled, renamed, or given another password. A factory default counts nothing, and a new
 	// controller starts this anew: each ends every IPMI session.
 	changes uint64
@@ -83,7 +84,7 @@ type table struct {
 	nextID   int
 	unknown  secret // compared against when a login names no account, so a guess costs the same either way
 	rules    ruleSet
-	ipmi     bool // Sessions.IPMI
+	ipmi     bool // these are the users of IPMI
 	levels   map[string]ipmi.Privilege
 	// unauthorized is the Unauthorized body cut where it names its path, so an answer names the request's there.
 	unauthorized [][]byte
@@ -168,19 +169,24 @@ func newTable(ss Sessions, src Recorded, now func() time.Time) (*table, error) {
 	}
 	unknown := derive(unknownLabel, seed, 0)
 	t := &table{seed: seed, rules: r, byKey: map[[32]byte]*session{}, now: now, unknown: secret{d: unknown[:]},
-		ipmi: ss.IPMI, levels: ss.Levels, unauthorized: [][]byte{r.Unauthorized.Body}}
+		ipmi: ss.IPMI && !ss.SplitUsers, levels: ss.Levels, unauthorized: [][]byte{r.Unauthorized.Body}}
 	if ss.UnauthorizedPath != "" {
 		t.unauthorized = cut(r.Unauthorized.Body, ss.UnauthorizedPath)
 	}
-	for i, a := range ss.Accounts {
+	t.configure(ss.Accounts)
+	t.captured = capturedPolicy(src)
+	return t, nil
+}
+
+// configure gives an empty table the accounts the controller is configured with.
+func (t *table) configure(accounts []Account) {
+	for i, a := range accounts {
 		password := t.secretOf(a.Password)
 		t.accounts = append(t.accounts, &account{id: strconv.Itoa(i + 1), name: a.UserName, role: a.RoleID,
 			password: password, initial: password, enabled: true, configured: true, user: t.freeUser(t.accounts),
 			access: defaultAccess})
 	}
-	t.nextID = len(ss.Accounts) + 1
-	t.captured = capturedPolicy(src)
-	return t, nil
+	t.nextID = len(accounts) + 1
 }
 
 func jsonText(s string) []byte {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -57,8 +59,16 @@ func setting(id uint8, password string) []byte {
 	return append([]byte{0x80 | id, 2}, append([]byte(password), make([]byte, 20-len(password))...)...)
 }
 
-// An account made over Redfish is a user of IPMI, and what either surface sets of it the other has.
 func TestIPMIUserTable(t *testing.T) {
+	t.Parallel()
+	t.Run("T-IPMI-004", func(t *testing.T) {
+		t.Run("joined", joinedUsers)
+		t.Run("split", usersSplit)
+	})
+}
+
+// An account made over Redfish is a user of IPMI, and what either surface sets of it the other has.
+func joinedUsers(t *testing.T) {
 	t.Parallel()
 	log := &guardedBuffer{}
 	cfg := levelsAccounts(t, "L1", "L2")
@@ -83,29 +93,11 @@ func TestIPMIUserTable(t *testing.T) {
 	wrong[1] = 3
 	l.runs("a wrong password tested", admin, 0x80, setUserPassword, wrong...)
 
-	for id := range uint8(19) {
-		name, access, code := make([]byte, 16), []byte{17, 0x82, 2, 0x0f}, uint8(0)
-		switch id {
-		case 0, 18:
-			name, access, code = nil, nil, 0xc9
-		case 2:
-			copy(name, replayAccount.UserName)
-			access = []byte{17, 0x42, 2, 0x14}
-		case 3:
-			copy(name, made.UserName)
-			access = []byte{17, 0x42, 2, 0x13}
-		}
-		if got := l.runs(fmt.Sprintf("the name of %d", id), admin, code, getUserName, id); !bytes.Equal(got, name) {
-			t.Errorf("the name of %d is %q, want %q", id, got, name)
-		}
-		if got := l.runs(fmt.Sprintf("the access of %d", id), admin, code, getUserAccess, 1, id); !bytes.Equal(got, access) {
-			t.Errorf("the access of %d is %x, want %x", id, got, access)
-		}
-	}
+	l.walks(admin, 2, 2, map[uint8]tableUser{2: {replayAccount.UserName, 0x14}, 3: {made.UserName, 0x13}})
 
 	// An account made over IPMI is one of Redfish's, over a level move and a restore.
 	ours := controller.Account{UserName: "ours", Password: "ours-pw-0123"}
-	l.runs("a name", admin, 0, setUserName, append([]byte{9}, append([]byte(ours.UserName), make([]byte, 12)...)...)...)
+	l.runs("a name", admin, 0, setUserName, naming(9, ours.UserName)...)
 	l.runs("its password", admin, 0, setUserPassword, setting(9, ours.Password)...)
 	l.runs("its level", admin, 0, setUserAccess, 0x91, 9, 3)
 	if got := r.redfish(t, ours); got != 401 {
@@ -122,14 +114,201 @@ func TestIPMIUserTable(t *testing.T) {
 		t.Errorf("restored, Redfish answers the account made over IPMI %d, want 200", got)
 	}
 
-	status := nodetest.AdminRead(t, r.n, "/admin/v1/status")
-	for what, s := range map[string]string{"the snapshot": snap, "the status": status, "the log": log.String(),
-		"the requests": nodetest.AdminRead(t, r.n, "/admin/v1/requests")} {
-		for _, password := range []string{made.Password, after.Password, ours.Password, "wrong-pw-0123"} {
+	wantUntold(t, r, log, snap, made.Password, after.Password, ours.Password, "wrong-pw-0123")
+}
+
+// wantUntold checks that the snapshot, the status, the log and the requests hold none of the passwords.
+func wantUntold(t *testing.T, r *replay, log *guardedBuffer, snap string, passwords ...string) {
+	t.Helper()
+	for what, s := range map[string]string{"the snapshot": snap, "the status": nodetest.AdminRead(t, r.n, "/admin/v1/status"),
+		"the log": log.String(), "the requests": nodetest.AdminRead(t, r.n, "/admin/v1/requests")} {
+		for _, password := range passwords {
 			if strings.Contains(s, password) {
 				t.Errorf("%s holds a password", what)
 			}
 		}
+	}
+}
+
+// tableUser is an enabled user as a walk of the table shows it: its name, and its access bits and level.
+type tableUser struct {
+	name   string
+	access byte
+}
+
+// walks reads every user id there may be, and one past either end: each has the user given, or none, of so many enabled and
+// so many whose names are fixed, the null user's among them.
+func (l *lan) walks(s *ipmiclient.Session, enabled, fixed byte, users map[uint8]tableUser) {
+	l.t.Helper()
+	for id := range uint8(19) {
+		name, access, code := make([]byte, 16), []byte{17, 0x80 | enabled, fixed, 0x0f}, uint8(0)
+		if u, ok := users[id]; ok {
+			copy(name, u.name)
+			access[1], access[3] = 0x40|enabled, u.access
+		}
+		if id == 0 || id == 18 {
+			name, access, code = nil, nil, 0xc9
+		}
+		if got := l.runs(fmt.Sprintf("the name of %d", id), s, code, getUserName, id); !bytes.Equal(got, name) {
+			l.t.Errorf("the name of %d is %q, want %q", id, got, name)
+		}
+		if got := l.runs(fmt.Sprintf("the access of %d", id), s, code, getUserAccess, 1, id); !bytes.Equal(got, access) {
+			l.t.Errorf("the access of %d is %x, want %x", id, got, access)
+		}
+	}
+}
+
+// naming is a request that names a user.
+func naming(id uint8, name string) []byte {
+	return append([]byte{id}, append([]byte(name), make([]byte, 16-len(name))...)...)
+}
+
+// enrols makes an enabled operator over IPMI.
+func (l *lan) enrols(s *ipmiclient.Session, id uint8, a controller.Account) {
+	l.t.Helper()
+	l.runs("a name", s, 0, setUserName, naming(id, a.UserName)...)
+	l.runs("its password", s, 0, setUserPassword, setting(id, a.Password)...)
+	l.runs("its level", s, 0, setUserAccess, 0x91, id, 3)
+	l.runs("enabled", s, 0, setUserPassword, id, 1)
+}
+
+// Where IPMI's users are a table of their own it starts as the accounts do, and what either surface sets changes nothing of
+// the other's, over a level move and a restore.
+func usersSplit(t *testing.T) {
+	t.Parallel()
+	log := &guardedBuffer{}
+	cfg := levelRig(t, "levels", append(levelsServing("L1", "L2"), splitUsers("levels"))...)
+	cfg.Log = log
+	cfg.Accounts = append(cfg.Accounts, ipmiOperator)
+	r := modelServed(t, cfg)
+	l := lanOf(t, r)
+	admin := l.as(replayAccount, proto.PrivilegeAdministrator)
+	unknown := rakp(proto.PayloadRAKP2, proto.StatusUnauthorizedName)
+	wrong := rakp(proto.PayloadRAKP4, proto.StatusInvalidCheckValue)
+	both := func(what string, here *lan, redfish, ipmi controller.Account) {
+		t.Helper()
+		if a, b := r.redfish(t, redfish), r.redfish(t, ipmi); a != 200 || b != 401 {
+			t.Errorf("%s: Redfish answers its password %d and IPMI's %d, want 200 and 401", what, a, b)
+		}
+		here.works(what, here.in(ipmi))
+	}
+
+	made := controller.Account{UserName: "made", Password: "made-pw-0123", RoleID: "Operator"}
+	r.enrolled(t, made)
+	l.wantRefused("made over Redfish", made, unknown, nil)
+	ours := named(made, "ours-pw-0123")
+	l.enrols(admin, 4, ours)
+	both("one name on both surfaces", l, made, ours)
+	l.wantRefused("the Redfish password of the name", made, proto.ErrIntegrity, wrong)
+
+	first := l.in(ipmiOperator)
+	changed := named(ipmiOperator, "changed-pw-012")
+	if got := r.fetch(t, "PATCH", accountsPath+"/2", `{"Password":"`+changed.Password+`"}`); got.Status/100 != 2 {
+		t.Fatalf("a password change = %d", got.Status)
+	}
+	l.works("the Redfish password changed", first)
+	both("the Redfish password changed", l, changed, ipmiOperator)
+	after := named(ipmiOperator, "after-pw-0123")
+	l.runs("a password set", admin, 0, setUserPassword, setting(3, after.Password)...)
+	l.ended("the IPMI password changed", first)
+	both("the IPMI password changed", l, changed, after)
+	l.runs("the same password", admin, 0, setUserPassword, setting(3, after.Password)...)
+	l.runs("a password of 21 bytes", admin, 0xcc, setUserPassword, append(setting(3, after.Password), 'x')...)
+	l.runs("another level of a configured user", admin, 0xd5, setUserAccess, 0x01, 3, 2)
+	for range 3 {
+		l.wantRefused("a wrong password", named(after, "wrong-pw-0123"), proto.ErrIntegrity, wrong)
+	}
+	l.wantRefused("locked", after, unknown, nil)
+	if got := r.redfish(t, changed); got != 200 {
+		t.Errorf("a user locked over IPMI is answered %d over Redfish, want 200", got)
+	}
+	testkit.Must(t, r.n.clk.Advance(30*time.Second))
+	l.walks(admin, 3, 3, map[uint8]tableUser{2: {replayAccount.UserName, 0x14}, 3: {ipmiOperator.UserName, 0x13},
+		4: {ours.UserName, 0x13}})
+
+	snap := snapshotOf(t, r.n)
+	adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+	there := lanOf(t, r)
+	both("at another level", there, made, ours)
+	both("at another level", there, changed, after)
+	if got := there.userID(there.in(ours)); got != 4 {
+		t.Errorf("at another level the user has the id %d, want 4", got)
+	}
+	if got := lostKeys(r.n); len(got) != 0 {
+		t.Errorf("the status lists %q without a key", got)
+	}
+	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
+	if got := lostKeys(r.n); !slices.Equal(got, []string{"IPMI user 3", "IPMI user 4"}) {
+		t.Errorf("restored, the status lists %q without a key, want the two whose passwords were set", got)
+	}
+	there.wantRefused("restored", ours, unknown, nil)
+	there.runs("the password it had", there.as(replayAccount, proto.PrivilegeAdministrator), 0, setUserPassword,
+		setting(4, ours.Password)...)
+	both("restored, and its password set again", there, made, ours)
+	wantUntold(t, r, log, snap, made.Password, ours.Password, changed.Password, after.Password, "wrong-pw-0123")
+
+	if got := r.fetch(t, "DELETE", accountsPath+"/3", ""); got.Status/100 != 2 {
+		t.Fatalf("a delete = %d", got.Status)
+	}
+	there.in(ours)
+}
+
+// Where one bundle alone serves IPMI, and its image alone says that the users are split, the firmware takes the node there and
+// back with every user, and the other bundle tells of none of them.
+func TestIPMISplitThroughALevelWithout(t *testing.T) {
+	t.Parallel()
+	const l2 = "withoutDateTime: true}, from: manual}\n"
+	const l1 = "    version: L1\n    profile:\n      errors:\n" +
+		"        members: {ManagerCollection: {value: empty, from: manual}}\n"
+	for _, c := range []struct{ serves, without, level, profile string }{
+		{"b1", "b2", "L1", l1}, {"b2", "b1", "L2", l2}} {
+		t.Run(c.serves, func(t *testing.T) {
+			t.Parallel()
+			r := modelServed(t, levelRig(t, "levels", append(levelsServing(c.level), machines.Replace("families/levels.yaml",
+				c.profile, c.profile+"      ipmi: {users: {value: split, from: manual}}\n"))...))
+			to := func(bundle string) {
+				t.Helper()
+				adminWant(t, r.n, 204, "POST", "/admin/v1/machine/firmware", fmt.Sprintf(
+					`{"component":"bmc","firmware":"image","slot":"active","version":"IMG-ALPHA-STD-L%s.bin"}`, bundle[1:]))
+				v := r.n.Validity()
+				if len(v.Fixtures) != 1 || v.Fixtures[0].Level != "L"+bundle[1:] || len(v.Unvalidated) != 0 {
+					t.Fatalf("serving %+v, unvalidated %+v; want the level of %s, and no row", v.Fixtures, v.Unvalidated, bundle)
+				}
+				split := slices.ContainsFunc(v.Source, func(s operator.Sourced) bool {
+					return s.Name == "IPMI users" && s.Value == "split"
+				})
+				if split != (bundle == c.serves) {
+					t.Errorf("at %s the status says that the users are split: %v", bundle, split)
+				}
+			}
+			to(c.serves)
+			ours := controller.Account{UserName: "ours", Password: "ours-pw-0123"}
+			l := lanOf(t, r)
+			l.enrols(l.as(replayAccount, proto.PrivilegeAdministrator), 5, ours)
+			to(c.without)
+			snap := snapshotOf(t, r.n)
+			if !strings.Contains(snap, `"ipmi":{"user":5,"hadKey":true`) || strings.Contains(snap, ours.Password) {
+				t.Error("where no IPMI is served the snapshot lacks the user, its id or its mark, or holds its password")
+			}
+			to(c.serves)
+			l = lanOf(t, r)
+			if got := l.userID(l.in(ours)); got != 5 {
+				t.Errorf("back where IPMI is served the user has the id %d, want 5", got)
+			}
+			if got := r.redfish(t, ours); got != 401 {
+				t.Errorf("Redfish answers a user of IPMI's own %d, want 401", got)
+			}
+
+			to(c.without)
+			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
+			if got := lostKeys(r.n); len(got) != 0 {
+				t.Errorf("where no IPMI is served the status lists %q", got)
+			}
+			to(c.serves)
+			if got := lostKeys(r.n); !slices.Equal(got, []string{"IPMI user 5"}) {
+				t.Errorf("after a restore where no IPMI is served the status lists %q, want the user made", got)
+			}
+		})
 	}
 }
 
@@ -322,12 +501,19 @@ func TestIPMIChannelAccess(t *testing.T) {
 }
 
 // The sessions of an account change it on both surfaces at once, its own among what they change. Each request is answered, or
-// not at all by a session that has ended, and the account has the password of one of them in the end.
+// not at all by a session that has ended, and the account has the password of one of them in the end. Where the users are split
+// each surface has its own.
 func TestIPMISurfacesAtOnce(t *testing.T) {
 	t.Parallel()
-	r := modelServed(t, levelRig(t, "surface"))
+	t.Run("joined", func(t *testing.T) { t.Parallel(); surfacesAtOnce(t, false) })
+	t.Run("split", func(t *testing.T) { t.Parallel(); surfacesAtOnce(t, true, splitUsers("plain")) })
+}
+
+func surfacesAtOnce(t *testing.T, split bool, changes ...machines.Change) {
+	cfg := levelRig(t, "surface", changes...)
 	first := controller.Account{UserName: "busy", Password: "pw-busy-0123", RoleID: "Administrator"}
-	r.enrolled(t, first)
+	cfg.Accounts = append(cfg.Accounts, first)
+	r := modelServed(t, cfg)
 	over := map[string]string{"IPMI": "pw-ipmi-0123", "Redfish": "pw-redfish-01"}
 	var wg sync.WaitGroup
 	ls := [2]*lan{lanOf(t, r), lanOf(t, r)}
@@ -348,6 +534,13 @@ func TestIPMISurfacesAtOnce(t *testing.T) {
 		}
 	}
 	wg.Wait()
+	if split {
+		if got := r.redfish(t, named(first, over["Redfish"])); got != 200 {
+			t.Errorf("Redfish answers its own password %d, want 200", got)
+		}
+		lanOf(t, r).in(named(first, over["IPMI"]))
+		return
+	}
 	right := 0
 	for _, password := range over {
 		if r.redfish(t, named(first, password)) == 200 {
