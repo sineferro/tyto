@@ -49,12 +49,15 @@ func (m *moved) bundles() []string {
 	return slices.Clone(m.to)
 }
 
-// uncovered are the rows of status that say no capture covers the machine's combination of firmware.
+// moveFailed is why a node whose own move failed is not at the bundle that states its firmware.
+const moveFailed = "the move to the bundle that states this combination failed"
+
+// uncovered are the rows of status that say the node's bundle does not cover the machine's combination of firmware.
 func uncovered(t *testing.T, r *replay) []operator.Unvalidated {
 	t.Helper()
 	var out []operator.Unvalidated
 	for _, u := range r.status(t).Unvalidated {
-		if strings.Contains(u.Why, "no capture was taken in this combination") {
+		if u.Why == moveFailed || strings.Contains(u.Why, "no capture was taken in this combination") {
 			out = append(out, u)
 		}
 	}

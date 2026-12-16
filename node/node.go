@@ -131,9 +131,10 @@ type Node struct {
 	// dark is by controller id: the map is replaced whole, and only the desync states it points to change in place,
 	// under the operator lock.
 	dark map[string]darkState
-	// seen is the active firmware versions the node last took into account, and held those no capture was taken in, nil
-	// for none; both are set under mu, and under levelmu by a move or a self-levelling.
-	seen, held map[fw.Slot]string
+	// seen is the active firmware versions the node last took into account, and held the status row of those that its bundle
+	// does not state, nil for none; both are set under mu, and under levelmu by a move or a self-levelling.
+	seen map[fw.Slot]string
+	held *operator.Unvalidated
 	// drains says a move or a restore waits for the requests under way; levelled is signalled as it begins to and as it
 	// ends.
 	drains   bool

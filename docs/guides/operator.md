@@ -252,9 +252,10 @@ a node started at that bundle holds them.
 A node also moves itself. When a firmware slot becomes active, whether a controller's reset realised it, `machine/firmware`
 wrote it or a `restore` brought it back, the node moves to the one bundle whose `components` versions are the machine's
 active ones, by the same move and with the same effects, and the firmware steps never judge it: the machine holds what
-it holds. Where no bundle or several state those versions, or the move fails, it stays, and `status` lists the versions
-the machine holds as a combination no capture was taken in. A move that failed because the controllers crashed is made
-once they restart; any other is made again only once the versions change.
+it holds. Where no bundle or several state those versions it stays, and `status` lists the versions the machine holds
+as a combination no capture was taken in. Where the move fails it stays too, and `status` lists them as ones that the move
+to their bundle failed for. A move that failed because the controllers crashed is made once they restart; any other is
+made again only once the versions change.
 
 An act, an advance or a restore that makes a firmware slot active is answered once the node has moved, where it moves.
 There are two exceptions. An act made while a move waits for the requests under way is answered at once, and the node

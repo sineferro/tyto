@@ -315,10 +315,10 @@ func (mo *model) sourced() []profile.Sourced {
 }
 
 // unvalidated is the row that says no capture covers the combination the node runs, with the host as it is, or nil when
-// one does; held is the firmware the machine holds where no capture was taken in it, which the row then names.
-func (mo *model) unvalidated(held map[fw.Slot]string) *operator.Unvalidated {
+// one does; held is the row of a node at a bundle that does not state the firmware its machine holds, which then says it.
+func (mo *model) unvalidated(held *operator.Unvalidated) *operator.Unvalidated {
 	if held != nil {
-		return &operator.Unvalidated{Controller: "node", Key: heldKey(held), Why: "no capture was taken in this combination"}
+		return held
 	}
 	key := machine.Region(mo.computer, machine.PowerRegion)
 	on, _ := mo.m.View().Value(key)
@@ -330,7 +330,7 @@ func (mo *model) unvalidated(held map[fw.Slot]string) *operator.Unvalidated {
 		levels = append(levels, c+" "+mo.pl.Bundle.Controllers[c])
 	}
 	return &operator.Unvalidated{Controller: "node", Key: strings.Join(levels, ", "),
-		Why: "no capture was taken in this combination"}
+		Why: unstated}
 }
 
 // fixtures are the captures each controller's set was taken from, aged on the node clock now.
