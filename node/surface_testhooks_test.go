@@ -86,6 +86,28 @@ func TestSurfaceStuckGate(t *testing.T) {
 		wantState(t, r.n, "up")
 		wantReset(t, <-hs, "the handshake of a connection taken as the surface stuck, which then restarted")
 	})
+	t.Run("a connection on its way from the gate to the service as it restarts is reset", func(t *testing.T) {
+		r := modelServed(t, rigs(plainLife))
+		var once sync.Once
+		handed, restarted := make(chan struct{}), make(chan struct{})
+		t.Cleanup(sync.OnceFunc(func() { close(restarted) }))
+		faulting(t, func(node int, unit string) {
+			if node == 1 && unit == "handed" {
+				once.Do(func() {
+					close(handed)
+					<-restarted
+				})
+			}
+		})
+		hs := startedTLS(t, r.n)
+		nodetest.Within(t, handed)
+		wantSet(t, r.n, "restarting", "")
+		advancedBy(t, r.n, "1m45s")
+		wantState(t, r.n, "up")
+		restarted <- struct{}{}
+		wantReset(t, <-hs, "the handshake of a connection handed over before the restart")
+		testkit.Must(t, <-startedTLS(t, r.n))
+	})
 }
 
 // A restore ends the surface's state within the exclusion it takes the state in, the one an operator's surface set

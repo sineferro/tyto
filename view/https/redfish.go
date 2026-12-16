@@ -242,6 +242,13 @@ func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Control
 		if lv.sf != nil {
 			// Read under the lock the sweep reads under, so that a restart is either the sweep's or this connection's.
 			lv.gen = lv.sf.Status().Restarts
+			if s, ok := ln.(Shared); ok {
+				if of, restarts := s.Took(); of == lv.sf && restarts != lv.gen {
+					mu.Unlock()
+					_ = reset(raw)
+					continue
+				}
+			}
 		}
 		open[raw] = lv.gen
 		wg.Add(1)
@@ -281,6 +288,9 @@ func ofProcess(open map[net.Conn]int, restarts int) int {
 type Shared interface {
 	net.Listener
 	Return(net.Conn)
+	// Took is the surface that the connection Accept gave last was taken from the socket for, and the restarts it had
+	// counted: one that has restarted since has lost the connection. It is called by the goroutine that calls Accept.
+	Took() (of Surface, restarts int)
 }
 
 // unserved disposes of a connection taken once Serve was ending.

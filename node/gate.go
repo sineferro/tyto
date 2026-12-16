@@ -49,6 +49,9 @@ type gate struct {
 type accepted struct {
 	c   net.Conn
 	err error
+	// The surface it was taken from the socket for, nil for one given back, and the restarts that had counted.
+	of       *surf.Surface
+	restarts int
 }
 
 func newGate(ln net.Listener, index int, surface func() *surf.Surface, failed, unheld func()) *gate {
@@ -168,7 +171,7 @@ func (a *acceptor) run() {
 		default:
 		}
 		select {
-		case a.out <- accepted{c, err}:
+		case a.out <- accepted{c: c, err: err}:
 		case <-a.stop:
 			drop(c)
 			return
@@ -266,6 +269,7 @@ func (g *gate) run(ln net.Listener) {
 		case a := <-recv:
 			g.at("taken")
 			pend, has = a, true
+			pend.of, pend.restarts = of, count
 		case send <- pend:
 			has = false
 			if errors.Is(pend.err, net.ErrClosed) || dead {

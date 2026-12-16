@@ -793,3 +793,53 @@ func testClose(t *testing.T, c net.Conn) {
 		t.Fatal(err)
 	}
 }
+
+// takenFor is a shared listener that took each connection for a surface, as it had counted restarts.
+type takenFor struct {
+	net.Listener
+	of       Surface
+	restarts int
+}
+
+func (takenFor) Return(net.Conn)        {}
+func (l takenFor) Took() (Surface, int) { return l.of, l.restarts }
+
+func TestSurfaceTook(t *testing.T) {
+	cert, err := Certificate(epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk := clock.NewDriven(epoch)
+	ours, other := lifetest.New(clk, lifeRestart), lifetest.New(clk, lifeRestart)
+	for _, tt := range []struct {
+		name   string
+		of     Surface
+		served bool
+	}{
+		{"a connection taken for the surface at another count of restarts is not served", ours, false},
+		{"one taken for another surface is, whatever that had counted", other, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ln := listening(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() {
+				done <- serve(ctx, takenFor{ln, tt.of, 1}, cert, &scripted{answer: okAnswer}, clk, defaults, func() {},
+					WithSurface(ours))
+			}()
+			defer func() {
+				cancel()
+				<-done
+			}()
+			// The reset may reach the dial already.
+			c, err := tls.DialWithDialer(&net.Dialer{Timeout: failsafe}, "tcp", ln.Addr().String(),
+				&tls.Config{InsecureSkipVerify: true}) //nolint:gosec // a test's own certificate
+			if err == nil {
+				c.Close()
+			}
+			if reset := errors.Is(err, syscall.ECONNRESET); reset == tt.served || tt.served && err != nil {
+				t.Errorf("the handshake ended with %v, want it served: %v", err, tt.served)
+			}
+		})
+	}
+}

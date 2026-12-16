@@ -1184,17 +1184,22 @@ type door struct {
 	index int
 	shut  chan struct{}
 	once  sync.Once
+	took  accepted // the last that Accept gave
 }
 
 func (d *door) Accept() (net.Conn, error) {
 	crashPoint(d.index, d.g.hook+"accept")
 	select {
 	case a := <-d.g.conns:
+		crashPoint(d.index, d.g.hook+"handed")
+		d.took = a
 		return a.c, a.err
 	case <-d.shut:
 		return nil, net.ErrClosed
 	}
 }
+
+func (d *door) Took() (https.Surface, int) { return d.took.of, d.took.restarts }
 
 // Return hands a connection the life took but never served back to the gate, for the next life to answer.
 func (d *door) Return(c net.Conn) {
