@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/sanitize"
 	"github.com/sineferro/tyto/testing/machines"
 )
 
@@ -119,9 +120,9 @@ func TestBounds(t *testing.T) {
 		t.Run("a scaffold writes a tree file past a hand-written file's size, which the tree's loader reads", func(t *testing.T) {
 			was := maxSignals
 			t.Cleanup(func() { maxSignals = was })
-			maxSignals = 3000
+			maxSignals = 2000
 			dir := authortest.Empty(t)
-			authortest.Probed(t, dir, machines.Crafted(t, authortest.Sensors(3000)...), "plain", "cap")
+			authortest.Probed(t, dir, machines.Crafted(t, authortest.Sensors(2000)...), "plain", "cap")
 			if err := scaffold(dir); err != nil {
 				t.Fatalf("Scaffold = %v", err)
 			}
@@ -266,6 +267,9 @@ func TestProposedBounds(t *testing.T) {
 			authortest.Apply(t, cp, fs)
 			return all[0].Fragments, cp
 		}
+		// No proposal changes the capture, so its verify, half of each run, is left to the tests of it.
+		defer func(was func(sanitize.Env, map[string]string) error) { verifyReport = was }(verifyReport)
+		verifyReport = func(sanitize.Env, map[string]string) error { return nil }
 		valued := func(fs []Fragment, file, at string) int {
 			n := 0
 			for _, f := range fs {

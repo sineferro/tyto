@@ -1241,9 +1241,9 @@ func (p *proposer) quantity(g Gap) {
 func (p *proposer) listedIn(place string) (string, bool) {
 	path, _, _ := strings.Cut(place, "#")
 	owner := string(answerer.BMC)
-	for _, r := range p.o.store.Resources() {
+	for _, r := range p.resources() {
 		if r.Path == path {
-			owner = ownerOf(r)
+			owner = r.Controller
 		}
 	}
 	set := measureSet(*p.listedAs, owner, relayLevels(p.o.store, p.resources()))

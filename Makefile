@@ -11,28 +11,34 @@ PUBDOCS     := internal/rules/files/public-documents.txt
 # is balanced by (make times rewrites them). The rest run in one process. A package runs in no more processes at once
 # than the machine has CPUs. testing/clients runs as a process of its own, so that its long build of a pinned client
 # starts first, by its recorded time, rather than at the alphabetical tail of the rest.
-SHARDED     := ./capture/e2e=2 ./sanitize/e2e=5 ./node=2 ./node/e2e=3 ./testing/fixtures=2 ./testing/clients=1
+SHARDED     := ./capture/e2e=2 ./author/e2e=2 ./sanitize/e2e=5 ./node=2 ./node/e2e=3 ./testing/fixtures=2 ./testing/clients=1
 SHARDS      := $(addprefix -shard ,$(SHARDED))
 TIMES       := internal/dev/shard/times.txt
 SHARD        = $(GO) run ./internal/dev/shard -go '$(GO)' $(SHARDS) -times $(TIMES)
 # The packages race leaves out though their test binaries start goroutines, because the concurrency they exercise does not
-# matter. Packages whose test binaries start none are left out unlisted. sanitize/e2e: the sanitizer is single-threaded but
-# for the trace writer, which internal/format/trace keeps under the detector. testing/fixtures: its goroutines are the stub
-# BMC's, which testing/stubbmc keeps under it. ingest/importer, ingest/recorded, ingest/generate and platform/profile
-# start none of their own, and their tests run one at a time (generate's one goroutine only stands in for a failing
-# test); the memo profile shares is internal/clone's, which runs under the detector. capture/e2e: the capture's
-# goroutines (the abandon watcher, the signal handler, the prompt reader) only hand off by channel or cancel, and capture's
-# own tests abandon a run in flight under the detector. author and author/e2e start none and share nothing: the nodes
-# author/e2e serves beside its tests are raced by node, node/e2e, serve and compare, and the interrupt that ends a scaffold
-# by internal/cli/command. platform and scenario start none either, and the only goroutine their binaries hold is
+# matter. Packages whose test binaries start none are left out unlisted, but every e2e package is listed here or in
+# RACEALSO, or race does not start. testing/fixtures: its goroutines are the stub BMC's, which testing/stubbmc keeps under
+# the detector. ingest/importer, ingest/recorded, ingest/generate and platform/profile start none of their own, and their
+# tests run one at a time (generate's one goroutine only stands in for a failing test); the memo profile shares is
+# internal/clone's, which runs under the detector. author starts none and shares nothing; internal/cli/command races the
+# interrupt that ends a scaffold. platform and scenario start none either, and the only goroutine their binaries hold is
 # internal/atrest's wait for a lock, which runs under the detector; testing/roostrun races whole scenarios run at once.
-RACESKIP     = ./sanitize/e2e ./testing/fixtures ./ingest/importer ./ingest/recorded ./ingest/generate \
-	./platform/profile ./capture/e2e ./author ./author/e2e ./platform ./scenario
-# The packages race runs though their test binaries hold no go statement of the module's: their tests exist for the
-# detector, and start goroutines themselves or through AfterFunc. clock: its clocks are safe to read while driven.
-# view/life: every method of a surface is safe from any goroutine. internal/atrest: parallel opens of one directory.
-# internal/wire, internal/transport: clients against servers on goroutines of the tests.
-RACEALSO     = ./clock ./view/life ./internal/atrest ./internal/wire ./internal/transport
+# author/e2e: its nodes only answer a test beside them, and node, node/e2e, serve and compare race them. capture/e2e: the
+# capture's goroutines (the abandon watcher, the signal handler, the prompt reader) only hand off by channel or cancel,
+# and capture's own tests abandon a run in flight under the detector. sanitize/e2e: the sanitizer is single-threaded but
+# for the trace writer, which internal/format/trace keeps under it.
+RACESKIP     = ./testing/fixtures ./ingest/importer ./ingest/recorded ./ingest/generate ./platform/profile ./author \
+	./platform ./scenario ./author/e2e ./capture/e2e ./sanitize/e2e
+# The packages race runs though it would not choose them. First those whose test binaries hold no go statement of the
+# module's: their tests exist for the detector, and start goroutines themselves or through AfterFunc. clock: its clocks
+# are safe to read while driven. view/life: every method of a surface is safe from any goroutine. internal/atrest:
+# parallel opens of one directory. internal/wire, internal/transport: clients against servers on goroutines of the tests.
+# Then the e2e packages whose tests exercise concurrency themselves. node/e2e: clients and operators at once on a node
+# whose machine moves, resets and changes level under them. controller/e2e: many clients beside log reads and clock
+# steps, and writes queued behind one held. record/e2e: requests in flight through the proxy as it cuts, drains and
+# stops, which no test of record's own starts whole.
+RACEALSO     = ./clock ./view/life ./internal/atrest ./internal/wire ./internal/transport ./node/e2e ./controller/e2e \
+	./record/e2e
 # The untagged pass runs the tests the tag leaves out of the build, which -untagged-only finds, and these besides: a
 # file only the release build compiles (built !testhooks) is exercised by no tagged test, and with the release-only
 # tests these are the fewest that fail when one of those files misbehaves, as scripts/release-mutants.sh proves.
@@ -71,6 +77,10 @@ GATERUN      = $(GO) run -ldflags '$(LDFLAGS)' ./internal/dev/gaterun
 # jobs do, since lint vets the untagged set on linux and it differs from the tagged one only in the release files.
 CROSS_OS    ?= linux darwin freebsd netbsd openbsd
 CROSSVET    ?= both
+
+# Tests spend much of their time collecting short-lived garbage, so test lets more of it gather between collections. A
+# test that measures peak memory sets its own. race keeps Go's setting: the detector's memory is many times a test's own.
+test test-release: export GOGC ?= 400
 
 .PHONY: all build check test test-release test-fast test-full test-v race fuzz fmt lint cross spdx gate \
 	scenarios times public-documents clean help

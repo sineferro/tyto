@@ -80,6 +80,14 @@ func SetScenarioFile(n int) func() {
 	return func() { maxScenarioFile = was }
 }
 
+// SetScenarioTotal sets the bytes of every scenario file of a roost in all, until the function it returns restores the
+// bound it was.
+func SetScenarioTotal(n int) (was int, restore func()) {
+	was = maxScenarioTotal
+	maxScenarioTotal = n
+	return was, func() { maxScenarioTotal = was }
+}
+
 // HoldParses makes each parse of a machine wait for the function it returns, until the test ends, and counts them in
 // parses. waiting is the readings waiting on parses under way.
 func HoldParses(t testing.TB) (parses *atomic.Int32, waiting func() int, release func()) {

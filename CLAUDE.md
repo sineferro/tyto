@@ -77,10 +77,11 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
   the short tests on every push; the full tests (the untagged pass, `make test-release`, runs only the tests the tag
   leaves out and those `RELEASEALSO` names), the gates (judged from the full tests' tagged pass), the race run (two
   parallel jobs, `make race PART=k/2`, only the packages whose test binaries start goroutines and those `RACEALSO`
-  names) and the build (a job per target, building and checking the release binary; the amd64 job of each system but
-  linux also runs `make cross CROSS_OS=<os> CROSSVET=testhooks`) run on every push to `main` and on every pull
-  request. A release from the releases page re-runs none: its commit must be on `main` and have passed them
-  all. It calls the build with its version stamp and ships the seven binaries with an SBOM and an attestation each.
+  names, with every e2e package named there or in `RACESKIP`) and the build (a job per target, building and checking the
+  release binary; the amd64 job of each system but linux also runs `make cross CROSS_OS=<os> CROSSVET=testhooks`) run on
+  every push to `main` and on every pull request. A release from the releases page re-runs none: its commit must be on
+  `main` and have passed them all. It calls the build with its version stamp and ships the seven binaries with an SBOM
+  and an attestation each.
 - A file only the release build compiles (`!testhooks`) is pinned by the untagged pass alone. `scripts/release-mutants.sh`
   breaks each such file in a copy of the tree and fails unless `make test-release` catches every break: run it when a
   `!testhooks` file or `RELEASEALSO` changes, and give a new release file a mutant there.
