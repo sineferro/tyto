@@ -50,12 +50,13 @@ type Core struct {
 
 	cur atomic.Pointer[view] // the state as readers see it: as of the end of the writer's last step
 
-	mu      sync.Mutex // the history, and with it the publishing of a view
+	mu      sync.Mutex // the history, and with it the publishing of a view; the consoles' output
 	hist    []Batch
 	events  int    // in hist
 	bytes   int    // of the keys and texts in hist
 	dropped uint64 // the last sequence number dropped from hist
 	more    chan struct{}
+	outputs map[string]*output // by computer
 
 	// Owned by the writer.
 	head   *view   // the state as of the last batch, which the writer's next step builds on
@@ -65,6 +66,7 @@ type Core struct {
 	timers []clock.Timer
 	next   time.Time // the next tick, when the machine has anything to sample
 	ticker clock.Timer
+	typed  map[string][]byte // by computer, what was typed to its console that its host has not read
 
 	hooks map[string]Hook // by controller
 	depth int             // how deep in a cascade of hooks' landings the writer is
@@ -123,10 +125,13 @@ func newCore(cfg Config) (*Core, error) {
 		hosts[id] = h
 	}
 	m := &Core{clk: cfg.Clock, id: cfg.SKU, hw: cfg.Hardware, delays: delays, hosts: hosts, maxHist: cfg.History,
-		seed: cfg.Seed,
+		seed: cfg.Seed, outputs: map[string]*output{}, typed: map[string][]byte{},
 		jobs: make(chan *job), quit: make(chan struct{}), done: make(chan struct{}), more: make(chan struct{})}
 	if !m.build() || !savable(cfg.SKU) {
 		return nil, ErrConfig
+	}
+	for id := range m.hw.Computers {
+		m.outputs[id] = &output{more: make(chan struct{})}
 	}
 	for k := range m.pl.held {
 		if !savable(string(k)) {
@@ -252,7 +257,7 @@ func (m *Core) Events(after uint64) ([]Batch, <-chan struct{}, bool) {
 }
 
 // Stop stops the writer: every later command and restore is refused, no transition is applied, every
-// channel Events handed out is closed, and Events hands out none.
+// channel Events and Output handed out is closed, and they hand out none.
 func (m *Core) Stop() {
 	m.stop.Do(func() { close(m.quit) })
 	<-m.done
@@ -261,6 +266,10 @@ func (m *Core) Stop() {
 	if m.more != nil {
 		close(m.more)
 		m.more = nil
+		for _, o := range m.outputs {
+			close(o.more)
+			o.more = nil
+		}
 	}
 }
 
@@ -399,6 +408,7 @@ func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
 		m.publish(Batch{Cause: cause, At: at, Events: events}, old.next(old.seq+uint64(len(changes)), changes, slots))
 	}
 	m.reschedule(tx.sched)
+	m.console(tx)
 	if len(m.hooks) > 0 {
 		apply := func(c Command) Result {
 			c = owned(c)
@@ -569,6 +579,9 @@ type txn struct {
 	order []Key
 	place []int // by place in order, the key's slot, or -1 for one outside them
 	sched []pending
+
+	wrote  ConsoleWrite // what a host writes to its console
+	unread []string     // the computers whose hosts lose what was typed to them
 }
 
 type cell struct {

@@ -123,6 +123,7 @@ func accepting() Backend {
 		Pin:            func(pins.Pin) error { return nil },
 		Unpin:          func(pins.Target) error { return nil },
 		Act:            func(machine.Act) machine.Result { return machine.Result{Outcome: machine.Applied} },
+		Console:        func(string) ([]byte, error) { return nil, nil },
 		Controller:     func(string, Call) error { return nil },
 		Log:            func(string, string, string) error { return nil },
 		ApplyFails:     func(string, string) error { return nil },

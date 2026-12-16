@@ -22,13 +22,15 @@ import (
 var (
 	errController = errors.New("node: no such controller")
 	errSnapshot   = errors.New("node: not a snapshot this node could have saved")
+	errComputer   = errors.New("node: no such computer")
 	errUnstated   = errors.New("node: a failed apply the controller's set does not state")
 )
 
 // maxUnmodelled is the most unmodelled writes a node lists, as each of its controllers does.
 const maxUnmodelled = 1024
 
-// act is a physical act on the node's machine, by the operator: never refused, an unsafe one having its consequence.
+// act is a physical act on the node's machine, by the operator: never refused, an unsafe one having its consequence. A
+// console write alone is the host's act, refused while the host does not run.
 // The controllers follow the machine's AC, and an AC cycle is a loss of it and its return in one instant. They are
 // held down across an act that can change it, so that no request lands on either side of the change in the machine
 // and the controllers.
@@ -74,6 +76,18 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 	cycledOn := cycles && r.Outcome == machine.Applied && !off
 	release(n.acOff() != off || cycledOn)
 	return r
+}
+
+// console takes what was typed to computer's console, as its host does. It waits for the operator's other acts, so that a
+// move to another level hands on no input already read.
+func (n *Node) console(computer string) ([]byte, error) {
+	n.opmu.Lock()
+	defer n.opmu.Unlock()
+	b, ok := n.model.m.Typed(computer)
+	if !ok {
+		return nil, errComputer
+	}
+	return b, nil
 }
 
 // acOff says whether the node's machine has lost AC, which takes the power of its controllers.

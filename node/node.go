@@ -549,6 +549,7 @@ func (n *Node) backend() operator.Backend {
 	if n.model != nil {
 		b.Act, b.Controller, b.Snapshot, b.Restore, b.Log = n.act, n.call, n.snapshot, n.restore, n.appendLog
 		b.ApplyFails = n.applyFails
+		b.Console = n.console
 		b.Desync = desyncs{n}
 		b.Surfaces = surfaces{n}
 		b.Updates = updates{n}

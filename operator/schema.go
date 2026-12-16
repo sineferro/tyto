@@ -68,6 +68,8 @@ var names = map[reflect.Type]string{
 	reflect.TypeFor[reportsBody]():             "ReportRefresh",
 	reflect.TypeFor[logBody]():                 "AppendLog",
 	reflect.TypeFor[applyFailsBody]():          "ApplyFails",
+	reflect.TypeFor[consoleWriteBody]():        "ConsoleWrite",
+	reflect.TypeFor[typedBody]():               "ConsoleTyped",
 	reflect.TypeFor[levelBody]():               "Level",
 	reflect.TypeFor[osBody]():                  "OSResponse",
 	reflect.TypeFor[osPlain]():                 "OSResponsePlain",

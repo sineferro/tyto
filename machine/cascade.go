@@ -107,6 +107,11 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 		m.condition(tx, a)
 	case OS:
 		tx.put(Region(a.Computer, OSResponse), osText(a.Response, a.Delay))
+	case ConsoleWrite:
+		if !m.running(a.Computer) {
+			return nil, refused("not-running")
+		}
+		tx.wrote = a
 	}
 	if r.Outcome != "" {
 		return nil, r
@@ -261,6 +266,10 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 			a.Response) || a.Delay < 0 || (a.Response == OSDelays) != (a.Delay > 0) {
 			return invalid, false
 		}
+	case ConsoleWrite:
+		if _, known := hw.Computers[a.Computer]; !known || a.Text == "" || !savable(a.Text) {
+			return invalid, false
+		}
 	default:
 		return invalid, false
 	}
@@ -311,6 +320,7 @@ func (m *Core) feed(tx *txn, a Feed) {
 		m.undergo(tx, "", lost...)
 		m.interrupt(tx, m.pl.parts)
 		tx.sched = nil
+		tx.unread = slices.Collect(maps.Keys(m.hw.Computers))
 		m.fanOut(tx, "", "ac-loss")
 		for _, k := range m.pl.regions[:len(m.pl.regions)-1] {
 			if _, ok := m.pl.boots[k]; ok {
@@ -546,6 +556,7 @@ func (m *Core) effect(tx *txn, part, ev string) {
 			progress(tx, part, BootNone, tx.at)
 		}
 		tx.quiet(part)
+		tx.unread = append(tx.unread, part)
 	case "power-on":
 		if hasPower {
 			tx.put(pk, PowerOn)

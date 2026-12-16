@@ -80,6 +80,8 @@ a JSON object.
 | `machine-link` | `{"component": ..., "width": 4}`: the lanes its link is set to train at, 0 for down | 204 | modelled, a part that is in (409 for one out) |
 | `machine-condition` | `{"component": ..., "health": "critical"}`; `"warning"`; `"ok"` ends it | 204 | modelled |
 | `machine-os` | `{"computer": "host", "response": "honours"}`; `"ignores"`; `"delays"` with `"delay": "5s"` | 204 | modelled |
+| `machine-console-write` | `{"computer": "host", "text": "login: "}`: the host writes it to its serial console | 204 | modelled, a host that runs (409 for one that is off, starting or in a reset) |
+| `machine-console` | `{"computer": "host"}`: the host reads what was typed to its serial console, which no later read gives | 200, `{"text": "..."}`, with the bytes as `base64` too where they are not UTF-8 | modelled |
 | `machine-host-fault` | `{"computer": "host", "fault": ...}`: `post-hang` with `"state"`, a POST state it holds at; `settings-unconsumed`; `override-ignored-once`, whose ignored boot no Redfish resource shows, only the `boot-ignored` item of a snapshot's machine state; `no-bootable-device`, on a host that states `noBoot` | 204 | modelled, a host with a POST |
 | `machine-host-clear` | `{"computer": "host", "fault": ...}`: a host fault, or `settings-apply-fails` | 204 | modelled, a host with a POST; for `settings-apply-fails`, a host whose settings may fail to apply (400 otherwise) |
 | `level` | `{"bundle": "b2"}` | 204 | a modelled node serving a platform tree's own capture |
@@ -104,6 +106,13 @@ while it sits badly; a reseat sets the width back to the link's own. An offset s
 `machine-release` ends the hold; a second release ends the offset. An offset the signal's range cannot take, such as one
 that could drive it past the largest number it can be written as, is refused 400, and so is one written with a leading
 zero or as `-0`.
+
+A computer has a serial console: the bytes its host writes to it, and the bytes typed to the host. With no host behind
+it, you are the host. The console keeps the last 64 KiB written, through the host's power, its resets, a loss of AC and a
+controller's reset. The host holds 4 KiB typed and not yet read, and takes no more until you read it. A host that is not
+running takes nothing typed, and one that powers off, resets or loses its AC loses what it had not read. A scheduled
+`machine-console` reads what was typed and discards it. A `text` is UTF-8 in JSON, so write a control character as its
+escape: `"\r\n"`, `"\u001b[0m"`.
 
 `restore` is a write that is no act: `POST /admin/v1/restore` takes a snapshot as its body and answers 204.
 
@@ -190,6 +199,8 @@ window and its deferred effects. History keeps its instants: a metric report ent
 applied or was refused. On a clock behind the snapshot that history is dated after now, as on a BMC whose clock was
 set back, and a report entry takes its next refresh at the node's now.
 
+A snapshot holds nothing of a console. A restore drops what was typed and not read, and leaves what the host wrote.
+
 On a node that does not model a machine, such as a replay, the machine and controller routes (all but
 `controller/session-timeout`), `snapshot` and `restore` answer 404.
 
@@ -239,7 +250,7 @@ An act made while the move waits, such as a `desync-arm` or a session timeout, t
 What the move keeps and what it loses:
 
 - Kept: the machine's state (its power, its firmware slots but the active ones the new bundle states, anything an act
-  set), each controller's durable state and
+  set), its consoles, each controller's durable state and
   what it holds out of step with the machine (its armed entries and deferred effects, which land at their events at the
   new bundle, as below; its counts of attempts, its refused landings and the values it believes only for the rules
   the new bundle has, so that a value believed by a rule the new bundle lacks reads true again), a controller's boot

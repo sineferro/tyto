@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -69,6 +70,16 @@ type (
 	conditionBody struct {
 		Component string `json:"component" minLength:"1"`
 		Health    string `json:"health" enum:"ok,warning,critical"`
+	}
+	consoleWriteBody struct {
+		Computer string `json:"computer" minLength:"1"`
+		Text     string `json:"text" minLength:"1"`
+	}
+	// What was typed to a computer, as text. Base64 is the bytes themselves where they are not UTF-8, which text cannot
+	// hold.
+	typedBody struct {
+		Text   string `json:"text"`
+		Base64 []byte `json:"base64,omitempty"`
 	}
 	levelBody struct {
 		Bundle string `json:"bundle" minLength:"1"`
@@ -209,6 +220,23 @@ func (bl *builder) acts() {
 	act(bl, "host-clear", func(b hostClearBody) machine.Act {
 		return machine.Fault{Target: b.Computer, Name: b.Fault, Clear: true}
 	})
+	act(bl, "console-write", func(b consoleWriteBody) machine.Act {
+		return machine.ConsoleWrite{Computer: b.Computer, Text: b.Text}
+	})
+	if bl.b.Console != nil {
+		add(bl, huma.Operation{Method: http.MethodPost, Path: "machine/console"}, maxActBytes,
+			func(_ context.Context, in *named[computerBody]) (*reply[typedBody], error) {
+				b, err := bl.b.Console(in.Body.Computer)
+				if err != nil {
+					return nil, err
+				}
+				out := typedBody{Text: string(b)}
+				if !utf8.Valid(b) {
+					out.Base64 = b
+				}
+				return &reply[typedBody]{out}, nil
+			})
+	}
 	if bl.b.Act != nil {
 		add(bl, post("machine/os"), maxActBytes, func(_ context.Context, in *named[osBody]) (*ack, error) {
 			var d time.Duration

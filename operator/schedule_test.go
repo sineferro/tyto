@@ -27,6 +27,8 @@ var scheduleCases = []struct {
 	{"an act that gives a body", `{"after":"1m","act":"clock-scale","body":{"scale":2}}`, true},
 	{"an act that expects an image", `{"after":"1m","act":"update-expect","body":{"sha256":"` + strings.Repeat("ab", 32) +
 		`","refuse":"x"}}`, true},
+	{"a write to a console", `{"after":"1m","act":"machine-console-write","body":{"computer":"host","text":"x"}}`, true},
+	{"a read of a console", `{"after":"1m","act":"machine-console","body":{"computer":"host"}}`, true},
 	{"a wait past the bound", `{"after":"720h0m0.000000001s","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false},
 	{"a wait of none", `{"after":"0s","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true},
 	{"a negative wait", `{"after":"-1m","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false},

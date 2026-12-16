@@ -369,6 +369,13 @@ A snapshot comes from the node, and a restore takes one back through the operato
 
 A restore is whole or changes nothing.
 
+## Consoles
+
+- What a computer's host wrote to its serial console: the last 64 KiB (`machine.maxOutput`). The oldest bytes go first, and
+  a reader is told how many it missed.
+- What was typed to a host and not yet read: 4 KiB (`machine.maxTyped`). Past it, no more is taken until the host reads,
+  and whoever types is told how many bytes were.
+
 ## The operator API
 
 The operator is trusted: these bounds keep a mistake from exhausting the node.

@@ -143,6 +143,7 @@ type Backend struct {
 	Pin            func(pins.Pin) error             // pins a value until it is cleared
 	Unpin          func(pins.Target) error          // clears a pin
 	Act            func(machine.Act) machine.Result // a physical act on the node's machine, by the operator
+	Console        func(string) ([]byte, error)     // takes what was typed to a computer's console
 	Controller     func(id string, c Call) error    // a call on the controller id names
 	Desync         Desyncs                          // what the controllers hold out of step with the machine
 	Updates        Updates                          // the firmware updates the controllers took, and the images expected
