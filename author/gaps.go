@@ -422,7 +422,8 @@ func startRows(root *os.Root, y *yamlread.Reader, tree string, named held,
 	return rows, true, nil
 }
 
-// listing is the entries of dir, a directory the roost may not hold, at most most of them, those of dotfiles left out.
+// listing is the entries of dir, a directory the roost may not hold, by name, at most most of them, those of dotfiles
+// left out.
 func listing(root *os.Root, dir string, most int) ([]fs.DirEntry, error) {
 	d, err := root.Open(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -448,6 +449,7 @@ func listing(root *os.Root, dir string, most int) ([]fs.DirEntry, error) {
 			return nil, ErrSets
 		}
 	}
+	slices.SortFunc(es, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	return es, nil
 }
 
