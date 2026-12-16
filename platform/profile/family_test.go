@@ -102,7 +102,26 @@ var vocabulary = []string{
 	"is not a valid family: an invalid form for the reports, or a status word that is not one",
 	"is not a valid family: an error head of over 64 headers, or with one the node frames or that names one resource",
 	"is not a valid family: a seeded tag that is kept, or of no hex digits or over 64",
+	"is not a valid family: IPMI 1.5 sessions, which tyto does not serve",
+	"is not a valid family: an item given twice", "is not a valid family: an empty list",
+	"is not a valid family: a null within a value",
+	"is not a valid family: a cipher suite that tyto does not serve",
+	"is not a valid family: a cipher suite without its id",
+	"is not a valid family: a level no session has",
+	"is not a valid family: a session cap outside 1 to 63",
+	"is not a valid family: a command without its netFn, its command or its level",
+	"is not a valid family: a network function that no request has",
+	"is not a valid family: a level for a command asked before there is a session",
+	"is not a valid family: a role whose name is not printable text of 1 to 64 bytes",
+	"is not a valid family: a null where IPMI needs a value",
+	"is not a valid family: a command that its netFn and its number do not name whole",
+	"is not a valid family: a refusal of code zero, which says that all is well",
 }
+
+// ipmiPlace is the place a refusal names, of IPMI's keys alone: those of the format and indexes, and no key a file chose.
+var ipmiPlace = regexp.MustCompile(`^(is not a valid family: )/(?:defaults|images/[0-9]+/profile)/ipmi` +
+	`(?:/(?:authentication|cipherSuites|sessions|statuses|codes|commandLevels|roles|hideUsers|lockout)` +
+	`(?:/[a-zA-Z]+|/[0-9]+)*)?: `)
 
 // refusedAs fails unless err is fam.yaml refused in exactly the words said, which must be of the vocabulary.
 func refusedAs(t *testing.T, err error, said string) {
@@ -120,6 +139,7 @@ func refusedAs(t *testing.T, err error, said string) {
 }
 
 func contains(words []string, w string) bool {
+	w = ipmiPlace.ReplaceAllString(w, "$1")
 	for _, v := range words {
 		if v == w {
 			return true

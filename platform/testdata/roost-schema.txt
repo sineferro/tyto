@@ -104,6 +104,7 @@ type platform.ControllerSet
   capabilities platform.Capabilities
   capturedIn string
   captures []platform.Capture omitempty
+  ipmi *platform.IPMI omitempty
   key *platform.Key omitempty
   kind string inline
   stated []platform.StatedRow
@@ -204,6 +205,13 @@ type platform.HostSettings
   firmware string
   kept bool
   part string
+
+type platform.IPMI
+  channel platform.IPMIChannel omitempty
+
+type platform.IPMIChannel
+  limit profile.Level omitempty
+  number *uint8 omitempty
 
 type platform.Image
   channel string omitempty
@@ -441,6 +449,7 @@ type profile.Refusal
   status int omitempty
 
 custom profile.Form: empty page redfish
+custom profile.Level: administrator callback none oem operator user
 
 words ControllerSet capabilities.desync.effects[].effect: boot-order boot-override firmware-write media power-cycle power-off power-on settings
 words ControllerSet capabilities.desync.effects[].outcome: deferred dropped

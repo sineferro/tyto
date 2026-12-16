@@ -12,3 +12,36 @@ defaults:
       legacy: {value: {reading: omitted, state: Absent, health: Critical}, from: manual}
   writes:
     precondition: {value: {status: 412, form: redfish, messageId: PreconditionFailed}, from: manual}
+  ipmi:
+    authentication:
+      value: {authTypes: [none, md5], login: [other-names, per-message-auth-off], legacySessions: false}
+      from: manual
+    cipherSuites: {value: [{id: 17}, {id: 3, limit: operator}, {id: 8, limit: user}], from: manual}
+    sessions:
+      cap: {value: 20, from: manual}
+      timeout: {value: 3m, from: manual}
+    statuses:
+      noSuite: {value: 0x04, from: manual}
+      noResources: {value: 0x0b, from: manual}
+      noSuchLevel: {value: 0x12, from: manual}
+      unknownUser: {value: 0x0e, from: manual}
+      disabled: {value: 0x02, from: manual}
+      nameLength: {value: 0x0d, from: manual}
+      levelRefused: {value: 0x09, from: manual}
+      integrity: {value: 0x10, from: manual}
+    codes:
+      unserved: {value: 0xd5, from: manual}
+      level: {value: 0xd6, from: manual}
+      length: {value: 0xc8, from: manual}
+      field: {value: 0xc9, from: manual}
+    commandLevels:
+      value:
+        - {netFn: 0x06, command: 0x3d, level: operator}
+        - {netFn: 0x00, command: 0x01, level: callback}
+      from: manual
+    roles:
+      Operator: {value: administrator, from: manual}
+      ReadOnly: {value: none, from: manual}
+      Auditor: {value: callback, from: manual}
+    hideUsers: {value: true, from: manual}
+    lockout: {value: false, from: manual}

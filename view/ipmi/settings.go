@@ -41,8 +41,8 @@ func refused(rule string) error { return fmt.Errorf("%w: %s", ErrConfig, rule) }
 func newSettings(cfg Config) (settings, error) {
 	s := settings{
 		guid:        cfg.GUID,
-		channel:     cmp.Or(cfg.Channel, 1),
-		limit:       cmp.Or(cfg.Limit, ipmi.PrivilegeAdministrator),
+		channel:     cmp.Or(cfg.Channel, ipmi.DefaultChannel),
+		limit:       cmp.Or(cfg.Limit, ipmi.DefaultLimit),
 		maxSessions: cmp.Or(cfg.Sessions, 15),
 		timeout:     cmp.Or(cfg.Timeout, time.Minute),
 		login:       0x04,
@@ -65,11 +65,11 @@ func newSettings(cfg Config) (settings, error) {
 		},
 	}
 	switch {
-	case s.channel > 11:
+	case s.channel > ipmi.MaxChannel:
 		return s, refused("channel")
 	case s.limit > ipmi.PrivilegeOEM:
 		return s, refused("channel limit")
-	case s.maxSessions < 1 || s.maxSessions > 63:
+	case s.maxSessions < 1 || s.maxSessions > ipmi.MaxSessions:
 		return s, refused("number of sessions")
 	case s.timeout < 0:
 		return s, refused("timeout")
@@ -117,14 +117,13 @@ func (s *settings) addCommands(cfg Config) error {
 	s.commands = maps.Clone(ownCommands)
 	for k, h := range cfg.Handlers {
 		_, taken := ownCommands[k]
-		if k.NetFn > 0x3f || k.NetFn&1 != 0 || h.Run == nil || h.Level > ipmi.PrivilegeOEM || taken {
+		if !ipmi.IsRequest(k.NetFn) || h.Run == nil || h.Level > ipmi.PrivilegeOEM || taken {
 			return refused("handler")
 		}
 		s.commands[k] = entry{h.Level, adapt(h)}
 	}
 	for k, level := range cfg.Levels {
-		own, begins := ownCommands[k]
-		if level < ipmi.PrivilegeCallback || level > ipmi.PrivilegeOEM || begins && own.level == 0 {
+		if level < ipmi.PrivilegeCallback || level > ipmi.PrivilegeOEM || ipmi.Sessionless(k.NetFn, k.Number) {
 			return refused("command level")
 		}
 		if e, ok := s.commands[k]; ok {

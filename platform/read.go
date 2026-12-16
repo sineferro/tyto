@@ -147,6 +147,9 @@ func decodeNode(name, kind string, doc *yaml.Node, data []byte, v any) error {
 	if kind == "ControllerSet" && nulled(doc) {
 		return fmt.Errorf("platform: %s %w: a capability named by a null", name, ErrMalformed)
 	}
+	if kind == "ControllerSet" && nulledIPMI(doc) {
+		return fmt.Errorf("platform: %s %w: /ipmi: a null, which would read as left out", name, ErrMalformed)
+	}
 	if kind == "FirmwareSteps" && unwritten(doc, "refusal") {
 		return fmt.Errorf("platform: %s %w: a refusal written null or empty", name, ErrMalformed)
 	}
@@ -248,6 +251,20 @@ func nulled(doc *yaml.Node) bool {
 				caps[j-1].Value == "firmware-update" && nullLock(caps[j]) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// nulledIPMI says whether a set gives its IPMI keys, or one of them, as a null: the first would read as serving none.
+func nulledIPMI(doc *yaml.Node) bool {
+	root := doc
+	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
+		root = root.Content[0]
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "ipmi" && anyNull(root.Content[i+1]) {
+			return true
 		}
 	}
 	return false

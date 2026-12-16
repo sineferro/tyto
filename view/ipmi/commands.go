@@ -19,12 +19,12 @@ const (
 
 // The commands of the engine's own, all of the application function.
 const (
-	netFnApp        = 0x06
-	cmdCapabilities = 0x38
+	netFnApp        = ipmi.NetFnApp
+	cmdCapabilities = ipmi.CommandAuthenticationCapabilities
 	cmdSetLevel     = 0x3b
 	cmdCloseSession = 0x3c
 	cmdSessionInfo  = 0x3d
-	cmdCipherSuites = 0x54
+	cmdCipherSuites = ipmi.CommandCipherSuites
 )
 
 // ownCommands are the commands the engine serves itself. The first two are what a console asks before it has a session.

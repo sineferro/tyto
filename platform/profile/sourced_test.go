@@ -38,7 +38,8 @@ func TestSourcedNamesPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-	if got := lines(filled(Manual).Sourced(Scope{Modelled: true, Relays: []string{"rly"}})); !slices.Equal(got, want) {
+	every := Scope{Modelled: true, IPMI: true, Relays: []string{"rly"}}
+	if got := lines(filled(Manual).Sourced(every)); !slices.Equal(got, want) {
 		t.Errorf("rows differ from the golden:\n got %q\nwant %q", got, want)
 	}
 }
@@ -67,11 +68,11 @@ func census(v reflect.Value, relay string) int {
 
 func TestSourcedCoversEveryValue(t *testing.T) {
 	p := filled(Manual)
-	rows := p.Sourced(Scope{Modelled: true, Relays: []string{"rly"}})
+	rows := p.Sourced(Scope{Modelled: true, IPMI: true, Relays: []string{"rly"}})
 	if want, got := census(reflect.ValueOf(p), "rly")-1, len(rows); want != got || got == 0 { // the zero answer to every query
 		t.Errorf("%d rows for %d values", got, want)
 	}
-	if rows := filled(Capture).Sourced(Scope{Modelled: true, Relays: []string{"rly"}}); len(rows) != 0 {
+	if rows := filled(Capture).Sourced(Scope{Modelled: true, IPMI: true, Relays: []string{"rly"}}); len(rows) != 0 {
 		t.Errorf("values from the capture gave rows %v", names(rows))
 	}
 }

@@ -1,3 +1,24 @@
+IPMI authentication capabilities | IPMI 1.5 types md2; login null-names | manual
+IPMI cipher suites | 1 at callback | manual
+IPMI code of a command not served | 0x01 | manual
+IPMI code of a level too low | 0x01 | manual
+IPMI code of a wrong length | 0x01 | manual
+IPMI code of an invalid field | 0x01 | manual
+IPMI command levels | 0x01/0x01 at callback | manual
+IPMI failed logins count to lockout | true | manual
+IPMI level of role PortCollection | callback | manual
+IPMI level of role rly | callback | manual
+IPMI session cap | 1 | manual
+IPMI session timeout | 3s | manual
+IPMI status of a disabled user | 0x01 | manual
+IPMI status of a level not allowed | 0x01 | manual
+IPMI status of a level there is not | 0x01 | manual
+IPMI status of a name too long | 0x01 | manual
+IPMI status of a wrong password | 0x01 | manual
+IPMI status of an unknown user | 0x01 | manual
+IPMI status where every session is taken | 0x01 | manual
+IPMI status where no cipher suite matches | 0x01 | manual
+IPMI unknown users hidden | true | manual
 action not supported | 1 s | manual
 combination of parameters | 1 s | manual
 count out of range | 1 s | manual

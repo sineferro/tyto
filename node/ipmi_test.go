@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package node
+
+import (
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/sineferro/tyto/clock"
+	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/tyto/view/ipmi"
+)
+
+// nobody is the accounts of an engine that no one logs in to.
+type nobody struct{}
+
+func (nobody) User(string) (ipmi.User, ipmi.Access) { return ipmi.User{}, ipmi.AccessUnknown }
+func (nobody) Login(string, bool)                   {}
+
+func engineOf(cfg ipmi.Config) (*ipmi.Engine, error) {
+	return ipmi.New(cfg, nobody{}, clock.NewDriven(time.Unix(0, 0)))
+}
+
+// settled is all an engine told cfg is set up with, its defaults filled in.
+func settled(t *testing.T, cfg ipmi.Config) string {
+	t.Helper()
+	e, err := engineOf(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := reflect.ValueOf(e).Elem().FieldByName("cfg")
+	if !s.IsValid() {
+		t.Fatal("the engine holds no settings by that name")
+	}
+	return fmt.Sprintf("%+v", s)
+}
+
+// The counted machine's family and set state every key, each apart from its default and from the others of its kind. The
+// surface machine's state none, so that the baseline's defaults are in effect, which must be the engine's own.
+func TestIPMIConfig(t *testing.T) {
+	t.Parallel()
+	whole := ipmi.Config{
+		Channel: 8, Limit: proto.PrivilegeOperator,
+		Suites:       []ipmi.Suite{{ID: 17}, {ID: 3, Limit: proto.PrivilegeOperator}, {ID: 8, Limit: proto.PrivilegeUser}},
+		Sessions:     20,
+		Timeout:      3 * time.Minute,
+		Capabilities: &ipmi.Capabilities{Types: 0x05, Login: 0x14},
+		HideUsers:    true,
+		Statuses: ipmi.Statuses{NoSuite: 0x04, NoResources: 0x0b, Level: 0x12, UnknownUser: 0x0e, Disabled: 0x02,
+			NameLength: 0x0d, Privilege: 0x09, Integrity: 0x10},
+		Codes: ipmi.Codes{Unserved: 0xd5, Privilege: 0xd6, Length: 0xc8, Field: 0xc9},
+		Levels: map[ipmi.Command]proto.Privilege{{NetFn: 0x06, Number: 0x3d}: proto.PrivilegeOperator,
+			{NetFn: 0x00, Number: 0x01}: proto.PrivilegeCallback},
+	}
+	of := func(name string) ipmi.Config {
+		r := levelRig(t, name)
+		res, err := r.resolved(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, set := res.Platform().Exposing()
+		if set.IPMI == nil {
+			t.Fatalf("the set of %s serves no IPMI", name)
+		}
+		return ipmiConfig(res.Profile().Profile.IPMI, *set.IPMI)
+	}
+	counted := of("counted")
+	if !reflect.DeepEqual(counted, whole) {
+		t.Errorf("counted: %+v, want %+v", counted, whole)
+	}
+	defaults := settled(t, ipmi.Config{})
+	if got := settled(t, of("surface")); got != defaults {
+		t.Errorf("the baseline's defaults set an engine up with\n%s\nwant its own,\n%s", got, defaults)
+	}
+	if settled(t, counted) == defaults {
+		t.Error("an engine told other settings has the defaults")
+	}
+	// What an engine may be told and no family or set can say is the caller's own.
+	for v, f := range reflect.ValueOf(whole).Fields() {
+		own := slices.Contains([]string{"Seed", "GUID", "Handlers"}, v.Name)
+		if f.IsZero() != own {
+			t.Errorf("%s: stated %v, want %v", v.Name, !f.IsZero(), !own)
+		}
+	}
+}
+
+// A value that says nothing is reported as nothing, and is not a value left out.
+func TestIPMIReportsNothing(t *testing.T) {
+	t.Parallel()
+	stated := profile.IPMI{Authentication: profile.Value[profile.IPMIAuthentication]{From: profile.Manual}}
+	if got := ipmiConfig(stated, platform.IPMI{}).Capabilities; got == nil || *got != (ipmi.Capabilities{}) {
+		t.Errorf("a family that reports nothing has the engine report %+v", got)
+	}
+	if got := ipmiConfig(profile.IPMI{}, platform.IPMI{}).Capabilities; got != nil {
+		t.Errorf("a family that says nothing has the engine report %+v", got)
+	}
+}
+
+func TestIPMIChannelRows(t *testing.T) {
+	t.Parallel()
+	number := uint8(8)
+	for _, c := range []struct {
+		name    string
+		channel platform.IPMIChannel
+		want    [2]string
+	}{
+		{"neither stated", platform.IPMIChannel{}, [2]string{"1 from provisional", "administrator from provisional"}},
+		{"the number stated", platform.IPMIChannel{Number: &number},
+			[2]string{"8 from manual", "administrator from provisional"}},
+		{"the limit stated", platform.IPMIChannel{Limit: profile.User}, [2]string{"1 from provisional", "user from manual"}},
+		{"a default stated", platform.IPMIChannel{Limit: profile.Administrator},
+			[2]string{"1 from provisional", "administrator from manual"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var got []string
+			for _, r := range channelRows(c.channel) {
+				got = append(got, fmt.Sprintf("%s: %s from %s", r.Name, r.Value, r.From))
+			}
+			want := []string{"IPMI channel number: " + c.want[0], "IPMI channel limit: " + c.want[1]}
+			if !slices.Equal(got, want) {
+				t.Errorf("rows %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestIPMIInValidity(t *testing.T) {
+	t.Parallel()
+	rows := func(name string) (out []string) {
+		n, err := levelRig(t, name).New(t, clock.NewDriven(time.Unix(0, 0)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range n.Validity().Source {
+			if strings.HasPrefix(s.Name, "IPMI ") {
+				out = append(out, s.Name+": "+s.Value.(string)+" from "+s.From)
+			}
+		}
+		return out
+	}
+	for name, want := range map[string][]string{
+		"counted": {"IPMI cipher suites: 17, 3 at operator, 8 at user from manual",
+			"IPMI level of role Administrator: administrator from provisional", "IPMI channel number: 8 from manual",
+			"IPMI channel limit: operator from manual"},
+		"surface": {"IPMI authentication capabilities: no IPMI 1.5 type; login other-names from provisional",
+			"IPMI cipher suites: 3, 17 from provisional", "IPMI session cap: 15 from provisional",
+			"IPMI status of an unknown user: 0x0d from provisional", "IPMI code of a level too low: 0xd4 from provisional",
+			"IPMI channel number: 1 from provisional", "IPMI channel limit: administrator from provisional"},
+	} {
+		got := rows(name)
+		for _, row := range want {
+			if !slices.Contains(got, row) {
+				t.Errorf("%s lists %q, want %q among them", name, got, row)
+			}
+		}
+	}
+	if got := rows("stored"); len(got) != 0 {
+		t.Errorf("a controller that serves none lists %q", got)
+	}
+}
+
+// FuzzIPMIConfig holds the family's guard to the engine: whatever IPMI keys a family loads with, the engine takes.
+func FuzzIPMIConfig(f *testing.F) {
+	for _, keys := range []string{"{}", "{authentication: {value: {authTypes: [none, oem], login: [anonymous]}, from: manual}}",
+		"{cipherSuites: {value: [{id: 0, limit: callback}, {id: 15}], from: manual}}",
+		"{authentication: {value: {}, from: manual}}", "{sessions: ~}",
+		"{cipherSuites: {value: [{id: 3}, {id: 3}], from: manual}}", "{cipherSuites: {value: [{id: 4}], from: manual}}",
+		"{sessions: {cap: {value: 63, from: manual}, timeout: {value: 1ns, from: manual}}}",
+		"{sessions: {cap: {value: 64, from: manual}}}", "{statuses: {noSuchLevel: {value: 255, from: manual}}}",
+		"{codes: {field: {value: 0, from: manual}}}",
+		"{commandLevels: {value: [{netFn: 0x3e, command: 255, level: oem}], from: manual}}",
+		"{commandLevels: {value: [{netFn: 6, command: 0x54, level: user}], from: manual}}",
+		"{commandLevels: {value: [{netFn: 6, command: 1, level: none}], from: manual}}"} {
+		f.Add(keys)
+	}
+	f.Fuzz(func(t *testing.T, keys string) {
+		table, err := profile.Families(fstest.MapFS{"fam.yaml": {Mode: 0o644,
+			Data: []byte("apiVersion: tyto/v1\nkind: Family\nbaseline: dmtf\ndefaults: {ipmi: " + keys + "}\n")}})
+		if err != nil {
+			return
+		}
+		if _, err := engineOf(ipmiConfig(table.Defaults["fam"].IPMI, platform.IPMI{})); err != nil {
+			t.Fatalf("the engine refuses what loaded: %v", err)
+		}
+	})
+}

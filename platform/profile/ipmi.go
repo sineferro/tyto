@@ -1,0 +1,360 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package profile
+
+import (
+	"fmt"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/sineferro/tyto/internal/ipmi"
+)
+
+// IPMI is how a controller that serves IPMI over LAN opens its sessions and refuses what it does not take. The baseline gives
+// every value but CommandLevels, so that a default in effect is listed as any other value is.
+type IPMI struct {
+	// Authentication is what the controller reports of how its users may log in.
+	Authentication Value[IPMIAuthentication] `yaml:"authentication,omitempty" sourced:"authentication capabilities"`
+	// CipherSuites are the cipher suites offered, in order.
+	CipherSuites Value[[]CipherSuite] `yaml:"cipherSuites,omitempty" sourced:"cipher suites"`
+	Sessions     IPMISessions         `yaml:"sessions,omitempty"`
+	Statuses     IPMIStatuses         `yaml:"statuses,omitempty"`
+	Codes        IPMICodes            `yaml:"codes,omitempty"`
+	// CommandLevels override the levels that commands need.
+	CommandLevels Value[[]CommandLevel] `yaml:"commandLevels,omitempty" sourced:"command levels,optional"`
+	// Roles are the highest level an account of each role may have. A role not named has no access.
+	Roles map[string]Value[Level] `yaml:"roles,omitempty" sourced:"level of role {key}"`
+	// HideUsers answers a login that names no user as one whose password is wrong.
+	HideUsers Value[bool] `yaml:"hideUsers,omitempty" sourced:"unknown users hidden"`
+	// Lockout counts a failed login toward the lockout of its account.
+	Lockout Value[bool] `yaml:"lockout,omitempty" sourced:"failed logins count to lockout"`
+}
+
+// IPMIAuthentication are the authentication capabilities a controller reports, whole: what is left out is reported as not
+// there. They change nothing of who may log in.
+type IPMIAuthentication struct {
+	AuthTypes []AuthType    `yaml:"authTypes,omitempty"` // of IPMI 1.5
+	Login     []LoginStatus `yaml:"login,omitempty"`
+	// LegacySessions says that the controller opens IPMI 1.5 sessions, which tyto does not: true is refused.
+	LegacySessions bool `yaml:"legacySessions,omitempty"`
+}
+
+// CipherSuite is a cipher suite offered, by its id, and the highest level it may be used at, every level where none is
+// given.
+type CipherSuite struct {
+	ID    *uint8 `yaml:"id"`
+	Limit Level  `yaml:"limit,omitempty"`
+}
+
+// CommandLevel is the level that a command needs.
+type CommandLevel struct {
+	NetFn   *uint8 `yaml:"netFn"`
+	Command *uint8 `yaml:"command"`
+	Level   Level  `yaml:"level"`
+}
+
+// IPMISessions bound the sessions.
+type IPMISessions struct {
+	Cap     Value[int]           `yaml:"cap,omitempty" sourced:"session cap"`
+	Timeout Value[time.Duration] `yaml:"timeout,omitempty" sourced:"session timeout"` // how long a session may idle
+}
+
+// IPMIStatuses are the status codes that refuse the setup of a session, by what is wrong.
+type IPMIStatuses struct {
+	NoSuite      Value[uint8] `yaml:"noSuite,omitempty" sourced:"status where no cipher suite matches"`
+	NoResources  Value[uint8] `yaml:"noResources,omitempty" sourced:"status where every session is taken"`
+	NoSuchLevel  Value[uint8] `yaml:"noSuchLevel,omitempty" sourced:"status of a level there is not"`
+	UnknownUser  Value[uint8] `yaml:"unknownUser,omitempty" sourced:"status of an unknown user"`
+	Disabled     Value[uint8] `yaml:"disabled,omitempty" sourced:"status of a disabled user"`
+	NameLength   Value[uint8] `yaml:"nameLength,omitempty" sourced:"status of a name too long"`
+	LevelRefused Value[uint8] `yaml:"levelRefused,omitempty" sourced:"status of a level not allowed"`
+	Integrity    Value[uint8] `yaml:"integrity,omitempty" sourced:"status of a wrong password"`
+}
+
+// IPMICodes are the completion codes that refuse a command, by what is wrong.
+type IPMICodes struct {
+	Unserved Value[uint8] `yaml:"unserved,omitempty" sourced:"code of a command not served"`
+	Level    Value[uint8] `yaml:"level,omitempty" sourced:"code of a level too low"`
+	Length   Value[uint8] `yaml:"length,omitempty" sourced:"code of a wrong length"`
+	Field    Value[uint8] `yaml:"field,omitempty" sourced:"code of an invalid field"`
+}
+
+// Level is a privilege level as a roost names it. The zero Level is none given, which is not NoAccess.
+type Level uint8
+
+// The levels, the lowest first.
+const (
+	NoAccess Level = iota + 1
+	Callback
+	User
+	Operator
+	Administrator
+	OEM
+)
+
+// String is the level as a roost names it.
+func (l Level) String() string { return levelNames[l] }
+
+// Privilege is the level as IPMI numbers it, zero for no access and where none is given.
+func (l Level) Privilege() ipmi.Privilege { return ipmi.Privilege(max(l, NoAccess) - NoAccess) }
+
+// AuthType is an IPMI 1.5 authentication type, by its number, which is also its bit in what a controller reports.
+type AuthType uint8
+
+// The authentication types.
+const (
+	AuthNone     AuthType = 0
+	AuthMD2      AuthType = 1
+	AuthMD5      AuthType = 2
+	AuthPassword AuthType = 4
+	AuthOEM      AuthType = 5
+)
+
+// LoginStatus is a fact of how users log in, by its bit in what a controller reports.
+type LoginStatus uint8
+
+// The facts of how users log in.
+const (
+	AnonymousLogin    LoginStatus = iota // the null user has no password
+	NullNames                            // users with no name
+	OtherNames                           // users with a name
+	UserLevelAuthOff                     // a command of the user level is not authenticated in an IPMI 1.5 session
+	PerMessageAuthOff                    // no message after the login is
+)
+
+var (
+	levelNames = map[Level]string{NoAccess: "none", Callback: "callback", User: "user", Operator: "operator",
+		Administrator: "administrator", OEM: "oem"}
+	authTypeNames = map[AuthType]string{AuthNone: "none", AuthMD2: "md2", AuthMD5: "md5", AuthPassword: "password",
+		AuthOEM: "oem"}
+	loginStatusNames = map[LoginStatus]string{AnonymousLogin: "anonymous", NullNames: "null-names", OtherNames: "other-names",
+		UserLevelAuthOff: "user-level-auth-off", PerMessageAuthOff: "per-message-auth-off"}
+)
+
+// UnmarshalText reads a Level by its name in a roost.
+func (l *Level) UnmarshalText(text []byte) error { return named(levelNames, text, l) }
+
+// UnmarshalText reads an AuthType by its name in a family file.
+func (a *AuthType) UnmarshalText(text []byte) error { return named(authTypeNames, text, a) }
+
+// UnmarshalText reads a LoginStatus by its name in a family file.
+func (s *LoginStatus) UnmarshalText(text []byte) error { return named(loginStatusNames, text, s) }
+
+func (c IPMIAuthentication) String() string {
+	types, login := "no IPMI 1.5 type", "no login status"
+	if len(c.AuthTypes) > 0 {
+		types = "IPMI 1.5 types " + spaced(c.AuthTypes, authTypeNames)
+	}
+	if len(c.Login) > 0 {
+		login = "login " + spaced(c.Login, loginStatusNames)
+	}
+	return types + "; " + login
+}
+
+func spaced[T comparable](list []T, names map[T]string) string {
+	out := make([]string, len(list))
+	for i, v := range list {
+		out[i] = names[v]
+	}
+	return strings.Join(out, " ")
+}
+
+func suitesText(suites []CipherSuite) string {
+	out := make([]string, len(suites))
+	for i, s := range suites {
+		out[i] = strconv.Itoa(int(*s.ID))
+		if s.Limit != 0 {
+			out[i] += " at " + s.Limit.String()
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func commandLevelsText(levels []CommandLevel) string {
+	out := make([]string, len(levels))
+	for i, c := range levels {
+		out[i] = fmt.Sprintf("0x%02x/0x%02x at %s", *c.NetFn, *c.Command, c.Level)
+	}
+	return strings.Join(out, ", ")
+}
+
+// barred says whether no role has access, as when a family took every one away, which leaves no row of any.
+func (i IPMI) barred() bool {
+	for _, l := range i.Roles {
+		if l.V.Privilege() != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// The most bytes of a role's name.
+const maxRole = 64
+
+// check refuses what the view could not serve, or would read as left out, and names the place in fixed words: at is where
+// i stands in its file. The place never holds a role, whose name is the file's own.
+func (i IPMI) check(at string) error {
+	bad := func(place, says string) error { return invalid(at + place + ": " + says) }
+	if err := checkGiven(reflect.ValueOf(i), "", bad); err != nil {
+		return err
+	}
+	c := i.Authentication.V
+	if c.LegacySessions {
+		return bad("/authentication/value/legacySessions", "IPMI 1.5 sessions, which tyto does not serve")
+	}
+	if n, ok := twice(c.AuthTypes); ok {
+		return bad(fmt.Sprintf("/authentication/value/authTypes/%d", n), "an item given twice")
+	}
+	if n, ok := twice(c.Login); ok {
+		return bad(fmt.Sprintf("/authentication/value/login/%d", n), "an item given twice")
+	}
+	if err := checkSuites(i.CipherSuites, bad); err != nil {
+		return err
+	}
+	if n := i.Sessions.Cap.V; n < 1 || n > ipmi.MaxSessions {
+		return bad("/sessions/cap/value", fmt.Sprintf("a session cap outside 1 to %d", ipmi.MaxSessions))
+	}
+	if outOfBounds(i.Sessions.Timeout) {
+		return bad("/sessions/timeout/value", badDuration)
+	}
+	if err := checkCommandLevels(i.CommandLevels, bad); err != nil {
+		return err
+	}
+	for role := range i.Roles {
+		if role == "" || len(role) > maxRole || strings.ContainsFunc(role, func(r rune) bool { return r < ' ' || r > '~' }) {
+			return bad("/roles", "a role whose name is not printable text of 1 to 64 bytes")
+		}
+	}
+	return nil
+}
+
+const noValue = "a null where IPMI needs a value"
+
+// checkGiven refuses a value that the family took away, which would leave a default in effect that nothing lists, and a
+// status or a code of zero. v is a group of IPMI's values at at.
+func checkGiven(v reflect.Value, at string, bad func(place, says string) error) error {
+	for n := range v.NumField() {
+		f := v.Type().Field(n)
+		name, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+		place := at + "/" + name
+		value, ok := v.Field(n).Interface().(sourcedValue)
+		if !ok {
+			if f.Type.Kind() == reflect.Struct {
+				if err := checkGiven(v.Field(n), place, bad); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		from, val := value.origin()
+		tg, _ := parseTag(f.Tag.Get("sourced"))
+		switch {
+		case from == "" && !tg.optional:
+			return bad(place, noValue)
+		case from != "" && val == any(uint8(0)):
+			return bad(place+"/value", "a refusal of code zero, which says that all is well")
+		}
+	}
+	return nil
+}
+
+const noLevel = "a level no session has"
+
+func checkSuites(suites Value[[]CipherSuite], bad func(place, says string) error) error {
+	if len(suites.V) == 0 {
+		return bad("/cipherSuites/value", "an empty list")
+	}
+	seen := map[uint8]bool{}
+	for n, s := range suites.V {
+		at := fmt.Sprintf("/cipherSuites/value/%d", n)
+		if s.ID == nil {
+			return bad(at+"/id", "a cipher suite without its id")
+		}
+		if _, ok := ipmi.LookupSuite(*s.ID); !ok {
+			return bad(at+"/id", "a cipher suite that tyto does not serve")
+		}
+		if seen[*s.ID] {
+			return bad(at+"/id", "an item given twice")
+		}
+		if s.Limit == NoAccess {
+			return bad(at+"/limit", noLevel)
+		}
+		seen[*s.ID] = true
+	}
+	return nil
+}
+
+func checkCommandLevels(levels Value[[]CommandLevel], bad func(place, says string) error) error {
+	if levels.From != "" && len(levels.V) == 0 {
+		return bad("/commandLevels/value", "an empty list")
+	}
+	seen := map[[2]uint8]bool{}
+	for n, c := range levels.V {
+		at := fmt.Sprintf("/commandLevels/value/%d", n)
+		switch {
+		case c.NetFn == nil || c.Command == nil || c.Level == 0:
+			return bad(at, "a command without its netFn, its command or its level")
+		case c.Level == NoAccess:
+			return bad(at+"/level", noLevel)
+		case !ipmi.IsRequest(*c.NetFn):
+			return bad(at+"/netFn", "a network function that no request has")
+		case *c.NetFn == ipmi.NetFnGroup || *c.NetFn == ipmi.NetFnOEMGroup:
+			return bad(at+"/netFn", "a command that its netFn and its number do not name whole")
+		case ipmi.Sessionless(*c.NetFn, *c.Command):
+			return bad(at, "a level for a command asked before there is a session")
+		case seen[[2]uint8{*c.NetFn, *c.Command}]:
+			return bad(at, "an item given twice")
+		}
+		seen[[2]uint8{*c.NetFn, *c.Command}] = true
+	}
+	return nil
+}
+
+// twice is the first item of list that stands before it too.
+func twice[T comparable](list []T) (int, bool) {
+	for n, v := range list {
+		if slices.Contains(list[:n], v) {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+// nulledIPMI refuses a null for the IPMI of the profile p at at, or within one of its values: the decoder drops one from a
+// list, and reads one as false or as none given elsewhere.
+func nulledIPMI(p *yaml.Node, at string) error {
+	if p.Kind != yaml.MappingNode {
+		return nil
+	}
+	at += "/ipmi"
+	for i := 0; i+1 < len(p.Content); i += 2 {
+		if p.Content[i].Value != "ipmi" {
+			continue
+		}
+		v := p.Content[i+1]
+		if v.ShortTag() == "!!null" {
+			return invalid(at + ": " + noValue)
+		}
+		var err error
+		valuesOf(ipmiType, v, at, func(at string, v *yaml.Node) {
+			if err == nil && slices.ContainsFunc(v.Content, anyNull) {
+				err = invalid(at + ": a null within a value")
+			}
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var ipmiType = reflect.TypeFor[IPMI]()
+
+func anyNull(n *yaml.Node) bool {
+	return n.ShortTag() == "!!null" || slices.ContainsFunc(n.Content, anyNull)
+}

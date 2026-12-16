@@ -20,6 +20,15 @@ type profile.Bodies
   report profile.Value[profile.EntryForms] omitempty
   unreadNull profile.Value[bool] omitempty
 
+type profile.CipherSuite
+  id *uint8
+  limit profile.Level omitempty
+
+type profile.CommandLevel
+  command *uint8
+  level profile.Level
+  netFn *uint8
+
 type profile.ETag
   digits int omitempty
   inBody profile.Repeat omitempty
@@ -54,6 +63,42 @@ type profile.Fingerprint
 
 type profile.Generated
   pathContains string omitempty
+
+type profile.IPMI
+  authentication profile.Value[profile.IPMIAuthentication] omitempty
+  cipherSuites profile.Value[[]profile.CipherSuite] omitempty
+  codes profile.IPMICodes omitempty
+  commandLevels profile.Value[[]profile.CommandLevel] omitempty
+  hideUsers profile.Value[bool] omitempty
+  lockout profile.Value[bool] omitempty
+  roles map[string]profile.Value[profile.Level] omitempty
+  sessions profile.IPMISessions omitempty
+  statuses profile.IPMIStatuses omitempty
+
+type profile.IPMIAuthentication
+  authTypes []profile.AuthType omitempty
+  legacySessions bool omitempty
+  login []profile.LoginStatus omitempty
+
+type profile.IPMICodes
+  field profile.Value[uint8] omitempty
+  length profile.Value[uint8] omitempty
+  level profile.Value[uint8] omitempty
+  unserved profile.Value[uint8] omitempty
+
+type profile.IPMISessions
+  cap profile.Value[int] omitempty
+  timeout profile.Value[time.Duration] omitempty
+
+type profile.IPMIStatuses
+  disabled profile.Value[uint8] omitempty
+  integrity profile.Value[uint8] omitempty
+  levelRefused profile.Value[uint8] omitempty
+  nameLength profile.Value[uint8] omitempty
+  noResources profile.Value[uint8] omitempty
+  noSuchLevel profile.Value[uint8] omitempty
+  noSuite profile.Value[uint8] omitempty
+  unknownUser profile.Value[uint8] omitempty
 
 type profile.ImageSource
   pattern string inline omitempty
@@ -90,6 +135,7 @@ type profile.Named
 type profile.Profile
   bodies profile.Bodies omitempty
   errors profile.Errors omitempty
+  ipmi profile.IPMI omitempty
   listener profile.Listener omitempty
   queries profile.Queries omitempty
   relays map[string]profile.Relay omitempty
@@ -156,6 +202,14 @@ type profile.Value[[][]string]
   from profile.From
   value [][]string
 
+type profile.Value[[]profile.CipherSuite]
+  from profile.From
+  value []profile.CipherSuite
+
+type profile.Value[[]profile.CommandLevel]
+  from profile.From
+  value []profile.CommandLevel
+
 type profile.Value[bool]
   from profile.From
   value bool
@@ -188,9 +242,17 @@ type profile.Value[profile.Form]
   from profile.From
   value profile.Form
 
+type profile.Value[profile.IPMIAuthentication]
+  from profile.From
+  value profile.IPMIAuthentication
+
 type profile.Value[profile.Invalid]
   from profile.From
   value profile.Invalid
+
+type profile.Value[profile.Level]
+  from profile.From
+  value profile.Level
 
 type profile.Value[profile.Match]
   from profile.From
@@ -223,6 +285,10 @@ type profile.Value[string]
 type profile.Value[time.Duration]
   from profile.From
   value time.Duration
+
+type profile.Value[uint8]
+  from profile.From
+  value uint8
 
 type profile.Writes
   annotated profile.Value[bool] omitempty
@@ -260,10 +326,13 @@ type profile.family.images
   profile yaml.Node
   version string
 
+custom profile.AuthType: md2 md5 none oem password
 custom profile.Envelope: direct wrapped
 custom profile.Form: empty page redfish
 custom profile.From: capture emulated manual provisional
+custom profile.Level: administrator callback none oem operator user
 custom profile.Listing: dropped kept unlisted
+custom profile.LoginStatus: anonymous null-names other-names per-message-auth-off user-level-auth-off
 custom profile.Match: message-id status
 custom profile.Number: as-captured int-string shortest
 custom profile.Repeat: header

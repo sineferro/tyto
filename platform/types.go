@@ -288,6 +288,8 @@ type ControllerSet struct {
 	// Captures are the captures this set holds, the first its primary: the one a start answers from when it names none.
 	Captures     []Capture    `yaml:"captures,omitempty"`
 	Capabilities Capabilities `yaml:"capabilities"`
+	// IPMI is there where the controller serves IPMI over LAN. Only a set of an exposed controller may state it.
+	IPMI *IPMI `yaml:"ipmi,omitempty"`
 	// Stated are hand-written binding rows; one wins over a generated row at the same place.
 	Stated []StatedRow `yaml:"stated"`
 }

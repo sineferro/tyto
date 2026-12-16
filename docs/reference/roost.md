@@ -77,13 +77,15 @@ rule file and `dmtf` baseline may change between releases: a roost rule that `ba
 refused, and a new value a node needs has a default in the baseline. Decoding stays strict: a tyto refuses a key, kind,
 word or version it does not know, so a roost that uses something added later is refused by an older tyto, by file and
 fixed reason, never read in part: an error names the file and the kind of fault, not the key, since a key is file
-content and errors never quote file content. Client names, their options and operator acts that a scenario names
-follow the harness and the operator API, not this rule. A tool's placeholders and their meaning follow this rule; what
-a tool does is the roost's own. A change this rule does not allow waits for `tyto/v2`, which comes with a way to move
-a roost to it.
+content and errors never quote file content. An IPMI value that its own rules refuse is the exception: the error names
+its place, of the format's own keys and indexes alone. One of the wrong type, and a key there is not, name no place
+there either. Client names, their options and operator acts that a scenario names follow the harness and the operator
+API, not this rule. A tool's placeholders and their meaning follow this rule; what a tool does is the roost's own. A
+change this rule does not allow waits for `tyto/v2`, which comes with a way to move a roost to it.
 
-A machine, a profile and a scenario's requests describe the Redfish surface. A second surface would come as new keys and
-new kinds of file, never as a change to these.
+A machine, a scenario's requests and every key of a profile but `ipmi` describe the Redfish surface. A second surface
+comes as new keys and new kinds of file, never as a change to these. The keys of IPMI over LAN are the first: `ipmi` in a
+profile and `ipmi` in a controller set. They are read and checked, and nothing answers IPMI on the network yet.
 
 ### Limits
 
@@ -216,6 +218,9 @@ A roost that declares nothing gets these, each `provisional`, and a run's status
 - Bodies: a fresh ETag of 20 hex digits for a body a write changes. A family whose fingerprint tells controllers by
   their ETag digits gives each controller the form it fingerprints, or a fresh tag is told as no controller's.
 - Writes: every write form but `precondition` and `annotated` (below).
+- IPMI: every value of a profile's `ipmi` but `commandLevels`, each with the default given [below](#ipmi). The role
+  `Administrator` up to `administrator`, `Operator` up to `operator`, `ReadOnly` up to `user`, and any other role without
+  access.
 
 ### Profiles: `defaults` and `images[].profile`
 
@@ -253,6 +258,7 @@ The `from` words say who stands behind a value, and the status lists the values 
 | `listener` | what its clients can hold |
 | `writes` | how it answers the writes it judges |
 | `bodies` | how it writes the readings in its bodies |
+| `ipmi` | how it opens IPMI sessions and refuses what it does not take |
 
 <!-- keys profile.Errors -->
 
@@ -432,6 +438,109 @@ cannot be read keeps its captured value, and no mark is written.
 | `bodies` | the relayed controller's bodies |
 | `notReady` | the body the BMC answers the relayed paths with while the relay is shut, with a 503 |
 | `notReadyMatch` | how a captured answer is told to be the not-ready one: `message-id` (the default) or `status` |
+
+#### `ipmi`
+
+How a controller answers IPMI over LAN, where its set says that it serves it (see [IPMI](#ipmi-1)). The keys are read and
+checked, and where the set does, the status lists them as it lists a profile's other values, the defaults as
+`provisional`; nothing answers IPMI on the network yet.
+
+```yaml
+# families/<family>.yaml
+defaults:
+  ipmi:
+    cipherSuites: {value: [{id: 17}, {id: 3, limit: operator}], from: manual}
+    sessions:
+      cap: {value: 4, from: manual}
+    roles:
+      ReadOnly: {value: none, from: manual}
+```
+
+```yaml
+# platforms/<platform>/controllers/<controller>/<level>.yaml
+ipmi:
+  channel: {number: 8, limit: operator}
+```
+
+tyto serves RMCP+ sessions, IPMI v2.0's, and no IPMI 1.5 ones. A level is `callback`, `user`, `operator`,
+`administrator` or `oem`, the lowest first. A number may be written in hexadecimal, `0x3d`. A list given empty is
+refused, and so is an item given twice and a null within a value. A null takes away a role, `roles` whole or
+`commandLevels`, and is refused in place of any other value, which IPMI needs. A refusal by these rules or those below
+names the file and the place in it, `/defaults/ipmi/...` or `/images/<n>/profile/ipmi/...`, but not the role where a
+role is at fault; a value of the wrong type and a key there is not are refused with no place named. Each default is
+written below as the status lists it.
+
+<!-- keys profile.IPMI -->
+
+| Key | Holds |
+|---|---|
+| `authentication` | what the controller reports of how its users may log in; by default `no IPMI 1.5 type; login other-names` |
+| `cipherSuites` | the cipher suites offered, in order; by default `3, 17`, each at every level |
+| `sessions` | the bounds on its sessions |
+| `statuses` | the status code that refuses the setup of a session, by what is wrong |
+| `codes` | the completion code that refuses a command, by what is wrong |
+| `commandLevels` | the commands that need another level than the IPMI specification gives them; one that tyto does not serve changes nothing |
+| `roles` | by Redfish role, the highest level its accounts may have, or `none`; a role not named has no access. Where none has any, the status lists `no role has access`. A name is printable ASCII of 1 to 64 bytes |
+| `hideUsers` | true: a login that names no user, or one that may not log in, is answered as one with a wrong password. Offering suite 0, which asks for no password, defeats it; by default `false` |
+| `lockout` | whether a failed IPMI login counts toward the lockout of its account; by default `true` |
+
+<!-- keys profile.IPMIAuthentication -->
+
+The value is reported whole: what it leaves out is reported as not there. It changes nothing of who may log in.
+
+| Key | Holds |
+|---|---|
+| `authTypes` | the IPMI 1.5 authentication types: `none`, `md2`, `md5`, `password` and `oem` |
+| `login` | the login status: `anonymous`, `null-names` (users with no name), `other-names` (users with one), `user-level-auth-off` and `per-message-auth-off` |
+| `legacySessions` | whether the controller opens IPMI 1.5 sessions. `true` is refused: tyto does not serve them. Leave it out where the BMC takes them as well as 2.0 ones, and tyto reports 2.0 only |
+
+<!-- keys profile.CipherSuite -->
+
+| Key | Holds |
+|---|---|
+| `id` | its id: 0, 1, 2, 3, 6, 7, 8, 15, 16 or 17, the suites tyto serves. Any other is refused. 0, 1, 6 and 15 have no integrity, so whoever knows a session's id can send in it |
+| `limit` | the highest level it may be used at; every level where left out |
+
+<!-- keys profile.IPMISessions -->
+
+| Key | Holds |
+|---|---|
+| `cap` | the most sessions open at once, 1 to 63; by default `15` |
+| `timeout` | how long a session may idle, over 0 and at most a day; by default `1m0s` |
+
+A status and a code are a byte, and not 0, which says that all is well. The defaults are the IPMI specification's.
+
+<!-- keys profile.IPMIStatuses -->
+
+| Key | Holds |
+|---|---|
+| `noSuite` | no offered suite is proposed, or none at the level asked for; by default `0x11` |
+| `noResources` | every session is taken; by default `0x01` |
+| `noSuchLevel` | an Open Session Request for a level there is not; by default `0x09` |
+| `unknownUser` | a name of no user; by default `0x0d` |
+| `disabled` | a user disabled or locked out; by default `0x0d` |
+| `nameLength` | a user name too long, or padded; by default `0x0c` |
+| `levelRefused` | a RAKP Message 1 for a level there is not, or of a user with no access; by default `0x0a` |
+| `integrity` | the client does not hold the password; by default `0x0f` |
+
+<!-- keys profile.IPMICodes -->
+
+| Key | Holds |
+|---|---|
+| `unserved` | a command the controller does not serve; by default `0xc1` |
+| `level` | a session at too low a level, or none; by default `0xd4` |
+| `length` | a request of the wrong length; by default `0xc7` |
+| `field` | a request with an invalid field; by default `0xcc` |
+
+<!-- keys profile.CommandLevel -->
+
+Each key is required.
+
+| Key | Holds |
+|---|---|
+| `netFn` | the network function of the request: even, at most `0x3e`, and neither `0x2c` nor `0x2e`, whose commands are named by the body of the request too |
+| `command` | the command's number. The two that a client asks before it has a session, `0x38` and `0x54` of function `0x06`, are refused |
+| `level` | the level a session needs for it |
 
 ## Sanitizer rule files: `sanitizer/*.yaml`
 
@@ -887,6 +996,7 @@ A set takes its templates from exactly one source:
 | `capturedIn` | a set id |
 | `templatesFrom` | a set id |
 | `capabilities` | the capabilities the set switches on, each by name with its parameters; none when left out. [capabilities.md](capabilities.md) lists each with its parameters |
+| `ipmi` | says that the controller serves IPMI over LAN, and how it is set up; `{}` takes the defaults, and none when left out. Only a set of an exposed controller may state it |
 | `stated` | hand-written binding rows, below; none when left out |
 
 The key names the BMC image a capture of the set was taken from, by the parts the family's image pattern cuts: the
@@ -988,6 +1098,30 @@ rows name, answered as another controller's, the rows are not skipped and the st
 | `transform` | `floor`, or nothing |
 | `form` | how it writes the value: `as-captured`, `shortest` or `int-string`; none follows the surface's number form |
 | `shared` | true: its name may stand at the places of several quantities, which then share it |
+
+#### IPMI
+
+A set's `ipmi` holds what the controller is set up with. How it answers is its family's [`ipmi`](#ipmi). A null in it is
+refused. The keys are read and checked, and nothing answers IPMI on the network yet.
+
+Each level's set states its own `ipmi`, so a controller serves IPMI at the levels whose sets say so. `templatesFrom` does
+not carry it: a stand-in that serves IPMI says so itself.
+
+The set's keys carry no `from`, as its other keys do not. Where the set states `ipmi`, the status lists the channel's
+number and limit in effect, `manual` where the set states it and `provisional` where it is the default.
+
+<!-- keys platform.IPMI -->
+
+| Key | Holds |
+|---|---|
+| `channel` | the LAN channel |
+
+<!-- keys platform.IPMIChannel -->
+
+| Key | Holds |
+|---|---|
+| `number` | its number, 1 to 11; by default `1` |
+| `limit` | the highest level a session on it may have, as a family names levels; by default `administrator` |
 
 ## Machines: `machines/*.yaml`
 

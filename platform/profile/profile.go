@@ -166,6 +166,7 @@ type Profile struct {
 	Listener Listener         `yaml:"listener,omitempty"`
 	Writes   Writes           `yaml:"writes,omitempty"`
 	Bodies   Bodies           `yaml:"bodies,omitempty"`
+	IPMI     IPMI             `yaml:"ipmi,omitempty" sourced:"IPMI "`
 }
 
 // Key selects a profile: the family, and the parts of its BMC image's name that the family's key names. Line is

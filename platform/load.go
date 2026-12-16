@@ -239,6 +239,10 @@ func (l *loader) set(sid string) (*setFile, error) {
 		return nil, fmt.Errorf("platform: %s %w: a surface life on a set seen only through a join, which has no surface",
 			file, ErrMalformed)
 	}
+	if s.IPMI != nil && l.joined(controller) {
+		return nil, fmt.Errorf("platform: %s %w: /ipmi: a set seen only through a join, which has no address to serve it at",
+			file, ErrMalformed)
+	}
 	if err := checkSet(file, &s.ControllerSet); err != nil {
 		return nil, err
 	}

@@ -50,3 +50,29 @@ defaults:
     exists: {value: {status: 400, form: redfish, messageId: ResourceAlreadyExists}, from: provisional}
     missing: {value: {status: 400, form: redfish, messageId: PropertyMissing}, from: provisional}
     limit: {value: {status: 400, form: redfish, messageId: CreateLimitReachedForResource}, from: provisional}
+  ipmi:
+    authentication: {value: {login: [other-names]}, from: provisional}
+    cipherSuites: {value: [{id: 3}, {id: 17}], from: provisional}
+    sessions:
+      cap: {value: 15, from: provisional}
+      timeout: {value: 1m, from: provisional}
+    statuses:
+      noSuite: {value: 0x11, from: provisional}
+      noResources: {value: 0x01, from: provisional}
+      noSuchLevel: {value: 0x09, from: provisional}
+      unknownUser: {value: 0x0d, from: provisional}
+      disabled: {value: 0x0d, from: provisional}
+      nameLength: {value: 0x0c, from: provisional}
+      levelRefused: {value: 0x0a, from: provisional}
+      integrity: {value: 0x0f, from: provisional}
+    codes:
+      unserved: {value: 0xc1, from: provisional}
+      level: {value: 0xd4, from: provisional}
+      length: {value: 0xc7, from: provisional}
+      field: {value: 0xcc, from: provisional}
+    roles:
+      Administrator: {value: administrator, from: provisional}
+      Operator: {value: operator, from: provisional}
+      ReadOnly: {value: user, from: provisional}
+    hideUsers: {value: false, from: provisional}
+    lockout: {value: true, from: provisional}

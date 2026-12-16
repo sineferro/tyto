@@ -385,7 +385,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 			Bounds: rf.Bounds{Bodies: expandBodies, Bytes: expandBytes}, Bounded: func() { refused.Add(1) },
 			Expanding: slots})
 	}
-	scope := profile.Scope{Modelled: mo != nil}
+	scope := profile.Scope{Modelled: mo != nil, IPMI: mo.ipmi() != nil}
 	for _, r := range answered {
 		scope.Relays = append(scope.Relays, r.ID)
 	}
@@ -406,6 +406,9 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		}
 	}
 	sourced = append(sourced, rows...)
+	if i := mo.ipmi(); i != nil {
+		sourced = append(sourced, channelRows(i.Channel)...)
+	}
 	pinned := controller.WithPins(pins, res.Pinned())
 	opts := []controller.Option{reads(answerer.BMC, p.Queries), controller.WithBinding(binding),
 		controller.WithTagSeed(seedOf(cfg.Seed, "etag", string(answerer.BMC))),

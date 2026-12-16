@@ -37,8 +37,9 @@ func schemaRoots() []tagdump.Root {
 
 func schemaLayout() tagdump.Layout {
 	return tagdump.Layout{
-		Roots:  schemaRoots(),
-		Custom: map[reflect.Type]string{reflect.TypeFor[profile.Form](): "empty page redfish"},
+		Roots: schemaRoots(),
+		Custom: map[reflect.Type]string{reflect.TypeFor[profile.Form](): "empty page redfish",
+			reflect.TypeFor[profile.Level](): "administrator callback none oem operator user"},
 		Words: map[string][]string{
 			"every file apiVersion":          {yamlread.APIVersion},
 			"Topology controllers.*.exposed": exposedWords,

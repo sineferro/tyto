@@ -28,6 +28,8 @@ func fill(v reflect.Value, from From) {
 		v.SetString(string(from))
 	case t == reflect.TypeFor[time.Duration]():
 		v.SetInt(int64(3 * time.Second))
+	case t == reflect.TypeFor[Level]():
+		v.Set(reflect.ValueOf(Callback)) // one that a session may have
 	case t == reflect.TypeFor[[][]string]():
 		v.Set(reflect.ValueOf([][]string{{"WWW-Authenticate", "Basic"}}))
 	case v.Kind() == reflect.Struct:
@@ -49,6 +51,14 @@ func fill(v reflect.Value, from From) {
 		v.SetBool(true)
 	case v.CanInt():
 		v.SetInt(1)
+	case v.CanUint():
+		v.SetUint(1)
+	case v.Kind() == reflect.Pointer:
+		v.Set(reflect.New(t.Elem()))
+		fill(v.Elem(), from)
+	case v.Kind() == reflect.Slice:
+		v.Set(reflect.MakeSlice(t, 1, 1))
+		fill(v.Index(0), from)
 	}
 }
 

@@ -3,6 +3,8 @@ kind: ControllerSet
 captures: [{machine: counted}]
 capabilities:
   reset: {acts: {"On": on, ForceOff: off, ForceRestart: host-reset}}
+ipmi:
+  channel: {number: 8, limit: operator}
 stated:
   - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}
   - {at: "/redfish/v1/Chassis/1/Sensors/CardTemp#/Reading", source: "q:card1.temp0"}

@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package platform_test
+
+import (
+	"errors"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/profile"
+)
+
+// ipmiWith is the base BMC set with its IPMI keys.
+func ipmiWith(keys string) string { return bmcWith("{}\nipmi: " + keys) }
+
+var ipmiCases = []struct {
+	name, keys string
+	said       string // after the file, and empty where the tree loads
+}{
+	{"nothing stated", "{}", ""},
+	{"a channel of nothing", "{channel: {}}", ""},
+	{"the highest of each", "{channel: {number: 11, limit: oem}}", ""},
+	{"a null", "~", "/ipmi: a null, which would read as left out"},
+	{"a null within", "{channel: {limit: ~}}", "/ipmi: a null, which would read as left out"},
+	{"a channel of zero", "{channel: {number: 0}}", "/ipmi/channel/number: a channel number outside 1 to 11"},
+	{"a channel no LAN has", "{channel: {number: 12}}", "/ipmi/channel/number: a channel number outside 1 to 11"},
+	{"a limit of no level", "{channel: {limit: none}}", "/ipmi/channel/limit: a level no session has"},
+	{"a channel past a byte", "{channel: {number: 257}}", "a value"},
+	{"a limit there is not", "{channel: {limit: zqcanary}}", "a value"},
+	{"a key there is not", "{records: {}}", "a value"},
+	{"a key twice", "{channel: {}, channel: {}}", "a key twice"},
+}
+
+func TestIPMISet(t *testing.T) {
+	for _, c := range ipmiCases {
+		t.Run(c.name, func(t *testing.T) {
+			p, err := platform.Load(tree(map[string]string{bmcSet: ipmiWith(c.keys)}), b1)
+			if c.said == "" {
+				if err != nil || p.Sets["bmc"].IPMI == nil {
+					t.Fatalf("Load = %v, want a set that serves IPMI", err)
+				}
+				return
+			}
+			want := "platform: " + bmcSet + " is not valid platform data: " + c.said
+			if c.said == "a value" { // of a type the decoder refuses, which it says nothing more of
+				want = "platform: " + bmcSet + " is not valid platform data"
+			}
+			if !errors.Is(err, platform.ErrMalformed) || err.Error() != want {
+				t.Errorf("Load = %v, want %q", err, want)
+			}
+		})
+	}
+	t.Run("what is stated is read", func(t *testing.T) {
+		i := load(t, tree(map[string]string{bmcSet: ipmiWith("{channel: {number: 8, limit: operator}}")}), b1).Sets["bmc"].IPMI
+		if i.Channel.Number == nil || *i.Channel.Number != 8 || i.Channel.Limit != profile.Operator {
+			t.Errorf("ipmi %+v", i)
+		}
+	})
+	t.Run("a stand-in serves none of what the set it takes its templates from does", func(t *testing.T) {
+		lender := ipmiWith("{channel: {number: 8}}")
+		fsys := tree(map[string]string{bmcSet: lender, bmc8Set: standIn(),
+			"bundles/b5.yaml": bundle("bmc: STD-1.0.2, rly: REL-1.0")})
+		if s := load(t, fsys, platform.Selection{Bundle: "b5"}).Sets["bmc"]; s.CaptureSet != bmcID || s.IPMI != nil {
+			t.Errorf("templates from %q, ipmi %+v", s.CaptureSet, s.IPMI)
+		}
+	})
+	t.Run("a set that states none serves none", func(t *testing.T) {
+		if i := load(t, tree(nil), b1).Sets["bmc"].IPMI; i != nil {
+			t.Errorf("ipmi %+v", i)
+		}
+	})
+	t.Run("a set seen only through a join may not state it", func(t *testing.T) {
+		_, err := platform.Load(tree(map[string]string{rlySet: with(rlySet, "capturedIn:", "ipmi: {}\ncapturedIn:")}), b1)
+		if !errors.Is(err, platform.ErrMalformed) || !strings.HasPrefix(err.Error(), "platform: "+rlySet) ||
+			!strings.Contains(err.Error(), "/ipmi: ") {
+			t.Errorf("Load = %v, want the set refused at its ipmi", err)
+		}
+	})
+}
+
+// ipmiWords are a refusal's fixed words, after the place in the set where they name one.
+var ipmiWords = regexp.MustCompile(`^[a-z ,]+(: (/ipmi(/channel(/number|/limit)?)?: )?[a-z0-9 ,-]+)*$`)
+
+// FuzzIPMISet holds the guard to its word: a set's IPMI keys load with a channel and a limit that a LAN may have, or are
+// refused in fixed words that quote none of the file.
+func FuzzIPMISet(f *testing.F) {
+	for _, c := range ipmiCases {
+		f.Add(c.keys)
+	}
+	f.Fuzz(func(t *testing.T, keys string) {
+		p, err := platform.Load(tree(map[string]string{bmcSet: ipmiWith(keys)}), b1)
+		if err != nil {
+			said, named := strings.CutPrefix(err.Error(), "platform: "+bmcSet+" ")
+			if !named || !ipmiWords.MatchString(said) {
+				t.Fatalf("refused as %v, want the file named and fixed words", err)
+			}
+			return
+		}
+		i := p.Sets["bmc"].IPMI
+		if i == nil {
+			return
+		}
+		if n := i.Channel.Number; n != nil && (*n < 1 || *n > 11) || i.Channel.Limit == profile.NoAccess {
+			t.Fatalf("loaded the channel %+v", i.Channel)
+		}
+	})
+}
