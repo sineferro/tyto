@@ -71,6 +71,9 @@ func (k Key) bytes() []byte {
 	return k.get()[:]
 }
 
+// IsZero says that the Key was never set, where one made of an empty password was.
+func (k Key) IsZero() bool { return k.get == nil }
+
 func (k Key) null() bool { return k.get == nil || *k.get() == [keySize]byte{} }
 
 // Handshake is what both ends of a session setup know once RAKP Message 1 is answered. Its methods refuse a Suite that

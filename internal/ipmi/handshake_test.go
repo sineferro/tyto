@@ -107,6 +107,15 @@ func TestKeyIsACopy(t *testing.T) {
 	}
 }
 
+func TestKeyIsZero(t *testing.T) {
+	if !(Key{}).IsZero() {
+		t.Error("the zero Key is taken for one that was set")
+	}
+	if mustKey(t, nil).IsZero() {
+		t.Error("the Key of an empty password is taken for one that was never set")
+	}
+}
+
 // A BMC key of zeros is the null key, which the user's takes the place of.
 func TestNullBMCKey(t *testing.T) {
 	h, user := login(t, 3).handshake(), mustKey(t, []byte("not-a-secret"))

@@ -241,7 +241,7 @@ func TestExternalRules(t *testing.T) {
 
 // layers are the packages the walk must find, so that none goes unchecked.
 var layers = []string{"machine", "machine/null", "machine/machinetest", "machine/signal", "machine/fw", "controller",
-	"controller/controllertest", "controller/pins", "controller/capability", "view/https", "operator",
+	"controller/controllertest", "controller/pins", "controller/capability", "view/https", "view/ipmi", "operator",
 	"node", "platform", "platform/profile", "clock", "serve", "compare", "node/nodetest", "roost", "scenario", "admission",
 	"testing/build", "testing/machines", "internal/jsonwalk", "ingest/recorded", "ingest/replica"}
 

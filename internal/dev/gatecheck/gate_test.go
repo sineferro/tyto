@@ -298,6 +298,13 @@ func TestParseGates(t *testing.T) {
 			t.Errorf("SAN = %v, want T-SAN-037, 065 and 200..207", s)
 		}
 	})
+	t.Run("the repository's IPMI gates file parses", func(t *testing.T) {
+		got := repoSuites(t, "ipmi.txt")
+		if s := got["IPMI"]; len(got) != 1 || !slices.Equal(s.Dirs, []string{"./view/ipmi"}) || !slices.Equal(s.IDs, []string{
+			"T-IPMI-001", "T-IPMI-005", "T-IPMI-006", "T-IPMI-008", "T-IPMI-081"}) {
+			t.Errorf("suites %v, want IPMI alone, of 001, 005, 006, 008 and 081 in ./view/ipmi", got)
+		}
+	})
 	t.Run("invalid files are refused", func(t *testing.T) {
 		for name, in := range map[string]string{
 			"empty file":            "",

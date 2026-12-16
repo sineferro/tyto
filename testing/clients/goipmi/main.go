@@ -7,8 +7,8 @@
 //	go run . >../../../internal/ipmi/testdata/goipmi.jsonl
 //
 // The tests of this module fail when the committed file is not what it prints, run go-ipmi's own client against a
-// managed system that speaks through internal/ipmi, and a console that does against go-ipmi's own managed system. It is a
-// module of its own so that tyto does not depend on go-ipmi.
+// managed system that speaks through internal/ipmi and against view/ipmi, and a console that speaks through internal/ipmi
+// against go-ipmi's own managed system. It is a module of its own so that tyto does not depend on go-ipmi.
 package main
 
 import (

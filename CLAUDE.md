@@ -55,16 +55,16 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
 [ -z "$files" ] || { rc=0; LC_ALL=C grep -nP '[^\x00-\x7F]' $files || rc=$?; test $rc -eq 1; }
 ```
 
-- A gates file has two kinds of line. A package line, `NAME ./pkg [./pkg...]: T-X-001, T-X-003..006`, names a suite's Go
-  cases and the packages they run in. A case line, `NAME T-X-007: scenario [scenario...]`, names one case that the
-  scenarios carry, by their names in the test roost. An id has one carrier, never both. `make gate` runs the suites, and
-  the scenarios the case lines name on the test roost, and judges each file against both; it runs `tools.txt` by
-  default. CI's unit workflow judges `tools.txt`, `replay.txt`, `model.txt` and `proxy.txt` with one `make gate
-  FROM=<file>`, which takes the Go cases from the uncached tagged pass of `make test COUNT=1 JSONDIR=<dir>`
-  (`<dir>/test-hooks.json`) instead of running them again. `make gate ROOST=<dir>` runs only the case lines, on that
-  roost's scenarios of those names: a case whose scenarios the roost lacks is pending, which does not fail it, and a
-  failing one fails. A scenario of the test roost that no case line of the CI files names fails `go test
-  ./internal/dev/gatecheck`.
+- A gates file has two kinds of line. A package line, `NAME ./pkg [./pkg...]: T-X-001, T-X-003..006`, names a suite's
+  Go cases and the packages they run in. A case line, `NAME T-X-007: scenario [scenario...]`, names one case that the
+  scenarios carry, by their names in the test roost. An id has one carrier, never both. `make gate` runs the suites,
+  and the scenarios the case lines name on the test roost, and judges each file against both; it runs `tools.txt` by
+  default. CI's unit workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `proxy.txt` and
+  `ipmi.txt` with one `make gate FROM=<file>`, which takes the Go cases from the uncached tagged pass of `make test
+  COUNT=1 JSONDIR=<dir>` (`<dir>/test-hooks.json`) instead of running them again. `make gate ROOST=<dir>` runs only
+  the case lines, on that roost's scenarios of those names: a case whose scenarios the roost lacks is pending, which
+  does not fail it, and a failing one fails. A scenario of the test roost that no case line of the CI files names
+  fails `go test ./internal/dev/gatecheck`.
 - `$PKGS` is each changed package `$t` (its import path) and every package that depends on it, directly or not, tests
   included:
 

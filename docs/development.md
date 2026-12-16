@@ -15,7 +15,7 @@ page explains what the pieces are.
   roost, and fails unless every listed case ran, once, and passed. A failed case is listed with the errors its tests
   reported, and a run that failed anything else lists every test and package it failed (`gatecheck -failed`): a test
   with its errors, a package with its build's output, its first panic, or the last of its own output. CI's unit
-  workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt` and `proxy.txt` with one
+  workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `proxy.txt` and `ipmi.txt` with one
   `make gate FROM=<file>`, which takes the Go cases from the tagged pass `make test COUNT=1 JSONDIR=<dir>` already made
   (`<dir>/test-hooks.json`) instead of running the tests again, and still runs the scenarios; it needs `python3` and
   the network for the scenarios that run a client tool. `make gate ROOST=<dir> GATES=<file>` runs only the case lines,

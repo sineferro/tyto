@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package ipmi
+
+import (
+	"errors"
+	"time"
+
+	"github.com/sineferro/tyto/internal/ipmi"
+)
+
+// ErrConfig refuses a Config that no engine can serve. It names the rule broken in fixed words.
+var ErrConfig = errors.New("ipmi: config cannot be served")
+
+// Config is what the surface is told. A field left at its zero value has the default it names.
+type Config struct {
+	// Seed gives every session id, random number and initialization vector: the same seed, clock steps and datagrams make the
+	// same answers. A second engine with the seed repeats the ids and random numbers of the first, and a recorded login may
+	// then hold again. So a surface that restarts calls End on the engine it has, and a caller that builds another engine
+	// gives it a seed of its own, such as one made of the first seed and a count. An engine without a seed draws from the
+	// system's entropy.
+	Seed []byte
+	// GUID is the system's, as RAKP Message 2 carries it.
+	GUID [16]byte
+	// Channel is the number of the LAN channel served, 1 to 11. The default is 1.
+	Channel uint8
+	// Limit is the highest level the channel allows. The default is ipmi.PrivilegeAdministrator.
+	Limit ipmi.Privilege
+	// Suites are the cipher suites offered, in order. The default is 3 and 17, each at every level. A suite without integrity,
+	// 0, 1, 6 or 15, lets anyone who knows a session's id send in it.
+	Suites []Suite
+	// Sessions is the most sessions open at once, up to 63. The default is 15.
+	Sessions int
+	// Timeout is how long a session may be idle. The default is 60 seconds.
+	Timeout time.Duration
+	// Capabilities is nil for the default: no IPMI 1.5 authentication types, and user names that are not null.
+	Capabilities *Capabilities
+	// HideUsers answers a login that the user's account refuses, or that names no user, as one whose password is wrong. The
+	// default tells them apart. To offer cipher suite 0 defeats it: that suite asks for no password, so only a user who may
+	// log in gets a session.
+	HideUsers bool
+	Statuses  Statuses
+	Codes     Codes
+	// Levels overrides the level that commands need. One whose command is not served changes nothing.
+	Levels map[Command]ipmi.Privilege
+	// Handlers are the commands served beside the engine's own, which they may not replace.
+	Handlers map[Command]Handler
+}
+
+// Suite is a cipher suite offered, by the id ipmi.LookupSuite knows it by.
+type Suite struct {
+	ID uint8
+	// Limit is the highest level the suite may be used at, zero being every level.
+	Limit ipmi.Privilege
+}
+
+// Capabilities is what Get Channel Authentication Capabilities reports beside the support of RMCP+. Neither field changes
+// who may log in.
+type Capabilities struct {
+	// Types is the IPMI 1.5 authentication types, bits 0 to 5 without bit 3, which is reserved.
+	Types uint8
+	// Login is the bits 0 to 4 of the login status: anonymous login, null and other user names, and user level and per-message
+	// authentication disabled.
+	Login uint8
+}
+
+// Statuses are the status codes that refuse a session setup, by what is wrong.
+type Statuses struct {
+	NoSuite     ipmi.Status // no offered suite is proposed, or none at the level asked for: ipmi.StatusNoSuiteMatch
+	NoResources ipmi.Status // every session is taken: ipmi.StatusNoResources
+	Level       ipmi.Status // an Open Session Request for a level there is not: ipmi.StatusInvalidRole
+	UnknownUser ipmi.Status // no such user, or not of the level it is looked up with: ipmi.StatusUnauthorizedName
+	Disabled    ipmi.Status // AccessDisabled: ipmi.StatusUnauthorizedName
+	NameLength  ipmi.Status // a name over 16 bytes, or padded: ipmi.StatusInvalidNameLength
+	Privilege   ipmi.Status // RAKP Message 1 for a level there is not, or of a user with no access: ipmi.StatusUnauthorizedRole
+	Integrity   ipmi.Status // the console does not hold the password: ipmi.StatusInvalidCheckValue
+}
+
+// Codes are the completion codes that refuse a command, by what is wrong.
+type Codes struct {
+	Unserved  uint8 // 0xc1
+	Privilege uint8 // the session's level is too low, or there is no session: 0xd4
+	Length    uint8 // 0xc7
+	Field     uint8 // 0xcc
+}
+
+// Accounts are the users that may log in, and what becomes of their logins. The engine calls it only from Handle, and holds no
+// lock while it does.
+type Accounts interface {
+	// User is the user of the name, and whether it may log in now; where it may not, the User says nothing. One whose Key was
+	// never set is taken for AccessUnknown. It is asked at RAKP Message 1 and again at Message 3, which is judged by the
+	// second.
+	User(name string) (User, Access)
+	// Login tells of a login of the user, once for each: whether the console proved that it holds the password. Under cipher
+	// suite 0, which asks for none, it is not called.
+	Login(name string, right bool)
+}
+
+// Access says whether a name may log in.
+type Access uint8
+
+// The answers of Accounts.User.
+const (
+	AccessUnknown  Access = iota // there is no such user
+	AccessDisabled               // it is disabled or locked out
+	AccessGranted
+)
+
+// User is an account as IPMI sees it.
+type User struct {
+	ID    uint8 // the user id, up to 63
+	Key   ipmi.Key
+	Limit ipmi.Privilege // the highest level it may have, zero being no access
+}
