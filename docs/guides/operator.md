@@ -23,12 +23,13 @@ Reads are `GET` and take no body:
 
 | Path | Answers |
 |---|---|
-| `status` | the run's validity block, as [serve.md](serve.md#read-the-runs-validity) describes; the `seed` the node draws from, in hex, a drawn one included; on a node with a controller that can desync, or a dark one that holds desync, a `desync` block too; a `surfaces` block, the state of each surface that has a life of its own, on a node that has one; an `updates` block of the counts of updates under way, refused, or taken with no version set, when any is not nought |
+| `status` | the run's validity block, as [serve.md](serve.md#read-the-runs-validity) describes; the `seed` the node draws from, in hex, a drawn one included; on a node started with `--roost`, the roost's content digest as `roostDigest`, and its `--roost-revision` label as `roostRevision` when one was given, and `captures`, each sanitized capture of the roost the node has served, by `name` and `digest`, in the order first served; on a node with a controller that can desync, or a dark one that holds desync, a `desync` block too; a `surfaces` block, the state of each surface that has a life of its own, on a node that has one; an `updates` block of the counts of updates under way, refused, or taken with no version set, when any is not nought |
 | `updates` | the firmware updates: the images expected, the refusals armed, the runs the node kept (the last 64, and how many older were dropped) with their state, phase and task, and no image or client byte |
 | `requests` | the requests the node answered: method, path, query, authentication, status, times, and any fault or pin |
 | `clock` | `{"now": ..., "scale": 1}` |
 | `protocol/faults` | the faults in force |
 | `schedule` | the node's schedule: `{"now", "entries": [...], "dropped"}` (below) |
+| `attestation/root` | `{"root": "<PEM>"}`, the test CA's root certificate (a node served with `--test-ca` only) |
 | `snapshot` | the machine's and each controller's durable state, and what any controller holds out of step, as JSON (a modelled node only) |
 
 Writes are `POST` with a JSON body, but `controller/session-timeout`, which is `PUT`. Each is an **act**, named by its
@@ -50,13 +51,19 @@ a JSON object.
 | `update-expect-clear` | `{"id": 1}` or `{"all": true}` | 204 | modelled, a controller that has `firmware-update` |
 | `update-refuse` | `{"form": "<refusal name>"}`, optionally `"controller"`, `"component"`, `"count"` (1 where left out, 0 for no limit) and `"window": {"after", "for"}` | 200, `{"id": 1}` | modelled, a controller that has `firmware-update` |
 | `update-refuse-clear` | `{"id": 1}` or `{"all": true}` | 204 | modelled, a controller that has `firmware-update` |
-| `surface-set` | `{"controller", "surface": "redfish", "state"}` with `state` one of `up`, `stuck`, `crashed`, `restarting`, `stale`, and optionally `"for"` (over zero, at most a day, not with `up` or `restarting`) | 204 | modelled, a controller that has `surface-life` |
+| `update-stall` | `{"phase"}`, one of `transfer`, `verify`, `apply` and `activate`, optionally `"controller"`, `"component"`, `"count"` (1 where left out, 0 for no limit) and `"window": {"after", "for"}` | 200, `{"id": 1}` | modelled, a controller whose `firmware-update` has `phases` |
+| `update-stall-clear` | `{"id": 1}` or `{"all": true}` | 204 | modelled, a controller whose `firmware-update` has `phases` |
+| `attestation-arm` | `{"part", "symptom"}`, the symptom one of `mismatch`, `missing-certificate` and `recovery` | 204 | modelled, a part a controller's `attestation` names |
+| `attestation-clear` | `{"part", "symptom"}` | 204 | modelled, a part a controller's `attestation` names |
+| `surface-set` | `{"controller", "surface": "redfish", "state"}` with `state` one of `up`, `stuck`, `crashed`, `restarting`, `stale`, and optionally `"for"` (over zero, at most a day, not with `up` or `restarting`) | 204 | modelled, an exposing controller that has `surface-life` or `load` |
 | `controller-session-timeout` | `{"seconds": 600}` | 204 | any node |
 | `controller-reset` | `{"controller": "bmc"}` | 204 | modelled |
 | `controller-factory-default` | `{"controller": "bmc"}` | 204 | modelled |
 | `controller-lockdown` | `{"controller": "bmc"}` | 204 | modelled |
 | `controller-unlock` | `{"controller": "bmc"}` | 204 | modelled |
 | `controller-reports` | `{"controller": "satellite", "refresh": "stopped"}`; `"running"` resumes | 204 | modelled, a controller that holds metric report entries (409 for one that holds none) |
+| `controller-log` | `{"controller": "bmc", "log": "sel", "entry": "note"}`: appends the entry its `event-log` model names, with no cause | 204 | modelled, a controller that has `event-log` (400 for a log or an entry its model does not state, 409 where the log appends nothing: it is full and stops, or its controller is down) |
+| `controller-apply-fails` | `{"controller": "bmc", "message": "<id>"}`: the next POST with settings staged applies none, leaving them kept or emptied, and the current settings show the message until an apply succeeds; a `machine-host-clear` of `settings-apply-fails` disarms it | 204 | modelled, a controller whose `staged-settings` states an `applyFailure` with that message (400 otherwise) |
 | `machine-button` | `{"computer": "host"}` | 204 | modelled |
 | `machine-ac-cycle` | `{"computer": "host"}` | 204 | modelled |
 | `machine-ac-loss` | `{"feed": "feed-a"}` | 204 | modelled |
@@ -73,6 +80,8 @@ a JSON object.
 | `machine-link` | `{"component": ..., "width": 4}`: the lanes its link is set to train at, 0 for down | 204 | modelled, a part that is in (409 for one out) |
 | `machine-condition` | `{"component": ..., "health": "critical"}`; `"warning"`; `"ok"` ends it | 204 | modelled |
 | `machine-os` | `{"computer": "host", "response": "honours"}`; `"ignores"`; `"delays"` with `"delay": "5s"` | 204 | modelled |
+| `machine-host-fault` | `{"computer": "host", "fault": ...}`: `post-hang` with `"state"`, a POST state it holds at; `settings-unconsumed`; `override-ignored-once`, whose ignored boot no Redfish resource shows, only the `boot-ignored` item of a snapshot's machine state; `no-bootable-device`, on a host that states `noBoot` | 204 | modelled, a host with a POST |
+| `machine-host-clear` | `{"computer": "host", "fault": ...}`: a host fault, or `settings-apply-fails` | 204 | modelled, a host with a POST; for `settings-apply-fails`, a host whose settings may fail to apply (400 otherwise) |
 | `level` | `{"bundle": "b2"}` | 204 | a modelled node serving a platform tree's own capture |
 | `schedule-add` | `{"after": "5m", "act": ..., "body": {...}}` | 200, `{"id": 1, "due": ...}` | any node |
 | `schedule-clear` | `{"id": 1}` or `{"all": true}` | 204 | any node |
@@ -149,6 +158,10 @@ A body that names a computer the machine does not have is refused: `{"computer":
 A snapshot is the machine's state and each controller's durable state, a dark one's included, and, where a controller
 desyncs, what it holds out of step with the machine (below). A restore puts all of them back together, or refuses and
 changes nothing, and drops every pin.
+
+A snapshot bears secrets: each account's password digest, BIOS settings as they were staged or applied, passwords
+included, and, where a certificate was replaced, the replacement's private key in clear PEM. Keep a snapshot file as
+you would keep that key.
 The machine here is off, as the button example left it. Take a snapshot, power it on, then restore:
 
 ```
@@ -379,6 +392,32 @@ precondition form, where the family states one. A state set again while stale ke
 with the state, after its `for` where it has one, or by an act or a reset of the controller, and the service then shows
 the machine as it is.
 
+### Controller load
+
+A controller whose set has the `load` capability climbs a ladder as its load rises: slower answers, then refusals in the
+family's error form at 503, or at 429 with `Retry-After`, then connections taken and left silent, then its last state.
+Each step is reached once its threshold holds and the one below it is reached, one step for each request answered or
+connection taken; it steps back down by itself as its load falls or its `for` ends, on the node clock, and a step it
+lands on times its `for` from then. Only the connections of the service's process up now count. A slow service waits
+out its delay before the controller is asked, so that the answer is made, and dated, once the delay is over; a request
+whose delay ends after the service went silent or stuck is held as one read then would be, and not answered. A refusal
+counts as an answer and is logged as one; a controller booting meanwhile answers as it does while booting. A silent
+service notices, on Linux only, a client it holds that leaves, and the connection stops counting; elsewhere give a silent
+step reached by `connections` a `for`. The last state is drawn
+from the seed of the node's life, so a restart after a panic or a move to another level draws afresh: self-recovery,
+where the service restarts at once, the request that reached it dropped and its connections reset, and the controller
+restarts with it, its sessions ending, and answers once it has booted; or stuck, where its Redfish service answers
+nothing until an act the ladder names ends it: a manager reset through the service, while the service still answers, a
+reset of the controller, or an AC cycle. Any reset of the controller before the restart is made stands for it, and a `surface-set` before it cancels it. A stuck
+state scoped to the surface also ends with a reset of the controller, while one scoped to the controller does not. A
+relayed controller with a ladder counts the requests relayed to it. While it is slow, a request the BMC relays to it
+waits out its delay before the BMC takes anything for it, and then meets the BMC's service as one just read; a request
+the BMC answers itself, one it refuses for its credentials among them, waits nothing of it. In any other state its load
+reached, the BMC answers for it in its not-ready form. Start the node with `--seed` to repeat
+the draws. `status` lists each controller with a ladder among the `surfaces`, its state and `"by": "load"` while its
+load holds it. `surface-set` replaces the state its load reached; a relayed controller takes none. A `connections`
+threshold at or past the family's connection cap is refused as a limit the tree cannot reach.
+
 ### Firmware updates
 
 A controller whose set has the `firmware-update` capability takes an image pushed to the update service's
@@ -387,7 +426,9 @@ A controller whose set has the `firmware-update` capability takes an image pushe
 so a client may push far more than memory holds; one over the set's `maxImage` is refused unread, and the connection
 closes. An upload must declare its length: a chunked one, or one with no `Content-Length`, is answered 411 unread and the
 connection closes, and one of no bytes is refused as malformed. A form's `UpdateParameters` may hold members tyto does not
-read, such as `ForceUpdate` or `Oem`; `Targets` and `@Redfish.OperationApplyTime` are held to their types. What the
+read, such as `ForceUpdate` or `Oem`; `Targets` and `@Redfish.OperationApplyTime` are held to their types, and where
+the set states `targets`, an update writes only the firmware its `Targets` name
+([capabilities.md](../reference/capabilities.md#firmware-update)). What the
 digest names is the operator's expectation, if one states it, else the tree's `images.yaml`: the
 versions the image sets land in the pending slots of the parts the controller flashes, to be realised by the resets the
 hardware states, or the image is refused in the form the set names. Where any digest is stated, an image none names is
@@ -470,6 +511,82 @@ running task with the `transfer` and `verify` messages, the controller is busy, 
 exception as the verify ends for a refusal in `verify`, or in `apply`, which it never begins; one in `activate` shows the
 apply's messages from there and ends after the apply's time. Nothing is flashed. A refusal in `transfer` ends at once,
 after the `transfer` messages, as every refusal does in a set without `phases`.
+
+`update-stall` holds an update that sets versions in a set with `phases` in the phase it names, as a BMC whose update hangs
+does, for no cause tyto models. It applies to updates as `update-refuse` does, by `controller`, `component`, `count` and
+`window`, which choose the updates it holds when they are taken into their phases. Its count is spent only by an update
+that reaches the phase: one refused, one that sets nothing, or one that ends before the phase takes none of it. A window
+chooses and does not bound: an update a stall holds stays held once the window shuts, until it is cleared. The update
+runs until it reaches the phase and then stays there however far the clock goes: its task is `Running`
+at the phase's percent (0 in `transfer`, 25 in `verify`, 50 in `apply`, 75 in `activate`) with no end time, its run says
+`"stalled": true`, and the controller is busy, its `lock` holding as the phase's would. Nothing of the stalled phase
+reaches the machine: a stall in `apply` shows the apply's messages and flashes nothing. A stall in `activate` holds the
+run there even once a reset realises its images. Clearing the stall, with `update-stall-clear`, lets the update go on: the
+stalled phase runs whole from the clear. A controller reset or a level move abandons an update stalled in `transfer`,
+`verify` or `apply`, and ends a stall in `activate`, whose update then goes on as it would; so does a crash, whose
+controllers start again as after their reset. A node none of whose
+controllers runs its updates in phases answers 409 to a stall and its clear; `updates` lists what is armed under
+`stalls`.
+
+### Attestation
+
+A controller whose set has the `attestation` capability measures the parts it names from the machine. A part's
+measurements are those of its integrity resource as captured while its serial and the active versions of its firmware
+are those the node started with, whatever bundle a `level` move or a self-levelling puts the node at since. Once either
+moves, each measurement is drawn from the part's serial, its versions and the measurement's index, at the captured
+length of its hash, and the summary hashes the measurement blocks in it in index order, as SPDM 1.2 does. So a flash
+that is realised, or a `replace`, changes what a client reads, and a flash that is only pending does not.
+
+Served with `--test-ca`, and a `--deployment-id` to draw its root from, the node re-signs those parts under a test
+certificate authority. A part's certificate is its own under the root, drawn from the node, the part and its serial, and
+its certificate resource describes that chain: its type, issuer, subject, validity, serial and fingerprint. Its
+`SPDMGetSignedMeasurements` action answers an SPDM 1.2 exchange whose last response holds the measurements asked, all
+of them in index order where none or 255 is named, and is signed by the part's key. A client that trusts the root from
+`attestation/root` verifies the chain and the signature. Every node of a deployment holds the same root and its own
+device keys. The keys are drawn in memory and never written, and anyone who knows the deployment's id can draw them:
+the root is for tests only. A part captured with no certificate does not support the action.
+
+With `--test-ca` the node refuses to start where a part's capture is not one it can sign: measurements of one SHA-2
+hash, each a digest of its own index from 1 to 254 and of a type SPDM 1.2 holds as a digest, and a certificate in a
+slot from 0 to 7. The refusal names the reason. A node that attests no part refuses `--test-ca`. Without it the
+certificates are served as captured, the action is not supported, and a part the CA could not sign is served as
+captured too.
+
+```
+$ curl -s -H "$AUTH" $O/attestation/root
+{"root":"-----BEGIN CERTIFICATE-----\n..."}
+```
+
+`attestation-arm` arms a symptom on a part. `mismatch` moves its measurements while they stay validly signed, so a
+client finds them authentic and unlike its reference. `missing-certificate` empties the certificate and drops it from
+the action's answer. `recovery` measures the part as if it ran the recovery image its firmware rule names. Each shows
+the values the set states under `shows` while it stands; where two symptoms show at one place the later of the three
+wins. A symptom stands until it is cleared, until the part is replaced, or until a `restore`, which drops every
+symptom as it drops pins. Symptoms are the node's: they stay across a controller's reset and a level move, and are not
+in a snapshot. A part no set names, or a symptom of
+another word, is a 400.
+
+### Event logs and events
+
+A controller whose set has the `event-log` capability appends to its logs as the machine's events happen, by the model
+the set states ([capabilities.md](../reference/capabilities.md#event-log)), and `controller-log` appends an entry by its
+name. With `event-service`, each entry appended is also an event: pushed to each destination a client subscribed, and
+written to each client of the service's server-sent event stream. A controller that is down, booting, without AC or
+crashed, logs and sends nothing, and what the machine does meanwhile is lost to it. A snapshot holds the logs; a restore
+puts them back, drops the subscriptions clients made and ends every stream. A controller reset and a move to another
+level end the streams too; a move carries the subscriptions clients made, and the events waiting for each, to the new level,
+which lists them beside those of its own capture, less any a client deleted.
+[bounds.md](../bounds.md#event-logs-and-the-event-service) gives the limits.
+
+### Accounts and sessions
+
+On a modelled node a client may write the account policy and the session timeout, where the captured resource shows the
+value and takes a PATCH: the account service's `MinPasswordLength`, `MaxPasswordLength`, `AccountLockoutThreshold`,
+`AccountLockoutDuration` and `AccountLockoutCounterResetAfter`, and the session service's `SessionTimeout`. Sessions and
+accounts follow the written values from then on. A reset and a restore keep them, and a factory default returns to the
+captured ones. Where the family's privilege map says nothing of the two services, a write needs `ConfigureUsers` on the
+account service and `ConfigureManager` on the session service. The timeout `controller-session-timeout` sets wins over
+any a client wrote.
 
 ## Errors
 

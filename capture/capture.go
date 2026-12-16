@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -38,7 +39,10 @@ const (
 	defaultCollection = "/redfish/v1/SessionService/Sessions"
 )
 
-var errPin = errors.New("capture: the leaf certificate is not the pinned one")
+var (
+	errPin       = errors.New("capture: the leaf certificate is not the pinned one")
+	errUntrusted = errors.New("capture: the leaf certificate is not trusted")
+)
 
 // Auth is how the run authenticates: one session, or Basic auth on every request.
 type Auth struct {
@@ -125,6 +129,10 @@ type Run struct {
 	Relay      string
 	// Pin is the SHA-256 of the leaf certificate the target must present; nil pins nothing.
 	Pin []byte
+	// Insecure takes the target's certificate unverified when nothing pins it.
+	Insecure bool
+	// RootCAs verify the target's certificate when nothing pins it and the run is not Insecure; nil is the system store.
+	RootCAs *x509.CertPool
 	// Probes sends the probe catalogue once the crawl is complete.
 	Probes bool
 	// Pass2 is what the second pass fetches again once the probes are done.
@@ -147,12 +155,15 @@ type Summary struct {
 	Stop capdir.Stop
 	// Logout is why the session could not be deleted; nil when it was, or none was made.
 	Logout error
-	// Leaf is the SHA-256, in hex, of the first leaf certificate that failed the pin; empty when none did.
+	// Leaf is the SHA-256, in hex, of the first leaf certificate refused, as not the pinned one or not trusted; empty
+	// when none was.
 	Leaf string
 	// Held is the lock on Out a run told to Hold hands over, which the caller closes; nil when there is none.
 	Held io.Closer
 	// Ended says the capture cannot be resumed: complete, or stopped for good.
 	Ended bool
+	// Removed says the run left no output: refused at its first connection, it held no answer.
+	Removed bool
 }
 
 // stop ends the run early: why, and the exit code it carries.
@@ -186,7 +197,8 @@ type state struct {
 	addrs      []netip.Addr      // the target's addresses, until one connects and stays alone
 	dns        time.Duration
 	tlsSeen    bool
-	pinFailed  string // the SHA-256, in hex, of the first leaf that failed the pin
+	trusted    bool   // a handshake's leaf was taken
+	pinFailed  string // the SHA-256, in hex, of the first leaf refused
 	collection string
 	systems    string
 	token      string
@@ -254,10 +266,17 @@ func (r *Run) Do(ctx context.Context) (Summary, error) {
 	if err != nil {
 		return Summary{Exit: int(failed)}, err
 	}
+	if r.Insecure && s.pin != nil && r.Log != nil {
+		r.Log.Info("the leaf is pinned: --insecure changes nothing")
+	}
+	conf := &tls.Config{ServerName: r.Target.Hostname(), RootCAs: r.RootCAs, Time: r.Clock.Now, VerifyConnection: s.verify}
+	if r.Insecure || s.pin != nil {
+		// A BMC's certificate is mostly self-signed: the pin holds it, or the operator takes it as it is.
+		conf.InsecureSkipVerify = true
+	}
 	s.tc = transport.Client{Guard: new(transport.Guard), Wire: &wire.Client{
 		Addr: net.JoinHostPort(r.Target.Hostname(), port(r.Target)), Dial: s.dial, Clock: r.Clock,
-		Timeout: r.Limits.Timeout, MaxBody: r.Limits.MaxBody,
-		TLS: &tls.Config{InsecureSkipVerify: true, ServerName: r.Target.Hostname(), VerifyConnection: s.verify},
+		Timeout: r.Limits.Timeout, MaxBody: r.Limits.MaxBody, TLS: conf,
 	}}
 	defer s.tc.Wire.Close()
 	final, abandon := context.WithCancel(context.WithoutCancel(ctx))
@@ -322,6 +341,11 @@ func (r *Run) Do(ctx context.Context) (Summary, error) {
 	killHook("close", s.lastLine)
 	if err := errors.Join(cerr, s.ended(reason)); err != nil {
 		return sum, err
+	}
+	if r.resume == nil && reason == capdir.StopPin && !s.trusted {
+		// Refused at its first connection, the run holds no answer, and an ended capture of nothing is only litter.
+		sum.Removed = true
+		return sum, os.RemoveAll(r.Out.Path)
 	}
 	if r.Hold {
 		sum.Held, held = s.lockF, true
@@ -510,7 +534,7 @@ func (s *state) dial(ctx context.Context, network, addr string) (net.Conn, error
 	return nil, errors.Join(errs...)
 }
 
-// verify records the first handshake's facts, warning then when nothing is pinned, and holds every
+// verify records the first handshake's facts, warning then when the leaf is taken unverified, and holds every
 // leaf to the pin.
 func (s *state) verify(cs tls.ConnectionState) error {
 	leaf := cs.PeerCertificates[0]
@@ -520,9 +544,13 @@ func (s *state) verify(cs tls.ConnectionState) error {
 		s.tlsSeen = true
 		s.c.TLS = capdir.TLSFacts{Version: tls.VersionName(cs.Version), Cipher: tls.CipherSuiteName(cs.CipherSuite),
 			LeafSHA256: fingerprint, Subject: leaf.Subject.String(), Issuer: leaf.Issuer.String()}
-		if s.r.Pin == nil && s.r.Log != nil {
-			s.r.Log.Warn("the leaf certificate is not pinned: pass its leafSha256 as --tls-fingerprint to pin it",
-				"leafSha256", fingerprint)
+		if s.pin == nil && s.r.Insecure {
+			if s.r.Log != nil {
+				s.r.Log.Warn("the leaf certificate is not pinned: pass its leafSha256 as --tls-fingerprint to pin it",
+					"leafSha256", fingerprint)
+			}
+			// Unverified, the first leaf is all the run knows of the BMC: a later connection must present it too.
+			s.pin = sum[:]
 		}
 	}
 	if s.pin != nil && !bytes.Equal(sum[:], s.pin) {
@@ -531,7 +559,22 @@ func (s *state) verify(cs tls.ConnectionState) error {
 		}
 		return errPin
 	}
+	s.trusted = true
 	return nil
+}
+
+// untrusted notes the first leaf a verification refused, as verify notes one the pin refused. It logs the leaf's
+// SHA-256 and never the verifier's words, which quote the certificate's names.
+func (s *state) untrusted(e *tls.CertificateVerificationError) error {
+	if s.pinFailed == "" && len(e.UnverifiedCertificates) > 0 {
+		sum := sha256.Sum256(e.UnverifiedCertificates[0].Raw)
+		s.pinFailed = hex.EncodeToString(sum[:])
+		if s.r.Log != nil {
+			s.r.Log.Error("the leaf certificate is not trusted: check its leafSha256 against the BMC and pass it as "+
+				"--tls-fingerprint, or give the CAs that sign it as ca", "leafSha256", s.pinFailed)
+		}
+	}
+	return errUntrusted
 }
 
 // scrubbed is c with what it holds of the BMC's scrubbed of the run's secrets: the paths it names, the host states

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -46,6 +47,13 @@ var (
 )
 
 const maxRange = 10000
+
+// The errors a failed case lists are bounded, in lines and in the bytes of each, so that a test that reports in a loop
+// cannot bury the gate's report.
+const (
+	maxErrLines = 20
+	maxErrLine  = 300
+)
 
 // Expand expands one gates-file entry: an ID, or PREFIX-a..b with both ends the same width.
 func Expand(entry string) ([]string, error) {
@@ -198,6 +206,8 @@ type event struct {
 	Output  string
 	// OutputType is "frame" for go test's own === RUN and --- lines, empty for a test's log.
 	OutputType string
+	// ImportPath names the package a build-output event is of, and FailedBuild the one whose build failed a package.
+	ImportPath, FailedBuild string
 }
 
 // outcome is how one execution of a test ended.
@@ -213,8 +223,20 @@ const (
 // execution is one run of a test; -count=n gives a test n of them.
 type execution struct {
 	outcome outcome
-	lastLog string // t.Skip's message is the last "file:line: " line before the result
+	lastLog string   // t.Skip's message is the last "file:line: " line before the result
+	errs    []string // what the test reported as errors, bounded
+	indent  string   // go test's indent of the last error, which its continuation lines carry too
 }
+
+// reported keeps line among the run's errors, within their bounds.
+func (r *execution) reported(line string) {
+	if len(r.errs) < maxErrLines {
+		r.errs = append(r.errs, cut(line))
+	}
+}
+
+// cut is line within the bound of a line listed.
+func cut(line string) string { return line[:min(len(line), maxErrLine)] }
 
 func (r *execution) status() Status {
 	switch r.outcome {
@@ -234,8 +256,12 @@ type node struct {
 	name     string
 	runs     []*execution
 	children map[string]*node
-	failed   bool // a package root whose own result is fail
-	ended    bool // a package root with a result of its own
+	kids     []*node // the children in the order they first ran, so a case's errors list as they came
+	failed   bool    // a package root whose own result is fail
+	ended    bool    // a package root with a result of its own
+	// Of a package root: the first lines of its first panic, the last of its own output, and the build that failed it.
+	panic, tail []string
+	failedBuild string
 }
 
 func (n *node) child(name string) *node {
@@ -243,6 +269,7 @@ func (n *node) child(name string) *node {
 	if c == nil {
 		c = &node{name: name, children: map[string]*node{}}
 		n.children[name] = c
+		n.kids = append(n.kids, c)
 	}
 	return c
 }
@@ -293,14 +320,14 @@ func (n *node) unrun() bool {
 	return false
 }
 
-// Run is a go test -json run read for its cases.
-type Run struct{ pkgs map[string]*node }
+// Run is a go test -json run read for its cases and its failures.
+type Run struct {
+	pkgs   map[string]*node
+	builds map[string][]string // the first lines each build that failed wrote, by import path
+}
 
 // ReadRun reads a go test -json stream.
-func ReadRun(r io.Reader) (*Run, error) {
-	pkgs, err := readRun(r)
-	return &Run{pkgs}, err
-}
+func ReadRun(r io.Reader) (*Run, error) { return readRun(r) }
 
 // ran is one occurrence of a case: its status in the package it ran in.
 type ran struct {
@@ -358,8 +385,8 @@ func absent(module string, suites map[string]Suite, ended func(pkg string) bool)
 func (n *node) unexplained() bool { return !n.ended || n.failed && n.worst() != Fail }
 
 // readRun reads a go test -json stream into each package's tree of tests.
-func readRun(r io.Reader) (map[string]*node, error) {
-	roots := map[string]*node{}
+func readRun(r io.Reader) (*Run, error) {
+	u := &Run{pkgs: map[string]*node{}, builds: map[string][]string{}}
 	br := bufio.NewReader(r)
 	for {
 		line, err := br.ReadBytes('\n')
@@ -371,7 +398,7 @@ func readRun(r io.Reader) (map[string]*node, error) {
 			if ev.Action == "" {
 				return nil, errors.New("not go test -json output: line has no Action")
 			}
-			apply(roots, ev)
+			u.apply(ev)
 		}
 		if err == io.EOF {
 			break
@@ -380,19 +407,31 @@ func readRun(r io.Reader) (map[string]*node, error) {
 			return nil, err
 		}
 	}
-	return roots, nil
+	return u, nil
 }
 
-func apply(roots map[string]*node, ev event) {
-	n := roots[ev.Package]
+func (u *Run) apply(ev event) {
+	switch ev.Action {
+	case "build-output":
+		if b := u.builds[ev.ImportPath]; len(b) < maxErrLines {
+			u.builds[ev.ImportPath] = append(b, cut(strings.TrimSuffix(ev.Output, "\n")))
+		}
+		return
+	case "build-fail":
+		return
+	}
+	n := u.pkgs[ev.Package]
 	if n == nil {
 		n = &node{children: map[string]*node{}}
-		roots[ev.Package] = n
+		u.pkgs[ev.Package] = n
+	}
+	if ev.Action == "output" && ev.OutputType == "" {
+		n.saw(strings.TrimSuffix(ev.Output, "\n"), ev.Test == "")
 	}
 	if ev.Test == "" {
 		switch ev.Action {
 		case "fail":
-			n.failed, n.ended = true, true
+			n.failed, n.ended, n.failedBuild = true, true, ev.FailedBuild
 		case "pass", "skip":
 			n.ended = true
 		}
@@ -405,10 +444,22 @@ func apply(roots map[string]*node, ev event) {
 	case "run":
 		n.runs = append(n.runs, &execution{})
 	case "output":
-		if cur := n.current(); cur != nil && ev.OutputType == "" {
-			if m := skipLineExpr.FindStringSubmatch(strings.TrimSuffix(ev.Output, "\n")); m != nil {
+		cur := n.current()
+		if cur == nil {
+			return
+		}
+		line := strings.TrimSuffix(ev.Output, "\n")
+		switch ev.OutputType {
+		case "":
+			if m := skipLineExpr.FindStringSubmatch(line); m != nil {
 				cur.lastLog = m[1]
 			}
+		case "error":
+			body := strings.TrimLeft(line, " ")
+			cur.indent = line[:len(line)-len(body)]
+			cur.reported(body)
+		case "error-continue":
+			cur.reported(strings.TrimPrefix(line, cur.indent))
 		}
 	case "pass", "fail", "skip":
 		cur := n.current()
@@ -423,6 +474,20 @@ func apply(roots map[string]*node, ev event) {
 		case "skip":
 			cur.outcome = skipped
 		}
+	}
+}
+
+// saw keeps line, a package root's or one of its tests' output, where it is of the package's first panic, and as the
+// last of the package's own output when own says it is.
+func (n *node) saw(line string, own bool) {
+	if n.panic == nil && strings.HasPrefix(line, "panic: ") || n.panic != nil && len(n.panic) < maxErrLines {
+		n.panic = append(n.panic, cut(line))
+	}
+	if own {
+		if len(n.tail) == maxErrLines {
+			n.tail = n.tail[1:]
+		}
+		n.tail = append(n.tail, cut(line))
 	}
 }
 
@@ -453,6 +518,29 @@ func collect(name string, n *node, pkgFailed bool, found map[string][]ran) {
 	}
 }
 
+// Errors are what the tests of case id reported as errors, in the order they ran, up to their bound.
+func (u *Run) Errors(id string) []string {
+	var errs []string
+	var walk func(n *node, in bool)
+	walk = func(n *node, in bool) {
+		if c, _, _ := strings.Cut(n.name, "#"); c == id && casePattern.MatchString(n.name) {
+			in = true
+		}
+		if in {
+			for _, r := range n.runs {
+				errs = append(errs, r.errs...)
+			}
+		}
+		for _, k := range n.kids {
+			walk(k, in)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(u.pkgs)) {
+		walk(u.pkgs[name], false)
+	}
+	return errs[:min(len(errs), maxErrLines)]
+}
+
 // Check returns a Problem, in gate order, for every gate ID that did not pass.
 func Check(gate []string, results map[string]Status) []Problem {
 	var problems []Problem
@@ -466,4 +554,83 @@ func Check(gate []string, results map[string]Status) []Problem {
 		}
 	}
 	return problems
+}
+
+// Failed lists every test of the run that failed or was cut off of itself, with the errors it reported, up to their
+// bound; and each
+// package that failed: by the build that failed it, its first panic, its stream stopping before its result, or else the
+// last of its own output where no test of it failed. It counts the failed tests, and the packages.
+func (u *Run) Failed() (lines []string, tests, pkgs int) {
+	var after []string
+	for _, pkg := range slices.Sorted(maps.Keys(u.pkgs)) {
+		root := u.pkgs[pkg]
+		if pkg == "" || root.ended && !root.failed {
+			continue
+		}
+		pkgs++
+		found := 0
+		var walk func(n *node, path string)
+		walk = func(n *node, path string) {
+			for _, k := range n.kids {
+				p := strings.TrimPrefix(path+"/"+k.name, "/")
+				if st := k.endedAlone(); st != "" {
+					found++
+					if tests+found <= maxErrLines {
+						lines = append(lines, pkg+"\t"+p+"\t"+st)
+						var errs []string
+						for _, r := range k.runs {
+							errs = append(errs, r.errs...)
+						}
+						for _, e := range errs[:min(len(errs), maxErrLines)] {
+							lines = append(lines, pkg+"\t"+p+"\t"+st+"\t"+e)
+						}
+					}
+				}
+				walk(k, p)
+			}
+		}
+		walk(root, "")
+		tests += found
+		listed := func(what string, of []string) {
+			after = append(after, pkg+"\t"+what)
+			for _, l := range of {
+				after = append(after, pkg+"\t"+what+"\t"+l)
+			}
+		}
+		if root.failedBuild != "" {
+			listed("build failed", u.builds[root.failedBuild])
+		}
+		if root.panic != nil {
+			listed("panic", root.panic)
+		}
+		if !root.ended {
+			listed("no result", nil)
+		}
+		if found == 0 && root.failedBuild == "" && root.panic == nil && root.ended {
+			listed("failed", root.tail)
+		}
+		lines = append(lines, after...)
+		after = nil
+	}
+	if tests > maxErrLines {
+		lines = append(lines, fmt.Sprintf("and %d more failed tests", tests-maxErrLines))
+	}
+	return lines, tests, pkgs
+}
+
+// endedAlone says how a run of n failed where none of its subtests' did: "fail", or "no result" where it was cut off, as
+// a test that times out is; empty where none did.
+func (n *node) endedAlone() string {
+	for _, st := range []struct {
+		o    outcome
+		name string
+	}{{failed, "fail"}, {unfinished, "no result"}} {
+		has := func(m *node) bool {
+			return slices.ContainsFunc(m.runs, func(r *execution) bool { return r.outcome == st.o })
+		}
+		if has(n) && !slices.ContainsFunc(n.kids, has) {
+			return st.name
+		}
+	}
+	return ""
 }

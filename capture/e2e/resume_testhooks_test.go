@@ -103,7 +103,7 @@ func resumeIn(t *testing.T, b *bmc, dir string, edit func(*capture.Run)) result 
 		return result{capture.Summary{Exit: exit.Code(err)}, err}
 	}
 	r.Auth.User, r.Auth.Password, r.Target = user, password, bmcURL(b)
-	r.Clock, r.Dial, r.Resolver = b.runClock, b.dial, noDNS()
+	r.Clock, r.Dial, r.Resolver, r.Insecure = b.runClock, b.dial, noDNS(), true
 	if edit != nil {
 		edit(r)
 	}

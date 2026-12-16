@@ -433,6 +433,26 @@ func TestSettledStart(t *testing.T) {
 				t.Errorf("start %q", got)
 			}
 		})
+		t.Run("a captured host that is off but shows its last boot running starts off, its progress as captured",
+			func(t *testing.T) {
+				dir := machines.Crafted(t, machines.Replace("machines/boot.yaml", `PowerState: "On"`,
+					"PowerState: \"Off\"\n      BootProgress: {LastState: OSRunning}"))
+				n, err := bootStart(t, dir, epoch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := startedAs(t, n); got != "off OSRunning standby" {
+					t.Errorf("start %q", got)
+				}
+			})
+		t.Run("rows that derive no start are refused at that step", func(t *testing.T) {
+			dir := machines.Crafted(t, machines.Replace("platforms/boot/controllers/bmc/L1.yaml",
+				`source: host.power}`, "source: host.power}\n  - {at: \"/redfish/v1/Nowhere#/Reading\", source: host.power}"))
+			_, err := bootStart(t, dir, epoch)
+			if m, ok := errors.AsType[*Unmodelled](err); !ok || m.Step != stepDerive {
+				t.Errorf("New = %v, want the model refused at its derive", err)
+			}
+		})
 		t.Run("a capture taken in the middle of a POST is refused, not brought to boot complete", func(t *testing.T) {
 			dir := machines.Crafted(t, machines.Replace("machines/boot.yaml", `PowerState: "On"`,
 				"PowerState: \"On\"\n      BootProgress: {LastState: MemoryInitializationStarted}"))

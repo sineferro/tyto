@@ -352,6 +352,7 @@ func TestToolRunDirectoryRemoved(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tool := install(t, tc.run)
 			tmp := t.TempDir()
+			t.Cleanup(func() { _ = clients.RemoveTree(tmp) }) // a failed case may leave what the tool locked
 			t.Setenv("TMPDIR", tmp)
 			if _, err := tool.Run(context.Background(), basic, tc.args...); err != nil &&
 				!errors.Is(err, clients.ErrToolTimeout) {
@@ -369,7 +370,7 @@ func TestToolRunDirectoryRemoved(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv("TMPDIR", tmp)
-		t.Cleanup(func() { _ = os.Chmod(tmp, 0o700) })
+		t.Cleanup(func() { _ = clients.RemoveTree(tmp) })
 		ran, err := tool.Run(context.Background(), basic, "lock", "parent")
 		if !errors.Is(err, clients.ErrToolLeft) || ran.Out != nil {
 			t.Fatalf("Run = %+v, %v; want %v", ran, err, clients.ErrToolLeft)

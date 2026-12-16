@@ -8,18 +8,22 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/author"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/cli/command"
+	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/roost"
@@ -333,11 +337,9 @@ func written(t *testing.T, dir string) []string {
 	return out
 }
 
-// A capture of a level at which no relayed controller answers, of an image whose profile relays one, is the relay dark: the
-// tree keeps the relay and its join, as the profile has it, and the capture's entry gives it no level, since the capture
-// shows none. Which relays there are is the profile's that the capture's image selects, not the family's defaults. What the
-// capture cannot give, the dark relay's level and a join's readiness where no boot is shown to wait on, is a stand-in that
-// status lists as provisional.
+// A join falls back to answering always where the capture shows no boot to wait on, a stand-in that status lists as
+// provisional. Which relays a capture may answer for is the profile's that the capture's image selects, not the family's
+// defaults.
 func TestScaffoldDarkRelay(t *testing.T) {
 	t.Run("T-ROOST-042", func(t *testing.T) {
 		early := func(t *testing.T) string {
@@ -346,48 +348,17 @@ func TestScaffoldDarkRelay(t *testing.T) {
 			authortest.Capture(t, dir, "relay", "cap", "early")
 			return dir
 		}
-		for _, mach := range []string{"", "mach"} {
-			t.Run("machine "+mach, func(t *testing.T) {
-				dir := early(t)
-				_, err := author.Scaffold(t.Context(),
-					author.Request{Roost: dir, Capture: "cap", Platform: "scaf", Machine: mach})
-				if err != nil {
-					t.Fatalf("Scaffold = %v", err)
-				}
-				if code, said := check(t, dir); code != 0 {
-					t.Fatalf("roost check exited %d on the scaffold of a capture with its relay dark: %s", code, said)
-				}
-				p := tree(t, dir)
-				want := platform.Join{From: "bmc", To: "satellite", Mode: platform.Redirect, Readiness: platform.HostBootComplete}
-				if sat, ok := p.Topology.Controllers["satellite"]; !ok || !slices.Equal(sat.Levels, []string{"L1"}) ||
-					!slices.Contains(p.Topology.Joins, want) {
-					t.Errorf("topology %+v: want the relay the profile names at the stand-in level L1, joined", p.Topology)
-				}
-				if lv, ok := p.Sets["bmc"].Primary().Levels["satellite"]; ok {
-					t.Errorf("the capture's entry gives the dark relay the level %q, which the capture does not show", lv)
-				}
-				got := provisional(serve(t, dir, "scaf"))
-				if !slices.Contains(got, "dark-satellite") || slices.Contains(got, "relay-readiness") {
-					t.Errorf("status lists %v as provisional: want the dark relay's level, and no readiness", got)
-				}
-			})
-		}
 		t.Run("a join falls back to answering always where the capture shows no boot to wait on, listed as provisional",
 			func(t *testing.T) {
 				const progress = "      BootProgress: {LastState: OSRunning}\n"
-				for _, c := range []struct {
-					name, with string
-					on         []string
-					dark       bool
-				}{
-					{"no boot progress, the relay dark", "", []string{"early"}, true},
-					{"no boot progress, the relay answered", "", nil, false},
-					{"a boot progress of none", "      BootProgress: {LastState: None}\n", []string{"early"}, true},
+				for _, c := range []struct{ name, with string }{
+					{"no boot progress", ""},
+					{"a boot progress of none", "      BootProgress: {LastState: None}\n"},
 				} {
 					t.Run(c.name, func(t *testing.T) {
 						dir := authortest.Empty(t)
 						from := machines.Crafted(t, machines.Replace("machines/relay.yaml", progress, c.with))
-						authortest.CaptureOf(t, dir, from, "relay", "cap", c.on...)
+						authortest.CaptureOf(t, dir, from, "relay", "cap")
 						if _, err := author.Scaffold(t.Context(),
 							author.Request{Roost: dir, Capture: "cap", Platform: "scaf"}); err != nil {
 							t.Fatalf("Scaffold = %v", err)
@@ -399,9 +370,8 @@ func TestScaffoldDarkRelay(t *testing.T) {
 						if p := tree(t, dir); !slices.Contains(p.Topology.Joins, want) {
 							t.Errorf("joins %v do not hold %v", p.Topology.Joins, want)
 						}
-						got := provisional(serve(t, dir, "scaf"))
-						if !slices.Contains(got, "relay-readiness") || slices.Contains(got, "dark-satellite") != c.dark {
-							t.Errorf("status lists %v as provisional: want the readiness, and the dark relay where dark", got)
+						if got := provisional(serve(t, dir, "scaf")); !slices.Contains(got, "relay-readiness") {
+							t.Errorf("status lists %v as provisional: want the readiness", got)
 						}
 					})
 				}
@@ -634,4 +604,292 @@ func readFile(t *testing.T, dir, rel string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// A scaffold with a machine lists the capture first, its primary, and the machine beside it: compare holds the tree to the
+// capture, and scenarios start the machine. Without one the set lists the capture alone.
+func TestScaffoldMachineAndCapture(t *testing.T) {
+	t.Run("T-ROOST-083", func(t *testing.T) {
+		levels := map[string]string{"satellite": "L1"}
+		for _, c := range []struct {
+			machine string
+			want    []platform.Capture
+		}{
+			{"mach", []platform.Capture{{Sanitized: "cap", Levels: levels}, {Machine: "mach", Levels: levels}}},
+			{"", []platform.Capture{{Sanitized: "cap", Levels: levels}}},
+		} {
+			t.Run("machine "+c.machine, func(t *testing.T) {
+				dir := authortest.Roost(t, "relay", "cap")
+				_, err := author.Scaffold(t.Context(),
+					author.Request{Roost: dir, Capture: "cap", Platform: "scaf", Machine: c.machine})
+				if err != nil {
+					t.Fatalf("Scaffold = %v", err)
+				}
+				if got := tree(t, dir).Sets["bmc"].Captures; !reflect.DeepEqual(got, c.want) {
+					t.Errorf("the set lists %+v, want %+v", got, c.want)
+				}
+				if got := gapsOf(t, dir, author.Untagged, author.Unlinked); len(got) != 0 {
+					t.Errorf("gaps %v, want the capture followed through the set", got)
+				}
+				var stdout, stderr bytes.Buffer
+				code := command.Main([]string{"roost", "compare", dir}, &stdout, &stderr)
+				if code != 0 || stdout.String() != "scaf/bmc/L1: same\n" {
+					t.Errorf("roost compare exited %d and printed %q, %q: want the set the same as its capture", code,
+						stdout.String(), stderr.String())
+				}
+			})
+		}
+		t.Run("a capture beside a set of a machine and a capture is untagged, not unlinked, and its measures are listed",
+			func(t *testing.T) {
+				dir := authortest.Roost(t, "relay", "first")
+				_, err := author.Scaffold(t.Context(),
+					author.Request{Roost: dir, Capture: "first", Platform: "scaf", Machine: "mach"})
+				if err != nil {
+					t.Fatalf("Scaffold = %v", err)
+				}
+				authortest.Capture(t, dir, "relay", "cap")
+				got := gapsOf(t, dir, author.Untagged, author.Unlinked, author.Quantity)
+				if !slices.Equal(gapsOf(t, dir, author.Untagged, author.Unlinked), []string{author.Untagged + " /captures"}) ||
+					!slices.ContainsFunc(got, func(g string) bool { return strings.HasPrefix(g, author.Quantity+" ") }) {
+					t.Errorf("gaps %v, want the capture untagged with its measures, and no set unlinked", got)
+				}
+			})
+	})
+}
+
+// A scaffold writes the controllers the capture shows: one that answered at the level it shows, and one dark in it, which
+// shows a trace and no answer, at a stand-in level with its divergence. A relay the capture shows no trace of is of a
+// machine without one, and the tree is the BMC's alone. A tree without a controller the capture answered for is still
+// refused for it.
+func TestScaffoldAnsweredControllers(t *testing.T) {
+	t.Run("T-ROOST-084", func(t *testing.T) {
+		const dark = "the relay answered nothing in the capture: its level is a stand-in no capture shows"
+		for _, c := range []struct {
+			name   string
+			add    func(t *testing.T, dir string)
+			want   []string
+			levels map[string]string // the levels of the capture's entry
+			dark   bool
+		}{
+			{"a capture whose relay answered", func(t *testing.T, dir string) { authortest.Capture(t, dir, "relay", "cap") },
+				[]string{"bmc", "satellite"}, map[string]string{"satellite": "L1"}, false},
+			{"a capture whose relay is dark with the host off", func(t *testing.T, dir string) {
+				authortest.CaptureOff(t, dir, machines.Own(t), "relay", "cap")
+			}, []string{"bmc", "satellite"}, nil, true},
+			{"a capture that shows no trace of the relay", func(t *testing.T, dir string) {
+				authortest.Capture(t, dir, "relay", "cap", "early")
+			}, []string{"bmc"}, nil, false},
+		} {
+			for _, mach := range []string{"", "mach"} {
+				t.Run(c.name+", machine "+mach, func(t *testing.T) {
+					dir := authortest.Empty(t)
+					c.add(t, dir)
+					res, err := author.Scaffold(t.Context(),
+						author.Request{Roost: dir, Capture: "cap", Platform: "scaf", Machine: mach})
+					if err != nil {
+						t.Fatalf("Scaffold = %v", err)
+					}
+					if code, said := check(t, dir); code != 0 {
+						t.Fatalf("roost check exited %d: %s", code, said)
+					}
+					p := tree(t, dir)
+					if got := slices.Sorted(maps.Keys(p.Topology.Controllers)); !slices.Equal(got, c.want) {
+						t.Errorf("topology controllers %v, want %v", got, c.want)
+					}
+					if got := p.Sets["bmc"].Captures[0].Levels; !maps.Equal(got, c.levels) {
+						t.Errorf("the capture's levels %v, want %v", got, c.levels)
+					}
+					divergences, _ := os.ReadFile(filepath.Join(dir, "platforms/scaf/divergences.yaml"))
+					if got := bytes.Contains(divergences, []byte(dark)); got != c.dark {
+						t.Errorf("divergences:\n%s\nwant the dark relay's stand-in %v", divergences, c.dark)
+					}
+					if len(c.want) == 1 && (len(p.Topology.Joins) != 0 || bytes.Contains(divergences, []byte("satellite")) ||
+						slices.ContainsFunc(res.Files, func(f string) bool { return strings.Contains(f, "satellite") })) {
+						t.Errorf("joins %v and files %v: want no relay, and no stand-in of one", p.Topology.Joins, res.Files)
+					}
+				})
+			}
+		}
+		t.Run("a host-on capture is placed in the tree a host-off capture of its relay made, and the roost takes it",
+			func(t *testing.T) {
+				dir := authortest.Empty(t)
+				authortest.CaptureOff(t, dir, machines.Own(t), "relay", "first")
+				if _, err := author.Scaffold(t.Context(),
+					author.Request{Roost: dir, Capture: "first", Platform: "scaf"}); err != nil {
+					t.Fatalf("Scaffold = %v", err)
+				}
+				authortest.Probed(t, dir, "", "relay", "cap")
+				want := "- sanitized: cap\n  levels:\n    satellite: L1\n"
+				if got := yamlOf(fragments(t, proposals(t, dir)), author.Untagged, "/captures"); got != want {
+					t.Errorf("proposed %q, want %q", got, want)
+				}
+				closes(t, dir, author.Untagged)
+			})
+		t.Run("a tree that leaves the relay out is started only on a capture that shows no trace of it", func(t *testing.T) {
+			dir := authortest.Empty(t)
+			own := machines.Own(t)
+			authortest.CaptureOf(t, dir, own, "relay", "absent", "early")
+			authortest.CaptureOff(t, dir, own, "relay", "dark")
+			authortest.Capture(t, dir, "relay", "answered")
+			for tree, from := range map[string]string{"without": "absent", "with": "answered"} {
+				if _, err := author.Scaffold(t.Context(), author.Request{Roost: dir, Capture: from, Platform: tree}); err != nil {
+					t.Fatalf("Scaffold %s = %v", tree, err)
+				}
+			}
+			r, err := roost.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			for _, c := range []struct {
+				tree, capture string
+				refused       bool
+			}{
+				{"with", "absent", false}, {"with", "dark", false}, {"with", "answered", false},
+				{"without", "absent", false}, {"without", "dark", true}, {"without", "answered", true},
+			} {
+				_, err := admission.Resolve(r, admission.Request{Platform: c.tree,
+					Capture: &admission.Capture{Sanitized: c.capture}})
+				var refusal *admission.Refusal
+				if refused := errors.As(err, &refusal) && refusal.Kind == admission.KindRelays; refused != c.refused ||
+					!refused && err != nil {
+					t.Errorf("the %s capture on the tree %s the relay: %v, want refused for its relays %v", c.capture, c.tree,
+						err, c.refused)
+				}
+			}
+		})
+		t.Run("a tree without the controller a capture answered for is refused as not serving it", func(t *testing.T) {
+			dir, _ := scaffolded(t, "relay")
+			const at = "platforms/scaf/"
+			edited(t, dir, at+"topology.yaml", "  satellite:\n    levels: [L1]\n", "")
+			edited(t, dir, at+"topology.yaml", "joins:\n  - from: bmc\n    to: satellite\n    mode: redirect\n"+
+				"    readiness: host-boot-complete\n", "")
+			edited(t, dir, at+"controllers/bmc/L1.yaml", "    levels:\n      satellite: L1\n", "")
+			edited(t, dir, at+"bundles/b1.yaml", "  satellite: L1\n", "")
+			edited(t, dir, at+"hardware.yaml", "  satellite:\n    power: host\n", "")
+			if err := os.RemoveAll(filepath.Join(dir, at+"controllers/satellite")); err != nil {
+				t.Fatal(err)
+			}
+			if code, said := check(t, dir); code == 0 || !strings.Contains(said, "relays a controller the node does not serve") {
+				t.Errorf("roost check exited %d: %s; want the tree refused as not serving the relay", code, said)
+			}
+		})
+	})
+}
+
+// A body strict JSON refuses that no set declares is declared in the set a scaffold writes, by its path and the one way it
+// breaks, and said on standard error, so that the roost takes the capture; another path broken afterwards is not covered.
+// A body the tree is built from, a system, chassis or manager of a controller, is no declaration's: the capture is refused.
+func TestScaffoldDeclaresDefects(t *testing.T) {
+	t.Run("T-ROOST-085", func(t *testing.T) {
+		const at, other = "/redfish/v1/SessionService", "/redfish/v1/Systems/1"
+		broken := func(t *testing.T) string {
+			t.Helper()
+			dir := authortest.Empty(t)
+			authortest.Broken(t, dir, "", "plain", "cap", at)
+			var stdout, stderr bytes.Buffer
+			if code := command.Main([]string{"roost", "scaffold", "--roost", dir, "--capture", "cap", "--platform", "scaf"},
+				&stdout, &stderr); code != 0 {
+				t.Fatalf("roost scaffold exited %d: %s", code, stderr.String())
+			}
+			want := "tyto roost scaffold: declared a body strict JSON refuses: " + at + " duplicate-name\n"
+			if stderr.String() != want {
+				t.Errorf("roost scaffold said %q, want %q", stderr.String(), want)
+			}
+			return dir
+		}
+		t.Run("the body is declared, and check, gaps and compare take the capture", func(t *testing.T) {
+			dir := broken(t)
+			want := []platform.Defect{{Path: at, Breaks: redfish.DuplicateName}}
+			if got := tree(t, dir).Sets["bmc"].Primary().Defects; !reflect.DeepEqual(got, want) {
+				t.Errorf("the capture's entry declares %+v, want %+v", got, want)
+			}
+			if code, said := check(t, dir); code != 0 {
+				t.Fatalf("roost check exited %d: %s", code, said)
+			}
+			if got := gapsOf(t, dir, author.Defect); len(got) != 0 {
+				t.Errorf("gaps %v, want the body declared", got)
+			}
+			var stdout, stderr bytes.Buffer
+			if code := command.Main([]string{"roost", "compare", dir}, &stdout, &stderr); code != 0 ||
+				stdout.String() != "scaf/bmc/L1: same\n" {
+				t.Errorf("roost compare exited %d and printed %q, %q", code, stdout.String(), stderr.String())
+			}
+		})
+		t.Run("a body broken at another path afterwards is refused", func(t *testing.T) {
+			dir := broken(t)
+			authortest.Broken(t, dir, "", "plain", "cap", at, other)
+			if code, said := check(t, dir); code == 0 {
+				t.Errorf("roost check exited 0 on a body no set declares: %s", said)
+			}
+		})
+		t.Run("a body the tree is built from is refused, and nothing is written", func(t *testing.T) {
+			for _, c := range []struct{ machine, path string }{
+				{"plain", "/redfish/v1/Systems/1"}, {"plain", "/redfish/v1/Chassis/1"}, {"plain", "/redfish/v1/Managers/1"},
+				{"relay", "/redfish/v1/Systems/Board_0"}, {"relay", "/redfish/v1/Chassis/Board_0"},
+			} {
+				t.Run(c.path, func(t *testing.T) {
+					dir := authortest.Empty(t)
+					authortest.Broken(t, dir, "", c.machine, "cap", c.path)
+					before := written(t, dir)
+					if _, err := author.Scaffold(t.Context(),
+						author.Request{Roost: dir, Capture: "cap", Platform: "scaf"}); !errors.Is(err,
+						importer.ErrStrict) {
+						t.Errorf("Scaffold = %v, want %v", err, importer.ErrStrict)
+					}
+					if after := written(t, dir); !slices.Equal(before, after) {
+						t.Errorf("the roost holds %v, and held %v before", after, before)
+					}
+				})
+			}
+		})
+		t.Run("a tree that is there already is refused", func(t *testing.T) {
+			dir := broken(t)
+			before := written(t, dir)
+			if _, err := author.Scaffold(t.Context(),
+				author.Request{Roost: dir, Capture: "cap", Platform: "scaf"}); !errors.Is(err,
+				author.ErrExists) {
+				t.Errorf("Scaffold = %v, want %v", err, author.ErrExists)
+			}
+			if after := written(t, dir); !slices.Equal(before, after) {
+				t.Errorf("the roost holds %v, and held %v before", after, before)
+			}
+		})
+	})
+}
+
+// A scaffold says of each relay it wrote whether its level is the one the capture's answer gives or a stand-in for a relay
+// that answered nothing, on standard error beside the files it wrote.
+func TestScaffoldSaysRelays(t *testing.T) {
+	t.Run("T-ROOST-093", func(t *testing.T) {
+		for _, c := range []struct {
+			name string
+			make func(t *testing.T, dir string)
+			want author.Relayed
+			line string
+		}{
+			{"a relay that answered", func(t *testing.T, dir string) { authortest.Capture(t, dir, "relay", "cap") },
+				author.Relayed{ID: "satellite", Level: "L1"},
+				"relay satellite at L1: the level its answer gives, as the family's key reads it"},
+			{"a relay dark with the host off", func(t *testing.T, dir string) {
+				authortest.CaptureOff(t, dir, machines.Own(t), "relay", "cap")
+			}, author.Relayed{ID: "satellite", Level: "L1", Dark: true},
+				"relay satellite at L1: a stand-in level, as it answered nothing"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				dir := authortest.Empty(t)
+				c.make(t, dir)
+				res, err := author.Scaffold(t.Context(), author.Request{Roost: dir, Capture: "cap", Platform: "scaf"})
+				if err != nil || !slices.Equal(res.Relays, []author.Relayed{c.want}) {
+					t.Fatalf("Scaffold = %+v, %v, want the relay %+v", res, err, c.want)
+				}
+				var stdout, stderr bytes.Buffer
+				code := command.Main([]string{"roost", "scaffold", "--roost", dir, "--capture", "cap", "--platform", "again"},
+					&stdout, &stderr)
+				if code != 0 || stderr.String() != "tyto roost scaffold: "+c.line+"\n" {
+					t.Errorf("scaffold exited %d, saying %q, want %q", code, stderr.String(), c.line)
+				}
+			})
+		}
+	})
 }

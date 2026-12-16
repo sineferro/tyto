@@ -4,9 +4,12 @@ package roost
 
 import (
 	"errors"
+	"io/fs"
 	"maps"
 	"slices"
+	"strings"
 
+	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -247,7 +250,7 @@ func checkCaptures(trees []string, loads map[string]*loaded, ms []*seen) ([]Laun
 				continue
 			}
 			for i, c := range holders[h] {
-				at := slices.IndexFunc(l.platforms, func(p *platform.Platform) bool { return takes(p, h, c) })
+				at := starting(l.platforms, h, c)
 				switch {
 				case at < 0:
 					return nil, refused(platforms+"/"+tree, ErrUnreachable)
@@ -268,6 +271,38 @@ func checkCaptures(trees []string, loads map[string]*loaded, ms []*seen) ([]Laun
 func exposesFrom(p *platform.Platform, holder string) bool {
 	_, set := p.Exposing()
 	return set.CaptureSet == holder
+}
+
+// Starting is the bundle of the tree held in fsys that a check starts c on, listed in the set holder, a controller/level
+// id: the first by name that takes it; "" where none does.
+func Starting(fsys fs.FS, holder string, c platform.Capture) (string, error) {
+	es, err := fs.ReadDir(fsys, "bundles")
+	if err != nil {
+		return "", refused("bundles", yamlread.ErrRead)
+	}
+	var names []string
+	for _, e := range es {
+		if name, ok := strings.CutSuffix(e.Name(), ".yaml"); ok && !strings.HasPrefix(name, ".") && !e.IsDir() {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 || len(names) > maxBundles {
+		return "", refused("bundles", ErrTooMany)
+	}
+	slices.Sort(names)
+	pls, err := platform.LoadBundles(fsys, names)
+	if err != nil {
+		return "", err
+	}
+	if at := starting(pls, holder, c); at >= 0 {
+		return names[at], nil
+	}
+	return "", nil
+}
+
+// starting is the index of the first of pls that takes c, listed in the set holder; -1 where none does.
+func starting(pls []*platform.Platform, holder string, c platform.Capture) int {
+	return slices.IndexFunc(pls, func(p *platform.Platform) bool { return takes(p, holder, c) })
 }
 
 // takes says whether p is at the levels c shows, with its exposing set taking its templates from the set holder.

@@ -333,6 +333,12 @@ func (s Source) placed(roles map[string]string) bool {
 	return ok && pointer(s.Pointer)
 }
 
+// Ready is i compiled as a family's rule is, so that its Cut reads names; it is refused as the family's would be.
+func (i ImageSource) Ready() (ImageSource, error) {
+	err := i.ready()
+	return i, err
+}
+
 // ready compiles the image's pattern, which must cut the version, and the line and channel at most, since a set's key
 // always names the version.
 func (i *ImageSource) ready() error {

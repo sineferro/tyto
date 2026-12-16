@@ -35,8 +35,34 @@ type Capabilities struct {
 	Desync *Desync `yaml:"desync"`
 	// SurfaceLife gives each surface of the exposing controller a life of its own.
 	SurfaceLife *SurfaceLife `yaml:"surface-life"`
+	// Ladder gives the controller a load ladder, which its load climbs and falls.
+	Ladder *Ladder `yaml:"load"`
 	// FirmwareUpdate takes a firmware image pushed to the update service.
 	FirmwareUpdate *FirmwareUpdate `yaml:"firmware-update"`
+	// Attestation measures the parts it names from the machine and shows the symptoms an operator arms on them. A part's
+	// integrity resource shows its measurements as captured while its serial and the active versions of its firmware are
+	// those the node started with, and drawn from them once either moves. An integrity resource it does not name is
+	// served as captured.
+	Attestation *Attestation `yaml:"attestation"`
+	// EventLog grows the controller's logs from the machine's events, by a model of each. A log starts with the entries
+	// its capture holds, oldest first, and appends an entry for each event of the machine its triggers match, dated by
+	// the node clock; an operator's act appends one by its name. A log the set does not name is served as captured and
+	// never grows.
+	EventLog *EventLog `yaml:"event-log"`
+	// EventService sends what the event logs append as events, by push and on a stream: to each destination subscribed
+	// in the subscriptions its captured event service links, and to each client of its captured server-sent event
+	// stream. A push that fails is tried again as the captured service states it.
+	EventService *EventService `yaml:"event-service"`
+	// CertificateReplace replaces the certificate the controller's Redfish service presents, and keeps its private key,
+	// in clear, in every snapshot until a factory default. It takes the certificate service's ReplaceCertificate action
+	// at the target the captured service advertises, for the certificate at Certificate: a CertificateString holding a
+	// PEM certificate and its matching private key, an RSA key of 2048 to 8192 bits, an ECDSA key on P-256, P-384 or
+	// P-521, or an Ed25519 key. Each new connection is presented the replacement; one already open keeps its own. A
+	// replacement survives a reset, and refuses a move to a level whose set does not replace that certificate until a
+	// factory default restores the captured one. No refusal quotes a value.
+	CertificateReplace *CertificateReplace `yaml:"certificate-replace"`
+	// MachineActs has the writes it states do machine acts.
+	MachineActs *MachineActs `yaml:"machine-acts"`
 }
 
 // param is what every capability's parameters do: hold themselves to their forms.
@@ -117,10 +143,12 @@ const (
 	ActButton    ResetAct = "button"
 	ActHostReset ResetAct = "host-reset"
 	ActDCCycle   ResetAct = "dc-cycle"
+	ActACCycle   ResetAct = "ac-cycle"
 )
 
 // ResetActs lists every ResetAct.
-var ResetActs = []ResetAct{ActOn, ActOff, ActShutdown, ActRestart, ActNMI, ActButton, ActHostReset, ActDCCycle}
+var ResetActs = []ResetAct{ActOn, ActOff, ActShutdown, ActRestart, ActNMI, ActButton, ActHostReset, ActDCCycle,
+	ActACCycle}
 
 // TransferProtocols are the DMTF transfer protocols an image URL can be read for, each with the URL schemes it reads;
 // "" is an image that names no scheme, as host/path or //host/path.
@@ -139,6 +167,53 @@ func (r *Reset) check() error {
 		return errors.New("a reset act unnamed, out of bounds or of no act a reset does")
 	}
 	return nil
+}
+
+// MachineActs are the writes a controller takes as machine acts, each in the one form stated.
+type MachineActs struct {
+	// Acts are the forms, each of one write.
+	Acts []MachineAct `yaml:"acts"`
+}
+
+// MachineAct is one form, doing Act to the computer of the system Path is at or under.
+type MachineAct struct {
+	// Path is an action's target, taken by a POST, or a resource, a write of which is taken by a PATCH.
+	Path string `yaml:"path"`
+	// Pointer is where the body holds the value that names the act: the action's parameter, or the property written.
+	Pointer string `yaml:"pointer"`
+	// Value is the text the body holds there.
+	Value string `yaml:"value"`
+	// Act is what the form does, as a reset act.
+	Act ResetAct `yaml:"act"`
+	// Method, where given, is the one method, POST or PATCH, that takes the form, in place of the one its path implies.
+	Method string `yaml:"method,omitempty"`
+}
+
+func (m *MachineActs) check() error {
+	if len(m.Acts) == 0 || len(m.Acts) > maxCapEntries {
+		return errors.New("machine acts that state no form, or more than the bound")
+	}
+	seen := map[[4]string]bool{}
+	for _, a := range m.Acts {
+		form := [4]string{a.Taken(), a.Path, a.Pointer, a.Value}
+		if seen[form] || !atPath(a.Path) || !atPointer(a.Pointer) || strings.Contains(a.Pointer, "@") || !value(a.Value) ||
+			!slices.Contains(ResetActs, a.Act) || a.Method != "" && a.Method != "POST" && a.Method != "PATCH" {
+			return errors.New("a machine act given twice, or not at a path and pointer, of a value, a reset act and a method")
+		}
+		seen[form] = true
+	}
+	return nil
+}
+
+// Taken is the method that takes a form: the one it states, else POST for an action and PATCH for a resource.
+func (a MachineAct) Taken() string {
+	switch {
+	case a.Method != "":
+		return a.Method
+	case strings.Contains(a.Path, "/Actions/"):
+		return "POST"
+	}
+	return "PATCH"
 }
 
 // BootOverride takes the system's boot override and next boot; the lists are the values it takes, the defaults
@@ -186,7 +261,10 @@ func (m *MirroredBootOrder) check() error {
 // StagedSettings takes the settings Resource holds at Attributes, the system's BIOS and its attributes where not
 // given, through the settings object it links: Object names it, else it is the one linked below the system or the
 // resource. LivePatch says whether a write of the current settings is staged or refused, Copy whether the settings
-// object shows the changes alone or every setting, and ApplyOn whether they apply at the next POST or at once.
+// object shows the changes alone or every setting, and ApplyOn whether they apply at the next POST or at once. Where the
+// settings name an attribute registry the capture holds, it judges each write in place of Enumerations, and the setting's
+// captured kind too, so a value either refuses is refused; a password reads back as null. Elsewhere each setting's
+// captured kind and Enumerations do.
 type StagedSettings struct {
 	Resource   string `yaml:"resource"`
 	Attributes string `yaml:"attributes"`
@@ -196,7 +274,22 @@ type StagedSettings struct {
 	ApplyOn    string `yaml:"applyOn"`
 	// Enumerations are the values each BIOS attribute takes where it is an enumeration, by the attribute's name.
 	Enumerations map[string][]string `yaml:"enumerations,omitempty"`
+	// ApplyFailure is how an apply an operator fails shows, refused with `applyOn: immediate`; none where the set
+	// states none.
+	ApplyFailure *ApplyFailure `yaml:"applyFailure,omitempty"`
 }
+
+// ApplyFailure is an apply that fails: the ids of the messages it may show in the current settings'
+// `@Redfish.Settings` `Messages`, and whether it leaves the staged settings kept or emptied.
+type ApplyFailure struct {
+	// Messages are the ids of the messages a failed apply may show, at most 8; an operator arms one by its id.
+	Messages []string `yaml:"messages"`
+	// Settings is `kept` where the staged settings outlive the failure and `emptied` where it empties them.
+	Settings string `yaml:"settings"`
+}
+
+// applyLeaves are the ways a failed apply leaves the staged settings.
+var applyLeaves = []string{"kept", "emptied"}
 
 // The bounds on the BIOS enumerations of a set.
 const (
@@ -212,6 +305,13 @@ func (s *StagedSettings) check() error {
 	}
 	if len(s.Enumerations) > maxEnumerated {
 		return errors.New("more enumerated attributes than a BIOS holds")
+	}
+	notID := func(m string) bool { return !messageName.MatchString(m) }
+	if a := s.ApplyFailure; a != nil && (!slices.Contains(applyLeaves, a.Settings) || len(a.Messages) == 0 ||
+		len(a.Messages) > maxTaskMessages || slices.ContainsFunc(a.Messages, notID) ||
+		len(slices.Compact(slices.Sorted(slices.Values(a.Messages)))) != len(a.Messages) || s.ApplyOn == "immediate") {
+		return errors.New("a failed apply of no message, too many, one not an id or one given twice, leaving the " +
+			"settings otherwise than kept or emptied, or of settings applied at once, which no boot applies")
 	}
 	for name, vals := range s.Enumerations {
 		if name == "" || strings.Contains(name, "/") || len(vals) == 0 || len(vals) > maxValues ||
@@ -443,6 +543,137 @@ func (s *Surface) check() error {
 	return nil
 }
 
+// The words of a load ladder: where its last state holds, and the acts that clear it.
+const (
+	ScopeSurface    = "surface"
+	ScopeController = "controller"
+	ClearManager    = "manager-reset"
+	ClearController = "controller-reset"
+	ClearAC         = "ac-cycle"
+)
+
+// The scopes of a ladder's last state, and the acts that clear a state its load reached.
+var (
+	LoadScopes = []string{ScopeSurface, ScopeController}
+	LoadClears = []string{ClearManager, ClearController, ClearAC}
+)
+
+// The bounds on a load ladder's step.
+const (
+	maxLoadDelay = time.Hour
+	maxRetry     = 24 * time.Hour
+)
+
+// Ladder is the controller's load ladder. The requests it answers and the connections it holds raise it a step at a
+// time, in this order: slower answers, then refusals, then connections taken and left silent, then the last state, each
+// step reached once its `when` holds and the step below it is reached; a step not stated is passed over. A step steps
+// back down as its `when` stops holding, or as its `for` ends, to the highest step below it whose `when` still holds.
+// The last state draws, from the node's seed, self-recovery, by the chance `recovers`, or stuck: a recovering
+// controller restarts, its sessions ending, and answers once it has booted; a stuck one answers nothing until an act of
+// `clears`. The exposing controller's states are those of its Redfish surface. A relayed controller's states show to
+// clients through the exposing controller, slower answers as slower answers and every other as its not-ready form; it
+// counts only the requests relayed to it, and states no connections.
+type Ladder struct {
+	// Slow answers each request `delay` later.
+	Slow *LadderStep `yaml:"slow,omitempty"`
+	// Refusing answers each request with the controller's own error at `status`, 503 by default or 429, which states
+	// `retryAfter`.
+	Refusing *LadderStep `yaml:"refusing,omitempty"`
+	// Silent takes connections and reads nothing from them; a step above it counts the connections alone.
+	Silent *LadderStep `yaml:"silent,omitempty"`
+	// Last is the state the ladder ends in, which states `recovers` and no `for`.
+	Last *LadderStep `yaml:"last,omitempty"`
+	// ServedOnly counts only the requests the controller answers with anything but 404, a 401 or 403 among them; without
+	// it every request counts.
+	ServedOnly bool `yaml:"servedOnly,omitempty"`
+	// Scope is where a stuck last state holds: `surface`, the default, where a reset of the controller also ends it, or
+	// `controller`, where only the acts of `clears` do.
+	Scope string `yaml:"scope,omitempty"`
+	// Clears are the acts that end a state the load reached, each once: `manager-reset` (through the Redfish service, while
+	// it answers), `controller-reset` and `ac-cycle`, every one by default. Self-recovery always ends it.
+	Clears []string `yaml:"clears,omitempty"`
+}
+
+// LadderStep is one step of a load ladder.
+type LadderStep struct {
+	// When is the load that reaches the step, as a surface trigger states it.
+	When *SurfaceWhen `yaml:"when"`
+	// For ends the step after this long: over zero and at most a day.
+	For *time.Duration `yaml:"for,omitempty"`
+	// Delay is how much later a slow step answers: over zero and at most an hour.
+	Delay time.Duration `yaml:"delay,omitempty"`
+	// Status is a refusing step's status: 503 or 429.
+	Status int `yaml:"status,omitempty"`
+	// RetryAfter is the `Retry-After` of a 429, in whole seconds from 1s to a day.
+	RetryAfter time.Duration `yaml:"retryAfter,omitempty"`
+	// Recovers is the chance the last step recovers by itself: from 0 to 1.
+	Recovers *float64 `yaml:"recovers,omitempty"`
+}
+
+// Steps are the steps the ladder states, in its order, and their names.
+func (l *Ladder) Steps() (steps []*LadderStep, names []string) {
+	for i, s := range []*LadderStep{l.Slow, l.Refusing, l.Silent, l.Last} {
+		if s != nil {
+			steps, names = append(steps, s), append(names, loadSteps[i])
+		}
+	}
+	return steps, names
+}
+
+// Clearing says whether act ends a state the load reached.
+func (l *Ladder) Clearing(act string) bool {
+	return len(l.Clears) == 0 || slices.Contains(l.Clears, act)
+}
+
+var loadSteps = []string{"slow", "refusing", "silent", "last"}
+
+// fits says whether the ladder can be climbed on a relayed controller, which holds no connection of its own, or on an
+// exposing one, whose silent surface reads no request.
+func (l *Ladder) fits(relayed bool) bool {
+	steps, _ := l.Steps()
+	if relayed {
+		return !slices.ContainsFunc(steps, func(s *LadderStep) bool { return s.When.Connections != nil })
+	}
+	return l.Silent == nil || l.Last == nil || l.Last.When.Connections != nil
+}
+
+func (l *Ladder) check() error {
+	bad := errors.New("a load ladder with no step, a step not well formed, or a scope or clearing act that is none " +
+		"or repeated")
+	if l.Slow == nil && l.Refusing == nil && l.Silent == nil && l.Last == nil {
+		return bad
+	}
+	for i, s := range []*LadderStep{l.Slow, l.Refusing, l.Silent, l.Last} {
+		if s != nil && !s.valid(i) {
+			return bad
+		}
+	}
+	if l.Scope != "" && !slices.Contains(LoadScopes, l.Scope) ||
+		slices.ContainsFunc(l.Clears, func(w string) bool { return !slices.Contains(LoadClears, w) }) ||
+		len(slices.Compact(slices.Sorted(slices.Values(l.Clears)))) != len(l.Clears) {
+		return bad
+	}
+	return nil
+}
+
+// valid holds the step at index i of the ladder's order to the fields that step takes.
+func (s *LadderStep) valid(i int) bool {
+	slow, refusing, last := i == 0, i == 1, i == 3
+	switch {
+	case s.When == nil || !s.When.valid():
+	case s.For != nil && (last || *s.For <= 0 || *s.For > MaxSurfaceFor):
+	case slow != (s.Delay != 0) || s.Delay < 0 || s.Delay > maxLoadDelay:
+	case !refusing && (s.Status != 0 || s.RetryAfter != 0):
+	case refusing && s.Status != 0 && s.Status != 503 && s.Status != 429:
+	case (s.Status == 429) != (s.RetryAfter != 0) || s.RetryAfter < 0 || s.RetryAfter > maxRetry ||
+		s.RetryAfter%time.Second != 0:
+	case last != (s.Recovers != nil) || last && !(*s.Recovers >= 0 && *s.Recovers <= 1):
+	default:
+		return true
+	}
+	return false
+}
+
 // UpdatePhases are the phases an update runs in, which a refusal that ends a Task names.
 var UpdatePhases = []string{"transfer", "verify", "apply", "activate"}
 
@@ -474,6 +705,67 @@ var (
 	messageName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._]{0,127}$`)
 )
 
+// Attestation measures each part it names from the machine. The part's integrity resource shows measurements that follow
+// the part's active firmware and identity: as captured while both are as the node started, and drawn from them
+// otherwise. A symptom an operator arms on the part shows in the forms its entries of Shows state, beside what the
+// symptom does to the measurements and the certificate. An integrity resource it does not name is served as captured.
+type Attestation struct {
+	// Parts are the parts measured, at most 64.
+	Parts []AttestedPart `yaml:"parts"`
+}
+
+// AttestedPart is one part measured: its id in the hardware, the integrity resource its measurements are reported in,
+// and the values each symptom shows while it stands.
+type AttestedPart struct {
+	// Part is the part's id in the hardware model.
+	Part string `yaml:"part"`
+	// Integrity is the path of the integrity resource its measurements are reported in, which no other part names.
+	Integrity string `yaml:"integrity"`
+	// Shows are the values each symptom shows while it stands, at most 64.
+	Shows []SymptomForm `yaml:"shows,omitempty"`
+}
+
+// SymptomForm is a text value one symptom shows at a place, path#pointer, while it stands on the part.
+type SymptomForm struct {
+	// Symptom is the symptom the form shows for.
+	Symptom string `yaml:"symptom"`
+	// At is the place it shows at, as path#pointer.
+	At string `yaml:"at"`
+	// Value is the text it shows there.
+	Value string `yaml:"value"`
+}
+
+// The symptoms an operator arms on a part: measurements its images do not give, its certificate missing, and the part
+// running its recovery image.
+const (
+	SymptomMismatch           = "mismatch"
+	SymptomMissingCertificate = "missing-certificate"
+	SymptomRecovery           = "recovery"
+)
+
+// Symptoms are the symptoms an operator arms on a part, in the order a later one's form wins at a place two show.
+var Symptoms = []string{SymptomMismatch, SymptomMissingCertificate, SymptomRecovery}
+
+func (a *Attestation) check() error {
+	if len(a.Parts) == 0 || len(a.Parts) > maxCapEntries {
+		return errors.New("attestation of no part, or of more than a set may name")
+	}
+	parts, paths := map[string]bool{}, map[string]bool{}
+	for _, p := range a.Parts {
+		if !IsName(p.Part) || !atPath(p.Integrity) || parts[p.Part] || paths[p.Integrity] || len(p.Shows) > maxCapEntries {
+			return errors.New("an attested part not a name, at a resource not a path, named twice, or of too many forms")
+		}
+		parts[p.Part], paths[p.Integrity] = true, true
+		for _, f := range p.Shows {
+			path, pointer, ok := strings.Cut(f.At, "#")
+			if !slices.Contains(Symptoms, f.Symptom) || !ok || !atPath(path) || !atPointer(pointer) || !value(f.Value) {
+				return errors.New("a symptom form of no symptom, at a place not well formed, or of no value")
+			}
+		}
+	}
+	return nil
+}
+
 // FirmwareUpdate takes a firmware image pushed to the update service's push URIs, as a body or in a multipart form,
 // or fetched from the address a SimpleUpdate action names, and runs it as a Task. The image is hashed as it streams, up
 // to MaxImage bytes, and kept nowhere. What its digest names is stated in the tree's images file or by the operator: the
@@ -503,6 +795,11 @@ type FirmwareUpdate struct {
 	// FetchFailed names the refusal for an image that could not be fetched, whatever the cause; where not given, a task
 	// that ends in `Update.1.0.TransferFailed` in the transfer.
 	FetchFailed string `yaml:"fetchFailed,omitempty"`
+	// Targets, where given, has the controller honour the targets an update's request names: it names the refusal for a
+	// target, a resource, that shows no firmware the controller flashes, and an update writes only the firmware its
+	// targets name, all its image sets where they name none. Where it is not given, the request's targets are read under
+	// their bounds and ignored.
+	Targets string `yaml:"targets,omitempty"`
 	// Phases, where given, has an accepted update run in phases on the node clock, each showing its messages in the
 	// Task, in place of completing at once. Phases that state no message and no time are refused.
 	Phases *PhaseSet `yaml:"phases,omitempty"`
@@ -595,7 +892,7 @@ func (f *FirmwareUpdate) check() error {
 			return bad
 		}
 	}
-	for _, n := range []string{f.Mismatch, f.Busy, f.TooLarge, f.FetchFailed} {
+	for _, n := range []string{f.Mismatch, f.Busy, f.TooLarge, f.FetchFailed, f.Targets} {
 		if _, stated := f.Refusals[n]; n != "" && !stated {
 			return bad
 		}
@@ -693,3 +990,210 @@ func atPath(p string) bool {
 func atPointer(p string) bool { return len(p) <= maxCapValue && capPointer.MatchString(p) }
 
 func optional(p string, ok func(string) bool) bool { return p == "" || ok(p) }
+
+// The words of a log model: what a full log does, the entry types and severities an entry takes, the directions of an
+// event, and the events of a controller's own that append an entry.
+var (
+	LogFull       = []string{"wrap", "stop"}
+	LogEntryTypes = []string{"Event", "SEL", "Oem"}
+	LogSeverities = []string{"OK", "Warning", "Critical"}
+	LogDirections = []string{"assert", "deassert"}
+	LogEvents     = []string{"controller-reset"}
+)
+
+// The bounds on a log model: the entries a log holds, the logs of a set, the triggers of an entry and the arguments of its
+// message.
+const (
+	MaxLogCapacity = 4096
+	MaxLogs        = 8
+	maxTriggers    = 8
+	maxMessageArgs = 8
+)
+
+// eventData is an event's data as the SEL holds it: one to three bytes, in hex.
+var eventData = regexp.MustCompile(`^([0-9A-Fa-f]{2}){1,3}$`)
+
+// EventLog is the model of the controller's logs, each by a name of its own in Logs. A log not named is served as
+// captured and never grows.
+type EventLog struct {
+	// Logs are the logs modelled, by a name of their own, from 1 to 8; an operator's act names a log by it.
+	Logs map[string]LogModel `yaml:"logs"`
+}
+
+// LogModel is one log: the LogService at Service, whose captured entries it starts with, oldest first. It appends the
+// entry of Entries whose triggers match each event of the machine, in the order of their names, dated by the node's
+// clock; an operator's act appends one by its name. It holds at most Capacity entries, from 1 to 4096: when full a log
+// that wraps drops its oldest, and one that stops appends nothing more. With FirmwareClears a change of the
+// controller's own firmware empties it, and its ids start again. Type is the OData type of the entries it appends,
+// #LogEntry.v1_15_0.LogEntry where not given.
+type LogModel struct {
+	// Service is the path of the LogService the log is.
+	Service string `yaml:"service"`
+	// Capacity is the most entries it holds, from 1 to 4096.
+	Capacity int `yaml:"capacity"`
+	// Full is what it does when full: `wrap` drops its oldest entry, `stop` appends nothing more.
+	Full string `yaml:"full"`
+	// FirmwareClears empties it, its ids starting again, when the controller's own firmware changes.
+	FirmwareClears bool `yaml:"firmwareClears,omitempty"`
+	// Type is the OData type of the entries it appends, `#LogEntry.v1_15_0.LogEntry` where not given.
+	Type string `yaml:"type,omitempty"`
+	// Entries are the entries it appends, by a name of their own, at most 64; where several match one event, they
+	// append in the order of their names.
+	Entries map[string]LogEntry `yaml:"entries"`
+}
+
+// DefaultLogEntryType is the OData type of an appended entry where a log names none.
+const DefaultLogEntryType = "#LogEntry.v1_15_0.LogEntry"
+
+// LogEntry is one entry a log appends, as its EntryType, Severity, Message, MessageId and MessageArgs, and the Event
+// fields an entry of the SEL carries, where given. It appends at each event On names; with none, only by an operator's
+// act.
+type LogEntry struct {
+	// On are the events that append it, at most 8; with none, only an operator's act does.
+	On []LogTrigger `yaml:"on,omitempty"`
+	// EntryType is the entry's type: `SEL`, `Oem`, or the generic event entry's.
+	EntryType string `yaml:"entryType"`
+	// Severity is the entry's severity: `OK`, `Warning` or `Critical`.
+	Severity string `yaml:"severity"`
+	// Message is the text of its message.
+	Message string `yaml:"message"`
+	// MessageID is its MessageId, where given.
+	MessageID string `yaml:"messageId,omitempty"`
+	// MessageArgs are the arguments of its message, at most 8.
+	MessageArgs []string `yaml:"messageArgs,omitempty"`
+	// Event is the event a SEL entry records, where given.
+	Event *LogEvent `yaml:"event,omitempty"`
+}
+
+// LogEvent is the event an entry records, as a SEL record holds it: the Generator that raised it, the SensorType and
+// SensorNumber it is of, its EventType, from 0 to 255, and its Direction, assert or deassert, and its Data, one to three
+// bytes in hex.
+type LogEvent struct {
+	// Generator is the GeneratorId of what raised it.
+	Generator string `yaml:"generator"`
+	// SensorType is the type of the sensor it is of.
+	SensorType string `yaml:"sensorType"`
+	// SensorNumber is the number of its sensor, from 0 to 255.
+	SensorNumber int `yaml:"sensorNumber"`
+	// EventType is its event type, from 0 to 255.
+	EventType int `yaml:"eventType"`
+	// Direction is `assert` or `deassert`.
+	Direction string `yaml:"direction"`
+	// Data is its event data, one to three bytes in hex.
+	Data string `yaml:"data"`
+}
+
+// LogTrigger is one event that appends an entry: a machine Key taking the value To, any value where To is not given,
+// or going where Gone is set; or an Event of the controller's own.
+type LogTrigger struct {
+	// Key is the machine key whose change appends the entry, such as `host.power`, or `f:board.absent` for a fault.
+	Key string `yaml:"key,omitempty"`
+	// To is the value Key takes that appends it; any value where not given.
+	To string `yaml:"to,omitempty"`
+	// Gone appends it as Key goes, in place of To.
+	Gone bool `yaml:"gone,omitempty"`
+	// Event is an event of the controller's own, `controller-reset`, in place of Key.
+	Event string `yaml:"event,omitempty"`
+}
+
+func (l *EventLog) check() error {
+	if len(l.Logs) == 0 || len(l.Logs) > MaxLogs {
+		return errors.New("an event log of no log, or of more logs than a controller holds")
+	}
+	for n, m := range l.Logs {
+		if !name.MatchString(n) || len(n) > maxCapValue || !m.valid() {
+			return errors.New("a log of no name, not at a path, of a capacity or a full log out of bounds, " +
+				"of no type, or with an entry not well formed")
+		}
+	}
+	return nil
+}
+
+func (m LogModel) valid() bool {
+	if !atPath(m.Service) || m.Capacity < 1 || m.Capacity > MaxLogCapacity || !slices.Contains(LogFull, m.Full) ||
+		m.Type != "" && !taskType.MatchString(m.Type) || len(m.Entries) == 0 || len(m.Entries) > maxCapEntries {
+		return false
+	}
+	for n, e := range m.Entries {
+		if !name.MatchString(n) || len(n) > maxCapValue || !e.valid() {
+			return false
+		}
+	}
+	return true
+}
+
+func (e LogEntry) valid() bool {
+	if !slices.Contains(LogEntryTypes, e.EntryType) || !slices.Contains(LogSeverities, e.Severity) || !value(e.Message) ||
+		e.MessageID != "" && !messageName.MatchString(e.MessageID) || len(e.MessageArgs) > maxMessageArgs ||
+		!values(e.MessageArgs) || len(e.On) > maxTriggers || e.Event != nil && !e.Event.valid() {
+		return false
+	}
+	return !slices.ContainsFunc(e.On, func(t LogTrigger) bool { return !t.valid() })
+}
+
+func (v *LogEvent) valid() bool {
+	return value(v.Generator) && value(v.SensorType) && v.SensorNumber >= 0 && v.SensorNumber <= 255 &&
+		v.EventType >= 0 && v.EventType <= 255 && slices.Contains(LogDirections, v.Direction) && eventData.MatchString(v.Data)
+}
+
+func (t LogTrigger) valid() bool {
+	if t.Event != "" {
+		return t.Key == "" && t.To == "" && !t.Gone && slices.Contains(LogEvents, t.Event)
+	}
+	return value(t.Key) && len(t.To) <= maxCapValue && (!t.Gone || t.To == "")
+}
+
+// The bounds on an event service: the subscriptions and the streams it holds at once, and how long a push may wait.
+const (
+	maxSubscriptions = 64
+	maxStreams       = 16
+	maxPushTimeout   = 5 * time.Minute
+)
+
+// CertificateReplace takes the certificate service's ReplaceCertificate action, at the target the captured service
+// advertises, for the captured certificate at Certificate, the one the Redfish service presents, which its
+// CertificateUri must name: a CertificateString holding a PEM certificate and its private key, which must match, an
+// RSA key of 2048 to 8192 bits, or an ECDSA key on P-256, P-384 or P-521, or an Ed25519 key, in a leaf whose key
+// usage, where stated, signs; every certificate after it must parse, with an RSA key of at most 8192 bits. No refusal
+// of the action, or of a write to the certificate, quotes a value. The certificate is read back at Certificate and
+// presented to each new connection; a connection already open keeps its own, and a session from before the change is
+// not resumed. The replacement survives a reset
+// and is kept in snapshots, key included; a factory default restores the captured certificate, and the node's own
+// certificate is presented again. Like any stored value, a replacement refuses a move to a level whose set does not
+// replace that certificate, until a factory default clears it.
+type CertificateReplace struct {
+	// Certificate is the path of the captured certificate the service presents; `{manager}` or `{system}` may start it.
+	Certificate string `yaml:"certificate"`
+}
+
+func (c *CertificateReplace) check() error {
+	if !atPath(c.Certificate) {
+		return errors.New("a certificate replacement of a certificate at no path")
+	}
+	return nil
+}
+
+// EventService sends each entry an event log appends as an event: by push to each destination subscribed in the
+// subscriptions its captured event service links, and to each client of its captured server-sent event stream. The
+// service is the one the service root links, or the one at Service, where the controller's own is elsewhere, as a
+// relayed controller's is. It holds at most Subscriptions subscriptions, from 1 to 64, and Streams streams, from 1 to
+// 16, at once; a push that fails is tried again as the captured service states it, and each waits at most Timeout, over
+// zero and at most 5m of node time, for its answer.
+type EventService struct {
+	// Service is the path of the event service, where the controller's own is not the one the service root links.
+	Service string `yaml:"service"`
+	// Subscriptions is the most subscriptions it holds at once, from 1 to 64.
+	Subscriptions int `yaml:"subscriptions"`
+	// Streams is the most stream clients it serves at once, from 1 to 16.
+	Streams int `yaml:"streams"`
+	// Timeout is how long a push waits for its answer: over zero and at most 5m of node time.
+	Timeout time.Duration `yaml:"timeout"`
+}
+
+func (s *EventService) check() error {
+	if s.Service != "" && !atPath(s.Service) || s.Subscriptions < 1 || s.Subscriptions > maxSubscriptions ||
+		s.Streams < 1 || s.Streams > maxStreams || s.Timeout <= 0 || s.Timeout > maxPushTimeout {
+		return errors.New("an event service not at a path, or of subscriptions, streams or a push timeout out of bounds")
+	}
+	return nil
+}

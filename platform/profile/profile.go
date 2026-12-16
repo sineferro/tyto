@@ -90,6 +90,9 @@ type Errors struct {
 	MessageID Value[string] `yaml:"messageId,omitempty" sourced:"message id"`
 	// NotAllowed is the message of the answer to a method the resource does not allow, but a DELETE.
 	NotAllowed Value[string] `yaml:"notAllowedMessageId,omitempty" sourced:"method not allowed message"`
+	// Heads are the head of an error answer in each form, its headers in order, where the capture holds no not-found
+	// answer of that form to take it from. The Redfish one also heads the controller's other Redfish errors.
+	Heads map[Form]Value[[][]string] `yaml:"heads,omitempty" sourced:"{key} error head"`
 }
 
 // Relay is how the exposing controller relays another's tree.

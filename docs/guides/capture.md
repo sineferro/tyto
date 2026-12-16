@@ -53,15 +53,18 @@ TYTO_ADMIN_TOKEN=$(head -c 24 /dev/urandom | base64) \
 ```
 
 Then capture it from a shell where `TYTO_ADMIN_TOKEN` is not set, as the capture below does, with
-`--target https://127.0.0.1:18443` and the credentials of the accounts file. Every step below works on what it leaves.
+`--target https://127.0.0.1:18443 --insecure` in place of the pin, and the credentials of the accounts file. Every
+step below works on what it leaves.
 Stop the node with Ctrl-C when you are done.
 
 ## Capture
 
 ```
 TYTO_USER=admin TYTO_PASSWORD=... \
-    tyto capture --target https://192.0.2.10 --label lab1 --roost ~/roosts/lab
+    tyto capture --target https://192.0.2.10 --tls-fingerprint "$FP" --label lab1 --roost ~/roosts/lab
 ```
+
+`$FP` is the BMC's certificate fingerprint: see [Pin the certificate](#pin-the-certificate) for how to get it.
 
 `--target` (`https://host[:port]`) and `--label` (one path element, which names the output) are required. Make the
 label the unit's model, or its leading part up to a hyphen: when the capture is served, tyto warns if the label does
@@ -73,7 +76,6 @@ JSON line per event on standard error. A clean run, its settings line left out a
 
 ```
 {"level":"info","msg":"run started",...,"out":".../captures/raw/lab1-20261208T130052Z"}
-{"level":"warn","msg":"the leaf certificate is not pinned: pass its leafSha256 as --tls-fingerprint to pin it",...}
 {"level":"info","msg":"run ended",...,"stop":"complete","exit":0}
 {"level":"info","msg":"sanitized",...}
 tyto capture sanitize: report .../captures/sanitized/lab1-20261208T130052Z.sanitize-report.json
@@ -95,9 +97,18 @@ it is written, and loses its marker only when the scan finds nothing left. An ou
 
 ### Pin the certificate
 
-Without `--tls-fingerprint` the BMC's certificate is not verified, and the run logs the fingerprint it saw as
-`leafSha256`. Check that fingerprint against the BMC, then pass it on later runs (hex, colons allowed). A run whose
-certificate is not the pinned one exits 3 before it logs in.
+The run verifies the BMC's certificate, by the system's CAs or those of the PEM file the `ca` key of the `--config`
+file names, unless `--tls-fingerprint` pins it. Most BMCs serve a self-signed certificate, which no CA verifies: the run
+refuses it, exits 3 before it sends a request, and logs the certificate's fingerprint as `leafSha256`. Check that
+fingerprint against the BMC, then pass it as `--tls-fingerprint` (hex, colons allowed): the run then takes the
+certificate it names, and no other. A run whose certificate is not the pinned one exits 3 before it logs in. A run
+refused at its first connection removes the raw capture it began, which holds no answer. One refused on a later
+connection keeps what it read, at `--out` or in the roost, but cannot be resumed.
+
+`--insecure` takes the first certificate unverified, logs its fingerprint once at warn level, and holds the run to
+it, as a pin would. It is for a BMC you cannot check otherwise, such as a node of your own on loopback; it cannot be
+given with `ca`, and a pin given with it holds. A resume holds to the certificate an earlier run met, if any, as if
+pinned, and then refuses `ca`.
 
 ### Useful flags
 
@@ -139,7 +150,7 @@ For example, a lab BMC that tolerates a faster crawl:
 ```
 printf 'interval: 10ms\npass2-delay: 1s\n' > fast.yaml
 TYTO_USER=admin TYTO_PASSWORD=... \
-    tyto capture --target https://192.0.2.10 --label lab1 --roost ~/roosts/lab --config fast.yaml
+    tyto capture --target https://192.0.2.10 --tls-fingerprint "$FP" --label lab1 --roost ~/roosts/lab --config fast.yaml
 ```
 
 ### Raw only
@@ -204,8 +215,8 @@ TYTO_USER=admin TYTO_PASSWORD=... \
 ```
 
 `--resume` takes the settings the first run recorded. Only these may be given with it: `--target` (required, and the
-recorded one), `--max-requests` and `--max-runtime` (only raised), `--tls-fingerprint`, `--roost`, `--key`,
-`--rules`, `--raw` and `--out`. `--out` names the sanitized output, so it is refused with `--raw`. A `--config` file
+recorded one), `--max-requests` and `--max-runtime` (only raised), `--tls-fingerprint`, `--insecure`, `--roost`,
+`--key`, `--rules`, `--raw` and `--out`. `--out` names the sanitized output, so it is refused with `--raw`. A `--config` file
 may give the same settings but the caps; its other keys are ignored, as the first run's stand. Give `--roost` again
 if the first run named a family. A resume settles the rule files afresh: the family's apply again, but a name the first
 run gave with `--rules` must be given again. The key is taken afresh too: a resume given no key draws one of its own
@@ -275,9 +286,14 @@ captures, or each set `--set` names as `<tree>/<controller>/<level>`, it serves 
 lists, as `tyto serve --platform` serves the tree, on loopback alone, with the node's time held at the instant the
 capture shows, so that the model answers as captured however long the crawl takes: the capture's start, or the latest
 metric report entry Timestamp it holds where that is later. It captures the node with tyto's own capture into
-a private directory it removes, under the crawl caps the set's capture records, and holds every answer to the captured
-one: status, headers and body, but for what is live: the Date, the session and account collections' members, a metric
-report's times, and the ETag and length that move with them. The other captures a set lists are not compared: no start
+a private directory it removes, under the crawl caps the set's capture records, from the family's seeds and every path
+the capture holds that none of its answers links, so that it reads what the capture read even where the family it is
+read as now names other seeds than the one it was taken with. It holds every answer to the captured one: status,
+headers and body, but for what is live: the Date, the session and account collections' members, a metric report's
+times, and the ETag and length that move with them. The framing of an answer either side gave chunked alone,
+`Transfer-Encoding: chunked` and `Content-Length`, is the transport's, which any client reads either way, so it is not
+compared; the body is. Another transfer coding, and an answer framed both ways, are not the transport's, and are
+compared. The other captures a set lists are not compared: no start
 serves them.
 
 ```sh

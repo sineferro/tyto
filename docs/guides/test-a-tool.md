@@ -173,6 +173,11 @@ minute when a client makes more than forty requests in a second. `GET status` li
 began it. A scenario names `needs: [surface-life]`; `surface-crash.yaml` and `surface-load.yaml` of the test roost are
 worked examples. The capability's rules are in [capabilities.md](../reference/capabilities.md#surface-life).
 
+A controller whose set has the `load` capability climbs a ladder as the tool presses it: slower answers, then refusals
+at 503, or 429 with `Retry-After`, then connections taken and left silent, then a last state that recovers by itself or
+stays stuck until a reset or an AC cycle. It steps back down as the load falls.
+[operator.md](operator.md#controller-load) says how each step is reached and ended.
+
 ## 6. Read what the run is worth
 
 A node that invents an answer without saying so would mislead the test, so read `GET status` before you trust a result,
@@ -216,7 +221,16 @@ operator step takes an act by its name, and a request step checks the answer. Se
 
 A controller with the `firmware-update` capability takes an image pushed to its update service, or fetched by a
 SimpleUpdate, and the test chooses the outcome: `update-expect` names the versions an image sets, and `update-refuse`
-arms a refusal in one of the family's forms, for a count of updates or a window. See
-[operator.md](operator.md#firmware-updates). With them sit a fault's `window`, the `machine-firmware` act, which stages
-a version, and a scenario's `schedule`, which holds acts for the node to make on its clock (see
-[scenarios.md](scenarios.md#schedule)).
+arms a refusal in one of the family's forms, for a count of updates or a window. `update-stall` holds an update in one
+of its phases until it is cleared, as an update that hangs. See [operator.md](operator.md#firmware-updates). With them
+sit a fault's `window`, the `machine-firmware` act, which stages a version, and a scenario's `schedule`, which holds acts
+for the node to make on its clock (see [scenarios.md](scenarios.md#schedule)).
+
+## The host, its settings and the rest of the controller
+
+`machine-host-fault` makes a host hang in its POST, leave its staged settings unread, ignore a boot override once, or
+find no device to boot, and `controller-apply-fails` fails the next apply of staged settings with a message the set
+states. `attestation-arm` puts a symptom on an attested part: measurements unlike the reference, a missing
+certificate, or the recovery image. A controller with an event log appends as the machine's events happen, and one with
+an event service pushes each entry to the destinations the tool subscribes and writes it to the event stream. Each is
+in [operator.md](operator.md), and its roost data in [capabilities.md](../reference/capabilities.md).

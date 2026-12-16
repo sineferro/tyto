@@ -15,6 +15,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -255,6 +256,7 @@ func newRun(t *testing.T, b *bmc) (*capture.Run, *dials) {
 			MaxLinkBytes: 64 << 20, LatencyFactor: 0, HealthFails: 3, MaxUnhealthy: time.Hour,
 			ProbeTimeout: probeTimeout},
 		Clock: b.runClock, Out: out, Dial: d.dial, Resolver: noDNS(), Platform: "plat", Role: "bmc", Relay: "RELAY_",
+		Insecure: true,
 	}, d
 }
 
@@ -1222,12 +1224,46 @@ func TestSessions(t *testing.T) {
 // testCertificate is a leaf for bmc.example issued by a test CA, so subject and issuer differ.
 func testCertificate(t *testing.T) (tls.Certificate, *x509.Certificate) {
 	t.Helper()
+	cert, leaf, _ := issued(t, &x509.Certificate{SerialNumber: big.NewInt(2),
+		Subject:   pkix.Name{CommonName: "bmc.example", Organization: []string{"Tyto Test"}},
+		NotBefore: epoch.Add(-time.Hour), NotAfter: epoch.Add(24 * time.Hour), DNSNames: []string{"bmc.example"}})
+	return cert, leaf
+}
+
+// loopbackCertificate is a leaf for 127.0.0.1 issued by a test CA, valid from just before the epoch to notAfter, and
+// the CA's certificate in PEM: what a run verifies once it trusts that CA.
+func loopbackCertificate(t *testing.T, notAfter time.Time) (tls.Certificate, []byte) {
+	t.Helper()
+	cert, _, ca := issued(t, &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "loopback"},
+		NotBefore: epoch.Add(-time.Hour), NotAfter: notAfter, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}})
+	return cert, ca
+}
+
+// verifiedRun is a run against b, given as 127.0.0.1, that verifies its certificate by the CAs given in PEM.
+func verifiedRun(t *testing.T, b *bmc, cas ...[]byte) *capture.Run {
+	t.Helper()
+	r, d := newRun(t, b)
+	_, port, err := net.SplitHostPort(b.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Insecure, r.RootCAs, r.Target.Host = false, x509.NewCertPool(), net.JoinHostPort("127.0.0.1", port)
+	for _, ca := range cas {
+		r.RootCAs.AppendCertsFromPEM(ca)
+	}
+	r.Dial = func(ctx context.Context, network, _ string) (net.Conn, error) { return d.dial(ctx, network, b.Addr()) }
+	return r
+}
+
+// issued is the leaf tmpl describes, issued by a test CA: the chain the stub presents, the leaf, and the CA in PEM.
+func issued(t *testing.T, tmpl *x509.Certificate) (tls.Certificate, *x509.Certificate, []byte) {
+	t.Helper()
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	caTmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Tyto Test CA"},
-		NotBefore: epoch.Add(-time.Hour), NotAfter: epoch.Add(24 * time.Hour), IsCA: true, BasicConstraintsValid: true,
+		NotBefore: tmpl.NotBefore, NotAfter: tmpl.NotAfter, IsCA: true, BasicConstraintsValid: true,
 		KeyUsage: x509.KeyUsageCertSign}
 	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
 	if err != nil {
@@ -1241,9 +1277,6 @@ func testCertificate(t *testing.T) (tls.Certificate, *x509.Certificate) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(2),
-		Subject:   pkix.Name{CommonName: "bmc.example", Organization: []string{"Tyto Test"}},
-		NotBefore: epoch.Add(-time.Hour), NotAfter: epoch.Add(24 * time.Hour), DNSNames: []string{"bmc.example"}}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, &key.PublicKey, caKey)
 	if err != nil {
 		t.Fatal(err)
@@ -1252,7 +1285,8 @@ func testCertificate(t *testing.T) (tls.Certificate, *x509.Certificate) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return tls.Certificate{Certificate: [][]byte{der, caDER}, PrivateKey: key}, leaf
+	return tls.Certificate{Certificate: [][]byte{der, caDER}, PrivateKey: key}, leaf,
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
 }
 
 func withCertificate(cert tls.Certificate) func(*stubbmc.Script) {
@@ -1719,6 +1753,56 @@ func quiet(t *testing.T, b *bmc) {
 func TestTLSPin(t *testing.T) {
 	cert, leaf := testCertificate(t)
 	sum := sha256.Sum256(leaf.Raw)
+	t.Run("by default a leaf no trusted CA issued ends the run before a request, exit 3, naming the leaf, its output gone",
+		func(t *testing.T) {
+			b := serve(t, withCertificate(cert))
+			r, _ := newRun(t, b)
+			r.Insecure = false
+			res := complete(t, r)
+			if res.err != nil || res.sum.Exit != 3 || res.sum.Stop != "pin" || res.sum.Leaf != hex.EncodeToString(sum[:]) {
+				t.Errorf("run = %v, naming the leaf %q; want exit 3, stop pin, naming %x", res, res.sum.Leaf, sum)
+			}
+			quiet(t, b)
+			if log := b.Log(); len(log) != 0 {
+				t.Fatalf("the stub received %d requests over the unverified connection", len(log))
+			}
+			if _, err := os.Lstat(r.Out.Path); !errors.Is(err, fs.ErrNotExist) || !res.sum.Removed {
+				t.Errorf("the output of a run refused at its first connection is left (%v), or not told removed", err)
+			}
+		})
+	t.Run("a leaf no trusted CA issued on a later connection ends the run, exit 3, keeping what it read", func(t *testing.T) {
+		loop, ca := loopbackCertificate(t, epoch.Add(24*time.Hour))
+		other, otherLeaf := testCertificate(t)
+		b := serve(t, func(sc *stubbmc.Script) {
+			withCertificate(loop)(sc)
+			sc.TLS.Swap = &stubbmc.Swap{Ordinal: 7, Cert: &other}
+			sc.Rules = append(sc.Rules, closing("/redfish"))
+		})
+		r := verifiedRun(t, b, ca)
+		res := complete(t, r)
+		ended(t, res, r.Out.Path, 3, "pin")
+		if presented := sha256.Sum256(otherLeaf.Raw); res.sum.Leaf != hex.EncodeToString(presented[:]) || res.sum.Removed {
+			t.Errorf("summary names the leaf %q, removed %v; want the later one, %x, kept", res.sum.Leaf, res.sum.Removed,
+				presented)
+		}
+		out := readOut(t, r.Out)
+		last := out.Requests[len(out.Requests)-1]
+		if last.Error != "untrusted" || lineFor(t, out, "GET", "/redfish").Error != "" {
+			t.Errorf("the last line has error %q, want untrusted, after the answers read", last.Error)
+		}
+	})
+	t.Run("by default a leaf a CA of RootCAs issued for the target is taken, valid by the run's clock", func(t *testing.T) {
+		loop, ca := loopbackCertificate(t, epoch.Add(24*time.Hour))
+		b := serve(t, withCertificate(loop))
+		r := verifiedRun(t, b, ca)
+		clean(t, complete(t, r))
+	})
+	t.Run("a pin alone takes the leaf it names, which no CA verifies", func(t *testing.T) {
+		b := serve(t, withCertificate(cert))
+		r, _ := newRun(t, b)
+		r.Insecure, r.Pin = false, sum[:]
+		clean(t, complete(t, r))
+	})
 	t.Run("the leaf's own with its last byte flipped ends the run before a request, exit 3", func(t *testing.T) {
 		b := serve(t, withCertificate(cert))
 		r, _ := newRun(t, b)
@@ -1726,14 +1810,16 @@ func TestTLSPin(t *testing.T) {
 		flipped[len(flipped)-1] ^= 1
 		r.Pin = flipped[:]
 		res := complete(t, r)
-		if res.sum.Exit != 3 || res.sum.Leaf != hex.EncodeToString(sum[:]) {
-			t.Fatalf("run = %v, naming the leaf %q; want exit 3, naming %x", res, res.sum.Leaf, sum)
+		if res.sum.Exit != 3 || res.sum.Stop != "pin" || res.sum.Leaf != hex.EncodeToString(sum[:]) {
+			t.Fatalf("run = %v, naming the leaf %q; want exit 3, stop pin, naming %x", res, res.sum.Leaf, sum)
 		}
 		quiet(t, b)
 		if log := b.Log(); len(log) != 0 {
 			t.Fatalf("the stub received %d requests over the unpinned connection", len(log))
 		}
-		recordedStop(t, r.Out.Path, 3, "pin")
+		if _, err := os.Lstat(r.Out.Path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the output of a run refused at its first connection is left: %v", err)
+		}
 	})
 	// The stub closes the connection after /redfish, the sixth request, and presents another leaf to
 	// the next.
@@ -1743,6 +1829,20 @@ func TestTLSPin(t *testing.T) {
 		sc.TLS.Swap = &stubbmc.Swap{Ordinal: 7, Cert: &other}
 		sc.Rules = append(sc.Rules, closing("/redfish"))
 	}
+	t.Run("unpinned, --insecure holds the run to its first leaf: another later ends it, exit 3, naming that leaf",
+		func(t *testing.T) {
+			b := serve(t, swapped)
+			r, _ := newRun(t, b)
+			res := complete(t, r)
+			ended(t, res, r.Out.Path, 3, "pin")
+			if presented := sha256.Sum256(otherLeaf.Raw); res.sum.Leaf != hex.EncodeToString(presented[:]) {
+				t.Errorf("summary names the leaf %q, want the later one, %x", res.sum.Leaf, presented)
+			}
+			quiet(t, b)
+			if n := len(b.Log()); n != 6 {
+				t.Fatalf("the stub received %d requests, want the 6 before the new connection", n)
+			}
+		})
 	t.Run("another leaf on a later connection ends the run, exit 3, stop pin, naming that leaf", func(t *testing.T) {
 		b := serve(t, swapped)
 		r, _ := newRun(t, b)
@@ -1801,15 +1901,22 @@ func TestTLSPin(t *testing.T) {
 			ended(t, res, r.Out.Path, 3, "write-error")
 		}))
 	t.Run("the TLS facts are the first handshake's", func(t *testing.T) {
-		b := serve(t, swapped)
-		r, _ := newRun(t, b)
+		first, firstCA := loopbackCertificate(t, epoch.Add(24*time.Hour))
+		second, secondCA := loopbackCertificate(t, epoch.Add(24*time.Hour))
+		b := serve(t, func(sc *stubbmc.Script) {
+			withCertificate(first)(sc)
+			sc.TLS.Swap = &stubbmc.Swap{Ordinal: 7, Cert: &second}
+			sc.Rules = append(sc.Rules, closing("/redfish"))
+		})
+		r := verifiedRun(t, b, firstCA, secondCA)
 		clean(t, complete(t, r))
+		firstSum := sha256.Sum256(first.Certificate[0])
 		if !slices.ContainsFunc(b.Events(), func(e stubbmc.ConnEvent) bool {
-			return e.Kind == stubbmc.EventHandshake && e.Fingerprint != hex.EncodeToString(sum[:])
+			return e.Kind == stubbmc.EventHandshake && e.Fingerprint != hex.EncodeToString(firstSum[:])
 		}) {
 			t.Fatal("the stub never presented the second leaf")
 		}
-		if got := readOut(t, r.Out).Capture.TLS.LeafSHA256; got != hex.EncodeToString(sum[:]) {
+		if got := readOut(t, r.Out).Capture.TLS.LeafSHA256; got != hex.EncodeToString(firstSum[:]) {
 			t.Fatalf("capture.json leafSha256 %s, want the first leaf's", got)
 		}
 	})

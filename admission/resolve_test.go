@@ -533,3 +533,25 @@ func TestResolveFamiliesReadAgain(t *testing.T) {
 	_, err := admission.Resolve(r, req)
 	wantKind(t, "a roost open whose family broke since its last start", err, admission.KindRoost, "families")
 }
+
+// A start given the files of its tree starts on that tree in place of the one the roost holds: on the tree's copy, and
+// on none where the copy lacks the bundle the roost holds.
+func TestResolveTree(t *testing.T) {
+	t.Parallel()
+	dir := machines.Own(t)
+	r := openRoost(t, dir)
+	req := admission.Request{Platform: "levels", Bundle: "b2", Capture: &admission.Capture{Machine: "levels", On: []string{"l2"}}}
+	other := t.TempDir()
+	if err := os.CopyFS(other, os.DirFS(filepath.Join(dir, "platforms", "levels"))); err != nil {
+		t.Fatal(err)
+	}
+	req.Tree = os.DirFS(other)
+	if res, err := admission.Resolve(r, req); err != nil || res.Bundle() != "b2" {
+		t.Fatalf("a start given its tree: %v, want it on that tree at its bundle", err)
+	}
+	if err := os.Remove(filepath.Join(other, "bundles", "b2.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := admission.Resolve(r, req)
+	wantKind(t, "a start given a tree that lacks the bundle the roost holds", err, admission.KindPlatform, "platforms/levels")
+}

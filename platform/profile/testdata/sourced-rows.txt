@@ -4,9 +4,10 @@ count out of range | 1 s | manual
 create missing a property | 1 s | manual
 create of what exists | 1 s | manual
 create past the limit | 1 s | manual
+empty error head | WWW-Authenticate | manual
 error code | s | manual
 error envelope | wrapped | manual
-etag form | 1 digits | manual
+etag form | 1 digits, seeded, in the body as in the head | manual
 every query answered after | 3s | manual
 expand levels of PortCollection | 1, where the capture's own expands are rebuilt | manual
 expand levels of rly | 1, where the capture's own expands are rebuilt | manual
@@ -28,19 +29,22 @@ not-found form | page | manual
 not-found page | 1 bytes | manual
 null reading form | true | manual
 only | refused | manual
+page error head | WWW-Authenticate | manual
 page size of PortCollection | 1 | manual
 page size of rly | 1 | manual
 port member not-found form | page | manual
 property not writable | 1 s | manual
 property refusal under the property | true | manual
+redfish error head | WWW-Authenticate | manual
 relay date skew | 3s | manual
 relay not-ready form | 503 | manual
 relay not-ready match | status | manual
 relayed combination of parameters | 1 s | manual
 relayed count out of range | 1 s | manual
+relayed empty error head | WWW-Authenticate | manual
 relayed error code | s | manual
 relayed error envelope | wrapped | manual
-relayed etag form | 1 digits | manual
+relayed etag form | 1 digits, seeded, in the body as in the head | manual
 relayed every query answered after | 3s | manual
 relayed every query | 1 s | manual
 relayed expand levels of PortCollection | 1, where the capture's own expands are rebuilt | manual
@@ -56,9 +60,11 @@ relayed not-found form | page | manual
 relayed not-found page | 1 bytes | manual
 relayed null reading form | true | manual
 relayed only | refused | manual
+relayed page error head | WWW-Authenticate | manual
 relayed page size of PortCollection | 1 | manual
 relayed page size of rly | 1 | manual
 relayed port member not-found form | page | manual
+relayed redfish error head | WWW-Authenticate | manual
 relayed report entry forms | booleans words, invalid "s", stale mark at s | manual
 relayed report number form | shortest | manual
 relayed rly member not-found form | page | manual

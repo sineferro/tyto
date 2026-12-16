@@ -8,15 +8,11 @@ import (
 	"strings"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
 )
 
-const (
-	resetAction = "/Actions/ComputerSystem.Reset"
-	resetTypes  = "/Actions/#ComputerSystem.Reset/ResetType@Redfish.AllowableValues"
-)
+const resetAction = "/Actions/ComputerSystem.Reset"
 
 // reset is a system's reset: the act each ResetType does to the computer the system stands for.
 type reset struct {
@@ -56,6 +52,8 @@ func machineAct(a platform.ResetAct, c string) machine.Act {
 		return machine.Reset{Target: c, Class: machine.HostReset}
 	case platform.ActDCCycle:
 		return machine.Reset{Target: c, Class: machine.DCCycle}
+	case platform.ActACCycle:
+		return machine.Reset{Target: c, Class: machine.ACCycle}
 	}
 	return nil
 }
@@ -64,7 +62,8 @@ func (*reset) claims() []controller.Place                           { return nil
 func (*reset) properties(map[controller.Place]controller.WriteRule) {}
 func (*reset) shown(string, machine.Instant) []controller.Property  { return nil }
 
-// action takes a POST of a system's reset: its body names one ResetType, a string the system advertises.
+// action takes a POST of a system's reset: its body names one ResetType, a string the system advertises, inline or in
+// its ActionInfo.
 func (r *reset) action(path string, props []controller.Property) controller.Acted {
 	system, ok := strings.CutSuffix(path, resetAction)
 	computer, known := r.systems[system]
@@ -78,13 +77,7 @@ func (r *reset) action(path string, props []controller.Property) controller.Acte
 	if props[0].Value[0] != '"' || json.Unmarshal(props[0].Value, &rt) != nil {
 		return controller.Acted{Verdict: controller.TypeError, Property: "ResetType"}
 	}
-	var allowed []string
-	if res, ok := r.src.Captured(system); ok {
-		if at, err := redfish.Locate(res.Body, resetTypes); err == nil {
-			_ = json.Unmarshal(res.Body[at.Start:at.End], &allowed)
-		}
-	}
-	if !slices.Contains(allowed, rt) {
+	if allowed, _ := controller.Advertised(r.src, system, "ComputerSystem.Reset", "ResetType"); !slices.Contains(allowed, rt) {
 		return controller.Acted{Verdict: controller.NotInList, Property: "ResetType"}
 	}
 	act, given := r.acts[rt]

@@ -105,47 +105,65 @@ func TestConnectionCap(t *testing.T) {
 // A run stores at most what verify takes: its trace and its sidecars together held to the trace's bytes.
 func TestStoredLimit(t *testing.T) {
 	t.Run("bodies past the bytes of the trace and its sidecars stop the recording as the trace's limits do; verify takes it",
-		func(t *testing.T) {
-			const most = 64 << 10
-			defer limitTrace(t, trace.Limits{Lines: 1 << 20, Bytes: most, Cost: 1 << 30})()
-			var log bytes.Buffer
-			r := newRig(t, script(answer("GET", "/redfish/v1/", 200, `{"a":"`+strings.Repeat("plain words ", 1<<10)+`"}`)),
-				func(p *record.Proxy) { p.Log = &log })
-			for range 10 {
-				okExchange(t, r, get("/redfish/v1/", r.run.Addr()))
-			}
-			tr, e := r.stop()
-			lost := 0
-			for _, g := range tr.Gaps {
-				lost += g.Lost
-			}
-			if len(tr.Lines) == 0 || len(tr.Lines)+lost != 10 || len(tr.Gaps) != 1 || tr.Stop == nil || e.code != 10 {
-				t.Errorf("%d lines, %d lost in %d gaps, stop %v, exit %d; want some kept, the rest in one gap, a stop, 10",
-					len(tr.Lines), lost, len(tr.Gaps), tr.Stop != nil, e.code)
-			}
-			if !strings.Contains(log.String(), "the trace is at its limits") {
-				t.Errorf("the run's log %q does not say the trace reached its limits", log.String())
-			}
-			var total int64
-			err := filepath.WalkDir(r.out, func(p string, d fs.DirEntry, err error) error {
-				if err != nil || d.IsDir() || d.Name() == marker.Name || d.Name() == record.DebugFile {
-					return err
-				}
-				info, err := d.Info()
-				total += info.Size()
-				return err
-			})
-			if err != nil || total > most {
-				t.Errorf("the trace and its sidecars hold %d bytes (%v), past %d", total, err, most)
-			}
-			if code, stderr := vetted(t, r.out); code != 0 {
-				t.Errorf("verify exited %d (%q), want 0", code, stderr)
-			}
-		})
+		func(t *testing.T) { storedToLimit(t, nil) })
 	t.Run("a run's bodies are stored to no more than verify takes, the trace's bytes", func(t *testing.T) {
 		if record.DefaultLimits.Stored > trace.RunLimits.Bytes {
 			t.Errorf("a run stores %d bytes of bodies, past the %d verify takes", record.DefaultLimits.Stored,
 				trace.RunLimits.Bytes)
 		}
 	})
+}
+
+// storedToLimit has ten answers whose bodies together pass the trace's bytes recorded, with stall, where given, holding
+// the run's writer back until it releases it once they are done, and checks that the first are kept and the rest lost
+// in one gap, that the run stops at the limit and says so, that the trace and its sidecars keep within it, and that
+// verify takes them.
+func storedToLimit(t *testing.T, stall func(*testing.T) (release func())) {
+	t.Helper()
+	const most = 64 << 10
+	defer limitTrace(t, trace.Limits{Lines: 1 << 20, Bytes: most, Cost: 1 << 30})()
+	var log bytes.Buffer
+	r := newRig(t, script(answer("GET", "/redfish/v1/", 200, `{"a":"`+strings.Repeat("plain words ", 1<<10)+`"}`)),
+		func(p *record.Proxy) { p.Log = &log })
+	release := func() {}
+	if stall != nil {
+		release = stall(t)
+	}
+	for range 10 {
+		okExchange(t, r, get("/redfish/v1/", r.run.Addr()))
+	}
+	release()
+	tr, e := r.stop()
+	lost := 0
+	for _, g := range tr.Gaps {
+		lost += g.Lost
+	}
+	if len(tr.Lines) == 0 || len(tr.Lines)+lost != 10 || len(tr.Gaps) != 1 || tr.Stop == nil || e.code != 10 {
+		t.Errorf("%d lines, %d lost in %d gaps, stop %v, exit %d; want some kept, the rest in one gap, a stop, 10",
+			len(tr.Lines), lost, len(tr.Gaps), tr.Stop != nil, e.code)
+	}
+	if !strings.Contains(log.String(), "the trace is at its limits") {
+		t.Errorf("the run's log %q does not say the trace reached its limits", log.String())
+	}
+	heldTo(t, r.out, most)
+}
+
+// heldTo fails t when the trace in dir and its sidecars hold more than most bytes, or verify does not pass it.
+func heldTo(t *testing.T, dir string, most int64) {
+	t.Helper()
+	var total int64
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() == marker.Name || d.Name() == record.DebugFile {
+			return err
+		}
+		info, err := d.Info()
+		total += info.Size()
+		return err
+	})
+	if err != nil || total > most {
+		t.Errorf("the trace and its sidecars hold %d bytes (%v), past %d", total, err, most)
+	}
+	if code, stderr := vetted(t, dir); code != 0 {
+		t.Errorf("verify exited %d (%q), want 0", code, stderr)
+	}
 }

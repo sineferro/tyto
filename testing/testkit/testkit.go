@@ -50,3 +50,22 @@ func Isolated(run func() int) int {
 	}
 	return run()
 }
+
+// OpenFiles are the process's descriptors, each with what it is open on; the test is skipped where they cannot be
+// read. A test that checks it left no file open compares them as a set, not a count: a file an earlier test left to
+// the collector may be closed at any moment.
+func OpenFiles(t testing.TB) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Skip("no /proc/self/fd")
+	}
+	open := map[string]string{}
+	for _, e := range entries {
+		// The directory read is closed by now, and reads as nothing.
+		if target, err := os.Readlink(filepath.Join("/proc/self/fd", e.Name())); err == nil {
+			open[e.Name()] = target
+		}
+	}
+	return open
+}

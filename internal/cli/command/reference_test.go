@@ -49,7 +49,7 @@ var documentedCommands = []documented{
 	{"tyto record summarize", recordSummarizeExits, nil},
 	{"tyto record verify", recordVerifyExits, record.VerifyFlags},
 	{"tyto roost", roostExits, nil},
-	{"tyto roost check", roostExits, nil},
+	{"tyto roost check", roostExits, checkFlags},
 	{"tyto roost compare", compare.Exits, compareFlags},
 	{"tyto roost gaps", gapsExits, gapsFlags},
 	{"tyto roost init", roostExits, nil},

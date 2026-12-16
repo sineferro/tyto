@@ -35,8 +35,33 @@ var (
 	errShownTwice = errors.New("node: the binding writes a resource the staged settings show")
 )
 
-// modelRefused is the refusal of a platform that cannot model the capture, for cause.
-func modelRefused(cause error) error { return admission.Refuse(admission.KindModel, cause) }
+// Unmodelled is why a platform cannot model a capture: the step of the model that refused it, in fixed words, for its
+// cause.
+type Unmodelled struct {
+	Step string
+	Err  error
+}
+
+func (e *Unmodelled) Error() string { return "node: " + e.Step }
+
+func (e *Unmodelled) Unwrap() error { return e.Err }
+
+// The steps of the model a refusal names.
+const (
+	stepSets         = "the tree holds no set of the BMC, or of a relay that answered"
+	stepDerive       = "the tree's rows and hosts derive no start from the capture"
+	stepStart        = "the machine does not start at the state the capture shows"
+	stepMachine      = "the hardware is not one the machine can run"
+	stepBelief       = "a set's desync rules are not ones its controller can run"
+	stepReports      = "a metric report entry is not one the machine can refresh"
+	stepShown        = "the binding writes a resource the staged settings show"
+	stepCapabilities = "a set's capabilities do not build over the capture"
+)
+
+// modelRefused is the refusal of a platform that cannot model the capture, at step, for cause.
+func modelRefused(step string, cause error) error {
+	return admission.Refuse(admission.KindModel, &Unmodelled{Step: step, Err: cause})
+}
 
 // model is what a modelled node keeps across its lives: its machine, which is the hardware and outlives every crash
 // of a controller, the binding its controllers write through, and the host whose boot complete opens a gated relay.
@@ -61,6 +86,7 @@ type model struct {
 	taken     time.Time
 	ledger    *controller.Ledger // the node's firmware updates, which outlive the model
 	bundle    string             // the bundle of the platform tree the node is at
+	att       attestation        // what its controllers attest with, which outlives the model
 }
 
 // inputsOf is what a start r, its capture as t serves it, gives a modelled node to derive its machine from.
@@ -85,20 +111,20 @@ func inputsOf(r *admission.Resolved, t *recorded.Tree) generate.Inputs {
 // modelOf builds a modelled node's machine and binding from the start r, its capture as t serves it, so that a replica's
 // own identity is the state its machine starts in.
 func modelOf(r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int, seed []byte,
-	ledger *controller.Ledger) (*model, error) {
+	ledger *controller.Ledger, att attestation) (*model, error) {
 	pl := r.Platform()
 	if _, ok := pl.Sets[string(answerer.BMC)]; !ok || slices.ContainsFunc(answeredRelays(r), func(x admission.Relay) bool {
 		return pl.Sets[x.ID] == nil
 	}) {
-		return nil, modelRefused(nil)
+		return nil, modelRefused(stepSets, nil)
 	}
 	d, err := generate.Derive(inputsOf(r, t))
 	if err != nil {
-		return nil, modelRefused(err)
+		return nil, modelRefused(stepDerive, err)
 	}
 	mo := &model{b: d.Binding, pl: pl, computer: pl.Hardware.Wiring[string(answerer.BMC)].Power,
 		host: d.Hosts[pl.Hardware.Wiring[string(answerer.BMC)].Power], systems: d.Systems, classes: writeClasses(),
-		taken: r.Taken(), rows: d.Rows, bootRow: d.Boot, ledger: ledger, bundle: r.Bundle()}
+		taken: r.Taken(), rows: d.Rows, bootRow: d.Boot, ledger: ledger, bundle: r.Bundle(), att: att}
 	if key := machine.Region(mo.computer, machine.PowerRegion); mo.computer != "" {
 		mo.hostPower = controller.Rendered(key, d.Values[key].Text)
 	}
@@ -106,18 +132,24 @@ func modelOf(r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int
 		Seed: machineSeed(seed, index), Hosts: d.Hosts, Delays: d.Delays, History: 1 << 12}
 	var untouched []machine.Key
 	if cfg.State, untouched, err = machine.Start(cfg, mo.computer); err != nil {
-		return nil, modelRefused(err)
+		return nil, modelRefused(stepStart, err)
+	}
+	if mo.att.start == nil {
+		mo.att.start = make(map[machine.Key]string, len(cfg.State))
+		for k, v := range cfg.State {
+			mo.att.start[k] = v.Text
+		}
 	}
 	for _, k := range untouched {
 		mo.unset = append(mo.unset, profile.Sourced{Name: "start of " + k.String(), Value: cfg.State[k].Text,
 			From: profile.Provisional})
 	}
 	if mo.m, err = machine.New(cfg); err != nil {
-		return nil, modelRefused(err)
+		return nil, modelRefused(stepMachine, err)
 	}
 	if mo.beliefs, err = mo.believers(clk, seed, index); err != nil {
 		mo.m.Stop()
-		return nil, modelRefused(err)
+		return nil, modelRefused(stepBelief, err)
 	}
 	return mo, nil
 }
@@ -314,6 +346,12 @@ func (mo *model) fixtures(now time.Time) []operator.Fixture {
 // divergences are the platform's register of stated differences.
 func (mo *model) divergences() []operator.Divergence {
 	var out []operator.Divergence
+	view := mo.m.View()
+	for _, c := range slices.Sorted(maps.Keys(mo.pl.Hardware.Computers)) {
+		if part, ok := view.Value(machine.Region(c, machine.SettingsEmptied)); ok {
+			out = append(out, operator.Divergence{Kind: operator.SettingsEmptied, Where: c, What: part.Text})
+		}
+	}
 	for _, id := range slices.Sorted(maps.Keys(mo.pl.Divergences.Entries)) {
 		d := mo.pl.Divergences.Entries[id]
 		out = append(out, operator.Divergence{Kind: id, Where: d.Path, What: d.What, From: d.From})
@@ -339,7 +377,7 @@ func (mo *model) reports(t *recorded.Tree, relays []admission.Relay, clk clock.C
 	for _, c := range ids {
 		r, err := controller.NewReports(mo.m, clk, by[c])
 		if err != nil {
-			return nil, modelRefused(err)
+			return nil, modelRefused(stepReports, err)
 		}
 		out[c] = r
 	}
@@ -383,7 +421,7 @@ func (mo *model) writes(own controller.Recorded, paths []string, p profile.Profi
 	// The staged settings show the live values from the machine; a row there would show them again in the binding's
 	// own encoding.
 	if live := set.Live(); live != "" && slices.ContainsFunc(mo.b.Rows, func(r generate.Row) bool { return r.Path == live }) {
-		return nil, nil, modelRefused(errShownTwice)
+		return nil, nil, modelRefused(stepShown, errShownTwice)
 	}
 	return controller.WithWrites(set.Writes(w)), set.Sourced(), nil
 }
@@ -393,6 +431,7 @@ func (mo *model) writes(own controller.Recorded, paths []string, p profile.Profi
 func (mo *model) updating(ctx capability.Context) capability.Context {
 	ctx.Hardware, ctx.Images, ctx.Ledger = &mo.pl.Hardware, mo.pl.Images.Entries, mo.ledger
 	ctx.Steps, ctx.Bundles, ctx.Bundle = mo.pl.Steps, mo.pl.Bundles, mo.bundle
+	ctx.Attesting = mo.attesting()
 	return ctx
 }
 
@@ -425,7 +464,7 @@ func (mo *model) capabilities(id answerer.ID, ctx capability.Context) (*capabili
 	}
 	set, err := capability.New(ctx, s.Capabilities)
 	if err != nil {
-		return nil, modelRefused(err)
+		return nil, modelRefused(stepCapabilities, err)
 	}
 	return set, nil
 }
@@ -470,6 +509,16 @@ func (mo *model) flashes(controller, component string) bool {
 			continue
 		}
 		if slices.ContainsFunc(fw.Reported(&mo.pl.Hardware, id), func(sl fw.Slot) bool { return sl.Component == component }) {
+			return true
+		}
+	}
+	return false
+}
+
+// phased says whether the controller, or any controller where none is named, takes firmware updates in phases.
+func (mo *model) phased(controller string) bool {
+	for id, s := range mo.pl.Sets {
+		if u := s.Capabilities.FirmwareUpdate; u != nil && u.Phases != nil && (controller == "" || id == controller) {
 			return true
 		}
 	}

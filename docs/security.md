@@ -12,6 +12,7 @@ it protects, against what, and where the lines are drawn. Read it before you cap
 | The identity map | Says which original became which pseudonym. It holds every original |
 | The sanitizer key | Seeds the pseudonyms; with it, a guessed original can be confirmed. A keyless run discards it |
 | Raw captures and traces | All of the above, unsanitized |
+| Snapshots | Account password digests, BIOS settings with their passwords, and a replaced certificate's key in clear |
 
 ## Threat model
 
@@ -30,7 +31,8 @@ it protects, against what, and where the lines are drawn. Read it before you cap
 
 - **Capture is read-only.** It sends GET and the session create and logout it needs; a guard refuses anything else
   before it is sent. Credential headers and the password field are redacted in what it writes, and the session is
-  logged out on every exit path. A certificate pin (`--tls-fingerprint`) fixes which BMC it talks to.
+  logged out on every exit path. It verifies the BMC's certificate, or holds it to a pin
+  (`--tls-fingerprint`) that fixes which BMC it talks to; `--insecure` alone takes it unverified.
 - **Record is not.** It relays what the client sends and writes each header verbatim, `Authorization`, `X-Auth-Token` and
   `Cookie` included, and stores bodies, passwords included. A raw trace holds the client's credentials until it is
   sanitized.
@@ -52,6 +54,15 @@ it protects, against what, and where the lines are drawn. Read it before you cap
 - **SimpleUpdate fetch.** A served node's SimpleUpdate makes the simulator GET the URL the client names, from the
   machine tyto runs on, within the bounds in [bounds.md](bounds.md#firmware-updates): redirects, head and image size,
   and time.
+- **Event pushes.** A served node whose controller has the `event-service` capability posts each event to the
+  destination a client subscribed, from the machine tyto runs on. A destination is an `http` or `https` address with no
+  login in it. The push checks no certificate, takes no proxy, follows no redirect, and reads no more of the answer than
+  [bounds.md](bounds.md#event-logs-and-the-event-service) says, keeping none of it.
+- **Test CA.** `serve --test-ca` re-signs the attested parts under a root drawn from `--deployment-id` alone. Its keys are
+  held in memory and never written, but anyone who knows the deployment's id can draw them, so trust the root only in a
+  test.
+- **Replaced certificates.** A controller with `certificate-replace` keeps the key a client gave it, in clear, in every
+  snapshot until a factory default. Keep snapshot files as you would keep that key.
 
 ## Malformed-input rules
 

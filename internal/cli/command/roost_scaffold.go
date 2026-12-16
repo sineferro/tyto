@@ -49,7 +49,7 @@ var (
 			"required"},
 		{Name: "platform", Help: "the name of the platform tree to write, which must not be there; required"},
 		{Name: "machine", Help: "the name of a machine to write too, from the capture's answers, which must not be there; " +
-			"the tree's set then names it in place of the capture"},
+			"the tree's set then lists it beside the capture"},
 		roostFlag,
 	}, verifyFlags)
 )
@@ -58,37 +58,44 @@ const roostScaffoldLong = `Write the repetitive files of a roost from one saniti
 from a platform tree that checks and states what is left.
 
 The capture is read only once its sanitize report is beside it and verifies as tyto capture verify verifies it, with the
---denylist and --waivers given, and never if it carries the UNSANITIZED marker. Its family must be one the roost or
-tyto has; tyto capture tag --family records it on a capture that lacks it. What is written, as new files under
-platforms/<platform>/ alone:
+--denylist given and with --waivers, or else the roost's waivers/<capture>.jsonl where it holds one, and never if it
+carries the UNSANITIZED marker. Its family must be one the roost or tyto has; tyto capture tag --family records it on
+a capture that lacks it. What is written, as new files under platforms/<platform>/ alone:
 
-  topology.yaml                   the BMC, and each controller the family's fingerprint tells the capture's answers apart as,
-                                  relayed behind it, with a join to each; a controller the profile of the capture's image
-                                  relays and the capture holds no answer of is joined too, dark in the capture; a join
-                                  waits for the host's boot where the capture shows the host on and past its POST, and
-                                  answers always where it does not
-  hardware.yaml                   the computer, a signal for each measure the capture shows that holds its reading, the
-                                  wiring and statechart the model needs, and the state its boot completes at where the
-                                  capture shows the host on and past its POST
+  topology.yaml                   the BMC, and each controller the capture shows, relayed behind it, with a join to each:
+                                  one that answered, and one dark in it, of which it shows a trace and no answer, at a
+                                  stand-in level; a controller the profile of the capture's image relays that the capture
+                                  shows no trace of is not written; a join waits for the host's boot where the capture
+                                  shows the host on and past its POST, and answers always where it does not
+  hardware.yaml                   the computer, a signal for each gauge and discrete reading the capture shows that holds
+                                  it, the wiring and statechart the model needs, and the state its boot completes at where
+                                  the capture shows the host on and past its POST; a counter is left to gaps --propose,
+                                  which judges the rate one capture cannot show
   bundles/b1.yaml                 the one bundle, each controller at its level
   controllers/<id>/<level>.yaml   a set for each controller: the BMC's names the capture, with its image key where the family
                                   reads one and the level of each relayed controller that answered, as the family's key reads
-                                  it, and every set binds the places the capture shows its host's power, BMC image and
-                                  measures at
+                                  it, and every set binds the places the capture shows its host's power and the readings
+                                  its controller answered at, the BMC's its image too
   divergences.yaml                the stand-ins, listed in a node's status as provisional: the signals, a join that answers
-                                  always for want of a boot to wait on, and the level of each dark relay
+                                  always for want of a boot to wait on, and the level of each dark controller
   states.yaml                     the states the capture records, when it records any
 
 With --machine, machines/<machine>.yaml too: one style for each controller that answered, drawn from the head of its first
-answer, and each answered resource as plain data under its style. Its set then names the machine, not the capture. The
+answer, and each answered resource as plain data under its style. Its set lists the capture first, which compare holds
+the tree to, and the machine beside it, which scenarios start. The
 file holds what the capture shows and no more: the answers to what is missing, and the failures, are for the
 characteriser. A capture too large for a machine file, or one the roost's machines have no room left for, is refused.
 
-A capture is refused where the family's key does not read its BMC's image, or the level of a relayed controller that
+Each relayed controller written is said on standard error, "relay <id> at <level>:", and whether its level is the one
+its answer gives, as the family's key reads it, or a stand-in level, as it answered nothing. A body of the capture
+that strict JSON refuses is declared a defect in the capture's entry, by its path and the way it breaks, and each that
+no set of the roost declared already is said on standard error as "declared a body strict JSON refuses: <path>
+<fault>". A broken body the tree is built from, a system, chassis or manager of any controller, refuses the capture. A
+capture is refused where the family's key does not read its BMC's image, or the level of a relayed controller that
 answered, and where it relays a controller the profile of its image does not. A value the capture cannot give is left
-unstated, and a node served on the files lists it as a stand-in. A platform tree that is there already is never written
-into: if it, or any file to write, is there, nothing is written. A run that fails part way, or that SIGINT or SIGTERM
-ends, removes what it wrote, and says so where it could not.
+unstated, and a node served on the files lists it as a stand-in. A platform tree that is there already is never
+written into: if it, or any file to write, is there, nothing is written.
+A run that fails part way, or that SIGINT or SIGTERM ends, removes what it wrote, and says so where it could not.
 roost check exits 0 on what is written.`
 
 func scaffoldCommand(environ []string) *cobra.Command {
@@ -111,6 +118,17 @@ func scaffoldCommand(environ []string) *cobra.Command {
 			}
 			for _, f := range res.Files {
 				fmt.Fprintln(cmd.OutOrStdout(), f)
+			}
+			for _, r := range res.Relays {
+				how := "the level its answer gives, as the family's key reads it"
+				if r.Dark {
+					how = "a stand-in level, as it answered nothing"
+				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "%s: relay %s at %s: %s\n", cmd.CommandPath(), r.ID, r.Level, how)
+			}
+			for _, d := range res.Declared {
+				fmt.Fprintf(cmd.ErrOrStderr(), "%s: declared a body strict JSON refuses: %s %s\n", cmd.CommandPath(), d.At,
+					d.Breaks)
 			}
 			return nil
 		}}.command(environ)

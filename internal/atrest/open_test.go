@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -785,10 +786,10 @@ exit $code`)
 	}
 }
 
-// heldElsewhere takes an exclusive lock on dir through a description of its own, as another process would.
-func heldElsewhere(t *testing.T, dir string) *os.File {
+// heldElsewhere takes a lock on dir, exclusive or shared, through a description of its own, as another process would.
+func heldElsewhere(t *testing.T, dir string, exclusive bool) *os.File {
 	t.Helper()
-	f, err := atrest.Lock(dir, true)
+	f, err := atrest.Lock(clock.Real(), dir, exclusive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -796,39 +797,107 @@ func heldElsewhere(t *testing.T, dir string) *os.File {
 	return f
 }
 
+// counted is a driven clock that tells when a timer is first armed on it, so a test sees a wait however brief.
+type counted struct {
+	*clock.Driven
+	once  sync.Once
+	armed chan struct{}
+}
+
+func onClock() *counted {
+	return &counted{Driven: clock.NewDriven(started), armed: make(chan struct{})}
+}
+
+func (c *counted) NewTimer(dt time.Duration) clock.Timer {
+	tm := c.Driven.NewTimer(dt)
+	c.once.Do(func() { close(c.armed) })
+	return tm
+}
+
+// asked runs Lock on dir as another goroutine, on the clock clk, and hands back what it returns.
+func asked(clk clock.Clock, dir string, exclusive bool) <-chan error {
+	got := make(chan error, 1)
+	go func() {
+		f, err := atrest.Lock(clk, dir, exclusive)
+		if f != nil {
+			f.Close()
+		}
+		got <- err
+	}()
+	return got
+}
+
+// waiting returns once Lock has armed its timer on c, failing if it returned first.
+func waiting(t *testing.T, c *counted, got <-chan error) {
+	t.Helper()
+	select {
+	case err := <-got:
+		t.Fatalf("a held lock gave %v before any wait on the clock", err)
+	case <-c.armed:
+	}
+}
+
 func TestLock(t *testing.T) {
-	for _, exclusive := range []bool{false, true} {
-		t.Run(fmt.Sprintf("exclusive %v: a lock another lets go of at once is taken", exclusive), func(t *testing.T) {
-			for range 20 {
-				dir := t.TempDir()
-				other := heldElsewhere(t, dir)
-				asking, let := make(chan struct{}), make(chan error, 1)
-				go func() {
-					<-asking
-					for range 1000 {
-						runtime.Gosched()
-					}
-					let <- syscall.Flock(int(other.Fd()), syscall.LOCK_UN)
-				}()
-				close(asking)
-				f, err := atrest.Lock(dir, exclusive)
-				if uerr := <-let; uerr != nil {
-					t.Fatal(uerr)
-				}
+	const patience = time.Second
+	for _, c := range []struct {
+		name      string
+		held, ask *bool
+	}{
+		{"an exclusive lock no one holds", nil, new(true)},
+		{"a shared lock no one holds", nil, new(false)},
+		{"a shared lock beside another", new(false), new(false)},
+	} {
+		t.Run(c.name+" is taken without a wait", func(t *testing.T) {
+			dir := t.TempDir()
+			if c.held != nil {
+				heldElsewhere(t, dir, *c.held)
+			}
+			clk := onClock()
+			select {
+			case err := <-asked(clk, dir, *c.ask):
 				if err != nil {
-					t.Fatalf("a lock let go of a moment later was refused: %v", err)
+					t.Fatalf("an unheld lock was refused: %v", err)
 				}
-				f.Close()
+			case <-clk.armed:
+				t.Fatal("an unheld lock was waited on")
+			}
+			select {
+			case <-clk.armed:
+				t.Error("an unheld lock armed a timer")
+			default:
 			}
 		})
-		t.Run(fmt.Sprintf("exclusive %v: a lock another holds throughout is refused", exclusive), func(t *testing.T) {
-			dir := t.TempDir()
-			heldElsewhere(t, dir)
-			f, err := atrest.Lock(dir, exclusive)
-			if !errors.Is(err, syscall.EWOULDBLOCK) {
-				if f != nil {
-					f.Close()
+	}
+	for _, c := range []struct{ held, ask bool }{{true, false}, {true, true}, {false, true}} {
+		t.Run(fmt.Sprintf("exclusive %v behind exclusive %v: a lock let go of while it waits is taken", c.ask, c.held),
+			func(t *testing.T) {
+				dir := t.TempDir()
+				other := heldElsewhere(t, dir, c.held)
+				clk := onClock()
+				got := asked(clk, dir, c.ask)
+				waiting(t, clk, got)
+				other.Close()
+				if err := <-got; err != nil {
+					t.Fatalf("a lock let go of while it waited was refused: %v", err)
 				}
+				if n := clk.Waiters(); n != 0 {
+					t.Errorf("a lock taken left %d timers armed", n)
+				}
+			})
+	}
+	for _, exclusive := range []bool{false, true} {
+		t.Run(fmt.Sprintf("exclusive %v: a lock another holds for a second is refused", exclusive), func(t *testing.T) {
+			dir := t.TempDir()
+			heldElsewhere(t, dir, true)
+			clk := onClock()
+			got := asked(clk, dir, exclusive)
+			waiting(t, clk, got)
+			clk.Advance(patience - time.Nanosecond)
+			if clk.Waiters() != 1 {
+				t.Fatal("a held lock was given up on before a second")
+			}
+			clk.Advance(time.Nanosecond)
+			if err := <-got; !errors.Is(err, syscall.EWOULDBLOCK) {
 				t.Fatalf("a held lock gave %v, want it refused as held", err)
 			}
 		})

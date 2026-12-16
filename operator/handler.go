@@ -30,6 +30,12 @@ type (
 		Updates *controller.UpdateCounts `json:"updates,omitempty"`
 		// Surfaces are the surfaces of the controllers that have a life of their own, each in the state it is in.
 		Surfaces []Surface `json:"surfaces,omitempty"`
+
+		// RoostDigest is the content digest of the roost the node was started from, and RoostRevision its label.
+		RoostDigest   string `json:"roostDigest,omitempty"`
+		RoostRevision string `json:"roostRevision,omitempty"`
+		// Captures are the roost's sanitized captures the node has served, each by name and digest, in the order served.
+		Captures []Captured `json:"captures,omitempty"`
 	}
 	clockBody struct {
 		Now   time.Time `json:"now"`
@@ -52,8 +58,9 @@ func (bl *builder) reads() {
 	b := bl.b
 	if b.Validity != nil {
 		add(bl, get("status"), 0, func(context.Context, *struct{}) (*reply[statusBody], error) {
-			return &reply[statusBody]{statusBody{Present(b.Validity()), b.Seed, desyncOf(b.Desync), updatesOf(b.Updates),
-				surfacesOf(b.Surfaces)}}, nil
+			return &reply[statusBody]{statusBody{Validity: Present(b.Validity()), Seed: b.Seed, RoostDigest: b.RoostDigest,
+				RoostRevision: b.RoostRevision, Captures: capturesOf(b.Captures), Desync: desyncOf(b.Desync),
+				Updates: updatesOf(b.Updates), Surfaces: surfacesOf(b.Surfaces)}}, nil
 		})
 	}
 	if b.Requests != nil {
@@ -155,7 +162,8 @@ func Handler(token string, b Backend) http.Handler {
 
 // steps register the API's operations, each group of them once.
 func (bl *builder) steps() []func() {
-	return []func(){bl.reads, bl.timeout, bl.faults, bl.pinned, bl.acts, bl.desync, bl.updates, bl.surfaces, bl.schedule}
+	return []func(){bl.reads, bl.timeout, bl.faults, bl.pinned, bl.acts, bl.desync, bl.updates, bl.attestation, bl.surfaces,
+		bl.schedule}
 }
 
 // handler serves what the steps registered, and the document that describes it.
@@ -192,4 +200,12 @@ func (bl *builder) document() []byte {
 	doc = append(doc, '\n')
 	documents.Store(k, doc)
 	return doc
+}
+
+// capturesOf is the captures served, none where the node names none.
+func capturesOf(f func() []Captured) []Captured {
+	if f == nil {
+		return nil
+	}
+	return f()
 }

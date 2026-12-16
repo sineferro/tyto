@@ -107,6 +107,34 @@ func TestCheckRoostSanitized(t *testing.T) {
 	})
 }
 
+// A start of a sanitized capture the platform cannot model is refused naming its tree's bundle and the capture, and why
+// in fixed words: the row of a set that refused it, by its index and file.
+func TestCheckRoostUnmodelled(t *testing.T) {
+	t.Run("T-ROOST-102", func(t *testing.T) {
+		const where = "platforms/stage/bundles/b1.yaml with the capture stagecap is refused: " +
+			"the platform cannot model the capture: "
+		const power = `  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}` + "\n"
+		for _, c := range []struct {
+			name, rows, want string
+		}{
+			{"a row of a set that matches no place of the capture", power +
+				`  - {at: "/redfish/v1/Systems/1#/Zq9canary", source: "q:zq9canary"}` + "\n",
+				"row 1 of controllers/bmc/L1.yaml matches no captured place"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				dir := holding(t, "stage")
+				if err := machines.Replace(setOf("stage"), "stated:\n"+power, "stated:\n"+c.rows)(dir); err != nil {
+					t.Fatal(err)
+				}
+				_, err := CheckRoost(dir)
+				if !refusedAs(err, admission.KindModel) || err.Error() != where+c.want {
+					t.Errorf("CheckRoost = %v, want %q", err, where+c.want)
+				}
+			})
+		}
+	})
+}
+
 func TestCheckRoostBudget(t *testing.T) {
 	dir := holding(t, "boot", "stage")
 	var total int64

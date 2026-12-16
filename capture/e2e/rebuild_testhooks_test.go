@@ -678,7 +678,7 @@ func resumeRun(t *testing.T, b *bmc, dir string) *capture.Run {
 		t.Fatalf("the capture at %s cannot be resumed: %v", dir, err)
 	}
 	r.Auth.User, r.Auth.Password, r.Target = user, password, bmcURL(b)
-	r.Clock, r.Dial, r.Resolver = b.runClock, b.dial, noDNS()
+	r.Clock, r.Dial, r.Resolver, r.Insecure = b.runClock, b.dial, noDNS(), true
 	return r
 }
 

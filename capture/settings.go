@@ -5,6 +5,7 @@ package capture
 import (
 	"cmp"
 	"context"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -51,7 +52,7 @@ var Exits = []exit.Row{
 	{Kind: exit.OK, Words: "complete and sanitized clean; the session deleted"},
 	{Kind: exit.Findings, Words: "complete, but the sanitized output has residual findings: it stays marked, see the report"},
 	{Kind: exit.Usage, Words: "usage or configuration error; nothing sent"},
-	{Kind: exit.Unreachable, Words: "target unreachable before login, or its leaf certificate not the pinned one"},
+	{Kind: exit.Unreachable, Words: "target unreachable before login, or its leaf certificate not the pinned one or not trusted"},
 	{Kind: exit.Policy, Words: "refused by policy: the safety guard tripped, a bug; or a --roost that is no roost"},
 	{Kind: exit.Internal, Words: "internal error"},
 	{Kind: capdir.ExitPartial,
@@ -113,6 +114,8 @@ func execute(ctx context.Context, env Env, set map[string]string) error {
 	}
 	phase := exit.OK
 	switch {
+	case sum.Removed:
+		log.Error("nothing was kept: the certificate was refused at first contact")
 	case plan == nil:
 	case sum.Stop != capdir.StopComplete && sum.Ended:
 		log.Error("not sanitized: the capture ended unfinished, and cannot be resumed", "stop", sum.Stop)
@@ -192,21 +195,31 @@ func configure(ctx context.Context, env Env, set map[string]string, log *slog.Lo
 	if err != nil {
 		return nil, nil, err
 	}
-	raw, err := strconv.ParseBool(cmp.Or(set["raw"], "false"))
+	rawSet, err := alone(set, "raw")
 	if err != nil {
-		return nil, nil, exit.Usagef("--raw is a boolean")
+		return nil, nil, err
 	}
-	rawSet := config.Value{Val: strconv.FormatBool(raw), From: "default"}
-	if _, ok := set["raw"]; ok {
-		rawSet.From = "flag"
+	raw := rawSet.Val == "true"
+	insecure, err := alone(set, "insecure")
+	if err != nil {
+		return nil, nil, err
+	}
+	roots, err := trusted(eff, insecure.Val == "true")
+	if err != nil {
+		return nil, nil, err
 	}
 	if dir, ok := set["resume"]; ok {
-		return resumed(ctx, env, log, eff, table, dir, rawSet)
+		run, plan, err := resumed(ctx, env, log, eff, table, dir, rawSet, insecure)
+		if err == nil {
+			run.Insecure, run.RootCAs = insecure.Val == "true", roots
+		}
+		return run, plan, err
 	}
 	run, err := settled(eff, table)
 	if err != nil {
 		return nil, nil, err
 	}
+	run.Insecure, run.RootCAs = insecure.Val == "true", roots
 	// The raw capture is kept in the roost unless --raw names where it goes: nothing defaults into the working
 	// directory.
 	out := eff["out"].Val
@@ -230,7 +243,7 @@ func configure(ctx context.Context, env Env, set map[string]string, log *slog.Lo
 	if run.Out, err = atrest.Open(eff["roost"].Val, out, run.Platform, run.Clock.Now()); err != nil {
 		return nil, nil, err
 	}
-	log.Info("config", "settings", dump(eff, "", rawSet))
+	log.Info("config", "settings", dump(eff, "", rawSet, insecure))
 	if plan != nil && eff["key"].Val == "" {
 		log.Info(sanitize.OwnKey)
 	}
@@ -306,7 +319,7 @@ func (r *Run) named(t profile.Table, name string) error {
 // only be raised, and the leaf to pin; and the target, which must be the recorded one. Its sanitize phase, unless
 // --raw is given, is settled afresh, as a first run's is.
 func resumed(ctx context.Context, env Env, log *slog.Logger, eff config.Effective, table profile.Table, dir string,
-	rawSet config.Value) (*Run, *sanitize.Plan, error) {
+	rawSet, insecure config.Value) (*Run, *sanitize.Plan, error) {
 	raw := rawSet.Val == "true"
 	run, err := reopened(eff, table, dir, raw)
 	if err != nil {
@@ -337,7 +350,7 @@ func resumed(ctx context.Context, env Env, log *slog.Logger, eff config.Effectiv
 		}
 	}
 	inForce["out"] = eff["out"]
-	log.Info("config", "settings", dump(inForce, dir, rawSet))
+	log.Info("config", "settings", dump(inForce, dir, rawSet, insecure))
 	if plan != nil && eff["key"].Val == "" {
 		log.Info(sanitize.OwnKey)
 	}
@@ -363,6 +376,9 @@ func reopened(eff config.Effective, table profile.Table, dir string, raw bool) (
 	if err != nil {
 		return nil, err
 	}
+	if eff["ca"].Val != "" && run.resume.j.LeafSHA256 != "" {
+		return nil, exit.Usagef("ca cannot be given with --resume of a capture that holds its leaf: the leaf stays pinned")
+	}
 	if run.FamilyName != "" && eff["roost"].Val == "" {
 		return nil, exit.Usagef("--roost is needed with --resume: the capture's first run named a family")
 	}
@@ -386,8 +402,8 @@ func reopened(eff config.Effective, table profile.Table, dir string, raw bool) (
 }
 
 // dump is every flag's value and its source, by name, for one log line; a flag nothing sets has its
-// empty default. --resume and --raw are flags alone.
-func dump(eff config.Effective, resume string, raw config.Value) slog.Value {
+// empty default. --resume, --raw and --insecure are flags alone.
+func dump(eff config.Effective, resume string, raw, insecure config.Value) slog.Value {
 	attrs := make([]slog.Attr, 0, len(Flags))
 	for _, f := range Flags {
 		if f.Where == config.Alone || f.Secret {
@@ -401,7 +417,22 @@ func dump(eff config.Effective, resume string, raw config.Value) slog.Value {
 		from = "flag"
 	}
 	attrs = append(attrs, slog.Group("resume", "value", resume, "source", from))
-	return slog.GroupValue(append(attrs, slog.Group("raw", "value", raw.Val, "source", raw.From))...)
+	return slog.GroupValue(append(attrs, slog.Group("raw", "value", raw.Val, "source", raw.From),
+		slog.Group("insecure", "value", insecure.Val, "source", insecure.From))...)
+}
+
+// alone is the boolean flag name of the command line alone, as set gives it or false, and its source.
+func alone(set map[string]string, name string) (config.Value, error) {
+	v, given := set[name]
+	b, err := strconv.ParseBool(cmp.Or(v, "false"))
+	if err != nil {
+		return config.Value{}, exit.Usagef("--%s is a boolean", name)
+	}
+	from := "default"
+	if given {
+		from = "flag"
+	}
+	return config.Value{Val: strconv.FormatBool(b), From: from}, nil
 }
 
 // parseTarget takes https://host[:port] and nothing more; the error does not repeat it, since it
@@ -413,6 +444,27 @@ func parseTarget(s string) (*url.URL, error) {
 		return nil, exit.Usagef("--target is https://host[:port]")
 	}
 	return u, nil
+}
+
+// maxCAFile bounds the ca file: certificates are small.
+const maxCAFile = 1 << 20
+
+// trusted is how a run takes the target's certificate when nothing pins it: verified by the CAs the ca file holds, by
+// the system's when it names none, or unverified with --insecure.
+func trusted(eff config.Effective, insecure bool) (*x509.CertPool, error) {
+	ca := eff["ca"].Val
+	switch {
+	case ca == "":
+		return nil, nil
+	case insecure:
+		return nil, exit.Usagef("ca and --insecure are not taken together")
+	}
+	data, err := atrest.ReadFile(ca, maxCAFile)
+	roots := x509.NewCertPool()
+	if err != nil || !roots.AppendCertsFromPEM(data) {
+		return nil, exit.Usagef("ca names no file of certificates")
+	}
+	return roots, nil
 }
 
 // parseFingerprint reads a SHA-256 in hex, colons allowed; empty pins nothing.
@@ -554,7 +606,7 @@ func Tag(set map[string]string) error {
 		return exit.Usagef("--family is a family's name: a letter or digit, then at most 127 letters, digits, dots, " +
 			"underscores and hyphens")
 	}
-	lock, err := atrest.Lock(in, true)
+	lock, err := atrest.Lock(clockHook(clock.Real()), in, true)
 	if err != nil {
 		return exit.Usagef("--in is no capture directory, or is locked by another run")
 	}

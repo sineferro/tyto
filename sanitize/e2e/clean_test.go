@@ -99,6 +99,12 @@ func page(url string, status int, media, body string) reply {
 // Content-Length, then the links.
 func handmade(t *testing.T, rs []reply, links ...capdir.Link) string {
 	t.Helper()
+	return handmadeCoded(t, nil, rs, links...)
+}
+
+// handmadeCoded is handmade with each body at a URL codings names written as decoded from that coding.
+func handmadeCoded(t *testing.T, codings map[string]string, rs []reply, links ...capdir.Link) string {
+	t.Helper()
 	dir := filepath.Join(t.TempDir(), "capture")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -116,6 +122,7 @@ func handmade(t *testing.T, rs []reply, links ...capdir.Link) string {
 		if req.Body, err = w.Body(req.Seq, headers, strings.NewReader(r.body)); err != nil {
 			t.Fatal(err)
 		}
+		req.Body.Coding = codings[r.url]
 		if err := w.Add(req); err != nil {
 			t.Fatal(err)
 		}
@@ -2041,6 +2048,24 @@ func classedDocument(t *testing.T) {
 		out, r := sanitized(t, in, testKey)
 		if left := remaining(t, out, r, "rvh53", "rvp53", "rvs53secret"); r.code != 0 || len(left) > 0 {
 			t.Errorf("exit %d, findings %+v, %q remain", r.code, reportOf(t, out).Findings, left)
+		}
+	})
+}
+
+func TestCodedLines(t *testing.T) {
+	t.Run("T-SAN-286", func(t *testing.T) {
+		// A capture writes a coded body decoded, naming its coding on its line: the output line names it too, so that
+		// what serves the capture sends the body as the unit did.
+		rs := []reply{okJSON(sys, `{"Id": "1"}`), okJSON(sys+"/Bios", `{"Id": "Bios"}`)}
+		out, r := sanitized(t, handmadeCoded(t, map[string]string{sys: "gzip"}, rs), testKey)
+		if r.code != 0 {
+			t.Fatalf("sanitize exited %d", r.code)
+		}
+		d := openCapture(t, out)
+		for _, c := range []struct{ url, coding string }{{sys, "gzip"}, {sys + "/Bios", ""}} {
+			if got := d.Requests[lineOf(t, d, c.url)].Body.Coding; got != c.coding {
+				t.Errorf("%s: the output line names coding %q, want %q", c.url, got, c.coding)
+			}
 		}
 	})
 }

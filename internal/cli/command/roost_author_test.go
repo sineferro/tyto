@@ -27,7 +27,8 @@ func TestRoostAuthoringAids(t *testing.T) {
 	t.Run("T-ROOST-009", func(t *testing.T) {
 		dir := authortest.Roost(t, "relay", "cap")
 		code, stdout, stderr := run([]string{"roost", "scaffold", "--roost", dir, "--capture", "cap", "--platform", "scaf"})
-		if code != int(exit.OK) || stderr != "" {
+		if code != int(exit.OK) || stderr != "tyto roost scaffold: relay satellite at L1: the level its answer gives, as "+
+			"the family's key reads it\n" {
 			t.Fatalf("scaffold exited %d, saying %q", code, stderr)
 		}
 		for _, want := range []string{"platforms/scaf/topology.yaml", "platforms/scaf/controllers/satellite/L1.yaml"} {
@@ -203,9 +204,50 @@ func TestRoostAuthoringAids(t *testing.T) {
 }
 
 // coveredFamily is the plain family with the forms the plain machine's capture shows stated.
+func TestRoostGapsPropose(t *testing.T) {
+	t.Run("T-ROOST-060", func(t *testing.T) {
+		covered := authortest.Roost(t, "plain", "cap")
+		if err := os.WriteFile(filepath.Join(covered, "families/plain.yaml"), []byte(coveredFamily), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Run("a capture whose one gap nothing can be proposed for is judged, and exits 1", func(t *testing.T) {
+			if code, _, _ := run([]string{"roost", "gaps", "--roost", covered}); code != int(exit.Findings) {
+				t.Fatalf("gaps exited %d, want the capture untagged, so the test shows something", code)
+			}
+			want := "---\n# proposed: cap untagged 1\n# file: -\n# at: /captures\n# judgement: no set that lists captures " +
+				"fits the capture's family and image: scaffold a tree from it, or list it in a set by hand\n"
+			code, stdout, stderr := run([]string{"roost", "gaps", "--roost", covered, "--propose"})
+			if code != int(exit.Findings) || stdout != want || stderr != "tyto roost gaps: 1 proposals\n" {
+				t.Errorf("exited %d, printing %q and saying %q, want 1 and %q", code, stdout, stderr, want)
+			}
+		})
+		t.Run("proposals are exit 1, each a document headed by what it closes", func(t *testing.T) {
+			dir := authortest.Roost(t, "relay", "cap")
+			code, _, stderr := run([]string{"roost", "scaffold", "--roost", dir, "--capture", "cap", "--platform", "scaf"})
+			if code != 0 {
+				t.Fatalf("scaffold exited %d: %s", code, stderr)
+			}
+			code, stdout, _ := run([]string{"roost", "gaps", "--roost", dir, "--capture", "cap", "--propose"})
+			if code != int(exit.Findings) || !strings.HasPrefix(stdout, "---\n# proposed: cap ") ||
+				!strings.Contains(stdout, "\n# proposed: cap quantity 1\n") {
+				t.Errorf("exited %d, printing %q, want the counters' proposals and exit 1", code, stdout)
+			}
+		})
+		t.Run("--propose with --json is a usage error", func(t *testing.T) {
+			code, stdout, _ := run([]string{"roost", "gaps", "--roost", covered, "--propose", "--json"})
+			if code != int(exit.Usage) || stdout != "" {
+				t.Errorf("exited %d, printing %q, want %d and nothing", code, stdout, exit.Usage)
+			}
+		})
+	})
+}
+
 const coveredFamily = `apiVersion: tyto/v1
 kind: Family
 baseline: dmtf
+fingerprint:
+  controllers:
+    bmc: {etag: 16}
 roles:
   system: /redfish/v1/Systems/1
   manager: /redfish/v1/Managers/1
@@ -219,3 +261,19 @@ defaults:
   writes:
     precondition: {value: {status: 412, form: redfish, messageId: PreconditionFailed}, from: manual}
 `
+
+func TestRoostGapsWaivers(t *testing.T) {
+	t.Run("T-ROOST-064", func(t *testing.T) {
+		dir := authortest.Roost(t, "plain", "cap")
+		given := filepath.Join(t.TempDir(), "given.jsonl")
+		if err := os.WriteFile(given, []byte("\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Run("waivers given for every capture at once are a usage error", func(t *testing.T) {
+			code, stdout, stderr := run([]string{"roost", "gaps", "--roost", dir, "--waivers", given})
+			if code != int(exit.Usage) || stdout != "" || !strings.Contains(stderr, "--waivers") {
+				t.Errorf("exited %d, printing %q and saying %q, want a usage error naming --waivers", code, stdout, stderr)
+			}
+		})
+	})
+}

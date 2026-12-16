@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sineferro/tyto/ingest/answerer"
+	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/roost"
@@ -34,7 +35,7 @@ func (r *Resolved) admit(rt *roost.Roost, tree, exposing string, set *platform.S
 	if s.Family() != pl.Topology.Controllers[exposing].Family {
 		return bad(KindKey)
 	}
-	if surfaceTriggerPastCap(set.Capabilities.SurfaceLife, r.sel.Profile.Listener.Conns.V) {
+	if connectionsPastCap(set.Capabilities, r.sel.Profile.Listener.Conns.V) {
 		return refuse(KindLimits, treePath(tree), nil)
 	}
 	rules := r.table.Rules[s.Family()]
@@ -76,16 +77,20 @@ func (r *Resolved) admit(rt *roost.Roost, tree, exposing string, set *platform.S
 	return nil
 }
 
-// surfaceTriggerPastCap says whether a connections trigger of the surface life waits for more connections than the
-// listener holds open, which it could never see, given the profile's cap, or none.
-func surfaceTriggerPastCap(sl *platform.SurfaceLife, conns int) bool {
-	if sl == nil || sl.Redfish == nil {
+// connectionsPastCap says whether a connections trigger of the surface life, or a step of the load ladder, waits for
+// more connections than the listener holds open, which it could never see, given the profile's cap, or none.
+func connectionsPastCap(c platform.Capabilities, conns int) bool {
+	conns = min(https.MaxConns, cmp.Or(conns, https.DefaultConns))
+	past := func(w *platform.SurfaceWhen) bool { return w != nil && w.Connections != nil && *w.Connections >= conns }
+	if sl := c.SurfaceLife; sl != nil && sl.Redfish != nil &&
+		slices.ContainsFunc(sl.Redfish.Triggers, func(t platform.SurfaceTrigger) bool { return past(t.When) }) {
+		return true
+	}
+	if c.Ladder == nil {
 		return false
 	}
-	conns = min(https.MaxConns, cmp.Or(conns, https.DefaultConns))
-	return slices.ContainsFunc(sl.Redfish.Triggers, func(t platform.SurfaceTrigger) bool {
-		return t.When != nil && t.When.Connections != nil && *t.When.Connections >= conns
-	})
+	steps, _ := c.Ladder.Steps()
+	return slices.ContainsFunc(steps, func(s *platform.LadderStep) bool { return past(s.When) })
 }
 
 // hostPowerSource is the source of a stated row that binds the host's power.
@@ -106,11 +111,14 @@ func (r *Resolved) shows(e platform.Capture, beside bool) bool {
 	return len(recorded) == 0 || slices.Equal(slices.Sorted(slices.Values(recorded)), slices.Sorted(slices.Values(e.States)))
 }
 
-// hostOff says whether the capture shows the host off: every place the platform binds the host's power to by a stated row
-// is off in it. A platform that binds none, or a capture with none of those places, shows nothing, which is not off.
-func (r *Resolved) hostOff() bool {
-	state, off := r.store.HostState(), false
-	for _, set := range r.pl.Sets {
+func (r *Resolved) hostOff() bool { return HostOff(r.pl, r.store) }
+
+// HostOff says whether the capture s shows the host off on the platform pl: every place pl binds the host's power to by a
+// stated row is off in it. A platform that binds none, or a capture with none of those places, shows nothing, which is
+// not off.
+func HostOff(pl *platform.Platform, s *importer.Store) bool {
+	state, off := s.HostState(), false
+	for _, set := range pl.Sets {
 		for _, row := range set.Stated {
 			path, _, _ := strings.Cut(row.At, "#")
 			if row.Source != hostPowerSource {

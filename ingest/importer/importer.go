@@ -55,8 +55,11 @@ type Resource struct {
 	Merged  bool     // a header arrived more than once
 	// Escaped indexes, in a capture directory, the Headers whose values were not UTF-8, so are written as capture
 	// writes them: each invalid byte as \xNN and a backslash as \\.
-	Escaped    []int
-	Body       []byte
+	Escaped []int
+	Body    []byte
+	// Coding is the content coding a capture directory's body came in, gzip or deflate, which it was decoded from; the
+	// head names none. It is empty for a body that came as it is kept.
+	Coding     string
 	Controller answerer.ID
 	// Defect is the fault of a body declared to be captured as strict JSON refuses it: it is served as captured, and
 	// nothing reads it as JSON. It is empty for every other body.
@@ -134,6 +137,9 @@ type Report struct {
 	Moved    bool        // whether a capture directory records the host's power as changed over the run
 	// Crawl is the limits a capture directory's run records, which bounded what it holds; none for other inputs.
 	Crawl *capdir.Limits
+	// Undeclared are the declarations the broken bodies no declaration covers would need, by At, where
+	// Options.Undeclared keeps them.
+	Undeclared []Undeclared
 }
 
 // Limits bound an import. A zero field takes its DefaultLimits value; a negative one admits nothing.
@@ -172,6 +178,18 @@ type Options struct {
 	// alone. Each answer covered is strict or broken the declared way, and a broken one is kept as captured and
 	// marked Resource.Defect; a declaration no answer breaks so is refused.
 	Defects map[string]redfish.Fault
+	// Undeclared keeps a body strict JSON refuses that no declaration covers as a declaration of its one fault would,
+	// and reports that declaration, for an aid that lists what a capture holds. Serving leaves it unset: a capture
+	// is served only once its defects are declared.
+	Undeclared bool
+}
+
+// Undeclared is a declaration a capture's broken bodies would need: the path, or for an answer broken alone the path
+// and query, the one fault, and how many answers it covers.
+type Undeclared struct {
+	At      string
+	Breaks  redfish.Fault
+	Answers int
 }
 
 // The refusals, each in words that quote nothing of the input. A refusal for the marker exits as a policy refusal.

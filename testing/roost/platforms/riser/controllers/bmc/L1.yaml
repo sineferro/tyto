@@ -1,6 +1,24 @@
 apiVersion: tyto/v1
 kind: ControllerSet
 captures: [{machine: riser}]
+capabilities:
+  event-log:
+    logs:
+      sel:
+        service: "{system}/LogServices/Log"
+        capacity: 16
+        full: stop
+        entries:
+          accel-out:
+            on: [{key: "f:accel1.absent"}]
+            entryType: Event
+            severity: Critical
+            message: Accelerator removed
+          accel-in:
+            on: [{key: "f:accel1.absent", gone: true}]
+            entryType: Event
+            severity: OK
+            message: Accelerator reseated
 stated:
   - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}
   - {at: "/redfish/v1/Systems/1/Processors/Accel1#/Status/State", source: "c:accel1"}

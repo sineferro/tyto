@@ -46,7 +46,7 @@ func (b *builder) captureDir(pl *plan, dir atrest.Dir, platform string, passes b
 	run := &capture.Run{
 		Target: b.targetURL(), Auth: capture.Auth{User: m.account, Password: tracePassword},
 		Limits: captureLimits(b.pass2Changes), Clock: clk, Out: dir, Platform: platform, Role: "bmc", Probes: passes,
-		Dial: m.dial, Resolver: m.resolver(),
+		Dial: m.dial, Resolver: m.resolver(), Insecure: true,
 	}
 	if passes {
 		run.Pass2 = capture.Pass2All

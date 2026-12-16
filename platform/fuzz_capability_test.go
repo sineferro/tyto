@@ -17,11 +17,15 @@ import (
 var words = regexp.MustCompile(`^[a-z ,:]+$`)
 
 // FuzzCapabilities holds the capability guard to its word: whatever a set's behaviours file names, the tree loads with
-// every list and value in bounds, or is refused as malformed, in words that quote none of the file.
+// every list and value in bounds, or is refused as malformed or naming what the tree lacks, in words that quote none of
+// the file.
 func FuzzCapabilities(f *testing.F) {
 	for _, seed := range []string{"{}", "{reset: {acts: {On: on}}}", "{boot-override: {modes: [A]}}", "{boot-order: {}}",
 		"{mirrored-boot-order: {resource: '{system}/X', pointer: /O, modePointer: /M, modes: [A], deviceAfter: ':'}}",
 		"{staged-settings: {livePatch: refuse, copy: full, applyOn: immediate}}", "{staged-settings: {copy: half}}",
+		"{staged-settings: {applyFailure: {messages: [A.1.Failed], settings: emptied}}}",
+		"{certificate-replace: {certificate: '{manager}/C/1'}}", "{certificate-replace: {certificate: ''}}",
+		"{staged-settings: {applyFailure: {messages: [A.1, A.1], settings: kept}}}",
 		"{stored-settings: {pointers: [{pointer: /X, kind: boolean}]}}", "{stored-settings: {resources: [/redfish/v1/../x]}}",
 		"{post-code: {resource: '{manager}/P', pointer: /C, off: '0', init: [a]}}", "{virtual-media: {protocols: []}}",
 		"{jobs: {}}", "{reset: {speed: 9}}", "{desync: {effects: [{effect: power-on, outcome: dropped}]}}",
@@ -47,15 +51,34 @@ func FuzzCapabilities(f *testing.F) {
 		"{firmware-update: {refusals: {a: {now: {status: 400, form: redfish}}}, mismatch: a, busy: a, tooLarge: a}}",
 		"{firmware-update: {refusals: {a: {task: {phase: verify, messages: [M]}}}}}",
 		"{firmware-update: {task: {collection: /redfish/v1/T, type: '#Task.v1_4_3.Task'}}}",
-		"{firmware-update: {refusals: {a: {}}}}", "{firmware-update: {busy: nope}}"} {
+		"{firmware-update: {refusals: {a: {}}}}", "{firmware-update: {busy: nope}}",
+		"{attestation: {parts: [{part: gpu1, integrity: /redfish/v1/C/G1}]}}", "{attestation: {parts: []}}",
+		"{attestation: {parts: [{part: gpu1, integrity: /x, shows: [{symptom: mismatch, at: '/x#/S', value: C}]}]}}",
+		"{attestation: {parts: [{part: gpu1, integrity: /x, shows: [{symptom: odd, at: '/x#', value: ''}]}]}}",
+		"{event-log: {logs: {s: {service: '{system}/L', capacity: 2, full: wrap, firmwareClears: true, entries: {e: {on: " +
+			"[{key: host.power, to: 'on'}, {event: controller-reset}], entryType: SEL, severity: OK, message: m, " +
+			"event: {generator: g, sensorType: t, sensorNumber: 1, eventType: 1, direction: assert, data: '00'}}}}}}}",
+		"{event-log: {logs: {s: {service: /x, capacity: 0, full: stop, entries: {}}}}}",
+		"{event-service: {subscriptions: 2, streams: 1, timeout: 5s}}", "{event-service: {timeout: 6m}}",
+		"{machine-acts: {acts: [{path: '{system}/Actions/Oem/V.Reset', pointer: /ResetType, value: C, act: ac-cycle}]}}",
+		"{machine-acts: {acts: [{path: '{system}', pointer: /Oem/V/M, value: C, act: off}, " +
+			"{path: '{system}', pointer: /Oem/V/M, value: C, act: on}]}}",
+		"{machine-acts: {acts: [{path: x, pointer: '/A@Redfish.X', value: '', act: reseat}]}}", "{machine-acts: {acts: []}}",
+		"{machine-acts: {acts: [{path: '{system}', pointer: /P, value: C, act: off, method: POST}, " +
+			"{path: '{system}', pointer: /P, value: C, act: on, method: PATCH}, {path: x, pointer: /P, value: C, act: on, " +
+			"method: GET}]}}"} {
 		f.Add(seed)
+	}
+	for _, c := range ladderCases {
+		f.Add(c.caps)
 	}
 	f.Fuzz(func(t *testing.T, caps string) {
 		fsys := tree(map[string]string{bmcSet: bmcWith(caps)})
 		p, err := platform.Load(fsys, b1)
 		if err != nil {
 			said, named := strings.CutPrefix(err.Error(), "platform: "+bmcSet+" ")
-			if !errors.Is(err, platform.ErrMalformed) && !errors.Is(err, platform.ErrTooLarge) || !named ||
+			if !errors.Is(err, platform.ErrMalformed) && !errors.Is(err, platform.ErrTooLarge) &&
+				!errors.Is(err, platform.ErrReference) || !named ||
 				!words.MatchString(said) {
 				t.Fatalf("refused as %v, want the file named and fixed words", err)
 			}
@@ -100,6 +123,26 @@ func FuzzCapabilities(f *testing.F) {
 					w.Connections != nil && (*w.Connections < 1 || *w.Connections > 65536) ||
 					w.Requests != nil && (*w.Requests < 1 || *w.Requests > 65536 || *w.Within <= 0 || *w.Within > time.Hour) {
 					t.Fatalf("loaded the surface trigger %+v", tr)
+				}
+			}
+		}
+		if l := c.Ladder; l != nil {
+			steps, names := l.Steps()
+			if len(steps) == 0 || l.Scope != "" && !slices.Contains(platform.LoadScopes, l.Scope) || len(l.Clears) > 3 ||
+				slices.ContainsFunc(l.Clears, func(w string) bool { return !slices.Contains(platform.LoadClears, w) }) {
+				t.Fatalf("loaded the ladder %+v", l)
+			}
+			if l.Silent != nil && l.Last != nil && l.Last.When.Connections == nil {
+				t.Fatalf("loaded a last step past silent that counts requests %+v", l.Last.When)
+			}
+			for i, st := range steps {
+				last := names[i] == "last"
+				if st.When == nil || st.Delay < 0 || st.Delay > time.Hour || (names[i] == "slow") != (st.Delay > 0) ||
+					st.For != nil && (last || *st.For <= 0 || *st.For > 24*time.Hour) ||
+					st.Status != 0 && (names[i] != "refusing" || st.Status != 503 && st.Status != 429) ||
+					(st.Status == 429) != (st.RetryAfter > 0) || st.RetryAfter%time.Second != 0 || st.RetryAfter > 24*time.Hour ||
+					last != (st.Recovers != nil) || last && !(*st.Recovers >= 0 && *st.Recovers <= 1) {
+					t.Fatalf("loaded the %s step %+v", names[i], st)
 				}
 			}
 		}

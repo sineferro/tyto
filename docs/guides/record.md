@@ -50,6 +50,10 @@ The trace goes to `--out`, a new directory, or by default to `captures/raw/<labe
 git work tree you run in, or under the working directory outside one. Inside a git work tree the output must be
 git-ignored, or the run is refused. It holds `trace.jsonl`, `bodies/` and the `UNSANITIZED` marker.
 
+The relay serves at most 128 client connections at once, and closes one past them before its handshake. Its trace is
+held to the size every tool that reads a trace whole can take ([bounds.md](../bounds.md#record-and-traces)): past it the
+run says so once in its log, and keeps no more lines, though it goes on relaying.
+
 The relay counts refused logins and stops forwarding credentials after a fixed number (exit 11). Exit 10 means a
 record was lost, so the trace is incomplete, and 13 that the drain cut a request in flight; the rest are in
 [exit-codes.md](../reference/exit-codes.md).

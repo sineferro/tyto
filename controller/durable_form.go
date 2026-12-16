@@ -12,16 +12,19 @@ import (
 
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
 )
 
 // A controller's durable state is written as one JSON object:
 //
 //	{"store": [{"path", "pointer", "value"}], "reports": [{"id", "text", "validity", "at"}],
-//	 "lockdown": <bool>, "accounts": [<account>], "nextAccount": <int>, "moved": [<key>]}
+//	 "lockdown": <bool>, "accounts": [<account>], "nextAccount": <int>, "moved": [<key>],
+//	 "logs": [{"name", "captured", "next", "entries": [{"id", "entry", "at"}]}], "served": <PEM>}
 //
 // with each account {"id", "userName", "roleId", "configured", "enabled", "digest", "failures", "failed",
 // "lockedUntil"}, its digest in hex. It is read within bounds, each member there once and no other. "moved" is written
-// only where a quantity moved, so the state of a controller that holds no place apart reads as it always has.
+// only where a quantity moved, "logs" only where the controller grows one, and "served" only where it presents a
+// certificate of its own, so the state of a controller that holds none of them reads as it always has.
 type durableForm struct {
 	Store       []keptForm    `json:"store"`
 	Reports     []heldForm    `json:"reports"`
@@ -29,6 +32,21 @@ type durableForm struct {
 	Accounts    []accountForm `json:"accounts"`
 	NextAccount int           `json:"nextAccount"`
 	Moved       []machine.Key `json:"moved,omitempty"`
+	Logs        []logForm     `json:"logs,omitempty"`
+	Served      string        `json:"served,omitempty"`
+}
+
+type logForm struct {
+	Name     string      `json:"name"`
+	Captured int         `json:"captured"`
+	Next     int         `json:"next"`
+	Entries  []entryForm `json:"entries"`
+}
+
+type entryForm struct {
+	ID    int       `json:"id"`
+	Entry string    `json:"entry"`
+	At    time.Time `json:"at"`
 }
 
 type keptForm struct {
@@ -68,7 +86,7 @@ const (
 // Encode is d in the form a snapshot keeps it.
 func (d Durable) Encode() ([]byte, error) {
 	f := durableForm{Store: []keptForm{}, Reports: []heldForm{}, Lockdown: d.Lockdown, Accounts: []accountForm{},
-		NextAccount: d.NextAccount, Moved: d.Moved}
+		NextAccount: d.NextAccount, Moved: d.Moved, Served: string(d.Served)}
 	for _, k := range d.Store {
 		f.Store = append(f.Store, keptForm{Path: k.Path, Pointer: k.Pointer, Value: jsontext.Value(k.Value)})
 	}
@@ -80,12 +98,19 @@ func (d Durable) Encode() ([]byte, error) {
 			Configured: a.Configured, Enabled: a.Enabled, Digest: hex.EncodeToString(a.Digest), Failures: a.Failures,
 			Failed: a.Failed, LockedUntil: a.LockedUntil})
 	}
+	for _, l := range d.Logs {
+		lf := logForm{Name: l.Name, Captured: l.Captured, Next: l.Next, Entries: []entryForm{}}
+		for _, e := range l.Entries {
+			lf.Entries = append(lf.Entries, entryForm(e))
+		}
+		f.Logs = append(f.Logs, lf)
+	}
 	return jsonv2.Marshal(f)
 }
 
-// ReadDurable reads the next value of w as a controller's durable state, with at most store values in its store and
-// reports report entries. Whatever it refuses is jsonwalk's refusal.
-func ReadDurable(w *jsonwalk.Walk, store, reports int) (Durable, error) {
+// ReadDurable reads the next value of w as a controller's durable state, with at most store values in its store,
+// reports report entries and logs entries in its logs together. Whatever it refuses is jsonwalk's refusal.
+func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 	var d Durable
 	err := w.ObjectWith(map[string]func() error{
 		"store": func() error {
@@ -139,8 +164,48 @@ func ReadDurable(w *jsonwalk.Walk, store, reports int) (Durable, error) {
 				return err
 			})
 		},
+		"logs": func() error {
+			return w.Elements(platform.MaxLogs, func() error {
+				l, err := readLog(w, &logs)
+				d.Logs = append(d.Logs, l)
+				return err
+			})
+		},
+		"served": func() error {
+			// The pair is kept as PEM, each newline quoting as two bytes: the key's lines are full, a newline in 65 bytes,
+			// and the chain, real certificates only, is held to a stored value's bound, so the newlines add under
+			// MaxServed/32 and this bound leaves as much again to spare.
+			s, err := w.Text(MaxServed + MaxServed/16)
+			d.Served = []byte(s)
+			return err
+		},
 	})
 	return d, err
+}
+
+// readLog reads one log, its entries taken from the bound left, which it lessens by them.
+func readLog(w *jsonwalk.Walk, left *int) (LogKept, error) {
+	var l LogKept
+	err := w.Object(map[string]func() error{
+		"name":     func() (err error) { l.Name, err = w.Text(maxField); return err },
+		"captured": func() (err error) { l.Captured, err = w.Int(maxNumber); return err },
+		"next":     func() (err error) { l.Next, err = w.Int(maxNumber); return err },
+		"entries": func() error {
+			err := w.Elements(*left, func() error {
+				var e Appended
+				err := w.Object(map[string]func() error{
+					"id":    func() (err error) { e.ID, err = w.Int(maxNumber); return err },
+					"entry": func() (err error) { e.Entry, err = w.Text(maxField); return err },
+					"at":    func() (err error) { e.At, err = instant(w); return err },
+				})
+				l.Entries = append(l.Entries, e)
+				return err
+			})
+			*left -= len(l.Entries)
+			return err
+		},
+	})
+	return l, err
 }
 
 func readAccount(w *jsonwalk.Walk) (Created, error) {

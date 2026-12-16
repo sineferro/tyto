@@ -152,7 +152,8 @@ func (s *source) Query(path, query string) (controller.Resource, bool) {
 func (s *source) resource(r importer.Resource) controller.Resource { return s.t.resource(r) }
 
 func (t *Tree) resource(r importer.Resource) controller.Resource {
-	return controller.Resource{Status: r.Status, Header: generate.Headers(r.Headers), Body: r.Body, Defect: r.Defect != ""}
+	return controller.Resource{Status: r.Status, Header: generate.Headers(r.Headers), Body: r.Body, Coding: r.Coding,
+		Defect: r.Defect != ""}
 }
 
 // Example is the first 404 of form f this controller answered, among the probes and then the failures by path,
@@ -163,7 +164,8 @@ func (s *source) Example(f profile.Form) (controller.Resource, bool) {
 			f == profile.Page && bytes.Contains(r.Body, []byte(r.Path)) {
 			continue
 		}
-		return controller.Resource{Status: r.Status, Header: generate.General(generate.Headers(r.Headers)), Body: r.Body}, true
+		return controller.Resource{Status: r.Status, Header: generate.General(generate.Headers(r.Headers)), Body: r.Body,
+			Coding: r.Coding}, true
 	}
 	return controller.Resource{}, false
 }

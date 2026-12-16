@@ -105,7 +105,7 @@ const (
 	StopMaxLinks      Stop = "max-links"
 	StopMaxLog        Stop = "max-log" // requests.jsonl reached its line bound
 	StopUnreachable   Stop = "unreachable"
-	StopPin           Stop = "pin" // the certificate was not the one pinned
+	StopPin           Stop = "pin" // the leaf certificate was refused: not the one pinned, or not trusted
 	StopAuth          Stop = "auth"
 	StopPolicy        Stop = "policy"
 	StopUnhealthy     Stop = "unhealthy"      // health checks failed in a row

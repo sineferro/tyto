@@ -1,0 +1,163 @@
+# A machine whose controller reports the integrity of two parts: an accelerator it measures, whose root of trust holds
+# its device certificate, and a network card it does not. Every value is synthetic.
+apiVersion: tyto/v1
+kind: Machine
+family: plain
+platformId: integrity
+platform: integrity
+styles:
+  bmc:
+    etag: {digits: 16, quoted: true}
+    contentType: application/json
+    headers:
+      - [Content-Type, "${type}"]
+      - [Content-Length, "${length}"]
+      - [ETag, "${etag}"]
+      - [Allow, "${allow}"]
+      - [OData-Version, "4.0"]
+      - [Date, "${date}"]
+errors:
+  empty: {headers: [[Content-Length, "${length}"], [Date, "${date}"]]}
+answers:
+  missing: [{under: "", form: empty}]
+resources:
+  - path: /redfish/v1
+    style: bmc
+    allow: GET
+    build: ServiceRoot
+    version: v1_22_0
+    body:
+      Id: RootService
+      Name: Root Service
+      Systems: {"@odata.id": /redfish/v1/Systems}
+      Chassis: {"@odata.id": /redfish/v1/Chassis}
+      ComponentIntegrity: {"@odata.id": /redfish/v1/ComponentIntegrity}
+      Links: {Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish/v1/SessionService/Sessions
+    style: bmc
+    allow: GET, POST
+    collection: {type: SessionCollection, name: Sessions}
+  - path: /redfish/v1/Systems
+    style: bmc
+    allow: GET
+    collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/1]}
+  - path: /redfish/v1/Systems/1
+    style: bmc
+    allow: GET
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: System
+      PowerState: "On"
+      Processors: {"@odata.id": /redfish/v1/Systems/1/Processors}
+  - path: /redfish/v1/Systems/1/Processors
+    style: bmc
+    allow: GET
+    collection: {type: ProcessorCollection, name: Processors, members: [/redfish/v1/Systems/1/Processors/Accel1]}
+  - path: /redfish/v1/Systems/1/Processors/Accel1
+    style: bmc
+    allow: GET
+    build: Processor
+    version: v1_20_0
+    body: {Name: Accelerator, ProcessorType: Accelerator, SerialNumber: SYN-ACC-0001,
+      Status: {State: Enabled, Health: OK}}
+  - path: /redfish/v1/Chassis
+    style: bmc
+    allow: GET
+    collection: {type: ChassisCollection, name: Chassis, members: [/redfish/v1/Chassis/1]}
+  - path: /redfish/v1/Chassis/1
+    style: bmc
+    allow: GET
+    build: Chassis
+    version: v1_29_0
+    body:
+      Name: Chassis
+      TrustedComponents: {"@odata.id": /redfish/v1/Chassis/1/TrustedComponents}
+  - path: /redfish/v1/Chassis/1/TrustedComponents
+    style: bmc
+    allow: GET
+    collection: {type: TrustedComponentCollection, name: Trusted Components,
+      members: [/redfish/v1/Chassis/1/TrustedComponents/RoT1]}
+  - path: /redfish/v1/Chassis/1/TrustedComponents/RoT1
+    style: bmc
+    allow: GET
+    build: TrustedComponent
+    version: v1_3_0
+    body:
+      Name: Accelerator Root of Trust
+      TrustedComponentType: Discrete
+      Status: {State: Enabled, Health: OK}
+      Certificates: {"@odata.id": /redfish/v1/Chassis/1/TrustedComponents/RoT1/Certificates}
+  - path: /redfish/v1/Chassis/1/TrustedComponents/RoT1/Certificates
+    style: bmc
+    allow: GET
+    collection: {type: CertificateCollection, name: Certificates,
+      members: [/redfish/v1/Chassis/1/TrustedComponents/RoT1/Certificates/Device]}
+  - path: /redfish/v1/Chassis/1/TrustedComponents/RoT1/Certificates/Device
+    style: bmc
+    allow: GET
+    build: Certificate
+    version: v1_11_0
+    body:
+      Name: Device Certificate
+      CertificateType: PEM
+      CertificateUsageTypes: [Device]
+      SPDM: {SlotId: 0}
+      CertificateString: "-----BEGIN CERTIFICATE-----\nU1lOVEhFVElDIERFVklDRSBDRVJUSUZJQ0FURQ==\n-----END CERTIFICATE-----\n"
+  - path: /redfish/v1/ComponentIntegrity
+    style: bmc
+    allow: GET
+    collection: {type: ComponentIntegrityCollection, name: Component Integrity,
+      members: [/redfish/v1/ComponentIntegrity/Accel1, /redfish/v1/ComponentIntegrity/Nic1]}
+  - path: /redfish/v1/ComponentIntegrity/Accel1
+    style: bmc
+    allow: GET
+    build: ComponentIntegrity
+    version: v1_3_0
+    body:
+      Name: Accelerator Integrity
+      Status: {State: Enabled, Health: OK}
+      ComponentIntegrityType: SPDM
+      ComponentIntegrityTypeVersion: 1.2.0
+      ComponentIntegrityEnabled: true
+      TargetComponentURI: /redfish/v1/Systems/1/Processors/Accel1
+      SPDM:
+        MeasurementSet:
+          MeasurementSpecification: DMTF
+          MeasurementSummary: 6KuULzyVWvSgwtnEZeH2uLD0uPDdbfgOTvGSoNxik086DauWx83flsKTu8gDSv6X
+          MeasurementSummaryHashAlgorithm: TPM_ALG_SHA_384
+          MeasurementSummaryType: All
+          Measurements:
+            - {MeasurementIndex: 1, MeasurementType: MutableFirmware, PartofSummaryHash: true,
+              MeasurementHashAlgorithm: TPM_ALG_SHA_384,
+              Measurement: dWYcmCirjk6bM2VBHTbwSaPel+Au7UPh6ud+hmJM9fdD/brHD1QzTaJZss9DFKHp}
+            - {MeasurementIndex: 2, MeasurementType: FirmwareConfiguration, PartofSummaryHash: true,
+              MeasurementHashAlgorithm: TPM_ALG_SHA_384,
+              Measurement: 514QtjiNjBAwml82V56On6bPz4sposTjVbl/PLLLCqHPEqehStN9nZ/PgRjCA3tl}
+        IdentityAuthentication:
+          ResponderAuthentication:
+            ComponentCertificate: {"@odata.id": /redfish/v1/Chassis/1/TrustedComponents/RoT1/Certificates/Device}
+      Actions:
+        "#ComponentIntegrity.SPDMGetSignedMeasurements":
+          target: /redfish/v1/ComponentIntegrity/Accel1/Actions/ComponentIntegrity.SPDMGetSignedMeasurements
+  - path: /redfish/v1/ComponentIntegrity/Nic1
+    style: bmc
+    allow: GET
+    build: ComponentIntegrity
+    version: v1_3_0
+    body:
+      Name: Network Card Integrity
+      Status: {State: Enabled, Health: OK}
+      ComponentIntegrityType: SPDM
+      ComponentIntegrityTypeVersion: 1.2.0
+      ComponentIntegrityEnabled: true
+      SPDM:
+        MeasurementSet:
+          MeasurementSpecification: DMTF
+          MeasurementSummary: kQ7z6osqcXhm7s/9FTWWK01+s9a22J9YQCcUiPEFYy5z7M+c9FkCcp2sfMVpQcGl
+          MeasurementSummaryHashAlgorithm: TPM_ALG_SHA_384
+          MeasurementSummaryType: All
+          Measurements:
+            - {MeasurementIndex: 1, MeasurementType: MutableFirmware, PartofSummaryHash: true,
+              MeasurementHashAlgorithm: TPM_ALG_SHA_384,
+              Measurement: xyTuM5a98HsPPj+u3qCj9HJuKOL62KvRy6LquHgsKbex/lQRmpPMEnoNxKm/zsaH}

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -16,7 +17,10 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/ingest/answerer"
+	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -255,4 +259,51 @@ func TestAlwaysRelayShutForm(t *testing.T) {
 	armed.Store(true)
 	shut("the request it panics in")
 	shut("down after the panic")
+}
+
+// A relayed controller composed again after its panic draws its seeded tags under a seed of its own: the body a reset
+// serves is tagged once, the same for the same seed, and the one its revival serves another way.
+func TestRevivedTagSeed(t *testing.T) {
+	m := machines.Named(t, "relay")
+	id, path := m.RelayID(t), m.Path("PortMetrics", 0)
+	var armed atomic.Bool
+	faulting(t, func(_ int, unit string) {
+		if unit == id && armed.CompareAndSwap(true, false) {
+			panic("the relayed controller, mid-request")
+		}
+	})
+	booted := func(crash bool) (string, []byte) {
+		cfg := modelledCfg(t, m, m.Bundles(t)[0])
+		cfg.Profiles = profiledAs(cfg.Profiles, m.Machine.Family, func(p *profile.Profile) {
+			p.Relays = maps.Clone(p.Relays)
+			r := p.Relays[id]
+			r.Bodies.ETag = manual(profile.ETag{Digits: 12, Seeded: true})
+			p.Relays[id] = r
+		})
+		cfg.Seed = []byte("seed-a")
+		r := modelServed(t, cfg)
+		if crash {
+			armed.Store(true)
+			if got := r.fetch(t, "GET", path); got.Status != 503 || armed.Load() {
+				t.Fatalf("the request the relayed controller was to panic in = %d", got.Status)
+			}
+		}
+		if code, body := adminSend(t, r.n, "POST", "/admin/v1/controller/reset", `{"controller":"`+id+`"}`); code != 204 {
+			t.Fatalf("reset of %s = %d %s", id, code, body)
+		}
+		r.clk.Advance(bootOf(t, m, answerer.ID(id)))
+		got := r.fetch(t, "GET", path)
+		return strings.Join(wire.Values(got.Headers, "ETag"), ","), got.Body
+	}
+	reset, body := booted(false)
+	again, _ := booted(false)
+	revived, revivedBody := booted(true)
+	if !bytes.Equal(body, revivedBody) {
+		t.Fatalf("the reset and the revived controller serve %s and %s, want one body to tell their tags apart", body,
+			revivedBody)
+	}
+	if reset == "" || reset != again || revived == reset {
+		t.Errorf("tags after a reset %q, then %q; after a revival %q; want one tag per seed, and another revived", reset,
+			again, revived)
+	}
 }

@@ -55,7 +55,7 @@ func hookedInputs(t *testing.T) {
 		if tries == 0 || slices.Contains(held, false) {
 			t.Errorf("the input was free to a capture run during the run: %d points, held %v", tries, held)
 		}
-		f, err := atrest.Lock(in, true)
+		f, err := atrest.Lock(clock.Real(), in, true)
 		if err != nil {
 			t.Errorf("the input is still held after the run: %v", err)
 		} else {

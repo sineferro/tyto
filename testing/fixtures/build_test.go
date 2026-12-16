@@ -28,6 +28,7 @@ import (
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/testing/fixtures"
 	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 type wantFailure struct {
@@ -876,17 +877,10 @@ func TestRefusedInputs(t *testing.T) {
 		}
 	})
 	t.Run("a build, built or refused, leaves no file open", func(t *testing.T) {
-		count := func() int {
-			entries, err := os.ReadDir("/proc/self/fd")
-			if err != nil {
-				t.Skip("no /proc/self/fd")
-			}
-			return len(entries)
-		}
 		marked := copyMockup(t, filepath.Join(tmp, "fd-marked"))
 		plantMarker(t, marked)
 		rawFrom(t, mockup, 1)
-		before := count()
+		before := testkit.OpenFiles(t)
 		for _, form := range forms {
 			if _, err := fixtures.Build(mockup, filepath.Join(t.TempDir(), "out"), form, 1, now, nil); err != nil {
 				t.Fatal(err)
@@ -895,8 +889,10 @@ func TestRefusedInputs(t *testing.T) {
 				t.Fatal("Build = nil, want a refusal")
 			}
 		}
-		if after := count(); after != before {
-			t.Fatalf("%d files open after building, %d before", after, before)
+		for fd, target := range testkit.OpenFiles(t) {
+			if before[fd] != target {
+				t.Errorf("%s is open after building, on descriptor %s", target, fd)
+			}
 		}
 	})
 	for name, c := range map[string]struct {

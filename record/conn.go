@@ -62,6 +62,7 @@ func (s *server) newConn(nc net.Conn, conf *tls.Config) *conn {
 	c := &conn{s: s, id: int(s.connID.Add(1)), nc: nc, tc: tls.Server(nc, conf)}
 	c.ctx, c.cancel = context.WithCancelCause(context.Background())
 	c.in = newAhead(c.tc, func() { c.cancel(errGone) })
+	takingOn()
 	c.br = bufio.NewReader(c.in)
 	return c
 }

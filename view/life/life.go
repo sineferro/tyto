@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // Package life is the life of one surface of a controller: the process that serves a protocol, which may be up, stuck,
-// crashed, restarting or stale, apart from its controller and from every other surface. It knows no protocol. It holds
-// the state, the timers that end it, the load triggers that cause it and the copy a stale surface answers from, and it
-// leaves what each state looks like to the listener that consults it.
+// crashed, restarting or stale, apart from its controller and from every other surface, and the load ladder that an up
+// surface climbs, slow, refusing and silent, to a last state. It knows no protocol. It holds the state, the timers that
+// end it, the load triggers and the ladder that cause it and the copy a stale surface answers from, and it leaves what
+// each state looks like to the listener that consults it.
 //
 // A state is a function of the node clock: each state is fixed when it is set, with the instants it ends and where it
 // goes next, and every method first moves to the state the clock says. The timers it arms on the clock only signal that
@@ -11,6 +12,7 @@
 package life
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"time"
@@ -29,13 +31,32 @@ const (
 	Crashed    State = "crashed"
 	Restarting State = "restarting"
 	Stale      State = "stale"
+	// The steps of the load ladder below its last state, which an up surface climbs.
+	Slow     State = "slow"
+	Refusing State = "refusing"
+	Silent   State = "silent"
 )
 
 // What began a state.
 const (
 	ByAct     = "act"
 	ByTrigger = "trigger"
+	ByLoad    = "load"
 )
+
+// Recovered is the reboot of a controller that recovered from its load by itself, which ends every state the load
+// reached; Rebooted takes it with the clearing acts a ladder names.
+const Recovered = "recovered"
+
+// Ladder is the load ladder a surface climbs: the ladder, the seed its last state draws from, and what restarts the
+// controller that recovers by itself. A draw that recovers puts the surface in restarting, by load and with no end, and
+// asks Recover for the reboot that ends it, as any reboot does. Recover is called with the surface locked, so it must
+// neither block nor call the surface.
+type Ladder struct {
+	Of      *platform.Ladder
+	Seed    []byte
+	Recover func()
+}
 
 // Cause is what began a chain of states: an act, or the trigger at index Trigger of the surface's list. A restart that
 // follows a state keeps its cause.
@@ -47,13 +68,14 @@ type Cause struct {
 // Status is a surface's state at the instant it is read. Until is when the state ends of itself, and zero where only an
 // act or a reset will end it; Cause is zero while the surface is up. Restarts counts the times the surface entered
 // crashed or restarting, each state of a chain the clock passed through included, so that what a process held when it
-// read one count is gone where it reads another.
+// read one count is gone where it reads another. Step is the ladder's step a slow, refusing or silent surface is on.
 type Status struct {
 	State    State
 	Since    time.Time
 	Until    time.Time
 	Cause    Cause
 	Restarts int
+	Step     *platform.LadderStep
 }
 
 // ErrSet is a state set that is none of the states, or an end that ends nothing or is out of bounds.
@@ -80,16 +102,21 @@ type Surface struct {
 	copy     any
 	restarts int
 	changed  chan struct{}
+	load     *ladder // nil where the surface climbs none
 }
 
 // New is a surface that is up, with the restart time and triggers of cfg, which platform has checked, on clk. freeze takes
 // the copy a stale surface answers from, at the instant it goes stale, and may be nil; it runs with the surface locked, so
 // it must not call the surface, nor take a lock that a caller of Set, Request or Connected may hold. Its config is one
-// platform has checked: a restart over zero.
-func New(clk clock.Clock, cfg platform.Surface, freeze func() any) *Surface {
-	return &Surface{clk: clk, restart: cfg.Restart, triggers: cfg.Triggers, freeze: freeze,
+// platform has checked. ld, where not nil, is the load ladder it climbs.
+func New(clk clock.Clock, cfg platform.Surface, freeze func() any, ld *Ladder) *Surface {
+	s := &Surface{clk: clk, restart: cfg.Restart, triggers: cfg.Triggers, freeze: freeze,
 		chain: []phase{{at: clk.Now(), state: Up}}, windows: make([]window, len(cfg.Triggers)),
 		changed: make(chan struct{})}
+	if ld != nil {
+		s.load = newLadder(*ld)
+	}
+	return s
 }
 
 // Status is the surface's state now.
@@ -107,8 +134,27 @@ func (s *Surface) status() Status {
 	}
 	if st.State != Up {
 		st.Cause = s.cause
+		return st
+	}
+	if l := s.load; l != nil && l.level > 0 {
+		st.State, st.Since, st.Cause, st.Step = l.names[l.level-1], l.rungs[0].at, Cause{By: ByLoad}, l.steps[l.level-1]
+		if len(l.rungs) > 1 {
+			st.Until = l.rungs[1].at
+		}
 	}
 	return st
+}
+
+// Wait waits d on the surface's clock, as a slow surface delays what it answers, and reports false where ctx ended first.
+func (s *Surface) Wait(ctx context.Context, d time.Duration) bool {
+	t := s.clk.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C():
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // Changed is closed when the state is next set, caused, ended by the clock or reset, whatever it was set from. A waiter
@@ -143,29 +189,43 @@ func (s *Surface) Set(state State, end time.Duration) error {
 	defer s.mu.Unlock()
 	now := s.clk.Now()
 	s.settle(now)
+	s.unload()
 	s.begin(now, state, end, Cause{By: ByAct})
 	return nil
 }
 
-// Reset ends any state at once and counts the triggers afresh, as the controller's own reset does.
-func (s *Surface) Reset() {
+// Reset ends any state at once and counts the triggers and the load afresh, as a controller that boots anew does.
+func (s *Surface) Reset() { s.Rebooted(Recovered) }
+
+// Rebooted ends the states the controller's reboot by act ends, and counts the triggers afresh: every state an act or a
+// trigger set, and those the load reached where its ladder names act among its clearing acts, or act is Recovered. A
+// reset of the controller also ends a stuck last state scoped to the surface, which other surfaces leave to take it.
+func (s *Surface) Rebooted(act string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.clk.Now()
 	s.settle(now)
-	s.begin(now, Up, 0, Cause{})
+	clears := s.load == nil || act == Recovered || s.load.of.Clearing(act)
+	stuck := s.chain[0].state == Stuck && s.cause.By == ByLoad
+	if !stuck || clears || act == platform.ClearController && s.load.of.Scope != platform.ScopeController {
+		s.begin(now, Up, 0, Cause{})
+	}
+	if clears {
+		s.unload()
+	}
 	clear(s.windows)
 }
 
-// Request counts a request the surface met, and is the state it meets: a request that fires a trigger meets the state
-// the trigger sets. Only an up surface counts.
-func (s *Surface) Request() State {
+// Request counts a request read by the process that had counted restarts, and is the status it meets: a request that
+// fires a trigger meets the state the trigger sets. Only an up surface counts, and only a request of the process up now:
+// one whose process has died since was never read by this one, however soon the surface came up again.
+func (s *Surface) Request(restarts int) Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.clk.Now()
 	s.settle(now)
-	if s.chain[0].state != Up {
-		return s.chain[0].state
+	if s.chain[0].state != Up || s.restarts != restarts {
+		return s.status()
 	}
 	for i, t := range s.triggers {
 		if w := t.When; w.Requests != nil && s.windows[i].hit(now, *w.Requests, *w.Within) {
@@ -173,26 +233,61 @@ func (s *Surface) Request() State {
 			break
 		}
 	}
-	return s.chain[0].state
+	return s.status()
 }
 
-// Connected counts a connection the surface accepted, with open connections now open counting it, and is the state it
-// meets. Only an up surface counts.
+// Connected counts a connection the surface accepted, with open the connections its process holds now, this one
+// included, and is the state it meets: a connection that fires a trigger meets the trigger's state, and climbs nothing.
+// Only an up surface counts.
 func (s *Surface) Connected(open int) State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.clk.Now()
 	s.settle(now)
+	if s.load != nil {
+		s.load.open = open
+	}
 	if s.chain[0].state != Up {
 		return s.chain[0].state
 	}
 	for i, t := range s.triggers {
 		if t.When.Connections != nil && open > *t.When.Connections {
 			s.fire(now, i)
-			break
+			return s.chain[0].state
 		}
 	}
-	return s.chain[0].state
+	s.climb(now)
+	return s.status().State
+}
+
+// Closed counts a connection the surface held ending, with open the connections its process still holds.
+func (s *Surface) Closed(open int) {
+	if s.load == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clk.Now()
+	s.settle(now)
+	s.load.open = open
+	s.reload(now)
+}
+
+// Answered counts a request the controller answered, or the surface refused in its place, where its ladder counts it:
+// one the controller served, or any where the ladder counts the unserved too. Only an up surface counts.
+func (s *Surface) Answered(served bool) {
+	if s.load == nil || !served && s.load.of.ServedOnly {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clk.Now()
+	s.settle(now)
+	if s.chain[0].state != Up {
+		return
+	}
+	s.load.count(now)
+	s.climb(now)
 }
 
 // fire puts the surface in the state of trigger i. The surface is locked and up.
@@ -216,6 +311,13 @@ func (s *Surface) settle(now time.Time) {
 	if s.chain[0].state != was {
 		s.entered(was)
 	}
+	if l := s.load; l != nil && len(l.rungs) > 1 && !l.rungs[1].at.After(now) {
+		for len(l.rungs) > 1 && !l.rungs[1].at.After(now) {
+			l.rungs = l.rungs[1:]
+		}
+		l.level = l.rungs[0].level
+		s.moved()
+	}
 }
 
 // begin replaces the current state with state, which lasts end, and arms the timers of its chain. The surface is
@@ -228,9 +330,13 @@ func (s *Surface) begin(now time.Time, state State, end time.Duration, cause Cau
 		t.Stop()
 	}
 	s.timers = s.timers[:0]
+	if state != Up {
+		s.unload()
+	}
 	was := s.chain[0].state
 	chain := []phase{{now, state}}
 	switch {
+	case state == Restarting && cause.By == ByLoad: // the reboot the draw asked for ends it
 	case state == Restarting:
 		chain = append(chain, phase{now.Add(s.restart), Up})
 	case end > 0 && state == Stale:
@@ -262,15 +368,23 @@ func (s *Surface) entered(was State) {
 	if was == Up {
 		clear(s.windows)
 	}
+	s.moved()
+}
+
+// moved wakes the waiters on a change. The surface is locked.
+func (s *Surface) moved() {
 	close(s.changed)
 	s.changed = make(chan struct{})
 }
 
-// count raises the restarts where the surface has just entered a state its process does not survive. The surface is
-// locked.
+// count raises the restarts where the surface has just entered a state its process does not survive, whose connections
+// go with it. The surface is locked.
 func (s *Surface) count() {
 	if st := s.chain[0].state; st == Crashed || st == Restarting {
 		s.restarts++
+		if s.load != nil {
+			s.load.open = 0
+		}
 	}
 }
 
@@ -282,6 +396,10 @@ func (s *Surface) Stop() {
 		t.Stop()
 	}
 	s.timers = nil
+	if s.load != nil {
+		s.load.stop()
+		s.load.stopped = true
+	}
 }
 
 // wake is what a timer runs when a state of the chain is due.

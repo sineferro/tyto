@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package controller
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
+)
+
+// history is a machine whose events are fixed, and which may have dropped those before them.
+type history struct {
+	machine.Machine
+	batches []machine.Batch
+	whole   bool
+	at      uint64
+}
+
+func (h *history) Events(uint64) ([]machine.Batch, <-chan struct{}, bool) {
+	return h.batches, nil, h.whole
+}
+func (h *history) View() machine.Instant { return seqAt(h.at) }
+
+type seqAt uint64
+
+func (s seqAt) Now() time.Time                          { return time.Time{} }
+func (s seqAt) Seq() uint64                             { return uint64(s) }
+func (s seqAt) Value(machine.Key) (machine.Value, bool) { return machine.Value{}, false }
+
+// A log takes each machine event once, from those after the last it took; where the machine has dropped some of those,
+// it takes none of what is left and goes on from the machine's present.
+func TestSyncTakesEachEventOnce(t *testing.T) {
+	out := func(seq uint64) machine.Event {
+		return machine.Event{Seq: seq, Change: machine.Change{Key: "f:p.absent"}}
+	}
+	model := platform.LogModel{Capacity: 8, Full: "wrap", Entries: map[string]platform.LogEntry{
+		"out": {On: []platform.LogTrigger{{Key: "f:p.absent"}}}}}
+	for _, c := range []struct {
+		name          string
+		whole         bool
+		seq           uint64
+		events        []machine.Event
+		want, wantSeq uint64
+	}{
+		{"events after the last taken are taken", true, 1, []machine.Event{out(2), out(3)}, 2, 3},
+		{"an event taken before is not taken again", true, 2, []machine.Event{out(2), out(3)}, 1, 3},
+		{"a history the machine dropped part of is skipped to the present", false, 1, []machine.Event{out(5)}, 0, 9},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := &grown{EventLog: EventLog{Name: "sel", Model: model}, next: 1}
+			b := &logbook{m: &history{batches: []machine.Batch{{Events: c.events}}, whole: c.whole, at: 9},
+				clk: clock.NewDriven(time.Unix(0, 0)), seq: c.seq, logs: []*grown{g}}
+			b.sync()
+			if uint64(len(g.added)) != c.want || b.seq != c.wantSeq {
+				t.Errorf("took %d entries and is at %d, want %d at %d", len(g.added), b.seq, c.want, c.wantSeq)
+			}
+		})
+	}
+}
+
+// A hold puts off what the logs take until its release: what the machine did before it is the controller's, and what it
+// does meanwhile is taken on release, unless the release boots the controller, which lost its power with those events.
+func TestHoldPutsOffTheLogs(t *testing.T) {
+	at := time.Unix(0, 0)
+	out := machine.Batch{At: at, Events: []machine.Event{{Seq: 1, Change: machine.Change{Key: "f:p.absent"}}}}
+	model := platform.LogModel{Capacity: 8, Full: "wrap", Entries: map[string]platform.LogEntry{
+		"out": {On: []platform.LogTrigger{{Key: "f:p.absent"}}}}}
+	for _, c := range []struct {
+		name           string
+		before, during []machine.Batch
+		reboot         bool
+		want           int
+	}{
+		{"what happens while held is taken on release", nil, []machine.Batch{out}, false, 1},
+		{"what happened before a hold is kept through a reboot", []machine.Batch{out}, nil, true, 1},
+		{"what happens while held is lost to a reboot", nil, []machine.Batch{out}, true, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := &grown{EventLog: EventLog{Name: "sel", Model: model}, next: 1}
+			h := &history{batches: c.before, whole: true}
+			b := &logbook{m: h, clk: clock.NewDriven(at), logs: []*grown{g}}
+			b.hold()
+			h.batches = slices.Concat(c.before, c.during)
+			if c.reboot {
+				b.rebooted(at.Add(time.Minute))
+			}
+			b.release()
+			if len(g.added) != c.want {
+				t.Errorf("the log took %d entries, want %d", len(g.added), c.want)
+			}
+		})
+	}
+}
+
+// A restore takes a log's state only where it names each log once, of a count of captured entries, an id it appends next
+// and entries dated, each id above the one before and below the next.
+func TestCheckLogs(t *testing.T) {
+	at := time.Unix(1, 0)
+	ok := LogKept{Name: "sel", Captured: 0, Next: 3, Entries: []Appended{{ID: 1, At: at}, {ID: 2, At: at}}}
+	if err := (&logbook{}).check([]LogKept{ok}); err != nil {
+		t.Errorf("check of a well formed log = %v, want nil", err)
+	}
+	for name, ks := range map[string][]LogKept{
+		"a log named twice":         {ok, ok},
+		"a negative count captured": {{Name: "sel", Captured: -1, Next: 1}},
+		"no id next":                {{Name: "sel", Next: 0}},
+		"entries out of order":      {{Name: "sel", Next: 3, Entries: []Appended{{ID: 2, At: at}, {ID: 1, At: at}}}},
+		"an entry at the next id":   {{Name: "sel", Next: 2, Entries: []Appended{{ID: 2, At: at}}}},
+		"an entry of no date":       {{Name: "sel", Next: 2, Entries: []Appended{{ID: 1}}}},
+	} {
+		if err := (&logbook{}).check(ks); err == nil {
+			t.Errorf("check of %s = nil, want refused", name)
+		}
+	}
+}
+
+// running is a driven clock that reads a second later each time it is read.
+type running struct {
+	*clock.Driven
+	looks time.Duration
+}
+
+func (c *running) Now() time.Time {
+	c.looks++
+	return c.Driven.Now().Add((c.looks - 1) * time.Second)
+}
+
+// A controller comes up once its boot ends, whichever of its own looks at the clock the end falls between.
+func TestRebootEndsBetweenLooks(t *testing.T) {
+	at := time.Unix(0, 0)
+	for boot := range 6 {
+		clk := &running{Driven: clock.NewDriven(at)}
+		b := &logbook{m: &history{whole: true}, clk: clk}
+		b.rebooted(at.Add(time.Duration(boot) * time.Second))
+		clk.Advance(time.Minute)
+		if b.booting {
+			t.Errorf("a boot of %d s never ended", boot)
+		}
+	}
+}

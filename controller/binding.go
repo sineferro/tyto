@@ -115,12 +115,21 @@ func (s *Sim) tagged(path string, res Resource, was, body []byte) Resource {
 			break
 		}
 	}
-	fresh := s.binding.ETag(path).Tag(tag, was, body)
+	rule := s.binding.ETag(path)
+	fresh := rule.Tag(s.tagKey(), path, tag, was, body)
 	res.Header = slices.Clone(res.Header)
 	switch {
+	case at < 0 && rule.InBody != 0:
+		res.Body = withoutTag(body)
 	case at < 0:
 	case fresh == "":
 		res.Header = slices.Delete(res.Header, at, at+1)
+		if rule.InBody != 0 {
+			res.Body = withoutTag(body)
+		}
+	case rule.InBody != 0:
+		res.Header[at] = wire.Header{Name: res.Header[at].Name, Value: fresh}
+		res.Body = repeated(body, fresh)
 	default:
 		res.Header[at] = wire.Header{Name: res.Header[at].Name, Value: fresh}
 		res.Body = retagged(body, tag, fresh)
@@ -703,6 +712,35 @@ func unlisted(body []byte, listed []Bound, elsewhere int) []byte {
 // under says whether pointer is at or below the pointer at.
 func under(pointer, at string) bool {
 	return pointer == at || strings.HasPrefix(pointer, at+"/") || at == ""
+}
+
+// repeated is body with the tag it repeats at its top level, in whatever form, fresh.
+func repeated(body []byte, fresh string) []byte {
+	ms, err := redfish.Members(body)
+	i := redfish.Index(ms, "@odata.etag")
+	if err != nil || i < 0 {
+		return body
+	}
+	quoted, err := jsontext.AppendQuote(nil, fresh)
+	if err != nil {
+		return body
+	}
+	return slices.Concat(body[:ms[i].Value.Start], quoted, body[ms[i].Value.End:])
+}
+
+// withoutTag is body without the tag it repeats at its top level.
+func withoutTag(body []byte) []byte {
+	ms, err := redfish.Members(body)
+	i := redfish.Index(ms, "@odata.etag")
+	switch {
+	case err != nil || i < 0:
+		return body
+	case i > 0:
+		return slices.Concat(body[:ms[i-1].Value.End], body[ms[i].Value.End:])
+	case len(ms) > 1:
+		return slices.Concat(body[:ms[0].Key.Start], body[ms[1].Key.Start:])
+	}
+	return slices.Concat(body[:ms[0].Key.Start], body[ms[0].Value.End:])
 }
 
 // retagged is body with the tag it repeats at its top level fresh, where it repeats the one it was captured with.

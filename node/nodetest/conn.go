@@ -179,13 +179,25 @@ func Parked(t *testing.T, done <-chan struct{}, frame string) bool {
 	return Waiting(t, done, "sync.(*Mutex).Lock", frame)
 }
 
-// Joined waits for wg, failing the test where it is not done within the failsafe.
-func Joined(t *testing.T, wg *sync.WaitGroup) {
+// joinFailsafe is how long Joined waits before it reports.
+var joinFailsafe = Failsafe
+
+// Joined waits for wg. Where it is not done within the failsafe it fails the test, and still waits for it before it
+// stops the test, so that no goroutine of it reports into a test that has ended; one that never ends is left to the
+// test timeout, which shows where it is.
+func Joined(t testing.TB, wg *sync.WaitGroup) {
 	t.Helper()
 	done := make(chan struct{})
 	go func() {
 		wg.Wait()
 		close(done)
 	}()
-	Within(t, done)
+	select {
+	case <-done:
+		return
+	case <-time.After(joinFailsafe):
+	}
+	t.Error("the goroutines were not done within the failsafe: the node hangs; waiting for them before the test stops")
+	<-done
+	t.FailNow()
 }

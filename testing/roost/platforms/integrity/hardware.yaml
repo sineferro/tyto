@@ -1,0 +1,25 @@
+# One computer with an accelerator and a network card, whose images the BMC flashes and an AC cycle realises. An
+# interrupted flash leaves the accelerator on its recovery image. Every value is synthetic.
+apiVersion: tyto/v1
+kind: Hardware
+sku: synth-integrity
+computers:
+  host: {}
+components:
+  accel1: {kind: accelerator, firmware: [fw]}
+  nic1: {kind: nic, firmware: [fw]}
+power:
+  sources: {feed-a: {external: true}}
+  graph: {feed-a: []}
+wiring:
+  bmc: {power: host, flash: [accel1, nic1], boot: 1s}
+firmwareRules:
+  accelerator.fw: {realisedBy: ac-cycle, interrupted: recovery, recovery: 0.1-recovery}
+  nic.fw: {realisedBy: ac-cycle}
+statechart:
+  host:
+    regions: [power, boot-progress]
+    parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, host-reset: propagate,
+      dc-cycle: propagate, ac-cycle: propagate}
+hosts:
+  host: {complete: OSRunning}

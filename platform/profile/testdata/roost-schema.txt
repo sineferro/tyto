@@ -22,7 +22,9 @@ type profile.Bodies
 
 type profile.ETag
   digits int omitempty
+  inBody profile.Repeat omitempty
   kept bool omitempty
+  seeded bool omitempty
   upper bool omitempty
   withoutDateTime bool omitempty
 
@@ -34,6 +36,7 @@ type profile.EntryForms
 type profile.Errors
   code profile.Value[string] omitempty
   envelope profile.Value[profile.Envelope] omitempty
+  heads map[profile.Form]profile.Value[[][]string] omitempty
   members map[string]profile.Value[profile.Form] omitempty
   messageId profile.Value[string] omitempty
   notAllowedMessageId profile.Value[string] omitempty
@@ -149,6 +152,10 @@ type profile.Token
   alphabet string omitempty
   length int omitempty
 
+type profile.Value[[][]string]
+  from profile.From
+  value [][]string
+
 type profile.Value[bool]
   from profile.From
   value bool
@@ -259,6 +266,7 @@ custom profile.From: capture emulated manual provisional
 custom profile.Listing: dropped kept unlisted
 custom profile.Match: message-id status
 custom profile.Number: as-captured int-string shortest
+custom profile.Repeat: header
 custom profile.Spelling: as-captured digits words
 custom profile.Support: ignored refused served
 custom profile.Surface: legacy listed report sensor-reading

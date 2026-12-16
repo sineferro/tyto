@@ -5,10 +5,13 @@ package https
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -29,7 +32,17 @@ type observed struct {
 	*life.Surface
 	requested chan life.State
 	connected chan life.State
+	opens     chan int // the connections each one taken or closed left open, as the listener told the surface
 	waits     chan struct{}
+	parked    atomic.Bool   // once set, a wait on a change blocks until the test ends, so that no sweep runs
+	park      chan struct{} // closed as the test ends
+}
+
+func count(ch chan int, open int) {
+	select {
+	case ch <- open:
+	default:
+	}
 }
 
 func tell(ch chan life.State, st life.State) life.State {
@@ -41,6 +54,9 @@ func tell(ch chan life.State, st life.State) life.State {
 }
 
 func (w *observed) Changed() <-chan struct{} {
+	if w.parked.Load() {
+		<-w.park
+	}
 	ch := w.Surface.Changed()
 	select {
 	case w.waits <- struct{}{}:
@@ -49,9 +65,20 @@ func (w *observed) Changed() <-chan struct{} {
 	return ch
 }
 
-func (w *observed) Request() life.State { return tell(w.requested, w.Surface.Request()) }
+func (w *observed) Request(restarts int) life.Status {
+	st := w.Surface.Request(restarts)
+	tell(w.requested, st.State)
+	return st
+}
 func (w *observed) Connected(open int) life.State {
-	return tell(w.connected, w.Surface.Connected(open))
+	st := w.Surface.Connected(open)
+	count(w.opens, open)
+	return tell(w.connected, st)
+}
+
+func (w *observed) Closed(open int) {
+	w.Surface.Closed(open)
+	count(w.opens, open)
 }
 
 // lent is a controller that answers each request with the same answer, and counts what it was lent: each answer's Done
@@ -94,13 +121,20 @@ type alive struct {
 // living serves a controller on a surface with the triggers, with the connection cap conns.
 func living(t *testing.T, conns int, triggers ...lifetest.Trigger) *alive {
 	t.Helper()
+	return livingOn(t, conns, func(clk *clock.Driven) *life.Surface { return lifetest.New(clk, lifeRestart, triggers...) })
+}
+
+// livingOn serves a controller on the surface made on the test's clock, with the connection cap conns.
+func livingOn(t *testing.T, conns int, made func(*clock.Driven) *life.Surface) *alive {
+	t.Helper()
 	clk := clock.NewDriven(epoch)
 	fs, err := NewFaults(clk, []byte("surface"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &observed{Surface: lifetest.New(clk, lifeRestart, triggers...),
-		requested: make(chan life.State, 64), connected: make(chan life.State, 64), waits: make(chan struct{}, 64)}
+	s := &observed{Surface: made(clk),
+		requested: make(chan life.State, 64), connected: make(chan life.State, 64), opens: make(chan int, 256),
+		waits: make(chan struct{}, 64), park: make(chan struct{})}
 	c := &lent{reachable: &reachable{answer: okAnswer, failure: failForm}, done: make(chan struct{}, 64)}
 	cert, err := Certificate(epoch)
 	if err != nil {
@@ -131,6 +165,7 @@ func living(t *testing.T, conns int, triggers ...lifetest.Trigger) *alive {
 			t.Errorf("Serve returned %v after its context ended, want nil", err)
 		}
 	})
+	t.Cleanup(func() { close(s.park) })
 	return &alive{addr: ln.Addr().String(), clk: clk, s: s, c: c, fs: fs, stop: stop}
 }
 
@@ -493,7 +528,165 @@ func TestSurfaceTriggers(t *testing.T) {
 				t.Errorf("the request that fired the trigger read %v once the surface was up, want 200", head)
 			}
 		})
+		t.Run("a connection whose process has died since is not counted open, before any sweep", func(t *testing.T) {
+			a := living(t, defaults.conns)
+			for range 2 {
+				_, br := a.open(t)
+				readAnswer(t, br)
+			}
+			a.s.parked.Store(true)
+			a.set(t, life.Crashed, 0)
+			a.set(t, life.Up, 0)
+			for len(a.s.opens) > 0 {
+				<-a.s.opens
+			}
+			c, br := a.open(t)
+			readAnswer(t, br)
+			if n := <-a.s.opens; n != 1 {
+				t.Errorf("a connection of the process up was told %d open, want itself alone", n)
+			}
+			c.Close()
+			select {
+			case n := <-a.s.opens:
+				if n != 0 {
+					t.Errorf("its close was told %d open, want none of the process up", n)
+				}
+			case <-time.After(failsafe):
+				t.Fatal("the close was never told")
+			}
+		})
+		t.Run("a request on a connection whose process has died since counts toward no trigger, before any sweep",
+			func(t *testing.T) {
+				a := living(t, defaults.conns, lifetest.Requests(1, time.Hour, "stuck"))
+				c, br := a.open(t)
+				readAnswer(t, br)
+				next(t, a.s.requested)
+				a.s.parked.Store(true)
+				a.set(t, life.Crashed, 0)
+				a.set(t, life.Up, 0)
+				send(t, c, get)
+				resetUnanswered(t, br, "a request on a connection of a process that died")
+				select {
+				case <-a.s.requested: // put to the surface before its connection was reset
+				default:
+				}
+				_, fresh := a.open(t)
+				if st := next(t, a.s.requested); st != life.Up {
+					t.Fatalf("the first request of the process up met %s, want up: the one of the process that died was counted",
+						st)
+				}
+				if head, _ := readAnswer(t, fresh); statusLine(head) != "HTTP/1.1 200 OK" {
+					t.Errorf("the first request of the process up read %v, want 200", head)
+				}
+			})
 	})
+}
+
+func TestSurfaceLoad(t *testing.T) {
+	t.Run("a request whose client leaves while a slow surface delays it is not answered", func(t *testing.T) {
+		a := livingOn(t, defaults.conns, func(clk *clock.Driven) *life.Surface {
+			return lifetest.Slowed(clk, lifeRestart, time.Second)
+		})
+		c, _ := a.open(t)
+		if err := a.clk.BlockUntil(1, failsafe); err != nil {
+			t.Fatal(err)
+		}
+		for len(a.s.opens) > 0 {
+			<-a.s.opens
+		}
+		c.Close()
+		select {
+		case <-a.s.opens:
+		case <-time.After(failsafe):
+			t.Fatal("the client's leaving was never told")
+		}
+		a.clk.Advance(time.Second)
+		if n := a.c.calls.Load(); n != 0 {
+			t.Errorf("the controller was asked %d times, want none for a client that left", n)
+		}
+	})
+	t.Run("a streamed request in a slow surface's wait", func(t *testing.T) {
+		body := strings.Repeat("0123456789abcdef", 3<<16)
+		t.Run("is read whole once the wait is over", func(t *testing.T) {
+			addr, clk, _, _, _, got := slowStreaming(t)
+			c := tlsDial(t, addr)
+			go func() { _, _ = c.Write([]byte(postHead(int64(len(body))) + body)) }()
+			if err := clk.BlockUntil(1, failsafe); err != nil {
+				t.Fatal(err)
+			}
+			clk.Advance(time.Second)
+			if head, b := readAnswer(t, bufio.NewReader(c)); statusLine(head) != "HTTP/1.1 200 OK" || b != "taken" {
+				t.Fatalf("answered %q %q, want 200 taken", head, b)
+			}
+			if want := fmt.Sprintf("%x", sha256.Sum256([]byte(body))); <-got != want {
+				t.Error("the controller hashed other bytes than the client sent")
+			}
+		})
+		for _, c := range []struct {
+			name string
+			end  func(c *tls.Conn, sf *life.Surface) error
+		}{
+			{"is let go when its client leaves", func(c *tls.Conn, _ *life.Surface) error { return c.Close() }},
+			{"is let go when its process dies", func(_ *tls.Conn, sf *life.Surface) error { return sf.Set(life.Crashed, 0) }},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				addr, clk, sf, s, opens, _ := slowStreaming(t)
+				conn := tlsDial(t, addr)
+				send(t, conn, postHead(int64(len(body)))+body[:1000])
+				if err := clk.BlockUntil(1, failsafe); err != nil {
+					t.Fatal(err)
+				}
+				for len(opens) > 0 {
+					<-opens
+				}
+				if err := c.end(conn, sf); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-opens:
+				case <-time.After(failsafe):
+					t.Fatal("the connection still holds its slot, its request waiting on the clock")
+				}
+				if n := len(s.requests()); n != 0 {
+					t.Errorf("the controller was asked %d times, want none", n)
+				}
+			})
+		}
+	})
+}
+
+// slowStreaming serves a streamer, hashing what it reads into got, on a surface slow by a second from its first
+// connection; opens tells what each connection taken or closed left open.
+func slowStreaming(t *testing.T) (addr string, clk *clock.Driven, sf *life.Surface, s *streamer, opens chan int,
+	got chan string) {
+	t.Helper()
+	clk = clock.NewDriven(epoch)
+	sf = lifetest.Slowed(clk, lifeRestart, time.Second)
+	w := &observed{Surface: sf, requested: make(chan life.State, 64), connected: make(chan life.State, 64),
+		opens: make(chan int, 64), waits: make(chan struct{}, 64), park: make(chan struct{})}
+	got = make(chan string, 4)
+	s = &streamer{limit: 4 << 20, read: hashing(got)}
+	cert, err := Certificate(epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln := listening(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, ln, cert, s, clk, limits{conns: 4, guard: time.Minute},
+			func() { t.Error("an answer panicked") }, WithSurface(w))
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(failsafe):
+			t.Error("the listener never ended")
+		}
+		close(w.park)
+	})
+	return ln.Addr().String(), clk, sf, s, w.opens, got
 }
 
 func TestSurfaceFaults(t *testing.T) {

@@ -3,6 +3,7 @@
 package author
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -40,6 +42,12 @@ const (
 	Level       = "level"        // a level of a relayed controller the capture shows that the set's entry does not tag
 	Unlinked    = "unlinked"     // a set whose capture entry names a machine, not a capture, which the gaps cannot follow
 	Untagged    = "untagged"     // a capture no set of the roost's platform trees names
+	Fingerprint = "fingerprint"  // answers the family's fingerprint names no controller of
+	ImageKey    = "image-key"    // an inventory member naming the BMC image, which the family's key does not read
+	Unkeyed     = "unkeyed"      // the BMC's image, or the level of a relay that answered, that the family's key cannot read
+	PageSize    = "page-size"    // a collection the capture shows in pages, whose type the family states no page size of
+	Defect      = "defect"       // answers at a path that strict JSON refuses, which the sets naming the capture do not declare
+	Refused     = "refused"      // a capture of the roost the aids cannot read, listed alone in a run over every capture
 )
 
 // Gap is one thing the capture shows that the roost does not say. File is where the roost would say it, and Pointer the place
@@ -53,14 +61,16 @@ type Gap struct {
 }
 
 // Gaps is what one capture shows that the roost does not say, in a fixed order. More counts the gaps left out past the bound
-// on a listing.
+// on a class. Refused, where the capture cannot be read, says why in the words of its refusal, which quote nothing of it.
 type Gaps struct {
 	Capture string `json:"capture"`
 	Gaps    []Gap  `json:"gaps"`
 	More    int    `json:"more,omitempty"`
+	Refused string `json:"refused,omitempty"`
 }
 
-// maxGaps is the most gaps one capture lists.
+// maxGaps is the most gaps one capture lists of a class, so that the many of one, such as the measures of a capture no
+// tree binds yet, leave room for the rest.
 var maxGaps = 4096
 
 // maxCaptures is the most captures a roost's gaps are listed for at once.
@@ -70,8 +80,30 @@ var maxCaptures = 64
 var ErrSets = errors.New("author: the roost's controller sets cannot be read")
 
 // Find lists the gaps of the capture req names, or of every sanitized capture of the roost when it names none, each after its
-// report verifies as a scaffold's capture does. A capture refused is the whole run's refusal, which names it.
+// report verifies as a scaffold's capture does. A capture named that is refused is the run's refusal. Over every capture,
+// one refused for what is its own, as its report or family, is listed as refused, and the rest are read; a refusal of the
+// roost's, or of a capture that carries the marker, is the whole run's, which names the capture.
 func Find(req Request) ([]Gaps, error) {
+	return each(req, func(r Request) (Gaps, error) {
+		o, err := open(r, true, nil)
+		if err != nil {
+			return Gaps{}, err
+		}
+		defer o.close()
+		return listed(o), nil
+	}, func(name, why string) Gaps { return Gaps{Capture: name, Gaps: []Gap{}, Refused: why} })
+}
+
+// own says whether err refuses a capture for what is its own, which a run over every capture lists and goes on past:
+// its report, its family, or what the importer makes of it. A value its verify finds is a leak, which no gap stands for.
+func own(err error) bool {
+	return !errors.Is(err, ErrFinding) && slices.ContainsFunc([]error{ErrCapture, ErrReport, ErrFamily, importer.ErrMalformed,
+		importer.ErrLimit, importer.ErrVersion, importer.ErrDefect}, func(e error) bool { return errors.Is(err, e) })
+}
+
+// each is what of makes of the capture req names, or of each sanitized capture of the roost in name order where it names
+// none, where refused makes what stands for one refused for what is its own, by its name and the words of its refusal.
+func each[T any](req Request, of func(Request) (T, error), refused func(name, why string) T) ([]T, error) {
 	names := []string{req.Capture}
 	if req.Capture == "" {
 		var err error
@@ -79,16 +111,19 @@ func Find(req Request) ([]Gaps, error) {
 			return nil, err
 		}
 	}
-	var out []Gaps
+	var out []T
 	for _, name := range names {
 		r := req
 		r.Capture = name
-		g, err := gapsOf(r)
+		x, err := of(r)
+		if err != nil && req.Capture == "" && own(err) {
+			x, err = refused(name, strings.TrimPrefix(err.Error(), "author: ")), nil
+		}
 		if err != nil {
 			// Over every capture, the refusal alone would not say which one to fix; a capture's name is the roost's.
 			return nil, fmt.Errorf("%w: capture %s", err, name)
 		}
-		out = append(out, g)
+		out = append(out, x)
 	}
 	return out, nil
 }
@@ -149,54 +184,30 @@ func capturesOf(dir string) ([]string, error) {
 	return names, nil
 }
 
-// gapsOf lists the gaps of one capture, whose family and platform trees are the roost's.
-func gapsOf(req Request) (Gaps, error) {
-	o, err := open(req, true)
-	if err != nil {
-		return Gaps{}, err
-	}
-	defer o.close()
+// listed is the gaps of one capture, whose family and platform trees are the roost's, in order and to the bound.
+func listed(o *opened) Gaps {
 	var l lister
 	l.family(o)
 	l.platform(o, o.sets)
+	l.defects(o.rep.Undeclared, o.sets)
 	g := Gaps{Capture: o.name}
-	g.Gaps, g.More = listed(l.gaps, maxGaps)
-	return g, nil
+	g.Gaps, g.More = rationed(l.gaps, maxGaps)
+	return g
 }
 
-// listed is at most most of gaps, in order, and how many it leaves out. The room is shared out among the classes a turn
-// at a time, in their order, and each keeps its first gaps, so that one class of many gaps leaves out none of the rest.
-func listed(gaps []Gap, most int) ([]Gap, int) {
-	all := append([]Gap{}, gaps...) // never nil, so that a capture with no gaps lists them as empty, not null
-	slices.SortFunc(all, compareGaps)
-	if len(all) <= most {
-		return all, 0
-	}
-	count := map[string]int{}
-	var classes []string
-	for _, g := range all {
-		if count[g.Class] == 0 {
-			classes = append(classes, g.Class)
+// rationed is gaps in order, at most most of each class, each class keeping its first, and how many it leaves out: so
+// that one class of many gaps leaves out none of the rest.
+func rationed(gaps []Gap, most int) ([]Gap, int) {
+	all := slices.SortedFunc(slices.Values(gaps), compareGaps)
+	out, more := []Gap{}, 0 // never nil, so that a capture with no gaps lists them as empty, not null
+	for i, g := range all {
+		if i >= most && all[i-most].Class == g.Class {
+			more++
+			continue
 		}
-		count[g.Class]++
+		out = append(out, g)
 	}
-	room := map[string]int{}
-	for left := most; left > 0; {
-		for _, c := range classes {
-			if left > 0 && room[c] < count[c] {
-				room[c]++
-				left--
-			}
-		}
-	}
-	out := make([]Gap, 0, most)
-	for _, g := range all {
-		if room[g.Class] > 0 {
-			room[g.Class]--
-			out = append(out, g)
-		}
-	}
-	return out, len(all) - most
+	return out, more
 }
 
 func compareGaps(a, b Gap) int {
@@ -245,6 +256,14 @@ type bound struct {
 	trees []binding
 	// machines are the entries that name a machine, with no capture, which cannot be followed to the capture they were made of.
 	machines []held
+	// lists are the sets of every tree that list captures, which an untagged capture may be added to.
+	lists []capSet
+}
+
+// capSet is a set that lists captures: its file, its tree and controller, and what it says.
+type capSet struct {
+	file, tree, controller string
+	set                    platform.ControllerSet
 }
 
 // defects are the defects the sets that name the capture declare, by path, in order.
@@ -278,8 +297,27 @@ func (b bound) faults() map[string]redfish.Fault {
 // binding is one platform tree that names the capture: the first set file that names it, and every place a set of the
 // tree binds.
 type binding struct {
-	file   string
-	places map[string]bool
+	named held
+	rows  []platform.StatedRow // the rows of the sets of the tree
+}
+
+// places are the places the rows of b bind over rs, as a binding reads them.
+func (b binding) places(rs []generate.Resource) map[string]bool { return generate.Bound(rs, b.rows) }
+
+// measureSet is the set of named's tree that binds a measure controller owner answers, named being the entry that lists
+// the capture in the BMC's set: that set for the BMC's, else the set of the relay's level, as the entry or else the
+// capture shows it, since the relay serves what it answers by its own set; the relay's directory where that level is no
+// id a set can be named by.
+func measureSet(named held, owner string, shown map[string]string) string {
+	if owner == string(answerer.BMC) {
+		return named.file
+	}
+	tree := strings.Join(strings.SplitN(named.file, "/", 3)[:2], "/") + "/"
+	level := cmp.Or(named.entry.Levels[owner], shown[owner])
+	if !roost.ValidID(level) {
+		return tree + "controllers/" + owner
+	}
+	return tree + "controllers/" + owner + "/" + level + ".yaml"
 }
 
 // setsNaming reads the controller sets of the roost's platform trees, a tree whose sets name the capture giving the places
@@ -287,15 +325,15 @@ type binding struct {
 func setsNaming(r *roost.Roost, capture string) (bound, error) {
 	var b bound
 	root := r.Dir()
-	y := yamlread.New(yamlread.Limits{Bytes: 384 << 10, Files: 1024, Total: 64 << 20, Nodes: 4 << 20, Width: 32 << 10, Depth: 64,
-		KeyWork: 2 * (32 << 10) * (32 << 10)})
+	y := platform.Reader()
 	trees, err := listing(root, "platforms", 256)
 	if err != nil {
 		return b, err
 	}
 	for _, tree := range trees {
 		var named []held
-		var stated []string
+		var stated []platform.StatedRow
+		bySet := map[string][]platform.StatedRow{}
 		controllers, err := listing(root, "platforms/"+tree.Name()+"/controllers", 64)
 		if err != nil {
 			return b, err
@@ -310,7 +348,7 @@ func setsNaming(r *roost.Roost, capture string) (bound, error) {
 				data, err := y.File(root.FS(), at)
 				var doc *yaml.Node
 				if err == nil {
-					doc, err = y.Parse(data)
+					doc, err = platform.Parse(y, data)
 				}
 				var set platform.ControllerSet
 				if err == nil {
@@ -319,29 +357,69 @@ func setsNaming(r *roost.Roost, capture string) (bound, error) {
 				if err != nil {
 					return b, ErrSets
 				}
+				if len(set.Captures) > 0 {
+					b.lists = append(b.lists, capSet{at, tree.Name(), c.Name(), set})
+				}
+				// A machine stands for the capture it was made of only in a set that lists no capture beside it.
+				lists := slices.ContainsFunc(set.Captures, func(e platform.Capture) bool { return e.Sanitized != "" })
 				for i, e := range set.Captures {
 					switch {
 					case e.Sanitized == capture:
 						named = append(named, held{at, i, e, set.Key})
-					case e.Sanitized == "" && e.Machine != "":
+					case e.Machine != "" && !lists:
 						b.machines = append(b.machines, held{at, i, e, set.Key})
 					}
 				}
-				for _, r := range set.Stated {
-					stated = append(stated, r.At)
-				}
+				stated = append(stated, set.Stated...)
+				bySet[at] = set.Stated
 			}
 		}
 		if len(named) > 0 {
 			b.names = append(b.names, named...)
-			t := binding{file: named[0].file, places: map[string]bool{}}
-			for _, at := range stated {
-				t.places[at] = true
+			rows, found, err := startRows(root, y, tree.Name(), named[0], bySet)
+			if err != nil {
+				return b, err
 			}
-			b.trees = append(b.trees, t)
+			if !found {
+				rows = stated
+			}
+			b.trees = append(b.trees, binding{named: named[0], rows: rows})
 		}
 	}
 	return b, nil
+}
+
+// startRows are the rows of the sets of the bundle a check starts the entry named on, and whether one does.
+func startRows(root *os.Root, y *yamlread.Reader, tree string, named held,
+	bySet map[string][]platform.StatedRow) ([]platform.StatedRow, bool, error) {
+	sub, err := root.OpenRoot("platforms/" + tree)
+	if err != nil {
+		return nil, false, ErrSets
+	}
+	defer sub.Close()
+	holder := path.Base(path.Dir(named.file)) + "/" + strings.TrimSuffix(path.Base(named.file), ".yaml")
+	// A tree that does not load binds as its sets state; roost check says why it does not.
+	name, _ := roost.Starting(sub.FS(), holder, named.entry)
+	if name == "" {
+		return nil, false, nil
+	}
+	data, err := y.File(root.FS(), "platforms/"+tree+"/bundles/"+name+".yaml")
+	var doc *yaml.Node
+	if err == nil {
+		doc, err = platform.Parse(y, data)
+	}
+	var bundle platform.Bundle
+	if err == nil {
+		err = yamlread.Decode(doc, &bundle)
+	}
+	if err != nil {
+		return nil, false, ErrSets
+	}
+	var rows []platform.StatedRow
+	for _, c := range slices.Sorted(maps.Keys(bundle.Controllers)) {
+		rows = append(rows, bySet["platforms/"+tree+"/controllers/"+c+"/"+bundle.Controllers[c]+".yaml"]...)
+	}
+	return rows, true, nil
 }
 
 // listing is the entries of dir, a directory the roost may not hold, at most most of them, those of dotfiles left out.
@@ -376,21 +454,8 @@ func listing(root *os.Root, dir string, most int) ([]fs.DirEntry, error) {
 // platform lists what the capture shows that the sets naming it do not state: the measures no row binds, and the states
 // and levels their entries for it do not tag.
 func (l *lister) platform(o *opened, b bound) {
-	var rs []generate.Resource
-	for _, r := range o.store.Resources() {
-		if r.Defect == "" {
-			rs = append(rs, generate.Resource{Path: r.Path, Body: r.Body, Controller: string(cmp.Or(r.Controller, answerer.BMC))})
-		}
-	}
-	// A set made of a machine records no capture: it is taken for this one's where it is keyed by the image this one shows,
-	// or where neither has a key to tell them apart, and then what it binds cannot be charged to this one.
-	k, keyed := o.store.Key()
-	machines := slices.DeleteFunc(slices.Clone(b.machines), func(h held) bool {
-		if !keyed || h.key == nil {
-			return keyed || h.key != nil
-		}
-		return h.key.Image != platform.Image{Line: k.Line, Channel: k.Channel, Version: k.Version}
-	})
+	rs := o.resources()
+	machines := o.unlinked()
 	if len(b.names) == 0 && len(machines) > 0 {
 		l.add(Untagged, "", "/captures", 1)
 		for _, h := range machines {
@@ -399,17 +464,28 @@ func (l *lister) platform(o *opened, b bound) {
 		return
 	}
 	// Each tree that names the capture is its own platform: a measure one binds is still unbound in another.
-	trees := b.trees
-	if len(trees) == 0 {
-		trees = []binding{{}}
+	owners := map[string]string{}
+	for _, r := range rs {
+		owners[r.Path] = r.Controller
 	}
+	shown := relayLevels(o.store, rs)
+	places := make([]map[string]bool, len(b.trees))
 	for _, q := range generate.Aliases(rs, o.table.Rules[o.store.Family()].Aliases).Quantities {
 		if q.Kind != generate.Gauge && q.Kind != generate.Counter && q.Kind != generate.Discrete {
 			continue
 		}
-		for _, t := range trees {
-			if !t.places[q.ID()] {
-				l.add(Quantity, t.file, q.ID(), 1)
+		if len(b.trees) == 0 {
+			l.add(Quantity, "", q.ID(), 1)
+		}
+		path, _, _ := strings.Cut(q.ID(), "#")
+		for i, t := range b.trees {
+			// A row of any set the start selects binds the place, as a tree scaffolded before a relay's measures went in
+			// the relay's own set binds them in the BMC's: a second row of it would be one the tree refuses.
+			if places[i] == nil {
+				places[i] = t.places(rs)
+			}
+			if !places[i][q.ID()] {
+				l.add(Quantity, measureSet(t.named, owners[path], shown), q.ID(), 1)
 			}
 		}
 	}
@@ -433,6 +509,32 @@ func (l *lister) platform(o *opened, b bound) {
 	}
 }
 
+// unlinked are the entries of the sets that name a machine and no capture that are taken for the capture's: a set made of
+// a machine records no capture, so it is taken for this one's where it is keyed by the image this one shows, or where
+// neither has a key to tell them apart, and then what it binds cannot be charged to this one.
+func (o *opened) unlinked() []held {
+	k, keyed := o.store.Key()
+	return slices.DeleteFunc(slices.Clone(o.sets.machines), func(h held) bool {
+		if !keyed || h.key == nil {
+			return keyed || h.key != nil
+		}
+		return h.key.Image != platform.Image{Line: k.Line, Channel: k.Channel, Version: k.Version}
+	})
+}
+
+// defects lists the declarations the capture's broken bodies need, in each set that names it, or under no file where
+// none does.
+func (l *lister) defects(us []importer.Undeclared, b bound) {
+	for _, u := range us {
+		if len(b.names) == 0 {
+			l.add(Defect, "", u.At, u.Answers)
+		}
+		for _, h := range b.names {
+			l.add(Defect, h.file, u.At, u.Answers)
+		}
+	}
+}
+
 // relayLevels are the relayed controllers the capture answers for, by id, each with the level it shows.
 func relayLevels(s *importer.Store, rs []generate.Resource) map[string]string {
 	out := map[string]string{}
@@ -446,13 +548,21 @@ func relayLevels(s *importer.Store, rs []generate.Resource) map[string]string {
 	return out
 }
 
-// scopeOf is the errors and bodies the profile states for the controller id, and where the family says them.
-func scopeOf(p profile.Profile, id string) (errs profile.Errors, bodies profile.Bodies, prefix string) {
+// scope is what the profile states of how one controller answers, and where the family says it.
+type scope struct {
+	errs    profile.Errors
+	bodies  profile.Bodies
+	queries profile.Queries
+	prefix  string
+}
+
+// scopeOf is the scope of the controller id in the profile.
+func scopeOf(p profile.Profile, id string) scope {
 	if id == string(answerer.BMC) {
-		return p.Errors, p.Bodies, "/defaults"
+		return scope{p.Errors, p.Bodies, p.Queries, "/defaults"}
 	}
 	r := p.Relays[id]
-	return r.Errors, r.Bodies, "/defaults/relays/" + id
+	return scope{r.Errors, r.Bodies, r.Queries, "/defaults/relays/" + id}
 }
 
 func ownerOf(r importer.Resource) string { return string(cmp.Or(r.Controller, answerer.BMC)) }
@@ -467,9 +577,9 @@ func (l *lister) probes(ps []importer.Probe, p profile.Profile, file string) {
 		}
 		switch pr.ID {
 		case capdir.ProbeUnknownPath:
-			errs, _, prefix := scopeOf(p, ownerOf(*a))
-			if a.Status == http.StatusNotFound && statable(a.Form) && !says(errs.NotFound.From) {
-				l.add(AnswerForm, file, prefix+"/errors/notFound", 1)
+			sc := scopeOf(p, ownerOf(*a))
+			if a.Status == http.StatusNotFound && statable(a.Form) && !says(sc.errs.NotFound.From) {
+				l.add(AnswerForm, file, sc.prefix+"/errors/notFound", 1)
 			}
 		case capdir.ProbeNoCredentials:
 			if a.Status != http.StatusUnauthorized {
@@ -499,8 +609,8 @@ func (l *lister) family(o *opened) {
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(tags)) {
-		if _, bodies, prefix := scopeOf(p, id); !says(bodies.ETag.From) {
-			l.add(ETagForm, file, prefix+"/bodies/etag", tags[id])
+		if sc := scopeOf(p, id); !says(sc.bodies.ETag.From) {
+			l.add(ETagForm, file, sc.prefix+"/bodies/etag", tags[id])
 		}
 	}
 	forms := map[string]int{}
@@ -510,16 +620,109 @@ func (l *lister) family(o *opened) {
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(forms)) {
-		errs, _, prefix := scopeOf(p, id)
+		sc := scopeOf(p, id)
 		for _, m := range []struct {
 			name   string
 			stated bool
-		}{{"envelope", says(errs.Envelope.From)}, {"code", says(errs.Code.From)}, {"messageId", says(errs.MessageID.From)}} {
+		}{{"envelope", says(sc.errs.Envelope.From)}, {"code", says(sc.errs.Code.From)},
+			{"messageId", says(sc.errs.MessageID.From)}} {
 			if !m.stated {
-				l.add(ErrorForm, file, prefix+"/errors/"+m.name, forms[id])
+				l.add(ErrorForm, file, sc.prefix+"/errors/"+m.name, forms[id])
 			}
 		}
 	}
+	l.add(Fingerprint, file, "/fingerprint/controllers", o.rep.Unknown)
+	for _, m := range o.unread() {
+		l.add(Unkeyed, file, m.at, 1)
+	}
+	if o.table.Rules[s.Family()].Key.Image.Pattern == "" {
+		l.add(ImageKey, file, "/key/image", len(imageMembers(s)))
+	}
+	pages := map[string]int{}
+	for _, r := range s.Resources() {
+		if typ := pagedType(r); typ != "" {
+			if sc := scopeOf(p, ownerOf(r)); !says(sc.queries.PerPage[typ].From) {
+				pages[sc.prefix+"/queries/perPage/"+typ]++
+			}
+		}
+	}
+	for _, at := range slices.Sorted(maps.Keys(pages)) {
+		l.add(PageSize, file, at, pages[at])
+	}
+}
+
+var (
+	inventoryPath = regexp.MustCompile(`^/redfish/v1/UpdateService/FirmwareInventory/[^/]+$`)
+	managerPath   = regexp.MustCompile(`^/redfish/v1/Managers/[^/]+$`)
+	typeName      = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,127}$`)
+)
+
+// imageMembers are the BMC's firmware inventory members that could name its image, by path: those related to a manager
+// where any is, else every one that gives a version.
+func imageMembers(s *importer.Store) []string {
+	var all, related []string
+	for _, r := range s.Resources() {
+		if r.Defect != "" || ownerOf(r) != string(answerer.BMC) || !inventoryPath.MatchString(r.Path) {
+			continue
+		}
+		if _, ok := textAt(r.Body, "/Version"); !ok {
+			continue
+		}
+		all = append(all, r.Path)
+		if m, ok := object(r.Body); ok && slices.ContainsFunc(links(m, "RelatedItem"), managerPath.MatchString) {
+			related = append(related, r.Path)
+		}
+	}
+	if len(related) > 0 {
+		return related
+	}
+	return all
+}
+
+// links are the @odata.id of each entry of the array member name of m.
+func links(m Map, name string) []string {
+	var out []string
+	l, _ := memberOf(m, name).(List)
+	for _, e := range l {
+		if e, ok := e.(Map); ok {
+			if id, ok := memberOf(e, "@odata.id").(string); ok {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
+// memberOf is the value of the member name of m, nil where it has none.
+func memberOf(m Map, name string) any {
+	for _, x := range m {
+		if x.Key == name {
+			return x.Val
+		}
+	}
+	return nil
+}
+
+// pagedType is the type of a collection the capture shows the first page of, a page with a link to the next, or "" for
+// any other answer.
+func pagedType(r importer.Resource) string {
+	if r.Defect != "" || !bytes.Contains(r.Body, []byte("Members@odata.nextLink")) {
+		return ""
+	}
+	m, ok := object(r.Body)
+	if _, next := memberOf(m, "Members@odata.nextLink").(string); !ok || !next {
+		return ""
+	}
+	if _, list := memberOf(m, "Members").(List); !list {
+		return ""
+	}
+	if t, _ := memberOf(m, "@odata.type").(string); !odataType.MatchString(t) {
+		return ""
+	}
+	if typ := redfish.TypeOf(r.Body); typeName.MatchString(typ) {
+		return typ
+	}
+	return ""
 }
 
 // says says whether a value was stated by whoever wrote the family: a baseline's stand-in is not.
@@ -546,6 +749,9 @@ func (g Gaps) Text() string {
 	}
 	if g.More > 0 {
 		fmt.Fprintf(&b, "%s\tmore\t-\t%d\t-\n", g.Capture, g.More)
+	}
+	if g.Refused != "" {
+		fmt.Fprintf(&b, "%s\t%s\t-\t1\t%s\n", g.Capture, Refused, g.Refused)
 	}
 	return b.String()
 }

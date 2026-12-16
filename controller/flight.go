@@ -4,6 +4,7 @@ package controller
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"time"
 
@@ -76,6 +77,10 @@ type flight struct {
 	refusal  *TaskEnd
 	by       string
 	applyFor time.Duration
+	// stall is the phase an armed stall, by its id stallID, holds the update in once it reaches it, "" for none; held is
+	// the phase it holds it in now, "" while it is not held.
+	stall, held string
+	stallID     int
 }
 
 func (f *flight) stop() {
@@ -88,25 +93,100 @@ func (s *Sim) source() machine.Source { return machine.Source{Kind: machine.Cont
 
 // phased answers an update whose image sets versions: it makes the Task and the flight, whose verify ends when the node
 // clock reaches its time, and answers with the Task as it stands. It runs in the controller's turn at writes, which no
-// reset takes before it ends.
+// reset takes before it ends. An armed stall that applies to it is taken here, and holds it once it reaches the stall's
+// phase.
 func (s *Sim) phased(id int, digest string, writes []machine.WriteSlot, now time.Time) Answer {
 	u := s.w.Update
-	f := &flight{run: id, task: u.Ledger.task(s.id), phase: PhaseVerify, cfg: u}
+	f := &flight{run: id, task: u.Ledger.task(s.id), phase: PhaseTransfer, cfg: u}
 	for _, w := range writes {
 		f.slots = append(f.slots, slotRun{component: w.Component, firmware: w.Firmware, version: w.Version})
 	}
-	t := task{id: f.task, running: true, percent: 25, start: now,
-		messages: slices.Concat(u.Phases.Transfer, u.Phases.Verify.Messages)}
+	f.stallID, f.stall = u.Ledger.stalled(s.id, componentsOf(writes), s.clk.Now())
+	t := task{id: f.task, running: true, start: now, messages: slices.Clone(u.Phases.Transfer)}
 	s.upd.begin(f, t)
 	u.Ledger.move(id, func(run *Run) {
-		run.SHA256, run.Phase, run.Sets, run.Task = digest, PhaseVerify, slotVersions(writes), taskPath(u.Collection, f.task)
+		run.SHA256, run.Phase, run.Sets, run.Task = digest, PhaseTransfer, slotVersions(writes), taskPath(u.Collection, f.task)
 	})
-	if d := u.Phases.Verify.For; d > 0 {
-		s.upd.arm(f, s.clk.AfterFunc(d, func() { s.verified(f) }))
-	} else {
-		s.verified(f)
+	s.upd.mu.Lock()
+	if !s.stalls(s.upd, f, PhaseTransfer) {
+		s.verify(s.upd, f)
 	}
+	s.upd.mu.Unlock()
 	return s.accepted(s.upd.current(t), now)
+}
+
+// verify begins the verify of f, which ends when the node clock reaches its time; the controller is held.
+func (s *Sim) verify(u *updating, f *flight) {
+	ph := f.cfg.Phases
+	f.phase = PhaseVerify
+	u.flights++
+	u.edit(f.task, func(t *task) { t.messages, t.percent = append(t.messages, ph.Verify.Messages...), 25 })
+	f.cfg.Ledger.move(f.run, func(run *Run) { run.Phase = PhaseVerify })
+	if s.stalls(u, f, PhaseVerify) {
+		return
+	}
+	s.verifyFor(u, f)
+}
+
+// verifyFor has the verify of f end once its time has passed on the node clock, at once where it takes none; the
+// controller is held.
+func (s *Sim) verifyFor(u *updating, f *flight) {
+	if d := f.cfg.Phases.Verify.For; d > 0 {
+		f.timer = s.clk.AfterFunc(d, func() { s.verified(f) })
+		return
+	}
+	s.verifiedHeld(u, f)
+}
+
+// stalls says whether the stall of f holds it in phase, which it has reached, and holds it there if it does: its run
+// marked stalled, until a clear of the stall wakes the controller. An apply it holds shows from then, though nothing
+// is flashed. The controller is held.
+func (s *Sim) stalls(u *updating, f *flight, phase string) bool {
+	if f.stall != phase || !f.cfg.Ledger.holding(f.stallID, s.id, s.wake) {
+		return false
+	}
+	f.held = phase
+	if phase == PhaseApply {
+		s.applying(f)
+	}
+	f.cfg.Ledger.move(f.run, func(run *Run) { run.Stalled = true })
+	moved()
+	return true
+}
+
+// wake lets each update the controller holds stalled go on from its phase where its stall is no longer armed; a crashed
+// controller's none.
+func (s *Sim) wake() {
+	if s.crashed.Load() {
+		return
+	}
+	u := s.upd
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, run := range slices.Sorted(maps.Keys(u.flying)) {
+		if f := u.flying[run]; f.held != "" && !f.cfg.Ledger.armedStall(f.stallID) {
+			s.resume(u, f)
+		}
+	}
+}
+
+// resume has f, which a stall held, go on from the phase it was held in: that phase runs whole from now. The controller
+// is held.
+func (s *Sim) resume(u *updating, f *flight) {
+	phase := f.held
+	f.held = ""
+	f.cfg.Ledger.move(f.run, func(run *Run) { run.Stalled = false })
+	moved()
+	switch phase {
+	case PhaseTransfer:
+		s.verify(u, f)
+	case PhaseVerify:
+		s.verifyFor(u, f)
+	case PhaseApply:
+		s.flash(u, f)
+	case PhaseActivate:
+		s.step(u, f)
+	}
 }
 
 // refusedInPhases answers an update the roost refuses as end says, by the rule by, in a service that runs in phases. It
@@ -168,7 +248,7 @@ func (s *Sim) refusing(f *flight, applying bool) {
 	u.mu.Unlock()
 }
 
-// begin holds the flight f and its Task t.
+// begin holds the flight f and its Task t; one past its transfer counts among the flights.
 func (u *updating) begin(f *flight, t task) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -176,8 +256,16 @@ func (u *updating) begin(f *flight, t task) {
 		u.flying = map[int]*flight{}
 	}
 	u.flying[f.run] = f
-	u.flights++
+	if f.phase != PhaseTransfer {
+		u.flights++
+	}
 	u.add(t)
+}
+
+// stalled says whether a stall holds an update of the controller, which keeps it busy whatever the phase; the controller
+// is held.
+func (u *updating) stalled() bool {
+	return slices.ContainsFunc(slices.Collect(maps.Values(u.flying)), func(f *flight) bool { return f.held != "" })
 }
 
 // add holds t, and drops the oldest Task that has ended, or the oldest, past the most held.
@@ -216,12 +304,30 @@ func (u *updating) edit(id int, set func(*task)) {
 // verified ends the verify of f: its images are flashed in one act, which the machine takes whole or refuses whole. The
 // clock runs it at the verify's end however far an advance goes, so the apply counts from there.
 func (s *Sim) verified(f *flight) {
-	u, ph := s.upd, f.cfg.Phases
+	u := s.upd
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.flying[f.run] != f {
+	s.verifiedHeld(u, f)
+}
+
+// verifiedHeld is verified with the controller held. A stall of the apply flashes nothing until it is cleared.
+func (s *Sim) verifiedHeld(u *updating, f *flight) {
+	if u.flying[f.run] != f || s.stalls(u, f, PhaseApply) {
 		return
 	}
+	s.flash(u, f)
+}
+
+// applying has the Task and the run of f show its apply.
+func (s *Sim) applying(f *flight) {
+	f.phase = PhaseApply
+	s.upd.edit(f.task, func(t *task) { t.messages, t.percent = append(t.messages, f.cfg.Phases.Apply.Messages...), 50 })
+	f.cfg.Ledger.move(f.run, func(run *Run) { run.Phase = PhaseApply })
+}
+
+// flash flashes the images of f, and follows the machine as they apply; the controller is held.
+func (s *Sim) flash(u *updating, f *flight) {
+	ph := f.cfg.Phases
 	var images []machine.FlashImage
 	for _, sl := range f.slots {
 		images = append(images, machine.FlashImage{Component: sl.component, Firmware: sl.firmware, Version: sl.version,
@@ -232,9 +338,9 @@ func (s *Sim) verified(f *flight) {
 		return
 	}
 	f.follow(s.m.View())
-	f.phase = PhaseApply
-	u.edit(f.task, func(t *task) { t.messages, t.percent = append(t.messages, ph.Apply.Messages...), 50 })
-	f.cfg.Ledger.move(f.run, func(run *Run) { run.Phase = PhaseApply })
+	if f.phase != PhaseApply {
+		s.applying(f)
+	}
 	moved()
 	if !s.step(u, f) {
 		s.goWatch(u, f)
@@ -366,6 +472,9 @@ func (s *Sim) step(u *updating, f *flight) bool {
 	if u.flying[f.run] != f {
 		return true
 	}
+	if f.held != "" {
+		return false
+	}
 	has := func(state int) bool {
 		return slices.ContainsFunc(f.slots, func(sl slotRun) bool { return sl.state == state })
 	}
@@ -392,6 +501,9 @@ func (s *Sim) step(u *updating, f *flight) bool {
 		u.edit(f.task, func(t *task) { t.messages, t.percent = append(t.messages, f.cfg.Phases.Activate...), 75 })
 		f.cfg.Ledger.move(f.run, func(run *Run) { run.Phase = PhaseActivate })
 		moved()
+		if s.stalls(u, f, PhaseActivate) {
+			return false
+		}
 	}
 	switch {
 	case has(slotWaiting):
@@ -420,7 +532,7 @@ func (s *Sim) finish(u *updating, f *flight, state, phase string, out *RunOutcom
 		}
 	})
 	f.cfg.Ledger.end(f.run, now, func(run *Run) {
-		run.State, run.Phase, run.Outcome = state, phase, out
+		run.State, run.Phase, run.Outcome, run.Stalled = state, phase, out, false
 		if f.refusal != nil {
 			run.By = f.by
 		}
@@ -431,16 +543,15 @@ func (s *Sim) finish(u *updating, f *flight, state, phase string, out *RunOutcom
 // abandon ends the runs of the updates a reset or a move took the verify from.
 func (s *Sim) abandon(fs []*flight) {
 	for _, f := range fs {
-		f.cfg.Ledger.end(f.run, s.clk.Now(), func(run *Run) { run.State = RunAbandoned })
+		f.cfg.Ledger.end(f.run, s.clk.Now(), func(run *Run) { run.State, run.Stalled = RunAbandoned, false })
 		moved()
 	}
 }
 
 // carryUpdates has the controller go on with the updates of from, the one it replaces: its Tasks, and the updates that
 // were applying or awaiting their activation, which are the machine's and which it follows on its own machine from the
-// state the move carried over. Those
-// that were verifying are abandoned, with their Tasks. A controller that takes no updates still follows them to their
-// end, holding no Task of them.
+// state the move carried over. Those that were verifying are abandoned, with their Tasks. A controller that takes no
+// updates still follows them to their end, holding no Task of them.
 func (s *Sim) carryUpdates(from *Sim) {
 	old := cmp.Or(from.upd, from.carried)
 	if old == nil {
@@ -456,7 +567,7 @@ func (s *Sim) carryUpdates(from *Sim) {
 	}
 	old.mu.Lock()
 	tasks, epoch := slices.Clone(old.tasks), old.epoch
-	abandoned := old.verifying()
+	abandoned := old.unlanded()
 	var going []*flight
 	for id, f := range old.flying {
 		if f.phase == PhaseApply {
@@ -482,7 +593,12 @@ func (s *Sim) carryUpdates(from *Sim) {
 	u.tasks, u.epoch = tasks, epoch
 	var next []*flight
 	for _, f := range going {
+		// A stall is the memory of the controller left, which the next does not hold.
 		g := &flight{run: f.run, task: f.task, slots: slices.Clone(f.slots), phase: f.phase, cfg: f.cfg}
+		if f.held != "" {
+			f.cfg.Ledger.move(f.run, func(run *Run) { run.Stalled = false })
+			moved()
+		}
 		if u.flying == nil {
 			u.flying = map[int]*flight{}
 		}

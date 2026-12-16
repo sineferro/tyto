@@ -20,7 +20,7 @@ func TestCapturedBodiesAreReadStrictly(t *testing.T) {
 			{"a name given twice below", `{"Oem":{"X":1,"X":2},"MinPasswordLength":8,"MaxPasswordLength":20}`, 0, 0},
 			{"a member of another type", `{"MinPasswordLength":8,"MaxPasswordLength":"20"}`, 8, 0},
 		} {
-			p := readPolicy(tree{accountService: {Status: 200, Body: []byte(c.body)}})
+			p, _ := policyOf(capturedPolicy(tree{accountService: {Status: 200, Body: []byte(c.body)}}))
 			if p.min != c.min || p.max != c.max {
 				t.Errorf("%s: read min %d, max %d, want %d, %d", c.name, p.min, p.max, c.min, c.max)
 			}

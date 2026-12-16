@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/roost"
 )
 
@@ -194,10 +195,30 @@ func TestPlatformBudget(t *testing.T) {
 				t.Errorf("no platform p1 at %s after the check spent the budget: %v", b, err)
 			}
 		}
+		// The capabilities a tree gives are read with it, once and within the budget, whatever its bundles.
+		r2, err := roost.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r2.Close()
+		if _, err := r2.Capabilities("p1"); err != nil {
+			t.Errorf("the capabilities at the budget: %v", err)
+		}
+		if _, err := r2.Checked(); err != nil {
+			t.Errorf("a check after the capabilities, at the budget: %v", err)
+		}
 		roost.SetPlatformBytes(one - 1)
 		const spent = "roost: platforms take the roost over the bytes a check reads"
 		if _, err := checked(t, dir); err == nil || err.Error() != spent {
 			t.Errorf("a check one byte short: %v, want the budget spent", err)
+		}
+		r3, err := roost.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r3.Close()
+		if _, err := r3.Capabilities("p1"); err == nil || err.Error() != spent {
+			t.Errorf("the capabilities one byte short: %v, want the budget spent", err)
 		}
 	})
 	t.Run("the trees of one roost spend one budget between them", func(t *testing.T) {
@@ -270,7 +291,8 @@ func TestCheckedTestRoost(t *testing.T) {
 	for _, l := range ch.Starts() {
 		got = append(got, l.Machine+" "+fmt.Sprint(l.Bundle, l.On))
 	}
-	want := []string{"boot b1[]", "counted b1[]", "desync b1[]", "enumerated b1[]", "levels b1[]", "levels b2[l2]",
+	want := []string{"boot b1[]", "counted b1[]", "desync b1[]", "enumerated b1[]", "integrity b1[]", "integrity b2[]",
+		"levels b1[]", "levels b2[l2]",
 		"levels b3[l2]", "media b1[]", "media b2[]",
 		"pair b1[]", "pair b2[dark-far]",
 		"refuse b1[]", "relay b1[]", "riser b1[]", "riser-default b1[]", "stage b1[]", "stepped b1[]", "stepped b2[]",
@@ -279,4 +301,40 @@ func TestCheckedTestRoost(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("the test roost's variants are\n%q\nwant\n%q", got, want)
 	}
+}
+
+// A capture listed in a set starts on the first bundle, by name, at the levels it shows whose exposing set takes its
+// templates from that set, as a check starts it: one that selects a stand-in of the set among them, and none for a
+// capture listed in the stand-in, which takes them from the set.
+func TestStarting(t *testing.T) {
+	t.Run("T-ROOST-120", func(t *testing.T) {
+		tree := t.TempDir()
+		if err := os.CopyFS(tree, os.DirFS("../testing/roost/platforms/media")); err != nil {
+			t.Fatal(err)
+		}
+		for from, to := range map[string]string{"b2": "a", "b1": "b"} {
+			bundles := filepath.Join(tree, "bundles")
+			if err := os.Rename(filepath.Join(bundles, from+".yaml"), filepath.Join(bundles, to+".yaml")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, c := range []struct {
+			holder string
+			levels map[string]string
+			want   string
+		}{
+			{"bmc/L1", nil, "a"},
+			{"bmc/L2", nil, ""},
+			{"bmc/L1", map[string]string{"bmc": "L1"}, "b"},
+			{"bmc/L1", map[string]string{"bmc": "L3"}, ""},
+		} {
+			got, err := roost.Starting(os.DirFS(tree), c.holder, platform.Capture{Sanitized: "cap", Levels: c.levels})
+			if err != nil || got != c.want {
+				t.Errorf("Starting %s at %v = %q, %v; want %q", c.holder, c.levels, got, err, c.want)
+			}
+		}
+		if _, err := roost.Starting(os.DirFS(t.TempDir()), "bmc/L1", platform.Capture{Sanitized: "cap"}); err == nil {
+			t.Error("Starting on no tree, want it refused")
+		}
+	})
 }

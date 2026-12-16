@@ -29,9 +29,13 @@ var (
 
 // The bounds of stated rows: the rows, the bytes of a row's place and of its source, the holes in a row, the bytes
 // a body keeps for them, the places rows bind in all, and the paths and pointers tried against their templates.
-const maxRows, maxRowText, maxHoles, maxBodyBytes = 1 << 12, 1 << 10, 8, 16 << 20
+const maxRows, maxRowText, maxHoles, maxBodyBytes = 1 << 15, 1 << 10, 8, 16 << 20
 
 var maxPlaces, maxTries = 1 << 16, 1 << 24
+
+// literalIndex tries a row of a literal path at that path alone, and one of a literal pointer at that pointer alone. A
+// test turns it off to hold the index to the try at every place.
+var literalIndex = true
 
 // segment is one segment of a template: literal text, a hole that binds the text between pre and post, or a
 // selector that binds the index of the array member whose string member prop equals value. A pointer's literal
@@ -261,6 +265,17 @@ type scalar struct {
 	kind    byte
 }
 
+// Pointers are the pointers of the scalars of body a stated row may bind, as Generate reads them: none of a body it binds
+// nothing in, or reads past its bounds.
+func Pointers(body []byte) []string {
+	list, _, _ := readBody(body)
+	out := make([]string, len(list))
+	for i, s := range list {
+		out[i] = s.pointer
+	}
+	return out
+}
+
 // errShape is a body that is not JSON: it binds nothing.
 var errShape = errors.New("not JSON")
 
@@ -299,12 +314,45 @@ func readBody(body []byte) ([]scalar, map[string]scalar, error) {
 	return list, byPointer, nil
 }
 
+// indexed is a stated row refused, by its index among the rows expanded.
+type indexed struct {
+	index int
+	err   error
+}
+
+func rowErr(i int, err error) error { return &indexed{i, err} }
+
+func (e *indexed) Error() string { return fmt.Sprintf("generate: stated row %d %v", e.index, e.err) }
+
+func (e *indexed) Unwrap() error { return e.err }
+
+// StatedError is a stated row of a platform's set refused: the set by its id, and the row by its index among the set's.
+type StatedError struct {
+	Set string
+	Row int
+	Err error
+}
+
+func (e *StatedError) Error() string {
+	return fmt.Sprintf("generate: stated row %d of %s %v", e.Row, e.Set, e.Err)
+}
+
+func (e *StatedError) Unwrap() error { return e.Err }
+
+// The bounds stated rows pass only together, each ErrTooLarge too: the rows, the paths and pointers tried against them,
+// and the places they bind.
+var (
+	ErrManyRows   = errors.New("the stated rows are more than the bound")
+	ErrManyTries  = errors.New("the stated rows are tried at more paths and pointers than the bound")
+	ErrManyPlaces = errors.New("the stated rows bind more places than the bound")
+)
+
 // rowsOver is the stated rows over a bound they pass only together.
-type rowsOver struct{}
+type rowsOver struct{ bound error }
 
-func (rowsOver) Error() string { return "generate: the stated rows are over the bound" }
+func (r rowsOver) Error() string { return "generate: " + r.bound.Error() }
 
-func (rowsOver) Unwrap() error { return ErrTooLarge }
+func (r rowsOver) Unwrap() []error { return []error{r.bound, ErrTooLarge} }
 
 // statedRow is a row a stated row made, the stated row's index, the literal captured at its place, and whether the
 // row marks its name shared.
@@ -318,20 +366,90 @@ type statedRow struct {
 // expand matches each stated row against the captured places of rs, scalars all, and gives the rows they make by
 // place. A row's form is empty where the stated row states none.
 func expand(rs []Resource, rows []platform.StatedRow) (map[string]statedRow, error) {
+	if len(rows) > rowBound() {
+		return nil, rowsOver{ErrManyRows}
+	}
+	out, _, err := walk(rs, rows, false)
+	return out, err
+}
+
+// Literal says whether r binds one place: its path and its pointer hold no hole and no selector.
+func Literal(r platform.StatedRow) bool {
+	t, err := parse(r)
+	return err == nil && t.literal()
+}
+
+func (t template) literal() bool {
+	_, path := literalOf(t.path)
+	_, pointer := literalOf(t.pointer)
+	return path && pointer
+}
+
+// Room is how many more rows of one literal place each rows leave room for as a binding reads them over rs: the least
+// of the rows left, the tries, two to such a row, and the places, one to it, that the rows of a pattern leave. A row
+// that does not parse is left out, as the platform's loader refuses it first.
+func Room(rs []Resource, rows []platform.StatedRow) int {
+	var holed []platform.StatedRow
+	literal := 0
+	for _, r := range rows {
+		switch t, err := parse(r); {
+		case err != nil:
+		case t.literal():
+			literal++
+		default:
+			holed = append(holed, r)
+		}
+	}
+	out, tries, err := walk(rs, holed, true)
+	if err != nil {
+		return 0
+	}
+	return min(RowsLeft(rows), (maxTries-tries)/2-literal, maxPlaces-len(out)-literal)
+}
+
+// Bound are the places rows, each a set's stated row, bind over rs, as a binding reads them, by the id a quantity at
+// each has; a row that does not read, or binds a place another binds or none, binds none, and rows past the tries or
+// places a binding reads within bind none at all.
+func Bound(rs []Resource, rows []platform.StatedRow) map[string]bool {
+	var ok []platform.StatedRow
+	for _, r := range rows {
+		r.Stated = true
+		if _, err := parse(r); err == nil {
+			ok = append(ok, r)
+		}
+	}
+	out, _, _ := walk(rs, ok, true) // past a bound, walk binds none
+	places := map[string]bool{}
+	for at := range out {
+		places[at] = true
+	}
+	return places
+}
+
+// walk is expand of rows, with the tries it took. Lax counts what the rows try and bind, leaving a row out where it
+// binds a place another binds or none, or makes no row there.
+func walk(rs []Resource, rows []platform.StatedRow, lax bool) (map[string]statedRow, int, error) {
 	if len(rows) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
-	var over rowsOver
-	if len(rows) > maxRows {
-		return nil, over
-	}
+	over := rowsOver{ErrManyTries}
 	ts := make([]template, len(rows))
 	for i, r := range rows {
 		t, err := parse(r)
 		if err != nil {
-			return nil, fmt.Errorf("generate: stated row %d %w", i, err)
+			return nil, 0, rowErr(i, err)
 		}
 		ts[i] = t
+	}
+	// A template whose path is literal is tried at that path alone, and one whose pointer is literal at that pointer
+	// alone, so that a row of one place costs a try however many places the capture holds.
+	byLiteral, holed := map[string][]int{}, []int(nil)
+	for i, t := range ts {
+		if at, ok := literalOf(t.path); ok && literalIndex {
+			byLiteral["/"+at] = append(byLiteral["/"+at], i)
+		} else {
+			holed = append(holed, i)
+		}
 	}
 	byPath := slices.SortedFunc(slices.Values(rs), func(x, y Resource) int { return strings.Compare(x.Path, y.Path) })
 	out := map[string]statedRow{}
@@ -341,10 +459,12 @@ func expand(rs []Resource, rows []platform.StatedRow) (map[string]statedRow, err
 		segs := strings.Split(strings.TrimPrefix(r.Path, "/"), "/")
 		var list []scalar
 		var byPointer map[string]scalar
+		var byPtr map[string][]int
 		read := false
-		for i, t := range ts {
+		for _, i := range slices.Sorted(slices.Values(append(slices.Clone(byLiteral[r.Path]), holed...))) {
+			t := ts[i]
 			if tries++; tries > maxTries {
-				return nil, over
+				return nil, 0, over
 			}
 			bound := map[string]string{}
 			if !strings.HasPrefix(r.Path, "/") || !match(t.path, segs, bound, nil) {
@@ -353,13 +473,26 @@ func expand(rs []Resource, rows []platform.StatedRow) (map[string]statedRow, err
 			if !read {
 				var err error
 				if list, byPointer, err = readBody(r.Body); err != nil {
-					return nil, fmt.Errorf("generate: stated row %d %w", i, err)
+					return nil, 0, rowErr(i, err)
 				}
 				read = true
 			}
-			for _, s := range list {
+			tried := list
+			if p, ok := literalOf(t.pointer); ok && literalIndex {
+				if byPtr == nil {
+					byPtr = map[string][]int{}
+					for j, s := range list {
+						byPtr[s.pointer] = append(byPtr[s.pointer], j)
+					}
+				}
+				tried = nil
+				for _, j := range byPtr["/"+p] {
+					tried = append(tried, list[j])
+				}
+			}
+			for _, s := range tried {
 				if tries++; tries > maxTries {
-					return nil, over
+					return nil, 0, over
 				}
 				at := map[string]string{}
 				for k, v := range bound {
@@ -373,23 +506,37 @@ func expand(rs []Resource, rows []platform.StatedRow) (map[string]statedRow, err
 					continue
 				}
 				row, err := t.row(r, s.pointer, at)
-				if err != nil {
-					return nil, fmt.Errorf("generate: stated row %d %w", i, err)
-				}
-				if _, dup := out[row.Place()]; dup {
-					return nil, fmt.Errorf("generate: stated row %d %w", i, ErrConflict)
-				}
-				if len(out) >= maxPlaces {
-					return nil, over
+				_, dup := out[row.Place()]
+				switch {
+				case lax && (err != nil || dup):
+					continue
+				case err != nil:
+					return nil, 0, rowErr(i, err)
+				case dup:
+					return nil, 0, rowErr(i, ErrConflict)
+				case len(out) >= maxPlaces:
+					return nil, 0, rowsOver{ErrManyPlaces}
 				}
 				out[row.Place()], matched[i] = statedRow{row, i, literal{s.kind, s.text}, rows[i].Shared}, true
 			}
 		}
 	}
-	if i := slices.Index(matched, false); i >= 0 {
-		return nil, fmt.Errorf("generate: stated row %d %w", i, ErrUnplaced)
+	if i := slices.Index(matched, false); i >= 0 && !lax {
+		return nil, 0, rowErr(i, ErrUnplaced)
 	}
-	return out, nil
+	return out, tries, nil
+}
+
+// literalOf is the text of segments that hold no hole and no selector, joined by slashes, and whether they hold none.
+func literalOf(segs []segment) (string, bool) {
+	parts := make([]string, len(segs))
+	for i, s := range segs {
+		if s.hole != "" || s.selector {
+			return "", false
+		}
+		parts[i] = s.pre
+	}
+	return strings.Join(parts, "/"), true
 }
 
 // row is the row t makes at pointer of r, its holes bound.

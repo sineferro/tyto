@@ -201,6 +201,9 @@ var settings = slices.Concat([]row{
 	{Flag: config.Flag{Name: "tls-fingerprint", Type: "string",
 		Help: "SHA-256 of the expected leaf certificate, in hex, colons allowed"}, resume: resumeTaken,
 		load: func(r *Run, v string) (err error) { r.Pin, err = parseFingerprint(v); return }},
+	row{Flag: config.Flag{Name: "ca", Type: "string",
+		Help: "a PEM file of the CAs that verify the target when nothing pins its certificate; default: the system's"},
+		resume: resumeTaken}.inFile(),
 	duration("interval", "250ms", "least time between request starts", durationOrMore, "",
 		func(l *Limits) *time.Duration { return &l.Interval }).inFile(),
 	duration("timeout", "60s", "time allowed to each request", durationOrMore, durationAbove,
@@ -276,6 +279,8 @@ var settings = slices.Concat([]row{
 }, sanitizeSettings(), []row{
 	row{Flag: config.Flag{Name: "raw", Type: "bool", Bare: "true",
 		Help: "write the raw capture only, and sanitize nothing"}}.alone(),
+	row{Flag: config.Flag{Name: "insecure", Type: "bool", Bare: "true",
+		Help: "take the target's certificate unverified when nothing pins it"}}.alone(),
 	row{Flag: config.Flag{Name: "config", Help: "YAML file of flag values"}}.alone(),
 	row{Flag: config.Flag{Name: "resume",
 		Help: "a capture directory to go on with; only the caps, the pin and the sanitize settings may be given with it",
@@ -283,9 +288,9 @@ var settings = slices.Concat([]row{
 })
 
 // Flags are capture's settings, each read from its flag or the --config file, the roost, the key and the credentials
-// from the environment too, and --config, --resume and --raw, read from the command line alone: a directory named in
-// the environment or a file would go on with a capture the operator did not ask for, and only the operator skips
-// sanitizing.
+// from the environment too, and --config, --resume, --raw and --insecure, read from the command line alone: a directory
+// named in the environment or a file would go on with a capture the operator did not ask for, and only the operator
+// skips sanitizing or verifying.
 var Flags = func() []config.Flag {
 	flags := make([]config.Flag, len(settings))
 	for i, rw := range settings {

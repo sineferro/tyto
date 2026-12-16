@@ -62,12 +62,22 @@ type Delays struct {
 // Host is a computer with no OS image: timers and canned progress. Every power-on walks its boot progress through
 // Post, each state held for its time, to Complete, its last state: boot complete, where a one-time boot request is
 // consumed and a join waiting on the host opens. OS is how it answers a graceful shutdown or restart once booted:
-// after Shutdown when it honours one, after Delay when it delays one.
+// after Shutdown when it honours one, after Delay when it delays one. NoBoot is the state a POST that finds nothing to
+// boot ends at, in place of Complete; "" where the host states none. SettingsFirmware of SettingsPart holds the host's
+// settings, "" for none: a change of its active image empties those staged, unless KeepSettings. Failures are the ids
+// of the messages a failed apply of the settings may show, none where an apply never fails; one that does empties
+// the staged settings where FailureEmpties, and otherwise keeps them.
 type Host struct {
-	Post            []Step
-	Complete        string
-	OS              Response
-	Shutdown, Delay time.Duration
+	Post             []Step
+	Complete         string
+	NoBoot           string
+	OS               Response
+	Shutdown, Delay  time.Duration
+	SettingsPart     string
+	SettingsFirmware string
+	KeepSettings     bool
+	Failures         []string
+	FailureEmpties   bool
 }
 
 // BootComplete says whether computer is on at its boot complete state in s: the state a join waiting on it opens at.

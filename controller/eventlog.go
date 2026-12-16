@@ -1,0 +1,666 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package controller
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"errors"
+	"maps"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
+)
+
+// EventLog is a log the controller grows: Name is its model's, Service its LogService and Entries the collection of
+// its entries, as the capture holds them.
+type EventLog struct {
+	Name, Service, Entries string
+	Model                  platform.LogModel
+}
+
+// ErrLog is a log or an entry the controller's model does not state, or a log the controller cannot grow.
+var ErrLog = errors.New("controller: a log or an entry its model does not state")
+
+// ErrNotLogged is an entry a log did not append: it is full and stops, or its controller is down.
+var ErrNotLogged = errors.New("controller: the log appended nothing")
+
+// Appended is one entry a log appended: its id, the entry of the model it is, and when.
+type Appended struct {
+	ID    int
+	Entry string
+	At    time.Time
+}
+
+// LogKept is one log as a snapshot keeps it: how many of its captured entries it still holds, the newest of them, the
+// id it appends next, and the entries it appended, oldest first.
+type LogKept struct {
+	Name     string
+	Captured int
+	Next     int
+	Entries  []Appended
+}
+
+// logbook is a controller's grown logs, and the event service that sends what they append. Safe for concurrent use.
+type logbook struct {
+	m   machine.Machine
+	clk clock.Clock
+
+	mu   sync.Mutex
+	seq  uint64 // the last machine event the logs took
+	logs []*grown
+	sent *sender            // nil where the controller sends no events
+	stop context.CancelFunc // ends what follows the machine for the controller; nil until it follows
+
+	// The controller is down while it is booting until until, crashed, or without power: what the machine does
+	// meanwhile is lost to it. While it is held, the logs take nothing until it is released, which says whether it lost
+	// its power meanwhile.
+	held, booting, crashed, unpowered bool
+	until                             time.Time
+	restoring                         bool // a restore is under way, whose machine events are no controller's
+}
+
+// grown is one log as the controller grows it.
+type grown struct {
+	EventLog
+	head     []wire.Header
+	shell    []byte   // the collection as captured, its next page unlinked
+	dated    []byte   // the service's captured DateTime, whose form an entry's date takes; nil for none
+	captured [][]byte // the members captured, oldest first
+	kept     int      // how many of captured the log still holds, the newest of them
+	added    []Appended
+	next     int
+	first    int // the id the log appends first, as composed
+}
+
+// newLogbook is the logs w names, each starting with its members captured, through its captured pages, and the event
+// service that sends what they append; nil where w names none. It refuses a log whose entries the capture does not
+// hold.
+func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
+	if w == nil || len(w.Logs) == 0 {
+		if w != nil && w.Events != nil {
+			return nil, ErrLog
+		}
+		return nil, nil
+	}
+	snap := s.m.View()
+	b := &logbook{m: s.m, clk: s.clk, seq: snap.Seq(), unpowered: unpowered(snap)}
+	for _, l := range w.Logs {
+		res, ok := s.src.Captured(l.Entries)
+		if !ok || res.Status/100 != 2 || !redfish.Object(res.Body) {
+			return nil, ErrLog
+		}
+		items, paged := s.chain(l.Entries)
+		if !paged {
+			items = memberItems(res.Body)
+		}
+		g := &grown{EventLog: l, head: untagged(res.Header), shell: unlinked(res.Body), captured: items}
+		if svc, ok := s.src.Captured(l.Service); ok && svc.Status/100 == 2 {
+			if v, err := redfish.Locate(svc.Body, "/DateTime"); err == nil {
+				g.dated = svc.Body[v.Start:v.End]
+			}
+		}
+		g.first = highestID(items, nil) + 1
+		g.reset()
+		b.logs = append(b.logs, g)
+	}
+	if w.Events != nil {
+		b.sent = newSender(s, w.Events)
+	}
+	return b, nil
+}
+
+// reset has g hold what was captured, as composed.
+func (g *grown) reset() {
+	g.kept, g.added, g.next = min(len(g.captured), g.Model.Capacity), nil, g.first
+}
+
+// highestID is the highest numeric id of the members items and of the entries added, 0 for none.
+func highestID(items [][]byte, added []Appended) int {
+	n := 0
+	for _, it := range items {
+		if id, err := strconv.Atoi(lastSegment(memberID(it))); err == nil {
+			n = max(n, id)
+		}
+	}
+	for _, a := range added {
+		n = max(n, a.ID)
+	}
+	return n
+}
+
+// lastSegment is the last segment of a path.
+func lastSegment(p string) string {
+	p = strings.TrimSuffix(p, "/")
+	return p[strings.LastIndexByte(p, '/')+1:]
+}
+
+// sync appends the entries the machine's events since the last it took name, in order, and sends each, where the
+// controller is up as each happens. Where the machine dropped those events from its history, or a restore is under way,
+// the logs take none of them. It gives the channel the machine closes once it has more, nil once it never will. It
+// requires b.mu held.
+func (b *logbook) sync() <-chan struct{} {
+	batches, more, whole := b.m.Events(b.seq)
+	if b.held {
+		return more
+	}
+	if !whole || b.restoring {
+		snap := b.m.View()
+		b.seq, b.unpowered = snap.Seq(), unpowered(snap)
+		b.up(b.clk.Now())
+		return more
+	}
+	for _, bt := range batches {
+		b.up(bt.At)
+		for _, ev := range bt.Events {
+			if ev.Seq <= b.seq {
+				continue
+			}
+			if ev.Key == machine.UnitPower {
+				b.unpowered = !ev.Gone && ev.Value.Text == machine.ACOff
+			}
+			for _, g := range b.logs {
+				for _, name := range slices.Sorted(maps.Keys(g.Model.Entries)) {
+					if !b.down() && slices.ContainsFunc(g.Model.Entries[name].On, func(t platform.LogTrigger) bool {
+						return fires(t, ev)
+					}) {
+						b.append(g, name, bt.At)
+					}
+				}
+			}
+			b.seq = ev.Seq
+		}
+	}
+	b.up(b.clk.Now())
+	return more
+}
+
+func (b *logbook) down() bool { return b.booting || b.crashed || b.unpowered }
+
+// up brings the controller up once its boot has ended by at, where it has power: the entries its reset names append,
+// dated as its boot ended, and its subscriptions are pushed to again. It requires b.mu held.
+func (b *logbook) up(at time.Time) {
+	if !b.booting || b.crashed || b.unpowered || at.Before(b.until) {
+		return
+	}
+	b.booting = false
+	b.fire("controller-reset", b.until)
+	if b.sent != nil {
+		b.sent.resume()
+	}
+}
+
+// rebooted takes the controller down for its boot until until: its pushes stop, what waits for them with them, and its
+// streams end. It comes up as the first machine event after until, or the node clock reaching it, finds. One held
+// takes what the machine did meanwhile once released, as booting: it lost its power, and with it those events.
+func (b *logbook) rebooted(until time.Time) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.sync()
+	b.booting, b.until = true, until
+	b.halt()
+	// Woken before it looks, so that an until that passes between the two is not missed.
+	b.wakeAt(until)
+	b.up(b.clk.Now())
+	b.mu.Unlock()
+}
+
+// wakeAt has the logs look at the machine once the node clock reaches at, so that a controller that comes up then
+// sends what it appends without waiting for the machine to move.
+func (b *logbook) wakeAt(at time.Time) {
+	if d := at.Sub(b.clk.Now()); d > 0 {
+		b.clk.AfterFunc(d, func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			b.sync()
+		})
+	}
+}
+
+// hold has the logs take nothing until release.
+func (b *logbook) hold() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sync()
+	b.held = true
+}
+
+// release has the logs take what the machine did while the controller was held.
+func (b *logbook) release() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.held = false
+	b.sync()
+}
+
+// halt stops the pushes, dropping what waits for them, and ends the streams. It requires b.mu held.
+func (b *logbook) halt() {
+	if b.sent != nil {
+		b.sent.halt()
+	}
+}
+
+// fires says whether ev is the machine event t names.
+func fires(t platform.LogTrigger, ev machine.Event) bool {
+	switch {
+	case t.Key != string(ev.Key):
+		return false
+	case t.Gone:
+		return ev.Gone
+	}
+	return !ev.Gone && (t.To == "" || t.To == ev.Value.Text)
+}
+
+// fire appends the entries a controller's own event names, at at. It requires b.mu held.
+func (b *logbook) fire(event string, at time.Time) {
+	for _, g := range b.logs {
+		for _, name := range slices.Sorted(maps.Keys(g.Model.Entries)) {
+			if slices.ContainsFunc(g.Model.Entries[name].On, func(t platform.LogTrigger) bool { return t.Event == event }) {
+				b.append(g, name, at)
+			}
+		}
+	}
+}
+
+// append appends entry to g at at, dropping its oldest where it wraps when full, and sends it; it reports false where g
+// stops when full and is. It requires b.mu held.
+func (b *logbook) append(g *grown, entry string, at time.Time) bool {
+	if g.kept+len(g.added) >= g.Model.Capacity {
+		if g.Model.Full != "wrap" {
+			return false
+		}
+		if g.kept > 0 {
+			g.kept--
+		} else {
+			g.added = g.added[1:]
+		}
+	}
+	a := Appended{ID: g.next, Entry: entry, At: at}
+	g.next++
+	g.added = append(g.added, a)
+	if b.sent != nil {
+		b.sent.send(g, a)
+	}
+	return true
+}
+
+// AppendLog appends the entry its model names entry to the log named log, as an operator's act, with no cause: ErrLog
+// where the model states neither, and ErrNotLogged where the log appends nothing.
+func (s *Sim) AppendLog(log, entry string) error {
+	if s.book == nil {
+		return ErrLog
+	}
+	b := s.book
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sync()
+	for _, g := range b.logs {
+		if _, ok := g.Model.Entries[entry]; ok && g.Name == log {
+			if b.down() || !b.append(g, entry, s.clk.Now()) {
+				return ErrNotLogged
+			}
+			return nil
+		}
+	}
+	return ErrLog
+}
+
+// clear empties the log whose service is at service, and reports whether one is; its ids go on.
+func (b *logbook) clear(service string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sync()
+	for _, g := range b.logs {
+		if g.Service == service {
+			g.kept, g.added = 0, nil
+			return true
+		}
+	}
+	return false
+}
+
+// FirmwareChanged empties each log whose model says a change of the controller's own firmware does, its ids started
+// again, as the controller's restart on its new firmware finds it. It must not be called from within a request.
+func (s *Sim) FirmwareChanged() {
+	if s.book == nil {
+		return
+	}
+	s.book.mu.Lock()
+	defer s.book.mu.Unlock()
+	for _, g := range s.book.logs {
+		if g.Model.FirmwareClears {
+			g.kept, g.added, g.next = 0, nil, 1
+		}
+	}
+}
+
+// grownAt is the log whose entries are at p, or the one p is an entry of; nil for neither.
+func (b *logbook) grownAt(p string) (g *grown, member bool) {
+	p = strings.TrimSuffix(p, "/")
+	for _, g := range b.logs {
+		switch {
+		case p == g.Entries:
+			return g, false
+		case strings.HasPrefix(p, g.Entries+"/") && !strings.Contains(p[len(g.Entries)+1:], "/"):
+			return g, true
+		}
+	}
+	return nil, false
+}
+
+// resource is the answer a grown log gives at p: its collection, an entry it appended, or for a member captured,
+// whether it holds it still. Where it holds what was captured, the capture answers: a collection as it was, and a
+// member it holds. mine is false for a path of no grown log.
+func (b *logbook) resource(p string) (res Resource, held, mine bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sync()
+	g, member := b.grownAt(p)
+	if g == nil {
+		return Resource{}, false, false
+	}
+	head := slices.Clone(g.head)
+	if !member {
+		if g.kept == len(g.captured) && len(g.added) == 0 {
+			return Resource{}, true, true // as captured, its pages too
+		}
+		items := slices.Clone(g.captured[len(g.captured)-g.kept:])
+		for _, a := range g.added {
+			items = append(items, ref(g.entryPath(a.ID)))
+		}
+		return Resource{Status: http.StatusOK, Header: head, Body: withMembers(g.shell, items)}, true, true
+	}
+	want := strings.TrimSuffix(p, "/")
+	for _, a := range g.added {
+		if g.entryPath(a.ID) == want {
+			return Resource{Status: http.StatusOK, Header: head, Body: g.entry(a)}, true, true
+		}
+	}
+	if i := slices.IndexFunc(g.captured, func(it []byte) bool { return memberID(it) == want }); i >= 0 {
+		return Resource{}, i >= len(g.captured)-g.kept, true
+	}
+	return Resource{}, false, true
+}
+
+// logged is the body a grown log answers at p with in place of the capture, and whether it holds one there; mine is
+// false where the capture answers.
+func (s *Sim) logged(p string) (body []byte, held, mine bool) {
+	if s.book == nil {
+		return nil, false, false
+	}
+	g, held, mine := s.book.resource(p)
+	if !mine || held && g.Status == 0 {
+		return nil, false, false
+	}
+	return g.Body, held, true
+}
+
+func (g *grown) entryPath(id int) string { return g.Entries + "/" + strconv.Itoa(id) }
+
+// logEntry is an appended entry as a client reads it.
+type logEntry struct {
+	ODataID      string   `json:"@odata.id"`
+	ODataType    string   `json:"@odata.type"`
+	ID           string   `json:"Id"`
+	Name         string   `json:"Name"`
+	Created      string   `json:"Created"`
+	EntryType    string   `json:"EntryType"`
+	Severity     string   `json:"Severity"`
+	Message      string   `json:"Message"`
+	MessageID    string   `json:"MessageId,omitempty"`
+	MessageArgs  []string `json:"MessageArgs,omitempty"`
+	GeneratorID  string   `json:"GeneratorId,omitempty"`
+	SensorType   string   `json:"SensorType,omitempty"`
+	SensorNumber *int     `json:"SensorNumber,omitempty"`
+	EntryCode    string   `json:"EntryCode,omitempty"`
+}
+
+// entry is a as a client reads it, its date in the form of its service's own.
+func (g *grown) entry(a Appended) []byte {
+	m := g.Model.Entries[a.Entry]
+	e := logEntry{ODataID: g.entryPath(a.ID), ODataType: cmp.Or(g.Model.Type, platform.DefaultLogEntryType),
+		ID: strconv.Itoa(a.ID), Name: "Log Entry " + strconv.Itoa(a.ID), Created: g.date(a.At), EntryType: m.EntryType,
+		Severity: m.Severity, Message: m.Message, MessageID: m.MessageID, MessageArgs: m.MessageArgs}
+	if v := m.Event; v != nil {
+		n := v.SensorNumber
+		e.GeneratorID, e.SensorType, e.SensorNumber = v.Generator, v.SensorType, &n
+		e.EntryCode = map[string]string{"assert": "Assert", "deassert": "Deassert"}[v.Direction]
+	}
+	b, _ := jsonv2.Marshal(e)
+	return b
+}
+
+// date is at written as the service writes its own DateTime, in RFC 3339 UTC where it holds none.
+func (g *grown) date(at time.Time) string {
+	if lit, ok := stamped(g.dated, at); ok {
+		var s string
+		if json.Unmarshal(lit, &s) == nil {
+			return s
+		}
+	}
+	return at.UTC().Format(time.RFC3339)
+}
+
+// withMembers is body, a collection, holding items as its Members, and their count where it has one.
+func withMembers(body []byte, items [][]byte) []byte {
+	members, err := redfish.Members(body)
+	if err != nil {
+		return body
+	}
+	var at []redfish.Entry
+	for _, name := range []string{"Members", "Members@odata.count"} {
+		if i := redfish.Index(members, name); i >= 0 {
+			at = append(at, members[i])
+		}
+	}
+	// The later span first, so that the earlier one still holds.
+	slices.SortFunc(at, func(a, b redfish.Entry) int { return b.Value.Start - a.Value.Start })
+	out := slices.Clone(body)
+	for _, e := range at {
+		with := []byte(strconv.Itoa(len(items)))
+		if e.Name == "Members" {
+			with = slices.Concat([]byte("["), bytes.Join(items, []byte(",")), []byte("]"))
+		}
+		out = slices.Concat(out[:e.Value.Start], with, out[e.Value.End:])
+	}
+	return out
+}
+
+// clearsLog answers a POST of the ClearLog action of a grown log: an empty body or an empty object empties it, and any
+// other is malformed. It reports false for any other path.
+func (s *Sim) clearsLog(r *Request, now time.Time) (Answer, bool) {
+	svc, ok := strings.CutSuffix(r.Path, "/Actions/LogService.ClearLog")
+	if !ok || s.book == nil || !slices.ContainsFunc(s.book.logs, func(g *grown) bool { return g.Service == svc }) {
+		return Answer{}, false
+	}
+	if len(written(r.Write)) > 0 || r.Write == nil && len(strings.TrimSpace(string(r.Body))) > 0 {
+		return s.reply(s.w.Forms.Malformed.V, now, ""), true
+	}
+	s.book.clear(svc)
+	return s.reply(s.w.Forms.Done.V, now, ""), true
+}
+
+// kept is each log as a snapshot keeps it, in the order the controller holds them.
+func (b *logbook) kept() []LogKept {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sync()
+	out := make([]LogKept, len(b.logs))
+	for i, g := range b.logs {
+		out[i] = LogKept{Name: g.Name, Captured: g.kept, Next: g.next, Entries: slices.Clone(g.added)}
+	}
+	return out
+}
+
+// check takes ks only where it names each log once, and each log holds a count of captured entries, an id it appends
+// next, and entries dated, each id above the one before it and below the next. What a log holds past what the
+// controller's model of it takes is no refusal: the state may come from another level, whose model differs, and
+// commit fits it.
+func (b *logbook) check(ks []LogKept) error {
+	seen := map[string]bool{}
+	for _, k := range ks {
+		if seen[k.Name] || k.Captured < 0 || k.Next < 1 {
+			return ErrDurable
+		}
+		seen[k.Name] = true
+		last := 0
+		for _, e := range k.Entries {
+			if e.ID <= last || e.ID >= k.Next || e.At.IsZero() {
+				return ErrDurable
+			}
+			last = e.ID
+		}
+	}
+	return nil
+}
+
+// named is the log the controller grows by that name; nil for none, and on a controller that grows none.
+func (b *logbook) named(name string) *grown {
+	if b == nil {
+		return nil
+	}
+	i := slices.IndexFunc(b.logs, func(g *grown) bool { return g.Name == name })
+	if i < 0 {
+		return nil
+	}
+	return b.logs[i]
+}
+
+// commit makes ks, which check took, the logs, which then take the machine's events from those after its present, the
+// controller up. Each log keeps what its model takes: no more captured entries than were captured, the entries its model
+// states, and, where that is more than its capacity, the newest; it appends next above every id it holds. A log ks does
+// not name holds what was captured, and one the controller does not grow is no part of it. The subscriptions, what waits
+// for them and the streams are no part of a restored state: they end.
+func (b *logbook) commit(ks []LogKept) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, g := range b.logs {
+		g.reset()
+	}
+	for _, k := range ks {
+		g := b.named(k.Name)
+		if g == nil {
+			continue
+		}
+		g.kept = min(k.Captured, len(g.captured))
+		g.added = slices.DeleteFunc(slices.Clone(k.Entries), func(a Appended) bool {
+			_, ok := g.Model.Entries[a.Entry]
+			return !ok
+		})
+		over := g.kept + len(g.added) - g.Model.Capacity
+		if drop := min(max(over, 0), g.kept); drop > 0 {
+			g.kept -= drop
+			over -= drop
+		}
+		if over > 0 {
+			g.added = g.added[over:]
+		}
+		g.next = max(k.Next, highestID(g.captured[len(g.captured)-g.kept:], g.added)+1)
+	}
+	snap := b.m.View()
+	b.seq, b.unpowered, b.restoring, b.booting = snap.Seq(), unpowered(snap), false, false
+	if b.sent != nil {
+		b.sent.dropped()
+	}
+}
+
+// Restoring has the logs take no machine event until the restore commits. A restore fails past this point only on a
+// stopped machine, which the logs never follow again.
+func (s *Sim) Restoring() {
+	b := s.book
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sync()
+	b.restoring = true
+}
+
+// Follow has the controller append what the machine's events name as they happen, and send what its logs append, until
+// ctx ends or the machine stops; nothing of it runs on after. A controller that grows no log has nothing to follow.
+func (s *Sim) Follow(ctx context.Context) {
+	if s.book == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	s.book.mu.Lock()
+	s.book.stop = cancel
+	if s.book.sent != nil {
+		s.book.sent.start(ctx, !s.book.down())
+	}
+	s.book.mu.Unlock()
+	go func() {
+		defer cancel()
+		for {
+			s.book.mu.Lock()
+			more := s.book.sync()
+			s.book.mu.Unlock()
+			if more == nil {
+				return
+			}
+			select {
+			case <-more:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+}
+
+// Stop ends what follows the machine for the controller, its pushes and its streams, as its crash does: it is down for
+// good, and nothing of it runs on after.
+func (s *Sim) Stop() {
+	if s == nil || s.book == nil {
+		return
+	}
+	b := s.book
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.stop != nil {
+		b.stop()
+	}
+	b.crashed = true
+	b.halt()
+}
+
+// LogBound is the most entries the controller's logs hold together, which bounds what a restore of them reads.
+func (s *Sim) LogBound() int {
+	if s.book == nil {
+		return 0
+	}
+	n := 0
+	for _, g := range s.book.logs {
+		n += g.Model.Capacity
+	}
+	return n
+}
+
+// ref is a reference to the resource at p, as a collection lists it.
+func ref(p string) []byte { return []byte(`{"@odata.id":"` + string(jsonText(p)) + `"}`) }

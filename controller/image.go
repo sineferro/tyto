@@ -105,15 +105,15 @@ func (p formParams) valid() bool {
 		(p.ApplyTime == "" || slices.Contains(applyTimes, p.ApplyTime))
 }
 
-// formImage is the SHA-256 of the file part of a multipart form of content type ctype that r holds, its parameters
-// held to their form and each bound above. The digest is of the part's bytes as sent, whatever transfer encoding its
-// head claims. A form may hold the parameters part and the file part once each, and parts of extension names, at most
-// maxParts parts in all; the image may be no more than max bytes.
-func formImage(r io.Reader, ctype string, max int64) (sum [32]byte, err error) {
+// formImage is the SHA-256 of the file part of a multipart form of content type ctype that r holds, and the targets its
+// parameters name, its parameters held to their form and each bound above. The digest is of the part's bytes as sent,
+// whatever transfer encoding its head claims. A form may hold the parameters part and the file part once each, and parts
+// of extension names, at most maxParts parts in all; the image may be no more than max bytes.
+func formImage(r io.Reader, ctype string, max int64) (sum [32]byte, targets []string, err error) {
 	media, args, err := mime.ParseMediaType(ctype)
 	boundary := args["boundary"]
 	if len(ctype) > maxFormType || err != nil || media != "multipart/form-data" || boundary == "" || len(boundary) > maxBoundary {
-		return sum, errImage
+		return sum, nil, errImage
 	}
 	in := &roomed{r: r}
 	form := multipart.NewReader(in, boundary)
@@ -124,37 +124,38 @@ func formImage(r io.Reader, ctype string, max int64) (sum [32]byte, err error) {
 		in.room = -1
 		switch {
 		case in.err != nil:
-			return sum, errTransfer
+			return sum, nil, errTransfer
 		case err == io.EOF:
 			if !haveFile {
-				return sum, errImage
+				return sum, nil, errImage
 			}
-			return sum, nil
+			return sum, targets, nil
 		case err != nil || parts == maxParts || headSize(p.Header) > maxPartHead:
-			return sum, errImage
+			return sum, nil, errImage
 		}
 		switch name := p.FormName(); {
 		case name == "UpdateFile" && !haveFile:
 			haveFile = true
 			switch sum, err = hashed(p, max); {
 			case errors.Is(err, errTooLarge):
-				return sum, err
+				return sum, nil, err
 			case err != nil:
-				return sum, partial(in, errImage)
+				return sum, nil, partial(in, errImage)
 			}
 		case name == "UpdateParameters" && !haveParams:
 			haveParams = true
 			b, err := io.ReadAll(io.LimitReader(p, maxParamText+1))
 			var fp formParams
 			if err != nil || len(b) > maxParamText || jsonv2.Unmarshal(b, &fp) != nil || !fp.valid() {
-				return sum, partial(in, errImage)
+				return sum, nil, partial(in, errImage)
 			}
+			targets = fp.Targets
 		case strings.HasPrefix(name, "Oem") && !badToken(name):
 			if n, err := io.Copy(io.Discard, io.LimitReader(p, maxParamText+1)); err != nil || n > maxParamText {
-				return sum, partial(in, errImage)
+				return sum, nil, partial(in, errImage)
 			}
 		default:
-			return sum, errImage
+			return sum, nil, errImage
 		}
 	}
 }

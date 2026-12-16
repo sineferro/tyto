@@ -107,25 +107,34 @@ func (w *Writer) write(b []byte) error {
 
 // Add writes l as one line and flushes it. A line Read would refuse, one whose seq is already written, or
 // one over MaxLine, is refused and nothing is written.
-func (w *Writer) Add(l Line) error {
+func (w *Writer) Add(l Line) error { return w.add(l, 0, false) }
+
+// AddHeld is Add for a line whose bytes Hold held: they are given back whatever comes of it, and the limit having
+// been reached since does not refuse it where its hold covers it, as Hold says.
+func (w *Writer) AddHeld(l Line, held int64) error { return w.add(l, held, true) }
+
+func (w *Writer) add(l Line, held int64, isHeld bool) error {
 	line, err := encodeLine(l)
-	if err != nil {
-		return err
+	var read Line
+	if err == nil {
+		read, err = parseLine(line[:len(line)-1])
 	}
-	read, err := parseLine(line[:len(line)-1])
 	if err != nil {
+		w.Unhold(held)
 		return err
 	}
 	c := read.cost()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := w.open(); err != nil {
+		w.Unhold(held)
 		return err
 	}
 	if w.seen.has(l.Seq) {
+		w.Unhold(held)
 		return bad("seq repeated")
 	}
-	if !w.admit(lastRoom, int64(len(line)), c, true) {
+	if !w.admit(lastRoom, int64(len(line)), c, held, true, isHeld) {
 		return over("limit")
 	}
 	if err := w.write(line); err != nil {
@@ -143,7 +152,9 @@ var lastRoom = Limits{Lines: 4, Bytes: 16 << 10, Cost: 4*recordCost + 8*MaxCut +
 
 // Limit holds the trace to lim, less the room its last records take, its Bytes bounding the trace and its sidecars
 // together, so a reader under lim that reads both takes all of it. A line past it is refused with ErrOver, a body is
-// stored only to it, and once either happens no line is taken again.
+// stored only to it, and once either happens no line is taken again but one whose bytes Hold held before. A hold
+// refused takes the writer past it too, and a hold may ask for more than its line writes, so that can come while
+// the bytes written are still short of it.
 func (w *Writer) Limit(lim Limits) {
 	w.budget.Lock()
 	w.lim = &lim
@@ -151,16 +162,18 @@ func (w *Writer) Limit(lim Limits) {
 }
 
 // admit says whether a record of n bytes that costs c leaves room under the limit for what keep holds, and reserves
-// its bytes when it does; a line refused, with line set, takes the writer past its limit. w.mu is held.
-func (w *Writer) admit(keep Limits, n, c int64, line bool) bool {
+// its bytes when it does, in place of the bytes Hold held for it. A line refused, with line set, takes the writer past
+// its limit, and once it is past it a line is refused unless its bytes were held. w.mu is held.
+func (w *Writer) admit(keep Limits, n, c, held int64, line, isHeld bool) bool {
 	w.budget.Lock()
 	defer w.budget.Unlock()
+	w.spent -= held
 	if w.lim == nil {
 		w.spent += n
 		return true
 	}
 	lim := *w.lim
-	if line && w.full || w.lines+1+keep.Lines > lim.Lines || w.spent+n+keep.Bytes > lim.Bytes ||
+	if line && w.full && !isHeld || w.lines+1+keep.Lines > lim.Lines || w.spent+n+keep.Bytes > lim.Bytes ||
 		w.cost+c+keep.Cost > lim.Cost {
 		w.full = w.full || line
 		return false
@@ -168,6 +181,24 @@ func (w *Writer) admit(keep Limits, n, c int64, line bool) bool {
 	w.spent += n
 	return true
 }
+
+// Hold holds n of the trace's bytes for a line AddHeld will be given, so that bodies stored before it is added do not
+// spend its room; false where the limit leaves none, which takes the writer past it. The records written before the
+// line are admitted with no room kept for them, so its hold covers it, as far as the limit's bytes go, where n is no
+// less than its length and theirs, less what the lines added in that time gave back of what they held.
+func (w *Writer) Hold(n int64) bool {
+	w.budget.Lock()
+	defer w.budget.Unlock()
+	if w.lim != nil && (w.full || w.spent+n+lastRoom.Bytes > w.lim.Bytes) {
+		w.full = true
+		return false
+	}
+	w.spent += n
+	return true
+}
+
+// Unhold gives back n bytes Hold held for a line that will not be added.
+func (w *Writer) Unhold(n int64) { w.unspend(n) }
 
 func (w *Writer) unspend(n int64) {
 	w.budget.Lock()
@@ -277,7 +308,7 @@ func (w *Writer) record(r record) error {
 	if r.Role != nil {
 		c = Record{Role: *r.Role}.cost()
 	}
-	if !w.admit(Limits{}, int64(len(line)), c, false) {
+	if !w.admit(Limits{}, int64(len(line)), c, 0, false, false) {
 		return over("limit")
 	}
 	if err := w.write(line); err != nil {

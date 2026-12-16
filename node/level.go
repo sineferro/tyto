@@ -76,7 +76,7 @@ var errShutdown = errors.New("node: the node was shut down while it waited for t
 // leaves them; a move the slots made finds them so already.
 func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 	tree := treeOf(res, n.cfg)
-	mo, err := modelOf(res, tree, n.clk, n.index, n.cfg.Seed, n.ledger)
+	mo, err := modelOf(res, tree, n.clk, n.index, n.cfg.Seed, n.ledger, n.att)
 	if err != nil {
 		return err
 	}
@@ -89,6 +89,14 @@ func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 		mo.m.Stop()
 		return err
 	}
+	c, err := n.capturedOf(res)
+	if err != nil {
+		mo.m.Stop()
+		return err
+	}
+	n.mu.Lock()
+	caps := capturesWith(n.captures, c)
+	n.mu.Unlock()
 	open := old.door.close(func() { n.draining(true) })
 	n.draining(false)
 	defer open(false)
@@ -97,7 +105,7 @@ func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 		defer n.opmu.Unlock()
 		return n.swap(old, l, mo, number, stated, func() {
 			v.Exposure = n.validity.Exposure
-			n.res, n.tree, n.limits, n.validity = res, tree, lim, v
+			n.res, n.tree, n.limits, n.validity, n.captures = res, tree, lim, v, caps
 		})
 	}()
 	if err != nil {
@@ -152,9 +160,7 @@ func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()
 	served := old.serving
 	n.mu.Unlock()
 	n.dropPins()
-	if old.surface != nil {
-		old.surface.Stop()
-	}
+	old.stopSurfaces()
 	n.poke()
 	return was, served, nil
 }
@@ -172,14 +178,18 @@ func (n *Node) handOver(old, l *life, mo *model) (map[string]darkState, error) {
 	limits := bounded(old, n.dark) // the state was saved within them; l's controllers check what they take
 	n.mu.Unlock()
 	mo.raise(int(n.model.ids.Load())) // an entry armed at either level keeps an id of its own
-	dark, err := mo.install(l, snap, limits, true)
+	dark, err := mo.install(n.index, l, snap, limits, true)
 	if err != nil {
 		return nil, err
 	}
 	next := l.controllers()
+	was, now := n.model.pl.Bundles[n.model.bundle].Controllers, mo.pl.Bundles[mo.bundle].Controllers
 	for id, sim := range old.controllers() {
 		if to, ok := next[id]; ok {
 			to.Continue(sim)
+			if was[id] != now[id] {
+				to.FirmwareChanged()
+			}
 		}
 	}
 	for id, r := range old.relays {
@@ -202,7 +212,7 @@ type darkState struct {
 func bounded(l *life, dark map[string]darkState) map[string]bounds {
 	out := map[string]bounds{}
 	for id, sim := range l.controllers() {
-		out[id] = bounds{store: sim.Storable(), reports: len(sim.Save().Reports)}
+		out[id] = bounds{store: sim.Storable(), reports: len(sim.Save().Reports), logs: sim.LogBound()}
 	}
 	for id, s := range dark {
 		out[id] = s.lim

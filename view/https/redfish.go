@@ -4,7 +4,12 @@ package https
 
 import (
 	"bufio"
+	"bytes"
+	"cmp"
+	"compress/gzip"
+	"compress/zlib"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -12,6 +17,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,6 +49,18 @@ type Streamer interface {
 	Streams(method, path string) (limit int64, ok bool)
 }
 
+// Delayer is a controller that delays some requests before it is asked, beyond the delay of a slow surface: those it
+// relays to a controller that is slow itself. Delay is how long r waits, on the clock given.
+type Delayer interface {
+	Delay(r *controller.Request) (time.Duration, clock.Clock)
+}
+
+// Certified is a controller that may present a certificate of its own in place of the one the listener serves with.
+type Certified interface {
+	// Certificate is the certificate a new connection is presented; nil for the listener's.
+	Certificate() *tls.Certificate
+}
+
 // Faultable is a controller that protocol faults can reach: they are decided here, and what they do to a session or
 // the request log is done by the controller.
 type Faultable interface {
@@ -69,16 +87,21 @@ type options struct {
 func WithFaults(fs *Faults) Option { return func(o *options) { o.faults = fs } }
 
 // Surface is the life of the surface the listener serves, which says what the listener does with the connections and
-// requests it meets: a stuck surface reads and answers nothing, a crashed or restarting one resets what it meets. A
-// *life.Surface is one.
+// requests it meets: a stuck surface reads and answers nothing, a silent one takes connections and requests and answers
+// nothing, a crashed or restarting one resets what it meets. A *life.Surface is one.
 type Surface interface {
-	// Request counts a request and gives the state it meets.
-	Request() life.State
-	// Connected counts a connection accepted, with open the connections open now, itself included, and gives the state
-	// it meets.
+	// Request counts a request read on a connection taken when the surface had counted restarts, unless its process
+	// has died since, and gives the status it meets.
+	Request(restarts int) life.Status
+	// Connected counts a connection accepted, with open the connections its process holds now, itself included, and
+	// gives the state it meets.
 	Connected(open int) life.State
+	// Closed counts a connection ended, with open the connections its process still holds.
+	Closed(open int)
 	Status() life.Status
 	Changed() <-chan struct{}
+	// Wait waits out a slow surface's delay d, and reports false where ctx ended first.
+	Wait(ctx context.Context, d time.Duration) bool
 }
 
 // WithSurface has the listener serve as s says, which may change while it serves. Nothing of the surface's state reaches
@@ -156,7 +179,7 @@ func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Control
 		}
 		fl = &faulting{fs: o.faults, c: fc}
 	}
-	conf := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
+	conf := presenting(c, cert)
 	var (
 		mu     sync.Mutex
 		open   = map[net.Conn]int{} // each with the restarts its surface had counted when it was taken
@@ -222,20 +245,35 @@ func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Control
 		}
 		open[raw] = lv.gen
 		wg.Add(1)
-		held := len(open)
-		mu.Unlock()
 		if lv.sf != nil {
-			lv.sf.Connected(held)
+			// Counted under the lock, so that the counts reach the surface in the order they were taken.
+			lv.sf.Connected(ofProcess(open, lv.gen))
 		}
+		mu.Unlock()
 		go func() {
 			defer wg.Done()
 			answer(ctx, raw, tls.Server(raw, conf), c, fl, lv, lim.guard, crashed)
 			mu.Lock()
+			defer mu.Unlock()
 			delete(open, raw)
-			mu.Unlock()
+			if lv.sf != nil {
+				lv.sf.Closed(ofProcess(open, lv.sf.Status().Restarts))
+			}
 		}()
 	}
 	return err
+}
+
+// ofProcess is how many of the open connections the process that had counted restarts took: those of a process that died
+// are its, gone with it, however soon the sweep resets them.
+func ofProcess(open map[net.Conn]int, restarts int) int {
+	n := 0
+	for _, gen := range open {
+		if gen == restarts {
+			n++
+		}
+	}
+	return n
 }
 
 // Shared is a listener whose socket outlives one Serve: a connection it handed to a Serve that was ending goes back to
@@ -293,7 +331,7 @@ func answer(ctx context.Context, raw net.Conn, conn *tls.Conn, c Controller, fl 
 			crashed()
 		}
 	}()
-	if lv.sf != nil && lv.meet(ctx, raw, lv.sf.Status(), true) != nil {
+	if lv.sf != nil && lv.waiting(ctx, raw) != nil {
 		return
 	}
 	guarded := func() error { return conn.SetReadDeadline(time.Now().Add(guard)) }
@@ -377,16 +415,25 @@ func sweep(ctx context.Context, sf Surface, mu *sync.Mutex, open map[net.Conn]in
 	}
 }
 
+// withholds says whether st holds what meets it: a stuck surface holds everything, a silent one only what has yet to be
+// answered, which resumes.
+func withholds(st life.Status, resumes bool) bool {
+	return st.State == life.Stuck || resumes && st.State == life.Silent
+}
+
 // meet is what a request or connection does with the surface as st reads it: nil where it goes on, once held while the
-// surface is stuck, else the error that ends its connection, the socket reset where its process has died, before or
+// surface holds it, else the error that ends its connection, the socket reset where its process has died, before or
 // under the hold. It ends too where ctx does, and where it may not go on after the hold: what it holds is answered
 // already.
 func (lv lived) meet(ctx context.Context, raw net.Conn, st life.Status, resumes bool) error {
 	held := false
-	for st.State == life.Stuck && !lv.gone(st) {
+	for withholds(st, resumes) && !lv.gone(st) {
+		if !held {
+			connHeld(raw.LocalAddr())
+		}
 		held = true
 		changed := lv.sf.Changed()
-		if st = lv.sf.Status(); st.State != life.Stuck || lv.gone(st) {
+		if st = lv.sf.Status(); !withholds(st, resumes) || lv.gone(st) {
 			break
 		}
 		select {
@@ -405,7 +452,7 @@ func (lv lived) meet(ctx context.Context, raw net.Conn, st life.Status, resumes 
 // request whose body is streamed, which the stream's own reads see to.
 func (lv lived) heldAt(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader, st life.Status, streamed,
 	resumes bool) error {
-	if st.State != life.Stuck || streamed {
+	if !withholds(st, resumes) || streamed {
 		return lv.meet(ctx, raw, st, resumes)
 	}
 	watched, stop := watch(ctx, conn, br)
@@ -414,6 +461,109 @@ func (lv lived) heldAt(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bu
 		err = errFaulted
 	}
 	return err
+}
+
+// waiting is meet for a connection before its handshake, which ends where its client hangs up while it is held: a
+// connection held long after its client has gone would count as load, and hold a slot of the cap.
+func (lv lived) waiting(ctx context.Context, raw net.Conn) error {
+	st := lv.sf.Status()
+	if !withholds(st, true) {
+		return lv.meet(ctx, raw, st, true)
+	}
+	ctx, gone := context.WithCancel(ctx)
+	defer gone()
+	stop := hangups(raw, gone)
+	err := lv.meet(ctx, raw, st, true)
+	stop()
+	return err
+}
+
+// wait waits out a delay of a request, false where ctx ended first.
+type wait func(ctx context.Context) bool
+
+// waitedOn waits d out on clk, false where ctx ended first.
+func waitedOn(ctx context.Context, clk clock.Clock, d time.Duration) bool {
+	t := clk.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C():
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// slowed waits out each of the delays of a request before it is asked of the controller, and then meets the surface as
+// it is: a state that began meanwhile holds or ends the request as it would one just read. A client that goes while it
+// waits ends its connection, as does the death of the process that took it; one whose body is streamed is watched for
+// its hang-up, since its body waits unread.
+func (lv lived) slowed(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader, waits []wait,
+	streamed bool) error {
+	if len(waits) == 0 {
+		return nil
+	}
+	ctx, gone := context.WithCancel(ctx)
+	defer gone()
+	if lv.sf != nil {
+		dead := lv.died(ctx, gone)
+		defer dead()
+	}
+	all := func(ctx context.Context) bool {
+		for _, w := range waits {
+			if !w(ctx) {
+				return false
+			}
+		}
+		return true
+	}
+	var ok bool
+	if streamed {
+		stop := hangups(raw, gone)
+		ok = all(ctx)
+		stop()
+		if err := raw.SetReadDeadline(time.Time{}); err != nil {
+			return err
+		}
+	} else {
+		watched, stop := watch(ctx, conn, br)
+		ok = all(watched)
+		if !stop() {
+			ok = false
+		}
+	}
+	if !ok {
+		return errFaulted
+	}
+	if lv.sf == nil {
+		return nil
+	}
+	return lv.heldAt(ctx, raw, conn, br, lv.sf.Status(), streamed, true)
+}
+
+// died calls gone once the process that took the connection has died, until the stop it returns is called; stop waits
+// for the watch to end.
+func (lv lived) died(ctx context.Context, gone func()) (stop func()) {
+	ctx, end := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			changed := lv.sf.Changed()
+			if lv.gone(lv.sf.Status()) {
+				gone()
+				return
+			}
+			select {
+			case <-changed:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return func() {
+		end()
+		<-done
+	}
 }
 
 // cutOff ends a connection whose answer failed, err being what respond returned. It closes under the TLS first: a
@@ -426,8 +576,9 @@ func cutOff(raw net.Conn, err error) {
 }
 
 // respond has c answer req, whose body was read whole, and writes the answer, head and then each part of its body,
-// never copying a body whole; a HEAD answer is its head alone. The answer is done, and nothing holds it, once
-// respond returns. A request read once ctx has ended is not answered: the listener is closing.
+// copying a body whole only to code it; a HEAD answer is its head alone, a coded one's stating the coded length. The
+// answer is done, and nothing holds it, once respond returns. A request read once ctx has ended is not answered: the
+// listener is closing.
 //
 // A protocol fault that matches req is applied here, where the request is read whole, the controller not yet asked
 // and the socket under the TLS in reach: a fault that answers in the controller's place never reaches it, and one
@@ -437,18 +588,33 @@ func respond(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// Before any fault is matched, so that a surface that answers nothing uses none of a fault's count.
-	if lv.sf != nil {
-		lv.sf.Request()
-		if err := lv.heldAt(ctx, raw, conn, br, lv.sf.Status(), st != nil, true); err != nil {
-			return err
-		}
-	}
 	path, query, _ := strings.Cut(req.Target, "?")
 	r := &controller.Request{Method: req.Method, Path: path, RawQuery: query, Header: req.Headers, Body: body,
 		Unread: unread}
 	if st != nil {
 		r.Stream, r.Length, r.Abort = st, req.Length, st.abort
+	}
+	// Before any fault is matched, so that a surface that answers nothing uses none of a fault's count.
+	if lv.sf != nil {
+		// Counted and judged in one step: the sweep may not yet have reset the connection of a process that died, and
+		// the process up now, which never read its request, must not count it.
+		if err := lv.heldAt(ctx, raw, conn, br, lv.sf.Request(lv.gen), st != nil, true); err != nil {
+			return err
+		}
+	}
+	var waits []wait
+	if lv.sf != nil {
+		if now := lv.sf.Status(); now.State == life.Slow {
+			waits = append(waits, func(ctx context.Context) bool { return lv.sf.Wait(ctx, now.Step.Delay) })
+		}
+	}
+	if dl, ok := c.(Delayer); ok {
+		if d, on := dl.Delay(r); d > 0 {
+			waits = append(waits, func(ctx context.Context) bool { return waitedOn(ctx, on, d) })
+		}
+	}
+	if err := lv.slowed(ctx, raw, conn, br, waits, st != nil); err != nil {
+		return err
 	}
 	switch req.Method {
 	case http.MethodPatch, http.MethodPut, http.MethodPost, http.MethodDelete:
@@ -519,6 +685,7 @@ func respond(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader
 	if a.Unanswered {
 		return reset(raw)
 	}
+	a = coded(a)
 	// What the controller took is done, whatever the surface does with the answer; what it lent the answer goes back
 	// before the answer is held, so that the door is let go once and a hold never keeps a move waiting.
 	if lv.sf != nil {
@@ -554,6 +721,9 @@ func respond(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader
 			return fl.hold(conn, f.id)
 		}
 		return errTruncated
+	}
+	if a.Feed != nil && req.Method == http.MethodGet {
+		return fed(ctx, conn, br, w, a, guard)
 	}
 	if err := wire.WriteHead(w, framed(a)); err != nil {
 		return err
@@ -616,6 +786,31 @@ func watch(ctx context.Context, conn *tls.Conn, br *bufio.Reader) (context.Conte
 	}
 }
 
+// coded is a sent in its content coding: its body, parts and all, coded again into one buffer at the coder's default
+// level with no name or time in a gzip header, so the same answer is the same bytes within a build, and its head naming
+// that coding alone. An answer in none is as it is.
+func coded(a controller.Answer) controller.Answer {
+	var b bytes.Buffer
+	var w io.WriteCloser
+	switch a.Coding {
+	case "gzip":
+		w = gzip.NewWriter(&b)
+	case "deflate":
+		w = zlib.NewWriter(&b)
+	default:
+		return a
+	}
+	for _, p := range append([][]byte{a.Body}, a.Parts...) {
+		_, _ = w.Write(p) // a buffer takes every write
+	}
+	_ = w.Close()
+	a.Body, a.Parts = b.Bytes(), nil
+	a.Header = append(slices.DeleteFunc(slices.Clone(a.Header), func(h wire.Header) bool {
+		return strings.EqualFold(h.Name, "Content-Encoding")
+	}), wire.Header{Name: "Content-Encoding", Value: a.Coding})
+	return a
+}
+
 // framed is the answer framed by its body's own length: the Content-Length the head holds, in its place, or one at
 // the end of a head that holds none. A head's other framing is dropped, and a second Content-Length with it.
 func framed(a controller.Answer) *wire.Response {
@@ -642,4 +837,35 @@ func framed(a controller.Answer) *wire.Response {
 		headers = append(headers, length)
 	}
 	return &wire.Response{Status: a.Status, Reason: http.StatusText(a.Status), Headers: headers}
+}
+
+// presenting is the TLS configuration that presents cert, or the certificate c presents in its place. Each change of
+// the certificate presented takes a configuration of its own, whose session tickets are its own, so a session resumed
+// from before the change is refused rather than shown the certificate it was made with.
+func presenting(c Controller, cert tls.Certificate) *tls.Config {
+	// A configuration a client hello picks takes the listener's ticket keys unless it sets its own.
+	withCert := func(at *tls.Certificate) *tls.Config {
+		conf := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{*at}}
+		var key [32]byte
+		rand.Read(key[:])
+		conf.SetSessionTicketKeys([][32]byte{key})
+		return conf
+	}
+	cc, ok := c.(Certified)
+	if !ok {
+		return withCert(&cert)
+	}
+	var (
+		mu      sync.Mutex
+		shown   *tls.Certificate
+		current = withCert(&cert)
+	)
+	return &tls.Config{MinVersion: tls.VersionTLS12, GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if own := cc.Certificate(); own != shown {
+			shown, current = own, withCert(cmp.Or(own, &cert))
+		}
+		return current, nil
+	}}
 }

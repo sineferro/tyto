@@ -7,12 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -117,15 +119,27 @@ func TestStart(t *testing.T) {
 		want(t, one(t, rs, "holds", "levels"), Fail, "start does not resolve")
 		want(t, one(t, rs, "holds", "replay"), Pass, "")
 	})
-	t.Run("a node that cannot be made is a run that could not be made", func(t *testing.T) {
+	t.Run("a node that cannot be made is a run that could not be made, its cause in fixed words", func(t *testing.T) {
 		was := newNode
 		t.Cleanup(func() { newNode = was })
-		newNode = func(*admission.Resolved, node.Config, clock.Clock) (*node.Node, error) { return nil, errors.New("no") }
-		rs, err := ran(t, Options{Roost: copied(t), Scenarios: []string{"holds"}})
-		if err != nil {
-			t.Fatal(err)
+		dir := copied(t)
+		const quoted = "bytes-of-the-roost"
+		for err, cause := range map[error]string{
+			errors.New(quoted):                                                               "node: other",
+			fmt.Errorf("%w: %s", node.ErrListen, quoted):                                     "node: cannot listen",
+			fmt.Errorf("%w: %s", node.ErrAddr, quoted):                                       "node: config refused",
+			admission.Refuse(admission.KindModel, errors.New(quoted)):                        "node: refused model",
+			&os.PathError{Op: "mkdir", Path: quoted, Err: syscall.ENOSPC}:                    "node: no space",
+			&os.SyscallError{Syscall: "socket", Err: syscall.EMFILE}:                         "node: no descriptors",
+			errors.Join(errors.New(quoted), &net.OpError{Op: "listen", Err: syscall.ENFILE}): "node: no descriptors",
+		} {
+			newNode = func(*admission.Resolved, node.Config, clock.Clock) (*node.Node, error) { return nil, err }
+			rs, rerr := ran(t, Options{Roost: dir, Scenarios: []string{"holds"}})
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			want(t, one(t, rs, "holds", "levels"), Fail, "run could not be made ("+cause+")")
 		}
-		want(t, one(t, rs, "holds", "levels"), Fail, "run could not be made")
 	})
 }
 
@@ -510,16 +524,16 @@ func TestRegistry(t *testing.T) {
 
 func TestLine(t *testing.T) {
 	rs := []Result{
-		{"gofish", "plain", Pass, "", false},
-		{"gofish-boot", "boot", Fail, "step 3 request 0 check 1: equals", false},
-		{"bmclib-power", "pair", Pending, "client unfetched", false},
-		{"x", "", Absent, "", false},
+		{Scenario: "gofish", Machine: "plain", Status: Pass},
+		{Scenario: "gofish-boot", Machine: "boot", Status: Fail, Why: "step 3 request 0 check 1: equals"},
+		{Scenario: "bmclib-power", Machine: "pair", Status: Pending, Why: "client unfetched"},
+		{Scenario: "x", Status: Absent},
 	}
 	var got bytes.Buffer
 	for _, r := range rs {
 		got.Write(Line(r))
 	}
-	got.Write(Count(len(rs)))
+	got.Write(Count(len(rs), "", "", nil))
 	golden, err := os.ReadFile(filepath.Join("testdata", "scenario-results.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -540,7 +554,7 @@ func TestLine(t *testing.T) {
 	})
 	t.Run("a count is the number, in its one field", func(t *testing.T) {
 		for n, want := range map[int]string{0: "{\"results\":0}\n", 65535: "{\"results\":65535}\n"} {
-			if got := string(Count(n)); got != want {
+			if got := string(Count(n, "", "", nil)); got != want {
 				t.Errorf("Count(%d) = %q, want %q", n, got, want)
 			}
 		}
@@ -551,7 +565,8 @@ func TestLine(t *testing.T) {
 		}
 	})
 	t.Run("n/a and own are spelled as the reader has them", func(t *testing.T) {
-		got := string(Line(Result{"relevel", "plain", NotApplicable, "needs or roles", true}))
+		r := Result{Scenario: "relevel", Machine: "plain", Status: NotApplicable, Why: "needs or roles", Own: true}
+		got := string(Line(r))
 		const line = `{"scenario":"relevel","machine":"plain","status":"n/a","why":"needs or roles","own":true}` + "\n"
 		if got != line {
 			t.Errorf("line = %q", got)

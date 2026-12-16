@@ -5,9 +5,11 @@ package admission
 import (
 	"cmp"
 	"errors"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sineferro/tyto/ingest/answerer"
@@ -35,6 +37,9 @@ type Request struct {
 	Pin              bool   // a write is stored as a pin, which a modelled node cannot
 	// Machine reads a machine of the roost by name, for a caller that holds machines read already; nil reads its file.
 	Machine func(name string) (*roost.Oracle, error)
+	// Tree is the files of Platform, for a caller that holds a tree the roost does not, as one it would write, loaded at
+	// Bundle; nil loads the roost's.
+	Tree fs.FS
 }
 
 // Relay is a controller the node serves behind the exposing one: when it answers, and the profile it answers by.
@@ -65,6 +70,15 @@ type Resolved struct {
 	relays []Relay
 	pin    bool
 	bundle string
+
+	// The roost's sanitized capture the start serves, read from roost at the set file at names it from, and its
+	// digest once taken.
+	roost         *roost.Roost
+	sanitized     string
+	at            string
+	digestOnce    sync.Once
+	digest        string
+	digestRefused error
 }
 
 // Resolve is what a start is asked to be, resolved against the roost r: nil for tyto's own families and no platform.
@@ -80,7 +94,13 @@ func Resolve(r *roost.Roost, req Request) (*Resolved, error) {
 		pl     *platform.Platform
 		bundle string
 	)
-	if req.Platform != "" {
+	switch {
+	case req.Platform != "" && req.Tree != nil:
+		bundle = req.Bundle
+		if pl, err = platform.Load(req.Tree, platform.Selection{Bundle: bundle}); err != nil {
+			return nil, refuse(KindPlatform, treePath(req.Platform), err)
+		}
+	case req.Platform != "":
 		if pl, bundle, err = platformOf(r, req); err != nil {
 			return nil, err
 		}
@@ -136,7 +156,34 @@ func Resolve(r *roost.Roost, req Request) (*Resolved, error) {
 		return nil, err
 	}
 	res.bundle = bundle
+	if named != nil && named.Sanitized != "" {
+		res.roost, res.sanitized, res.at = r, named.Sanitized, decl.at
+	}
 	return res, nil
+}
+
+// Sanitized names the roost's sanitized capture the start serves; none for a start of a machine or of a capture
+// directory.
+func (r *Resolved) Sanitized() string { return r.sanitized }
+
+// SanitizedDigest is the digest of the sanitized capture the start serves, as roost.CaptureDigest gives it; none where it
+// serves none. It is taken once, when first asked for, so a check that never asks reads no capture twice. A capture that
+// cannot be digested is refused, at the set file that names it.
+func (r *Resolved) SanitizedDigest() (string, error) {
+	if r.sanitized == "" {
+		return "", nil
+	}
+	r.digestOnce.Do(func() {
+		if d, err := r.roost.CaptureDigest(r.sanitized); err != nil {
+			r.digestRefused = refuse(KindCapture, r.at, err)
+		} else {
+			r.digest = d
+		}
+	})
+	if r.digestRefused != nil {
+		return "", r.digestRefused
+	}
+	return r.digest, nil
 }
 
 // ErrNoBundle is a bundle the platform tree does not hold.
@@ -378,7 +425,7 @@ func assemble(table profile.Table, store *importer.Store, report importer.Report
 	}
 	res := &Resolved{store: store, report: report, pl: pl, table: table, pin: pin, sel: selected(table, store)}
 	var err error
-	if res.relays, err = relays(res.sel.Profile, table.Rules[family].Fingerprint, store, pl, where); err != nil {
+	if res.relays, err = relays(res.sel.Profile, table.Rules[family], store, pl, where); err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -407,14 +454,19 @@ func selected(table profile.Table, s *importer.Store) Selected {
 	return sel
 }
 
-// relays lists the controllers p relays, which hold only if: every key p relays is a controller its fingerprint fp names,
-// other than the BMC; every controller that answered a relayed resource of the capture is one p relays; and, on pl, every
-// join goes to one p relays and every one p relays has a join from a controller that is exposed. A join that fails is
-// refused at the tree, where.
-func relays(p profile.Profile, fp profile.Fingerprint, s *importer.Store, pl *platform.Platform, where string) ([]Relay,
+// relays lists the controllers p relays, which hold only if: every key p relays is a controller the family's fingerprint
+// names, other than the BMC; every controller that answered a relayed resource of the capture is one p relays; and, on pl,
+// every join goes to one p relays and every one p relays has a join from a controller that is exposed. A join that fails
+// is refused at the tree, where. A controller p relays that pl's topology does not hold, and that the capture shows no
+// trace of, is no relay of the node: the machine has none, whatever its family's profile says. One dark in the capture is
+// the machine's, and a tree without it is refused.
+func relays(p profile.Profile, rules profile.CaptureRules, s *importer.Store, pl *platform.Platform, where string) ([]Relay,
 	error) {
 	ids := slices.Sorted(maps.Keys(p.Relays))
-	named := func(id string) bool { _, ok := fp.Controllers[id]; return ok && id != string(answerer.BMC) }
+	named := func(id string) bool {
+		_, ok := rules.Fingerprint.Controllers[id]
+		return ok && id != string(answerer.BMC)
+	}
 	if slices.ContainsFunc(ids, func(id string) bool { return !named(id) }) {
 		return nil, refuse(KindRelays, "", nil)
 	}
@@ -431,6 +483,9 @@ func relays(p profile.Profile, fp profile.Fingerprint, s *importer.Store, pl *pl
 	for _, id := range ids {
 		ready := platform.Always
 		if pl != nil {
+			if _, held := pl.Topology.Controllers[id]; !held && s.Relay(rules, id) == importer.Absent {
+				continue
+			}
 			i := slices.IndexFunc(pl.Topology.Joins, func(j platform.Join) bool {
 				return j.To == id && len(pl.Topology.Controllers[j.From].Exposed) > 0
 			})

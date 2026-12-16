@@ -1,5 +1,6 @@
 name: race tests
-# Run on every push to main, and by hand before a branch merges; it is too slow for every push.
+# Run on every push to main, by hand, and on every pull request, through full.yml; it is too slow for every push to a
+# branch.
 on:
   push:
     branches: [main]
@@ -36,9 +37,10 @@ jobs:
             > "$RUNNER_TEMP/procs.go"
           echo "nproc $(nproc), GOMAXPROCS $(go run "$RUNNER_TEMP/procs.go")"
           make race PART=${{ matrix.part }} TESTFLAGS=-p=2 JSONDIR=timings
-      # Every test's events, kept so that test times can be studied across runs; kept when the run fails too.
+      # Every test's events, kept so that test times can be studied across runs: kept when the run fails too, but not
+      # from a pull request.
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         with:
           name: race-timings-${{ strategy.job-index }}
           path: timings/

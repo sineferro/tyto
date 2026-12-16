@@ -4,6 +4,7 @@ package author
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/sanitize"
@@ -22,12 +24,18 @@ var (
 	ErrCapture = errors.New("author: the capture is not one of the roost's sanitized captures")
 	ErrReport  = errors.New("author: the capture's sanitize report is missing or does not verify")
 	ErrFamily  = errors.New("author: the capture is of a family the roost and tyto do not have")
-	ErrKey     = errors.New("author: the capture gives no image, or relayed controller's level, that its family's key reads")
-	ErrRelays  = errors.New("author: the capture relays a controller its image's profile does not")
-	ErrTree    = errors.New("author: the platform tree or machine is not named as an id")
-	ErrExists  = errors.New("author: a file to write is there already")
-	ErrBounds  = errors.New("author: the files to write pass the bounds on a scaffold")
-	ErrWrite   = errors.New("author: a file cannot be written")
+	// ErrUntaggable is ErrFamily of a capture that did not complete, which capture tag refuses.
+	ErrUntaggable = fmt.Errorf("%w, and it did not complete, so capture tag cannot give it one", ErrFamily)
+	ErrKey        = errors.New("author: the capture gives no image, or relayed controller's level, that its family's key reads")
+	ErrRelays     = errors.New("author: the capture relays a controller its image's profile does not")
+	ErrTree       = errors.New("author: the platform tree or machine is not named as an id")
+	ErrExists     = errors.New("author: a file to write is there already")
+	ErrBounds     = errors.New("author: the files to write pass the bounds on a scaffold")
+	ErrWrite      = errors.New("author: a file cannot be written")
+	// ErrFinding is ErrReport where the verify finds a value in the capture: a leak, which refuses a run over every
+	// capture as the marker does.
+	ErrFinding = fmt.Errorf("%w: its verify finds a value the sanitizer should have taken out", ErrReport)
+	ErrMarker  = errors.New("author: whether the capture carries the UNSANITIZED marker cannot be known")
 	ErrVerify  = errors.New("author: the capture could not be verified")
 	ErrLists   = errors.New("author: the denylist or waivers file is not there")
 	// ErrInterrupted is a scaffold whose context ended before it wrote every file; it removed those it wrote.
@@ -58,24 +66,29 @@ var importLimits importer.Limits
 
 // opened is a capture read: the roost it is of, its families, and what the importer made of it.
 type opened struct {
-	roost *roost.Roost
-	name  string
-	table profile.Table
-	store *importer.Store
-	rep   importer.Report
-	sets  bound // the sets of the roost's trees that name the capture
+	req     Request // what the capture was opened by, whose roost and denylist the captures trees list are opened by too
+	roost   *roost.Roost
+	name    string
+	table   profile.Table
+	store   *importer.Store
+	rep     importer.Report
+	sets    bound  // the sets of the roost's trees that name the capture
+	misses  []miss // what the family's key cannot read of the capture, once keyRead
+	keyRead bool
 }
 
 func (o *opened) close() { o.roost.Close() }
 
 // open reads the capture of req as a roost holds it, after its report verifies. A capture is read only once it has no
 // marker and a report that holds it to the rule files it was swept with, so what is read is what the sanitizer left.
-func open(req Request, strict bool) (o *opened, err error) {
+// An aid that lists what the capture holds reads it strictly: the roost's sets must read. A body broken in a way no set
+// declares is kept, to be listed or declared. A capture whose verifiedKey verified marks is not verified again.
+func open(req Request, strict bool, verified map[string]bool) (o *opened, err error) {
 	r, err := roost.Open(req.Roost)
 	if err != nil {
 		return nil, err
 	}
-	o = &opened{roost: r}
+	o = &opened{req: req, roost: r}
 	defer func() {
 		if err != nil {
 			r.Close()
@@ -84,8 +97,13 @@ func open(req Request, strict bool) (o *opened, err error) {
 	if o.name, err = nameOf(req); err != nil {
 		return nil, err
 	}
-	if err = verified(r, req, o.name); err != nil {
-		return nil, err
+	if key := verifiedKey(o.name, req.Waivers); !verified[key] {
+		if err = verify(r, req, o.name); err != nil {
+			return nil, err
+		}
+		if verified != nil {
+			verified[key] = true
+		}
 	}
 	if o.table, err = profile.Families(r.Families()); err != nil {
 		return nil, err
@@ -93,11 +111,15 @@ func open(req Request, strict bool) (o *opened, err error) {
 	if o.sets, err = setsNaming(r, o.name); err != nil && strict {
 		return nil, err
 	}
-	opts := importer.Options{Families: o.table, Limits: importLimits, Defects: o.sets.faults()}
+	opts := importer.Options{Families: o.table, Limits: importLimits, Defects: o.sets.faults(), Undeclared: true}
 	if o.store, o.rep, err = importer.ImportRoot(r.Dir(), o.name, opts); err != nil {
 		return nil, err
 	}
-	if !o.table.Has(o.store.Family()) {
+	switch {
+	case o.table.Has(o.store.Family()):
+	case o.rep.Stop != capdir.StopComplete:
+		return nil, ErrUntaggable
+	default:
 		return nil, ErrFamily
 	}
 	return o, nil
@@ -120,13 +142,16 @@ func nameOf(req Request) (string, error) {
 	return filepath.Base(dir), nil
 }
 
-// verified refuses a capture that carries the marker, or whose report is not beside it or does not verify.
-func verified(r *roost.Roost, req Request, name string) error {
+// verifiedKey names a capture as it verified: by its name and the waivers file it was given, a run's denylist being one.
+func verifiedKey(name, waivers string) string { return name + "\x00" + waivers }
+
+// verify refuses a capture that carries the marker, or whose report is not beside it or does not verify.
+func verify(r *roost.Roost, req Request, name string) error {
 	at := roost.SanitizedDir + "/" + name
 	if _, err := r.Dir().Lstat(at + "/UNSANITIZED"); err == nil {
 		return importer.ErrUnsanitized
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return ErrCapture
+		return ErrMarker
 	}
 	switch fi, err := r.Dir().Lstat(at); {
 	case errors.Is(err, fs.ErrNotExist), err == nil && !fi.IsDir():
@@ -142,7 +167,19 @@ func verified(r *roost.Roost, req Request, name string) error {
 		return ErrCapture
 	}
 	flags := map[string]string{"in": filepath.Join(abs, roost.SanitizedDir, name), "roost": abs}
-	for name, file := range map[string]string{"denylist": req.Denylist, "waivers": req.Waivers} {
+	waivers := req.Waivers
+	if waivers == "" {
+		// Each capture was sanitized with its own waivers, so one file given for them all cannot verify them all.
+		own := roost.WaiversDir + "/" + name + ".jsonl"
+		switch fi, err := r.Dir().Lstat(own); {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil || !fi.Mode().IsRegular():
+			return ErrLists
+		default:
+			waivers = filepath.Join(abs, filepath.FromSlash(own))
+		}
+	}
+	for name, file := range map[string]string{"denylist": req.Denylist, "waivers": waivers} {
 		if file == "" {
 			continue
 		}
@@ -154,14 +191,17 @@ func verified(r *roost.Roost, req Request, name string) error {
 	return verdict(verifyReport(sanitize.Env{Stdout: io.Discard, Stderr: io.Discard}, flags))
 }
 
-// verdict is the refusal a verify that failed is: a finding, or input it cannot use, is the capture's report refused, and
-// anything else is a failure of the check itself.
+// verdict is the refusal a verify that failed is: a finding is a value the capture holds that it should not, input it
+// cannot use is the capture's report refused, and anything else is a failure of the check itself.
 func verdict(err error) error {
 	if err == nil {
 		return nil
 	}
 	var typed *exit.Error
-	if errors.As(err, &typed) && (typed.Kind == exit.Findings || typed.Kind == exit.Usage) {
+	switch {
+	case errors.As(err, &typed) && typed.Kind == exit.Findings:
+		return ErrFinding
+	case errors.As(err, &typed) && typed.Kind == exit.Usage:
 		return ErrReport
 	}
 	return ErrVerify

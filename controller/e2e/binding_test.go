@@ -5,8 +5,10 @@ package e2e_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -208,7 +210,7 @@ func TestBinding(t *testing.T) {
 		values := map[machine.Key]string{"a": "53", "b": "12.18", "c": "38.375", "d": "38.375"}
 		for _, e := range []profile.ETag{lower24, {Digits: 10, Upper: true}} {
 			got := get(boundSim(t, values, binding(e, all...)), readingsPath)
-			tag := e.Tag(capturedTag, []byte(readingsBody), got.Body)
+			tag := e.Tag(nil, "", capturedTag, []byte(readingsBody), got.Body)
 			want := `{"@odata.id":"/redfish/v1/Chassis/1/Sensors/Readings","A":53, "B":12.18,"C":"38.375000","D":38.375,` +
 				`"E":88,"F":"x","G":3e5,"H":null,"I":"abc","@odata.etag":` + jsonQuoted(tag) + `}`
 			if tag == capturedTag || string(got.Body) != want ||
@@ -294,7 +296,7 @@ func TestBindingUnderPins(t *testing.T) {
 	s := sim(stubPins{"/Fan", `{"Reading":5}`, `{"Reading":9}`})
 	got := get(s, readingsPath)
 	served := `{"Fan":{"Reading":9},"A":53,"@odata.etag":`
-	tag := lower24.Tag(capturedTag, []byte(body), got.Body)
+	tag := lower24.Tag(nil, "", capturedTag, []byte(body), got.Body)
 	if string(got.Body) != served+jsonQuoted(tag)+"}" || tag == capturedTag || !got.Pinned ||
 		!reflect.DeepEqual(without(got.Header, "Date"), hdr("ETag", tag)) {
 		t.Errorf("%v %s (pinned %v); want %s under one fresh tag %s, marked", got.Header, got.Body, got.Pinned, served, tag)
@@ -302,7 +304,7 @@ func TestBindingUnderPins(t *testing.T) {
 	// A body only the binding changed is tagged afresh too, and no pin marks it.
 	got = get(sim(stubPins{"/Fan", `{"Reading":4}`, `{"Reading":9}`}), readingsPath)
 	moved := `{"Fan":{"Reading":6},"A":53,"@odata.etag":`
-	tag = lower24.Tag(capturedTag, []byte(body), got.Body)
+	tag = lower24.Tag(nil, "", capturedTag, []byte(body), got.Body)
 	if string(got.Body) != moved+jsonQuoted(tag)+"}" || tag == capturedTag || got.Pinned {
 		t.Errorf("%s (pinned %v); want %s under the fresh tag %s, unmarked", got.Body, got.Pinned, moved, tag)
 	}
@@ -345,4 +347,138 @@ func TestBindingIntString(t *testing.T) {
 			t.Errorf("%s: %s, want %s", c.name, got.Body, want)
 		}
 	}
+}
+
+// taggedSim is a controller answering readingsPath, captured as body under head, its /A bound to the machine's a, which
+// reads 53, its bodies tagged by e, and opts given.
+func taggedSim(t *testing.T, e profile.ETag, body string, head []wire.Header, opts ...controller.Option) *controller.Sim {
+	t.Helper()
+	clk := clock.NewDriven(epoch)
+	src := held{answers: map[string]controller.Resource{readingsPath: {Status: 200, Body: []byte(body), Header: head}},
+		head: own}
+	opts = append(opts, controller.WithBinding(binding(e, controller.Bound{Pointer: "/A", Key: "a"})))
+	s, err := controller.New(src, wrapped, machinetest.New(clk, readable(map[machine.Key]string{"a": "53"})), clk, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// bodyTagOf is the @odata.etag body holds at its top, and whether it holds one.
+func bodyTagOf(t *testing.T, body []byte) (string, bool) {
+	t.Helper()
+	var v map[string]any
+	if err := json.Unmarshal(body, &v); err != nil {
+		t.Fatalf("%s: %v", body, err)
+	}
+	tag, ok := v["@odata.etag"].(string)
+	return tag, ok
+}
+
+func TestSeededTags(t *testing.T) {
+	seeded := profile.ETag{Digits: 12, Seeded: true}
+	moved := strings.Replace(readingsBody, `"A":52`, `"A":53`, 1)
+	read := func(seed []byte) controller.Answer {
+		var opts []controller.Option
+		if seed != nil {
+			opts = append(opts, controller.WithTagSeed(seed))
+		}
+		return get(taggedSim(t, seeded, readingsBody, hdr("ETag", capturedTag), opts...), readingsPath)
+	}
+	t.Run("a changed body is tagged by the rule drawn under the controller's seed, in its head and its body", func(t *testing.T) {
+		got := read([]byte("seed-a"))
+		want := seeded.Tag([]byte("seed-a"), readingsPath, capturedTag, []byte(readingsBody), got.Body)
+		body, _ := bodyTagOf(t, got.Body)
+		if !regexp.MustCompile(`^"[0-9a-f]{12}"$`).MatchString(want) || valueOf(got, "ETag") != want || body != want {
+			t.Errorf("head %q, body %q; want both %q", valueOf(got, "ETag"), body, want)
+		}
+		if want := strings.Replace(moved, `\"capturedtag01\"`, strings.ReplaceAll(want, `"`, `\"`), 1); string(got.Body) != want {
+			t.Errorf("body %s, want %s", got.Body, want)
+		}
+	})
+	t.Run("the same seed draws the same tags, and another seed others", func(t *testing.T) {
+		a, again, b := valueOf(read([]byte("seed-a")), "ETag"), valueOf(read([]byte("seed-a")), "ETag"),
+			valueOf(read([]byte("seed-b")), "ETag")
+		if a != again || a == b {
+			t.Errorf("seed a: %s, then %s; seed b: %s; want one tag per seed", a, again, b)
+		}
+	})
+	t.Run("each reboot starts a life drawn under a seed of its own, the same for the same seed and life", func(t *testing.T) {
+		lives := func(seed string, reboots int) []string {
+			s := taggedSim(t, seeded, readingsBody, hdr("ETag", capturedTag), controller.WithTagSeed([]byte(seed)))
+			tags := []string{valueOf(get(s, readingsPath), "ETag")}
+			for range reboots {
+				s.Reset()
+				tags = append(tags, valueOf(get(s, readingsPath), "ETag"))
+			}
+			return tags
+		}
+		a, again := lives("seed-a", 2), lives("seed-a", 2)
+		if a[0] == a[1] || a[1] == a[2] || a[0] == a[2] || !slices.Equal(a, again) {
+			t.Errorf("seed a, two reboots: %q, then %q; want another tag each life, the same again", a, again)
+		}
+	})
+	t.Run("a controller given no seed draws under the empty one", func(t *testing.T) {
+		got := read(nil)
+		if want := seeded.Tag(nil, readingsPath, capturedTag, []byte(readingsBody), got.Body); valueOf(got, "ETag") != want {
+			t.Errorf("%q, want %q", valueOf(got, "ETag"), want)
+		}
+	})
+	t.Run("an unseeded rule ignores the seed", func(t *testing.T) {
+		plain := profile.ETag{Digits: 12}
+		got := get(taggedSim(t, plain, readingsBody, hdr("ETag", capturedTag), controller.WithTagSeed([]byte("seed-a"))),
+			readingsPath)
+		if want := plain.Tag(nil, "", capturedTag, []byte(readingsBody), got.Body); valueOf(got, "ETag") != want {
+			t.Errorf("%q, want the body's digest %q", valueOf(got, "ETag"), want)
+		}
+	})
+}
+
+func TestBodyTagForm(t *testing.T) {
+	inBody := profile.ETag{Digits: 24, InBody: profile.AsHeader}
+	captured := func(member string) string {
+		return strings.Replace(readingsBody, `"\"capturedtag01\""`, member, 1)
+	}
+	t.Run("a body repeating its tag in another form repeats the fresh one as the head gives it", func(t *testing.T) {
+		for _, member := range []string{`"capturedtag01"`, `"W/\"capturedtag01\""`} {
+			got := get(taggedSim(t, inBody, captured(member), hdr("ETag", capturedTag)), readingsPath)
+			body, ok := bodyTagOf(t, got.Body)
+			if head := valueOf(got, "ETag"); !ok || head == capturedTag || body != head {
+				t.Errorf("captured %s: head %q, body %q; want the body to repeat the fresh head", member, head, body)
+			}
+		}
+	})
+	t.Run("with no form stated, a body repeating another form keeps it", func(t *testing.T) {
+		got := get(taggedSim(t, lower24, captured(`"capturedtag01"`), hdr("ETag", capturedTag)), readingsPath)
+		if body, _ := bodyTagOf(t, got.Body); body != "capturedtag01" {
+			t.Errorf("body %q, want it as captured", body)
+		}
+	})
+	t.Run("a tag dropped leaves the body too, only where the form is stated", func(t *testing.T) {
+		got := get(taggedSim(t, profile.ETag{InBody: profile.AsHeader}, readingsBody, hdr("ETag", capturedTag)), readingsPath)
+		if _, ok := bodyTagOf(t, got.Body); ok || valueOf(got, "ETag") != "" {
+			t.Errorf("head %v, body %s; want no tag in either", got.Header, got.Body)
+		}
+		got = get(taggedSim(t, profile.ETag{}, readingsBody, hdr("ETag", capturedTag)), readingsPath)
+		if body, ok := bodyTagOf(t, got.Body); !ok || body != capturedTag {
+			t.Errorf("no form stated: body %s; want the captured tag left in it", got.Body)
+		}
+	})
+	t.Run("a head captured with no tag leaves none in the body, only where the form is stated", func(t *testing.T) {
+		got := get(taggedSim(t, inBody, readingsBody, nil), readingsPath)
+		if _, ok := bodyTagOf(t, got.Body); ok || valueOf(got, "ETag") != "" || !strings.Contains(string(got.Body), `"A":53`) {
+			t.Errorf("head %v, body %s; want the changed body and no tag in either", got.Header, got.Body)
+		}
+		got = get(taggedSim(t, lower24, readingsBody, nil), readingsPath)
+		if body, ok := bodyTagOf(t, got.Body); !ok || body != capturedTag {
+			t.Errorf("no form stated: body %s; want the captured tag left in it", got.Body)
+		}
+	})
+	t.Run("a body captured with no tag of its own gets none", func(t *testing.T) {
+		bare := strings.Replace(readingsBody, `,"@odata.etag":"\"capturedtag01\""`, "", 1)
+		got := get(taggedSim(t, inBody, bare, hdr("ETag", capturedTag)), readingsPath)
+		if _, ok := bodyTagOf(t, got.Body); ok || valueOf(got, "ETag") == capturedTag {
+			t.Errorf("head %v, body %s; want a fresh head and no tag in the body", got.Header, got.Body)
+		}
+	})
 }

@@ -157,6 +157,21 @@ func TestFirmwareUpdate(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a set that states how it treats an update's targets gives that form, and one that states nothing none",
+		func(t *testing.T) {
+			ctx := capability.Context{Hardware: &platform.Hardware{}, Ledger: controller.NewLedger()}
+			bad := map[string]platform.UpdateRefusal{"not-flashed": {Now: &profile.Refusal{Status: 400}}}
+			for _, want := range []string{"not-flashed", ""} {
+				s, err := capability.New(ctx, platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{Targets: want,
+					Refusals: bad}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := s.Writes(controller.Writes{}).Update.Targets; got != want {
+					t.Errorf("the update treats targets in the form %q, want %q", got, want)
+				}
+			}
+		})
 	t.Run("a set that names no update gives none", func(t *testing.T) {
 		machines.Each(t, []string{"reset"}, func(t *testing.T, m *machines.M) {
 			b := bmcOf(t, m)

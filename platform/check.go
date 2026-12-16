@@ -530,6 +530,12 @@ func checkHosts(h *Hardware) error {
 			}
 			seen[s.State] = true
 		}
+		if host.NoBoot != "" && seen[host.NoBoot] {
+			return malformed("a no-boot state that is a POST state")
+		}
+		if s := host.Settings; s != nil && !slices.Contains(h.Components[s.Part].Firmware, s.Firmware) {
+			return fmt.Errorf("platform: hardware.yaml %w: settings held by no firmware of a part", ErrReference)
+		}
 	}
 	for _, w := range h.Wiring {
 		if !stated(w.Boot) {

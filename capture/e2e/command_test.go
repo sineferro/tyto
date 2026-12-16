@@ -84,7 +84,7 @@ func devNull(t *testing.T) *os.File {
 // cliArgs is a command line for a quick run: no pacing, and where the build allows, no back-off.
 func cliArgs(t *testing.T, target, label string, extra ...string) []string {
 	t.Helper()
-	return fileArgs(t, append([]string{"--target", target, "--label", label}, extra...), true)
+	return fileArgs(t, append([]string{"--target", target, "--insecure", "--label", label}, extra...), true)
 }
 
 // fileArgs moves the settings of args that are no flags into a settings file, merged with the one --config names, as
@@ -177,7 +177,7 @@ func invoked(ctx context.Context, stdin io.Reader, stderr io.Writer, argv ...str
 
 // plain is a command line against b writing to out, then extra, given as it is.
 func plain(b *bmc, out string, extra ...string) []string {
-	return append([]string{"--target", "https://" + b.Addr(), "--label", "plat", "--out", out}, extra...)
+	return append([]string{"--target", "https://" + b.Addr(), "--insecure", "--label", "plat", "--out", out}, extra...)
 }
 
 // command is tyto capture on args, the settings that are no flags moved to a file.
@@ -370,7 +370,7 @@ func TestCommandLine(t *testing.T) {
 		}
 	})
 
-	t.Run("an unpinned run warns once, across handshakes, naming the leaf so the next run can pin it", func(t *testing.T) {
+	t.Run("--insecure takes the leaf unverified, warning once across handshakes and naming it for a pin", func(t *testing.T) {
 		withCredentials(t)
 		cert, _ := testCertificate(t)
 		b := serve(t, func(sc *stubbmc.Script) {
@@ -600,7 +600,8 @@ func TestCommandRecordsSettings(t *testing.T) {
 			for fp, code := range map[string]int{hex.EncodeToString(sum[:]): 0, fingerprint: 3} {
 				b := serve(t, withCertificate(cert))
 				out := filepath.Join(t.TempDir(), "out")
-				args := cliArgs(t, "https://"+b.Addr(), "plat", "--out", out, "--tls-fingerprint", fp)
+				args := fileArgs(t, []string{"--target", "https://" + b.Addr(), "--label", "plat", "--out", out,
+					"--tls-fingerprint", fp}, true)
 				got := command(t, args...)
 				if got.code != code {
 					t.Fatalf("--tls-fingerprint %s: command exited %d, want %d (stderr %q)", fp, got.code, code, got.stderr)

@@ -58,6 +58,8 @@ type partSplitter struct {
 	// sides are the closed parts' sidecars, by index into parts, which Parts settles: closing one waits for the
 	// disk, which the data path never does.
 	sides map[int]*trace.Sidecar
+	// kept are the sidecars Parts kept, which a line that is lost drops.
+	kept []*trace.Sidecar
 }
 
 // newPartSplitter splits bodies of contentType; false when it names no multipart boundary.
@@ -241,6 +243,7 @@ func (s *partSplitter) Parts() []trace.Part {
 			p.Reason = trace.ReasonSize
 		default:
 			p.File = body.File
+			s.kept = append(s.kept, side)
 		}
 	}
 	s.sides = nil

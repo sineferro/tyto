@@ -3,6 +3,7 @@
 package machine
 
 import (
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -58,6 +59,10 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 		if m.pl.slots[Slot(a.Component, a.Firmware, slot)] == fw.None {
 			slot = Active
 		}
+		if slot == Active {
+			m.activate(tx, a.Component, a.Firmware, a.Version)
+			break
+		}
 		tx.put(Slot(a.Component, a.Firmware, slot), a.Version)
 	case Boot:
 		m.boot(tx, a)
@@ -83,7 +88,7 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 			m.pull(tx, a.Target, a.Clear)
 			break
 		}
-		tx.set(Faulted(a.Target, a.Name), cell{v: Value{Validity: Valid}, gone: a.Clear})
+		tx.set(Faulted(a.Target, a.Name), cell{v: Value{Text: a.Arg, Validity: Valid}, gone: a.Clear})
 	case Reseat:
 		m.reseat(tx, a.Component)
 	case Replace:
@@ -197,6 +202,14 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 		case a.Name == FaultPostHang:
 			if !hosted || len(h.Post) == 0 || !a.Clear && (a.Arg == h.Complete || !slices.ContainsFunc(h.Post,
 				func(s Step) bool { return s.State == a.Arg })) {
+				return invalid, false
+			}
+		case a.Name == FaultApplyFails:
+			if !hosted || len(h.Failures) == 0 || a.Clear && a.Arg != "" || !a.Clear && !slices.Contains(h.Failures, a.Arg) {
+				return invalid, false
+			}
+		case slices.Contains(HostFaults, a.Name):
+			if !hosted || len(h.Post) == 0 || a.Arg != "" || a.Name == FaultNoBoot && h.NoBoot == "" {
 				return invalid, false
 			}
 		case a.Name != FaultAbsent || a.Arg != "":
@@ -820,11 +833,31 @@ func (m *Core) realise(tx *txn, parts []string, ev string) {
 		for _, f := range m.hw.Components[part].Firmware {
 			k := Slot(part, f, Pending)
 			if pend, ok := tx.get(k); ok && fw.Realises(m.pl.slots[k], ev) {
-				tx.set(Slot(part, f, Active), cell{v: pend})
+				m.activate(tx, part, f, pend.Text)
 				tx.set(k, cell{gone: true})
 			}
 		}
 	}
+}
+
+// activate makes version the image active in a part's firmware. A version the slot did not hold empties the settings
+// staged for each host whose settings the firmware holds and does not keep, and records that it did.
+func (m *Core) activate(tx *txn, part, firmware, version string) {
+	k := Slot(part, firmware, Active)
+	if was, ok := tx.get(k); !ok || was.Text != version {
+		for _, c := range slices.Sorted(maps.Keys(m.hosts)) {
+			h := m.hosts[c]
+			staged := tx.keys(StagedKey, c)
+			if h.SettingsPart != part || h.SettingsFirmware != firmware || h.KeepSettings || len(staged) == 0 {
+				continue
+			}
+			for _, s := range staged {
+				tx.drop(s)
+			}
+			tx.put(Region(c, SettingsEmptied), part)
+		}
+	}
+	tx.put(k, version)
 }
 
 func (m *Core) below(out []string, part string) []string {
@@ -875,11 +908,11 @@ func later(a, b time.Time) time.Time {
 // land puts a written image where it waits for its reset, or where it is active when no reset need realise it, and
 // a completed write ends the mark an interrupted one left.
 func (m *Core) land(tx *txn, part, firmware, version string) {
-	slot := Pending
 	if m.pl.slots[Slot(part, firmware, Pending)] == fw.None {
-		slot = Active
+		m.activate(tx, part, firmware, version)
+	} else {
+		tx.put(Slot(part, firmware, Pending), version)
 	}
-	tx.put(Slot(part, firmware, slot), version)
 	tx.unmark(part, FaultFallback)
 }
 
@@ -915,7 +948,7 @@ func (m *Core) interrupt(tx *txn, parts []string) {
 			tx.drop(k)
 			switch r := fw.Rule(m.hw, part, f); r.Outcome() {
 			case platform.Recovery:
-				tx.put(Slot(part, f, Active), r.Recovery)
+				m.activate(tx, part, f, r.Recovery)
 			case platform.Dark:
 				dark = true
 			default:

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -59,6 +60,10 @@ type Update struct {
 	// given or names none a Task that ends in a failed transfer stands in.
 	Fetch       *Fetch
 	FetchFailed string
+	// Targets, where given, names the refusal for an update whose Targets name a resource that shows no slot the
+	// controller flashes, and has an update write only the slots its Targets name, every slot where they name none.
+	// Where it is not given Targets are read under their bounds and ignored.
+	Targets string
 	// Slots are the writes of the pending slots that setting sets, by firmware key, takes on this controller: those of the
 	// slots it flashes.
 	Slots func(sets map[string]string) []machine.WriteSlot
@@ -85,7 +90,7 @@ func (u *Update) valid() bool {
 	if u.Fetch != nil && !u.Fetch.valid() {
 		return false
 	}
-	for _, name := range []string{u.Mismatch, u.Busy, u.TooLarge, u.FetchFailed} {
+	for _, name := range []string{u.Mismatch, u.Busy, u.TooLarge, u.FetchFailed, u.Targets} {
 		if _, stated := u.Refusals[name]; name != "" && !stated {
 			return false
 		}
@@ -132,7 +137,7 @@ func newUpdating() *updating { return &updating{} }
 func (u *updating) claim(run int) (epoch int, ok bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.claimed != 0 && u.claimedIn == u.epoch || u.flights > 0 {
+	if u.claimed != 0 && u.claimedIn == u.epoch || u.flights > 0 || u.stalled() {
 		return 0, false
 	}
 	u.claimed, u.claimedIn = run, u.epoch
@@ -173,12 +178,20 @@ func (u *updating) letGo(run int) {
 	}
 }
 
-// lose ends every Task and every update under way: a reset takes the controller's memory of them. It gives the updates
-// that were verifying, which are abandoned: those applying are the machine's, and go on to their end.
-func (u *updating) lose() []*flight {
+// lose ends every Task and every update under way: a reset takes the controller's memory of them, and of every stall. It
+// abandons the updates nothing of which had reached the machine; those applying or awaiting their activation are the
+// machine's, and go on to their end, one a stall held moving on at once as far as its images have come.
+func (s *Sim) lose() {
+	u := s.upd
 	if u == nil {
-		return nil
+		return
 	}
+	s.abandon(s.lost(u))
+}
+
+// lost is lose with the controller held, which gives the updates it abandons. A panic lets go of the controller: a
+// crash restart goes on past one, and a stall-clear then wakes this controller.
+func (s *Sim) lost(u *updating) []*flight {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.epoch++
@@ -186,17 +199,37 @@ func (u *updating) lose() []*flight {
 	for _, stop := range u.stops {
 		stop()
 	}
-	return u.verifying()
+	out := u.unlanded()
+	for _, run := range slices.Sorted(maps.Keys(u.flying)) {
+		if f := u.flying[run]; f.held != "" {
+			f.held = ""
+			f.cfg.Ledger.move(f.run, func(run *Run) { run.Stalled = false })
+			moved()
+			s.step(u, f)
+		}
+	}
+	return out
 }
 
-// verifying takes from the controller each update that is verifying, and gives them; the controller is held.
-func (u *updating) verifying() []*flight {
+// Crashed ends the updates the controller held as its reset does: a crash takes its memory of them, and a stall no
+// longer holds them. The controller that replaces it takes none of them on.
+func (s *Sim) Crashed() {
+	s.crashed.Store(true)
+	s.lose()
+}
+
+// unlanded takes from the controller each update nothing of which has reached the machine, and gives them: one in its
+// transfer or its verify, or held in its apply before its flash. The controller is held.
+func (u *updating) unlanded() []*flight {
 	var out []*flight
 	for id, f := range u.flying {
-		if f.phase == PhaseVerify {
+		if f.phase == PhaseTransfer || f.phase == PhaseVerify || f.held == PhaseApply {
+			unlanding()
 			f.stop()
 			delete(u.flying, id)
-			u.flights--
+			if f.phase != PhaseTransfer {
+				u.flights--
+			}
 			out = append(out, f)
 		}
 	}
@@ -289,11 +322,12 @@ func (s *Sim) image(ctx context.Context, r *Request, snap machine.Instant) Answe
 	}
 	defer s.upd.release(id)
 	var (
-		sum [32]byte
-		err error
+		sum     [32]byte
+		targets []string
+		err     error
 	)
 	if s.isFormURI(r.Path) {
-		sum, err = formImage(body, firstValue(r.Header, "Content-Type"), u.MaxImage)
+		sum, targets, err = formImage(body, firstValue(r.Header, "Content-Type"), u.MaxImage)
 	} else {
 		sum, err = pushed(body, u.MaxImage)
 	}
@@ -306,7 +340,60 @@ func (s *Sim) image(ctx context.Context, r *Request, snap machine.Instant) Answe
 	case err != nil:
 		return s.endRefused(id, s.reply(s.w.Forms.Malformed.V, now, ""), PhaseTransfer, nil)
 	}
-	return s.judgedInTurn(ctx, id, epoch, sum, now, action(r.Path))
+	named, ok := s.targeted(targets)
+	if !ok {
+		return s.untargeted(id, now)
+	}
+	return s.judgedInTurn(ctx, id, epoch, sum, named, now, action(r.Path))
+}
+
+// slotName names one firmware of one component.
+type slotName struct{ component, firmware string }
+
+// targeted are the firmware an update's targets name, where the update service honours them, and whether every target
+// names firmware the controller flashes: one whose resource the binding shows the version of a slot of. None where the
+// service does not honour targets, or they name none, so that the update writes every slot its image sets. A target
+// that is empty names nothing.
+func (s *Sim) targeted(targets []string) (map[slotName]bool, bool) {
+	if s.w.Update.Targets == "" {
+		return nil, true
+	}
+	var named map[slotName]bool
+	for _, t := range targets {
+		if t == "" {
+			continue
+		}
+		sl, ok := s.slotAt(t)
+		if !ok {
+			return nil, false
+		}
+		if named == nil {
+			named = map[slotName]bool{}
+		}
+		named[sl] = true
+	}
+	return named, true
+}
+
+// slotAt is the firmware whose version the resource at path shows, by the binding; only the controller that flashes a
+// slot binds it.
+func (s *Sim) slotAt(path string) (slotName, bool) {
+	if s.binding == nil || s.binding.At == nil {
+		return slotName{}, false
+	}
+	for _, b := range s.binding.At(path) {
+		if b.Key.Class() == machine.SlotKey {
+			return slotName{b.Key.Owner(), b.Key.Name()}, true
+		}
+	}
+	return slotName{}, false
+}
+
+// untargeted is the answer to an update whose targets name firmware the controller does not flash, refused before its
+// image is judged.
+func (s *Sim) untargeted(id int, now time.Time) Answer {
+	a, task := s.updateRefusal(s.w.Update.Targets, s.w.Forms.Unsupported.V, PhaseTransfer, now)
+	return s.endRefused(id, a, PhaseTransfer, task)
 }
 
 // end ends the run id as set says, once the controller has let go of any claim the run holds, so that one who sees it
@@ -341,7 +428,8 @@ func (s *Sim) busy(id int, r *Request, now time.Time) Answer {
 
 // judgedInTurn judges the image of digest sum in its turn at writes, once it has been read: an update that a reset or the
 // controller's being down overtook while it was is abandoned, and sets nothing.
-func (s *Sim) judgedInTurn(ctx context.Context, id, epoch int, sum [32]byte, now time.Time, act string) Answer {
+func (s *Sim) judgedInTurn(ctx context.Context, id, epoch int, sum [32]byte, named map[slotName]bool, now time.Time,
+	act string) Answer {
 	digest := hex.EncodeToString(sum[:])
 	if !s.writer.take(ctx, writeWaits) {
 		return s.endAbandoned(id)
@@ -351,7 +439,7 @@ func (s *Sim) judgedInTurn(ctx context.Context, id, epoch int, sum [32]byte, now
 		s.end(id, s.clk.Now(), func(run *Run) { run.State, run.SHA256 = RunAbandoned, digest })
 		return Answer{Unanswered: true}
 	}
-	return s.judged(id, digest, sum, now, act)
+	return s.judged(id, digest, sum, named, now, act)
 }
 
 // simple answers a SimpleUpdate: it reads the body, fetches the image it names, and then judges it as it would one
@@ -369,13 +457,17 @@ func (s *Sim) simple(ctx context.Context, r *Request, snap machine.Instant) Answ
 	if err != nil {
 		return s.endAbandoned(id)
 	}
-	uri, bad := simpleRequest(body, u.Fetch.Protocols)
+	uri, targets, bad := simpleRequest(body, s.fetchProtocols())
 	if bad != nil {
 		a := s.reply(*s.verdict(bad.verdict), now, "")
 		if bad.prop != "" {
 			a = s.reply(*s.verdict(bad.verdict), now, bad.prop, bad.arg, bad.prop)
 		}
 		return s.endRefused(id, a, PhaseTransfer, nil)
+	}
+	named, ok := s.targeted(targets)
+	if !ok {
+		return s.untargeted(id, now)
 	}
 	epoch, free := s.upd.claim(id)
 	if !free {
@@ -393,7 +485,18 @@ func (s *Sim) simple(ctx context.Context, r *Request, snap machine.Instant) Answ
 		a, task := s.fetchFailed(s.clk.Now())
 		return s.endRefused(id, a, PhaseTransfer, task)
 	}
-	return s.judgedInTurn(ctx, id, epoch, sum, s.clk.Now(), action(r.Path))
+	return s.judgedInTurn(ctx, id, epoch, sum, named, s.clk.Now(), action(r.Path))
+}
+
+// fetchProtocols are the protocols a SimpleUpdate may name: those the fetch reads, and of them only those the action
+// advertises, inline or in its ActionInfo, where it advertises any.
+func (s *Sim) fetchProtocols() []string {
+	ps := s.w.Update.Fetch.Protocols
+	adv, stated := Advertised(s.src, updateService, "UpdateService.SimpleUpdate", "TransferProtocol")
+	if !stated {
+		return ps
+	}
+	return slices.DeleteFunc(slices.Clone(ps), func(p string) bool { return !slices.Contains(adv, p) })
 }
 
 // lives is how many lives of the controller a reset has ended.
@@ -404,8 +507,8 @@ func (u *updating) lives() int {
 }
 
 // judged is the answer to an update whose image has the digest sum, and settles its run: what the digest names, the
-// versions it sets, or the refusal it is refused by.
-func (s *Sim) judged(id int, digest string, sum [32]byte, now time.Time, act string) Answer {
+// versions it sets of the firmware named, or of all where none is, or the refusal it is refused by.
+func (s *Sim) judged(id int, digest string, sum [32]byte, named map[slotName]bool, now time.Time, act string) Answer {
 	u := s.w.Update
 	e, held, expecting := u.Ledger.expectation(digest)
 	img, found := Image{Sets: e.Sets, Refuse: e.Refuse}, held
@@ -422,6 +525,11 @@ func (s *Sim) judged(id int, digest string, sum [32]byte, now time.Time, act str
 	var writes []machine.WriteSlot
 	if found && img.Refuse == "" {
 		writes = u.Slots(img.Sets)
+		if named != nil {
+			writes = slices.DeleteFunc(writes, func(w machine.WriteSlot) bool {
+				return !named[slotName{w.Component, w.Firmware}]
+			})
+		}
 	}
 	refuse := func(name, by string) Answer {
 		if r := u.Refusals[name]; u.Phases != nil && r.Task != nil {

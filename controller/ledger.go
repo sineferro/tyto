@@ -62,7 +62,15 @@ var (
 	ErrArmFull = errors.New("controller: the refusals armed are the most there may be")
 	// ErrNoArm is a clear of an armed refusal nobody holds.
 	ErrNoArm = errors.New("controller: no such armed refusal")
+	// ErrStalling is an armed stall that is not well formed: a phase not one of an update's, a name too long, or a count
+	// or a window that is negative.
+	ErrStalling = errors.New("controller: an armed stall not well formed")
+	// ErrNoStall is a clear of an armed stall nobody holds.
+	ErrNoStall = errors.New("controller: no such armed stall")
 )
+
+// stallPhases are the phases a stall may hold an update in.
+var stallPhases = []string{PhaseTransfer, PhaseVerify, PhaseApply, PhaseActivate}
 
 var (
 	digestText  = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -98,11 +106,36 @@ type ArmedRefusal struct {
 	Applied    int         `json:"applied"`
 }
 
-// armed is an armed refusal, with what counts it.
+// Stalling is a stall an operator arms: it holds an update that runs in phases in Phase, as its Task shows it, until it
+// is cleared. What it applies to, and how many updates, is as an Arming says.
+type Stalling struct {
+	Phase, Controller, Component string
+	Count                        int
+	After, For                   time.Duration
+}
+
+// ArmedStall is an armed stall as the operator reads it: the phase it holds an update in, and what it applies to, as an
+// armed refusal says.
+type ArmedStall struct {
+	ID         int         `json:"id"`
+	Phase      string      `json:"phase" enum:"transfer,verify,apply,activate"`
+	Controller string      `json:"controller,omitempty"`
+	Component  string      `json:"component,omitempty"`
+	Count      int         `json:"count,omitempty"`
+	Window     *arm.Window `json:"window,omitempty"`
+	Applied    int         `json:"applied"`
+}
+
+// armed is an armed refusal, or a stall in the phase form names, with what counts it.
 type armed struct {
 	id                          int
 	form, controller, component string
 	arm.Entry
+}
+
+// applies says whether a applies to an update of controller that sets components.
+func (a *armed) applies(controller string, components []string) bool {
+	return (a.controller == "" || a.controller == controller) && (a.component == "" || slices.Contains(components, a.component))
 }
 
 // Run is one update a controller was asked for, whether it took it or not. It quotes nothing of the client but the
@@ -124,8 +157,10 @@ type Run struct {
 	Outcome *RunOutcome `json:"outcome,omitempty"`
 	Phase   string      `json:"phase" enum:"transfer,verify,apply,activate,done"`
 	State   string      `json:"state" enum:"running,completed,refused,abandoned,interrupted"`
-	Started time.Time   `json:"started"`
-	Ended   *time.Time  `json:"ended,omitempty"`
+	// Stalled marks a run an armed stall holds in its phase.
+	Stalled bool       `json:"stalled,omitempty"`
+	Started time.Time  `json:"started"`
+	Ended   *time.Time `json:"ended,omitempty"`
 }
 
 // RunOutcome is what an interrupted apply left of a firmware of a component: Result is fallback (the other image
@@ -140,6 +175,7 @@ type RunOutcome struct {
 type UpdateReport struct {
 	Expected []Expectation  `json:"expected"`
 	Armed    []ArmedRefusal `json:"armed" nullable:"false"`
+	Stalls   []ArmedStall   `json:"stalls" nullable:"false"`
 	Runs     []Run          `json:"runs"`
 	// Dropped counts the finished runs older than the last maxKept.
 	Dropped int `json:"dropped"`
@@ -161,6 +197,9 @@ type Ledger struct {
 	expects []Expectation
 	arms    []*armed
 	nextArm int
+	stalls  []*armed
+	// waking is what a clear of a stall wakes, by controller: each looks again at the updates it holds stalled.
+	waking  map[string]func()
 	runs    []Run
 	dropped int
 	nextExp int
@@ -278,13 +317,95 @@ func (l *Ledger) armedForm(controller string, components []string, states func(f
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, a := range l.arms {
-		if (a.controller == "" || a.controller == controller) &&
-			(a.component == "" || slices.Contains(components, a.component)) && states(a.form) && a.Live(now) {
+		if a.applies(controller, components) && states(a.form) && a.Live(now) {
 			a.Applied++
 			return a.form
 		}
 	}
 	return ""
+}
+
+// Stall arms s, at now, and gives the id it is cleared by.
+func (l *Ledger) Stall(s Stalling, now time.Time) (int, error) {
+	e := arm.Entry{Count: s.Count, After: s.After, For: s.For, Added: now}
+	if !slices.Contains(stallPhases, s.Phase) || len(s.Controller) > maxName || len(s.Component) > maxName || !e.Valid() {
+		return 0, ErrStalling
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.stalls) >= maxArmed {
+		return 0, ErrArmFull
+	}
+	l.nextArm++
+	l.stalls = append(l.stalls, &armed{id: l.nextArm, form: s.Phase, controller: s.Controller, component: s.Component,
+		Entry: e})
+	return l.nextArm, nil
+}
+
+// ClearStall drops the armed stall id, and lets go of the updates it holds.
+func (l *Ledger) ClearStall(id int) error {
+	return l.clearStalls(func(a *armed) bool { return a.id == id })
+}
+
+// ClearStalls drops every armed stall, and lets go of every update one holds.
+func (l *Ledger) ClearStalls() {
+	_ = l.clearStalls(func(*armed) bool { return true })
+}
+
+// clearStalls drops the stalls drop says, then wakes each controller that holds an update stalled, outside the ledger's
+// lock: a woken update moves on, and reads the ledger as it does.
+func (l *Ledger) clearStalls(drop func(*armed) bool) error {
+	l.mu.Lock()
+	n := len(l.stalls)
+	l.stalls = slices.DeleteFunc(l.stalls, drop)
+	cleared := len(l.stalls) < n
+	wake := slices.Collect(maps.Values(l.waking))
+	l.mu.Unlock()
+	if !cleared {
+		return ErrNoStall
+	}
+	for _, w := range wake {
+		w()
+	}
+	return nil
+}
+
+// stalled is the first armed stall, in the order they were armed, that applies to an update of controller that sets
+// components and is live at now, by its id and phase. It is none where none does. Its count falls only once it holds
+// the update, which may end before it reaches the phase.
+func (l *Ledger) stalled(controller string, components []string, now time.Time) (id int, phase string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, a := range l.stalls {
+		if a.applies(controller, components) && a.Live(now) {
+			return a.id, a.form
+		}
+	}
+	return 0, ""
+}
+
+// holding says whether the stall id is still armed with its count not spent, which an update it now holds spends, and
+// has a clear of any stall call wake, for controller, where it is. Its window chose the update; it does not end the hold.
+func (l *Ledger) holding(id int, controller string, wake func()) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	i := slices.IndexFunc(l.stalls, func(a *armed) bool { return a.id == id })
+	if i < 0 || l.stalls[i].Count != 0 && l.stalls[i].Applied >= l.stalls[i].Count {
+		return false
+	}
+	l.stalls[i].Applied++
+	if l.waking == nil {
+		l.waking = map[string]func(){}
+	}
+	l.waking[controller] = wake
+	return true
+}
+
+// armedStall says whether the stall id is still armed.
+func (l *Ledger) armedStall(id int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.ContainsFunc(l.stalls, func(a *armed) bool { return a.id == id })
 }
 
 // begin opens a run of a controller in its transfer.
@@ -346,8 +467,12 @@ func (l *Ledger) running() int {
 func (l *Ledger) Report() UpdateReport {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	out := UpdateReport{Expected: slices.Clone(l.expects), Armed: []ArmedRefusal{}, Runs: slices.Clone(l.runs),
-		Dropped: l.dropped}
+	out := UpdateReport{Expected: slices.Clone(l.expects), Armed: []ArmedRefusal{}, Stalls: []ArmedStall{},
+		Runs: slices.Clone(l.runs), Dropped: l.dropped}
+	for _, a := range l.stalls {
+		out.Stalls = append(out.Stalls, ArmedStall{ID: a.id, Phase: a.form, Controller: a.controller, Component: a.component,
+			Count: a.Count, Window: a.Window(), Applied: a.Applied})
+	}
 	for _, a := range l.arms {
 		out.Armed = append(out.Armed, ArmedRefusal{ID: a.id, Form: a.form, Controller: a.controller, Component: a.component,
 			Count: a.Count, Window: a.Window(), Applied: a.Applied})

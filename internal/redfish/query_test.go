@@ -238,3 +238,28 @@ func FuzzParseQuery(f *testing.F) {
 		}
 	})
 }
+
+func TestCanonicalQuery(t *testing.T) {
+	key := func(raw string) string {
+		k, ok := redfish.CanonicalQuery(raw)
+		if !ok {
+			t.Fatalf("CanonicalQuery(%q) refused a readable query", raw)
+		}
+		return k
+	}
+	for _, same := range [][2]string{{"$skip=1&$top=2", "$top=2&$skip=1"}, {"%24skip=1", "$skip=1"}, {"", ""}} {
+		if key(same[0]) != key(same[1]) {
+			t.Errorf("%q and %q are two queries, want one", same[0], same[1])
+		}
+	}
+	for _, other := range [][2]string{{"$skip=1", "$skip=2"}, {"only", "only="}, {"$top=1&$top=1", "$top=1"}} {
+		if key(other[0]) == key(other[1]) {
+			t.Errorf("%q and %q are one query, want two", other[0], other[1])
+		}
+	}
+	for _, raw := range []string{"$skip=%zz", "a=%00", "%0a=1"} {
+		if _, ok := redfish.CanonicalQuery(raw); ok {
+			t.Errorf("CanonicalQuery(%q) read it, want it refused", raw)
+		}
+	}
+}

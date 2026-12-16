@@ -50,6 +50,30 @@ resources:
       Name: System
       PowerState: "On"
       Processors: {"@odata.id": /redfish/v1/Systems/1/Processors}
+      LogServices: {"@odata.id": /redfish/v1/Systems/1/LogServices}
+  - path: /redfish/v1/Systems/1/LogServices
+    style: bmc
+    allow: GET
+    collection: {type: LogServiceCollection, name: Log Services, members: [/redfish/v1/Systems/1/LogServices/Log]}
+  - path: /redfish/v1/Systems/1/LogServices/Log
+    style: bmc
+    allow: GET
+    build: LogService
+    version: v1_9_0
+    body:
+      Name: Event Log
+      DateTime: "2026-01-01T00:00:00Z"
+      Entries: {"@odata.id": /redfish/v1/Systems/1/LogServices/Log/Entries}
+  - path: /redfish/v1/Systems/1/LogServices/Log/Entries
+    style: bmc
+    allow: GET
+    collection: {type: LogEntryCollection, name: Entries, members: [/redfish/v1/Systems/1/LogServices/Log/Entries/1]}
+  - path: /redfish/v1/Systems/1/LogServices/Log/Entries/1
+    style: bmc
+    allow: GET
+    build: LogEntry
+    version: v1_15_0
+    body: {Name: Log Entry 1, EntryType: Event, Severity: OK, Message: Captured entry}
   - path: /redfish/v1/Systems/1/Processors
     style: bmc
     allow: GET

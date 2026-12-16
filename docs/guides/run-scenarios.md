@@ -20,12 +20,17 @@ test roost, `testing/roost`.
 ```
 $ go build -o tyto .
 $ ./tyto roost check /path/to/site
+roost sha256:5f0c...e1
 $ echo $?
 0
 ```
 
 `roost check` reads every file and judges it against the rest of the roost, but runs nothing. `make scenarios` does it
-first and stops if it fails.
+first and stops if it fails. Its first line is the roost's content digest, which moves with any edit to the roost's own
+files; [roost.md](../reference/roost.md#output-and-exit-codes) says what it covers. `make scenarios` and `make gate`
+name the roost by the same digest at the head of their reports, with `git describe` of the roost beside it as its
+revision where the roost is a git work tree of its own, or the label `ROOST_REVISION=<label>` gives. After the results they name each sanitized capture of the roost
+the run's nodes served, by name and digest, in lines `scenarios: served <name> sha256:<hex>`.
 
 ## Run a roost's scenarios
 

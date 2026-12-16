@@ -83,6 +83,11 @@ type Unmodelled struct {
 // ExpandBounds is the divergence of an expand refused at tyto's own bounds, where the platform would answer it.
 const ExpandBounds = "expand-bounds"
 
+// SettingsEmptied is the divergence of the settings staged for a host, Where, emptied by an image change of the part
+// What that holds them, as the platform states it does, which no capture shows. It is machine state: a restore
+// carries the record its snapshot holds, and drops one it does not.
+const SettingsEmptied = "settings-emptied"
+
 // Unvalidated is one controller running on no profile of its own: the key it has, or none, and what it runs on.
 type Unvalidated struct {
 	Controller string `json:"controller"`
@@ -142,7 +147,13 @@ type Backend struct {
 	Desync         Desyncs                          // what the controllers hold out of step with the machine
 	Updates        Updates                          // the firmware updates the controllers took, and the images expected
 	Surfaces       Surfaces                         // the life of each surface of the controllers
+	Attestation    Attestation                      // the symptoms armed on the parts the controllers attest
 	Snapshot       func() ([]byte, error)           // the node's snapshot
+	// Log appends the entry its model names entry to the log named log of the controller id names, with no cause.
+	Log func(id, log, entry string) error
+	// ApplyFails arms the next apply of the settings the controller id names stages to fail, showing the message its
+	// set states as message; one it does not state is a refusal, 400. A host clear of the fault disarms it.
+	ApplyFails func(id, message string) error
 	// Level moves the node to the bundle named, of its platform tree, so that it is at that bundle when it returns, or
 	// changes nothing. A bundle the tree lacks, or one the node's roost cannot serve, is a refusal, 400; one that cannot
 	// hold the node's state wraps ErrConflict, and any other failure ErrUnavailable.
@@ -157,6 +168,17 @@ type Backend struct {
 	// Both must be positive when the part that takes a body is held.
 	RestoreBytes int
 	ReadGuard    time.Duration
+
+	// RoostDigest and RoostRevision name the roost the node was started from, which status reports; empty for none.
+	RoostDigest, RoostRevision string
+	// Captures are the roost's sanitized captures the node has served, which status reports; nil for none.
+	Captures func() []Captured
+}
+
+// Captured is one sanitized capture of the roost a node served: its name, and the digest of its content.
+type Captured struct {
+	Name   string `json:"name"`
+	Digest string `json:"digest"`
 }
 
 // FaultTable is a listener's protocol faults, as the operator changes them.
@@ -190,6 +212,11 @@ type Updates interface {
 	Refuse(a controller.Arming) (int, error)
 	ClearRefuse(id int) error
 	ClearRefuses() error
+	// Stall arms a stall of the updates it names, and the others answer as the refusals do; ErrConflict also for a node
+	// none of whose controllers runs its updates in phases.
+	Stall(s controller.Stalling) (int, error)
+	ClearStall(id int) error
+	ClearStalls() error
 	Report() controller.UpdateReport
 	Counts() controller.UpdateCounts
 }

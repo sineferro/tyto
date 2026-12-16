@@ -29,9 +29,24 @@ const maxDepth = 64
 func (r *reader) bounded() *yamlread.Reader {
 	if r.y == nil {
 		r.y = yamlread.New(yamlread.Limits{Bytes: maxFile, Files: maxFiles, Total: maxTotal, Nodes: maxNodes,
-			Width: maxWidth, Depth: maxDepth, KeyWork: 2 * maxWidth * maxWidth})
+			Width: maxWidth, Depth: maxDepth, KeyWork: KeyWork()})
 	}
 	return r.y
+}
+
+// Reader reads files of a tree within the limits Load reads a tree in, each parsed by Parse.
+func Reader() *yamlread.Reader { return (&reader{}).bounded() }
+
+// Parse parses data, one file of a tree read by y, a Reader: its nodes bounded before it is parsed, by a file's bound and
+// by what is left of y's, then counted with the rest of y's.
+func Parse(y *yamlread.Reader, data []byte) (*yaml.Node, error) {
+	l := y.Limits
+	l.Nodes, l.KeyWork = min(maxFileNodes, y.NodesLeft()), KeyWork()
+	doc, err := yamlread.New(l).Parse(data)
+	if err != nil {
+		return nil, err
+	}
+	return doc, y.Walk(doc)
 }
 
 // file reads one file; ok is false when it does not exist.
@@ -102,7 +117,7 @@ func (r *reader) decode(name, kind string, v any, optional bool) error {
 
 // parse reads exactly one YAML document as a node tree, counting it against the tree's limits.
 func (r *reader) parse(name string, data []byte) (*yaml.Node, error) {
-	doc, err := r.bounded().Parse(data)
+	doc, err := Parse(r.bounded(), data)
 	if err != nil {
 		return nil, fmt.Errorf("platform: %s %w", name, said(err))
 	}
@@ -177,7 +192,7 @@ func emptied(doc *yaml.Node) bool {
 		v := root.Content[i+1]
 		switch root.Content[i].Value {
 		case "hosts":
-			if empty(v, "complete") {
+			if empty(v, "complete") || empty(v, "noBoot") {
 				return true
 			}
 		case "statechart":

@@ -95,7 +95,8 @@ func TestSettingsPins(t *testing.T) {
 		"--max-requests", "5", "--max-runtime", "3h", "--max-body", "2MiB", "--relogin-window", "70s", "--health-fails", "4",
 		"--probe-timeout", "80s", "--max-link-bytes", "32MiB", "--max-links", "90000", "--log-pages", "3",
 		"--log-entries", "30", "--max-members", "7", "--error-run", "6", "--latency-factor", "3", "--max-unhealthy", "11m",
-		"--pass2-changes", "900", "--backoff-base", "1s", "--backoff-cap", "2s", "--retries", "1", "--interval", "1500us")
+		"--pass2-changes", "900", "--backoff-base", "1s", "--backoff-cap", "2s", "--retries", "1", "--interval", "1500us",
+		"--insecure")
 	if first.code != 10 {
 		t.Fatalf("the first run exited %d, want 10 at its request cap (stderr %q)", first.code, first.stderr)
 	}
