@@ -329,6 +329,8 @@ that waits for a request, and cuts one with a request in flight at its drain's e
 
 - One body stored: 64 MiB (`record.DefaultLimits`). Bodies stored in all: 4 GiB.
 - A request body stored: 1 MiB (`record.MaxBodyStored`). A longer one is only counted.
+- Body bytes the disk has not yet taken: 8 MiB a body (`trace.maxPending`) and 128 MiB in all (`trace.maxPendingTotal`), as
+  a slow disk holds no client up. Past either, the rest of that body is counted and not stored, and the run exits 10.
 - One trace line: 32 MiB (`trace.MaxLine`).
 - Per line: 512 header fields per list (`trace.MaxFields`), 512 query parameters (`trace.MaxParams`), 64 multipart
   parts (`trace.MaxParts`), 8 interim answers (`trace.MaxInterim`).
