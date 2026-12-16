@@ -58,7 +58,7 @@ jobs:
         env:
           STAMP: ${{ inputs.stamp }}
         run: scripts/check-release-binary.sh dist/tyto-${{ matrix.os }}-${{ matrix.arch }} "$STAMP"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.event_name != 'pull_request'
         with:
           name: tyto-${{ matrix.os }}-${{ matrix.arch }}
