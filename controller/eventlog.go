@@ -663,4 +663,7 @@ func (s *Sim) LogBound() int {
 }
 
 // ref is a reference to the resource at p, as a collection lists it.
-func ref(p string) []byte { return []byte(`{"@odata.id":"` + string(jsonText(p)) + `"}`) }
+func ref(p string) []byte {
+	b, _ := json.Marshal(map[string]string{"@odata.id": p}) // a string
+	return b
+}
