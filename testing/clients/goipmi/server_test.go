@@ -3,141 +3,27 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/bougou/go-ipmi/pkg/bmc"
 	"github.com/bougou/go-ipmi/pkg/hal/mock"
 	"github.com/bougou/go-ipmi/pkg/server"
 	"github.com/bougou/go-ipmi/pkg/transport/udp"
 	"github.com/bougou/go-ipmi/pkg/types"
+	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
-// console is a remote console's end of one session, spoken through internal/ipmi alone.
-type console struct {
-	t         *testing.T
-	conn      net.Conn
-	user, bmc ipmi.Key
-	hand      ipmi.Handshake
-	cipher    ipmi.Cipher
-	window    ipmi.Window
-	sent      uint32
-}
-
-// asks sends a datagram and reads the one that answers it.
-func (c *console) asks(b []byte, err error) ipmi.Datagram {
-	c.t.Helper()
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	if err := c.conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
-		c.t.Fatal(err)
-	}
-	if _, err := c.conn.Write(b); err != nil {
-		c.t.Fatal(err)
-	}
-	rsp := make([]byte, 2048)
-	n, err := c.conn.Read(rsp)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	d, err := ipmi.Decode(rsp[:n], 1024)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	return d
-}
-
-// opens sends a message of the session setup and returns the payload of its answer, which must be of the type kind.
-func (c *console) opens(m interface{ MarshalBinary() ([]byte, error) }, kind uint8) []byte {
-	c.t.Helper()
-	payload, err := m.MarshalBinary()
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	p, ok := c.asks(ipmi.Encode(ipmi.Packet{Type: kind - 1, Payload: payload})).(ipmi.Packet)
-	if !ok || p.Type != kind || p.SessionID != 0 {
-		c.t.Fatalf("payload type %#x answered with %+v", kind-1, p)
-	}
-	return p.Payload
-}
-
-func (c *console) login() {
-	c.t.Helper()
-	suite := c.hand.Suite
-	open, err := ipmi.ParseOpenResponse(c.opens(ipmi.OpenRequest{Tag: 1, Privilege: ipmi.PrivilegeAdministrator,
-		ConsoleID: c.hand.ConsoleID, Authentication: []ipmi.Authentication{suite.Authentication},
-		Integrity:       []ipmi.Integrity{suite.Integrity},
-		Confidentiality: []ipmi.Confidentiality{suite.Confidentiality}}, ipmi.PayloadOpenResponse))
-	want := ipmi.OpenResponse{Tag: 1, Privilege: ipmi.PrivilegeAdministrator, ConsoleID: c.hand.ConsoleID,
-		SystemID: open.SystemID, Authentication: suite.Authentication, Integrity: suite.Integrity,
-		Confidentiality: suite.Confidentiality}
-	if err != nil || open != want {
-		c.t.Fatalf("Open Session Response %+v, %v, want %+v", open, err, want)
-	}
-	c.hand.SystemID = open.SystemID
-
-	two, err := ipmi.ParseRAKP2(c.opens(ipmi.RAKP1{Tag: 2, SystemID: open.SystemID, ConsoleRandom: c.hand.ConsoleRandom,
-		Role: c.hand.Role, User: c.hand.User}, ipmi.PayloadRAKP2))
-	if err != nil || two.Status != ipmi.StatusOK || two.Tag != 2 || two.ConsoleID != c.hand.ConsoleID {
-		c.t.Fatalf("RAKP Message 2 %+v, %v", two, err)
-	}
-	c.hand.SystemRandom, c.hand.SystemGUID = two.SystemRandom, two.SystemGUID
-	if err := c.hand.VerifyRAKP2(two.Code, c.user); err != nil {
-		c.t.Fatalf("RAKP Message 2: %v", err)
-	}
-
-	code, err := c.hand.RAKP3Code(c.user)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	four, err := ipmi.ParseRAKP4(c.opens(ipmi.RAKP3{Tag: 3, SystemID: open.SystemID, Code: code}, ipmi.PayloadRAKP4))
-	if err != nil || four.Status != ipmi.StatusOK || four.Tag != 3 || four.ConsoleID != c.hand.ConsoleID {
-		c.t.Fatalf("RAKP Message 4 %+v, %v", four, err)
-	}
-	if err := c.hand.VerifyRAKP4(four.Code, c.user, c.bmc); err != nil {
-		c.t.Fatalf("RAKP Message 4: %v", err)
-	}
-	if c.cipher, err = c.hand.Cipher(c.user, c.bmc); err != nil {
-		c.t.Fatal(err)
-	}
-}
-
-// runs sends a request of the application function in the session and returns its response.
-func (c *console) runs(command uint8, data ...byte) ipmi.Message {
-	c.t.Helper()
-	c.sent++
-	req := ipmi.Message{To: 0x20, From: 0x81, NetFn: 0x06, Sequence: uint8(c.sent), Command: command, Data: data}
-	payload, err := req.MarshalBinary()
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	d := c.asks(c.cipher.Seal(ipmi.Packet{SessionID: c.hand.SystemID, Sequence: c.sent, Payload: payload},
-		[16]byte{byte(c.sent)}))
-	p, ok := d.(ipmi.Packet)
-	if !ok || p.SessionID != c.hand.ConsoleID {
-		c.t.Fatalf("command %#x answered with %+v", command, d)
-	}
-	opened, err := c.cipher.Open(p, &c.window)
-	if err != nil {
-		c.t.Fatalf("command %#x: %v", command, err)
-	}
-	m, err := ipmi.ParseMessage(opened)
-	if err != nil || m.Completion != 0 || m.Command != command || m.Sequence != req.Sequence || m.NetFn != req.NetFn|1 {
-		c.t.Fatalf("command %#x answered with %+v, %v", command, m, err)
-	}
-	return m
-}
-
-// TestServer logs in to go-ipmi's own managed system through internal/ipmi, runs commands and logs out, under each
-// cipher suite it serves. It has no HMAC-MD5, so suites 6, 7 and 8 are checked as a console by the committed exchanges
-// alone.
+// TestServer has testing/ipmiclient, and through it internal/ipmi, go through every message of a session with go-ipmi's own
+// managed system, under each cipher suite that serves. It has no HMAC-MD5, so suites 6, 7 and 8 are checked as a console
+// by the committed exchanges alone.
 func TestServer(t *testing.T) {
 	password, bmcKey, guid := fill("password", 20), fill("bmc key", 20), [16]byte(fill("guid", 16))
 	unserved := []uint8{}
@@ -152,21 +38,14 @@ func TestServer(t *testing.T) {
 				if !ok {
 					t.Fatal("no such suite")
 				}
-				c := &console{t: t, hand: ipmi.Handshake{Suite: suite, ConsoleID: 0x1a2b3c4d,
-					ConsoleRandom: [16]byte(fill("console", 16)), Role: 0x14, User: "console-test"}}
+				l := ipmiclient.Login{Suite: suite, Role: 0x14, User: "console-test", Password: string(password)}
 				var options []bmc.Option
-				var err error
-				if c.user, err = ipmi.NewKey(password); err != nil {
-					t.Fatal(err)
-				}
 				if twoKey {
 					options = append(options, bmc.WithKG(bmcKey))
-					if c.bmc, err = ipmi.NewKey(bmcKey); err != nil {
-						t.Fatal(err)
-					}
+					l.BMCKey = string(bmcKey)
 				}
 				b := bmc.New(bmc.DeviceInfo{DeviceID: deviceID, IPMIVersion: 0x20}, guid, mock.New(), options...)
-				user, err := b.Users.Add(2, c.hand.User)
+				user, err := b.Users.Add(2, l.User)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -186,25 +65,81 @@ func TestServer(t *testing.T) {
 						t.Error(err)
 					}
 				}()
-				if c.conn, err = net.Dial("udp4", conn.LocalAddr().String()); err != nil {
+				dialed, err := net.Dial("udp4", conn.LocalAddr().String())
+				if err != nil {
 					t.Fatal(err)
 				}
-				defer c.conn.Close()
+				c := ipmiclient.New(dialed, clock.Real(), []byte("seed"))
+				defer c.Close()
+				ctx := t.Context()
 
-				if d, ok := c.asks(ipmi.Encode(ipmi.Ping{Tag: 7})).(ipmi.Pong); !ok || d.Tag != 7 || d.Entities&0x80 == 0 {
-					t.Errorf("a ping answered with %+v", d)
+				if pong, err := c.Ping(ctx); err != nil || pong.Entities&0x80 == 0 {
+					t.Errorf("a ping answered with %+v, %v", pong, err)
 				}
-				c.login()
-				if c.hand.SystemGUID != guid {
-					t.Errorf("GUID %x, want %x", c.hand.SystemGUID, guid)
+				// The second byte says that RMCP+ data follows, and the fourth that the channel speaks RMCP+.
+				if d, err := c.Capabilities(ctx, ipmi.PrivilegeAdministrator); err != nil || len(d) != 8 || d[1]&0x80 == 0 ||
+					d[3]&0x02 == 0 {
+					t.Errorf("capabilities %x, %v", d, err)
 				}
-				for range 20 { // past the window's reach of where it started
-					if m := c.runs(getDevice); len(m.Data) == 0 || m.Data[0] != deviceID {
-						t.Fatalf("Get Device ID: %+v", m)
+				// It leaves an algorithm of none out of a record, so only the id and the authentication are sure to be there.
+				if d, err := c.CipherSuites(ctx); err != nil || !bytes.HasPrefix(d, suite.AppendRecord(nil)[:3]) {
+					t.Errorf("cipher suites %x, %v", d, err)
+				}
+
+				if suite.Authentication != ipmi.AuthenticationNone {
+					wrong := l
+					wrong.Password = "wrong"
+					u, err := c.Setup(wrong)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := u.Open(ctx); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := u.RAKP1(ctx); !errors.Is(err, ipmi.ErrIntegrity) {
+						t.Errorf("RAKP Message 2 under a wrong password: %v", err)
+					}
+					if a, err := u.RAKP3(ctx); !errors.As(err, new(ipmiclient.StatusError)) {
+						t.Errorf("RAKP Message 4 under a wrong password: %+v, %v", a, err)
 					}
 				}
-				id := c.hand.SystemID
-				c.runs(closeIt, byte(id), byte(id>>8), byte(id>>16), byte(id>>24))
+
+				u, err := c.Setup(l)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if a, err := u.Open(ctx); err != nil || a.Privilege != ipmi.PrivilegeAdministrator {
+					t.Fatalf("Open Session Response %+v, %v", a, err)
+				}
+				if a, err := u.RAKP1(ctx); err != nil || a.SystemGUID != guid {
+					t.Fatalf("RAKP Message 2 %+v, %v", a, err)
+				}
+				if a, err := u.RAKP3(ctx); err != nil {
+					t.Fatalf("RAKP Message 4 %+v, %v", a, err)
+				}
+				session, err := u.Session()
+				if err != nil {
+					t.Fatal(err)
+				}
+				const most = ipmi.PrivilegeAdministrator
+				if level, err := session.SetPrivilege(ctx, most); err != nil || level != most {
+					t.Errorf("privilege level %d, %v", level, err)
+				}
+				for range 70 { // past the window's reach of where it started, and past the last message sequence number
+					if m, err := session.Command(ctx, 0x06, getDevice); err != nil || m.Completion != 0 || len(m.Data) == 0 ||
+						m.Data[0] != deviceID {
+						t.Fatalf("Get Device ID: %+v, %v", m, err)
+					}
+				}
+				if _, err := b.Sessions.Get(session.ID); err != nil {
+					t.Errorf("the open session: %v", err)
+				}
+				if err := session.Close(ctx); err != nil {
+					t.Error(err)
+				}
+				if _, err := b.Sessions.Get(session.ID); err == nil {
+					t.Error("the session is still there once it is closed")
+				}
 			})
 		}
 	}

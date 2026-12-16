@@ -26,6 +26,8 @@ page explains what the pieces are.
   proved on it, never on a real product: a new capability needs a machine here that switches it on.
 - **The stub BMC**, `testing/stubbmc`, is a scripted HTTPS server that answers from a DMTF mockup and from rules, and
   records what it was asked. Tests that need a BMC (capture, record, the client lanes) talk to it.
+- **The IPMI console**, `testing/ipmiclient`, is a deterministic RMCP+ client that breaks the protocol where a test asks.
+  It shares `internal/ipmi` with the server, so `testing/clients/goipmi` holds both to an independent library.
 - **Fixtures built from a seed**, `testing/fixtures`, turn a vendored DMTF mockup into a raw dump, a capture directory
   or a trace, with every value invented and the identity values planted where a sanitizer must find them. The seed
   fixes the output, so a failure reproduces. Nothing it builds is committed; `testing/testdata/` holds only the public
