@@ -185,7 +185,7 @@ func (m *M) once(t testing.TB, what string, on []string, build func(out string) 
 	out := filepath.Join(t.TempDir(), "capture")
 	err := error(nil)
 	if key, ok := m.content(); ok {
-		err = builtOnce(fmt.Sprintf("%s %s %s %q", what, m.Name, key, on), out, build)
+		err = BuiltOnce(fmt.Sprintf("%s %s %s %q", what, m.Name, key, on), out, build)
 	} else {
 		err = build(out)
 	}

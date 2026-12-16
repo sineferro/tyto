@@ -69,9 +69,13 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   `go list` on the release build themselves, so they hold either way.
   `make race` runs under the race detector the tagged tests of the packages whose concurrency matters: those whose test
   binaries start goroutines (`-race-needs-go`: a `go` statement in the module's own non-test code they build), less the
-  ones `RACESKIP` in the Makefile names with the reason each is left out, and the ones `RACEALSO` names, whose tests
+  ones `RACESKIP` in the Makefile names with the reason each is left out. An end-to-end package, one whose path ends in
+  `/e2e`, builds most of the module whatever its tests are about, so `make race` fails until one of the two lists names
+  it: `RACEALSO` if its tests exercise concurrency, else `RACESKIP`. `RACEALSO` also names the packages whose tests
   exist for the detector though the module's code they build has no `go` statement; `make scenarios` runs the test
   roost's scenarios; `make check` is `lint spdx test race scenarios`. `COUNT=1` bypasses Go's test cache.
+  `make test` sets `GOGC=400` unless the environment sets it, so a test that measures a process's peak memory sets that
+  process's own.
 - The slow packages (`SHARDED` in the Makefile) run split across several processes, balanced by the times recorded in
   `internal/dev/shard/times.txt`, at most as many processes at once as the machine has CPUs, the longest first. A
   package also runs in no more processes than that: on a machine of two CPUs, a package split four ways runs in two,

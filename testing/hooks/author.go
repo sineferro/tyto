@@ -18,3 +18,12 @@ func ScaffoldStep(ctx context.Context, step string) {
 		f(ctx, step)
 	}
 }
+
+var scaffoldSignals slot[int]
+
+// OnScaffoldSignals sets the most signals a scaffold binds, so that a test leaves measures unbound with a capture of few.
+// 0 undoes it.
+func OnScaffoldSignals(n int) { scaffoldSignals.set(n) }
+
+// ScaffoldSignals is the bound a scaffold binds signals within where a test sets one, else 0.
+func ScaffoldSignals() int { return scaffoldSignals.get() }

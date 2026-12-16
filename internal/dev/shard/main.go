@@ -17,9 +17,10 @@
 // With -untagged-only TAG only the tests that the build without the tag declares and the build with it does not are run,
 // each package's by name, and a package with none is left out: the tests of the release build, which a run with the tag
 // cannot reach. With -race-needs-go only the packages whose test binary holds a go statement of the module's own non-test
-// code are run. -also keeps a package whole in either narrowed run, and with -untagged-only PKG=TEST,... adds those
-// tests of it, each checked to have run once. -skip leaves a package out. These narrow the run before any part is cut,
-// so the parts still cover what is left exactly once.
+// code are run, and each whose path ends in /e2e must be named by -also or -skip: an end-to-end test builds most of the
+// module whatever it is about, so its go statements say nothing. -also keeps a package whole in either narrowed run, and
+// with -untagged-only PKG=TEST,... adds those tests of it, each checked to have run once. -skip leaves a package out.
+// These narrow the run before any part is cut, so the parts still cover what is left exactly once.
 //
 // With -part K/N the run is only part K of N balanced parts: each sharded set of tests and each other package goes to
 // exactly one part, weighed by the times file (an other package by its whole run, recorded as the test "."), so N
@@ -27,7 +28,8 @@
 //
 // With -record the times file is rewritten from this run's sharded packages and the whole-run time of the others; with
 // -record-from FILE it is rewritten the same way from a run already made, the go test -json in FILE, and nothing runs.
-// A plan changes only when the times or a package's tests do, which keeps go test's cache valid between runs.
+// A run with -times and no -record names on standard error the packages the file has no such time for, which no plan can
+// balance. A plan changes only when the times or a package's tests do, which keeps go test's cache valid between runs.
 //
 // Exit codes: 0 every process passed and every listed test ran once; 1 a test failed or the cover did not hold;
 // 2 usage, or a package that cannot be listed.
@@ -144,7 +146,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&only, "part", "K/N: run only part K of N balanced parts of the whole run")
 	fs.Var(&shards, "shard", "PACKAGE=COUNT: split a package's tests into COUNT processes")
 	untagged := fs.String("untagged-only", "", "TAG: run only the tests that exist only without the tag")
-	needsGo := fs.Bool("race-needs-go", false, "run only the packages whose test binary has a go statement of this module's code")
+	needsGo := fs.Bool("race-needs-go", false,
+		"run only the packages whose test binary has a go statement of this module's code; -also or -skip names each e2e one")
 	fs.Var(&also, "also", "PACKAGE[=TEST,...]: keep a package, or add those tests of it, in a narrowed run")
 	fs.Var(&skip, "skip", "PACKAGE: leave a package out of the run")
 	fs.Var(&short, "short", "PACKAGE: run a package's tests with -short")
@@ -231,6 +234,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "shard: %v\n", err)
 		return 2
 	}
+	if len(r.untimed) > 0 && *times != "" && !*record {
+		fmt.Fprintf(stderr, "shard: no recorded time, so weighed by a guess, for %s\n", strings.Join(r.untimed, " "))
+	}
 	ok := r.run()
 	if *record && ok {
 		for pkg, e := range r.whole {
@@ -283,8 +289,11 @@ type runner struct {
 	states map[string]*state
 	whole  map[string]float64 // the run time of each package that is not sharded
 	slots  int                // the most jobs that run at once
-	runs   func(job) bool     // runs a job; runJob when nil
-	mu     sync.Mutex
+	// untimed is the packages of the whole run, every part's, whose recorded times are missing, or are not of the kind
+	// its plan weighs: by test where it is sharded, else of the whole package.
+	untimed []string
+	runs    func(job) bool // runs a job; runJob when nil
+	mu      sync.Mutex
 }
 
 func (r *runner) command(args ...string) *exec.Cmd {
@@ -326,7 +335,7 @@ func (r *runner) importPaths(patterns ...string) ([]string, error) {
 // scope narrows the packages of a run to those it can find something in.
 type scope struct {
 	untaggedOnly string // only the tests that exist only without this tag
-	needsGo      bool   // only the packages whose test binary starts goroutines
+	needsGo      bool   // only the packages whose test binary starts goroutines, each end-to-end one named below
 	skip         pkgs   // never these
 	also         extras // these whole, or these tests of them, whatever the two above leave out
 }
@@ -366,6 +375,11 @@ func (r *runner) narrow(all, patterns []string, sc scope) (left []string, tests 
 		}
 	}
 	if sc.needsGo {
+		unnamed := slices.DeleteFunc(slices.Clone(all), func(p string) bool { return whole[p] || !strings.HasSuffix(p, "/e2e") })
+		if len(unnamed) > 0 {
+			return nil, nil, nil, fmt.Errorf("in neither -also nor -skip: %s; add each to RACEALSO in the Makefile if its tests "+
+				"exercise concurrency, or else to RACESKIP, with the reason", strings.Join(unnamed, " "))
+		}
 		if left, err = r.startsGoroutines(all, patterns); err != nil {
 			return nil, nil, nil, err
 		}
@@ -490,6 +504,14 @@ func (r *runner) plan(patterns []string, shards splits, short pkgs, only *part, 
 	}
 	rest = slices.DeleteFunc(rest, byName)
 	items = append(items, wholeItems(rest, recorded)...)
+	for _, it := range items {
+		_, whole := recorded[it.pkg]["."]
+		if !byName(it.pkg) && (len(recorded[it.pkg]) == 0 || whole != (it.set == nil)) {
+			r.untimed = append(r.untimed, it.pkg)
+		}
+	}
+	slices.Sort(r.untimed)
+	r.untimed = slices.Compact(r.untimed)
 	if only.n > 0 {
 		items = partition(items, only.n)[only.k-1]
 	}

@@ -136,7 +136,14 @@ func TestFirmwareStepsNode(t *testing.T) {
 			}
 		})
 		t.Run("an update is judged from the bundle the machine holds before the node has moved to it", func(t *testing.T) {
-			r, _ := steppedNode(t)
+			held := make(chan struct{}) // the node's move, which cuts the connections under way
+			r := levelledOf(t, machines.Named(t, "stepped"), func(to leveller) leveller {
+				return func(bundle string) (*admission.Resolved, error) {
+					<-held
+					return to(bundle)
+				}
+			})
+			t.Cleanup(func() { close(held) })
 			expects(t, r, imageBMC, `{"bmc.image":"IMG-ALPHA-STD-L1.bin","bios.fw":"3.0"}`)
 			expects(t, r, imageNone, `{"bmc.image":"IMG-ALPHA-STD-L3.bin","bios.fw":"3.2"}`)
 			if got := pushImage(t, r, imageGood); got.Status != 202 {
@@ -147,7 +154,7 @@ func TestFirmwareStepsNode(t *testing.T) {
 			if got := r.fetch(t, "POST", hostReset, `{"ResetType":"ForceRestart"}`); got.Status/100 != 2 {
 				t.Fatalf("ForceRestart = %d %.200s", got.Status, got.Body)
 			}
-			r.clk.Advance(10 * time.Minute) // the BIOS lands; the node self-levels when it gets to it, not before this returns
+			r.clk.Advance(10 * time.Minute) // the BIOS lands, and the node would move to b2
 			if got := pushImage(t, r, imageBMC); got.Status != 409 {
 				t.Errorf("push of b1's image once the machine holds b2 = %d %.200s, want the steps' refusal", got.Status,
 					got.Body)

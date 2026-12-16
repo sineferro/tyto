@@ -212,6 +212,7 @@ func made(parent, roostDir, mockup string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	dir = filepath.Clean(dir)
 	files := map[string][]byte{"machines/" + RackmountName + ".yaml": machine}
 	for rel := range strings.SplitSeq(strings.TrimSuffix(string(list), "\x00"), "\x00") {
 		if rel == "" {
@@ -239,25 +240,31 @@ func made(parent, roostDir, mockup string) (string, error) {
 	return dir, nil
 }
 
-// written writes files under dir, then makes each read-only, directories last.
+// written writes files under dir, then makes each read-only, directories last. It reaches them through dir opened as a
+// root, so that no name, and no way of writing dir, has it change a mode outside dir.
 func written(dir string, files map[string][]byte) error {
-	dirs := []string{dir}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dirs := map[string]bool{".": true}
 	for rel, body := range files {
-		p := filepath.Join(dir, filepath.FromSlash(rel))
-		for d := filepath.Dir(p); d != dir && !slices.Contains(dirs, d); d = filepath.Dir(d) {
-			dirs = append(dirs, d)
+		if !fs.ValidPath(rel) {
+			return fmt.Errorf("machines: %q names no file of the test roost", rel)
 		}
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		if err := root.MkdirAll(path.Dir(rel), 0o700); err != nil {
 			return err
 		}
-		if err := os.WriteFile(p, body, 0o400); err != nil {
+		if err := root.WriteFile(rel, body, 0o400); err != nil {
 			return err
+		}
+		for d := path.Dir(rel); !dirs[d]; d = path.Dir(d) {
+			dirs[d] = true
 		}
 	}
-	slices.SortFunc(dirs, func(a, b string) int { return len(b) - len(a) })
-	for _, d := range dirs {
-		//nolint:gosec // a directory needs its search bit to be read
-		if err := os.Chmod(d, 0o500); err != nil {
+	for d := range dirs {
+		if err := root.Chmod(d, 0o500); err != nil {
 			return err
 		}
 	}

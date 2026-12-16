@@ -491,6 +491,21 @@ func TestRaceNeedsGoKeepsThePackagesThatStartGoroutines(t *testing.T) {
 	}
 }
 
+// An end-to-end package builds most of the module, goroutines and all, whatever its tests are about, so a go statement
+// alone does not say whether to race it: the run names it one way or the other, or does not start.
+func TestRaceNeedsGoWantsAnEndToEndPackageNamed(t *testing.T) {
+	code, out, errs := shardRun(t, "-race-needs-go", "./k", "./k/e2e", "--")
+	if code != 2 || out != "" || !strings.Contains(errs, "fixture/k/e2e;") || !strings.Contains(errs, "RACEALSO") ||
+		!strings.Contains(errs, "RACESKIP") {
+		t.Errorf("a package not named: exit %d, stdout %q, stderr %q; want 2, the package and both lists", code, out, errs)
+	}
+	for flag, want := range map[string][]string{"-also": {"e2e", "k"}, "-skip": {"k"}} {
+		if got := ran(t, "-race-needs-go", flag, "./k/e2e", "./k", "./k/e2e"); !slices.Equal(got, want) {
+			t.Errorf("named by %s ran %v, want %v", flag, got, want)
+		}
+	}
+}
+
 func TestSkipLeavesAPackageOut(t *testing.T) {
 	if got, want := ran(t, "-skip", "./k", "./f", "./k", "./l"), []string{"f", "l"}; !slices.Equal(got, want) {
 		t.Errorf("ran %v, want %v", got, want)
@@ -571,6 +586,42 @@ func TestSetsJoinDownToTheSlots(t *testing.T) {
 	slices.Sort(all)
 	if want := []string{"TestOne", "TestSkipped", "TestThree", "TestThreeMore", "TestTwo"}; !slices.Equal(all, want) {
 		t.Errorf("part 1 on one slot and part 2 on eight ran %v, want each test once: %v", all, want)
+	}
+}
+
+// A package with no recorded time, or one recorded whole and now sharded, is weighed by a guess, so each run names it.
+func TestRunNamesThePackagesWithNoRecordedTime(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "times")
+	for _, c := range []struct{ name, times, want string }{
+		{"none recorded", "", "fixture/a fixture/f"},
+		{"each as it runs", "fixture/a TestOne 1\nfixture/f . 1\n", ""},
+		{"a sharded package recorded whole", "fixture/a . 1\nfixture/f . 1\n", "fixture/a"},
+		{"a whole package recorded by test", "fixture/a TestOne 1\nfixture/f TestOnly 1\n", "fixture/f"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if err := os.WriteFile(file, []byte(c.times), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// Part 2 runs one of the two, and names both.
+			code, _, errs := shardRun(t, "-times", file, "-part", "2/2", "-shard", "./a=1", "./a", "./f", "--")
+			want := ""
+			if c.want != "" {
+				want = "shard: no recorded time, so weighed by a guess, for " + c.want + "\n"
+			}
+			if code != 0 || errs != want {
+				t.Errorf("exit %d, stderr %q, want %q", code, errs, want)
+			}
+		})
+	}
+	if _, _, errs := shardRun(t, "./f", "--"); errs != "" {
+		t.Errorf("with no times file, stderr %q, want nothing", errs)
+	}
+	// A run of tests by name weighs little, and records nothing.
+	if _, _, errs := shardRun(t, "-times", file, "-untagged-only", "testhooks", "./m", "--"); errs != "" {
+		t.Errorf("a run of the release build's tests, stderr %q, want nothing", errs)
+	}
+	if _, _, errs := shardRun(t, "-record", "-times", file, "./f", "--"); errs != "" {
+		t.Errorf("a run that records them, stderr %q, want nothing", errs)
 	}
 }
 

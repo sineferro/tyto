@@ -1123,16 +1123,18 @@ func TestEachScenario(t *testing.T) {
 			t.Errorf("256 scenarios: %d, %v", len(got), err)
 		}
 	})
-	t.Run("scenarios of 16 MiB in all read; a byte more is refused", func(t *testing.T) {
-		files := map[string]string{}
-		for i := range 42 {
-			files[fmt.Sprintf("s%02d.yaml", i)] = scPad(read, 384<<10)
+	t.Run("scenarios of the bytes of them all read; a byte more is refused", func(t *testing.T) {
+		was, restore := roost.SetScenarioTotal(1 << 20)
+		defer restore()
+		if was != 16<<20 {
+			t.Errorf("the scenarios of a roost take %d bytes in all, want 16 MiB", was)
 		}
-		files["z.yaml"] = scPad(read, 16<<20-42*384<<10)
+		files := map[string]string{"s1.yaml": scPad(read, 384<<10), "s2.yaml": scPad(read, 384<<10)}
+		files["z.yaml"] = scPad(read, 1<<20-2*384<<10)
 		if _, err := scNames(t, made(t, scFiles(files))); err != nil {
-			t.Errorf("16 MiB: %v", err)
+			t.Errorf("1 MiB: %v", err)
 		}
-		files["z.yaml"] = scPad(read, 16<<20-42*384<<10+1)
+		files["z.yaml"] = scPad(read, 1<<20-2*384<<10+1)
 		if _, err := scNames(t, made(t,
 			scFiles(files))); fmt.Sprint(err) != "roost: scenarios/z.yaml takes the files over their byte limit" {
 			t.Errorf("a byte more: %v", err)

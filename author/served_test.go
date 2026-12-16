@@ -24,12 +24,15 @@ func TestServedBound(t *testing.T) {
 		model := machines.Replace("machines/plain.yaml", "      Name: System\n", "      Name: System\n      Model: S1\n")
 		off := machines.Replace("machines/plain.yaml", "SerialNumber: PLAIN-SYS-0001\n      PowerState: \"On\"",
 			"SerialNumber: PLAIN-SYS-0001\n      PowerState: \"Off\"")
+		defer func(was int) { maxSignals = was }(maxSignals)
+		maxSignals = 16
+		measures := authortest.Sensors(maxSignals + 6)
 		dir := authortest.Empty(t)
-		authortest.Probed(t, dir, machines.Crafted(t, append(authortest.Sensors(1030), model)...), "plain", "first")
+		authortest.Probed(t, dir, machines.Crafted(t, append(slices.Clip(measures), model)...), "plain", "first")
 		if _, err := Scaffold(t.Context(), Request{Roost: dir, Capture: "first", Platform: "scaf"}); err != nil {
 			t.Fatalf("Scaffold = %v", err)
 		}
-		authortest.CaptureOf(t, dir, machines.Crafted(t, append(authortest.Sensors(1030), off, model)...), "plain", "cap")
+		authortest.CaptureOf(t, dir, machines.Crafted(t, append(slices.Clip(measures), off, model)...), "plain", "cap")
 		all, err := Propose(Request{Roost: dir, Capture: "cap"})
 		if err != nil {
 			t.Fatalf("Propose = %v", err)

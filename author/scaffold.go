@@ -340,7 +340,7 @@ func signalsOf(rs []generate.Resource, aliases profile.Aliases) []signal {
 		owners[r.Path] = r.Controller
 	}
 	for _, q := range generate.Aliases(rs, aliases).Quantities {
-		if q.Kind != generate.Gauge && q.Kind != generate.Discrete || !number.MatchString(q.Value) || len(out) == maxSignals {
+		if q.Kind != generate.Gauge && q.Kind != generate.Discrete || !number.MatchString(q.Value) || len(out) == signalBound() {
 			continue
 		}
 		id, ok := signalName(q.ID(), func(id string) bool { return seen[id] })
@@ -362,7 +362,7 @@ func signalName(place string, taken func(string) bool) (string, bool) {
 	name = name[:min(len(name), 96)]
 	base := strings.TrimRight(name[:min(len(name), 90)], "-")
 	for n := 2; taken("chassis." + name); n++ {
-		if n > maxSignals+1 {
+		if n > signalBound()+1 {
 			return "", false
 		}
 		name = base + "-" + strconv.Itoa(n)

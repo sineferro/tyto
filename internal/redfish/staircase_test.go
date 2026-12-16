@@ -34,8 +34,8 @@ func staircase(levels, width int) []byte {
 // TestRefusedRoomByNames holds that what Refused keeps grows with the names open at once, not with the depth: once
 // it has checked one object of many names, checking a staircase whose every level first closes one such grows its
 // peak resident memory by less than half what the process held, where room kept at each depth grew it by three
-// times that. It runs in a process of its own, so no other test's peak hides its own, and the bound is relative, so
-// it holds in a race build too.
+// times that. It runs in a process of its own, so no other test's peak hides its own, and collects garbage as a release
+// does, whatever the run around it is set to. The bound is relative, so it holds in a race build too.
 func TestRefusedRoomByNames(t *testing.T) {
 	if os.Getenv("TYTO_TEST_STAIRCASE") == "1" {
 		one, many := staircase(1, 60000), staircase(48, 60000)
@@ -54,7 +54,7 @@ func TestRefusedRoomByNames(t *testing.T) {
 		return
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestRefusedRoomByNames$", "-test.count=1")
-	cmd.Env = append(os.Environ(), "TYTO_TEST_STAIRCASE=1")
+	cmd.Env = append(os.Environ(), "TYTO_TEST_STAIRCASE=1", "GOGC=100")
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("the child failed: %v: %s", err, out)

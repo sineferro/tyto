@@ -148,13 +148,15 @@ type childRun struct {
 	lines    chan string
 }
 
+// startChild starts one, collecting garbage as a release does, whatever the run around it is set to: a test bounds the
+// memory it takes.
 func startChild(t *testing.T, upstream string) *childRun {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "out")
 	cfg, err := json.Marshal(childConfig{Upstream: upstream, Out: out})
 	testkit.Must(t, err)
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), childEnv+"="+string(cfg))
+	cmd.Env = append(os.Environ(), childEnv+"="+string(cfg), "GOGC=100")
 	cmd.Stderr = os.Stderr
 	stdout, err := cmd.StdoutPipe()
 	testkit.Must(t, err)

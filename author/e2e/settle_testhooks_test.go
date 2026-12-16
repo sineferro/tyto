@@ -12,11 +12,14 @@ import (
 	"github.com/sineferro/tyto/testing/machines"
 )
 
-// rowBound lowers the stated rows a binding reads to 4096 for the test, so that thousands of measures pass it.
-func rowBound(t *testing.T) {
+// pastRows lowers the stated rows a binding reads for the test to a few more than a scaffold writes, and returns measures
+// past them: propose has room for some of those the scaffold leaves, and not for all.
+func pastRows(t *testing.T) int {
 	t.Helper()
-	hooks.OnStatedRows(1 << 12)
+	n := bindable(t)
+	hooks.OnStatedRows(n + 16)
 	t.Cleanup(func() { hooks.OnStatedRows(0) })
+	return n + 40
 }
 
 // What propose writes past the stated rows a bundle holds, roost check takes, and what it withholds there is counted in
@@ -31,8 +34,7 @@ func TestProposeAtRowBound(t *testing.T) {
 			{"more of a relay's measures than the rows of its bundle hold", "relay", authortest.RelaySensors},
 		} {
 			t.Run(c.name, func(t *testing.T) {
-				rowBound(t)
-				settles(t, scaffoldProbed(t, c.machine, c.measures(4500)...), "cap")
+				settles(t, scaffoldProbed(t, c.machine, c.measures(pastRows(t))...), "cap")
 			})
 		}
 	})
@@ -47,8 +49,7 @@ func TestProposeAtRowBound(t *testing.T) {
 				"relay", "platforms/scaf/controllers/satellite/L1.yaml", authortest.RelaySensors},
 		} {
 			t.Run(c.name, func(t *testing.T) {
-				rowBound(t)
-				dir := scaffoldProbed(t, c.machine, c.measures(4500)...)
+				dir := scaffoldProbed(t, c.machine, c.measures(pastRows(t))...)
 				gaps := len(quantities(t, dir))
 				count, rows := judged(t, proposalsFor(t, dir, "cap"), c.set, overRows)
 				if count == 0 || rows == 0 || count+rows > gaps {

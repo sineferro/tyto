@@ -108,10 +108,10 @@ func placedBeside(t *testing.T, firsts []machines.Change, changes ...machines.Ch
 	return dir
 }
 
-// What propose writes, roost check takes: across captures of many measures and many resources, measures past what a
-// bundle's rows hold, a capture beside its tree's primary that shows measures the primary does not, a relay's
-// measures, thousands of them, a relay dark, a level set whose relay's set another bundle selects and binds in another
-// set, counters, readings that are no number, and two trees that name one capture.
+// What propose writes, roost check takes: across measures past those a scaffold binds, resources that show none, a capture
+// beside its tree's primary that shows measures the primary does not, a relay's measures, thousands of them, a relay
+// dark, a level set whose relay's set another bundle selects and binds in another set, counters, readings that are no
+// number, and two trees that name one capture.
 func TestProposeSettles(t *testing.T) {
 	t.Run("T-ROOST-103", func(t *testing.T) {
 		for _, c := range []struct {
@@ -119,8 +119,8 @@ func TestProposeSettles(t *testing.T) {
 			dir      func(t *testing.T) string
 			captures []string
 		}{
-			{"thousands of measures beside thousands of resources that show none", func(t *testing.T) string {
-				return scaffoldProbed(t, "plain", append(authortest.Sensors(3000), authortest.Endpoints(6000)...)...)
+			{"more measures than a scaffold binds, beside resources that show none", func(t *testing.T) string {
+				return scaffoldProbed(t, "plain", append(authortest.Sensors(bindable(t)+6), authortest.Endpoints(12)...)...)
 			}, []string{"cap"}},
 			{"a capture beside the primary that shows measures the primary does not", func(t *testing.T) string {
 				return placedBeside(t, nil, authortest.Sensors(5)...)
@@ -193,8 +193,9 @@ func TestProposeWithholds(t *testing.T) {
 			}
 		})
 		t.Run("a measure of the primary a capture listed beside it does not show is judged too", func(t *testing.T) {
-			// The scaffold binds the first 1024 measures of first, which cap shows, and cap shows none of the rest.
-			dir := placedBeside(t, authortest.Sensors(1030), authortest.Sensors(1024)...)
+			// The scaffold binds the first n measures of first, which cap shows, and cap shows none of the rest.
+			n := bindable(t)
+			dir := placedBeside(t, authortest.Sensors(n+6), authortest.Sensors(n)...)
 			applied(t, dir, proposals(t, dir))
 			if !strings.Contains(string(readFile(t, dir, set)), "sanitized: cap") {
 				t.Fatal("cap is not listed beside first")
@@ -204,9 +205,10 @@ func TestProposeWithholds(t *testing.T) {
 			}
 		})
 		t.Run("a measure each capture its tree starts shows is proposed", func(t *testing.T) {
-			// The scaffold binds the first 1024 measures of first, so both show the rest unbound, and cap, listed by
+			// The scaffold binds the first n measures of first, so both show the rest unbound, and cap, listed by
 			// the run, proposes their rows.
-			dir := placedBeside(t, authortest.Sensors(1030), authortest.Sensors(1030)...)
+			n := bindable(t)
+			dir := placedBeside(t, authortest.Sensors(n+6), authortest.Sensors(n+6)...)
 			if count, rows := judged(t, proposalsFor(t, dir, "cap"), set, unserved); count != 0 || rows == 0 {
 				t.Errorf("%d judged and %d proposed, want rows and no judgement", count, rows)
 			}
@@ -269,7 +271,8 @@ func TestProposeRun(t *testing.T) {
 		dir  func(t *testing.T) string
 	}{
 		{"two captures of one set that show a measure no row binds", func(t *testing.T) string {
-			dir := placedBeside(t, authortest.Sensors(1030), authortest.Sensors(1030)...)
+			n := bindable(t)
+			dir := placedBeside(t, authortest.Sensors(n+6), authortest.Sensors(n+6)...)
 			applied(t, dir, proposals(t, dir))
 			return dir
 		}},
@@ -304,15 +307,15 @@ func TestProposeRun(t *testing.T) {
 			dir  func(t *testing.T) string
 		}{"a level set, and rows of a relay's set it selects that its capture does not show, " + second,
 			func(t *testing.T) string {
-				dir := authortest.Empty(t)
+				n, dir := bindable(t), authortest.Empty(t)
 				authortest.Probed(t, dir, machines.Crafted(t, append(relayAt("L1", "SYN-SYS-1"),
-					authortest.RelaySensors(1030)...)...), "relay", "scafcap")
+					authortest.RelaySensors(n+6)...)...), "relay", "scafcap")
 				if _, err := author.Scaffold(t.Context(),
 					author.Request{Roost: dir, Capture: "scafcap", Platform: "scaf"}); err != nil {
 					t.Fatalf("Scaffold = %v", err)
 				}
 				authortest.Probed(t, dir, machines.Crafted(t, append(relayAt("L2", "SYN-SYS-1"),
-					authortest.RelaySensors(1024)...)...), "relay", second)
+					authortest.RelaySensors(n)...)...), "relay", second)
 				return dir
 			}}, struct {
 			name string
@@ -321,14 +324,14 @@ func TestProposeRun(t *testing.T) {
 			func(t *testing.T) string {
 				model := machines.Replace("machines/plain.yaml", "      Name: System\n",
 					"      Name: System\n      Model: S1\n")
-				dir := authortest.Empty(t)
-				authortest.Probed(t, dir, machines.Crafted(t, append(authortest.Sensors(1030), model)...), "plain",
+				n, dir := bindable(t), authortest.Empty(t)
+				authortest.Probed(t, dir, machines.Crafted(t, append(authortest.Sensors(n+6), model)...), "plain",
 					"first")
 				if _, err := author.Scaffold(t.Context(),
 					author.Request{Roost: dir, Capture: "first", Platform: "scaf"}); err != nil {
 					t.Fatalf("Scaffold = %v", err)
 				}
-				authortest.CaptureOf(t, dir, machines.Crafted(t, append(authortest.Sensors(1024), powerOf("Off"),
+				authortest.CaptureOf(t, dir, machines.Crafted(t, append(authortest.Sensors(n), powerOf("Off"),
 					model)...), "plain", second)
 				return dir
 			}})

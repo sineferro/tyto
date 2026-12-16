@@ -147,3 +147,45 @@ func TestMadeRoost(t *testing.T) {
 		}
 	})
 }
+
+// The test roost is made read-only whatever way its directory is written, and nothing above it is.
+func TestWrittenChangesNothingOutside(t *testing.T) {
+	t.Parallel()
+	above := filepath.Join(t.TempDir(), "above")
+	if err := os.MkdirAll(filepath.Join(above, "in", "roost"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(above, "in", "roost")
+	t.Cleanup(func() { removeTree(dir) })
+	modes := func(want map[string]fs.FileMode) {
+		t.Helper()
+		for d, mode := range want {
+			if info, err := os.Stat(d); err != nil || info.Mode().Perm() != mode {
+				t.Errorf("%s: %v (%v), want %v", d, info, err, mode)
+			}
+		}
+	}
+	if err := written(above+"/in/../in//roost/", map[string][]byte{"a/b/f": []byte("x"), "g": []byte("y")}); err != nil {
+		t.Fatal(err)
+	}
+	modes(map[string]fs.FileMode{above: 0o750, filepath.Join(above, "in"): 0o750, dir: 0o500,
+		filepath.Join(dir, "a"): 0o500, filepath.Join(dir, "a", "b"): 0o500})
+	out, inner := filepath.Join(above, "in"), filepath.Join(above, "in", "other")
+	if err := os.Mkdir(inner, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"../f", "a/../../f", "/f"} {
+		if err := written(inner, map[string][]byte{rel: []byte("x")}); err == nil {
+			t.Errorf("a file named %q was written, want it refused", rel)
+		}
+	}
+	modes(map[string]fs.FileMode{above: 0o750, out: 0o750, inner: 0o750})
+
+	src := gitRoost(t, map[string]bool{"roost.yaml": true}, "local/")
+	made, err := made(above+"/in/../in/", src, mockupOf(t))
+	if err != nil || made != filepath.Clean(made) {
+		t.Fatalf("made = %q, %v; want a clean path", made, err)
+	}
+	t.Cleanup(func() { removeTree(made) })
+	modes(map[string]fs.FileMode{above: 0o750, out: 0o750, made: 0o500})
+}
