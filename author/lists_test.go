@@ -75,7 +75,8 @@ func TestListings(t *testing.T) {
 			if err := os.MkdirAll(at, 0o750); err != nil {
 				t.Fatal(err)
 			}
-			for _, n := range []string{"a", "b", "c"} {
+			// Made in an order that is neither the names' nor its reverse, as a directory may list them either way.
+			for _, n := range []string{"b", "c", "a"} {
 				if err := os.WriteFile(filepath.Join(at, n+".yaml"), nil, 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -90,8 +91,13 @@ func TestListings(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer r.Close()
-			if es, err := listing(r.Dir(), "platforms/p", 3); err != nil || len(es) != 3 {
-				t.Errorf("listing of 3 entries among dotfiles = %d entries, %v, want the 3", len(es), err)
+			es, err := listing(r.Dir(), "platforms/p", 3)
+			var names []string
+			for _, e := range es {
+				names = append(names, e.Name())
+			}
+			if want := []string{"a.yaml", "b.yaml", "c.yaml"}; err != nil || !slices.Equal(names, want) {
+				t.Errorf("listing of 3 entries among dotfiles = %q, %v, want %q", names, err, want)
 			}
 			if err := os.WriteFile(filepath.Join(at, "d.yaml"), nil, 0o600); err != nil {
 				t.Fatal(err)
