@@ -54,7 +54,7 @@ Testing a specific tool: [record a client](docs/guides/record.md) to see what it
 ```
 go build        # the tyto binary, ./tyto (or make build)
 go install github.com/sineferro/tyto@latest   # installed on the Go bin path
-make            # everything CI runs: lint (formatting included), spdx, test, race, scenarios
+make check      # everything CI runs: lint (formatting included), spdx, test, race, scenarios
 make test       # all tests
 make help       # all targets
 ```
@@ -62,7 +62,7 @@ make help       # all targets
 tyto builds for Linux, macOS, FreeBSD, NetBSD and OpenBSD (`make cross`). Each release ships a binary for Linux and
 macOS on amd64 and arm64, and for FreeBSD, NetBSD and OpenBSD on amd64.
 
-`make` also runs `make scenarios`, every scenario of the test roost. One drives a public Python client, so it needs
+`make check` also runs `make scenarios`, every scenario of the test roost. One drives a public Python client, so it needs
 `python3`, and the network once, to install that client.
 
 ## License
