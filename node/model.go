@@ -88,6 +88,8 @@ type model struct {
 	ledger    *controller.Ledger // the node's firmware updates, which outlive the model
 	bundle    string             // the bundle of the platform tree the node is at
 	att       attestation        // what its controllers attest with, which outlives the model
+
+	start map[machine.Key]string // the machine's state as the level starts it, which no later level's is
 }
 
 // inputsOf is what a start r, its capture as t serves it, gives a modelled node to derive its machine from.
@@ -136,11 +138,12 @@ func modelOf(r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int
 	if cfg.State, untouched, err = machine.Start(cfg, mo.computer); err != nil {
 		return nil, modelRefused(stepStart, err)
 	}
+	mo.start = make(map[machine.Key]string, len(cfg.State))
+	for k, v := range cfg.State {
+		mo.start[k] = v.Text
+	}
 	if mo.att.start == nil {
-		mo.att.start = make(map[machine.Key]string, len(cfg.State))
-		for k, v := range cfg.State {
-			mo.att.start[k] = v.Text
-		}
+		mo.att.start = mo.start
 	}
 	for _, k := range untouched {
 		mo.unset = append(mo.unset, profile.Sourced{Name: "start of " + k.String(), Value: cfg.State[k].Text,

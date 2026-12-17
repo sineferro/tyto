@@ -260,11 +260,16 @@ func (s *Sim) identifyOnly(r *Request) bool {
 		return false
 	}
 	for _, p := range props {
-		if p.Pointer != "/LocationIndicatorActive" && (Place{r.Path, p.Pointer}) != s.chassis.Identify {
+		if !s.identifying(Place{r.Path, p.Pointer}) {
 			return false
 		}
 	}
 	return true
+}
+
+// identifying says whether at is a place of the controller's own that shows the identify state, which a lockdown lets be set.
+func (s *Sim) identifying(at Place) bool {
+	return at.Pointer == "/LocationIndicatorActive" || at == s.chassis.Identify
 }
 
 // gate answers a write the controller refuses before it is routed: while it boots, in lockdown, and unread.

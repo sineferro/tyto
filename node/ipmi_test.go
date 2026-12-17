@@ -30,9 +30,13 @@ func engineOf(cfg ipmi.Config) (*ipmi.Engine, error) {
 	return ipmi.New(cfg, nobody{}, clock.NewDriven(time.Unix(0, 0)))
 }
 
+// noTable is for an engine that is asked nothing.
+func noTable(func() error) ipmi.Table { return nil }
+
 // settled is all an engine told cfg is set up with, its defaults filled in.
 func settled(t *testing.T, cfg ipmi.Config) string {
 	t.Helper()
+	cfg.Table = noTable
 	e, err := engineOf(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -65,6 +69,15 @@ func TestIPMIConfig(t *testing.T) {
 		Device: proto.Device{ID: 0x21, Revision: 3, Support: 0x8f, Manufacturer: 0x0a0b0c, Product: 0x0d0e,
 			Auxiliary: &[4]byte{1, 2, 3, 4}},
 		InvalidSensor: &ipmi.InvalidSensor{Raw: 0x7f, Unavailable: true}, WarmReset: true, SEL: true,
+		OEM: []ipmi.OEMCommand{
+			{OEMMatch: proto.OEMMatch{NetFn: 0x32, Command: 0x10, Data: []byte{}}, Level: proto.PrivilegeUser},
+			{OEMMatch: proto.OEMMatch{NetFn: 0x2e, Command: 1, Group: []byte{0x0c, 0x0b, 0x0a}, Length: -1, Data: []byte{}},
+				Level: proto.PrivilegeUser},
+			{OEMMatch: proto.OEMMatch{NetFn: 0x2e, Command: 2, Group: []byte{0x0c, 0x0b, 0x0a}, Length: -1, Data: []byte{1}},
+				Level: proto.PrivilegeOperator, Runs: true, Guard: 0x80},
+			{OEMMatch: proto.OEMMatch{NetFn: 0x32, Command: 0x11, Length: 1, Data: []byte{0}}, Level: proto.PrivilegeUser},
+			{OEMMatch: proto.OEMMatch{NetFn: 0x32, Command: 0x11, Length: 17, Data: []byte{1}},
+				Level: proto.PrivilegeOperator, Runs: true}},
 	}
 	of := func(name string) ipmi.Config {
 		r := levelRig(t, name)

@@ -7,7 +7,10 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -502,6 +505,22 @@ func decodeText(data []byte, v any) error {
 		return ErrUnknownField
 	}
 	return ErrType
+}
+
+var whole = regexp.MustCompile(`^(0|[1-9][0-9]*|0x[0-9a-fA-F]+)$`)
+
+// Whole is the whole number from zero up that n writes, in decimal digits with no zero before them or as 0x and hexadecimal
+// digits, and the greatest int for one past that. The other forms that YAML has are none, as some of them are another number to
+// a reader: 010 is 8.
+func Whole(n *yaml.Node) (int, bool) {
+	if !whole.MatchString(n.Value) {
+		return 0, false
+	}
+	i, err := strconv.ParseInt(n.Value, 0, strconv.IntSize)
+	if err != nil {
+		return math.MaxInt, true
+	}
+	return int(i), true
 }
 
 // APIVersion is the one version every file of a roost, and tyto's own rule files and baselines, are written at.

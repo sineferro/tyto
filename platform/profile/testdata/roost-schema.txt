@@ -75,6 +75,7 @@ type profile.IPMI
   hideUsers profile.Value[bool] omitempty
   invalidSensor profile.Value[profile.IPMIInvalidSensor] omitempty
   lockout profile.Value[bool] omitempty
+  oem profile.Value[[]profile.OEMCommand] omitempty
   roles map[string]profile.Value[profile.Level] omitempty
   sessions profile.IPMISessions omitempty
   statuses profile.IPMIStatuses omitempty
@@ -162,6 +163,40 @@ type profile.Named
   name string
   type string
 
+type profile.OEMCommand
+  act string omitempty
+  answer []profile.OEMField omitempty
+  code uint8 omitempty
+  command *uint8
+  group *uint32 omitempty
+  guard *profile.OEMGuard omitempty
+  length *int omitempty
+  level profile.Level
+  netFn *uint8
+  startsWith string omitempty
+  write *profile.OEMWrite omitempty
+
+type profile.OEMField
+  bigEndian bool inline omitempty
+  integer *int inline omitempty
+  source string omitempty
+  text *int inline omitempty
+  value string omitempty
+  version *string inline omitempty
+  words map[string]uint8 inline omitempty
+
+type profile.OEMGuard
+  code uint8
+  host string
+
+type profile.OEMWrite
+  at string
+  bigEndian bool inline omitempty
+  integer *int inline omitempty
+  text *int inline omitempty
+  version *string inline omitempty
+  words map[string]uint8 inline omitempty
+
 type profile.Profile
   bodies profile.Bodies omitempty
   errors profile.Errors omitempty
@@ -243,6 +278,10 @@ type profile.Value[[]profile.CipherSuite]
 type profile.Value[[]profile.CommandLevel]
   from profile.From
   value []profile.CommandLevel
+
+type profile.Value[[]profile.OEMCommand]
+  from profile.From
+  value []profile.OEMCommand
 
 type profile.Value[bool]
   from profile.From

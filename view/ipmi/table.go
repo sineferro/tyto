@@ -10,9 +10,9 @@ import (
 )
 
 // Table is what the commands read and write: the users, the channel's settings, the device, the chassis, its boot options, the
-// sensors, the FRU inventory devices, the LAN configuration, the event log and serial over LAN. Its errors are those of the ipmi
-// package that say what is wrong with such a request. Where a write changes nothing it succeeds, but for a password that the
-// user has already.
+// sensors, the FRU inventory devices, the LAN configuration, the event log, serial over LAN and the OEM commands. Its errors are
+// those of the ipmi package that say what is wrong with such a request. Where a write changes nothing it succeeds, but for a
+// password that the user has already.
 type Table interface {
 	Chassis
 	Boot
@@ -21,6 +21,7 @@ type Table interface {
 	LAN
 	Log
 	Serial
+	OEM
 	Users() ipmi.UserTable
 	// SetName names a user, or takes the user away where the name is empty.
 	SetName(id uint8, name string) error

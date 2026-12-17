@@ -585,11 +585,15 @@ func underUpdate(t *testing.T, lock string, writes, reset uint8) {
 		default:
 		}
 	}))
-	r := updating(t, "{codes: {busy: {value: 0xce, from: manual}}}",
+	r := updating(t, "{codes: {busy: {value: 0xce, from: manual}}, oem: {value: [{netFn: 0x32, command: 1, level: operator, "+
+		"write: {at: \"/redfish/v1/Systems/1#/AssetTag\", text: 1}}], from: manual}}",
+		machines.Replace("machines/update.yaml", "    allow: GET\n    build: ComputerSystem\n    version: v1_29_0\n    body:\n",
+			"    allow: GET, PATCH\n    build: ComputerSystem\n    version: v1_29_0\n    body:\n      AssetTag: a\n"),
 		machines.Replace("machines/update.yaml", "      PowerState: \"On\"\n", "      PowerState: \"On\"\n      Boot: "+
 			"{BootSourceOverrideEnabled: Disabled, BootSourceOverrideTarget: None, BootSourceOverrideMode: UEFI, "+
 			"BootOrder: [Boot0001]}\n"),
-		machines.Replace(updateSet, "ipmi: {}\n", "  boot-override: {}\n  boot-order: {}\n"+
+		machines.Replace(updateSet, "ipmi: {}\n", "  stored-settings: {pointers: [{pointer: /AssetTag, kind: string}]}\n"+
+			"  boot-override: {}\n  boot-order: {}\n"+
 			"  event-log: {logs: {log: {service: /redfish/v1/Log, capacity: 2, full: wrap, entries: "+
 			"{note: {entryType: Oem, severity: OK, message: Note}}}}}\nipmi: {sel: {log: log}}\n"),
 		machines.Replace("machines/update.yaml", "      UpdateService: {",
@@ -625,6 +629,7 @@ func underUpdate(t *testing.T, lock string, writes, reset uint8) {
 	l.chassis("an identify", s, writes, chassisIdentify, 0, 1)
 	l.chassis("boot flags", s, writes, setBootOptions, flags, onceUEFI, toPXE, 0, 0, 0)
 	l.sets("LAN parameters being set", s, writes, 0, 1)
+	l.answers("an OEM command that writes", s, writes, countedOEM, 1, 'b')
 	l.adds("a record", s, writes, "eeee02aaaaaaaa20000412406f01ffff")
 	l.setsTime("a time", s, writes, epoch)
 	l.clears("a clear", s, writes, l.reserves(s))

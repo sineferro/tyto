@@ -980,10 +980,8 @@ func (r UpdateRefusal) valid() bool {
 const maxCapEntries, maxCapValue = 64, 512
 
 var (
-	// capPath is a capability's path: absolute under the service root, or under the system or the manager.
-	capPath = regexp.MustCompile(`^(/redfish/v1|\{system\}|\{manager\})(/[A-Za-z0-9._~%!$&'()*+,;=:@-]+)*$`)
-	// capPointer is a JSON Pointer to one property, below the body's root.
-	capPointer = regexp.MustCompile(`^(/([^~/]|~[01])+)+$`)
+	// A capability's path and pointer are held to what any place of a roost is.
+	atPath, atPointer = profile.IsPath, profile.IsPointer
 	// storedKinds are the JSON kinds a stored pointer is kept at.
 	storedKinds = []string{"boolean", "number", "string"}
 	// The positions of the staged settings' switches; "" takes the first.
@@ -1014,14 +1012,6 @@ func value(v string) bool { return v != "" && len(v) <= maxCapValue }
 func values(vs []string) bool {
 	return len(vs) <= maxCapEntries && !slices.ContainsFunc(vs, func(v string) bool { return !value(v) })
 }
-
-func atPath(p string) bool {
-	segments := strings.Split(p, "/")
-	return len(p) <= maxCapValue && capPath.MatchString(p) && !slices.Contains(segments, "..") &&
-		!slices.Contains(segments, ".")
-}
-
-func atPointer(p string) bool { return len(p) <= maxCapValue && capPointer.MatchString(p) }
 
 func optional(p string, ok func(string) bool) bool { return p == "" || ok(p) }
 

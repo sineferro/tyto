@@ -142,6 +142,13 @@ func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 	for _, c := range p.CommandLevels.V {
 		cfg.Levels[ipmi.Command{NetFn: *c.NetFn, Number: *c.Command}] = c.Level.Privilege()
 	}
+	for _, c := range p.OEM.V {
+		row := ipmi.OEMCommand{OEMMatch: c.Match(), Level: c.Level.Privilege(), Code: c.Code, Runs: c.Act != "" || c.Write != nil}
+		if c.Guard != nil {
+			row.Guard = c.Guard.Code
+		}
+		cfg.OEM = append(cfg.OEM, row)
+	}
 	return cfg
 }
 

@@ -23,16 +23,22 @@ func levelsRig(t *testing.T) rig { return levelRig(t, "levels") }
 // changes made, where any are given.
 func levelRig(t *testing.T, name string, changes ...machines.Change) rig {
 	t.Helper()
-	m := machines.Named(t, name)
-	if len(changes) > 0 {
-		ms, err := machines.Of(machines.Crafted(t, changes...))
-		testkit.Must(t, err)
-		m = ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == name })]
-	}
+	m := craftedNamed(t, name, changes...)
 	cfg := modelledCfg(t, m, "b1")
 	cfg.Level = admitted.LevelIn(t, m.Roost, admission.Request{Platform: m.Machine.Platform})
 	cfg.Seed = []byte("level")
 	return cfg
+}
+
+// craftedNamed is the machine named, of a copy of the test roost with changes made, where any are given.
+func craftedNamed(t *testing.T, name string, changes ...machines.Change) *machines.M {
+	t.Helper()
+	if len(changes) == 0 {
+		return machines.Named(t, name)
+	}
+	ms, err := machines.Of(machines.Crafted(t, changes...))
+	testkit.Must(t, err)
+	return ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == name })]
 }
 
 // imageOf is the version the machine's image resource shows.
@@ -55,8 +61,8 @@ func countedApart() []machines.Change {
 	const (
 		listed  = "        - {DataSourceUri: /redfish/v1/Chassis/1/Sensors/CardTemp, Reading: 40.0}\n"
 		manager = "  - path: /redfish/v1/Managers/1\n    style: bmc\n    allow: GET, PATCH\n    build: Manager\n" +
-			"    version: v1_25_0\n    body: {Name: Manager, ManagerType: BMC, FirmwareVersion: \"1.0\", " +
-			"DateTime: \"2026-01-01T02:00:00+02:00\",\n" +
+			"    version: v1_25_0\n    body: {Name: Manager, ManagerType: BMC, FirmwareVersion: v1-00, " +
+			"DateTime: \"2026-01-01T02:00:00+02:00\",\n      ServiceIdentification: rack 7 unit 3,\n" +
 			"      EthernetInterfaces: {\"@odata.id\": /redfish/v1/Managers/1/EthernetInterfaces},\n" +
 			"      LogServices: {\"@odata.id\": /redfish/v1/Managers/1/LogServices}}\n"
 		thermal = "  - path: " + countedThermal + "\n    style: bmc\n"
@@ -67,24 +73,24 @@ func countedApart() []machines.Change {
 	}
 	return []machines.Change{
 		machines.Replace("families/counted.yaml", "aliases:", "key:\n"+
-			"  image: {role: manager, pointer: /FirmwareVersion, pattern: '^(?P<version>[0-9.]+)$'}\n"+
+			"  image: {role: manager, pointer: /FirmwareVersion, pattern: '^(?P<version>v[0-9-]+)$'}\n"+
 			"  model: {role: system, pointer: /Name}\n  board: {role: manager, pointer: /Name}\naliases:"),
 		machines.Replace(countedMachine, "platform: counted\n", "platform: counted\nswitches: [l2]\n"),
 		machines.Replace(countedMachine, manager,
-			when(manager, `["!l2"]`)+strings.Replace(when(manager, "[l2]"), `"1.0"`, `"2.0"`, 1)),
+			when(manager, `["!l2"]`)+strings.Replace(when(manager, "[l2]"), "v1-00", "v2-00", 1)),
 		machines.Replace(countedMachine, listed, strings.Replace(listed, "40.0", "41.0", 1)),
 		machines.Replace(countedMachine, thermal, when(thermal, "[l2]")+"    allow: GET\n    build: ThermalMetrics\n"+
 			"    version: v1_3_2\n    body:\n      Name: Thermal Metrics\n      TemperatureReadingsCelsius:\n"+listed+
 			when(thermal, `["!l2"]`)),
 		machines.Replace("platforms/counted/topology.yaml", "levels: [L1]", "levels: [L1, L2]"),
-		machines.Replace(l1, "captures:", "key: {image: {version: \"1.0\"}}\ncaptures:"),
+		machines.Replace(l1, "captures:", "key: {image: {version: v1-00}}\ncaptures:"),
 		machines.Write("platforms/counted/bundles/b2.yaml", "apiVersion: tyto/v1\nkind: Bundle\ncontrollers: {bmc: L2}\n"),
 		func(dir string) error {
 			was, err := os.ReadFile(filepath.Join(dir, l1))
 			if err != nil {
 				return err
 			}
-			at2 := strings.NewReplacer("[{machine: counted}]", "[{machine: counted, on: [l2]}]", `"1.0"`, `"2.0"`)
+			at2 := strings.NewReplacer("[{machine: counted}]", "[{machine: counted, on: [l2]}]", "v1-00", "v2-00")
 			return machines.Write(l2, at2.Replace(string(was)))(dir)
 		},
 	}

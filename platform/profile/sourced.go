@@ -130,6 +130,7 @@ var renderers = map[reflect.Type]func(any) string{
 	reflect.TypeFor[IPMIAuthentication](): func(v any) string { return v.(IPMIAuthentication).String() },
 	reflect.TypeFor[[]CipherSuite]():      func(v any) string { return suitesText(v.([]CipherSuite)) },
 	reflect.TypeFor[[]CommandLevel]():     func(v any) string { return commandLevelsText(v.([]CommandLevel)) },
+	reflect.TypeFor[[]OEMCommand]():       func(v any) string { return oemText(v.([]OEMCommand)) },
 	reflect.TypeFor[[]BootOption]():       func(v any) string { return bootOptionsText(v.([]BootOption)) },
 	reflect.TypeFor[Number]():             func(v any) string { return numberNames[v.(Number)] },
 	reflect.TypeFor[Invalid]():            func(v any) string { return v.(Invalid).String() },

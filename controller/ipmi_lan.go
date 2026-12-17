@@ -264,7 +264,7 @@ func (i IPMITable) SetLANParameter(number uint8, data []byte) error {
 		if !ok {
 			return ipmi.ErrField
 		}
-		return s.writeLAN(s.params.list[n].At, values, snap)
+		return s.setAt(s.params.list[n].At, values, snap)
 	})
 }
 
@@ -283,9 +283,9 @@ func (s *Sim) setProgress(data []byte, resets string) error {
 	return nil
 }
 
-// writeLAN writes values at places of one resource, by the PATCH that would: of an array it gives the whole, as it is but for
+// setAt writes values at places of one resource, by the PATCH that would: of an array it gives the whole, as it is but for
 // the values and for the pins, which are of Redfish's view alone.
-func (s *Sim) writeLAN(at []Place, values []json.RawMessage, snap machine.Instant) error {
+func (s *Sim) setAt(at []Place, values []json.RawMessage, snap machine.Instant) error {
 	path := at[0].Path
 	body := s.foundAt(path, snap)
 	if slices.ContainsFunc(at, func(pl Place) bool {

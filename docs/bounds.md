@@ -197,7 +197,9 @@ A flood over one surface takes nothing from the log of the other.
   are the bounds of IPMI itself. Each read of a device whose texts are places reads each of their Redfish resources once: 22 texts
   in a body of 100 KB cost about 1.6 ms a read.
 
-A family's pattern, as the `version` of its `ipmi`, is at most 1 KiB (`profile.maxPattern`).
+A family's pattern, as the `version` of its `ipmi`, is at most 1 KiB (`profile.maxPattern`). Its OEM commands are at most 128
+rows (`profile.maxOEMRows`), each of which may tell of 255 bytes of a request (`profile.maxOEMData`) and answer 247
+(`profile.maxOEMAnswer`), as many as fit every framing.
 
 Past any of these, the tree is refused and `tyto roost check` exits 4, naming the entry or file.
 

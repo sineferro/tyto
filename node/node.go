@@ -454,6 +454,10 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 	if err != nil {
 		return nil, https.Limits{}, v, err
 	}
+	oem, err := mo.ipmiOEM(p.IPMI)
+	if err != nil {
+		return nil, https.Limits{}, v, err
+	}
 	pinned := controller.WithPins(pins, res.Pinned())
 	opts := []controller.Option{reads(answerer.BMC, p.Queries), controller.WithBinding(binding),
 		controller.WithTagSeed(seedOf(cfg.Seed, "etag", string(answerer.BMC))),
@@ -461,7 +465,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 			UnauthorizedPath: unauthorised, IPMI: mo != nil && mo.pl.ServesIPMI(string(answerer.BMC)), LAN: mo.lanSwitch(),
 			SplitUsers: res.SplitUsers(), Levels: ipmiLevels(p.IPMI), Channel: mo.ipmiChannel(p.IPMI),
 			Chassis: chassis, Sensors: sensors, Devices: devices, LANParameters: mo.ipmiLAN(), Locks: p.IPMI.Lockout.V,
-			SEL: mo.ipmiSEL(), SOL: mo.sol()}),
+			SEL: mo.ipmiSEL(), SOL: mo.sol(), OEM: oem, Revision: p.IPMI.Versions()}),
 		pinned}
 	l := &life{relays: map[answerer.ID]*relay{}, pending: map[answerer.ID]bool{}, recovering: make(chan struct{}, 1)}
 	held := map[answerer.ID][]string{}
@@ -582,6 +586,9 @@ func (mo *model) built(err error) error {
 	}
 	if l, ok := errors.AsType[*controller.LANError](err); ok {
 		return modelRefused(stepIPMI, &ParameterError{mo.pl.Sets[string(answerer.BMC)].ID, l})
+	}
+	if c, ok := errors.AsType[*controller.OEMError](err); ok {
+		return mo.oemRefused(c)
 	}
 	if slices.ContainsFunc([]error{controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace,
 		controller.ErrIdentifyValue, controller.ErrBootStore, controller.ErrClockPlace}, func(refusal error) bool {

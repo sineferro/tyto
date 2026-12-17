@@ -464,7 +464,7 @@ ipmi:
 tyto serves RMCP+ sessions, IPMI v2.0's, and no IPMI 1.5 ones. A level is `callback`, `user`, `operator`,
 `administrator` or `oem`, the lowest first. A number may be written in hexadecimal, `0x3d`. A list given empty is
 refused, and so is an item given twice and a null within a value. A null takes away a role, `roles` whole,
-`commandLevels` or `unservedBootOptions`, and is refused in place of any other value, which IPMI needs. A refusal by
+`commandLevels`, `unservedBootOptions` or `oem`, and is refused in place of any other value, which IPMI needs. A refusal by
 these rules or those below names the file and the place in it, `/defaults/ipmi/...` or `/images/<n>/profile/ipmi/...`,
 but not the role where a role is at fault; a value of the wrong type and a key there is not are refused with no place
 named. Each default is written below as the status lists it.
@@ -490,6 +490,7 @@ named. Each default is written below as the status lists it.
 | `bootFlagsExpire` | whether the controller clears the valid bit of boot flags where no boot begins within 60 seconds; by default `true`. See [the operator guide](../guides/operator.md#the-boot-flags) |
 | `unservedBootOptions` | the parameters of the system boot options, of 0, 3, 4 and 5, that the controller does not support and answers with 80h. Left out, it has them all |
 | `warmReset` | what Warm Reset does: `controller-reset`, what Cold Reset does. Left out, the command is not served |
+| `oem` | the rows of the OEM and group-extension commands, 1 to 128, of which tyto has none of its own. See [below](#oem-commands). Left out, each such command is answered with the code for `unserved` |
 
 ##### The firmware revision over IPMI
 
@@ -615,6 +616,107 @@ Stating a level below administrator for `0x43`, `0x45` or `0x47` of function `0x
 every user of that level: Set User Access gives any of them the administrator's role, and Set User Password sets any
 password, an administrator's included. A test of a password, which `0x47` makes too, counts towards no lockout and is not
 slowed down, so a user of that level can also guess at the passwords of others.
+
+##### OEM commands
+
+A vendor's commands, and those of a standards body under function `0x2c`, are rows of the family. A row says which
+requests it takes, what it answers, and what it does. tyto has no such command of its own.
+
+```yaml
+oem:
+  from: manual
+  value:
+    # The same bytes always.
+    - {netFn: 0x32, command: 0x10, level: user, length: 0, answer: [{value: "0a01"}]}
+    # Whether a card is there, its temperature, its serial number and the major and minor of a version.
+    - netFn: 0x2e
+      group: 0x0a0b0c
+      command: 0x01
+      level: user
+      answer:
+        - {source: "c:card1", words: {present: 1, absent: 0}}
+        - {source: "q:card1.temp0", integer: 2}
+        - {source: "q:card1.serial", text: 16}
+        - {source: "/redfish/v1/Managers/1#/FirmwareVersion", version: device}
+    # A reset of the host, refused with 80h while it is off.
+    - {netFn: 0x2e, group: 0x0a0b0c, command: 0x02, level: operator, startsWith: "01", act: host-reset,
+      guard: {host: "on", code: 0x80}}
+    # A text that is read by 00h, and set by 01h with 16 bytes after it.
+    - {netFn: 0x32, command: 0x11, level: user, length: 1, startsWith: "00",
+      answer: [{source: "/redfish/v1/Managers/1#/ServiceIdentification", text: 16}]}
+    - {netFn: 0x32, command: 0x11, level: operator, startsWith: "01",
+      write: {at: "/redfish/v1/Managers/1#/ServiceIdentification", text: 16}}
+```
+
+A row takes its requests at any logical unit. The first row that takes a request answers it, so a narrower row goes
+before a wider one. A request that no row takes is answered with the family's code for `unserved`, whatever the
+command's other rows take; a last row without `length` and `startsWith` gives such a request a code of its own. A row
+that no request could get to, as one before it takes them all, is refused. A command that tyto serves cannot have a
+row, nor one under any function below `0x2c`.
+
+Every answer under `0x2c` and `0x2e` begins with the group that the request names, one that no row takes too. A
+request too short to name one is answered with the family's code for `length`. Numbers in a row are decimal digits
+with no leading zero, or `0x` and hexadecimal digits.
+
+<!-- keys profile.OEMCommand -->
+
+| Key | Holds |
+|---|---|
+| `netFn` | the network function of the request: `0x2c`, `0x2e`, or an even one from `0x30` to `0x3e`. Required |
+| `group` | whose the command is: under `0x2c` the code of the defining body, one byte, and under `0x2e` the manufacturer's number, of three bytes, which a request has lowest byte first. Required there, and refused elsewhere. `0x52`, whose commands give out credentials for Redfish, is refused: they are never served over LAN |
+| `command` | the command's number. Required |
+| `level` | the level a session needs for it. Required. `commandLevels` cannot name a command that has rows |
+| `length` | how many bytes the request has after its group, at most 255; left out, any number. Refused beside `write`, which has that of `startsWith` and the value |
+| `startsWith` | what those bytes begin with, in hexadecimal; left out, anything |
+| `code` | the completion code of the answer; left out, `0x00` |
+| `answer` | the bytes of the answer, in order; left out, none. With the group at most 247 |
+| `act` | what the system's computer does, in the words of a [chassis control](#ipmi-1): `on`, `off`, `shutdown`, `restart`, `nmi`, `button`, `host-reset`, `dc-cycle` or `ac-cycle`. The answer, which can have no source then, is given once it is done |
+| `guard` | the state the host must be in for `act`; left out, the machine alone judges |
+| `write` | a setting that the request gives the value of. It has no `act` beside it, and no source in the answer |
+
+<!-- keys profile.OEMField -->
+
+A part of an answer is a `value`, or a `source` with one of the forms `text`, `integer`, `version` and `words`.
+
+| Key | Holds |
+|---|---|
+| `value` | bytes that never change, in hexadecimal |
+| `source` | a key of the machine or a part's presence, as the source of a sensor's [reading](#sensor-data-records) is, or a place, `<path>#<pointer>`, in the controller's tree that holds a text, a number or a boolean. The path has no slash at its end |
+| `text` | a text in so many bytes, 1 to 247, cut to them after a whole character or filled with zeros. A key reads as Redfish has it: `host.power` as `On`, `Off`, `PoweringOn` or `PoweringOff` |
+| `integer` | a number in so many bytes, 1, 2 or 4, the lowest first, rounded to a whole one |
+| `bigEndian` | true: the highest byte of an `integer` first |
+| `version` | `device`: the major and the minor of a version, two bytes, as [Get Device ID](#the-firmware-revision-over-ipmi) has them |
+| `words` | a byte by each text that the source may have: for a place what Redfish shows, as `On` or `true`, and for a key the machine's own words. A part is `present` or `absent` and `host.power` is `on`, `off`, `powering-on` or `powering-off`: where a key has such a closed list of states, `words` must name them all |
+
+A field answers with zeros in all its bytes where its source has no value now, or one that the form cannot say: a
+reading that the controller cannot obtain, a number below zero or too large, a text that `words` does not name or that
+holds a zero byte, a version that the family's pattern does not find, or a place that a PATCH has emptied or whose
+resource is gone. What the machine starts with at the level and what its capture holds must fit the form, and are
+refused if they do not.
+
+A place is refused where Redfish does not show the capture's value with what was set since: in an account, a session,
+the entries of a log that the set models, a Task or a subscription, in the collection of any of these, and an entity
+tag. One under a system's `Boot` is refused too.
+
+<!-- keys profile.OEMWrite -->
+
+| Key | Holds |
+|---|---|
+| `at` | the place, `<path>#<pointer>`, whose value a PATCH may write, as that of a settable [LAN parameter](#ipmi-1). It is refused where a source is: a row sets neither a boot option nor a password |
+| `text`, `integer`, `bigEndian`, `words` | how the bytes after `startsWith` say the value, as in an answer. The value is of the kind that the capture holds there. No two `words` may share a byte |
+| `version` | refused: two bytes do not give a version back |
+
+<!-- keys profile.OEMGuard -->
+
+| Key | Holds |
+|---|---|
+| `host` | `on` or `off`, as Get Chassis Status tells of the host |
+| `code` | the completion code that refuses the act in the other state, not 0 |
+
+A key or a part that the hardware does not have, an act there is not, and a place that the capture has nothing fitting
+at are refused by `tyto roost check` and by a start alike, at each level that serves IPMI: `families/<family>.yaml:
+/ipmi/oem/value/<n>/...`, counted from 0. So a family's rows must hold for every machine of it that serves IPMI; rows
+for some alone go in the `profile` of their images.
 
 ## Sanitizer rule files: `sanitizer/*.yaml`
 

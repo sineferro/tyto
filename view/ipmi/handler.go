@@ -11,9 +11,9 @@ type Command struct{ NetFn, Number uint8 }
 type Handler struct {
 	// Level is the level a session needs for it. At zero the command needs none, and is served outside a session too.
 	Level ipmi.Privilege
-	// Run gives the completion code and the data that follows it, of at most 247 bytes, the most that fits every framing.
-	// More is answered with 0xca, which says that so many bytes cannot be returned, and no data. It runs inside Handle, with
-	// no lock of the engine held.
+	// Run gives the completion code and the data that follows it, or that follows the group where the network function is of
+	// many. With that it is at most 247 bytes, the most that fits every framing. More is answered with 0xca, which says that so
+	// many bytes cannot be returned, and no data. It runs inside Handle, with no lock of the engine held.
 	Run func(Request) (code uint8, data []byte)
 }
 

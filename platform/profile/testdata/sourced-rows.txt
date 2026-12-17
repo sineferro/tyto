@@ -1,3 +1,4 @@
+IPMI OEM commands | 0x01/0x01 of 0x1 at callback does s | manual
 IPMI authentication capabilities | IPMI 1.5 types md2; login null-names | manual
 IPMI boot flags expire | true | manual
 IPMI boot options not served | 1 | manual

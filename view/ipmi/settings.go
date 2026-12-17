@@ -39,6 +39,7 @@ type settings struct {
 	invalid     InvalidSensor
 	mostRead    int
 	sol         *SOL
+	oem         []OEMCommand
 }
 
 // offered is a suite and the highest level it may be used at, which is the top level where it has no limit.
@@ -69,6 +70,7 @@ func newSettings(cfg Config) (settings, error) {
 		invalid:     InvalidSensor{Unavailable: true, Scanning: true},
 		mostRead:    cmp.Or(cfg.MostRead, DefaultMostRead),
 		sol:         cfg.SOL,
+		oem:         cfg.OEM,
 		status: Statuses{
 			NoSuite:     cmp.Or(cfg.Statuses.NoSuite, ipmi.StatusNoSuiteMatch),
 			NoResources: cmp.Or(cfg.Statuses.NoResources, ipmi.StatusNoResources),
@@ -111,6 +113,8 @@ func newSettings(cfg Config) (settings, error) {
 		return s, refused("faults with nothing to hold a request back")
 	case s.sol != nil && (s.sol.Console == nil || s.sol.Port == nil || s.sol.Send == nil || cfg.Table == nil):
 		return s, refused("a console with a part of it missing, or without a table")
+	case s.oem != nil && cfg.Table == nil:
+		return s, refused("OEM commands without a table")
 	case s.sol != nil && s.sol.BitRate != 0 && (s.sol.BitRate < 6 || s.sol.BitRate > 10):
 		return s, refused("bit rate")
 	}

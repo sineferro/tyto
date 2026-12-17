@@ -369,8 +369,10 @@ func TestIPMISourced(t *testing.T) {
 }
 
 func TestIPMIRevisions(t *testing.T) {
-	form := loads(t, head).Defaults["fam"].IPMI.Revisions()
+	ipmiOf := loads(t, head).Defaults["fam"].IPMI
+	form, versions := ipmiOf.Revisions(), ipmiOf.Versions()
 	for version, want := range map[string]ipmi.Revision{
+		"0.00":                   {},
 		"1.0":                    {Major: 1},
 		"1.9":                    {Major: 1, Minor: 0x09},
 		"v2.16.3-rc1":            {Major: 2, Minor: 0x16},
@@ -388,6 +390,9 @@ func TestIPMIRevisions(t *testing.T) {
 	} {
 		if got := form(version); got != want {
 			t.Errorf("%q is %+v, want %+v", version, got, want)
+		}
+		if got, found := versions(version); got != want || found != (version == "0.00" || want != ipmi.Revision{}) {
+			t.Errorf("%q is %+v, %v, want %+v, found unless it is none", version, got, found, want)
 		}
 	}
 }

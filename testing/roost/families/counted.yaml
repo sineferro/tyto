@@ -61,3 +61,22 @@ defaults:
     version: {value: 'v(?P<major>[0-9]+)-(?P<minor>[0-9]+)', from: manual}
     warmReset: {value: controller-reset, from: manual}
     lockout: {value: false, from: manual}
+    oem:
+      value:
+        - {netFn: 0x32, command: 0x10, level: user, length: 0, answer: [{value: "0a01"}]}
+        - netFn: 0x2e
+          group: 0x0a0b0c
+          command: 0x01
+          level: user
+          answer:
+            - {source: "c:card1", words: {present: 1, absent: 0}}
+            - {source: "q:card1.temp0", integer: 2}
+            - {source: "q:card1.serial", text: 16}
+            - {source: "/redfish/v1/Managers/1#/FirmwareVersion", version: device}
+        - {netFn: 0x2e, group: 0x0a0b0c, command: 0x02, level: operator, startsWith: "01", act: host-reset,
+          guard: {host: "on", code: 0x80}}
+        - {netFn: 0x32, command: 0x11, level: user, length: 1, startsWith: "00",
+          answer: [{source: "/redfish/v1/Managers/1#/ServiceIdentification", text: 16}]}
+        - {netFn: 0x32, command: 0x11, level: operator, startsWith: "01",
+          write: {at: "/redfish/v1/Managers/1#/ServiceIdentification", text: 16}}
+      from: manual

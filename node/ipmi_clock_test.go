@@ -17,7 +17,6 @@ import (
 
 const (
 	capturedDate = `DateTime: "2026-01-01T02:00:00+02:00"`
-	rackNamed    = `, ServiceIdentification: "rack"`
 )
 
 // tagged is what the manager's resource answers method under a conditional header, and the entity tag that it has.
@@ -36,7 +35,7 @@ func tagged(t *testing.T, r *replay, method, name, value string, body ...string)
 // it.
 func TestClockETag(t *testing.T) {
 	t.Parallel()
-	r := modelServed(t, levelRig(t, "counted", machines.Replace(countedMachine, capturedDate, capturedDate+rackNamed)))
+	r := modelServed(t, levelRig(t, "counted"))
 	l := lanOf(t, r)
 	_, first := tagged(t, r, "GET", "", "")
 	if first == "" {

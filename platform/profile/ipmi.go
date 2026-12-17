@@ -50,6 +50,9 @@ type IPMI struct {
 	InvalidSensor Value[IPMIInvalidSensor] `yaml:"invalidSensor,omitempty" sourced:"invalid sensor"`
 	// FRURead is the most bytes that a read of a FRU inventory device gives, whatever it asks for.
 	FRURead Value[int] `yaml:"fruRead,omitempty" sourced:"most bytes per FRU read"`
+	// OEM are the rows of the OEM and group-extension commands, of which tyto has none of its own. The first that takes a request
+	// answers it.
+	OEM Value[[]OEMCommand] `yaml:"oem,omitempty" sourced:"OEM commands,optional"`
 }
 
 // IPMIInvalidSensor is the answer to Get Sensor Reading of a sensor without a reading, whole: either its completion code, or
@@ -274,26 +277,38 @@ func (d IPMIDevice) Device() ipmi.Device {
 // The groups of a version form.
 const groupMajor, groupMinor = "major", "minor"
 
-// Revisions is how the profile, which loaded, has IPMI show a version: the major in seven bits, a year of four digits by its
-// last two, and the minor in BCD, at most 99. A version that the form finds no numbers in is 0.00.
+// Revisions is Versions with 0.00 for a version that the form finds no numbers in.
 func (i IPMI) Revisions() func(version string) ipmi.Revision {
+	revision := i.Versions()
+	return func(version string) ipmi.Revision {
+		r, _ := revision(version)
+		return r
+	}
+}
+
+// Revision is how IPMI shows a version, and whether the form of the family finds numbers in it.
+type Revision func(version string) (ipmi.Revision, bool)
+
+// Versions is how the profile, which loaded, has IPMI show a version: the major in seven bits, a year of four digits by its
+// last two, and the minor in BCD, at most 99.
+func (i IPMI) Versions() Revision {
 	re := regexp.MustCompile(i.Version.V)
 	major, minor := re.SubexpIndex(groupMajor), re.SubexpIndex(groupMinor)
-	return func(version string) ipmi.Revision {
+	return func(version string) (ipmi.Revision, bool) {
 		m := re.FindStringSubmatch(version)
 		if m == nil {
-			return ipmi.Revision{}
+			return ipmi.Revision{}, false
 		}
 		a, err := strconv.ParseUint(m[major], 10, 31)
 		b, err2 := strconv.ParseUint(m[minor], 10, 31)
 		if err != nil || err2 != nil {
-			return ipmi.Revision{}
+			return ipmi.Revision{}, false
 		}
 		if a >= 2000 {
 			a %= 100
 		}
 		b = min(b, 99)
-		return ipmi.Revision{Major: uint8(a & 0x7f), Minor: uint8(b/10<<4 | b%10)} //nolint:gosec // both fit
+		return ipmi.Revision{Major: uint8(a & 0x7f), Minor: uint8(b/10<<4 | b%10)}, true //nolint:gosec // both fit
 	}
 }
 
@@ -398,6 +413,9 @@ func (i IPMI) check(at string) error {
 		return bad("/sessions/timeout/value", badDuration)
 	}
 	if err := checkCommandLevels(i.CommandLevels, bad); err != nil {
+		return err
+	}
+	if err := i.checkOEM(bad); err != nil {
 		return err
 	}
 	if err := checkDevice(i.Device.V, i.Version.V, bad); err != nil {
@@ -561,7 +579,7 @@ func twice[T comparable](list []T) (int, bool) {
 }
 
 // nulledIPMI refuses a null for the IPMI of the profile p at at, or within one of its values: the decoder drops one from a
-// list, and reads one as false or as none given elsewhere.
+// list, and reads one as false or as none given elsewhere. It refuses a number of the OEM commands that misreadOEM does too.
 func nulledIPMI(p *yaml.Node, at string) error {
 	if p.Kind != yaml.MappingNode {
 		return nil
@@ -579,6 +597,9 @@ func nulledIPMI(p *yaml.Node, at string) error {
 		valuesOf(ipmiType, v, at, func(at string, v *yaml.Node) {
 			if err == nil && slices.ContainsFunc(v.Content, anyNull) {
 				err = invalid(at + ": a null within a value")
+			}
+			if err == nil && strings.HasSuffix(at, "/oem") {
+				err = misreadOEM(v, at)
 			}
 		})
 		if err != nil {

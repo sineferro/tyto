@@ -862,6 +862,27 @@ set's back. The settings belong to a bundle whose set has `ipmi.sol`: a move to 
 a move back finds the set's own, and a restore there of a snapshot that holds some is refused. A user's access belongs to the
 account, and goes with it through both.
 
+### Use a vendor's commands over IPMI
+
+tyto has no OEM or group-extension command of its own. A family states those of its controllers in its
+[`ipmi.oem`](../reference/roost.md#oem-commands), and the status lists each in the row `IPMI OEM commands`: its function and
+number, whose it is, the level it needs, and what it shows, sets or does, with `constant` for one that answers the same
+always. Any other is answered with the family's code for `unserved`, C1h by default, and so are the commands that give out
+credentials for Redfish, whatever a family states. An answer under function 2Ch or 2Eh begins with the group that the request
+names, also where a fault sets its code, and a request too short to name one has the code for `length`, C7h by default.
+
+Such a command shows what the controller has of the machine and of its own settings, as Redfish does, and does only what
+Redfish could:
+
+| A command that | Is |
+|---|---|
+| acts on the host | the reset that a chassis control would do. A lockdown lets it by. The family may have it refused while the host is on, or off, with a code of its own |
+| sets something | the PATCH that says the same. It is refused with the code for `state` in lockdown, which lets by only the indicator that identifies the machine, or once the object that held the property is gone, and with the one for `field` where the value is none that the property may have |
+
+Both are refused with the code for `busy` while an update locks such writes. On a `stale` surface each command shows what it
+showed as the surface went stale, and what it sets or does reaches the controller. A fault finds the command by `netFn` and
+`command`, which are all that it and `ipmi-requests` know of it: commands of two groups with one number are one to a fault.
+
 ### Controller load
 
 A controller whose set has the `load` capability climbs a ladder as its load rises: slower answers, then refusals in the

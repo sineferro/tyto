@@ -108,7 +108,7 @@ func TestPrivilege(t *testing.T) {
 				t.Errorf("a command at the level it is raised to: %v", err)
 			}
 		}
-		_, err := s.Command(r.ctx, 0x2c, 1)
+		_, err := s.Command(r.ctx, 0x2c, 1, 0x51)
 		wantErr(t, "a command that has a level and is not served", err, code(0xc1))
 	})
 }
@@ -269,8 +269,8 @@ func TestHandlers(t *testing.T) {
 			0x04, 0xd4, nil, nil},
 		{"one not served, in a session", func(n uint8) (ipmi.Message, error) { return s.Command(r.ctx, n, 0x2d) }, 0x0a, 0xc1,
 			nil, nil},
-		{"one not served, outside a session", func(n uint8) (ipmi.Message, error) { return con.Command(r.ctx, n, 0x2d) }, 0x2e,
-			0xc1, nil, nil},
+		{"one not served, outside a session", func(n uint8) (ipmi.Message, error) { return con.Command(r.ctx, n, 0x2d, 7, 8, 9) },
+			0x2e, 0xc1, []byte{7, 8, 9}, nil},
 	} {
 		seen = nil
 		m, err := c.send(c.netFn)

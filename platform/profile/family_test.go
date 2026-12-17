@@ -125,12 +125,43 @@ var vocabulary = []string{
 	"is not a valid family: a read outside 1 to 246 bytes",
 	"is not a valid family: a pattern tyto cannot read, or over 1 KiB",
 	"is not a valid family: a pattern whose named groups are not major and minor, each once",
+	"is not a valid family: a network function that is neither a vendor's nor of a group",
+	"is not a valid family: no code of a defining body, which is one byte",
+	"is not a valid family: the body of the commands that give credentials for Redfish, which are never served over LAN",
+	"is not a valid family: no manufacturer number, which is three bytes",
+	"is not a valid family: a group that the network function has no place for",
+	"is not a valid family: no bytes in hexadecimal",
+	"is not a valid family: over 255 bytes",
+	"is not a valid family: a number that is neither decimal digits nor 0x and hexadecimal digits",
+	"is not a valid family: no words",
+	"is not a valid family: a pattern of versions there is not: there is device",
+	"is not a valid family: a place of the boot settings, which are no command's",
+	"is not a valid family: a length under that of the row's startsWith",
+	"is not a valid family: not one of a value and a source",
+	"is not a valid family: a form for a value, which is bytes already",
+	"is not a valid family: not one form of text, integer, version and words",
+	"is not a valid family: an integer that is not of 1, 2 or 4 bytes",
+	"is not a valid family: a text outside 1 to 247 bytes",
+	"is not a valid family: an order of bytes for what has none",
+	"is not a valid family: an answer of over 247 bytes",
+	"is not a valid family: an act and a write",
+	"is not a valid family: a guard of no act",
+	"is not a valid family: neither on nor off",
+	"is not a valid family: a source in the answer to an act or a write",
+	"is not a valid family: no place, which is a path and the pointer of a member",
+	"is not a valid family: a version, which its two bytes do not give back",
+	"is not a valid family: two words of one byte, which a write cannot tell apart",
+	"is not a valid family: a length beside a write, which has that of the row's startsWith and the value",
+	"is not a valid family: over 255 bytes with the row's startsWith",
+	"is not a valid family: a row that no request gets to, as one before it takes them all",
+	"is not a valid family: over 128 rows",
+	"is not a valid family: a level for a command of oem, whose rows have their own",
 }
 
 // ipmiPlace is the place a refusal names, of IPMI's keys alone: those of the format and indexes, and no key a file chose.
 var ipmiPlace = regexp.MustCompile(`^(is not a valid family: )/(?:defaults|images/[0-9]+/profile)/ipmi` +
 	`(?:/(?:authentication|cipherSuites|sessions|statuses|codes|commandLevels|roles|hideUsers|users|lockout|` +
-	`device|version|warmReset|bootFlagsExpire|unservedBootOptions|invalidSensor|fruRead)` +
+	`device|version|warmReset|bootFlagsExpire|unservedBootOptions|invalidSensor|fruRead|oem)` +
 	`(?:/[a-zA-Z]+|/[0-9]+)*)?: `)
 
 // refusedAs fails unless err is fam.yaml refused in exactly the words said, which must be of the vocabulary.

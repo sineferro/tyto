@@ -184,19 +184,28 @@ func (c *call) unanswered(s *session, m ipmi.Message, kind FaultKind) {
 }
 
 // carry carries a request out under a fault, the zero Fault for none, and gives its answer. A fault that loses or cuts the
-// answer does so after the work.
+// answer does so after the work. Every answer under a network function of many groups begins with the group that the request
+// does, but for one to a request too short to name any.
 func (c *call) carry(s *session, m ipmi.Message, f Fault, send func([]byte) []byte) []byte {
 	ran := c.ranOf(s, m, f.Kind)
+	group, named := ipmi.GroupOf(m.NetFn, m.Data)
 	code, out := f.Code, []byte(nil)
-	if f.Kind != FaultCode {
+	switch {
+	case f.Kind == FaultCode:
+	case !named:
+		code = c.e.cfg.codes.Length
+	default:
 		code, out = c.run(s, m)
+	}
+	if len(group)+len(out) > maxData {
+		code, out = tooLong, nil
 	}
 	if c.silent {
 		return c.lost(s, m, f.Kind)
 	}
 	ran.Code = code
 	c.report(ran)
-	b := reply(m, code, out)
+	b := reply(m, code, slices.Concat(group, out))
 	if f.Kind == FaultTruncate {
 		b = truncated(b, f.Bytes)
 	}
@@ -206,22 +215,26 @@ func (c *call) carry(s *session, m ipmi.Message, f Fault, send func([]byte) []by
 	return b
 }
 
-// run runs a command if the session, or the lack of one, may. It lets go of the lock while a Handler runs.
+// run runs a command, the engine's own or else one of Config.OEM, and gives its answer but for the group.
 func (c *call) run(s *session, m ipmi.Message) (uint8, []byte) {
-	e := c.e
-	cmd, ok := e.cfg.commands[Command{NetFn: m.NetFn, Number: m.Command}]
+	cmd, ok := c.e.cfg.commands[Command{NetFn: m.NetFn, Number: m.Command}]
 	if !ok {
-		return e.cfg.codes.Unserved, nil
+		cmd, ok = c.oem(m)
 	}
+	if !ok {
+		return c.e.cfg.codes.Unserved, nil
+	}
+	return c.runs(cmd, s, m)
+}
+
+// runs runs a command if the session, or the lack of one, may. It lets go of the lock while a Handler runs.
+func (c *call) runs(cmd entry, s *session, m ipmi.Message) (uint8, []byte) {
+	e := c.e
 	if s == nil && cmd.level > 0 || s != nil && cmd.level > s.level {
 		return e.cfg.codes.Privilege, nil
 	}
 	c.needs, c.lun, c.by = cmd.level, m.ToLUN, s
-	code, out := cmd.run(c, s, m.Data)
-	if len(out) > maxData {
-		return tooLong, nil
-	}
-	return code, out
+	return cmd.run(c, s, m.Data)
 }
 
 // reply is the response to a request, from the address and the logical unit it was sent to, to those it came from. It is of

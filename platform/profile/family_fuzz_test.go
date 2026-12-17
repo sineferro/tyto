@@ -26,6 +26,10 @@ func FuzzFamilyForms(f *testing.F) {
 		f.Add("defaults: {relays: {rly: {bodies: {etag: {value: " + rule + ", from: manual}}}}}\n")
 	}
 	f.Add(strings.TrimPrefix(withIPMI(ipmiWhole), head))
+	f.Add(strings.TrimPrefix(withIPMI(oemRows(oemWhole)), head))
+	for _, c := range oemRefusals {
+		f.Add(strings.TrimPrefix(withIPMI(oemRows(c.rows)), head))
+	}
 	for _, c := range ipmiRefusals {
 		f.Add(strings.TrimPrefix(withIPMI(c.keys), head))
 	}

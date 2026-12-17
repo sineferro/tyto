@@ -187,6 +187,9 @@ type Sessions struct {
 	Devices []Device
 	// LANParameters are the parameters of IPMI's LAN configuration that a set may state, each of a number of its own.
 	LANParameters []LANParameter
+	// OEM are the OEM and group-extension commands of IPMI, whose fields read a version as Revision does.
+	OEM      []OEMCommand
+	Revision profile.Revision
 	// Locks says that a failed login over IPMI counts toward the lockout of its account.
 	Locks bool
 	// SEL is the system event log of IPMI, zero for none.
@@ -232,6 +235,8 @@ type Sim struct {
 	serial    *serial  // nil where Sessions.SOL is
 	sensors   *sensors // nil for none
 	devices   []Device
+	oem       []OEMCommand
+	revision  profile.Revision // of a field of oem
 	clock     shownClock
 	writer    turn // held by the one write under way
 
@@ -413,6 +418,9 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		s.devices = set.sessions.Devices
 		s.params.locks = set.sessions.Locks
 		if err := s.newLANParameters(set.sessions.LANParameters); err != nil {
+			return nil, err
+		}
+		if err := s.newOEM(set.sessions.OEM, set.sessions.Revision); err != nil {
 			return nil, err
 		}
 		if err := s.newSEL(set.sessions.SEL); err != nil {

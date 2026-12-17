@@ -118,6 +118,29 @@ func TestFaults(t *testing.T) {
 		wantErr(t, "Close Session", s.Close(f.ctx), code(0xc3))
 		f.holds(1, 0)
 	})
+	t.Run("an answer of a group begins with it under a fault too", func(t *testing.T) {
+		f := faulted(t, view.Config{})
+		s := f.login(f.console(1), as("root"))
+		of := view.Command{NetFn: ipmi.NetFnOEMGroup, Number: 1}
+		for _, c := range []struct {
+			name string
+			view.Fault
+			data []byte
+			code uint8
+			out  []byte
+		}{
+			{"a code", view.Fault{Kind: view.FaultCode, Code: 0xc0}, []byte{1, 2, 3, 4}, 0xc0, []byte{1, 2, 3}},
+			{"a code for less than a group", view.Fault{Kind: view.FaultCode, Code: 0xc0}, []byte{1, 2}, 0xc0, nil},
+			{"a cut within the group", view.Fault{Kind: view.FaultTruncate, Bytes: 1}, []byte{1, 2, 3, 4}, 0xc1, []byte{1}},
+		} {
+			f.faults[of] = c.Fault
+			m, err := s.Command(f.ctx, of.NetFn, of.Number, c.data...)
+			wantErr(t, c.name, err, code(c.code))
+			if !slices.Equal(m.Data, c.out) {
+				t.Errorf("%s: the data is % x, want % x", c.name, m.Data, c.out)
+			}
+		}
+	})
 	t.Run("a dropped answer is lost after the work", func(t *testing.T) {
 		f := faulted(t, view.Config{})
 		c := f.console(1)

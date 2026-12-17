@@ -208,10 +208,7 @@ func (i *IPMI) check() error {
 
 var errNoPlace = errors.New("no place, which is a path and the pointer of a member")
 
-func isPlace(at string) bool {
-	path, pointer := PlaceOf(&at)
-	return strings.HasPrefix(path, "/") && atPath(path) && atPointer(pointer)
-}
+var isPlace = profile.IsPlace
 
 // PlaceOf is the path and the pointer of a place that a set's ipmi names, empty where it is left out.
 func PlaceOf(at *string) (path, pointer string) {

@@ -161,6 +161,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI boot flags expire","value":"true","from":"provisional"}
   {"controller":"bmc","name":"IPMI invalid sensor","value":"raw 0x7f, reading unavailable, not scanned","from":"manual"}
   {"controller":"bmc","name":"IPMI most bytes per FRU read","value":"24","from":"manual"}
+  {"controller":"bmc","name":"IPMI OEM commands","value":"0x32/0x10 at user constant; 0x2e/0x01 of 0x0a0b0c at user shows c:card1, q:card1.temp0, q:card1.serial, /redfish/v1/Managers/1#/FirmwareVersion; 0x2e/0x02 of 0x0a0b0c at operator does host-reset; 0x32/0x11 at user shows /redfish/v1/Managers/1#/ServiceIdentification; 0x32/0x11 at operator sets /redfish/v1/Managers/1#/ServiceIdentification","from":"manual"}
   {"controller":"bmc","name":"IPMI channel number","value":"8","from":"manual"}
   {"controller":"bmc","name":"IPMI channel limit","value":"operator","from":"manual"}
   {"controller":"bmc","name":"IPMI firmware revision","value":"the manager's FirmwareVersion","from":"provisional"}

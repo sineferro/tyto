@@ -47,6 +47,7 @@ type desk struct {
 	lan      ipmi.LANParameters
 	log      logDesk
 	sol      ipmi.SOLSettings
+	oem      [][]byte // by the row
 }
 
 func (d *desk) ask(format string, args ...any) error {

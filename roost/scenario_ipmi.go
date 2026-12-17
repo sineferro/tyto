@@ -5,8 +5,6 @@ package roost
 import (
 	"encoding/hex"
 	"fmt"
-	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +12,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/yamlread"
 )
 
 // MaxIPMIData is the most data bytes that a command of an IPMI step or its answer has. A managed system that tyto serves
@@ -52,22 +51,15 @@ type Num int
 
 const misread Num = -1
 
-var numForm = regexp.MustCompile(`^(0|[1-9][0-9]*|0x[0-9a-fA-F]+)$`)
-
 // UnmarshalYAML reads a number however YAML writes one.
 func (v *Num) UnmarshalYAML(n *yaml.Node) error {
-	switch tag := n.ShortTag(); {
-	case tag != "!!int" && tag != "!!float":
+	if tag := n.ShortTag(); tag != "!!int" && tag != "!!float" {
 		return errUnion
-	case !numForm.MatchString(n.Value):
-		*v = misread
-		return nil
 	}
-	i, err := strconv.ParseInt(n.Value, 0, strconv.IntSize)
-	if err != nil {
-		i = math.MaxInt
+	*v = misread
+	if i, ok := yamlread.Whole(n); ok {
+		*v = Num(i)
 	}
-	*v = Num(i)
 	return nil
 }
 

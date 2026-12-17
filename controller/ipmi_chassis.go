@@ -144,10 +144,10 @@ func (s *Sim) foundAt(path string, snap machine.Instant) []byte {
 	return s.unpinned(path, ks, snap)
 }
 
-// textsAt are the texts at places as of snap, but for those that hold none or whose resource the family drops for now. Each
-// resource is read once, so that no write to it lands between two of its texts.
-func (s *Sim) textsAt(places []Place, snap machine.Instant) map[Place]string {
-	by, out := map[string][]redfish.Address{}, map[Place]string{}
+// valuesAt are the values at places as of snap, but for those that hold none or whose resource the family drops for now. Each
+// resource is read once, so that no write to it lands between two of its values.
+func (s *Sim) valuesAt(places []Place, snap machine.Instant) map[Place]json.RawMessage {
+	by, out := map[string][]redfish.Address{}, map[Place]json.RawMessage{}
 	for _, pl := range places {
 		by[pl.Path] = append(by[pl.Path], redfish.Address{Pointer: pl.Pointer})
 	}
@@ -158,10 +158,21 @@ func (s *Sim) textsAt(places []Place, snap machine.Instant) map[Place]string {
 			continue
 		}
 		for n, a := range at {
-			var text string
-			if found[n] && json.Unmarshal(body[spans[n].Start:spans[n].End], &text) == nil {
-				out[Place{path, a.Pointer}] = text
+			if found[n] {
+				out[Place{path, a.Pointer}] = body[spans[n].Start:spans[n].End]
 			}
+		}
+	}
+	return out
+}
+
+// textsAt are those of valuesAt that are texts.
+func (s *Sim) textsAt(places []Place, snap machine.Instant) map[Place]string {
+	out := map[Place]string{}
+	for pl, v := range s.valuesAt(places, snap) {
+		var text string
+		if json.Unmarshal(v, &text) == nil {
+			out[pl] = text
 		}
 	}
 	return out
@@ -180,6 +191,9 @@ func (c *chassis) power(snap machine.Instant) string {
 	v, _ := snap.Value(machine.Region(c.Computer, machine.PowerRegion))
 	return v.Text
 }
+
+// isOn says whether a computer in a state of its power is on: one that is being shut down still is.
+func isOn(power string) bool { return power == machine.PowerOn || power == machine.PoweringOff }
 
 // over has ks, the store's values at path, hold what Chassis Identify shows there at now and the store does not.
 func (c *chassis) over(path string, ks []Kept, now time.Time) []Kept {
@@ -252,7 +266,7 @@ func (i IPMITable) Chassis() ipmi.ChassisState {
 	c := s.chassis
 	s.wmu.Unlock()
 	power := c.power(snap)
-	st.On = power == machine.PowerOn || power == machine.PoweringOff
+	st.On = isOn(power)
 	st.ByIPMI, st.ACFailed = st.On && c.byIPMI == c.resets(snap), c.lostAC == c.resets(snap)
 	if c.Restore != (Place{}) {
 		st.Restore = restorePolicies[s.textAt(c.Restore, snap)]
@@ -277,6 +291,16 @@ func (i IPMITable) Reset() error {
 // too. ipmi.ErrState is the machine's refusal of it, and the answer to a power cycle of a computer that is off, whatever act
 // that is stated to be.
 func (i IPMITable) Control(control ipmi.ChassisControl) error {
+	return i.act(i.s.chassis.Acts[control], func(power string) error {
+		if power == machine.PowerOff && control == ipmi.PowerCycle {
+			return ipmi.ErrState
+		}
+		return nil
+	})
+}
+
+// act is Control for an act, unless judged, told the state of the computer's power, gives an error.
+func (i IPMITable) act(word platform.ResetAct, judged func(power string) error) error {
 	return i.turn(func() error {
 		s := i.s
 		if _, refused := s.lockedOut(false, s.clk.Now()); refused {
@@ -284,14 +308,17 @@ func (i IPMITable) Control(control ipmi.ChassisControl) error {
 		}
 		c := &s.chassis
 		before := s.m.View()
-		off := c.power(before) == machine.PowerOff
-		act := ActOf(c.Acts[control], c.Computer)
-		if act == nil || off && control == ipmi.PowerCycle || !s.actOn(act) {
+		power := c.power(before)
+		if err := judged(power); err != nil {
+			return err
+		}
+		act := ActOf(word, c.Computer)
+		if act == nil || !s.actOn(act) {
 			return ipmi.ErrState
 		}
 		// What the controller lost, or puts off, put nothing on.
 		after := s.m.View()
-		on := off && c.power(after) != machine.PowerOff
+		on := power == machine.PowerOff && c.power(after) != machine.PowerOff
 		if r, ok := act.(machine.Reset); ok && r.Class == machine.DCCycle {
 			on = c.resets(after) != c.resets(before)
 		}

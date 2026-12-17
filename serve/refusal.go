@@ -104,6 +104,9 @@ func describe(ref *admission.Refusal, where string) string {
 	if l, ok := errors.AsType[*node.ParameterError](ref); ok {
 		return text + ": " + l.Error()
 	}
+	if c, ok := errors.AsType[*node.CommandError](ref); ok {
+		return text + ": " + c.Error()
+	}
 	if why := rowWords(ref); why != "" {
 		return text + ": " + why
 	}

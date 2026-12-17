@@ -64,6 +64,9 @@ type Config struct {
 	WarmReset bool
 	// SOL, where set, serves serial over LAN, which needs Table. The default is none of it.
 	SOL *SOL
+	// OEM are the OEM and group-extension commands, which need Table. The first that takes a request answers it, and a command
+	// that the engine or a Handler serves is never one of them. The default is none of them.
+	OEM []OEMCommand
 	// Handlers are the commands served beside the engine's own, which they may not replace.
 	Handlers map[Command]Handler
 	// Table, where set, gives what the user, channel, device, chassis, record, sensor and FRU commands read and write, and
