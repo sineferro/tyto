@@ -19,6 +19,9 @@ type IPMISEL struct {
 	// ClockAt is the place, `<path>#<pointer>`, of the date and time of the controller's clock, which the log is dated on;
 	// left out, no place shows that clock.
 	ClockAt *string `yaml:"clockAt,omitempty"`
+	// NTPAt is the place, `<path>#<pointer>`, of the boolean that says whether the controller's NTP is on, which has that
+	// clock be the node's and keeps a client from setting it; left out, NTP is off.
+	NTPAt *string `yaml:"ntpAt,omitempty"`
 }
 
 // checkSEL refuses a system event log that the capabilities c model no log of, or whose events no record could hold.
@@ -30,14 +33,26 @@ func (i *IPMI) checkSEL(c *Capabilities) error {
 	if c.EventLog != nil {
 		m = c.EventLog.Logs[i.SEL.Log]
 	}
-	switch at := i.SEL.ClockAt; {
-	case m.Entries == nil:
+	if m.Entries == nil {
 		return errors.New("/ipmi/sel/log: no log that the event-log capability models")
-	case at != nil && !isPlace(*at):
-		return fmt.Errorf("/ipmi/sel/clockAt: %w", errNoPlace)
-	case at != nil && (i.EnabledAt != nil && *i.EnabledAt == *at || i.RestorePolicyAt != nil && *i.RestorePolicyAt == *at ||
-		i.Identify != nil && i.Identify.At == *at):
-		return errors.New("/ipmi/sel/clockAt: the place of another key")
+	}
+	others := []*string{i.EnabledAt, i.RestorePolicyAt}
+	if i.Identify != nil {
+		others = append(others, &i.Identify.At)
+	}
+	for _, key := range []struct {
+		name string
+		at   *string
+	}{{"clockAt", i.SEL.ClockAt}, {"ntpAt", i.SEL.NTPAt}} {
+		switch {
+		case key.at == nil:
+			continue
+		case !isPlace(*key.at):
+			return fmt.Errorf("/ipmi/sel/%s: %w", key.name, errNoPlace)
+		case slices.ContainsFunc(others, func(at *string) bool { return at != nil && *at == *key.at }):
+			return fmt.Errorf("/ipmi/sel/%s: the place of another key", key.name)
+		}
+		others = append(others, key.at)
 	}
 	for _, name := range slices.Sorted(maps.Keys(m.Entries)) {
 		if v := m.Entries[name].Event; v != nil {

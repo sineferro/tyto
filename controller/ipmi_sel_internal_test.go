@@ -5,6 +5,7 @@ package controller
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -13,10 +14,12 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/ipmi/sel"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/null"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/testkit"
 )
 
@@ -64,7 +67,7 @@ func logKeeperAt(t *testing.T, now time.Time, capacity int, entries ...[2]string
 // told is each record of the log by its id and the seconds of its time, oldest first, then the same of the last one, and the
 // seconds that the last one was added at.
 func told(i IPMITable) string {
-	log, _ := i.EventLog()
+	log := i.EventLog()
 	of := func(r sel.Record) string { at, _ := r.Time(); return fmt.Sprintf("%d@%d", r.ID(), at.Unix()) }
 	var out []string
 	for id, more := sel.First, true; more && id != sel.Last; {
@@ -144,7 +147,7 @@ func TestCapturedNewestFirst(t *testing.T) {
 			t.Errorf("grown, the log tells %q, want %q", got, want.told)
 		}
 	}
-	log, _ := i.EventLog()
+	log := i.EventLog()
 	if _, _, ok := log.Entry(2); ok {
 		t.Error("the log has a record that the ring dropped")
 	}
@@ -162,7 +165,7 @@ func TestNoRecordAdded(t *testing.T) {
 		t.Errorf("with a note added the log tells %q", got)
 	}
 	d := s.Save()
-	d.Logs[0].Entries[0] = Appended{ID: 2, At: time.Unix(60, 0), Record: &sel.Record{2: 0xe0}}
+	d.Logs[0].Entries[0] = Appended{ID: 2, At: time.Unix(60, 0), Record: &sel.Record{2: 2}}
 	d.Logs[0].History = &LogHistory{Added: time.Unix(70, 0)} // of one that the log has since let go of
 	testkit.Must(t, s.Restore(d))
 	if got := told(i); !strings.HasSuffix(got, ", added 70") {
@@ -181,13 +184,63 @@ func TestClearedAlone(t *testing.T) {
 	t.Parallel()
 	for name, clears := range map[string]func(s *Sim, i IPMITable) error{
 		"Redfish": func(s *Sim, _ IPMITable) error { s.book.clear("/log"); return nil },
-		"IPMI":    func(_ *Sim, i IPMITable) error { _, changes := i.EventLog(); return i.ClearLog(changes) },
+		"IPMI":    func(_ *Sim, i IPMITable) error { return i.ClearLog() },
 	} {
 		s, i, _ := logKeeper(t, 8, entryAt("1", 10))
 		testkit.Must(t, clears(s, i))
 		if got, other := told(i), len(s.book.logs[1].added); got != "2@2000; last 2@2000, added 2000" || other != 0 {
 			t.Errorf("cleared over %s the log tells %q, and the other log has %d entries", name, got, other)
 		}
+	}
+}
+
+// Each write of the log and of the clock passes the same gates, one of a record that the log does not keep too: what a lockdown
+// or an update's lock stops, or whoever has lost their standing asks for, changes nothing.
+func TestLogGates(t *testing.T) {
+	t.Parallel()
+	writes := map[string]func(i IPMITable) error{
+		"an event":       func(i IPMITable) error { _, err := i.AddRecord(sel.Event{SensorType: 4}.Record()); return err },
+		"another record": IPMITable.DropRecord,
+		"a clear":        IPMITable.ClearLog,
+		"a time":         func(i IPMITable) error { return i.SetClock(time.Unix(5000, 0)) },
+		"no time":        func(i IPMITable) error { return i.SetClock(time.Time{}) },
+	}
+	const before = "1@10; last 1@10, added 10"
+	for gate, c := range map[string]struct {
+		shut func(s *Sim, i *IPMITable)
+		want error
+	}{
+		"a lockdown": {func(s *Sim, _ *IPMITable) { s.locked = true }, ipmi.ErrState},
+		"an update's lock": {func(s *Sim, _ *IPMITable) {
+			s.upd = &updating{flights: 1}
+			s.w.Update = &Update{Phases: &Phases{LockWrites: true}, Busy: "busy",
+				Refusals: map[string]UpdateRefusal{"busy": {Now: &profile.Refusal{Status: 409, Form: profile.Empty}}}}
+		}, ipmi.ErrBusy},
+		"its standing": {func(_ *Sim, i *IPMITable) { i.may = func() error { return ipmi.ErrLevel } }, ipmi.ErrLevel},
+	} {
+		s, i, _ := logKeeper(t, 8, entryAt("1", 10))
+		c.shut(s, &i)
+		for write, run := range writes {
+			if err := run(i); !errors.Is(err, c.want) {
+				t.Errorf("%s: %s: %v, want %v", gate, write, err, c.want)
+			}
+			if got := told(i); got != before || i.Clock().Unix() != 2000 {
+				t.Errorf("%s: after %s the log tells %q and the clock %v", gate, write, got, i.Clock())
+			}
+		}
+	}
+}
+
+// A record that the log does not keep needs no room in it and takes none.
+func TestRecordDropped(t *testing.T) {
+	t.Parallel()
+	s, i, _ := logKeeper(t, 1, entryAt("1", 10))
+	s.book.logs[0].Model.Full = "stop"
+	if err := i.DropRecord(); err != nil {
+		t.Errorf("a record dropped: %v", err)
+	}
+	if got := told(i); got != "1@10; last 1@10, added 10" || i.EventLog().Info().Overflow {
+		t.Errorf("after a record dropped the log tells %q, %+v", got, i.EventLog().Info())
 	}
 }
 
@@ -199,12 +252,12 @@ func TestRecordSent(t *testing.T) {
 	sub := &subscription{queue: make(chan []byte, 2)}
 	s.book.sent = &sender{clk: clk, subs: []*subscription{sub}}
 	testkit.Must(t, i.SetClock(time.Unix(5000, 0)))
-	for _, r := range []sel.Record{sel.Event{SensorType: 4, EventType: 1, Data: [3]byte{2}}.Record(), {2: 0xe0}} {
-		if _, err := i.AddRecord(r); err != nil {
+	for _, kind := range []uint8{4, 0xc1} {
+		if _, err := i.AddRecord(sel.Event{SensorType: kind, EventType: 1, Data: [3]byte{2}}.Record()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for n, want := range []string{"Fan: Lower Critical - going low", "OEM record"} {
+	for n, want := range []string{"Fan: Lower Critical - going low", "0xc1: Lower Critical - going low"} {
 		if len(sub.queue) == 0 {
 			t.Fatalf("the subscriber was sent %d events, want 2", n)
 		}
@@ -262,6 +315,24 @@ func TestClockRestored(t *testing.T) {
 			if got := i.Clock(); !got.Equal(at) {
 				t.Errorf("on a node at %v the clock set to %v is restored as %v", now, at, got)
 			}
+		}
+	}
+}
+
+// Whether NTP is on is a setting, and no place that something else shows a value at says so, since nothing would synchronise the
+// clock as that changed.
+func TestNTPPlaceFree(t *testing.T) {
+	t.Parallel()
+	src, at := logCapture(nil), Place{"/m", "/On"}
+	src["/m"] = Resource{Status: 200, Body: []byte(`{"On":true}`)}
+	clk := clock.NewDriven(time.Unix(2000, 0))
+	for _, claimed := range [][]Place{nil, {at}} {
+		_, err := New(src, testErrs, null.New(clk), clk,
+			WithSessions(Sessions{Seed: []byte("log"), Profile: logRules, SEL: SEL{Log: "log", NTPAt: at}}),
+			WithWrites(Writes{Forms: writeForms(), Claimed: claimed, Logs: []EventLog{{"log", "/log", "/log/Entries",
+				platform.LogModel{Capacity: 8, Full: "wrap"}}}}), WithBootTime("bmc", 0))
+		if refused := errors.Is(err, ErrNTPPlace); refused != (claimed != nil) || !refused && err != nil {
+			t.Errorf("with the places %v claimed: %v", claimed, err)
 		}
 	}
 }
@@ -343,7 +414,7 @@ func FuzzRecordOf(f *testing.F) {
 			return
 		}
 		at, dated := r.Time()
-		if !r.Known() || r.OEM() || !dated || r.ID() != 0 || r.Event().Record().Logged(0, at) != r {
+		if !r.OfEvent() || !dated || r.ID() != 0 || r.Event().Record().Logged(0, at) != r {
 			t.Errorf("%q is the record %x", body, r)
 		}
 	})
@@ -367,8 +438,9 @@ func TestLogCommandsCatchUp(t *testing.T) {
 	t.Parallel()
 	at := time.Unix(1000, 0)
 	for name, run := range map[string]func(i IPMITable) error{
-		"a read":      func(i IPMITable) error { i.EventLog(); return nil },
-		"a clock set": func(i IPMITable) error { return i.SetClock(at.Add(time.Hour)) },
+		"a read":               func(i IPMITable) error { i.EventLog(); return nil },
+		"a clock set":          func(i IPMITable) error { return i.SetClock(at.Add(time.Hour)) },
+		"a clock synchronised": func(i IPMITable) error { i.s.book.synchronise(); return nil },
 		"a clock patched": func(i IPMITable) error {
 			if left := i.s.setsClock([]Kept{{i.s.clock.at, json.RawMessage(`"1980-01-01T00:00:00Z"`)}}); len(left) != 0 {
 				return ErrClockPlace
@@ -393,7 +465,7 @@ func TestClearTakesWhatCameBefore(t *testing.T) {
 	for name, clears := range map[string]func(s *Sim) error{
 		"Redfish": func(s *Sim) error { s.book.clear("/log"); return nil },
 		"IPMI": func(s *Sim) error {
-			return IPMITable{s: s, ctx: t.Context(), may: func() error { return nil }}.ClearLog(1)
+			return IPMITable{s: s, ctx: t.Context(), may: func() error { return nil }}.ClearLog()
 		},
 	} {
 		s := beforeTheLog(time.Unix(1000, 0))
@@ -411,12 +483,10 @@ func TestFirmwareErases(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(1000, 0)
 	for clears, want := range map[bool]time.Time{true: now.Add(time.Hour), false: {}} {
-		g := &grown{EventLog: EventLog{Model: platform.LogModel{Capacity: 8, FirmwareClears: clears}}, next: 5, sel: &recorded{},
-			changes: 7}
+		g := &grown{EventLog: EventLog{Model: platform.LogModel{Capacity: 8, FirmwareClears: clears}}, next: 5, sel: &recorded{}}
 		(&Sim{book: &logbook{clk: clock.NewDriven(now), logs: []*grown{g}, ahead: time.Hour}}).FirmwareChanged()
-		if !g.history.Erased.Equal(want) || (g.next == 1) != clears || (g.changes != 7) != clears {
-			t.Errorf("a log that firmware clears: %v, was cleared at %v, after %d changes, its next id %d", clears,
-				g.history.Erased, g.changes, g.next)
+		if !g.history.Erased.Equal(want) || (g.next == 1) != clears {
+			t.Errorf("a log that firmware clears: %v, was cleared at %v, its next id %d", clears, g.history.Erased, g.next)
 		}
 	}
 }

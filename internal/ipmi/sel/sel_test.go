@@ -37,38 +37,17 @@ func TestEvent(t *testing.T) {
 	}
 }
 
-// A record without a time keeps the four bytes that another has its time in.
-func TestRecordTypes(t *testing.T) {
+// A record is logged under an id and a time of the log's own, whatever it came with, and is an event's by its type alone.
+func TestLogged(t *testing.T) {
 	t.Parallel()
-	const tail = "a1a2a3a4b1b2b3b4b5b6b7b8b9"
-	for kind, c := range map[byte]struct {
-		known bool
-		own   string
-		want  string
-	}{
-		0x02: {true, "", "05000201020304" + tail[8:]},
-		0xc0: {true, tail[8:], "0500c001020304" + tail[8:]},
-		0xdf: {true, tail[8:], "0500df01020304" + tail[8:]},
-		0xe0: {true, tail, "0500e0" + tail},
-		0xff: {true, tail, "0500ff" + tail},
-		0x01: {false, "", ""},
-		0x03: {false, "", ""},
-		0xbf: {false, "", ""},
-	} {
-		b, _ := hex.DecodeString("eeee00" + tail)
-		r := sel.Record(b)
-		r[2] = kind
-		if r.Known() != c.known || r.OEM() != (c.own != "") {
-			t.Errorf("type %#x is known %v, want %v, and an OEM's %v", kind, r.Known(), c.known, r.OEM())
-		}
-		if !c.known {
-			continue
-		}
-		if got := r.Logged(5, time.Unix(0x04030201, 0)); hex.EncodeToString(got[:]) != c.want {
-			t.Errorf("type %#x is logged as %x, want %s", kind, got, c.want)
-		}
-		if got := hex.EncodeToString(r.Own()); c.own != "" && got != c.own {
-			t.Errorf("an OEM's own bytes of type %#x are %s, want %s", kind, got, c.own)
+	b, _ := hex.DecodeString("eeee02a1a2a3a4b1b2b3b4b5b6b7b8b9")
+	r := sel.Record(b)
+	if got := r.Logged(5, time.Unix(0x04030201, 0)); hex.EncodeToString(got[:]) != "05000201020304b1b2b3b4b5b6b7b8b9" {
+		t.Errorf("it is logged as %x", got)
+	}
+	for _, kind := range []byte{1, 3, 0xc0, 0xe0} {
+		if r[2] = kind; r.OfEvent() || !(sel.Event{}).Record().OfEvent() {
+			t.Errorf("type %#x is an event's, or an event's record is not", kind)
 		}
 	}
 }

@@ -238,6 +238,7 @@ type Sim struct {
 	oem       []OEMCommand
 	revision  profile.Revision // of a field of oem
 	clock     shownClock
+	ntpAt     Place
 	writer    turn // held by the one write under way
 
 	w         *Writes

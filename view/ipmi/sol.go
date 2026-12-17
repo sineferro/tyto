@@ -31,9 +31,10 @@ type Console interface {
 	// Output is what the host wrote after its first after bytes, as far as it is kept, in memory that the engine may keep,
 	// where that starts, and a channel closed once there is more, nil where there never is.
 	Output(after uint64) (b []byte, from uint64, more <-chan struct{})
-	// Type types b to the host, and gives how much of it the host took, and whether it runs.
-	Type(b []byte) (n int, running bool)
-	// Running says whether the host runs, and gives a channel closed once that may have changed, nil where it never does.
+	// Type types b to the host whole or not at all, and says whether the host took it, and whether it runs.
+	Type(b []byte) (took, running bool)
+	// Running says whether the host runs as the surface shows it, and gives a channel closed once that may have changed, nil
+	// where it never does.
 	Running() (on bool, changed <-chan struct{})
 }
 
@@ -79,15 +80,12 @@ func (e *Engine) sealed(s *session, m ipmi.SOL) []byte {
 	return e.seal(s, ipmi.PayloadSOL, bytesOf(m.MarshalBinary()))
 }
 
-// deactivate ends the payload, if one is active, and tells its console, unless it is its own command that does: a console that
-// waits for an answer may take whatever comes first for it.
+// deactivate ends the payload that is active. Its console is told where that is so configured, unless it is its own command that
+// ends it: a console that waits for an answer may take whatever comes first for it.
 func (c *call) deactivate() {
 	p := c.e.active()
-	if p == nil {
-		return
-	}
 	c.e.sol = nil
-	if p.s != c.by {
+	if c.e.cfg.notices && p.s != c.by {
 		c.send(p.s, ipmi.SOL{Status: ipmi.SOLNACK | ipmi.SOLDeactivating})
 	}
 }
@@ -104,7 +102,8 @@ func (c *call) serial(s *session, b []byte) []byte {
 		return c.drop(&e.dropped.Unserved)
 	}
 	p.acknowledged(m, c.now)
-	if m.Sequence != 0 && m.Sequence == p.heard {
+	again := m.Sequence != 0 && m.Sequence == p.heard
+	if again && p.answer.Status&ipmi.SOLNACK == 0 {
 		return e.sealed(s, p.answer)
 	}
 	// Fifteen numbers go round, of which the half behind the last one heard are of packets that were late.
@@ -112,7 +111,7 @@ func (c *call) serial(s *session, b []byte) []byte {
 	if m.Sequence != 0 && p.heard != 0 && (m.Sequence+numbers-p.heard)%numbers > numbers/2 {
 		return c.drop(&e.dropped.Sequence)
 	}
-	if m.Status&ipmi.SOLFlushOutbound != 0 {
+	if m.Status&ipmi.SOLFlushOutbound != 0 && !again {
 		p.out, p.since, p.overrun = nil, time.Time{}, false
 		c.outside(func() { _, p.next, _ = e.cfg.sol.Console().Output(math.MaxUint64) })
 	}
@@ -120,20 +119,28 @@ func (c *call) serial(s *session, b []byte) []byte {
 		return nil
 	}
 	p.heard, p.answer = m.Sequence, ipmi.SOL{Acked: m.Sequence}
-	c.outside(func() { p.answer.Accepted, p.answer.Status = typed(e.cfg.sol.Console(), m.Data) })
+	c.outside(func() { p.answer.Accepted, p.answer.Status = e.typed(m.Data) })
 	return e.sealed(s, p.answer)
 }
 
-// typed types data to a console, and gives how many of its characters were taken and the status that says so.
-func typed(console Console, data []byte) (n, status uint8) {
-	took, running := console.Type(data[:min(len(data), math.MaxUint8)])
-	if took < len(data) {
-		status |= ipmi.SOLNACK
+// typed types data to the host, and gives how many of its characters were taken and the status that says so: all or none, since a
+// console may drop the rest of a packet that was taken in part. A host that is off loses them, which is told where that is so
+// configured. It is called without the lock.
+func (e *Engine) typed(data []byte) (n, status uint8) {
+	console := e.cfg.sol.Console()
+	took, running := false, true
+	if len(data) <= math.MaxUint8 {
+		took, running = console.Type(data)
 	}
-	if !running {
-		status |= ipmi.SOLUnavailable
+	if e.cfg.notices {
+		if on, _ := console.Running(); !on {
+			status = ipmi.SOLUnavailable
+		}
 	}
-	return uint8(took), status //nolint:gosec // no more than it was given
+	if took || len(data) == 0 || !running && !e.cfg.notices {
+		return uint8(len(data)), status //nolint:gosec // it fits a byte, or nothing took it
+	}
+	return 0, status | ipmi.SOLNACK
 }
 
 // acknowledged takes what m says of the packet that is out. One that it does not take whole goes out again at once.
@@ -169,7 +176,7 @@ func (e *Engine) Stream() (next time.Time, wakes [2]<-chan struct{}) {
 	}
 	var (
 		how     ipmi.SOLSettings
-		running bool
+		running = true
 		waits   []byte
 		from    uint64
 		ended   uint64
@@ -177,7 +184,9 @@ func (e *Engine) Stream() (next time.Time, wakes [2]<-chan struct{}) {
 	c.outside(func() {
 		how = e.cfg.table(nil).SOL()
 		console := e.cfg.sol.Console()
-		running, wakes[1] = console.Running()
+		if e.cfg.notices {
+			running, wakes[1] = console.Running()
+		}
 		waits, from, wakes[0] = console.Output(p.next)
 		ended = e.processes() // last, as what was read may have waited for what ended the session, which then gets nothing
 	})

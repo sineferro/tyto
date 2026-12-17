@@ -29,6 +29,7 @@ func TestIPMISEL(t *testing.T) {
 	t.Parallel()
 	const clockAt, entry = "/redfish/v1/Managers/1#/DateTime", "/capabilities/event-log/logs/events/entries/one/event/"
 	const another = "/ipmi/sel/clockAt: the place of another key"
+	const ntp = "/redfish/v1/Managers/1/NetworkProtocol#/NTP/ProtocolEnabled"
 	for _, c := range []struct{ name, event, keys, said string }{
 		{"a log", sound, "{sel: {log: events}}", ""},
 		{"a log and its clock", sound, `{sel: {log: events, clockAt: "` + clockAt + `"}}`, ""},
@@ -45,6 +46,13 @@ func TestIPMISEL(t *testing.T) {
 			`{restorePolicyAt: "` + clockAt + `", sel: {log: events, clockAt: "` + clockAt + `"}}`, another},
 		{"a clock at the indicator", sound,
 			`{identify: {at: "` + clockAt + `", lit: a, off: b}, sel: {log: events, clockAt: "` + clockAt + `"}}`, another},
+		{"a log, its clock and NTP", sound, `{sel: {log: events, clockAt: "` + clockAt + `", ntpAt: "` + ntp + `"}}`, ""},
+		{"NTP at no place", sound, "{sel: {log: events, ntpAt: /redfish/v1}}",
+			"/ipmi/sel/ntpAt: no place, which is a path and the pointer of a member"},
+		{"NTP at the clock", sound, `{sel: {log: events, clockAt: "` + clockAt + `", ntpAt: "` + clockAt + `"}}`,
+			"/ipmi/sel/ntpAt: the place of another key"},
+		{"NTP at the switch", sound, `{enabledAt: "` + ntp + `", sel: {log: events, ntpAt: "` + ntp + `"}}`,
+			"/ipmi/sel/ntpAt: the place of another key"},
 		{"a generator of a word",
 			`{generator: BMC, sensorType: Fan, sensorNumber: 1, eventType: 1, direction: assert, data: "00"}`,
 			"{sel: {log: events}}",

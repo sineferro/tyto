@@ -35,7 +35,7 @@ func FuzzSOL(f *testing.F) {
 		4, 0, 1, 0, 0, 50, 2, 0, 5, 2, 0, 0, 1, 'b'})
 	f.Add([]byte{0, 3, 200, 3, 1, 1, 1, 0, 2, 200, 6, 3, 0, 0, 1, 'a', 'b'})
 	f.Fuzz(func(t *testing.T, steps []byte) {
-		r := serialOf(t, view.Config{Timeout: time.Hour})
+		r := serialOf(t, view.Config{Timeout: time.Hour, SOLNotices: len(steps)%2 != 0})
 		_, p := r.active(1)
 		var number byte
 		var last, left []byte

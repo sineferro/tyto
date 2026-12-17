@@ -1,4 +1,5 @@
-# Settings stored as written: a whole resource, and a value at a pointer within another. Every value is synthetic.
+# Settings stored as written: a whole resource, and a value at a pointer within another. IPMI serves its log, its clock and its
+# console. Every value is synthetic.
 apiVersion: tyto/v1
 kind: Machine
 family: plain
@@ -47,7 +48,8 @@ resources:
     body:
       Name: System
       PowerState: "On"
-      Actions: {"#ComputerSystem.Reset": {target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset}}
+      Actions: {"#ComputerSystem.Reset": {target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset,
+        "ResetType@Redfish.AllowableValues": ["On", ForceOff, ForceRestart, PowerCycle]}}
   - path: /redfish/v1/Managers
     style: bmc
     allow: GET
@@ -59,8 +61,24 @@ resources:
     version: v1_25_0
     body:
       Name: Manager
+      DateTime: "1970-01-01T00:00:00+00:00"
       DateTimeLocalOffset: "+00:00"
       NetworkProtocol: {"@odata.id": /redfish/v1/Managers/1/NetworkProtocol}
+      LogServices: {"@odata.id": /redfish/v1/Managers/1/LogServices}
+  - path: /redfish/v1/Managers/1/LogServices
+    style: bmc
+    allow: GET
+    collection: {type: LogServiceCollection, name: Logs, members: [/redfish/v1/Managers/1/LogServices/System]}
+  - path: /redfish/v1/Managers/1/LogServices/System
+    style: bmc
+    allow: GET
+    build: LogService
+    version: v1_9_0
+    body: {Name: System Log, Entries: {"@odata.id": /redfish/v1/Managers/1/LogServices/System/Entries}}
+  - path: /redfish/v1/Managers/1/LogServices/System/Entries
+    style: bmc
+    allow: GET
+    collection: {type: LogEntryCollection, name: Entries, members: []}
   - path: /redfish/v1/Managers/1/NetworkProtocol
     style: bmc
     allow: GET, PATCH

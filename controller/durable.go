@@ -261,7 +261,11 @@ func (s *Sim) Commit(p Prepared) {
 		s.rep.commit(p.reports)
 	}
 	s.apart.commit(p.moved)
-	s.book.commit(p.logs, p.ahead)
+	ahead := p.ahead
+	if s.ntpOn(p.store, s.m.View()) {
+		ahead = 0
+	}
+	s.book.commit(p.logs, ahead)
 	s.channel.restore(p.channel)
 	s.serial.restore(p.sol)
 	s.sensors.set(p.sensors, time.Time{})
@@ -347,15 +351,19 @@ func (s *Sim) restorable(ks []Kept) ([]Kept, error) {
 func (s *Sim) keep(ks []Kept) { s.land(ks, nil) }
 
 // land puts each of ks in the configuration store, over any value at its place, and has the service present sv
-// unless it is nil, in one hold of wmu. The controller's clock takes what is set at its place, before that.
+// unless it is nil, in one hold of wmu. The controller's clock takes what is set at its place, before that, and is the
+// node's after it where NTP is then on.
 func (s *Sim) land(ks []Kept, sv *Served) {
 	ks = s.setsClock(ks)
 	s.wmu.Lock()
-	defer s.wmu.Unlock()
 	if sv != nil {
 		s.present(sv)
 	}
 	s.put(ks)
+	s.wmu.Unlock()
+	if s.ntpOn(s.storeNow(), s.m.View()) {
+		s.book.synchronise()
+	}
 }
 
 // put is keep with wmu held.

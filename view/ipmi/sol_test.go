@@ -4,6 +4,7 @@ package ipmi_test
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -36,13 +37,12 @@ func (h *host) Output(after uint64) ([]byte, uint64, <-chan struct{}) {
 	return []byte(h.kept[uint64(len(h.kept))-(h.end-from):]), from, h.more
 }
 
-func (h *host) Type(b []byte) (int, bool) {
-	if h.off {
-		return 0, false
+func (h *host) Type(b []byte) (took, running bool) {
+	if h.off || len(b) > h.room {
+		return false, !h.off
 	}
-	n := min(len(b), h.room)
-	h.typed, h.room = h.typed+string(b[:n]), h.room-n
-	return n, true
+	h.typed, h.room = h.typed+string(b), h.room-len(b)
+	return true, true
 }
 
 func (h *host) Running() (bool, <-chan struct{}) { return !h.off, h.changed }
@@ -334,16 +334,16 @@ func TestSOLOutput(t *testing.T) {
 			}
 			r.streamed(p, "no more", time.Second)
 		},
-		"the host goes off and comes on": func(r *serial, p *ipmiclient.SOL) {
+		"the host goes off and comes on, of which nothing is told": func(r *serial, p *ipmiclient.SOL) {
 			r.host.off = true
-			r.streamed(p, "off", 0, ipmi.SOL{Status: ipmi.SOLNACK | ipmi.SOLUnavailable})
-			r.streamed(p, "still off", time.Second)
-			r.sends(p, "typed at one that is off", chars(1, "abc"), ipmi.SOL{Acked: 1,
-				Status: ipmi.SOLNACK | ipmi.SOLUnavailable})
+			r.streamed(p, "off", 0)
+			r.sends(p, "typed at one that is off", chars(1, "abc"), taken(1, 3))
 			r.host.off = false
-			r.streamed(p, "on", 0, ipmi.SOL{Status: ipmi.SOLNACK})
-			r.host.writes("0123456789")
-			r.streamed(p, "its output", 0, chars(1, "0123456789"))
+			r.streamed(p, "on", 0)
+			r.sends(p, "typed at one that is on", chars(2, "d"), taken(2, 1))
+			if r.host.typed != "d" {
+				r.t.Errorf("typed %q, want what came while it was on", r.host.typed)
+			}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -356,10 +356,37 @@ func TestSOLOutput(t *testing.T) {
 	}
 }
 
-// What wakes a listener is the console's own words, but for that of more output while a packet's worth waits already.
+// A session is told that the host went off and came on, and what is typed between is refused until it is on.
+func TestSOLNotices(t *testing.T) {
+	t.Parallel()
+	const off = ipmi.SOLNACK | ipmi.SOLUnavailable
+	r := serialOf(t, view.Config{SOLNotices: true})
+	_, p := r.active(1)
+	r.host.off = true
+	r.streamed(p, "off", 0, ipmi.SOL{Status: off})
+	r.streamed(p, "still off", time.Second)
+	r.sends(p, "typed at one that is off", chars(1, "abc"), ipmi.SOL{Acked: 1, Status: off})
+	r.host.off = false
+	r.streamed(p, "on", 0, ipmi.SOL{Status: ipmi.SOLNACK})
+	r.sends(p, "the same again", chars(1, "abc"), taken(1, 3))
+	r.sends(p, "and again", chars(1, "abc"), taken(1, 3))
+	if r.host.typed != "abc" {
+		t.Errorf("typed %q", r.host.typed)
+	}
+	r.host.writes("0123456789")
+	r.streamed(p, "its output", 0, chars(1, "0123456789"))
+}
+
+// What wakes a listener is the console's own words, but for that of more output while a packet's worth waits already. A host that
+// goes off or on does where that is told.
 func TestSOLWakes(t *testing.T) {
 	t.Parallel()
-	r := serialOf(t, view.Config{})
+	plain := serialOf(t, view.Config{})
+	_, _ = plain.active(1)
+	if _, wakes := plain.engine.Stream(); wakes != [2]<-chan struct{}{plain.host.more} {
+		t.Error("where nothing is told of the host it does not wait for its output alone")
+	}
+	r := serialOf(t, view.Config{SOLNotices: true})
 	if next, wakes := r.engine.Stream(); !next.IsZero() || wakes != [2]<-chan struct{}{} {
 		t.Error("it waits with nothing activated")
 	}
@@ -396,16 +423,20 @@ func TestSOLInput(t *testing.T) {
 			r.sends(p, "7 after it", chars(2, "ef"), taken(2, 2))
 			r.dropped(view.Dropped{Sequence: 2})
 		},
-		"a console takes what it has room for": func(r *serial, p *ipmiclient.SOL) {
-			r.host.room = 3
-			r.sends(p, "over its room", chars(1, "abcdef"), ipmi.SOL{Acked: 1, Accepted: 3, Status: ipmi.SOLNACK})
+		"a packet is typed whole, once there is room for it": func(r *serial, p *ipmiclient.SOL) {
+			none := ipmi.SOL{Acked: 1, Status: ipmi.SOLNACK}
+			typed := ipmi.SOL{Sequence: 1, Status: ipmi.SOLFlushOutbound, Data: []byte("abcdef")}
+			r.host.room = 5
+			r.sends(p, "over its room", typed, none)
+			r.sends(p, "the same again", typed, none)
+			r.host.writes("0123456789")
 			r.host.room = 10
-			r.sends(p, "the same again", chars(1, "abcdef"), ipmi.SOL{Acked: 1, Accepted: 3, Status: ipmi.SOLNACK})
-			r.sends(p, "the rest", chars(2, "def"), taken(2, 3))
+			r.sends(p, "the same with room", typed, taken(1, 6))
+			r.streamed(p, "the output since the first, which it does not flush", 0, chars(1, "0123456789"))
 		},
-		"a packet says in one byte how much was taken": func(r *serial, p *ipmiclient.SOL) {
-			r.sends(p, "over a byte", chars(1, strings.Repeat("x", 256)), ipmi.SOL{Acked: 1, Accepted: 255,
-				Status: ipmi.SOLNACK})
+		"no more than one byte can say is typed": func(r *serial, p *ipmiclient.SOL) {
+			r.sends(p, "over a byte", chars(1, strings.Repeat("x", 256)), ipmi.SOL{Acked: 1, Status: ipmi.SOLNACK})
+			r.sends(p, "a byte", chars(2, strings.Repeat("x", 255)), taken(2, 255))
 			r.host.typed = strings.Replace(r.host.typed, strings.Repeat("x", 255), "abcdef", 1)
 		},
 		"nothing typed is acknowledged, and an acknowledgement is not": func(r *serial, p *ipmiclient.SOL) {
@@ -487,8 +518,8 @@ func TestSOLDropped(t *testing.T) {
 }
 
 // Whatever ends the payload it goes with its sequence numbers and what is not acknowledged, and another session may have its
-// own. Its console is told of that where a command ended it which is not its own: the first packet that comes after a command of
-// its own is for it the answer.
+// own. Its console is told of that where so configured and a command ended it which is not its own: the first packet that comes
+// after a command of its own is for it the answer.
 func TestSOLEnds(t *testing.T) {
 	t.Parallel()
 	bye := ipmi.SOL{Status: ipmi.SOLNACK | ipmi.SOLDeactivating}
@@ -499,15 +530,6 @@ func TestSOLEnds(t *testing.T) {
 		if err != nil {
 			r.t.Fatal(err)
 		}
-	}
-	// The channel takes messages again at once, with no datagram or Stream between, so that only the command can have ended it.
-	disabled := func(r *serial, port uint16, s *ipmiclient.Session) {
-		b := sealed(s.Seal(ipmi.PayloadIPMI, sealed(ipmi.Message{To: 0x20, From: 0x81, NetFn: app, Command: setChannelAccess,
-			Data: []byte{0x0e, 0x80, 0}}.MarshalBinary())))
-		if r.engine.Handle(address(port), b) == nil {
-			r.t.Fatal("Set Channel Access has no answer")
-		}
-		r.desk.active = open
 	}
 	for name, c := range map[string]struct {
 		end  func(r *serial, s *ipmiclient.Session, p *ipmiclient.SOL)
@@ -527,17 +549,6 @@ func TestSOLEnds(t *testing.T) {
 			_, err := another(r).Command(r.ctx, app, closeSession, le32(s.ID)...)
 			noErr(r, err)
 		}, []ipmi.SOL{bye}},
-		"it disables the channel's messaging itself": {func(r *serial, s *ipmiclient.Session, _ *ipmiclient.SOL) {
-			disabled(r, 1, s)
-		}, nil},
-		"another disables it": {func(r *serial, _ *ipmiclient.Session, _ *ipmiclient.SOL) {
-			disabled(r, 2, another(r))
-		}, []ipmi.SOL{bye}},
-		"and so by another surface": {func(r *serial, _ *ipmiclient.Session, _ *ipmiclient.SOL) {
-			r.desk.active.Mode = 0x20
-			r.engine.Stream()
-			r.desk.active = open
-		}, []ipmi.SOL{bye}},
 		"its session's timeout": {func(r *serial, _ *ipmiclient.Session, _ *ipmiclient.SOL) {
 			r.clk.Advance(time.Minute)
 		}, nil},
@@ -550,33 +561,53 @@ func TestSOLEnds(t *testing.T) {
 			r.engine.End()
 		}, nil},
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			r := serialOf(t, view.Config{})
-			s, p := r.active(1)
-			r.sends(p, "typed", chars(1, "ab"), taken(1, 2))
-			r.host.writes("0123456789")
-			r.streamed(p, "output", 0, chars(1, "0123456789"))
-			c.end(r, s, p)
-			r.came(p, "as it ends", c.want...)
-			r.host.writes("abcdefghij")
-			r.streamed(p, "once it has ended", time.Second)
-			if next, wakes := r.engine.Stream(); !next.IsZero() || wakes != [2]<-chan struct{}{} {
-				t.Error("it still waits")
-			}
-			_, p = r.active(3)
-			r.sends(p, "typed at the next", chars(1, "ab"), taken(1, 2))
-			r.host.writes("klmnopqrst")
-			r.streamed(p, "output of the next", 0, chars(1, "klmnopqrst"))
-		})
+		for _, told := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, told %v", name, told), func(t *testing.T) {
+				t.Parallel()
+				r := serialOf(t, view.Config{SOLNotices: told})
+				s, p := r.active(1)
+				r.sends(p, "typed", chars(1, "ab"), taken(1, 2))
+				r.host.writes("0123456789")
+				r.streamed(p, "output", 0, chars(1, "0123456789"))
+				c.end(r, s, p)
+				if told {
+					r.came(p, "as it ends", c.want...)
+				} else {
+					r.came(p, "as it ends")
+				}
+				r.host.writes("abcdefghij")
+				r.streamed(p, "once it has ended", time.Second)
+				if next, wakes := r.engine.Stream(); !next.IsZero() || wakes != [2]<-chan struct{}{} {
+					t.Error("it still waits")
+				}
+				_, p = r.active(3)
+				r.sends(p, "typed at the next", chars(1, "ab"), taken(1, 2))
+				r.host.writes("klmnopqrst")
+				r.streamed(p, "output of the next", 0, chars(1, "klmnopqrst"))
+			})
+		}
 	}
+}
+
+// A channel that takes no messages any more lets go of no payload, whoever had it do that.
+func TestSOLChannelDisabled(t *testing.T) {
+	t.Parallel()
+	r := serialOf(t, view.Config{SOLNotices: true})
+	s, p := r.active(1)
+	if _, err := s.Command(r.ctx, app, setChannelAccess, 0x0e, 0x80, 0); err != nil {
+		t.Fatal(err)
+	}
+	r.desk.active.Mode = 0x20
+	r.host.writes("0123456789")
+	r.streamed(p, "output", 0, chars(1, "0123456789"))
+	r.sends(p, "typed", chars(1, "ab"), taken(1, 2))
 }
 
 // A process that ends as its console is read sends nothing of what it read.
 func TestSOLEndsAsRead(t *testing.T) {
 	t.Parallel()
 	var ended uint64
-	r := serialOf(t, view.Config{Ended: func() uint64 { return ended }})
+	r := serialOf(t, view.Config{SOLNotices: true, Ended: func() uint64 { return ended }})
 	_, p := r.active(1)
 	r.host.writes("0123456789")
 	r.host.off = true
@@ -618,7 +649,7 @@ func TestSOLPanics(t *testing.T) {
 func TestSOLSameSeed(t *testing.T) {
 	t.Parallel()
 	packets := func(seed string) [][]byte {
-		r := serialOf(t, view.Config{Seed: []byte(seed)})
+		r := serialOf(t, view.Config{Seed: []byte(seed), SOLNotices: true})
 		_, p := r.active(1)
 		r.host.writes("0123456789abc")
 		r.streamed(p, "a packet", 0, chars(1, "0123456789abc"))

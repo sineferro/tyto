@@ -23,6 +23,9 @@ type settings struct {
 	types       uint8
 	login       uint8
 	hide        bool
+	drops       bool
+	whole       bool
+	notices     bool
 	status      Statuses
 	codes       Codes
 	commands    map[Command]entry
@@ -71,6 +74,9 @@ func newSettings(cfg Config) (settings, error) {
 		mostRead:    cmp.Or(cfg.MostRead, DefaultMostRead),
 		sol:         cfg.SOL,
 		oem:         cfg.OEM,
+		drops:       cfg.LogAddsDropped,
+		whole:       cfg.LogReadsWhole,
+		notices:     cfg.SOLNotices,
 		status: Statuses{
 			NoSuite:     cmp.Or(cfg.Statuses.NoSuite, ipmi.StatusNoSuiteMatch),
 			NoResources: cmp.Or(cfg.Statuses.NoResources, ipmi.StatusNoResources),

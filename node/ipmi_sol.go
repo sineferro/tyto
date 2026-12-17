@@ -31,7 +31,7 @@ func (c console) Output(after uint64) ([]byte, uint64, <-chan struct{}) {
 	return c.m.Output(c.computer, after)
 }
 
-func (c console) Type(b []byte) (int, bool) { return c.m.Type(c.computer, b) }
+func (c console) Type(b []byte) (took, running bool) { return c.m.Type(c.computer, b) }
 
 func (c console) Running() (bool, <-chan struct{}) { return c.m.Running(c.computer) }
 
@@ -54,11 +54,6 @@ func (c staleConsole) Output(after uint64) ([]byte, uint64, <-chan struct{}) {
 		return nil, min(after, c.end), nil
 	}
 	return b[:min(uint64(len(b)), c.end-from)], from, nil
-}
-
-func (c staleConsole) Type(b []byte) (int, bool) {
-	n, _ := c.console.Type(b)
-	return n, c.on
 }
 
 func (c staleConsole) Running() (bool, <-chan struct{}) { return c.on, nil }
@@ -102,7 +97,7 @@ func (v *ipmiLife) send(to netip.AddrPort, b []byte) {
 }
 
 // wakes have the goroutine that serves l look again at what is due.
-type wakes [6]<-chan struct{}
+type wakes [5]<-chan struct{}
 
 // stream has the engine of l send what is due of serial over LAN, and gives when there is next something to send, zero for
 // never, and what may come before. It says whether l is served still.
@@ -114,7 +109,6 @@ func (n *Node) stream(ctx context.Context, l *life) (next time.Time, on wakes, s
 	if l.surface != nil {
 		on[0] = l.surface.Changed() // whose load may have left IPMI stuck with it
 	}
-	_, on[1], _ = v.console.m.Events(math.MaxUint64) // a reset of the host may put another channel access in force
 	leave, ok := l.door.enter(nil)
 	if !ok {
 		return next, on, false
@@ -128,7 +122,7 @@ func (n *Node) stream(ctx context.Context, l *life) (next time.Time, on wakes, s
 	}
 	var of [2]<-chan struct{}
 	next, of = v.engine.Stream()
-	copy(on[2:], of[:])
+	copy(on[1:], of[:])
 	lost := v.engine.Counts().Lost
 	n.solLost.Add(lost - v.lost)
 	v.lost = lost

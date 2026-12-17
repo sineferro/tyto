@@ -384,7 +384,8 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 }
 
 // denied is the refusal of a write: the family's form, the property that it names and what it says of that, and the properties
-// that the family classes in no way that takes a write, which are recorded. machine marks the machine's own refusal.
+// that the family classes in no way that takes a write, which are recorded. machine marks a refusal by the state that the
+// machine or the controller's clock is in, whatever was written.
 type denied struct {
 	form         profile.Refusal
 	prop         string
@@ -442,6 +443,10 @@ func (s *Sim) patch(target string, res Resource, props []Property, snap machine.
 	}
 	if len(unclassified) > 0 {
 		return refuse(f.NotWritable.V, unclassified[0], unclassified[0])
+	}
+	if i := slices.IndexFunc(set, func(k Kept) bool { return s.clock.owns(k.Place) }); i >= 0 && s.ntpOn(s.storeNow(), snap) {
+		return &denied{form: clockSynchronised, prop: name(props[i]),
+			args: []string{name(props[i]), name(Property{Pointer: s.ntpAt.Pointer})}, machine: true}
 	}
 	var bound, stored []Property
 	for i, p := range props {
@@ -571,6 +576,9 @@ func wellFormed(props []Property) bool {
 	}
 	return true
 }
+
+// clockSynchronised is the refusal of a write of the clock while NTP is on.
+var clockSynchronised = profile.Refusal{Status: http.StatusBadRequest, Form: profile.Redfish, Message: "PropertyValueConflict"}
 
 func name(p Property) string { return strings.TrimPrefix(p.Pointer, "/") }
 

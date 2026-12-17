@@ -196,7 +196,7 @@ func (n *Node) answerIPMI(ctx context.Context, g *gate, l *life) (err error) {
 		if !served {
 			return nil
 		}
-		on[4], on[5] = changed, l.ipmi.rebooted
+		on[3], on[4] = changed, l.ipmi.rebooted
 		due := l.ipmi.delays.due(next)
 		if !next.IsZero() {
 			crashPoint(n.index, "ipmi-streaming")

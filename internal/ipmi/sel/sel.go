@@ -14,15 +14,10 @@ import (
 // Record is a record of the system event log, as Get SEL Entry gives it.
 type Record [16]byte
 
-// The types of a Record that there are: an event, and from firstOEM on the records of OEMs, of which those before
-// firstUntimed hold a time as an event does.
 const (
-	eventRecord  = 0x02
-	firstOEM     = 0xc0
-	firstUntimed = 0xe0
+	eventRecord   = 0x02
+	eventRevision = 0x04 // of the messages of IPMI v1.5 and v2.0
 )
-
-const eventRevision = 0x04 // of the messages of IPMI v1.5 and v2.0
 
 // The most that a timestamp says, and what one says that tells of no time.
 const (
@@ -30,25 +25,12 @@ const (
 	noTime   = math.MaxUint32
 )
 
-// Known says whether the record is of a type that there is.
-func (r Record) Known() bool { return r[2] == eventRecord || r.OEM() }
+// OfEvent says whether the record is of the type of an event, the one type that a log keeps.
+func (r Record) OfEvent() bool { return r[2] == eventRecord }
 
-// OEM says whether the record is an OEM's, whose bytes but the type, and the time where it has one, are its own.
-func (r Record) OEM() bool { return r[2] >= firstOEM }
-
-// Own are the bytes that only an OEM can read of a record of its own.
-func (r Record) Own() []byte {
-	if r[2] < firstUntimed {
-		return r[7:]
-	}
-	return r[3:]
-}
-
-// Logged is the record as the log holds it, under an id, and at a time unless it is of a type that has none.
+// Logged is the record as the log holds it, under an id and at a time.
 func (r Record) Logged(id uint16, at time.Time) Record {
-	if r[2] < firstUntimed {
-		binary.LittleEndian.PutUint32(r[3:], Timestamp(at))
-	}
+	binary.LittleEndian.PutUint32(r[3:], Timestamp(at))
 	return r.Under(id)
 }
 
@@ -61,7 +43,7 @@ func (r Record) Under(id uint16) Record {
 // ID is the id of the record.
 func (r Record) ID() uint16 { return binary.LittleEndian.Uint16(r[:]) }
 
-// Time is when the record, of a type that has a time, was logged, and whether it says so.
+// Time is when the record was logged, and whether it says so.
 func (r Record) Time() (time.Time, bool) { return Timed(binary.LittleEndian.Uint32(r[3:])) }
 
 // Timestamp is t in the seconds that IPMI counts, the nearest that it can say, and for the zero Time that there is none.
@@ -167,7 +149,6 @@ func Hex(text string, size int) (uint32, bool) {
 // Info is what Get SEL Info tells of a log.
 type Info struct {
 	Entries int // its records
-	Free    int // how many more it has room for
 	// Added and Erased are when a record was last added and the log last cleared, zero where it is not known.
 	Added, Erased time.Time
 	Overflow      bool // the log has dropped an event since it was last cleared, as it was full

@@ -77,7 +77,10 @@ type profile.IPMI
   lockout profile.Value[bool] omitempty
   oem profile.Value[[]profile.OEMCommand] omitempty
   roles map[string]profile.Value[profile.Level] omitempty
+  selAddsDropped profile.Value[bool] omitempty
+  selReadsWhole profile.Value[bool] omitempty
   sessions profile.IPMISessions omitempty
+  solNotices profile.Value[bool] omitempty
   statuses profile.IPMIStatuses omitempty
   unservedBootOptions profile.Value[[]profile.BootOption] omitempty
   users profile.Value[profile.IPMIUsers] omitempty

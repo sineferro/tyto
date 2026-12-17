@@ -322,6 +322,7 @@ type platform.IPMIRecord
 type platform.IPMISEL
   clockAt *string omitempty
   log string
+  ntpAt *string omitempty
 
 type platform.IPMISOL
   accumulate *time.Duration omitempty

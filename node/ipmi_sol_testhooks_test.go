@@ -43,6 +43,12 @@ func serialOf(keys string) []machines.Change {
 	return []machines.Change{ipmiLifed, machines.Replace(surfaceSet, "\nipmi: {", "\nipmi: {sol: {"+keys+"}, ")}
 }
 
+// noticed is serialOf with the host's power and another's end of the payload told.
+func noticed(keys string) []machines.Change {
+	return append(serialOf(keys), machines.Replace("families/plain.yaml", "defaults:\n",
+		"defaults:\n  ipmi: {solNotices: {value: true, from: manual}}\n"))
+}
+
 // terminal is a console of r with a session that serial over LAN is active in.
 type terminal struct {
 	*lan
@@ -197,15 +203,15 @@ func serialChannel(t *testing.T) {
 	}
 	c.walks(c.s, 1, 2, map[uint8]tableUser{2: {replayAccount.UserName, 0x14}})
 
-	// The kept setting stays, which the reset of the system puts in force again.
+	// The kept setting stays, which the reset of the system puts in force again. A payload that is active goes on.
 	other := lanOf(t, r)
 	other.runs("no messages for now", other.as(replayAccount, proto.PrivilegeAdministrator), 0, setChannelAccess, 1, 0x80, 0)
-	c.told("as the channel takes no messages", proto.SOLNACK|proto.SOLDeactivating)
-	hostWrites(t, r, "unseen")
-	c.wantQuiet("while the channel takes no messages")
+	hostWrites(t, r, "goes on")
+	c.shows("while the channel takes no messages", "goes on")
 	if _, err := lanOf(t, r).login(replayAccount); !errors.Is(err, ipmiclient.ErrSilent) {
 		t.Errorf("while the channel takes no messages a login ends %v, want no answer", err)
 	}
+	testkit.Must(t, c.p.Deactivate(c.ctx))
 	c.wantInactive("while the channel takes no messages", c.s, 0x81)
 	c.runs("messages again", c.s, 0, setChannelAccess, 1, 0x82, 0)
 	c.in(replayAccount)
@@ -217,7 +223,12 @@ func serialChannel(t *testing.T) {
 	hostWrites(t, r, "still")
 	c.shows("with messages in force", "still")
 	powered(t, r, "PowerCycle")
-	c.told("as the host's reset puts what is kept in force", proto.SOLNACK|proto.SOLDeactivating)
+	advanced(t, r.n, "10s")
+	if _, err := lanOf(t, r).login(replayAccount); !errors.Is(err, ipmiclient.ErrSilent) {
+		t.Errorf("as the host's reset puts what is kept in force a login ends %v, want no answer", err)
+	}
+	hostWrites(t, r, "POST")
+	c.shows("after the host's reset", "POST")
 }
 
 func serialSwitched(t *testing.T) {
@@ -306,14 +317,13 @@ func serialLives(t *testing.T) {
 	c.p = c.activates("again", c.s)
 
 	powered(t, r, "ForceOff")
-	c.types("to a host that is going off", "x", 1)
-	c.wantQuiet("as the host is going off")
 	advanced(t, r.n, "10s")
-	c.told("as the host goes off", proto.SOLNACK|proto.SOLUnavailable)
-	c.types("to a host that is off", "x", 0)
+	c.wantQuiet("as the host goes off")
+	c.typed("to a host that is off", "lost", 4, 0)
 	powered(t, r, "On")
 	advanced(t, r.n, "10s")
-	c.told("as the host comes on", proto.SOLNACK)
+	c.wantQuiet("as the host comes on")
+	wantTyped(t, r, "typed while it was off", "")
 	hostWrites(t, r, "POST")
 	c.shows("after the power cycle", "POST")
 	c.wantQuiet("once it is acknowledged")
@@ -361,9 +371,12 @@ func serialBounded(t *testing.T) {
 
 	const room = 4 << 10
 	text := strings.Repeat("0123456789", room/10+20)
-	for at := 0; at < room; at += 200 {
-		c.types(fmt.Sprintf("after %d", at), text[at:at+200], min(200, room-at))
+	const fits = room / 200 * 200
+	for at := 0; at < fits; at += 200 {
+		c.types(fmt.Sprintf("after %d", at), text[at:at+200], 200)
 	}
+	c.types("to a host that has no room for it all", text[fits:fits+200], 0)
+	c.types("what it has room for", text[fits:room], room-fits)
 	c.types("to a host that has no room", "x", 0)
 	wantTyped(t, r, "as far as it had room", text[:room])
 	c.types("once it has read", "x", 1)
@@ -509,7 +522,7 @@ func TestIPMISerialLeft(t *testing.T) {
 		if !l.ipmi.engine.Streaming().IsValid() {
 			t.Fatalf("%s: no console is active, so that nothing is told", what)
 		}
-		if next, on, served := r.n.stream(ctx, l); served || !next.IsZero() || on[2] != nil || on[3] != nil {
+		if next, on, served := r.n.stream(ctx, l); served || !next.IsZero() || on[1] != nil || on[2] != nil {
 			t.Errorf("%s: served: %v, with the next at %v", what, served, next)
 		}
 	}
@@ -521,9 +534,28 @@ func TestIPMISerialLeft(t *testing.T) {
 	left("its door moved", t.Context())
 }
 
+// A family that has its controllers tell of the host tells of it as it goes off and as it comes on, and takes nothing between.
+func TestIPMISerialNotices(t *testing.T) {
+	r := modelServed(t, levelRig(t, "surface", noticed("")...))
+	c := terminalOf(t, r)
+	powered(t, r, "ForceOff")
+	c.types("to a host that is going off", "x", 1)
+	c.wantQuiet("as the host is going off")
+	advanced(t, r.n, "10s")
+	c.told("as the host goes off", proto.SOLNACK|proto.SOLUnavailable)
+	c.typed("to a host that is off", "x", 0, proto.SOLNACK|proto.SOLUnavailable)
+	powered(t, r, "On")
+	advanced(t, r.n, "10s")
+	c.told("as the host comes on", proto.SOLNACK)
+	other := lanOf(t, r)
+	other.runs("a deactivation by another", other.as(replayAccount, proto.PrivilegeAdministrator), 0, deactivatePayload,
+		1, 1, 0, 0, 0, 0)
+	c.told("as another ends it", proto.SOLNACK|proto.SOLDeactivating)
+}
+
 // A stale surface shows the console as it was, and catches up. What is typed is the host's at once.
 func TestIPMISerialStale(t *testing.T) {
-	r := modelServed(t, levelRig(t, "surface", serialOf("")...))
+	r := modelServed(t, levelRig(t, "surface", noticed("")...))
 	c := terminalOf(t, r)
 	hostWrites(t, r, "before")
 	c.shows("up", "before")
@@ -698,7 +730,7 @@ func TestIPMISerialFrom(t *testing.T) {
 	c.shows("at another address", "seen")
 	other.runs("from another console", other.as(replayAccount, proto.PrivilegeAdministrator), 0, deactivatePayload,
 		1, 1, 0, 0, 0, 0)
-	c.told("as the other ends it", proto.SOLNACK|proto.SOLDeactivating)
+	c.wantQuiet("as the other ends it")
 
 	port := netip.MustParseAddrPort(n.IPMIAddr().String()).Port()
 	at := func(host string) netip.AddrPort { return netip.AddrPortFrom(netip.MustParseAddr(host), port) }

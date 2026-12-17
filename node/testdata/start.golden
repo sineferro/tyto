@@ -160,6 +160,9 @@ run-validity: {
   {"controller":"bmc","name":"IPMI warm reset","value":"controller-reset","from":"manual"}
   {"controller":"bmc","name":"IPMI boot flags expire","value":"true","from":"provisional"}
   {"controller":"bmc","name":"IPMI invalid sensor","value":"raw 0x7f, reading unavailable, not scanned","from":"manual"}
+  {"controller":"bmc","name":"IPMI event log adds dropped","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI event log read whole","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI serial over LAN notices","value":"true","from":"manual"}
   {"controller":"bmc","name":"IPMI most bytes per FRU read","value":"24","from":"manual"}
   {"controller":"bmc","name":"IPMI OEM commands","value":"0x32/0x10 at user constant; 0x2e/0x01 of 0x0a0b0c at user shows c:card1, q:card1.temp0, q:card1.serial, /redfish/v1/Managers/1#/FirmwareVersion; 0x2e/0x02 of 0x0a0b0c at operator does host-reset; 0x32/0x11 at user shows /redfish/v1/Managers/1#/ServiceIdentification; 0x32/0x11 at operator sets /redfish/v1/Managers/1#/ServiceIdentification","from":"manual"}
   {"controller":"bmc","name":"IPMI channel number","value":"8","from":"manual"}
@@ -199,6 +202,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI event log entries without a record","value":"note","from":"manual"}
   {"controller":"bmc","name":"IPMI captured event log entries without a record","value":"1","from":"manual"}
   {"controller":"bmc","name":"IPMI clock place","value":"/redfish/v1/Managers/1#/DateTime","from":"manual"}
+  {"controller":"bmc","name":"IPMI NTP place","value":"none, so that NTP is off","from":"provisional"}
  ]
  "warnings": []
  "unknown": 0
@@ -297,6 +301,9 @@ run-validity: {
   {"controller":"bmc","name":"IPMI version form","value":"(?P\u003cmajor\u003e[0-9]+)\\.(?P\u003cminor\u003e[0-9]+)","from":"provisional"}
   {"controller":"bmc","name":"IPMI boot flags expire","value":"true","from":"provisional"}
   {"controller":"bmc","name":"IPMI invalid sensor","value":"raw 0x00, reading unavailable, scanned","from":"provisional"}
+  {"controller":"bmc","name":"IPMI event log adds dropped","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI event log read whole","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI serial over LAN notices","value":"false","from":"provisional"}
   {"controller":"bmc","name":"IPMI most bytes per FRU read","value":"246","from":"provisional"}
   {"controller":"bmc","name":"IPMI channel number","value":"1","from":"provisional"}
   {"controller":"bmc","name":"IPMI channel limit","value":"administrator","from":"provisional"}
@@ -1664,7 +1671,66 @@ run-validity: {
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
   {"controller":"bmc","name":"write under a stale tag","value":"412 PreconditionFailed","from":"manual"}
   {"controller":"bmc","name":"etag form","value":"20 digits","from":"provisional"}
+  {"controller":"bmc","name":"IPMI authentication capabilities","value":"no IPMI 1.5 type; login other-names","from":"provisional"}
+  {"controller":"bmc","name":"IPMI cipher suites","value":"3, 17","from":"provisional"}
+  {"controller":"bmc","name":"IPMI session cap","value":"15","from":"provisional"}
+  {"controller":"bmc","name":"IPMI session timeout","value":"1m0s","from":"provisional"}
+  {"controller":"bmc","name":"IPMI status where no cipher suite matches","value":"0x11","from":"provisional"}
+  {"controller":"bmc","name":"IPMI status where every session is taken","value":"0x01","from":"provisional"}
+  {"controller":"bmc","name":"IPMI status of a level there is not","value":"0x09","from":"provisional"}
+  {"controller":"bmc","name":"IPMI status of an unknown user","value":"0x0d","from":"provisional"}
+  {"controller":"bmc","name":"IPMI status of a disabled user","value":"0x0d","from":"provisional"}
+  {"controller":"bmc","name":"IPMI status of a name too long","value":"0x0c","from":"provisional"}
+  {"controller":"bmc","name":"IPMI status of a level not allowed","value":"0x0a","from":"provisional"}
+  {"controller":"bmc","name":"IPMI status of a wrong password","value":"0x0f","from":"provisional"}
+  {"controller":"bmc","name":"IPMI code of a command not served","value":"0xc1","from":"provisional"}
+  {"controller":"bmc","name":"IPMI code of a level too low","value":"0xd4","from":"provisional"}
+  {"controller":"bmc","name":"IPMI code of a wrong length","value":"0xc7","from":"provisional"}
+  {"controller":"bmc","name":"IPMI code of an invalid field","value":"0xcc","from":"provisional"}
+  {"controller":"bmc","name":"IPMI code of a controller that takes no write now","value":"0xc0","from":"provisional"}
+  {"controller":"bmc","name":"IPMI code of a write refused in the present state","value":"0xd5","from":"provisional"}
+  {"controller":"bmc","name":"IPMI code of a user id there is not","value":"0xc9","from":"provisional"}
+  {"controller":"bmc","name":"IPMI code of a user id without a user","value":"0xcb","from":"provisional"}
+  {"controller":"bmc","name":"IPMI code of a full event log","value":"0xc4","from":"provisional"}
+  {"controller":"bmc","name":"IPMI code of the password a user has","value":"0x00","from":"provisional"}
+  {"controller":"bmc","name":"IPMI code of a FRU device that is not there","value":"0xcb","from":"provisional"}
+  {"controller":"bmc","name":"IPMI users","value":"joined","from":"provisional"}
+  {"controller":"bmc","name":"IPMI level of role Administrator","value":"administrator","from":"provisional"}
+  {"controller":"bmc","name":"IPMI level of role Operator","value":"operator","from":"provisional"}
+  {"controller":"bmc","name":"IPMI level of role ReadOnly","value":"user","from":"provisional"}
+  {"controller":"bmc","name":"IPMI unknown users hidden","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI failed logins count to lockout","value":"true","from":"provisional"}
+  {"controller":"bmc","name":"IPMI device","value":"id 0, revision 0, manufacturer 0, product 0, supports sensors sel chassis","from":"provisional"}
+  {"controller":"bmc","name":"IPMI version form","value":"(?P\u003cmajor\u003e[0-9]+)\\.(?P\u003cminor\u003e[0-9]+)","from":"provisional"}
+  {"controller":"bmc","name":"IPMI boot flags expire","value":"true","from":"provisional"}
+  {"controller":"bmc","name":"IPMI invalid sensor","value":"raw 0x00, reading unavailable, scanned","from":"provisional"}
+  {"controller":"bmc","name":"IPMI event log adds dropped","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI event log read whole","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI serial over LAN notices","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI most bytes per FRU read","value":"246","from":"provisional"}
+  {"controller":"bmc","name":"IPMI channel number","value":"1","from":"provisional"}
+  {"controller":"bmc","name":"IPMI channel limit","value":"administrator","from":"provisional"}
+  {"controller":"bmc","name":"IPMI firmware revision","value":"the manager's FirmwareVersion","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control down","value":"off","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control up","value":"on","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control cycle","value":"dc-cycle","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control hardReset","value":"host-reset","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control diagnostic","value":"nmi","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control soft","value":"shutdown","from":"provisional"}
+  {"controller":"bmc","name":"IPMI SOL computer","value":"host","from":"provisional"}
+  {"controller":"bmc","name":"IPMI SOL bit rate","value":"not told","from":"provisional"}
+  {"controller":"bmc","name":"IPMI SOL enabled","value":"true","from":"provisional"}
+  {"controller":"bmc","name":"IPMI SOL level","value":"user","from":"provisional"}
+  {"controller":"bmc","name":"IPMI SOL accumulate interval","value":"100ms","from":"provisional"}
+  {"controller":"bmc","name":"IPMI SOL send threshold","value":"1","from":"provisional"}
+  {"controller":"bmc","name":"IPMI SOL retries","value":"7","from":"provisional"}
+  {"controller":"bmc","name":"IPMI SOL retry interval","value":"100ms","from":"provisional"}
   {"controller":"bmc","name":"BMC settings stored","value":"NetworkProtocol: every property but annotations and identity, stored as written","from":"provisional"}
+  {"controller":"bmc","name":"IPMI boot store","value":"none, as the controller writes no boot override","from":"provisional"}
+  {"controller":"bmc","name":"IPMI LAN constants","value":"address, source, mac, mask, header, arpControl, arpInterval, gateway, gatewayMAC, backupGateway, backupGatewayMAC, community, vlan, vlanPriority","from":"provisional"}
+  {"controller":"bmc","name":"IPMI event log","value":"system","from":"manual"}
+  {"controller":"bmc","name":"IPMI clock place","value":"/redfish/v1/Managers/1#/DateTime","from":"manual"}
+  {"controller":"bmc","name":"IPMI NTP place","value":"/redfish/v1/Managers/1/NetworkProtocol#/NTP/ProtocolEnabled","from":"manual"}
  ]
  "warnings": []
  "unknown": 0
@@ -1674,6 +1740,9 @@ run-validity: {
  ]
  "fixtures": [
   {"controller":"bmc","level":"L1","taken":"1970-01-01T00:00:00Z","age":"492389h6m7s"}
+ ]
+ "divergences": [
+  {"kind":"ipmi-only","what":"the identify state"}
  ]
 }
 == surface b1 on []
@@ -1760,6 +1829,9 @@ run-validity: {
   {"controller":"bmc","name":"IPMI version form","value":"(?P\u003cmajor\u003e[0-9]+)\\.(?P\u003cminor\u003e[0-9]+)","from":"provisional"}
   {"controller":"bmc","name":"IPMI boot flags expire","value":"true","from":"provisional"}
   {"controller":"bmc","name":"IPMI invalid sensor","value":"raw 0x00, reading unavailable, scanned","from":"provisional"}
+  {"controller":"bmc","name":"IPMI event log adds dropped","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI event log read whole","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI serial over LAN notices","value":"false","from":"provisional"}
   {"controller":"bmc","name":"IPMI most bytes per FRU read","value":"246","from":"provisional"}
   {"controller":"bmc","name":"IPMI channel number","value":"1","from":"provisional"}
   {"controller":"bmc","name":"IPMI channel limit","value":"administrator","from":"provisional"}

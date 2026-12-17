@@ -54,6 +54,15 @@ type Config struct {
 	Records []records.Stored
 	// SEL serves the commands of the system event log, which Table then has.
 	SEL bool
+	// LogAddsDropped has each Add SEL Entry store nothing and answer with the id FFFFh. The default stores an event, and drops
+	// any other record under its own id.
+	LogAddsDropped bool
+	// LogReadsWhole has a Get SEL Entry give whole records alone, and refuse an offset and a count but FFh. The default gives
+	// parts.
+	LogReadsWhole bool
+	// SOLNotices has serial over LAN tell its console when the host goes off or on, refuse what is typed while it is off, and
+	// tell the console when another's command ends it. The default tells nothing, and takes what is typed to a host that is off.
+	SOLNotices bool
 	// InvalidSensor is how a sensor without a valid reading answers. The default is a raw value of zero, with the reading
 	// unavailable and the sensor scanned.
 	InvalidSensor *InvalidSensor

@@ -21,6 +21,8 @@ const ipmiWhole = "{authentication: {value: {authTypes: [none, md2, md5, passwor
 	"statuses: {noSuite: {value: 0x12, from: manual}, integrity: {value: 255, from: manual}}, " +
 	"codes: {unserved: {value: 0xd5, from: manual}, samePassword: {value: 0xce, from: manual}, " +
 	"noDevice: {value: 0xd3, from: manual}}, fruRead: {value: 24, from: manual}, " +
+	"selAddsDropped: {value: true, from: manual}, selReadsWhole: {value: true, from: manual}, " +
+	"solNotices: {value: true, from: manual}, " +
 	"commandLevels: {value: [{netFn: 0, command: 0, level: callback}, {netFn: 0x06, command: 0x3d, level: oem}, " +
 	"{netFn: 0x3e, command: 0x38, level: user}], from: manual}, " +
 	"users: {value: split, from: manual}, " +
@@ -301,6 +303,7 @@ func TestIPMIBaseline(t *testing.T) {
 		"code of the password a user has", "code of a FRU device that is not there", "users",
 		"level of role Administrator", "level of role Operator", "level of role ReadOnly", "unknown users hidden",
 		"failed logins count to lockout", "device", "version form", "boot flags expire", "invalid sensor",
+		"event log adds dropped", "event log read whole", "serial over LAN notices",
 		"most bytes per FRU read"}; !slices.Equal(got, want) {
 		t.Errorf("the baseline states %q, want %q", got, want)
 	}

@@ -60,7 +60,7 @@ func dated(id uint16, at time.Time, rest string) string {
 
 // selInfo is what Get SEL Info tells.
 type selInfo struct {
-	entries, free int
+	entries       int
 	added, erased uint32
 	support       byte
 }
@@ -68,10 +68,10 @@ type selInfo struct {
 func (l *lan) logInfo(s *ipmiclient.Session) selInfo {
 	l.t.Helper()
 	b := l.answers("the log", s, 0, storageFn, getLogInfo)
-	if len(b) != 14 || b[0] != 0x51 {
-		l.t.Fatalf("the log is % x", b)
+	if len(b) != 14 || b[0] != 0x51 || b[3] != 0xff || b[4] != 0xff {
+		l.t.Fatalf("the log is % x, want the free space FFFFh", b)
 	}
-	return selInfo{int(binary.LittleEndian.Uint16(b[1:])), int(binary.LittleEndian.Uint16(b[3:])),
+	return selInfo{int(binary.LittleEndian.Uint16(b[1:])),
 		binary.LittleEndian.Uint32(b[5:]), binary.LittleEndian.Uint32(b[9:]), b[13]}
 }
 
@@ -140,7 +140,7 @@ type shownEntry struct {
 	ID                                                               string `json:"Id"`
 	Created                                                          time.Time
 	EntryType, Severity, Message, GeneratorID, SensorType, EntryCode string
-	MessageID, OemRecordFormat, OemSensorType                        string
+	MessageID, OemSensorType                                         string
 	SensorNumber                                                     int
 }
 
@@ -198,7 +198,7 @@ func TestIPMIEventLog(t *testing.T) {
 					t.Errorf("record %d added has the id %d", n, got)
 				}
 			}
-			if got := l.logInfo(s); got.entries != 5 || got.free != 0 || got.support != 0x02 {
+			if got := l.logInfo(s); got.entries != 5 || got.support != 0x02 {
 				t.Errorf("full, the log is %+v", got)
 			}
 			return r, l, s
@@ -214,7 +214,7 @@ func TestIPMIEventLog(t *testing.T) {
 				t.Errorf("past its capacity the log is %+v, want its overflow", got)
 			}
 			l.clears("a clear", s, 0, l.reserves(s))
-			if got := l.logInfo(s); got.support != 0x02 || got.free != 6*16 {
+			if got := l.logInfo(s); got.support != 0x02 {
 				t.Errorf("cleared, the log is %+v, want no overflow", got)
 			}
 		})
@@ -229,7 +229,7 @@ func TestIPMIEventLog(t *testing.T) {
 				got[5] != dated(10, epoch, cardOutRecord) {
 				t.Errorf("past its capacity the records are %q", got)
 			}
-			if got := l.logInfo(s); got.entries != 6 || got.free != 0 || got.support != 0x02 {
+			if got := l.logInfo(s); got.entries != 6 || got.support != 0x02 {
 				t.Errorf("past its capacity the log is %+v", got)
 			}
 		})
@@ -245,7 +245,7 @@ func readsEvents(t *testing.T) {
 	l := lanOf(t, r)
 	s := l.in(replayAccount)
 	captured := binary.LittleEndian.Uint32([]byte{0xf0, 0xaa, 0x55, 0x69})
-	if got, want := l.logInfo(s), (selInfo{1, 4 * 16, captured, 0xffffffff, 0x02}); got != want {
+	if got, want := l.logInfo(s), (selInfo{1, captured, 0xffffffff, 0x02}); got != want {
 		t.Errorf("at first the log is %+v, want %+v", got, want)
 	}
 	l.wantRecords("at first", s, capturedRecord)
@@ -261,7 +261,7 @@ func readsEvents(t *testing.T) {
 	want := []string{capturedRecord, dated(5, out, cardOutRecord), dated(6, in, cardInRecord), dated(7, off, powerOffRecord)}
 	l.wantRecords("after three events", s, want...)
 	added := uint32(off.Unix()) //nolint:gosec // a test's time
-	if got, want := l.logInfo(s), (selInfo{4, 16, added, 0xffffffff, 0x02}); got != want {
+	if got, want := l.logInfo(s), (selInfo{4, added, 0xffffffff, 0x02}); got != want {
 		t.Errorf("after three events the log is %+v, want %+v", got, want)
 	}
 	reservation := l.reserves(s)
@@ -301,8 +301,8 @@ func pastLastID(t *testing.T) {
 	reseats(t, r)
 	l.wantRecords("past the last id", s, dated(65534, epoch, cardOutRecord), dated(2, epoch, "20000412406f01ffff"),
 		dated(3, epoch, cardInRecord))
-	if got := l.logInfo(s); got.entries != 3 || got.free != 16 {
-		t.Errorf("past the last id the log is %+v, want 3 records of 5 entries", got)
+	if got := l.logInfo(s); got.entries != 3 {
+		t.Errorf("past the last id the log is %+v, want 3 records", got)
 	}
 }
 
@@ -313,30 +313,44 @@ func addsAndClears(t *testing.T, entry string) {
 	advanced(t, r.n, "10s")
 	user, s := l.in(replayAccount), l.operates()
 	at := epoch.Add(10 * time.Second)
-	for n, record := range []string{"eeee02aaaaaaaa4100042148efa1b2c3", "eeeec0aaaaaaaa010203040506070809",
-		"eeeeffa1a2a3a4a5a6a7a8a9aaabacad"} {
+	for n, record := range []string{"eeee02aaaaaaaa4100042148efa1b2c3", "eeee02ffffffff010203040506070809"} {
 		if got := l.adds("a record", s, 0, record); int(got) != 5+n {
 			t.Errorf("record %d added has the id %d", n, got)
 		}
 	}
-	added := []string{capturedRecord, dated(5, at, "4100042148efa1b2c3"),
-		strings.Replace(dated(6, at, "010203040506070809"), "060002", "0600c0", 1), "0700ffa1a2a3a4a5a6a7a8a9aaabacad"}
+	added := []string{capturedRecord, dated(5, at, "4100042148efa1b2c3"), dated(6, at, "010203040506070809")}
+	for _, kind := range []string{"03", "c0", "ff"} {
+		if got := l.adds("of type "+kind, s, 0, "eeab"+kind+"aaaaaaaa010203040506070809"); got != 0xabee {
+			t.Errorf("a record of type %s has the id %#x, want the one that it came with", kind, got)
+		}
+	}
 	l.wantRecords("added", s, added...)
 
 	stale := l.reserves(s)
 	l.adds("another", s, 0, "eeee02aaaaaaaa20000412406f01ffff")
-	added = append(added, dated(8, at, "20000412406f01ffff"))
+	added = append(added, dated(7, at, "20000412406f01ffff"))
 	l.clears("a clear after a record was added", s, 0xc5, stale)
+	lockdown := func(act string) {
+		t.Helper()
+		adminWant(t, r.n, 204, "POST", "/admin/v1/controller/"+act, `{"controller":"bmc"}`)
+	}
+	lockdown("lockdown")
+	for _, kind := range []string{"02", "c0"} {
+		stale = l.reserves(s)
+		l.adds("in lockdown, of type "+kind, s, 0xcd, "eeab"+kind+"aaaaaaaa010203040506070809")
+		l.clears("a clear after a record was refused", s, 0xc5, stale)
+	}
+	lockdown("unlock")
 	stale = l.reserves(s)
-	pulls(t, r) // which the log, full, takes nothing of
+	pulls(t, r)
+	added = append(added, dated(8, at, cardOutRecord))
 	held := l.reserves(user)
 	l.clears("a clear under the reservation before", s, 0xc5, stale)
 	l.clears("a clear as a user", user, 0xd6, held)
 	l.adds("a record as a user", user, 0xd6, "eeee02aaaaaaaa20000412406f01ffff")
-	l.adds("a record of no type", s, 0x80, "eeee03aaaaaaaa20000412406f01ffff")
-	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`)
+	lockdown("lockdown")
 	l.clears("a clear in lockdown", s, 0xcd, held)
-	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/unlock", `{"controller":"bmc"}`)
+	lockdown("unlock")
 	l.wantRecords("after what was refused", s, added...)
 
 	advanced(t, r.n, "5s")
@@ -352,8 +366,7 @@ func addsAndClears(t *testing.T, entry string) {
 	if entry != "" {
 		stamp = erased
 	}
-	if got := l.logInfo(s); got.erased != erased || got.added != stamp || got.entries != len(want) ||
-		got.free != (6-len(want))*16 {
+	if got := l.logInfo(s); got.erased != erased || got.added != stamp || got.entries != len(want) {
 		t.Errorf("cleared, the log is %+v, want it cleared at %d and added to at %d", got, erased, stamp)
 	}
 	if got := len(shownEntries(t, r)); got != len(want) {
@@ -369,10 +382,42 @@ func addsAndClears(t *testing.T, entry string) {
 	if got := len(l.records(s)); got != len(want) {
 		t.Errorf("cleared over Redfish the log has %d records, want %d", got, len(want))
 	}
-	l.clears("a clear after one over Redfish", s, 0xc5, held)
+	l.clears("a clear after one over Redfish", s, 0, held)
+	l.clears("another", s, 0xc5, held)
 }
 
-// sameOnBoth reads the log over both surfaces after events and an entry of each kind that a client may add.
+// What the machine, the operator and Redfish do to the log leaves a reservation as it was: parts read across it are of one
+// record for as long as the log has that, and a clear takes what is there.
+func TestIPMILogReservationHolds(t *testing.T) {
+	t.Parallel()
+	r := modelServed(t, levelRig(t, "counted"))
+	l := lanOf(t, r)
+	s := l.operates()
+	held := l.reserves(s)
+	part := func(what string, code, offset byte) string {
+		t.Helper()
+		b := l.answers(what, s, code, storageFn, getLogEntry, held[0], held[1], 3, 0, offset, 8)
+		if code != 0 {
+			return ""
+		}
+		return hex.EncodeToString(b[2:])
+	}
+	first := part("the first half", 0, 0)
+	pulls(t, r)
+	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/log", `{"controller":"bmc","log":"events","entry":"note"}`)
+	if got := first + part("the second half", 0, 8); got != capturedRecord {
+		t.Errorf("read across two entries the record is %s, want %s", got, capturedRecord)
+	}
+	if got := r.fetch(t, "POST", clearAction, "{}"); got.Status/100 != 2 {
+		t.Fatalf("ClearLog = %d %s", got.Status, got.Body)
+	}
+	part("the half of a record that is gone", 0xcb, 8)
+	reseats(t, r)
+	l.clears("a clear after all that", s, 0, held)
+	l.wantRecords("cleared", s)
+}
+
+// sameOnBoth reads the log over both surfaces after events and what a client adds.
 func sameOnBoth(t *testing.T) {
 	t.Parallel()
 	r := modelServed(t, levelRig(t, "counted", machines.Replace(countedSet, "capacity: 6", "capacity: 20")))
@@ -385,8 +430,7 @@ func sameOnBoth(t *testing.T) {
 	reseats(t, r)
 	l.adds("a threshold", s, 0, "eeee02aaaaaaaa41000401300159a1b2")
 	l.adds("an OEM's sensor", s, 0, "eeee02aaaaaaaa200004c1ff8301ffff")
-	l.adds("an OEM's record", s, 0, "eeeed5aaaaaaaa010203040506070809")
-	l.adds("one without a time", s, 0, "eeeee1a1a2a3a4a5a6a7a8a9aaabacad")
+	l.adds("an OEM's record, which is dropped", s, 0, "eeeed5aaaaaaaa010203040506070809")
 
 	out, in := epoch.Add(10*time.Second), epoch.Add(20*time.Second)
 	want := []shownEntry{
@@ -404,10 +448,6 @@ func sameOnBoth(t *testing.T) {
 			EntryCode: "Upper Critical - going high"},
 		{ID: "9", Created: in, EntryType: "SEL", Severity: "OK", Message: "0xc1: Deassert", GeneratorID: "0x0020",
 			SensorType: "OEM", OemSensorType: "0xc1", SensorNumber: 0xff, MessageID: "0x8301ffff", EntryCode: "Deassert"},
-		{ID: "10", Created: in, EntryType: "Oem", Severity: "OK", Message: "OEM record", MessageID: "0x010203040506070809",
-			OemRecordFormat: "IPMI SEL record type 0xD5"},
-		{ID: "11", Created: in, EntryType: "Oem", Severity: "OK", Message: "OEM record",
-			MessageID: "0xa1a2a3a4a5a6a7a8a9aaabacad", OemRecordFormat: "IPMI SEL record type 0xE1"},
 	}
 	got := shownEntries(t, r)
 	for i := range got {
@@ -427,11 +467,7 @@ func sameOnBoth(t *testing.T) {
 	}
 	for _, record := range l.records(s) {
 		b, _ := hex.DecodeString(record)
-		at := int64(binary.LittleEndian.Uint32(b[3:]))
-		if b[2] >= 0xe0 {
-			at = in.Unix() // which Redfish alone tells
-		}
-		records = append(records, fmt.Sprint(binary.LittleEndian.Uint16(b), " ", at))
+		records = append(records, fmt.Sprint(binary.LittleEndian.Uint16(b), " ", binary.LittleEndian.Uint32(b[3:])))
 	}
 	if !slices.Equal(records, mirrored) {
 		t.Errorf("the records are %q, want Redfish's %q", records, mirrored)
@@ -515,6 +551,10 @@ func TestIPMIEventLogKept(t *testing.T) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/factory-default", `{"controller":"bmc"}`)
 			booted(t, r.n)
 		},
+		"a restart of the IPMI service": func(t *testing.T, r *replay, _ string) {
+			ipmiSet(t, r.n, "crashed", 204)
+			ipmiSet(t, r.n, "up", 204)
+		},
 		"a restore": func(t *testing.T, r *replay, snap string) {
 			l := lanOf(t, r)
 			s := l.operates()
@@ -525,7 +565,7 @@ func TestIPMIEventLogKept(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			wantKept(t, modelServed(t, levelRig(t, "counted", overflows)), c)
+			wantKept(t, modelServed(t, levelRig(t, "counted", overflows, countedLifed)), c)
 		})
 	}
 }
@@ -566,6 +606,36 @@ func TestIPMIClockMoved(t *testing.T) {
 	}
 }
 
+// The clock goes by what the level has of NTP: one that names no place of it has it off, and the setting that a client made at
+// one that does is there again on the way back, and takes the clock to the node's.
+func TestIPMIClockMovedUnderNTP(t *testing.T) {
+	t.Parallel()
+	const l1 = "platforms/counted/controllers/bmc/L1.yaml"
+	r := modelServed(t, levelRig(t, "counted", append(countedApart(), // the manager has no better boolean than that
+		machines.Replace(countedMachine, "v1-00, ", "v1-00, AutoDSTEnabled: false, "),
+		machines.Replace(countedMachine, "v2-00, ", "v2-00, AutoDSTEnabled: false, "),
+		machines.Replace(l1, `#/DateTime"}`, `#/DateTime", ntpAt: "/redfish/v1/Managers/1#/AutoDSTEnabled"}`))...))
+	l := lanOf(t, r)
+	sets := func(what string, code uint8, at, want time.Time) {
+		t.Helper()
+		s := l.operates()
+		l.setsTime(what, s, code, at)
+		if got := l.time(s); !got.Equal(want) {
+			t.Errorf("%s: the time is %v, want %v", what, got, want)
+		}
+	}
+	one, two := epoch.Add(time.Hour), epoch.Add(2*time.Hour)
+	sets("NTP off", 0, one, one)
+	if got := r.fetch(t, "PATCH", theManager, `{"DateTime":"2031-01-01T00:00:00Z","AutoDSTEnabled":true}`); got.Status/100 != 2 {
+		t.Fatalf("the clock set and NTP turned on at once = %d %s", got.Status, got.Body)
+	}
+	sets("NTP on", 0xcd, one, epoch)
+	adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+	sets("at a level without NTP", 0, two, two)
+	adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
+	sets("back again", 0xcd, two, epoch)
+}
+
 // A stale Redfish service shows the clock as it stood.
 func TestIPMIClockStale(t *testing.T) {
 	t.Parallel()
@@ -584,6 +654,9 @@ func TestIPMIClockStale(t *testing.T) {
 	}
 }
 
+// countedLifed gives the IPMI of the counted machine's BMC a life of its own.
+var countedLifed = machines.Replace(countedSet, "\nipmi:\n", "\n  surface-life: {ipmi: {restart: 30s}}\nipmi:\n")
+
 // overflows leaves the log of the counted machine no room for what wantKept adds last.
 var overflows = machines.Replace(countedSet, "capacity: 6", "capacity: 5")
 
@@ -596,7 +669,7 @@ func wantKept(t *testing.T, r *replay, meets func(t *testing.T, r *replay, snap 
 	l.setsTime("forward", s, 0, forward)
 	l.clears("a clear", s, 0, l.reserves(s))
 	l.adds("an event", s, 0, "eeee02aaaaaaaa20000412406f01ffff")
-	l.adds("an OEM's", s, 0, "eeeee1a1a2a3a4a5a6a7a8a9aaabacad")
+	l.adds("another", s, 0, "eeee02ffffffffa5a6a7a8a9aaabacad")
 	pulls(t, r)
 	reseats(t, r)
 	l.adds("an event", s, 0, "eeee02aaaaaaaa20000412406f02ffff")
@@ -647,9 +720,9 @@ func TestIPMIEventLogRestored(t *testing.T) {
 	}
 	const entry = `"entry":"card-out"`
 	for what, broken := range map[string]string{
-		"a record and an entry": strings.Replace(snap, entry, entry+`,"record":"`+capturedRecord+`"`, 1),
-		"a record of no type":   strings.Replace(snap, entry, `"entry":"","record":"`+strings.Repeat("03", 16)+`"`, 1),
-		"a record cut short":    strings.Replace(snap, entry, `"entry":"","record":"020202"`, 1),
+		"a record and an entry":    strings.Replace(snap, entry, entry+`,"record":"`+capturedRecord+`"`, 1),
+		"a record of another type": strings.Replace(snap, entry, `"entry":"","record":"`+strings.Repeat("03", 16)+`"`, 1),
+		"a record cut short":       strings.Replace(snap, entry, `"entry":"","record":"020202"`, 1),
 	} {
 		if broken == snap {
 			t.Fatalf("%s: the snapshot is as it was", what)
@@ -661,8 +734,7 @@ func TestIPMIEventLogRestored(t *testing.T) {
 // A stale surface reads the log and the clock as they were, and writes the log as it is.
 func TestIPMIEventLogStale(t *testing.T) {
 	t.Parallel()
-	r := modelServed(t, levelRig(t, "counted", machines.Replace(countedSet, "\nipmi:\n",
-		"\n  surface-life: {ipmi: {restart: 30s}}\nipmi:\n")))
+	r := modelServed(t, levelRig(t, "counted", countedLifed))
 	l := lanOf(t, r)
 	s := l.operates()
 	before := l.logInfo(s)

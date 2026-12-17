@@ -486,6 +486,9 @@ named. Each default is written below as the status lists it.
 | `device` | what Get Device ID says the controller is; by default `id 0, revision 0, manufacturer 0, product 0, supports what is served` |
 | `invalidSensor` | how a sensor without a valid reading answers Get Sensor Reading, as one of a part that is absent or has no power; by default `raw 0x00, reading unavailable, scanned` |
 | `fruRead` | the most bytes of a FRU inventory device that one Read FRU Data gives, 1 to 246; by default `246`, as much as fits an answer. Under 8 it breaks a common client, which reads the 8 bytes of a device's header at once and takes what it gets for all of them |
+| `selAddsDropped` | true: every Add SEL Entry, of whatever type, stores nothing and answers with the id `FFFFh`, as a controller does whose log is its own to write; by default `false`, which stores events. A record of any other type than 02h is dropped whatever this says |
+| `selReadsWhole` | true: Get SEL Entry gives whole records alone, and an offset other than 0 or a count other than `FFh` has the code `CAh`; by default `false` |
+| `solNotices` | true: serial over LAN tells its console when the host goes off or on and when another session ends it, and refuses what is typed while the host is off; by default `false`, which tells nothing, and acknowledges and loses what is typed to a host that is off. See [the operator guide](../guides/operator.md#use-the-console-over-ipmi) |
 | `version` | the pattern that finds the major and the minor of the firmware revision in the controller's version, by its groups `major` and `minor`. See [below](#the-firmware-revision-over-ipmi); by default `(?P<major>[0-9]+)\.(?P<minor>[0-9]+)` |
 | `bootFlagsExpire` | whether the controller clears the valid bit of boot flags where no boot begins within 60 seconds; by default `true`. See [the operator guide](../guides/operator.md#the-boot-flags) |
 | `unservedBootOptions` | the parameters of the system boot options, of 0, 3, 4 and 5, that the controller does not support and answers with 80h. Left out, it has them all |
@@ -1439,6 +1442,7 @@ ipmi:
 |---|---|
 | `log` | the name of the log in `event-log`. Required |
 | `clockAt` | the place of the controller's date and time, which shows its clock from then on. The capture must hold one there, in no array and in a resource that the BMC answers itself, and nothing but `stored-settings` may show a value at it. Left out, Redfish shows no clock that IPMI sets |
+| `ntpAt` | the place of the boolean that says whether the controller's NTP is on, as `/redfish/v1/Managers/1/NetworkProtocol#/NTP/ProtocolEnabled`. The capture must hold one there, it is of no other key, and nothing but `stored-settings` may show a value at it. While it is true the controller's clock is the node's and neither surface sets it; a client turns it off there only where `stored-settings` keeps it, by name among its `pointers`. Left out, NTP is off, and how far the clock is from the node's is the client's to set |
 
 An entry of the model is a record by its `event`. Each field must fit a record, or the set is refused: `generator` is two
 bytes in hexadecimal, the low one first in the record, so `0x0020` is the controller; `sensorType` is a word of DMTF's or
@@ -1448,7 +1452,7 @@ A captured entry is a record where it has all of one in the members that DMTF gi
 its id, `Created`, `GeneratorId`, `SensorType`, `SensorNumber`, and a `MessageId` of the form `0xNNaabbcc`, the direction and
 event type and the three data bytes. Any other is in Redfish alone. The captured entries are taken in the order of their ids, as
 the oldest first, whichever way round the capture lists them. The status lists the log, the entries that no record could
-hold, and the place of the clock.
+hold, and the places of the clock and of NTP.
 
 The clock dates the entries that the controller's logs append and the events that tell of them, and shows at `clockAt`. The `Date`
 header, the timestamps of metric reports, the times of Tasks and a LogService's own `DateTime` do not follow it.

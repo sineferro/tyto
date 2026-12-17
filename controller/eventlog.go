@@ -98,7 +98,6 @@ type grown struct {
 	next     int
 	first    int // the id the log appends first, as composed
 	history  LogHistory
-	changes  uint64    // how often the log has changed
 	sel      *recorded // what makes it the system event log of IPMI, nil for any other
 }
 
@@ -143,13 +142,11 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 func (g *grown) reset() {
 	g.kept, g.added, g.next = min(len(g.captured), g.Model.Capacity), nil, g.first
 	g.history = LogHistory{Added: g.sel.newest(g.kept)}
-	g.changes++
 }
 
 // empty has g hold nothing, as of at.
 func (g *grown) empty(at time.Time) {
 	g.kept, g.added, g.history = 0, nil, LogHistory{Added: g.history.Added, Erased: at}
-	g.changes++
 }
 
 // highestID is the highest numeric id of the members items and of the entries added, 0 for none.
@@ -335,7 +332,6 @@ func (b *logbook) append(g *grown, a Appended, at time.Time) bool {
 	}
 	a.ID, a.At = g.next, at.Add(b.ahead)
 	g.next++
-	g.changes++
 	if _, ok := g.record(a); ok {
 		g.history.Added = a.At
 	}
@@ -491,8 +487,7 @@ type logEntry struct {
 	SensorNumber *int     `json:"SensorNumber,omitempty"`
 	EntryCode    string   `json:"EntryCode,omitempty"`
 
-	OemRecordFormat string `json:"OemRecordFormat,omitempty"`
-	OemSensorType   string `json:"OemSensorType,omitempty"`
+	OemSensorType string `json:"OemSensorType,omitempty"`
 }
 
 // entry is a as a client reads it, its date in the form of its service's own.
@@ -594,7 +589,7 @@ func (b *logbook) check(ks []LogKept) error {
 		seen[k.Name] = true
 		last := 0
 		for _, e := range k.Entries {
-			if e.ID <= last || e.ID >= k.Next || e.At.IsZero() || e.Record != nil && (e.Entry != "" || !e.Record.Known()) {
+			if e.ID <= last || e.ID >= k.Next || e.At.IsZero() || e.Record != nil && (e.Entry != "" || !e.Record.OfEvent()) {
 				return ErrDurable
 			}
 			last = e.ID

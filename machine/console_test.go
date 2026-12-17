@@ -37,17 +37,17 @@ func wantTyped(t testing.TB, m *machine.Core, text, why string) {
 func mustType(t testing.TB, m *machine.Core, text string) {
 	t.Helper()
 	b := []byte(text)
-	if n, running := m.Type("host", b); n != len(text) || !running {
-		t.Fatalf("typing %q: %d bytes taken, running %v, want all by a host that runs", text, n, running)
+	if took, running := m.Type("host", b); !took || !running {
+		t.Fatalf("typing %q: taken %v, running %v, want it taken by a host that runs", text, took, running)
 	}
 	clear(b) // the caller's to use again
 }
 
-// wantType types text to computer and requires it to take n bytes of it, and to say whether it runs.
-func wantType(t testing.TB, m *machine.Core, computer, text string, n int, running bool) {
+// wantType types text to computer and requires it to say whether it took that and whether it runs.
+func wantType(t testing.TB, m *machine.Core, computer, text string, took, running bool) {
 	t.Helper()
-	if got, runs := m.Type(computer, []byte(text)); got != n || runs != running {
-		t.Errorf("typing %d bytes to %s: %d taken, running %v, want %d, %v", len(text), computer, got, runs, n, running)
+	if got, runs := m.Type(computer, []byte(text)); got != took || runs != running {
+		t.Errorf("typing %d bytes to %s: taken %v, running %v, want %v, %v", len(text), computer, got, runs, took, running)
 	}
 }
 
@@ -134,7 +134,7 @@ func TestConsoleOutput(t *testing.T) {
 			if _, ok := m.Typed("host"); ok {
 				t.Error("a stopped machine's host reads what was typed")
 			}
-			wantType(t, m, "host", "x", 0, false)
+			wantType(t, m, "host", "x", false, false)
 		})
 	t.Run("a computer the machine has not, and a text out of bounds, are invalid; only the operator writes", func(t *testing.T) {
 		m := build(t, rigOpts{})
@@ -149,7 +149,7 @@ func TestConsoleOutput(t *testing.T) {
 		if _, ok := m.Typed("gpu1"); ok {
 			t.Error("a part that is no computer reads what was typed")
 		}
-		wantType(t, m, "gpu1", "x", 0, false)
+		wantType(t, m, "gpu1", "x", false, false)
 	})
 }
 
@@ -161,7 +161,8 @@ func TestConsoleBounds(t *testing.T) {
 	if b, from, _ := m.Output("host", 0); len(b) != 64<<10 || from != 4<<10 {
 		t.Errorf("of 68 KiB the console keeps %d bytes from %d, want the last 64 KiB", len(b), from)
 	}
-	wantType(t, m, "host", strings.Repeat("x", 5<<10), 4<<10, true)
+	wantType(t, m, "host", strings.Repeat("x", 4<<10+1), false, true)
+	wantType(t, m, "host", strings.Repeat("x", 4<<10), true, true)
 }
 
 func TestConsoleTyped(t *testing.T) {
@@ -175,12 +176,14 @@ func TestConsoleTyped(t *testing.T) {
 		wantTyped(t, m, "", "the second read")
 		wantOutput(t, m, 0, "", 0, "what was typed is no output")
 	})
-	t.Run("past the bound the host takes no more than fits, and more once it has read", func(t *testing.T) {
+	t.Run("the host takes what fits whole and no part of what does not, and more once it has read", func(t *testing.T) {
 		defer machine.SetConsole(10, 10)()
 		m := build(t, rigOpts{})
 		mustType(t, m, "1234567")
-		wantType(t, m, "host", "abcde", 3, true)
-		wantType(t, m, "host", "abcde", 0, true)
+		wantType(t, m, "host", "abcd", false, true)
+		mustType(t, m, "abc")
+		wantType(t, m, "host", "d", false, true)
+		mustType(t, m, "")
 		wantTyped(t, m, "1234567abc", "at the bound")
 		mustType(t, m, "de")
 		wantTyped(t, m, "de", "once read")
@@ -218,13 +221,13 @@ func TestConsoleRunning(t *testing.T) {
 			applied(t, m, c.do...)
 			clk.Advance(c.wait)
 			for _, runs := range []bool{c.during, c.after} {
-				want, n := machine.Applied, 1
+				want := machine.Applied
 				if !runs {
-					want, n = machine.Refused, 0
+					want = machine.Refused
 				}
 				wantRunning(t, m, "host", runs, "before anything is asked of it")
 				mustDo(t, m, say("host", "x"), want)
-				wantType(t, m, "host", "x", n, runs)
+				wantType(t, m, "host", "x", runs, runs)
 				clk.Advance(time.Hour)
 			}
 		})

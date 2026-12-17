@@ -379,26 +379,27 @@ func walkSEL(t *testing.T, c *client.Client) {
 	fan := types.SEL{RecordType: 2, Standard: &types.SELStandard{GeneratorID: 0x0020, EvMRev: 4,
 		SensorType: types.SensorTypeFan, SensorNumber: 0x31, EventDir: types.EventDirDeassertion, EventReadingType: 1,
 		EventData: types.EventData{EventData1: 0x52, EventData2: 10, EventData3: 11}}}
-	oem := types.SEL{RecordType: 0xe5, OEMNonTimestamped: &types.SELOEMNonTimestamped{OEM: [13]byte{1, 2, 3}}}
-	for n, add := range []*types.SEL{&fan, &oem} {
-		if added, err := c.AddSELEntry(ctx, add); err != nil || int(added.RecordID) != n+1 {
-			t.Errorf("Add SEL Entry: %+v, %v, want the id %d", added, err, n+1)
-		}
+	oem := types.SEL{RecordID: 7, RecordType: 0xe5, OEMNonTimestamped: &types.SELOEMNonTimestamped{OEM: [13]byte{1, 2, 3}}}
+	if added, err := c.AddSELEntry(ctx, &fan); err != nil || added.RecordID != 1 {
+		t.Errorf("Add SEL Entry: %+v, %v, want the id 1", added, err)
 	}
-	if i, err := c.GetSELInfo(ctx); err != nil || i.SELVersion != 0x51 || i.Entries != 2 || i.FreeBytes != 6*16 ||
+	if added, err := c.AddSELEntry(ctx, &oem); err != nil || added.RecordID != oem.RecordID {
+		t.Errorf("Add SEL Entry of a record of an OEM's, which is dropped: %+v, %v", added, err)
+	}
+	if i, err := c.GetSELInfo(ctx); err != nil || i.SELVersion != 0x51 || i.Entries != 1 || i.FreeBytes != 0xffff ||
 		!near(i.RecentAdditionTime) || !i.OperationSupport.ReserveSEL || i.OperationSupport.Overflow {
 		t.Errorf("Get SEL Info: %+v, %v", i, err)
 	}
 	list, err := c.GetSELEntries(ctx, 0)
-	if err != nil || len(list) != 2 || list[0].Standard == nil || list[1].OEMNonTimestamped == nil {
+	if err != nil || len(list) != 1 || list[0].Standard == nil {
 		t.Fatalf("the records are %+v, %v", list, err)
 	}
 	got := *list[0].Standard
 	if !near(got.Timestamp) {
 		t.Errorf("the event is dated %v, want %v", got.Timestamp, later)
 	}
-	if got.Timestamp = (time.Time{}); got != *fan.Standard || *list[1].OEMNonTimestamped != *oem.OEMNonTimestamped {
-		t.Errorf("the records are %+v and %+v, want those added", got, list[1].OEMNonTimestamped)
+	if got.Timestamp = (time.Time{}); got != *fan.Standard {
+		t.Errorf("the record is %+v, want the one added", got)
 	}
 	reserved, err := c.ReserveSEL(ctx)
 	if err != nil {
@@ -407,7 +408,7 @@ func walkSEL(t *testing.T, c *client.Client) {
 	if _, err := c.ClearSEL(ctx, reserved.ReservationID); err != nil {
 		t.Errorf("Clear SEL: %v", err)
 	}
-	if list, err := c.GetSELEntries(ctx, 0); err != nil || len(list) != 1 || list[0].RecordID != 3 || list[0].Standard == nil ||
+	if list, err := c.GetSELEntries(ctx, 0); err != nil || len(list) != 1 || list[0].RecordID != 2 || list[0].Standard == nil ||
 		list[0].Standard.SensorType != types.SensorTypeEventLoggingDisabled {
 		t.Errorf("after a clear the records are %+v, %v, want what the log states for one", list, err)
 	}

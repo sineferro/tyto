@@ -18,10 +18,11 @@ func (mo *model) ipmiSEL() controller.SEL {
 	if set == nil || set.SEL == nil {
 		return controller.SEL{}
 	}
-	return controller.SEL{Log: set.SEL.Log, ClockAt: placeOf(set.SEL.ClockAt)}
+	return controller.SEL{Log: set.SEL.Log, ClockAt: placeOf(set.SEL.ClockAt), NTPAt: placeOf(set.SEL.NTPAt)}
 }
 
-// selRows say which log IPMI serves and what of it no record could hold, and where the controller's clock shows.
+// selRows say which log IPMI serves and what of it no record could hold, where the controller's clock shows, and what says
+// whether NTP is on.
 func (mo *model) selRows(ctl *controller.Sim) []operator.Sourced {
 	row := func(name, value string, from profile.From) operator.Sourced {
 		return operator.Sourced{Controller: string(answerer.BMC), Name: "IPMI " + name, Value: value, From: string(from)}
@@ -38,8 +39,14 @@ func (mo *model) selRows(ctl *controller.Sim) []operator.Sourced {
 	if captured > 0 {
 		out = append(out, row("captured event log entries without a record", fmt.Sprint(captured), profile.Manual))
 	}
-	if at := set.SEL.ClockAt; at != nil {
-		return append(out, row("clock place", *at, profile.Manual))
+	place := func(name string, at *string, without string) {
+		if at != nil {
+			out = append(out, row(name, *at, profile.Manual))
+		} else {
+			out = append(out, row(name, "none, so that "+without, profile.Provisional))
+		}
 	}
-	return append(out, row("clock place", "none, so that Redfish does not show the clock that IPMI sets", profile.Provisional))
+	place("clock place", set.SEL.ClockAt, "Redfish does not show the clock that IPMI sets")
+	place("NTP place", set.SEL.NTPAt, "NTP is off")
+	return out
 }

@@ -29,9 +29,9 @@ type Engine struct {
 	sol      *payload // nil for none; active says whether it is one still
 	lost     uint64   // characters of serial over LAN
 	ended    uint64   // what Config.Ended was as the sessions were last ended by it
-	// reserved is the reservation of the repository that holds, 0 for none, and reservations the last one given.
-	reserved, reservations uint16
-	logReserved            logReservation
+	// reserved is the reservation of the repository that holds, logReserved that of the event log, each 0 for none, and
+	// reservations the last one given.
+	reserved, logReserved, reservations uint16
 }
 
 // New is an engine with no sessions. It copies what it keeps of cfg, and wraps ErrConfig where cfg cannot be served, or where
@@ -91,7 +91,7 @@ func (e *Engine) channel() ipmi.ChannelAccess {
 }
 
 // review ends each session whose user has no standing any more, and lowers the limit of one whose user or whose channel has
-// less. A channel that takes no messages ends serial over LAN. It lets go of the lock to ask.
+// less. It lets go of the lock to ask.
 func (c *call) review() {
 	e := c.e
 	if len(e.sessions) == 0 {
@@ -109,9 +109,6 @@ func (c *call) review() {
 		s.level = min(s.level, s.limit)
 	}
 	e.sessions = slices.DeleteFunc(e.sessions, func(s *session) bool { return s.limit == 0 })
-	if c.access.Disabled() {
-		c.deactivate()
-	}
 }
 
 // outside runs f with the lock let go, which is how a Handler and Accounts are called: they may call End and Counts. When it
@@ -159,7 +156,7 @@ func (e *Engine) processes() uint64 {
 // over ends the sessions of the processes that had ended as processes gave ended.
 func (e *Engine) over(ended uint64) {
 	if ended > e.ended { // not the older of two that were asked for at once
-		e.sessions, e.setups, e.reserved, e.logReserved, e.ended = nil, nil, 0, logReservation{}, ended
+		e.sessions, e.setups, e.reserved, e.logReserved, e.ended = nil, nil, 0, 0, ended
 	}
 }
 
@@ -168,7 +165,7 @@ func (e *Engine) over(ended uint64) {
 func (e *Engine) End() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.sessions, e.setups, e.reserved, e.logReserved = nil, nil, 0, logReservation{}
+	e.sessions, e.setups, e.reserved, e.logReserved = nil, nil, 0, 0
 }
 
 // Counts is what the engine holds now and what it has dropped.

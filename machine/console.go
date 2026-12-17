@@ -80,19 +80,18 @@ func (m *Core) Output(computer string, after uint64) (b []byte, from uint64, mor
 	return slices.Clone(o.kept[uint64(len(o.kept))-(o.end-from):]), from, o.more
 }
 
-// Type types b to computer's host at its serial console, and gives how many bytes of it the host took, and whether the
-// host runs. One that does not takes none, and one that does takes no more than it has room for until what it holds is
-// read. What it has not read is lost when it loses its power or is reset, and at a restore; no snapshot holds it.
-func (m *Core) Type(computer string, b []byte) (n int, running bool) {
+// Type types b to computer's host at its serial console, and says whether the host took it, and whether the host runs. One
+// that does not takes nothing, and one that does takes b whole, or nothing of it where it has no room for that until what it
+// holds is read. What it has not read is lost when it loses its power or is reset, and at a restore; no snapshot holds it.
+func (m *Core) Type(computer string, b []byte) (took, running bool) {
 	m.submit(func() {
 		m.drain(m.clk.Now())
-		if running = m.running(computer); !running {
-			return
+		running = m.running(computer)
+		if took = running && len(b) <= maxTyped-len(m.typed[computer]); took {
+			m.typed[computer] = append(m.typed[computer], b...)
 		}
-		n = min(len(b), maxTyped-len(m.typed[computer]))
-		m.typed[computer] = append(m.typed[computer], b[:n]...)
 	})
-	return n, running
+	return took, running
 }
 
 // Typed is computer's host reading what was typed to it, which it then holds no more; false when the machine has no such

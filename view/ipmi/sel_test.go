@@ -4,7 +4,9 @@ package ipmi_test
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -28,7 +30,6 @@ const (
 type logDesk struct {
 	info    sel.Info
 	records []sel.Record
-	changes uint64
 	clock   time.Time
 }
 
@@ -47,16 +48,23 @@ func (l logDesk) Entry(id uint16) (r sel.Record, next uint16, ok bool) {
 	return r, 0, false
 }
 
-func (d *desk) EventLog() (sel.Log, uint64) { return d.log, d.log.changes }
-func (d *desk) Clock() time.Time            { return d.log.clock }
+func (d *desk) EventLog() sel.Log { return d.log }
+func (d *desk) Clock() time.Time  { return d.log.clock }
 
 func (d *desk) AddRecord(r sel.Record) (uint16, error) { return 0x1234, d.ask("add %x", r) }
-func (d *desk) ClearLog(changes uint64) error          { return d.ask("clear %d", changes) }
-func (d *desk) SetClock(t time.Time) error             { return d.ask("clock %d", t.Unix()) }
+func (d *desk) DropRecord() error                      { return d.ask("drop") }
+func (d *desk) ClearLog() error                        { return d.ask("clear") }
+
+func (d *desk) SetClock(t time.Time) error {
+	if t.IsZero() {
+		return cmp.Or(d.err, ipmi.ErrField)
+	}
+	return d.ask("clock %d", t.Unix())
+}
 
 func logDeskOf() *desk {
 	d := deskOf()
-	d.log = logDesk{clock: time.Unix(0x01020304, 5), changes: 9, info: sel.Info{Entries: 0x102, Free: 3,
+	d.log = logDesk{clock: time.Unix(0x01020304, 5), info: sel.Info{Entries: 0x102,
 		Added: time.Unix(0x0a0b0c0d, 0), Erased: time.Unix(0x11223344, 0)},
 		records: []sel.Record{{5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, {7, 0, 0xc0}}}
 	return d
@@ -72,7 +80,7 @@ var logCases = []struct {
 	out     []byte
 	asked   string
 }{
-	{"the log", getLogInfo, nil, 0, []byte{0x51, 2, 1, 48, 0, 0x0d, 0x0c, 0x0b, 0x0a, 0x44, 0x33, 0x22, 0x11, 0x02}, ""},
+	{"the log", getLogInfo, nil, 0, []byte{0x51, 2, 1, 0xff, 0xff, 0x0d, 0x0c, 0x0b, 0x0a, 0x44, 0x33, 0x22, 0x11, 0x02}, ""},
 	{"the log, long", getLogInfo, []byte{0}, 0xc7, nil, ""},
 	{"a reservation", reserveLog, nil, 0, []byte{1, 0}, ""},
 	{"a reservation, long", reserveLog, []byte{0}, 0xc7, nil, ""},
@@ -81,17 +89,22 @@ var logCases = []struct {
 		[]byte{7, 0, 5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, ""},
 	{"the last record", getLogEntry, []byte{0, 0, 0xff, 0xff, 0, 3}, 0, []byte{0xff, 0xff, 7, 0, 0xc0}, ""},
 	{"a record by its id", getLogEntry, []byte{0, 0, 5, 1, 0, 2}, 0, []byte{7, 0, 5, 1}, ""},
-	{"more than a record has", getLogEntry, []byte{0, 0, 7, 0, 0, 0xfe}, 0,
+	{"all its bytes by their count", getLogEntry, []byte{0, 0, 7, 0, 0, 16}, 0,
 		append([]byte{0xff, 0xff, 7, 0, 0xc0}, make([]byte, 13)...), ""},
-	{"a record there is not", getLogEntry, []byte{0, 0, 6, 0, 0, 0xff}, 0xcb, nil, ""},
-	{"a record under no reservation that holds", getLogEntry, []byte{1, 0, 5, 1, 0, 0xff}, 0xc5, nil, ""},
-	{"a part without a reservation", getLogEntry, []byte{0, 0, 5, 1, 1, 1}, 0xc5, nil, ""},
+	{"a part without a reservation", getLogEntry, []byte{0, 0, 5, 1, 1, 1}, 0, []byte{7, 0, 1}, ""},
+	{"a part past its end", getLogEntry, []byte{0, 0, 5, 1, 15, 16}, 0, []byte{7, 0, 15}, ""},
+	{"a whole one from past its end", getLogEntry, []byte{0, 0, 5, 1, 16, 0xff}, 0,
+		[]byte{7, 0, 5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, ""},
+	{"a part from past its end", getLogEntry, []byte{0, 0, 5, 1, 16, 1}, 0xcc, nil, ""},
+	{"more than a record has", getLogEntry, []byte{0, 0, 5, 1, 0, 17}, 0xcc, nil, ""},
+	{"a record there is not, and more than it has", getLogEntry, []byte{0, 0, 6, 0, 16, 17}, 0xcb, nil, ""},
+	{"one under no reservation that holds", getLogEntry, []byte{1, 0, 6, 0, 0, 0xff}, 0xc5, nil, ""},
 	{"a record, short", getLogEntry, []byte{0, 0, 5, 1, 0}, 0xc7, nil, ""},
 	{"a record, long", getLogEntry, []byte{0, 0, 5, 1, 0, 1, 0}, 0xc7, nil, ""},
 
 	{"an event", addLogEntry, record(0x02), 0, []byte{0x34, 0x12}, "add eeee02aaaaaaaaaaaaaaaaaaaaaaaaaa"},
-	{"an OEM's", addLogEntry, record(0xff), 0, []byte{0x34, 0x12}, "add eeeeffaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-	{"one of no type", addLogEntry, record(0x03), 0x80, nil, ""},
+	{"an OEM's", addLogEntry, record(0xc0), 0, []byte{0xee, 0xee}, "drop"},
+	{"one of no type", addLogEntry, record(0x03), 0, []byte{0xee, 0xee}, "drop"},
 	{"an event, short", addLogEntry, record(0x02)[:15], 0xc7, nil, ""},
 	{"an event, long", addLogEntry, append(record(0x02), 0), 0xc7, nil, ""},
 
@@ -142,12 +155,9 @@ func TestLogCommands(t *testing.T) {
 func TestLogInfoLimits(t *testing.T) {
 	t.Parallel()
 	d := logDeskOf()
-	d.log.changes = 0
-	d.log.info = sel.Info{Entries: 1 << 16, Free: 4096, Overflow: true}
+	d.log.info = sel.Info{Entries: 1 << 16, Overflow: true}
 	r := tabled(t, d, view.Config{SEL: true})
 	s := r.login(r.console(1), as("root"))
-	_, err := s.Command(r.ctx, storage, getLogEntry, 0, 0, 5, 1, 1, 1)
-	wantErr(t, "a part of a log that never changed, under no reservation", err, code(0xc5))
 	m, err := s.Command(r.ctx, storage, getLogInfo)
 	want := append(append([]byte{0x51}, bytes.Repeat([]byte{0xff}, 12)...), 0x82)
 	if err != nil || !bytes.Equal(m.Data, want) {
@@ -155,7 +165,31 @@ func TestLogInfoLimits(t *testing.T) {
 	}
 }
 
-// A reservation holds for parts and for a clear until another is given, the log changes or every session ends.
+// A log that stores nothing a client adds, and one that gives whole records alone.
+func TestLogSettings(t *testing.T) {
+	t.Parallel()
+	d := logDeskOf()
+	r := tabled(t, d, view.Config{SEL: true, LogAddsDropped: true, LogReadsWhole: true, Codes: view.Codes{Field: 0xc9}})
+	s := r.raised(r.console(1), as("root"), ipmi.PrivilegeOperator)
+	for _, kind := range []byte{2, 0xc0} {
+		m, err := s.Command(r.ctx, storage, addLogEntry, record(kind)...)
+		if err != nil || !bytes.Equal(m.Data, []byte{0xff, 0xff}) || !slices.Equal(d.asked, []string{"drop"}) {
+			t.Errorf("an add of type %#x answers % x, %v, and asks the desk %q", kind, m.Data, err, d.asked)
+		}
+		d.asked = nil
+	}
+	m, err := s.Command(r.ctx, storage, getLogEntry, 0, 0, 7, 0, 0, 0xff)
+	if want := append([]byte{0xff, 0xff, 7, 0, 0xc0}, make([]byte, 13)...); err != nil || !bytes.Equal(m.Data, want) {
+		t.Errorf("a whole record is % x, %v, want % x", m.Data, err, want)
+	}
+	for _, part := range [][]byte{{0, 0, 7, 0, 1, 0xff}, {0, 0, 7, 0, 0, 16}, {1, 0, 6, 0, 0, 1}} {
+		_, err := s.Command(r.ctx, storage, getLogEntry, part...)
+		wantErr(t, fmt.Sprintf("a part, % x", part), err, code(0xca))
+	}
+}
+
+// A reservation holds for parts and for a clear until another is given, a client asks to add a record or clears the log, or
+// every session ends.
 func TestLogReservation(t *testing.T) {
 	t.Parallel()
 	d := logDeskOf()
@@ -174,7 +208,7 @@ func TestLogReservation(t *testing.T) {
 	}
 	uses := func(what string, want uint8, id []byte) {
 		t.Helper()
-		got := run(what+", a part", want, getLogEntry, id[0], id[1], 5, 1, 14, 0xff)
+		got := run(what+", a part", want, getLogEntry, id[0], id[1], 5, 1, 14, 2)
 		if want == 0 && !bytes.Equal(got, []byte{7, 0, 14, 15}) {
 			t.Errorf("%s, a part is % x", what, got)
 		}
@@ -185,25 +219,39 @@ func TestLogReservation(t *testing.T) {
 	}
 	first := run("a reservation", 0, reserveLog)
 	uses("held", 0, first)
-	run("the end of a record", 0xc9, getLogEntry, first[0], first[1], 5, 1, 16, 1)
 	sensors := run("one of the sensor records", 0, reserveRepository)
 	uses("held beside one of the sensor records", 0, first)
 	second := run("another reservation", 0, reserveLog)
 	run("a part of a sensor record under its own", 0, getRecord, sensors[0], sensors[1], 0, 0, 1, 4)
 	uses("the one before", 0xc5, first)
 	uses("the one after", 0, second)
+	d.err = ipmi.ErrState
+	run("a clear that is refused", 0xd5, clearLog, second[0], second[1], 'C', 'L', 'R', 0xaa)
+	d.asked, d.err = nil, nil
+	uses("a clear having been refused", 0, second)
 	if got := run("a clear", 0, clearLog, second[0], second[1], 'C', 'L', 'R', 0xaa); !bytes.Equal(got, []byte{1}) {
 		t.Errorf("a clear answers % x, want that it is done", got)
 	}
-	if got := fmt.Sprint(d.asked); got != "[clear 9]" {
-		t.Errorf("the desk is asked %s, want a clear of the log as it was reserved", got)
+	if got := fmt.Sprint(d.asked); got != "[clear]" {
+		t.Errorf("the desk is asked %s, want a clear", got)
 	}
-	d.log.changes++
-	uses("the log having changed", 0xc5, second)
+	uses("the log having been cleared", 0xc5, second)
+	for _, add := range []struct {
+		what string
+		kind byte
+		err  error
+		code uint8
+	}{{"stored", 2, nil, 0}, {"dropped", 3, nil, 0}, {"refused", 2, ipmi.ErrState, 0xd5}} {
+		held := run("one before an add", 0, reserveLog)
+		run("an add, short", 0xc7, addLogEntry, record(2)[:15]...)
+		uses("an add having been no request of one", 0, held)
+		d.err = add.err
+		run("an add that is "+add.what, add.code, addLogEntry, record(add.kind)...)
+		d.err = nil
+		uses("an add having been "+add.what, 0xc5, held)
+	}
 
 	third := run("a third", 0, reserveLog)
-	d.asked, d.err = nil, ipmi.ErrReservation
-	run("a clear as the log changes", 0xc5, clearLog, third[0], third[1], 'C', 'L', 'R', 0xaa)
 	ended++
 	s = r.raised(r.console(2), as("root"), ipmi.PrivilegeOperator)
 	uses("every session having ended", 0xc5, third)
@@ -219,28 +267,36 @@ func TestLogRefusals(t *testing.T) {
 	d := logDeskOf()
 	r := tabled(t, d, view.Config{SEL: true, Codes: view.Codes{Full: 0xd0, Length: 0xc8, Field: 0xc9}})
 	s := r.raised(r.console(1), as("root"), ipmi.PrivilegeOperator)
-	m, err := s.Command(r.ctx, storage, reserveLog)
-	wantErr(t, "a reservation", err, nil)
 	for _, c := range []struct {
 		err  error
 		code uint8
 	}{{ipmi.ErrFull, 0xd0}, {ipmi.ErrState, 0xd5}, {ipmi.ErrBusy, 0xc0}} {
 		d.err = c.err
-		for command, data := range map[uint8][]byte{addLogEntry: record(2), setLogTime: {0, 0, 0, 0},
-			clearLog: append(bytes.Clone(m.Data), 'C', 'L', 'R', 0xaa)} {
-			m, err := s.Command(r.ctx, storage, command, data...)
-			wantErr(t, fmt.Sprintf("%02x refused with %v", command, c.err), err, code(c.code))
+		m, err := s.Command(r.ctx, storage, reserveLog)
+		wantErr(t, "a reservation", err, nil)
+		for _, request := range []struct {
+			what    string
+			command uint8
+			data    []byte
+		}{
+			{"a clear", clearLog, append(bytes.Clone(m.Data), 'C', 'L', 'R', 0xaa)}, // before an add, which ends the reservation
+			{"an event", addLogEntry, record(2)}, {"another record", addLogEntry, record(3)},
+			{"a time", setLogTime, []byte{0, 0, 0, 0}}, {"no time", setLogTime, []byte{0xff, 0xff, 0xff, 0xff}},
+		} {
+			m, err := s.Command(r.ctx, storage, request.command, request.data...)
+			wantErr(t, fmt.Sprintf("%s refused with %v", request.what, c.err), err, code(c.code))
 			if len(m.Data) != 0 {
-				t.Errorf("%02x refused with %v tells % x", command, c.err, m.Data)
+				t.Errorf("%s refused with %v tells % x", request.what, c.err, m.Data)
 			}
 		}
 	}
+	d.err = nil
 	for command, want := range map[uint8]uint8{getLogInfo: 0xc8, reserveLog: 0xc8, getLogEntry: 0xc8, addLogEntry: 0xc8,
 		clearLog: 0xc8, getLogTime: 0xc8, setLogTime: 0xc8} {
 		_, err := s.Command(r.ctx, storage, command, 0)
 		wantErr(t, fmt.Sprintf("%02x, of one byte", command), err, code(want))
 	}
-	_, err = s.Command(r.ctx, storage, setLogTime, 0xff, 0xff, 0xff, 0xff)
+	_, err := s.Command(r.ctx, storage, setLogTime, 0xff, 0xff, 0xff, 0xff)
 	wantErr(t, "no time", err, code(0xc9))
 	_, err = s.Command(r.ctx, storage, clearLog, 0, 0, 'C', 'L', 'R', 7)
 	wantErr(t, "a clear of another kind", err, code(0xc9))
@@ -311,7 +367,10 @@ func FuzzLogCommands(f *testing.F) {
 			return
 		}
 		if command == getLogEntry {
-			want = 2 + min(int(data[5]), 16-int(data[4]))
+			want = 2 + 16
+			if data[5] != 0xff {
+				want = 2 + min(int(data[5]), 16-int(data[4]))
+			}
 		}
 		if len(m.Data) != want {
 			t.Fatalf("answered % x, want %d bytes", m.Data, want)
@@ -319,12 +378,14 @@ func FuzzLogCommands(f *testing.F) {
 		asked := "[]"
 		switch command {
 		case addLogEntry:
-			asked = fmt.Sprintf("[add %x]", data)
+			if asked = "[drop]"; data[2] == 2 {
+				asked = fmt.Sprintf("[add %x]", data)
+			}
 		case setLogTime:
 			asked = fmt.Sprintf("[clock %d]", uint32(data[0])|uint32(data[1])<<8|uint32(data[2])<<16|uint32(data[3])<<24)
 		case clearLog:
 			if data[5] == 0xaa {
-				asked = "[clear 9]"
+				asked = "[clear]"
 			}
 		}
 		if got := fmt.Sprint(d.asked); got != asked {

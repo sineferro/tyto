@@ -591,7 +591,8 @@ func (mo *model) built(err error) error {
 		return mo.oemRefused(c)
 	}
 	if slices.ContainsFunc([]error{controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace,
-		controller.ErrIdentifyValue, controller.ErrBootStore, controller.ErrClockPlace}, func(refusal error) bool {
+		controller.ErrIdentifyValue, controller.ErrBootStore, controller.ErrClockPlace,
+		controller.ErrNTPPlace}, func(refusal error) bool {
 		return errors.Is(err, refusal)
 	}) {
 		return modelRefused(stepIPMI, err)
@@ -1265,8 +1266,6 @@ func (d *door) next(due <-chan time.Time, on wakes) (net.Conn, error) {
 	case <-on[3]:
 		return nil, errDue
 	case <-on[4]:
-		return nil, errDue
-	case <-on[5]:
 		return nil, errDue
 	case <-d.shut:
 		return nil, net.ErrClosed

@@ -37,7 +37,7 @@ func frozenTable(t liveTable, sel bool, shows console) *tableCopy {
 		oem: t.OEMAnswers()}
 	c.active, c.kept = t.Channel()
 	if sel {
-		c.log, _ = t.EventLog()
+		c.log = t.EventLog()
 		c.clock = t.Clock()
 	}
 	return c
@@ -75,10 +75,7 @@ func (t staleTable) Device(id uint8) []byte         { return t.copied.devices[id
 func (t staleTable) LANParameters() proto.LANParameters {
 	return t.copied.lan
 }
-func (t staleTable) EventLog() (sel.Log, uint64) {
-	_, changes := t.Table.EventLog()
-	return t.copied.log, changes
-}
+func (t staleTable) EventLog() sel.Log        { return t.copied.log }
 func (t staleTable) OEMAnswer(row int) []byte { return t.copied.oem[row] }
 func (t staleTable) Clock() time.Time         { return t.copied.clock }
 func (t staleTable) SOL() proto.SOLSettings   { return t.copied.serial }

@@ -88,4 +88,7 @@ defaults:
     version: {value: '(?P<major>[0-9]+)\.(?P<minor>[0-9]+)', from: provisional}
     bootFlagsExpire: {value: true, from: provisional}
     invalidSensor: {value: {unavailable: true, scanning: true}, from: provisional}
+    selAddsDropped: {value: false, from: provisional}
+    selReadsWhole: {value: false, from: provisional}
+    solNotices: {value: false, from: provisional}
     fruRead: {value: 246, from: provisional}

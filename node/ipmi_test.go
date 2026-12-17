@@ -16,6 +16,7 @@ import (
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 	"github.com/sineferro/tyto/view/ipmi"
 )
@@ -48,7 +49,8 @@ func settled(t *testing.T, cfg ipmi.Config) string {
 	return fmt.Sprintf("%+v", s)
 }
 
-// The counted machine's family and set state every key, each apart from its default and from the others of its kind. The
+// The counted machine's family and set state every key but those that leave its log of little use, which are stated here, each
+// apart from its default and from the others of its kind. The
 // surface machine's state none, so that the baseline's defaults are in effect, which must be the engine's own.
 func TestIPMIConfig(t *testing.T) {
 	t.Parallel()
@@ -78,9 +80,10 @@ func TestIPMIConfig(t *testing.T) {
 			{OEMMatch: proto.OEMMatch{NetFn: 0x32, Command: 0x11, Length: 1, Data: []byte{0}}, Level: proto.PrivilegeUser},
 			{OEMMatch: proto.OEMMatch{NetFn: 0x32, Command: 0x11, Length: 17, Data: []byte{1}},
 				Level: proto.PrivilegeOperator, Runs: true}},
+		LogAddsDropped: true, LogReadsWhole: true, SOLNotices: true,
 	}
-	of := func(name string) ipmi.Config {
-		r := levelRig(t, name)
+	of := func(name string, changes ...machines.Change) ipmi.Config {
+		r := levelRig(t, name, changes...)
 		res, err := r.resolved(t)
 		if err != nil {
 			t.Fatal(err)
@@ -93,7 +96,9 @@ func TestIPMIConfig(t *testing.T) {
 		p.Device.V = claimed(p.Device.V, set.IPMI)
 		return ipmiConfig(p, *set.IPMI)
 	}
-	counted := of("counted")
+	counted := of("counted", machines.Replace(countedFamily, "    solNotices:",
+		"    selAddsDropped: {value: true, from: manual}\n"+
+			"    selReadsWhole: {value: true, from: manual}\n    solNotices:"))
 	if !reflect.DeepEqual(counted, whole) {
 		t.Errorf("counted: %+v, want %+v", counted, whole)
 	}
@@ -186,7 +191,7 @@ func TestIPMIInValidity(t *testing.T) {
 			}
 		}
 	}
-	if got := rows("stored"); len(got) != 0 {
+	if got := rows("levels"); len(got) != 0 {
 		t.Errorf("a controller that serves none lists %q", got)
 	}
 }

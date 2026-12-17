@@ -267,14 +267,49 @@ func TestPayloadActive(t *testing.T) {
 	}
 	_, err = s.Activate(r.ctx)
 	wantErr(t, "a second activation of one session", err, code(0x80))
-	oper := r.raised(r.console(3), as("oper"), operator)
-	_, err = oper.Command(r.ctx, app, deactivatePayload, 1, 1, 0, 0, 0, 0)
-	wantErr(t, "a deactivation by an operator's session", err, code(0xd4))
 	r.desk.sol.Enabled = false // which is of the next activation alone
 	r.host.writes("0123456789")
 	r.streamed(p, "its output", 0, chars(1, "0123456789"))
 	if err := p.Deactivate(r.ctx); err != nil {
 		t.Error(err)
+	}
+}
+
+// A payload is its own session's to end, that of one of the same user, and an administrator's, whatever level activates it. Where
+// none is active that is told whoever asks.
+func TestDeactivateAnothers(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		holder, login string
+		level         ipmi.Privilege
+		code          uint8
+	}{
+		{"root", "root", user, 0}, {"root", "oper", operator, 0xd4}, {"oper", "root", administrator, 0},
+		{"oper", "root", operator, 0xd4}, {"root", "oper", ipmi.PrivilegeOEM, 0xd4}, {"", "viewer", user, 0x80},
+	} {
+		t.Run(fmt.Sprintf("%q by %s at %d", c.holder, c.login, c.level), func(t *testing.T) {
+			t.Parallel()
+			r := serialOf(t, view.Config{Limit: ipmi.PrivilegeOEM})
+			r.desk.active.Limit = ipmi.PrivilegeOEM
+			if c.holder != "" {
+				r.desk.sol.Level = operator
+				if _, err := r.raised(r.console(2), as(c.holder), operator).Activate(r.ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.desk.sol.Level = administrator
+			l := as(c.login)
+			if c.level == ipmi.PrivilegeOEM {
+				r.users.limit(c.login, c.level)
+				l.Role = 0x15
+			}
+			_, err := r.raised(r.console(1), l, c.level).Command(r.ctx, app, deactivatePayload, 1, 1, 0, 0, 0, 0)
+			var want error
+			if c.code != 0 {
+				want = code(c.code)
+			}
+			wantErr(t, "Deactivate Payload", err, want)
+		})
 	}
 }
 

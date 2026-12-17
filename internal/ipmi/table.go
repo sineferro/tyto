@@ -69,5 +69,4 @@ var (
 	ErrPasswordSize = errors.New("ipmi: not the size that the password was set with")
 	ErrInProgress   = errors.New("ipmi: parameters are being set already")
 	ErrFull         = errors.New("ipmi: the event log is full")
-	ErrReservation  = errors.New("ipmi: the reservation was cancelled")
 )

@@ -26,7 +26,7 @@ const (
 	needsEncryption = 0x84
 )
 
-// solCommands are the commands that Config.SOL serves. The level to activate and to deactivate is a parameter.
+// solCommands are the commands that Config.SOL serves. The level to activate is a parameter.
 var solCommands = map[Command]entry{
 	{netFnApp, 0x48}:            {ipmi.PrivilegeUser, (*call).activatePayload},
 	{netFnApp, 0x49}:            {ipmi.PrivilegeUser, (*call).deactivatePayload},
@@ -94,7 +94,7 @@ func (c *call) activatePayload(s *session, data []byte) (uint8, []byte) {
 	return 0, binary.LittleEndian.AppendUint16(out, noVLAN)
 }
 
-// deactivatePayload is Deactivate Payload. That of another session is an administrator's to ask for.
+// deactivatePayload is Deactivate Payload. That of another session is for one of the same user or an administrator to ask for.
 func (c *call) deactivatePayload(s *session, data []byte) (uint8, []byte) {
 	codes := &c.e.cfg.codes
 	switch {
@@ -103,16 +103,12 @@ func (c *call) deactivatePayload(s *session, data []byte) (uint8, []byte) {
 	case !theInstance(data):
 		return codes.Field, nil
 	}
-	var how ipmi.SOLSettings
-	if code := c.ask(s, func(t Table) error { how = t.SOL(); return nil }); code != 0 {
-		return code, nil
-	}
 	p := c.e.active()
 	switch {
-	case s.level < how.Level, p != nil && p.s != s && s.level < ipmi.PrivilegeAdministrator:
-		return codes.Privilege, nil
 	case p == nil:
 		return payloadInactive, nil
+	case p.s.user != s.user && s.level != ipmi.PrivilegeAdministrator:
+		return codes.Privilege, nil
 	}
 	c.deactivate()
 	return 0, nil

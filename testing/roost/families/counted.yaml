@@ -57,6 +57,7 @@ defaults:
         product: 0x0d0e, auxiliary: [1, 2, 3, 4]}
       from: manual
     invalidSensor: {value: {raw: 0x7f, unavailable: true}, from: manual}
+    solNotices: {value: true, from: manual}
     fruRead: {value: 24, from: manual}
     version: {value: 'v(?P<major>[0-9]+)-(?P<minor>[0-9]+)', from: manual}
     warmReset: {value: controller-reset, from: manual}

@@ -48,6 +48,13 @@ type IPMI struct {
 	UnservedBootOptions Value[[]BootOption] `yaml:"unservedBootOptions,omitempty" sourced:"boot options not served,optional"`
 	// InvalidSensor is the answer of a sensor whose reading the controller cannot obtain.
 	InvalidSensor Value[IPMIInvalidSensor] `yaml:"invalidSensor,omitempty" sourced:"invalid sensor"`
+	// SELAddsDropped has Add SEL Entry store nothing, and answer with the id FFFFh.
+	SELAddsDropped Value[bool] `yaml:"selAddsDropped,omitempty" sourced:"event log adds dropped"`
+	// SELReadsWhole has Get SEL Entry give whole records alone, and refuse a read of a part.
+	SELReadsWhole Value[bool] `yaml:"selReadsWhole,omitempty" sourced:"event log read whole"`
+	// SOLNotices has serial over LAN tell its console when the host goes off or on and when another ends it, and refuse what is
+	// typed while the host is off.
+	SOLNotices Value[bool] `yaml:"solNotices,omitempty" sourced:"serial over LAN notices"`
 	// FRURead is the most bytes that a read of a FRU inventory device gives, whatever it asks for.
 	FRURead Value[int] `yaml:"fruRead,omitempty" sourced:"most bytes per FRU read"`
 	// OEM are the rows of the OEM and group-extension commands, of which tyto has none of its own. The first that takes a request

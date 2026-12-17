@@ -13,15 +13,20 @@ import (
 
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/ipmi/sel"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
 )
 
-// SEL is the log that is the system event log of IPMI, by its model's name, and the place that shows the controller's clock,
-// none for none.
+// SEL is the log that is the system event log of IPMI, by its model's name, the place that shows the controller's clock, and the
+// place that says whether NTP is on, each none for none.
 type SEL struct {
 	Log     string
 	ClockAt Place
+	NTPAt   Place
 }
+
+// ErrNTPPlace is a place said to show whether NTP is on that is no setting, or that the capture holds no boolean at.
+var ErrNTPPlace = errors.New("controller: /ipmi/sel/ntpAt is no boolean of the capture's that nothing but a setting changes")
 
 // ErrClockPlace is a place said to show the controller's clock that the machine, a capability or an account writes, or that the
 // capture holds no date and time at.
@@ -74,6 +79,14 @@ func (s *Sim) newSEL(c SEL) error {
 	}
 	g.sel = l
 	g.reset()
+	if c.NTPAt != (Place{}) {
+		res, _ := s.src.Captured(c.NTPAt.Path)
+		if v := string(holds(res.Body, []Property{{Pointer: c.NTPAt.Pointer}})[0].value); v != "true" && v != "false" ||
+			!s.unbound(c.NTPAt) {
+			return ErrNTPPlace
+		}
+		s.ntpAt = c.NTPAt
+	}
 	if c.ClockAt == (Place{}) {
 		return nil
 	}
@@ -123,11 +136,6 @@ const oemSensor = "OEM"
 
 // record has e tell of r, where DMTF has the members for it.
 func (e *logEntry) record(r sel.Record) {
-	if r.OEM() {
-		e.MessageID = fmt.Sprintf("0x%x", r.Own())
-		e.OemRecordFormat = fmt.Sprintf("IPMI SEL record type 0x%02X", r[2])
-		return
-	}
 	v := r.Event()
 	e.MessageID, e.EntryCode = fmt.Sprintf("0x%x", r[12:]), v.EntryCode()
 	if _, named := sel.SensorTypeName(v.SensorType); !named {
@@ -144,11 +152,7 @@ func (g *grown) modelOf(a Appended) platform.LogEntry {
 	if a.Record == nil {
 		return g.Model.Entries[a.Entry]
 	}
-	r := *a.Record
-	if r.OEM() {
-		return platform.LogEntry{EntryType: "Oem", Severity: "OK", Message: "OEM record", MessageID: entryCreated}
-	}
-	v := r.Event()
+	v := a.Record.Event()
 	kind, named := sel.SensorTypeName(v.SensorType)
 	if !named {
 		kind = fmt.Sprintf("0x%02x", v.SensorType)
@@ -187,12 +191,10 @@ func (l *recorded) newest(kept int) time.Time {
 // selNow is a grown log as it was at one instant, as IPMI reads it. An entry that no record could hold is none of its.
 type selNow struct{ grown }
 
-// Info is what Get SEL Info tells. An entry without a record takes room as any other.
+// Info is what Get SEL Info tells.
 func (l *selNow) Info() sel.Info {
-	n := l.kept + len(l.added)
-	out := sel.Info{Free: max(l.Model.Capacity-n, 0), Added: l.history.Added, Erased: l.history.Erased,
-		Overflow: l.history.Overflow}
-	for i := range n {
+	out := sel.Info{Added: l.history.Added, Erased: l.history.Erased, Overflow: l.history.Overflow}
+	for i := range l.kept + len(l.added) {
 		if _, ok := l.at(i); ok {
 			out.Entries++
 		}
@@ -289,19 +291,17 @@ func (b *logbook) sel() *grown {
 	return b.logs[i]
 }
 
-// EventLog is the system event log as the controller has it now, and how often it has changed, whoever changed it. The controller
-// has one.
-func (i IPMITable) EventLog() (sel.Log, uint64) {
+// EventLog is the system event log as the controller has it now. The controller has one.
+func (i IPMITable) EventLog() sel.Log {
 	b := i.s.book
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sync()
-	now := &selNow{*b.sel()} // what was added is appended to and cut, never changed in place
-	return now, now.changes
+	return &selNow{*b.sel()} // what was added is appended to and cut, never changed in place
 }
 
-// AddRecord appends a record to the system event log, which Redfish then shows, and gives its id. It is refused with
-// ipmi.ErrFull where the log is full and stops.
+// AddRecord appends the record of an event to the system event log, which Redfish then shows, and gives its id. It is refused
+// with ipmi.ErrFull where the log is full and stops.
 func (i IPMITable) AddRecord(r sel.Record) (id uint16, err error) {
 	err = i.logWrite(func(b *logbook) error {
 		g := b.sel()
@@ -314,25 +314,27 @@ func (i IPMITable) AddRecord(r sel.Record) (id uint16, err error) {
 	return id, err
 }
 
-// ClearLog clears the system event log as Redfish's ClearLog does, where it has changed as often as given and no more, and is
-// refused with ipmi.ErrReservation elsewhere.
-func (i IPMITable) ClearLog(changes uint64) error {
-	return i.logWrite(func(b *logbook) error {
-		g := b.sel()
-		if g.changes != changes {
-			return ipmi.ErrReservation
-		}
-		b.cleared(g)
-		return nil
-	})
+// DropRecord takes a record that the log does not keep: it passes the gates of AddRecord, and changes nothing.
+func (i IPMITable) DropRecord() error { return i.logTurn(func() error { return nil }) }
+
+// ClearLog clears the system event log as Redfish's ClearLog does.
+func (i IPMITable) ClearLog() error {
+	return i.logWrite(func(b *logbook) error { b.cleared(b.sel()); return nil })
 }
 
-// logWrite runs f with the logs held, as they are now, in the turn of a write that an update's lock lets by.
-func (i IPMITable) logWrite(f func(b *logbook) error) error {
+// logTurn runs f in the turn of a write that an update's lock lets by.
+func (i IPMITable) logTurn(f func() error) error {
 	return i.write(func() error {
 		if _, refused := i.s.lockedOut(false, i.s.clk.Now()); refused {
 			return ipmi.ErrBusy
 		}
+		return f()
+	})
+}
+
+// logWrite is logTurn with the logs held, as they are now.
+func (i IPMITable) logWrite(f func(b *logbook) error) error {
+	return i.logTurn(func() error {
 		b := i.s.book
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -344,9 +346,34 @@ func (i IPMITable) logWrite(f func(b *logbook) error) error {
 // Clock is the time on the controller's clock.
 func (i IPMITable) Clock() time.Time { return i.s.clk.Now().Add(i.s.book.clockAhead()) }
 
-// SetClock sets the controller's clock, which Redfish shows and the logs are dated on. What is dated already stays so.
+// SetClock sets the controller's clock, which Redfish shows and the logs are dated on. What is dated already stays so. It is
+// refused with ipmi.ErrState while NTP is on, and then with ipmi.ErrField where t is zero, for no time.
 func (i IPMITable) SetClock(t time.Time) error {
-	return i.logWrite(func(b *logbook) error { b.setClock(t); return nil })
+	return i.logTurn(func() error {
+		if i.s.ntpOn(i.s.storeNow(), i.s.m.View()) { // before the logs are held, as the body it reads may show the clock
+			return ipmi.ErrState
+		}
+		if t.IsZero() {
+			return ipmi.ErrField
+		}
+		i.s.book.setClock(t)
+		return nil
+	})
+}
+
+// ntpOn says whether NTP is on as of snap with what store holds, as the controller has it whatever Redfish's view of that is
+// pinned to, and as captured where a PATCH has taken the member away. Where no place says so it is off. While it is on the
+// controller's clock is the node's, and no client sets it.
+func (s *Sim) ntpOn(store []Kept, snap machine.Instant) bool {
+	if s.ntpAt == (Place{}) {
+		return false
+	}
+	v, shown := s.valueWith(s.ntpAt, heldAt(store, s.ntpAt.Path), snap)
+	if !shown {
+		captured, _ := s.capturedAt([]Place{s.ntpAt}) // which newSEL saw there
+		v = captured[0]
+	}
+	return string(v) == "true"
 }
 
 // clockAhead is how far the controller's clock is ahead of the node's.
@@ -359,8 +386,21 @@ func (b *logbook) clockAhead() time.Duration {
 	return b.ahead
 }
 
-// setClock has the clock say t now. It requires b.mu held, and that the logs have taken what came before.
-func (b *logbook) setClock(t time.Time) { b.ahead = t.Sub(b.clk.Now()) }
+// setClock has the clock say t now, once the logs have taken what came before.
+func (b *logbook) setClock(t time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sync()
+	b.ahead = t.Sub(b.clk.Now())
+}
+
+// synchronise has the clock be the node's, once the logs have taken what came before.
+func (b *logbook) synchronise() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sync()
+	b.ahead = 0
+}
 
 // shownClock is the place that shows the controller's clock, none for none, and what the capture holds there.
 type shownClock struct {
@@ -403,11 +443,7 @@ func (s *Sim) setsClock(ks []Kept) []Kept {
 		return ks
 	}
 	t, _ := instantOf(ks[i].Value)
-	b := s.book
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.sync()
-	b.setClock(t)
+	s.book.setClock(t)
 	return slices.Concat(ks[:i], ks[i+1:])
 }
 

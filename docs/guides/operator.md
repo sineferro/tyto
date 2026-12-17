@@ -482,8 +482,8 @@ went stale. The channel is open or shut to messages, and limits its sessions, as
 Password and whether a session still stands are judged by the accounts as they are, as over a stale Redfish service. A
 write or a control over IPMI reaches the controller as a live one does, so Redfish shows it at once, while IPMI shows the
 old value until the state ends. Serial over LAN shows the output that the host had written by then, and goes on with the
-rest once the state ends; what is typed reaches the host as it is, at once, while the answer gives the host as it was: off
-or running as the surface went stale. A console activated meanwhile shows nothing until the state ends, and then all that
+rest once the state ends; what is typed reaches the host as it is, at once. Where the family has `solNotices`, what the console
+is told of the host's power is as the surface went stale. A console activated meanwhile shows nothing until the state ends, and then all that
 the host wrote since the surface went stale. A lowered channel limit is no exception: it holds no session and no login
 until then, and all of them from then on. Sessions stay open as the surface goes stale and as it catches up. `status`
 lists no `desync` row for it.
@@ -768,34 +768,64 @@ states an `event`; one without is in Redfish alone. A clear over either empties 
 
 | Command | Level | What it does |
 |---|---|---|
-| Get SEL Info | user | the number of records, the free space of the log's capacity at 16 bytes an entry, when a record was last added and the log last cleared, and whether it has dropped an event since, as it was full and stops |
-| Reserve SEL | user | a reservation, which ends the one before it. A change of the log ends it too, whoever made it, and so does a restart of the controller |
-| Get SEL Entry | user | a record or a part of it, and the id of the next. A part that does not start at the first byte needs the reservation that holds, and any other that is given must hold; C5h else. An empty log and an id that there is not have CBh |
-| Add SEL Entry | operator | appends a record under an id and a time of the log's own; one of type E0h to FFh has no time and keeps its bytes. A type other than 02h and C0h to FFh has the code 80h, and a log that is full and stops the family's code for `full` |
-| Clear SEL | operator | clears the log at once, with the reservation that holds. Its status, which needs that too, is always that of a clear that is done |
+| Get SEL Info | user | the number of records, a free space of `FFFFh`, which is that much or more however full the log is, when a record was last added and the log last cleared, and whether it has dropped an event since, as it was full and stops |
+| Reserve SEL | user | a reservation, which ends the one before it. See below for what else ends it |
+| Get SEL Entry | user | a record or a part of it, and the id of the next. A count of FFh gives the whole record, whatever the offset; with any other an offset of 16 or more, or a count over 16, has the code for `field`. No part needs a reservation, and one that is given must hold; C5h else. An empty log and an id that there is not have CBh |
+| Add SEL Entry | operator | appends a record of type 02h under an id and a time of the log's own, not those of the request. One of any other type is dropped, and answered as if it were stored, with the id that it came with. A log that is full and stops has the family's code for `full` |
+| Clear SEL | operator | clears the log at once, of all that is in it by then, with the reservation that holds. Its status, which needs that too, is always that of a clear that is done |
 | Get SEL Time | user | the controller's clock, in seconds of UTC |
-| Set SEL Time | operator | sets that clock; FFFFFFFFh, which says no time, is refused |
+| Set SEL Time | operator | sets that clock. While NTP is on every time is refused with the code for `state`, and else FFFFFFFFh, which says no time, with that for `field` |
+
+A family may have an add that stores nothing and reads of whole records alone, by `selAddsDropped` and `selReadsWhole` of its
+[`ipmi`](../reference/roost.md#ipmi).
+
+One reservation holds at a time, whichever session has it, and only commands of IPMI end it: an Add SEL Entry of a whole
+record, also one that is dropped or refused, a Clear SEL that clears, and the next Reserve SEL. What a machine event, an act
+or a ClearLog over Redfish does to the log leaves it, so a clear takes entries that came after the reservation too. It goes
+with the IPMI sessions as they all end: at a reset or a crash of the controller, a loss of AC, a factory default, a restore, a
+move to another level, a restart or a crash of the IPMI service, and as IPMI over LAN is turned off. A reservation holds no
+record in the log: the parts of one read under it are of one record for as long as the log has that, and CBh says that it is
+gone. Read them by the record's own id, as 0000h and FFFFh name whichever is the first and the last by then.
 
 Get SEL Allocation Info, Partial Add SEL Entry, Delete SEL Entry and the two commands of the UTC offset are not served.
 
 A clear passes what a ClearLog over Redfish does. Lockdown refuses it, an add and a set of the clock with the family's code
-for `state`, and an update that locks the controller's writes with its code for `busy`. What the log's model states for
-`log-cleared` it appends after a clear over either surface.
+for `state`, and an update that locks the controller's writes with its code for `busy`. An add that stores nothing is refused
+alike, but needs no room in the log. What the log's model states for `log-cleared` it appends after a clear over either
+surface.
 
 A record's id is that of its entry in Redfish, up to FFFEh; the entry after that has 1 again. An entry that no record could
 hold takes room in the log, and IPMI passes over it, also in the time that a record was last added. IPMI gives the records
 in the order of their ids, also where the capture lists the newest first; Redfish lists the entries so once the log has
-changed. A record that a client added shows in Redfish with the severity `OK`: one of type 02h as a `SEL` entry by its
-sensor and event, and any other as an `Oem` entry that gives its type and its own bytes in `MessageId`. The event sent to
-subscribers for either names the message `ResourceEvent.1.0.ResourceCreated`.
+changed. A record that a client added shows in Redfish as a `SEL` entry of the severity `OK`, by its sensor and event. The
+event sent to subscribers for it names the message `ResourceEvent.1.0.ResourceCreated`.
 
 The controller's clock starts as the node's. Redfish shows it at the place that the set's `clockAt` names, in the captured
 time zone, and a PATCH of that place, where the set keeps it by `stored-settings`, sets it as Set SEL Time does. A value
 there that is no date and time from 1970 to 2106 is refused as one of the wrong form. The resource's `ETag` leaves the clock
 out: it holds as time goes by and when the clock is set, over either surface, and any other change moves it. How far it is
 from the node's clock is kept over a restart, a factory default, a loss of AC, a crash, a snapshot and a move to a level
-that serves the log. A `DateTime` that a client had stored at a level where the clock is not shown is dropped by a move to
+that serves the log, but where NTP is then on. A `DateTime` that a client had stored at a level where the clock is not shown is dropped by a move to
 one where it is, and by a restore there.
+
+While the controller's NTP is on, its clock is the node's, as a synchronised one shows the true time, and no client sets it.
+Set SEL Time has the code for `state`, and a PATCH of the place that `clockAt` names is refused whole with status 400 and
+the message `PropertyValueConflict`, which names the clock and the NTP property. The set's `ntpAt` names the place that says whether NTP is on, as `NTP/ProtocolEnabled` of the manager's
+`ManagerNetworkProtocol`; where the set names none, NTP is off. So against a capture whose NTP is on,
+`ipmitool sel time set` fails until a client turns NTP off by a PATCH there:
+
+```
+curl -sk -u admin:example-password-1 -X PATCH -H 'Content-Type: application/json' \
+  -d '{"NTP": {"ProtocolEnabled": false}}' $R/redfish/v1/Managers/1/NetworkProtocol
+```
+
+A PATCH of `{"NTP": {}}` takes the member away: NTP is then on or off as the capture has it. A later PATCH of the member is
+answered as done and changes nothing, until a factory default.
+
+Wherever NTP comes to be on, how far a client had set the clock from the node's is gone: as a client turns it on, over a
+factory default or a restore that has it on, and at a move to a level that does. What the logs have dated stays so, and later
+entries are dated by the node's clock. Turning it off moves nothing: the clock goes on from there until a client sets it. NTP
+servers that do not answer are not modelled. A pin of the place is of Redfish's view alone, and changes neither.
 
 Only these follow the controller's clock: Get SEL Time, the place that `clockAt` names, the dates of the entries that the
 controller's logs append, and the events that tell of them. What a log holds already keeps its date. Everything else stays
@@ -818,7 +848,7 @@ curl -s -H "$AUTH" -d '{"computer": "host"}' $O/machine/console
 | Command | Level | What it does |
 |---|---|---|
 | Activate Payload | the one set, `user` by default | gives the session the console, at the port of IPMI over LAN. 80h while it is active, in the same session too; 81h where it, the user's access to it or the channel is disabled; 84h where the request does without the encryption that the session has |
-| Deactivate Payload | the same | ends it. That of another session needs an administrator |
+| Deactivate Payload | user | ends it, with 80h where none is active. That of another session takes a login of the same user, or the level of an administrator |
 | Get Payload Activation Status, Get Payload Instance Info | user | whether it is active, and in which session |
 | Get Channel Payload Support, Get Channel Payload Version | user | what the channel carries |
 | Get User Payload Access | operator | whether a user may activate it, as each may by default |
@@ -834,24 +864,32 @@ as `solCharactersLost`.
 
 That count leaves out what no console was owed: what the host wrote while none was active, what a console flushed, and what
 was unsent or not acknowledged as the console ended. Characters that a console took of a packet that was given up later are
-in it, since the packet goes and is lost as a whole. Nor does it tell of what was typed and not taken, which the answer
-does.
+in it, since the packet goes and is lost as a whole. Nor does it tell of what was typed. The answer does where the host did
+not take it, but not where the host does not run: that is acknowledged, and lost without a word.
 
 A retry interval of 0 has a packet's copies sent back to back, as IPMI says: with the 7 retries of the default, 8 copies
 at once. The packet is lost where no acknowledgement comes within 10 ms of the last. A client far away needs an interval.
 
-What is typed is taken as far as the host has room, and the answer says how much that was, with a NACK where it was not all.
-Nothing is taken while the host does not run, as it is off or a reset holds it, and the answer says so. A packet that comes
-again is answered as before and typed once. A break, and each other signal of the serial port, is acknowledged and does
-nothing: the host here has no port that would see one.
+A packet that is typed is taken whole, or not at all where the host has no room for all of it until it reads: the answer is
+then a NACK of no characters, and the same packet may come again. What is typed while the host does not run, as it is off or a
+reset holds it, is acknowledged whole and lost. A packet that was acknowledged and comes again is answered as before, and
+is typed once; one that was refused is judged again, as the host may have room by then. A break, and each other signal of the
+serial port, is acknowledged and does nothing: the host here has no port that would see one.
 
 | What happens | The console |
 |---|---|
-| the host stops running or runs again, at a power-off, a power-on or a reset that takes time | stays, is told of each, and shows what the host writes next |
-| another session deactivates it, closes its session or turns the channel's messages off, or a reset of the computer puts such a setting in force | ends, and is told |
-| its own session does that | ends with the answer to the command, and nothing else tells of it: a client may take the first packet that comes for the answer |
+| the host stops running or runs again, at a power-off, a power-on or a reset that takes time | stays, is told nothing, and shows what the host writes next |
+| another session deactivates it or closes its session | ends without a word |
+| its own session does that | ends with the answer to the command |
+| the channel takes no messages any more | stays, as its session does: the setting is for the logins and the activations after it |
 | its session times out, its account goes, the controller resets or is restored, the IPMI service restarts or crashes, IPMI over LAN is turned off | ends without a word |
 | the IPMI service is stuck | is sent nothing, and takes nothing typed |
+
+A family with [`solNotices`](../reference/roost.md#ipmi) tells the console more. A packet with the NACK and the
+"character transfer unavailable" bits says that the host stopped running, and one with the NACK bit alone that it runs again.
+What is typed between is refused with both bits. A command of another session's that ends it sends one with the NACK and the
+"SOL deactivating" bits. Nothing is sent where its own command ends it, since a client may take the first packet that comes for
+the answer.
 
 What a client sends keeps its session open, an acknowledgement too. Output that nobody acknowledges does not, so a client that
 vanished loses the session at its timeout. A packet is no request: `ipmi-requests` lists none and no fault meets one, while
