@@ -181,6 +181,8 @@ type Sessions struct {
 	Chassis Chassis
 	// Sensors are the sensors of IPMI that have a reading, each of an id of its own.
 	Sensors []Sensor
+	// Devices are the FRU inventory devices of IPMI, each of an id of its own.
+	Devices []Device
 }
 
 // LogEntry is one request as the controller took it, in arrival order. It never holds a credential.
@@ -220,7 +222,8 @@ type Sim struct {
 	ipmiLog   ipmiLog
 	channel   *channel // nil where Sessions.IPMI is not set
 	sensors   *sensors // nil for none
-	writer    turn     // held by the one write under way
+	devices   []Device
+	writer    turn // held by the one write under way
 
 	w         *Writes
 	rep       *Reports
@@ -393,6 +396,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		if s.sensors, err = newSensors(m, set.sessions.Sensors); err != nil {
 			return nil, err
 		}
+		s.devices = set.sessions.Devices
 	}
 	return s, nil
 }

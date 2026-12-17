@@ -39,6 +39,7 @@ defaults:
       range: {value: 0xcc, from: manual}
       absent: {value: 0xca, from: manual}
       samePassword: {value: 0xce, from: manual}
+      noDevice: {value: 0xd3, from: manual}
     commandLevels:
       value:
         - {netFn: 0x06, command: 0x3d, level: operator}
@@ -51,10 +52,11 @@ defaults:
       Auditor: {value: callback, from: manual}
     hideUsers: {value: true, from: manual}
     device:
-      value: {id: 0x21, revision: 3, support: [sensors, sdrs, sel, chassis], manufacturer: 0x0a0b0c,
+      value: {id: 0x21, revision: 3, support: [sensors, sdrs, sel, fru, chassis], manufacturer: 0x0a0b0c,
         product: 0x0d0e, auxiliary: [1, 2, 3, 4]}
       from: manual
     invalidSensor: {value: {raw: 0x7f, unavailable: true}, from: manual}
+    fruRead: {value: 24, from: manual}
     version: {value: 'v(?P<major>[0-9]+)-(?P<minor>[0-9]+)', from: manual}
     warmReset: {value: controller-reset, from: manual}
     lockout: {value: false, from: manual}

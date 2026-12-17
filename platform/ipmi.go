@@ -35,6 +35,8 @@ type IPMI struct {
 	SDR []IPMIRecord `yaml:"sdr,omitempty"`
 	// Boot says whose the boot flags are; left out, they are the override that Redfish shows.
 	Boot *IPMIBoot `yaml:"boot,omitempty"`
+	// FRU is the FRU inventory devices.
+	FRU []IPMIFRU `yaml:"fru,omitempty"`
 }
 
 // The words of IPMIBoot.
@@ -183,7 +185,10 @@ func (i *IPMI) check() error {
 			return fmt.Errorf("/ipmi/control/%s: no act that a reset does", r.Name)
 		}
 	}
-	_, err := i.Records()
+	if _, err := i.Records(); err != nil {
+		return err
+	}
+	_, err := i.Devices()
 	return err
 }
 

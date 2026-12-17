@@ -75,6 +75,7 @@ defaults:
       range: {value: 0xc9, from: provisional}
       absent: {value: 0xcb, from: provisional}
       samePassword: {value: 0x00, from: provisional}
+      noDevice: {value: 0xcb, from: provisional}
     users: {value: joined, from: provisional}
     roles:
       Administrator: {value: administrator, from: provisional}
@@ -86,3 +87,4 @@ defaults:
     version: {value: '(?P<major>[0-9]+)\.(?P<minor>[0-9]+)', from: provisional}
     bootFlagsExpire: {value: true, from: provisional}
     invalidSensor: {value: {unavailable: true, scanning: true}, from: provisional}
+    fruRead: {value: 246, from: provisional}

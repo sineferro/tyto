@@ -42,8 +42,31 @@ ipmi:
         {address: 0x20, chassisDevice: true, repositoryDevice: true, sensorDevice: true, entity: {id: 6, instance: 1},
         idString: Controller}
     - raw: 000351c0040102a5a5
+  fru:
+    - id: 0
+      chassis:
+        {type: 0x17, partNumber: {source: "/redfish/v1/Chassis/1#/PartNumber"}, serialNumber: {source: "q:chassis.serial"},
+        custom: [{value: row A}]}
+      board:
+        {manufactured: 2026-01-02T03:04:00Z, manufacturer: {value: Synthetic}, productName: {value: Main Board},
+        serialNumber: {value: BRD-0001}, partNumber: {value: BRD-200}, fileID: {value: f.1}, custom: [{value: first}, {value: ""}]}
+      product:
+        {language: 25, manufacturer: {value: Synthetic}, name: {value: Counted Node}, partNumber: {value: NODE-1},
+        version: {source: "/redfish/v1/Managers/1#/FirmwareVersion"},
+        serialNumber: {source: "/redfish/v1/Chassis/1#/SerialNumber"},
+        assetTag: {source: "/redfish/v1/Chassis/1#/AssetTag"}, fileID: {value: f.2}, custom: [{source: host.power}]}
+    - id: 1
+      part: card1
+      board:
+        {manufactured: 2026-01-03T00:00:00Z, manufacturer: {value: Synthetic}, productName: {value: Counted Card},
+        serialNumber: {source: "q:card1.serial"}, partNumber: {source: "/redfish/v1/Chassis/1/PCIeDevices/Card1#/PartNumber"}}
+      multiRecords: [{type: 0xc0, data: "010203"}, {type: 0xd1}]
+    - {id: 2, raw: 01000000000100fec08201ffbe01}
 stated:
   - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}
+  - {at: "/redfish/v1/Chassis/1#/SerialNumber", source: "q:chassis.serial"}
+  - {at: "/redfish/v1/Chassis/1/PCIeDevices/Card1#/SerialNumber", source: "q:card1.serial"}
+  - {at: "/redfish/v1/Chassis/1/PCIeDevices/Card1#/Status/State", source: "c:card1"}
   - {at: "/redfish/v1/Chassis/1/Sensors/CardTemp#/Reading", source: "q:card1.temp0"}
   - {at: "/redfish/v1/Chassis/1/Sensors/CardErrors#/Reading", source: "q:card1.errors0"}
   - {at: "/redfish/v1/Chassis/1/Sensors/BusRetrains#/Reading", source: "q:card1.retrains0"}

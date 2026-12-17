@@ -71,6 +71,7 @@ type profile.IPMI
   codes profile.IPMICodes omitempty
   commandLevels profile.Value[[]profile.CommandLevel] omitempty
   device profile.Value[profile.IPMIDevice] omitempty
+  fruRead profile.Value[int] omitempty
   hideUsers profile.Value[bool] omitempty
   invalidSensor profile.Value[profile.IPMIInvalidSensor] omitempty
   lockout profile.Value[bool] omitempty
@@ -93,6 +94,7 @@ type profile.IPMICodes
   field profile.Value[uint8] omitempty
   length profile.Value[uint8] omitempty
   level profile.Value[uint8] omitempty
+  noDevice profile.Value[uint8] omitempty
   range profile.Value[uint8] omitempty
   samePassword profile.Value[uint8] omitempty
   state profile.Value[uint8] omitempty

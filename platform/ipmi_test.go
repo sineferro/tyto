@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/ipmi/records"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
 )
@@ -190,7 +192,7 @@ func TestIPMISet(t *testing.T) {
 // ipmiWords are a refusal's fixed words, after the place in the set where they name one.
 var ipmiWords = regexp.MustCompile(`^[a-z ,]+(: (/ipmi(/enabledAt|/restorePolicyAt|/firmware|/identify(/at)?|` +
 	`/control/[a-zA-Z]+|/channel(/number|/limit)?|/boot(/store|/consumes)?|` +
-	`/sdr(/[0-9]+(/[a-zA-Z]+){0,2})?)?: )?[a-zA-Z0-9 ,-]+)*$`)
+	`/sdr(/[0-9]+(/[a-zA-Z]+){0,2})?|/fru/[0-9]+(/[a-zA-Z0-9]+){0,3})?: )?[a-zA-Z0-9 ,-]+)*$`)
 
 // FuzzIPMISet holds the guard to its word: a set's IPMI keys load with a channel and a limit that a LAN may have, or are
 // refused in fixed words that quote none of the file.
@@ -203,6 +205,12 @@ func FuzzIPMISet(f *testing.F) {
 		"{id: 2, full: {}}",
 		"{id: 2, compact: {owner: 0x20, eventType: 0x6f, shareCount: 2}, reading: {source: 'c:a', states: {present: 1}}}"} {
 		f.Add("sdr: [" + records + "]")
+	}
+	const texts = "{id: 1, part: a, board: {manufactured: 2024-05-17, serialNumber: {source: 'q:a.b'}, custom: [{value: ab}]}}"
+	for _, devices := range []string{texts, texts + ", " + texts, "{id: 0, raw: " + recordDevice + "}", "{id: 2, raw: 01}",
+		"{id: 2, product: {language: 25, version: {source: '/a#/b'}}, multiRecords: [{type: 1, data: 'ff'}]}",
+		"{id: 3, chassis: {type: 1, partNumber: {value: a}}}"} {
+		f.Add("{fru: [" + devices + "]}")
 	}
 	f.Fuzz(func(t *testing.T, keys string) {
 		p, err := platform.Load(tree(map[string]string{bmcSet: ipmiWith(keys)}), b1)
@@ -230,6 +238,24 @@ func FuzzIPMISet(f *testing.F) {
 		}
 		if err != nil || len(stored) != len(i.SDR) {
 			t.Fatalf("loaded %d records and serves %d, %v", len(i.SDR), len(stored), err)
+		}
+		devices, err := i.Devices()
+		if err != nil || len(devices) != len(i.FRU) {
+			t.Fatalf("loaded %d devices and serves %d, %v", len(i.FRU), len(devices), err)
+		}
+		held := map[uint8]bool{0xff: true}
+		for _, d := range devices {
+			if held[d.ID] {
+				t.Fatalf("loaded the device %d again, or the reserved one", d.ID)
+			}
+			held[d.ID] = true
+			for _, text := range []string{"", "a", strings.Repeat("x", 63), strings.Repeat("x", 64)} {
+				b := d.Image(func(string) string { return text })
+				_, err := records.DecodeFRU(b)
+				if len(b) > 0xffff || err != nil && (!d.Raw() || !errors.Is(err, ipmi.ErrUnserved)) {
+					t.Fatalf("serves a device of %d bytes that cannot be read: %v", len(b), err)
+				}
+			}
 		}
 	})
 }

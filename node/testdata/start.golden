@@ -69,9 +69,11 @@ state: {
  "q:card1.errors0": {"text":"81000","validity":"valid"}
  "q:card1.lifetime0": {"text":"92000","validity":"valid"}
  "q:card1.retrains0": {"text":"55000","validity":"valid"}
+ "q:card1.serial": {"text":"SYN-CRD-0001","validity":"valid"}
  "q:card1.temp0": {"text":"40.0","validity":"valid"}
  "q:chassis.energy0": {"text":"64000000000","validity":"valid"}
  "q:chassis.inlet0": {"text":"24.0","validity":"valid"}
+ "q:chassis.serial": {"text":"SYN-CHS-0001","validity":"valid"}
  "q:chassis.uptime0": {"text":"73000","validity":"valid"}
 }
 scheduled: []
@@ -143,6 +145,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI code of a user id there is not","value":"0xcc","from":"manual"}
   {"controller":"bmc","name":"IPMI code of a user id without a user","value":"0xca","from":"manual"}
   {"controller":"bmc","name":"IPMI code of the password a user has","value":"0xce","from":"manual"}
+  {"controller":"bmc","name":"IPMI code of a FRU device that is not there","value":"0xd3","from":"manual"}
   {"controller":"bmc","name":"IPMI command levels","value":"0x06/0x3d at operator, 0x00/0x01 at callback","from":"manual"}
   {"controller":"bmc","name":"IPMI users","value":"split","from":"manual"}
   {"controller":"bmc","name":"IPMI level of role Administrator","value":"administrator","from":"provisional"}
@@ -151,11 +154,12 @@ run-validity: {
   {"controller":"bmc","name":"IPMI level of role ReadOnly","value":"none","from":"manual"}
   {"controller":"bmc","name":"IPMI unknown users hidden","value":"true","from":"manual"}
   {"controller":"bmc","name":"IPMI failed logins count to lockout","value":"false","from":"manual"}
-  {"controller":"bmc","name":"IPMI device","value":"id 33, revision 3, manufacturer 658188, product 3342, supports sensors sdrs sel chassis, auxiliary 01 02 03 04","from":"manual"}
+  {"controller":"bmc","name":"IPMI device","value":"id 33, revision 3, manufacturer 658188, product 3342, supports sensors sdrs sel fru chassis, auxiliary 01 02 03 04","from":"manual"}
   {"controller":"bmc","name":"IPMI version form","value":"v(?P\u003cmajor\u003e[0-9]+)-(?P\u003cminor\u003e[0-9]+)","from":"manual"}
   {"controller":"bmc","name":"IPMI warm reset","value":"controller-reset","from":"manual"}
   {"controller":"bmc","name":"IPMI boot flags expire","value":"true","from":"provisional"}
   {"controller":"bmc","name":"IPMI invalid sensor","value":"raw 0x7f, reading unavailable, not scanned","from":"manual"}
+  {"controller":"bmc","name":"IPMI most bytes per FRU read","value":"24","from":"manual"}
   {"controller":"bmc","name":"IPMI channel number","value":"8","from":"manual"}
   {"controller":"bmc","name":"IPMI channel limit","value":"operator","from":"manual"}
   {"controller":"bmc","name":"IPMI firmware revision","value":"the manager's FirmwareVersion","from":"provisional"}
@@ -168,6 +172,9 @@ run-validity: {
   {"controller":"bmc","name":"IPMI constant readings","value":"of records 0x0030","from":"manual"}
   {"controller":"bmc","name":"IPMI sensors without a reading","value":"of records 0x0031","from":"manual"}
   {"controller":"bmc","name":"IPMI records of bytes alone","value":"of records 0x0300","from":"manual"}
+  {"controller":"bmc","name":"IPMI constant FRU texts","value":"of device 0 chassis/custom/0, board/manufacturer, board/productName, board/serialNumber, board/partNumber, board/fileID, board/custom/0, board/custom/1, product/manufacturer, product/name, product/partNumber, product/fileID; of device 1 board/manufacturer, board/productName","from":"manual"}
+  {"controller":"bmc","name":"IPMI FRU devices of bytes alone","value":"of devices 2","from":"manual"}
+  {"controller":"bmc","name":"IPMI FRU devices without a locator","value":"of devices 1, 2","from":"manual"}
   {"controller":"bmc","name":"IPMI boot store","value":"none, as the controller writes no boot override","from":"provisional"}
  ]
  "warnings": []
@@ -1669,6 +1676,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI code of a user id there is not","value":"0xc9","from":"provisional"}
   {"controller":"bmc","name":"IPMI code of a user id without a user","value":"0xcb","from":"provisional"}
   {"controller":"bmc","name":"IPMI code of the password a user has","value":"0x00","from":"provisional"}
+  {"controller":"bmc","name":"IPMI code of a FRU device that is not there","value":"0xcb","from":"provisional"}
   {"controller":"bmc","name":"IPMI users","value":"joined","from":"provisional"}
   {"controller":"bmc","name":"IPMI level of role Administrator","value":"administrator","from":"provisional"}
   {"controller":"bmc","name":"IPMI level of role Operator","value":"operator","from":"provisional"}
@@ -1679,6 +1687,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI version form","value":"(?P\u003cmajor\u003e[0-9]+)\\.(?P\u003cminor\u003e[0-9]+)","from":"provisional"}
   {"controller":"bmc","name":"IPMI boot flags expire","value":"true","from":"provisional"}
   {"controller":"bmc","name":"IPMI invalid sensor","value":"raw 0x00, reading unavailable, scanned","from":"provisional"}
+  {"controller":"bmc","name":"IPMI most bytes per FRU read","value":"246","from":"provisional"}
   {"controller":"bmc","name":"IPMI channel number","value":"1","from":"provisional"}
   {"controller":"bmc","name":"IPMI channel limit","value":"administrator","from":"provisional"}
   {"controller":"bmc","name":"IPMI firmware revision","value":"the manager's FirmwareVersion","from":"provisional"}

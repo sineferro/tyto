@@ -108,7 +108,8 @@ func TestGoIPMI(t *testing.T) {
 }
 
 // ipmiRecords are sensor data records that go-ipmi is to find and to read: a temperature of 50 degrees, over one of its
-// thresholds, the power of the host, a sensor of no reading, and the locators of a board and of the controller.
+// thresholds, the power of the host, a sensor of no reading, and the locators of a board and of the controller. The board and
+// the controller have a FRU inventory device each.
 const ipmiRecords = `ipmi:
   sdr:
     - id: 1
@@ -123,9 +124,18 @@ const ipmiRecords = `ipmi:
     - id: 3
       compact: {owner: 0x20, number: 0x60, type: 7, eventType: 0x6f, readingMask: 1, idString: Spare}
     - id: 4
-      fruLocator: {accessAddress: 0x20, logical: true, deviceType: 0x10, entity: {id: 7, instance: 1}, idString: Board}
+      fruLocator: {accessAddress: 0x20, device: 1, logical: true, deviceType: 0x10, entity: {id: 7, instance: 1}, idString: Board}
     - id: 5
       controllerLocator: {address: 0x20, sensorDevice: true, entity: {id: 6, instance: 1}, idString: Controller}
+  fru:
+    - id: 0
+      product: {name: {value: Node}, version: {source: "/redfish/v1/Systems/1#/Name"}, custom: [{source: host.power}]}
+    - id: 1
+      chassis: {type: 0x17, serialNumber: {value: CHS-0001}}
+      board:
+        {manufactured: 2026-01-02T03:04:00Z, manufacturer: {value: Synthetic}, productName: {value: Board},
+        serialNumber: {value: BRD-0001}, partNumber: {value: BRD-200}}
+      multiRecords: [{type: 0xc0, data: "010203"}]
 `
 
 // ipmiNode serves the node of a platform that serves IPMI, until the test ends, with the one account ipmiAccount, and gives

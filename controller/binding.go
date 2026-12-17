@@ -352,6 +352,11 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 // unlisting is how the resource at path is left out as of snap, or 0 where it is not: its own reading, at its top,
 // cannot be read, no pin sets it, and its form leaves it out.
 func (s *Sim) unlisting(path string, snap machine.Instant) profile.Listing {
+	return s.leaving(path, snap, s.pinned)
+}
+
+// leaving is unlisting with pinned as what says whether a pin sets a pointer of the resource, nil for no pin at all.
+func (s *Sim) leaving(path string, snap machine.Instant, pinned func(path, pointer string) bool) profile.Listing {
 	if s.binding == nil || !s.binding.Drops || s.binding.At == nil {
 		return 0
 	}
@@ -360,7 +365,7 @@ func (s *Sim) unlisting(path string, snap machine.Instant) profile.Listing {
 			b.Key == "" {
 			continue
 		}
-		if v, held := snap.Value(b.Key); !held || v.Validity == machine.Valid || s.pinned(path, b.Pointer) {
+		if v, held := snap.Value(b.Key); !held || v.Validity == machine.Valid || pinned != nil && pinned(path, b.Pointer) {
 			continue
 		}
 		return b.Invalid.Resource

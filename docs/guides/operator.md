@@ -476,14 +476,13 @@ port unreachable), and elsewhere drops them: on kernels before about 5.10, refus
 restart ends every IPMI session and no Redfish one. It shares its controller's fate: it answers
 nothing while the controller is down, or while the controller's load has left all of it stuck.
 
-A stale one answers the user and channel commands, Get Device ID, Get Chassis Status and Get System Boot Options from a
-copy of the users, of the channel's access, of the firmware revision, of the chassis and of the boot options, taken as
-it went stale, and the channel is open or shut to messages, and limits its sessions, as the copy has it. Logins,
-passwords, Test Password and whether a session still stands are judged by the accounts as they are, as over a stale
-Redfish service. A write or a control over IPMI reaches the controller as a live one does, so Redfish shows it at once,
-while IPMI shows the old value until the state ends. A lowered channel limit is no exception: it holds no session and no
-login until then, and all of them from then on. Sessions stay open as the surface goes stale and as it catches up.
-`status` lists no `desync` row for it.
+A stale one answers the user and channel commands, Get Device ID, Get Chassis Status, Get System Boot Options and the
+commands of the sensors and of the FRU devices from a copy of what they show, taken as it went stale. The channel is open
+or shut to messages, and limits its sessions, as the copy has it. Logins, passwords, Test Password and whether a session
+still stands are judged by the accounts as they are, as over a stale Redfish service. A write or a control over IPMI
+reaches the controller as a live one does, so Redfish shows it at once, while IPMI shows the old value until the state
+ends. A lowered channel limit is no exception: it holds no session and no login until then, and all of them from then on.
+Sessions stay open as the surface goes stale and as it catches up. `status` lists no `desync` row for it.
 
 Its triggers count requests, or the sessions open at once. A request is what `ipmi-requests` lists, so a login, a ping and
 a datagram that is dropped count for nothing. The request or the login that takes the load over its count meets the new
@@ -691,6 +690,31 @@ has no power has no valid reading, and answers in the family's form.
 
 A restart of the controller, a crash and a restore end every reservation. The first two have the thresholds judged afresh; a
 snapshot holds which of them were reached, and a restore puts that back.
+
+### Read the FRU devices over IPMI
+
+| Command | Level | What it does |
+|---|---|---|
+| Get FRU Inventory Area Info | user | the size of a device, which is read by bytes |
+| Read FRU Data | user | a part of a device, after the number of its bytes. A read that asks for more than the family gives at once, or than is left, is cut to that; one that starts at the end or past it is refused with C9h |
+
+The devices are those of the set's [`ipmi.fru`](../reference/roost.md#fru-inventory-devices). A device there is none of, and one
+whose part is absent, answer with the family's code for `noDevice`, CBh by default. So does every device of a set without any.
+Write FRU Data is not served (C1h): what a device tells changes as the machine does, and by nothing written over IPMI.
+
+A device tells of a part what the controller has of it at that instant, as Redfish does, so a replaced part changes both at
+once:
+
+```
+curl -s -H "$AUTH" -d '{"component": "card1", "serial": "SYN-CRD-0002"}' $O/machine/replace
+```
+
+A pin holds its place in Redfish alone: no IPMI command shows it.
+
+Each read is of the device as it is then, as of a controller that reads the part's memory at every request. Parts read before
+and after a replacement do not join to one device: they mix the old text and the new, and an area's checksum fails, so read the
+device again. A controller that keeps a copy until it looks for its parts again would show the old part meanwhile; a `stale`
+surface does that.
 
 ### Controller load
 

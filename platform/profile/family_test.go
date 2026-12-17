@@ -122,6 +122,7 @@ var vocabulary = []string{
 	"is not a valid family: a device revision over 15",
 	"is not a valid family: a manufacturer of over 20 bits",
 	"is not a valid family: auxiliary bytes that are not four",
+	"is not a valid family: a read outside 1 to 246 bytes",
 	"is not a valid family: a pattern tyto cannot read, or over 1 KiB",
 	"is not a valid family: a pattern whose named groups are not major and minor, each once",
 }
@@ -129,7 +130,7 @@ var vocabulary = []string{
 // ipmiPlace is the place a refusal names, of IPMI's keys alone: those of the format and indexes, and no key a file chose.
 var ipmiPlace = regexp.MustCompile(`^(is not a valid family: )/(?:defaults|images/[0-9]+/profile)/ipmi` +
 	`(?:/(?:authentication|cipherSuites|sessions|statuses|codes|commandLevels|roles|hideUsers|users|lockout|` +
-	`device|version|warmReset|bootFlagsExpire|unservedBootOptions|invalidSensor)` +
+	`device|version|warmReset|bootFlagsExpire|unservedBootOptions|invalidSensor|fruRead)` +
 	`(?:/[a-zA-Z]+|/[0-9]+)*)?: `)
 
 // refusedAs fails unless err is fam.yaml refused in exactly the words said, which must be of the vocabulary.

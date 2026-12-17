@@ -52,7 +52,6 @@ const (
 	maxFRU        = 0xffff // Get FRU Inventory Area Info has two bytes for the size
 	formatVersion = 1
 	endOfFields   = latin1 | 1
-	maxField      = 0x3f
 
 	recordHeader = 5
 	multiVersion = 2
@@ -63,6 +62,15 @@ const (
 	epoch        = 820454400 / 60 // the minute that 1996 began in, since 1970
 	maxMinute    = 1<<24 - 1
 )
+
+// MaxText is the most characters of a text of an area.
+const MaxText = 0x3f
+
+// Holds says whether an area can hold a text.
+func Holds(text string) bool {
+	_, fits := appendText(nil, text, MaxText)
+	return fits
+}
 
 // The places of the areas' offsets in the header.
 const (
@@ -150,7 +158,7 @@ func (w *inventory) area(at int, head []byte, fields []*string, custom []string)
 	a := append([]byte{formatVersion, 0}, head...)
 	field := func(s string) {
 		var fits bool
-		a, fits = appendText(a, s, maxField)
+		a, fits = appendText(a, s, MaxText)
 		w.fit("text of an area", fits)
 	}
 	for _, s := range fields {
@@ -256,7 +264,7 @@ func readArea(b []byte, at, fixed int, fields []*string, custom *[]string) ([]by
 			}
 			return head, nil
 		}
-		n := int(rest[0] & maxField)
+		n := int(rest[0] & MaxText)
 		if n >= len(rest) {
 			return nil, malformed("field beyond its area")
 		}

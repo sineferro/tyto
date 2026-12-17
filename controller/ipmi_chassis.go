@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/profile"
 )
 
 // Chassis is what the device and chassis commands of IPMI are of.
@@ -105,7 +107,7 @@ func (s *Sim) identifies(c Chassis) error {
 	return nil
 }
 
-// valueAt is the value at a place of a resource of the controller's own, as Redfish shows it as of snap.
+// valueAt is the value at a place of a resource of the controller's own as of snap, as Redfish shows it where nothing is pinned.
 func (s *Sim) valueAt(pl Place, snap machine.Instant) (json.RawMessage, bool) {
 	ks, _ := s.keptAt(pl.Path, snap.Now())
 	return s.valueWith(pl, ks, snap)
@@ -113,22 +115,50 @@ func (s *Sim) valueAt(pl Place, snap machine.Instant) (json.RawMessage, bool) {
 
 // valueWith is valueAt with ks as what the controller holds for the resource.
 func (s *Sim) valueWith(pl Place, ks []Kept, snap machine.Instant) (json.RawMessage, bool) {
-	res, ok := s.src.Captured(pl.Path)
-	if !ok || res.Status/100 != http.StatusOK/100 {
-		return nil, false
-	}
-	res, _, _ = s.boundWith(pl.Path, res, ks, snap)
-	c := holds(res.Body, []Property{{Pointer: pl.Pointer}})[0]
+	c := holds(s.unpinned(pl.Path, ks, snap), []Property{{Pointer: pl.Pointer}})[0]
 	return c.value, c.isValue
 }
 
-// textAt is the text at a place, empty where it holds none.
-func (s *Sim) textAt(pl Place, snap machine.Instant) string {
-	v, _ := s.valueAt(pl, snap)
-	var text string
-	_ = json.Unmarshal(v, &text)
-	return text
+// unpinned is the body of the resource at path as the controller has it as of snap, with ks as what it holds for it: that of
+// Redfish but for the pins, which are of Redfish's view alone. It is nil where the capture holds no such resource.
+func (s *Sim) unpinned(path string, ks []Kept, snap machine.Instant) []byte {
+	res, ok := s.src.Captured(path)
+	if !ok || res.Status/100 != http.StatusOK/100 {
+		return nil
+	}
+	body, _ := s.stored(path, res.Body, ks, nil, snap)
+	return s.written(path, body, snap, nil)
 }
+
+// textsAt are the texts at places as of snap, but for those that hold none or whose resource the family drops for now. Each
+// resource is read once, so that no write to it lands between two of its texts.
+func (s *Sim) textsAt(places []Place, snap machine.Instant) map[Place]string {
+	by, out := map[string][]redfish.Address{}, map[Place]string{}
+	for _, pl := range places {
+		by[pl.Path] = append(by[pl.Path], redfish.Address{Pointer: pl.Pointer})
+	}
+	for path, at := range by {
+		if s.leaving(path, snap, nil) == profile.Dropped {
+			continue
+		}
+		ks, _ := s.keptAt(path, snap.Now())
+		body := s.unpinned(path, ks, snap)
+		spans, found, err := redfish.LocateAll(body, at)
+		if err != nil {
+			continue
+		}
+		for n, a := range at {
+			var text string
+			if found[n] && json.Unmarshal(body[spans[n].Start:spans[n].End], &text) == nil {
+				out[Place{path, a.Pointer}] = text
+			}
+		}
+	}
+	return out
+}
+
+// textAt is the text at a place, empty where it holds none.
+func (s *Sim) textAt(pl Place, snap machine.Instant) string { return s.textsAt([]Place{pl}, snap)[pl] }
 
 // resets is the computer's count of its resets and of the times its power went.
 func (c *chassis) resets(snap machine.Instant) string {

@@ -192,6 +192,10 @@ A flood over one surface takes nothing from the log of the other.
   bounds. The readings of 1024 signals that move at each second cost about 0.15 ms a second of the node's clock, as
   much as the signals themselves do, so that an advance of 24 h takes about 26 s and not 13 s. A linearization whose
   readings do not rise or fall throughout costs more, as each of its 256 readings is looked at.
+- The FRU inventory devices of a set's `ipmi` `fru`: 255, by their ids. One has at most 65535 bytes, and where
+  it is stated by its areas 2040 in each of them and 255 in each of its records, with no area starting past byte 2040. These
+  are the bounds of IPMI itself. Each read of a device whose texts are places reads each of their Redfish resources once: 22 texts
+  in a body of 100 KB cost about 1.6 ms a read.
 
 A family's pattern, as the `version` of its `ipmi`, is at most 1 KiB (`profile.maxPattern`).
 

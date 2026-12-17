@@ -111,15 +111,19 @@ func (mo *model) bound(r platform.StoredRecord) (s controller.Sensor, key string
 }
 
 // claimed is what the controller says it is, with what tyto serves of set as its support where its family states none: the
-// repository only where there is one.
+// repository and the FRU inventory devices only where there are any.
 func claimed(d profile.IPMIDevice, set *platform.IPMI) profile.IPMIDevice {
 	if d.Support != nil {
 		return d
 	}
-	d.Support = []profile.DeviceSupport{profile.SensorDevice, profile.ChassisDevice}
+	d.Support = []profile.DeviceSupport{profile.SensorDevice}
 	if len(set.SDR) > 0 {
-		d.Support = slices.Insert(d.Support, 1, profile.SDRRepository)
+		d.Support = append(d.Support, profile.SDRRepository)
 	}
+	if len(set.FRU) > 0 {
+		d.Support = append(d.Support, profile.FRUDevice)
+	}
+	d.Support = append(d.Support, profile.ChassisDevice)
 	return d
 }
 

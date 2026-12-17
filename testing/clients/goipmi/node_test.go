@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"net/netip"
 	"os"
 	"testing"
@@ -38,6 +39,7 @@ func TestNode(t *testing.T) {
 		t.Errorf("Get Session Info: %+v, %v", s, err)
 	}
 	walkSensors(t, c)
+	walkDevices(t, c)
 	walkChassis(t, c)
 	walkTable(t, c)
 	// Which ends the session, so that nothing is left to close.
@@ -78,6 +80,37 @@ func walkSensors(t *testing.T, c *client.Client) {
 	}
 	if sensors[2].ReadingAvailable {
 		t.Errorf("the sensor of no reading is %+v", sensors[2])
+	}
+}
+
+// walkDevices finds the FRU inventory devices that the node is served with, by what the controller says it has and by their
+// locators, and reads each, with the client's own commands.
+func walkDevices(t *testing.T, c *client.Client) {
+	t.Helper()
+	list, err := c.GetFRUs(t.Context())
+	if err != nil || len(list) != 2 {
+		t.Fatalf("the devices are %v, %v, want 2", list, err)
+	}
+	if p := list[0].ProductInfoArea; p == nil || string(p.Name) != "Node" || string(p.Version) != "System" || len(p.Custom) != 1 ||
+		p.Custom[0].String() != "On" {
+		t.Errorf("the controller's own product is %+v", p)
+	}
+	if list[1].DeviceName != "Board" {
+		t.Errorf("the device of the locator is %q", list[1].DeviceName)
+	}
+	if a := list[1].ChassisInfoArea; a == nil || a.ChassisType != 0x17 || string(a.SerialNumber) != "CHS-0001" {
+		t.Errorf("its chassis is %+v", a)
+	}
+	if b := list[1].BoardInfoArea; b == nil || string(b.Manufacturer) != "Synthetic" || string(b.ProductName) != "Board" ||
+		string(b.SerialNumber) != "BRD-0001" || string(b.PartNumber) != "BRD-200" ||
+		!b.MfgDateTime.Equal(time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)) {
+		t.Errorf("its board is %+v", b)
+	}
+	if m := list[1].MultiRecords; len(m) != 1 || m[0].RecordType != 0xc0 || !bytes.Equal(m[0].RecordData, []byte{1, 2, 3}) {
+		t.Errorf("its records are %+v", m)
+	}
+	if none, err := c.GetFRU(t.Context(), 2, "none"); err != nil || !none.DeviceNotPresent {
+		t.Errorf("a device there is none of: %+v, %v, want it not present", none, err)
 	}
 }
 

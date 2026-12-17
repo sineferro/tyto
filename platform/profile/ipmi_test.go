@@ -19,7 +19,8 @@ const ipmiWhole = "{authentication: {value: {authTypes: [none, md2, md5, passwor
 	"cipherSuites: {value: [{id: 17, limit: operator}, {id: 0x03}], from: manual}, " +
 	"sessions: {cap: {value: 63, from: manual}, timeout: {value: 24h, from: manual}}, " +
 	"statuses: {noSuite: {value: 0x12, from: manual}, integrity: {value: 255, from: manual}}, " +
-	"codes: {unserved: {value: 0xd5, from: manual}, samePassword: {value: 0xce, from: manual}}, " +
+	"codes: {unserved: {value: 0xd5, from: manual}, samePassword: {value: 0xce, from: manual}, " +
+	"noDevice: {value: 0xd3, from: manual}}, fruRead: {value: 24, from: manual}, " +
 	"commandLevels: {value: [{netFn: 0, command: 0, level: callback}, {netFn: 0x06, command: 0x3d, level: oem}, " +
 	"{netFn: 0x3e, command: 0x38, level: user}], from: manual}, " +
 	"users: {value: split, from: manual}, " +
@@ -42,6 +43,8 @@ var ipmiRefusals = []struct{ name, keys, at, said string }{
 		"device SDRs, which tyto does not serve"},
 	{"an invalid sensor of a code and more", "{invalidSensor: {value: {code: 0xcb, scanning: true}, from: manual}}",
 		"/invalidSensor/value", "a completion code beside a reading, which it stands in place of"},
+	{"a FRU read of nothing", "{fruRead: {value: 0, from: manual}}", "/fruRead/value", "a read outside 1 to 246 bytes"},
+	{"a FRU read past an answer", "{fruRead: {value: 247, from: manual}}", "/fruRead/value", "a read outside 1 to 246 bytes"},
 	{"an invalid sensor of null", "{invalidSensor: ~}", "/invalidSensor", "a null where IPMI needs a value"},
 	{"an authentication type twice", "{authentication: {value: {authTypes: [md5, none, md5]}, from: manual}}",
 		"/authentication/value/authTypes/2", "an item given twice"},
@@ -211,7 +214,7 @@ func TestIPMIRead(t *testing.T) {
 	}
 	if i.Sessions.Cap.V != 63 || i.Sessions.Timeout.V != 24*time.Hour || i.Statuses.NoSuite.V != 0x12 ||
 		i.Statuses.Integrity.V != 255 || i.Statuses.Disabled.From != profile.Provisional || i.Codes.Unserved.V != 0xd5 ||
-		i.Codes.SamePassword.V != 0xce {
+		i.Codes.SamePassword.V != 0xce || i.Codes.NoDevice.V != 0xd3 || i.FRURead.V != 24 {
 		t.Errorf("sessions %+v, statuses %+v, codes %+v", i.Sessions, i.Statuses, i.Codes)
 	}
 	if len(levels) != 3 || *levels[1].NetFn != 6 || *levels[1].Command != 0x3d || levels[1].Level != profile.OEM {
@@ -294,9 +297,10 @@ func TestIPMIBaseline(t *testing.T) {
 		"status of a wrong password", "code of a command not served", "code of a level too low", "code of a wrong length",
 		"code of an invalid field", "code of a controller that takes no write now",
 		"code of a write refused in the present state", "code of a user id there is not", "code of a user id without a user",
-		"code of the password a user has", "users", "level of role Administrator", "level of role Operator",
-		"level of role ReadOnly", "unknown users hidden", "failed logins count to lockout", "device",
-		"version form", "boot flags expire", "invalid sensor"}; !slices.Equal(got, want) {
+		"code of the password a user has", "code of a FRU device that is not there", "users",
+		"level of role Administrator", "level of role Operator", "level of role ReadOnly", "unknown users hidden",
+		"failed logins count to lockout", "device", "version form", "boot flags expire", "invalid sensor",
+		"most bytes per FRU read"}; !slices.Equal(got, want) {
 		t.Errorf("the baseline states %q, want %q", got, want)
 	}
 }

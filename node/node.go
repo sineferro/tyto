@@ -410,6 +410,10 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 	for _, r := range answered {
 		scope.Relays = append(scope.Relays, r.ID)
 	}
+	devices, deviceRows, err := mo.ipmiDevices(own)
+	if err != nil {
+		return nil, https.Limits{}, v, err
+	}
 	if set := mo.ipmi(); set != nil {
 		p.IPMI.Device.V = claimed(p.IPMI.Device.V, set)
 	}
@@ -435,7 +439,8 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		return nil, https.Limits{}, v, err
 	}
 	if i := mo.ipmi(); i != nil {
-		sourced = append(sourced, slices.Concat(channelRows(i.Channel), chassisRows(i, &mo.pl.Hardware), sensorRows(sdr))...)
+		sourced = append(sourced, slices.Concat(channelRows(i.Channel), chassisRows(i, &mo.pl.Hardware), sensorRows(sdr),
+			deviceRows)...)
 	}
 	chassis, err := mo.ipmiChassis(p.IPMI)
 	if err != nil {
@@ -451,7 +456,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		controller.WithSessions(controller.Sessions{Seed: cfg.Seed, Accounts: cfg.Accounts, Profile: p.Sessions,
 			UnauthorizedPath: unauthorised, IPMI: mo != nil && mo.pl.ServesIPMI(string(answerer.BMC)), LAN: mo.lanSwitch(),
 			SplitUsers: res.SplitUsers(), Levels: ipmiLevels(p.IPMI), Channel: mo.ipmiChannel(p.IPMI),
-			Chassis: chassis, Sensors: sensors}),
+			Chassis: chassis, Sensors: sensors, Devices: devices}),
 		pinned}
 	l := &life{relays: map[answerer.ID]*relay{}, pending: map[answerer.ID]bool{}, recovering: make(chan struct{}, 1)}
 	held := map[answerer.ID][]string{}

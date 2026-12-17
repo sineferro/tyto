@@ -213,9 +213,20 @@ type platform.IPMI
   control platform.IPMIControl omitempty
   enabledAt *string omitempty
   firmware *string omitempty
+  fru []platform.IPMIFRU omitempty
   identify *platform.IPMIIdentify omitempty
   restorePolicyAt *string omitempty
   sdr []platform.IPMIRecord omitempty
+
+type platform.IPMIBoardArea
+  custom []platform.IPMIText omitempty
+  fileID *platform.IPMIText omitempty
+  language uint8 omitempty
+  manufactured *time.Time omitempty
+  manufacturer *platform.IPMIText omitempty
+  partNumber *platform.IPMIText omitempty
+  productName *platform.IPMIText omitempty
+  serialNumber *platform.IPMIText omitempty
 
 type platform.IPMIBoot
   consumes string omitempty
@@ -225,6 +236,12 @@ type platform.IPMIChannel
   limit profile.Level omitempty
   number *uint8 omitempty
 
+type platform.IPMIChassisArea
+  custom []platform.IPMIText omitempty
+  partNumber *platform.IPMIText omitempty
+  serialNumber *platform.IPMIText omitempty
+  type uint8 omitempty
+
 type platform.IPMIControl
   cycle *platform.ResetAct omitempty
   diagnostic *platform.ResetAct omitempty
@@ -233,10 +250,34 @@ type platform.IPMIControl
   soft *platform.ResetAct omitempty
   up *platform.ResetAct omitempty
 
+type platform.IPMIFRU
+  board *platform.IPMIBoardArea omitempty
+  chassis *platform.IPMIChassisArea omitempty
+  id *uint8
+  multiRecords []platform.IPMIInventoryRow omitempty
+  part string omitempty
+  product *platform.IPMIProductArea omitempty
+  raw *string omitempty
+
 type platform.IPMIIdentify
   at string
   lit platform.LitValue
   off platform.LitValue
+
+type platform.IPMIInventoryRow
+  data string omitempty
+  type uint8 omitempty
+
+type platform.IPMIProductArea
+  assetTag *platform.IPMIText omitempty
+  custom []platform.IPMIText omitempty
+  fileID *platform.IPMIText omitempty
+  language uint8 omitempty
+  manufacturer *platform.IPMIText omitempty
+  name *platform.IPMIText omitempty
+  partNumber *platform.IPMIText omitempty
+  serialNumber *platform.IPMIText omitempty
+  version *platform.IPMIText omitempty
 
 type platform.IPMIReading
   source string omitempty
@@ -252,6 +293,10 @@ type platform.IPMIRecord
   id *uint16 omitempty
   raw *string omitempty
   reading *platform.IPMIReading omitempty
+
+type platform.IPMIText
+  source string omitempty
+  value *string omitempty
 
 type platform.Image
   channel string omitempty
@@ -646,6 +691,7 @@ type records.Units
 custom platform.LitValue: a boolean, or a text of 1 to 64 bytes
 custom profile.Form: empty page redfish
 custom profile.Level: administrator callback none oem operator user
+custom time.Time: a date, or a date and a time
 
 words ControllerSet capabilities.desync.effects[].effect: boot-order boot-override firmware-write media power-cycle power-off power-on settings
 words ControllerSet capabilities.desync.effects[].outcome: deferred dropped

@@ -127,8 +127,11 @@ func TestIPMIDeviceID(t *testing.T) {
 		t.Helper()
 		operated(t, r.n, "firmware", `{"component":"bmc","firmware":"image","slot":"pending","version":"`+version+`"}`)
 	}
-	recorded := []machines.Change{machines.Replace(updateSet, "ipmi: {}\n",
-		"ipmi: {sdr: [{id: 1, fruLocator: {accessAddress: 0x20, logical: true}}]}\n")}
+	const records, devices = "sdr: [{id: 1, fruLocator: {accessAddress: 0x20, logical: true}}]", "fru: [{id: 0, product: {}}]"
+	set := func(keys string) []machines.Change {
+		return []machines.Change{machines.Replace(updateSet, "ipmi: {}\n", "ipmi: {"+keys+"}\n")}
+	}
+	recorded := set(records)
 	t.Run("T-IPMI-010", func(t *testing.T) {
 		for _, c := range []struct {
 			name, ipmi, version string
@@ -139,10 +142,11 @@ func TestIPMIDeviceID(t *testing.T) {
 				[]byte{0x21, 3, 34, 0x12, 2, 0x81, 0x0c, 0x0b, 0x0a, 0x0e, 0x0d, 1, 2, 3, 4}, recorded},
 			{"one that states none", "", "1.0", []byte{0, 0, 1, 0, 2, 0x81, 0, 0, 0, 0, 0}, nil},
 			{"one that states none, with records", "", "1.0", []byte{0, 0, 1, 0, 2, 0x83, 0, 0, 0, 0, 0}, recorded},
+			{"one that states none, with devices", "", "1.0", []byte{0, 0, 1, 0, 2, 0x89, 0, 0, 0, 0, 0}, set(devices)},
 			{"one that states all but its support", "{device: {value: {id: 5}, from: manual}}", "1.0",
 				[]byte{5, 0, 1, 0, 2, 0x83, 0, 0, 0, 0, 0}, recorded},
 			{"one that states no support", "{device: {value: {support: []}, from: manual}}", "1.0",
-				[]byte{0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0}, recorded},
+				[]byte{0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0}, set(records + ", " + devices)},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				r := updating(t, c.ipmi, append(c.more, machines.Replace("machines/update.yaml", `Version: "1.0"`,
@@ -434,6 +438,27 @@ func worded(named bool) []machines.Change {
 			"ipmi: {identify: {at: \""+theSystem+"#/IndicatorLED\", lit: Lit, off: \"Off\"}}"))
 	}
 	return out
+}
+
+// A pin is of what Redfish shows alone: IPMI has the identify state and the restore policy that the controller has.
+func TestIPMIChassisPinned(t *testing.T) {
+	t.Parallel()
+	r := modelServed(t, levelRig(t, "surface", indicated(true)...))
+	l := lanOf(t, r)
+	s := l.as(replayAccount, proto.PrivilegeOperator)
+	for _, c := range [][3]string{{theSystem, "/LocationIndicatorActive", "true"},
+		{theSystem, "/PowerRestorePolicy", `"AlwaysOn"`}} {
+		adminWant(t, r.n, 204, "POST", "/admin/v1/pins/set",
+			`{"controller":"bmc","path":"`+c[0]+`","pointer":"`+c[1]+`","value":`+c[2]+`}`)
+		if got := servedLiteral(t, r, c[0], c[1]); got != c[2] {
+			t.Fatalf("Redfish shows %s at %s, want the pin", got, c[1])
+		}
+	}
+	l.wantChassis("pinned lit", s, 0x21, 0, 0x40, 0)
+	l.chassis("forced", s, 0, chassisIdentify, 0, 1)
+	l.wantChassis("forced under the pin", s, 0x21, 0, 0x60, 0)
+	l.chassis("off", s, 0, chassisIdentify, 0)
+	l.wantChassis("told off under the pin", s, 0x21, 0, 0x40, 0)
 }
 
 // A lockdown leaves the place that the set names open to both surfaces, and that alone.

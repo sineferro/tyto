@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/sineferro/tyto/internal/dev/tagdump"
 	"github.com/sineferro/tyto/internal/redfish"
@@ -40,7 +41,8 @@ func schemaLayout() tagdump.Layout {
 		Roots: schemaRoots(),
 		Custom: map[reflect.Type]string{reflect.TypeFor[profile.Form](): "empty page redfish",
 			reflect.TypeFor[profile.Level](): "administrator callback none oem operator user",
-			reflect.TypeFor[LitValue]():      "a boolean, or a text of 1 to 64 bytes"},
+			reflect.TypeFor[LitValue]():      "a boolean, or a text of 1 to 64 bytes",
+			reflect.TypeFor[time.Time]():     "a date, or a date and a time"},
 		Words: map[string][]string{
 			"every file apiVersion":          {yamlread.APIVersion},
 			"Topology controllers.*.exposed": exposedWords,

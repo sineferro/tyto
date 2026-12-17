@@ -119,7 +119,9 @@ func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 			Disabled: proto.Status(st.Disabled.V), NameLength: proto.Status(st.NameLength.V),
 			Privilege: proto.Status(st.LevelRefused.V), Integrity: proto.Status(st.Integrity.V)},
 		Codes: ipmi.Codes{Unserved: co.Unserved.V, Privilege: co.Level.V, Length: co.Length.V, Field: co.Field.V,
-			Busy: co.Busy.V, State: co.State.V, Range: co.Range.V, Absent: co.Absent.V, SamePassword: co.SamePassword.V},
+			Busy: co.Busy.V, State: co.State.V, Range: co.Range.V, Absent: co.Absent.V, SamePassword: co.SamePassword.V,
+			NoDevice: co.NoDevice.V},
+		MostRead: p.FRURead.V,
 	}
 	for _, c := range p.CipherSuites.V {
 		cfg.Suites = append(cfg.Suites, ipmi.Suite{ID: *c.ID, Limit: c.Limit.Privilege()})

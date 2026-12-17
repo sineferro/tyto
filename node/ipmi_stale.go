@@ -18,11 +18,12 @@ type tableCopy struct {
 	chassis      proto.ChassisState
 	boot         proto.BootOptions
 	readings     proto.SensorReadings
+	devices      map[uint8][]byte
 }
 
 func frozenTable(t liveTable) *tableCopy {
 	c := &tableCopy{users: t.Users(), revision: t.Revision(), chassis: t.Chassis(), boot: t.BootOptions(),
-		readings: t.Readings()}
+		readings: t.Readings(), devices: t.Devices()}
 	c.active, c.kept = t.Channel()
 	return c
 }
@@ -55,6 +56,7 @@ func (t staleTable) Revision() proto.Revision       { return t.copied.revision }
 func (t staleTable) Chassis() proto.ChassisState    { return t.copied.chassis }
 func (t staleTable) BootOptions() proto.BootOptions { return t.copied.boot }
 func (t staleTable) Readings() proto.SensorReadings { return t.copied.readings }
+func (t staleTable) Device(id uint8) []byte         { return t.copied.devices[id] }
 func (t staleTable) Channel() (active, kept proto.ChannelAccess) {
 	return t.copied.active, t.copied.kept
 }

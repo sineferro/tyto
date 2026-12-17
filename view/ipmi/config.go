@@ -55,12 +55,15 @@ type Config struct {
 	// InvalidSensor is how a sensor without a valid reading answers. The default is a raw value of zero, with the reading
 	// unavailable and the sensor scanned.
 	InvalidSensor *InvalidSensor
+	// MostRead is the most bytes of a FRU inventory device that a read gives. The default is the most there may be,
+	// DefaultMostRead.
+	MostRead int
 	// WarmReset serves Warm Reset, as the reset that Cold Reset is.
 	WarmReset bool
 	// Handlers are the commands served beside the engine's own, which they may not replace.
 	Handlers map[Command]Handler
-	// Table, where set, gives what the user, channel, device, chassis, record and sensor commands read and write, which are
-	// served only then. It is asked for each time, and it and what it gives are called as a Handler is. How the channel may be
+	// Table, where set, gives what the user, channel, device, chassis, record, sensor and FRU commands read and write, and
+	// has them served. It is asked for each time, and it and what it gives are called as a Handler is. How the channel may be
 	// used is then as Table says, and not as Limit does: a datagram outside a session is dropped while the channel takes no
 	// IPMI message, but for a ping, and no session has a level over the channel's limit. A session that this lowered keeps the
 	// lower level. A write of the table asks may, once no other write can come between, whether the session that it is for may
@@ -140,6 +143,8 @@ type Codes struct {
 	Range        uint8 // ipmi.ErrRange: 0xc9
 	Absent       uint8 // ipmi.ErrNoUser: 0xcb
 	SamePassword uint8 // ipmi.ErrSamePassword: 0, as though it were set
+	// NoDevice answers for a FRU inventory device that is not there: 0xcb.
+	NoDevice uint8
 }
 
 // Accounts are the users that may log in. The engine calls it, and what it returns, only from Handle, and holds no lock while

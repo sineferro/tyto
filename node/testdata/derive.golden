@@ -8,11 +8,15 @@ default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
 default "controller boot" = "30s" from provisional
 == counted b1 on []
+row {Path:/redfish/v1/Chassis/1 Pointer:/SerialNumber Controller:bmc Rule:stated Source:q:chassis.serial Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Chassis/1/Oem/Synthetic/Counters Pointer:/Energy Controller:bmc Rule:stated Source:q:chassis.energy0 Surface: Form:as-captured Transform: At: Held: Kind:counter Apart:false}
 row {Path:/redfish/v1/Chassis/1/Oem/Synthetic/Counters Pointer:/Errors Controller:bmc Rule:stated Source:q:card1.errors0 Surface: Form:as-captured Transform: At: Held: Kind:discrete Apart:false}
 row {Path:/redfish/v1/Chassis/1/Oem/Synthetic/Counters Pointer:/Lifetime Controller:bmc Rule:stated Source:q:card1.lifetime0 Surface: Form:as-captured Transform: At: Held: Kind:discrete Apart:false}
 row {Path:/redfish/v1/Chassis/1/Oem/Synthetic/Counters Pointer:/Retrains Controller:bmc Rule:stated Source:q:card1.retrains0 Surface: Form:as-captured Transform: At: Held: Kind:discrete Apart:false}
 row {Path:/redfish/v1/Chassis/1/Oem/Synthetic/Counters Pointer:/Uptime Controller:bmc Rule:stated Source:q:chassis.uptime0 Surface: Form:as-captured Transform: At: Held: Kind:discrete Apart:false}
+row {Path:/redfish/v1/Chassis/1/PCIeDevices Pointer:/Members/0 Controller:bmc Rule:membership Source:c:card1 Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/PCIeDevices/Card1 Pointer:/SerialNumber Controller:bmc Rule:stated Source:q:card1.serial Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/PCIeDevices/Card1 Pointer:/Status/State Controller:bmc Rule:stated Source:c:card1 Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Chassis/1/Sensors/BusRetrains Pointer:/Reading Controller:bmc Rule:stated Source:q:card1.retrains0 Surface:sensor-reading Form:surface Transform: At: Held: Kind:discrete Apart:false}
 row {Path:/redfish/v1/Chassis/1/Sensors/CardErrors Pointer:/Reading Controller:bmc Rule:stated Source:q:card1.errors0 Surface:sensor-reading Form:surface Transform: At: Held: Kind:discrete Apart:false}
 row {Path:/redfish/v1/Chassis/1/Sensors/CardLifetime Pointer:/Reading Controller:bmc Rule:stated Source:q:card1.lifetime0 Surface:sensor-reading Form:surface Transform: At: Held: Kind:discrete Apart:false}
@@ -32,9 +36,11 @@ value host.power = "on"
 value q:card1.errors0 = "81000"
 value q:card1.lifetime0 = "92000"
 value q:card1.retrains0 = "55000"
+value q:card1.serial = "SYN-CRD-0001"
 value q:card1.temp0 = "40.0"
 value q:chassis.energy0 = "64000000000"
 value q:chassis.inlet0 = "24.0"
+value q:chassis.serial = "SYN-CHS-0001"
 value q:chassis.uptime0 = "73000"
 system /redfish/v1/Systems/1 = host
 host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}

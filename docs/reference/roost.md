@@ -485,6 +485,7 @@ named. Each default is written below as the status lists it.
 | `lockout` | whether a failed IPMI login counts toward the lockout of its account, which it shares with Redfish unless the users are `split`; by default `true`. A right one clears the count either way |
 | `device` | what Get Device ID says the controller is; by default `id 0, revision 0, manufacturer 0, product 0, supports what is served` |
 | `invalidSensor` | how a sensor without a valid reading answers Get Sensor Reading, as one of a part that is absent or has no power; by default `raw 0x00, reading unavailable, scanned` |
+| `fruRead` | the most bytes of a FRU inventory device that one Read FRU Data gives, 1 to 246; by default `246`, as much as fits an answer. Under 8 it breaks a common client, which reads the 8 bytes of a device's header at once and takes what it gets for all of them |
 | `version` | the pattern that finds the major and the minor of the firmware revision in the controller's version, by its groups `major` and `minor`. See [below](#the-firmware-revision-over-ipmi); by default `(?P<major>[0-9]+)\.(?P<minor>[0-9]+)` |
 | `bootFlagsExpire` | whether the controller clears the valid bit of boot flags where no boot begins within 60 seconds; by default `true`. See [the operator guide](../guides/operator.md#the-boot-flags) |
 | `unservedBootOptions` | the parameters of the system boot options, of 0, 3, 4 and 5, that the controller does not support and answers with 80h. Left out, it has them all |
@@ -527,7 +528,7 @@ changes nothing of what is served.
 | `id` | the device id |
 | `revision` | the device revision, at most 15 |
 | `sdrs` | false: true says that the device gives the records of its sensors itself, by commands that tyto does not serve, and is refused |
-| `support` | what the device has: `sensors`, `sdrs`, `sel`, `fru`, `ipmb-receiver`, `ipmb-generator`, `bridge` and `chassis`; `[]` for nothing. Left out, what is served: `sensors` and `chassis`, and `sdrs` where the set has [records](#sensor-data-records) |
+| `support` | what the device has: `sensors`, `sdrs`, `sel`, `fru`, `ipmb-receiver`, `ipmb-generator`, `bridge` and `chassis`; `[]` for nothing. Left out, what is served: `sensors` and `chassis`, `sdrs` where the set has [records](#sensor-data-records), and `fru` where it has [FRU inventory devices](#fru-inventory-devices) |
 | `manufacturer` | the maker's IANA enterprise number, of at most 20 bits |
 | `product` | the product id, at most 65535 |
 | `auxiliary` | four bytes that follow the rest, as the device orders them; none are sent where it is left out |
@@ -597,6 +598,7 @@ The defaults are the IPMI specification's.
 | `range` | a user id of 0, or past the last; by default `0xc9` |
 | `absent` | a password, or access, for a user id that has no user; by default `0xcb` |
 | `samePassword` | a password set that the user has already; by default `0x00`, which says that it was set |
+| `noDevice` | a FRU inventory device that is not there, or whose part is absent; by default `0xcb` |
 
 <!-- keys profile.CommandLevel -->
 
@@ -1205,9 +1207,10 @@ the place that `restorePolicyAt` names, and that of `identify` with its two valu
 | `control` | what each control of Chassis Control does to the computer that the controller powers |
 | `boot` | whose the boot flags are. Left out, they are the boot override that Redfish shows |
 | `sdr` | the sensor data records, in the order that they are served in; at most 1024. See [below](#sensor-data-records) |
+| `fru` | the FRU inventory devices. See [below](#fru-inventory-devices) |
 
 The capture must hold a value at each place. A client changes one over Redfish where the set keeps it, by
-`stored-settings`, and Get Chassis Status has it at once.
+`stored-settings`, and Get Chassis Status has it at once. A pin is of Redfish alone, and no IPMI command shows it.
 
 <!-- keys platform.IPMIBoot -->
 
@@ -1449,6 +1452,108 @@ Each is a raw value. What the record's masks do not name is neither given nor co
 |---|---|
 | `lowerNonCritical`, `lowerCritical`, `lowerNonRecoverable` | the lower thresholds |
 | `upperNonCritical`, `upperCritical`, `upperNonRecoverable` | the upper thresholds |
+
+##### FRU inventory devices
+
+A device is stated by its areas or given as bytes, and a text of an area may be one that Redfish shows too:
+
+```yaml
+ipmi:
+  fru:
+    - id: 0
+      product:
+        {manufacturer: {value: Synthetic}, name: {value: Node}, serialNumber: {source: "/redfish/v1/Chassis/1#/SerialNumber"}}
+    - id: 1
+      part: card1
+      board: {manufactured: 2026-01-03, productName: {value: Card}, serialNumber: {source: "q:card1.serial"}}
+    - {id: 2, raw: 01000000000100fec08201ffbe01}
+```
+
+Device 0 is the controller's own. A text that a source gives is read at each read of the device. Like what Redfish shows of the
+same source, it follows a part that is replaced, a write over Redfish and what the controller believes, in the words that
+Redfish has: `On` for a `host.power` of `on`. Give the identity of a part a source, and not a value, or the device keeps the old
+one when the part is replaced. The two differ where Redfish shows something else than the source has:
+
+- A pin holds its place in Redfish alone.
+- A Redfish property whose captured value is not the one that the machine starts with shows the captured one until the source
+  moves, and a key of the machine gives what the machine has.
+- A key of the machine that has no valid value, as a `pending` firmware version once the image is the active one, gives an empty
+  field. A Redfish property keeps the text that was captured at it, which the key does not tell. A place gives that text too.
+- A signal's number is as the machine has it, and not in the form of a Redfish property.
+
+A place gives an empty field while the controller cannot read its resource's own reading and the family drops such a resource, as
+the sensor of a part that is gone.
+
+A device that cannot be served as it is stated is refused, by its place in the set and the key, as
+`/ipmi/fru/1/board/serialNumber`. So is one whose areas could pass their bounds once each text that has a source is as long as
+a text can be. A part, a key of the machine or a place that it names and that is not there is refused by `roost check` for each
+machine that the tree models, and as a node starts, and so is a source with a text that no area can hold as the machine starts;
+the refusal names the file of the level too.
+
+An area holds a text of 2 to 63 characters of Latin-1, or an empty one. A source may come to have another, as the serial number
+of a part that replaced the first. The field is then empty, which says that nothing is told. Redfish shows the text as it is.
+
+The status lists, by their ids, the devices without a text that has a source and those given as bytes, and of each other device
+the keys of the texts with a `value`. The rest of such a device never changes either and is not listed: its types, its
+language codes, the date of its board and its `multiRecords`. It lists too where the devices and the
+[records](#sensor-data-records) do not agree: the devices but 0 that no `fruLocator` of the controller's own names, and the
+records of such locators that name no device. A locator is the controller's own with `logical`, the `accessAddress` `0x20`, and
+a `lun` and a `channel` of 0.
+
+<!-- keys platform.IPMIFRU -->
+
+The `id`, and either one area or more, or `raw`.
+
+| Key | Holds |
+|---|---|
+| `id` | the device id, 0 to 254, which no other device has |
+| `part` | the component that the device is on: while it is absent, or dark after a flash, the device is not there. Left out, the device is always there |
+| `chassis` | the chassis info area |
+| `board` | the board info area |
+| `product` | the product info area |
+| `multiRecords` | the records of the multi-record area, in order |
+| `raw` | the whole contents, in hexadecimal, at most 65535 bytes, with or without a `part`. It is refused only where it is broken, so it may hold what the keys do not give, as an internal use area or a text in another form |
+
+<!-- keys platform.IPMIChassisArea -->
+
+| Key | Holds |
+|---|---|
+| `type` | the chassis type, as a number |
+| `partNumber`, `serialNumber` | texts |
+| `custom` | further texts, in order |
+
+<!-- keys platform.IPMIBoardArea -->
+
+| Key | Holds |
+|---|---|
+| `language` | the language code: 0, the default, or 25, which are English, whose texts are in Latin-1 |
+| `manufactured` | when the board was made, as a date or with a time in UTC, cut to its minute: after 1996-01-01 and up to 2027-11-24T20:15:00Z. Left out, it is not told |
+| `manufacturer`, `productName`, `serialNumber`, `partNumber`, `fileID` | texts |
+| `custom` | further texts, in order |
+
+<!-- keys platform.IPMIProductArea -->
+
+| Key | Holds |
+|---|---|
+| `language` | as in a board area |
+| `manufacturer`, `name`, `partNumber`, `version`, `serialNumber`, `assetTag`, `fileID` | texts |
+| `custom` | further texts, in order |
+
+<!-- keys platform.IPMIInventoryRow -->
+
+| Key | Holds |
+|---|---|
+| `type` | the record's type, as a number |
+| `data` | its bytes, in hexadecimal, at most 255 |
+
+<!-- keys platform.IPMIText -->
+
+Either a `source` or a `value`. A text left out is empty.
+
+| Key | Holds |
+|---|---|
+| `source` | a key of the machine, as a [stated row](#controller-sets-controllerscontrollerlevelyaml) has, such as a part's serial number `q:<part>.serial` or a firmware's version `<part>.<firmware>.active`, but not a presence; or a place, a path and a pointer joined by `#`, whose text the capture holds and Redfish shows |
+| `value` | a text that never changes |
 
 ## Machines: `machines/*.yaml`
 

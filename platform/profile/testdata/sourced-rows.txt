@@ -2,6 +2,7 @@ IPMI authentication capabilities | IPMI 1.5 types md2; login null-names | manual
 IPMI boot flags expire | true | manual
 IPMI boot options not served | 1 | manual
 IPMI cipher suites | 1 at callback | manual
+IPMI code of a FRU device that is not there | 0x01 | manual
 IPMI code of a command not served | 0x01 | manual
 IPMI code of a controller that takes no write now | 0x01 | manual
 IPMI code of a level too low | 0x01 | manual
@@ -17,6 +18,7 @@ IPMI failed logins count to lockout | true | manual
 IPMI invalid sensor | completion code 0x01 | manual
 IPMI level of role PortCollection | callback | manual
 IPMI level of role rly | callback | manual
+IPMI most bytes per FRU read | 1 | manual
 IPMI session cap | 1 | manual
 IPMI session timeout | 3s | manual
 IPMI status of a disabled user | 0x01 | manual

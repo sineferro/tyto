@@ -48,6 +48,8 @@ type IPMI struct {
 	UnservedBootOptions Value[[]BootOption] `yaml:"unservedBootOptions,omitempty" sourced:"boot options not served,optional"`
 	// InvalidSensor is the answer of a sensor whose reading the controller cannot obtain.
 	InvalidSensor Value[IPMIInvalidSensor] `yaml:"invalidSensor,omitempty" sourced:"invalid sensor"`
+	// FRURead is the most bytes that a read of a FRU inventory device gives, whatever it asks for.
+	FRURead Value[int] `yaml:"fruRead,omitempty" sourced:"most bytes per FRU read"`
 }
 
 // IPMIInvalidSensor is the answer to Get Sensor Reading of a sensor without a reading, whole: either its completion code, or
@@ -102,6 +104,7 @@ type DeviceSupport uint8
 const (
 	SensorDevice  DeviceSupport = 0
 	SDRRepository DeviceSupport = 1
+	FRUDevice     DeviceSupport = 3
 	ChassisDevice DeviceSupport = 7
 )
 
@@ -158,6 +161,7 @@ type IPMICodes struct {
 	Absent   Value[uint8] `yaml:"absent,omitempty" sourced:"code of a user id without a user"`
 	// SamePassword answers a password that the user has already. Zero says that it was set.
 	SamePassword Value[uint8] `yaml:"samePassword,omitempty" sourced:"code of the password a user has,zero=0x00"`
+	NoDevice     Value[uint8] `yaml:"noDevice,omitempty" sourced:"code of a FRU device that is not there"`
 }
 
 // Level is a privilege level as a roost names it. The zero Level is none given, which is not NoAccess.
@@ -361,6 +365,9 @@ func (i IPMI) barred() bool {
 // The most bytes of a role's name.
 const maxRole = 64
 
+// maxFRURead is the most bytes of a FRU inventory device that an answer holds.
+const maxFRURead = 246
+
 // check refuses what the view could not serve, or would read as left out, and names the place in fixed words: at is where
 // i stands in its file. The place never holds a role, whose name is the file's own.
 func (i IPMI) check(at string) error {
@@ -398,6 +405,9 @@ func (i IPMI) check(at string) error {
 	}
 	if s := i.InvalidSensor.V; s.Code != 0 && s != (IPMIInvalidSensor{Code: s.Code}) {
 		return bad("/invalidSensor/value", "a completion code beside a reading, which it stands in place of")
+	}
+	if n := i.FRURead.V; n < 1 || n > maxFRURead {
+		return bad("/fruRead/value", fmt.Sprintf("a read outside 1 to %d bytes", maxFRURead))
 	}
 	for role := range i.Roles {
 		if role == "" || len(role) > maxRole || strings.ContainsFunc(role, func(r rune) bool { return r < ' ' || r > '~' }) {
