@@ -17,10 +17,11 @@ func TestIPMILANCrash(t *testing.T) {
 	s := l.as(replayAccount, proto.PrivilegeAdministrator)
 	l.sets("begin", s, 0, 0, 1)
 	l.sets("a VLAN", s, 0, 20, 43, 0x80)
+	l.sets("levels of the suites", s, 0, 24, levelsOf(0x23, 0)...)
 	wantPatched(t, r, theOnlyLAN, `{"IPv4Addresses":[]}`)
 	crashes(t, r)
 	l.wantLAN("after a crash", l.as(replayAccount, proto.PrivilegeOperator), map[uint8][]byte{0: {0}, 3: make([]byte, 4),
-		20: {43, 0x80}})
+		20: {43, 0x80}, 24: levelsOf(0x23, 0)})
 }
 
 // A stale IPMI shows the parameters that it went stale with, and a Set reaches the controller, whose Redfish shows it. A stale
@@ -28,15 +29,16 @@ func TestIPMILANCrash(t *testing.T) {
 func TestIPMILANStale(t *testing.T) {
 	r, l := wiredServed(t, everySettable, ipmiLifed)
 	s := l.as(replayAccount, proto.PrivilegeAdministrator)
-	old := map[uint8][]byte{0: {0}, 3: {192, 0, 2, 10}, 6: {255, 255, 255, 0}, 20: {42, 0x80}}
+	old := map[uint8][]byte{0: {0}, 3: {192, 0, 2, 10}, 6: {255, 255, 255, 0}, 20: {42, 0x80}, 24: levelsOf(0x44, 0)}
 	ipmiSet(t, r.n, "stale", 204)
 	l.sets("begin", s, 0, 0, 1)
 	l.sets("an address", s, 0, 3, 198, 51, 100, 20)
+	l.sets("levels of the suites", s, 0, 24, levelsOf(0x23, 0)...)
 	wantPatched(t, r, theOnlyLAN, `{"VLAN":{"VLANId":43}}`)
 	l.wantLAN("stale", s, old)
 	wantPort(t, r, "over a stale IPMI", "198.51.100.20 255.255.255.0 192.0.2.1 Static 02:00:5E:00:00:11 43 true")
 	ipmiSet(t, r.n, "up", 204)
-	l.wantLAN("up again", s, map[uint8][]byte{0: {1}, 3: {198, 51, 100, 20}, 20: {43, 0x80}})
+	l.wantLAN("up again", s, map[uint8][]byte{0: {1}, 3: {198, 51, 100, 20}, 20: {43, 0x80}, 24: levelsOf(0x23, 0)})
 
 	redfish := func(state string) {
 		t.Helper()

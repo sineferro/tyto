@@ -8,7 +8,8 @@ import (
 	"github.com/sineferro/tyto/internal/ipmi"
 )
 
-// LAN is the parameters of the LAN configuration but those of the engine's own, which are what it offers a login.
+// LAN is the parameters of the LAN configuration but those of the engine's own, which are what it offers a login. It has the
+// levels of the cipher suites only where a Set gave them.
 type LAN interface {
 	LANParameters() ipmi.LANParameters
 	// SetLANParameter sets a settable parameter. It refuses data of another size than it has with ipmi.ErrLength.
@@ -53,7 +54,8 @@ func (s *settings) ownLAN(number uint8) []byte {
 
 // lanNow is a parameter as it is, or the code that refuses one that there is not.
 func (c *call) lanNow(s *session, number uint8) (ipmi.LANParameter, uint8) {
-	if own := c.e.cfg.ownLAN(number); own != nil {
+	own := c.e.cfg.ownLAN(number)
+	if own != nil && number != ipmi.LANSuiteLevels {
 		return ipmi.LANParameter{Data: own}, 0
 	}
 	var all ipmi.LANParameters
@@ -61,10 +63,13 @@ func (c *call) lanNow(s *session, number uint8) (ipmi.LANParameter, uint8) {
 		return ipmi.LANParameter{}, code
 	}
 	p, ok := all[number]
-	if !ok {
-		return p, parameterUnserved
+	switch {
+	case ok:
+		return p, 0
+	case own != nil:
+		return ipmi.LANParameter{Data: own, Settable: true}, 0
 	}
-	return p, 0
+	return p, parameterUnserved
 }
 
 // lanParameter is Get LAN Configuration Parameters. No parameter here has sets or blocks, which a request selects with zeros

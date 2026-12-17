@@ -465,8 +465,8 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 			UnauthorizedPath: unauthorised, IPMI: mo != nil && mo.pl.ServesIPMI(string(answerer.BMC)), LAN: mo.lanSwitch(),
 			SplitUsers: res.SplitUsers(), Levels: ipmiLevels(p.IPMI), Channel: mo.ipmiChannel(p.IPMI),
 			Chassis: chassis, Sensors: sensors, Devices: devices, LANParameters: mo.ipmiLAN(), Locks: p.IPMI.Lockout.V,
-			BadPasswords: p.IPMI.BadPasswords.V,
-			SEL:          mo.ipmiSEL(), SOL: mo.sol(), OEM: oem, Revision: p.IPMI.Versions()}),
+			BadPasswords: p.IPMI.BadPasswords.V, Suites: suiteIDs(p.IPMI),
+			SEL: mo.ipmiSEL(), SOL: mo.sol(), OEM: oem, Revision: p.IPMI.Versions()}),
 		pinned}
 	l := &life{relays: map[answerer.ID]*relay{}, pending: map[answerer.ID]bool{}, recovering: make(chan struct{}, 1)}
 	held := map[answerer.ID][]string{}

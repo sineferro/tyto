@@ -99,6 +99,15 @@ func bootRow(b *platform.IPMIBoot, flags bool) operator.Sourced {
 	return row
 }
 
+// suiteIDs are the cipher suites that a family offers, in their order.
+func suiteIDs(p profile.IPMI) []uint8 {
+	var out []uint8
+	for _, c := range p.CipherSuites.V {
+		out = append(out, *c.ID)
+	}
+	return out
+}
+
 // ipmiConfig is what the engine of a controller's IPMI is told by its family's profile p and its set s, both of which
 // loaded. Users and Roles of the profile are for the accounts that the engine asks, and Lockout, BootFlagsExpire and
 // BadPasswords for the controller.

@@ -47,7 +47,8 @@ func FuzzReadSnapshot(f *testing.F) {
 				`"ipmi":{"user":2,"hadKey":true,"level":3},"lockedUntil":`, 1)+`,"next":2}}`, 1) +
 			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
 		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
-			`"nextAccount":2,"ipmiBoot":{"count":{"off":false,"resets":""},"clearCMOS":true}}`, 1) +
+			`"nextAccount":2,"ipmiSuites":{"ids":"0311","levels":"2300000000000000"},`+
+				`"ipmiBoot":{"count":{"off":false,"resets":""},"clearCMOS":true}}`, 1) +
 			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
 		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
 			`"nextAccount":2,"ipmiBoot":{"aside":{"of":"ipmi","enabled":"once","target":"Pxe","mode":"UEFI","next":""},`+

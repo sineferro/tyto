@@ -33,7 +33,8 @@ type Config struct {
 	// Suites are the cipher suites offered, in order. The default is 3 and 17, each at every level. A suite without integrity,
 	// 0, 1, 6 or 15, lets anyone who knows a session's id send in it.
 	Suites []Suite
-	// SuiteLimits holds each login to the Limit of its suite. The default only tells the limits.
+	// SuiteLimits holds each login to the Limit of its suite, or to the level that Table has for it once the levels were set.
+	// The default only tells them.
 	SuiteLimits bool
 	// Sessions is the most sessions open at once, up to 63. The default is DefaultSessions.
 	Sessions int

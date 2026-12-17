@@ -174,7 +174,7 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	}
 	s.wmu.Lock()
 	if factory {
-		s.store, s.locked, s.options.aside = nil, false, nil
+		s.store, s.locked, s.options.aside, s.params.levels = nil, false, nil, nil
 		s.present(nil)
 	}
 	s.wmu.Unlock()

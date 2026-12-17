@@ -187,6 +187,8 @@ type Sessions struct {
 	Devices []Device
 	// LANParameters are the parameters of IPMI's LAN configuration that a set may state, each of a number of its own.
 	LANParameters []LANParameter
+	// Suites are the ids of the cipher suites that IPMI offers, in their order.
+	Suites []uint8
 	// OEM are the OEM and group-extension commands of IPMI, whose fields read a version as Revision does.
 	OEM      []OEMCommand
 	Revision profile.Revision
@@ -420,6 +422,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		}
 		s.devices = set.sessions.Devices
 		s.params.locks, s.params.tells = set.sessions.Locks, set.sessions.BadPasswords
+		s.params.suites = set.sessions.Suites
 		if err := s.newLANParameters(set.sessions.LANParameters); err != nil {
 			return nil, err
 		}

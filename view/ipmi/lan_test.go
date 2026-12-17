@@ -106,7 +106,8 @@ func TestSetLANParameters(t *testing.T) {
 		{"one that is only read", []byte{6, 6, 255, 0, 0, 0}, nil, 0x82, ""},
 		{"one that is only read, short", []byte{6, 6}, nil, 0x82, ""},
 		{"the authentication types", []byte{6, 2, 0, 0, 0, 0, 0}, nil, 0x82, ""},
-		{"the levels of the suites", []byte{6, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0}, nil, 0x82, ""},
+		{"the levels of the suites", []byte{6, 24, 0, 0x43, 2, 0, 0, 0, 0, 0, 0}, nil, 0, "lan 24 00 43 02 00 00 00 00 00 00"},
+		{"the ids of the suites", []byte{6, 23, 0, 17}, nil, 0x82, ""},
 		{"one there is not", []byte{6, 9, 0}, nil, 0x80, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {

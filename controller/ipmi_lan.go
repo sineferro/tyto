@@ -45,11 +45,13 @@ var (
 	ErrLANSettable = errors.New("settable, at a place that no PATCH changes")
 )
 
-// lanParameters is what the controller holds for IPMI of the LAN configuration. Sim.wmu guards what is below locks.
+// lanParameters is what the controller holds for IPMI of the LAN configuration. Sim.wmu guards setting, resets and levels.
 type lanParameters struct {
-	list  []LANParameter
-	locks bool // logins over IPMI count for the lockout of their accounts
-	tells bool // the threshold of bad passwords is one of the parameters
+	list   []LANParameter
+	locks  bool    // logins over IPMI count for the lockout of their accounts
+	tells  bool    // the threshold of bad passwords is one of the parameters
+	suites []uint8 // the cipher suites offered, by id
+	levels []byte  // of suites, nil where none were set; replaced, never changed in place
 	// setting is whether parameters are being set, until the computer's resets are no longer as given.
 	setting bool
 	resets  string
@@ -196,15 +198,19 @@ func (s *Sim) LANPlaced() []LANParameter { return slices.Clone(s.params.list) }
 
 // LANParameters are the parameters of the LAN configuration, as the controller has them now. A place whose value is none that its
 // parameter may have, or that is gone, reads as zeros, but that the mask of no address is one of every bit unless it is stated.
+// The levels of the cipher suites are there only where they were set.
 func (i IPMITable) LANParameters() ipmi.LANParameters {
 	s, snap := i.s, i.s.m.View()
 	s.wmu.Lock()
-	setting := s.params.goesOn(s.chassis.resets(snap))
+	setting, levels := s.params.goesOn(s.chassis.resets(snap)), s.params.levels
 	s.wmu.Unlock()
 	out := s.lanNow(snap)
 	out[ipmi.LANProgress] = ipmi.LANParameter{Data: []byte{ipmi.LANComplete}, Settable: true}
 	if setting {
 		out[ipmi.LANProgress].Data[0] = ipmi.LANSetting
+	}
+	if levels != nil {
+		out[ipmi.LANSuiteLevels] = ipmi.LANParameter{Data: append([]byte{0}, levels...), Settable: true}
 	}
 	if s.params.tells {
 		out[ipmi.LANBadPasswords] = ipmi.LANParameter{Data: s.badPasswords()}
@@ -273,6 +279,9 @@ func (i IPMITable) SetLANParameter(number uint8, data []byte) error {
 		snap := s.m.View()
 		if number == ipmi.LANProgress {
 			return s.setProgress(data, s.chassis.resets(snap))
+		}
+		if number == ipmi.LANSuiteLevels {
+			return s.setLevels(data)
 		}
 		n := slices.IndexFunc(s.params.list, func(p LANParameter) bool { return p.Number == number && p.Settable })
 		if n < 0 {

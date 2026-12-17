@@ -567,7 +567,7 @@ The value is reported whole: what it leaves out is reported as not there. It cha
 | Key | Holds |
 |---|---|
 | `id` | its id: 0, 1, 2, 3, 6, 7, 8, 15, 16 or 17, the suites tyto serves. Any other is refused. 0, 1, 6 and 15 have no integrity, so whoever knows a session's id can send in it |
-| `limit` | the highest level it is said to be for, to which a login is held where `suiteLimits` is true. Left out, it is told as `administrator` and holds no login |
+| `limit` | the highest level it is said to be for, to which a login is held where `suiteLimits` is true. Left out, it is told as `administrator` and holds no login. A client of IPMI may [set](../guides/operator.md#set-the-levels-of-the-cipher-suites) the levels, which then are in place of it |
 
 <!-- keys profile.IPMISessions -->
 

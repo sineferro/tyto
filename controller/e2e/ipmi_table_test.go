@@ -737,6 +737,19 @@ func TestIPMISavedForm(t *testing.T) {
 	}
 }
 
+// The controller keeps the levels of the suites apart from the bytes that they came in, and gives none of its own away.
+func TestIPMISuiteLevelsApart(t *testing.T) {
+	w := ipmiRig(t)
+	want := []byte{0, 0x43, 0, 0, 0, 0, 0, 0, 0}
+	data := slices.Clone(want)
+	testkit.Must(t, w.table().SetLANParameter(ipmi.LANSuiteLevels, data))
+	data[1] = 0
+	w.table().LANParameters()[ipmi.LANSuiteLevels].Data[1] = 0
+	if got := w.table().LANParameters()[ipmi.LANSuiteLevels].Data; !bytes.Equal(got, want) {
+		t.Errorf("the levels are % x, want % x", got, want)
+	}
+}
+
 // A state holds the sensors that are past a threshold and no other, and one that no controller could have saved is refused.
 func TestIPMISensorsSaved(t *testing.T) {
 	// Raw 88 is past the upper non-critical threshold only where the status was so before, and past no other.

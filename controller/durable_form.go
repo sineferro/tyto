@@ -26,6 +26,7 @@ import (
 //	           "added", "erased", "overflow"}], "served": <PEM>,
 //	 "ipmiUsers": {"users": [<account>], "next": <int>}, "ipmiChannel": {"mode", "limit"},
 //	 "ipmiSOL": {"enabled", "level", "accumulate", "threshold", "retries", "retryInterval"},
+//	 "ipmiSuites": {"ids", "levels"},
 //	 "ipmiBoot": {"aside": {"of", "enabled", "target", "mode", "next"}, "count": {"until", "off", "resets"},
 //	              "clearCMOS": <bool>},
 //	 "ipmiSensors": [{"lun", "number", "status"}], "clockAhead": <int>}
@@ -35,13 +36,14 @@ import (
 // too. It is read within bounds, each member there once and no other. "moved" is written only where a quantity moved,
 // "logs" only where the controller grows one, "served" only where it presents a certificate of its own, "ipmiUsers" only
 // where IPMI's users are a table of their own, at a level of the node that serves no IPMI too, "level" only for one of
-// them that has one and no role, "ipmiChannel", "ipmiSOL", "size", "access" and "noSOL" only where they were set over
-// IPMI, "ipmiSensors" only where a sensor is past a threshold, and "ipmiBoot" and each of its members only where the
-// controller holds a boot store beside the machine's, "of" the surface "ipmi" or "redfish", or has boot flags that IPMI
-// set, "until" where it counts down to their end, and "clearCMOS" where they ask for that. "clockAhead", in nanoseconds, is
-// written only where the controller's clock was set. Of a log "added", "erased" and "overflow" are written only where it is
-// the system event log of IPMI and they say something, and "record", in hex, only for an entry that a client of IPMI gave.
-// So the state of a controller that holds none of them reads as it always has.
+// them that has one and no role, "ipmiChannel", "ipmiSOL", "ipmiSuites", both its members in hex, "size", "access" and
+// "noSOL" only where they were set over IPMI, "ipmiSensors" only where a sensor is past a threshold, and "ipmiBoot" and
+// each of its members only where the controller holds a boot store beside the machine's, "of" the surface "ipmi" or
+// "redfish", or has boot flags that IPMI set, "until" where it counts down to their end, and "clearCMOS" where they ask
+// for that. "clockAhead", in nanoseconds, is written only where the controller's clock was set. Of a log "added",
+// "erased" and "overflow" are written only where it is the system event log of IPMI and they say something, and "record",
+// in hex, only for an entry that a client of IPMI gave. So the state of a controller that holds none of them reads as it
+// always has.
 type durableForm struct {
 	Store       []keptForm    `json:"store"`
 	Reports     []heldForm    `json:"reports"`
@@ -54,6 +56,7 @@ type durableForm struct {
 	IPMIUsers   *usersForm    `json:"ipmiUsers,omitempty"`
 	IPMIChannel *channelForm  `json:"ipmiChannel,omitempty"`
 	IPMISOL     *solForm      `json:"ipmiSOL,omitempty"`
+	IPMISuites  *suitesForm   `json:"ipmiSuites,omitempty"`
 	IPMIBoot    *bootForm     `json:"ipmiBoot,omitempty"`
 	IPMISensors []sensorForm  `json:"ipmiSensors,omitempty"`
 	ClockAhead  int64         `json:"clockAhead,omitzero"`
@@ -62,6 +65,11 @@ type durableForm struct {
 type usersForm struct {
 	Users []accountForm `json:"users"`
 	Next  int           `json:"next"`
+}
+
+type suitesForm struct {
+	IDs    string `json:"ids"`
+	Levels string `json:"levels"`
 }
 
 type bootForm struct {
@@ -183,6 +191,9 @@ func (d Durable) Encode() ([]byte, error) {
 	}
 	if c := d.Channel; c != nil {
 		f.IPMIChannel = &channelForm{Mode: c.Mode, Limit: uint8(c.Limit)}
+	}
+	if l := d.Suites; l != nil {
+		f.IPMISuites = &suitesForm{hex.EncodeToString(l.Suites), hex.EncodeToString(l.Levels)}
 	}
 	if b := d.Boot; b != nil {
 		f.IPMIBoot = &bootForm{Count: (*countForm)(b.Count), Clear: b.ClearCMOS}
@@ -336,6 +347,19 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 				"retries":       func() (err error) { d.SOL.Retries, err = octet(w); return err },
 				"retryInterval": func() (err error) { d.SOL.RetryInterval, err = octet(w); return err },
 			})
+		},
+		"ipmiSuites": func() error {
+			d.Suites = &SuiteLevels{}
+			octets := func(to *[]byte) func() error {
+				return func() error {
+					text, err := w.Text(2*ipmi.MostSuites + 2)
+					if err == nil {
+						*to, err = hex.DecodeString(text)
+					}
+					return err
+				}
+			}
+			return w.Object(map[string]func() error{"ids": octets(&d.Suites.Suites), "levels": octets(&d.Suites.Levels)})
 		},
 		"ipmiBoot": func() (err error) { d.Boot, err = readBoot(w); return err },
 		"ipmiSensors": func() error {

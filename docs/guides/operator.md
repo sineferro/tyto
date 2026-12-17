@@ -708,7 +708,7 @@ where it did, and its sessions go on.
 | 1 and 2, the authentication types | those of IPMI 1.5 that the family says it offers, alike for each level |
 | 3, 4, 5, 6, 12, 20 | the address, its source, the MAC, the mask, the gateway, the VLAN |
 | 7, 10, 11, 13, 14, 15, 16, 21 | the header, ARP control, the ARP interval, the gateway's MAC, the backup gateway and its MAC, the community string, the VLAN's priority |
-| 22, 23, 24, the cipher suites | how many the family offers, their ids, and the highest level of each in that order, administrator for one without a limit, which holds no login. A login is held to its level only where the family's `suiteLimits` says so |
+| 22, 23, 24, the cipher suites | how many the family offers, their ids, and the highest level of each in that order, administrator for one without a limit, which holds no login. A client can [set](#set-the-levels-of-the-cipher-suites) these levels. A login is held to its level only where the family's `suiteLimits` says so |
 | 26, the threshold of bad passwords | none, the code 80h, but where the family's `badPasswords` has it: the account service's lockout, its times rounded up to tens of seconds; zeros where it locks nothing, or where the family does not count IPMI's failures |
 
 Any other parameter has the code 80h, and a Set of one that is not settable has 82h, in lockdown too. A place that shows a null,
@@ -730,6 +730,17 @@ that is turned off keeps its id.
 A Set of 1 to set in progress where it is 1 has the code 81h, and refuses no other Set. The commit, 2, is taken where it is
 1, and does nothing, as each Set is in force already; elsewhere it is refused with the code for `field`. A restart of the
 computer or of the controller, a crash, a move between bundles and a restore put it at 0.
+
+##### Set the levels of the cipher suites
+
+Parameter 24 is settable whatever the set says, as `ipmitool lan set 1 cipher_privs` does. A Set gives a level to each of 16
+places, in the order in which parameter 23 lists the suites; that of a place without a suite is kept, and says nothing. A level
+above 5 and a reserved byte that is not zero are refused with the code for `field`.
+
+The levels are a setting of the controller, which Redfish does not show. They outlast a restart, a loss of AC, a crash, and a
+snapshot and its restore. A factory default puts back those of the family, and so does a move to a bundle whose family offers
+other suites, or the same in another order. Where the family's `suiteLimits` is true they hold each login from then on in place
+of the family's limits: a suite at level 0 has none, and one whose family gives it no limit is held too. No open session changes.
 
 ### Read the sensors over IPMI
 

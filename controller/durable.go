@@ -48,6 +48,8 @@ type Durable struct {
 	Channel *ipmi.ChannelAccess
 	// SOL is how serial over LAN is served, nil where that was never set.
 	SOL *ipmi.SOLSettings
+	// Suites are the levels of the cipher suites of IPMI, nil where they were never set.
+	Suites *SuiteLevels
 	// Boot is what the controller alone holds of the boot override, nil for nothing.
 	Boot *BootKept
 	// Sensors are the sensors of IPMI that are past a threshold. A crash loses them.
@@ -125,6 +127,7 @@ func (s *Sim) Save() Durable {
 	defer s.wmu.Unlock()
 	d.Lockdown = s.locked
 	d.Boot = s.options.kept(s.chassis.Boot, flags)
+	d.Suites = s.params.suiteLevels()
 	if s.served != nil {
 		d.Served = slices.Clone(s.served.PEM)
 	}
@@ -147,8 +150,8 @@ func (s *Sim) Restore(d Durable) error {
 }
 
 // Fit is d, saved by a controller of another level, with only what this controller can take of its moves, of which one of a
-// quantity it holds no place apart for has no captured literal to leave, of its boot options and of serial over LAN. What its
-// sensors hold is for Continue to take on, which knows what they read.
+// quantity it holds no place apart for has no captured literal to leave, of its boot options, of the levels of its cipher
+// suites and of serial over LAN. What its sensors hold is for Continue to take on, which knows what they read.
 func (s *Sim) Fit(d Durable) Durable {
 	d.Moved = s.apart.fit(d.Moved)
 	d.Boot = s.fit(d.Boot)
@@ -158,6 +161,9 @@ func (s *Sim) Fit(d Durable) Durable {
 	d.Sensors = nil
 	if s.serial == nil {
 		d.SOL = nil
+	}
+	if !s.takesLevels(d.Suites) {
+		d.Suites = nil
 	}
 	return d
 }
@@ -178,6 +184,7 @@ type Prepared struct {
 	served   *Served
 	channel  *ipmi.ChannelAccess
 	sol      *ipmi.SOLSettings
+	suites   *SuiteLevels
 	boot     *BootKept
 	left     time.Duration // of the countdown of boot
 	sensors  []SensorStatus
@@ -237,6 +244,9 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	if err := s.serial.check(d.SOL); err != nil {
 		return Prepared{}, err
 	}
+	if !s.takesLevels(d.Suites) {
+		return Prepared{}, ErrDurable
+	}
 	if err := s.sensors.check(d.Sensors); err != nil {
 		return Prepared{}, err
 	}
@@ -253,7 +263,7 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	}
 	return Prepared{reports: slices.Clone(d.Reports), store: store, accounts: accounts, next: next, users: users,
 		nextUser: nextUser, lockdown: d.Lockdown, moved: slices.Clone(d.Moved), logs: slices.Clone(d.Logs), ahead: d.ClockAhead,
-		served: served, channel: d.Channel, sol: d.SOL, boot: d.Boot, left: left,
+		served: served, channel: d.Channel, sol: d.SOL, suites: d.Suites, boot: d.Boot, left: left,
 		sensors: d.Sensors}, nil
 }
 
@@ -285,7 +295,10 @@ func (s *Sim) Commit(p Prepared) {
 	s.chassis.forget()
 	s.chassis.lostAC, s.chassis.byIPMI = "", ""
 	s.restoreBoot(p.boot, p.left)
-	s.params.setting = false
+	s.params.setting, s.params.levels = false, nil
+	if p.suites != nil {
+		s.params.levels = p.suites.Levels
+	}
 	s.present(p.served)
 }
 
