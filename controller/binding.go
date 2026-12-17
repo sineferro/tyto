@@ -81,6 +81,9 @@ const maxScalars = 1 << 20
 // store, the family and the binding at its place and below it. A body changed is tagged by the rule of the
 // controller that owns it, once.
 func (s *Sim) bound(path string, res Resource, snap machine.Instant) (Resource, []string, bool) {
+	if m := s.remembered(snap); m != nil {
+		return s.boundWith(path, res, heldAt(m.store, path), snap)
+	}
 	ks, _ := s.keptAt(path, snap.Now())
 	return s.boundWith(path, res, ks, snap)
 }
@@ -94,18 +97,18 @@ func (s *Sim) boundWith(path string, res Resource, ks []Kept, snap machine.Insta
 	}
 	var kept bool
 	res.Body, kept = s.stored(path, res.Body, ks, pinned, snap)
-	return s.tagged(path, res, was, s.written(path, res.Body, snap, pinned)), pinned, kept
+	return s.tagged(path, res, was, s.written(path, res.Body, snap, pinned), snap), pinned, kept
 }
 
 // rendered is res, the capture's answer at path to a query, with the binding written as of snap into the resource
 // and into every object within it that names a bound resource, tagged once where that changed it.
 func (s *Sim) rendered(path string, res Resource, snap machine.Instant) Resource {
-	return s.tagged(path, res, res.Body, s.written(path, res.Body, snap, nil))
+	return s.tagged(path, res, res.Body, s.written(path, res.Body, snap, nil), snap)
 }
 
 // tagged is res with body in place of was, the body it was captured with, tagged by the rule of path's controller
-// where they differ.
-func (s *Sim) tagged(path string, res Resource, was, body []byte) Resource {
+// where they differ, as of snap.
+func (s *Sim) tagged(path string, res Resource, was, body []byte, snap machine.Instant) Resource {
 	if bytes.Equal(body, was) {
 		return res
 	}
@@ -121,8 +124,12 @@ func (s *Sim) tagged(path string, res Resource, was, body []byte) Resource {
 			break
 		}
 	}
+	key := s.tagKey()
+	if m := s.remembered(snap); m != nil {
+		key = m.tagKey
+	}
 	rule := s.binding.ETag(path)
-	fresh := rule.Tag(s.tagKey(), path, tag, was, body)
+	fresh := rule.Tag(key, path, tag, was, body)
 	res.Header = slices.Clone(res.Header)
 	switch {
 	case at < 0 && rule.InBody != 0:
@@ -539,7 +546,7 @@ func (s *Sim) placed(b Bound, lit []byte, v machine.Value, held bool, snap machi
 		}
 	}
 	switch {
-	case !held, b.Apart && s.apart.holds(b.Key):
+	case !held, b.Apart && s.unmoved(b.Key, snap):
 		return nil, false
 	case v.Validity != machine.Valid && b.Entry != "" && b.Forms.Invalid != "" && lit[0] == '"':
 		q, err := jsontext.AppendQuote(nil, b.Forms.Invalid)

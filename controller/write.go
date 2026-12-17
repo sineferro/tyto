@@ -798,13 +798,18 @@ func parentOf(pointer string) string { return pointer[:strings.LastIndexByte(poi
 func (s *Sim) keptAt(path string, now time.Time) ([]Kept, chassis) {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
+	return s.chassis.over(path, heldAt(s.store, path), now), s.chassis
+}
+
+// heldAt is what store holds for path.
+func heldAt(store []Kept, path string) []Kept {
 	var ks []Kept
-	for _, k := range s.store {
+	for _, k := range store {
 		if k.Path == path {
 			ks = append(ks, k)
 		}
 	}
-	return s.chassis.over(path, ks, now), s.chassis
+	return ks
 }
 
 // stored is body, captured at path, with ks, what the controller holds for path, and then what the family shows from snap

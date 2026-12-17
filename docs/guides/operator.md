@@ -406,23 +406,24 @@ $ curl -s -H "$AUTH" -d '{"controller": "bmc", "effect": "boot-order"}' $O/desyn
 The next write of the boot order is answered as done. `status` then holds a `desync` block: for each controller what is
 armed, what is deferred and until which event, each value the controller reports otherwise than the machine holds it,
 with the cause, and each deferred effect the machine refused when its event came. A key the machine has not held yet,
-such as a boot order nothing has written, shows a `truth` of null. While a surface is stale, the rows of `desync` for its
-controller, and for each controller it relays, list what that controller shows through the surface apart from the truth,
-in key order, from its copy against the machine as it stands, each with the surface's name. Each of them has a block
-while the surface is stale, and the controller whose surface it is has one whether or not it can desync. A row the
+such as a boot order nothing has written, shows a `truth` of null. While a surface is stale, the rows of `desync` for
+its controller, and for each controller it relays, list what that controller shows through the surface apart from the
+truth, in key order, from its copy against the machine as it stands, each with the surface's name. Each of them has a
+block while the surface is stale, and the controller whose surface it is has one whether or not it can desync. A row the
 controller's own belief explains, because the copy holds that belief's value, carries the belief's cause. Any other has
 `"by": "stale"` and the instant the copy was taken as `at`, which setting the surface stale again does not move, with no
 `effect` or `outcome`. Readings that move make many rows; the first 256 of each controller are listed, and `unlisted`
-counts the rest. A surface that is not stale adds no rows. `desync/clear` removes an armed entry by its id, or
-all of them, and with all of them the counts of attempts, the dropped and overflow counts and the refused landings; a
-deferred write is not cleared. It lands at its event, as the event happens and before anything after
-it, whether or not anyone looks: status, a snapshot and every other controller see it at once. A later write the
-controller makes to the same key, which the machine takes, supersedes it and ends what the controller believed of that
-key. A snapshot holds the armed entries, the deferred effects and what each controller believes, and a restore puts them
-back, each instant moved by as much as the clock has since the save; a snapshot of a node that never desynced holds no
-`desync` member. An effect the machine would refuse is refused as before and uses up nothing. Arming an effect of a
-controller that has no `desync` is a 409. Start the node with `--seed` to repeat a `probability` pattern; `status` reports
-the seed of every run, so copying it into `--seed` repeats a run that drew its own.
+counts the rest. What a controller holds of its own, such as a setting it stores, is no key of the machine's and has no
+row. A surface that is not stale adds no rows. `desync/clear` removes an armed entry by its id, or all of them, and with
+all of them the counts of attempts, the dropped and overflow counts and the refused landings; a deferred write is not
+cleared. It lands at its event, as the event happens and before anything after it, whether or not anyone looks: status,
+a snapshot and every other controller see it at once. A later write the controller makes to the same key, which the
+machine takes, supersedes it and ends what the controller believed of that key. A snapshot holds the armed entries, the
+deferred effects and what each controller believes, and a restore puts them back, each instant moved by as much as the
+clock has since the save; a snapshot of a node that never desynced holds no `desync` member. An effect the machine would
+refuse is refused as before and uses up nothing. Arming an effect of a controller that has no `desync` is a 409. Start
+the node with `--seed` to repeat a `probability` pattern; `status` reports the seed of every run, so copying it into
+`--seed` repeats a run that drew its own.
 
 ### Surface life
 
@@ -448,18 +449,25 @@ meanwhile. A reset of the controller ends them too, unless its set has the `rese
 [the reboots that end them all the same](../reference/capabilities.md#reset-keeps-sessions). Accounts, settings and event
 subscriptions outlast a crash of the service.
 
-A stale service answers every read, a `HEAD` and a query included, from a copy of what its controller and the
-controllers it relays held when it went stale, and shows nothing the machine did since: not the power, a reading, a
-replaced part, the metric report entries, nor an answer a relayed controller would give. A relayed controller that
-desyncs answers from its own copy, with what it believed then; one that does not answers from the machine as it stood. A
-query the family answers after a delay is answered from the copy as the service holds it once the delay is over. A
-metric report entry past the copy's bounds shows the value its key held in the copy, with the stamp it was captured
-with. Answers are dated by the node clock, and sessions, accounts and the request log stay live. A write through a stale
-service is taken by the machine as a live one is, and a read of it through the same service shows the old value until
-the service is up again, so a write under an `If-Match` taken from a read of a stale service is refused in the family's
-precondition form, where the family states one. A state set again while stale keeps the copy it holds. The copy ends
-with the state, after its `for` where it has one, or by an act or a reset of the controller, and the service then shows
-the machine as it is.
+A stale service answers every read, a query included, from a copy of what its controller and the controllers it relays
+held when it went stale, and shows nothing the machine did since: not the power, a reading, a replaced part, the metric
+report entries, nor an answer a relayed controller would give. Nor does it show what a controller took for its own
+since: a setting it stores, the identify state, whichever surface set it, an entry its log took or lost, a Task or how
+far it has come, or an event subscription. A relayed controller that desyncs answers from its own copy, with what it
+believed then; one that does not answers from the machine as it stood. A query the family answers after a delay is
+answered from the copy as the service holds it once the delay is over. A metric report entry past the copy's bounds
+shows the value its key held in the copy, with the stamp it was captured with. Answers are dated by the node clock, and
+sessions, accounts and the request log stay live. So does what the operator sets: a pin, and an armed attestation
+symptom. Events go on to the subscriptions the controller has, and the event stream opens and goes on. A relayed
+controller that is down, or that its load has stopped, answers as not ready. A write through a stale service is taken by
+the machine and its controller as a live one is, and a read of it through the same service shows the old value until the
+service is up again. What is so written holds at once, though the service shows the old value: an account policy, a
+session timeout, the certificate that new connections get, or IPMI over LAN switched off. A write under way as the
+service goes stale may show in part, and the Task or the subscription that a write makes is not found at its `Location`
+until then. A write is judged by what the controller holds, so once the resource has changed, a write under an
+`If-Match` taken from a read of a stale service is refused in the family's precondition form, where the family states
+one. A state set again while stale keeps the copy it holds. The copy ends with the state, after its `for` where it has
+one, or by an act or a reset of the controller, and the service then shows the machine as it is.
 
 Where the set's `surface-life` names `ipmi`, the controller's IPMI service has a life of its own too, set by
 `surface-set` with `"surface": "ipmi"`, and neither service's state touches the other. A stuck one reads each datagram

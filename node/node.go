@@ -526,7 +526,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		v.Source = append(v.Source, operator.Sourced{Controller: string(t.Owner(path)), Name: "captured defect",
 			Value: at + " " + string(declared[at]), From: "capture"})
 	}
-	l.surface = surfaceOf(mo, clk, mo.freeze(clk, reps), l.ladder(mo.ladder(answerer.BMC), cfg.Seed, answerer.BMC))
+	l.surface = surfaceOf(mo, clk, mo.freeze(clk, reps, l.controllers), l.ladder(mo.ladder(answerer.BMC), cfg.Seed, answerer.BMC))
 	if l.surface != nil {
 		// The service holds the sessions in memory, so they go with a process that does not exit cleanly.
 		l.surface.OnLoss(func(lost int) { l.ctl.EndSessions(lost) })

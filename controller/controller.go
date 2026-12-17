@@ -58,7 +58,7 @@ type Request struct {
 
 // Frozen is the views a surface froze as it went stale, at At: the exposing controller's own, and that of each relayed
 // controller that keeps a view of its own, by id. A relayed controller that keeps none answers on the truth beneath
-// the exposing controller's.
+// the exposing controller's. Each view is a Remembering one, where a read is to show what its controller held too.
 type Frozen struct {
 	At      time.Time
 	Own     machine.Instant
@@ -527,7 +527,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 		case r.Method == http.MethodPost && s.fetches(r.Path) && (r.Stream != nil || r.Unread):
 			return s.simple(ctx, r, snap)
 		case r.Method == http.MethodGet:
-			if a, ok := s.taskAnswer(r, snap.Now()); ok {
+			if a, ok := s.taskAnswer(r, snap); ok {
 				return a
 			}
 		}
@@ -541,7 +541,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 			return a
 		}
 	}
-	if a, ok := s.eventRead(r, snap.Now()); ok {
+	if a, ok := s.eventRead(r, snap); ok {
 		return a
 	}
 	gone := s.unlisting(r.Path, snap) == profile.Dropped // not found while its reading cannot be read
@@ -550,11 +550,11 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 		res, ok = s.captured.Captured(r.Path)
 	}
 	grown := false // a grown log answers it in place of the capture
-	if s.book != nil && r.Method == http.MethodGet {
-		if g, held, mine := s.book.resource(r.Path); mine && (!held || g.Status != 0) {
+	if r.Method == http.MethodGet {
+		if g, held, mine := s.grownAt(r.Path, snap); mine && (!held || g.Status != 0) {
 			res, ok, grown = g, held, true
 			if c, captured := s.src.Captured(r.Path); captured && held {
-				res = s.tagged(r.Path, Resource{Status: g.Status, Header: c.Header, Body: c.Body}, c.Body, g.Body)
+				res = s.tagged(r.Path, Resource{Status: g.Status, Header: c.Header, Body: c.Body}, c.Body, g.Body, snap)
 			}
 		}
 	}

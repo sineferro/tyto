@@ -354,10 +354,10 @@ func (s *Sim) FirmwareChanged() {
 	}
 }
 
-// grownAt is the log whose entries are at p, or the one p is an entry of; nil for neither.
-func (b *logbook) grownAt(p string) (g *grown, member bool) {
+// logAt is the log whose entries are at p, or the one p is an entry of; nil for neither.
+func logAt(logs []*grown, p string) (g *grown, member bool) {
 	p = strings.TrimSuffix(p, "/")
-	for _, g := range b.logs {
+	for _, g := range logs {
 		switch {
 		case p == g.Entries:
 			return g, false
@@ -368,14 +368,26 @@ func (b *logbook) grownAt(p string) (g *grown, member bool) {
 	return nil, false
 }
 
-// resource is the answer a grown log gives at p: its collection, an entry it appended, or for a member captured,
-// whether it holds it still. Where it holds what was captured, the capture answers: a collection as it was, and a
-// member it holds. mine is false for a path of no grown log.
-func (b *logbook) resource(p string) (res Resource, held, mine bool) {
+// grownAt is the answer a grown log gives at p as of snap, as resourceOf gives it.
+func (s *Sim) grownAt(p string, snap machine.Instant) (res Resource, held, mine bool) {
+	if m := s.remembered(snap); m != nil {
+		return resourceOf(m.logs, p)
+	}
+	b := s.book
+	if b == nil {
+		return Resource{}, false, false
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sync()
-	g, member := b.grownAt(p)
+	return resourceOf(b.logs, p)
+}
+
+// resourceOf is the answer a grown log of logs gives at p: its collection, an entry it appended, or for a member captured,
+// whether it holds it still. Where it holds what was captured, the capture answers: a collection as it was, and a
+// member it holds. mine is false for a path of no grown log.
+func resourceOf(logs []*grown, p string) (res Resource, held, mine bool) {
+	g, member := logAt(logs, p)
 	if g == nil {
 		return Resource{}, false, false
 	}
@@ -402,13 +414,10 @@ func (b *logbook) resource(p string) (res Resource, held, mine bool) {
 	return Resource{}, false, true
 }
 
-// logged is the body a grown log answers at p with in place of the capture, and whether it holds one there; mine is
+// logged is the body a grown log answers at p as of snap with in place of the capture, and whether it holds one there; mine is
 // false where the capture answers.
-func (s *Sim) logged(p string) (body []byte, held, mine bool) {
-	if s.book == nil {
-		return nil, false, false
-	}
-	g, held, mine := s.book.resource(p)
+func (s *Sim) logged(p string, snap machine.Instant) (body []byte, held, mine bool) {
+	g, held, mine := s.grownAt(p, snap)
 	if !mine || held && g.Status == 0 {
 		return nil, false, false
 	}

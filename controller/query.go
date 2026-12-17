@@ -300,7 +300,7 @@ func (s *Sim) only(ctx context.Context, r *Request, res Resource, plain Answer, 
 	}
 	one, ok := s.reads.From.Resource(path)
 	rl := s.relayOf(path)
-	logged, held, grown := s.logged(path)
+	logged, held, grown := s.logged(path, snap)
 	switch {
 	case grown && !held:
 		return plain, false
@@ -470,7 +470,7 @@ func (s *Sim) inline(body []byte, e redfish.Expand, typ string, checked bool, sn
 			b, ok := s.live(path)
 			return b, e.Levels, ok
 		}
-		if b, held, grown := s.logged(path); snap != nil && grown {
+		if b, held, grown := s.logged(path, snap); snap != nil && grown {
 			if !held && checked {
 				unresolved = true
 			}

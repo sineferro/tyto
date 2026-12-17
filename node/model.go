@@ -235,11 +235,17 @@ func samplesOf(held []controller.Held) map[string]belief.Sample {
 }
 
 // freeze is how a stale surface takes its copy as it goes stale: the view the exposing controller answers on, that of each
-// relayed controller that keeps a view of its own, and the metric report entries of every controller as they stand. The
-// views lie over one truth, read after every belief, so that the copy is of one instant. It takes no lock of the node's,
-// since a surface calls it with its own locked.
-func (mo *model) freeze(clk clock.Clock, reps map[answerer.ID]*controller.Reports) func() any {
+// relayed controller that keeps a view of its own, the metric report entries of every controller as they stand, and what
+// each of controllers holds of its own. The views lie over one truth, read after every belief and every controller, so that
+// the machine in the copy is of one instant. A surface calls it with its own locked, which a reset does in its controller's
+// turn to write: so it takes no such turn, and a write under way may be in the copy in part.
+func (mo *model) freeze(clk clock.Clock, reps map[answerer.ID]*controller.Reports,
+	controllers func() map[string]*controller.Sim) func() any {
 	return func() any {
+		memories := map[string]*controller.Memory{}
+		for id, c := range controllers() {
+			memories[id] = c.Memory()
+		}
 		var held []controller.Held
 		for _, id := range slices.Sorted(maps.Keys(reps)) {
 			if reps[id] != nil {
@@ -252,11 +258,11 @@ func (mo *model) freeze(clk clock.Clock, reps map[answerer.ID]*controller.Report
 			beliefs[id] = b.Beliefs()
 		}
 		truth := mo.m.View()
-		f := &controller.Frozen{At: truth.Now(), Own: belief.Frozen(beliefs[answerer.BMC].Over(truth), clk, samples),
+		f := &controller.Frozen{At: truth.Now(), Own: belief.Frozen(beliefs[answerer.BMC].Over(truth), clk, samples, memories),
 			Relayed: map[string]machine.Instant{}}
 		for id, h := range beliefs {
 			if id != answerer.BMC {
-				f.Relayed[string(id)] = belief.Frozen(h.Over(truth), clk, samples)
+				f.Relayed[string(id)] = belief.Frozen(h.Over(truth), clk, samples, memories)
 			}
 		}
 		return f
