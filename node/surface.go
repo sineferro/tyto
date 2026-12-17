@@ -84,6 +84,7 @@ func (n *Node) recoveries(ctx context.Context, l *life) {
 			l.pmu.Unlock()
 			for _, id := range ids {
 				n.recover(l, id)
+				crashPoint(n.index, "recovery over")
 			}
 		case <-ctx.Done():
 			return

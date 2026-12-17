@@ -874,9 +874,12 @@ func TestLoadLast(t *testing.T) {
 				}},
 			} {
 				t.Run(c.name, func(t *testing.T) {
-					events, gate := make(chan string, 16), make(chan struct{})
+					events, over, gate := make(chan string, 16), make(chan string, 16), make(chan struct{})
 					var held atomic.Bool
 					faulting(t, func(node int, unit string) {
+						if node == 1 && unit == "recovery over" {
+							over <- unit
+						}
 						if node != 1 || unit != "recovering" && unit != "recovered" {
 							return
 						}
@@ -897,6 +900,7 @@ func TestLoadLast(t *testing.T) {
 					servingAgain(t, r.n.RedfishAddr().String())
 					setSurface(t, r, "up", "")
 					let()
+					nodetest.Within(t, over) // or it would make the recovery that is drawn next
 					if got := tried(t, r.n.RedfishAddr().String(), root); got != 200 {
 						t.Fatalf("the first request after the act = %d, want 200", got)
 					}
