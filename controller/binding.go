@@ -52,8 +52,8 @@ const (
 
 // Binding is what a controller writes from the machine: the bound properties of the resource at each path, and how
 // the controller that owns each path tags a body they changed. Report reads a metric report entry as of its last
-// refresh, and the instant of that refresh; nil reads none. Drops says whether a bound of At may leave its resource
-// out; where none may, no read looks for one.
+// refresh, and when that was on the controller's clock; nil reads none. Drops says whether a bound of At may leave its
+// resource out; where none may, no read looks for one.
 type Binding struct {
 	Drops  bool
 	At     func(path string) []Bound
@@ -77,10 +77,10 @@ func WithBinding(b Binding) Option { return func(s *settings) { s.binding = &b }
 const maxScalars = 1 << 20
 
 // bound is res, captured at path, as the pins, the store and what the family shows, then the binding as of snap
-// make it, with the pointers of the pins applied and whether the store or the family changed it. A pin wins over the
-// store, the family and the binding at its place and below it. A body changed is tagged by the rule of the
-// controller that owns it, once.
-func (s *Sim) bound(path string, res Resource, snap machine.Instant) (Resource, []string, bool) {
+// make it, with the pointers of the pins applied, whether the store or the family changed it, and whether anything but the
+// clock did. A pin wins over the store, the family and the binding at its place and below it. A body changed is tagged by the
+// rule of the controller that owns it, once.
+func (s *Sim) bound(path string, res Resource, snap machine.Instant) (_ Resource, pinned []string, kept, changed bool) {
 	if m := s.remembered(snap); m != nil {
 		return s.boundWith(path, res, heldAt(m.store, path), snap)
 	}
@@ -89,26 +89,30 @@ func (s *Sim) bound(path string, res Resource, snap machine.Instant) (Resource, 
 }
 
 // boundWith is bound with ks as what the controller holds for path.
-func (s *Sim) boundWith(path string, res Resource, ks []Kept, snap machine.Instant) (Resource, []string, bool) {
+func (s *Sim) boundWith(path string, res Resource, ks []Kept, snap machine.Instant) (_ Resource, pinned []string,
+	kept, changed bool) {
 	was := res.Body
-	var pinned []string
 	if s.pins != nil {
 		res.Body, pinned = s.pins.Over(path, res.Body)
 	}
-	var kept bool
 	res.Body, kept = s.stored(path, res.Body, ks, pinned, snap)
-	return s.tagged(path, res, was, s.written(path, res.Body, snap, pinned), pinned, snap), pinned, kept
+	res = s.tagged(path, res, was, s.written(path, res.Body, snap, pinned), snap)
+	changed = !bytes.Equal(res.Body, was)
+	res.Body = s.run(path, res.Body, pinned, snap)
+	return res, pinned, kept, changed
 }
 
 // rendered is res, the capture's answer at path to a query, with the binding written as of snap into the resource
 // and into every object within it that names a bound resource, tagged once where that changed it.
 func (s *Sim) rendered(path string, res Resource, snap machine.Instant) Resource {
-	return s.tagged(path, res, res.Body, s.written(path, res.Body, snap, nil), nil, snap)
+	res = s.tagged(path, res, res.Body, s.written(path, res.Body, snap, nil), snap)
+	res.Body = s.run(path, res.Body, nil, snap)
+	return res
 }
 
 // tagged is res with body in place of was, the body it was captured with, tagged by the rule of path's controller
-// where they differ, as of snap. The tag leaves the controller's clock out but where a pin holds its place.
-func (s *Sim) tagged(path string, res Resource, was, body []byte, pinned []string, snap machine.Instant) Resource {
+// where they differ, as of snap.
+func (s *Sim) tagged(path string, res Resource, was, body []byte, snap machine.Instant) Resource {
 	if bytes.Equal(body, was) {
 		return res
 	}
@@ -129,7 +133,7 @@ func (s *Sim) tagged(path string, res Resource, was, body []byte, pinned []strin
 		key = m.tagKey
 	}
 	rule := s.binding.ETag(path)
-	fresh := rule.Tag(key, path, tag, was, s.timeless(path, body, pinned))
+	fresh := rule.Tag(key, path, tag, was, body)
 	res.Header = slices.Clone(res.Header)
 	switch {
 	case at < 0 && rule.InBody != 0:
@@ -165,7 +169,7 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 		return body
 	}
 	report := s.binding.Report
-	if f, ok := snap.(Sampled); ok {
+	if f, ok := beneath(snap).(Sampled); ok {
 		report = f.Sample
 	}
 	byID := map[string]map[string]Bound{}
@@ -221,6 +225,7 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 			strings.HasSuffix(pointer, "/Status/Health") {
 			spans[pointer], lits[pointer] = at, lit
 		}
+		of := path
 		b, found := own[pointer]
 		for i := 1; i < len(pointer); i++ {
 			if pointer[i] != '/' {
@@ -233,7 +238,7 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 			held[pointer[:i]] = id
 			if !found {
 				if nb, ok := places(id)[pointer[i:]]; ok {
-					b, found = nb, true
+					b, found, of = nb, true, id
 					b.Pointer = pointer
 					if b.Stamp != "" {
 						b.Stamp = pointer[:i] + b.Stamp
@@ -276,6 +281,7 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 				return nil
 			}
 		}
+		v.Text = s.shownText(of, b.Key, v.Text, snap)
 		if text, written := s.placed(b, lit, v, ok, snap); written {
 			cuts = append(cuts, cut{at, text, b.Part != ""})
 		}

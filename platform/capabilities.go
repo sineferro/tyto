@@ -55,7 +55,8 @@ type Capabilities struct {
 	// EventLog grows the controller's logs from the machine's events, by a model of each. A log starts with the entries
 	// its capture holds, oldest first, and appends an entry for each event of the machine its triggers match, dated by
 	// the controller's clock, which is the node's until a client sets it over IPMI or at its DateTime; an operator's act
-	// appends one by its name. A log the set does not name is served as captured and never grows.
+	// appends one by its name. The DateTime of its service shows that clock, where no client writes it. A log the set does
+	// not name is served as captured and never grows.
 	EventLog *EventLog `yaml:"event-log"`
 	// EventService sends what the event logs append as events, by push and on a stream: to each destination subscribed
 	// in the subscriptions its captured event service links, and to each client of its captured server-sent event

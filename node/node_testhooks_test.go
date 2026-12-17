@@ -703,7 +703,7 @@ func TestPairCrashIsolation(t *testing.T) {
 		r.n.mu.Lock()
 		defer r.n.mu.Unlock()
 		l := r.n.life
-		return l.ctl, l.relays[nearID].owner(), l.relays[farID].owner()
+		return l.ctl, l.relays[nearID].Owner(), l.relays[farID].Owner()
 	}
 	bmc0, near0, far0 := held()
 

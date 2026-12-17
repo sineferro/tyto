@@ -10,6 +10,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/ingest/importer"
@@ -80,8 +81,9 @@ type Moving struct {
 
 // Served is what moves in a node served for a compare: its accounts are the run's own, never the captured unit's, and a
 // metric report's times are those of its reading, its ETag and length moving with them; the account collection's ETag
-// moves in its body too, where it repeats it. Only a value or a length moves, but for the account list's entries: a
-// live property dropped or of another type still differs.
+// moves in its body too, where it repeats it. A DateTime is the controller's clock, which no ETag is of, and moves between dates
+// of one form. Only a value or a length moves, but for the account list's entries: a live property dropped or of another type
+// still differs.
 func Served(path string) Moving {
 	moved := func(c redfish.Change) bool { return c.Kind == string(Value) || c.Kind == string(Length) }
 	heads := []string{"ETag", "Content-Length"}
@@ -100,7 +102,27 @@ func Served(path string) Moving {
 			return moved(c) && (c.Pointer == "/Timestamp" || ok && rest == "Timestamp")
 		}}
 	}
-	return Moving{}
+	return Moving{Body: func(c redfish.Change) bool {
+		form := dateForm(c.Was)
+		return strings.HasSuffix(c.Pointer, "/DateTime") && form != "" && form == dateForm(c.Now)
+	}}
+}
+
+// dateForm is the form of a date and time, alike for any two with as many decimals that both give their zone as Z or both as
+// an offset; empty for what is none.
+func dateForm(s string) string {
+	if _, err := time.Parse(time.RFC3339Nano, s); err != nil {
+		return ""
+	}
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= '0' && r <= '9':
+			return '0'
+		case r == '-':
+			return '+'
+		}
+		return r
+	}, s)
 }
 
 // Diff holds reads, a crawl of a node serving s in the order it read them, to s, and returns the differences sorted. An

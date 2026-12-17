@@ -107,17 +107,17 @@ func (s *Sim) unread(ctx context.Context, r *Request) (Answer, bool) {
 			return s.booting(r), true
 		}
 	}
-	snap := s.view(r)
+	snap := s.timing(s.view(r))
 	a, ok := Answer{}, false
 	if c, held := s.reads.From.Asked(r.Path, r.RawQuery); held && !InSessions(r.Path, s.sessions) {
-		c, pinned, _ := s.bound(r.Path, c, snap)
+		c, pinned, _, _ := s.bound(r.Path, c, snap)
 		a, ok = answerOf(c), true
 		a.Pinned = len(pinned) > 0
 	}
 	if !ok {
 		a = s.refuse(s.reads.Queries.All.V, r, Answer{})
 	}
-	a.Header = Dated(a.Header, snap.Now())
+	a.Header = Dated(a.Header, s.Time(snap))
 	return a, true
 }
 
@@ -320,7 +320,7 @@ func (s *Sim) only(ctx context.Context, r *Request, res Resource, plain Answer, 
 		release()
 		return rl.Relay(ctx, &Request{Method: http.MethodGet, Path: path, frozen: r.frozen}, snap), true
 	}
-	one, touched, _ := s.bound(path, one, snap)
+	one, touched, _, _ := s.bound(path, one, snap)
 	a := answerOf(one)
 	a.Pinned = len(touched) > 0
 	return a, false
@@ -479,7 +479,7 @@ func (s *Sim) inline(body []byte, e redfish.Expand, typ string, checked bool, sn
 		res, ok := rd.From.Resource(path)
 		if ok && snap != nil {
 			var touched []string
-			res, touched, _ = s.bound(path, res, snap)
+			res, touched, _, _ = s.bound(path, res, snap)
 			pinned = pinned || len(touched) > 0
 		}
 		switch {

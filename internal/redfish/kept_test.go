@@ -22,7 +22,7 @@ func TestCompareHolds(t *testing.T) {
 		// The first ten by pointer as bytes: /0, /1, /10, /100, ...
 		var want []Change
 		for i := range n {
-			want = append(want, Change{"/" + strconv.Itoa(i), "value"})
+			want = append(want, Change{"/" + strconv.Itoa(i), "value", "1", "2"})
 		}
 		slices.SortFunc(want, byPointer)
 		want = want[:most]

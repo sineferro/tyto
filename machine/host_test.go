@@ -902,11 +902,11 @@ func TestBootProgressSince(t *testing.T) {
 				t.Errorf("at %v %+v, want %s since %v", s.at, got, s.boot, s.entered)
 			}
 		}
-		clk.Advance(time.Hour)
+		clk.Advance(time.Hour + 250*time.Millisecond)
 		mustDo(t, m, hostOff, machine.Applied)
 		if got := read(m.View(), hostBoot, since); got[hostBoot] != valid(machine.BootNone) ||
-			got[since] != stamp(time.Hour+6*time.Second) {
-			t.Errorf("after the power off %+v, want none since the power went off", got)
+			got[since] != stamp(time.Hour+6250*time.Millisecond) {
+			t.Errorf("after the power off %+v, want none since the power went off, to the fraction of a second", got)
 		}
 	})
 	t.Run("time that passes in one state, or a state entered again, does not move its stamp", func(t *testing.T) {

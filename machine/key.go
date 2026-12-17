@@ -48,7 +48,8 @@ const (
 	Unit         = "node"
 	PowerRegion  = "power"
 	BootProgress = "boot-progress"
-	// BootProgressSince is the region holding when a computer's boot progress last changed, in RFC 3339 UTC.
+	// BootProgressSince is the region holding when a computer's boot progress last changed, in RFC 3339 UTC, with
+	// the fraction of its second.
 	BootProgressSince = "boot-progress-since"
 	// Resets is the region holding a count that moves with every reset of a computer and every time its power goes, and
 	// with nothing else. There is none before the first.

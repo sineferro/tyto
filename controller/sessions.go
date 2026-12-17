@@ -703,7 +703,7 @@ func (s *Sim) serveSessions(r *Request, c credentials) (Answer, bool, principal)
 		if refused != nil {
 			return s.form(*refused, r.Path, now), true, principal{}
 		}
-		h := append(Dated(s.src.Head(), now), wire.Header{Name: "Location", Value: s.sessions + "/" + made.id},
+		h := append(s.dated(s.src.Head(), now), wire.Header{Name: "Location", Value: s.sessions + "/" + made.id},
 			wire.Header{Name: "X-Auth-Token", Value: token})
 		body := sessionBody(made, t.rules.Session, s.sessions)
 		return Answer{Status: http.StatusCreated, Header: h, Body: body}, true, principal{}
@@ -718,7 +718,7 @@ func (s *Sim) serveSessions(r *Request, c credentials) (Answer, bool, principal)
 	case r.Method == http.MethodGet && s.collection(r.Path):
 		t.expire(now)
 		h, body := s.listed()
-		return Answer{Status: http.StatusOK, Header: Dated(h, now), Body: body}, true, p
+		return Answer{Status: http.StatusOK, Header: s.dated(h, now), Body: body}, true, p
 	case !isMember || r.Method != http.MethodGet && r.Method != http.MethodDelete:
 		if ok, handled := s.mayAccount(p, r); handled {
 			if !ok {
@@ -738,13 +738,13 @@ func (s *Sim) serveSessions(r *Request, c credentials) (Answer, bool, principal)
 		return s.form(t.rules.NotFound, r.Path, now), true, p
 	case r.Method == http.MethodGet:
 		body := sessionBody(found, t.rules.Session, s.sessions)
-		return Answer{Status: http.StatusOK, Header: Dated(s.src.Head(), now), Body: body}, true, p
+		return Answer{Status: http.StatusOK, Header: s.dated(s.src.Head(), now), Body: body}, true, p
 	case found.user != p.user && p.role != administrator:
 		return s.form(t.rules.Forbidden, r.Path, now), true, p
 	}
 	t.remove(found)
 	out := t.rules.Logout
-	return Answer{Status: out.Status, Header: Dated(out.Header, now), Body: slices.Clone(out.Body)}, true, p
+	return Answer{Status: out.Status, Header: s.dated(out.Header, now), Body: slices.Clone(out.Body)}, true, p
 }
 
 // unauthorised is the family's unauthorised answer to a request for path, naming path where the form names one.
@@ -755,18 +755,18 @@ func (t *table) unauthorised(s *Sim, path string, now time.Time) Answer {
 	return a
 }
 
-// form is the family's answer a: as it is given, but for a Date it holds, which is now; a zero answer to a path not
-// found is the controller's own.
+// form is the family's answer a: as it is given, but for a Date it holds, which is the clock's at now; a zero answer to a path
+// not found is the controller's own.
 func (s *Sim) form(a Answer, path string, now time.Time) Answer {
 	if a.Status == 0 {
 		nf := s.notFound(path)
-		nf.Header = Dated(nf.Header, now)
+		nf.Header = s.dated(nf.Header, now)
 		return nf
 	}
 	h := slices.Clone(a.Header)
 	for i, x := range h {
 		if strings.EqualFold(x.Name, "Date") {
-			h[i].Value = now.UTC().Format(http.TimeFormat)
+			h[i].Value = s.clock.tell(now).UTC().Format(http.TimeFormat)
 		}
 	}
 	return Answer{Status: a.Status, Header: h, Body: slices.Clone(a.Body)}

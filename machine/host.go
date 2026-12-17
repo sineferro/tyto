@@ -348,7 +348,7 @@ func progress(tx *txn, computer, state string, at time.Time) {
 		return
 	}
 	tx.put(key, state)
-	tx.put(Region(computer, BootProgressSince), at.UTC().Format(time.RFC3339))
+	tx.put(Region(computer, BootProgressSince), at.UTC().Format(time.RFC3339Nano))
 }
 
 // countText says whether v is how a computer's resets are counted.

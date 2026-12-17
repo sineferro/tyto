@@ -16,8 +16,8 @@ import (
 type IPMISEL struct {
 	// Log is the name of its model.
 	Log string `yaml:"log"`
-	// ClockAt is the place, `<path>#<pointer>`, of the date and time of the controller's clock, which the log is dated on;
-	// left out, no place shows that clock.
+	// ClockAt is the place, `<path>#<pointer>`, of the controller's date and time, where a client sets its clock; left out,
+	// none sets it over Redfish.
 	ClockAt *string `yaml:"clockAt,omitempty"`
 	// NTPAt is the place, `<path>#<pointer>`, of the boolean that says whether the controller's NTP is on, which has that
 	// clock be the node's and keeps a client from setting it; left out, NTP is off.

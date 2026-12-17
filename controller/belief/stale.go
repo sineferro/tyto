@@ -17,7 +17,8 @@ import (
 // went stale.
 const ByStale = "stale"
 
-// Sample is a metric report entry as a surface that went stale held it: its value, and the instant of the refresh.
+// Sample is a metric report entry as a surface that went stale held it: its value, and when its refresh was on the
+// controller's clock.
 type Sample struct {
 	Value machine.Value
 	At    time.Time

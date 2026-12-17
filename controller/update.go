@@ -257,11 +257,13 @@ func (u *updating) hold(epoch int, stop context.CancelFunc) (release func()) {
 	}
 }
 
-// finishedTask makes Task id, which has ended, and holds it.
-func (u *updating) finishedTask(id int, exception bool, messages []string, start, end time.Time) task {
+// finishedTask makes a Task of an update that began at start on the node's clock and ends now, and holds it.
+func (s *Sim) finishedTask(exception bool, messages []string, start time.Time) task {
+	u := s.upd
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	t := task{id: id, percent: 100, exception: exception, messages: slices.Clone(messages), start: start, end: end}
+	t := task{id: s.w.Update.Ledger.task(s.id), percent: 100, exception: exception, messages: slices.Clone(messages),
+		start: s.clock.tell(start), end: s.clock.tell(s.clk.Now())}
 	u.add(t)
 	return t
 }
@@ -588,7 +590,7 @@ func (s *Sim) judged(id int, digest string, sum [32]byte, named map[slotName]boo
 			return a
 		}
 	}
-	t := s.upd.finishedTask(u.Ledger.task(s.id), false, nil, now, s.clk.Now())
+	t := s.finishedTask(false, nil, now)
 	settle(func(run *Run) {
 		run.State, run.Phase, run.Sets, run.Unmapped = RunCompleted, PhaseDone, slotVersions(writes), !found
 		run.Task = taskPath(u.Collection, t.id)
@@ -636,7 +638,7 @@ func (s *Sim) updateRefusal(name string, family profile.Refusal, phase string, n
 // endedTask is the answer to an update whose Task ends in an exception as end says, and what to set on its run.
 func (s *Sim) endedTask(end TaskEnd, now time.Time) (Answer, func(*Run)) {
 	u := s.w.Update
-	t := s.upd.finishedTask(u.Ledger.task(s.id), true, end.Messages, now, s.clk.Now())
+	t := s.finishedTask(true, end.Messages, now)
 	return s.accepted(t, now), func(run *Run) {
 		run.Phase, run.Task = end.Phase, taskPath(u.Collection, t.id)
 	}

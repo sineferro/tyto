@@ -347,7 +347,7 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 		return s.reply(f.Unsupported.V, now, "", action(r.Path)), true
 	case s.acts(r.Path) && !s.advertised(r.Path):
 		a := s.notFound(r.Path)
-		a.Header = Dated(a.Header, now)
+		a.Header = s.dated(a.Header, now)
 		return a, true
 	case r.Method != http.MethodPatch:
 		if res, ok := s.src.Captured(r.Path); ok && res.Status/100 == 2 {
@@ -365,7 +365,7 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 	}
 	if !Allows(res.Header, r.Method) {
 		a := s.refused(r.Method, res)
-		a.Header = Dated(a.Header, now)
+		a.Header = s.dated(a.Header, now)
 		return a, true
 	}
 	if tags, n := joined(r.Header, "If-Match"); n > 0 && f.Precondition.V != (profile.Refusal{}) &&
@@ -444,7 +444,7 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 	if len(unclassified) > 0 {
 		return refuse(f.NotWritable.V, unclassified[0], unclassified[0])
 	}
-	if i := slices.IndexFunc(set, func(k Kept) bool { return s.clock.owns(k.Place) }); i >= 0 && s.ntpOn(s.storeNow(), snap) {
+	if i := slices.IndexFunc(set, func(k Kept) bool { return s.shows.owns(k.Place) }); i >= 0 && s.ntpOn(s.storeNow(), snap) {
 		return &denied{form: clockSynchronised, prop: name(props[i]),
 			args: []string{name(props[i]), name(Property{Pointer: s.ntpAt.Pointer})}, machine: true}
 	}
@@ -561,7 +561,7 @@ func (s *Sim) carryOut(acted Acted, props []Property, now time.Time) Answer {
 	}
 	s.land(acted.Keep, acted.Serve)
 	if acted.Body != nil {
-		return Answer{Status: http.StatusOK, Header: Dated(typed(s.src.Head(), profile.Redfish), now), Body: acted.Body}
+		return Answer{Status: http.StatusOK, Header: s.dated(typed(s.src.Head(), profile.Redfish), now), Body: acted.Body}
 	}
 	return s.reply(s.w.Forms.Done.V, now, "")
 }
@@ -777,7 +777,7 @@ func (s *Sim) current(path, tags string, snap machine.Instant) bool {
 	if !ok {
 		return true
 	}
-	res, _, _ = s.bound(path, res, snap)
+	res, _, _, _ = s.bound(path, res, snap)
 	tag, _ := header(res.Header, "ETag")
 	if tag == "" {
 		return true
@@ -797,10 +797,10 @@ func (s *Sim) reply(ref profile.Refusal, now time.Time, prop string, args ...str
 	for i, a := range args {
 		echoed[i] = capped(a)
 	}
-	a := Answer{Status: ref.Status, Header: Dated(s.errorHead(), now)}
+	a := Answer{Status: ref.Status, Header: s.dated(s.errorHead(), now)}
 	switch {
 	case ref.Form == profile.Empty:
-		a.Header = Dated(typed(s.src.Head(), profile.Empty), now)
+		a.Header = s.dated(typed(s.src.Head(), profile.Empty), now)
 	case prop != "" && s.w.Forms.Annotated.V:
 		var d struct {
 			Error map[string]json.RawMessage `json:"error"`
@@ -836,13 +836,12 @@ func lands(body []byte, pointer string) bool {
 // parentOf is the pointer to the object holding the value pointer names.
 func parentOf(pointer string) string { return pointer[:strings.LastIndexByte(pointer, '/')] }
 
-// keptAt is what the controller holds for path as of now, the store's values, the identify state and its clock, and the chassis
-// as it was in the same hold.
+// keptAt is what the controller holds for path as of now, the store's values and the identify state, and the chassis as it was
+// in the same hold.
 func (s *Sim) keptAt(path string, now time.Time) ([]Kept, chassis) {
-	clock := s.clockAt(path, now)
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	return with(s.chassis.over(path, heldAt(s.store, path), now), clock), s.chassis
+	return s.chassis.over(path, heldAt(s.store, path), now), s.chassis
 }
 
 // heldAt is what store holds for path.

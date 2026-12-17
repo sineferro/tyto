@@ -231,7 +231,7 @@ func samplesOf(held []controller.Held) map[string]belief.Sample {
 	samples := map[string]belief.Sample{}
 	for _, h := range held {
 		if len(samples) < maxSamples && len(h.Value.Text) <= maxSampleText {
-			samples[h.ID] = belief.Sample{Value: h.Value, At: h.At}
+			samples[h.ID] = belief.Sample{Value: h.Value, At: h.Shown}
 		}
 	}
 	return samples

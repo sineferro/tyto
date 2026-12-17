@@ -24,7 +24,7 @@ type task struct {
 	percent    int
 	exception  bool
 	messages   []string
-	start, end time.Time
+	start, end time.Time // on the controller's clock as it then was
 }
 
 type taskMessage struct {
@@ -79,7 +79,7 @@ func (s *Sim) taskAnswer(r *Request, snap machine.Instant) (Answer, bool) {
 	if !below || rest != "" && !strings.HasPrefix(rest, "/") {
 		return Answer{}, false
 	}
-	head := Dated(typed(s.src.Head(), profile.Redfish), snap.Now())
+	head := s.dated(typed(s.src.Head(), profile.Redfish), snap.Now())
 	s.upd.mu.Lock()
 	defer s.upd.mu.Unlock()
 	tasks := s.upd.tasks
@@ -106,6 +106,6 @@ func (s *Sim) taskAnswer(r *Request, snap machine.Instant) (Answer, bool) {
 // accepted is the answer to an update that made a Task: 202, naming the Task and holding it.
 func (s *Sim) accepted(t task, now time.Time) Answer {
 	path := taskPath(s.w.Update.Collection, t.id)
-	head := append(Dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: path})
+	head := append(s.dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: path})
 	return Answer{Status: 202, Header: head, Body: t.view(path, s.w.Update.Type)}
 }

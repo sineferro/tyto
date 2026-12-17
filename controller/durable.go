@@ -37,8 +37,10 @@ type Durable struct {
 	Moved []machine.Key
 	// Logs are the logs the controller grows.
 	Logs []LogKept
-	// ClockAhead is how far the clock of a controller that serves IPMI's event log is ahead of the node's.
+	// ClockAhead is how far the clock of a controller that serves IPMI's event log is ahead of the node's, and Dated are the
+	// dates that the machine holds as the controller's clock had them, none while it has been the node's.
 	ClockAhead time.Duration
+	Dated      []Dating
 	// Served is the PEM certificate and key the controller's service presents in place of the node's own; nil for
 	// none. The snapshot bears the key.
 	Served []byte
@@ -90,11 +92,13 @@ type Kept struct {
 	Value json.RawMessage
 }
 
-// Held is one report entry as of its last refresh.
+// Held is one report entry as of its last refresh, At on the node's clock, and Shown on the controller's as it then was, zero
+// from a snapshot that holds the same of both.
 type Held struct {
 	ID    string
 	Value machine.Value
 	At    time.Time
+	Shown time.Time
 }
 
 // ErrDurable is the error Restore returns for state this controller could not have saved.
@@ -107,7 +111,8 @@ func (s *Sim) Save() Durable {
 		d.Reports = s.rep.Held()
 	}
 	d.Moved = s.apart.held()
-	d.Logs, d.ClockAhead = s.book.kept(), s.book.clockAhead()
+	d.Logs = s.book.kept()
+	d.ClockAhead, d.Dated = s.clock.kept(s.m.View(), s.datedKeys())
 	d.Channel = s.channel.held()
 	d.SOL = s.serial.held()
 	d.Sensors = s.sensors.held()
@@ -158,6 +163,8 @@ func (s *Sim) Fit(d Durable) Durable {
 	if s.book.sel() == nil { // and so nothing that sets the clock
 		d.ClockAhead = 0
 	}
+	keys := s.datedKeys()
+	d.Dated = slices.DeleteFunc(slices.Clone(d.Dated), func(x Dating) bool { return !slices.Contains(keys, x.Key) })
 	d.Sensors = nil
 	if s.serial == nil {
 		d.SOL = nil
@@ -180,7 +187,7 @@ type Prepared struct {
 	lockdown bool
 	moved    []machine.Key
 	logs     []LogKept
-	ahead    time.Duration
+	clock    reading
 	served   *Served
 	channel  *ipmi.ChannelAccess
 	sol      *ipmi.SOLSettings
@@ -197,7 +204,7 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 		return Prepared{}, ErrDurable
 	}
 	// The clock owns its place, where a level without one may have had a client's value stored.
-	store, err := s.restorable(slices.DeleteFunc(slices.Clone(d.Store), func(k Kept) bool { return s.clock.owns(k.Place) }))
+	store, err := s.restorable(slices.DeleteFunc(slices.Clone(d.Store), func(k Kept) bool { return s.shows.owns(k.Place) }))
 	if err != nil {
 		return Prepared{}, err
 	}
@@ -235,7 +242,7 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	if err := s.book.check(d.Logs); err != nil {
 		return Prepared{}, err
 	}
-	if d.ClockAhead != 0 && s.book.sel() == nil {
+	if d.ClockAhead != 0 && s.book.sel() == nil || !s.datable(d.Dated) {
 		return Prepared{}, ErrDurable
 	}
 	if err := s.channel.check(d.Channel); err != nil {
@@ -262,24 +269,24 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 		left = d.Boot.Count.Until.Sub(saved)
 	}
 	return Prepared{reports: slices.Clone(d.Reports), store: store, accounts: accounts, next: next, users: users,
-		nextUser: nextUser, lockdown: d.Lockdown, moved: slices.Clone(d.Moved), logs: slices.Clone(d.Logs), ahead: d.ClockAhead,
-		served: served, channel: d.Channel, sol: d.SOL, suites: d.Suites, boot: d.Boot, left: left,
-		sensors: d.Sensors}, nil
+		nextUser: nextUser, lockdown: d.Lockdown, moved: slices.Clone(d.Moved), logs: slices.Clone(d.Logs),
+		clock: reading{d.ClockAhead, slices.Clone(d.Dated)}, served: served, channel: d.Channel, sol: d.SOL, suites: d.Suites,
+		boot: d.Boot, left: left, sensors: d.Sensors}, nil
 }
 
 // Commit makes p the controller's durable state. It cannot fail: what Prepare read is fixed once the controller is
 // made, or moves only forward. It must not be called from within a request.
 func (s *Sim) Commit(p Prepared) {
 	defer s.operate()()
+	if s.ntpOn(p.store, s.m.View()) {
+		p.clock.ahead = 0
+	}
+	s.clock.now.Store(&p.clock)
 	if s.rep != nil {
 		s.rep.commit(p.reports)
 	}
 	s.apart.commit(p.moved)
-	ahead := p.ahead
-	if s.ntpOn(p.store, s.m.View()) {
-		ahead = 0
-	}
-	s.book.commit(p.logs, ahead)
+	s.book.commit(p.logs)
 	s.channel.restore(p.channel)
 	s.serial.restore(p.sol)
 	s.sensors.set(p.sensors, time.Time{})
@@ -389,7 +396,7 @@ func (s *Sim) land(ks []Kept, sv *Served) {
 	s.put(ks)
 	s.wmu.Unlock()
 	if s.ntpOn(s.storeNow(), s.m.View()) {
-		s.book.synchronise()
+		s.synchronise()
 	}
 }
 

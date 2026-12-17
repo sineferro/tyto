@@ -102,7 +102,7 @@ func TestMemoryKeepsEachSettingToItsResource(t *testing.T) {
 		{Place{"/b", "/Set"}, json.RawMessage("2")}}}
 	held := copied{m.View(), s.Memory()}
 	for path, want := range map[string]string{"/a": `{"Set":1}`, "/b": `{"Set":2}`, "/c": "{}"} {
-		if got, _, _ := s.bound(path, Resource{Status: 200, Body: []byte("{}")}, held); string(got.Body) != want {
+		if got, _, _, _ := s.bound(path, Resource{Status: 200, Body: []byte("{}")}, held); string(got.Body) != want {
 			t.Errorf("the memory's %s reads %s, want %s", path, got.Body, want)
 		}
 	}

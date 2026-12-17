@@ -20,7 +20,7 @@ import (
 
 // A controller's durable state is written as one JSON object:
 //
-//	{"store": [{"path", "pointer", "value"}], "reports": [{"id", "text", "validity", "at"}],
+//	{"store": [{"path", "pointer", "value"}], "reports": [{"id", "text", "validity", "at", "shown"}],
 //	 "lockdown": <bool>, "accounts": [<account>], "nextAccount": <int>, "moved": [<key>],
 //	 "logs": [{"name", "captured", "next", "entries": [{"id", "entry", "at", "record"}],
 //	           "added", "erased", "overflow"}], "served": <PEM>,
@@ -29,7 +29,7 @@ import (
 //	 "ipmiSuites": {"ids", "levels"},
 //	 "ipmiBoot": {"aside": {"of", "enabled", "target", "mode", "next"}, "count": {"until", "off", "resets"},
 //	              "clearCMOS": <bool>},
-//	 "ipmiSensors": [{"lun", "number", "status"}], "clockAhead": <int>}
+//	 "ipmiSensors": [{"lun", "number", "status"}], "clockAhead": <int>, "dated": [{"key", "at", "shown"}]}
 //
 // with each account {"id", "userName", "roleId", "configured", "enabled", "digest", "failures", "failed", "lockedUntil"}, its
 // digest in hex, and from a controller that gives IPMI ids "ipmi": {"user", "hadKey", "size", "access", "level", "noSOL"}
@@ -40,10 +40,10 @@ import (
 // "noSOL" only where they were set over IPMI, "ipmiSensors" only where a sensor is past a threshold, and "ipmiBoot" and
 // each of its members only where the controller holds a boot store beside the machine's, "of" the surface "ipmi" or
 // "redfish", or has boot flags that IPMI set, "until" where it counts down to their end, and "clearCMOS" where they ask
-// for that. "clockAhead", in nanoseconds, is written only where the controller's clock was set. Of a log "added",
-// "erased" and "overflow" are written only where it is the system event log of IPMI and they say something, and "record",
-// in hex, only for an entry that a client of IPMI gave. So the state of a controller that holds none of them reads as it
-// always has.
+// for that. "clockAhead", in nanoseconds, is written only where the controller's clock was set, as is "dated", and "shown" of
+// a report's entry only where that clock had its date otherwise than the node's. Of a log "added", "erased" and "overflow"
+// are written only where it is the system event log of IPMI and they say something, and "record", in hex, only for an entry
+// that a client of IPMI gave. So the state of a controller that holds none of them reads as it always has.
 type durableForm struct {
 	Store       []keptForm    `json:"store"`
 	Reports     []heldForm    `json:"reports"`
@@ -60,6 +60,7 @@ type durableForm struct {
 	IPMIBoot    *bootForm     `json:"ipmiBoot,omitempty"`
 	IPMISensors []sensorForm  `json:"ipmiSensors,omitempty"`
 	ClockAhead  int64         `json:"clockAhead,omitzero"`
+	Dated       []datingForm  `json:"dated,omitempty"`
 }
 
 type usersForm struct {
@@ -143,6 +144,13 @@ type heldForm struct {
 	Text     string           `json:"text"`
 	Validity machine.Validity `json:"validity"`
 	At       time.Time        `json:"at"`
+	Shown    time.Time        `json:"shown,omitzero"`
+}
+
+type datingForm struct {
+	Key   machine.Key `json:"key"`
+	At    time.Time   `json:"at"`
+	Shown time.Time   `json:"shown"`
 }
 
 type accountForm struct {
@@ -211,7 +219,14 @@ func (d Durable) Encode() ([]byte, error) {
 		f.Store = append(f.Store, keptForm{Path: k.Path, Pointer: k.Pointer, Value: jsontext.Value(k.Value)})
 	}
 	for _, h := range d.Reports {
-		f.Reports = append(f.Reports, heldForm{ID: h.ID, Text: h.Value.Text, Validity: h.Value.Validity, At: h.At})
+		hf := heldForm{ID: h.ID, Text: h.Value.Text, Validity: h.Value.Validity, At: h.At}
+		if !h.Shown.Equal(h.At) {
+			hf.Shown = h.Shown
+		}
+		f.Reports = append(f.Reports, hf)
+	}
+	for _, x := range d.Dated {
+		f.Dated = append(f.Dated, datingForm(x))
 	}
 	for _, l := range d.Logs {
 		lf := logForm{Name: l.Name, Captured: l.Captured, Next: l.Next, Entries: []entryForm{}}
@@ -273,12 +288,12 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 			return w.Elements(reports, func() error {
 				var h Held
 				var validity string
-				err := w.Object(map[string]func() error{
+				err := w.ObjectWith(map[string]func() error{
 					"id":       func() (err error) { h.ID, err = w.Text(maxField); return err },
 					"text":     func() (err error) { h.Value.Text, err = w.Text(maxField); return err },
 					"validity": func() (err error) { validity, err = w.Text(maxNumber); return err },
 					"at":       func() (err error) { h.At, err = instant(w); return err },
-				})
+				}, map[string]func() error{"shown": func() (err error) { h.Shown, err = instant(w); return err }})
 				h.Value.Validity = machine.Validity(validity)
 				d.Reports = append(d.Reports, h)
 				return err
@@ -332,6 +347,18 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 			n, err := w.Int(maxNumber)
 			d.ClockAhead = time.Duration(n)
 			return err
+		},
+		"dated": func() error {
+			return w.Elements(maxMoved, func() error {
+				var x Dating
+				err := w.Object(map[string]func() error{
+					"key":   func() error { k, err := w.Text(maxField); x.Key = machine.Key(k); return err },
+					"at":    func() (err error) { x.At, err = instant(w); return err },
+					"shown": func() (err error) { x.Shown, err = instant(w); return err },
+				})
+				d.Dated = append(d.Dated, x)
+				return err
+			})
 		},
 		"ipmiSOL": func() error {
 			d.SOL = &ipmi.SOLSettings{}

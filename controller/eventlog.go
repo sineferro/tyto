@@ -69,6 +69,8 @@ type LogHistory struct {
 type logbook struct {
 	m   machine.Machine
 	clk clock.Clock
+	// clock is the controller's, which its entries are dated on.
+	clock *wallClock
 
 	mu   sync.Mutex
 	seq  uint64 // the last machine event the logs took
@@ -82,8 +84,6 @@ type logbook struct {
 	held, booting, crashed, unpowered bool
 	until                             time.Time
 	restoring                         bool // a restore is under way, whose machine events are no controller's
-	// ahead is how far the controller's clock, which its entries are dated on, is ahead of the node's.
-	ahead time.Duration
 }
 
 // grown is one log as the controller grows it.
@@ -112,7 +112,7 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 		return nil, nil
 	}
 	snap := s.m.View()
-	b := &logbook{m: s.m, clk: s.clk, seq: snap.Seq(), unpowered: unpowered(snap)}
+	b := &logbook{m: s.m, clk: s.clk, clock: s.clock, seq: snap.Seq(), unpowered: unpowered(snap)}
 	for _, l := range w.Logs {
 		res, ok := s.src.Captured(l.Entries)
 		if !ok || res.Status/100 != 2 || !redfish.Object(res.Body) {
@@ -330,7 +330,7 @@ func (b *logbook) append(g *grown, a Appended, at time.Time) bool {
 			g.added = g.added[1:]
 		}
 	}
-	a.ID, a.At = g.next, at.Add(b.ahead)
+	a.ID, a.At = g.next, b.clock.tell(at)
 	g.next++
 	if _, ok := g.record(a); ok {
 		g.history.Added = a.At
@@ -378,7 +378,7 @@ func (b *logbook) clear(service string) {
 // cleared empties g as a client's clear does, and appends what its model states for one. It requires b.mu held.
 func (b *logbook) cleared(g *grown) {
 	now := b.clk.Now()
-	g.empty(now.Add(b.ahead))
+	g.empty(b.clock.tell(now))
 	b.fireAt(g, platform.LogCleared, now)
 }
 
@@ -392,7 +392,7 @@ func (s *Sim) FirmwareChanged() {
 	defer s.book.mu.Unlock()
 	for _, g := range s.book.logs {
 		if g.Model.FirmwareClears {
-			g.empty(s.book.clk.Now().Add(s.book.ahead))
+			g.empty(s.clock.tell(s.book.clk.Now()))
 			g.next = 1
 		}
 	}
@@ -614,14 +614,13 @@ func (b *logbook) named(name string) *grown {
 // controller up. Each log keeps what its model takes: no more captured entries than were captured, the entries its model
 // states, and, where that is more than its capacity, the newest; it appends next above every id it holds. A log ks does
 // not name holds what was captured, and one the controller does not grow is no part of it. The subscriptions, what waits
-// for them and the streams are no part of a restored state: they end. The controller's clock is then ahead by so much.
-func (b *logbook) commit(ks []LogKept, ahead time.Duration) {
+// for them and the streams are no part of a restored state: they end.
+func (b *logbook) commit(ks []LogKept) {
 	if b == nil {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.ahead = ahead
 	for _, g := range b.logs {
 		g.reset()
 	}

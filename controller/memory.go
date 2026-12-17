@@ -4,6 +4,7 @@ package controller
 
 import (
 	"slices"
+	"time"
 
 	"github.com/sineferro/tyto/machine"
 )
@@ -21,6 +22,8 @@ type Memory struct {
 	moved    []machine.Key // the quantities held apart that had moved, sorted
 	tagKey   []byte
 	aside    AsideBoot
+	clock    reading   // the controller's clock as it was set
+	at       time.Time // and what it showed
 }
 
 // Remembering is a view that holds the memory of each controller, by id, which a read on it shows in place of what that
@@ -50,18 +53,19 @@ func (s *Sim) Memory() *Memory {
 		s.upd.mu.Unlock()
 	}
 	now := s.clk.Now()
-	clock := s.clockAt(s.clock.at.Path, now)
+	m.clock = s.clock.reading()
+	m.at = m.clock.tell(now)
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	// The identify state is settled here: the copy goes on being read past the end of one that was set for a time.
-	m.store = with(s.chassis.over(s.chassis.Identify.Path, slices.Clone(s.store), now), clock)
+	m.store = s.chassis.over(s.chassis.Identify.Path, slices.Clone(s.store), now)
 	m.aside = s.options.asideNow()
 	return m
 }
 
 // remembered is the controller's memory that a read as of snap shows, nil where it shows what the controller holds now.
 func (s *Sim) remembered(snap machine.Instant) *Memory {
-	if v, ok := snap.(Remembering); ok {
+	if v, ok := beneath(snap).(Remembering); ok {
 		return v.Memory(s.id)
 	}
 	return nil

@@ -428,8 +428,9 @@ func beforeTheLog(at time.Time) *Sim {
 	clk := clock.NewDriven(at.Add(time.Minute))
 	out := machine.Batch{At: at, Events: []machine.Event{{Seq: 1, Change: machine.Change{Key: "f:p.absent"}}}}
 	m := &history{batches: []machine.Batch{out}, whole: true}
-	return &Sim{w: &Writes{}, m: m, clk: clk, clock: shownClock{at: Place{"/m", "/DateTime"}},
-		book: &logbook{m: m, clk: clk, logs: []*grown{g}}}
+	own := &wallClock{}
+	return &Sim{w: &Writes{}, m: m, clk: clk, clock: own, shows: shownClock{at: Place{"/m", "/DateTime"}},
+		book: &logbook{m: m, clk: clk, clock: own, logs: []*grown{g}}}
 }
 
 // A command finds what the machine did before it in the log, whether or not the log has followed it there, and what it
@@ -440,9 +441,9 @@ func TestLogCommandsCatchUp(t *testing.T) {
 	for name, run := range map[string]func(i IPMITable) error{
 		"a read":               func(i IPMITable) error { i.EventLog(); return nil },
 		"a clock set":          func(i IPMITable) error { return i.SetClock(at.Add(time.Hour)) },
-		"a clock synchronised": func(i IPMITable) error { i.s.book.synchronise(); return nil },
+		"a clock synchronised": func(i IPMITable) error { i.s.synchronise(); return nil },
 		"a clock patched": func(i IPMITable) error {
-			if left := i.s.setsClock([]Kept{{i.s.clock.at, json.RawMessage(`"1980-01-01T00:00:00Z"`)}}); len(left) != 0 {
+			if left := i.s.setsClock([]Kept{{i.s.shows.at, json.RawMessage(`"1980-01-01T00:00:00Z"`)}}); len(left) != 0 {
 				return ErrClockPlace
 			}
 			return nil
@@ -484,7 +485,9 @@ func TestFirmwareErases(t *testing.T) {
 	now := time.Unix(1000, 0)
 	for clears, want := range map[bool]time.Time{true: now.Add(time.Hour), false: {}} {
 		g := &grown{EventLog: EventLog{Model: platform.LogModel{Capacity: 8, FirmwareClears: clears}}, next: 5, sel: &recorded{}}
-		(&Sim{book: &logbook{clk: clock.NewDriven(now), logs: []*grown{g}, ahead: time.Hour}}).FirmwareChanged()
+		own := &wallClock{}
+		own.now.Store(&reading{ahead: time.Hour})
+		(&Sim{clock: own, book: &logbook{clk: clock.NewDriven(now), logs: []*grown{g}}}).FirmwareChanged()
 		if !g.history.Erased.Equal(want) || (g.next == 1) != clears {
 			t.Errorf("a log that firmware clears: %v, was cleared at %v, its next id %d", clears, g.history.Erased, g.next)
 		}

@@ -102,7 +102,7 @@ func (s *Sim) phased(id int, digest string, writes []machine.WriteSlot, now time
 		f.slots = append(f.slots, slotRun{component: w.Component, firmware: w.Firmware, version: w.Version})
 	}
 	f.stallID, f.stall = u.Ledger.stalled(s.id, componentsOf(writes), s.clk.Now())
-	t := task{id: f.task, running: true, start: now, messages: slices.Clone(u.Phases.Transfer)}
+	t := task{id: f.task, running: true, start: s.clock.tell(now), messages: slices.Clone(u.Phases.Transfer)}
 	s.upd.begin(f, t)
 	u.Ledger.move(id, func(run *Run) {
 		run.SHA256, run.Phase, run.Sets, run.Task = digest, PhaseTransfer, slotVersions(writes), taskPath(u.Collection, f.task)
@@ -196,7 +196,7 @@ func (s *Sim) resume(u *updating, f *flight) {
 func (s *Sim) refusedInPhases(id int, digest, by string, end TaskEnd, writes []machine.WriteSlot, now time.Time) Answer {
 	u := s.w.Update
 	if end.Phase == PhaseTransfer {
-		t := s.upd.finishedTask(u.Ledger.task(s.id), true, slices.Concat(u.Phases.Transfer, end.Messages), now, s.clk.Now())
+		t := s.finishedTask(true, slices.Concat(u.Phases.Transfer, end.Messages), now)
 		s.end(id, s.clk.Now(), func(run *Run) {
 			run.SHA256, run.State, run.Phase, run.By = digest, RunRefused, PhaseTransfer, by
 			run.Task = taskPath(u.Collection, t.id)
@@ -210,7 +210,7 @@ func (s *Sim) refusedInPhases(id int, digest, by string, end TaskEnd, writes []m
 			f.applyFor = max(f.applyFor, cmp.Or(u.Rule(w.Component, w.Firmware).Apply, u.Phases.Apply.For))
 		}
 	}
-	t := task{id: f.task, running: true, percent: 25, start: now,
+	t := task{id: f.task, running: true, percent: 25, start: s.clock.tell(now),
 		messages: slices.Concat(u.Phases.Transfer, u.Phases.Verify.Messages)}
 	s.upd.begin(f, t)
 	u.Ledger.move(id, func(run *Run) { run.SHA256, run.Phase, run.Task = digest, PhaseVerify, taskPath(u.Collection, f.task) })
@@ -526,7 +526,7 @@ func (s *Sim) finish(u *updating, f *flight, state, phase string, out *RunOutcom
 	f.stop()
 	now := s.clk.Now()
 	u.edit(f.task, func(t *task) {
-		t.running, t.exception, t.end = false, state != RunCompleted, now
+		t.running, t.exception, t.end = false, state != RunCompleted, s.clock.tell(now)
 		if !t.exception {
 			t.percent = 100
 		}

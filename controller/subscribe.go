@@ -348,13 +348,13 @@ func (s *Sim) subscriptions(r *Request, now time.Time) (Answer, bool) {
 			snd.captured = slices.Delete(snd.captured, c, c+1)
 		default:
 			nf := s.notFound(r.Path)
-			nf.Header = Dated(nf.Header, now)
+			nf.Header = s.dated(nf.Header, now)
 			return nf, true
 		}
 		return s.reply(f.Done.V, now, ""), true
 	case coll || member:
 		a := s.refused(r.Method, Resource{})
-		a.Header = Dated(a.Header, now)
+		a.Header = s.dated(a.Header, now)
 		return a, true
 	default:
 		return Answer{}, false
@@ -379,7 +379,7 @@ func (s *Sim) subscriptions(r *Request, now time.Time) (Answer, bool) {
 		snd.run(sub)
 	}
 	path := snd.svc.Subscriptions + "/" + strconv.Itoa(sub.id)
-	h := append(Dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: path})
+	h := append(s.dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: path})
 	return Answer{Status: http.StatusCreated, Header: h, Body: snd.destination(sub)}, true
 }
 
@@ -418,7 +418,7 @@ func (s *Sim) eventRead(r *Request, snap machine.Instant) (Answer, bool) {
 		return Answer{}, false
 	}
 	snd, now := b.sent, snap.Now()
-	head := Dated(typed(s.src.Head(), profile.Redfish), now)
+	head := s.dated(typed(s.src.Head(), profile.Redfish), now)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sync()
@@ -437,8 +437,8 @@ func (s *Sim) eventRead(r *Request, snap machine.Instant) (Answer, bool) {
 		}
 		c, _ := s.src.Captured(snd.svc.Subscriptions)
 		res := s.tagged(p, Resource{Status: http.StatusOK, Header: c.Header, Body: c.Body}, c.Body,
-			withMembers(snd.shell, items), nil, snap)
-		return Answer{Status: http.StatusOK, Header: Dated(res.Header, now), Body: res.Body}, true
+			withMembers(snd.shell, items), snap)
+		return Answer{Status: http.StatusOK, Header: s.dated(res.Header, now), Body: res.Body}, true
 	}
 	if id, ok := snd.member(r.Path); ok {
 		for _, sub := range subs {
@@ -450,19 +450,19 @@ func (s *Sim) eventRead(r *Request, snap machine.Instant) (Answer, bool) {
 			return Answer{}, false // as captured
 		}
 		nf := s.notFound(r.Path)
-		nf.Header = Dated(nf.Header, now)
+		nf.Header = s.dated(nf.Header, now)
 		return nf, true
 	}
 	if snd.svc.Stream == "" || p != snd.svc.Stream {
 		return Answer{}, false
 	}
 	if len(snd.streams) >= snd.svc.Streams {
-		return Answer{Status: http.StatusServiceUnavailable, Header: Dated(s.errorHead(), now),
+		return Answer{Status: http.StatusServiceUnavailable, Header: s.dated(s.errorHead(), now),
 			Body: errorBody(s.errs, "GeneralError")}, true
 	}
 	st := &stream{feed: make(chan []byte, maxQueued)}
 	snd.streams = append(snd.streams, st)
-	h := Dated([]wire.Header{{Name: "Content-Type", Value: "text/event-stream"}, {Name: "Cache-Control", Value: "no-cache"}},
+	h := s.dated([]wire.Header{{Name: "Content-Type", Value: "text/event-stream"}, {Name: "Cache-Control", Value: "no-cache"}},
 		now)
 	return Answer{Status: http.StatusOK, Header: h, Feed: st.feed, Done: func() {
 		b.mu.Lock()

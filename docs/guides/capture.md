@@ -289,12 +289,11 @@ metric report entry Timestamp it holds where that is later. It captures the node
 a private directory it removes, under the crawl caps the set's capture records, from the family's seeds and every path
 the capture holds that none of its answers links, so that it reads what the capture read even where the family it is
 read as now names other seeds than the one it was taken with. It holds every answer to the captured one: status,
-headers and body, but for what is live: the Date, the session and account collections' members, a metric report's
-times, and the ETag and length that move with them. The framing of an answer either side gave chunked alone,
-`Transfer-Encoding: chunked` and `Content-Length`, is the transport's, which any client reads either way, so it is not
-compared; the body is. Another transfer coding, and an answer framed both ways, are not the transport's, and are
-compared. The other captures a set lists are not compared: no start
-serves them.
+headers and body, but for what is live: the Date, a `DateTime` where both are dates of one form, the session and account
+collections' members, a metric report's times, and the ETag and length that move with them. The framing of an answer either
+side gave chunked alone, `Transfer-Encoding: chunked` and `Content-Length`, is the transport's, which any client reads either
+way, so it is not compared; the body is. Another transfer coding, and an answer framed both ways, are not the transport's, and
+are compared. The other captures a set lists are not compared: no start serves them.
 
 ```sh
 tyto roost compare ~/roosts/lab --set lab/bmc/L1

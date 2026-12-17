@@ -149,6 +149,8 @@ type Relayer interface {
 	NotReady() []byte
 	// Queries are how deep an expand inlines the relayed controller's resources.
 	Queries() profile.Queries
+	// Owner is the relayed controller, whose clock its resources show wherever they are inlined; nil where there is none.
+	Owner() *Sim
 }
 
 // Account is one account that may log in.
@@ -241,7 +243,9 @@ type Sim struct {
 	devices   []Device
 	oem       []OEMCommand
 	revision  profile.Revision // of a field of oem
-	clock     shownClock
+	clock     *wallClock
+	shows     shownClock   // where a client sets the clock, none for none
+	running   []shownClock // each place that shows it, that of shows too
 	ntpAt     Place
 	writer    turn // held by the one write under way
 
@@ -263,7 +267,7 @@ type Sim struct {
 	id        string          // the controller's platform id on the machine; "" for one that does not boot on it
 	own       []string        // the parts that hold the controller's own image, which it answers nothing while one is dark
 	rebooted  func(by string) // is called as each reboot ends, whether or not the machine took a reset of it
-	clk       clock.Clock     // the node clock its sessions, boot and dates run on
+	clk       clock.Clock     // the node's clock, which all that it measures runs on, and its own clock refers to
 	store     []Kept
 	served    *Served // the certificate and key its service presents in place of the node's own; nil for none
 	unmod     []Unmodelled
@@ -352,9 +356,9 @@ func WithTagSeed(seed []byte) Option { return func(s *settings) { s.tagSeed = sl
 // WithSessions has the controller authenticate its clients and keep their sessions and a log of their requests.
 func WithSessions(ss Sessions) Option { return func(s *settings) { s.sessions = &ss } }
 
-// New returns a controller answering from src, in the error forms errs, whose sessions, boot and dates run on clk,
-// the node's clock, which m shares. It refuses no clock, sessions whose cap or timeout is not positive, and writes with
-// a form it cannot answer.
+// New returns a controller answering from src, in the error forms errs, whose sessions and boot run on clk, the
+// node's clock, which m shares, as does the controller's own clock until it is set. It refuses no clock, sessions whose cap or
+// timeout is not positive, and writes with a form it cannot answer.
 func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, opts ...Option) (*Sim, error) {
 	if clk == nil {
 		return nil, errClock
@@ -374,7 +378,10 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	s := &Sim{src: src, captured: captured, errs: errs, m: m, route: set.route, reads: set.reads, binding: set.binding,
 		tagSeed: set.tagSeed, pins: set.pins, pinWrites: set.pinWrites, w: set.writes, rep: set.reports,
 		priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted, clk: clk,
-		acCycle: set.acCycle}
+		clock: &wallClock{}, acCycle: set.acCycle}
+	if s.rep != nil {
+		s.rep.goBy(s.clock)
+	}
 	if set.binding != nil {
 		s.apart = newApart(m, set.binding.Apart)
 	}
@@ -433,6 +440,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 			return nil, err
 		}
 	}
+	s.newRunning()
 	return s, nil
 }
 
@@ -558,7 +566,7 @@ func (s *Sim) shut(rl Relayer, snap machine.Instant) Answer {
 	if len(body) == 0 {
 		body = errorBody(s.errs, "GeneralError")
 	}
-	return Answer{Status: http.StatusServiceUnavailable, Header: Dated(typed(s.src.Head(), profile.Redfish), snap.Now()),
+	return Answer{Status: http.StatusServiceUnavailable, Header: s.dated(typed(s.src.Head(), profile.Redfish), snap.Now()),
 		Body: slices.Clone(body), Standin: rl != nil}
 }
 
@@ -593,6 +601,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 	if a, ok := s.eventRead(r, snap); ok {
 		return a
 	}
+	snap = s.timing(snap)
 	gone := s.unlisting(r.Path, snap) == profile.Dropped // not found while its reading cannot be read
 	res, ok := s.src.Captured(r.Path)
 	if res.Defect && r.Method == http.MethodGet {
@@ -603,7 +612,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 		if g, held, mine := s.grownAt(r.Path, snap); mine && (!held || g.Status != 0) {
 			res, ok, grown = g, held, true
 			if c, captured := s.src.Captured(r.Path); captured && held {
-				res = s.tagged(r.Path, Resource{Status: g.Status, Header: c.Header, Body: c.Body}, c.Body, g.Body, nil, snap)
+				res = s.tagged(r.Path, Resource{Status: g.Status, Header: c.Header, Body: c.Body}, c.Body, g.Body, snap)
 			}
 		}
 	}
@@ -612,9 +621,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 	if grown {
 		kept, changed = true, true
 	} else if ok && !gone && r.Method == http.MethodGet && res.Status/100 == 2 {
-		captured := res.Body
-		res, pinned, kept = s.bound(r.Path, res, snap)
-		changed = !bytes.Equal(res.Body, captured)
+		res, pinned, kept, changed = s.bound(r.Path, res, snap)
 	}
 	var a Answer
 	switch {
@@ -630,7 +637,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 			a = s.notFound(r.Path)
 			break
 		}
-		c, pinned, _ := s.bound(r.Path, c, snap)
+		c, pinned, _, _ := s.bound(r.Path, c, snap)
 		a = answerOf(c)
 		a.Pinned = len(pinned) > 0
 	case !ok:
@@ -648,7 +655,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 	default:
 		a = s.refused(r.Method, res)
 	}
-	a.Header = Dated(firstDate(a.Header), snap.Now())
+	a.Header = Dated(firstDate(a.Header), s.Time(snap))
 	return a
 }
 
@@ -891,7 +898,7 @@ func (s *Sim) Failure(path string, status int) Answer {
 func (s *Sim) Unavailable(status int) Answer { return s.unavailable(status, s.m.View().Now()) }
 
 func (s *Sim) unavailable(status int, now time.Time) Answer {
-	return Answer{Status: status, Header: Dated(s.errorHead(), now), Body: errorBody(s.errs, "GeneralError")}
+	return Answer{Status: status, Header: s.dated(s.errorHead(), now), Body: errorBody(s.errs, "GeneralError")}
 }
 
 // Expire ends the session r's token names, as its idle timeout would, when a token alone is what r presents.

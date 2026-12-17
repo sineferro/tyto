@@ -353,6 +353,8 @@ func (*relayed) NotReady() []byte { return nil }
 
 func (*relayed) Queries() profile.Queries { return profile.Queries{} }
 
+func (*relayed) Owner() *controller.Sim { return nil }
+
 func (r *relayed) Relay(_ context.Context, req *controller.Request, snap machine.Instant) controller.Answer {
 	r.paths, r.at = append(r.paths, req.Path), append(r.at, snap.Now())
 	return controller.Answer{Status: 299}

@@ -132,7 +132,7 @@ func (s *Sim) unpinned(path string, ks []Kept, snap machine.Instant) []byte {
 		return nil
 	}
 	body, _ := s.stored(path, res.Body, ks, nil, snap)
-	return s.written(path, body, snap, nil)
+	return s.run(path, s.written(path, body, snap, nil), nil, snap)
 }
 
 // foundAt is the body of the resource at path as the controller has it as of snap, nil where the family drops it for now.

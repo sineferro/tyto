@@ -86,40 +86,6 @@ func TestClockETag(t *testing.T) {
 	}
 }
 
-// The clock shows in its place alone. Every other resource, the date of a service and the entries of a report among them, is as
-// it was, and so is the Date header; and another's date is its own, also in its entity tag.
-func TestClockPlaceAlone(t *testing.T) {
-	t.Parallel()
-	r := modelServed(t, levelRig(t, "counted", machines.Replace(countedMachine, "      LogEntryType: SEL\n",
-		"      LogEntryType: SEL\n      "+capturedDate+"\n"),
-		machines.Replace(countedMachine, "  - path: "+eventLog+"\n    style: bmc\n    allow: GET\n",
-			"  - path: "+eventLog+"\n    style: bmc\n    allow: GET, PATCH\n"),
-		machines.Replace(countedSet, "resources: ["+theManager+"]", "resources: ["+theManager+", "+eventLog+"]")))
-	l := lanOf(t, r)
-	shows := func() (out []string) {
-		for _, path := range []string{eventLog, theSystem, "/redfish/v1/Managers", theOnlyLAN,
-			"/redfish/v1/TelemetryService/MetricReports/Counters"} {
-			got := r.fetch(t, "GET", path)
-			date, _ := wire.Get(got.Headers, "Date")
-			out = append(out, date+" "+string(got.Body))
-		}
-		return out
-	}
-	before := shows()
-	l.setsTime("forward", l.operates(), 0, epoch.Add(time.Hour))
-	if got := shows(); !slices.Equal(got, before) {
-		t.Errorf("with the clock set the resources are\n%q\nwant\n%q", got, before)
-	}
-	tag := func() string { tag, _ := wire.Get(r.fetch(t, "GET", eventLog).Headers, "ETag"); return tag }
-	was := tag()
-	if got := r.fetch(t, "PATCH", eventLog, `{"DateTime":"2030-01-01T00:00:00Z"}`); got.Status != 204 || tag() == was {
-		t.Errorf("a PATCH of the service's date = %d, under the tag %s, which was %s", got.Status, tag(), was)
-	}
-	if got := l.time(l.in(replayAccount)); !got.Equal(epoch.Add(time.Hour)) {
-		t.Errorf("a PATCH of the service's date sets the clock to %v", got)
-	}
-}
-
 // A pin is of what Redfish shows alone: the controller's clock goes on under it.
 func TestClockPinned(t *testing.T) {
 	t.Parallel()

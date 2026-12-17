@@ -165,7 +165,7 @@ func (l *life) hold() func(by string) {
 func (l *life) controllers() map[string]*controller.Sim {
 	out := map[string]*controller.Sim{string(answerer.BMC): l.ctl}
 	for id, r := range l.relays {
-		out[string(id)] = r.owner()
+		out[string(id)] = r.Owner()
 	}
 	return out
 }

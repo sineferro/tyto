@@ -204,6 +204,8 @@ func (relaySpy) NotReady() []byte { return nil }
 
 func (relaySpy) Queries() profile.Queries { return profile.Queries{} }
 
+func (relaySpy) Owner() *controller.Sim { return nil }
+
 func (s relaySpy) Relay(ctx context.Context, r *controller.Request, _ machine.Instant) controller.Answer {
 	return s.Do(ctx, r)
 }

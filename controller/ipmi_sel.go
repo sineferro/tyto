@@ -96,7 +96,7 @@ func (s *Sim) newSEL(c SEL) error {
 		unitOf(res.Body, c.ClockAt.Pointer).Pointer != c.ClockAt.Pointer { // in an array, which a PATCH gives whole
 		return ErrClockPlace
 	}
-	s.clock = shownClock{c.ClockAt, held.value}
+	s.shows = shownClock{c.ClockAt, held.value}
 	return nil
 }
 
@@ -344,19 +344,19 @@ func (i IPMITable) logWrite(f func(b *logbook) error) error {
 }
 
 // Clock is the time on the controller's clock.
-func (i IPMITable) Clock() time.Time { return i.s.clk.Now().Add(i.s.book.clockAhead()) }
+func (i IPMITable) Clock() time.Time { return i.s.clock.tell(i.s.clk.Now()) }
 
 // SetClock sets the controller's clock, which Redfish shows and the logs are dated on. What is dated already stays so. It is
 // refused with ipmi.ErrState while NTP is on, and then with ipmi.ErrField where t is zero, for no time.
 func (i IPMITable) SetClock(t time.Time) error {
 	return i.logTurn(func() error {
-		if i.s.ntpOn(i.s.storeNow(), i.s.m.View()) { // before the logs are held, as the body it reads may show the clock
+		if i.s.ntpOn(i.s.storeNow(), i.s.m.View()) {
 			return ipmi.ErrState
 		}
 		if t.IsZero() {
 			return ipmi.ErrField
 		}
-		i.s.book.setClock(t)
+		i.s.setClock(t.Sub)
 		return nil
 	})
 }
@@ -376,38 +376,6 @@ func (s *Sim) ntpOn(store []Kept, snap machine.Instant) bool {
 	return string(v) == "true"
 }
 
-// clockAhead is how far the controller's clock is ahead of the node's.
-func (b *logbook) clockAhead() time.Duration {
-	if b == nil {
-		return 0
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.ahead
-}
-
-// setClock has the clock say t now, once the logs have taken what came before.
-func (b *logbook) setClock(t time.Time) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.sync()
-	b.ahead = t.Sub(b.clk.Now())
-}
-
-// synchronise has the clock be the node's, once the logs have taken what came before.
-func (b *logbook) synchronise() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.sync()
-	b.ahead = 0
-}
-
-// shownClock is the place that shows the controller's clock, none for none, and what the capture holds there.
-type shownClock struct {
-	at       Place
-	captured json.RawMessage
-}
-
 // instantOf is the date and time that a JSON string is, where a record could say it.
 func instantOf(v json.RawMessage) (time.Time, bool) {
 	_, t, ok := dateIn(v)
@@ -415,35 +383,14 @@ func instantOf(v json.RawMessage) (time.Time, bool) {
 	return t, ok && said.Unix() == t.Unix()
 }
 
-// owns says whether pl is the place that shows the clock.
-func (c shownClock) owns(pl Place) bool { return c.at != (Place{}) && c.at == pl }
-
-// timeless is body, of the resource at path, with the captured value in the clock's place, unless one of pinned holds that.
-func (s *Sim) timeless(path string, body []byte, pinned []string) []byte {
-	if s.clock.at == (Place{}) || path != s.clock.at.Path {
-		return body
-	}
-	out, _ := spliced(body, []Kept{{s.clock.at, s.clock.captured}}, pinned)
-	return out
-}
-
-// clockAt is what the clock shows at path as of now on the node's, nil for nothing.
-func (s *Sim) clockAt(path string, now time.Time) []Kept {
-	if s.clock.at == (Place{}) || path != s.clock.at.Path {
-		return nil
-	}
-	v, _ := stamped(s.clock.captured, now.Add(s.book.clockAhead()))
-	return []Kept{{s.clock.at, v}}
-}
-
 // setsClock sets the clock where one of ks, which were judged, is at its place, and gives the others.
 func (s *Sim) setsClock(ks []Kept) []Kept {
-	i := slices.IndexFunc(ks, func(k Kept) bool { return s.clock.owns(k.Place) })
+	i := slices.IndexFunc(ks, func(k Kept) bool { return s.shows.owns(k.Place) })
 	if i < 0 {
 		return ks
 	}
 	t, _ := instantOf(ks[i].Value)
-	s.book.setClock(t)
+	s.setClock(t.Sub)
 	return slices.Concat(ks[:i], ks[i+1:])
 }
 

@@ -293,13 +293,13 @@ func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, boo
 	a := t.byID(id)
 	if a == nil {
 		nf := s.notFound(r.Path)
-		nf.Header = Dated(nf.Header, now)
+		nf.Header = s.dated(nf.Header, now)
 		return nf, true
 	}
 	f := s.w.Forms
 	switch r.Method {
 	case http.MethodGet:
-		return Answer{Status: http.StatusOK, Header: Dated(typed(s.src.Head(), profile.Redfish), now),
+		return Answer{Status: http.StatusOK, Header: s.dated(typed(s.src.Head(), profile.Redfish), now),
 			Body: s.accountBody(a)}, true
 	case http.MethodDelete:
 		if a.configured {
@@ -322,7 +322,7 @@ func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, boo
 // disallowed is the refusal of method on an account resource that allows only allow.
 func (s *Sim) disallowed(method, allow string, now time.Time) Answer {
 	a := s.refused(method, Resource{Header: []wire.Header{{Name: "Allow", Value: allow}}})
-	a.Header = Dated(a.Header, now)
+	a.Header = s.dated(a.Header, now)
 	return a
 }
 
@@ -449,7 +449,7 @@ func (s *Sim) listAccounts(now time.Time) Answer {
 	if captured != "" || !held {
 		h = append(h, wire.Header{Name: "ETag", Value: tag})
 	}
-	return Answer{Status: http.StatusOK, Header: Dated(h, now), Body: body}
+	return Answer{Status: http.StatusOK, Header: s.dated(h, now), Body: body}
 }
 
 // accountsTag is the tag of body, the account listing served in place of was, captured with the tag captured: by the
@@ -546,7 +546,7 @@ func (s *Sim) createAccount(r *Request, p principal, now time.Time) Answer {
 	a := &account{name: user, role: role, password: t.secretOf(password), enabled: string(vals["Enabled"]) != "false",
 		user: t.freeUser(t.accounts), access: defaultAccess}
 	t.add(a)
-	h := append(Dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: s.accts + "/" + a.id})
+	h := append(s.dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: s.accts + "/" + a.id})
 	return Answer{Status: http.StatusCreated, Header: h, Body: s.accountBody(a)}
 }
 

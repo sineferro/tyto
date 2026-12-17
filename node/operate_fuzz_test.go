@@ -61,6 +61,10 @@ func FuzzReadSnapshot(f *testing.F) {
 			`"nextAccount":2,"ipmiSOL":{"enabled":true,"level":2,"accumulate":20,"threshold":1,"retries":7,"retryInterval":10}}`,
 			1), `"lockedUntil":`, `"ipmi":{"user":2,"hadKey":true,"noSOL":true},"lockedUntil":`, 1) +
 			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":{"store":[],"reports":[{"id":"e","text":"1","validity":"",` +
+			`"at":"2026-03-04T05:06:07Z","shown":"2026-03-04T06:06:07Z"}],"lockdown":false,"accounts":[],"nextAccount":0,` +
+			`"dated":[{"key":"host.boot-progress-since","at":"2026-03-04T05:06:07.25Z","shown":"2026-03-04T06:06:07Z"}]},` +
+			`"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
 		`{"format":2,"machine":{},"controllers":{"bmc":{},"satellite":{}}}`,
 		`{"machine":{},"controllers":{"bmc":{},"satellite":{}}}`,
 		`{"format":1,"machine":{},"controllers":{"bmc":{},"satellite":{}},"pins":[]}`,

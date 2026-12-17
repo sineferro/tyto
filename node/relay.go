@@ -51,7 +51,7 @@ func (r *relay) current() (*controller.Sim, bool) {
 	return r.rc, r.down
 }
 
-func (r *relay) owner() *controller.Sim {
+func (r *relay) Owner() *controller.Sim {
 	rc, _ := r.current()
 	return rc
 }
@@ -117,7 +117,7 @@ func (r *relay) guard(path string, snap machine.Instant, ask func(*controller.Si
 	rc, down := r.current()
 	dated := func() controller.Answer {
 		a := ask(rc)
-		a.Header = controller.Dated(a.Header, snap.Now().Add(-r.skew))
+		a.Header = controller.Dated(a.Header, r.bmc.Time(snap).Add(-r.skew))
 		return a
 	}
 	if r.rebuild == nil {
@@ -187,7 +187,7 @@ func (r *relay) revive(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if h, ok := r.n.leave(string(r.id), r.owner(), true); ok {
+	if h, ok := r.n.leave(string(r.id), r.Owner(), true); ok {
 		if rc.Restore(h.kept) != nil {
 			r.n.log("%s: its state could not be given back after its reset; it starts as composed", r.id)
 		}

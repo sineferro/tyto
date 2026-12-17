@@ -1445,7 +1445,7 @@ ipmi:
 | Key | Holds |
 |---|---|
 | `log` | the name of the log in `event-log`. Required |
-| `clockAt` | the place of the controller's date and time, which shows its clock from then on. The capture must hold one there, in no array and in a resource that the BMC answers itself, and nothing but `stored-settings` may show a value at it. Left out, Redfish shows no clock that IPMI sets |
+| `clockAt` | the place of the controller's date and time, which shows its clock from then on. The capture must hold one there, in no array and in a resource that the BMC answers itself, and nothing but `stored-settings` may show a value at it. Left out, no client sets the clock over Redfish |
 | `ntpAt` | the place of the boolean that says whether the controller's NTP is on, as `/redfish/v1/Managers/1/NetworkProtocol#/NTP/ProtocolEnabled`. The capture must hold one there, it is of no other key, and nothing but `stored-settings` may show a value at it. While it is true the controller's clock is the node's and neither surface sets it; a client turns it off there only where `stored-settings` keeps it, by name among its `pointers`. Left out, NTP is off, and how far the clock is from the node's is the client's to set |
 
 An entry of the model is a record by its `event`. Each field must fit a record, or the set is refused: `generator` is two
@@ -1458,8 +1458,8 @@ event type and the three data bytes. Any other is in Redfish alone. The captured
 the oldest first, whichever way round the capture lists them. The status lists the log, the entries that no record could
 hold, and the places of the clock and of NTP.
 
-The clock dates the entries that the controller's logs append and the events that tell of them, and shows at `clockAt`. The `Date`
-header, the timestamps of metric reports, the times of Tasks and a LogService's own `DateTime` do not follow it.
+Every time that the controller shows is of its clock, whether or not the set names a place for it. The
+[operator guide](../guides/operator.md#read-the-event-log-over-ipmi) lists them.
 
 ##### Serial over LAN
 

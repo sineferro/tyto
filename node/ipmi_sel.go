@@ -46,7 +46,7 @@ func (mo *model) selRows(ctl *controller.Sim) []operator.Sourced {
 			out = append(out, row(name, "none, so that "+without, profile.Provisional))
 		}
 	}
-	place("clock place", set.SEL.ClockAt, "Redfish does not show the clock that IPMI sets")
+	place("clock place", set.SEL.ClockAt, "no client sets the clock over Redfish")
 	place("NTP place", set.SEL.NTPAt, "NTP is off")
 	return out
 }

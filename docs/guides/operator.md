@@ -456,7 +456,7 @@ since: a setting it stores, the identify state, whichever surface set it, an ent
 far it has come, or an event subscription. A relayed controller that desyncs answers from its own copy, with what it
 believed then; one that does not answers from the machine as it stood. A query the family answers after a delay is
 answered from the copy as the service holds it once the delay is over. A metric report entry past the copy's bounds
-shows the value its key held in the copy, with the stamp it was captured with. Answers are dated by the node clock, and
+shows the value its key held in the copy, with the stamp it was captured with. Answers are dated by the controller's clock, and
 sessions, accounts and the request log stay live. So does what the operator sets: a pin, and an armed attestation
 symptom. Events go on to the subscriptions the controller has, and the event stream opens and goes on. A relayed
 controller that is down, or that its load has stopped, answers as not ready. A write through a stale service is taken by
@@ -837,13 +837,14 @@ in the order of their ids, also where the capture lists the newest first; Redfis
 changed. A record that a client added shows in Redfish as a `SEL` entry of the severity `OK`, by its sensor and event. The
 event sent to subscribers for it names the message `ResourceEvent.1.0.ResourceCreated`.
 
-The controller's clock starts as the node's. Redfish shows it at the place that the set's `clockAt` names, in the captured
-time zone, and a PATCH of that place, where the set keeps it by `stored-settings`, sets it as Set SEL Time does. A value
-there that is no date and time from 1970 to 2106 is refused as one of the wrong form. The resource's `ETag` leaves the clock
-out: it holds as time goes by and when the clock is set, over either surface, and any other change moves it. How far it is
-from the node's clock is kept over a restart, a factory default, a loss of AC, a crash, a snapshot and a move to a level
-that serves the log, but where NTP is then on. A `DateTime` that a client had stored at a level where the clock is not shown is dropped by a move to
-one where it is, and by a restore there.
+The controller's clock refers to the machine's, which is the node's clock, plus an offset of its own that is zero until a
+client sets the clock. Each controller of a node has one of its own. Redfish shows it at the place that the set's `clockAt`
+names, in the captured time zone, and a PATCH of that place, where the set keeps it by `stored-settings`, sets it as Set SEL
+Time does. A value there that is no date and time from 1970 to 2106 is refused as one of the wrong form. The resource's
+`ETag` leaves the clock out: it holds as time goes by and when the clock is set, over either surface, and any other change
+moves it. How far it is from the node's clock is kept over a restart, a factory default, a loss of AC, a crash, a snapshot
+and a move to a level that serves the log, but where NTP is then on. A `DateTime` that a client had stored at a level where
+the clock is not shown is dropped by a move to one where it is, and by a restore there.
 
 While the controller's NTP is on, its clock is the node's, as a synchronised one shows the true time, and no client sets it.
 Set SEL Time has the code for `state`, and a PATCH of the place that `clockAt` names is refused whole with status 400 and
@@ -864,11 +865,17 @@ factory default or a restore that has it on, and at a move to a level that does.
 entries are dated by the node's clock. Turning it off moves nothing: the clock goes on from there until a client sets it. NTP
 servers that do not answer are not modelled. A pin of the place is of Redfish's view alone, and changes neither.
 
-Only these follow the controller's clock: Get SEL Time, the place that `clockAt` names, the dates of the entries that the
-controller's logs append, and the events that tell of them. What a log holds already keeps its date. Everything else stays
-on the node's clock, also where the controller writes it: the `Date` header, the timestamps of metric reports, the times of
-Tasks, and the machine's timers. A `DateTime` of a LogService is served as captured. So once the clock is set, the date of
-an entry and the `Date` header of the answer that gives it differ by as much.
+Every time that a controller shows is of its clock: the `Date` header, Get SEL Time, the place that `clockAt` names, the dates
+of log entries and the events that tell of them, the `StartTime` and `EndTime` of a Task, the timestamps of metric reports, and
+the `LastStateTime` of a boot's progress. What is dated already keeps its date, so a Task under way as the clock is set back may
+end before it started. The `DateTime` of a LogService runs with the clock, in its captured time zone, where the controller grows
+the log, unless the set has a client write it by `stored-settings`; the resource's `ETag` leaves it out. Any other `DateTime` is
+served as captured. An answer that the BMC relays has the BMC's `Date`, and in its body the times of the controller that it
+comes from, as a resource of that controller has where the BMC answers with it expanded.
+
+What a controller measures goes by the node's clock, which a client does not set: boots, timeouts, lockouts, sessions, a
+report's refreshes and sensors. So a set of the clock ends no session and fires nothing. The operator API and the request log
+tell the node's time too.
 
 ### Use the console over IPMI
 

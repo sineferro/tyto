@@ -293,6 +293,8 @@ func (g gated) NotReady() []byte { return g.notReady }
 
 func (g gated) Queries() profile.Queries { return g.queries }
 
+func (gated) Owner() *controller.Sim { return nil }
+
 // storeReads are the capture's reads beyond a controller's own answers.
 type storeReads struct{ r *rig }
 

@@ -375,6 +375,8 @@ func Truth(snap machine.Instant) machine.Instant {
 	case frozen:
 		v.Instant = Truth(v.Instant)
 		return v
+	case interface{ Beneath() machine.Instant }: // a view that a controller has timed
+		return Truth(v.Beneath())
 	}
 	return snap
 }

@@ -814,7 +814,7 @@ func TestIPMIEventLogRows(t *testing.T) {
 		t.Errorf("without a place the manager shows %s, want what was captured", got)
 	}
 	if !sourcedRow(r.n, operator.Sourced{Controller: "bmc", Name: "IPMI clock place", From: "provisional",
-		Value: "none, so that Redfish does not show the clock that IPMI sets"}) {
+		Value: "none, so that no client sets the clock over Redfish"}) {
 		t.Errorf("no row says that no place shows the clock: %+v", r.n.Validity().Source)
 	}
 	// Without a family's word the device claims the log that is served.

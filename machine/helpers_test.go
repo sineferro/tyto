@@ -241,7 +241,7 @@ func set(key machine.Key, text string) machine.Change {
 }
 
 // stampAt is an instant as the machine stamps a boot progress change.
-func stampAt(at time.Time) string { return at.UTC().Format(time.RFC3339) }
+func stampAt(at time.Time) string { return at.UTC().Format(time.RFC3339Nano) }
 
 // wantBatches requires got to be exactly the batches want, by cause, instant and changes, in order.
 func wantBatches(t testing.TB, got []machine.Batch, want ...machine.Batch) {
