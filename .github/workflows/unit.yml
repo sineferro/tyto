@@ -26,8 +26,15 @@ jobs:
             testing/clients/bmclib/go.sum
             testing/clients/goipmi/go.sum
             .github/workflows/unit.yml
+      # For the test that runs ipmitool, which fails where TYTO_TEST_IPMITOOL names none that runs, and would skip without it.
+      - name: install ipmitool
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ipmitool
       # Uncached, so that the tagged pass is a full run the gate cases can be judged from.
       - name: test (with and without test hooks)
+        env:
+          TYTO_TEST_IPMITOOL: ipmitool
         run: |
           # The CPUs the run has and the GOMAXPROCS Go takes from them, a cgroup's quota included, which set how many
           # test processes run at once.

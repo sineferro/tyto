@@ -29,6 +29,9 @@ page explains what the pieces are.
 - **The IPMI console**, `testing/ipmiclient`, is a deterministic RMCP+ client that breaks the protocol where a test asks,
   and the client of a scenario's `ipmi` steps. It shares `internal/ipmi` with the server, so `testing/clients/goipmi`
   holds both to an independent library.
+- **The real ipmitool** is optional here. `TestIpmitool` in `testing/clients` runs the one on the path against nodes of the
+  test roost, and is skipped where there is none. `TYTO_TEST_IPMITOOL=<path>` names another, and fails the test if that does not
+  run, as CI's unit job does with Ubuntu's package.
 - **Fixtures built from a seed**, `testing/fixtures`, turn a vendored DMTF mockup into a raw dump, a capture directory
   or a trace, with every value invented and the identity values planted where a sanitizer must find them. The seed
   fixes the output, so a failure reproduces. Nothing it builds is committed; `testing/testdata/` holds only the public

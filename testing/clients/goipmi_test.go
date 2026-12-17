@@ -184,9 +184,6 @@ resources:
 // its IPMI and its operator address.
 func ipmiNode(t *testing.T) (ipmi, admin string) {
 	t.Helper()
-	accounts, records := filepath.Join(t.TempDir(), "accounts"), filepath.Join(t.TempDir(), "records")
-	line := strings.Join([]string{ipmiAccount.UserName, ipmiAccount.Password, ipmiAccount.RoleID}, ":") + "\n"
-	testkit.Must(t, os.WriteFile(accounts, []byte(line), 0o600))
 	const bmc = "platforms/boot/controllers/bmc/L1.yaml"
 	ms, err := machines.Of(machines.Crafted(t,
 		machines.Replace("families/plain.yaml", "\ndefaults:\n", "\ndefaults:\n"+
@@ -199,16 +196,33 @@ func ipmiNode(t *testing.T) (ipmi, admin string) {
 			"      Log: {\"@odata.id\": /redfish/v1/Systems/1/LogServices/Log}\n")))
 	testkit.Must(t, err)
 	m := ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "boot" })]
-	set, _, err := cli.Parse(serve.Flags, []string{"--roost", m.Roost, "--platform", m.Machine.Platform, "--accounts", accounts,
-		"--inventory", records, "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback(),
-		"--ipmi-addr", testkit.Loopback()})
+	records := filepath.Join(t.TempDir(), "records")
+	admin = ipmiServed(t, clock.Real(), m.Roost, m.Machine.Platform, "--inventory", records)["admin"]
+	b, err := os.ReadFile(records)
+	testkit.Must(t, err)
+	var nodes []struct{ IPMI string }
+	if err := json.Unmarshal(b, &nodes); err != nil || len(nodes) != 1 || nodes[0].IPMI == "" {
+		t.Fatalf("the records of the one node give no address for IPMI: %v", err)
+	}
+	return nodes[0].IPMI, admin
+}
+
+// ipmiServed serves a platform of the roost at dir on clk as tyto serve does with the flags given, until the test ends, with
+// the one account ipmiAccount, and gives the addresses that it prints: redfish, admin and ipmi.
+func ipmiServed(t *testing.T, clk clock.Clock, dir, platform string, flags ...string) map[string]string {
+	t.Helper()
+	accounts := filepath.Join(t.TempDir(), "accounts")
+	line := strings.Join([]string{ipmiAccount.UserName, ipmiAccount.Password, ipmiAccount.RoleID}, ":") + "\n"
+	testkit.Must(t, os.WriteFile(accounts, []byte(line), 0o600))
+	set, _, err := cli.Parse(serve.Flags, append([]string{"--roost", dir, "--platform", platform, "--accounts", accounts,
+		"--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback(), "--ipmi-addr", testkit.Loopback()}, flags...))
 	testkit.Must(t, err)
 	t.Setenv("TYTO_ADMIN_TOKEN", nodetest.AdminSecret)
 	ctx, cancel := context.WithCancel(context.Background())
 	out, w := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		err := serve.Main(ctx, serve.Env{Stdout: w, Stderr: io.Discard, Getenv: os.LookupEnv, Clock: clock.Real()}, set)
+		err := serve.Main(ctx, serve.Env{Stdout: w, Stderr: io.Discard, Getenv: os.LookupEnv, Clock: clk}, set)
 		w.Close()
 		done <- err
 	}()
@@ -219,19 +233,13 @@ func ipmiNode(t *testing.T) (ipmi, admin string) {
 			t.Errorf("the node ended with %v", err)
 		}
 	})
-	for sc := bufio.NewScanner(out); admin == "" && sc.Scan(); {
-		if name, addr, _ := strings.Cut(sc.Text(), " "); name == "admin" {
-			admin = addr
-		}
+	at := map[string]string{}
+	for sc := bufio.NewScanner(out); at["ipmi"] == "" && sc.Scan(); {
+		name, addr, _ := strings.Cut(sc.Text(), " ")
+		at[name] = addr
 	}
 	go func() { _, _ = io.Copy(io.Discard, out) }()
-	b, err := os.ReadFile(records)
-	testkit.Must(t, err)
-	var nodes []struct{ IPMI string }
-	if err := json.Unmarshal(b, &nodes); err != nil || len(nodes) != 1 || nodes[0].IPMI == "" {
-		t.Fatalf("the records of the one node give no address for IPMI: %v", err)
-	}
-	return nodes[0].IPMI, admin
+	return at
 }
 
 var ipmiAccount = controller.Account{UserName: "console-test", Password: "not-a-secret", RoleID: "Administrator"}

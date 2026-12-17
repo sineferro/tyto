@@ -648,6 +648,9 @@ Any other parameter has the code 80h, and a Set of one that is not settable has 
 a null, or a value that the parameter has no data for, reads as zeros. Where there is no address either, the mask reads
 as 255.255.255.255 instead, unless the set states it as a constant.
 
+`ipmitool lan print` of version 1.8.19 exits 1 where the threshold of bad passwords, parameter 26, is not served, as by
+default. It has printed all the rest by then.
+
 A Set is the PATCH that says the same, and is refused as that is: with the code for `state` in lockdown, the one for
 `busy` under an update that locks the controller's writes, and the one for `field` where the parameter or the PATCH does
 not take the value. More of a Set:
@@ -787,7 +790,8 @@ severity `OK`, by its sensor and event. The event sent to subscribers for it nam
 A controller has [a clock](operator.md#the-controllers-clock), which is the node's plus an offset of its own. The offset
 is zero until a client sets the clock, which takes an event log that IPMI serves. There are two ways:
 
-- **Set SEL Time.** FFFFFFFFh, which says no time, has the code for `field`.
+- **Set SEL Time.** FFFFFFFFh, which says no time, has the code for `field`. ipmitool reads the time in the form of its
+  locale: `LC_ALL=C TZ=UTC ipmitool ... sel time set "01/02/30 03:04:05"` is the second of January 2030, in UTC.
 - **A PATCH of the place that the set's `clockAt` names**, where the set keeps it by `stored-settings`. Redfish shows
   the clock there, in the captured time zone. A value that is no date and time from 1970 to 2106 is refused as one of
   the wrong form.

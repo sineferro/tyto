@@ -31,7 +31,7 @@ func TestMain(m *testing.M) {
 
 func TestIsolatedStripsTytoVariables(t *testing.T) {
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), child+"=1", "TYTO_ROOST=x", "TYTO_USER=u", "TYTO_TESTX=x", "TYTO_TEST_KEPT=y", "OTHER=z")
+	cmd.Env = []string{child + "=1", "TYTO_ROOST=x", "TYTO_USER=u", "TYTO_TESTX=x", "TYTO_TEST_KEPT=y", "OTHER=z"}
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatal(err)
