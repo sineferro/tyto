@@ -10,6 +10,7 @@ import (
 
 	"github.com/bougou/go-ipmi/pkg/client"
 	"github.com/bougou/go-ipmi/pkg/command/app"
+	"github.com/bougou/go-ipmi/pkg/command/chassis"
 	"github.com/bougou/go-ipmi/pkg/types"
 )
 
@@ -36,9 +37,44 @@ func TestNode(t *testing.T) {
 		s.OperatingPrivilegeLevel != types.PrivilegeLevelAdministrator {
 		t.Errorf("Get Session Info: %+v, %v", s, err)
 	}
+	walkChassis(t, c)
 	walkTable(t, c)
-	if err := c.Close(t.Context()); err != nil {
-		t.Error(err)
+	// Which ends the session, so that nothing is left to close.
+	if err := c.ColdReset(t.Context()); err != nil {
+		t.Errorf("Cold Reset: %v", err)
+	}
+}
+
+// walkChassis reads the device, the watchdog and the chassis, and controls the chassis, with the client's own commands.
+func walkChassis(t *testing.T, c *client.Client) {
+	t.Helper()
+	ctx := t.Context()
+	if d, err := c.GetDeviceID(ctx); err != nil || d.MajorIPMIVersion != 2 || d.MinorIPMIVersion != 0 ||
+		!d.AdditionalDeviceSupport.SupportChassis {
+		t.Errorf("Get Device ID: %+v, %v", d, err)
+	}
+	if w, err := c.GetWatchdogTimer(ctx); err != nil || w.TimerIsStarted || w.PresentCountdown != 0 {
+		t.Errorf("Get Watchdog Timer: %+v, %v", w, err)
+	}
+	for _, set := range []struct {
+		interval uint8
+		force    bool
+		want     chassis.ChassisIdentifyState
+	}{{200, false, chassis.ChassisIdentifyStateTemporaryOn}, {0, true, chassis.ChassisIdentifyStateIndefiniteOn},
+		{0, false, chassis.ChassisIdentifyStateOff}} {
+		if _, err := c.ChassisIdentify(ctx, set.interval, set.force); err != nil {
+			t.Errorf("Chassis Identify: %v", err)
+		}
+		if s, err := c.GetChassisStatus(ctx); err != nil || !s.PowerIsOn || !s.ChassisIdentifySupported ||
+			s.ChassisIdentifyState != set.want || s.LastPowerOnByCommand {
+			t.Errorf("Get Chassis Status: %+v, %v, want the identify state %d", s, err, set.want)
+		}
+	}
+	if _, err := c.ChassisControl(ctx, chassis.ChassisControlPowerCycle); err != nil {
+		t.Errorf("Chassis Control: %v", err)
+	}
+	if s, err := c.GetChassisStatus(ctx); err != nil || !s.PowerIsOn || !s.LastPowerOnByCommand {
+		t.Errorf("Get Chassis Status after a power cycle: %+v, %v", s, err)
 	}
 }
 

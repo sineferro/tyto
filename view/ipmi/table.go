@@ -9,10 +9,11 @@ import (
 	"github.com/sineferro/tyto/internal/ipmi"
 )
 
-// Table is the users and the channel's settings, as the user and channel commands read and write them. Its errors are those
-// of the ipmi package that say what is wrong with such a request. Where a write changes nothing it succeeds, but for a
-// password that the user has already.
+// Table is the users, the channel's settings, the device and the chassis, as their commands read and write them. Its errors
+// are those of the ipmi package that say what is wrong with such a request. Where a write changes nothing it succeeds, but for
+// a password that the user has already.
 type Table interface {
+	Chassis
 	Users() ipmi.UserTable
 	// SetName names a user, or takes the user away where the name is empty.
 	SetName(id uint8, name string) error
@@ -53,7 +54,7 @@ const (
 	testPassword
 )
 
-// tableCommands are the commands that Config.Table serves.
+// tableCommands are the commands that Config.Table serves, and deviceCommands and chassisCommands are too.
 var tableCommands = map[Command]entry{
 	{netFnApp, 0x40}: {ipmi.PrivilegeAdministrator, (*call).setChannelAccess},
 	{netFnApp, 0x41}: {ipmi.PrivilegeUser, (*call).channelAccess},

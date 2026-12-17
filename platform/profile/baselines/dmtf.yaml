@@ -82,3 +82,5 @@ defaults:
       ReadOnly: {value: user, from: provisional}
     hideUsers: {value: false, from: provisional}
     lockout: {value: true, from: provisional}
+    device: {value: {support: [chassis]}, from: provisional}
+    version: {value: '(?P<major>[0-9]+)\.(?P<minor>[0-9]+)', from: provisional}

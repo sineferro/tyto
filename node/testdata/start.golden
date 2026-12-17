@@ -151,8 +151,18 @@ run-validity: {
   {"controller":"bmc","name":"IPMI level of role ReadOnly","value":"none","from":"manual"}
   {"controller":"bmc","name":"IPMI unknown users hidden","value":"true","from":"manual"}
   {"controller":"bmc","name":"IPMI failed logins count to lockout","value":"false","from":"manual"}
+  {"controller":"bmc","name":"IPMI device","value":"id 33, revision 3, manufacturer 658188, product 3342, supports sel chassis, holds SDRs, auxiliary 01 02 03 04","from":"manual"}
+  {"controller":"bmc","name":"IPMI version form","value":"v(?P\u003cmajor\u003e[0-9]+)-(?P\u003cminor\u003e[0-9]+)","from":"manual"}
+  {"controller":"bmc","name":"IPMI warm reset","value":"controller-reset","from":"manual"}
   {"controller":"bmc","name":"IPMI channel number","value":"8","from":"manual"}
   {"controller":"bmc","name":"IPMI channel limit","value":"operator","from":"manual"}
+  {"controller":"bmc","name":"IPMI firmware revision","value":"the manager's FirmwareVersion","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control down","value":"off","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control up","value":"on","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control cycle","value":"dc-cycle","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control hardReset","value":"host-reset","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control diagnostic","value":"nmi","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control soft","value":"shutdown","from":"provisional"}
  ]
  "warnings": []
  "unknown": 0
@@ -162,6 +172,9 @@ run-validity: {
  ]
  "fixtures": [
   {"controller":"bmc","level":"L1","taken":"1970-01-01T00:00:00Z","age":"492389h6m7s"}
+ ]
+ "divergences": [
+  {"kind":"ipmi-only","what":"the identify state"}
  ]
 }
 == desync b1 on []
@@ -1656,8 +1669,17 @@ run-validity: {
   {"controller":"bmc","name":"IPMI level of role ReadOnly","value":"user","from":"provisional"}
   {"controller":"bmc","name":"IPMI unknown users hidden","value":"false","from":"provisional"}
   {"controller":"bmc","name":"IPMI failed logins count to lockout","value":"true","from":"provisional"}
+  {"controller":"bmc","name":"IPMI device","value":"id 0, revision 0, manufacturer 0, product 0, supports chassis","from":"provisional"}
+  {"controller":"bmc","name":"IPMI version form","value":"(?P\u003cmajor\u003e[0-9]+)\\.(?P\u003cminor\u003e[0-9]+)","from":"provisional"}
   {"controller":"bmc","name":"IPMI channel number","value":"1","from":"provisional"}
   {"controller":"bmc","name":"IPMI channel limit","value":"administrator","from":"provisional"}
+  {"controller":"bmc","name":"IPMI firmware revision","value":"the manager's FirmwareVersion","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control down","value":"off","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control up","value":"on","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control cycle","value":"dc-cycle","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control hardReset","value":"host-reset","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control diagnostic","value":"nmi","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control soft","value":"shutdown","from":"provisional"}
  ]
  "warnings": []
  "unknown": 0
@@ -1667,6 +1689,9 @@ run-validity: {
  ]
  "fixtures": [
   {"controller":"bmc","level":"L1","taken":"1970-01-01T00:00:00Z","age":"492389h6m7s"}
+ ]
+ "divergences": [
+  {"kind":"ipmi-only","what":"the identify state"}
  ]
 }
 == update b1 on []

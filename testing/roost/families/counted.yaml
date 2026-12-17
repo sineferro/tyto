@@ -50,4 +50,10 @@ defaults:
       ReadOnly: {value: none, from: manual}
       Auditor: {value: callback, from: manual}
     hideUsers: {value: true, from: manual}
+    device:
+      value: {id: 0x21, revision: 3, sdrs: true, support: [sel, chassis], manufacturer: 0x0a0b0c, product: 0x0d0e,
+        auxiliary: [1, 2, 3, 4]}
+      from: manual
+    version: {value: 'v(?P<major>[0-9]+)-(?P<minor>[0-9]+)', from: manual}
+    warmReset: {value: controller-reset, from: manual}
     lockout: {value: false, from: manual}

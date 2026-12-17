@@ -61,6 +61,9 @@ func TestIPMIConfig(t *testing.T) {
 			Absent: 0xca, SamePassword: 0xce},
 		Levels: map[ipmi.Command]proto.Privilege{{NetFn: 0x06, Number: 0x3d}: proto.PrivilegeOperator,
 			{NetFn: 0x00, Number: 0x01}: proto.PrivilegeCallback},
+		Device: proto.Device{ID: 0x21, Revision: 3, SDRs: true, Support: 0x84, Manufacturer: 0x0a0b0c, Product: 0x0d0e,
+			Auxiliary: &[4]byte{1, 2, 3, 4}},
+		WarmReset: true,
 	}
 	of := func(name string) ipmi.Config {
 		r := levelRig(t, name)
@@ -78,7 +81,7 @@ func TestIPMIConfig(t *testing.T) {
 	if !reflect.DeepEqual(counted, whole) {
 		t.Errorf("counted: %+v, want %+v", counted, whole)
 	}
-	defaults := settled(t, ipmi.Config{})
+	defaults := settled(t, ipmi.Config{Device: proto.Device{Support: 0x80}}) // which the engine leaves to the family
 	if got := settled(t, of("surface")); got != defaults {
 		t.Errorf("the baseline's defaults set an engine up with\n%s\nwant its own,\n%s", got, defaults)
 	}

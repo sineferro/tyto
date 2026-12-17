@@ -23,7 +23,11 @@ const ipmiWhole = "{authentication: {value: {authTypes: [none, md2, md5, passwor
 	"{netFn: 0x3e, command: 0x38, level: user}], from: manual}, " +
 	"users: {value: split, from: manual}, " +
 	"roles: {ReadOnly: {value: none, from: manual}, Operator: null, Auditor: {value: callback, from: manual}}, " +
-	"hideUsers: {value: true, from: manual}, lockout: {value: false, from: manual}}"
+	"hideUsers: {value: true, from: manual}, lockout: {value: false, from: manual}, " +
+	"device: {value: {id: 0x21, revision: 3, sdrs: true, support: [sensors, sel, chassis], manufacturer: 0x0a0b0c, " +
+	"product: 0x1234, auxiliary: [1, 2, 3, 0xff]}, from: manual}, " +
+	"version: {value: '^v(?P<minor>[0-9]+)[.](?P<major>[0-9]+)$', from: manual}, " +
+	"warmReset: {value: controller-reset, from: manual}}"
 
 func withIPMI(keys string) string { return head + "defaults: {ipmi: " + keys + "}\n" }
 
@@ -93,6 +97,29 @@ var ipmiRefusals = []struct{ name, keys, at, said string }{
 	{"a role at a null", "{roles: {zq9: {value: ~, from: manual}}}", "/roles", "a null within a value"},
 	{"a switch at a null", "{hideUsers: {value: ~, from: manual}}", "/hideUsers", "a null within a value"},
 	{"users at a null", "{users: {value: ~, from: manual}}", "/users", "a null within a value"},
+	{"a device revision past its bits", "{device: {value: {revision: 16}, from: manual}}", "/device/value/revision",
+		"a device revision over 15"},
+	{"a manufacturer past its bits", "{device: {value: {manufacturer: 0x100000}, from: manual}}",
+		"/device/value/manufacturer", "a manufacturer of over 20 bits"},
+	{"support twice", "{device: {value: {support: [sel, fru, sel]}, from: manual}}", "/device/value/support/2",
+		"an item given twice"},
+	{"three auxiliary bytes", "{device: {value: {auxiliary: [1, 2, 3]}, from: manual}}", "/device/value/auxiliary",
+		"auxiliary bytes that are not four"},
+	{"no auxiliary bytes", "{device: {value: {auxiliary: []}, from: manual}}", "/device/value/auxiliary",
+		"auxiliary bytes that are not four"},
+	{"a null among the support", "{device: {value: {support: [~]}, from: manual}}", "/device", "a null within a value"},
+	{"a null for the device", "{device: ~}", "/device", "a null where IPMI needs a value"},
+	{"a null for the version", "{version: ~}", "/version", "a null where IPMI needs a value"},
+	{"a version form that is none", "{version: {value: '(?P<major>[0-9]', from: manual}}", "/version/value",
+		"a pattern tyto cannot read, or over 1 KiB"},
+	{"a version form too long", "{version: {value: '(?P<major>1)(?P<minor>2)" + strings.Repeat("x", 1024) +
+		"', from: manual}}", "/version/value", "a pattern tyto cannot read, or over 1 KiB"},
+	{"a version form with no minor", "{version: {value: '(?P<major>[0-9]+)', from: manual}}", "/version/value",
+		"a pattern whose named groups are not major and minor, each once"},
+	{"a version form of more", "{version: {value: '(?P<major>1)(?P<minor>2)(?P<patch>3)', from: manual}}", "/version/value",
+		"a pattern whose named groups are not major and minor, each once"},
+	{"a version form of another", "{version: {value: '(?P<major>1)(?P<patch>2)', from: manual}}", "/version/value",
+		"a pattern whose named groups are not major and minor, each once"},
 	{"a null for the users", "{users: ~}", "/users", "a null where IPMI needs a value"},
 	{"a null for IPMI whole", "~", "", "a null where IPMI needs a value"},
 	{"a null for a group", "{sessions: ~}", "/sessions/cap", "a null where IPMI needs a value"},
@@ -142,6 +169,9 @@ func TestIPMIRefusals(t *testing.T) {
 		{"a level by its number", "{roles: {Operator: {value: 3, from: manual}}}", "has a value of the wrong type"},
 		{"an authentication type there is not", "{authentication: {value: {authTypes: [sha1]}, from: manual}}",
 			"has a value of the wrong type"},
+		{"a warm reset there is not", "{warmReset: {value: host-reset, from: manual}}", "has a value of the wrong type"},
+		{"support there is not", "{device: {value: {support: [sol]}, from: manual}}", "has a value of the wrong type"},
+		{"a product past its bits", "{device: {value: {product: 65536}, from: manual}}", "has a value of the wrong type"},
 		{"users that are neither", "{users: {value: both, from: manual}}", "has a value of the wrong type"},
 		{"users by their number", "{users: {value: 2, from: manual}}", "has a value of the wrong type"},
 		{"a login status there is not", "{authentication: {value: {login: [guest]}, from: manual}}",
@@ -180,6 +210,13 @@ func TestIPMIRead(t *testing.T) {
 	if i.Users.V != profile.Split || i.Users.From != profile.Manual {
 		t.Errorf("users %+v", i.Users)
 	}
+	if d := i.Device.V.Device(); d.ID != 0x21 || d.Revision != 3 || !d.SDRs || d.Support != 0x85 || d.Manufacturer != 0x0a0b0c ||
+		d.Product != 0x1234 || *d.Auxiliary != [4]byte{1, 2, 3, 0xff} {
+		t.Errorf("device %+v", d)
+	}
+	if got := i.Revisions()("v7.12"); got != (ipmi.Revision{Major: 12, Minor: 7}) || i.WarmReset.V != profile.ResetsController {
+		t.Errorf("v7.12 is %+v, warm reset %v", got, i.WarmReset)
+	}
 	longest := strings.Repeat("r", 64)
 	l := loads(t, withIPMI("{roles: {"+longest+": {value: operator, from: manual}}}")).Defaults["fam"].IPMI
 	if got := l.Roles[longest].V; got != profile.Operator {
@@ -217,6 +254,9 @@ func TestIPMIBaseline(t *testing.T) {
 			t.Errorf("a %s may have level %d, want %d", role, got, want)
 		}
 	}
+	if d := i.Device.V.Device(); d != (ipmi.Device{Support: 0x80}) {
+		t.Errorf("device %+v, want one of no number, maker or product, with a chassis", d)
+	}
 	if len(i.Roles) != 3 || !i.Lockout.V || i.Users.V != profile.Joined {
 		t.Errorf("roles %v, lockout %v, users %v", i.Roles, i.Lockout, i.Users)
 	}
@@ -236,7 +276,8 @@ func TestIPMIBaseline(t *testing.T) {
 		"code of an invalid field", "code of a controller that takes no write now",
 		"code of a write refused in the present state", "code of a user id there is not", "code of a user id without a user",
 		"code of the password a user has", "users", "level of role Administrator", "level of role Operator",
-		"level of role ReadOnly", "unknown users hidden", "failed logins count to lockout"}; !slices.Equal(got, want) {
+		"level of role ReadOnly", "unknown users hidden", "failed logins count to lockout", "device",
+		"version form"}; !slices.Equal(got, want) {
 		t.Errorf("the baseline states %q, want %q", got, want)
 	}
 }
@@ -257,6 +298,10 @@ func TestIPMISourced(t *testing.T) {
 		"IPMI users":                                "split",
 		"IPMI level of role ReadOnly":               "none",
 		"IPMI failed logins count to lockout":       "false",
+		"IPMI device": "id 33, revision 3, manufacturer 658188, product 4660, supports sensors sel chassis, holds SDRs, " +
+			"auxiliary 01 02 03 ff",
+		"IPMI version form": "^v(?P<minor>[0-9]+)[.](?P<major>[0-9]+)$",
+		"IPMI warm reset":   "controller-reset",
 	} {
 		if rows[name] != want {
 			t.Errorf("%s: %v, want %q", name, rows[name], want)
@@ -286,4 +331,46 @@ func TestIPMISourced(t *testing.T) {
 			t.Errorf("a node whose controller serves no IPMI lists %q", s.Name)
 		}
 	}
+}
+
+func TestIPMIRevisions(t *testing.T) {
+	form := loads(t, head).Defaults["fam"].IPMI.Revisions()
+	for version, want := range map[string]ipmi.Revision{
+		"1.0":                    {Major: 1},
+		"1.9":                    {Major: 1, Minor: 0x09},
+		"v2.16.3-rc1":            {Major: 2, Minor: 0x16},
+		"25.07":                  {Major: 25, Minor: 0x07},
+		"2025.11":                {Major: 25, Minor: 0x11},
+		"2000.1":                 {Minor: 0x01},
+		"127.99":                 {Major: 127, Minor: 0x99},
+		"128.100":                {Minor: 0x99},
+		"1999.250":               {Major: 1999 & 0x7f, Minor: 0x99},
+		"":                       {},
+		"nightly":                {},
+		"7":                      {},
+		"99999999999999999999.1": {},
+		"1.99999999999999999999": {},
+	} {
+		if got := form(version); got != want {
+			t.Errorf("%q is %+v, want %+v", version, got, want)
+		}
+	}
+}
+
+// FuzzIPMIRevision holds the form to what Get Device ID can carry: a major of seven bits and a minor of two BCD digits, the
+// same for a version with other text about it.
+func FuzzIPMIRevision(f *testing.F) {
+	for _, s := range []string{"1.0", "2025.11", "nightly", "128.100", "1.99999999999999999999"} {
+		f.Add(s)
+	}
+	form := loads(f, head).Defaults["fam"].IPMI.Revisions()
+	f.Fuzz(func(t *testing.T, version string) {
+		r := form(version)
+		if r.Major > 0x7f || r.Minor>>4 > 9 || r.Minor&0x0f > 9 {
+			t.Fatalf("%q is %+v", version, r)
+		}
+		if got := form("v" + version + "\n"); got != r {
+			t.Fatalf("%q is %+v, and %+v with text about it", version, r, got)
+		}
+	})
 }

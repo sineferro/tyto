@@ -116,11 +116,17 @@ var vocabulary = []string{
 	"is not a valid family: a null where IPMI needs a value",
 	"is not a valid family: a command that its netFn and its number do not name whole",
 	"is not a valid family: a refusal of code zero, which says that all is well",
+	"is not a valid family: a device revision over 15",
+	"is not a valid family: a manufacturer of over 20 bits",
+	"is not a valid family: auxiliary bytes that are not four",
+	"is not a valid family: a pattern tyto cannot read, or over 1 KiB",
+	"is not a valid family: a pattern whose named groups are not major and minor, each once",
 }
 
 // ipmiPlace is the place a refusal names, of IPMI's keys alone: those of the format and indexes, and no key a file chose.
 var ipmiPlace = regexp.MustCompile(`^(is not a valid family: )/(?:defaults|images/[0-9]+/profile)/ipmi` +
-	`(?:/(?:authentication|cipherSuites|sessions|statuses|codes|commandLevels|roles|hideUsers|users|lockout)` +
+	`(?:/(?:authentication|cipherSuites|sessions|statuses|codes|commandLevels|roles|hideUsers|users|lockout|` +
+	`device|version|warmReset)` +
 	`(?:/[a-zA-Z]+|/[0-9]+)*)?: `)
 
 // refusedAs fails unless err is fam.yaml refused in exactly the words said, which must be of the vocabulary.
@@ -148,7 +154,7 @@ func contains(words []string, w string) bool {
 	return false
 }
 
-func loads(t *testing.T, body string) profile.Table {
+func loads(t testing.TB, body string) profile.Table {
 	t.Helper()
 	table, err := famOf(body)
 	if err != nil {

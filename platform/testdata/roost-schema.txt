@@ -209,11 +209,28 @@ type platform.HostSettings
 
 type platform.IPMI
   channel platform.IPMIChannel omitempty
+  control platform.IPMIControl omitempty
   enabledAt *string omitempty
+  firmware *string omitempty
+  identify *platform.IPMIIdentify omitempty
+  restorePolicyAt *string omitempty
 
 type platform.IPMIChannel
   limit profile.Level omitempty
   number *uint8 omitempty
+
+type platform.IPMIControl
+  cycle *platform.ResetAct omitempty
+  diagnostic *platform.ResetAct omitempty
+  down *platform.ResetAct omitempty
+  hardReset *platform.ResetAct omitempty
+  soft *platform.ResetAct omitempty
+  up *platform.ResetAct omitempty
+
+type platform.IPMIIdentify
+  at string
+  lit platform.LitValue
+  off platform.LitValue
 
 type platform.Image
   channel string omitempty
@@ -454,6 +471,7 @@ type profile.Refusal
   messageId string omitempty
   status int omitempty
 
+custom platform.LitValue: a boolean, or a text of 1 to 64 bytes
 custom profile.Form: empty page redfish
 custom profile.Level: administrator callback none oem operator user
 
@@ -472,6 +490,7 @@ words ControllerSet capabilities.stored-settings unstored properties: Descriptio
 words ControllerSet capabilities.stored-settings.pointers[].kind: boolean number string
 words ControllerSet capabilities.surface-life.redfish.triggers[].state: crashed restarting stale stuck
 words ControllerSet capabilities.virtual-media.protocols[]: CIFS FTP HTTP HTTPS NFS SCP SFTP TFTP
+words ControllerSet ipmi.control.* values: ac-cycle button dc-cycle host-reset nmi off on restart shutdown
 words Defect breaks: duplicate-name invalid-text
 words Divergence from: capture emulated manual provisional
 words StatedRow form: as-captured int-string shortest

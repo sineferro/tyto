@@ -37,6 +37,9 @@ type desk struct {
 	// turn is what goes on as a write waits for its turn, after which may is asked; nil for no wait.
 	turn func()
 	may  func() error
+
+	revision ipmi.Revision
+	chassis  ipmi.ChassisState
 }
 
 func (d *desk) ask(format string, args ...any) error {

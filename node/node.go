@@ -428,14 +428,19 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 	}
 	sourced = append(sourced, rows...)
 	if i := mo.ipmi(); i != nil {
-		sourced = append(sourced, channelRows(i.Channel)...)
+		sourced = append(sourced, slices.Concat(channelRows(i.Channel), chassisRows(i, &mo.pl.Hardware))...)
+	}
+	chassis, err := mo.ipmiChassis()
+	if err != nil {
+		return nil, https.Limits{}, v, err
 	}
 	pinned := controller.WithPins(pins, res.Pinned())
 	opts := []controller.Option{reads(answerer.BMC, p.Queries), controller.WithBinding(binding),
 		controller.WithTagSeed(seedOf(cfg.Seed, "etag", string(answerer.BMC))),
 		controller.WithSessions(controller.Sessions{Seed: cfg.Seed, Accounts: cfg.Accounts, Profile: p.Sessions,
 			UnauthorizedPath: unauthorised, IPMI: mo != nil && mo.pl.ServesIPMI(string(answerer.BMC)), LAN: mo.lanSwitch(),
-			SplitUsers: res.SplitUsers(), Levels: ipmiLevels(p.IPMI), Channel: mo.ipmiChannel(p.IPMI)}),
+			SplitUsers: res.SplitUsers(), Levels: ipmiLevels(p.IPMI), Channel: mo.ipmiChannel(p.IPMI),
+			Chassis: chassis}),
 		pinned}
 	l := &life{relays: map[answerer.ID]*relay{}, pending: map[answerer.ID]bool{}, recovering: make(chan struct{}, 1)}
 	held := map[answerer.ID][]string{}
@@ -546,7 +551,8 @@ func built(err error) error {
 	if errors.Is(err, controller.ErrWrites) {
 		return admission.Refuse(admission.KindWrites, err)
 	}
-	if errors.Is(err, controller.ErrLAN) {
+	if slices.ContainsFunc([]error{controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace,
+		controller.ErrIdentifyValue}, func(refusal error) bool { return errors.Is(err, refusal) }) {
 		return modelRefused(stepIPMI, err)
 	}
 	return err
@@ -1289,6 +1295,9 @@ func (n *Node) Validity() operator.Validity {
 			for _, r := range ctl.IPMIRefusals() {
 				v.Divergences = append(v.Divergences,
 					operator.Divergence{Kind: operator.NoIPMILogin, Where: r.Where, What: r.Why})
+			}
+			if set.Identify == nil {
+				v.Divergences = append(v.Divergences, operator.Divergence{Kind: operator.IPMIOnly, What: "the identify state"})
 			}
 		}
 		v.Unmodelled, v.Unlisted = n.unmodelled()

@@ -276,6 +276,11 @@ func (s *Set) Writes(base controller.Writes) controller.Writes {
 	w.Settings, w.KeepSessions, w.Update = s.Settings(), s.keepSessions, s.update
 	w.ResetKeepsSessions = s.resetKeeps
 	w.Logs, w.Events, w.Certificate = s.logs, s.events, s.certificate
+	for _, p := range s.parts {
+		if _, keeps := p.(*stored); !keeps {
+			w.Claimed = append(w.Claimed, p.claims()...)
+		}
+	}
 	if s.reset != nil {
 		w.Resets, w.Systems = s, s.reset.systems
 	}

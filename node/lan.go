@@ -57,11 +57,14 @@ func (n *Node) ipmiOf(l *life, mo *model, p profile.IPMI, seed []byte, clk clock
 	if sl := mo.pl.Sets[string(answerer.BMC)].Capabilities.SurfaceLife; sl != nil && sl.IPMI != nil {
 		surface, v.stated = *sl.IPMI, true
 	}
-	v.surface = surf.New(clk, surface, func() any { return frozenTable(l.ctl.IPMITable(context.Background(), nil)) }, nil)
+	revision := p.Revisions()
+	v.surface = surf.New(clk, surface, func() any {
+		return frozenTable(liveTable{l.ctl.IPMITable(context.Background(), nil), revision})
+	}, nil)
 	cfg := ipmiConfig(p, *set)
 	cfg.Seed, cfg.Handlers = seedOf(seed, "ipmi"), ipmiHandlers()
 	cfg.Table = func(may func() error) ipmi.Table {
-		live := liveTable{l.ctl.IPMITable(v.serving, may)}
+		live := liveTable{l.ctl.IPMITable(v.serving, may), revision}
 		if kept, stale := v.surface.Copy(); stale {
 			return staleTable{live, kept.(*tableCopy)}
 		}

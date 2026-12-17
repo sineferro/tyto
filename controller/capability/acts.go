@@ -32,7 +32,7 @@ func buildMachineActs(s *Set, b *building, caps platform.Capabilities) error {
 			return err
 		}
 		computer := computerOf(b.ctx.Systems, path)
-		act := machineAct(a.Act, computer)
+		act := controller.ActOf(a.Act, computer)
 		if computer == "" || act == nil {
 			return ErrConfig
 		}

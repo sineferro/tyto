@@ -5,6 +5,7 @@ package profile
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,7 +36,33 @@ type IPMI struct {
 	HideUsers Value[bool] `yaml:"hideUsers,omitempty" sourced:"unknown users hidden"`
 	// Lockout counts a failed login toward the lockout of its account.
 	Lockout Value[bool] `yaml:"lockout,omitempty" sourced:"failed logins count to lockout"`
+	// Device is what the controller says it is.
+	Device Value[IPMIDevice] `yaml:"device,omitempty" sourced:"device"`
+	// Version finds the major and the minor of a version, by its groups of those names.
+	Version Value[string] `yaml:"version,omitempty" sourced:"version form"`
+	// WarmReset is what Warm Reset does, which is not served where none is given.
+	WarmReset Value[WarmReset] `yaml:"warmReset,omitempty" sourced:"warm reset,optional"`
 }
+
+// IPMIDevice is what a controller says it is, whole: what is left out is zero, which says that it is not told.
+type IPMIDevice struct {
+	ID           uint8           `yaml:"id,omitempty"`
+	Revision     uint8           `yaml:"revision,omitempty"`
+	SDRs         bool            `yaml:"sdrs,omitempty"`
+	Support      []DeviceSupport `yaml:"support,omitempty"`
+	Manufacturer uint32          `yaml:"manufacturer,omitempty"`
+	Product      uint16          `yaml:"product,omitempty"`
+	Auxiliary    []uint8         `yaml:"auxiliary,omitempty"` // four bytes, or none
+}
+
+// WarmReset is what Warm Reset does. The zero WarmReset is none given.
+type WarmReset uint8
+
+// ResetsController has Warm Reset do what Cold Reset does.
+const ResetsController WarmReset = 1
+
+// DeviceSupport is a function that a device says it has, by its bit in what it reports.
+type DeviceSupport uint8
 
 // IPMIAuthentication are the authentication capabilities a controller reports, whole: what is left out is reported as not
 // there. They change nothing of who may log in.
@@ -155,7 +182,72 @@ var (
 		AuthOEM: "oem"}
 	loginStatusNames = map[LoginStatus]string{AnonymousLogin: "anonymous", NullNames: "null-names", OtherNames: "other-names",
 		UserLevelAuthOff: "user-level-auth-off", PerMessageAuthOff: "per-message-auth-off"}
+	warmResetNames     = map[WarmReset]string{ResetsController: "controller-reset"}
+	deviceSupportNames = map[DeviceSupport]string{0: "sensors", 1: "sdrs", 2: "sel", 3: "fru", 4: "ipmb-receiver",
+		5: "ipmb-generator", 6: "bridge", 7: "chassis"}
 )
+
+// UnmarshalText reads a WarmReset by its name in a family file.
+func (w *WarmReset) UnmarshalText(text []byte) error { return named(warmResetNames, text, w) }
+
+// UnmarshalText reads a DeviceSupport by its name in a family file.
+func (d *DeviceSupport) UnmarshalText(text []byte) error { return named(deviceSupportNames, text, d) }
+
+func (w WarmReset) String() string { return warmResetNames[w] }
+
+func (d IPMIDevice) String() string {
+	support := "nothing"
+	if len(d.Support) > 0 {
+		support = spaced(d.Support, deviceSupportNames)
+	}
+	out := fmt.Sprintf("id %d, revision %d, manufacturer %d, product %d, supports %s", d.ID, d.Revision, d.Manufacturer,
+		d.Product, support)
+	if d.SDRs {
+		out += ", holds SDRs"
+	}
+	if len(d.Auxiliary) > 0 {
+		out += fmt.Sprintf(", auxiliary % x", d.Auxiliary)
+	}
+	return out
+}
+
+// Device is d as IPMI tells of it.
+func (d IPMIDevice) Device() ipmi.Device {
+	out := ipmi.Device{ID: d.ID, Revision: d.Revision, SDRs: d.SDRs, Manufacturer: d.Manufacturer, Product: d.Product}
+	for _, s := range d.Support {
+		out.Support |= 1 << s
+	}
+	if len(d.Auxiliary) > 0 {
+		out.Auxiliary = (*[4]byte)(d.Auxiliary)
+	}
+	return out
+}
+
+// The groups of a version form.
+const groupMajor, groupMinor = "major", "minor"
+
+// Revisions is how the profile, which loaded, has IPMI show a version: the major in seven bits, a year of four digits by its
+// last two, and the minor in BCD, at most 99. A version that the form finds no numbers in is 0.00.
+func (i IPMI) Revisions() func(version string) ipmi.Revision {
+	re := regexp.MustCompile(i.Version.V)
+	major, minor := re.SubexpIndex(groupMajor), re.SubexpIndex(groupMinor)
+	return func(version string) ipmi.Revision {
+		m := re.FindStringSubmatch(version)
+		if m == nil {
+			return ipmi.Revision{}
+		}
+		a, err := strconv.ParseUint(m[major], 10, 31)
+		b, err2 := strconv.ParseUint(m[minor], 10, 31)
+		if err != nil || err2 != nil {
+			return ipmi.Revision{}
+		}
+		if a >= 2000 {
+			a %= 100
+		}
+		b = min(b, 99)
+		return ipmi.Revision{Major: uint8(a & 0x7f), Minor: uint8(b/10<<4 | b%10)} //nolint:gosec // both fit
+	}
+}
 
 // UnmarshalText reads a Level by its name in a roost.
 func (l *Level) UnmarshalText(text []byte) error { return named(levelNames, text, l) }
@@ -249,10 +341,40 @@ func (i IPMI) check(at string) error {
 	if err := checkCommandLevels(i.CommandLevels, bad); err != nil {
 		return err
 	}
+	if err := checkDevice(i.Device.V, i.Version.V, bad); err != nil {
+		return err
+	}
 	for role := range i.Roles {
 		if role == "" || len(role) > maxRole || strings.ContainsFunc(role, func(r rune) bool { return r < ' ' || r > '~' }) {
 			return bad("/roles", "a role whose name is not printable text of 1 to 64 bytes")
 		}
+	}
+	return nil
+}
+
+func checkDevice(d IPMIDevice, version string, bad func(place, says string) error) error {
+	switch n, again := twice(d.Support); {
+	case again:
+		return bad(fmt.Sprintf("/device/value/support/%d", n), "an item given twice")
+	case d.Revision > 0x0f:
+		return bad("/device/value/revision", "a device revision over 15")
+	case d.Manufacturer >= 1<<20:
+		return bad("/device/value/manufacturer", "a manufacturer of over 20 bits")
+	case d.Auxiliary != nil && len(d.Auxiliary) != 4:
+		return bad("/device/value/auxiliary", "auxiliary bytes that are not four")
+	}
+	re, err := regexp.Compile(version)
+	if err != nil || len(version) > maxPattern {
+		return bad("/version/value", "a pattern tyto cannot read, or over 1 KiB")
+	}
+	var groups []string
+	for _, g := range re.SubexpNames()[1:] {
+		if g != "" {
+			groups = append(groups, g)
+		}
+	}
+	if slices.Sort(groups); !slices.Equal(groups, []string{groupMajor, groupMinor}) {
+		return bad("/version/value", "a pattern whose named groups are not major and minor, each once")
 	}
 	return nil
 }

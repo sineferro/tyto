@@ -468,12 +468,13 @@ port unreachable), and elsewhere drops them: on kernels before about 5.10, refus
 restart ends every IPMI session and no Redfish one. It shares its controller's fate: it answers
 nothing while the controller is down, or while the controller's load has left all of it stuck.
 
-A stale one answers the user and channel commands from a copy of the users and of the channel's access, taken as it went
-stale, and the channel is open or shut to messages, and limits its sessions, as the copy has it. Logins, passwords, Test
-Password and whether a session still stands are judged by the accounts as they are, as over a stale Redfish service. A
-write over IPMI reaches the controller as a live one does, so Redfish shows it at once, while IPMI shows the old value until
-the state ends. A lowered channel limit is no exception: it holds no session and no login until then, and all of them from
-then on. Sessions stay open as the surface goes stale and as it catches up. `status` lists no `desync` row for it.
+A stale one answers the user and channel commands, Get Device ID and Get Chassis Status from a copy of the users, of the
+channel's access, of the firmware revision and of the chassis, taken as it went stale, and the channel is open or shut
+to messages, and limits its sessions, as the copy has it. Logins, passwords, Test Password and whether a session still
+stands are judged by the accounts as they are, as over a stale Redfish service. A write or a control over IPMI reaches
+the controller as a live one does, so Redfish shows it at once, while IPMI shows the old value until the state ends. A
+lowered channel limit is no exception: it holds no session and no login until then, and all of them from then on.
+Sessions stay open as the surface goes stale and as it catches up. `status` lists no `desync` row for it.
 
 Its triggers count requests, or the sessions open at once. A request is what `ipmi-requests` lists, so a login, a ping and
 a datagram that is dropped count for nothing. The request or the login that takes the load over its count meets the new
@@ -536,6 +537,49 @@ curl -s -H "$AUTH" -d '{"controller": "bmc"}' $O/controller/reset
 ```
 
 Where the kept setting was disabled too, only a factory default or a restore of a snapshot from before brings it back.
+
+### Control the machine over IPMI
+
+| Command | Level | What it does |
+|---|---|---|
+| Get Device ID | user | gives the numbers that the family states, or zeros, and the version of the controller's firmware, that of the one the set names where it has several |
+| Cold Reset | administrator | restarts the controller, as below |
+| Warm Reset | administrator | the same, where the family states `warmReset`; elsewhere it is not served (C1h) |
+| Get Watchdog Timer | user | always a timer that is stopped: none can be set |
+| Get Chassis Status | user | the power as the controller has it, which is what Redfish's `PowerState` says at that instant; the restore policy; whether the AC failed, or the system was put on over IPMI; and the identify state |
+| Chassis Control | operator | power down, power up, power cycle, hard reset, diagnostic interrupt and soft shutdown |
+| Chassis Identify | operator | has the chassis show itself for a number of seconds, 15 where none is given, or until it is told otherwise |
+
+A Chassis Control does to the machine what a Redfish reset of the same act does, in the same time. The set says which act
+each control is, and the status lists them. The code 00h means that the machine took it, not that it is done. What the machine
+already is, it stays: power up when it is on, and power down, a hard reset, a diagnostic interrupt or a soft shutdown when it
+is off, answer 00h and change nothing. A power cycle when it is off does nothing either, whatever act the set has it do, but
+has the family's code for `state`, D5h by default. So has a control that a power constraint or a transition under way refuses,
+and one under an update that locks the controller's writes has its code for `busy`. Lockdown leaves every control open, as it
+does a Redfish reset of the system.
+
+A Cold Reset is answered first. The controller then restarts, as for the `GracefulRestart` of its Redfish manager: the host's
+power and its signals go on, every IPMI session ends, and every Redfish session too but on a set with
+[`reset-keeps-sessions`](../reference/capabilities.md#reset-keeps-sessions). It brings back a Redfish service that is stuck,
+by an act or by a load scoped to the surface. Where a load has left all of the controller stuck it has no answer, like any
+other reset that a client can ask for. Lockdown refuses it with the code for `state`, as it refuses the Redfish reset of the
+manager, and so does an update that locks the manager's reset, with the code for `busy`.
+
+Get Chassis Status reports no fault, no intrusion and no disabled button, whatever faults stand on the machine. The last
+power event is unknown, and its bits clear, after a restart of the node's controller by a crash, a move between bundles or
+a restore.
+
+Where the set's `identify` names a place, Redfish shows the identify state there, and Get Chassis Status has it lit only while
+the place holds the value for that. A lockdown leaves Chassis Identify open, and a PATCH of that place alone. What becomes of
+it:
+
+| | An identify for a time | One without an end |
+|---|---|---|
+| A write of the place over Redfish | ended | takes the value written |
+| A restart or a crash of the controller, a move between bundles | ended | stays where Redfish can write the place, as that write would; ended elsewhere |
+| A snapshot and its restore | never in a snapshot, ended by a restore | as the snapshot has the place; ended where Redfish cannot write it |
+
+Where the set names no place, Get Chassis Status alone shows it, and the status lists an `ipmi-only` divergence.
 
 ### Controller load
 

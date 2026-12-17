@@ -224,6 +224,8 @@ func (s *Sim) Commit(p Prepared) {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	s.store, s.locked, s.downUntil = p.store, p.lockdown, time.Time{}
+	s.chassis.forget()
+	s.chassis.lostAC, s.chassis.byIPMI = "", ""
 	s.present(p.served)
 }
 
@@ -300,6 +302,11 @@ func (s *Sim) land(ks []Kept, sv *Served) {
 	if sv != nil {
 		s.present(sv)
 	}
+	s.put(ks)
+}
+
+// put is keep with wmu held.
+func (s *Sim) put(ks []Kept) {
 	was := s.lan.on(s.store)
 	defer func() {
 		if was && !s.lan.on(s.store) {
@@ -307,6 +314,9 @@ func (s *Sim) land(ks []Kept, sv *Served) {
 		}
 	}()
 	for _, k := range ks {
+		if k.Place == s.chassis.Identify {
+			s.chassis.forget()
+		}
 		i := slices.IndexFunc(s.store, func(o Kept) bool { return o.Place == k.Place })
 		if i < 0 {
 			s.store = append(s.store, Kept{Place: k.Place, Value: slices.Clone(k.Value)})

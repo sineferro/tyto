@@ -179,7 +179,9 @@ copy of what it held when it went stale. The set's own `triggers` do the same un
 hangs the service for a minute when a client makes more than forty requests in a second. `GET status` lists each
 surface's state and what began it. Where the set gives `ipmi` a life too, `"surface": "ipmi"` does all this to IPMI over
 LAN, and neither touches the other; but a clean restart ends the sessions of IPMI too. A write over a stale IPMI surface,
-such as a user's new name, reaches the controller, while that surface shows the old value until it is up again. A scenario
+such as a user's new name or a power off, reaches the controller, while that surface shows the old value until it is up
+again. A tool can recover a stuck Redfish service by a Cold Reset over IPMI, unless a load of the controller left both
+stuck. A scenario
 names `needs: [surface-life]`; `surface-crash.yaml` and `surface-load.yaml` of the test roost are worked examples. The
 capability's rules are in [capabilities.md](../reference/capabilities.md#surface-life).
 

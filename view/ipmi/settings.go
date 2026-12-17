@@ -34,6 +34,7 @@ type settings struct {
 	ran         func(Ran)
 	ended       func() uint64
 	table       func(may func() error) Table // nil for none
+	device      ipmi.Device
 }
 
 // offered is a suite and the highest level it may be used at, which is the top level where it has no limit.
@@ -59,6 +60,7 @@ func newSettings(cfg Config) (settings, error) {
 		ran:         cfg.Ran,
 		ended:       cfg.Ended,
 		table:       cfg.Table,
+		device:      cfg.Device,
 		status: Statuses{
 			NoSuite:     cmp.Or(cfg.Statuses.NoSuite, ipmi.StatusNoSuiteMatch),
 			NoResources: cmp.Or(cfg.Statuses.NoResources, ipmi.StatusNoResources),
@@ -135,7 +137,12 @@ func (s *settings) offer(suites []Suite) error {
 func (s *settings) addCommands(cfg Config) error {
 	s.commands = maps.Clone(ownCommands)
 	if cfg.Table != nil {
-		maps.Copy(s.commands, tableCommands)
+		for _, served := range []map[Command]entry{tableCommands, deviceCommands, chassisCommands} {
+			maps.Copy(s.commands, served)
+		}
+		if !cfg.WarmReset {
+			delete(s.commands, Command{netFnApp, cmdWarmReset})
+		}
 	}
 	for k, h := range cfg.Handlers {
 		if _, taken := s.commands[k]; taken || !ipmi.IsRequest(k.NetFn) || h.Run == nil || h.Level > ipmi.PrivilegeOEM {

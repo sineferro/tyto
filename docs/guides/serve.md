@@ -68,6 +68,9 @@ users of its own instead, which start as the accounts of the `--accounts` file, 
 of the file keep their names and roles and are never deleted, but a client can disable each of them over IPMI, the last
 administrator included: a factory default brings them back as the file has them.
 
+It can control the machine too, and reset the controller:
+[operator.md](operator.md#control-the-machine-over-ipmi) lists the commands.
+
 The family of the node is the one the capture records. Name another with `--family`, which a capture that records none
 needs. `--roost` lets the roost's own families load beside tyto's. A capture is made with [capture.md](capture.md);
 it is safe to serve once `tyto capture verify` exits 0 on it.

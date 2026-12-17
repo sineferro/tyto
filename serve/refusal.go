@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
@@ -28,6 +29,7 @@ var reasons = []error{
 	machine.ErrEvent, machine.ErrResetClass, machine.ErrRequest, machine.ErrOutcome, machine.ErrUnreplaceable,
 	machine.ErrStandby, machine.ErrNeverReset, machine.ErrNeverCleared, machine.ErrSettle, machine.ErrMidBoot,
 	generate.ErrHost, generate.ErrPart, belief.ErrConfig, belief.ErrRule,
+	controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace, controller.ErrIdentifyValue,
 }
 
 // rowReasons are the words of each way a stated row is refused, which follow the row they name.
@@ -72,8 +74,9 @@ func (e *refusedStart) Error() string { return e.text }
 func (e *refusedStart) Unwrap() error { return e.ref }
 
 // describe is "<where> is refused: <words>", with ": <reason>" where the cause is one of reasons, a refusal of stated
-// rows, bundles that differ, or an import's refusal, whose cause and place are fixed words, and else the step of the
-// model that refused it; where falls back to the refusal's own, and the words stand alone for none.
+// rows, a firmware that IPMI's set does not name, bundles that differ, or an import's refusal, whose cause and place are fixed
+// words, and else the step of the model that refused it; where falls back to the refusal's own, and the words stand alone for
+// none.
 func describe(ref *admission.Refusal, where string) string {
 	if ref.Where != "" {
 		where = ref.Where
@@ -87,6 +90,9 @@ func describe(ref *admission.Refusal, where string) string {
 	}
 	if u, ok := errors.AsType[*admission.UsersError](ref); ok {
 		return text + ": " + u.Error()
+	}
+	if f, ok := errors.AsType[*node.FirmwareError](ref); ok {
+		return text + ": " + f.Error()
 	}
 	if why := rowWords(ref); why != "" {
 		return text + ": " + why

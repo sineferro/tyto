@@ -39,7 +39,8 @@ func schemaLayout() tagdump.Layout {
 	return tagdump.Layout{
 		Roots: schemaRoots(),
 		Custom: map[reflect.Type]string{reflect.TypeFor[profile.Form](): "empty page redfish",
-			reflect.TypeFor[profile.Level](): "administrator callback none oem operator user"},
+			reflect.TypeFor[profile.Level](): "administrator callback none oem operator user",
+			reflect.TypeFor[LitValue]():      "a boolean, or a text of 1 to 64 bytes"},
 		Words: map[string][]string{
 			"every file apiVersion":          {yamlread.APIVersion},
 			"Topology controllers.*.exposed": exposedWords,
@@ -53,6 +54,7 @@ func schemaLayout() tagdump.Layout {
 			"ControllerSet capabilities.stored-settings unstored properties":   unstored,
 			"ControllerSet capabilities.reset.acts.* values":                   stringsOf(ResetActs),
 			"ControllerSet capabilities.stored-settings.pointers[].kind":       storedKinds,
+			"ControllerSet ipmi.control.* values":                              stringsOf(ResetActs),
 			"ControllerSet capabilities.staged-settings.livePatch":             livePatches,
 			"ControllerSet capabilities.staged-settings.copy":                  copies,
 			"ControllerSet capabilities.staged-settings.applyOn":               applyOns,

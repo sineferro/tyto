@@ -14,16 +14,23 @@ import (
 type tableCopy struct {
 	users        proto.UserTable
 	active, kept proto.ChannelAccess
+	revision     proto.Revision
+	chassis      proto.ChassisState
 }
 
-func frozenTable(t controller.IPMITable) *tableCopy {
-	c := &tableCopy{users: t.Users()}
+func frozenTable(t liveTable) *tableCopy {
+	c := &tableCopy{users: t.Users(), revision: t.Revision(), chassis: t.Chassis()}
 	c.active, c.kept = t.Channel()
 	return c
 }
 
 // liveTable is the table of a surface that is up.
-type liveTable struct{ controller.IPMITable }
+type liveTable struct {
+	controller.IPMITable
+	revision func(version string) proto.Revision
+}
+
+func (t liveTable) Revision() proto.Revision { return t.revision(t.Version()) }
 
 func (t liveTable) SetChannel(change func(active, kept *proto.ChannelAccess) bool) (active proto.ChannelAccess, err error) {
 	err = t.IPMITable.SetChannel(func(a, kept *proto.ChannelAccess) bool {
@@ -40,7 +47,9 @@ type staleTable struct {
 	copied *tableCopy
 }
 
-func (t staleTable) Users() proto.UserTable { return t.copied.users }
+func (t staleTable) Users() proto.UserTable      { return t.copied.users }
+func (t staleTable) Revision() proto.Revision    { return t.copied.revision }
+func (t staleTable) Chassis() proto.ChassisState { return t.copied.chassis }
 func (t staleTable) Channel() (active, kept proto.ChannelAccess) {
 	return t.copied.active, t.copied.kept
 }

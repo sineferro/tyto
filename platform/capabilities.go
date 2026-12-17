@@ -34,10 +34,10 @@ type Capabilities struct {
 	PasswordKeepsSessions *PasswordKeepsSessions `yaml:"password-keeps-sessions"`
 	// ResetKeepsSessions leaves the Redfish sessions in place across a reset of the exposing controller, for a machine
 	// characterised that way, whose service saves them as it exits cleanly; without it a reset ends them. It holds for
-	// the operator's reset and the manager's graceful restart. A forced restart, a loss of AC, a factory default, the
-	// boot of a controller whose own image was dark until its part was replaced, a restart of one that its load had hung
-	// and a reset that finds the service stuck are no clean exit, and end them all the same, as do a move to another
-	// level and the node's own restart after a panic. No reset keeps an IPMI session.
+	// the operator's reset, the manager's graceful restart and a Cold Reset over IPMI. A forced restart, a loss of AC, a
+	// factory default, the boot of a controller whose own image was dark until its part was replaced, a restart of one
+	// that its load had hung and a reset that finds the service stuck are no clean exit, and end them all the same, as do
+	// a move to another level and the node's own restart after a panic. No reset keeps an IPMI session.
 	ResetKeepsSessions *ResetKeepsSessions `yaml:"reset-keeps-sessions"`
 	// Desync makes the controller report state out of step with the machine's, for the effects it names.
 	Desync *Desync `yaml:"desync"`

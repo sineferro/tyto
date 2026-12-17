@@ -27,25 +27,29 @@ func (tree) Head() []wire.Header                   { return nil }
 
 const boundsPath = "/redfish/v1/Managers/1/Oem/Vendor/Bounds"
 
-func boundsSim(t *testing.T) *Sim {
-	t.Helper()
-	src := tree{boundsPath: {Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}},
-		Body: []byte(`{"Note":"","Other":0}`)}}
+// writeForms are the forms that a write needs.
+func writeForms() profile.Writes {
 	form := func(status int, message string) profile.Value[profile.Refusal] {
 		return profile.Value[profile.Refusal]{V: profile.Refusal{Status: status, Form: profile.Redfish, Message: message}}
 	}
-	forms := profile.Writes{Done: form(204, "Success"), NotReady: form(503, "ServiceTemporarilyUnavailable"),
+	return profile.Writes{Done: form(204, "Success"), NotReady: form(503, "ServiceTemporarilyUnavailable"),
 		Lockdown: form(403, "OperationNotAllowed"), NotWritable: form(400, "PropertyNotWritable"),
 		NotInList: form(400, "PropertyValueNotInList"), TypeError: form(400, "PropertyValueTypeError"),
 		Format: form(413, "PropertyValueFormatError"), Malformed: form(415, "MalformedJSON"),
 		Unsupported: form(400, "ActionNotSupported"), Machine: form(409, "ResourceInUse"),
 		Exists: form(409, "ResourceAlreadyExists"), Missing: form(400, "PropertyMissing"),
 		Limit: form(400, "CreateLimitReachedForResource")}
+}
+
+func boundsSim(t *testing.T) *Sim {
+	t.Helper()
+	src := tree{boundsPath: {Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}},
+		Body: []byte(`{"Note":"","Other":0}`)}}
 	clk := clock.NewDriven(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
 	s, err := New(src, testErrs, null.New(clk), clk,
 		WithSessions(Sessions{Seed: []byte("bounds"), Profile: logRules,
 			Accounts: []Account{{UserName: "u", Password: "p", RoleID: "Administrator"}}}),
-		WithWrites(Writes{Forms: forms,
+		WithWrites(Writes{Forms: writeForms(),
 			Properties: map[Place]WriteRule{{Path: boundsPath, Pointer: "/Note"}: {Class: WriteStored}}}), WithBootTime("bmc", 0))
 	if err != nil {
 		t.Fatal(err)

@@ -69,12 +69,15 @@ type profile.IPMI
   cipherSuites profile.Value[[]profile.CipherSuite] omitempty
   codes profile.IPMICodes omitempty
   commandLevels profile.Value[[]profile.CommandLevel] omitempty
+  device profile.Value[profile.IPMIDevice] omitempty
   hideUsers profile.Value[bool] omitempty
   lockout profile.Value[bool] omitempty
   roles map[string]profile.Value[profile.Level] omitempty
   sessions profile.IPMISessions omitempty
   statuses profile.IPMIStatuses omitempty
   users profile.Value[profile.IPMIUsers] omitempty
+  version profile.Value[string] omitempty
+  warmReset profile.Value[profile.WarmReset] omitempty
 
 type profile.IPMIAuthentication
   authTypes []profile.AuthType omitempty
@@ -91,6 +94,15 @@ type profile.IPMICodes
   samePassword profile.Value[uint8] omitempty
   state profile.Value[uint8] omitempty
   unserved profile.Value[uint8] omitempty
+
+type profile.IPMIDevice
+  auxiliary []uint8 omitempty
+  id uint8 omitempty
+  manufacturer uint32 omitempty
+  product uint16 omitempty
+  revision uint8 omitempty
+  sdrs bool omitempty
+  support []profile.DeviceSupport omitempty
 
 type profile.IPMISessions
   cap profile.Value[int] omitempty
@@ -252,6 +264,10 @@ type profile.Value[profile.IPMIAuthentication]
   from profile.From
   value profile.IPMIAuthentication
 
+type profile.Value[profile.IPMIDevice]
+  from profile.From
+  value profile.IPMIDevice
+
 type profile.Value[profile.IPMIUsers]
   from profile.From
   value profile.IPMIUsers
@@ -287,6 +303,10 @@ type profile.Value[profile.Rule]
 type profile.Value[profile.Token]
   from profile.From
   value profile.Token
+
+type profile.Value[profile.WarmReset]
+  from profile.From
+  value profile.WarmReset
 
 type profile.Value[string]
   from profile.From
@@ -337,6 +357,7 @@ type profile.family.images
   version string
 
 custom profile.AuthType: md2 md5 none oem password
+custom profile.DeviceSupport: bridge chassis fru ipmb-generator ipmb-receiver sdrs sel sensors
 custom profile.Envelope: direct wrapped
 custom profile.Form: empty page redfish
 custom profile.From: capture emulated manual provisional
@@ -351,6 +372,7 @@ custom profile.Spelling: as-captured digits words
 custom profile.Support: ignored refused served
 custom profile.Surface: legacy listed report sensor-reading
 custom profile.Unread: last null omitted
+custom profile.WarmReset: controller-reset
 
 node profile.family.defaults: decoded as a Profile, merged over the baseline's defaults
 node profile.family.images.profile: decoded as a Profile, merged over the family's defaults

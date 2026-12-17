@@ -24,6 +24,9 @@ const (
 	NetFnOEMGroup uint8 = 0x2e
 )
 
+// NetFnChassis is the network function of the chassis commands.
+const NetFnChassis uint8 = 0x00
+
 // The network function of the commands a console asks before it has a session, and their numbers.
 const (
 	NetFnApp                          uint8 = 0x06

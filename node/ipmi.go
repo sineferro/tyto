@@ -3,12 +3,16 @@
 package node
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/answerer"
 	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
@@ -50,6 +54,33 @@ func channelRows(c platform.IPMIChannel) []profile.Sourced {
 		{Name: channelLimit, Value: limit.String(), From: from(c.Limit != 0)}}
 }
 
+// chassisRows say whose version the firmware revision is, of hardware hw, what each control of Chassis Control does, and at
+// which places the state of the chassis is.
+func chassisRows(i *platform.IPMI, hw *platform.Hardware) []profile.Sourced {
+	version := profile.Sourced{Name: "IPMI firmware revision", Value: "the manager's FirmwareVersion", From: profile.Provisional}
+	if i.Firmware != nil {
+		version.Value, version.From = *i.Firmware, profile.Manual
+	} else if slots := ownFirmware(hw); len(slots) == 1 {
+		version.Value = firmwareKey(hw, slots[0])
+	}
+	out := []profile.Sourced{version}
+	for _, c := range i.Control.Rows() {
+		from := profile.Provisional
+		if c.Stated {
+			from = profile.Manual
+		}
+		out = append(out, profile.Sourced{Name: "IPMI chassis control " + c.Name, Value: string(c.Act), From: from})
+	}
+	if i.RestorePolicyAt != nil {
+		out = append(out, profile.Sourced{Name: "IPMI restore policy place", Value: *i.RestorePolicyAt, From: profile.Manual})
+	}
+	if i.Identify != nil {
+		out = append(out, profile.Sourced{Name: "IPMI identify place", Value: fmt.Sprintf("%s, lit %s and off %s",
+			i.Identify.At, i.Identify.Lit, i.Identify.Off), From: profile.Manual})
+	}
+	return out
+}
+
 // ipmiConfig is what the engine of a controller's IPMI is told by its family's profile p and its set s, both of which
 // loaded. Three of the profile's values are none of the engine's: Users, Roles and Lockout are for the accounts it asks.
 func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
@@ -61,6 +92,8 @@ func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 		Sessions:  p.Sessions.Cap.V,
 		Timeout:   p.Sessions.Timeout.V,
 		HideUsers: p.HideUsers.V,
+		Device:    p.Device.V.Device(),
+		WarmReset: p.WarmReset.V == profile.ResetsController,
 		Statuses: ipmi.Statuses{NoSuite: proto.Status(st.NoSuite.V), NoResources: proto.Status(st.NoResources.V),
 			Level: proto.Status(st.NoSuchLevel.V), UnknownUser: proto.Status(st.UnknownUser.V),
 			Disabled: proto.Status(st.Disabled.V), NameLength: proto.Status(st.NameLength.V),
@@ -146,6 +179,94 @@ func (mo *model) lanSwitch() controller.Place {
 	if set == nil {
 		return controller.Place{}
 	}
-	path, pointer := set.Switch()
+	return placeOf(set.EnabledAt)
+}
+
+func placeOf(at *string) controller.Place {
+	path, pointer := platform.PlaceOf(at)
 	return controller.Place{Path: path, Pointer: pointer}
+}
+
+// FirmwareError is a set of the BMC that does not name the one firmware whose version IPMI gives. Where it states no key Among
+// are the keys it could, and else the parts whose firmware its key names, of those that the BMC flashes.
+type FirmwareError struct {
+	Stated string
+	Among  []string
+}
+
+func (e *FirmwareError) Error() string {
+	among := strings.Join(e.Among, ", ")
+	switch {
+	case e.Stated == "":
+		return "/ipmi/firmware: left out, where it could be any of " + among
+	case among == "":
+		return "/ipmi/firmware: " + e.Stated + " names no firmware that the controller flashes"
+	}
+	return "/ipmi/firmware: " + e.Stated + " names the firmware of several parts: " + among
+}
+
+// ownFirmware is the firmware that the BMC flashes and its own reset realises.
+func ownFirmware(hw *platform.Hardware) []fw.Slot {
+	return slices.DeleteFunc(fw.Reported(hw, string(answerer.BMC)), func(s fw.Slot) bool {
+		return fw.Class(hw, s.Component, s.Firmware) != fw.ControllerReset
+	})
+}
+
+// firmwareKey is the narrowest key that names the firmware of s.
+func firmwareKey(hw *platform.Hardware, s fw.Slot) string {
+	c := hw.Components[s.Component]
+	if c.Class != "" {
+		return c.Kind + "/" + c.Class + "." + s.Firmware
+	}
+	return c.Kind + "." + s.Firmware
+}
+
+// ipmiVersion is the key of the version of the firmware that the set's IPMI tells of, empty where the controller has none of
+// its own and the set names none.
+func (mo *model) ipmiVersion(stated *string) (machine.Key, error) {
+	hw := &mo.pl.Hardware
+	slots, refusal := ownFirmware(hw), &FirmwareError{}
+	if stated != nil {
+		refusal.Stated = *stated
+		named := fw.Versions(hw, map[string]string{*stated: ""})
+		slots = slices.DeleteFunc(fw.Reported(hw, string(answerer.BMC)), func(s fw.Slot) bool {
+			_, ok := named[s]
+			return !ok
+		})
+	}
+	switch {
+	case len(slots) == 1:
+		return machine.Slot(slots[0].Component, slots[0].Firmware, machine.Active), nil
+	case len(slots) == 0 && stated == nil:
+		return "", nil
+	}
+	for _, s := range slots {
+		name := s.Component
+		if stated == nil {
+			name = firmwareKey(hw, s)
+		}
+		refusal.Among = append(refusal.Among, name)
+	}
+	return "", modelRefused(stepIPMI, refusal)
+}
+
+// ipmiChassis is what the BMC's device and chassis commands are of at the model's level, none where it serves no IPMI.
+func (mo *model) ipmiChassis() (controller.Chassis, error) {
+	set := mo.ipmi()
+	if set == nil {
+		return controller.Chassis{}, nil
+	}
+	version, err := mo.ipmiVersion(set.Firmware)
+	if err != nil {
+		return controller.Chassis{}, err
+	}
+	c := controller.Chassis{Computer: mo.computer, Acts: map[proto.ChassisControl]platform.ResetAct{},
+		Version: version, Restore: placeOf(set.RestorePolicyAt)}
+	for n, r := range set.Control.Rows() {
+		c.Acts[proto.ChassisControl(n)] = r.Act //nolint:gosec // there are six
+	}
+	if d := set.Identify; d != nil {
+		c.Identify, c.Lit, c.Off = placeOf(&d.At), string(d.Lit), string(d.Off)
+	}
+	return c, nil
 }

@@ -18,6 +18,11 @@ func ipmiWith(keys string) string { return bmcWith("{}\nipmi: " + keys) }
 
 const saidSwitch = "/ipmi/enabledAt: no place, which is a path and the pointer of a member"
 
+const saidValues = "/ipmi/identify: no value for lit or for off, or one value for both"
+
+// indicator is a place that shows the identify state.
+const indicator = "\"/redfish/v1/Systems/1#/LocationIndicatorActive\""
+
 var ipmiCases = []struct {
 	name, keys string
 	said       string // after the file, and empty where the tree loads
@@ -40,6 +45,37 @@ var ipmiCases = []struct {
 	{"a limit of no level", "{channel: {limit: none}}", "/ipmi/channel/limit: a level no session has"},
 	{"a channel past a byte", "{channel: {number: 257}}", "a value"},
 	{"a limit there is not", "{channel: {limit: zqcanary}}", "a value"},
+	{"a restore policy", "{restorePolicyAt: \"/redfish/v1/Systems/1#/PowerRestorePolicy\"}", ""},
+	{"a restore policy of null", "{restorePolicyAt: ~}", "/ipmi: a null, which would read as left out"},
+	{"a restore policy at no pointer", "{restorePolicyAt: /redfish/v1/Systems/1}",
+		"/ipmi/restorePolicyAt: no place, which is a path and the pointer of a member"},
+	{"an indicator", "{identify: {at: " + indicator + ", lit: true, off: false}}", ""},
+	{"an indicator of texts", "{identify: {at: " + indicator + ", lit: Lit, off: Off}}", ""},
+	{"an indicator of a text and a boolean", "{identify: {at: " + indicator + ", lit: Lit, off: false}}",
+		"/ipmi/identify: a text and a boolean, which no one property holds"},
+	{"an indicator at the switch", "{enabledAt: " + indicator + ", identify: {at: " + indicator + ", lit: true, off: false}}",
+		"/ipmi/identify/at: the place of another key"},
+	{"an indicator at the restore policy", "{restorePolicyAt: " + indicator + ", identify: {at: " + indicator +
+		", lit: Lit, off: Off}}", "/ipmi/identify/at: the place of another key"},
+	{"an indicator of nothing", "{identify: {}}", "/ipmi/identify/at: no place, which is a path and the pointer of a member"},
+	{"an indicator at no place", "{identify: {at: /redfish/v1, lit: true, off: false}}",
+		"/ipmi/identify/at: no place, which is a path and the pointer of a member"},
+	{"an indicator never lit", "{identify: {at: " + indicator + ", off: false}}", saidValues},
+	{"an indicator never off", "{identify: {at: " + indicator + ", lit: true}}", saidValues},
+	{"an indicator of one value", "{identify: {at: " + indicator + ", lit: Lit, off: Lit}}", saidValues},
+	{"an indicator of a number", "{identify: {at: " + indicator + ", lit: 1, off: 0}}", "a value"},
+	{"an indicator of an empty text", "{identify: {at: " + indicator + ", lit: Lit, off: \"\"}}", "a value"},
+	{"an indicator of the longest text", "{identify: {at: " + indicator + ", lit: " + strings.Repeat("x", 64) + ", off: Off}}",
+		""},
+	{"an indicator of a text too long", "{identify: {at: " + indicator + ", lit: " + strings.Repeat("x", 65) + ", off: Off}}",
+		"a value"},
+	{"an indicator of a list", "{identify: {at: " + indicator + ", lit: [true], off: false}}", "a value"},
+	{"controls", "{control: {down: shutdown, up: button, cycle: ac-cycle, hardReset: restart, diagnostic: host-reset, " +
+		"soft: off}}", ""},
+	{"a control of null", "{control: {cycle: ~}}", "/ipmi: a null, which would read as left out"},
+	{"a control of no act", "{control: {hardReset: zqcanary}}", "/ipmi/control/hardReset: no act that a reset does"},
+	{"a control of nothing", "{control: {up: \"\"}}", "/ipmi/control/up: no act that a reset does"},
+	{"a control there is not", "{control: {reset: off}}", "a value"},
 	{"a key there is not", "{records: {}}", "a value"},
 	{"a key twice", "{channel: {}, channel: {}}", "a key twice"},
 }
@@ -68,13 +104,45 @@ func TestIPMISet(t *testing.T) {
 		if i.Channel.Number == nil || *i.Channel.Number != 8 || i.Channel.Limit != profile.Operator {
 			t.Errorf("ipmi %+v", i)
 		}
-		if path, pointer := i.Switch(); path != "" || pointer != "" {
+		if path, pointer := platform.PlaceOf(i.EnabledAt); path != "" || pointer != "" {
 			t.Errorf("a switch at %q#%q where none is stated", path, pointer)
 		}
 		stated := ipmiWith("{enabledAt: \"/redfish/v1/Managers/1#/IPMI/On\"}")
 		i = load(t, tree(map[string]string{bmcSet: stated}), b1).Sets["bmc"].IPMI
-		if path, pointer := i.Switch(); path != "/redfish/v1/Managers/1" || pointer != "/IPMI/On" {
+		if path, pointer := platform.PlaceOf(i.EnabledAt); path != "/redfish/v1/Managers/1" || pointer != "/IPMI/On" {
 			t.Errorf("a switch at %q#%q", path, pointer)
+		}
+	})
+	t.Run("the indicator and the controls are read", func(t *testing.T) {
+		i := load(t, tree(map[string]string{bmcSet: ipmiWith("{identify: {at: " + indicator + ", lit: Lit, off: Off}, " +
+			"control: {cycle: ac-cycle, soft: off}, restorePolicyAt: \"/redfish/v1/Systems/1#/PowerRestorePolicy\"}")}), b1).
+			Sets["bmc"].IPMI
+		if d := *i.Identify; d.Lit != `"Lit"` || d.Off != `"Off"` {
+			t.Errorf("identify %+v", d)
+		}
+		if path, pointer := platform.PlaceOf(i.RestorePolicyAt); path != "/redfish/v1/Systems/1" ||
+			pointer != "/PowerRestorePolicy" {
+			t.Errorf("a restore policy at %q#%q", path, pointer)
+		}
+		want := []platform.ControlRow{{Name: "down", Act: "off"}, {Name: "up", Act: "on"},
+			{Name: "cycle", Act: "ac-cycle", Stated: true}, {Name: "hardReset", Act: "host-reset"},
+			{Name: "diagnostic", Act: "nmi"}, {Name: "soft", Act: "off", Stated: true}}
+		if got := i.Control.Rows(); !slices.Equal(got, want) {
+			t.Errorf("controls %+v, want %+v", got, want)
+		}
+		if got := (platform.IPMIControl{}).Rows(); got[2].Act != "dc-cycle" || got[5].Act != "shutdown" {
+			t.Errorf("controls %+v where none is stated", got)
+		}
+	})
+	t.Run("a firmware is one that a component has", func(t *testing.T) {
+		const words = ": /ipmi/firmware: no firmware of a component"
+		for key, loads := range map[string]bool{"psu.fw": true, "bridge/x3.fw": true, "bridge/x4.fw": false, `""`: false,
+			"psu": false, "psu.zqcanary": false} {
+			_, err := platform.Load(tree(map[string]string{bmcSet: ipmiWith("{firmware: " + key + "}")}), b1)
+			refused := errors.Is(err, platform.ErrReference) && strings.HasSuffix(err.Error(), words)
+			if loads != (err == nil) || loads == refused {
+				t.Errorf("the firmware %s: %v, want it loaded: %v", key, err, loads)
+			}
 		}
 	})
 	t.Run("a stand-in serves none of what the set it takes its templates from does", func(t *testing.T) {
@@ -100,7 +168,8 @@ func TestIPMISet(t *testing.T) {
 }
 
 // ipmiWords are a refusal's fixed words, after the place in the set where they name one.
-var ipmiWords = regexp.MustCompile(`^[a-z ,]+(: (/ipmi(/enabledAt|/channel(/number|/limit)?)?: )?[a-z0-9 ,-]+)*$`)
+var ipmiWords = regexp.MustCompile(`^[a-z ,]+(: (/ipmi(/enabledAt|/restorePolicyAt|/firmware|/identify(/at)?|` +
+	`/control/[a-zA-Z]+|/channel(/number|/limit)?)?: )?[a-z0-9 ,-]+)*$`)
 
 // FuzzIPMISet holds the guard to its word: a set's IPMI keys load with a channel and a limit that a LAN may have, or are
 // refused in fixed words that quote none of the file.

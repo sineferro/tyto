@@ -81,13 +81,19 @@ const maxScalars = 1 << 20
 // store, the family and the binding at its place and below it. A body changed is tagged by the rule of the
 // controller that owns it, once.
 func (s *Sim) bound(path string, res Resource, snap machine.Instant) (Resource, []string, bool) {
+	ks, _ := s.keptAt(path, snap.Now())
+	return s.boundWith(path, res, ks, snap)
+}
+
+// boundWith is bound with ks as what the controller holds for path.
+func (s *Sim) boundWith(path string, res Resource, ks []Kept, snap machine.Instant) (Resource, []string, bool) {
 	was := res.Body
 	var pinned []string
 	if s.pins != nil {
 		res.Body, pinned = s.pins.Over(path, res.Body)
 	}
 	var kept bool
-	res.Body, kept = s.stored(path, res.Body, pinned, snap)
+	res.Body, kept = s.stored(path, res.Body, ks, pinned, snap)
 	return s.tagged(path, res, was, s.written(path, res.Body, snap, pinned)), pinned, kept
 }
 

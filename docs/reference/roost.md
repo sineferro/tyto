@@ -483,6 +483,21 @@ written below as the status lists it.
 | `roles` | by Redfish role, the highest level its accounts may have, where `split` those of the accounts file alone, or `none`; a role not named has no access. Where none has any, the status lists `no role has access`. A name is printable ASCII of 1 to 64 bytes |
 | `hideUsers` | true: a login that names no user, or one that may not log in, is answered as one with a wrong password. Offering suite 0, which asks for no password, defeats it; by default `false` |
 | `lockout` | whether a failed IPMI login counts toward the lockout of its account, which it shares with Redfish unless the users are `split`; by default `true`. A right one clears the count either way |
+| `device` | what Get Device ID says the controller is; by default `id 0, revision 0, manufacturer 0, product 0, supports chassis` |
+| `version` | the pattern that finds the major and the minor of the firmware revision in the controller's version, by its groups `major` and `minor`. See [below](#the-firmware-revision-over-ipmi); by default `(?P<major>[0-9]+)\.(?P<minor>[0-9]+)` |
+| `warmReset` | what Warm Reset does: `controller-reset`, what Cold Reset does. Left out, the command is not served |
+
+##### The firmware revision over IPMI
+
+Get Device ID gives the active version of the firmware that the `ipmi.firmware` of the
+[set](#controller-sets-controllerscontrollerlevelyaml) names. Where the set names none it is that of the one firmware that the
+controller flashes and its own reset realises, so after an update it is the old version until the controller has restarted.
+Where there is no such firmware, or the machine holds no version of it, the manager's `FirmwareVersion` stands in. The status
+says which firmware it is.
+
+The revision holds less than a version does: a major of 0 to 127 and a minor of 0 to 99. A major of 2000 or more gives its
+last two digits, as a year, any other over 127 its low seven bits, and a minor over 99 gives 99. The pattern need not match
+the whole version, unless it is anchored. A version that it finds no numbers in gives 0.00.
 
 ##### A user table of its own
 
@@ -498,6 +513,21 @@ one form into the other, so a tree where two of them differ is refused, by `roos
 bundles, each bundle named with its form: `platforms/<tree> is refused: the tree's bundles that serve IPMI differ in the
 ipmi.users of their family: b1 joined, b2 split`. What the family says for a bundle without IPMI counts for nothing: a
 controller there carries the users along in the platform's form. A restore of a snapshot taken with the other form is refused.
+
+<!-- keys profile.IPMIDevice -->
+
+The value is reported whole: what it leaves out is reported as 0, which for a number says that it is not told. It changes
+nothing of what is served.
+
+| Key | Holds |
+|---|---|
+| `id` | the device id |
+| `revision` | the device revision, at most 15 |
+| `sdrs` | true: the device holds sensor data records |
+| `support` | what the device has: `sensors`, `sdrs`, `sel`, `fru`, `ipmb-receiver`, `ipmb-generator`, `bridge` and `chassis` |
+| `manufacturer` | the maker's IANA enterprise number, of at most 20 bits |
+| `product` | the product id, at most 65535 |
+| `auxiliary` | four bytes that follow the rest, as the device orders them; none are sent where it is left out |
 
 <!-- keys profile.IPMIAuthentication -->
 
@@ -547,8 +577,8 @@ The defaults are the IPMI specification's.
 | `level` | a session at too low a level, or none; by default `0xd4` |
 | `length` | a request of the wrong length; by default `0xc7` |
 | `field` | a request with an invalid field; by default `0xcc` |
-| `busy` | a write of the channel's access while an update locks the controller's writes, which a write of an account does not wait for; by default `0xc0` |
-| `state` | a write that the present state refuses: in lockdown, or one that the account cannot take, as another role for one that the node was started with; by default `0xd5` |
+| `busy` | a write of the channel's access, a chassis control, an identify or a reset of the controller while an update locks such writes, which a write of an account does not wait for; by default `0xc0` |
+| `state` | a write that the present state refuses: in lockdown one of an account or of the channel and a reset of the controller, a chassis control that the machine refuses, a power cycle of a system that is off, or a write that the account cannot take, as another role for one that the node was started with; by default `0xd5` |
 | `range` | a user id of 0, or past the last; by default `0xc9` |
 | `absent` | a password, or access, for a user id that has no user; by default `0xcb` |
 | `samePassword` | a password set that the user has already; by default `0x00`, which says that it was set |
@@ -1145,12 +1175,53 @@ The set's keys carry no `from`, as its other keys do not. Where the set states `
 number and the limit in force, each `manual` where the set states it and `provisional` where it is the default. A limit that
 a client set over IPMI is listed as from `client`.
 
+The status lists the act of each control of `control` and the firmware of `firmware` too, `manual` or `provisional` likewise,
+the place that `restorePolicyAt` names, and that of `identify` with its two values.
+
 <!-- keys platform.IPMI -->
 
 | Key | Holds |
 |---|---|
 | `channel` | the LAN channel |
 | `enabledAt` | the place, a path and a pointer joined by `#`, whose boolean turns IPMI over LAN on; on for good when left out |
+| `firmware` | the firmware whose version Get Device ID gives, as `<kind>[/<class>].<firmware>`: one of one part that the controller flashes. Left out, it is the one that the controller's own reset realises, and where there are several the set is refused |
+| `restorePolicyAt` | the place whose text Get Chassis Status gives as the power restore policy: `AlwaysOff`, `LastState` or `AlwaysOn`. Any other text, and the key left out, give it as unknown |
+| `identify` | the place that Chassis Identify shows at. Left out, Get Chassis Status alone shows it, and the status lists an `ipmi-only` divergence |
+| `control` | what each control of Chassis Control does to the computer that the controller powers |
+
+The capture must hold a value at each place. A client changes one over Redfish where the set keeps it, by
+`stored-settings`, and Get Chassis Status has it at once.
+
+<!-- keys platform.IPMIIdentify -->
+
+Each key is required. `lit` and `off` are two booleans or two texts of 1 to 64 bytes, and not the same. Any other value at the
+place, as `Blinking` where `lit` is `Lit`, reads as off.
+
+The place is one that nothing else writes: not one that a stated row or a capability but `stored-settings` shows, nor an
+account's, nor a resource's `Id`, `Name` or `Description`, nor that of `enabledAt` or `restorePolicyAt`. The capture must hold
+a value there of the kind of `lit` and `off`, and where it lists the allowable values, both must be among them. Redfish shows
+the state at the place even where the set does not keep it there by `stored-settings`, and a client then changes it over IPMI
+alone. An `IndicatorLED` that no stated row binds may be the place.
+
+| Key | Holds |
+|---|---|
+| `at` | the place, such as `/redfish/v1/Systems/1#/LocationIndicatorActive` |
+| `lit` | its value while the chassis shows itself |
+| `off` | its value otherwise |
+
+<!-- keys platform.IPMIControl -->
+
+Each is an act, as the acts of [`reset`](capabilities.md#reset). A power cycle of a system that is off does nothing, whatever its
+act.
+
+| Key | Holds |
+|---|---|
+| `down` | power down; by default `off` |
+| `up` | power up; by default `on` |
+| `cycle` | power cycle; by default `dc-cycle` |
+| `hardReset` | hard reset; by default `host-reset` |
+| `diagnostic` | the diagnostic interrupt; by default `nmi` |
+| `soft` | soft shutdown; by default `shutdown` |
 
 <!-- keys platform.IPMIChannel -->
 

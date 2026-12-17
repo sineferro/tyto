@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package controller
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
+)
+
+// Chassis is what the device and chassis commands of IPMI are of.
+type Chassis struct {
+	Computer string
+	Acts     map[ipmi.ChassisControl]platform.ResetAct
+	// Version is the key of the version of the firmware that the controller runs. Where the machine holds none there, it is the
+	// one that its manager shows.
+	Version machine.Key
+	// Restore is the place of the power restore policy, none where nothing says it.
+	Restore Place
+	// Identify is the place that shows the identify state, none for none, with the JSON value of each state there.
+	Identify Place
+	Lit, Off string
+}
+
+// The refusals of a place of a Chassis.
+var (
+	// ErrChassis is a place said to show something of the chassis at which the capture holds nothing.
+	ErrChassis = errors.New("controller: the capture holds no value at a place that shows the state of the chassis")
+	// ErrIdentifyPlace is an Identify that could not show the identify state alone, as a bound place.
+	ErrIdentifyPlace = errors.New("controller: /ipmi/identify/at is a place that the machine, a capability or an " +
+		"account writes, or an identity")
+	// ErrIdentifyValue is a Lit or an Off that the property at Identify could not hold, by its captured kind or its
+	// allowable values.
+	ErrIdentifyValue = errors.New("controller: /ipmi/identify states a value that the property at its place could not hold")
+)
+
+// chassis is the chassis as IPMI has it. Sim.wmu guards what is below its Chassis.
+type chassis struct {
+	Chassis
+	stores bool // the store holds what is set at Identify, as a PATCH of it leaves there
+	// until is when an identify for a time ends. What was set last is held, and lit where it stays, until the controller loses
+	// it or the store takes a value for the place.
+	until     time.Time
+	held, lit bool
+	// The computer's resets, counted as resets has them, when the controller last lost its power, and when the computer was
+	// last put on over IPMI.
+	lostAC, byIPMI string
+}
+
+func (s *Sim) newChassis(c Chassis) (chassis, error) {
+	for _, pl := range []Place{c.Restore, c.Identify} {
+		if pl == (Place{}) {
+			continue
+		}
+		if _, ok := s.valueAt(pl, s.m.View()); !ok {
+			return chassis{}, ErrChassis
+		}
+	}
+	out := chassis{Chassis: c}
+	if c.Identify == (Place{}) {
+		return out, nil
+	}
+	if err := s.identifies(c); err != nil {
+		return chassis{}, err
+	}
+	out.stores = s.w != nil && !slices.ContainsFunc([]string{c.Lit, c.Off}, func(v string) bool {
+		_, err := s.restorable([]Kept{{c.Identify, json.RawMessage(v)}})
+		return err != nil
+	})
+	return out, nil
+}
+
+// identifies refuses a c whose identify state Redfish could not show at its place, which the capture holds a value at.
+func (s *Sim) identifies(c Chassis) error {
+	at := c.Identify
+	var taken []Place
+	if s.w != nil {
+		taken = s.w.Claimed
+	}
+	if s.binding != nil && s.binding.At != nil {
+		for _, b := range s.binding.At(at.Path) {
+			taken = append(taken, Place{at.Path, b.Pointer})
+		}
+	}
+	if platform.NotSettings(at.Path) || platform.Unstored(at.Pointer) || slices.ContainsFunc(taken, func(pl Place) bool {
+		return pl.Path == at.Path && under(at.Pointer, pl.Pointer)
+	}) {
+		return ErrIdentifyPlace
+	}
+	res, _ := s.src.Captured(at.Path)
+	held := holds(res.Body, []Property{{Pointer: at.Pointer}})[0]
+	for _, v := range []string{c.Lit, c.Off} {
+		if held.takes(json.RawMessage(v)) != Unjudged {
+			return ErrIdentifyValue
+		}
+	}
+	return nil
+}
+
+// valueAt is the value at a place of a resource of the controller's own, as Redfish shows it as of snap.
+func (s *Sim) valueAt(pl Place, snap machine.Instant) (json.RawMessage, bool) {
+	ks, _ := s.keptAt(pl.Path, snap.Now())
+	return s.valueWith(pl, ks, snap)
+}
+
+// valueWith is valueAt with ks as what the controller holds for the resource.
+func (s *Sim) valueWith(pl Place, ks []Kept, snap machine.Instant) (json.RawMessage, bool) {
+	res, ok := s.src.Captured(pl.Path)
+	if !ok || res.Status/100 != http.StatusOK/100 {
+		return nil, false
+	}
+	res, _, _ = s.boundWith(pl.Path, res, ks, snap)
+	c := holds(res.Body, []Property{{Pointer: pl.Pointer}})[0]
+	return c.value, c.isValue
+}
+
+// textAt is the text at a place, empty where it holds none.
+func (s *Sim) textAt(pl Place, snap machine.Instant) string {
+	v, _ := s.valueAt(pl, snap)
+	var text string
+	_ = json.Unmarshal(v, &text)
+	return text
+}
+
+// resets is the computer's count of its resets and of the times its power went.
+func (c *chassis) resets(snap machine.Instant) string {
+	v, _ := snap.Value(machine.Region(c.Computer, machine.Resets))
+	return "after " + v.Text
+}
+
+func (c *chassis) power(snap machine.Instant) string {
+	v, _ := snap.Value(machine.Region(c.Computer, machine.PowerRegion))
+	return v.Text
+}
+
+// over has ks, the store's values at path, hold what Chassis Identify shows there at now and the store does not.
+func (c *chassis) over(path string, ks []Kept, now time.Time) []Kept {
+	timed := now.Before(c.until)
+	if c.Identify == (Place{}) || path != c.Identify.Path || !timed && !c.held {
+		return ks
+	}
+	v := c.Off
+	if timed || c.lit {
+		v = c.Lit
+	}
+	return append(slices.DeleteFunc(ks, func(k Kept) bool { return k.Place == c.Identify }),
+		Kept{c.Identify, json.RawMessage(v)})
+}
+
+// forget has the controller alone hold nothing that was set.
+func (c *chassis) forget() { c.until, c.held, c.lit = time.Time{}, false, false }
+
+// identified is the identify state: what the place shows, whichever surface set it, or what was set where there is no place.
+func (s *Sim) identified(snap machine.Instant) ipmi.IdentifyState {
+	ks, c := s.keptAt(s.chassis.Identify.Path, snap.Now())
+	timed := snap.Now().Before(c.until)
+	lit := timed || c.lit
+	if c.Identify != (Place{}) {
+		v, _ := s.valueWith(c.Identify, ks, snap)
+		lit = sameValue(v, c.Lit)
+	}
+	switch {
+	case !lit:
+		return ipmi.IdentifyOff
+	case timed:
+		return ipmi.IdentifyTimed
+	}
+	return ipmi.IdentifyForced
+}
+
+// sameValue says whether two JSON texts are one boolean or one string.
+func sameValue(a json.RawMessage, b string) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal([]byte(b), &y) == nil && x == y
+}
+
+// restorePolicies are DMTF's words for what a computer does when its power comes back.
+var restorePolicies = map[string]ipmi.RestorePolicy{"AlwaysOff": ipmi.RestoreOff, "LastState": ipmi.RestoreLast,
+	"AlwaysOn": ipmi.RestoreOn}
+
+// Version is the version of the firmware the controller runs, empty where nothing tells it.
+func (i IPMITable) Version() string {
+	s, snap := i.s, i.s.m.View()
+	if v, ok := snap.Value(s.chassis.Version); ok && v.Validity == machine.Valid {
+		return v.Text
+	}
+	if s.w == nil || s.w.Manager == "" {
+		return ""
+	}
+	return s.textAt(Place{s.w.Manager, "/FirmwareVersion"}, snap)
+}
+
+// Chassis is the state of the chassis, as the controller has it now.
+func (i IPMITable) Chassis() ipmi.ChassisState {
+	s, snap := i.s, i.s.m.View()
+	st := ipmi.ChassisState{Identify: s.identified(snap)}
+	s.wmu.Lock()
+	c := s.chassis
+	s.wmu.Unlock()
+	power := c.power(snap)
+	st.On = power == machine.PowerOn || power == machine.PoweringOff
+	st.ByIPMI, st.ACFailed = st.On && c.byIPMI == c.resets(snap), c.lostAC == c.resets(snap)
+	if c.Restore != (Place{}) {
+		st.Restore = restorePolicies[s.textAt(c.Restore, snap)]
+	}
+	return st
+}
+
+// Reset is the controller's reset of itself, as its manager's action for a graceful restart: it passes the gates of that, a
+// lockdown's among them, and ends what that does. It ends a load's last state as the operator's reset does, which a Redfish one
+// could not reach.
+func (i IPMITable) Reset() error {
+	return i.write(func() error {
+		if _, refused := i.s.lockedOut(true, i.s.clk.Now()); refused {
+			return ipmi.ErrBusy
+		}
+		i.s.reboot(false, true, ByControllerReset)
+		return nil
+	})
+}
+
+// Control has the machine do what a control is stated to, as a reset of the system over Redfish does, which a lockdown lets by
+// too. ipmi.ErrState is the machine's refusal of it, and the answer to a power cycle of a computer that is off, whatever act
+// that is stated to be.
+func (i IPMITable) Control(control ipmi.ChassisControl) error {
+	return i.turn(func() error {
+		s := i.s
+		if _, refused := s.lockedOut(false, s.clk.Now()); refused {
+			return ipmi.ErrBusy
+		}
+		c := &s.chassis
+		before := s.m.View()
+		off := c.power(before) == machine.PowerOff
+		act := ActOf(c.Acts[control], c.Computer)
+		if act == nil || off && control == ipmi.PowerCycle || !s.actOn(act) {
+			return ipmi.ErrState
+		}
+		// What the controller lost, or puts off, put nothing on.
+		after := s.m.View()
+		on := off && c.power(after) != machine.PowerOff
+		if r, ok := act.(machine.Reset); ok && r.Class == machine.DCCycle {
+			on = c.resets(after) != c.resets(before)
+		}
+		if on {
+			s.wmu.Lock()
+			c.byIPMI = c.resets(after)
+			s.wmu.Unlock()
+		}
+		return nil
+	})
+}
+
+// Identify has the chassis show itself or not, for lasts, or until it is set again where that is zero. Like a PATCH of the
+// indicator alone, a lockdown lets it by. Where Redfish can write the place that shows it, the store holds what stays.
+func (i IPMITable) Identify(on bool, lasts time.Duration) error {
+	return i.turn(func() error {
+		s := i.s
+		now := s.clk.Now()
+		if _, refused := s.lockedOut(false, now); refused {
+			return ipmi.ErrBusy
+		}
+		c, stays := &s.chassis, on && lasts == 0
+		s.wmu.Lock()
+		defer s.wmu.Unlock()
+		if c.stores {
+			v := c.Off
+			if stays {
+				v = c.Lit
+			}
+			s.put([]Kept{{c.Identify, json.RawMessage(v)}})
+		}
+		c.forget()
+		c.held, c.lit = true, stays
+		if on && !stays {
+			c.until = now.Add(lasts)
+		}
+		return nil
+	})
+}

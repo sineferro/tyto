@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/exit"
@@ -80,12 +81,22 @@ func TestDescribe(t *testing.T) {
 			"m.yaml is refused: " + model + ": " + generate.ErrManyPlaces.Error()},
 		"the step of the model where its cause is no sentinel": {admission.Refuse(admission.KindModel,
 			&node.Unmodelled{Step: "the step", Err: errors.New(canary)}), "m.yaml is refused: " + model + ": the step"},
+		"the firmware that IPMI tells of": {admission.Refuse(admission.KindModel,
+			&node.Unmodelled{Step: "the step", Err: &node.FirmwareError{Among: []string{"a.b", "a.c"}}}),
+			"m.yaml is refused: " + model + ": /ipmi/firmware: left out, where it could be any of a.b, a.c"},
 		"a sentinel, not the step of the model": {admission.Refuse(admission.KindModel,
 			&node.Unmodelled{Step: "the step", Err: machine.ErrStandby}),
 			"m.yaml is refused: " + model + ": " + machine.ErrStandby.Error()},
 	} {
 		if got := describe(c.ref, "m.yaml"); got != c.want || strings.Contains(got, canary) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+	for _, place := range []error{controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace,
+		controller.ErrIdentifyValue} {
+		ref := admission.Refuse(admission.KindModel, &node.Unmodelled{Step: "the step", Err: place})
+		if got, want := describe(ref, "m.yaml"), "m.yaml is refused: "+model+": "+place.Error(); got != want {
+			t.Errorf("a place of IPMI's: %q, want %q", got, want)
 		}
 	}
 	if got := describe(admission.Refuse(admission.KindBundle, nil), ""); got != "the tree has several bundles: name one" {

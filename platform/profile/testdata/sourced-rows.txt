@@ -10,6 +10,7 @@ IPMI code of a wrong length | 0x01 | manual
 IPMI code of an invalid field | 0x01 | manual
 IPMI code of the password a user has | 0x01 | manual
 IPMI command levels | 0x01/0x01 at callback | manual
+IPMI device | id 1, revision 1, manufacturer 1, product 1, supports sdrs, holds SDRs, auxiliary 01 | manual
 IPMI failed logins count to lockout | true | manual
 IPMI level of role PortCollection | callback | manual
 IPMI level of role rly | callback | manual
@@ -25,6 +26,8 @@ IPMI status where every session is taken | 0x01 | manual
 IPMI status where no cipher suite matches | 0x01 | manual
 IPMI unknown users hidden | true | manual
 IPMI users | joined | manual
+IPMI version form | s | manual
+IPMI warm reset | controller-reset | manual
 action not supported | 1 s | manual
 combination of parameters | 1 s | manual
 count out of range | 1 s | manual

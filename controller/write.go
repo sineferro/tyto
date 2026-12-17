@@ -123,9 +123,11 @@ type Writes struct {
 	// KeepSessions leaves an account's sessions in place when its password changes; without it a change ends them,
 	// as deleting the account does.
 	KeepSessions bool
-	// ResetKeepsSessions leaves the sessions in place across a reset of the controller, by its manager's action or the
-	// operator's; without it a reset ends them, as every other reboot does with it too.
+	// ResetKeepsSessions leaves the sessions in place across a reset of the controller, by its manager's action, the
+	// operator's or IPMI's; without it a reset ends them, as every other reboot does with it too.
 	ResetKeepsSessions bool
+	// Claimed are the places that the behaviour code shows or takes the writes of, where nothing else may show a value.
+	Claimed []Place
 	// Logs are the logs the controller grows, and Events the event service that sends what they append; nil for none.
 	Logs   []EventLog
 	Events *Events
@@ -250,14 +252,15 @@ func annotated(pointer string) bool {
 	return strings.Contains(pointer, "@odata.") || strings.Contains(pointer, "@Redfish.")
 }
 
-// identifyOnly says whether r is a PATCH of the identify indicator alone, of a resource of the controller's own.
+// identifyOnly says whether r is a PATCH of the identify indicator alone, of a resource of the controller's own, or of the
+// place alone that IPMI's Chassis Identify shows at.
 func (s *Sim) identifyOnly(r *Request) bool {
 	props := written(r.Write)
 	if r.Method != http.MethodPatch || len(props) == 0 || s.relayOf(r.Path) != nil {
 		return false
 	}
 	for _, p := range props {
-		if p.Pointer != "/LocationIndicatorActive" {
+		if p.Pointer != "/LocationIndicatorActive" && (Place{r.Path, p.Pointer}) != s.chassis.Identify {
 			return false
 		}
 	}
@@ -608,21 +611,25 @@ func holds(body []byte, props []Property) []onCapture {
 
 // refusal is the family's refusal of p against what the capture holds for it, or nil if p passes the value checks.
 func (s *Sim) refusal(p Property, c onCapture) *profile.Refusal {
-	f := s.w.Forms
-	if len(p.Value) > MaxValue {
-		return &f.Format.V
+	return s.verdict(c.takes(p.Value))
+}
+
+// takes judges v by what the capture holds for a property: Unjudged for a value that the property could hold.
+func (c onCapture) takes(v json.RawMessage) Verdict {
+	if len(v) > MaxValue {
+		return FormatError
 	}
-	if c.isValue && kind(c.value) != 'n' && kind(c.value) != kind(p.Value) {
-		return &f.TypeError.V
+	if c.isValue && kind(c.value) != 'n' && kind(c.value) != kind(v) {
+		return TypeError
 	}
 	if c.isAllowed {
 		var vals []string
-		var v string
-		if json.Unmarshal(c.allowed, &vals) != nil || json.Unmarshal(p.Value, &v) != nil || !slices.Contains(vals, v) {
-			return &f.NotInList.V
+		var text string
+		if json.Unmarshal(c.allowed, &vals) != nil || json.Unmarshal(v, &text) != nil || !slices.Contains(vals, text) {
+			return NotInList
 		}
 	}
-	return nil
+	return Unjudged
 }
 
 func kind(v json.RawMessage) byte {
@@ -786,18 +793,24 @@ func lands(body []byte, pointer string) bool {
 // parentOf is the pointer to the object holding the value pointer names.
 func parentOf(pointer string) string { return pointer[:strings.LastIndexByte(pointer, '/')] }
 
-// stored is body, captured at path, with the store's values for path and then what the family shows from snap
-// spliced into their places, and whether that changed it.
-func (s *Sim) stored(path string, body []byte, pinned []string, snap machine.Instant) ([]byte, bool) {
+// keptAt is what the controller holds for path as of now, the store's values and the identify state, and the chassis as it
+// was in the same hold.
+func (s *Sim) keptAt(path string, now time.Time) ([]Kept, chassis) {
 	s.wmu.Lock()
-	var mine []Kept
+	defer s.wmu.Unlock()
+	var ks []Kept
 	for _, k := range s.store {
 		if k.Path == path {
-			mine = append(mine, k)
+			ks = append(ks, k)
 		}
 	}
-	s.wmu.Unlock()
-	out, changed := spliced(body, mine, pinned)
+	return s.chassis.over(path, ks, now), s.chassis
+}
+
+// stored is body, captured at path, with ks, what the controller holds for path, and then what the family shows from snap
+// spliced into their places, and whether that changed it.
+func (s *Sim) stored(path string, body []byte, ks []Kept, pinned []string, snap machine.Instant) ([]byte, bool) {
+	out, changed := spliced(body, ks, pinned)
 	if s.w == nil || s.w.Behaviour == nil {
 		return out, changed
 	}

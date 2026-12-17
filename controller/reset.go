@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
 )
 
 // Lockdown sets or clears the controller's lockdown. It must not be called from within a request.
@@ -133,9 +134,14 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 		s.rep.pause(until)
 	}
 	s.book.rebooted(until)
+	resets := s.chassis.resets(s.m.View())
 	s.wmu.Lock()
 	s.downUntil = until
 	s.lan.ended++
+	s.chassis.forget()
+	if by == ByAC {
+		s.chassis.lostAC = resets
+	}
 	s.wmu.Unlock()
 	// A controller whose own image is dark does not boot, so its reset realises nothing.
 	if s.id != "" && !s.bricked(s.m.View()) {
@@ -227,6 +233,31 @@ func (s *Sim) managerReset(r *Request, now time.Time) Answer {
 	a := s.reply(f.Done.V, now, "")
 	s.reboot(false, rt != "ForceRestart", ByManagerReset)
 	return a
+}
+
+// ActOf is what a reset act does to computer c.
+func ActOf(a platform.ResetAct, c string) machine.Act {
+	switch a {
+	case platform.ActOn:
+		return machine.Power{Computer: c, Op: machine.On}
+	case platform.ActOff:
+		return machine.Power{Computer: c, Op: machine.Off}
+	case platform.ActShutdown:
+		return machine.Power{Computer: c, Op: machine.Shutdown}
+	case platform.ActRestart:
+		return machine.Power{Computer: c, Op: machine.Restart}
+	case platform.ActNMI:
+		return machine.Power{Computer: c, Op: machine.NMI}
+	case platform.ActButton:
+		return machine.Power{Computer: c, Op: machine.Button}
+	case platform.ActHostReset:
+		return machine.Reset{Target: c, Class: machine.HostReset}
+	case platform.ActDCCycle:
+		return machine.Reset{Target: c, Class: machine.DCCycle}
+	case platform.ActACCycle:
+		return machine.Reset{Target: c, Class: machine.ACCycle}
+	}
+	return nil
 }
 
 // actOn has the machine carry out act, a write's, from the controller, and says whether it did. An AC cycle, which takes

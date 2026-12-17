@@ -126,6 +126,7 @@ func modelOf(r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int
 	mo := &model{b: d.Binding, pl: pl, computer: pl.Hardware.Wiring[string(answerer.BMC)].Power,
 		host: d.Hosts[pl.Hardware.Wiring[string(answerer.BMC)].Power], systems: d.Systems, classes: writeClasses(),
 		taken: r.Taken(), rows: d.Rows, bootRow: d.Boot, ledger: ledger, bundle: r.Bundle(), att: att}
+	mo.b.Rows = slices.DeleteFunc(mo.b.Rows, func(r generate.Row) bool { return mo.identifies(t, r) })
 	if key := machine.Region(mo.computer, machine.PowerRegion); mo.computer != "" {
 		mo.hostPower = controller.Rendered(key, d.Values[key].Text)
 	}
@@ -396,6 +397,17 @@ func (mo *model) binding(t *recorded.Tree, p profile.Profile, reps map[answerer.
 		return reps[t.Owner(path)].Read(id)
 	}
 	return b
+}
+
+// identifies says whether r is the state that the capture alone gives an indicator at the place where the set has IPMI show
+// the identify state, which takes that row's place.
+func (mo *model) identifies(t *recorded.Tree, r generate.Row) bool {
+	set := mo.ipmi()
+	if set == nil || set.Identify == nil || r.Rule != generate.StateRule || r.Pointer != "/IndicatorLED" {
+		return false
+	}
+	at := placeOf(&set.Identify.At)
+	return controller.Place{Path: r.Path, Pointer: r.Pointer} == controller.Place{Path: t.Kept(at.Path), Pointer: at.Pointer}
 }
 
 // writes are the BMC's write path over own, its capture holding paths: the family's forms, its systems' resets, and the classes

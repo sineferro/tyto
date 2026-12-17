@@ -19,7 +19,7 @@ const defaultAccess = ipmi.AccessMessaging
 // IPMITable is the users of IPMI, which are the accounts unless they are a table of their own, and the channel, as the user and
 // channel commands of IPMI read and write them. A write passes the gates that an account write over Redfish does and takes
 // its turn among them. ipmi.ErrEnded refuses it where ctx ends first or the controller is down, as either ends IPMI's sessions
-// or silences it, and ipmi.ErrState in lockdown and on a controller that takes no writes.
+// or silences it, and ipmi.ErrState on a controller that takes no writes and, but for Control and Identify, in lockdown.
 type IPMITable struct {
 	s   *Sim
 	ctx context.Context
@@ -48,6 +48,19 @@ func (i IPMITable) Users() ipmi.UserTable {
 
 // write runs f in the turn of a write, once the gates let it by.
 func (i IPMITable) write(f func() error) error {
+	return i.turn(func() error {
+		i.s.wmu.Lock()
+		locked := i.s.locked
+		i.s.wmu.Unlock()
+		if locked {
+			return ipmi.ErrState
+		}
+		return f()
+	})
+}
+
+// turn is write by what a lockdown lets by.
+func (i IPMITable) turn(f func() error) error {
 	s := i.s
 	if s.w == nil {
 		return ipmi.ErrState
@@ -55,18 +68,13 @@ func (i IPMITable) write(f func() error) error {
 	if !s.writer.take(i.ctx, writeWaits) {
 		return ipmi.ErrEnded
 	}
+	defer s.handOn()
 	defer s.writer.give()
 	if s.Down() {
 		return ipmi.ErrEnded
 	}
 	if err := i.may(); err != nil {
 		return err
-	}
-	s.wmu.Lock()
-	locked := s.locked
-	s.wmu.Unlock()
-	if locked {
-		return ipmi.ErrState
 	}
 	return f()
 }

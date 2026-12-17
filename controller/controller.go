@@ -177,6 +177,8 @@ type Sessions struct {
 	Levels map[string]ipmi.Privilege
 	// Channel is how the IPMI channel may be used until it is set.
 	Channel ipmi.ChannelAccess
+	// Chassis is what IPMI's device and chassis commands are of, zero where the controller serves no IPMI at this level.
+	Chassis Chassis
 }
 
 // LogEntry is one request as the controller took it, in arrival order. It never holds a credential.
@@ -224,6 +226,7 @@ type Sim struct {
 	locked    bool
 	downUntil time.Time // the end of the boot that follows a reset, until when the controller answers nothing
 	lan       lanSwitch
+	chassis   chassis
 	holding   bool   // down with no end, until Hold's release
 	cycling   bool   // down for an AC cycle it handed on, until the cycle is over
 	cycle     string // the computer of the AC cycle a request hands on once it gives its turn
@@ -376,6 +379,11 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		return nil, err
 	}
 	s.book = b
+	if set.sessions != nil {
+		if s.chassis, err = s.newChassis(set.sessions.Chassis); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 

@@ -95,6 +95,10 @@ const SettingsEmptied = "settings-emptied"
 // restore did not bring the password back.
 const NoIPMILogin = "no-ipmi-login"
 
+// IPMIOnly is the divergence of what IPMI alone shows, What, where a platform would show it at a place of its Redfish tree too:
+// the identify state, of a set that names no place for it.
+const IPMIOnly = "ipmi-only"
+
 // Unvalidated is one controller running on no profile of its own: the key it has, or none, and what it runs on.
 type Unvalidated struct {
 	Controller string `json:"controller"`

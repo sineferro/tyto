@@ -262,6 +262,9 @@ func (l *loader) set(sid string) (*setFile, error) {
 	if err := checkSet(file, &s.ControllerSet); err != nil {
 		return nil, err
 	}
+	if i := s.IPMI; i != nil && i.Firmware != nil && !firmwareOf(&l.p.Hardware, *i.Firmware) {
+		return nil, fmt.Errorf("platform: %s %w: /ipmi/firmware: no firmware of a component", file, ErrReference)
+	}
 	if ld := s.Capabilities.Ladder; ld != nil && !ld.fits(l.joined(controller)) {
 		return nil, fmt.Errorf("platform: %s %w: a load ladder counting connections a relayed controller never holds, "+
 			"or requests past a silent step that reads none", file, ErrMalformed)

@@ -43,10 +43,16 @@ func (l *lan) as(a controller.Account, level proto.Privilege) *ipmiclient.Sessio
 	return s
 }
 
-// runs is what a command of the session answers, which must be answered with the completion code.
+// runs is what an App command of the session answers, which must be answered with the completion code.
 func (l *lan) runs(what string, s *ipmiclient.Session, code, command uint8, data ...byte) []byte {
 	l.t.Helper()
-	m, err := s.Command(l.ctx, proto.NetFnApp, command, data...)
+	return l.answers(what, s, code, proto.NetFnApp, command, data...)
+}
+
+// answers is runs of any command.
+func (l *lan) answers(what string, s *ipmiclient.Session, code, netFn, command uint8, data ...byte) []byte {
+	l.t.Helper()
+	m, err := s.Command(l.ctx, netFn, command, data...)
 	var got ipmiclient.CompletionError
 	if err != nil && !errors.As(err, &got) || uint8(got) != code {
 		l.t.Errorf("%s: %v, want the completion code %02x", what, err, code)

@@ -186,6 +186,10 @@ A flood over one surface takes nothing from the log of the other.
   stated rows, and a hardware file to 32768 signals; the sets a bundle selects bind at most 32768 together
   ([below](#binding-a-capture)).
 
+- The texts of a set's `ipmi` `identify`: 64 bytes each.
+
+A family's pattern, as the `version` of its `ipmi`, is at most 1 KiB (`profile.maxPattern`).
+
 Past any of these, the tree is refused and `tyto roost check` exits 4, naming the entry or file.
 
 ## Binding a capture
@@ -365,7 +369,7 @@ request keeps nothing of it. The samples are at most 16384, each of at most 4 Ki
 `node.maxSampleText`); an entry past either shows the value its key held in the copy, with the stamp it was captured
 with. Setting a stale surface stale again keeps its copy, so it never holds two. The rows that status lists for it are at
 most 256 for each controller behind it (`belief.maxDiffers`), and `unlisted` counts the rest. One of IPMI keeps the users,
-of whom there are 16 at most, and the channel's access.
+of whom there are 16 at most, the channel's access, the firmware revision and the state of the chassis.
 
 ## Snapshots and restores
 
