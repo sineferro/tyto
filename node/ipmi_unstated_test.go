@@ -48,7 +48,7 @@ func TestIPMIUnstated(t *testing.T) {
 	booted(t, r.n)
 	operated(t, r.n, "ac-cycle", `{"computer":"host"}`)
 	booted(t, r.n)
-	l.wantFlags("after two minutes, a reset and a loss of AC", l.operates(), spent, toPXE)
+	l.wantFlags("after two minutes, a reset and a loss of AC", l.operates(), spent, toNone)
 	if got := consumed(t, r); got != "Pxe" {
 		t.Errorf("the boot after them took %q, want Pxe", got)
 	}

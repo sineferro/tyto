@@ -80,7 +80,7 @@ func TestBootOverride(t *testing.T) {
 				b.wantAt(target+" before boot complete", sys, "/Boot/BootSourceOverrideEnabled", `"Once"`)
 				b.clk.Advance(time.Hour)
 				b.wantAt(target+" after boot complete", sys, "/Boot/BootSourceOverrideEnabled", `"Disabled"`,
-					"/Boot/BootSourceOverrideTarget", quoted(target))
+					"/Boot/BootSourceOverrideTarget", `"None"`)
 				if got := b.mailbox(boxConsumed); got != target {
 					t.Errorf("%s: boot complete consumed %q", target, got)
 				}

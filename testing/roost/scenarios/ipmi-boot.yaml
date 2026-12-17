@@ -16,7 +16,7 @@ steps:
   - {name: the disk once in UEFI, ipmi: {login: admin, netFn: 0x00, command: 0x09, data: "050000",
       expect: {length: 7, at: {1: "05", 2: {mask: "e0", equal: "a0"}, 3: {mask: "3c", equal: "08"}}}}}
   - {name: hard reset, ipmi: {login: admin, netFn: 0x00, command: 0x02, data: "03"}}
-  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/Boot/BootSourceOverrideEnabled: Disabled}}, polls: 60,
-      every: 2s}
-  - {name: no longer valid, ipmi: {login: admin, netFn: 0x00, command: 0x09, data: "050000",
-      expect: {at: {2: {mask: "80", equal: "00"}}}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/Boot/BootSourceOverrideEnabled: Disabled,
+      /Boot/BootSourceOverrideTarget: None, /Boot/BootSourceOverrideMode: UEFI}}, polls: 60, every: 2s}
+  - {name: no longer valid and of no device, ipmi: {login: admin, netFn: 0x00, command: 0x09, data: "050000",
+      expect: {at: {2: {mask: "80", equal: "00"}, 3: {mask: "3c", equal: "00"}}}}}

@@ -23,6 +23,9 @@ const (
 	orderAt   = "/Boot/BootOrder"
 )
 
+// noTarget is the target of no override, which DMTF has a word for whether or not a system lists it.
+const noTarget = "None"
+
 // The values a boot override takes where its capability names none.
 var (
 	defaultEnablements = []string{"Disabled", "Once", "Continuous"}
@@ -72,6 +75,7 @@ type boot struct {
 	override, ordered  bool
 	live               bool      // the capture shows boot options or an order
 	captured           [2]string // the override's target and mode as captured
+	names              bool      // the capture names a next boot
 	opts               *bootOptions
 	modes, enablements []string
 }
@@ -89,6 +93,8 @@ func buildBoot(s *Set, b *building, caps platform.Capabilities) error {
 		ordered: caps.BootOrder != nil && sys.Boot.BootOrder != nil, captured: [2]string{sys.Boot.Target, sys.Boot.Mode},
 		opts: opts, modes: defaultModes, enablements: defaultEnablements}
 	bt.live = opts.refs != nil || bt.ordered
+	var next string
+	bt.names = json.Unmarshal(sys.Boot.BootNext, &next) == nil && next != ""
 	if o := caps.BootOverride; o != nil {
 		bt.modes, bt.enablements = cmpList(o.Modes, defaultModes), cmpList(o.Enablements, defaultEnablements)
 	}
@@ -172,7 +178,7 @@ func (bt *boot) act(props []controller.Property, snap machine.Instant) machine.A
 	enabled := cmpOr(item(snap, bt.computer, machine.BootEnabled), machine.Disabled)
 	target := bt.target(snap)
 	mode := cmpOr(item(snap, bt.computer, machine.BootMode), bt.captured[1])
-	next := item(snap, bt.computer, machine.BootNext)
+	next := bt.next(snap)
 	var order []string
 	for _, p := range props {
 		var s string
@@ -199,9 +205,26 @@ func (bt *boot) act(props []controller.Property, snap machine.Instant) machine.A
 
 func (bt *boot) enabledKey() machine.Key { return machine.Region(bt.computer, machine.BootEnabled) }
 
-// target is the override target as the system shows it: the request's, else the one the last boot consumed.
+// spent says whether a boot took the last override there was. What a controller that a desync misleads still believes of its
+// target and its next boot is then of none, but an enablement that it believes in stands.
+func (bt *boot) spent(snap machine.Instant) bool {
+	return item(snap, bt.computer, machine.BootEnabled) == "" && item(snap, bt.computer, machine.BootConsumed) != ""
+}
+
+// target is the override target as the system shows it: none once a boot took the override, else the request's, or the one
+// the last boot consumed where the controller believes in a request that is gone.
 func (bt *boot) target(snap machine.Instant) string {
+	if bt.spent(snap) {
+		return noTarget
+	}
 	return cmpOr(item(snap, bt.computer, machine.BootTarget), item(snap, bt.computer, machine.BootConsumed))
+}
+
+func (bt *boot) next(snap machine.Instant) string {
+	if bt.spent(snap) {
+		return ""
+	}
+	return item(snap, bt.computer, machine.BootNext)
 }
 
 func (bt *boot) shown(path string, snap machine.Instant) []controller.Property {
@@ -221,8 +244,11 @@ func (bt *boot) shown(path string, snap machine.Instant) []controller.Property {
 		if mode := item(snap, bt.computer, machine.BootMode); mode != "" {
 			show(modeAt, quoted(mode))
 		}
-		if next := item(snap, bt.computer, machine.BootNext); next != "" {
+		if next := bt.next(snap); next != "" {
 			show(nextAt, quoted(next))
+		} else if bt.names && (item(snap, bt.computer, machine.BootEnabled) != "" ||
+			item(snap, bt.computer, machine.BootConsumed) != "") {
+			show(nextAt, json.RawMessage("null")) // as the one captured was of the override before the machine's own
 		}
 	}
 	if order := item(snap, bt.computer, machine.BootEntries); order != "" {

@@ -142,6 +142,7 @@ type systemBody struct {
 		Enabled     string `json:"BootSourceOverrideEnabled"`
 		Target      string `json:"BootSourceOverrideTarget"`
 		Mode        string `json:"BootSourceOverrideMode"`
+		BootNext    json.RawMessage
 		BootOptions ref
 		BootOrder   []string
 	}

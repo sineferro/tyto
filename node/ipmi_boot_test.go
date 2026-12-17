@@ -209,19 +209,19 @@ func TestIPMIBoot(t *testing.T) {
 				if got := consumed(t, r); got != "Pxe" {
 					t.Errorf("the boot took %q, want Pxe", got)
 				}
-				l.wantFlags("after the boot", s, spent, toPXE)
-				wantOverride(t, r, "after the boot", "Disabled Pxe UEFI")
+				l.wantFlags("after the boot", s, spent, toNone)
+				wantOverride(t, r, "after the boot", "Disabled None UEFI")
 			})
 		}
 	})
 	t.Run("T-IPMI-025", func(t *testing.T) {
 		for _, c := range []struct {
 			set, takes            string
-			over                  byte
+			over, device          byte // the flags after the boot
 			redfish, after, named string
 		}{
-			{splitForIPMI, "Pxe", spent, "Once Hdd Legacy", "Once Hdd Legacy", "split, a boot takes IPMI's"},
-			{splitForRedfish, "Hdd", onceUEFI, "Once Hdd Legacy", "Disabled Hdd Legacy", "split, a boot takes Redfish's"},
+			{splitForIPMI, "Pxe", spent, toNone, "Once Hdd Legacy", "Once Hdd Legacy", "split, a boot takes IPMI's"},
+			{splitForRedfish, "Hdd", onceUEFI, toPXE, "Once Hdd Legacy", "Disabled None Legacy", "split, a boot takes Redfish's"},
 		} {
 			t.Run(c.named, func(t *testing.T) {
 				r := booting(t, c.set, "")
@@ -234,18 +234,18 @@ func TestIPMIBoot(t *testing.T) {
 				l.setsFlags("PXE over IPMI", s, onceUEFI, toPXE)
 				wantOverride(t, r, "set over IPMI", "Disabled None UEFI")
 				overrides(t, r, "Once", "Hdd", "Legacy")
-				both := func(what string, first byte, redfish string) {
+				both := func(what string, first, device byte, redfish string) {
 					t.Helper()
-					l.wantFlags(what, l.operates(), first, toPXE)
+					l.wantFlags(what, l.operates(), first, device)
 					wantOverride(t, r, what, redfish)
 				}
-				both("set over both", onceUEFI, c.redfish)
+				both("set over both", onceUEFI, toPXE, c.redfish)
 				l.chassis("reset", s, 0, chassisControl, hardReset)
 				advanced(t, r.n, "90s")
 				if got := consumed(t, r); got != c.takes {
 					t.Errorf("the boot took %q, want %s", got, c.takes)
 				}
-				both("after the boot", c.over, c.after)
+				both("after the boot", c.over, c.device, c.after)
 			})
 		}
 	})
@@ -493,41 +493,42 @@ func TestIPMIBootLostFirst(t *testing.T) {
 // rest reads as zeros.
 func TestIPMIBootMore(t *testing.T) {
 	t.Parallel()
+	asked, alone := [2]byte{0x80 | toPXE, 0x40}, [2]byte{toPXE}
 	for name, c := range map[string]struct {
 		set   string
 		ends  func(t *testing.T, r *replay, l *lan, s *ipmiclient.Session)
 		first byte
-		keeps bool
+		more  [2]byte // the device and the CMOS clear, and the verbosity
 	}{
-		"nothing": {"{}", func(*testing.T, *replay, *lan, *ipmiclient.Session) {}, onceUEFI, true},
+		"nothing": {"{}", func(*testing.T, *replay, *lan, *ipmiclient.Session) {}, onceUEFI, asked},
 		"the expiry": {"{}", func(t *testing.T, r *replay, _ *lan, _ *ipmiclient.Session) {
 			advanced(t, r.n, "1m")
-		}, spent, false},
+		}, spent, alone},
 		"flags that are not valid, which do not expire": {"{}", func(t *testing.T, r *replay, l *lan, s *ipmiclient.Session) {
 			l.chassis("no flags", s, 0, setBootOptions, flags, spent, 0x80|toPXE, 0x40, 0, 0)
 			advanced(t, r.n, "1m")
-		}, spent, true},
+		}, spent, asked},
 		"a write over Redfish": {"{}", func(t *testing.T, r *replay, _ *lan, _ *ipmiclient.Session) {
 			overrides(t, r, "Once", "Pxe", "UEFI")
-		}, onceUEFI, false},
+		}, onceUEFI, alone},
 		"a write over Redfish of a store of its own": {splitForIPMI, func(t *testing.T, r *replay, _ *lan,
 			_ *ipmiclient.Session) {
 			overrides(t, r, "Once", "Pxe", "UEFI")
-		}, onceUEFI, true},
+		}, onceUEFI, asked},
 		"a boot under way": {"{}", func(t *testing.T, r *replay, l *lan, s *ipmiclient.Session) {
 			l.chassis("reset", s, 0, chassisControl, hardReset)
 			advanced(t, r.n, "89s")
-		}, onceUEFI, true},
+		}, onceUEFI, asked},
 		"the boot that takes them": {"{}", func(t *testing.T, r *replay, l *lan, s *ipmiclient.Session) {
 			l.chassis("reset", s, 0, chassisControl, hardReset)
 			advanced(t, r.n, "90s")
-		}, spent, false},
+		}, spent, [2]byte{}},
 		"flags that ask for nothing else": {"{}", func(_ *testing.T, _ *replay, l *lan, s *ipmiclient.Session) {
 			l.setsFlags("again", s, onceUEFI, toPXE)
-		}, onceUEFI, false},
+		}, onceUEFI, alone},
 		"another parameter": {"{}", func(_ *testing.T, _ *replay, l *lan, s *ipmiclient.Session) {
 			l.chassis("begin", s, 0, setBootOptions, progress, 1)
-		}, onceUEFI, true},
+		}, onceUEFI, asked},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -536,11 +537,7 @@ func TestIPMIBootMore(t *testing.T) {
 			s := l.operates()
 			l.chassis("flags", s, 0, setBootOptions, flags, onceUEFI, 0xc3|toPXE, 0xdd, 0x0a, 0x1f)
 			c.ends(t, r, l, s)
-			more := [4]byte{toPXE}
-			if c.keeps {
-				more = [4]byte{0x80 | toPXE, 0x40}
-			}
-			l.wantOption("after "+name, l.operates(), flags, append([]byte{c.first}, more[:]...)...)
+			l.wantOption("after "+name, l.operates(), flags, c.first, c.more[0], c.more[1], 0, 0)
 		})
 	}
 }
@@ -757,7 +754,183 @@ func TestIPMIBootAside(t *testing.T) {
 			t.Errorf("Redfish shows %s %s, want %s", pointer, got, want)
 		}
 	}
-	l.wantFlags("IPMI's", l.operates(), spent, toPXE)
+	l.wantFlags("IPMI's", l.operates(), spent, toNone)
+}
+
+// A boot that takes a one-time override leaves the target None and no next boot, over either surface and whichever set it, and
+// whatever the capture shows. Any other override keeps its target.
+func TestIPMIBootTaken(t *testing.T) {
+	t.Parallel()
+	const listed = "[None, Pxe, Hdd, BiosSetup, UefiBootNext]"
+	shown := func(target, next, allowed string) machines.Change {
+		return machines.Replace("machines/boot.yaml", "BootSourceOverrideTarget: None\n        BootSourceOverrideTarget@"+
+			"Redfish.AllowableValues: "+listed+"\n        BootOptions: {\"@odata.id\": /redfish/v1/Systems/1/BootOptions}\n"+
+			"        BootNext: null", "BootSourceOverrideTarget: "+target+"\n        BootSourceOverrideTarget@"+
+			"Redfish.AllowableValues: "+allowed+"\n        BootOptions: {\"@odata.id\": /redfish/v1/Systems/1/BootOptions}\n"+
+			"        BootNext: "+next)
+	}
+	start := func(t *testing.T, capture machines.Change) (*replay, *lan, func(what, override, next string, first, device byte)) {
+		r := booting(t, "{}", "", capture)
+		l := lanOf(t, r)
+		return r, l, func(what, override, next string, first, device byte) {
+			t.Helper()
+			wantOverride(t, r, what, override)
+			l.wantFlags(what, l.operates(), first, device)
+			if got := servedLiteral(t, r, theSystem, "/Boot/BootNext"); got != next {
+				t.Errorf("%s: BootNext is %s, want %s", what, got, next)
+			}
+		}
+	}
+	boots := func(t *testing.T, r *replay) {
+		t.Helper()
+		powered(t, r, "ForceRestart")
+		advanced(t, r.n, "2m")
+	}
+	nextOnce := func(t *testing.T, r *replay, enabled string) {
+		t.Helper()
+		if got := r.fetch(t, "PATCH", theSystem, `{"Boot":{"BootSourceOverrideEnabled":"`+enabled+
+			`","BootSourceOverrideTarget":"UefiBootNext","BootNext":"Boot000B"}}`); got.Status/100 != 2 {
+			t.Fatalf("PATCH = %d %s", got.Status, got.Body)
+		}
+	}
+	for name, allowed := range map[string]string{"a capture of a target and a next boot": listed,
+		"one that does not list None": "[Pxe, Hdd, UefiBootNext]"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, l, wants := start(t, shown("Hdd", "Boot000A", allowed))
+			wants("as captured", "Disabled Hdd UEFI", `"Boot000A"`, spent, toDisk)
+			l.setsFlags("PXE once", l.operates(), onceUEFI, toPXE)
+			boots(t, r)
+			wants("set over IPMI and taken", "Disabled None UEFI", "null", spent, toNone)
+			taken := snapshotOf(t, r.n)
+			nextOnce(t, r, "Once")
+			wants("set over Redfish", "Once UefiBootNext UEFI", `"Boot000B"`, onceUEFI, toNone)
+			boots(t, r)
+			wants("set over Redfish and taken", "Disabled None UEFI", "null", spent, toNone)
+			overrides(t, r, "Disabled", "Pxe", "Legacy")
+			boots(t, r)
+			wants("disabled by a client", "Disabled Pxe Legacy", "null", 0, toPXE)
+			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", taken)
+			wants("restored as it was taken", "Disabled None UEFI", "null", spent, toNone)
+			if got := r.fetch(t, "PATCH", theSystem, `{"Boot":{"BootSourceOverrideEnabled":"Once"}}`); got.Status/100 != 2 {
+				t.Fatalf("PATCH = %d %s", got.Status, got.Body)
+			}
+			wants("enabled alone", "Once None UEFI", "null", onceUEFI, toNone)
+		})
+	}
+	t.Run("one that stands is not taken", func(t *testing.T) {
+		t.Parallel()
+		r, _, wants := start(t, shown("Hdd", "null", listed))
+		nextOnce(t, r, "Continuous")
+		boots(t, r)
+		wants("after a boot", "Continuous UefiBootNext UEFI", `"Boot000B"`, 0xe0, toNone)
+		r.n.current().FactoryDefault()
+		booted(t, r.n)
+		wants("at the factory defaults, a boot having taken one", "Disabled None UEFI", "null", spent, toNone)
+	})
+	t.Run("a capture that names no next boot in its own way", func(t *testing.T) {
+		t.Parallel()
+		r, l, wants := start(t, shown("Hdd", `""`, listed))
+		l.setsFlags("PXE once", l.operates(), onceUEFI, toPXE)
+		boots(t, r)
+		wants("taken", "Disabled None UEFI", `""`, spent, toNone)
+	})
+	t.Run("a factory default before any boot", func(t *testing.T) {
+		t.Parallel()
+		r, _, wants := start(t, shown("Hdd", "Boot000A", listed))
+		defaults := func() {
+			t.Helper()
+			r.n.current().FactoryDefault()
+			booted(t, r.n)
+		}
+		defaults()
+		wants("no override having been set", "Disabled Hdd UEFI", `"Boot000A"`, spent, toDisk)
+		overrides(t, r, "Once", "Pxe", "Legacy")
+		defaults()
+		wants("one having been set", "Disabled None Legacy", "null", 0, toNone)
+		if got := r.fetch(t, "PATCH", theSystem, `{"Boot":{"BootSourceOverrideEnabled":"Once"}}`); got.Status/100 != 2 {
+			t.Fatalf("PATCH = %d %s", got.Status, got.Body)
+		}
+		wants("enabled alone", "Once None Legacy", "null", 0x80, toNone)
+	})
+	t.Run("a next boot taken away before any boot", func(t *testing.T) {
+		t.Parallel()
+		r, _, wants := start(t, shown("Hdd", "Boot000A", listed))
+		if got := r.fetch(t, "PATCH", theSystem, `{"Boot":{"BootNext":null}}`); got.Status/100 != 2 {
+			t.Fatalf("PATCH = %d %s", got.Status, got.Body)
+		}
+		wants("written null", "Disabled Hdd UEFI", "null", spent, toDisk)
+	})
+	t.Run("the store that no boot takes", func(t *testing.T) {
+		t.Parallel()
+		r := booting(t, splitForIPMI, "", shown("Hdd", "Boot000A", listed))
+		l := lanOf(t, r)
+		wants := func(what, override, next string) {
+			t.Helper()
+			wantOverride(t, r, what, override)
+			if got := servedLiteral(t, r, theSystem, "/Boot/BootNext"); got != next {
+				t.Errorf("%s: BootNext is %s, want %s", what, got, next)
+			}
+		}
+		l.setsFlags("PXE once", l.operates(), onceUEFI, toPXE)
+		boots(t, r)
+		l.wantFlags("IPMI's, taken", l.operates(), spent, toNone)
+		wants("Redfish's, never written", "Disabled Hdd UEFI", `"Boot000A"`)
+		overrides(t, r, "Once", "Pxe", "Legacy")
+		wants("Redfish's, written", "Once Pxe Legacy", "null")
+		r.n.current().FactoryDefault()
+		booted(t, r.n)
+		wants("Redfish's, at the factory defaults", "Disabled Hdd UEFI", `"Boot000A"`)
+	})
+}
+
+// What a desync has the controller believe of an override goes as a boot takes the one that stands, but for an enablement that
+// it believes in.
+func TestIPMIBootTakenDesynced(t *testing.T) {
+	t.Parallel()
+	const set = "platforms/desync/controllers/bmc/L1.yaml"
+	for name, c := range map[string]struct {
+		reports, body, then, after string
+	}{
+		"another target":    {", reports: asked", `"BootSourceOverrideTarget":"Hdd"`, "Once Hdd UEFI", "Disabled None UEFI"},
+		"another next boot": {", reports: asked", `"BootNext":"Boot000A"`, "Once UefiBootNext UEFI", "Disabled None UEFI"},
+		"one that is disabled": {", reports: asked", `"BootSourceOverrideEnabled":"Disabled"`, "Disabled UefiBootNext UEFI",
+			"Disabled UefiBootNext UEFI"},
+		"a target that is not reported": {"", `"BootSourceOverrideTarget":"Hdd"`, "Once UefiBootNext UEFI",
+			"Disabled None UEFI"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := modelServed(t, levelRig(t, "desync", machines.Replace(set, "{effect: power-on, outcome: dropped}\n",
+				"{effect: power-on, outcome: dropped}\n      - {effect: boot-override, outcome: dropped"+c.reports+"}\n")))
+			patch := func(body string) {
+				t.Helper()
+				if got := r.fetch(t, "PATCH", theSystem, `{"Boot":{`+body+`}}`); got.Status/100 != 2 {
+					t.Fatalf("PATCH = %d %s", got.Status, got.Body)
+				}
+			}
+			patch(`"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"UefiBootNext",` +
+				`"BootSourceOverrideMode":"UEFI","BootNext":"Boot000B"`)
+			adminWant(t, r.n, 200, "POST", "/admin/v1/desync/arm", `{"controller":"bmc","effect":"boot-override"}`)
+			patch(c.body)
+			wantOverride(t, r, "as the desync loses the write", c.then)
+			powered(t, r, "ForceRestart")
+			advanced(t, r.n, "90s")
+			if got := consumed(t, r); got != "UefiBootNext" {
+				t.Errorf("the boot took %q", got)
+			}
+			after := func(what, want string) {
+				t.Helper()
+				wantOverride(t, r, what, want)
+				if got := servedLiteral(t, r, theSystem, "/Boot/BootNext"); got != "null" {
+					t.Errorf("%s BootNext is %s, want none", what, got)
+				}
+			}
+			after("after the boot", c.after)
+			patch(`"BootSourceOverrideEnabled":"Once"`)
+			after("enabled again", strings.Replace(c.after, "Disabled", "Once", 1))
+		})
+	}
 }
 
 // levelsBooting are two levels of one platform whose systems have an override, each with what its set says of IPMI.
@@ -777,7 +950,7 @@ func levelsBooting(t *testing.T, first, second string, more ...machines.Change) 
 }
 
 // Flags that are not valid persist no more than others do: each boot leaves them alone, and the device that they gave is the
-// one that valid flags of a device without a word then arm, as a boot that took flags leaves it too.
+// one that valid flags of a device without a word then arm. A boot that took flags leaves none for those to arm.
 func TestIPMIBootNotValid(t *testing.T) {
 	t.Parallel()
 	r := booting(t, "{}", "")
@@ -796,10 +969,11 @@ func TestIPMIBootNotValid(t *testing.T) {
 	}
 	restarted("")
 	const safeMode = 0x0c
-	l.setsFlags("a disk once", l.operates(), onceUEFI, toDisk)
-	restarted("Hdd")
 	l.setsFlags("a device without a word", l.operates(), onceUEFI, safeMode)
-	wantOverride(t, r, "after a boot", "Once Hdd UEFI")
+	wantOverride(t, r, "after a boot that left the flags alone", "Once Pxe UEFI")
+	restarted("Pxe")
+	l.setsFlags("a device without a word again", l.operates(), onceUEFI, safeMode)
+	wantOverride(t, r, "after a boot that took them", "Once None UEFI")
 }
 
 // A factory default takes the override away, whichever surface set it and whether or not IPMI's flags expire. The mode stays,
@@ -849,6 +1023,13 @@ func TestIPMIBootFactory(t *testing.T) {
 	r.n.current().FactoryDefault()
 	booted(t, r.n)
 	wantOverride(t, r, "at the factory defaults of a controller without IPMI", "Disabled None UEFI")
+
+	r = booting(t, "{}", "")
+	l := lanOf(t, r)
+	l.chassis("a CMOS clear alone", l.operates(), 0, setBootOptions, flags, spent, 0x80|toNone, 0, 0, 0)
+	r.n.current().FactoryDefault()
+	booted(t, r.n)
+	l.wantFlags("at the factory defaults, a CMOS clear having been asked for", l.operates(), spent, toNone)
 
 	r = booting(t, "{}", expiring)
 	lanOf(t, r).setsFlags("PXE once", lanOf(t, r).operates(), onceUEFI, toPXE)

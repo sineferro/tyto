@@ -192,8 +192,8 @@ func TestHostFaults(t *testing.T) {
 		if got := servedLiteral(t, r, m.System(), "/Boot/BootSourceOverrideEnabled"); got != `"Disabled"` {
 			t.Errorf("the boot under the fault leaves the override %s, want it shown spent", got)
 		}
-		if got := servedLiteral(t, r, m.System(), "/Boot/BootSourceOverrideTarget"); got != `"Pxe"` {
-			t.Errorf("the boot under the fault shows the target %s, want the one it consumed", got)
+		if got := servedLiteral(t, r, m.System(), "/Boot/BootSourceOverrideTarget"); got != `"None"` {
+			t.Errorf("the boot under the fault leaves the target %s, want None, as of any override spent", got)
 		}
 		if got := ignored(); got != "Pxe" {
 			t.Errorf("the boot under the fault records %q ignored, want Pxe: it booted the default device", got)

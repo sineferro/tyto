@@ -153,7 +153,11 @@ func capabilityNotes() map[string]string {
 			"until their boot ends. Only the BMC hands an AC cycle on: on a relayed controller's set it is refused.",
 		"BootOverride": "Where a list is not given it takes the values the DMTF schema defines for the property.\n\n" +
 			"Where the set serves IPMI the override is its [boot flags](../guides/operator.md#the-boot-flags) too, unless the\n" +
-			"set's `ipmi` [splits them](roost.md#ipmi-1).",
+			"set's `ipmi` [splits them](roost.md#ipmi-1). " +
+			"A boot takes a `Once` override as it completes. `BootSourceOverrideEnabled` is then `Disabled`, " +
+			"`BootSourceOverrideTarget` `None` whether or not the capture lists it as allowable, and `BootNext` null; the mode " +
+			"stays. A `Continuous` override stays as it is, and one that a client disabled keeps its target. " +
+			"The captured `BootNext` is null as soon as a client writes any of the override, unless that gives another.",
 		"StoredSettings": "It never keeps an annotation or the properties " + quote(unstored) + ", and no resource " +
 			"at or under " + quote(notSettings) + ". It names at least one resource or pointer.",
 	}

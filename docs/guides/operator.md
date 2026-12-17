@@ -613,9 +613,9 @@ writes with its code for `busy`, and what the set or the capture does not take w
 
 The override has no word for the other devices, as the disk in safe mode (3) and the media that the controller redirects (7, 8, 9
 and 11). A Set of one is answered with 00h and writes the rest of the flags, valid or not, the EFI bit included; the target
-stays as it was. That is a trap: a client that asks for a safe mode once arms the device that stood before, be it one that
-an earlier boot took already. A device that the override has a word for and does not take is refused with the code for `field`.
-A target that has no device, such as `UefiTarget`, reads as device 0, with the valid bit as the override has it.
+stays as it was. That is a trap: a client that asks for a safe mode once arms the device that stood before, which is none
+where a boot took the last flags. A device that the override has a word for and does not take is refused with the code for
+`field`. A target that has no device, such as `UefiTarget`, reads as device 0, with the valid bit as the override has it.
 
 The flags may ask for more, with which neither the controller nor the boot does anything. A CMOS clear and a verbosity read
 back as they were set, until the boot that takes the flags, their expiry, another Set or a PATCH of the override. The CMOS clear
@@ -639,9 +639,11 @@ else. Any other parameter has the code 80h, and so has each of these where the f
 all of them where the controller writes no boot override: the `IPMI boot store` row of the status says so.
 
 The flags stay as they are until a boot takes them or a client writes them, over a restart of the controller, a loss of AC, a
-crash and a snapshot, as a setting of the controller does. A boot takes those for the next boot alone, and they are then no
-longer valid. A factory default takes the whole override away, whichever surface set it: it is `Disabled`, and its target
-the captured one, or the one that the last boot took. The mode stays.
+crash and a snapshot, as a setting of the controller does. A boot takes those for the next boot alone, whichever surface set
+them: they are then no longer valid and of no device, the override is `Disabled`, and its target `None`. A factory default
+leaves an override that either surface set the same way, whether or not a boot ever took one. The mode stays each time. An
+override that nothing ever set stays as captured. Where the stores are split, a factory default empties the one that no boot
+takes, its mode too, and it shows what was captured.
 
 Any boot takes the flags, whoever asked for it, as the host's firmware would: a reset over Redfish and the power button do as a
 Chassis Control does. The IPMI specification has it otherwise: the controller would clear the valid bit at a reset or a power

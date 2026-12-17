@@ -16,7 +16,8 @@ steps:
         - {method: GET, path: "{system}", expect: {at: {/Boot/BootNext: "{next}"}}}
         - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceRestart}, expect: {outcome: ok}}
   - wait: {request: {method: GET, path: "{system}"},
-      expect: {at: {/Boot/BootNext: null, /Boot/BootSourceOverrideEnabled: Disabled}}, polls: 30, every: 2s}
+      expect: {at: {/Boot/BootNext: null, /Boot/BootSourceOverrideEnabled: Disabled, /Boot/BootSourceOverrideTarget: None}},
+      polls: 30, every: 2s}
   - session:
       login: admin
       requests:

@@ -73,7 +73,10 @@ not given.
 
 Where a list is not given it takes the values the DMTF schema defines for the property. Where the set serves IPMI the
 override is its [boot flags](../guides/operator.md#the-boot-flags) too, unless the set's `ipmi` [splits
-them](roost.md#ipmi-1).
+them](roost.md#ipmi-1). A boot takes a `Once` override as it completes. `BootSourceOverrideEnabled` is then `Disabled`,
+`BootSourceOverrideTarget` `None` whether or not the capture lists it as allowable, and `BootNext` null; the mode stays.
+A `Continuous` override stays as it is, and one that a client disabled keeps its target. The captured `BootNext` is null
+as soon as a client writes any of the override, unless that gives another.
 
 <!-- keys platform.BootOverride -->
 

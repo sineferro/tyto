@@ -47,16 +47,17 @@ const (
 var bootDevices = []struct {
 	selector uint8
 	target   string
-}{{0, "None"}, {1, "Pxe"}, {2, "Hdd"}, {4, "Diags"}, {5, "Cd"}, {6, "BiosSetup"}, {15, "Usb"}, {15, "Floppy"}}
+}{{0, overrideNone}, {1, "Pxe"}, {2, "Hdd"}, {4, "Diags"}, {5, "Cd"}, {6, "BiosSetup"}, {15, "Usb"}, {15, "Floppy"}}
 
-// The words of an override's enablement and mode. Flags that are not valid are Disabled, those that persist Continuous and
-// others Once; and those with the EFI bit are of UEFI.
+// The words of an override's enablement and mode, and that of no target. Flags that are not valid are Disabled, those that
+// persist Continuous and others Once; and those with the EFI bit are of UEFI.
 const (
 	overrideDisabled = "Disabled"
 	overrideOnce     = "Once"
 	overrideAlways   = "Continuous"
 	modeUEFI         = "UEFI"
 	modeLegacy       = "Legacy"
+	overrideNone     = "None"
 )
 
 // bootOptions is what the controller holds for IPMI of the boot options, guarded by Sim.wmu.
@@ -492,7 +493,7 @@ func (s *Sim) lapse(snap machine.Instant) {
 }
 
 // disarm takes away the override of each system that the controller writes one of, as its factory default does, whoever set
-// it. The mode stays, as a boot leaves it too. It holds the writer turn.
+// it. It leaves what a boot that takes one does: no target, and the mode as it was. It holds the writer turn.
 func (s *Sim) disarm() {
 	if s.w == nil || s.w.Behaviour == nil {
 		return
@@ -502,13 +503,14 @@ func (s *Sim) disarm() {
 			computer, snap := s.w.Systems[system], s.m.View()
 			if _, stands := snap.Value(machine.Region(computer, machine.BootEnabled)); stands {
 				mode, _ := snap.Value(machine.Region(computer, machine.BootMode))
-				s.actOn(machine.Boot{Computer: computer, Mode: mode.Text, Lapses: true})
+				s.actOn(machine.Boot{Computer: computer, Target: overrideNone, Mode: mode.Text, Disabled: true, Lapses: true})
 			}
 		}
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	s.options.stop()
+	s.options.more = nil // as flags that asked for more may have had the very words that are left
 }
 
 // LosePower ends the flags that IPMI set, whatever boot has begun, as the controller is about to lose its power, which takes
