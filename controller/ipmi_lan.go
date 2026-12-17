@@ -48,7 +48,8 @@ var (
 // lanParameters is what the controller holds for IPMI of the LAN configuration. Sim.wmu guards what is below locks.
 type lanParameters struct {
 	list  []LANParameter
-	locks bool // a failed login over IPMI counts toward the lockout of its account
+	locks bool // logins over IPMI count for the lockout of their accounts
+	tells bool // the threshold of bad passwords is one of the parameters
 	// setting is whether parameters are being set, until the computer's resets are no longer as given.
 	setting bool
 	resets  string
@@ -194,20 +195,31 @@ func unitOf(body []byte, pointer string) Property {
 func (s *Sim) LANPlaced() []LANParameter { return slices.Clone(s.params.list) }
 
 // LANParameters are the parameters of the LAN configuration, as the controller has them now. A place whose value is none that its
-// parameter may have, or that is gone, reads as zeros.
+// parameter may have, or that is gone, reads as zeros, but that the mask of no address is one of every bit unless it is stated.
 func (i IPMITable) LANParameters() ipmi.LANParameters {
 	s, snap := i.s, i.s.m.View()
 	s.wmu.Lock()
 	setting := s.params.goesOn(s.chassis.resets(snap))
 	s.wmu.Unlock()
-	out := ipmi.LANParameters{ipmi.LANProgress: {Data: []byte{0}, Settable: true},
-		ipmi.LANBadPasswords: {Data: s.badPasswords()}}
+	out := s.lanNow(snap)
+	out[ipmi.LANProgress] = ipmi.LANParameter{Data: []byte{ipmi.LANComplete}, Settable: true}
 	if setting {
-		out[ipmi.LANProgress].Data[0] = 1
+		out[ipmi.LANProgress].Data[0] = ipmi.LANSetting
 	}
+	if s.params.tells {
+		out[ipmi.LANBadPasswords] = ipmi.LANParameter{Data: s.badPasswords()}
+	}
+	return out
+}
+
+// lanNow is the parameters that a set may state, as of snap.
+func (s *Sim) lanNow(snap machine.Instant) ipmi.LANParameters {
+	out := ipmi.LANParameters{}
+	none, fixed := make([]byte, 4), false
 	shown := map[string][]byte{}
 	for _, p := range s.params.list {
 		data := p.Data
+		fixed = fixed || p.Number == ipmi.LANMask && p.Stated && len(p.At) == 0
 		if len(p.At) > 0 {
 			path := p.At[0].Path
 			if _, ok := shown[path]; !ok {
@@ -221,6 +233,10 @@ func (i IPMITable) LANParameters() ipmi.LANParameters {
 			}
 		}
 		out[p.Number] = ipmi.LANParameter{Data: data, Settable: p.Settable}
+	}
+	if mask := out[ipmi.LANMask]; !fixed && bytes.Equal(mask.Data, none) && bytes.Equal(out[ipmi.LANAddress].Data, none) {
+		mask.Data = bytes.Repeat([]byte{0xff}, 4)
+		out[ipmi.LANMask] = mask
 	}
 	return out
 }
@@ -245,7 +261,9 @@ func (s *Sim) badPasswords() []byte {
 }
 
 // SetLANParameter sets a parameter that is settable. One at a place is a write of it, which passes what a PATCH does and is
-// refused with ipmi.ErrField where Redfish would refuse the value.
+// refused with ipmi.ErrField where a Set or Redfish does not take the value, and with ipmi.ErrGone where nothing is there that
+// would hold it. Data of another size is refused with ipmi.ErrLength. While DHCP gives the address, ipmi.ErrState refuses it,
+// its mask and its gateway, whatever the data.
 func (i IPMITable) SetLANParameter(number uint8, data []byte) error {
 	return i.write(func() error {
 		s := i.s
@@ -260,26 +278,46 @@ func (i IPMITable) SetLANParameter(number uint8, data []byte) error {
 		if n < 0 {
 			return ipmi.ErrState
 		}
+		p := s.params.list[n]
+		if slices.Contains([]uint8{ipmi.LANAddress, ipmi.LANMask, ipmi.LANGateway}, number) &&
+			bytes.Equal(s.lanNow(snap)[ipmi.LANSource].Data, []byte{ipmi.LANSourceDHCP}) {
+			return ipmi.ErrState
+		}
+		if len(data) != len(p.Data) {
+			return ipmi.ErrLength
+		}
 		values, ok := ipmi.WriteLAN(number, data)
 		if !ok {
 			return ipmi.ErrField
 		}
-		return s.setAt(s.params.list[n].At, values, snap)
+		return s.setAt(p.At, values, snap)
 	})
 }
 
-// setProgress begins or ends the setting of parameters. There is no commit, since each parameter is in force as it is set.
+// setProgress begins or ends the setting of parameters. A commit, which is taken while they are being set, does nothing, since
+// each parameter is in force as it is set.
 func (s *Sim) setProgress(data []byte, resets string) error {
-	const complete, begun = 0, 1
-	if len(data) != 1 || data[0] != complete && data[0] != begun {
-		return ipmi.ErrField
+	if len(data) != 1 {
+		return ipmi.ErrLength
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	if data[0] == begun && s.params.goesOn(resets) {
-		return ipmi.ErrInProgress
+	goesOn := s.params.goesOn(resets)
+	switch data[0] {
+	case ipmi.LANComplete:
+		s.params.setting = false
+	case ipmi.LANSetting:
+		if goesOn {
+			return ipmi.ErrInProgress
+		}
+		s.params.setting, s.params.resets = true, resets
+	case ipmi.LANCommitted:
+		if !goesOn {
+			return ipmi.ErrField
+		}
+	default:
+		return ipmi.ErrField
 	}
-	s.params.setting, s.params.resets = data[0] == begun, resets
 	return nil
 }
 
@@ -292,7 +330,7 @@ func (s *Sim) setAt(at []Place, values []json.RawMessage, snap machine.Instant) 
 		// A PATCH has since taken away the object that would hold it, or gave that object whole, which hides a write within it.
 		return !lands(body, pl.Pointer) || len(unitOf(body, pl.Pointer).Value) == 0
 	}) {
-		return ipmi.ErrState
+		return ipmi.ErrGone
 	}
 	set := make([]Kept, len(at))
 	for i, pl := range at {

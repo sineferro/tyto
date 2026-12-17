@@ -189,6 +189,8 @@ func ipmiNode(t *testing.T) (ipmi, admin string) {
 	testkit.Must(t, os.WriteFile(accounts, []byte(line), 0o600))
 	const bmc = "platforms/boot/controllers/bmc/L1.yaml"
 	ms, err := machines.Of(machines.Crafted(t,
+		machines.Replace("families/plain.yaml", "\ndefaults:\n", "\ndefaults:\n"+
+			"  ipmi: {lockout: {value: true, from: manual}, badPasswords: {value: true, from: manual}}\n"),
 		machines.Replace(bmc, "stated:\n", ipmiLog+ipmiRecords+ipmiLAN+"stated:\n"),
 		machines.Replace(bmc, "  password-keeps-sessions: {}\n", "  password-keeps-sessions: {}\n"+
 			"  stored-settings: {pointers: [{pointer: /HostName, kind: string}]}\n"),

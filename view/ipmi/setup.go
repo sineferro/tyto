@@ -86,13 +86,14 @@ func (c *call) choose(m ipmi.OpenRequest) (offered, ipmi.Privilege, bool) {
 	var best offered
 	var top ipmi.Privilege
 	for _, o := range c.e.cfg.suites {
-		if !proposes(m, o.Suite) || o.limit < m.Privilege {
+		limit := c.e.cfg.held(o)
+		if !proposes(m, o.Suite) || limit < m.Privilege {
 			continue
 		}
 		if m.Privilege != 0 {
 			return o, min(m.Privilege, c.access.Limit), true
 		}
-		if reach := min(o.limit, c.access.Limit); reach > top {
+		if reach := min(limit, c.access.Limit); reach > top {
 			best, top = o, reach
 		}
 	}
@@ -139,7 +140,7 @@ func (c *call) answerOpen(payload []byte) []byte {
 		return refuse(e.cfg.status.NoResources)
 	}
 	s := &setup{from: c.from, created: c.now, console: m.ConsoleID, system: e.newID(), suite: suite.Suite,
-		reach: min(suite.limit, c.access.Limit)}
+		reach: min(e.cfg.held(suite), c.access.Limit)}
 	e.begin(s)
 	return s.open.keep(c.datagram, message(ipmi.PayloadOpenResponse, ipmi.OpenResponse{Tag: m.Tag, Privilege: level,
 		ConsoleID: s.console, SystemID: s.system, Authentication: suite.Authentication, Integrity: suite.Integrity,

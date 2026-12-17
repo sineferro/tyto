@@ -183,7 +183,9 @@ func (l *lan) enrols(s *ipmiclient.Session, id uint8, a controller.Account) {
 func usersSplit(t *testing.T) {
 	t.Parallel()
 	log := &guardedBuffer{}
-	cfg := levelRig(t, "levels", append(levelsServing("L1", "L2"), splitUsers("levels"))...)
+	cfg := levelRig(t, "levels", append(levelsServing("L1", "L2"),
+		machines.Replace("families/levels.yaml", "\ndefaults:\n", "\ndefaults:\n"+
+			"  ipmi: {users: {value: split, from: manual}, lockout: {value: true, from: manual}}\n"))...)
 	cfg.Log = log
 	cfg.Accounts = append(cfg.Accounts, ipmiOperator)
 	r := modelServed(t, cfg)

@@ -449,6 +449,7 @@ the status lists the keys as it lists a profile's other values, the defaults as 
 defaults:
   ipmi:
     cipherSuites: {value: [{id: 17}, {id: 3, limit: operator}], from: manual}
+    suiteLimits: {value: true, from: manual}
     sessions:
       cap: {value: 4, from: manual}
     roles:
@@ -474,7 +475,7 @@ named. Each default is written below as the status lists it.
 | Key | Holds |
 |---|---|
 | `authentication` | what the controller reports of how its users may log in; by default `no IPMI 1.5 type; login other-names` |
-| `cipherSuites` | the cipher suites offered, in order; by default `3, 17`, each at every level |
+| `cipherSuites` | the cipher suites offered, in order, each with the highest level that it is said to be for; by default `3, 17`, neither with one |
 | `sessions` | the bounds on its sessions |
 | `statuses` | the status code that refuses the setup of a session, by what is wrong |
 | `codes` | the completion code that refuses a command, by what is wrong |
@@ -482,7 +483,9 @@ named. Each default is written below as the status lists it.
 | `users` | whose the users of IPMI are: `joined`, the accounts of Redfish, or `split`, a table of their own. See [below](#a-user-table-of-its-own); by default `joined` |
 | `roles` | by Redfish role, the highest level its accounts may have, where `split` those of the accounts file alone, or `none`; a role not named has no access. Where none has any, the status lists `no role has access`. A name is printable ASCII of 1 to 64 bytes |
 | `hideUsers` | true: a login that names no user, or one that may not log in, is answered as one with a wrong password. Offering suite 0, which asks for no password, defeats it; by default `false` |
-| `lockout` | whether a failed IPMI login counts toward the lockout of its account, which it shares with Redfish unless the users are `split`; by default `true`. A right one clears the count either way |
+| `lockout` | whether an IPMI login counts for the lockout of its account, which it shares with Redfish unless the users are `split`: a failed one toward it, and a right one clears the count; by default `false`, where none moves the count. An account that is locked has no IPMI login either way |
+| `suiteLimits` | whether a login is held to the `limit` of its suite; by default `false`: the LAN configuration tells the limits, and no login heeds them. `roost check` reports a family that states a limit and leaves this out |
+| `badPasswords` | whether the LAN configuration has its parameter 26, the threshold of bad passwords, which tells the lockout where `lockout` is true and zeros elsewhere; by default `false`, the code 80h |
 | `device` | what Get Device ID says the controller is; by default `id 0, revision 0, manufacturer 0, product 0, supports what is served` |
 | `invalidSensor` | how a sensor without a valid reading answers Get Sensor Reading, as one of a part that is absent or has no power; by default `raw 0x00, reading unavailable, scanned` |
 | `fruRead` | the most bytes of a FRU inventory device that one Read FRU Data gives, 1 to 246; by default `246`, as much as fits an answer. Under 8 it breaks a common client, which reads the 8 bytes of a device's header at once and takes what it gets for all of them |
@@ -490,7 +493,7 @@ named. Each default is written below as the status lists it.
 | `selReadsWhole` | true: Get SEL Entry gives whole records alone, and an offset other than 0 or a count other than `FFh` has the code `CAh`; by default `false` |
 | `solNotices` | true: serial over LAN tells its console when the host goes off or on and when another session ends it, and refuses what is typed while the host is off; by default `false`, which tells nothing, and acknowledges and loses what is typed to a host that is off. See [the operator guide](../guides/operator.md#use-the-console-over-ipmi) |
 | `version` | the pattern that finds the major and the minor of the firmware revision in the controller's version, by its groups `major` and `minor`. See [below](#the-firmware-revision-over-ipmi); by default `(?P<major>[0-9]+)\.(?P<minor>[0-9]+)` |
-| `bootFlagsExpire` | whether the controller clears the valid bit of boot flags where no boot begins within 60 seconds; by default `true`. See [the operator guide](../guides/operator.md#the-boot-flags) |
+| `bootFlagsExpire` | whether the controller clears the valid bit of boot flags where no boot begins within 60 seconds, after a restart of the controller and after a loss of AC, as the IPMI specification has it, and lets parameter 3 of the boot options keep it; by default `false`: the flags stay until a boot takes them, and parameter 3 only reads back. See [the operator guide](../guides/operator.md#the-boot-flags) |
 | `unservedBootOptions` | the parameters of the system boot options, of 0, 3, 4 and 5, that the controller does not support and answers with 80h. Left out, it has them all |
 | `warmReset` | what Warm Reset does: `controller-reset`, what Cold Reset does. Left out, the command is not served |
 | `oem` | the rows of the OEM and group-extension commands, 1 to 128, of which tyto has none of its own. See [below](#oem-commands). Left out, each such command is answered with the code for `unserved` |
@@ -564,7 +567,7 @@ The value is reported whole: what it leaves out is reported as not there. It cha
 | Key | Holds |
 |---|---|
 | `id` | its id: 0, 1, 2, 3, 6, 7, 8, 15, 16 or 17, the suites tyto serves. Any other is refused. 0, 1, 6 and 15 have no integrity, so whoever knows a session's id can send in it |
-| `limit` | the highest level it may be used at; every level where left out |
+| `limit` | the highest level it is said to be for, to which a login is held where `suiteLimits` is true. Left out, it is told as `administrator` and holds no login |
 
 <!-- keys profile.IPMISessions -->
 
@@ -580,7 +583,7 @@ The defaults are the IPMI specification's.
 
 | Key | Holds |
 |---|---|
-| `noSuite` | no offered suite is proposed, or none at the level asked for; by default `0x11` |
+| `noSuite` | no offered suite is proposed, or, where `suiteLimits` is true, none at the level asked for; by default `0x11` |
 | `noResources` | every session is taken; by default `0x01` |
 | `noSuchLevel` | an Open Session Request for a level there is not; by default `0x09` |
 | `unknownUser` | a name of no user; by default `0x0d` |
@@ -598,7 +601,7 @@ The defaults are the IPMI specification's.
 | `length` | a request of the wrong length; by default `0xc7` |
 | `field` | a request with an invalid field; by default `0xcc` |
 | `busy` | a write of the channel's access, a chassis control, an identify or a reset of the controller while an update locks such writes, which a write of an account does not wait for; by default `0xc0` |
-| `state` | a write that the present state refuses: in lockdown one of an account or of the channel and a reset of the controller, a chassis control that the machine refuses, a power cycle of a system that is off, or a write that the account cannot take, as another role for one that the node was started with; by default `0xd5` |
+| `state` | a write that the present state refuses: in lockdown one of an account or of the channel and a reset of the controller, a chassis control that the machine refuses, a power cycle of a system that is off, a Set of the LAN address, its mask or its gateway while DHCP gives the address, or a write that the account cannot take, as another role for one that the node was started with; by default `0xd5` |
 | `range` | a user id of 0, or past the last; by default `0xc9` |
 | `absent` | a password, or access, for a user id that has no user; by default `0xcb` |
 | `samePassword` | a password set that the user has already; by default `0x00`, which says that it was set |
@@ -1353,7 +1356,7 @@ alone. An `IndicatorLED` that no stated row binds may be the place.
 
 Each is a place or a constant, stated as the next table has it. One left out has the default here and is not settable. The
 interface of a default is the first `EthernetInterface` that the controller's manager lists. Where the capture holds no value
-at a default place, the parameter is zeros.
+at a default place, the parameter is zeros; but such a mask is 255.255.255.255 where there is no address either.
 
 | Key | Holds |
 |---|---|
@@ -1375,7 +1378,8 @@ at a default place, the parameter is zeros.
 <!-- keys platform.IPMILANParameter -->
 
 Each has `at` or `value`, and no place is that of two. The value at a place is what `value` would state: a text, or a number for
-the ARP keys and the VLAN's. A null or an empty text there reads as zeros.
+the ARP keys and the VLAN's. A null or an empty text there reads as zeros, but for the mask
+of no address. A mask that `value` states always reads as that.
 
 The capture must hold a value there that the parameter may have, or a null. A settable one needs a place whose value a PATCH
 may write: on a resource that allows it, kept by `stored-settings`, which names the two places of a VLAN as `pointers`, and

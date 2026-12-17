@@ -190,8 +190,10 @@ type Sessions struct {
 	// OEM are the OEM and group-extension commands of IPMI, whose fields read a version as Revision does.
 	OEM      []OEMCommand
 	Revision profile.Revision
-	// Locks says that a failed login over IPMI counts toward the lockout of its account.
+	// Locks has a login over IPMI count for the lockout of its account: a failed one toward it, and a right one clears the count.
 	Locks bool
+	// BadPasswords has the LAN configuration tell the policy of that lockout.
+	BadPasswords bool
 	// SEL is the system event log of IPMI, zero for none.
 	SEL SEL
 }
@@ -417,7 +419,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 			return nil, err
 		}
 		s.devices = set.sessions.Devices
-		s.params.locks = set.sessions.Locks
+		s.params.locks, s.params.tells = set.sessions.Locks, set.sessions.BadPasswords
 		if err := s.newLANParameters(set.sessions.LANParameters); err != nil {
 			return nil, err
 		}

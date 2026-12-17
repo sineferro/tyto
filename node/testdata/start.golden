@@ -154,11 +154,13 @@ run-validity: {
   {"controller":"bmc","name":"IPMI level of role Operator","value":"administrator","from":"manual"}
   {"controller":"bmc","name":"IPMI level of role ReadOnly","value":"none","from":"manual"}
   {"controller":"bmc","name":"IPMI unknown users hidden","value":"true","from":"manual"}
-  {"controller":"bmc","name":"IPMI failed logins count to lockout","value":"false","from":"manual"}
+  {"controller":"bmc","name":"IPMI failed logins count to lockout","value":"true","from":"manual"}
+  {"controller":"bmc","name":"IPMI logins held to suite limits","value":"true","from":"manual"}
+  {"controller":"bmc","name":"IPMI bad password threshold served","value":"true","from":"manual"}
   {"controller":"bmc","name":"IPMI device","value":"id 33, revision 3, manufacturer 658188, product 3342, supports sensors sdrs sel fru chassis, auxiliary 01 02 03 04","from":"manual"}
   {"controller":"bmc","name":"IPMI version form","value":"v(?P\u003cmajor\u003e[0-9]+)-(?P\u003cminor\u003e[0-9]+)","from":"manual"}
   {"controller":"bmc","name":"IPMI warm reset","value":"controller-reset","from":"manual"}
-  {"controller":"bmc","name":"IPMI boot flags expire","value":"true","from":"provisional"}
+  {"controller":"bmc","name":"IPMI boot flags expire","value":"true","from":"manual"}
   {"controller":"bmc","name":"IPMI invalid sensor","value":"raw 0x7f, reading unavailable, not scanned","from":"manual"}
   {"controller":"bmc","name":"IPMI event log adds dropped","value":"false","from":"provisional"}
   {"controller":"bmc","name":"IPMI event log read whole","value":"false","from":"provisional"}
@@ -296,10 +298,12 @@ run-validity: {
   {"controller":"bmc","name":"IPMI level of role Operator","value":"operator","from":"provisional"}
   {"controller":"bmc","name":"IPMI level of role ReadOnly","value":"user","from":"provisional"}
   {"controller":"bmc","name":"IPMI unknown users hidden","value":"false","from":"provisional"}
-  {"controller":"bmc","name":"IPMI failed logins count to lockout","value":"true","from":"provisional"}
+  {"controller":"bmc","name":"IPMI failed logins count to lockout","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI logins held to suite limits","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI bad password threshold served","value":"false","from":"provisional"}
   {"controller":"bmc","name":"IPMI device","value":"id 0, revision 0, manufacturer 0, product 0, supports sensors chassis","from":"provisional"}
   {"controller":"bmc","name":"IPMI version form","value":"(?P\u003cmajor\u003e[0-9]+)\\.(?P\u003cminor\u003e[0-9]+)","from":"provisional"}
-  {"controller":"bmc","name":"IPMI boot flags expire","value":"true","from":"provisional"}
+  {"controller":"bmc","name":"IPMI boot flags expire","value":"false","from":"provisional"}
   {"controller":"bmc","name":"IPMI invalid sensor","value":"raw 0x00, reading unavailable, scanned","from":"provisional"}
   {"controller":"bmc","name":"IPMI event log adds dropped","value":"false","from":"provisional"}
   {"controller":"bmc","name":"IPMI event log read whole","value":"false","from":"provisional"}
@@ -1699,10 +1703,12 @@ run-validity: {
   {"controller":"bmc","name":"IPMI level of role Operator","value":"operator","from":"provisional"}
   {"controller":"bmc","name":"IPMI level of role ReadOnly","value":"user","from":"provisional"}
   {"controller":"bmc","name":"IPMI unknown users hidden","value":"false","from":"provisional"}
-  {"controller":"bmc","name":"IPMI failed logins count to lockout","value":"true","from":"provisional"}
+  {"controller":"bmc","name":"IPMI failed logins count to lockout","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI logins held to suite limits","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI bad password threshold served","value":"false","from":"provisional"}
   {"controller":"bmc","name":"IPMI device","value":"id 0, revision 0, manufacturer 0, product 0, supports sensors sel chassis","from":"provisional"}
   {"controller":"bmc","name":"IPMI version form","value":"(?P\u003cmajor\u003e[0-9]+)\\.(?P\u003cminor\u003e[0-9]+)","from":"provisional"}
-  {"controller":"bmc","name":"IPMI boot flags expire","value":"true","from":"provisional"}
+  {"controller":"bmc","name":"IPMI boot flags expire","value":"false","from":"provisional"}
   {"controller":"bmc","name":"IPMI invalid sensor","value":"raw 0x00, reading unavailable, scanned","from":"provisional"}
   {"controller":"bmc","name":"IPMI event log adds dropped","value":"false","from":"provisional"}
   {"controller":"bmc","name":"IPMI event log read whole","value":"false","from":"provisional"}
@@ -1824,10 +1830,12 @@ run-validity: {
   {"controller":"bmc","name":"IPMI level of role Operator","value":"operator","from":"provisional"}
   {"controller":"bmc","name":"IPMI level of role ReadOnly","value":"user","from":"provisional"}
   {"controller":"bmc","name":"IPMI unknown users hidden","value":"false","from":"provisional"}
-  {"controller":"bmc","name":"IPMI failed logins count to lockout","value":"true","from":"provisional"}
+  {"controller":"bmc","name":"IPMI failed logins count to lockout","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI logins held to suite limits","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI bad password threshold served","value":"false","from":"provisional"}
   {"controller":"bmc","name":"IPMI device","value":"id 0, revision 0, manufacturer 0, product 0, supports sensors chassis","from":"provisional"}
   {"controller":"bmc","name":"IPMI version form","value":"(?P\u003cmajor\u003e[0-9]+)\\.(?P\u003cminor\u003e[0-9]+)","from":"provisional"}
-  {"controller":"bmc","name":"IPMI boot flags expire","value":"true","from":"provisional"}
+  {"controller":"bmc","name":"IPMI boot flags expire","value":"false","from":"provisional"}
   {"controller":"bmc","name":"IPMI invalid sensor","value":"raw 0x00, reading unavailable, scanned","from":"provisional"}
   {"controller":"bmc","name":"IPMI event log adds dropped","value":"false","from":"provisional"}
   {"controller":"bmc","name":"IPMI event log read whole","value":"false","from":"provisional"}

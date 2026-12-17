@@ -65,10 +65,10 @@ func (s *Sim) IPMIUser(name string) (IPMIUser, bool) {
 		was:  &account{id: a.id, name: a.name, password: secret{d: a.password.d}, changes: a.changes}}, true
 }
 
-// IPMILogin has a login over IPMI, whose password was right or not, count for the lockout as one over Redfish does, and
-// says whether it is let in. It is judged as the account is now, so that a right login neither opens a lock made since u
-// was asked for nor gets past it. The login of an account that is gone, or whose password was set to another since, is
-// refused and counts for nothing.
+// IPMILogin has a login over IPMI, whose password was right or not, count for the lockout as one over Redfish does, where
+// Sessions.Locks has it count at all, and says whether it is let in. It is judged as the account is now, so that a right
+// login neither opens a lock made since u was asked for nor gets past it. The login of an account that is gone, or whose
+// password was set to another since, is refused and counts for nothing.
 func (s *Sim) IPMILogin(u IPMIUser, right bool) bool {
 	if u.was == nil || s.t == nil {
 		return false
@@ -76,6 +76,9 @@ func (s *Sim) IPMILogin(u IPMIUser, right bool) bool {
 	s.users.mu.Lock()
 	defer s.users.mu.Unlock()
 	a := s.users.unchanged(u.was)
+	if a != nil && !s.params.locks {
+		return right && !a.shut(s.users.now())
+	}
 	return a != nil && s.users.judge(a, right)
 }
 

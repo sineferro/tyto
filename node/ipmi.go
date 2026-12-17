@@ -100,7 +100,8 @@ func bootRow(b *platform.IPMIBoot, flags bool) operator.Sourced {
 }
 
 // ipmiConfig is what the engine of a controller's IPMI is told by its family's profile p and its set s, both of which
-// loaded. Three of the profile's values are none of the engine's: Users, Roles and Lockout are for the accounts it asks.
+// loaded. Users and Roles of the profile are for the accounts that the engine asks, and Lockout, BootFlagsExpire and
+// BadPasswords for the controller.
 func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 	st, co := p.Statuses, p.Codes
 	number, limit := s.Channel.InEffect()
@@ -109,8 +110,8 @@ func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 		Limit:     limit.Privilege(),
 		Sessions:  p.Sessions.Cap.V,
 		Timeout:   p.Sessions.Timeout.V,
-		HideUsers: p.HideUsers.V,
-		Device:    p.Device.V.Device(),
+		HideUsers: p.HideUsers.V, SuiteLimits: p.SuiteLimits.V,
+		Device: p.Device.V.Device(),
 		InvalidSensor: &ipmi.InvalidSensor{Code: p.InvalidSensor.V.Code, Raw: p.InvalidSensor.V.Raw,
 			Unavailable: p.InvalidSensor.V.Unavailable, Scanning: p.InvalidSensor.V.Scanning},
 		WarmReset: p.WarmReset.V == profile.ResetsController,
@@ -157,15 +158,7 @@ func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 
 // ipmiAccounts are the accounts of the BMC a node serves as the engine of its IPMI asks for them. It asks for the controller
 // each time, since a crash or a level move puts another in its place.
-type ipmiAccounts struct {
-	n       *Node
-	lockout bool // a failed login counts toward the account's lockout
-}
-
-// ipmiAccounts are the accounts of n, as its family's profile p has IPMI use them.
-func (n *Node) ipmiAccounts(p profile.IPMI) ipmiAccounts {
-	return ipmiAccounts{n: n, lockout: p.Lockout.V}
-}
+type ipmiAccounts struct{ n *Node }
 
 // User is the account of the name.
 func (a ipmiAccounts) User(name string) (ipmi.User, ipmi.Access) {
@@ -178,7 +171,7 @@ func (a ipmiAccounts) User(name string) (ipmi.User, ipmi.Access) {
 		return ipmi.User{}, ipmi.AccessDisabled
 	}
 	return ipmi.User{ID: u.ID, Key: u.Key, Limit: u.Limit, Login: func(right bool) bool {
-		return (right || a.lockout) && a.n.current().IPMILogin(u, right)
+		return a.n.current().IPMILogin(u, right)
 	}, Standing: func() proto.Privilege { return a.n.current().IPMIStanding(u) }}, ipmi.AccessGranted
 }
 

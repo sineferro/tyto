@@ -27,11 +27,12 @@ const ipmiWhole = "{authentication: {value: {authTypes: [none, md2, md5, passwor
 	"{netFn: 0x3e, command: 0x38, level: user}], from: manual}, " +
 	"users: {value: split, from: manual}, " +
 	"roles: {ReadOnly: {value: none, from: manual}, Operator: null, Auditor: {value: callback, from: manual}}, " +
-	"hideUsers: {value: true, from: manual}, lockout: {value: false, from: manual}, " +
+	"hideUsers: {value: true, from: manual}, lockout: {value: true, from: manual}, " +
+	"suiteLimits: {value: true, from: manual}, badPasswords: {value: true, from: manual}, " +
 	"device: {value: {id: 0x21, revision: 3, support: [sensors, sel, chassis], manufacturer: 0x0a0b0c, " +
 	"product: 0x1234, auxiliary: [1, 2, 3, 0xff]}, from: manual}, " +
 	"version: {value: '^v(?P<minor>[0-9]+)[.](?P<major>[0-9]+)$', from: manual}, " +
-	"warmReset: {value: controller-reset, from: manual}, bootFlagsExpire: {value: false, from: manual}, " +
+	"warmReset: {value: controller-reset, from: manual}, bootFlagsExpire: {value: true, from: manual}, " +
 	"unservedBootOptions: {value: [0, 4], from: manual}, " +
 	"invalidSensor: {value: {unavailable: true, raw: 0x7f}, from: manual}}"
 
@@ -222,7 +223,7 @@ func TestIPMIRead(t *testing.T) {
 	if len(levels) != 3 || *levels[1].NetFn != 6 || *levels[1].Command != 0x3d || levels[1].Level != profile.OEM {
 		t.Errorf("command levels %+v", levels)
 	}
-	if !i.HideUsers.V || i.Lockout.V || i.Lockout.From != profile.Manual {
+	if !i.HideUsers.V || !i.Lockout.V || i.Lockout.From != profile.Manual {
 		t.Errorf("hidden users %+v, lockout %+v", i.HideUsers, i.Lockout)
 	}
 	if i.Users.V != profile.Split || i.Users.From != profile.Manual {
@@ -281,8 +282,14 @@ func TestIPMIBaseline(t *testing.T) {
 	if v := i.InvalidSensor.V; v != (profile.IPMIInvalidSensor{Unavailable: true, Scanning: true}) {
 		t.Errorf("an invalid sensor %+v, want it unavailable and scanned", v)
 	}
-	if len(i.Roles) != 3 || !i.Lockout.V || !i.BootFlagsExpire.V || i.Users.V != profile.Joined {
-		t.Errorf("roles %v, lockout %v, users %v", i.Roles, i.Lockout, i.Users)
+	if len(i.Roles) != 3 || i.Users.V != profile.Joined {
+		t.Errorf("roles %v, users %v", i.Roles, i.Users)
+	}
+	for key, v := range map[string]profile.Value[bool]{"hideUsers": i.HideUsers, "lockout": i.Lockout,
+		"suiteLimits": i.SuiteLimits, "badPasswords": i.BadPasswords, "bootFlagsExpire": i.BootFlagsExpire} {
+		if v.V {
+			t.Errorf("%s is true by default", key)
+		}
 	}
 	var got []string
 	for _, s := range loads(t, head).Defaults["fam"].Sourced(profile.Scope{IPMI: true}) {
@@ -302,7 +309,8 @@ func TestIPMIBaseline(t *testing.T) {
 		"code of a full event log",
 		"code of the password a user has", "code of a FRU device that is not there", "users",
 		"level of role Administrator", "level of role Operator", "level of role ReadOnly", "unknown users hidden",
-		"failed logins count to lockout", "device", "version form", "boot flags expire", "invalid sensor",
+		"failed logins count to lockout", "logins held to suite limits", "bad password threshold served",
+		"device", "version form", "boot flags expire", "invalid sensor",
 		"event log adds dropped", "event log read whole", "serial over LAN notices",
 		"most bytes per FRU read"}; !slices.Equal(got, want) {
 		t.Errorf("the baseline states %q, want %q", got, want)
@@ -324,12 +332,14 @@ func TestIPMISourced(t *testing.T) {
 		"IPMI status where no cipher suite matches": "0x12",
 		"IPMI users":                                "split",
 		"IPMI level of role ReadOnly":               "none",
-		"IPMI failed logins count to lockout":       "false",
+		"IPMI failed logins count to lockout":       "true",
+		"IPMI logins held to suite limits":          "true",
+		"IPMI bad password threshold served":        "true",
 		"IPMI device": "id 33, revision 3, manufacturer 658188, product 4660, supports sensors sel chassis, " +
 			"auxiliary 01 02 03 ff",
 		"IPMI version form":            "^v(?P<minor>[0-9]+)[.](?P<major>[0-9]+)$",
 		"IPMI warm reset":              "controller-reset",
-		"IPMI boot flags expire":       "false",
+		"IPMI boot flags expire":       "true",
 		"IPMI boot options not served": "0, 4",
 		"IPMI invalid sensor":          "raw 0x7f, reading unavailable, not scanned",
 	} {

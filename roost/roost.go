@@ -354,6 +354,26 @@ func (r *Roost) checkRuleFiles(table profile.Table) (notices []string, err error
 	return notices, nil
 }
 
+// suiteNotices names each family that states the limit of a cipher suite and leaves suiteLimits out, in its defaults or for
+// an image, so that no login is held to what may have been meant to hold it.
+func suiteNotices(table profile.Table) (notices []string) {
+	tells := func(p profile.Profile) bool {
+		return p.IPMI.SuiteLimits.From == profile.Provisional &&
+			slices.ContainsFunc(p.IPMI.CipherSuites.V, func(c profile.CipherSuite) bool { return c.Limit != 0 })
+	}
+	for _, fam := range slices.Sorted(maps.Keys(table.Defaults)) {
+		found := tells(table.Defaults[fam])
+		for k, p := range table.Images {
+			found = found || k.Family == fam && tells(p)
+		}
+		if found {
+			notices = append(notices, families+"/"+fam+".yaml limits a cipher suite and leaves out suiteLimits, "+
+				"so no login is held to the limit")
+		}
+	}
+	return notices
+}
+
 // Families is the roost's directory of families; one the roost does not have holds none.
 func (r *Roost) Families() fs.FS {
 	if r.families == nil {
@@ -430,7 +450,7 @@ func (r *Roost) Checked() (*Checked, error) {
 	}
 	ch, err := launches(names, trees, ms, entries)
 	if ch != nil {
-		ch.acts, ch.notices = acts, notices
+		ch.acts, ch.notices = acts, slices.Concat(notices, suiteNotices(table))
 	}
 	return ch, err
 }

@@ -57,6 +57,7 @@ func TestIPMIConfig(t *testing.T) {
 	whole := ipmi.Config{
 		Channel: 8, Limit: proto.PrivilegeOperator,
 		Suites:       []ipmi.Suite{{ID: 17}, {ID: 3, Limit: proto.PrivilegeOperator}, {ID: 8, Limit: proto.PrivilegeUser}},
+		SuiteLimits:  true,
 		Sessions:     20,
 		Timeout:      3 * time.Minute,
 		Capabilities: &ipmi.Capabilities{Types: 0x05, Login: 0x14},

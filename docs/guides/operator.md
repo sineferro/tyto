@@ -529,7 +529,8 @@ request changes a user. The commands work as above, but for these:
 - Set User Name makes a user without access, disabled and with messaging off: give it a level with Set User Access. Its name
   may be one that a Redfish account has.
 - Set User Access gives a user any level, whatever the family's roles have.
-- Failed logins count and lock on the surface that they came over. The account policy that Redfish shows holds for both.
+- Failed logins count and lock on the surface that they came over, those over IPMI only where the family's `lockout` says so.
+  The account policy that Redfish shows holds for both.
 
 A user that the node was started with keeps its name and its level here too, and a factory default puts both tables back.
 
@@ -561,7 +562,7 @@ Where the kept setting was disabled too, only a factory default or a restore of 
 | Get Chassis Status | user | the power as the controller has it, which is what Redfish's `PowerState` says at that instant; the restore policy; whether the AC failed, or the system was put on over IPMI; and the identify state |
 | Chassis Control | operator | power down, power up, power cycle, hard reset, diagnostic interrupt and soft shutdown |
 | Chassis Identify | operator | has the chassis show itself for a number of seconds, 15 where none is given, or until it is told otherwise |
-| Set System Boot Options, Get System Boot Options | operator | set and read the boot flags, and the parameters that go with them, as [below](#the-boot-flags); flags that persist need an administrator |
+| Set System Boot Options, Get System Boot Options | operator | set and read the boot flags, and the parameters that go with them, as [below](#the-boot-flags) |
 
 A Chassis Control does to the machine what a Redfish reset of the same act does, in the same time. The set says which act
 each control is, and the status lists them. The code 00h means that the machine took it, not that it is done. What the machine
@@ -603,39 +604,58 @@ writes with its code for `busy`, and what the set or the capture does not take w
 
 | Boot flags | The override |
 |---|---|
-| not valid | `BootSourceOverrideEnabled` is `Disabled`; a Set of these leaves the target and the mode as they were |
+| not valid | `BootSourceOverrideEnabled` is `Disabled`, and no boot takes them. They read back as for the next boot alone, persistent or not, as `Disabled` has no word for that. A Set of these writes the target and the mode too; where the override does not take them, it disables the override and leaves them as they were |
 | valid, for the next boot alone | `Once` |
 | valid, persistent | `Continuous` |
 | legacy, EFI | `BootSourceOverrideMode` is `Legacy`, `UEFI`. Where the override takes one mode alone, the bit says nothing: that mode is set, and reads back |
 | device 0, 1, 2, 4, 5, 6 | `BootSourceOverrideTarget` is `None`, `Pxe`, `Hdd`, `Diags`, `Cd`, `BiosSetup` |
 | device 15 | `Usb`, or `Floppy` where that alone is taken; both read as 15 |
 
-The other devices, the disk in safe mode (3) and the media that the controller redirects (7, 8, 9 and 11), are refused.
+The override has no word for the other devices, as the disk in safe mode (3) and the media that the controller redirects (7, 8, 9
+and 11). A Set of one is answered with 00h and writes the rest of the flags, valid or not, the EFI bit included; the target
+stays as it was. That is a trap: a client that asks for a safe mode once arms the device that stood before, be it one that
+an earlier boot took already. A device that the override has a word for and does not take is refused with the code for `field`.
 A target that has no device, such as `UefiTarget`, reads as device 0, with the valid bit as the override has it.
 
-The flags may ask for more: a CMOS clear, a locked keyboard, reset, power or sleep button, a blank screen, a verbosity,
-console redirection, progress traps, a password bypass, the shared mode and the mux setting of the serial port, a device
-instance. The controller alone holds these, and does nothing with them, nor does the boot. They read back as they were
-set while the flags stand, and as zero once the flags do not: after the boot that takes them, their expiry, another Set
-or a PATCH of the override. A restart, a crash, a move and a restore forget them too, flags that stay included. A
-reserved bit, a reserved value and a mux setting that IPMI does not define are refused with the code for `field`.
+The flags may ask for more, with which neither the controller nor the boot does anything. A CMOS clear and a verbosity read
+back as they were set, until the boot that takes the flags, their expiry, another Set or a PATCH of the override. The CMOS clear
+goes where the flags go, over a restart, a loss of AC, a crash, a move, and a snapshot and its restore; the verbosity outlasts
+none of them. Where a [desync rule](../reference/capabilities.md#desync) loses a Set or puts it off, both stay those of the
+flags that stand, unless the rule reports what was asked; they come with a Set that lands late. The rest is taken and reads
+as zero: a locked keyboard, reset, power or sleep button, a blank screen, console redirection, progress traps, a password bypass, the shared
+mode and the mux setting of the serial port, a device instance. A reserved bit, a reserved value and a mux setting that
+IPMI does not define are refused with the code for `field`.
 
 The other parameters are what the controller alone holds, and Redfish shows none of them:
 
-- 0, set in progress: 0 or 1. A Set of 1 where it is 1 has the code 81h. The commit, 2, is refused. A restart of the
-  computer puts it at 0.
-- 3, what keeps the flags valid. Only bit 3 does anything: while it is set no countdown clears them, and a Set without it
-  begins the countdown of flags that IPMI set. The others read back as they were set.
+- 0, set in progress: 0 or 1. A Set of 1 where it is 1 has the code 81h. The commit, 2, has the code 81h always, and
+  does nothing. A restart of the computer puts it at 0.
+- 3, what keeps the flags valid. Its bits read back as they were set, and do nothing unless the flags
+  [expire](#where-boot-flags-expire).
 - 4, the boot info acknowledge: the bits that its mask names are set.
 
 A Set without data marks a parameter as locked or invalid, or takes the mark off. Get shows the mark, and it does nothing
 else. Any other parameter has the code 80h, and so has each of these where the family's `unservedBootOptions` lists it, and
 all of them where the controller writes no boot override: the `IPMI boot store` row of the status says so.
 
-Where no boot begins within 60 seconds of node time after a Set of valid flags, the controller clears their valid bit,
-and Redfish shows `Disabled`. That is no write of the override that a [desync rule](../reference/capabilities.md#desync)
-counts or loses. A family whose `bootFlagsExpire` is false never clears the bit, nor does a restart or a loss of AC there.
-Elsewhere, this becomes of the countdown and of the flags that IPMI set:
+The flags stay as they are until a boot takes them or a client writes them, over a restart of the controller, a loss of AC, a
+crash and a snapshot, as a setting of the controller does. A boot takes those for the next boot alone, and they are then no
+longer valid. A factory default takes the whole override away, whichever surface set it: it is `Disabled`, and its target
+the captured one, or the one that the last boot took. The mode stays.
+
+Any boot takes the flags, whoever asked for it, as the host's firmware would: a reset over Redfish and the power button do as a
+Chassis Control does. The IPMI specification has it otherwise: the controller would clear the valid bit at a reset or a power
+cycle that no Chassis Control asked for.
+
+A restart, a crash, a move and a restore each put parameters 0, 3 and 4, and the marks, back to zero.
+
+##### Where boot flags expire
+
+With `bootFlagsExpire: {value: true, from: manual}` in the family, the controller clears the valid bit where no boot begins
+within 60 seconds of node time after a Set of valid flags, and Redfish shows `Disabled`. That is no write of the override
+that a [desync rule](../reference/capabilities.md#desync) counts or loses. Bit 3 of parameter 3 then keeps the flags: while
+it is set no countdown clears them, and a Set without it begins the countdown of flags that IPMI set. This becomes of the
+countdown and of those flags:
 
 | | The countdown | The flags |
 |---|---|---|
@@ -647,17 +667,17 @@ Elsewhere, this becomes of the countdown and of the flags that IPMI set:
 | A PATCH of the override over Redfish, but where the stores are split | is over | as written, and without an end |
 | A PATCH of `BootOrder` alone, a lockdown | goes on | as they were |
 | A restart of the controller | is over | no longer valid, kept by parameter 3 or not, unless a boot has begun |
+| A factory default | is over | taken away, whatever boot has begun |
 | A loss of AC, an AC cycle included | is over | no longer valid, whatever boot has begun or follows |
 | A loss of the controller's own image | is over as the controller boots again | stay until then |
 | A crash of the controller, a move between bundles | goes on with what it had left | as they were; a bundle that serves no IPMI boot flags, or whose flags never expire, drops the countdown and keeps the flags |
 | A snapshot and its restore | goes on from what it had left when the snapshot was taken | as the snapshot has them |
 
-Any boot takes the flags, whoever asked for it: a reset over Redfish and the power button do as a Chassis Control does.
-The IPMI specification has it otherwise: the controller would clear the valid bit at a reset or a power cycle that no
-Chassis Control asked for.
+Flags set at a level whose family never expires them have no countdown after a move to one whose family does, until a Set of the
+flags there begins one, and a restart and a loss of AC there leave them.
 
-A restart, a crash, a move and a restore each put parameters 0, 3 and 4, and the marks, back to zero. Flags that parameter 3
-kept over a crash, a move or a restore still have no countdown, until a Set of parameter 3 without bit 3 begins one.
+Flags that parameter 3 kept over a crash, a move or a restore still have no countdown, until a Set of parameter 3 without bit
+3 begins one.
 
 ##### Where IPMI has a boot store of its own
 
@@ -665,7 +685,7 @@ The `IPMI boot store` row of the status says whether the set splits the stores, 
 boot takes IPMI's`. Then each surface shows and writes its own, and a boot leaves the other as it was. The one that no boot
 takes starts empty, as `Disabled`, and only the controller holds it: it goes on over a restart, a crash and a snapshot, a
 factory default empties it, and so does a move to a bundle whose set does not split the stores alike. `BootOrder` stays one
-for both. Over IPMI the countdown is of the flags that IPMI has. A write of the store that no boot takes never reaches the
+for both. A countdown is of the flags that IPMI has. A write of the store that no boot takes never reaches the
 machine, so an armed `boot-override` of a desync neither loses it nor is used up by it.
 
 ### Read and set the LAN configuration over IPMI
@@ -688,11 +708,12 @@ where it did, and its sessions go on.
 | 1 and 2, the authentication types | those of IPMI 1.5 that the family says it offers, alike for each level |
 | 3, 4, 5, 6, 12, 20 | the address, its source, the MAC, the mask, the gateway, the VLAN |
 | 7, 10, 11, 13, 14, 15, 16, 21 | the header, ARP control, the ARP interval, the gateway's MAC, the backup gateway and its MAC, the community string, the VLAN's priority |
-| 22, 23, 24, the cipher suites | how many the family offers, their ids, and the highest level of each in that order, OEM for one without a limit |
-| 26, the threshold of bad passwords | the account service's lockout, its times rounded up to tens of seconds; zeros where it locks nothing, or where the family does not count IPMI's failures |
+| 22, 23, 24, the cipher suites | how many the family offers, their ids, and the highest level of each in that order, administrator for one without a limit, which holds no login. A login is held to its level only where the family's `suiteLimits` says so |
+| 26, the threshold of bad passwords | none, the code 80h, but where the family's `badPasswords` has it: the account service's lockout, its times rounded up to tens of seconds; zeros where it locks nothing, or where the family does not count IPMI's failures |
 
 Any other parameter has the code 80h, and a Set of one that is not settable has 82h, in lockdown too. A place that shows a null,
-or a value that the parameter has no data for, reads as zeros.
+or a value that the parameter has no data for, reads as zeros. Where there is no address either, the mask reads as
+255.255.255.255 instead, unless the set states it as a constant.
 
 A Set is the PATCH that says the same: the family's code for `state` refuses it in lockdown, the one for `busy` under
 an update that locks the controller's writes, and the one for `field` refuses a value that the parameter or the PATCH
@@ -700,12 +721,15 @@ does not take. Each Set is in force at once, so a client that sets the address, 
 another shows each step on both surfaces. A place in an array, as the first of `IPv4Addresses`, is written by a PATCH
 of the whole array with the rest of it as it is, so a member that a client's PATCH left out of its object is put in.
 Where a client has taken the object itself away over Redfish, as by a PATCH of an empty array or of an empty object,
-the Set has the code for `state`. A pin is of Redfish alone: neither command sees one, and a Set stores none of it. As
-over Redfish, an address is taken whatever its source says. The source may be set to 1, `Static`, or 2, `DHCP`. A VLAN
+or the family shows no such resource for now, the Set has the code FFh. A pin is of Redfish alone: neither command sees one,
+and a Set stores none of it. The source may be set to 1, `Static`, to 0, which is `Static` too and reads as 1, or to 2,
+`DHCP`. While it reads as 2, a Set of the address, the mask or the gateway has the code for `state`, whatever it gives and
+however long that is; a PATCH still changes them. A Set takes no mask with a gap in it, nor 0.0.0.0, with the code for `field`; a PATCH does. A VLAN
 that is turned off keeps its id.
 
-A Set of 1 to set in progress where it is 1 has the code 81h, and refuses no other Set. The commit, 2, is refused. A restart
-of the computer or of the controller, a crash, a move between bundles and a restore put it at 0.
+A Set of 1 to set in progress where it is 1 has the code 81h, and refuses no other Set. The commit, 2, is taken where it is
+1, and does nothing, as each Set is in force already; elsewhere it is refused with the code for `field`. A restart of the
+computer or of the controller, a crash, a move between bundles and a restore put it at 0.
 
 ### Read the sensors over IPMI
 

@@ -34,6 +34,7 @@ var lanReads = []struct {
 	{"a name for an address", LANAddress, []string{`"gateway"`}, nil},
 	{"a number for an address", LANAddress, []string{`17`}, nil},
 	{"a mask", LANMask, []string{`"255.255.254.0"`}, []byte{255, 255, 254, 0}},
+	{"a mask that no Set takes", LANMask, []string{`"255.0.255.0"`}, []byte{255, 0, 255, 0}},
 	{"a fixed source", LANSource, []string{`"Static"`}, []byte{1}},
 	{"a source of DHCP", LANSource, []string{`"DHCP"`}, []byte{2}},
 	{"a source of BOOTP", LANSource, []string{`"BOOTP"`}, []byte{4}},
@@ -93,9 +94,14 @@ var lanWrites = []struct {
 	{"an address", LANAddress, []byte{192, 0, 2, 17}, []string{`"192.0.2.17"`}},
 	{"an address of zeros", LANGateway, make([]byte, 4), []string{`"0.0.0.0"`}},
 	{"a short address", LANAddress, []byte{192, 0, 2}, nil},
+	{"a mask", LANMask, []byte{255, 255, 254, 0}, []string{`"255.255.254.0"`}},
+	{"a mask of every bit", LANMask, []byte{255, 255, 255, 255}, []string{`"255.255.255.255"`}},
+	{"a mask with a gap", LANMask, []byte{255, 0, 255, 0}, nil},
+	{"a mask of none", LANMask, make([]byte, 4), nil},
+	{"a short mask", LANMask, []byte{255, 255, 255}, nil},
 	{"a fixed source", LANSource, []byte{1}, []string{`"Static"`}},
 	{"a source of DHCP", LANSource, []byte{2}, []string{`"DHCP"`}},
-	{"an unspecified source", LANSource, []byte{0}, nil},
+	{"an unspecified source, which is a fixed one", LANSource, []byte{0}, []string{`"Static"`}},
 	{"a source of the host's software", LANSource, []byte{3}, nil},
 	{"another source", LANSource, []byte{4}, nil},
 	{"a source with a reserved bit", LANSource, []byte{0x11}, nil},
@@ -143,7 +149,8 @@ func TestDefaultLAN(t *testing.T) {
 	}
 }
 
-// What a Set writes a Get gives back byte for byte, which a client waits for, and no value has data of another size.
+// What a Set writes a Get gives back byte for byte, which a client waits for, but for the source that is fixed without saying so.
+// No value has data of another size.
 func FuzzLAN(f *testing.F) {
 	for _, c := range lanWrites {
 		f.Add(c.number, c.data, "null", "null")
@@ -157,6 +164,9 @@ func FuzzLAN(f *testing.F) {
 				if !json.Valid(v) {
 					t.Fatalf("parameter %d writes %q", n, v)
 				}
+			}
+			if n == LANSource && data[0] == 0 {
+				data = []byte{1}
 			}
 			if got, ok := ReadLAN(n, values...); !ok || !bytes.Equal(got, data) {
 				t.Fatalf("parameter %d of % x reads % x, %v", n, data, got, ok)

@@ -66,8 +66,11 @@ func TestIPMIAccounts(t *testing.T) {
 			locks                  bool
 		}{
 			{name: "default", unknown: rakp(proto.PayloadRAKP2, proto.StatusUnauthorizedName), wrong: integrity,
+				locked: rakp(proto.PayloadRAKP2, proto.StatusUnauthorizedName)},
+			{name: "where failures count", edit: func(p *profile.IPMI) { p.Lockout.V = true },
+				unknown: rakp(proto.PayloadRAKP2, proto.StatusUnauthorizedName), wrong: integrity,
 				locked: rakp(proto.PayloadRAKP2, proto.StatusUnauthorizedName), locks: true},
-			{name: "hiding unknown users", edit: func(p *profile.IPMI) { p.HideUsers.V = true },
+			{name: "hiding unknown users", edit: func(p *profile.IPMI) { p.HideUsers.V, p.Lockout.V = true, true },
 				unknown: proto.ErrIntegrity, unknown3: integrity, wrong: integrity,
 				locked: proto.ErrIntegrity, locked3: integrity, locks: true},
 			{name: "with statuses of its own", edit: func(p *profile.IPMI) {
@@ -75,11 +78,10 @@ func TestIPMIAccounts(t *testing.T) {
 				p.Statuses.Integrity = manual[uint8](0x10)
 				p.Statuses.Disabled = manual[uint8](0x02)
 			}, unknown: rakp(proto.PayloadRAKP2, 0x0e), wrong: rakp(proto.PayloadRAKP4, 0x10),
-				locked: rakp(proto.PayloadRAKP2, 0x02), locks: true},
-			{name: "where failures do not count", edit: func(p *profile.IPMI) { p.Lockout.V = false },
-				unknown: rakp(proto.PayloadRAKP2, proto.StatusUnauthorizedName), wrong: integrity},
-			{name: "of a roost that hides unknown users and counts no failure", stated: true, unknown: proto.ErrIntegrity,
-				unknown3: rakp(proto.PayloadRAKP4, 0x10), wrong: rakp(proto.PayloadRAKP4, 0x10)},
+				locked: rakp(proto.PayloadRAKP2, 0x02)},
+			{name: "of a roost that hides unknown users and counts failures", stated: true, unknown: proto.ErrIntegrity,
+				unknown3: rakp(proto.PayloadRAKP4, 0x10), wrong: rakp(proto.PayloadRAKP4, 0x10),
+				locked: proto.ErrIntegrity, locked3: rakp(proto.PayloadRAKP4, 0x10), locks: true},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				r := surfaceEdited(t, c.edit, ipmiOperator)
@@ -95,24 +97,19 @@ func TestIPMIAccounts(t *testing.T) {
 				for range 3 {
 					l.wantRefused("a wrong password", wrong, proto.ErrIntegrity, c.wrong)
 				}
-				if !c.locks {
-					r.redfish(t, wrong)
-					r.redfish(t, wrong)
-					l.in(ipmiOperator) // which clears the two
-					r.redfish(t, wrong)
-					if got := r.redfish(t, ipmiOperator); got != 200 {
-						t.Errorf("failures that do not count leave Redfish answering %d", got)
+				if c.locks {
+					l.wantRefused("the right password of a locked account", ipmiOperator, c.locked, c.locked3)
+					if got := r.redfish(t, ipmiOperator); got != 401 {
+						t.Errorf("Redfish answers a locked account %d, want 401", got)
 					}
-					return
+					testkit.Must(t, r.n.clk.Advance(30*time.Second))
 				}
-				l.wantRefused("the right password of a locked account", ipmiOperator, c.locked, c.locked3)
-				if got := r.redfish(t, ipmiOperator); got != 401 {
-					t.Errorf("Redfish answers a locked account %d, want 401", got)
-				}
-				testkit.Must(t, r.n.clk.Advance(30*time.Second))
-				l.in(ipmiOperator)
-				if got := r.redfish(t, ipmiOperator); got != 200 {
-					t.Errorf("Redfish answers an account whose lock has ended %d", got)
+				r.redfish(t, wrong)
+				r.redfish(t, wrong)
+				l.in(ipmiOperator) // which clears the failures where logins count, and else leaves them
+				r.redfish(t, wrong)
+				if got, want := r.redfish(t, ipmiOperator), map[bool]int{true: 200, false: 401}[c.locks]; got != want {
+					t.Errorf("after a right login between failures over Redfish it answers %d, want %d", got, want)
 				}
 				for range 3 {
 					r.redfish(t, wrong)
@@ -225,8 +222,8 @@ func TestIPMIAccounts(t *testing.T) {
 	})
 	t.Run("a login counts for the account it was looked up as, whoever else logs in meanwhile", func(t *testing.T) {
 		for _, others := range []bool{false, true} {
-			r := surfaceAccounts(t, ipmiOperator)
-			a := r.n.ipmiAccounts(r.n.res.Profile().Profile.IPMI)
+			r := surfaceEdited(t, func(p *profile.IPMI) { p.Lockout.V = true }, ipmiOperator)
+			a := ipmiAccounts{r.n}
 			thrice := func(login func(bool) bool) {
 				if others {
 					a.User(replayAccount.UserName)

@@ -120,18 +120,20 @@ func TestSessionLimit(t *testing.T) {
 		channel, suite ipmi.Privilege
 		login          ipmiclient.Login
 		start, limit   ipmi.Privilege
+		held           bool // to the limit of the suite
 	}{
-		{"none under an administrator", 0, 0, as("root"), user, administrator},
-		{"asked for", 0, 0, asking(0x13, as("root")), user, operator},
-		{"asked for as callback", 0, 0, asking(0x11, as("root")), callback, callback},
-		{"the user's", 0, 0, as("oper"), user, operator},
-		{"the user's, with which it was looked up", 0, 0, asking(0x03, as("oper")), user, operator},
-		{"the channel's", user, 0, as("root"), user, user},
-		{"the channel's, as callback", callback, 0, as("root"), callback, callback},
-		{"the cipher suite's", 0, operator, as("root"), user, operator},
+		{"none under an administrator", 0, 0, as("root"), user, administrator, false},
+		{"asked for", 0, 0, asking(0x13, as("root")), user, operator, false},
+		{"asked for as callback", 0, 0, asking(0x11, as("root")), callback, callback, false},
+		{"the user's", 0, 0, as("oper"), user, operator, false},
+		{"the user's, with which it was looked up", 0, 0, asking(0x03, as("oper")), user, operator, false},
+		{"the channel's", user, 0, as("root"), user, user, false},
+		{"the channel's, as callback", callback, 0, as("root"), callback, callback, false},
+		{"the cipher suite's", 0, operator, as("root"), user, operator, true},
+		{"over the cipher suite's, to which none is held", 0, operator, as("root"), user, administrator, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := serving(t, view.Config{Limit: c.channel, Suites: []view.Suite{{ID: 17, Limit: c.suite}},
+			r := serving(t, view.Config{Limit: c.channel, Suites: []view.Suite{{ID: 17, Limit: c.suite}}, SuiteLimits: c.held,
 				Levels: map[view.Command]ipmi.Privilege{{NetFn: app, Number: setLevel}: callback}})
 			open := c.login
 			open.Role = 0x12 // low enough for any suite, and asked for again in RAKP Message 1

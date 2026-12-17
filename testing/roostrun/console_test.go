@@ -115,13 +115,16 @@ func TestIPMISteps(t *testing.T) {
 			"request: {login: admin, method: DELETE, path: \"{$op}\"}",
 			"ipmi: {login: {user: op, password: the-password}, level: user, expect: {login: refused}}")["surface"], Pass, "")
 	})
-	t.Run("wrong passwords lock the account", func(t *testing.T) {
+	t.Run("wrong passwords lock the account where the family counts them", func(t *testing.T) {
 		wrong := "ipmi: {login: {user: op, password: wrong-one}, level: user, expect: {login: refused}}"
 		redfish := func(status string) string {
 			return "request: {login: admin, method: POST, path: /redfish/v1/SessionService/Sessions, " +
 				"body: {UserName: op, Password: the-password}, expect: {status: " + status + "}}"
 		}
-		want(t, overIPMI(t, made, wrong, wrong, held, wrong, wrong, redfish("201"), wrong, wrong, wrong, redfish("401"),
+		counting := machines.Replace("families/plain.yaml", "\ndefaults:\n",
+			"\ndefaults:\n  ipmi: {lockout: {value: true, from: manual}}\n")
+		want(t, changed(t, []machines.Change{counting}, made, wrong, wrong, held, wrong, wrong, redfish("201"),
+			wrong, wrong, wrong, redfish("401"),
 			"ipmi: {login: {user: op, password: the-password}, level: user, expect: {login: refused}}",
 			"operator: {act: clock-advance, body: {by: 31s}}", held)["surface"], Pass, "")
 	})

@@ -15,6 +15,7 @@ import (
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
+	"github.com/sineferro/tyto/platform/profile"
 )
 
 // judging is a family's code that judges every value alike and has the machine do nothing.
@@ -189,6 +190,31 @@ func TestLANUnstorable(t *testing.T) {
 		}
 		if stored := len(s.Save().Store); stored != map[bool]int{true: 1}[want == nil] {
 			t.Errorf("a Set beside %s stores %d values", value, stored)
+		}
+	}
+}
+
+// A Set of a place in a resource that the family drops for now has nothing to hold it.
+func TestLANDropped(t *testing.T) {
+	src := tree{boundsPath: {Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}},
+		Body: []byte(`{"Address":"192.0.2.1","Power":"On"}`)}}
+	clk := clock.NewDriven(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
+	for validity, want := range map[machine.Validity]error{machine.Valid: nil, machine.Unpowered: ipmi.ErrGone} {
+		power := machine.Value{Text: "On", Validity: validity}
+		s, err := New(src, testErrs, machinetest.New(clk, map[machine.Key]machine.Value{"power": power}), clk,
+			WithBootTime("bmc", 0),
+			WithWrites(Writes{Forms: writeForms(),
+				Properties: map[Place]WriteRule{{boundsPath, "/Address"}: {Class: WriteStored}}}),
+			WithBinding(Binding{Drops: true, At: func(string) []Bound {
+				return []Bound{{Pointer: "/Power", Key: "power", Kind: Text, Invalid: profile.Invalid{Resource: profile.Dropped}}}
+			}}),
+			WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LANParameters: addressAt(boundsPath, true)}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := s.IPMITable(t.Context(), func() error { return nil })
+		if err := i.SetLANParameter(ipmi.LANAddress, []byte{192, 0, 2, 2}); !errors.Is(err, want) {
+			t.Errorf("by a row that is %v: %v, want %v", validity, err, want)
 		}
 	}
 }

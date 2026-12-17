@@ -33,6 +33,8 @@ type Config struct {
 	// Suites are the cipher suites offered, in order. The default is 3 and 17, each at every level. A suite without integrity,
 	// 0, 1, 6 or 15, lets anyone who knows a session's id send in it.
 	Suites []Suite
+	// SuiteLimits holds each login to the Limit of its suite. The default only tells the limits.
+	SuiteLimits bool
 	// Sessions is the most sessions open at once, up to 63. The default is DefaultSessions.
 	Sessions int
 	// Timeout is how long a session may be idle. The default is 60 seconds.
@@ -121,7 +123,8 @@ type Ran struct {
 // Suite is a cipher suite offered, by the id ipmi.LookupSuite knows it by.
 type Suite struct {
 	ID uint8
-	// Limit is the highest level the suite may be used at, zero being every level.
+	// Limit is the highest level the suite may be used at, zero being every level, which is told as that of an administrator.
+	// It is held to only under Config.SuiteLimits.
 	Limit ipmi.Privilege
 }
 

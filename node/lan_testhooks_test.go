@@ -482,7 +482,7 @@ func TestIPMIPortUnkept(t *testing.T) {
 // One node's accounts, as its IPMI asks for them, are those of the controller it has now.
 func TestIPMIAccountsNow(t *testing.T) {
 	r, made, _, paths := ipmiWritten(t, &guardedBuffer{}, "L1", "L2")
-	a := r.n.ipmiAccounts(r.n.res.Profile().Profile.IPMI)
+	a := ipmiAccounts{r.n}
 	for _, c := range []struct {
 		what string
 		act  func()

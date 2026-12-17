@@ -150,8 +150,9 @@ func wantPatched(t *testing.T, r *replay, path, body string) {
 
 func communityOf(text string) []byte { return append([]byte(text), make([]byte, 18-len(text))...) }
 
-// askedByPrint are the parameters that the lan print of a common client asks for, which takes any code but success as the end.
-var askedByPrint = []uint8{0, 1, 2, 4, 3, 6, 5, 16, 7, 10, 11, 12, 13, 14, 15, 20, 21, 22, 23, 24, 26}
+// askedByPrint are the parameters that the lan print of a common client asks for, which takes any code but success as the end,
+// but for the last, 26, after which it asks for none.
+var askedByPrint = []uint8{0, 1, 2, 4, 3, 6, 5, 16, 7, 10, 11, 12, 13, 14, 15, 20, 21, 22, 23, 24}
 
 const capturedPort = "192.0.2.10 255.255.255.0 192.0.2.1 Static 02:00:5E:00:00:11 42 true"
 
@@ -164,7 +165,7 @@ func TestIPMILAN(t *testing.T) {
 			want := map[uint8][]byte{0: {0}, 1: {0}, 2: make([]byte, 5), 3: {192, 0, 2, 10}, 4: {1},
 				5: {2, 0, 0x5e, 0, 0, 0x11}, 6: {255, 255, 255, 0}, 7: {0x40, 0x40, 0x10}, 10: {2}, 11: {3}, 12: {192, 0, 2, 1},
 				13: make([]byte, 6), 14: make([]byte, 4), 15: make([]byte, 6), 16: communityOf("public"), 20: {42, 0x80}, 21: {0},
-				22: {2}, 23: {0, 3, 17}, 24: {0, 0x55, 0, 0, 0, 0, 0, 0, 0}, 26: {0, 3, 3, 0, 3, 0}}
+				22: {2}, 23: {0, 3, 17}, 24: {0, 0x44, 0, 0, 0, 0, 0, 0, 0}}
 			for _, number := range askedByPrint {
 				if want[number] == nil {
 					t.Errorf("parameter %d is not looked at", number)
@@ -177,7 +178,7 @@ func TestIPMILAN(t *testing.T) {
 			l.wantLAN("after a PATCH", s, map[uint8][]byte{3: {198, 51, 100, 9}, 4: {2}, 5: {2, 0, 0x5e, 0, 0, 0x22},
 				6: {255, 255, 0, 0}, 12: make([]byte, 4), 20: {42, 0}})
 			l.wantLAN("after a PATCH, as Redfish shows it", s, portShown(t, r))
-			for _, number := range []uint8{8, 9, 17, 18, 19, 25, 27, 50, 192} {
+			for _, number := range []uint8{8, 9, 17, 18, 19, 25, 26, 27, 50, 192} {
 				l.answers(fmt.Sprintf("parameter %d", number), s, 0x80, proto.NetFnTransport, getLAN, 0x0e, number, 0, 0)
 			}
 		})
@@ -196,12 +197,18 @@ func TestIPMILAN(t *testing.T) {
 				12: {192, 0, 2, 10}, 13: {2, 0, 0x5e, 0, 0, 0x11}, 14: {198, 51, 100, 7}, 15: {2, 0, 0x5e, 0, 0, 0x44},
 				16: communityOf("made-up"), 20: {7, 0x80}, 21: {5}})
 		})
+		t.Run("a mask that the set states, beside no address", func(t *testing.T) {
+			t.Parallel()
+			_, l := wiredServed(t, `address: {value: ""}, mask: {value: ""}`)
+			l.wantLAN("stated", l.as(replayAccount, proto.PrivilegeOperator), map[uint8][]byte{3: make([]byte, 4),
+				6: make([]byte, 4)})
+		})
 		t.Run("the machine of the roost, and the suites that its family offers", func(t *testing.T) {
 			t.Parallel()
 			l := lanOf(t, modelServed(t, levelRig(t, "counted")))
 			l.wantLAN("offered", l.as(replayAccount, proto.PrivilegeOperator), map[uint8][]byte{3: {192, 0, 2, 8},
 				4: {2}, 5: {2, 0, 0x5e, 0, 0, 8}, 14: {192, 0, 2, 254}, 16: communityOf("made-up"), 20: {8, 0}, 22: {3},
-				23: {0, 17, 3, 8}, 24: {0, 0x35, 2, 0, 0, 0, 0, 0, 0}})
+				23: {0, 17, 3, 8}, 24: {0, 0x34, 2, 0, 0, 0, 0, 0, 0}})
 		})
 	})
 	t.Run("T-IPMI-061", lanSet)
@@ -263,10 +270,11 @@ func TestIPMILANStepByStep(t *testing.T) {
 		l.sets(what, s, 0, step.number, step.data...)
 		l.wantLAN(what, s, map[uint8][]byte{step.number: step.data, 0: {1}})
 		wantPort(t, r, what, step.want)
-		l.sets(what, s, 0xcc, 0, 2) // a commit, whose answer such a client takes no notice of
+		l.sets(what, s, 0, 0, 2) // a commit, which changes nothing
+		l.wantLAN(what+", committed", s, map[uint8][]byte{step.number: step.data, 0: {1}})
 		l.sets(what, s, 0, 0, 0)
 	}
-	for number, data := range map[uint8][]byte{4: {3}, 20: {0, 0x80}} {
+	for number, data := range map[uint8][]byte{4: {3}, 6: {255, 0, 255, 0}, 20: {0, 0x80}} {
 		l.sets("a value that is not taken", s, 0xcc, number, data...)
 	}
 	wantPort(t, r, "after the refusals", "198.51.100.20 255.255.254.0 198.51.100.1 Static 02:00:5E:00:00:AB 1042 true")
@@ -310,9 +318,14 @@ func TestIPMILANProgress(t *testing.T) {
 	l.sets("complete", s, 0, 0, 0)
 	ended("complete")
 	l.sets("complete again", s, 0, 0, 0)
-	for _, state := range []byte{2, 3, 5} {
+	l.sets("a commit of nothing", s, 0xcc, 0, 2)
+	l.sets("no state", s, 0xc7, 0)
+	l.sets("a state and more", s, 0xc7, 0, 0, 0)
+	begun("before states that are not taken")
+	for _, state := range []byte{3, 5} {
 		l.sets("a state that is not taken", s, 0xcc, 0, state)
 	}
+	l.sets("complete after them", s, 0, 0, 0)
 	begun("before a reset of the system")
 	powered(t, r, "ForceRestart")
 	advanced(t, r.n, "30s")
@@ -332,32 +345,69 @@ func TestIPMILANProgress(t *testing.T) {
 	ended("after a restore")
 }
 
-// A place that Redfish has since emptied reads as zeros, and takes a Set where its object is still there.
+// While the address comes from DHCP a Set of it, of its mask or of its gateway is refused, whatever it gives, and one of any
+// other parameter is not. Redfish takes the first three then, and a mask that no Set does.
+func TestIPMILANUnderDHCP(t *testing.T) {
+	t.Parallel()
+	spare := theOnlyLAN + "#/IPv4Addresses/1"
+	body := strings.Replace(portBody, "{Address: 198.51.100.7}", `{Address: 198.51.100.7, Oem: {MAC: "02:00:5E:00:00:44"}}`, 1)
+	r := modelServed(t, levelRig(t, "surface", wired(everySettable+`, backupGateway: {at: "`+spare+`/Address", settable: true}, `+
+		`gatewayMAC: {at: "`+spare+`/Oem/MAC", settable: true}`, body)...))
+	l := lanOf(t, r)
+	s := l.as(replayAccount, proto.PrivilegeAdministrator)
+	l.sets("DHCP", s, 0, 4, 2)
+	for number, data := range map[uint8][]byte{3: {198, 51, 100, 20}, 6: {255, 0, 255, 0}, 12: {198, 51, 100, 1}} {
+		l.sets(fmt.Sprintf("parameter %d under DHCP", number), s, 0xd5, number, data...)
+	}
+	l.sets("a short address under DHCP", s, 0xd5, 3, 198)
+	l.sets("a short MAC under DHCP", s, 0xc7, 5, 2)
+	l.sets("a MAC under DHCP", s, 0, 5, 2, 0, 0x5e, 0, 0, 0x12)
+	l.sets("a VLAN under DHCP", s, 0, 20, 43, 0x80)
+	wantPort(t, r, "under DHCP", "192.0.2.10 255.255.255.0 192.0.2.1 DHCP 02:00:5E:00:00:12 43 true")
+	l.sets("the gateway's MAC under DHCP", s, 0, 13, 2, 0, 0x5e, 0, 0, 0x45)
+	l.sets("a backup gateway under DHCP", s, 0, 14, 198, 51, 100, 8)
+	l.wantLAN("of the gateways", s, map[uint8][]byte{13: {2, 0, 0x5e, 0, 0, 0x45}, 14: {198, 51, 100, 8}})
+	wantPatched(t, r, theOnlyLAN, `{"IPv4Addresses":[{"Address":"192.0.2.10","SubnetMask":"255.0.255.0",`+
+		`"AddressOrigin":"DHCP"}]}`)
+	l.wantLAN("a mask of Redfish's", s, map[uint8][]byte{4: {2}, 6: {255, 0, 255, 0}})
+	l.sets("a source that is not told", s, 0, 4, 0)
+	l.sets("a short address", s, 0xc7, 3, 198)
+	l.sets("a long address", s, 0xc7, 3, 198, 51, 100, 20, 0)
+	l.sets("a mask", s, 0, 6, 255, 255, 0, 0)
+	l.wantLAN("fixed again", s, map[uint8][]byte{4: {1}, 6: {255, 255, 0, 0}})
+}
+
+// A place that Redfish has since emptied reads as zeros, but for the mask of no address, and takes a Set where its object is
+// still there.
 func TestIPMILANEmptied(t *testing.T) {
 	t.Parallel()
-	r, l := wiredServed(t, everySettable+`, arpInterval: {at: "`+theOnlyLAN+`#/MTUSize"}`,
+	r, l := wiredServed(t, everySettable+`, header: {value: "804012"}, arpInterval: {at: "`+theOnlyLAN+`#/MTUSize"}`,
 		machines.Replace(surfaceMachine, "MTUSize: 1500", "MTUSize: 150"))
 	s := l.as(replayAccount, proto.PrivilegeAdministrator)
-	none := make([]byte, 4)
+	none, whole := make([]byte, 4), []byte{255, 255, 255, 255}
 	wantPatched(t, r, theOnlyLAN, `{"MTUSize":1500}`)
 	l.wantLAN("a number past a byte", s, map[uint8][]byte{11: {0}})
 	wantPatched(t, r, theOnlyLAN, `{"IPv4Addresses":[{"Address":null,"SubnetMask":"a mask"}]}`)
-	l.wantLAN("a null, a text of no mask and no gateway", s, map[uint8][]byte{3: none, 6: none, 12: none, 4: {0}})
+	l.wantLAN("a null, a text of no mask and no gateway", s, map[uint8][]byte{3: none, 6: whole, 12: none, 4: {0}})
+	wantPatched(t, r, theOnlyLAN, `{"IPv4Addresses":[{"Address":null,"SubnetMask":"255.255.255.0"}]}`)
+	l.wantLAN("a mask beside a null", s, map[uint8][]byte{3: none, 6: {255, 255, 255, 0}})
+	wantPatched(t, r, theOnlyLAN, `{"IPv4Addresses":[{"Address":null,"SubnetMask":"a mask"}]}`)
 	l.sets("an address", s, 0, 3, 192, 0, 2, 30)
-	l.wantLAN("set again", s, map[uint8][]byte{3: {192, 0, 2, 30}, 12: none})
+	l.wantLAN("set again", s, map[uint8][]byte{3: {192, 0, 2, 30}, 6: none, 12: none})
 	l.sets("a gateway, which the address is without", s, 0, 12, 192, 0, 2, 1)
 	l.wantLAN("put in", s, map[uint8][]byte{3: {192, 0, 2, 30}, 12: {192, 0, 2, 1}})
 	if got := servedLiteral(t, r, theOnlyLAN, "/IPv4Addresses/0/Gateway"); got != `"192.0.2.1"` {
 		t.Errorf("Redfish shows the gateway %s, want 192.0.2.1", got)
 	}
 	wantPatched(t, r, theOnlyLAN, `{"IPv4Addresses":[]}`)
-	l.wantLAN("no address at all", s, map[uint8][]byte{3: none})
-	l.sets("an address of nothing", s, 0xd5, 3, 192, 0, 2, 30)
+	l.wantLAN("no address at all", s, map[uint8][]byte{3: none, 6: whole})
+	l.sets("an address of nothing", s, 0xff, 3, 192, 0, 2, 30)
+	l.sets("a mask of no address", s, 0xff, 6, 255, 255, 255, 0)
 	if got := servedLiteral(t, r, theOnlyLAN, "/IPv4Addresses"); got != "[]" {
 		t.Errorf("the addresses are %s, want none", got)
 	}
 	wantPatched(t, r, theOnlyLAN, `{"VLAN":{}}`) // which Redfish shows in place of any member that is written later
-	l.sets("a VLAN of nothing", s, 0xd5, 20, 43, 0x80)
+	l.sets("a VLAN of nothing", s, 0xff, 20, 43, 0x80)
 	l.wantLAN("no VLAN", s, map[uint8][]byte{20: {0, 0}})
 }
 
@@ -367,7 +417,8 @@ func TestIPMILANUnplaced(t *testing.T) {
 	t.Parallel()
 	const every = "address, source, mac, mask, header, arpControl, arpInterval, gateway, gatewayMAC, backupGateway, " +
 		"backupGatewayMAC, community, vlan, vlanPriority"
-	none := map[uint8][]byte{3: make([]byte, 4), 4: {0}, 5: make([]byte, 6), 6: make([]byte, 4), 12: make([]byte, 4), 20: {0, 0}}
+	none := map[uint8][]byte{3: make([]byte, 4), 4: {0}, 5: make([]byte, 6), 6: {255, 255, 255, 255},
+		12: make([]byte, 4), 20: {0, 0}}
 	for name, c := range map[string]struct {
 		changes  []machines.Change
 		want     map[uint8][]byte
@@ -398,7 +449,8 @@ func TestIPMILANUnplaced(t *testing.T) {
 	}
 }
 
-// The threshold of bad passwords is the policy that locks an account, and none where IPMI's failures count toward none.
+// The threshold of bad passwords, where the family has it served, is the policy that locks an account, and none where IPMI's
+// failures count toward none.
 func TestIPMILANBadPasswords(t *testing.T) {
 	t.Parallel()
 	const policy = "      AccountLockoutThreshold: 3\n      AccountLockoutDuration: 30\n" +
@@ -409,18 +461,20 @@ func TestIPMILANBadPasswords(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		change machines.Change
+		counts bool
 		want   []byte
 	}{
-		"rounded up":                  {of(5, 2561, 11), []byte{0, 5, 2, 0, 1, 1}},
-		"past what there is room for": {of(300, 1000000, 0), []byte{0, 255, 0, 0, 0xff, 0xff}},
-		"no threshold":                {of(0, 30, 30), make([]byte, 6)},
-		"no time":                     {of(3, 0, 30), make([]byte, 6)},
-		"failures that count to nothing": {machines.Replace(plainFamily, "defaults:\n",
-			"defaults:\n  ipmi: {lockout: {value: false, from: manual}}\n"), make([]byte, 6)},
+		"rounded up":                     {of(5, 2561, 11), true, []byte{0, 5, 2, 0, 1, 1}},
+		"past what there is room for":    {of(300, 1000000, 0), true, []byte{0, 255, 0, 0, 0xff, 0xff}},
+		"no threshold":                   {of(0, 30, 30), true, make([]byte, 6)},
+		"no time":                        {of(3, 0, 30), true, make([]byte, 6)},
+		"failures that count to nothing": {of(3, 30, 30), false, make([]byte, 6)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			l := lanOf(t, modelServed(t, levelRig(t, "surface", c.change)))
+			l := lanOf(t, modelServed(t, levelRig(t, "surface", c.change, machines.Replace(plainFamily, "defaults:\n",
+				fmt.Sprintf("defaults:\n  ipmi: {badPasswords: {value: true, from: manual}, "+
+					"lockout: {value: %v, from: manual}}\n", c.counts)))))
 			l.wantLAN(name, l.as(replayAccount, proto.PrivilegeOperator), map[uint8][]byte{26: c.want})
 		})
 	}

@@ -46,9 +46,9 @@ func (s *Sim) Recover() {
 	s.reboot(false, false, ByRecovery)
 }
 
-// FactoryDefault is a reset that also clears the lockdown and empties the configuration store. The unmodelled
-// writes stay listed: they describe the run, not the controller. It must not be called from within a request,
-// which resets by reboot.
+// FactoryDefault is a reset that also clears the lockdown, empties the configuration store and takes a boot override away.
+// The unmodelled writes stay listed: they describe the run, not the controller. It must not be called from within a
+// request, which resets by reboot.
 func (s *Sim) FactoryDefault() {
 	defer s.operate()()
 	s.reboot(true, false, ByControllerReset)
@@ -143,7 +143,11 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 		s.book.synchronise()
 	}
 	s.book.rebooted(until)
-	s.invalidate(s.counting())
+	if factory {
+		s.disarm()
+	} else {
+		s.invalidate(s.counting())
+	}
 	s.sensors.restart(until)
 	resets := s.chassis.resets(s.m.View())
 	s.wmu.Lock()
@@ -151,6 +155,9 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	s.lan.ended++
 	s.chassis.forget()
 	s.options.held = ipmi.BootOptions{}
+	for i := range s.options.more {
+		s.options.more[i].Verbosity = 0
+	}
 	s.params.setting = false
 	if by == ByAC {
 		s.chassis.lostAC = resets

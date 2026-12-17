@@ -28,7 +28,7 @@ func splitRig(t *testing.T, more ...controller.Account) *wrig {
 func splitRigOf(t *testing.T, levels map[string]ipmi.Privilege, more ...controller.Account) *wrig {
 	t.Helper()
 	ss := sessionsFrom([]byte("seed-ipmi"), append(slices.Clone(configured), more...), families[0].rules)
-	ss.IPMI, ss.SplitUsers, ss.Levels, ss.Channel = true, true, levels, channelA
+	ss.IPMI, ss.SplitUsers, ss.Levels, ss.Channel, ss.Locks = true, true, levels, channelA, true
 	return writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss))
 }
 

@@ -16,11 +16,11 @@ import (
 
 // A crash of the controller leaves what a snapshot holds, its countdown going on, and none of the parameters.
 func TestIPMIBootCrashed(t *testing.T) {
-	r := booting(t, splitForRedfish, "")
+	r := booting(t, splitForRedfish, expiring)
 	l := lanOf(t, r)
 	s := l.operates()
 	l.chassis("begin", s, 0, setBootOptions, progress, 1)
-	l.setsFlags("PXE once", s, onceUEFI, toPXE)
+	l.chassis("PXE once, with a CMOS clear", s, 0, setBootOptions, flags, onceUEFI, 0x80|toPXE, 0x40, 0, 0)
 	advanced(t, r.n, "20s")
 	panicsOnce(t, 1, "redfish")
 	addr := r.n.RedfishAddr().String()
@@ -28,14 +28,14 @@ func TestIPMIBootCrashed(t *testing.T) {
 	servingAgain(t, addr)
 	l.wantOption("after a crash", l.operates(), progress, 0)
 	advanced(t, r.n, "39s")
-	l.wantFlags("before the end of its countdown", l.operates(), onceUEFI, toPXE)
+	l.wantFlags("before the end of its countdown", l.operates(), onceUEFI, 0x80|toPXE)
 	advanced(t, r.n, "1s")
 	l.wantFlags("at its end", l.operates(), spent, toPXE)
 }
 
 // A crashed controller's countdown ends nothing that the one after it has.
 func TestIPMIBootCrashedCountdown(t *testing.T) {
-	r := booting(t, "{}", "")
+	r := booting(t, "{}", expiring)
 	l := lanOf(t, r)
 	l.setsFlags("PXE once", l.operates(), onceUEFI, toPXE)
 	panicsOnce(t, 1, "redfish")
@@ -50,7 +50,7 @@ func TestIPMIBootCrashedCountdown(t *testing.T) {
 // A countdown that ends as a snapshot is taken ends before it or after it: what is restored has the flags with their
 // countdown, or neither.
 func TestIPMIBootSavedWhole(t *testing.T) {
-	r := booting(t, "{}", "")
+	r := booting(t, "{}", expiring)
 	l := lanOf(t, r)
 	l.setsFlags("PXE once", l.operates(), onceUEFI, toPXE)
 	waits, ended := make(chan struct{}, 1), make(chan struct{})
@@ -86,7 +86,7 @@ func TestIPMIBootSavedWhole(t *testing.T) {
 
 // A countdown that ends as a Set of the flags has the turn leaves what that set.
 func TestIPMIBootSetAtItsEnd(t *testing.T) {
-	r := booting(t, "{}", "")
+	r := booting(t, "{}", expiring)
 	l := lanOf(t, r)
 	s := l.operates()
 	l.setsFlags("PXE once", s, onceUEFI, toPXE)
@@ -112,7 +112,7 @@ func TestIPMIBootStale(t *testing.T) {
 	for set, redfish := range map[string]struct{ as, shows string }{"{}": {"Once Hdd UEFI", "Once Pxe UEFI"},
 		splitForIPMI: {"Once Hdd UEFI", "Disabled None UEFI"}} {
 		t.Run(set, func(t *testing.T) {
-			r := booting(t, set, "", life)
+			r := booting(t, set, expiring, life)
 			l := lanOf(t, r)
 			s := l.operates()
 			l.setsFlags("PXE once", s, onceUEFI, toPXE)

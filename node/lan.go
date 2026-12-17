@@ -103,7 +103,7 @@ func (n *Node) ipmiOf(l *life, mo *model, p profile.IPMI, sdr []platform.StoredR
 		return processOf(ended, v.surface.Status())
 	}
 	var err error
-	if v.engine, err = ipmi.New(cfg, n.ipmiAccounts(p), clk); err != nil {
+	if v.engine, err = ipmi.New(cfg, ipmiAccounts{n}, clk); err != nil {
 		return nil, modelRefused(stepIPMI, err)
 	}
 	return v, nil

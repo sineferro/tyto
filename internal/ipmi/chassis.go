@@ -81,12 +81,17 @@ type BootOptions struct {
 // Serves says whether there is an option of the parameter.
 func (o BootOptions) Serves(parameter uint8) bool { return o.Served>>parameter&1 != 0 }
 
-// BootFlags are what the next boot is told, or each boot where they persist. Without Valid the rest says nothing.
+// BootFlags are what the next boot is told, or each boot where they persist. Without Valid no boot takes the rest.
 type BootFlags struct {
 	Valid, Persistent, EFI bool
 	Device                 uint8 // the selector of the device
-	// More is what else the second to the fifth byte ask of the boot, which tyto has no model of: kept, and no more.
-	More [4]byte
+	More                   BootMore
+}
+
+// BootMore is what else boot flags ask of the boot and have kept. tyto has no model of it.
+type BootMore struct {
+	ClearCMOS bool
+	Verbosity uint8 // 0 to 2
 }
 
 // BootChange is what a Set System Boot Options changes: the mark of one parameter, and its value too, in its own fields of

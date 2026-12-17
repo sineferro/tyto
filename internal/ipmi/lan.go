@@ -38,6 +38,16 @@ const (
 	LANBadPasswords     uint8 = 26
 )
 
+// What LANProgress may be set to. A commit ends no setting.
+const (
+	LANComplete  byte = 0
+	LANSetting   byte = 1
+	LANCommitted byte = 2
+)
+
+// LANSourceDHCP is the LANSource of an address that DHCP gives.
+const LANSourceDHCP byte = 2
+
 // LANParameter is the data of a parameter, and whether a Set may change it.
 type LANParameter struct {
 	Data     []byte
@@ -64,7 +74,7 @@ var lanForms = map[uint8]lanForm{
 	LANAddress:          addressForm,
 	LANSource:           textForm([]byte{0}, sourceOf, sourceWord),
 	LANMAC:              macForm,
-	LANMask:             addressForm,
+	LANMask:             maskForm,
 	LANHeader:           textForm([]byte{0x40, 0x40, 0x10}, headerOf, headerText),
 	LANARPControl:       numberForm(2, 3),
 	LANARPInterval:      numberForm(3, 255),
@@ -80,6 +90,10 @@ var lanForms = map[uint8]lanForm{
 var (
 	addressForm = textForm(make([]byte, 4), ipv4Of, func(data []byte) (string, bool) {
 		return netip.AddrFrom4([4]byte(data)).String(), true
+	})
+	maskForm = textForm(make([]byte, 4), ipv4Of, func(data []byte) (string, bool) {
+		ones, _ := net.IPMask(data).Size() // none too for one with a gap
+		return net.IP(data).String(), ones > 0
 	})
 	macForm = textForm(make([]byte, 6), hardwareOf, func(data []byte) (string, bool) {
 		return strings.ToUpper(net.HardwareAddr(data).String()), true
@@ -99,7 +113,8 @@ func ReadLAN(number uint8, values ...json.RawMessage) ([]byte, bool) {
 	return f.read(values)
 }
 
-// WriteLAN is the JSON values that ReadLAN reads as the data, if the parameter may have it.
+// WriteLAN is the JSON values that ReadLAN reads as the data, if a Set may give the parameter that. A source that is not told is
+// the fixed one, as which it reads, and a mask of no bits or with a gap is none.
 func WriteLAN(number uint8, data []byte) ([]json.RawMessage, bool) {
 	f, ok := lanForms[number]
 	if !ok || len(data) != len(f.otherwise) {
@@ -170,7 +185,7 @@ func hardwareOf(text string) []byte {
 var sources = []struct {
 	number byte
 	word   string
-}{{1, "Static"}, {2, "DHCP"}, {4, "BOOTP"}, {4, "IPv4LinkLocal"}}
+}{{1, "Static"}, {LANSourceDHCP, "DHCP"}, {4, "BOOTP"}, {4, "IPv4LinkLocal"}}
 
 func sourceOf(text string) []byte {
 	for _, s := range sources {
@@ -182,11 +197,10 @@ func sourceOf(text string) []byte {
 }
 
 func sourceWord(data []byte) (string, bool) {
-	const static, dhcp = 1, 2
-	if data[0] != static && data[0] != dhcp {
+	if data[0] > LANSourceDHCP {
 		return "", false
 	}
-	return sources[data[0]-1].word, true
+	return sources[max(data[0], 1)-1].word, true
 }
 
 // reservedHeader are the reserved bits of the IPv4 header's parameters.

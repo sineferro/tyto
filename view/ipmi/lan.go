@@ -11,7 +11,7 @@ import (
 // LAN is the parameters of the LAN configuration but those of the engine's own, which are what it offers a login.
 type LAN interface {
 	LANParameters() ipmi.LANParameters
-	// SetLANParameter sets a settable parameter to data of the size that it has.
+	// SetLANParameter sets a settable parameter. It refuses data of another size than it has with ipmi.ErrLength.
 	SetLANParameter(number uint8, data []byte) error
 }
 
@@ -44,7 +44,7 @@ func (s *settings) ownLAN(number uint8) []byte {
 	case ipmi.LANSuiteLevels:
 		out = append(out, make([]byte, ipmi.MostSuites/2)...)
 		for i, o := range s.suites {
-			out[1+i/2] |= byte(o.limit) << (i % 2 * 4)
+			out[1+i/2] |= byte(o.told()) << (i % 2 * 4)
 		}
 		return out
 	}
@@ -104,8 +104,6 @@ func (c *call) setLANParameter(s *session, data []byte) (uint8, []byte) {
 		return code, nil
 	case !p.Settable:
 		return parameterReadOnly, nil
-	case len(value) != len(p.Data):
-		return c.e.cfg.codes.Length, nil
 	}
 	return c.ask(s, func(t Table) error { return t.SetLANParameter(number, value) }), nil
 }

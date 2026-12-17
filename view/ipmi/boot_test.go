@@ -39,7 +39,8 @@ var bootSets = []struct {
 }{
 	{"begun", []byte{0, 1}, 0, &ipmi.BootChange{Parameter: 0, Value: &ipmi.BootOptions{InProgress: true}}},
 	{"complete", []byte{0, 0}, 0, &ipmi.BootChange{Parameter: 0, Value: &ipmi.BootOptions{}}},
-	{"a commit", []byte{0, 2}, 0xcc, nil},
+	{"a commit", []byte{0, 2}, 0x81, nil},
+	{"a commit, long", []byte{0, 2, 0}, 0xc7, nil},
 	{"a state there is not", []byte{0, 3}, 0xcc, nil},
 	{"a state with a reserved bit", []byte{0, 5}, 0xcc, nil},
 	{"a state, long", []byte{0, 1, 0}, 0xc7, nil},
@@ -58,9 +59,10 @@ var bootSets = []struct {
 	{"flags marked invalid", []byte{0x85, 0x80, 4, 0, 0, 0}, 0, &ipmi.BootChange{Parameter: 5, Invalid: true,
 		Value: &ipmi.BootOptions{Flags: ipmi.BootFlags{Valid: true, Device: 1}}}},
 	{"flags that ask for all that they may", []byte{5, 0x80, 0xc7, 0xdd, 0x0a, 0x1f}, 0, &ipmi.BootChange{Parameter: 5,
-		Value: &ipmi.BootOptions{Flags: ipmi.BootFlags{Valid: true, Device: 1, More: [4]byte{0xc3, 0xdd, 0x0a, 0x1f}}}}},
-	{"flags of a quiet POST on a console", []byte{5, 0x80, 4, 0x22, 0, 0}, 0, &ipmi.BootChange{Parameter: 5,
-		Value: &ipmi.BootOptions{Flags: ipmi.BootFlags{Valid: true, Device: 1, More: [4]byte{0, 0x22}}}}},
+		Value: &ipmi.BootOptions{Flags: ipmi.BootFlags{Valid: true, Device: 1,
+			More: ipmi.BootMore{ClearCMOS: true, Verbosity: 2}}}}},
+	{"flags that ask for all but a CMOS clear and a verbosity", []byte{5, 0x80, 0x47, 0x9d, 0x0a, 0x1f}, 0,
+		&ipmi.BootChange{Parameter: 5, Value: &ipmi.BootOptions{Flags: ipmi.BootFlags{Valid: true, Device: 1}}}},
 	{"flags with a reserved bit of the first byte", []byte{5, 0x90, 4, 0, 0, 0}, 0xcc, nil},
 	{"flags of the reserved verbosity", []byte{5, 0x80, 4, 0x60, 0, 0}, 0xcc, nil},
 	{"flags of the reserved redirection", []byte{5, 0x80, 4, 3, 0, 0}, 0xcc, nil},
@@ -69,6 +71,8 @@ var bootSets = []struct {
 	{"flags with a reserved bit of the fifth byte", []byte{5, 0x80, 4, 0, 0, 0x20}, 0xcc, nil},
 	{"flags, short", []byte{5, 0x80, 4, 0, 0}, 0xc7, nil},
 	{"flags, long", []byte{5, 0x80, 4, 0, 0, 0, 0}, 0xc7, nil},
+	{"one case of clearing, in the byte that a commit is of", []byte{3, 2}, 0, &ipmi.BootChange{Parameter: 3,
+		Value: &ipmi.BootOptions{Clearing: 2}}},
 	{"a mark alone", []byte{0x83}, 0, &ipmi.BootChange{Parameter: 3, Invalid: true}},
 	{"a mark taken away", []byte{4}, 0, &ipmi.BootChange{Parameter: 4}},
 	{"nothing", nil, 0xc7, nil},
@@ -107,7 +111,7 @@ func TestGetBootOptions(t *testing.T) {
 	t.Parallel()
 	d := deskOf()
 	d.boot = ipmi.BootOptions{Served: bootServed, Invalid: 1 << 4, InProgress: true, Clearing: 0x15, Acknowledged: 0x0a,
-		Flags: ipmi.BootFlags{Valid: true, EFI: true, Device: 15, More: [4]byte{0xc3, 0xdd, 0x0a, 0x1f}}}
+		Flags: ipmi.BootFlags{Valid: true, EFI: true, Device: 15, More: ipmi.BootMore{ClearCMOS: true, Verbosity: 2}}}
 	r := tabled(t, d, view.Config{})
 	s := r.raised(r.console(1), as("root"), operator)
 	for _, c := range []struct {
@@ -119,7 +123,7 @@ func TestGetBootOptions(t *testing.T) {
 		{"progress", []byte{0, 0, 0}, 0, []byte{1, 0, 1}},
 		{"clearing", []byte{3, 0, 0}, 0, []byte{1, 3, 0x15}},
 		{"the acknowledgement, marked invalid", []byte{4, 0, 0}, 0, []byte{1, 0x84, 0, 0x0a}},
-		{"flags", []byte{5, 0, 0}, 0, []byte{1, 5, 0xa0, 0xff, 0xdd, 0x0a, 0x1f}},
+		{"flags", []byte{5, 0, 0}, 0, []byte{1, 5, 0xa0, 0xbc, 0x40, 0, 0}},
 		{"a reserved bit", []byte{0x85, 0, 0}, 0xcc, nil},
 		{"a set", []byte{5, 1, 0}, 0xcc, nil},
 		{"a block", []byte{5, 0, 1}, 0xcc, nil},
@@ -151,32 +155,25 @@ func TestGetBootOptions(t *testing.T) {
 	}
 }
 
-// Both commands are an operator's, but for flags that persist, which only an administrator may set, as the turn of the write
-// finds it.
+// Both commands are an operator's, of flags that persist too, as the turn of the write finds it.
 func TestBootLevels(t *testing.T) {
 	t.Parallel()
-	once, always := []byte{5, 0x80, 4, 0, 0, 0}, []byte{5, 0xc0, 4, 0, 0, 0}
+	always := []byte{5, 0xc0, 4, 0, 0, 0}
 	d := deskOf()
 	r := tabled(t, d, view.Config{})
-	for level, want := range map[ipmi.Privilege][3]error{
-		user:          {code(0xd4), code(0xd4), code(0xd4)},
-		operator:      {nil, nil, code(0xd4)},
-		administrator: {nil, nil, nil},
-	} {
+	for level, want := range map[ipmi.Privilege]error{user: code(0xd4), operator: nil} {
 		s := r.raised(r.console(uint16(level)), asking(ipmi.Role(0x10|level), as("root")), level)
 		_, err := s.Command(r.ctx, chassis, getBootOptions, 5, 0, 0)
-		wantErr(t, fmt.Sprintf("a read at level %d", level), err, want[0])
-		for i, data := range [][]byte{once, always} {
-			d.asked = nil
-			_, err := s.Command(r.ctx, chassis, setBootOptions, data...)
-			wantErr(t, fmt.Sprintf("% x at level %d", data, level), err, want[1+i])
-			if (len(d.asked) == 0) != (want[1+i] != nil) {
-				t.Errorf("% x at level %d asks the desk %q", data, level, d.asked)
-			}
+		wantErr(t, fmt.Sprintf("a read at level %d", level), err, want)
+		d.asked = nil
+		_, err = s.Command(r.ctx, chassis, setBootOptions, always...)
+		wantErr(t, fmt.Sprintf("a write at level %d", level), err, want)
+		if (len(d.asked) == 0) != (want != nil) {
+			t.Errorf("a write at level %d asks the desk %q", level, d.asked)
 		}
 	}
 	s := r.raised(r.console(9), as("root"), administrator)
-	d.asked, d.turn = nil, func() { d.active.Limit = operator }
+	d.asked, d.turn = nil, func() { d.active.Limit = user }
 	_, err := s.Command(r.ctx, chassis, setBootOptions, always...)
 	wantErr(t, "the channel's limit lowered as it waits", err, code(0xd4))
 	if len(d.asked) != 0 {
@@ -235,7 +232,8 @@ func FuzzBootOptions(f *testing.F) {
 		case got.Value != nil && got.Parameter == ipmi.BootFlagsOption:
 			d.boot.Flags = got.Value.Flags
 			m, err := s.Command(r.ctx, chassis, getBootOptions, got.Parameter, 0, 0)
-			if err != nil || !bytes.Equal(m.Data[2:], data[1:]) {
+			want := []byte{data[1], data[2] & 0xbc, data[3] & 0x60, 0, 0}
+			if err != nil || !bytes.Equal(m.Data[2:], want) {
 				t.Errorf("% x reads back as % x, %v", data, m.Data, err)
 			}
 		}

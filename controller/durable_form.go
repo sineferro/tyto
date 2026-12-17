@@ -26,7 +26,8 @@ import (
 //	           "added", "erased", "overflow"}], "served": <PEM>,
 //	 "ipmiUsers": {"users": [<account>], "next": <int>}, "ipmiChannel": {"mode", "limit"},
 //	 "ipmiSOL": {"enabled", "level", "accumulate", "threshold", "retries", "retryInterval"},
-//	 "ipmiBoot": {"aside": {"of", "enabled", "target", "mode", "next"}, "count": {"until", "off", "resets"}},
+//	 "ipmiBoot": {"aside": {"of", "enabled", "target", "mode", "next"}, "count": {"until", "off", "resets"},
+//	              "clearCMOS": <bool>},
 //	 "ipmiSensors": [{"lun", "number", "status"}], "clockAhead": <int>}
 //
 // with each account {"id", "userName", "roleId", "configured", "enabled", "digest", "failures", "failed", "lockedUntil"}, its
@@ -37,10 +38,10 @@ import (
 // them that has one and no role, "ipmiChannel", "ipmiSOL", "size", "access" and "noSOL" only where they were set over
 // IPMI, "ipmiSensors" only where a sensor is past a threshold, and "ipmiBoot" and each of its members only where the
 // controller holds a boot store beside the machine's, "of" the surface "ipmi" or "redfish", or has boot flags that IPMI
-// set, "until" where it counts down to their end. "clockAhead", in nanoseconds, is written only where the controller's
-// clock was set. Of a log "added", "erased" and "overflow" are written only where it is the system event log of IPMI and
-// they say something, and "record", in hex, only for an entry that a client of IPMI gave. So the state of a controller
-// that holds none of them reads as it always has.
+// set, "until" where it counts down to their end, and "clearCMOS" where they ask for that. "clockAhead", in nanoseconds, is
+// written only where the controller's clock was set. Of a log "added", "erased" and "overflow" are written only where it is
+// the system event log of IPMI and they say something, and "record", in hex, only for an entry that a client of IPMI gave.
+// So the state of a controller that holds none of them reads as it always has.
 type durableForm struct {
 	Store       []keptForm    `json:"store"`
 	Reports     []heldForm    `json:"reports"`
@@ -66,6 +67,7 @@ type usersForm struct {
 type bootForm struct {
 	Aside *asideForm `json:"aside,omitempty"`
 	Count *countForm `json:"count,omitempty"`
+	Clear bool       `json:"clearCMOS,omitzero"`
 }
 
 type asideForm struct {
@@ -183,7 +185,7 @@ func (d Durable) Encode() ([]byte, error) {
 		f.IPMIChannel = &channelForm{Mode: c.Mode, Limit: uint8(c.Limit)}
 	}
 	if b := d.Boot; b != nil {
-		f.IPMIBoot = &bootForm{Count: (*countForm)(b.Count)}
+		f.IPMIBoot = &bootForm{Count: (*countForm)(b.Count), Clear: b.ClearCMOS}
 		if a := b.Aside; a != nil {
 			f.IPMIBoot.Aside = &asideForm{ofRedfish, a.Enabled, a.Target, a.Mode, a.Next}
 			if b.OfIPMI {
@@ -378,6 +380,7 @@ func readBoot(w *jsonwalk.Walk) (*BootKept, error) {
 				"until": func() (err error) { b.Count.Until, err = instant(w); return err },
 			})
 		},
+		"clearCMOS": func() (err error) { b.ClearCMOS, err = w.Bool(); return err },
 	})
 }
 

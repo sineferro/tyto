@@ -92,7 +92,8 @@ func (c *call) ask(s *session, f func(t Table) error) uint8 {
 		err  error
 		code uint8
 	}{{nil, 0}, {ipmi.ErrLevel, codes.Privilege}, {ipmi.ErrBusy, codes.Busy}, {ipmi.ErrState, codes.State},
-		{ipmi.ErrRange, codes.Range}, {ipmi.ErrNoUser, codes.Absent}, {ipmi.ErrField, codes.Field},
+		{ipmi.ErrRange, codes.Range}, {ipmi.ErrNoUser, codes.Absent}, {ipmi.ErrLength, codes.Length},
+		{ipmi.ErrField, codes.Field},
 		{ipmi.ErrSamePassword, codes.SamePassword}, {ipmi.ErrPassword, wrongPassword},
 		{ipmi.ErrPasswordSize, wrongPasswordSize}, {ipmi.ErrInProgress, settingAlready},
 		{ipmi.ErrFull, codes.Full}} {

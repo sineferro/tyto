@@ -1,5 +1,6 @@
 IPMI OEM commands | 0x01/0x01 of 0x1 at callback does s | manual
 IPMI authentication capabilities | IPMI 1.5 types md2; login null-names | manual
+IPMI bad password threshold served | true | manual
 IPMI boot flags expire | true | manual
 IPMI boot options not served | 1 | manual
 IPMI cipher suites | 1 at callback | manual
@@ -22,6 +23,7 @@ IPMI failed logins count to lockout | true | manual
 IPMI invalid sensor | completion code 0x01 | manual
 IPMI level of role PortCollection | callback | manual
 IPMI level of role rly | callback | manual
+IPMI logins held to suite limits | true | manual
 IPMI most bytes per FRU read | 1 | manual
 IPMI serial over LAN notices | true | manual
 IPMI session cap | 1 | manual

@@ -61,7 +61,10 @@ defaults:
     fruRead: {value: 24, from: manual}
     version: {value: 'v(?P<major>[0-9]+)-(?P<minor>[0-9]+)', from: manual}
     warmReset: {value: controller-reset, from: manual}
-    lockout: {value: false, from: manual}
+    lockout: {value: true, from: manual}
+    suiteLimits: {value: true, from: manual}
+    badPasswords: {value: true, from: manual}
+    bootFlagsExpire: {value: true, from: manual}
     oem:
       value:
         - {netFn: 0x32, command: 0x10, level: user, length: 0, answer: [{value: "0a01"}]}

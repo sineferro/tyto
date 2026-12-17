@@ -18,6 +18,7 @@ type settings struct {
 	channel     uint8
 	limit       ipmi.Privilege
 	suites      []offered
+	suiteLimits bool
 	maxSessions int
 	timeout     time.Duration
 	types       uint8
@@ -45,10 +46,21 @@ type settings struct {
 	oem         []OEMCommand
 }
 
-// offered is a suite and the highest level it may be used at, which is the top level where it has no limit.
+// offered is a suite and the highest level it is said to be for, zero where it has no limit.
 type offered struct {
 	ipmi.Suite
 	limit ipmi.Privilege
+}
+
+// told is the level that the LAN configuration gives for the suite. One without a limit has a common controller's default.
+func (o offered) told() ipmi.Privilege { return cmp.Or(o.limit, ipmi.PrivilegeAdministrator) }
+
+// held is the highest level that a login with the suite may have, whatever the channel allows.
+func (s *settings) held(o offered) ipmi.Privilege {
+	if !s.suiteLimits {
+		return ipmi.PrivilegeOEM
+	}
+	return cmp.Or(o.limit, ipmi.PrivilegeOEM)
 }
 
 func refused(rule string) error { return fmt.Errorf("%w: %s", ErrConfig, rule) }
@@ -62,6 +74,7 @@ func newSettings(cfg Config) (settings, error) {
 		timeout:     cmp.Or(cfg.Timeout, time.Minute),
 		login:       0x04,
 		hide:        cfg.HideUsers,
+		suiteLimits: cfg.SuiteLimits,
 		came:        cfg.Came,
 		later:       cfg.Later,
 		opened:      cfg.Opened,
@@ -152,7 +165,7 @@ func (s *settings) offer(suites []Suite) error {
 			return refused("cipher suite limit")
 		}
 		seen[o.ID] = true
-		s.suites = append(s.suites, offered{suite, cmp.Or(o.Limit, ipmi.PrivilegeOEM)})
+		s.suites = append(s.suites, offered{suite, o.Limit})
 		start := len(s.records)
 		s.records = suite.AppendRecord(s.records)
 		s.algorithms = append(s.algorithms, s.records[start+2:]...) // the record's three algorithms, as it names them

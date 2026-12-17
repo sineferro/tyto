@@ -171,7 +171,7 @@ the test roost's `counted` does at an operator's, and refuses the login there: g
 
 A login that must be refused is a step that only logs in. It passes where the user, the password, the level or the suite is
 not taken, and a node without room for a session, or one that does not answer, fails it. A wrong password counts toward the
-account's lockout, as one over Redfish does:
+account's lockout only where the family's [`lockout`](../reference/roost.md#ipmi) says so, as one over Redfish always does:
 
 ```yaml
 - {name: a wrong password, ipmi: {login: {user: "{user}", password: "{next}"}, level: user, expect: {login: refused}}}

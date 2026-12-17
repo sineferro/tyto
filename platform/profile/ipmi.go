@@ -34,15 +34,20 @@ type IPMI struct {
 	Roles map[string]Value[Level] `yaml:"roles,omitempty" sourced:"level of role {key}"`
 	// HideUsers answers a login that names no user as one whose password is wrong.
 	HideUsers Value[bool] `yaml:"hideUsers,omitempty" sourced:"unknown users hidden"`
-	// Lockout counts a failed login toward the lockout of its account.
+	// Lockout counts a login for the lockout of its account: a failed one toward it, and a right one clears the count.
 	Lockout Value[bool] `yaml:"lockout,omitempty" sourced:"failed logins count to lockout"`
+	// SuiteLimits holds a login to the limit that CipherSuites states of its suite, which IPMI otherwise only tells.
+	SuiteLimits Value[bool] `yaml:"suiteLimits,omitempty" sourced:"logins held to suite limits"`
+	// BadPasswords serves the LAN configuration's threshold of bad passwords.
+	BadPasswords Value[bool] `yaml:"badPasswords,omitempty" sourced:"bad password threshold served"`
 	// Device is what the controller says it is.
 	Device Value[IPMIDevice] `yaml:"device,omitempty" sourced:"device"`
 	// Version finds the major and the minor of a version, by its groups of those names.
 	Version Value[string] `yaml:"version,omitempty" sourced:"version form"`
 	// WarmReset is what Warm Reset does, which is not served where none is given.
 	WarmReset Value[WarmReset] `yaml:"warmReset,omitempty" sourced:"warm reset,optional"`
-	// BootFlagsExpire has the valid bit of the boot flags cleared where no boot begins within 60 seconds.
+	// BootFlagsExpire has the valid bit of the boot flags cleared where no boot begins within 60 seconds, as the controller
+	// restarts and as it loses its AC.
 	BootFlagsExpire Value[bool] `yaml:"bootFlagsExpire,omitempty" sourced:"boot flags expire"`
 	// UnservedBootOptions are the parameters of the system boot options, of those that tyto has, that are not supported.
 	UnservedBootOptions Value[[]BootOption] `yaml:"unservedBootOptions,omitempty" sourced:"boot options not served,optional"`
@@ -128,7 +133,7 @@ type IPMIAuthentication struct {
 	LegacySessions bool `yaml:"legacySessions,omitempty"`
 }
 
-// CipherSuite is a cipher suite offered, by its id, and the highest level it may be used at, every level where none is
+// CipherSuite is a cipher suite offered, by its id, and the highest level it is said to be for, every level where none is
 // given.
 type CipherSuite struct {
 	ID    *uint8 `yaml:"id"`

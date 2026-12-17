@@ -121,6 +121,9 @@ func consumed(t *testing.T, r *replay) string {
 	return v.Text
 }
 
+// expiring is a family whose boot flags expire.
+const expiring = "{bootFlagsExpire: {value: true, from: manual}}"
+
 const splitForIPMI, splitForRedfish = "{boot: {store: split, consumes: ipmi}}", "{boot: {store: split, consumes: redfish}}"
 
 func TestIPMIBoot(t *testing.T) {
@@ -156,7 +159,7 @@ func TestIPMIBoot(t *testing.T) {
 	})
 	t.Run("T-IPMI-024", func(t *testing.T) {
 		t.Run("cleared after 60 s", func(t *testing.T) {
-			r := booting(t, "{}", "")
+			r := booting(t, "{}", expiring)
 			l := lanOf(t, r)
 			s := l.as(replayAccount, proto.PrivilegeOperator)
 			l.setsFlags("PXE once", s, onceUEFI, toPXE)
@@ -175,24 +178,29 @@ func TestIPMIBoot(t *testing.T) {
 				t.Errorf("the boot after it took %q", got)
 			}
 		})
-		for name, family := range map[string]string{"kept by parameter 3": "",
-			"kept by a family without parameters 0 and 3": "{unservedBootOptions: {value: [0, 3], from: manual}, " +
-				"bootFlagsExpire: {value: false, from: manual}}"} {
+		for name, c := range map[string]struct {
+			family string
+			keep   byte // what parameter 3 is set to
+		}{"kept by a family that says nothing, whatever parameter 3 says": {"", 0x17}, "kept by parameter 3": {expiring, 8},
+			"kept by a family without parameters 0 and 3": {"{unservedBootOptions: {value: [0, 3], from: manual}}", 0}} {
 			t.Run(name, func(t *testing.T) {
-				r := booting(t, "{}", family)
+				r := booting(t, "{}", c.family)
 				l := lanOf(t, r)
 				s := l.as(replayAccount, proto.PrivilegeOperator)
 				code := uint8(0)
-				if family != "" {
+				if strings.Contains(c.family, "unserved") {
 					code = unserved
 					l.chassis("begin", s, code, setBootOptions, progress, 1)
 					l.chassis("read 0", s, code, getBootOptions, progress, 0, 0)
 					l.chassis("read 3", s, code, getBootOptions, clearing, 0, 0)
 				}
-				l.chassis("clear none", s, code, setBootOptions, clearing, 8)
 				l.setsFlags("PXE once", s, onceUEFI, toPXE)
+				l.chassis("what clears the flags", s, code, setBootOptions, clearing, c.keep)
 				advanced(t, r.n, "10m")
 				s = l.as(replayAccount, proto.PrivilegeOperator)
+				if code == 0 {
+					l.wantOption("after ten minutes", s, clearing, c.keep)
+				}
 				l.wantFlags("after ten minutes", s, onceUEFI, toPXE)
 				l.chassis("reset", s, 0, chassisControl, hardReset)
 				advanced(t, r.n, "45s")
@@ -331,7 +339,7 @@ func TestIPMIBootCountdown(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			r := booting(t, c.set, "")
+			r := booting(t, c.set, expiring)
 			l := lanOf(t, r)
 			s := l.as(replayAccount, proto.PrivilegeAdministrator)
 			l.setsFlags("PXE once", s, onceUEFI, toPXE)
@@ -346,10 +354,10 @@ func TestIPMIBootCountdown(t *testing.T) {
 	}
 }
 
-// A family whose flags never expire keeps them over a loss of AC and a reset of the controller too.
+// Flags that never expire outlive a loss of AC and a reset of the controller too, and parameter 3 has no say in it.
 func TestIPMIBootLasts(t *testing.T) {
 	t.Parallel()
-	r := booting(t, "{}", "{bootFlagsExpire: {value: false, from: manual}}")
+	r := booting(t, "{}", "")
 	l := lanOf(t, r)
 	l.setsFlags("PXE once", l.operates(), onceUEFI, toPXE)
 	operated(t, r.n, "ac-loss", `{"feed":"feed-a"}`)
@@ -364,7 +372,7 @@ func TestIPMIBootLasts(t *testing.T) {
 // A controller whose image is lost, pulled as it was written, ends no countdown until it boots again.
 func TestIPMIBootDark(t *testing.T) {
 	t.Parallel()
-	r := booting(t, "{}", "", machines.Replace(bootHardware, "power:\n", "components:\n"+
+	r := booting(t, "{}", expiring, machines.Replace(bootHardware, "power:\n", "components:\n"+
 		"  bmc: {kind: bmc, firmware: [image]}\nfirmwareRules:\n"+
 		"  bmc.image: {realisedBy: controller-reset, interrupted: dark}\npower:\n"),
 		machines.Replace(bootHardware, "  bmc: {power: host}", "  bmc: {power: host, flash: [bmc]}"),
@@ -390,7 +398,7 @@ func TestIPMIBootDark(t *testing.T) {
 // Flags set over and over have one countdown between them.
 func TestIPMIBootCountsOnce(t *testing.T) {
 	t.Parallel()
-	r := booting(t, "{}", "")
+	r := booting(t, "{}", expiring)
 	l := lanOf(t, r)
 	s := l.operates()
 	l.setsFlags("PXE once", s, onceUEFI, toPXE)
@@ -449,7 +457,7 @@ func TestIPMIBootKeptEnds(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r := booting(t, "{}", "")
+			r := booting(t, "{}", expiring)
 			l := lanOf(t, r)
 			s := l.operates()
 			l.setsFlags("PXE once", s, onceUEFI, toPXE)
@@ -464,7 +472,7 @@ func TestIPMIBootKeptEnds(t *testing.T) {
 // A host whose POST takes no time has booted by the end of an AC cycle, which took the flags before it.
 func TestIPMIBootLostFirst(t *testing.T) {
 	t.Parallel()
-	r := modelServed(t, levelRig(t, "boot", append(bootingWith("{}", ""),
+	r := modelServed(t, levelRig(t, "boot", append(bootingWith("{}", expiring),
 		machines.Replace(bootHardware, "for: 90s", "for: 0s"))...))
 	l := lanOf(t, r)
 	l.setsFlags("PXE once", l.operates(), onceUEFI, toPXE)
@@ -481,7 +489,8 @@ func TestIPMIBootLostFirst(t *testing.T) {
 	}
 }
 
-// What else the flags ask for reads back as written while the flags stand, and goes with them.
+// Of what else the flags ask for, a CMOS clear and a verbosity read back as written while the flags stand, and go with them. The
+// rest reads as zeros.
 func TestIPMIBootMore(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -494,6 +503,10 @@ func TestIPMIBootMore(t *testing.T) {
 		"the expiry": {"{}", func(t *testing.T, r *replay, _ *lan, _ *ipmiclient.Session) {
 			advanced(t, r.n, "1m")
 		}, spent, false},
+		"flags that are not valid, which do not expire": {"{}", func(t *testing.T, r *replay, l *lan, s *ipmiclient.Session) {
+			l.chassis("no flags", s, 0, setBootOptions, flags, spent, 0x80|toPXE, 0x40, 0, 0)
+			advanced(t, r.n, "1m")
+		}, spent, true},
 		"a write over Redfish": {"{}", func(t *testing.T, r *replay, _ *lan, _ *ipmiclient.Session) {
 			overrides(t, r, "Once", "Pxe", "UEFI")
 		}, onceUEFI, false},
@@ -509,11 +522,6 @@ func TestIPMIBootMore(t *testing.T) {
 			l.chassis("reset", s, 0, chassisControl, hardReset)
 			advanced(t, r.n, "90s")
 		}, spent, false},
-		"a reset of the controller, as a boot begins": {"{}", func(t *testing.T, r *replay, l *lan, s *ipmiclient.Session) {
-			l.chassis("reset", s, 0, chassisControl, hardReset)
-			r.n.current().Reset()
-			booted(t, r.n)
-		}, onceUEFI, false},
 		"flags that ask for nothing else": {"{}", func(_ *testing.T, _ *replay, l *lan, s *ipmiclient.Session) {
 			l.setsFlags("again", s, onceUEFI, toPXE)
 		}, onceUEFI, false},
@@ -523,14 +531,14 @@ func TestIPMIBootMore(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r := booting(t, c.set, "")
+			r := booting(t, c.set, expiring)
 			l := lanOf(t, r)
 			s := l.operates()
 			l.chassis("flags", s, 0, setBootOptions, flags, onceUEFI, 0xc3|toPXE, 0xdd, 0x0a, 0x1f)
 			c.ends(t, r, l, s)
 			more := [4]byte{toPXE}
 			if c.keeps {
-				more = [4]byte{0xc3 | toPXE, 0xdd, 0x0a, 0x1f}
+				more = [4]byte{0x80 | toPXE, 0x40}
 			}
 			l.wantOption("after "+name, l.operates(), flags, append([]byte{c.first}, more[:]...)...)
 		})
@@ -541,7 +549,8 @@ func TestIPMIBootMore(t *testing.T) {
 func TestIPMIBootExpiresInStep(t *testing.T) {
 	t.Parallel()
 	const set = "platforms/desync/controllers/bmc/L1.yaml"
-	r := modelServed(t, levelRig(t, "desync", machines.Replace(set,
+	r := modelServed(t, levelRig(t, "desync", machines.Replace(plainFamily, "defaults:\n",
+		"defaults:\n  ipmi: "+expiring+"\n"), machines.Replace(set,
 		"{effect: power-on, outcome: dropped}\n", "{effect: power-on, outcome: dropped}\n"+
 			"      - {effect: boot-override, outcome: dropped}\n")))
 	l := lanOf(t, r)
@@ -562,7 +571,7 @@ func (l *lan) operates() *ipmiclient.Session { return l.as(replayAccount, proto.
 // A Chassis Control that starts no boot has the countdown begin again, which then ends.
 func TestIPMIBootCountsAgain(t *testing.T) {
 	t.Parallel()
-	r := booting(t, "{}", "")
+	r := booting(t, "{}", expiring)
 	l := lanOf(t, r)
 	s := l.operates()
 	l.setsFlags("PXE once", s, onceUEFI, toPXE)
@@ -636,7 +645,7 @@ func TestIPMIBootRestored(t *testing.T) {
 	for _, set := range []string{"{}", splitForIPMI, splitForRedfish} {
 		t.Run(set, func(t *testing.T) {
 			t.Parallel()
-			r := booting(t, set, "")
+			r := booting(t, set, expiring)
 			l := lanOf(t, r)
 			s := l.operates()
 			if set != "{}" {
@@ -665,7 +674,7 @@ func TestIPMIBootRestored(t *testing.T) {
 // A restore to a state from before the flags leaves nothing that counts down to the end of the override there.
 func TestIPMIBootRestoredBefore(t *testing.T) {
 	t.Parallel()
-	r := booting(t, "{}", "")
+	r := booting(t, "{}", expiring)
 	l := lanOf(t, r)
 	overrides(t, r, "Once", "Hdd", "UEFI")
 	snap := snapshotOf(t, r.n)
@@ -679,7 +688,7 @@ func TestIPMIBootRestoredBefore(t *testing.T) {
 // factory default empties the store that the controller holds.
 func TestIPMIBootStoreKept(t *testing.T) {
 	t.Parallel()
-	r := booting(t, splitForRedfish, "")
+	r := booting(t, splitForRedfish, expiring)
 	l := lanOf(t, r)
 	empty := snapshotOf(t, r.n)
 	l.setsFlags("PXE once", l.operates(), onceUEFI, toPXE)
@@ -708,7 +717,7 @@ func TestIPMIBootStoreKept(t *testing.T) {
 	booted(t, r.n)
 	l.wantFlags("at its factory defaults", l.operates(), spent, toNone)
 
-	lasting := booting(t, "{}", "{bootFlagsExpire: {value: false, from: manual}}")
+	lasting := booting(t, "{}", "")
 	const next = `"nextAccount":`
 	snap = strings.Replace(snapshotOf(t, lasting.n), next, `"ipmiBoot":{"count":{"until":"2026-01-01T00:00:00Z","off":false,`+
 		`"resets":""}},`+next, 1)
@@ -716,6 +725,13 @@ func TestIPMIBootStoreKept(t *testing.T) {
 		t.Fatal("the snapshot holds no account table")
 	}
 	adminWant(t, lasting.n, 400, "POST", "/admin/v1/restore", snap)
+
+	none := modelServed(t, levelRig(t, "surface"))
+	snap = strings.Replace(snapshotOf(t, none.n), next, `"ipmiBoot":{"clearCMOS":true},`+next, 1)
+	if !strings.Contains(snap, "ipmiBoot") {
+		t.Fatal("the snapshot holds no account table")
+	}
+	adminWant(t, none.n, 400, "POST", "/admin/v1/restore", snap)
 }
 
 // A store that only the controller holds has all of the override but the boot order, which is one for both, and nothing that
@@ -747,7 +763,8 @@ func TestIPMIBootAside(t *testing.T) {
 // levelsBooting are two levels of one platform whose systems have an override, each with what its set says of IPMI.
 func levelsBooting(t *testing.T, first, second string, more ...machines.Change) rig {
 	t.Helper()
-	changes := append(withAccounts("levels"), machines.Replace("machines/levels.yaml", "      PowerState: \"On\"\n",
+	changes := append(withAccounts("levels"), machines.Replace("families/levels.yaml", "\ndefaults:\n",
+		"\ndefaults:\n  ipmi: "+expiring+"\n"), machines.Replace("machines/levels.yaml", "      PowerState: \"On\"\n",
 		"      PowerState: \"On\"\n      Boot: {BootSourceOverrideEnabled: Disabled, BootSourceOverrideTarget: None, "+
 			"BootSourceOverrideMode: UEFI, BootOrder: [Boot0001]}\n"),
 		machines.Replace("machines/levels.yaml", "  - path: /redfish/v1/Systems/Self\n    style: bmc\n    allow: GET\n",
@@ -757,6 +774,246 @@ func levelsBooting(t *testing.T, first, second string, more ...machines.Change) 
 			"  boot-override: {}\n  boot-order: {}\n"+set+"stated:"))
 	}
 	return levelRig(t, "levels", append(changes, more...)...)
+}
+
+// Flags that are not valid persist no more than others do: each boot leaves them alone, and the device that they gave is the
+// one that valid flags of a device without a word then arm, as a boot that took flags leaves it too.
+func TestIPMIBootNotValid(t *testing.T) {
+	t.Parallel()
+	r := booting(t, "{}", "")
+	l := lanOf(t, r)
+	s := l.operates()
+	l.setsFlags("not valid", s, 0x60, toPXE)
+	l.wantFlags("not valid", s, spent, toPXE)
+	wantOverride(t, r, "not valid", "Disabled Pxe UEFI")
+	restarted := func(want string) {
+		t.Helper()
+		l.chassis("reset", l.operates(), 0, chassisControl, hardReset)
+		advanced(t, r.n, "90s")
+		if got := consumed(t, r); got != want {
+			t.Errorf("the boot took %q, want %q", got, want)
+		}
+	}
+	restarted("")
+	const safeMode = 0x0c
+	l.setsFlags("a disk once", l.operates(), onceUEFI, toDisk)
+	restarted("Hdd")
+	l.setsFlags("a device without a word", l.operates(), onceUEFI, safeMode)
+	wantOverride(t, r, "after a boot", "Once Hdd UEFI")
+}
+
+// A factory default takes the override away, whichever surface set it and whether or not IPMI's flags expire. The mode stays,
+// as it is the host's too.
+func TestIPMIBootFactory(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		set, family string
+		sets        func(t *testing.T, r *replay, l *lan)
+		redfish     string
+	}{
+		"flags that never expire": {"{}", "", func(t *testing.T, r *replay, l *lan) {
+			l.setsFlags("PXE each time", l.operates(), 0xe0, toPXE)
+		}, "Disabled None UEFI"},
+		"flags that expire, once a boot has begun": {"{}", expiring, func(t *testing.T, r *replay, l *lan) {
+			l.setsFlags("PXE once", l.operates(), onceUEFI, toPXE)
+			l.chassis("reset", l.operates(), 0, chassisControl, hardReset)
+		}, "Disabled None UEFI"},
+		"an override of Redfish's": {"{}", "", func(t *testing.T, r *replay, _ *lan) {
+			overrides(t, r, "Continuous", "Hdd", "Legacy")
+		}, "Disabled None Legacy"},
+		"two stores": {splitForRedfish, "", func(t *testing.T, r *replay, l *lan) {
+			l.setsFlags("PXE once", l.operates(), onceUEFI, toPXE)
+			overrides(t, r, "Once", "Hdd", "UEFI")
+		}, "Disabled None UEFI"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := booting(t, c.set, c.family)
+			l := lanOf(t, r)
+			c.sets(t, r, l)
+			r.n.current().FactoryDefault()
+			booted(t, r.n)
+			wantOverride(t, r, "at its factory defaults", c.redfish)
+			if got := l.chassis("flags", l.operates(), 0, getBootOptions, flags, 0, 0); got[2]&0x80 != 0 || got[3] != toNone {
+				t.Errorf("at its factory defaults the flags are % x", got)
+			}
+			l.chassis("reset", l.operates(), 0, chassisControl, hardReset)
+			advanced(t, r.n, "90s")
+			if got := consumed(t, r); got != "" {
+				t.Errorf("the boot after it took %q", got)
+			}
+		})
+	}
+	r := modelServed(t, levelRig(t, "boot"))
+	overrides(t, r, "Once", "Pxe", "UEFI")
+	r.n.current().FactoryDefault()
+	booted(t, r.n)
+	wantOverride(t, r, "at the factory defaults of a controller without IPMI", "Disabled None UEFI")
+
+	r = booting(t, "{}", expiring)
+	lanOf(t, r).setsFlags("PXE once", lanOf(t, r).operates(), onceUEFI, toPXE)
+	r.n.current().FactoryDefault()
+	if strings.Contains(snapshotOf(t, r.n), "ipmiBoot") {
+		t.Error("the snapshot has a countdown of flags that a factory default took away")
+	}
+
+	const rules = "platforms/desync/controllers/bmc/L1.yaml"
+	r = modelServed(t, levelRig(t, "desync", machines.Replace(rules, "{effect: power-on, outcome: dropped}\n",
+		"{effect: power-on, outcome: dropped}\n      - {effect: boot-override, outcome: dropped}\n")))
+	overrides(t, r, "Once", "Pxe", "UEFI")
+	adminWant(t, r.n, 200, "POST", "/admin/v1/desync/arm", `{"controller":"bmc","effect":"boot-override"}`)
+	r.n.current().FactoryDefault()
+	booted(t, r.n)
+	wantOverride(t, r, "at factory defaults that a desync was armed before", "Disabled None UEFI")
+	overrides(t, r, "Once", "Pxe", "UEFI")
+	wantOverride(t, r, "as the desync loses the next write", "Disabled None UEFI")
+}
+
+// A CMOS clear outlives what the flags that ask for it do, and the verbosity does not. Neither is there without its flags.
+func TestIPMIBootMoreKept(t *testing.T) {
+	t.Parallel()
+	const asks, none = 0x80 | toPXE, toPXE
+	for name, c := range map[string]struct {
+		set, family string
+		ends        func(t *testing.T, r *replay, l *lan)
+		device      byte // and the CMOS clear
+	}{
+		"a reset of the controller": {"{}", "", func(t *testing.T, r *replay, _ *lan) { r.n.current().Reset() }, asks},
+		"a reset as a boot begins": {"{}", expiring, func(t *testing.T, r *replay, l *lan) {
+			l.chassis("reset", l.operates(), 0, chassisControl, hardReset)
+			r.n.current().Reset()
+		}, asks},
+		"a loss of AC": {"{}", "", func(t *testing.T, r *replay, _ *lan) {
+			operated(t, r.n, "ac-loss", `{"feed":"feed-a"}`)
+			operated(t, r.n, "ac-restore", `{"feed":"feed-a"}`)
+		}, asks},
+		"a restore": {"{}", "", func(t *testing.T, r *replay, l *lan) {
+			snap := snapshotOf(t, r.n)
+			l.setsFlags("PXE alone", l.operates(), onceUEFI, toPXE)
+			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
+		}, asks},
+		"a restore of a store of its own": {splitForRedfish, "", func(t *testing.T, r *replay, l *lan) {
+			snap := snapshotOf(t, r.n)
+			overrides(t, r, "Once", "Pxe", "UEFI")
+			l.setsFlags("PXE alone", l.operates(), onceUEFI, toPXE)
+			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
+		}, asks},
+		"a restore from before it": {"{}", "", func(t *testing.T, r *replay, l *lan) {
+			s := l.operates()
+			l.setsFlags("PXE alone", s, onceUEFI, toPXE)
+			snap := snapshotOf(t, r.n)
+			if strings.Contains(snap, "clearCMOS") {
+				t.Error("the snapshot has a CMOS clear that nothing asks for")
+			}
+			l.chassis("more", s, 0, setBootOptions, flags, onceUEFI, asks, 0x40, 0, 0)
+			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
+		}, none},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := booting(t, c.set, c.family)
+			l := lanOf(t, r)
+			l.chassis("flags", l.operates(), 0, setBootOptions, flags, onceUEFI, asks, 0x40, 0, 0)
+			c.ends(t, r, l)
+			booted(t, r.n)
+			l.wantOption("after "+name, l.operates(), flags, onceUEFI, c.device, 0, 0, 0)
+		})
+	}
+
+	r := booting(t, "{}", expiring)
+	l := lanOf(t, r)
+	s := l.operates()
+	l.chassis("not valid", s, 0, setBootOptions, flags, 0x20, asks, 0, 0, 0)
+	l.setsFlags("valid, and no clear", s, onceUEFI, toPXE)
+	advanced(t, r.n, "61s")
+	l.wantOption("expired to what asked for a clear before", l.operates(), flags, 0x20, none, 0, 0, 0)
+
+	r = booting(t, "{}", "")
+	l = lanOf(t, r)
+	s = l.operates()
+	l.chassis("flags", s, 0, setBootOptions, flags, onceUEFI, asks, 0, 0, 0)
+	l.chassis("reset", s, 0, chassisControl, hardReset)
+	advanced(t, r.n, "90s")
+	if strings.Contains(snapshotOf(t, r.n), "clearCMOS") {
+		t.Error("the snapshot has the CMOS clear of flags that a boot took")
+	}
+}
+
+// A move takes the CMOS clear along where the flags that ask for it go too.
+func TestIPMIBootMoreMoved(t *testing.T) {
+	t.Parallel()
+	const joined = "ipmi: {}\n"
+	set := func(s string) string { return "ipmi: " + s + "\n" }
+	for name, c := range map[string]struct {
+		first, second string
+		clears        byte
+	}{
+		"joined":                      {joined, joined, 0x80},
+		"to no IPMI":                  {joined, "", 0},
+		"split alike":                 {set(splitForRedfish), set(splitForRedfish), 0x80},
+		"split, to joined":            {set(splitForRedfish), joined, 0},
+		"a boot by IPMI's, to joined": {set(splitForIPMI), joined, 0x80},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := modelServed(t, levelsBooting(t, c.first, c.second))
+			l := lanOf(t, r)
+			if c.first != joined {
+				body := `{"Boot":{"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"Hdd"}}`
+				if got := r.fetch(t, "PATCH", "/redfish/v1/Systems/Self", body); got.Status/100 != 2 {
+					t.Fatalf("PATCH = %d %s", got.Status, got.Body)
+				}
+			}
+			l.chassis("flags", l.operates(), 0, setBootOptions, flags, onceUEFI, 0x80|toPXE, 0, 0, 0)
+			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+			if c.second == "" {
+				adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
+			}
+			if got := l.chassis("flags", l.operates(), 0, getBootOptions, flags, 0, 0); got[3]&0x80 != c.clears {
+				t.Errorf("after the move the flags are % x, want the CMOS clear %02x", got, c.clears)
+			}
+		})
+	}
+}
+
+// What else a Set of the flags asks for is as the flags are: while a desync loses or puts off their write it is of those that
+// stand, unless the controller reports what was asked, and a write that lands late brings its own.
+func TestIPMIBootMoreDesynced(t *testing.T) {
+	t.Parallel()
+	const set = "platforms/desync/controllers/bmc/L1.yaml"
+	const late = "outcome: deferred, until: controller-reset"
+	was, asked := []byte{onceUEFI, toPXE, 0x20, 0, 0}, []byte{onceUEFI, 0x80 | toDisk, 0x40, 0, 0}
+	kept, taken := []byte{onceUEFI, toPXE, 0, 0, 0}, []byte{onceUEFI, 0x80 | toDisk, 0, 0, 0}
+	for name, c := range map[string]struct {
+		rule        string
+		over        bool // the write is Redfish's
+		then, after []byte
+	}{
+		"dropped":                        {"outcome: dropped", false, was, kept},
+		"dropped, reported as asked":     {"outcome: dropped, reports: asked", false, asked, taken},
+		"deferred":                       {late, false, was, taken},
+		"a write over Redfish, dropped":  {"outcome: dropped", true, was, kept},
+		"a write over Redfish, deferred": {late, true, was, []byte{onceUEFI, toDisk, 0, 0, 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := modelServed(t, levelRig(t, "desync", machines.Replace(set, "{effect: power-on, outcome: dropped}\n",
+				"{effect: power-on, outcome: dropped}\n      - {effect: boot-override, "+c.rule+"}\n")))
+			l := lanOf(t, r)
+			s := l.operates()
+			l.chassis("flags", s, 0, setBootOptions, append([]byte{flags}, was...)...)
+			adminWant(t, r.n, 200, "POST", "/admin/v1/desync/arm", `{"controller":"bmc","effect":"boot-override"}`)
+			if c.over {
+				overrides(t, r, "Once", "Hdd", "UEFI")
+			} else {
+				l.chassis("flags out of step", s, 0, setBootOptions, append([]byte{flags}, asked...)...)
+			}
+			l.wantOption("at once", s, flags, c.then...)
+			r.n.current().Reset()
+			booted(t, r.n)
+			l.wantOption("after a reset of the controller", l.operates(), flags, c.after...)
+		})
+	}
 }
 
 func TestIPMIBootLevels(t *testing.T) {
@@ -814,27 +1071,25 @@ func TestIPMIBootWords(t *testing.T) {
 	r := booting(t, "{}", "", all)
 	l := lanOf(t, r)
 	s := l.operates()
-	taken := map[byte]string{0: "None", 1: "Pxe", 2: "Hdd", 4: "Diags", 5: "Cd", 6: "BiosSetup", 15: "Floppy"}
+	stands := byte(0)
+	words := map[byte]string{0: "None", 1: "Pxe", 2: "Hdd", 4: "Diags", 5: "Cd", 6: "BiosSetup", 15: "Floppy"}
 	for device := range byte(16) {
-		target, ok := taken[device]
-		code := uint8(0)
-		if !ok {
-			code = 0xcc
+		what := fmt.Sprintf("device %d", device)
+		if words[device] != "" {
+			stands = device
 		}
-		was := override(t, r)
-		l.chassis(fmt.Sprintf("device %d", device), s, code, setBootOptions, flags, 0x80, device<<2, 0, 0, 0)
-		if ok {
-			was = "Once " + target + " Legacy"
-			l.wantFlags(target, s, 0x80, device<<2)
-		}
-		wantOverride(t, r, fmt.Sprintf("device %d", device), was)
+		l.setsFlags(what, s, 0x80, device<<2)
+		l.wantFlags(what, s, 0x80, stands<<2)
+		wantOverride(t, r, what, "Once "+words[stands]+" Legacy")
 	}
 	overrides(t, r, "Once", "Pxe", "UEFI")
-	l.setsFlags("no flags", s, 0, toDisk)
-	wantOverride(t, r, "flags that are not valid", "Disabled Pxe UEFI")
-	if strings.Contains(snapshotOf(t, r.n), "ipmiBoot") {
-		t.Error("flags that are not valid are kept as IPMI's")
-	}
+	l.setsFlags("no flags", s, 0x40, 0x2c)
+	wantOverride(t, r, "flags that are not valid, of a device that the override has no word for", "Disabled Pxe Legacy")
+	l.setsFlags("flags", s, always|0x20, 0x0c)
+	wantOverride(t, r, "flags that persist, of another", "Continuous Pxe UEFI")
+	l.chassis("no flags", s, 0, setBootOptions, flags, 0, 0x80|toDisk, 0x40, 0, 0)
+	l.wantOption("flags that are not valid", s, flags, 0, 0x80|toDisk, 0x40, 0, 0)
+	wantOverride(t, r, "flags that are not valid", "Disabled Hdd Legacy")
 
 	r = booting(t, "{}", "", machines.Replace(bootSet, "{modes: [UEFI, Legacy], enablements", "{modes: [UEFI], enablements"),
 		machines.Replace("machines/boot.yaml", "AllowableValues: [None, Pxe, Hdd, BiosSetup, UefiBootNext]",

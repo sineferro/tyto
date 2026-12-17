@@ -167,7 +167,20 @@ func TestRefusedLogins(t *testing.T) {
 	}
 }
 
-// What an Open Session Request is answered with.
+// The limits of the suites are for a console to read, and no login is held to them, unless the config says so.
+func TestSuiteLimitsNotHeld(t *testing.T) {
+	r := serving(t, view.Config{Suites: []view.Suite{{ID: 8, Limit: user}, {ID: 17, Limit: user}}})
+	over := proposing(17)
+	over.Privilege = administrator
+	for want, m := range map[uint8]ipmi.OpenRequest{17: over, 8: {Tag: 9, ConsoleID: 1}} {
+		got := r.opens(1, m)
+		if got.Status != 0 || got.Privilege != administrator || got.Authentication != suite(want).Authentication {
+			t.Errorf("a request of level %d is answered %+v, want suite %d at the administrator's", m.Privilege, got, want)
+		}
+	}
+}
+
+// What an Open Session Request is answered with. Each login is held to the limit of its suite.
 func TestOpenSession(t *testing.T) {
 	type authentications = []ipmi.Authentication
 	type integrities = []ipmi.Integrity
@@ -192,6 +205,8 @@ func TestOpenSession(t *testing.T) {
 			operator, func(m *ipmi.OpenRequest) { *m = ipmi.OpenRequest{Tag: 9, ConsoleID: 1} }, 8, operator, 0},
 		{"the highest level, of the suites proposed", []view.Suite{{ID: 8}, {ID: 17, Limit: user}}, 0, func(*ipmi.OpenRequest) {},
 			17, user, 0},
+		{"the top level, of a suite that has no limit", nil, ipmi.PrivilegeOEM,
+			func(m *ipmi.OpenRequest) { m.Privilege = ipmi.PrivilegeOEM }, 17, ipmi.PrivilegeOEM, 0},
 		{"a level", nil, 0, func(m *ipmi.OpenRequest) { m.Privilege = user }, 17, user, 0},
 		{"a level over the channel's", nil, operator, func(m *ipmi.OpenRequest) { m.Privilege = administrator }, 17, operator, 0},
 		{"a level the suite is limited to", []view.Suite{{ID: 17, Limit: operator}}, 0,
@@ -229,7 +244,7 @@ func TestOpenSession(t *testing.T) {
 		{"no console id", nil, 0, func(m *ipmi.OpenRequest) { m.ConsoleID = 0 }, 0, 0, ipmi.StatusInvalidSessionID},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := serving(t, view.Config{Suites: c.suites, Limit: c.limit, Statuses: stated})
+			r := serving(t, view.Config{Suites: c.suites, SuiteLimits: true, Limit: c.limit, Statuses: stated})
 			m := proposing(17)
 			c.alter(&m)
 			got := r.opens(1, m)

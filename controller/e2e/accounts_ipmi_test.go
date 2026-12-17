@@ -38,8 +38,32 @@ func ipmiRig(t *testing.T, more ...controller.Account) *wrig {
 func ipmiRigOf(t *testing.T, levels map[string]ipmi.Privilege, more ...controller.Account) *wrig {
 	t.Helper()
 	ss := sessionsFrom([]byte("seed-ipmi"), append(slices.Clone(configured), more...), families[0].rules)
-	ss.IPMI, ss.Levels, ss.Channel = true, levels, channelA
+	ss.IPMI, ss.Levels, ss.Channel, ss.Locks = true, levels, channelA, true
 	return writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss))
+}
+
+// Where logins over IPMI do not count, none moves the failures that Redfish counts, and a lock of Redfish's still refuses one.
+func TestIPMILoginUncounted(t *testing.T) {
+	const name, password = "lock-a", "pw-lock-01"
+	ss := sessionsFrom([]byte("seed-ipmi"), configured, families[0].rules)
+	ss.IPMI, ss.Levels, ss.Channel = true, levelsA, channelA
+	w := writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss))
+	w.enrolled(name, password, "Operator")
+	u := w.user(name)
+	w.failTimes(name, 2)
+	if w.sim.IPMILogin(u, false) || w.user(name).Shut {
+		t.Error("a wrong login over IPMI is let in, or counts")
+	}
+	if !w.sim.IPMILogin(u, true) {
+		t.Error("a right login over IPMI is refused")
+	}
+	w.failTimes(name, 1)
+	if !w.user(name).Shut {
+		t.Error("a right login over IPMI clears the failures over Redfish")
+	}
+	if w.sim.IPMILogin(u, true) {
+		t.Error("a right login of a locked account is let in")
+	}
 }
 
 // user is the account of the name as IPMI has it, which must exist.

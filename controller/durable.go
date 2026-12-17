@@ -117,10 +117,14 @@ func (s *Sim) Save() Durable {
 		d.IPMIUsers = &IPMIUsers{}
 		d.IPMIUsers.Users, d.IPMIUsers.Next = s.users.saved()
 	}
+	var flags AsideBoot
+	if s.BootFlags() {
+		flags = s.flagWords(s.m.View())
+	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	d.Lockdown = s.locked
-	d.Boot = s.options.kept(s.chassis.Boot)
+	d.Boot = s.options.kept(s.chassis.Boot, flags)
 	if s.served != nil {
 		d.Served = slices.Clone(s.served.PEM)
 	}
