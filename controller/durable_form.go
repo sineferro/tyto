@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/ipmi/sel"
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
@@ -21,10 +22,11 @@ import (
 //
 //	{"store": [{"path", "pointer", "value"}], "reports": [{"id", "text", "validity", "at"}],
 //	 "lockdown": <bool>, "accounts": [<account>], "nextAccount": <int>, "moved": [<key>],
-//	 "logs": [{"name", "captured", "next", "entries": [{"id", "entry", "at"}]}], "served": <PEM>,
+//	 "logs": [{"name", "captured", "next", "entries": [{"id", "entry", "at", "record"}],
+//	           "added", "erased", "overflow"}], "served": <PEM>,
 //	 "ipmiUsers": {"users": [<account>], "next": <int>}, "ipmiChannel": {"mode", "limit"},
 //	 "ipmiBoot": {"aside": {"of", "enabled", "target", "mode", "next"}, "count": {"until", "off", "resets"}},
-//	 "ipmiSensors": [{"lun", "number", "status"}]}
+//	 "ipmiSensors": [{"lun", "number", "status"}], "clockAhead": <int>}
 //
 // with each account {"id", "userName", "roleId", "configured", "enabled", "digest", "failures", "failed", "lockedUntil"}, its
 // digest in hex, and from a controller that gives IPMI ids "ipmi": {"user", "hadKey", "size", "access", "level"} too. It is
@@ -33,8 +35,10 @@ import (
 // a table of their own, at a level of the node that serves no IPMI too, "level" only for one of them that has one and no
 // role, "ipmiChannel", "size" and "access" only where they were set over IPMI, "ipmiSensors" only where a sensor is past a
 // threshold, and "ipmiBoot" and each of its members only where the controller holds a boot store beside the machine's, "of"
-// the surface "ipmi" or "redfish", or has boot flags that IPMI set, "until" where it counts down to their end. So the state
-// of a controller that holds none of them reads as it always has.
+// the surface "ipmi" or "redfish", or has boot flags that IPMI set, "until" where it counts down to their end. "clockAhead",
+// in nanoseconds, is written only where the controller's clock was set. Of a log "added", "erased" and "overflow" are written
+// only where it is the system event log of IPMI and they say something, and "record", in hex, only for an entry that a client
+// of IPMI gave. So the state of a controller that holds none of them reads as it always has.
 type durableForm struct {
 	Store       []keptForm    `json:"store"`
 	Reports     []heldForm    `json:"reports"`
@@ -48,6 +52,7 @@ type durableForm struct {
 	IPMIChannel *channelForm  `json:"ipmiChannel,omitempty"`
 	IPMIBoot    *bootForm     `json:"ipmiBoot,omitempty"`
 	IPMISensors []sensorForm  `json:"ipmiSensors,omitempty"`
+	ClockAhead  int64         `json:"clockAhead,omitzero"`
 }
 
 type usersForm struct {
@@ -93,12 +98,16 @@ type logForm struct {
 	Captured int         `json:"captured"`
 	Next     int         `json:"next"`
 	Entries  []entryForm `json:"entries"`
+	Added    time.Time   `json:"added,omitzero"`
+	Erased   time.Time   `json:"erased,omitzero"`
+	Overflow bool        `json:"overflow,omitzero"`
 }
 
 type entryForm struct {
-	ID    int       `json:"id"`
-	Entry string    `json:"entry"`
-	At    time.Time `json:"at"`
+	ID     int       `json:"id"`
+	Entry  string    `json:"entry"`
+	At     time.Time `json:"at"`
+	Record string    `json:"record,omitempty"`
 }
 
 type keptForm struct {
@@ -149,7 +158,7 @@ const (
 // Encode is d in the form a snapshot keeps it.
 func (d Durable) Encode() ([]byte, error) {
 	f := durableForm{Store: []keptForm{}, Reports: []heldForm{}, Lockdown: d.Lockdown, Accounts: accountForms(d.Accounts),
-		NextAccount: d.NextAccount, Moved: d.Moved, Served: string(d.Served)}
+		NextAccount: d.NextAccount, Moved: d.Moved, Served: string(d.Served), ClockAhead: int64(d.ClockAhead)}
 	if u := d.IPMIUsers; u != nil {
 		f.IPMIUsers = &usersForm{Users: accountForms(u.Users), Next: u.Next}
 	}
@@ -176,8 +185,15 @@ func (d Durable) Encode() ([]byte, error) {
 	}
 	for _, l := range d.Logs {
 		lf := logForm{Name: l.Name, Captured: l.Captured, Next: l.Next, Entries: []entryForm{}}
+		if h := l.History; h != nil {
+			lf.Added, lf.Erased, lf.Overflow = h.Added, h.Erased, h.Overflow
+		}
 		for _, e := range l.Entries {
-			lf.Entries = append(lf.Entries, entryForm(e))
+			ef := entryForm{ID: e.ID, Entry: e.Entry, At: e.At}
+			if e.Record != nil {
+				ef.Record = hex.EncodeToString(e.Record[:])
+			}
+			lf.Entries = append(lf.Entries, ef)
 		}
 		f.Logs = append(f.Logs, lf)
 	}
@@ -281,6 +297,11 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 				},
 			})
 		},
+		"clockAhead": func() error {
+			n, err := w.Int(maxNumber)
+			d.ClockAhead = time.Duration(n)
+			return err
+		},
 		"ipmiBoot": func() (err error) { d.Boot, err = readBoot(w); return err },
 		"ipmiSensors": func() error {
 			return w.Elements(platform.MaxSDRs, func() error {
@@ -330,17 +351,20 @@ func readBoot(w *jsonwalk.Walk) (*BootKept, error) {
 // readLog reads one log, its entries taken from the bound left, which it lessens by them.
 func readLog(w *jsonwalk.Walk, left *int) (LogKept, error) {
 	var l LogKept
-	err := w.Object(map[string]func() error{
+	var h LogHistory
+	err := w.ObjectWith(map[string]func() error{
 		"name":     func() (err error) { l.Name, err = w.Text(maxField); return err },
 		"captured": func() (err error) { l.Captured, err = w.Int(maxNumber); return err },
 		"next":     func() (err error) { l.Next, err = w.Int(maxNumber); return err },
 		"entries": func() error {
 			err := w.Elements(*left, func() error {
 				var e Appended
-				err := w.Object(map[string]func() error{
+				err := w.ObjectWith(map[string]func() error{
 					"id":    func() (err error) { e.ID, err = w.Int(maxNumber); return err },
 					"entry": func() (err error) { e.Entry, err = w.Text(maxField); return err },
 					"at":    func() (err error) { e.At, err = instant(w); return err },
+				}, map[string]func() error{
+					"record": func() (err error) { e.Record, err = record(w); return err },
 				})
 				l.Entries = append(l.Entries, e)
 				return err
@@ -348,8 +372,29 @@ func readLog(w *jsonwalk.Walk, left *int) (LogKept, error) {
 			*left -= len(l.Entries)
 			return err
 		},
+	}, map[string]func() error{
+		"added":    func() (err error) { h.Added, err = instant(w); return err },
+		"erased":   func() (err error) { h.Erased, err = instant(w); return err },
+		"overflow": func() (err error) { h.Overflow, err = w.Bool(); return err },
 	})
+	if h != (LogHistory{}) {
+		l.History = &h
+	}
 	return l, err
+}
+
+// record reads a record of the system event log.
+func record(w *jsonwalk.Walk) (*sel.Record, error) {
+	var r sel.Record
+	text, err := w.Text(2*len(r) + 2)
+	if err != nil {
+		return nil, err
+	}
+	b, err := hex.DecodeString(text)
+	if err != nil || len(b) != len(r) {
+		return nil, jsonwalk.ErrShape
+	}
+	return new(sel.Record(b)), nil
 }
 
 func readAccounts(w *jsonwalk.Walk) ([]Created, error) {

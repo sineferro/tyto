@@ -92,6 +92,7 @@ type profile.IPMICodes
   absent profile.Value[uint8] omitempty
   busy profile.Value[uint8] omitempty
   field profile.Value[uint8] omitempty
+  full profile.Value[uint8] omitempty
   length profile.Value[uint8] omitempty
   level profile.Value[uint8] omitempty
   noDevice profile.Value[uint8] omitempty

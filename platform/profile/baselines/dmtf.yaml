@@ -76,6 +76,7 @@ defaults:
       absent: {value: 0xcb, from: provisional}
       samePassword: {value: 0x00, from: provisional}
       noDevice: {value: 0xcb, from: provisional}
+      full: {value: 0xc4, from: provisional}
     users: {value: joined, from: provisional}
     roles:
       Administrator: {value: administrator, from: provisional}

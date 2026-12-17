@@ -218,6 +218,7 @@ type platform.IPMI
   lan platform.IPMILAN omitempty
   restorePolicyAt *string omitempty
   sdr []platform.IPMIRecord omitempty
+  sel *platform.IPMISEL omitempty
 
 type platform.IPMIBoardArea
   custom []platform.IPMIText omitempty
@@ -316,6 +317,10 @@ type platform.IPMIRecord
   id *uint16 omitempty
   raw *string omitempty
   reading *platform.IPMIReading omitempty
+
+type platform.IPMISEL
+  clockAt *string omitempty
+  log string
 
 type platform.IPMIText
   source string omitempty

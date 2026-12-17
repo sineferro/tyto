@@ -60,7 +60,7 @@ func (n *Node) ipmiOf(l *life, mo *model, p profile.IPMI, sdr []platform.StoredR
 	}
 	revision := p.Revisions()
 	v.surface = surf.New(clk, surface, func() any {
-		return frozenTable(liveTable{l.ctl.IPMITable(context.Background(), nil), revision})
+		return frozenTable(liveTable{l.ctl.IPMITable(context.Background(), nil), revision}, set.SEL != nil)
 	}, nil)
 	cfg := ipmiConfig(p, *set)
 	for _, r := range sdr {

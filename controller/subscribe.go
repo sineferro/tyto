@@ -168,7 +168,7 @@ func (snd *sender) dropped() {
 
 // event is the Event that tells of a, appended to g, as id, with the subscription's context where it gives one.
 func (snd *sender) event(g *grown, a Appended, id int, with string) []byte {
-	m := g.Model.Entries[a.Entry]
+	m := g.modelOf(a)
 	type record struct {
 		EventType         string            `json:"EventType"`
 		EventID           string            `json:"EventId"`
@@ -437,7 +437,7 @@ func (s *Sim) eventRead(r *Request, snap machine.Instant) (Answer, bool) {
 		}
 		c, _ := s.src.Captured(snd.svc.Subscriptions)
 		res := s.tagged(p, Resource{Status: http.StatusOK, Header: c.Header, Body: c.Body}, c.Body,
-			withMembers(snd.shell, items), snap)
+			withMembers(snd.shell, items), nil, snap)
 		return Answer{Status: http.StatusOK, Header: Dated(res.Header, now), Body: res.Body}, true
 	}
 	if id, ok := snd.member(r.Path); ok {

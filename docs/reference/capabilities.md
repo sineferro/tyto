@@ -483,8 +483,9 @@ Each entry of `shows`:
 ## `event-log`
 
 `event-log` grows the controller's logs from the machine's events, by a model of each. A log starts with the entries its
-capture holds, oldest first, and appends an entry for each event of the machine its triggers match, dated by the node
-clock; an operator's act appends one by its name. A log the set does not name is served as captured and never grows.
+capture holds, oldest first, and appends an entry for each event of the machine its triggers match, dated by the
+controller's clock, which is the node's until a client sets it over IPMI or at its DateTime; an operator's act appends
+one by its name. A log the set does not name is served as captured and never grows.
 
 <!-- keys platform.EventLog -->
 
@@ -524,7 +525,8 @@ Each entry of `on`:
   fault.
 - `to` (text): `to` is the value `key` takes that appends it; any value where not given.
 - `gone` (true or false): `gone` appends it as `key` goes, in place of `to`.
-- `event` (text): `event` is an event of the controller's own, `controller-reset`, in place of `key`.
+- `event` (text): `event` is an event of the controller's own in place of `key`: `controller-reset`, or `log-cleared`, a
+  client's clear of the log the entry is of.
 
 The members of `event`:
 

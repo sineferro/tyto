@@ -37,6 +37,8 @@ type Durable struct {
 	Moved []machine.Key
 	// Logs are the logs the controller grows.
 	Logs []LogKept
+	// ClockAhead is how far the clock of a controller that serves IPMI's event log is ahead of the node's.
+	ClockAhead time.Duration
 	// Served is the PEM certificate and key the controller's service presents in place of the node's own; nil for
 	// none. The snapshot bears the key.
 	Served []byte
@@ -100,7 +102,7 @@ func (s *Sim) Save() Durable {
 		d.Reports = s.rep.Held()
 	}
 	d.Moved = s.apart.held()
-	d.Logs = s.book.kept()
+	d.Logs, d.ClockAhead = s.book.kept(), s.book.clockAhead()
 	d.Channel = s.channel.held()
 	d.Sensors = s.sensors.held()
 	// The accounts are read first: a request holds the table while it lists an unmodelled write, which takes wmu.
@@ -142,6 +144,9 @@ func (s *Sim) Restore(d Durable) error {
 func (s *Sim) Fit(d Durable) Durable {
 	d.Moved = s.apart.fit(d.Moved)
 	d.Boot = s.fit(d.Boot)
+	if s.book.sel() == nil { // and so nothing that sets the clock
+		d.ClockAhead = 0
+	}
 	d.Sensors = nil
 	return d
 }
@@ -158,6 +163,7 @@ type Prepared struct {
 	lockdown bool
 	moved    []machine.Key
 	logs     []LogKept
+	ahead    time.Duration
 	served   *Served
 	channel  *ipmi.ChannelAccess
 	boot     *BootKept
@@ -171,7 +177,8 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	if s.w == nil && (len(d.Store) > 0 || d.Lockdown) || s.rep == nil && len(d.Reports) > 0 {
 		return Prepared{}, ErrDurable
 	}
-	store, err := s.restorable(d.Store)
+	// The clock owns its place, where a level without one may have had a client's value stored.
+	store, err := s.restorable(slices.DeleteFunc(slices.Clone(d.Store), func(k Kept) bool { return s.clock.owns(k.Place) }))
 	if err != nil {
 		return Prepared{}, err
 	}
@@ -209,6 +216,9 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	if err := s.book.check(d.Logs); err != nil {
 		return Prepared{}, err
 	}
+	if d.ClockAhead != 0 && s.book.sel() == nil {
+		return Prepared{}, ErrDurable
+	}
 	if err := s.channel.check(d.Channel); err != nil {
 		return Prepared{}, err
 	}
@@ -227,8 +237,8 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 		left = d.Boot.Count.Until.Sub(saved)
 	}
 	return Prepared{reports: slices.Clone(d.Reports), store: store, accounts: accounts, next: next, users: users,
-		nextUser: nextUser, lockdown: d.Lockdown, moved: slices.Clone(d.Moved), logs: slices.Clone(d.Logs), served: served,
-		channel: d.Channel, boot: d.Boot, left: left, sensors: d.Sensors}, nil
+		nextUser: nextUser, lockdown: d.Lockdown, moved: slices.Clone(d.Moved), logs: slices.Clone(d.Logs), ahead: d.ClockAhead,
+		served: served, channel: d.Channel, boot: d.Boot, left: left, sensors: d.Sensors}, nil
 }
 
 // Commit makes p the controller's durable state. It cannot fail: what Prepare read is fixed once the controller is
@@ -239,7 +249,7 @@ func (s *Sim) Commit(p Prepared) {
 		s.rep.commit(p.reports)
 	}
 	s.apart.commit(p.moved)
-	s.book.commit(p.logs)
+	s.book.commit(p.logs, p.ahead)
 	s.channel.restore(p.channel)
 	s.sensors.set(p.sensors, time.Time{})
 	if p.accounts != nil {
@@ -324,8 +334,9 @@ func (s *Sim) restorable(ks []Kept) ([]Kept, error) {
 func (s *Sim) keep(ks []Kept) { s.land(ks, nil) }
 
 // land puts each of ks in the configuration store, over any value at its place, and has the service present sv
-// unless it is nil, in one hold of wmu.
+// unless it is nil, in one hold of wmu. The controller's clock takes what is set at its place, before that.
 func (s *Sim) land(ks []Kept, sv *Served) {
+	ks = s.setsClock(ks)
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	if sv != nil {

@@ -297,6 +297,7 @@ func TestIPMIBaseline(t *testing.T) {
 		"status of a wrong password", "code of a command not served", "code of a level too low", "code of a wrong length",
 		"code of an invalid field", "code of a controller that takes no write now",
 		"code of a write refused in the present state", "code of a user id there is not", "code of a user id without a user",
+		"code of a full event log",
 		"code of the password a user has", "code of a FRU device that is not there", "users",
 		"level of role Administrator", "level of role Operator", "level of role ReadOnly", "unknown users hidden",
 		"failed logins count to lockout", "device", "version form", "boot flags expire", "invalid sensor",

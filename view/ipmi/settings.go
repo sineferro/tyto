@@ -88,6 +88,7 @@ func newSettings(cfg Config) (settings, error) {
 			Absent:       cmp.Or(cfg.Codes.Absent, 0xcb),
 			SamePassword: cfg.Codes.SamePassword,
 			NoDevice:     cmp.Or(cfg.Codes.NoDevice, 0xcb),
+			Full:         cmp.Or(cfg.Codes.Full, 0xc4),
 		},
 	}
 	if cfg.InvalidSensor != nil {
@@ -152,6 +153,9 @@ func (s *settings) addCommands(cfg Config) error {
 		for _, served := range []map[Command]entry{tableCommands, deviceCommands, chassisCommands, bootCommands,
 			sensorCommands, inventoryCommands, lanCommands} {
 			maps.Copy(s.commands, served)
+		}
+		if cfg.SEL {
+			maps.Copy(s.commands, logCommands)
 		}
 		if !cfg.WarmReset {
 			delete(s.commands, Command{netFnApp, cmdWarmReset})

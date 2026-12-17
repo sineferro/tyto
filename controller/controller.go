@@ -187,6 +187,8 @@ type Sessions struct {
 	LANParameters []LANParameter
 	// Locks says that a failed login over IPMI counts toward the lockout of its account.
 	Locks bool
+	// SEL is the system event log of IPMI, zero for none.
+	SEL SEL
 }
 
 // LogEntry is one request as the controller took it, in arrival order. It never holds a credential.
@@ -227,6 +229,7 @@ type Sim struct {
 	channel   *channel // nil where Sessions.IPMI is not set
 	sensors   *sensors // nil for none
 	devices   []Device
+	clock     shownClock
 	writer    turn // held by the one write under way
 
 	w         *Writes
@@ -406,6 +409,9 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		if err := s.newLANParameters(set.sessions.LANParameters); err != nil {
 			return nil, err
 		}
+		if err := s.newSEL(set.sessions.SEL); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -577,7 +583,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 		if g, held, mine := s.grownAt(r.Path, snap); mine && (!held || g.Status != 0) {
 			res, ok, grown = g, held, true
 			if c, captured := s.src.Captured(r.Path); captured && held {
-				res = s.tagged(r.Path, Resource{Status: g.Status, Header: c.Header, Body: c.Body}, c.Body, g.Body, snap)
+				res = s.tagged(r.Path, Resource{Status: g.Status, Header: c.Header, Body: c.Body}, c.Body, g.Body, nil, snap)
 			}
 		}
 	}

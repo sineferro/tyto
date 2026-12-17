@@ -58,13 +58,13 @@ func TestIPMIConfig(t *testing.T) {
 		Statuses: ipmi.Statuses{NoSuite: 0x04, NoResources: 0x0b, Level: 0x12, UnknownUser: 0x0e, Disabled: 0x02,
 			NameLength: 0x0d, Privilege: 0x09, Integrity: 0x10},
 		Codes: ipmi.Codes{Unserved: 0xd5, Privilege: 0xd6, Length: 0xc8, Field: 0xc9, Busy: 0xcf, State: 0xcd, Range: 0xcc,
-			Absent: 0xca, SamePassword: 0xce, NoDevice: 0xd3},
+			Absent: 0xca, SamePassword: 0xce, NoDevice: 0xd3, Full: 0xd0},
 		MostRead: 24,
 		Levels: map[ipmi.Command]proto.Privilege{{NetFn: 0x06, Number: 0x3d}: proto.PrivilegeOperator,
 			{NetFn: 0x00, Number: 0x01}: proto.PrivilegeCallback},
 		Device: proto.Device{ID: 0x21, Revision: 3, Support: 0x8f, Manufacturer: 0x0a0b0c, Product: 0x0d0e,
 			Auxiliary: &[4]byte{1, 2, 3, 4}},
-		InvalidSensor: &ipmi.InvalidSensor{Raw: 0x7f, Unavailable: true}, WarmReset: true,
+		InvalidSensor: &ipmi.InvalidSensor{Raw: 0x7f, Unavailable: true}, WarmReset: true, SEL: true,
 	}
 	of := func(name string) ipmi.Config {
 		r := levelRig(t, name)

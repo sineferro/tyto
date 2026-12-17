@@ -13,7 +13,7 @@ import (
 // takes, and what its tags are drawn under. The accounts and the sessions are no part of it, since a stale surface judges
 // and shows those as they are.
 type Memory struct {
-	store    []Kept // with the identify state at its place
+	store    []Kept // with the identify state and the clock at their places
 	logs     []*grown
 	subs     []*subscription
 	captured [][]byte // the subscriptions captured that it still held
@@ -49,10 +49,12 @@ func (s *Sim) Memory() *Memory {
 		m.tasks = slices.Clone(s.upd.tasks)
 		s.upd.mu.Unlock()
 	}
+	now := s.clk.Now()
+	clock := s.clockAt(s.clock.at.Path, now)
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	// The identify state is settled here: the copy goes on being read past the end of one that was set for a time.
-	m.store = s.chassis.over(s.chassis.Identify.Path, slices.Clone(s.store), s.clk.Now())
+	m.store = with(s.chassis.over(s.chassis.Identify.Path, slices.Clone(s.store), now), clock)
 	m.aside = s.options.asideNow()
 	return m
 }

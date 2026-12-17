@@ -3,8 +3,11 @@
 package node
 
 import (
+	"time"
+
 	"github.com/sineferro/tyto/controller"
 	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/ipmi/sel"
 	"github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -20,12 +23,19 @@ type tableCopy struct {
 	readings     proto.SensorReadings
 	devices      map[uint8][]byte
 	lan          proto.LANParameters
+	log          sel.Log // nil for none
+	clock        time.Time
 }
 
-func frozenTable(t liveTable) *tableCopy {
+// frozenTable is the copy of t as it is now, with the event log where sel says that it has one.
+func frozenTable(t liveTable, sel bool) *tableCopy {
 	c := &tableCopy{users: t.Users(), revision: t.Revision(), chassis: t.Chassis(), boot: t.BootOptions(),
 		readings: t.Readings(), devices: t.Devices(), lan: t.LANParameters()}
 	c.active, c.kept = t.Channel()
+	if sel {
+		c.log, _ = t.EventLog()
+		c.clock = t.Clock()
+	}
 	return c
 }
 
@@ -61,6 +71,11 @@ func (t staleTable) Device(id uint8) []byte         { return t.copied.devices[id
 func (t staleTable) LANParameters() proto.LANParameters {
 	return t.copied.lan
 }
+func (t staleTable) EventLog() (sel.Log, uint64) {
+	_, changes := t.Table.EventLog()
+	return t.copied.log, changes
+}
+func (t staleTable) Clock() time.Time { return t.copied.clock }
 func (t staleTable) Channel() (active, kept proto.ChannelAccess) {
 	return t.copied.active, t.copied.kept
 }

@@ -3,9 +3,40 @@ kind: ControllerSet
 captures: [{machine: counted}]
 capabilities:
   reset: {acts: {"On": on, ForceOff: off, ForceRestart: host-reset}}
+  stored-settings: {resources: [/redfish/v1/Managers/1]}
+  event-log:
+    logs:
+      events:
+        service: /redfish/v1/Managers/1/LogServices/Events
+        capacity: 6
+        full: stop
+        entries:
+          card-in:
+            on: [{key: "f:card1.absent", gone: true}]
+            entryType: SEL
+            severity: OK
+            message: Card inserted
+            event: {generator: "0x0020", sensorType: Entity Presence, sensorNumber: 0x40, eventType: 0x6f, direction: assert,
+              data: "00"}
+          card-out:
+            on: [{key: "f:card1.absent"}]
+            entryType: SEL
+            severity: Critical
+            message: Card removed
+            event: {generator: "0x0020", sensorType: Entity Presence, sensorNumber: 0x40, eventType: 0x6f, direction: deassert,
+              data: "00"}
+          power-off:
+            on: [{key: host.power, to: "off"}]
+            entryType: SEL
+            severity: OK
+            message: Host powered off
+            event: {generator: "0x0120", sensorType: "0x22", sensorNumber: 0x41, eventType: 0x6f, direction: assert,
+              data: "86A1b2"}
+          note: {entryType: Oem, severity: OK, message: Operator note}
 ipmi:
   channel: {number: 8, limit: operator}
   lan: {backupGateway: {value: 192.0.2.254}, community: {value: made-up}}
+  sel: {log: events, clockAt: "/redfish/v1/Managers/1#/DateTime"}
   sdr:
     - id: 0x0010
       full:

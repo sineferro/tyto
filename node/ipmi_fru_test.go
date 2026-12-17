@@ -186,8 +186,8 @@ func sameIdentity(t *testing.T) {
 	const read = "    allow: GET\n    build: Chassis\n    version: v1_29_0\n    body:\n      Name: Chassis\n"
 	r := modelServed(t, levelRig(t, "counted",
 		machines.Replace(countedMachine, read, strings.Replace(read, "GET", "GET, PATCH", 1)),
-		machines.Replace(countedSet, "\nipmi:\n", "\n  stored-settings: {resources: ["+countedChassis+
-			"], pointers: [{pointer: /AssetTag, kind: string}]}\nipmi:\n")))
+		machines.Replace(countedSet, "stored-settings: {resources: [/redfish/v1/Managers/1]}", "stored-settings: {resources: "+
+			"[/redfish/v1/Managers/1, "+countedChassis+"], pointers: [{pointer: /AssetTag, kind: string}]}")))
 	l := lanOf(t, r)
 	s := l.in(replayAccount)
 	alike := func(what string) (shown []string) {

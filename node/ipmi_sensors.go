@@ -111,14 +111,23 @@ func (mo *model) bound(r platform.StoredRecord) (s controller.Sensor, key string
 }
 
 // claimed is what the controller says it is, with what tyto serves of set as its support where its family states none: the
-// repository and the FRU inventory devices only where there are any.
+// repository, the event log and the FRU inventory devices only where there are any. An event log it never claims where set has
+// none, whatever the family states.
 func claimed(d profile.IPMIDevice, set *platform.IPMI) profile.IPMIDevice {
 	if d.Support != nil {
+		if set.SEL == nil {
+			d.Support = slices.DeleteFunc(slices.Clone(d.Support), func(s profile.DeviceSupport) bool {
+				return s == profile.SELDevice
+			})
+		}
 		return d
 	}
 	d.Support = []profile.DeviceSupport{profile.SensorDevice}
 	if len(set.SDR) > 0 {
 		d.Support = append(d.Support, profile.SDRRepository)
+	}
+	if set.SEL != nil {
+		d.Support = append(d.Support, profile.SELDevice)
 	}
 	if len(set.FRU) > 0 {
 		d.Support = append(d.Support, profile.FRUDevice)

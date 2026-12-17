@@ -97,18 +97,18 @@ func (s *Sim) boundWith(path string, res Resource, ks []Kept, snap machine.Insta
 	}
 	var kept bool
 	res.Body, kept = s.stored(path, res.Body, ks, pinned, snap)
-	return s.tagged(path, res, was, s.written(path, res.Body, snap, pinned), snap), pinned, kept
+	return s.tagged(path, res, was, s.written(path, res.Body, snap, pinned), pinned, snap), pinned, kept
 }
 
 // rendered is res, the capture's answer at path to a query, with the binding written as of snap into the resource
 // and into every object within it that names a bound resource, tagged once where that changed it.
 func (s *Sim) rendered(path string, res Resource, snap machine.Instant) Resource {
-	return s.tagged(path, res, res.Body, s.written(path, res.Body, snap, nil), snap)
+	return s.tagged(path, res, res.Body, s.written(path, res.Body, snap, nil), nil, snap)
 }
 
 // tagged is res with body in place of was, the body it was captured with, tagged by the rule of path's controller
-// where they differ, as of snap.
-func (s *Sim) tagged(path string, res Resource, was, body []byte, snap machine.Instant) Resource {
+// where they differ, as of snap. The tag leaves the controller's clock out but where a pin holds its place.
+func (s *Sim) tagged(path string, res Resource, was, body []byte, pinned []string, snap machine.Instant) Resource {
 	if bytes.Equal(body, was) {
 		return res
 	}
@@ -129,7 +129,7 @@ func (s *Sim) tagged(path string, res Resource, was, body []byte, snap machine.I
 		key = m.tagKey
 	}
 	rule := s.binding.ETag(path)
-	fresh := rule.Tag(key, path, tag, was, body)
+	fresh := rule.Tag(key, path, tag, was, s.timeless(path, body, pinned))
 	res.Header = slices.Clone(res.Header)
 	switch {
 	case at < 0 && rule.InBody != 0:
@@ -638,16 +638,22 @@ func entryNumber(form profile.Number, lit []byte, v string) ([]byte, bool) {
 	return number(form, lit, v)
 }
 
+// dateIn is the text of lit, a JSON string, and the date and time that it is, if it is one.
+func dateIn(lit []byte) (text string, at time.Time, ok bool) {
+	b, err := jsontext.AppendUnquote(nil, lit)
+	if err != nil {
+		return "", time.Time{}, false
+	}
+	at, err = time.Parse(time.RFC3339Nano, string(b))
+	return string(b), at, err == nil
+}
+
 // stamped is t written as lit, a captured timestamp, was: its count of decimals and its offset, Z where it wrote Z.
 func stamped(lit []byte, t time.Time) ([]byte, bool) {
-	if len(lit) < 2 || lit[0] != '"' {
+	text, was, ok := dateIn(lit)
+	if !ok {
 		return nil, false
 	}
-	was, err := time.Parse(time.RFC3339Nano, string(lit[1:len(lit)-1]))
-	if err != nil {
-		return nil, false
-	}
-	text := string(lit[1 : len(lit)-1])
 	layout := "2006-01-02T15:04:05"
 	if dot := strings.IndexByte(text, '.'); dot >= 0 {
 		n := strings.IndexAny(text[dot:], "Zz+-")

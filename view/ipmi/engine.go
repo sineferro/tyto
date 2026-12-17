@@ -29,6 +29,7 @@ type Engine struct {
 	ended    uint64 // what Config.Ended was as the sessions were last ended by it
 	// reserved is the reservation of the repository that holds, 0 for none, and reservations the last one given.
 	reserved, reservations uint16
+	logReserved            logReservation
 }
 
 // New is an engine with no sessions. It copies what it keeps of cfg, and wraps ErrConfig where cfg cannot be served, or where
@@ -142,7 +143,7 @@ func (e *Engine) lock() {
 	}
 	e.mu.Lock()
 	if ended > e.ended { // not the older of two that were asked for at once
-		e.sessions, e.setups, e.reserved, e.ended = nil, nil, 0, ended
+		e.sessions, e.setups, e.reserved, e.logReserved, e.ended = nil, nil, 0, logReservation{}, ended
 	}
 }
 
@@ -151,7 +152,7 @@ func (e *Engine) lock() {
 func (e *Engine) End() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.sessions, e.setups, e.reserved = nil, nil, 0
+	e.sessions, e.setups, e.reserved, e.logReserved = nil, nil, 0, logReservation{}
 }
 
 // Counts is what the engine holds now and what it has dropped.

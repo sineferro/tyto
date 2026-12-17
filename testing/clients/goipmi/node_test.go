@@ -44,6 +44,7 @@ func TestNode(t *testing.T) {
 	walkChassis(t, c)
 	walkTable(t, c)
 	walkLAN(t, c)
+	walkSEL(t, c)
 	// Which ends the session, so that nothing is left to close.
 	if err := c.ColdReset(t.Context()); err != nil {
 		t.Errorf("Cold Reset: %v", err)
@@ -249,5 +250,57 @@ func walkLAN(t *testing.T, c *client.Client) {
 	mask := types.LanConfigParam_SubnetMask{SubnetMask: net.IPv4(255, 0, 0, 0).To4()}
 	if err := c.SetLanConfigParamFor(ctx, channel, &mask); err == nil {
 		t.Error("the mask, which is not settable, is set")
+	}
+}
+
+// walkSEL adds to the event log, reads it, sets its clock and clears it, with the client's own commands.
+func walkSEL(t *testing.T, c *client.Client) {
+	t.Helper()
+	ctx := t.Context()
+	if d, err := c.GetDeviceID(ctx); err != nil || !d.AdditionalDeviceSupport.SupportSEL {
+		t.Errorf("Get Device ID: %+v, %v, want an event log", d, err)
+	}
+	later := time.Now().Add(1000 * time.Hour)
+	if _, err := c.SetSELTime(ctx, later); err != nil {
+		t.Errorf("Set SEL Time: %v", err)
+	}
+	near := func(at time.Time) bool { return at.Sub(later).Abs() < time.Minute }
+	if now, err := c.GetSELTime(ctx); err != nil || !near(now.Time) {
+		t.Errorf("Get SEL Time: %v, %v, want %v", now, err, later)
+	}
+	fan := types.SEL{RecordType: 2, Standard: &types.SELStandard{GeneratorID: 0x0020, EvMRev: 4,
+		SensorType: types.SensorTypeFan, SensorNumber: 0x31, EventDir: types.EventDirDeassertion, EventReadingType: 1,
+		EventData: types.EventData{EventData1: 0x52, EventData2: 10, EventData3: 11}}}
+	oem := types.SEL{RecordType: 0xe5, OEMNonTimestamped: &types.SELOEMNonTimestamped{OEM: [13]byte{1, 2, 3}}}
+	for n, add := range []*types.SEL{&fan, &oem} {
+		if added, err := c.AddSELEntry(ctx, add); err != nil || int(added.RecordID) != n+1 {
+			t.Errorf("Add SEL Entry: %+v, %v, want the id %d", added, err, n+1)
+		}
+	}
+	if i, err := c.GetSELInfo(ctx); err != nil || i.SELVersion != 0x51 || i.Entries != 2 || i.FreeBytes != 6*16 ||
+		!near(i.RecentAdditionTime) || !i.OperationSupport.ReserveSEL || i.OperationSupport.Overflow {
+		t.Errorf("Get SEL Info: %+v, %v", i, err)
+	}
+	list, err := c.GetSELEntries(ctx, 0)
+	if err != nil || len(list) != 2 || list[0].Standard == nil || list[1].OEMNonTimestamped == nil {
+		t.Fatalf("the records are %+v, %v", list, err)
+	}
+	got := *list[0].Standard
+	if !near(got.Timestamp) {
+		t.Errorf("the event is dated %v, want %v", got.Timestamp, later)
+	}
+	if got.Timestamp = (time.Time{}); got != *fan.Standard || *list[1].OEMNonTimestamped != *oem.OEMNonTimestamped {
+		t.Errorf("the records are %+v and %+v, want those added", got, list[1].OEMNonTimestamped)
+	}
+	reserved, err := c.ReserveSEL(ctx)
+	if err != nil {
+		t.Fatalf("Reserve SEL: %v", err)
+	}
+	if _, err := c.ClearSEL(ctx, reserved.ReservationID); err != nil {
+		t.Errorf("Clear SEL: %v", err)
+	}
+	if list, err := c.GetSELEntries(ctx, 0); err != nil || len(list) != 1 || list[0].RecordID != 3 || list[0].Standard == nil ||
+		list[0].Standard.SensorType != types.SensorTypeEventLoggingDisabled {
+		t.Errorf("after a clear the records are %+v, %v, want what the log states for one", list, err)
 	}
 }

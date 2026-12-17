@@ -32,6 +32,11 @@ func FuzzReadSnapshot(f *testing.F) {
 				`"at":"2026-03-04T05:06:07Z"}]}]}`, 1) + `,"satellite":{"store":[],"reports":[],"lockdown":false,` +
 			`"accounts":[],"nextAccount":0}}}`,
 		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
+			`"nextAccount":2,"clockAhead":-5000000000,"logs":[{"name":"sel","captured":0,"next":3,"entries":[{"id":2,`+
+				`"entry":"","at":"2026-03-04T05:06:07Z","record":"000002000000002000040130015aff80"}],`+
+				`"added":"2026-03-04T05:06:07Z","erased":"2026-03-04T05:06:06Z","overflow":true}]}`, 1) +
+			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
 			`"nextAccount":2,"served":"-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n"}`, 1) +
 			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
 		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"lockedUntil":`,

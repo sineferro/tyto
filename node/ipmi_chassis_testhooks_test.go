@@ -589,7 +589,16 @@ func underUpdate(t *testing.T, lock string, writes, reset uint8) {
 		machines.Replace("machines/update.yaml", "      PowerState: \"On\"\n", "      PowerState: \"On\"\n      Boot: "+
 			"{BootSourceOverrideEnabled: Disabled, BootSourceOverrideTarget: None, BootSourceOverrideMode: UEFI, "+
 			"BootOrder: [Boot0001]}\n"),
-		machines.Replace(updateSet, "ipmi: {}\n", "  boot-override: {}\n  boot-order: {}\nipmi: {}\n"),
+		machines.Replace(updateSet, "ipmi: {}\n", "  boot-override: {}\n  boot-order: {}\n"+
+			"  event-log: {logs: {log: {service: /redfish/v1/Log, capacity: 2, full: wrap, entries: "+
+			"{note: {entryType: Oem, severity: OK, message: Note}}}}}\nipmi: {sel: {log: log}}\n"),
+		machines.Replace("machines/update.yaml", "      UpdateService: {",
+			"      Log: {\"@odata.id\": /redfish/v1/Log}\n      UpdateService: {"),
+		machines.Replace("machines/update.yaml", "\nresources:\n", "\nresources:\n"+
+			"  - path: /redfish/v1/Log\n    style: bmc\n    allow: GET\n    build: LogService\n    version: v1_9_0\n"+
+			"    body: {Name: Log, Entries: {\"@odata.id\": /redfish/v1/Log/Entries}}\n"+
+			"  - path: /redfish/v1/Log/Entries\n    style: bmc\n    allow: GET\n"+
+			"    collection: {type: LogEntryCollection, name: Entries, members: []}\n"),
 		machines.Replace(updateSet, "      bad-image: {now:", "      busy: {now: {status: 409, form: redfish, messageId: "+
 			"ResourceInUse}}\n      bad-image: {now:"),
 		machines.Replace(updateSet, "    mismatch: unknown-image\n", "    mismatch: unknown-image\n    busy: busy\n"+
@@ -616,6 +625,9 @@ func underUpdate(t *testing.T, lock string, writes, reset uint8) {
 	l.chassis("an identify", s, writes, chassisIdentify, 0, 1)
 	l.chassis("boot flags", s, writes, setBootOptions, flags, onceUEFI, toPXE, 0, 0, 0)
 	l.sets("LAN parameters being set", s, writes, 0, 1)
+	l.adds("a record", s, writes, "eeee02aaaaaaaa20000412406f01ffff")
+	l.setsTime("a time", s, writes, epoch)
+	l.clears("a clear", s, writes, l.reserves(s))
 	l.chassis("a control", s, writes, chassisControl, down)
 	want := []byte{0x61, 0, 0x60, 0}
 	if writes != 0 {

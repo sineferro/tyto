@@ -18,6 +18,7 @@ type Table interface {
 	Sensors
 	Inventory
 	LAN
+	Log
 	Users() ipmi.UserTable
 	// SetName names a user, or takes the user away where the name is empty.
 	SetName(id uint8, name string) error
@@ -90,7 +91,8 @@ func (c *call) ask(s *session, f func(t Table) error) uint8 {
 	}{{nil, 0}, {ipmi.ErrLevel, codes.Privilege}, {ipmi.ErrBusy, codes.Busy}, {ipmi.ErrState, codes.State},
 		{ipmi.ErrRange, codes.Range}, {ipmi.ErrNoUser, codes.Absent}, {ipmi.ErrField, codes.Field},
 		{ipmi.ErrSamePassword, codes.SamePassword}, {ipmi.ErrPassword, wrongPassword},
-		{ipmi.ErrPasswordSize, wrongPasswordSize}, {ipmi.ErrInProgress, settingAlready}} {
+		{ipmi.ErrPasswordSize, wrongPasswordSize}, {ipmi.ErrInProgress, settingAlready},
+		{ipmi.ErrFull, codes.Full}, {ipmi.ErrReservation, noReservation}} {
 		if errors.Is(err, r.err) {
 			return r.code
 		}

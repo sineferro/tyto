@@ -380,8 +380,9 @@ samples are at most 16384, each of at most 4 KiB of text (`node.maxSamples`, `no
 shows the value its key held in the copy, with the stamp it was captured with. Setting a stale surface stale again keeps
 its copy, so it never holds two. The rows that status lists for it are at most 256 for each controller behind it
 (`belief.maxDiffers`), and `unlisted` counts the rest. One of IPMI keeps the users, of whom there are 16 at most, the
-channel's access, the firmware revision, the state of the chassis, the boot options, the readings of the sensors and the 16
-parameters of the LAN configuration that are not its family's, of at most 18 bytes each.
+channel's access, the firmware revision, the state of the chassis, the boot options, the readings of the sensors, the 16
+parameters of the LAN configuration that are not its family's, of at most 18 bytes each, and the entries that the event log
+appended.
 
 ## Snapshots and restores
 
@@ -456,7 +457,8 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
 
 - A log's entries: its model's `capacity`, at most 4096 (`platform.MaxLogCapacity`); logs per controller: 8
   (`platform.MaxLogs`). Past its capacity a log that wraps drops its oldest, and one that stops appends nothing. A
-  restore reads no more entries than the controller's logs hold together.
+  restore reads no more entries than the controller's logs hold together. A record that a client of IPMI adds is one entry
+  of them, and holds 16 bytes.
 - Subscriptions: the set's `subscriptions`, at most 64. Past it, the family's limit refusal.
 - A subscription's body: 4 KiB (`controller.maxSubscribe`), its destination 1 KiB (`controller.maxDestination`) and its
   context 256 bytes (`controller.maxContext`). Past any, the family's refusal, which never quotes the body.

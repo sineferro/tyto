@@ -39,6 +39,8 @@ type IPMI struct {
 	FRU []IPMIFRU `yaml:"fru,omitempty"`
 	// LAN is the parameters of the LAN configuration, each as it is by itself where it is left out.
 	LAN IPMILAN `yaml:"lan,omitempty"`
+	// SEL is the system event log; left out, none is served.
+	SEL *IPMISEL `yaml:"sel,omitempty"`
 }
 
 // The words of IPMIBoot.

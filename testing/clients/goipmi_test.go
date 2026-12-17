@@ -111,6 +111,7 @@ func TestGoIPMI(t *testing.T) {
 // thresholds, the power of the host, a sensor of no reading, and the locators of a board and of the controller. The board and
 // the controller have a FRU inventory device each.
 const ipmiRecords = `ipmi:
+  sel: {log: events}
   sdr:
     - id: 1
       full:
@@ -146,6 +147,38 @@ const ipmiLAN = `  lan:
     vlan: {value: 42}
 `
 
+// ipmiLog is the model of an event log that go-ipmi is to read, add to and clear, and ipmiLogged the log as captured, empty.
+const (
+	ipmiLog = `  event-log:
+    logs:
+      events:
+        service: "{system}/LogServices/Log"
+        capacity: 8
+        full: wrap
+        entries:
+          cleared:
+            on: [{event: log-cleared}]
+            entryType: SEL
+            severity: OK
+            message: Log cleared
+            event: {generator: "0x0020", sensorType: Event Logging Disabled, sensorNumber: 81, eventType: 111,
+              direction: assert, data: "02"}
+`
+	ipmiLogged = `
+resources:
+  - path: /redfish/v1/Systems/1/LogServices/Log
+    style: bmc
+    allow: GET
+    build: LogService
+    version: v1_9_0
+    body: {Name: Log, Entries: {"@odata.id": /redfish/v1/Systems/1/LogServices/Log/Entries}}
+  - path: /redfish/v1/Systems/1/LogServices/Log/Entries
+    style: bmc
+    allow: GET
+    collection: {type: LogEntryCollection, name: Entries, members: []}
+`
+)
+
 // ipmiNode serves the node of a platform that serves IPMI, until the test ends, with the one account ipmiAccount, and gives
 // its IPMI and its operator address.
 func ipmiNode(t *testing.T) (ipmi, admin string) {
@@ -154,10 +187,13 @@ func ipmiNode(t *testing.T) (ipmi, admin string) {
 	line := strings.Join([]string{ipmiAccount.UserName, ipmiAccount.Password, ipmiAccount.RoleID}, ":") + "\n"
 	testkit.Must(t, os.WriteFile(accounts, []byte(line), 0o600))
 	const bmc = "platforms/boot/controllers/bmc/L1.yaml"
-	ms, err := machines.Of(machines.Crafted(t, machines.Replace(bmc, "stated:\n", ipmiRecords+ipmiLAN+"stated:\n"),
+	ms, err := machines.Of(machines.Crafted(t,
+		machines.Replace(bmc, "stated:\n", ipmiLog+ipmiRecords+ipmiLAN+"stated:\n"),
 		machines.Replace(bmc, "  password-keeps-sessions: {}\n", "  password-keeps-sessions: {}\n"+
 			"  stored-settings: {pointers: [{pointer: /HostName, kind: string}]}\n"),
-		machines.Replace("machines/boot.yaml", "      Name: System\n", "      Name: System\n      HostName: 192.0.2.10\n")))
+		machines.Replace("machines/boot.yaml", "\nresources:\n", ipmiLogged),
+		machines.Replace("machines/boot.yaml", "      Name: System\n", "      Name: System\n      HostName: 192.0.2.10\n"+
+			"      Log: {\"@odata.id\": /redfish/v1/Systems/1/LogServices/Log}\n")))
 	testkit.Must(t, err)
 	m := ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "boot" })]
 	set, _, err := cli.Parse(serve.Flags, []string{"--roost", m.Roost, "--platform", m.Machine.Platform, "--accounts", accounts,

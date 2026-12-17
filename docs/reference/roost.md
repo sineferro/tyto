@@ -528,7 +528,7 @@ changes nothing of what is served.
 | `id` | the device id |
 | `revision` | the device revision, at most 15 |
 | `sdrs` | false: true says that the device gives the records of its sensors itself, by commands that tyto does not serve, and is refused |
-| `support` | what the device has: `sensors`, `sdrs`, `sel`, `fru`, `ipmb-receiver`, `ipmb-generator`, `bridge` and `chassis`; `[]` for nothing. Left out, what is served: `sensors` and `chassis`, `sdrs` where the set has [records](#sensor-data-records), and `fru` where it has [FRU inventory devices](#fru-inventory-devices) |
+| `support` | what the device has: `sensors`, `sdrs`, `sel`, `fru`, `ipmb-receiver`, `ipmb-generator`, `bridge` and `chassis`; `[]` for nothing. Left out, what is served: `sensors` and `chassis`, `sdrs` where the set has [records](#sensor-data-records), `sel` where it has an [event log](#the-system-event-log), and `fru` where it has [FRU inventory devices](#fru-inventory-devices). `sel` is never claimed where the set has none, stated here or not |
 | `manufacturer` | the maker's IANA enterprise number, of at most 20 bits |
 | `product` | the product id, at most 65535 |
 | `auxiliary` | four bytes that follow the rest, as the device orders them; none are sent where it is left out |
@@ -599,6 +599,7 @@ The defaults are the IPMI specification's.
 | `absent` | a password, or access, for a user id that has no user; by default `0xcb` |
 | `samePassword` | a password set that the user has already; by default `0x00`, which says that it was set |
 | `noDevice` | a FRU inventory device that is not there, or whose part is absent; by default `0xcb` |
+| `full` | a record added to an event log that is full and stops; by default `0xc4` |
 
 <!-- keys profile.CommandLevel -->
 
@@ -1209,6 +1210,7 @@ the place that `restorePolicyAt` names, and that of `identify` with its two valu
 | `sdr` | the sensor data records, in the order that they are served in; at most 1024. See [below](#sensor-data-records) |
 | `fru` | the FRU inventory devices. See [below](#fru-inventory-devices) |
 | `lan` | the parameters of the LAN configuration, each by its key |
+| `sel` | the system event log. Left out, none is served: its commands answer as ones not served, and Get Device ID claims none. See [below](#the-system-event-log) |
 
 The capture must hold a value at each place. A client changes one over Redfish where the set keeps it, by
 `stored-settings`, and Get Chassis Status has it at once. A pin is of Redfish alone, and no IPMI command shows it.
@@ -1303,6 +1305,50 @@ act.
 |---|---|
 | `number` | its number, 1 to 11; by default `1` |
 | `limit` | the highest level a session on it may have, as a family names levels; by default `administrator` |
+
+##### The system event log
+
+IPMI serves a log that the set's [`event-log`](capabilities.md#event-log) models, the same one that Redfish has:
+
+```yaml
+capabilities:
+  event-log:
+    logs:
+      events:
+        service: /redfish/v1/Managers/1/LogServices/Events
+        capacity: 512
+        full: wrap
+        entries:
+          card-out:
+            on: [{key: "f:card1.absent"}]
+            entryType: SEL
+            severity: Critical
+            message: Card removed
+            event: {generator: "0x0020", sensorType: Entity Presence, sensorNumber: 0x40, eventType: 0x6f,
+              direction: deassert, data: "00"}
+ipmi:
+  sel: {log: events, clockAt: "/redfish/v1/Managers/1#/DateTime"}
+```
+
+<!-- keys platform.IPMISEL -->
+
+| Key | Holds |
+|---|---|
+| `log` | the name of the log in `event-log`. Required |
+| `clockAt` | the place of the controller's date and time, which shows its clock from then on. The capture must hold one there, in no array and in a resource that the BMC answers itself, and nothing but `stored-settings` may show a value at it. Left out, Redfish shows no clock that IPMI sets |
+
+An entry of the model is a record by its `event`. Each field must fit a record, or the set is refused: `generator` is two
+bytes in hexadecimal, the low one first in the record, so `0x0020` is the controller; `sensorType` is a word of DMTF's or
+a byte, as `0xc1`; `eventType` is at most 127. Data left out are `ff`. An entry without an `event` is in Redfish alone.
+
+A captured entry is a record where it has all of one in the members that DMTF gives them: an `EntryType` of `SEL`, a number as
+its id, `Created`, `GeneratorId`, `SensorType`, `SensorNumber`, and a `MessageId` of the form `0xNNaabbcc`, the direction and
+event type and the three data bytes. Any other is in Redfish alone. The captured entries are taken in the order of their ids, as
+the oldest first, whichever way round the capture lists them. The status lists the log, the entries that no record could
+hold, and the place of the clock.
+
+The clock dates the entries that the controller's logs append and the events that tell of them, and shows at `clockAt`. The `Date`
+header, the timestamps of metric reports, the times of Tasks and a LogService's own `DateTime` do not follow it.
 
 ##### Sensor data records
 

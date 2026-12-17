@@ -5,6 +5,7 @@ IPMI cipher suites | 1 at callback | manual
 IPMI code of a FRU device that is not there | 0x01 | manual
 IPMI code of a command not served | 0x01 | manual
 IPMI code of a controller that takes no write now | 0x01 | manual
+IPMI code of a full event log | 0x01 | manual
 IPMI code of a level too low | 0x01 | manual
 IPMI code of a user id there is not | 0x01 | manual
 IPMI code of a user id without a user | 0x01 | manual

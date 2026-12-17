@@ -83,18 +83,7 @@ func (s *Sim) newChassis(c Chassis) (chassis, error) {
 // identifies refuses a c whose identify state Redfish could not show at its place, which the capture holds a value at.
 func (s *Sim) identifies(c Chassis) error {
 	at := c.Identify
-	var taken []Place
-	if s.w != nil {
-		taken = s.w.Claimed
-	}
-	if s.binding != nil && s.binding.At != nil {
-		for _, b := range s.binding.At(at.Path) {
-			taken = append(taken, Place{at.Path, b.Pointer})
-		}
-	}
-	if platform.NotSettings(at.Path) || platform.Unstored(at.Pointer) || slices.ContainsFunc(taken, func(pl Place) bool {
-		return pl.Path == at.Path && under(at.Pointer, pl.Pointer)
-	}) {
+	if !s.unbound(at) {
 		return ErrIdentifyPlace
 	}
 	res, _ := s.src.Captured(at.Path)
@@ -105,6 +94,22 @@ func (s *Sim) identifies(c Chassis) error {
 		}
 	}
 	return nil
+}
+
+// unbound says whether at is a place of a setting, which nothing but the configuration store shows a value at.
+func (s *Sim) unbound(at Place) bool {
+	var taken []Place
+	if s.w != nil {
+		taken = s.w.Claimed
+	}
+	if s.binding != nil && s.binding.At != nil {
+		for _, b := range s.binding.At(at.Path) {
+			taken = append(taken, Place{at.Path, b.Pointer})
+		}
+	}
+	return !platform.NotSettings(at.Path) && !platform.Unstored(at.Pointer) && !slices.ContainsFunc(taken, func(pl Place) bool {
+		return pl.Path == at.Path && under(at.Pointer, pl.Pointer)
+	})
 }
 
 // valueAt is the value at a place of a resource of the controller's own as of snap, as Redfish shows it where nothing is pinned.
@@ -186,8 +191,14 @@ func (c *chassis) over(path string, ks []Kept, now time.Time) []Kept {
 	if timed || c.lit {
 		v = c.Lit
 	}
-	return append(slices.DeleteFunc(ks, func(k Kept) bool { return k.Place == c.Identify }),
-		Kept{c.Identify, json.RawMessage(v)})
+	return with(ks, []Kept{{c.Identify, json.RawMessage(v)}})
+}
+
+// with is ks with each of over in the place of what it holds there.
+func with(ks, over []Kept) []Kept {
+	return append(slices.DeleteFunc(ks, func(k Kept) bool {
+		return slices.ContainsFunc(over, func(o Kept) bool { return o.Place == k.Place })
+	}), over...)
 }
 
 // forget has the controller alone hold nothing that was set.

@@ -456,7 +456,8 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		controller.WithSessions(controller.Sessions{Seed: cfg.Seed, Accounts: cfg.Accounts, Profile: p.Sessions,
 			UnauthorizedPath: unauthorised, IPMI: mo != nil && mo.pl.ServesIPMI(string(answerer.BMC)), LAN: mo.lanSwitch(),
 			SplitUsers: res.SplitUsers(), Levels: ipmiLevels(p.IPMI), Channel: mo.ipmiChannel(p.IPMI),
-			Chassis: chassis, Sensors: sensors, Devices: devices, LANParameters: mo.ipmiLAN(), Locks: p.IPMI.Lockout.V}),
+			Chassis: chassis, Sensors: sensors, Devices: devices, LANParameters: mo.ipmiLAN(), Locks: p.IPMI.Lockout.V,
+			SEL: mo.ipmiSEL()}),
 		pinned}
 	l := &life{relays: map[answerer.ID]*relay{}, pending: map[answerer.ID]bool{}, recovering: make(chan struct{}, 1)}
 	held := map[answerer.ID][]string{}
@@ -559,6 +560,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 	if i := mo.ipmi(); i != nil {
 		v.Source = append(v.Source, bootRow(i.Boot, l.ctl.BootFlags()))
 		v.Source = append(v.Source, lanRows(l.ctl.LANPlaced())...)
+		v.Source = append(v.Source, mo.selRows(l.ctl)...)
 	}
 	for _, r := range l.relays {
 		r.bmc = l.ctl
@@ -578,7 +580,9 @@ func (mo *model) built(err error) error {
 		return modelRefused(stepIPMI, &ParameterError{mo.pl.Sets[string(answerer.BMC)].ID, l})
 	}
 	if slices.ContainsFunc([]error{controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace,
-		controller.ErrIdentifyValue, controller.ErrBootStore}, func(refusal error) bool { return errors.Is(err, refusal) }) {
+		controller.ErrIdentifyValue, controller.ErrBootStore, controller.ErrClockPlace}, func(refusal error) bool {
+		return errors.Is(err, refusal)
+	}) {
 		return modelRefused(stepIPMI, err)
 	}
 	return err

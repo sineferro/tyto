@@ -40,6 +40,7 @@ defaults:
       absent: {value: 0xca, from: manual}
       samePassword: {value: 0xce, from: manual}
       noDevice: {value: 0xd3, from: manual}
+      full: {value: 0xd0, from: manual}
     commandLevels:
       value:
         - {netFn: 0x06, command: 0x3d, level: operator}

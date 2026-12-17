@@ -154,9 +154,9 @@ stood when it came, not when it reads.
 the copy keeps, and a read takes it by the view it answers on. See `Memory` in
 [package controller](../controller/memory.go).
 
-A stale IPMI surface has its table of users, channel, device, chassis, boot options, sensors, FRU devices and LAN
-configuration read a copy and write the controller. What a later command reads of the machine belongs in that copy.
-See `tableCopy` in [package node](../node/ipmi_stale.go).
+A stale IPMI surface has its table of users, channel, device, chassis, boot options, sensors, FRU devices, LAN
+configuration and event log read a copy and write the controller. What a later command reads of the machine belongs in that
+copy. See `tableCopy` in [package node](../node/ipmi_stale.go).
 
 ## Desync
 

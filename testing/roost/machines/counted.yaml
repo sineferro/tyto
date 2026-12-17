@@ -63,11 +63,12 @@ resources:
     collection: {type: ManagerCollection, name: Managers, members: [/redfish/v1/Managers/1]}
   - path: /redfish/v1/Managers/1
     style: bmc
-    allow: GET
+    allow: GET, PATCH
     build: Manager
     version: v1_25_0
-    body: {Name: Manager, ManagerType: BMC, FirmwareVersion: "1.0",
-      EthernetInterfaces: {"@odata.id": /redfish/v1/Managers/1/EthernetInterfaces}}
+    body: {Name: Manager, ManagerType: BMC, FirmwareVersion: "1.0", DateTime: "2026-01-01T02:00:00+02:00",
+      EthernetInterfaces: {"@odata.id": /redfish/v1/Managers/1/EthernetInterfaces},
+      LogServices: {"@odata.id": /redfish/v1/Managers/1/LogServices}}
   - path: /redfish/v1/Managers/1/EthernetInterfaces
     style: bmc
     allow: GET
@@ -83,6 +84,42 @@ resources:
       VLAN: {VLANEnable: false, VLANId: 8}
       IPv4Addresses:
         - {Address: 192.0.2.8, SubnetMask: 255.255.255.0, AddressOrigin: DHCP, Gateway: 192.0.2.1}
+  - path: /redfish/v1/Managers/1/LogServices
+    style: bmc
+    allow: GET
+    collection: {type: LogServiceCollection, name: Log Services, members: [/redfish/v1/Managers/1/LogServices/Events]}
+  - path: /redfish/v1/Managers/1/LogServices/Events
+    style: bmc
+    allow: GET
+    build: LogService
+    version: v1_9_0
+    body:
+      Name: Event Log
+      LogEntryType: SEL
+      Entries: {"@odata.id": /redfish/v1/Managers/1/LogServices/Events/Entries}
+      Actions:
+        "#LogService.ClearLog": {target: /redfish/v1/Managers/1/LogServices/Events/Actions/LogService.ClearLog}
+  - path: /redfish/v1/Managers/1/LogServices/Events/Entries
+    style: bmc
+    allow: GET
+    collection:
+      type: LogEntryCollection
+      name: Entries
+      members: [/redfish/v1/Managers/1/LogServices/Events/Entries/3, /redfish/v1/Managers/1/LogServices/Events/Entries/4]
+  - path: /redfish/v1/Managers/1/LogServices/Events/Entries/3
+    style: bmc
+    allow: GET
+    build: LogEntry
+    version: v1_15_0
+    body: {Name: Log Entry 3, EntryType: SEL, Severity: Warning, Message: Captured temperature event,
+      Created: "2025-12-31T23:00:00Z", GeneratorId: "0x0020", SensorType: Temperature, SensorNumber: 48,
+      EntryCode: Upper Non-critical - going high, MessageId: "0x01575a5a"}
+  - path: /redfish/v1/Managers/1/LogServices/Events/Entries/4
+    style: bmc
+    allow: GET
+    build: LogEntry
+    version: v1_15_0
+    body: {Name: Log Entry 4, EntryType: Event, Severity: OK, Message: Captured note, Created: "2025-12-31T23:30:00Z"}
   - path: /redfish/v1/Chassis
     style: bmc
     allow: GET

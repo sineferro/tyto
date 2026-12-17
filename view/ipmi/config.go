@@ -52,6 +52,8 @@ type Config struct {
 	Device ipmi.Device
 	// Records are the sensor data records in order, each of an id and a sensor of its own. The default is none.
 	Records []records.Stored
+	// SEL serves the commands of the system event log, which Table then has.
+	SEL bool
 	// InvalidSensor is how a sensor without a valid reading answers. The default is a raw value of zero, with the reading
 	// unavailable and the sensor scanned.
 	InvalidSensor *InvalidSensor
@@ -145,6 +147,7 @@ type Codes struct {
 	SamePassword uint8 // ipmi.ErrSamePassword: 0, as though it were set
 	// NoDevice answers for a FRU inventory device that is not there: 0xcb.
 	NoDevice uint8
+	Full     uint8 // ipmi.ErrFull: 0xc4
 }
 
 // Accounts are the users that may log in. The engine calls it, and what it returns, only from Handle, and holds no lock while

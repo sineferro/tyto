@@ -85,12 +85,25 @@ func (c *call) reserveRepository(_ *session, data []byte) (uint8, []byte) {
 	if len(data) != 0 {
 		return c.e.cfg.codes.Length, nil
 	}
-	e := c.e
+	c.e.reserved = c.e.reservation()
+	return 0, binary.LittleEndian.AppendUint16(nil, c.e.reserved)
+}
+
+// reservation is a reservation id that was not given last, of the records of sensors and of the event log alike.
+func (e *Engine) reservation() uint16 {
 	if e.reservations++; e.reservations == 0 {
 		e.reservations = 1
 	}
-	e.reserved = e.reservations
-	return 0, binary.LittleEndian.AppendUint16(nil, e.reserved)
+	return e.reservations
+}
+
+// part is count bytes of b from offset on, which is within it, all that there are where count is 0xff.
+func part(b []byte, offset, count byte) []byte {
+	const whole = 0xff
+	if b = b[offset:]; count != whole {
+		b = b[:min(int(count), len(b))]
+	}
+	return b
 }
 
 // record is Get SDR. Only a read from past the first byte needs a reservation.
@@ -98,9 +111,9 @@ func (c *call) record(_ *session, data []byte) (uint8, []byte) {
 	if len(data) != 6 {
 		return c.e.cfg.codes.Length, nil
 	}
-	const first, last, whole = 0, 0xffff, 0xff
+	const first, last = 0, 0xffff
 	reservation, id := binary.LittleEndian.Uint16(data), binary.LittleEndian.Uint16(data[2:])
-	offset, count := int(data[4]), int(data[5])
+	offset := data[4]
 	if offset != 0 && (reservation == 0 || reservation != c.e.reserved) {
 		return noReservation, nil
 	}
@@ -109,18 +122,14 @@ func (c *call) record(_ *session, data []byte) (uint8, []byte) {
 		if r.ID != id && (id != first || n != 0) && (id != last || n != len(stored)-1) {
 			continue
 		}
-		if offset >= len(r.Bytes) {
+		if int(offset) >= len(r.Bytes) {
 			return pastTheEnd, nil
-		}
-		b := r.Bytes[offset:]
-		if count != whole {
-			b = b[:min(count, len(b))]
 		}
 		next := uint16(last)
 		if n+1 < len(stored) {
 			next = stored[n+1].ID
 		}
-		return 0, append(binary.LittleEndian.AppendUint16(nil, next), b...)
+		return 0, append(binary.LittleEndian.AppendUint16(nil, next), part(r.Bytes, offset, data[5])...)
 	}
 	return notPresent, nil
 }

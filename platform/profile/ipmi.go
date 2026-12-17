@@ -104,6 +104,7 @@ type DeviceSupport uint8
 const (
 	SensorDevice  DeviceSupport = 0
 	SDRRepository DeviceSupport = 1
+	SELDevice     DeviceSupport = 2
 	FRUDevice     DeviceSupport = 3
 	ChassisDevice DeviceSupport = 7
 )
@@ -159,6 +160,8 @@ type IPMICodes struct {
 	State    Value[uint8] `yaml:"state,omitempty" sourced:"code of a write refused in the present state"`
 	Range    Value[uint8] `yaml:"range,omitempty" sourced:"code of a user id there is not"`
 	Absent   Value[uint8] `yaml:"absent,omitempty" sourced:"code of a user id without a user"`
+	// Full refuses an entry for a system event log that is full and stops.
+	Full Value[uint8] `yaml:"full,omitempty" sourced:"code of a full event log"`
 	// SamePassword answers a password that the user has already. Zero says that it was set.
 	SamePassword Value[uint8] `yaml:"samePassword,omitempty" sourced:"code of the password a user has,zero=0x00"`
 	NoDevice     Value[uint8] `yaml:"noDevice,omitempty" sourced:"code of a FRU device that is not there"`
@@ -228,7 +231,7 @@ var (
 	loginStatusNames = map[LoginStatus]string{AnonymousLogin: "anonymous", NullNames: "null-names", OtherNames: "other-names",
 		UserLevelAuthOff: "user-level-auth-off", PerMessageAuthOff: "per-message-auth-off"}
 	warmResetNames     = map[WarmReset]string{ResetsController: "controller-reset"}
-	deviceSupportNames = map[DeviceSupport]string{SensorDevice: "sensors", SDRRepository: "sdrs", 2: "sel", 3: "fru",
+	deviceSupportNames = map[DeviceSupport]string{SensorDevice: "sensors", SDRRepository: "sdrs", SELDevice: "sel", 3: "fru",
 		4: "ipmb-receiver", 5: "ipmb-generator", 6: "bridge", ChassisDevice: "chassis"}
 )
 

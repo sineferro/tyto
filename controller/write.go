@@ -809,12 +809,13 @@ func lands(body []byte, pointer string) bool {
 // parentOf is the pointer to the object holding the value pointer names.
 func parentOf(pointer string) string { return pointer[:strings.LastIndexByte(pointer, '/')] }
 
-// keptAt is what the controller holds for path as of now, the store's values and the identify state, and the chassis as it
-// was in the same hold.
+// keptAt is what the controller holds for path as of now, the store's values, the identify state and its clock, and the chassis
+// as it was in the same hold.
 func (s *Sim) keptAt(path string, now time.Time) ([]Kept, chassis) {
+	clock := s.clockAt(path, now)
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	return s.chassis.over(path, heldAt(s.store, path), now), s.chassis
+	return with(s.chassis.over(path, heldAt(s.store, path), now), clock), s.chassis
 }
 
 // heldAt is what store holds for path.

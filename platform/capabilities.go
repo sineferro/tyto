@@ -54,8 +54,8 @@ type Capabilities struct {
 	Attestation *Attestation `yaml:"attestation"`
 	// EventLog grows the controller's logs from the machine's events, by a model of each. A log starts with the entries
 	// its capture holds, oldest first, and appends an entry for each event of the machine its triggers match, dated by
-	// the node clock; an operator's act appends one by its name. A log the set does not name is served as captured and
-	// never grows.
+	// the controller's clock, which is the node's until a client sets it over IPMI or at its DateTime; an operator's act
+	// appends one by its name. A log the set does not name is served as captured and never grows.
 	EventLog *EventLog `yaml:"event-log"`
 	// EventService sends what the event logs append as events, by push and on a stream: to each destination subscribed
 	// in the subscriptions its captured event service links, and to each client of its captured server-sent event
@@ -1032,8 +1032,11 @@ var (
 	LogEntryTypes = []string{"Event", "SEL", "Oem"}
 	LogSeverities = []string{"OK", "Warning", "Critical"}
 	LogDirections = []string{"assert", "deassert"}
-	LogEvents     = []string{"controller-reset"}
+	LogEvents     = []string{"controller-reset", LogCleared}
 )
+
+// LogCleared is the event of a log that a client cleared, which appends to that log alone.
+const LogCleared = "log-cleared"
 
 // The bounds on a log model: the entries a log holds, the logs of a set, the triggers of an entry and the arguments of its
 // message.
@@ -1055,7 +1058,7 @@ type EventLog struct {
 }
 
 // LogModel is one log: the LogService at Service, whose captured entries it starts with, oldest first. It appends the
-// entry of Entries whose triggers match each event of the machine, in the order of their names, dated by the node's
+// entry of Entries whose triggers match each event of the machine, in the order of their names, dated by the controller's
 // clock; an operator's act appends one by its name. It holds at most Capacity entries, from 1 to 4096: when full a log
 // that wraps drops its oldest, and one that stops appends nothing more. With FirmwareClears a change of the
 // controller's own firmware empties it, and its ids start again. Type is the OData type of the entries it appends,
@@ -1126,7 +1129,8 @@ type LogTrigger struct {
 	To string `yaml:"to,omitempty"`
 	// Gone appends it as Key goes, in place of To.
 	Gone bool `yaml:"gone,omitempty"`
-	// Event is an event of the controller's own, `controller-reset`, in place of Key.
+	// Event is an event of the controller's own in place of Key: `controller-reset`, or `log-cleared`, a client's clear of
+	// the log the entry is of.
 	Event string `yaml:"event,omitempty"`
 }
 

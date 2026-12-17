@@ -144,6 +144,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI code of a write refused in the present state","value":"0xcd","from":"manual"}
   {"controller":"bmc","name":"IPMI code of a user id there is not","value":"0xcc","from":"manual"}
   {"controller":"bmc","name":"IPMI code of a user id without a user","value":"0xca","from":"manual"}
+  {"controller":"bmc","name":"IPMI code of a full event log","value":"0xd0","from":"manual"}
   {"controller":"bmc","name":"IPMI code of the password a user has","value":"0xce","from":"manual"}
   {"controller":"bmc","name":"IPMI code of a FRU device that is not there","value":"0xd3","from":"manual"}
   {"controller":"bmc","name":"IPMI command levels","value":"0x06/0x3d at operator, 0x00/0x01 at callback","from":"manual"}
@@ -175,6 +176,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI constant FRU texts","value":"of device 0 chassis/custom/0, board/manufacturer, board/productName, board/serialNumber, board/partNumber, board/fileID, board/custom/0, board/custom/1, product/manufacturer, product/name, product/partNumber, product/fileID; of device 1 board/manufacturer, board/productName","from":"manual"}
   {"controller":"bmc","name":"IPMI FRU devices of bytes alone","value":"of devices 2","from":"manual"}
   {"controller":"bmc","name":"IPMI FRU devices without a locator","value":"of devices 1, 2","from":"manual"}
+  {"controller":"bmc","name":"BMC settings stored","value":"1: every property but annotations and identity, stored as written","from":"provisional"}
   {"controller":"bmc","name":"IPMI boot store","value":"none, as the controller writes no boot override","from":"provisional"}
   {"controller":"bmc","name":"IPMI LAN address","value":"/redfish/v1/Managers/1/EthernetInterfaces/1#/IPv4Addresses/0/Address","from":"provisional"}
   {"controller":"bmc","name":"IPMI LAN source","value":"/redfish/v1/Managers/1/EthernetInterfaces/1#/IPv4Addresses/0/AddressOrigin","from":"provisional"}
@@ -184,6 +186,10 @@ run-validity: {
   {"controller":"bmc","name":"IPMI LAN vlan","value":"/redfish/v1/Managers/1/EthernetInterfaces/1#/VLAN/VLANId and /redfish/v1/Managers/1/EthernetInterfaces/1#/VLAN/VLANEnable","from":"provisional"}
   {"controller":"bmc","name":"IPMI LAN constants","value":"backupGateway, community","from":"manual"}
   {"controller":"bmc","name":"IPMI LAN constants","value":"header, arpControl, arpInterval, gatewayMAC, backupGatewayMAC, vlanPriority","from":"provisional"}
+  {"controller":"bmc","name":"IPMI event log","value":"events","from":"manual"}
+  {"controller":"bmc","name":"IPMI event log entries without a record","value":"note","from":"manual"}
+  {"controller":"bmc","name":"IPMI captured event log entries without a record","value":"1","from":"manual"}
+  {"controller":"bmc","name":"IPMI clock place","value":"/redfish/v1/Managers/1#/DateTime","from":"manual"}
  ]
  "warnings": []
  "unknown": 0
@@ -1683,6 +1689,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI code of a write refused in the present state","value":"0xd5","from":"provisional"}
   {"controller":"bmc","name":"IPMI code of a user id there is not","value":"0xc9","from":"provisional"}
   {"controller":"bmc","name":"IPMI code of a user id without a user","value":"0xcb","from":"provisional"}
+  {"controller":"bmc","name":"IPMI code of a full event log","value":"0xc4","from":"provisional"}
   {"controller":"bmc","name":"IPMI code of the password a user has","value":"0x00","from":"provisional"}
   {"controller":"bmc","name":"IPMI code of a FRU device that is not there","value":"0xcb","from":"provisional"}
   {"controller":"bmc","name":"IPMI users","value":"joined","from":"provisional"}
@@ -1707,6 +1714,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI chassis control soft","value":"shutdown","from":"provisional"}
   {"controller":"bmc","name":"IPMI boot store","value":"none, as the controller writes no boot override","from":"provisional"}
   {"controller":"bmc","name":"IPMI LAN constants","value":"address, source, mac, mask, header, arpControl, arpInterval, gateway, gatewayMAC, backupGateway, backupGatewayMAC, community, vlan, vlanPriority","from":"provisional"}
+  {"controller":"bmc","name":"IPMI event log","value":"none","from":"provisional"}
  ]
  "warnings": []
  "unknown": 0

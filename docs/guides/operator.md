@@ -757,6 +757,49 @@ and after a replacement do not join to one device: they mix the old text and the
 device again. A controller that keeps a copy until it looks for its parts again would show the old part meanwhile; a `stale`
 surface does that.
 
+### Read the event log over IPMI
+
+Where the set's [`ipmi.sel`](../reference/roost.md#the-system-event-log) names a log, these serve it. It is the log that
+Redfish shows: a record that IPMI adds is in both, and so is an entry that a machine event or an act appends where its model
+states an `event`; one without is in Redfish alone. A clear over either empties both.
+
+| Command | Level | What it does |
+|---|---|---|
+| Get SEL Info | user | the number of records, the free space of the log's capacity at 16 bytes an entry, when a record was last added and the log last cleared, and whether it has dropped an event since, as it was full and stops |
+| Reserve SEL | user | a reservation, which ends the one before it. A change of the log ends it too, whoever made it, and so does a restart of the controller |
+| Get SEL Entry | user | a record or a part of it, and the id of the next. A part that does not start at the first byte needs the reservation that holds, and any other that is given must hold; C5h else. An empty log and an id that there is not have CBh |
+| Add SEL Entry | operator | appends a record under an id and a time of the log's own; one of type E0h to FFh has no time and keeps its bytes. A type other than 02h and C0h to FFh has the code 80h, and a log that is full and stops the family's code for `full` |
+| Clear SEL | operator | clears the log at once, with the reservation that holds. Its status, which needs that too, is always that of a clear that is done |
+| Get SEL Time | user | the controller's clock, in seconds of UTC |
+| Set SEL Time | operator | sets that clock; FFFFFFFFh, which says no time, is refused |
+
+Get SEL Allocation Info, Partial Add SEL Entry, Delete SEL Entry and the two commands of the UTC offset are not served.
+
+A clear passes what a ClearLog over Redfish does. Lockdown refuses it, an add and a set of the clock with the family's code
+for `state`, and an update that locks the controller's writes with its code for `busy`. What the log's model states for
+`log-cleared` it appends after a clear over either surface.
+
+A record's id is that of its entry in Redfish, up to FFFEh; the entry after that has 1 again. An entry that no record could
+hold takes room in the log, and IPMI passes over it, also in the time that a record was last added. IPMI gives the records
+in the order of their ids, also where the capture lists the newest first; Redfish lists the entries so once the log has
+changed. A record that a client added shows in Redfish with the severity `OK`: one of type 02h as a `SEL` entry by its
+sensor and event, and any other as an `Oem` entry that gives its type and its own bytes in `MessageId`. The event sent to
+subscribers for either names the message `ResourceEvent.1.0.ResourceCreated`.
+
+The controller's clock starts as the node's. Redfish shows it at the place that the set's `clockAt` names, in the captured
+time zone, and a PATCH of that place, where the set keeps it by `stored-settings`, sets it as Set SEL Time does. A value
+there that is no date and time from 1970 to 2106 is refused as one of the wrong form. The resource's `ETag` leaves the clock
+out: it holds as time goes by and when the clock is set, over either surface, and any other change moves it. How far it is
+from the node's clock is kept over a restart, a factory default, a loss of AC, a crash, a snapshot and a move to a level
+that serves the log. A `DateTime` that a client had stored at a level where the clock is not shown is dropped by a move to
+one where it is, and by a restore there.
+
+Only these follow the controller's clock: Get SEL Time, the place that `clockAt` names, the dates of the entries that the
+controller's logs append, and the events that tell of them. What a log holds already keeps its date. Everything else stays
+on the node's clock, also where the controller writes it: the `Date` header, the timestamps of metric reports, the times of
+Tasks, and the machine's timers. A `DateTime` of a LogService is served as captured. So once the clock is set, the date of
+an entry and the `Date` header of the answer that gives it differ by as much.
+
 ### Controller load
 
 A controller whose set has the `load` capability climbs a ladder as its load rises: slower answers, then refusals in the
