@@ -37,6 +37,8 @@ type IPMI struct {
 	Boot *IPMIBoot `yaml:"boot,omitempty"`
 	// FRU is the FRU inventory devices.
 	FRU []IPMIFRU `yaml:"fru,omitempty"`
+	// LAN is the parameters of the LAN configuration, each as it is by itself where it is left out.
+	LAN IPMILAN `yaml:"lan,omitempty"`
 }
 
 // The words of IPMIBoot.
@@ -179,6 +181,9 @@ func (i *IPMI) check() error {
 		if err := i.Boot.check(); err != nil {
 			return err
 		}
+	}
+	if err := i.LAN.check(); err != nil {
+		return err
 	}
 	for _, r := range i.Control.Rows() {
 		if !slices.Contains(ResetActs, r.Act) {

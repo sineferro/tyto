@@ -371,6 +371,27 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 	if !wellFormed(props) {
 		return s.reply(f.Malformed.V, now, ""), true
 	}
+	if bad := s.patch(target, res, props, snap); bad != nil {
+		s.record(r.Method, r.Path, bad.unclassified...)
+		return s.reply(bad.form, now, bad.prop, bad.args...), true
+	}
+	return s.reply(f.Done.V, now, ""), true
+}
+
+// denied is the refusal of a write: the family's form, the property that it names and what it says of that, and the properties
+// that the family classes in no way that takes a write, which are recorded. machine marks the machine's own refusal.
+type denied struct {
+	form         profile.Refusal
+	prop         string
+	args         []string
+	unclassified []string
+	machine      bool
+}
+
+// patch judges props as a PATCH of the resource at target, captured as res, and lands them, or gives the refusal of them all.
+// It holds the writer turn.
+func (s *Sim) patch(target string, res Resource, props []Property, snap machine.Instant) *denied {
+	f := s.w.Forms
 	held := holds(res.Body, props)
 	rules := make([]WriteRule, len(props))
 	settings := make([]bool, len(props))
@@ -384,13 +405,12 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 			unclassified = append(unclassified, name(p))
 		}
 	}
-	refuse := func(ref profile.Refusal, prop string, args ...string) Answer {
-		s.record(r.Method, r.Path, unclassified...)
-		return s.reply(ref, now, prop, args...)
+	refuse := func(form profile.Refusal, prop string, args ...string) *denied {
+		return &denied{form: form, prop: prop, args: args, unclassified: unclassified}
 	}
 	for i, p := range props {
 		if rules[i].ReadOnly {
-			return refuse(f.NotWritable.V, name(p), name(p)), true
+			return refuse(f.NotWritable.V, name(p), name(p))
 		}
 	}
 	// A resource holding state only an action sets, such as a certificate, may be sent what that action takes, a
@@ -405,7 +425,7 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 			arg = ""
 		}
 		if bad != nil {
-			return refuse(*bad, name(p), arg, name(p)), true
+			return refuse(*bad, name(p), arg, name(p))
 		}
 	}
 	set := make([]Kept, len(props))
@@ -413,10 +433,10 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 		set[i] = Kept{Place: Place{target, p.Pointer}, Value: p.Value}
 	}
 	if bad := s.clash(set, lookup(s.storeNow())); bad != "" {
-		return refuse(f.NotInList.V, bad, "", bad), true
+		return refuse(f.NotInList.V, bad, "", bad)
 	}
 	if len(unclassified) > 0 {
-		return refuse(f.NotWritable.V, unclassified[0], unclassified[0]), true
+		return refuse(f.NotWritable.V, unclassified[0], unclassified[0])
 	}
 	var bound, stored []Property
 	for i, p := range props {
@@ -428,14 +448,14 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 		}
 	}
 	if len(bound) > 0 && !s.bind(target, bound, snap, false) {
-		return s.reply(f.Machine.V, now, ""), true
+		return &denied{form: f.Machine.V, machine: true}
 	}
 	ks := make([]Kept, len(stored))
 	for i, p := range stored {
 		ks[i] = Kept{Place: Place{target, p.Pointer}, Value: p.Value}
 	}
 	s.keep(ks)
-	return s.reply(f.Done.V, now, ""), true
+	return nil
 }
 
 // refuses is the family's refusal of p, a write at pl of class: what its code says of a bound property, and else what the capture

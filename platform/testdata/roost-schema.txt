@@ -215,6 +215,7 @@ type platform.IPMI
   firmware *string omitempty
   fru []platform.IPMIFRU omitempty
   identify *platform.IPMIIdentify omitempty
+  lan platform.IPMILAN omitempty
   restorePolicyAt *string omitempty
   sdr []platform.IPMIRecord omitempty
 
@@ -267,6 +268,28 @@ type platform.IPMIIdentify
 type platform.IPMIInventoryRow
   data string omitempty
   type uint8 omitempty
+
+type platform.IPMILAN
+  address *platform.IPMILANParameter omitempty
+  arpControl *platform.IPMILANParameter omitempty
+  arpInterval *platform.IPMILANParameter omitempty
+  backupGateway *platform.IPMILANParameter omitempty
+  backupGatewayMAC *platform.IPMILANParameter omitempty
+  community *platform.IPMILANParameter omitempty
+  gateway *platform.IPMILANParameter omitempty
+  gatewayMAC *platform.IPMILANParameter omitempty
+  header *platform.IPMILANParameter omitempty
+  mac *platform.IPMILANParameter omitempty
+  mask *platform.IPMILANParameter omitempty
+  source *platform.IPMILANParameter omitempty
+  vlan *platform.IPMILANParameter omitempty
+  vlanPriority *platform.IPMILANParameter omitempty
+
+type platform.IPMILANParameter
+  at *string omitempty
+  enabledAt *string omitempty
+  settable bool omitempty
+  value *platform.LANValue omitempty
 
 type platform.IPMIProductArea
   assetTag *platform.IPMIText omitempty
@@ -688,6 +711,7 @@ type records.Units
   rate uint8 omitempty
   relation uint8 omitempty
 
+custom platform.LANValue: a text or a whole number
 custom platform.LitValue: a boolean, or a text of 1 to 64 bytes
 custom profile.Form: empty page redfish
 custom profile.Level: administrator callback none oem operator user

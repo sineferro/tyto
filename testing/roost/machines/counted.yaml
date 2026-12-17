@@ -51,6 +51,7 @@ resources:
     version: v1_29_0
     body:
       Name: System
+      Links: {ManagedBy: [{"@odata.id": /redfish/v1/Managers/1}]}
       PowerState: "On"
       Actions:
         "#ComputerSystem.Reset":
@@ -65,7 +66,23 @@ resources:
     allow: GET
     build: Manager
     version: v1_25_0
-    body: {Name: Manager, ManagerType: BMC, FirmwareVersion: "1.0"}
+    body: {Name: Manager, ManagerType: BMC, FirmwareVersion: "1.0",
+      EthernetInterfaces: {"@odata.id": /redfish/v1/Managers/1/EthernetInterfaces}}
+  - path: /redfish/v1/Managers/1/EthernetInterfaces
+    style: bmc
+    allow: GET
+    collection: {type: EthernetInterfaceCollection, name: Interfaces, members: [/redfish/v1/Managers/1/EthernetInterfaces/1]}
+  - path: /redfish/v1/Managers/1/EthernetInterfaces/1
+    style: bmc
+    allow: GET
+    build: EthernetInterface
+    version: v1_12_4
+    body:
+      Name: Interface
+      MACAddress: "02:00:5E:00:00:08"
+      VLAN: {VLANEnable: false, VLANId: 8}
+      IPv4Addresses:
+        - {Address: 192.0.2.8, SubnetMask: 255.255.255.0, AddressOrigin: DHCP, Gateway: 192.0.2.1}
   - path: /redfish/v1/Chassis
     style: bmc
     allow: GET

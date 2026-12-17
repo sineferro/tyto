@@ -456,7 +456,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		controller.WithSessions(controller.Sessions{Seed: cfg.Seed, Accounts: cfg.Accounts, Profile: p.Sessions,
 			UnauthorizedPath: unauthorised, IPMI: mo != nil && mo.pl.ServesIPMI(string(answerer.BMC)), LAN: mo.lanSwitch(),
 			SplitUsers: res.SplitUsers(), Levels: ipmiLevels(p.IPMI), Channel: mo.ipmiChannel(p.IPMI),
-			Chassis: chassis, Sensors: sensors, Devices: devices}),
+			Chassis: chassis, Sensors: sensors, Devices: devices, LANParameters: mo.ipmiLAN(), Locks: p.IPMI.Lockout.V}),
 		pinned}
 	l := &life{relays: map[answerer.ID]*relay{}, pending: map[answerer.ID]bool{}, recovering: make(chan struct{}, 1)}
 	held := map[answerer.ID][]string{}
@@ -502,7 +502,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 			seed := seedOf(cfg.Seed, "etag", string(id), strconv.FormatInt(builds.Add(1)-1, 10))
 			rc, err := controller.New(t.Source(id), rl.Errors, mo.machineFor(id, m), clk,
 				append(slices.Clip(relayOpts), controller.WithTagSeed(seed))...)
-			return rc, built(err)
+			return rc, mo.built(err)
 		}
 		if r.rc, err = build(); err != nil {
 			return nil, https.Limits{}, v, err
@@ -554,10 +554,11 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		opts = append(opts, controller.WithRebooted(func(by string) { n.rebooted(l, by) }))
 	}
 	if l.ctl, err = controller.New(own, p.Errors, mo.machineFor(answerer.BMC, m), clk, opts...); err != nil {
-		return nil, https.Limits{}, v, built(err)
+		return nil, https.Limits{}, v, mo.built(err)
 	}
 	if i := mo.ipmi(); i != nil {
 		v.Source = append(v.Source, bootRow(i.Boot, l.ctl.BootFlags()))
+		v.Source = append(v.Source, lanRows(l.ctl.LANPlaced())...)
 	}
 	for _, r := range l.relays {
 		r.bmc = l.ctl
@@ -569,9 +570,12 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 }
 
 // built is err, the failure of a controller to build, as a refusal where it is a family with no form for a write.
-func built(err error) error {
+func (mo *model) built(err error) error {
 	if errors.Is(err, controller.ErrWrites) {
 		return admission.Refuse(admission.KindWrites, err)
+	}
+	if l, ok := errors.AsType[*controller.LANError](err); ok {
+		return modelRefused(stepIPMI, &ParameterError{mo.pl.Sets[string(answerer.BMC)].ID, l})
 	}
 	if slices.ContainsFunc([]error{controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace,
 		controller.ErrIdentifyValue, controller.ErrBootStore}, func(refusal error) bool { return errors.Is(err, refusal) }) {

@@ -44,6 +44,7 @@ type desk struct {
 	booted   *ipmi.BootChange // the last that it was asked for
 	readings ipmi.SensorReadings
 	devices  map[uint8][]byte
+	lan      ipmi.LANParameters
 }
 
 func (d *desk) ask(format string, args ...any) error {

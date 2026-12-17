@@ -380,7 +380,8 @@ samples are at most 16384, each of at most 4 KiB of text (`node.maxSamples`, `no
 shows the value its key held in the copy, with the stamp it was captured with. Setting a stale surface stale again keeps
 its copy, so it never holds two. The rows that status lists for it are at most 256 for each controller behind it
 (`belief.maxDiffers`), and `unlisted` counts the rest. One of IPMI keeps the users, of whom there are 16 at most, the
-channel's access, the firmware revision, the state of the chassis, the boot options and the readings of the sensors.
+channel's access, the firmware revision, the state of the chassis, the boot options, the readings of the sensors and the 16
+parameters of the LAN configuration that are not its family's, of at most 18 bytes each.
 
 ## Snapshots and restores
 

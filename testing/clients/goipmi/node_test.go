@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"net"
 	"net/netip"
 	"os"
 	"testing"
@@ -42,6 +43,7 @@ func TestNode(t *testing.T) {
 	walkDevices(t, c)
 	walkChassis(t, c)
 	walkTable(t, c)
+	walkLAN(t, c)
 	// Which ends the session, so that nothing is left to close.
 	if err := c.ColdReset(t.Context()); err != nil {
 		t.Errorf("Cold Reset: %v", err)
@@ -207,5 +209,45 @@ func walkTable(t *testing.T, c *client.Client) {
 		if a, err := c.GetChannelAccess(ctx, channel, option); err != nil || a.MaxPrivilegeLevel != want {
 			t.Errorf("Get Channel Access of the setting %d: %+v, %v", option, a, err)
 		}
+	}
+}
+
+// walkLAN reads the whole of the LAN configuration, which the node is served with the address of, sets that address and reads it
+// again, with the client's own commands.
+func walkLAN(t *testing.T, c *client.Client) {
+	t.Helper()
+	const channel = 1
+	ctx := t.Context()
+	p, err := c.GetLanConfigParams(ctx, channel)
+	if err != nil {
+		t.Fatalf("Get LAN Configuration Parameters: %v", err)
+	}
+	if got := p.IP.IP.String(); got != "192.0.2.10" || p.VLANID.ID != 42 || !p.VLANID.Enabled ||
+		p.MAC.MAC.String() != "02:00:5e:00:00:11" || p.IPSource.Source != types.IPAddressSourceStatic ||
+		p.CommunityString.CommunityString.String() != "public" || !p.ARPControl.ARPResponseEnabled {
+		t.Errorf("the LAN configuration is %+v", p.ToLanConfig())
+	}
+	if ids := p.CipherSuitesID.IDs; p.CipherSuitesSupport.Count != 2 || ids[0] != types.CipherSuiteID3 ||
+		ids[1] != types.CipherSuiteID17 {
+		t.Errorf("the suites are %v of %d, want 3 and 17", ids, p.CipherSuitesSupport.Count)
+	}
+	if b := p.BadPasswordThreshold; b.Threshold != 3 || b.AttemptCountResetIntervalSec != 30 {
+		t.Errorf("the threshold of bad passwords is %+v", b)
+	}
+	begin := types.LanConfigParam_SetInProgress{Value: types.SetInProgress_SetInProgress}
+	address := types.LanConfigParam_IP{IP: net.IPv4(198, 51, 100, 20).To4()}
+	end := types.LanConfigParam_SetInProgress{Value: types.SetInProgress_SetComplete}
+	for _, set := range []types.LanConfigParameter{&begin, &address, &end} {
+		if err := c.SetLanConfigParamFor(ctx, channel, set); err != nil {
+			t.Errorf("Set LAN Configuration Parameters of %T: %v", set, err)
+		}
+	}
+	var got types.LanConfigParam_IP
+	if err := c.GetLanConfigParamFor(ctx, channel, &got); err != nil || !got.IP.Equal(address.IP) {
+		t.Errorf("the address reads back as %v, %v", got.IP, err)
+	}
+	mask := types.LanConfigParam_SubnetMask{SubnetMask: net.IPv4(255, 0, 0, 0).To4()}
+	if err := c.SetLanConfigParamFor(ctx, channel, &mask); err == nil {
+		t.Error("the mask, which is not settable, is set")
 	}
 }

@@ -42,7 +42,8 @@ func schemaLayout() tagdump.Layout {
 		Custom: map[reflect.Type]string{reflect.TypeFor[profile.Form](): "empty page redfish",
 			reflect.TypeFor[profile.Level](): "administrator callback none oem operator user",
 			reflect.TypeFor[LitValue]():      "a boolean, or a text of 1 to 64 bytes",
-			reflect.TypeFor[time.Time]():     "a date, or a date and a time"},
+			reflect.TypeFor[time.Time]():     "a date, or a date and a time",
+			reflect.TypeFor[LANValue]():      "a text or a whole number"},
 		Words: map[string][]string{
 			"every file apiVersion":          {yamlread.APIVersion},
 			"Topology controllers.*.exposed": exposedWords,

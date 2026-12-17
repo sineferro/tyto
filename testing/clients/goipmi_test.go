@@ -138,6 +138,14 @@ const ipmiRecords = `ipmi:
       multiRecords: [{type: 0xc0, data: "010203"}]
 `
 
+// ipmiLAN are LAN parameters that go-ipmi is to read, and an address that it is to set, at a place that the set keeps.
+const ipmiLAN = `  lan:
+    address: {at: "/redfish/v1/Systems/1#/HostName", settable: true}
+    source: {value: Static}
+    mac: {value: "02:00:5E:00:00:11"}
+    vlan: {value: 42}
+`
+
 // ipmiNode serves the node of a platform that serves IPMI, until the test ends, with the one account ipmiAccount, and gives
 // its IPMI and its operator address.
 func ipmiNode(t *testing.T) (ipmi, admin string) {
@@ -145,8 +153,11 @@ func ipmiNode(t *testing.T) (ipmi, admin string) {
 	accounts, records := filepath.Join(t.TempDir(), "accounts"), filepath.Join(t.TempDir(), "records")
 	line := strings.Join([]string{ipmiAccount.UserName, ipmiAccount.Password, ipmiAccount.RoleID}, ":") + "\n"
 	testkit.Must(t, os.WriteFile(accounts, []byte(line), 0o600))
-	ms, err := machines.Of(machines.Crafted(t, machines.Replace("platforms/boot/controllers/bmc/L1.yaml", "stated:\n",
-		ipmiRecords+"stated:\n")))
+	const bmc = "platforms/boot/controllers/bmc/L1.yaml"
+	ms, err := machines.Of(machines.Crafted(t, machines.Replace(bmc, "stated:\n", ipmiRecords+ipmiLAN+"stated:\n"),
+		machines.Replace(bmc, "  password-keeps-sessions: {}\n", "  password-keeps-sessions: {}\n"+
+			"  stored-settings: {pointers: [{pointer: /HostName, kind: string}]}\n"),
+		machines.Replace("machines/boot.yaml", "      Name: System\n", "      Name: System\n      HostName: 192.0.2.10\n")))
 	testkit.Must(t, err)
 	m := ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "boot" })]
 	set, _, err := cli.Parse(serve.Flags, []string{"--roost", m.Roost, "--platform", m.Machine.Platform, "--accounts", accounts,

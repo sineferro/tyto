@@ -254,6 +254,7 @@ func (s *Sim) Commit(p Prepared) {
 	s.chassis.forget()
 	s.chassis.lostAC, s.chassis.byIPMI = "", ""
 	s.restoreBoot(p.boot, p.left)
+	s.params.setting = false
 	s.present(p.served)
 }
 

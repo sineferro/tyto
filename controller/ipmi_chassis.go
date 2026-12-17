@@ -130,6 +130,15 @@ func (s *Sim) unpinned(path string, ks []Kept, snap machine.Instant) []byte {
 	return s.written(path, body, snap, nil)
 }
 
+// foundAt is the body of the resource at path as the controller has it as of snap, nil where the family drops it for now.
+func (s *Sim) foundAt(path string, snap machine.Instant) []byte {
+	if s.leaving(path, snap, nil) == profile.Dropped {
+		return nil
+	}
+	ks, _ := s.keptAt(path, snap.Now())
+	return s.unpinned(path, ks, snap)
+}
+
 // textsAt are the texts at places as of snap, but for those that hold none or whose resource the family drops for now. Each
 // resource is read once, so that no write to it lands between two of its texts.
 func (s *Sim) textsAt(places []Place, snap machine.Instant) map[Place]string {
@@ -138,11 +147,7 @@ func (s *Sim) textsAt(places []Place, snap machine.Instant) map[Place]string {
 		by[pl.Path] = append(by[pl.Path], redfish.Address{Pointer: pl.Pointer})
 	}
 	for path, at := range by {
-		if s.leaving(path, snap, nil) == profile.Dropped {
-			continue
-		}
-		ks, _ := s.keptAt(path, snap.Now())
-		body := s.unpinned(path, ks, snap)
+		body := s.foundAt(path, snap)
 		spans, found, err := redfish.LocateAll(body, at)
 		if err != nil {
 			continue

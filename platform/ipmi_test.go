@@ -94,7 +94,7 @@ var ipmiCases = []struct {
 }
 
 func TestIPMISet(t *testing.T) {
-	for _, c := range ipmiCases {
+	for _, c := range slices.Concat(ipmiCases, lanCases) {
 		t.Run(c.name, func(t *testing.T) {
 			p, err := platform.Load(tree(map[string]string{bmcSet: ipmiWith(c.keys)}), b1)
 			if c.said == "" {
@@ -191,13 +191,13 @@ func TestIPMISet(t *testing.T) {
 
 // ipmiWords are a refusal's fixed words, after the place in the set where they name one.
 var ipmiWords = regexp.MustCompile(`^[a-z ,]+(: (/ipmi(/enabledAt|/restorePolicyAt|/firmware|/identify(/at)?|` +
-	`/control/[a-zA-Z]+|/channel(/number|/limit)?|/boot(/store|/consumes)?|` +
+	`/control/[a-zA-Z]+|/lan/[a-zA-Z]+(/at|/enabledAt|/value|/settable)?|/channel(/number|/limit)?|/boot(/store|/consumes)?|` +
 	`/sdr(/[0-9]+(/[a-zA-Z]+){0,2})?|/fru/[0-9]+(/[a-zA-Z0-9]+){0,3})?: )?[a-zA-Z0-9 ,-]+)*$`)
 
 // FuzzIPMISet holds the guard to its word: a set's IPMI keys load with a channel and a limit that a LAN may have, or are
 // refused in fixed words that quote none of the file.
 func FuzzIPMISet(f *testing.F) {
-	for _, c := range ipmiCases {
+	for _, c := range slices.Concat(ipmiCases, lanCases) {
 		f.Add(c.keys)
 	}
 	const sensor = "{id: 1, full: {owner: 0x20, number: 1, eventType: 1, m: 1}, reading: {source: 'q:a.b'}}"

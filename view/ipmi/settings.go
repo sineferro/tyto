@@ -150,7 +150,7 @@ func (s *settings) addCommands(cfg Config) error {
 	s.commands = maps.Clone(ownCommands)
 	if cfg.Table != nil {
 		for _, served := range []map[Command]entry{tableCommands, deviceCommands, chassisCommands, bootCommands,
-			sensorCommands, inventoryCommands} {
+			sensorCommands, inventoryCommands, lanCommands} {
 			maps.Copy(s.commands, served)
 		}
 		if !cfg.WarmReset {

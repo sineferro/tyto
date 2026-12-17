@@ -5,6 +5,7 @@ capabilities:
   reset: {acts: {"On": on, ForceOff: off, ForceRestart: host-reset}}
 ipmi:
   channel: {number: 8, limit: operator}
+  lan: {backupGateway: {value: 192.0.2.254}, community: {value: made-up}}
   sdr:
     - id: 0x0010
       full:

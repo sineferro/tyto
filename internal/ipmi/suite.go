@@ -48,6 +48,11 @@ var suiteTable = [...]Suite{
 	{17, AuthenticationHMACSHA256, IntegrityHMACSHA256, ConfidentialityAESCBC128},
 }
 
+// MostSuites is the most cipher suites that a LAN configuration tells the levels of.
+const MostSuites = 16
+
+const _ = uint(MostSuites - len(suiteTable)) // which a table of more would not build with
+
 // LookupSuite is the cipher suite of an id. Only a suite whose every algorithm is served is found.
 func LookupSuite(id uint8) (Suite, bool) {
 	for _, s := range suiteTable {

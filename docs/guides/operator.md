@@ -476,13 +476,14 @@ port unreachable), and elsewhere drops them: on kernels before about 5.10, refus
 restart ends every IPMI session and no Redfish one. It shares its controller's fate: it answers
 nothing while the controller is down, or while the controller's load has left all of it stuck.
 
-A stale one answers the user and channel commands, Get Device ID, Get Chassis Status, Get System Boot Options and the
-commands of the sensors and of the FRU devices from a copy of what they show, taken as it went stale. The channel is open
-or shut to messages, and limits its sessions, as the copy has it. Logins, passwords, Test Password and whether a session
-still stands are judged by the accounts as they are, as over a stale Redfish service. A write or a control over IPMI
-reaches the controller as a live one does, so Redfish shows it at once, while IPMI shows the old value until the state
-ends. A lowered channel limit is no exception: it holds no session and no login until then, and all of them from then on.
-Sessions stay open as the surface goes stale and as it catches up. `status` lists no `desync` row for it.
+A stale one answers the user and channel commands, Get Device ID, Get Chassis Status, Get System Boot Options, Get LAN
+Configuration Parameters and the commands of the sensors and of the FRU devices from a copy of what they show, taken
+as it went stale. The channel is open or shut to messages, and limits its sessions, as the copy has it. Logins,
+passwords, Test Password and whether a session still stands are judged by the accounts as they are, as over a stale
+Redfish service. A write or a control over IPMI reaches the controller as a live one does, so Redfish shows it at
+once, while IPMI shows the old value until the state ends. A lowered channel limit is no exception: it holds no
+session and no login until then, and all of them from then on. Sessions stay open as the surface goes stale and as it
+catches up. `status` lists no `desync` row for it.
 
 Its triggers count requests, or the sessions open at once. A request is what `ipmi-requests` lists, so a login, a ping and
 a datagram that is dropped count for nothing. The request or the login that takes the load over its count meets the new
@@ -663,6 +664,46 @@ takes starts empty, as `Disabled`, and only the controller holds it: it goes on 
 factory default empties it, and so does a move to a bundle whose set does not split the stores alike. `BootOrder` stays one
 for both. Over IPMI the countdown is of the flags that IPMI has. A write of the store that no boot takes never reaches the
 machine, so an armed `boot-override` of a desync neither loses it nor is used up by it.
+
+### Read and set the LAN configuration over IPMI
+
+| Command | Level | What it does |
+|---|---|---|
+| Get LAN Configuration Parameters | operator | reads a parameter, or the revision of the parameters alone |
+| Set LAN Configuration Parameters | administrator | sets a parameter that the set says is settable |
+
+The address, the mask, the gateway, the MAC, the VLAN and the source of the address are by default what Redfish shows of the
+first address of the first `EthernetInterface` of the controller's manager, and none is settable. The set may have another
+place or a constant for each, and for the header, the ARP control and interval, the MAC of the gateway, the backup gateway,
+the community string and the VLAN's priority: see [`ipmi.lan`](../reference/roost.md#ipmi-1). The status lists the place of
+each parameter that has one, and names those that are constant. Only what Redfish shows changes: the node still listens
+where it did, and its sessions go on.
+
+| Parameter | What it is |
+|---|---|
+| 0, set in progress | what the controller alone holds, 0 or 1 |
+| 1 and 2, the authentication types | those of IPMI 1.5 that the family says it offers, alike for each level |
+| 3, 4, 5, 6, 12, 20 | the address, its source, the MAC, the mask, the gateway, the VLAN |
+| 7, 10, 11, 13, 14, 15, 16, 21 | the header, ARP control, the ARP interval, the gateway's MAC, the backup gateway and its MAC, the community string, the VLAN's priority |
+| 22, 23, 24, the cipher suites | how many the family offers, their ids, and the highest level of each in that order, OEM for one without a limit |
+| 26, the threshold of bad passwords | the account service's lockout, its times rounded up to tens of seconds; zeros where it locks nothing, or where the family does not count IPMI's failures |
+
+Any other parameter has the code 80h, and a Set of one that is not settable has 82h, in lockdown too. A place that shows a null,
+or a value that the parameter has no data for, reads as zeros.
+
+A Set is the PATCH that says the same: the family's code for `state` refuses it in lockdown, the one for `busy` under
+an update that locks the controller's writes, and the one for `field` refuses a value that the parameter or the PATCH
+does not take. Each Set is in force at once, so a client that sets the address, the mask and the gateway one after
+another shows each step on both surfaces. A place in an array, as the first of `IPv4Addresses`, is written by a PATCH
+of the whole array with the rest of it as it is, so a member that a client's PATCH left out of its object is put in.
+Where a client has taken the object itself away over Redfish, as by a PATCH of an empty array or of an empty object,
+the Set has the code for `state`. A pin is of Redfish alone: neither command sees one, and a Set stores none of it. As
+over Redfish, an address is taken whatever its source says. The source may be set to 1, `Static`, or 2, `DHCP`. A VLAN
+that is turned off keeps its id.
+
+A Set of 1 to set in progress where it is 1 has the code 81h, and refuses no other Set. The commit, 2, is refused. A restart
+of the computer or of the controller, a crash, a move between bundles and a restore put it at 0.
+
 ### Read the sensors over IPMI
 
 | Command | Level | What it does |

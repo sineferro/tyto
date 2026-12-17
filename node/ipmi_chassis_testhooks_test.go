@@ -615,6 +615,7 @@ func underUpdate(t *testing.T, lock string, writes, reset uint8) {
 	s := l.as(replayAccount, proto.PrivilegeAdministrator)
 	l.chassis("an identify", s, writes, chassisIdentify, 0, 1)
 	l.chassis("boot flags", s, writes, setBootOptions, flags, onceUEFI, toPXE, 0, 0, 0)
+	l.sets("LAN parameters being set", s, writes, 0, 1)
 	l.chassis("a control", s, writes, chassisControl, down)
 	want := []byte{0x61, 0, 0x60, 0}
 	if writes != 0 {

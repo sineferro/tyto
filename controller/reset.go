@@ -148,6 +148,7 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	s.lan.ended++
 	s.chassis.forget()
 	s.options.held = ipmi.BootOptions{}
+	s.params.setting = false
 	if by == ByAC {
 		s.chassis.lostAC = resets
 	}

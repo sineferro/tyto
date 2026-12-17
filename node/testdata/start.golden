@@ -176,6 +176,14 @@ run-validity: {
   {"controller":"bmc","name":"IPMI FRU devices of bytes alone","value":"of devices 2","from":"manual"}
   {"controller":"bmc","name":"IPMI FRU devices without a locator","value":"of devices 1, 2","from":"manual"}
   {"controller":"bmc","name":"IPMI boot store","value":"none, as the controller writes no boot override","from":"provisional"}
+  {"controller":"bmc","name":"IPMI LAN address","value":"/redfish/v1/Managers/1/EthernetInterfaces/1#/IPv4Addresses/0/Address","from":"provisional"}
+  {"controller":"bmc","name":"IPMI LAN source","value":"/redfish/v1/Managers/1/EthernetInterfaces/1#/IPv4Addresses/0/AddressOrigin","from":"provisional"}
+  {"controller":"bmc","name":"IPMI LAN mac","value":"/redfish/v1/Managers/1/EthernetInterfaces/1#/MACAddress","from":"provisional"}
+  {"controller":"bmc","name":"IPMI LAN mask","value":"/redfish/v1/Managers/1/EthernetInterfaces/1#/IPv4Addresses/0/SubnetMask","from":"provisional"}
+  {"controller":"bmc","name":"IPMI LAN gateway","value":"/redfish/v1/Managers/1/EthernetInterfaces/1#/IPv4Addresses/0/Gateway","from":"provisional"}
+  {"controller":"bmc","name":"IPMI LAN vlan","value":"/redfish/v1/Managers/1/EthernetInterfaces/1#/VLAN/VLANId and /redfish/v1/Managers/1/EthernetInterfaces/1#/VLAN/VLANEnable","from":"provisional"}
+  {"controller":"bmc","name":"IPMI LAN constants","value":"backupGateway, community","from":"manual"}
+  {"controller":"bmc","name":"IPMI LAN constants","value":"header, arpControl, arpInterval, gatewayMAC, backupGatewayMAC, vlanPriority","from":"provisional"}
  ]
  "warnings": []
  "unknown": 0
@@ -1698,6 +1706,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI chassis control diagnostic","value":"nmi","from":"provisional"}
   {"controller":"bmc","name":"IPMI chassis control soft","value":"shutdown","from":"provisional"}
   {"controller":"bmc","name":"IPMI boot store","value":"none, as the controller writes no boot override","from":"provisional"}
+  {"controller":"bmc","name":"IPMI LAN constants","value":"address, source, mac, mask, header, arpControl, arpInterval, gateway, gatewayMAC, backupGateway, backupGatewayMAC, community, vlan, vlanPriority","from":"provisional"}
  ]
  "warnings": []
  "unknown": 0

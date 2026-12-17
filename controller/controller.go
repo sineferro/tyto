@@ -183,6 +183,10 @@ type Sessions struct {
 	Sensors []Sensor
 	// Devices are the FRU inventory devices of IPMI, each of an id of its own.
 	Devices []Device
+	// LANParameters are the parameters of IPMI's LAN configuration that a set may state, each of a number of its own.
+	LANParameters []LANParameter
+	// Locks says that a failed login over IPMI counts toward the lockout of its account.
+	Locks bool
 }
 
 // LogEntry is one request as the controller took it, in arrival order. It never holds a credential.
@@ -234,6 +238,7 @@ type Sim struct {
 	lan       lanSwitch
 	chassis   chassis
 	options   bootOptions
+	params    lanParameters
 	holding   bool   // down with no end, until Hold's release
 	cycling   bool   // down for an AC cycle it handed on, until the cycle is over
 	cycle     string // the computer of the AC cycle a request hands on once it gives its turn
@@ -397,6 +402,10 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 			return nil, err
 		}
 		s.devices = set.sessions.Devices
+		s.params.locks = set.sessions.Locks
+		if err := s.newLANParameters(set.sessions.LANParameters); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }

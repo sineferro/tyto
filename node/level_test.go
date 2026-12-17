@@ -55,7 +55,8 @@ func countedApart() []machines.Change {
 	const (
 		listed  = "        - {DataSourceUri: /redfish/v1/Chassis/1/Sensors/CardTemp, Reading: 40.0}\n"
 		manager = "  - path: /redfish/v1/Managers/1\n    style: bmc\n    allow: GET\n    build: Manager\n" +
-			"    version: v1_25_0\n    body: {Name: Manager, ManagerType: BMC, FirmwareVersion: \"1.0\"}\n"
+			"    version: v1_25_0\n    body: {Name: Manager, ManagerType: BMC, FirmwareVersion: \"1.0\",\n" +
+			"      EthernetInterfaces: {\"@odata.id\": /redfish/v1/Managers/1/EthernetInterfaces}}\n"
 		thermal = "  - path: " + countedThermal + "\n    style: bmc\n"
 		l1, l2  = "platforms/counted/controllers/bmc/L1.yaml", "platforms/counted/controllers/bmc/L2.yaml"
 	)

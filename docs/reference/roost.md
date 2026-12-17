@@ -1208,6 +1208,7 @@ the place that `restorePolicyAt` names, and that of `identify` with its two valu
 | `boot` | whose the boot flags are. Left out, they are the boot override that Redfish shows |
 | `sdr` | the sensor data records, in the order that they are served in; at most 1024. See [below](#sensor-data-records) |
 | `fru` | the FRU inventory devices. See [below](#fru-inventory-devices) |
+| `lan` | the parameters of the LAN configuration, each by its key |
 
 The capture must hold a value at each place. A client changes one over Redfish where the set keeps it, by
 `stored-settings`, and Get Chassis Status has it at once. A pin is of Redfish alone, and no IPMI command shows it.
@@ -1239,6 +1240,48 @@ alone. An `IndicatorLED` that no stated row binds may be the place.
 | `at` | the place, such as `/redfish/v1/Systems/1#/LocationIndicatorActive` |
 | `lit` | its value while the chassis shows itself |
 | `off` | its value otherwise |
+
+<!-- keys platform.IPMILAN -->
+
+Each is a place or a constant, stated as the next table has it. One left out has the default here and is not settable. The
+interface of a default is the first `EthernetInterface` that the controller's manager lists. Where the capture holds no value
+at a default place, the parameter is zeros.
+
+| Key | Holds |
+|---|---|
+| `address` | the address, as `192.0.2.10`; by default `/IPv4Addresses/0/Address` of the interface |
+| `source` | where it comes from: `Static`, `DHCP`, `BOOTP` or `IPv4LinkLocal`; by default `/IPv4Addresses/0/AddressOrigin` of the interface |
+| `mac` | the MAC, as `02:00:5E:00:00:01`; by default `/MACAddress` of the interface |
+| `mask` | the subnet mask; by default `/IPv4Addresses/0/SubnetMask` of the interface |
+| `header` | the time to live, the flags and the precedence of the IPv4 header, as six hexadecimal digits; by default `"404010"` |
+| `arpControl` | 1 for gratuitous ARPs, 2 for ARP responses, 3 for both; by default `2` |
+| `arpInterval` | the interval of gratuitous ARPs, in steps of half a second from one; by default `3` |
+| `gateway` | the default gateway; by default `/IPv4Addresses/0/Gateway` of the interface |
+| `gatewayMAC` | its MAC; by default zeros |
+| `backupGateway` | the backup gateway; by default `0.0.0.0` |
+| `backupGatewayMAC` | its MAC; by default zeros |
+| `community` | the community string, of at most 18 characters of ASCII; by default `public`. A capture's is a secret: state a made-up one |
+| `vlan` | the VLAN's id, 0 to 4094, where a constant is of a VLAN that is on, and 0 is none; by default `/VLAN/VLANId` of the interface, on as `/VLAN/VLANEnable` says |
+| `vlanPriority` | the VLAN's priority, 0 to 7; by default `0` |
+
+<!-- keys platform.IPMILANParameter -->
+
+Each has `at` or `value`, and no place is that of two. The value at a place is what `value` would state: a text, or a number for
+the ARP keys and the VLAN's. A null or an empty text there reads as zeros.
+
+The capture must hold a value there that the parameter may have, or a null. A settable one needs a place whose value a PATCH
+may write: on a resource that allows it, kept by `stored-settings`, which names the two places of a VLAN as `pointers`, and
+with no stated row over it. The array that holds one, which a Set writes whole, has at most 4 KiB without its white space and
+nests no deeper than a PATCH may. A resource that a relayed controller answers holds no place. `roost check` refuses any
+other, and so do a start and a move to the set's level, by the set's file and the key, as `controllers/bmc/L1.yaml:
+/ipmi/lan/address`.
+
+| Key | Holds |
+|---|---|
+| `at` | the place, such as `/redfish/v1/Managers/1/EthernetInterfaces/1#/IPv4Addresses/0/Address` |
+| `enabledAt` | the place, in the same resource, whose boolean turns a VLAN on; required with the `at` of `vlan`, and refused elsewhere |
+| `settable` | whether Set LAN Configuration Parameters writes the place; by default `false` |
+| `value` | the constant, a text or a whole number |
 
 <!-- keys platform.IPMIControl -->
 
