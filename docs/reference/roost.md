@@ -85,7 +85,7 @@ change this rule does not allow waits for `tyto/v2`, which comes with a way to m
 
 A machine, a scenario's requests and every key of a profile but `ipmi` describe the Redfish surface. A second surface
 comes as new keys and new kinds of file, never as a change to these. The keys of IPMI over LAN are the first: `ipmi` in a
-profile and `ipmi` in a controller set.
+profile and `ipmi` in a controller set. [The IPMI guide](../guides/ipmi.md) says what a node does with them.
 
 ### Limits
 
@@ -492,9 +492,9 @@ default is written below as the status lists it.
 | `fruRead` | the most bytes of a FRU inventory device that one Read FRU Data gives, 1 to 246; by default `246`, as much as fits an answer. Under 8 it breaks a common client, which reads the 8 bytes of a device's header at once and takes what it gets for all of them |
 | `selAddsDropped` | true: every Add SEL Entry, of whatever type, stores nothing and answers with the id `FFFFh`, as a controller does whose log is its own to write; by default `false`, which stores events. A record of any other type than 02h is dropped whatever this says |
 | `selReadsWhole` | true: Get SEL Entry gives whole records alone, and an offset other than 0 or a count other than `FFh` has the code `CAh`; by default `false` |
-| `solNotices` | true: serial over LAN tells its console when the host goes off or on and when another session ends it, and refuses what is typed while the host is off; by default `false`, which tells nothing, and acknowledges and loses what is typed to a host that is off. See [the operator guide](../guides/operator.md#use-the-console-over-ipmi) |
+| `solNotices` | true: serial over LAN tells its console when the host goes off or on and when another session ends it, and refuses what is typed while the host is off; by default `false`, which tells nothing, and acknowledges and loses what is typed to a host that is off. See [the IPMI guide](../guides/ipmi.md#serial-over-lan) |
 | `version` | the pattern that finds the major and the minor of the firmware revision in the controller's version, by its groups `major` and `minor`. See [below](#the-firmware-revision-over-ipmi); by default `(?P<major>[0-9]+)\.(?P<minor>[0-9]+)` |
-| `bootFlagsExpire` | whether the controller clears the valid bit of boot flags where no boot begins within 60 seconds, after a restart of the controller and after a loss of AC, as the IPMI specification has it, and lets parameter 3 of the boot options keep it; by default `false`: the flags stay until a boot takes them, and parameter 3 only reads back. See [the operator guide](../guides/operator.md#the-boot-flags) |
+| `bootFlagsExpire` | whether the controller clears the valid bit of boot flags where no boot begins within 60 seconds, after a restart of the controller and after a loss of AC, as the IPMI specification has it, and lets parameter 3 of the boot options keep it; by default `false`: the flags stay until a boot takes them, and parameter 3 only reads back. See [the IPMI guide](../guides/ipmi.md#where-boot-flags-expire) |
 | `unservedBootOptions` | the parameters of the system boot options, of 0, 3, 4 and 5, that the controller does not support and answers with 80h. Left out, it has them all |
 | `warmReset` | what Warm Reset does: `controller-reset`, what Cold Reset does. Left out, the command is not served |
 | `oem` | the rows of the OEM and group-extension commands, 1 to 128, of which tyto has none of its own. See [below](#oem-commands). Left out, each such command is answered with the code for `unserved` |
@@ -568,7 +568,7 @@ The value is reported whole: what it leaves out is reported as not there. It cha
 | Key | Holds |
 |---|---|
 | `id` | its id: 0, 1, 2, 3, 6, 7, 8, 15, 16 or 17, the suites tyto serves. Any other is refused. 0, 1, 6 and 15 have no integrity, so whoever knows a session's id can send in it |
-| `limit` | the highest level it is said to be for, to which a login is held where `suiteLimits` is true. Left out, it is told as `administrator` and holds no login. A client of IPMI may [set](../guides/operator.md#set-the-levels-of-the-cipher-suites) the levels, which then are in place of it |
+| `limit` | the highest level it is said to be for, to which a login is held where `suiteLimits` is true. Left out, it is told as `administrator` and holds no login. A client of IPMI may [set](../guides/ipmi.md#the-levels-of-the-cipher-suites) the levels, which then are in place of it |
 
 <!-- keys profile.IPMISessions -->
 
@@ -1295,7 +1295,7 @@ where the set keeps it, by `stored-settings`. While it is false the controller a
 over.
 
 `limit` and the family's `authentication` are the channel's access until a client sets it. The
-[operator guide](../guides/operator.md#change-accounts-over-ipmi) tells what IPMI changes.
+[IPMI guide](../guides/ipmi.md#the-channel) tells what a client changes.
 
 The set's keys carry no `from`, as its other keys do not. Their whole numbers are written [as those of the family
 are](#ipmi). Where the set states `ipmi`, the status lists the channel's number and the limit in force, each `manual` where
@@ -1459,7 +1459,7 @@ the oldest first, whichever way round the capture lists them. The status lists t
 hold, and the places of the clock and of NTP.
 
 Every time that the controller shows is of its clock, whether or not the set names a place for it. The
-[operator guide](../guides/operator.md#read-the-event-log-over-ipmi) lists them.
+[operator guide](../guides/operator.md#the-controllers-clock) lists them.
 
 ##### Serial over LAN
 
@@ -1467,7 +1467,7 @@ Every time that the controller shows is of its clock, whether or not the set nam
 
 `sol: {}` serves it with the defaults. A client sets each of `enabled` to `retryInterval` over IPMI, and the controller keeps
 what it sets. The status lists each key, `manual` where the set states it, `provisional` where it is the default, and `client`
-where a client set another. The [operator guide](../guides/operator.md#use-the-console-over-ipmi) tells how it behaves.
+where a client set another. The [IPMI guide](../guides/ipmi.md#serial-over-lan) tells how it behaves.
 
 | Key | Holds |
 |---|---|

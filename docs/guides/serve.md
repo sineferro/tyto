@@ -1,10 +1,11 @@
 # Serve a node
 
-`tyto serve` starts a simulated node: a Redfish endpoint over HTTPS for the tool under test, and an operator API on a
-separate listener for you. This guide starts a node from a sanitized capture, then from a platform tree that models the
-machine, shows how to read what the run tells you about itself, and stops it. To drive the node, read
-[operator.md](operator.md), and to test a tool against it, [test-a-tool.md](test-a-tool.md). Every flag is in
-[cli.md](../reference/cli.md) and [config.md](../reference/config.md).
+`tyto serve` starts a simulated node: a Redfish endpoint over HTTPS for the tool under test, [IPMI over LAN](ipmi.md)
+where the platform has it, and an operator API on a separate listener for you. This guide starts a node from a sanitized
+capture, then from a platform tree that models the machine, shows how to read what the run tells you about itself, and
+stops it. To drive the node, read [operator.md](operator.md), and to test a tool against it,
+[test-a-tool.md](test-a-tool.md). Every flag is in [cli.md](../reference/cli.md) and
+[config.md](../reference/config.md).
 
 Build tyto first, from the repository root, with `go build`. The commands below run `tyto` from your path.
 
@@ -52,25 +53,7 @@ Where the platform serves IPMI over LAN, at any of its bundles, a third line nam
 ipmi 127.0.0.1:8623
 ```
 
-A client needs the port named, as its own default is 623. Behind a port mapping, publish it under the same number, which
-[serial over LAN](operator.md#use-the-console-over-ipmi) tells its client:
-
-```
-ipmitool -I lanplus -C 17 -H 127.0.0.1 -p 8623 -U admin -P '<password>' session info active
-```
-
-On every interface, an answer leaves from the address its request was sent to on Linux. On macOS and the BSDs the route
-chooses the address it leaves from, so a client that asks at a second address of the machine may get no answer: name that
-address in `--ipmi-addr`.
-
-Its users are the accounts of Redfish, and a client can change them there too:
-[operator.md](operator.md#change-accounts-over-ipmi) tells what each command does to an account. A family may give IPMI
-users of its own instead, which start as the accounts of the `--accounts` file, so that each logs in over both. The accounts
-of the file keep their names and roles and are never deleted, but a client can disable each of them over IPMI, the last
-administrator included: a factory default brings them back as the file has them.
-
-It can control the machine too, and reset the controller:
-[operator.md](operator.md#control-the-machine-over-ipmi) lists the commands.
+[The IPMI guide](ipmi.md) says how to reach it, as which user, and what it answers.
 
 The family of the node is the one the capture records. Name another with `--family`, which a capture that records none
 needs. `--roost` lets the roost's own families load beside tyto's. A capture is made with [capture.md](capture.md);
@@ -102,9 +85,10 @@ The tree's set names the capture it is served from, so `--platform` alone serves
 `--replay DIR` to model another capture on the tree. The capture must fit the tree, and `serve` refuses one that does
 not, with exit 4; [roost.md](../reference/roost.md) says what a tree requires of it.
 
-A modelled node serves the same Redfish surface, with the machine's state bound into the answers. A client that powers
-the system off sees it go off, after the delay the model gives. The operator API gains the machine's acts, the
-controllers' resets and lockdown, and snapshot and restore. A model is not served with `--replay-writes=pin`.
+A modelled node serves the same Redfish surface, with the machine's state bound into the answers, and IPMI over LAN
+where its platform states it. A client that powers the system off sees it go off, after the delay the model gives. The
+operator API gains the machine's acts, the controllers' resets and lockdown, and snapshot and restore. A model is not
+served with `--replay-writes=pin`.
 
 What a client may change beyond the machine's power and boot is what the tree's sets switch on
 ([capabilities.md](../reference/capabilities.md)): firmware updates, staged BIOS settings, writes that do machine acts,
@@ -200,7 +184,7 @@ The answer is one object, `runValidity`. Its members:
 | `failures` | a panic recovered at a node's boundary, which restarts its controllers as their reset does (each keeps its store, lockdown, accounts and metric report entries, unless the crash left them unreadable, when it starts as composed and that panic is listed under its id, and loses its sessions; unlike a reset, their request logs start empty, the old entries counted as dropped; a replay restarts as after an AC restore), or a Redfish or IPMI port that could not be listened on again, with its marker; absent until one occurs |
 | `requestsDropped` | how many entries the log of the requests over Redfish gave way to newer ones |
 | `ipmiRequestsDropped` | how many the log of those over IPMI did |
-| `solCharactersLost` | how many characters a host wrote for an active console of serial over LAN that were dropped before they were sent or given up after their retries. What a console flushed, and what was under way as it ended, [is not counted](operator.md#use-the-console-over-ipmi) |
+| `solCharactersLost` | how many characters a host wrote for an active console of serial over LAN that were dropped before they were sent or given up after their retries. What a console flushed, and what was under way as it ended, [is not counted](ipmi.md#serial-over-lan) |
 | `scheduleFailed` | how many scheduled acts failed, the [schedule](operator.md#schedule-an-act) never trying one again |
 
 The members after `exposure` are listed only when they hold something. The full shape is in

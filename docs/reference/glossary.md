@@ -189,8 +189,8 @@ parent event, and its guards.
 **Stub BMC.** tyto's scripted test BMC: an HTTPS server that answers from a mockup tree and from rules, and records
 what it was asked, for tests that need a BMC and no hardware.
 
-**Surface.** One protocol's view of a controller, Redfish the first. It shows its controller's belief and carries the
-requests that change the machine through that controller.
+**Surface.** One protocol's view of a controller, Redfish the first and IPMI over LAN the second. It shows its
+controller's belief and carries the requests that change the machine through that controller.
 
 **Surface life.** The states a surface can be in, up, stuck, crashed, restarting or stale, and what moves it between
 them: the operator's `surface-set`, the triggers of a controller set's `surface-life`, and its load ladder.

@@ -143,11 +143,11 @@ The step makes the operator API's `level` act, which an `operator` step may also
 body: {bundle: b2}}`: the node keeps its address and its machine's state and loses its sessions. A machine with no
 platform tree has no `level` act.
 
-**`ipmi`** sends one command over IPMI over LAN and judges the completion code and the bytes of the answer. Its session is
-kept for the `ipmi` steps that follow it directly with the same login, level and suite, and any other step ends it. The
-scenario has `ipmi` in its `needs`, so it runs only on a machine that
-serves IPMI. `ipmi-boot.yaml` sets the boot flags over IPMI, reads them as the boot override over Redfish, changes that
-there, and reads the flags back:
+**`ipmi`** sends one command over [IPMI over LAN](ipmi.md) and judges the completion code and the bytes of the answer.
+Its session is kept for the `ipmi` steps that follow it directly with the same login, level and suite, and any other
+step ends it. The scenario has `ipmi` in its `needs`, so it runs only on a machine that serves IPMI. `ipmi-boot.yaml`
+sets the boot flags over IPMI, reads them as the boot override over Redfish, changes that there, and reads the flags
+back:
 
 ```yaml
 - {name: PXE once in UEFI, ipmi: {login: admin, netFn: 0x00, command: 0x08, data: "05a004000000"}}

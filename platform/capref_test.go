@@ -152,7 +152,7 @@ func capabilityNotes() map[string]string {
 			"the operator's AC cycle is, once the write is answered: the controllers lose their power and answer nothing " +
 			"until their boot ends. Only the BMC hands an AC cycle on: on a relayed controller's set it is refused.",
 		"BootOverride": "Where a list is not given it takes the values the DMTF schema defines for the property.\n\n" +
-			"Where the set serves IPMI the override is its [boot flags](../guides/operator.md#the-boot-flags) too, unless the\n" +
+			"Where the set serves IPMI the override is its [boot flags](../guides/ipmi.md#the-boot-flags) too, unless the\n" +
 			"set's `ipmi` [splits them](roost.md#ipmi-1). " +
 			"A boot takes a `Once` override as it completes. `BootSourceOverrideEnabled` is then `Disabled`, " +
 			"`BootSourceOverrideTarget` `None` whether or not the capture lists it as allowable, and `BootNext` null; the mode " +
