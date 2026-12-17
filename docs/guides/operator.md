@@ -720,7 +720,7 @@ an update that locks the controller's writes, and the one for `field` refuses a 
 does not take. Each Set is in force at once, so a client that sets the address, the mask and the gateway one after
 another shows each step on both surfaces. A place in an array, as the first of `IPv4Addresses`, is written by a PATCH
 of the whole array with the rest of it as it is, so a member that a client's PATCH left out of its object is put in.
-Where a client has taken the object itself away over Redfish, as by a PATCH of an empty array or of an empty object,
+Where a client has taken the object itself away over Redfish, as by a PATCH of an empty array,
 or the family shows no such resource for now, the Set has the code FFh. A pin is of Redfish alone: neither command sees one,
 and a Set stores none of it. The source may be set to 1, `Static`, to 0, which is `Static` too and reads as 1, or to 2,
 `DHCP`. While it reads as 2, a Set of the address, the mask or the gateway has the code for `state`, whatever it gives and
@@ -854,8 +854,8 @@ curl -sk -u admin:example-password-1 -X PATCH -H 'Content-Type: application/json
   -d '{"NTP": {"ProtocolEnabled": false}}' $R/redfish/v1/Managers/1/NetworkProtocol
 ```
 
-A PATCH of `{"NTP": {}}` takes the member away: NTP is then on or off as the capture has it. A later PATCH of the member is
-answered as done and changes nothing, until a factory default.
+A PATCH of `{"NTP": {}}` [asks for nothing](#writes-of-objects-and-arrays), and NTP stays as it is. Where the place is in an
+array and a PATCH of that array leaves the member out, NTP is on or off as the capture has it.
 
 Wherever NTP comes to be on, how far a client had set the clock from the node's is gone: as a client turns it on, over a
 factory default or a restore that has it on, and at a move to a level that does. What the logs have dated stays so, and later
@@ -1141,6 +1141,28 @@ puts them back, drops the subscriptions clients made and ends every stream. A co
 level end the streams too; a move carries the subscriptions clients made, and the events waiting for each, to the new level,
 which lists them beside those of its own capture, less any a client deleted.
 [bounds.md](../bounds.md#event-logs-and-the-event-service) gives the limits.
+
+### Writes of objects and arrays
+
+On a modelled node a PATCH of an object is one of its members, at any depth: each is judged and kept as if it were sent
+alone, and those it leaves out stay as they are. An object without a member, `{}`, asks for nothing. A PATCH that names a
+property and comes down to nothing, as `{"NTP": {}}`, is answered as done and changes nothing, an account's too. A body of
+`{}`, or of annotations alone, has the family's `malformed` form.
+
+`{}` is judged against what was captured at its place, whatever a client has written there since. Over a string, a number, a
+boolean or an array it is refused as a value of the wrong type. Over a null, or at a property that the resource does not show,
+it is refused as one that may not be written, unless it may: then it asks for nothing too, but where the property is the
+machine's and has values of its own, which `{}` is none of.
+
+Two limits, where Redfish has more:
+
+- An array is taken whole, with the objects in it. Redfish has an element `{}` leave the one at its place as it is, null take
+  it away, and an object given in part merge into it; here each is stored as given.
+- A resource that [`stored-settings`](../reference/capabilities.md#stored-settings) keeps whole takes no write of a member
+  within its objects: that has the family's `notWritable` form, unless `pointers` names the member.
+
+A snapshot of an earlier version may hold an object that a client gave as `{}`, which then hid each of its members.
+A restore takes it for nothing, so the members show again, as captured or as a client last wrote them.
 
 ### Accounts and sessions
 

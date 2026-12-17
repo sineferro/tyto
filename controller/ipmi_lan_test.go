@@ -194,6 +194,40 @@ func TestLANUnstorable(t *testing.T) {
 	}
 }
 
+// counting is a family's code that counts the writes it has the machine do.
+type counting struct {
+	judging
+	acts *int
+}
+
+func (c counting) Act(string, []Property, machine.Instant) machine.Act { *c.acts++; return nil }
+
+// A Set of a place whose member is left out, as the machine's value cannot be read for now, goes to the machine as a PATCH does.
+func TestLANOmitted(t *testing.T) {
+	src := tree{boundsPath: {Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}},
+		Body: []byte(`{"Address":"192.0.2.1"}`)}}
+	clk := clock.NewDriven(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
+	unread := map[machine.Key]machine.Value{"address": {Text: "192.0.2.1", Validity: machine.Unpowered}}
+	acts := 0
+	s, err := New(src, testErrs, machinetest.New(clk, unread), clk, WithBootTime("bmc", 0),
+		WithWrites(Writes{Forms: writeForms(), Behaviour: counting{judging(Passed), &acts},
+			Properties: map[Place]WriteRule{{boundsPath, "/Address"}: {Class: WriteBound}}}),
+		WithBinding(Binding{At: func(string) []Bound {
+			return []Bound{{Pointer: "/Address", Key: "address", Kind: Text, Invalid: profile.Invalid{Reading: profile.Omitted}}}
+		}}),
+		WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LANParameters: addressAt(boundsPath, true)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := string(s.foundAt(boundsPath, s.m.View())); body != "{}" {
+		t.Fatalf("the resource is %s, want its member left out", body)
+	}
+	i := s.IPMITable(t.Context(), func() error { return nil })
+	if err := i.SetLANParameter(ipmi.LANAddress, []byte{192, 0, 2, 2}); !errors.Is(err, ipmi.ErrState) || acts != 1 {
+		t.Errorf("the Set: %v after %d acts, want the machine's refusal, %v", err, acts, ipmi.ErrState)
+	}
+}
+
 // A Set of a place in a resource that the family drops for now has nothing to hold it.
 func TestLANDropped(t *testing.T) {
 	src := tree{boundsPath: {Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}},

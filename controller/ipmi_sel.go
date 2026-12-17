@@ -362,8 +362,8 @@ func (i IPMITable) SetClock(t time.Time) error {
 }
 
 // ntpOn says whether NTP is on as of snap with what store holds, as the controller has it whatever Redfish's view of that is
-// pinned to, and as captured where a PATCH has taken the member away. Where no place says so it is off. While it is on the
-// controller's clock is the node's, and no client sets it.
+// pinned to, and as captured where a PATCH of the array that had the member has left it out. Where no place says so it is off.
+// While it is on the controller's clock is the node's, and no client sets it.
 func (s *Sim) ntpOn(store []Kept, snap machine.Instant) bool {
 	if s.ntpAt == (Place{}) {
 		return false

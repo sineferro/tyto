@@ -395,10 +395,10 @@ type denied struct {
 }
 
 // patch judges props as a PATCH of the resource at target, captured as res, and lands them, or gives the refusal of them all.
-// It holds the writer turn.
-func (s *Sim) patch(target string, res Resource, props []Property, snap machine.Instant) *denied {
+// It holds the writer turn. An object without a member asks for nothing, so that a PATCH of no more is done and changes nothing.
+func (s *Sim) patch(target string, res Resource, body []Property, snap machine.Instant) *denied {
 	f := s.w.Forms
-	held := holds(res.Body, props)
+	props, held := asked(res.Body, body)
 	rules := make([]WriteRule, len(props))
 	settings := make([]bool, len(props))
 	var unclassified []string
@@ -450,6 +450,9 @@ func (s *Sim) patch(target string, res Resource, props []Property, snap machine.
 	}
 	var bound, stored []Property
 	for i, p := range props {
+		if kind(p.Value) == '{' {
+			continue // one the capture has no object for, which has no member to write
+		}
 		switch rules[i].Class {
 		case WriteBound:
 			bound = append(bound, p)
@@ -636,6 +639,17 @@ func holds(body []byte, props []Property) []onCapture {
 		}
 	}
 	return out
+}
+
+// asked is props but for each object without a member where body has an object, which it leaves as it is, with what body holds
+// for each.
+func asked(body []byte, props []Property) (out []Property, held []onCapture) {
+	for i, c := range holds(body, props) {
+		if kind(props[i].Value) != '{' || kind(c.value) != '{' {
+			out, held = append(out, props[i]), append(held, c)
+		}
+	}
+	return out, held
 }
 
 // refusal is the family's refusal of p against what the capture holds for it, or nil if p passes the value checks.

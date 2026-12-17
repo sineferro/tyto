@@ -15,6 +15,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -132,28 +133,64 @@ func TestIPMINTPPlace(t *testing.T) {
 	}
 }
 
-// Once a PATCH has taken NTP's member away, whether it is on is as captured, whatever a client had set.
+// Once a PATCH has left NTP's member out of the array that had it, whether it is on is as captured, whatever a client had set.
 func TestIPMINTPGone(t *testing.T) {
 	t.Parallel()
 	for captured, codes := range map[string][2]uint8{"true": {0xd5, 0}, "false": {0, 0xd5}} {
 		t.Run(captured, func(t *testing.T) {
 			t.Parallel()
-			r := modelServed(t, levelRig(t, "stored", capturedNTP(captured)))
+			const set = "platforms/stored/controllers/bmc/L1.yaml"
+			r := modelServed(t, levelRig(t, "stored", capturedNTP(captured),
+				machines.Replace(storedMachine, "NTP: {ProtocolEnabled: "+captured+", NTPServers: []}",
+					"NTP: [{ProtocolEnabled: "+captured+"}]"),
+				machines.Replace(set, "NetworkProtocol#/NTP/", "NetworkProtocol#/NTP/0/"),
+				machines.Replace(set, ",\n      {pointer: /NTP/ProtocolEnabled, kind: boolean}", "")))
 			l := lanOf(t, r)
 			s := l.operates()
-			l.setsTime("as captured", s, codes[0], epoch)
+			hourAgo := func() time.Time { return r.n.clk.Now().Add(-time.Hour) }
+			l.setsTime("as captured", s, codes[0], hourAgo())
 			other := map[string]string{"true": "false", "false": "true"}[captured]
-			for _, c := range []struct {
-				body string
-				code uint8
-			}{{`{"ProtocolEnabled":` + other + `}`, codes[1]}, {"{}", codes[0]}} {
-				if got := r.fetch(t, "PATCH", storedProtocols, `{"NTP":`+c.body+`}`); got.Status/100 != 2 {
-					t.Fatalf("a PATCH of NTP to %s = %d %s", c.body, got.Status, got.Body)
-				}
-				l.setsTime("NTP set to "+c.body, s, c.code, epoch)
-			}
+			wantPatched(t, r, storedProtocols, `{"NTP":[{"ProtocolEnabled":`+other+`}]}`)
+			l.setsTime("NTP set to "+other, s, codes[1], hourAgo())
+			wantPatched(t, r, storedProtocols, `{"NTP":[]}`)
+			l.showsTime("with the member gone", r, 0) // NTP has been on, before or since
+			l.setsTime("with the member gone", s, codes[0], hourAgo())
 		})
 	}
+}
+
+// A PATCH of NTP without a member asks for nothing, and the setting is the client's still. A snapshot that an earlier version
+// took after such a PATCH, and after one of the member that then never showed, has that one show.
+func TestIPMINTPMerged(t *testing.T) {
+	t.Parallel()
+	const enabled = "/NTP/ProtocolEnabled"
+	r := modelServed(t, levelRig(t, "stored", capturedNTP("true")))
+	l := lanOf(t, r)
+	was := r.fetch(t, "GET", storedProtocols)
+	wantPatched(t, r, storedProtocols, `{"NTP":{}}`)
+	now := r.fetch(t, "GET", storedProtocols)
+	old, _ := wire.Get(was.Headers, "ETag")
+	if tag, ok := wire.Get(now.Headers, "ETag"); string(now.Body) != string(was.Body) || !ok || tag != old {
+		t.Errorf("after it the resource is %s under %s, want it as captured", now.Body, tag)
+	}
+	l.setsTime("NTP as captured", l.operates(), 0xd5, epoch)
+	setsNTP(t, r, "false")
+	if got := servedLiteral(t, r, storedProtocols, enabled); got != "false" {
+		t.Errorf("NTP turned off then shows %s", got)
+	}
+
+	const first = `"store":[`
+	snapshot := snapshotOf(t, r.n)
+	if strings.Count(snapshot, first) != 1 {
+		t.Fatalf("the snapshot has not one store: %s", snapshot)
+	}
+	setsNTP(t, r, "true")
+	adminWant(t, r.n, 204, "POST", "/admin/v1/restore",
+		strings.Replace(snapshot, first, first+`{"path":"`+storedProtocols+`","pointer":"/NTP","value":{}},`, 1))
+	if got := servedLiteral(t, r, storedProtocols, enabled); got != "false" {
+		t.Errorf("restored with the object whole, NTP shows %s, want the member kept beside it", got)
+	}
+	l.setsTime("restored with NTP off", l.operates(), 0, epoch)
 }
 
 // The refusal names the clock, whatever else the PATCH sets, where the family has it stand under the property; and what a row
@@ -301,10 +338,4 @@ func TestIPMINTPComesOn(t *testing.T) {
 	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", strings.Replace(off, was, `"value":true`, 1))
 	l.showsTime("restored with NTP on", r, 0)
 	l.setsTime("restored with NTP on", l.operates(), 0xd5, epoch)
-
-	behind()
-	if got := r.fetch(t, "PATCH", storedProtocols, `{"NTP":{}}`); got.Status/100 != 2 {
-		t.Fatalf("a PATCH that takes NTP away = %d %s", got.Status, got.Body)
-	}
-	l.showsTime("with the member gone", r, 0)
 }

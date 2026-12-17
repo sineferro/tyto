@@ -330,9 +330,13 @@ func (s *Sim) disallowed(method, allow string, now time.Time) Answer {
 // the value. It requires t.mu held.
 func (s *Sim) changePassword(r *Request, a *account, now time.Time) Answer {
 	f := s.w.Forms
-	props := written(r.Write)
-	if r.Write == nil || len(props) == 0 {
+	body := written(r.Write)
+	if len(body) == 0 {
 		return s.reply(f.Malformed.V, now, "")
+	}
+	props, _ := asked(s.accountBody(a), body)
+	if len(props) == 0 {
+		return s.reply(f.Done.V, now, "")
 	}
 	var raw json.RawMessage
 	for _, x := range props {

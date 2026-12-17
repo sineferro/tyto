@@ -337,11 +337,14 @@ func (s *Sim) present(sv *Served) {
 // Certificate is what the controller's service presents to a new connection; nil for the node's own.
 func (s *Sim) Certificate() *tls.Certificate { return s.presented.Load() }
 
-// restorable is ks as the store holds them, or ErrDurable for one a PATCH could not have stored.
+// restorable is ks as the store holds them, or ErrDurable for one a PATCH could not have stored. An object, which a store once
+// held for one that a PATCH gave without a member, is its members: whole it would hide any other that is kept.
 func (s *Sim) restorable(ks []Kept) ([]Kept, error) {
 	seen := map[Place]bool{}
 	var store []Kept
-	for _, k := range ks {
+	for len(ks) > 0 {
+		k := ks[0]
+		ks = ks[1:]
 		setting := s.setting(k.Place)
 		p := s.rule(k.Place, setting)
 		res, held := s.src.Captured(k.Path)
@@ -356,6 +359,13 @@ func (s *Sim) restorable(ks []Kept) ([]Kept, error) {
 			return nil, ErrDurable
 		}
 		seen[k.Place] = true
+		if kind(k.Value) == '{' {
+			members, _ := redfish.Sets(k.Value)
+			for _, m := range members {
+				ks = append(ks, Kept{Place{k.Path, k.Pointer + m.Pointer}, m.Value})
+			}
+			continue
+		}
 		store = append(store, Kept{Place: k.Place, Value: slices.Clone(k.Value)})
 	}
 	if s.clash(store, lookup(nil)) != "" {

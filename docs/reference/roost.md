@@ -378,7 +378,7 @@ replaces the baseline's whole. A form is an empty body or a Base message with a 
 | `notInList` | a value outside the property's allowable values |
 | `typeError` | a value of another JSON type than the property's |
 | `format` | a value longer than the controller holds |
-| `malformed` | a body that is not one JSON object, or an action body naming none of its parameters |
+| `malformed` | a body that is not one JSON object, a PATCH of `{}` or of annotations alone, or an action body naming none of its parameters |
 | `unsupported` | an action the controller does not carry out |
 | `machine` | a write the machine did not carry out |
 | `exists` | a create naming what the controller already holds |

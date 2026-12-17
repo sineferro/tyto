@@ -28,8 +28,9 @@ Parameters take these forms:
 - `staged-settings`: takes the settings `resource` holds at `attributes`, the system's BIOS and its attributes where not
   given, through the settings object it links: `object` names it, else it is the one linked below the system or the
   resource.
-- `stored-settings`: keeps writes in the configuration store: every property of each resource but its annotations and
-  identity, and each pointer wherever a captured body holds a value of its kind there.
+- `stored-settings`: keeps writes in the configuration store: every property at the top level of each resource but its
+  annotations and identity, none within its objects, and each pointer wherever a captured body holds a value of its kind
+  there.
 - `post-code`: shows the host's post code at `pointer` of `resource`: `off` while it is off, `init` through its POST
   states in turn, and the captured code once it has booted.
 - `virtual-media`: takes the insert and eject actions of the slots of `collection`, the system's where not given, for
@@ -136,8 +137,9 @@ The members of `applyFailure`:
 
 ## `stored-settings`
 
-`stored-settings` keeps writes in the configuration store: every property of each resource but its annotations and
-identity, and each pointer wherever a captured body holds a value of its kind there.
+`stored-settings` keeps writes in the configuration store: every property at the top level of each resource but its
+annotations and identity, none within its objects, and each pointer wherever a captured body holds a value of its kind
+there.
 
 It never keeps an annotation or the properties `Id`, `Name`, `Description`, `Password`, and no resource at or under
 `/redfish/v1/AccountService/Accounts`, `/redfish/v1/SessionService/Sessions`. It names at least one resource or pointer.

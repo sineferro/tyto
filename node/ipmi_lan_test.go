@@ -406,9 +406,9 @@ func TestIPMILANEmptied(t *testing.T) {
 	if got := servedLiteral(t, r, theOnlyLAN, "/IPv4Addresses"); got != "[]" {
 		t.Errorf("the addresses are %s, want none", got)
 	}
-	wantPatched(t, r, theOnlyLAN, `{"VLAN":{}}`) // which Redfish shows in place of any member that is written later
-	l.sets("a VLAN of nothing", s, 0xff, 20, 43, 0x80)
-	l.wantLAN("no VLAN", s, map[uint8][]byte{20: {0, 0}})
+	wantPatched(t, r, theOnlyLAN, `{"VLAN":{},"MTUSize":1400}`)
+	l.sets("a VLAN after a PATCH of none of its members", s, 0, 20, 43, 0x80)
+	l.wantLAN("the VLAN then", s, map[uint8][]byte{20: {43, 0x80}})
 }
 
 // Where the capture has no interface, or not all that a parameter needs of it, the parameter is the constant that it is by

@@ -335,11 +335,8 @@ func (s *Sim) setProgress(data []byte, resets string) error {
 func (s *Sim) setAt(at []Place, values []json.RawMessage, snap machine.Instant) error {
 	path := at[0].Path
 	body := s.foundAt(path, snap)
-	if slices.ContainsFunc(at, func(pl Place) bool {
-		// A PATCH has since taken away the object that would hold it, or gave that object whole, which hides a write within it.
-		return !lands(body, pl.Pointer) || len(unitOf(body, pl.Pointer).Value) == 0
-	}) {
-		return ipmi.ErrGone
+	if slices.ContainsFunc(at, func(pl Place) bool { return !lands(body, pl.Pointer) }) {
+		return ipmi.ErrGone // a PATCH of the array that had the object has since left it out, or the family drops the resource
 	}
 	set := make([]Kept, len(at))
 	for i, pl := range at {

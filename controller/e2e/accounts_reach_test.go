@@ -175,6 +175,7 @@ func TestAccountReach(t *testing.T) {
 		w.wantDone("the account's own password change", w.write("PATCH", low, `{"Password":"pw-low-4567"}`,
 			basicRaw("low-a:pw-low-0123")))
 		w.wantDone("UserAdmin's password change", w.write("PATCH", low, `{"Password":"pw-low-8901"}`, basicFor(keeper)))
+		w.wantDone("one beside an object without a member", w.write("PATCH", low, `{"Links":{},"Password":"pw-low-8901"}`))
 		w.wantDone("an Administrator's password change", w.write("PATCH", low, `{"Password":"pw-low-2345"}`))
 		w.wantForbidden("an Operator's password change", w.write("PATCH", low, `{"Password":"pw-x-01234"}`,
 			basicFor(operator)))
@@ -205,7 +206,11 @@ func TestAccountReach(t *testing.T) {
 							f.forms.NotWritable, c.prop)
 						counts[controller.Unmodelled{Method: "PATCH", Path: r.path, Property: c.prop}]++
 					}
-					w.wantRefusal(r.what+": an empty PATCH", w.write("PATCH", r.path, `{}`, basicFor(r.by)), f.forms.Malformed)
+					for _, body := range []string{`{}`, `{"@odata.etag":"x"}`} {
+						w.wantRefusal(r.what+": "+body, w.write("PATCH", r.path, body, basicFor(r.by)), f.forms.Malformed)
+					}
+					w.wantDone(r.what+": no member of an object", w.write("PATCH", r.path, `{"Links":{"Role":{}}}`,
+						basicFor(r.by)))
 				}
 				w.wantForbidden("a ReadOnly account's Locked on another", w.write("PATCH", other, `{"Locked":false}`,
 					basicRaw("self-r:pw-r-01234")))

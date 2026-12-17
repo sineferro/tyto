@@ -330,8 +330,9 @@ func (s *StagedSettings) check() error {
 	return nil
 }
 
-// StoredSettings keeps writes in the configuration store: every property of each resource but its annotations and
-// identity, and each pointer wherever a captured body holds a value of its kind there.
+// StoredSettings keeps writes in the configuration store: every property at the top level of each resource but its
+// annotations and identity, none within its objects, and each pointer wherever a captured body holds a value of its
+// kind there.
 type StoredSettings struct {
 	Resources []string        `yaml:"resources"`
 	Pointers  []StoredPointer `yaml:"pointers"`
