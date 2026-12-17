@@ -23,7 +23,7 @@ const oemWhole = "{netFn: 0x30, command: 1, level: user, answer: [{value: 0a0b}]
 
 func oemRows(rows string) string { return "{oem: {value: [" + rows + "], from: manual}}" }
 
-const oemMisread = "a number that is neither decimal digits nor 0x and hexadecimal digits"
+const misread = "a number that is neither decimal digits nor 0x and hexadecimal digits"
 
 func row(keys string) string { return "{netFn: 0x30, command: 1, level: user, " + keys + "}" }
 
@@ -53,12 +53,12 @@ var oemRefusals = []struct{ name, rows, at, said string }{
 	{"data that is none", row("startsWith: 0g"), "/0/startsWith", "no bytes in hexadecimal"},
 	{"half a byte", row("startsWith: '012'"), "/0/startsWith", "no bytes in hexadecimal"},
 	{"data over a request", row("startsWith: '" + strings.Repeat("00", 256) + "'"), "/0/startsWith", "over 255 bytes"},
-	{"a length below zero", row("length: -1"), "/0/length", oemMisread},
+	{"a length below zero", row("length: -1"), "/0/length", misread},
 	{"a length over a request", row("length: 256"), "/0/length", "over 255 bytes"},
-	{"a number in octal", "{netFn: 060, command: 1, level: user}", "/0/netFn", oemMisread},
-	{"a number with a fraction", row("act: 'on', guard: {host: 'on', code: 1.0}"), "/0/guard/code", oemMisread},
+	{"a number in octal", "{netFn: 060, command: 1, level: user}", "/0/netFn", misread},
+	{"a number with a fraction", row("act: 'on', guard: {host: 'on', code: 1.0}"), "/0/guard/code", misread},
 	{"a word in octal", row("answer: [{value: '01'}, {source: host.power, words: {value: 010}}]"), "/0/answer/1/words",
-		oemMisread},
+		misread},
 	{"a length under the data", row("length: 1, startsWith: '0102'"), "/0/length", "a length under that of the row's startsWith"},
 	{"an answer of neither", row("answer: [{value: '01'}, {}]"), "/0/answer/1", "not one of a value and a source"},
 	{"an answer of both", row("answer: [{value: '01', source: host.power, integer: 1}]"), "/0/answer/0",

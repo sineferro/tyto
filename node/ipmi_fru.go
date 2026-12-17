@@ -65,8 +65,8 @@ func (mo *model) ipmiDevices(own controller.Recorded) ([]controller.Device, []pr
 	return out, deviceRows(devices, set), nil
 }
 
-// textSource is where a text is read that a device is bound to. It refuses one that no area can hold as the node starts: what a
-// part brings later, which may be as bad, stops no node that recovers or moves.
+// textSource is where a text is read that a device is bound to. It refuses one that no area can hold as the level starts: what
+// a part brings later, which may be as bad, stops no node that recovers or moves.
 func (mo *model) textSource(source string, own controller.Recorded) (s controller.TextSource, err error) {
 	var text string
 	if strings.HasPrefix(source, "/") {
@@ -79,7 +79,7 @@ func (mo *model) textSource(source string, own controller.Recorded) (s controlle
 		if !mo.m.MayHold(s.Key) {
 			return s, errNoSource
 		}
-		text = mo.att.start[s.Key]
+		text = mo.start[s.Key]
 	}
 	if !records.Holds(text) {
 		return s, platform.ErrUnfit

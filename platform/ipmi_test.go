@@ -30,6 +30,8 @@ const saidValues = "/ipmi/identify: no value for lit or for off, or one value fo
 // indicator is a place that shows the identify state.
 const indicator = "\"/redfish/v1/Systems/1#/LocationIndicatorActive\""
 
+const misread = "a number that is neither decimal digits nor 0x and hexadecimal digits"
+
 var ipmiCases = []struct {
 	name, keys string
 	said       string // after the file, and empty where the tree loads
@@ -105,13 +107,31 @@ var ipmiCases = []struct {
 	{"a threshold of none", "{sol: {sendThreshold: 0}}", "/ipmi/sol/sendThreshold: a number outside 1 to 255"},
 	{"a threshold past a byte", "{sol: {sendThreshold: 256}}", "/ipmi/sol/sendThreshold: a number outside 1 to 255"},
 	{"more retries than there are", "{sol: {retries: 8}}", "/ipmi/sol/retries: a number outside 0 to 7"},
-	{"fewer retries than none", "{sol: {retries: -1}}", "/ipmi/sol/retries: a number outside 0 to 7"},
+	{"fewer retries than none", "{sol: {retries: -1}}", "/ipmi/sol/retries: " + misread},
 	{"a retry interval between two", "{sol: {retryInterval: 15ms}}", saidRetry},
 	{"a long retry interval", "{sol: {retryInterval: 2560ms}}", saidRetry},
 	{"a bit rate there is not", "{sol: {bitRate: 4800}}",
 		"/ipmi/sol/bitRate: none of the rates that IPMI has a number for, 9600 to 115200"},
 	{"a null boot store", "{boot: ~}", "/ipmi: a null, which would read as left out"},
 	{"a key there is not", "{records: {}}", "a value"},
+	{"a channel in octal", "{channel: {number: 010}}", "/ipmi/channel/number: " + misread},
+	{"a record in octal", "{sdr: [{id: 1, full: {}}, {id: 010}]}", "/ipmi/sdr/1/id: " + misread},
+	{"a sensor in octal", "{sdr: [{full: {number: 010}}]}", "/ipmi/sdr/0/full/number: " + misread},
+	{"an entity in octal", "{sdr: [{compact: {entity: {id: 010}}}]}", "/ipmi/sdr/0/compact/entity/id: " + misread},
+	{"a threshold in octal", "{sdr: [{full: {thresholds: {upperCritical: 010}}}]}",
+		"/ipmi/sdr/0/full/thresholds/upperCritical: " + misread},
+	{"states in octal", "{sdr: [{reading: {states: {here: 010}}}]}", "/ipmi/sdr/0/reading/states: " + misread},
+	{"a reading in octal", "{sdr: [{reading: {value: 010}}]}", "/ipmi/sdr/0/reading/value: " + misread},
+	{"a factor in octal", "{sdr: [{full: {m: 010}}]}", "/ipmi/sdr/0/full/m: " + misread},
+	{"an offset below zero in octal", "{sdr: [{full: {b: -010}}]}", "/ipmi/sdr/0/full/b: " + misread},
+	{"an exponent in octal", "{sdr: [{full: {resultExponent: -07}}]}", "/ipmi/sdr/0/full/resultExponent: " + misread},
+	{"factors below zero, and an id of digits", "{sdr: [{id: 1, full: {owner: 0x20, number: 1, eventType: 1, m: -5, b: -0x10, " +
+		"bExponent: -1, resultExponent: -2, idString: 010}}]}", ""},
+	{"a device in octal", "{fru: [{id: 010}]}", "/ipmi/fru/0/id: " + misread},
+	{"a chassis type in octal", "{fru: [{id: 1, chassis: {type: 010}}]}", "/ipmi/fru/0/chassis/type: " + misread},
+	{"a device of digits", "{fru: [{id: 1, board: {serialNumber: {value: 010}}, multiRecords: [{type: 8, data: 0102}]}]}", ""},
+	{"a parameter in octal", "{lan: {arpControl: {value: 010}}}", "/ipmi/lan/arpControl/value: " + misread},
+	{"a threshold of characters in octal", "{sol: {sendThreshold: 010}}", "/ipmi/sol/sendThreshold: " + misread},
 	{"a key twice", "{channel: {}, channel: {}}", "a key twice"},
 }
 
@@ -240,9 +260,9 @@ func TestIPMISet(t *testing.T) {
 }
 
 // ipmiWords are a refusal's fixed words, after the place in the set where they name one.
-var ipmiWords = regexp.MustCompile(`^[a-z ,]+(: (/ipmi(/enabledAt|/restorePolicyAt|/firmware|/identify(/at)?|` +
+var ipmiWords = regexp.MustCompile(`^[a-z ,]+(: (/ipmi(/enabledAt|/restorePolicyAt|/firmware|/identify(/at|/lit|/off)?|` +
 	`/control/[a-zA-Z]+|/lan/[a-zA-Z]+(/at|/enabledAt|/value|/settable)?|/channel(/number|/limit)?|/boot(/store|/consumes)?|` +
-	`/sdr(/[0-9]+(/[a-zA-Z]+){0,2})?|/fru/[0-9]+(/[a-zA-Z0-9]+){0,3}|/sol/[a-zA-Z]+)?: )?[a-zA-Z0-9 ,-]+)*$`)
+	`/sdr(/[0-9]+(/[a-zA-Z]+){0,3})?|/fru/[0-9]+(/[a-zA-Z0-9]+){0,3}|/sol/[a-zA-Z]+)?: )?[a-zA-Z0-9 ,-]+)*$`)
 
 // FuzzIPMISet holds the guard to its word: a set's IPMI keys load with a channel and a limit that a LAN may have, or are
 // refused in fixed words that quote none of the file.

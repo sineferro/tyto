@@ -66,7 +66,7 @@ func (v *Num) UnmarshalYAML(n *yaml.Node) error {
 // numbers refuses those that are not written as a Num is. One that is not given is nil.
 func numbers(list ...*Num) error {
 	if slices.ContainsFunc(list, func(v *Num) bool { return v != nil && *v == misread }) {
-		return bad("a number that is neither decimal digits nor 0x and hexadecimal digits")
+		return bad(yamlread.ErrNumber.Error())
 	}
 	return nil
 }

@@ -440,6 +440,30 @@ func TestIPMIDevicesRefused(t *testing.T) {
 		machines.Replace(countedMachine, "SYN-CRD-0001", "SYN-"+strings.Repeat("7", 60)))
 }
 
+// A move to a level that starts with a text that no area can hold is refused, as a start there is, and the node goes on at its
+// own.
+func TestIPMIDeviceMoveRefused(t *testing.T) {
+	t.Parallel()
+	const card = "  - path: " + countedCard + "\n    style: bmc\n    allow: GET\n    build: PCIeDevice\n    version: v1_14_0\n" +
+		"    body: {Name: Card 1, SerialNumber: SYN-CRD-0001, PartNumber: CRD-300, Status: {State: Enabled, Health: OK}}\n"
+	at := func(on, serial string) string {
+		return strings.NewReplacer("    style:", "    when: "+on+"\n    style:", "SYN-CRD-0001", serial).Replace(card)
+	}
+	r := modelServed(t, levelRig(t, "counted", append(countedApart(),
+		machines.Replace(countedMachine, card, at(`["!l2"]`, "SYN-CRD-0001")+at("[l2]", "SYN-"+strings.Repeat("7", 60))))...))
+	var bad *DeviceError
+	err := r.n.level("b2")
+	want := "controllers/bmc/L2.yaml: /ipmi/fru/1/board/serialNumber: " + platform.ErrUnfit.Error()
+	if !errors.As(err, &bad) || bad.Error() != want {
+		t.Errorf("the move: %v, want %q", err, want)
+	}
+	adminWant(t, r.n, 400, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+	l := lanOf(t, r)
+	if got := l.areas(l.in(replayAccount), 1).Board.SerialNumber; got != "SYN-CRD-0001" {
+		t.Errorf("after the refusal the serial number is %q", got)
+	}
+}
+
 // failures is a capture of failures alone, whose bodies have a text too.
 type failures struct{ controller.Recorded }
 

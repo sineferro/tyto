@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"reflect"
 	"regexp"
 	"slices"
 
@@ -149,6 +150,11 @@ func decodeNode(name, kind string, doc *yaml.Node, data []byte, v any) error {
 	}
 	if kind == "ControllerSet" && nulledIPMI(doc) {
 		return fmt.Errorf("platform: %s %w: /ipmi: a null, which would read as left out", name, ErrMalformed)
+	}
+	if stated := below(doc, "ipmi"); kind == "ControllerSet" && stated != nil {
+		if err := yamlread.Numbers(reflect.TypeFor[IPMI](), stated, "/ipmi"); err != nil {
+			return fmt.Errorf("platform: %s %w: %w", name, ErrMalformed, err)
+		}
 	}
 	if kind == "FirmwareSteps" && unwritten(doc, "refusal") {
 		return fmt.Errorf("platform: %s %w: a refusal written null or empty", name, ErrMalformed)

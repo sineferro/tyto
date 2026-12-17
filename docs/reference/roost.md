@@ -462,13 +462,14 @@ ipmi:
   channel: {number: 8, limit: operator}
 ```
 
-tyto serves RMCP+ sessions, IPMI v2.0's, and no IPMI 1.5 ones. A level is `callback`, `user`, `operator`,
-`administrator` or `oem`, the lowest first. A number may be written in hexadecimal, `0x3d`. A list given empty is
-refused, and so is an item given twice and a null within a value. A null takes away a role, `roles` whole,
+tyto serves RMCP+ sessions, IPMI v2.0's, and no IPMI 1.5 ones. A level is `callback`, `user`, `operator`, `administrator` or
+`oem`, the lowest first. A whole number, here and in a set's `ipmi`, is decimal digits with no leading zero, or `0x` and
+hexadecimal digits, as `0x3d`, after a `-` where it is below zero. Any other form is refused: `010` is 8 to YAML. A list
+given empty is refused, and so is an item given twice and a null within a value. A null takes away a role, `roles` whole,
 `commandLevels`, `unservedBootOptions` or `oem`, and is refused in place of any other value, which IPMI needs. A refusal by
-these rules or those below names the file and the place in it, `/defaults/ipmi/...` or `/images/<n>/profile/ipmi/...`,
-but not the role where a role is at fault; a value of the wrong type and a key there is not are refused with no place
-named. Each default is written below as the status lists it.
+these rules or those below names the file and the place in it, `/defaults/ipmi/...` or `/images/<n>/profile/ipmi/...`, but
+not the role where a role is at fault; a value of the wrong type and a key there is not are refused with no place named. Each
+default is written below as the status lists it.
 
 <!-- keys profile.IPMI -->
 
@@ -661,8 +662,7 @@ that no request could get to, as one before it takes them all, is refused. A com
 row, nor one under any function below `0x2c`.
 
 Every answer under `0x2c` and `0x2e` begins with the group that the request names, one that no row takes too. A
-request too short to name one is answered with the family's code for `length`. Numbers in a row are decimal digits
-with no leading zero, or `0x` and hexadecimal digits.
+request too short to name one is answered with the family's code for `length`.
 
 <!-- keys profile.OEMCommand -->
 
@@ -1297,9 +1297,9 @@ over.
 `limit` and the family's `authentication` are the channel's access until a client sets it. The
 [operator guide](../guides/operator.md#change-accounts-over-ipmi) tells what IPMI changes.
 
-The set's keys carry no `from`, as its other keys do not. Where the set states `ipmi`, the status lists the channel's
-number and the limit in force, each `manual` where the set states it and `provisional` where it is the default. A limit that
-a client set over IPMI is listed as from `client`.
+The set's keys carry no `from`, as its other keys do not. Their whole numbers are written [as those of the family
+are](#ipmi). Where the set states `ipmi`, the status lists the channel's number and the limit in force, each `manual` where
+the set states it and `provisional` where it is the default. A limit that a client set over IPMI is listed as from `client`.
 
 The status lists the act of each control of `control` and the firmware of `firmware` too, `manual` or `provisional` likewise,
 the place that `restorePolicyAt` names, and that of `identify` with its two values.

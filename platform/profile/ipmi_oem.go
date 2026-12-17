@@ -13,10 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"go.yaml.in/yaml/v3"
-
 	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/yamlread"
 )
 
 // OEMCommand is a row of the OEM and group-extension commands: the requests it takes, and what it answers and does.
@@ -168,37 +165,6 @@ func (c OEMCommand) Match() ipmi.OEMMatch {
 		m.Length = len(m.Data) + c.Write.Size()
 	}
 	return m
-}
-
-// misreadOEM refuses a number of the OEM commands n at at that is not written as yamlread.Whole has it, by its place but for a
-// key of words, which is the file's own.
-func misreadOEM(n *yaml.Node, at string) error {
-	if n.Kind == yaml.ScalarNode {
-		if _, ok := yamlread.Whole(n); !ok && (n.ShortTag() == "!!int" || n.ShortTag() == "!!float") {
-			return invalid(at + ": a number that is neither decimal digits nor 0x and hexadecimal digits")
-		}
-		return nil
-	}
-	for i, c := range n.Content {
-		place := fmt.Sprintf("%s/%d", at, i)
-		if n.Kind == yaml.MappingNode {
-			if i%2 == 0 {
-				continue
-			}
-			key := n.Content[i-1].Value
-			place = at + "/" + key
-			switch {
-			case strings.HasSuffix(at, "/words"):
-				place = at
-			case key == "startsWith", key == "value" && c.Kind == yaml.ScalarNode:
-				continue // bytes in hexadecimal, which need no quotes
-			}
-		}
-		if err := misreadOEM(c, place); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // checkOEM refuses rows of commands that tyto serves or never would, that say nothing to a request or answer, or that none

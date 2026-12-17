@@ -4,10 +4,13 @@ package yamlread
 
 import (
 	"bytes"
+	"encoding"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"math"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -521,6 +524,75 @@ func Whole(n *yaml.Node) (int, bool) {
 		return math.MaxInt, true
 	}
 	return int(i), true
+}
+
+// ErrNumber is a number that Whole reads as none.
+var ErrNumber = errors.New("a number that is neither decimal digits nor 0x and hexadecimal digits")
+
+var (
+	selfRead = reflect.TypeFor[yaml.Unmarshaler]()
+	textRead = reflect.TypeFor[encoding.TextUnmarshaler]()
+)
+
+// Numbers refuses a node n at at, which a t is to be read from, with ErrNumber and the place, where a number that t holds as an
+// int or in up to 32 bits is not written as Whole has it, after a minus sign where the type is one of the smaller signed ones,
+// as only those hold what may be below zero. A t that reads its node itself is held to that for a number of any kind. A
+// fraction's type and a duration are left, and so is what is read from a text. A place is of t's keys and of indexes: a key of
+// a map is the file's own, and is left out.
+func Numbers(t reflect.Type, n *yaml.Node, at string) error {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if reflect.PointerTo(t).Implements(textRead) {
+		return nil
+	}
+	if n.Kind == yaml.ScalarNode {
+		own, digits := reflect.PointerTo(t).Implements(selfRead), *n
+		switch t.Kind() {
+		case reflect.Int8, reflect.Int16, reflect.Int32:
+			digits.Value = strings.TrimPrefix(n.Value, "-")
+			fallthrough
+		case reflect.Int, reflect.Uint8, reflect.Uint16, reflect.Uint32:
+			own = true
+		}
+		if _, ok := Whole(&digits); own && !ok && (n.ShortTag() == "!!int" || n.ShortTag() == "!!float") {
+			return fmt.Errorf("%s: %w", at, ErrNumber)
+		}
+		return nil
+	}
+	switch {
+	case t.Kind() == reflect.Slice && n.Kind == yaml.SequenceNode:
+		for i, c := range n.Content {
+			if err := Numbers(t.Elem(), c, at+"/"+strconv.Itoa(i)); err != nil {
+				return err
+			}
+		}
+	case t.Kind() == reflect.Map && n.Kind == yaml.MappingNode:
+		for i := 1; i < len(n.Content); i += 2 {
+			if err := Numbers(t.Elem(), n.Content[i], at); err != nil {
+				return err
+			}
+		}
+	case t.Kind() == reflect.Struct && n.Kind == yaml.MappingNode:
+		for i := range t.NumField() {
+			f := t.Field(i)
+			key, options, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+			if options == "inline" {
+				if err := Numbers(f.Type, n, at); err != nil {
+					return err
+				}
+				continue
+			}
+			for k := 0; k+1 < len(n.Content); k += 2 {
+				if n.Content[k].Value == key {
+					if err := Numbers(f.Type, n.Content[k+1], at+"/"+key); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // APIVersion is the one version every file of a roost, and tyto's own rule files and baselines, are written at.

@@ -143,6 +143,18 @@ var ipmiRefusals = []struct{ name, keys, at, said string }{
 	{"a null for IPMI whole", "~", "", "a null where IPMI needs a value"},
 	{"a null for a group", "{sessions: ~}", "/sessions/cap", "a null where IPMI needs a value"},
 	{"a null for a value", "{statuses: {disabled: ~}}", "/statuses/disabled", "a null where IPMI needs a value"},
+	{"a code in octal", "{codes: {level: {value: 010, from: manual}}}", "/codes/level/value", misread},
+	{"a code below zero", "{codes: {field: {value: -1, from: manual}}}", "/codes/field/value", misread},
+	{"a suite in octal", "{cipherSuites: {value: [{id: 3}, {id: 021}], from: manual}}", "/cipherSuites/value/1/id", misread},
+	{"a session cap in octal", "{sessions: {cap: {value: 010, from: manual}}}", "/sessions/cap/value", misread},
+	{"a command in octal", "{commandLevels: {value: [{netFn: 6, command: 010, level: user}], from: manual}}",
+		"/commandLevels/value/0/command", misread},
+	{"a manufacturer in octal", "{device: {value: {manufacturer: 010}, from: manual}}", "/device/value/manufacturer", misread},
+	{"an auxiliary byte in octal", "{device: {value: {auxiliary: [1, 2, 3, 010]}, from: manual}}",
+		"/device/value/auxiliary/3", misread},
+	{"a boot option in octal", "{unservedBootOptions: {value: [03], from: manual}}", "/unservedBootOptions/value/0", misread},
+	{"a raw value in octal", "{invalidSensor: {value: {raw: 010}, from: manual}}", "/invalidSensor/value/raw", misread},
+	{"a read in octal", "{fruRead: {value: 010, from: manual}}", "/fruRead/value", misread},
 }
 
 func TestIPMIRefusals(t *testing.T) {
@@ -183,7 +195,6 @@ func TestIPMIRefusals(t *testing.T) {
 			"has an unknown field"},
 		{"a key twice", "{hideUsers: {value: true, from: manual}, hideUsers: {value: true, from: manual}}", "has a key twice"},
 		{"a suite past a byte", "{cipherSuites: {value: [{id: 256}], from: manual}}", "has a value of the wrong type"},
-		{"a code below zero", "{codes: {field: {value: -1, from: manual}}}", "has a value of the wrong type"},
 		{"a level there is not", "{roles: {Operator: {value: root, from: manual}}}", "has a value of the wrong type"},
 		{"a level by its number", "{roles: {Operator: {value: 3, from: manual}}}", "has a value of the wrong type"},
 		{"an authentication type there is not", "{authentication: {value: {authTypes: [sha1]}, from: manual}}",
