@@ -27,7 +27,7 @@ var (
 var (
 	fileRow   = regexp.MustCompile(`^file (.+) kind (\S+) reader \S+ type (\S+)$`)
 	keysMark  = regexp.MustCompile(`^<!-- keys ((?:\S+ )+)-->$`)
-	codeSpan  = regexp.MustCompile("^`([^`]+)`")
+	codeSpans = regexp.MustCompile("^`[^`]+`(?:, `[^`]+`)*")
 	valueType = regexp.MustCompile(`^profile\.Value\[.*\]$`)
 )
 
@@ -83,7 +83,7 @@ func readGoldens(texts []string) documented {
 }
 
 // readPages is the keys the pages document, by block: the rows of the table or list after each keys marker, up to the
-// first blank line, a row's key the code span it opens with. A marker may name several blocks that share their keys.
+// first blank line, a row's keys the code spans it opens with. A marker may name several blocks that share their keys.
 // twice are the blocks marked more than once.
 func readPages(texts []string) (keys map[string][]string, twice []string) {
 	keys = map[string][]string{}
@@ -109,12 +109,12 @@ func readPages(texts []string) (keys map[string][]string, twice []string) {
 				row, ok = strings.CutPrefix(line, "|")
 				row = strings.TrimSpace(row)
 			}
-			m := codeSpan.FindStringSubmatch(row)
-			if !ok || m == nil {
+			spans := codeSpans.FindString(row)
+			if !ok || spans == "" {
 				continue
 			}
 			for _, b := range blocks {
-				keys[b] = append(keys[b], m[1])
+				keys[b] = append(keys[b], strings.Split(strings.Trim(spans, "`"), "`, `")...)
 			}
 		}
 	}
@@ -294,7 +294,7 @@ func TestSchemaDrift(t *testing.T) {
 	const header = "file roost.yaml kind Roost reader yaml type platform.Header\n\ntype platform.Header\n" +
 		"  apiVersion string\n  kind string\n"
 	const page = "`a.yaml` and `roost.yaml`\n\n<!-- keys platform.Header -->\n\n| Key | Holds |\n|---|---|\n" +
-		"| `apiVersion` | the version |\n| `kind` | the kind |\n\n<!-- keys p.A -->\n- `one`: a text\n- `two`: a B\n\n" +
+		"| `apiVersion`, `kind` | the version and the kind |\n\n<!-- keys p.A -->\n- `one`: a text\n- `two`: a B\n\n" +
 		"<!-- keys p.B -->\n| `three` | a value |\n\n<!-- keys profile.Value -->\n- `v`\n- `from`\n"
 	if got := schemaDrift([]string{golden, header}, []string{page}); len(got) > 0 {
 		t.Fatalf("a page that documents every key drifts: %q", got)

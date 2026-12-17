@@ -187,6 +187,11 @@ A flood over one surface takes nothing from the log of the other.
   ([below](#binding-a-capture)).
 
 - The texts of a set's `ipmi` `identify`: 64 bytes each.
+- The sensor data records of a set's `ipmi` `sdr`: 1024 (`platform.MaxSDRs`), each at most 260 bytes with its header
+  (`platform.maxSDR`). Stated by fields, so many take about 1.5 MB and 100 thousand nodes of the set's file, well within its
+  bounds. The readings of 1024 signals that move at each second cost about 0.15 ms a second of the node's clock, as
+  much as the signals themselves do, so that an advance of 24 h takes about 26 s and not 13 s. A linearization whose
+  readings do not rise or fall throughout costs more, as each of its 256 readings is looked at.
 
 A family's pattern, as the `version` of its `ipmi`, is at most 1 KiB (`profile.maxPattern`).
 
@@ -371,7 +376,7 @@ samples are at most 16384, each of at most 4 KiB of text (`node.maxSamples`, `no
 shows the value its key held in the copy, with the stamp it was captured with. Setting a stale surface stale again keeps
 its copy, so it never holds two. The rows that status lists for it are at most 256 for each controller behind it
 (`belief.maxDiffers`), and `unlisted` counts the rest. One of IPMI keeps the users, of whom there are 16 at most, the
-channel's access, the firmware revision, the state of the chassis and the boot options.
+channel's access, the firmware revision, the state of the chassis, the boot options and the readings of the sensors.
 
 ## Snapshots and restores
 
@@ -385,6 +390,7 @@ A snapshot comes from the node, and a restore takes one back through the operato
 - Settings per computer: 4096, 1 MiB of names and values (`machine.maxSettings`, `machine.maxSettingBytes`).
 - Virtual media slots per computer: 16 (`machine.maxMedia`).
 - The event history: 262144 events and 16 MiB (`machine.maxHistEvents`, `machine.maxHistBytes`).
+- The sensors of IPMI past a threshold, of each controller: as many as a set may have records (`platform.MaxSDRs`).
 - The controllers' durable state beside the machine's snapshot: 16 MiB (`operator.MaxDurable`), checked entry by entry.
 - A controller's id: 8 KiB (`node.maxID`). The snapshot's format number: 32 bytes (`node.maxFormat`).
 

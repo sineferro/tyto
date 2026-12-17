@@ -3,6 +3,7 @@
 package profile_test
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -24,11 +25,12 @@ const ipmiWhole = "{authentication: {value: {authTypes: [none, md2, md5, passwor
 	"users: {value: split, from: manual}, " +
 	"roles: {ReadOnly: {value: none, from: manual}, Operator: null, Auditor: {value: callback, from: manual}}, " +
 	"hideUsers: {value: true, from: manual}, lockout: {value: false, from: manual}, " +
-	"device: {value: {id: 0x21, revision: 3, sdrs: true, support: [sensors, sel, chassis], manufacturer: 0x0a0b0c, " +
+	"device: {value: {id: 0x21, revision: 3, support: [sensors, sel, chassis], manufacturer: 0x0a0b0c, " +
 	"product: 0x1234, auxiliary: [1, 2, 3, 0xff]}, from: manual}, " +
 	"version: {value: '^v(?P<minor>[0-9]+)[.](?P<major>[0-9]+)$', from: manual}, " +
 	"warmReset: {value: controller-reset, from: manual}, bootFlagsExpire: {value: false, from: manual}, " +
-	"unservedBootOptions: {value: [0, 4], from: manual}}"
+	"unservedBootOptions: {value: [0, 4], from: manual}, " +
+	"invalidSensor: {value: {unavailable: true, raw: 0x7f}, from: manual}}"
 
 func withIPMI(keys string) string { return head + "defaults: {ipmi: " + keys + "}\n" }
 
@@ -36,6 +38,11 @@ func withIPMI(keys string) string { return head + "defaults: {ipmi: " + keys + "
 var ipmiRefusals = []struct{ name, keys, at, said string }{
 	{"IPMI 1.5 sessions", "{authentication: {value: {legacySessions: true}, from: manual}}",
 		"/authentication/value/legacySessions", "IPMI 1.5 sessions, which tyto does not serve"},
+	{"device SDRs", "{device: {value: {sdrs: true}, from: manual}}", "/device/value/sdrs",
+		"device SDRs, which tyto does not serve"},
+	{"an invalid sensor of a code and more", "{invalidSensor: {value: {code: 0xcb, scanning: true}, from: manual}}",
+		"/invalidSensor/value", "a completion code beside a reading, which it stands in place of"},
+	{"an invalid sensor of null", "{invalidSensor: ~}", "/invalidSensor", "a null where IPMI needs a value"},
 	{"an authentication type twice", "{authentication: {value: {authTypes: [md5, none, md5]}, from: manual}}",
 		"/authentication/value/authTypes/2", "an item given twice"},
 	{"a login status twice", "{authentication: {value: {login: [null-names, null-names]}, from: manual}}",
@@ -216,12 +223,15 @@ func TestIPMIRead(t *testing.T) {
 	if i.Users.V != profile.Split || i.Users.From != profile.Manual {
 		t.Errorf("users %+v", i.Users)
 	}
-	if d := i.Device.V.Device(); d.ID != 0x21 || d.Revision != 3 || !d.SDRs || d.Support != 0x85 || d.Manufacturer != 0x0a0b0c ||
+	if d := i.Device.V.Device(); d.ID != 0x21 || d.Revision != 3 || d.Support != 0x85 || d.Manufacturer != 0x0a0b0c ||
 		d.Product != 0x1234 || *d.Auxiliary != [4]byte{1, 2, 3, 0xff} {
 		t.Errorf("device %+v", d)
 	}
 	if got := i.Revisions()("v7.12"); got != (ipmi.Revision{Major: 12, Minor: 7}) || i.WarmReset.V != profile.ResetsController {
 		t.Errorf("v7.12 is %+v, warm reset %v", got, i.WarmReset)
+	}
+	if v := i.InvalidSensor.V; v != (profile.IPMIInvalidSensor{Unavailable: true, Raw: 0x7f}) {
+		t.Errorf("invalid sensor %+v", v)
 	}
 	longest := strings.Repeat("r", 64)
 	l := loads(t, withIPMI("{roles: {"+longest+": {value: operator, from: manual}}}")).Defaults["fam"].IPMI
@@ -260,8 +270,11 @@ func TestIPMIBaseline(t *testing.T) {
 			t.Errorf("a %s may have level %d, want %d", role, got, want)
 		}
 	}
-	if d := i.Device.V.Device(); d != (ipmi.Device{Support: 0x80}) {
-		t.Errorf("device %+v, want one of no number, maker or product, with a chassis", d)
+	if d := i.Device.V; !reflect.DeepEqual(d, profile.IPMIDevice{}) {
+		t.Errorf("device %+v, want one of no number, maker or product that leaves its support to what is served", d)
+	}
+	if v := i.InvalidSensor.V; v != (profile.IPMIInvalidSensor{Unavailable: true, Scanning: true}) {
+		t.Errorf("an invalid sensor %+v, want it unavailable and scanned", v)
 	}
 	if len(i.Roles) != 3 || !i.Lockout.V || !i.BootFlagsExpire.V || i.Users.V != profile.Joined {
 		t.Errorf("roles %v, lockout %v, users %v", i.Roles, i.Lockout, i.Users)
@@ -283,7 +296,7 @@ func TestIPMIBaseline(t *testing.T) {
 		"code of a write refused in the present state", "code of a user id there is not", "code of a user id without a user",
 		"code of the password a user has", "users", "level of role Administrator", "level of role Operator",
 		"level of role ReadOnly", "unknown users hidden", "failed logins count to lockout", "device",
-		"version form", "boot flags expire"}; !slices.Equal(got, want) {
+		"version form", "boot flags expire", "invalid sensor"}; !slices.Equal(got, want) {
 		t.Errorf("the baseline states %q, want %q", got, want)
 	}
 }
@@ -304,12 +317,13 @@ func TestIPMISourced(t *testing.T) {
 		"IPMI users":                                "split",
 		"IPMI level of role ReadOnly":               "none",
 		"IPMI failed logins count to lockout":       "false",
-		"IPMI device": "id 33, revision 3, manufacturer 658188, product 4660, supports sensors sel chassis, holds SDRs, " +
+		"IPMI device": "id 33, revision 3, manufacturer 658188, product 4660, supports sensors sel chassis, " +
 			"auxiliary 01 02 03 ff",
 		"IPMI version form":            "^v(?P<minor>[0-9]+)[.](?P<major>[0-9]+)$",
 		"IPMI warm reset":              "controller-reset",
 		"IPMI boot flags expire":       "false",
 		"IPMI boot options not served": "0, 4",
+		"IPMI invalid sensor":          "raw 0x7f, reading unavailable, not scanned",
 	} {
 		if rows[name] != want {
 			t.Errorf("%s: %v, want %q", name, rows[name], want)
@@ -332,6 +346,14 @@ func TestIPMISourced(t *testing.T) {
 		}
 		if slices.Contains(p.Sourced(profile.Scope{}), barred) {
 			t.Errorf("roles %s: listed though no IPMI is served", roles)
+		}
+	}
+	for form, want := range map[string]string{"{scanning: true}": "raw 0x00, reading available, scanned",
+		"{code: 0xcb}": "completion code 0xcb"} {
+		p := loads(t, withIPMI("{invalidSensor: {value: "+form+", from: manual}}")).Defaults["fam"]
+		if !slices.Contains(p.Sourced(profile.Scope{IPMI: true}), profile.Sourced{Name: "IPMI invalid sensor", Value: want,
+			From: profile.Manual}) {
+			t.Errorf("an invalid sensor of %s is not listed as %s", form, want)
 		}
 	}
 	for _, s := range p.Sourced(profile.Scope{Modelled: true}) {

@@ -45,9 +45,10 @@ type ipmiLife struct {
 	serving context.Context
 }
 
-// ipmiOf is the IPMI that l serves of mo, its family's profile p, or nil for a level that serves none. Its engine draws from
-// seed, which is the life's own.
-func (n *Node) ipmiOf(l *life, mo *model, p profile.IPMI, seed []byte, clk clock.Clock) (*ipmiLife, error) {
+// ipmiOf is the IPMI that l serves of mo, its family's profile p and its records sdr, or nil for a level that serves none. Its
+// engine draws from seed, which is the life's own.
+func (n *Node) ipmiOf(l *life, mo *model, p profile.IPMI, sdr []platform.StoredRecord, seed []byte,
+	clk clock.Clock) (*ipmiLife, error) {
 	set := mo.ipmi()
 	if set == nil {
 		return nil, nil
@@ -62,6 +63,9 @@ func (n *Node) ipmiOf(l *life, mo *model, p profile.IPMI, seed []byte, clk clock
 		return frozenTable(liveTable{l.ctl.IPMITable(context.Background(), nil), revision})
 	}, nil)
 	cfg := ipmiConfig(p, *set)
+	for _, r := range sdr {
+		cfg.Records = append(cfg.Records, r.Stored)
+	}
 	cfg.Seed, cfg.Handlers = seedOf(seed, "ipmi"), ipmiHandlers()
 	cfg.Table = func(may func() error) ipmi.Table {
 		live := liveTable{l.ctl.IPMITable(v.serving, may), revision}

@@ -189,13 +189,20 @@ func TestIPMISet(t *testing.T) {
 
 // ipmiWords are a refusal's fixed words, after the place in the set where they name one.
 var ipmiWords = regexp.MustCompile(`^[a-z ,]+(: (/ipmi(/enabledAt|/restorePolicyAt|/firmware|/identify(/at)?|` +
-	`/control/[a-zA-Z]+|/channel(/number|/limit)?|/boot(/store|/consumes)?)?: )?[a-z0-9 ,-]+)*$`)
+	`/control/[a-zA-Z]+|/channel(/number|/limit)?|/boot(/store|/consumes)?|` +
+	`/sdr(/[0-9]+(/[a-zA-Z]+){0,2})?)?: )?[a-zA-Z0-9 ,-]+)*$`)
 
 // FuzzIPMISet holds the guard to its word: a set's IPMI keys load with a channel and a limit that a LAN may have, or are
 // refused in fixed words that quote none of the file.
 func FuzzIPMISet(f *testing.F) {
 	for _, c := range ipmiCases {
 		f.Add(c.keys)
+	}
+	const sensor = "{id: 1, full: {owner: 0x20, number: 1, eventType: 1, m: 1}, reading: {source: 'q:a.b'}}"
+	for _, records := range []string{sensor, sensor + ", " + sensor, "{raw: 000351c0040102a5a5}", "{raw: 00035}",
+		"{id: 2, full: {}}",
+		"{id: 2, compact: {owner: 0x20, eventType: 0x6f, shareCount: 2}, reading: {source: 'c:a', states: {present: 1}}}"} {
+		f.Add("sdr: [" + records + "]")
 	}
 	f.Fuzz(func(t *testing.T, keys string) {
 		p, err := platform.Load(tree(map[string]string{bmcSet: ipmiWith(keys)}), b1)
@@ -212,6 +219,17 @@ func FuzzIPMISet(f *testing.F) {
 		}
 		if n := i.Channel.Number; n != nil && (*n < 1 || *n > 11) || i.Channel.Limit == profile.NoAccess {
 			t.Fatalf("loaded the channel %+v", i.Channel)
+		}
+		ids := map[uint16]bool{}
+		stored, err := i.Records()
+		for _, r := range stored {
+			if ids[r.ID] || len(r.Bytes) < 5 || len(r.Bytes) != 5+int(r.Bytes[4]) {
+				t.Fatalf("loaded the record %d of %d bytes, among %d", r.ID, len(r.Bytes), len(stored))
+			}
+			ids[r.ID] = true
+		}
+		if err != nil || len(stored) != len(i.SDR) {
+			t.Fatalf("loaded %d records and serves %d, %v", len(i.SDR), len(stored), err)
 		}
 	})
 }

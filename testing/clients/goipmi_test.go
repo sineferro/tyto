@@ -107,6 +107,27 @@ func TestGoIPMI(t *testing.T) {
 	}
 }
 
+// ipmiRecords are sensor data records that go-ipmi is to find and to read: a temperature of 50 degrees, over one of its
+// thresholds, the power of the host, a sensor of no reading, and the locators of a board and of the controller.
+const ipmiRecords = `ipmi:
+  sdr:
+    - id: 1
+      full:
+        {owner: 0x20, number: 0x30, type: 1, eventType: 1, deassertionMask: 0x3000, readingMask: 0x18, units: {base: 1}, m: 5,
+        capabilities: {thresholdAccess: 1, hysteresisSupport: 1}, positiveHysteresis: 4, resultExponent: -1,
+        thresholds: {upperNonCritical: 90, upperCritical: 110}, idString: Board Temp}
+      reading: {value: 100}
+    - id: 2
+      compact: {owner: 0x20, number: 0x41, type: 0x22, eventType: 0x6f, readingMask: 0x41, idString: Host Power}
+      reading: {source: host.power, states: {"on": 1, "off": 0x40}}
+    - id: 3
+      compact: {owner: 0x20, number: 0x60, type: 7, eventType: 0x6f, readingMask: 1, idString: Spare}
+    - id: 4
+      fruLocator: {accessAddress: 0x20, logical: true, deviceType: 0x10, entity: {id: 7, instance: 1}, idString: Board}
+    - id: 5
+      controllerLocator: {address: 0x20, sensorDevice: true, entity: {id: 6, instance: 1}, idString: Controller}
+`
+
 // ipmiNode serves the node of a platform that serves IPMI, until the test ends, with the one account ipmiAccount, and gives
 // its IPMI and its operator address.
 func ipmiNode(t *testing.T) (ipmi, admin string) {
@@ -115,7 +136,7 @@ func ipmiNode(t *testing.T) (ipmi, admin string) {
 	line := strings.Join([]string{ipmiAccount.UserName, ipmiAccount.Password, ipmiAccount.RoleID}, ":") + "\n"
 	testkit.Must(t, os.WriteFile(accounts, []byte(line), 0o600))
 	ms, err := machines.Of(machines.Crafted(t, machines.Replace("platforms/boot/controllers/bmc/L1.yaml", "stated:\n",
-		"ipmi: {}\nstated:\n")))
+		ipmiRecords+"stated:\n")))
 	testkit.Must(t, err)
 	m := ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "boot" })]
 	set, _, err := cli.Parse(serve.Flags, []string{"--roost", m.Roost, "--platform", m.Machine.Platform, "--accounts", accounts,

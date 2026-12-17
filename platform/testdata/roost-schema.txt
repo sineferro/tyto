@@ -215,6 +215,7 @@ type platform.IPMI
   firmware *string omitempty
   identify *platform.IPMIIdentify omitempty
   restorePolicyAt *string omitempty
+  sdr []platform.IPMIRecord omitempty
 
 type platform.IPMIBoot
   consumes string omitempty
@@ -236,6 +237,21 @@ type platform.IPMIIdentify
   at string
   lit platform.LitValue
   off platform.LitValue
+
+type platform.IPMIReading
+  source string omitempty
+  states map[string]uint16 omitempty
+  value *uint16 omitempty
+
+type platform.IPMIRecord
+  compact *records.Compact omitempty
+  controllerLocator *records.ControllerLocator omitempty
+  eventOnly *records.EventOnly omitempty
+  fruLocator *records.FRULocator omitempty
+  full *records.Full omitempty
+  id *uint16 omitempty
+  raw *string omitempty
+  reading *platform.IPMIReading omitempty
 
 type platform.Image
   channel string omitempty
@@ -475,6 +491,157 @@ type profile.Refusal
   location string omitempty
   messageId string omitempty
   status int omitempty
+
+type records.Capabilities
+  autoRearm bool omitempty
+  eventControl uint8 omitempty
+  hysteresisSupport uint8 omitempty
+  ignoreIfAbsent bool omitempty
+  thresholdAccess uint8 omitempty
+
+type records.Compact
+  assertionMask uint16 inline omitempty
+  capabilities records.Capabilities inline omitempty
+  channel uint8 inline omitempty
+  deassertionMask uint16 inline omitempty
+  direction uint8 inline omitempty
+  entity records.Entity inline omitempty
+  entityIncrements bool inline omitempty
+  eventType uint8 inline omitempty
+  fruLUN uint8 omitempty
+  idString string inline omitempty
+  initialization records.Initialization inline omitempty
+  lun uint8 inline omitempty
+  modifierOffset uint8 inline omitempty
+  modifierType uint8 inline omitempty
+  negativeHysteresis uint8 inline omitempty
+  number uint8 inline omitempty
+  oem uint8 inline omitempty
+  owner uint8 inline omitempty
+  positiveHysteresis uint8 inline omitempty
+  readingMask uint16 inline omitempty
+  shareCount uint8 inline omitempty
+  type uint8 inline omitempty
+  units records.Units inline omitempty
+
+type records.ControllerLocator
+  address uint8 omitempty
+  bridge bool omitempty
+  channel uint8 omitempty
+  chassisDevice bool omitempty
+  devicePowerNotification bool omitempty
+  entity records.Entity omitempty
+  eventGenerator bool omitempty
+  eventMessages uint8 omitempty
+  eventReceiver bool omitempty
+  idString string omitempty
+  inventoryDevice bool omitempty
+  logAccessErrors bool omitempty
+  logDevice bool omitempty
+  logsAgentErrors bool omitempty
+  oem uint8 omitempty
+  repositoryDevice bool omitempty
+  sensorDevice bool omitempty
+  static bool omitempty
+  systemPowerNotification bool omitempty
+
+type records.Entity
+  container bool omitempty
+  id uint8 omitempty
+  instance uint8 omitempty
+
+type records.EventOnly
+  channel uint8 inline omitempty
+  direction uint8 omitempty
+  entity records.Entity omitempty
+  entityIncrements bool inline omitempty
+  eventType uint8 omitempty
+  fruLUN uint8 omitempty
+  idString string omitempty
+  lun uint8 inline omitempty
+  modifierOffset uint8 inline omitempty
+  modifierType uint8 inline omitempty
+  number uint8 inline omitempty
+  oem uint8 omitempty
+  owner uint8 inline omitempty
+  shareCount uint8 inline omitempty
+  type uint8 omitempty
+
+type records.FRULocator
+  accessAddress uint8 omitempty
+  bus uint8 omitempty
+  channel uint8 omitempty
+  device uint8 omitempty
+  deviceType uint8 omitempty
+  deviceTypeModifier uint8 omitempty
+  entity records.Entity omitempty
+  idString string omitempty
+  logical bool omitempty
+  lun uint8 omitempty
+  oem uint8 omitempty
+
+type records.Full
+  accuracy uint16 inline omitempty
+  accuracyExponent uint8 inline omitempty
+  assertionMask uint16 inline omitempty
+  b int16 inline omitempty
+  bExponent int8 inline omitempty
+  capabilities records.Capabilities inline omitempty
+  channel uint8 inline omitempty
+  deassertionMask uint16 inline omitempty
+  direction uint8 inline omitempty
+  entity records.Entity inline omitempty
+  eventType uint8 inline omitempty
+  format uint8 inline omitempty
+  idString string inline omitempty
+  initialization records.Initialization inline omitempty
+  linearization uint8 inline omitempty
+  lun uint8 inline omitempty
+  m int16 inline omitempty
+  maximum uint8 omitempty
+  minimum uint8 omitempty
+  negativeHysteresis uint8 inline omitempty
+  nominal uint8 omitempty
+  nominalSpecified bool omitempty
+  normalMaximum uint8 omitempty
+  normalMaximumSpecified bool omitempty
+  normalMinimum uint8 omitempty
+  normalMinimumSpecified bool omitempty
+  number uint8 inline omitempty
+  oem uint8 inline omitempty
+  owner uint8 inline omitempty
+  positiveHysteresis uint8 inline omitempty
+  readingMask uint16 inline omitempty
+  resultExponent int8 inline omitempty
+  thresholds records.Thresholds omitempty
+  tolerance uint8 inline omitempty
+  type uint8 inline omitempty
+  units records.Units inline omitempty
+
+type records.Initialization
+  events bool omitempty
+  eventsEnabled bool omitempty
+  hysteresis bool omitempty
+  scanning bool omitempty
+  scanningEnabled bool omitempty
+  sensorType bool omitempty
+  settable bool omitempty
+  thresholds bool omitempty
+
+type records.Thresholds
+  lowerCritical uint8 omitempty
+  lowerNonCritical uint8 omitempty
+  lowerNonRecoverable uint8 omitempty
+  upperCritical uint8 omitempty
+  upperNonCritical uint8 omitempty
+  upperNonRecoverable uint8 omitempty
+
+type records.Units
+  base uint8 omitempty
+  modifier uint8 omitempty
+  percentage bool omitempty
+  rate uint8 omitempty
+  relation uint8 omitempty
 
 custom platform.LitValue: a boolean, or a text of 1 to 64 bytes
 custom profile.Form: empty page redfish

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/ipmi/records"
 )
 
 // ErrConfig refuses a Config that no engine can serve. It names the rule broken in fixed words.
@@ -49,16 +50,22 @@ type Config struct {
 	// Device is what Get Device ID tells, beside the revision that Table gives. The default is of no number, maker or product,
 	// and supports nothing.
 	Device ipmi.Device
+	// Records are the sensor data records in order, each of an id and a sensor of its own. The default is none.
+	Records []records.Stored
+	// InvalidSensor is how a sensor without a valid reading answers. The default is a raw value of zero, with the reading
+	// unavailable and the sensor scanned.
+	InvalidSensor *InvalidSensor
 	// WarmReset serves Warm Reset, as the reset that Cold Reset is.
 	WarmReset bool
 	// Handlers are the commands served beside the engine's own, which they may not replace.
 	Handlers map[Command]Handler
-	// Table, where set, gives what the user, channel, device and chassis commands read and write, which are served only then. It
-	// is asked for each time, and it and what it gives are called as a Handler is. How the channel may be used is then as
-	// Table says, and not as Limit does: a datagram outside a session is dropped while the channel takes no IPMI message, but
-	// for a ping, and no session has a level over the channel's limit. A session that this lowered keeps the lower level. A
-	// write of the table asks may, once no other write can come between, whether the session that it is for may still make
-	// it, and where may gives an error it changes nothing and returns that. may is nil where nothing is to be written.
+	// Table, where set, gives what the user, channel, device, chassis, record and sensor commands read and write, which are
+	// served only then. It is asked for each time, and it and what it gives are called as a Handler is. How the channel may be
+	// used is then as Table says, and not as Limit does: a datagram outside a session is dropped while the channel takes no
+	// IPMI message, but for a ping, and no session has a level over the channel's limit. A session that this lowered keeps the
+	// lower level. A write of the table asks may, once no other write can come between, whether the session that it is for may
+	// still make it, and where may gives an error it changes nothing and returns that. may is nil where nothing is to be
+	// written.
 	Table func(may func() error) Table
 	// Came, where set, is told of each request as it comes, before anything is done for it. It says whether the request is
 	// served at all, and gives the fault that applies to it, the zero Fault for none and a FaultExpire only for one in a

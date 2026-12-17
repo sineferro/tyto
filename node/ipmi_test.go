@@ -61,9 +61,9 @@ func TestIPMIConfig(t *testing.T) {
 			Absent: 0xca, SamePassword: 0xce},
 		Levels: map[ipmi.Command]proto.Privilege{{NetFn: 0x06, Number: 0x3d}: proto.PrivilegeOperator,
 			{NetFn: 0x00, Number: 0x01}: proto.PrivilegeCallback},
-		Device: proto.Device{ID: 0x21, Revision: 3, SDRs: true, Support: 0x84, Manufacturer: 0x0a0b0c, Product: 0x0d0e,
+		Device: proto.Device{ID: 0x21, Revision: 3, Support: 0x87, Manufacturer: 0x0a0b0c, Product: 0x0d0e,
 			Auxiliary: &[4]byte{1, 2, 3, 4}},
-		WarmReset: true,
+		InvalidSensor: &ipmi.InvalidSensor{Raw: 0x7f, Unavailable: true}, WarmReset: true,
 	}
 	of := func(name string) ipmi.Config {
 		r := levelRig(t, name)
@@ -75,13 +75,15 @@ func TestIPMIConfig(t *testing.T) {
 		if set.IPMI == nil {
 			t.Fatalf("the set of %s serves no IPMI", name)
 		}
-		return ipmiConfig(res.Profile().Profile.IPMI, *set.IPMI)
+		p := res.Profile().Profile.IPMI
+		p.Device.V = claimed(p.Device.V, set.IPMI)
+		return ipmiConfig(p, *set.IPMI)
 	}
 	counted := of("counted")
 	if !reflect.DeepEqual(counted, whole) {
 		t.Errorf("counted: %+v, want %+v", counted, whole)
 	}
-	defaults := settled(t, ipmi.Config{Device: proto.Device{Support: 0x80}}) // which the engine leaves to the family
+	defaults := settled(t, ipmi.Config{Device: proto.Device{Support: 0x81}}) // which the engine leaves to the family
 	if got := settled(t, of("surface")); got != defaults {
 		t.Errorf("the baseline's defaults set an engine up with\n%s\nwant its own,\n%s", got, defaults)
 	}
@@ -90,7 +92,8 @@ func TestIPMIConfig(t *testing.T) {
 	}
 	// What an engine may be told and no family or set can say is the caller's own.
 	for v, f := range reflect.ValueOf(whole).Fields() {
-		own := slices.Contains([]string{"Seed", "GUID", "Handlers", "Table", "Came", "Later", "Opened", "Ran", "Ended"}, v.Name)
+		own := slices.Contains([]string{"Seed", "GUID", "Records", "Handlers", "Table", "Came", "Later", "Opened", "Ran",
+			"Ended"}, v.Name)
 		if f.IsZero() != own {
 			t.Errorf("%s: stated %v, want %v", v.Name, !f.IsZero(), !own)
 		}

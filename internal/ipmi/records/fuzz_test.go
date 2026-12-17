@@ -247,6 +247,87 @@ func FuzzConvert(f *testing.F) {
 	})
 }
 
+// walked is the rule of Inverse.Raw by its words, a walk over every number: the nearest reading, and of two that are as near
+// but for the last bits that of the greater number.
+func walked(f *Factors) func(reading float64) uint8 {
+	first, last := 0, 255
+	if f.Format != 0 {
+		first, last = signed(f.Format, 0x80), 127
+	}
+	raw := func(x int) uint8 {
+		if x < 0 && f.Format == ones {
+			x--
+		}
+		return uint8(x & 0xff)
+	}
+	readings := map[int]float64{}
+	least, most := math.Inf(1), math.Inf(-1)
+	for x := first; x <= last; x++ {
+		if v, err := f.Reading(raw(x)); err == nil {
+			readings[x], least, most = v, min(least, v), max(most, v)
+		}
+	}
+	return func(reading float64) uint8 {
+		reading = min(max(reading, least), most)
+		best, off := 0, math.Inf(1)
+		for x := first; x <= last; x++ {
+			v, ok := readings[x]
+			if d := math.Abs(v - reading); ok && d <= off+float64(1e-13*max(math.Abs(v), math.Abs(reading))) {
+				best, off = x, d
+			}
+		}
+		return raw(best)
+	}
+}
+
+// FuzzInverse holds Inverse.Raw to the walk: at each reading there is, midway of two, beside both, beyond the last of them and
+// at any other.
+func FuzzInverse(f *testing.F) {
+	for l := range uint8(12) {
+		for format := range uint8(3) {
+			f.Add(format, l, int16(1), int16(0), int8(0), int8(0), 0.5)
+			f.Add(format, l, int16(-300), int16(257), int8(2), int8(-3), -1e9)
+			f.Add(format, l, int16(511), int16(-512), int8(-8), int8(-8), 1e-9)
+			// So much of an offset that neighbours are as near as a tie.
+			f.Add(format, l, int16(1), int16(511), int8(7), int8(0), 22.4)
+			f.Add(format, l, int16(-1), int16(-512), int8(7), int8(-8), 51.1)
+			f.Add(format, l, int16(45), int16(80), int8(0), int8(-2), 0.0)
+			f.Add(format, l, int16(5), int16(-512), int8(0), int8(1), 700.0) // powers from nothing to beyond any number
+		}
+	}
+	f.Fuzz(func(t *testing.T, format, linearization uint8, m, b int16, bExponent, resultExponent int8, reading float64) {
+		r := Factors{Format: format % 3, Linearization: linearization % 12, M: m % 513, B: b % 513,
+			BExponent: bExponent % 9, ResultExponent: resultExponent % 9}
+		v, err := r.Inverse()
+		if err != nil || math.IsNaN(reading) {
+			return
+		}
+		nearest := walked(&r)
+		check := func(reading float64) {
+			got, err := v.Raw(reading)
+			if want := nearest(reading); err != nil || got != want {
+				t.Fatalf("%+v: %v is raw %#x, %v, want %#x", r, reading, got, err, want)
+			}
+		}
+		for _, at := range []float64{reading, -math.MaxFloat64, math.MaxFloat64, math.Inf(1), math.Inf(-1)} {
+			check(at)
+		}
+		was := reading
+		for raw := range 256 {
+			here, err := r.Reading(uint8(raw))
+			if err != nil {
+				continue
+			}
+			for _, at := range []float64{here, here/2 + was/2} {
+				check(at)
+				check(math.Nextafter(at, math.Inf(1)))
+				check(math.Nextafter(at, math.Inf(-1)))
+			}
+			was = here
+		}
+	})
+}
+
 // FuzzCompare holds Compare to a slow reading of the rule: a status bit changes only where the raw value has crossed.
 func FuzzCompare(f *testing.F) {
 	for support := range uint8(4) {

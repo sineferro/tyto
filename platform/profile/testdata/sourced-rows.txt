@@ -12,8 +12,9 @@ IPMI code of a wrong length | 0x01 | manual
 IPMI code of an invalid field | 0x01 | manual
 IPMI code of the password a user has | 0x01 | manual
 IPMI command levels | 0x01/0x01 at callback | manual
-IPMI device | id 1, revision 1, manufacturer 1, product 1, supports sdrs, holds SDRs, auxiliary 01 | manual
+IPMI device | id 1, revision 1, manufacturer 1, product 1, supports sdrs, auxiliary 01 | manual
 IPMI failed logins count to lockout | true | manual
+IPMI invalid sensor | completion code 0x01 | manual
 IPMI level of role PortCollection | callback | manual
 IPMI level of role rly | callback | manual
 IPMI session cap | 1 | manual

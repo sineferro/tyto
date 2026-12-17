@@ -520,12 +520,11 @@ func escaped(body []byte, i int) bool {
 
 // gone says whether the part b names is absent, by the machine's absent fault, or dark, which a flash left it. A capture
 // lists members whose own state reads Absent, so only a part's absence takes a member out.
-func (s *Sim) gone(b Bound, snap machine.Instant) bool {
-	if b.Part == "" {
-		return false
-	}
+func (s *Sim) gone(b Bound, snap machine.Instant) bool { return b.Part != "" && goneIn(b.Part, snap) }
+
+func goneIn(part string, snap machine.Instant) bool {
 	for _, fault := range []string{machine.FaultAbsent, machine.FaultDark} {
-		if _, gone := snap.Value(machine.Faulted(b.Part, fault)); gone {
+		if _, gone := snap.Value(machine.Faulted(part, fault)); gone {
 			return true
 		}
 	}

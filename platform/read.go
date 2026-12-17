@@ -162,6 +162,9 @@ func decodeNode(name, kind string, doc *yaml.Node, data []byte, v any) error {
 	if err := yamlread.DecodeText(data, v); err != nil {
 		return fmt.Errorf("platform: %s %w", name, said(err))
 	}
+	if set, ok := v.(*ControllerSet); ok {
+		set.IPMI.thresholdsStated(doc)
+	}
 	return nil
 }
 

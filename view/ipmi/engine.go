@@ -27,6 +27,8 @@ type Engine struct {
 	setups   []*setup   // in the order they began
 	dropped  Dropped
 	ended    uint64 // what Config.Ended was as the sessions were last ended by it
+	// reserved is the reservation of the repository that holds, 0 for none, and reservations the last one given.
+	reserved, reservations uint16
 }
 
 // New is an engine with no sessions. It copies what it keeps of cfg, and wraps ErrConfig where cfg cannot be served, or where
@@ -59,6 +61,7 @@ type call struct {
 	now      time.Time // as the lock was last taken
 	access   ipmi.ChannelAccess
 	needs    ipmi.Privilege // the level of the command under way
+	lun      uint8          // the logical unit that it is for
 	silent   bool           // which is not answered, as its session ended before it was carried out
 }
 
@@ -139,7 +142,7 @@ func (e *Engine) lock() {
 	}
 	e.mu.Lock()
 	if ended > e.ended { // not the older of two that were asked for at once
-		e.sessions, e.setups, e.ended = nil, nil, ended
+		e.sessions, e.setups, e.reserved, e.ended = nil, nil, 0, ended
 	}
 }
 
@@ -148,7 +151,7 @@ func (e *Engine) lock() {
 func (e *Engine) End() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.sessions, e.setups = nil, nil
+	e.sessions, e.setups, e.reserved = nil, nil, 0
 }
 
 // Counts is what the engine holds now and what it has dropped.

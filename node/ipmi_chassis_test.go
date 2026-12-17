@@ -104,8 +104,8 @@ func powered(t *testing.T, r *replay, kind string) {
 // updating is the machine whose controller has an image of its own, with what its family says of IPMI.
 func updating(t *testing.T, ipmi string, more ...machines.Change) *replay {
 	t.Helper()
-	more = append(more, machines.Replace(updateSet, "stated:\n",
-		"ipmi: {}\nstated:\n  - {at: \""+bmcImage+"#/Version\", source: bmc.image.active}\n"))
+	more = append([]machines.Change{machines.Replace(updateSet, "stated:\n",
+		"ipmi: {}\nstated:\n  - {at: \""+bmcImage+"#/Version\", source: bmc.image.active}\n")}, more...)
 	if ipmi != "" {
 		more = append(more, machines.Replace(plainFamily, "defaults:\n", "defaults:\n  ipmi: "+ipmi+"\n"))
 	}
@@ -114,7 +114,7 @@ func updating(t *testing.T, ipmi string, more ...machines.Change) *replay {
 
 func TestIPMIDeviceID(t *testing.T) {
 	t.Parallel()
-	const stated = `{device: {value: {id: 0x21, revision: 3, sdrs: true, support: [sensors, chassis], manufacturer: 0x0a0b0c, ` +
+	const stated = `{device: {value: {id: 0x21, revision: 3, support: [sensors, chassis], manufacturer: 0x0a0b0c, ` +
 		`product: 0x0d0e, auxiliary: [1, 2, 3, 4]}, from: manual}, ` +
 		`version: {value: 'r(?P<minor>[0-9]+)\.(?P<major>[0-9]+)$', from: manual}}`
 	versions := func(t *testing.T, r *replay, want string) {
@@ -127,17 +127,26 @@ func TestIPMIDeviceID(t *testing.T) {
 		t.Helper()
 		operated(t, r.n, "firmware", `{"component":"bmc","firmware":"image","slot":"pending","version":"`+version+`"}`)
 	}
+	recorded := []machines.Change{machines.Replace(updateSet, "ipmi: {}\n",
+		"ipmi: {sdr: [{id: 1, fruLocator: {accessAddress: 0x20, logical: true}}]}\n")}
 	t.Run("T-IPMI-010", func(t *testing.T) {
 		for _, c := range []struct {
 			name, ipmi, version string
 			want                []byte
+			more                []machines.Change
 		}{
 			{"a family that states its form", stated, "r12.34",
-				[]byte{0x21, 0x83, 34, 0x12, 2, 0x81, 0x0c, 0x0b, 0x0a, 0x0e, 0x0d, 1, 2, 3, 4}},
-			{"one that states none", "", "1.0", []byte{0, 0, 1, 0, 2, 0x80, 0, 0, 0, 0, 0}},
+				[]byte{0x21, 3, 34, 0x12, 2, 0x81, 0x0c, 0x0b, 0x0a, 0x0e, 0x0d, 1, 2, 3, 4}, recorded},
+			{"one that states none", "", "1.0", []byte{0, 0, 1, 0, 2, 0x81, 0, 0, 0, 0, 0}, nil},
+			{"one that states none, with records", "", "1.0", []byte{0, 0, 1, 0, 2, 0x83, 0, 0, 0, 0, 0}, recorded},
+			{"one that states all but its support", "{device: {value: {id: 5}, from: manual}}", "1.0",
+				[]byte{5, 0, 1, 0, 2, 0x83, 0, 0, 0, 0, 0}, recorded},
+			{"one that states no support", "{device: {value: {support: []}, from: manual}}", "1.0",
+				[]byte{0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0}, recorded},
 		} {
 			t.Run(c.name, func(t *testing.T) {
-				r := updating(t, c.ipmi, machines.Replace("machines/update.yaml", `Version: "1.0"`, `Version: "`+c.version+`"`))
+				r := updating(t, c.ipmi, append(c.more, machines.Replace("machines/update.yaml", `Version: "1.0"`,
+					`Version: "`+c.version+`"`))...)
 				l := lanOf(t, r)
 				versions(t, r, c.version)
 				if got := l.runs(c.name, l.in(replayAccount), 0, getDeviceID); !bytes.Equal(got, c.want) {

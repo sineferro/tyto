@@ -72,6 +72,7 @@ type profile.IPMI
   commandLevels profile.Value[[]profile.CommandLevel] omitempty
   device profile.Value[profile.IPMIDevice] omitempty
   hideUsers profile.Value[bool] omitempty
+  invalidSensor profile.Value[profile.IPMIInvalidSensor] omitempty
   lockout profile.Value[bool] omitempty
   roles map[string]profile.Value[profile.Level] omitempty
   sessions profile.IPMISessions omitempty
@@ -105,6 +106,12 @@ type profile.IPMIDevice
   revision uint8 omitempty
   sdrs bool omitempty
   support []profile.DeviceSupport omitempty
+
+type profile.IPMIInvalidSensor
+  code uint8 omitempty
+  raw uint8 omitempty
+  scanning bool omitempty
+  unavailable bool omitempty
 
 type profile.IPMISessions
   cap profile.Value[int] omitempty
@@ -273,6 +280,10 @@ type profile.Value[profile.IPMIAuthentication]
 type profile.Value[profile.IPMIDevice]
   from profile.From
   value profile.IPMIDevice
+
+type profile.Value[profile.IPMIInvalidSensor]
+  from profile.From
+  value profile.IPMIInvalidSensor
 
 type profile.Value[profile.IPMIUsers]
   from profile.From

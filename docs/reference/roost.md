@@ -483,7 +483,8 @@ named. Each default is written below as the status lists it.
 | `roles` | by Redfish role, the highest level its accounts may have, where `split` those of the accounts file alone, or `none`; a role not named has no access. Where none has any, the status lists `no role has access`. A name is printable ASCII of 1 to 64 bytes |
 | `hideUsers` | true: a login that names no user, or one that may not log in, is answered as one with a wrong password. Offering suite 0, which asks for no password, defeats it; by default `false` |
 | `lockout` | whether a failed IPMI login counts toward the lockout of its account, which it shares with Redfish unless the users are `split`; by default `true`. A right one clears the count either way |
-| `device` | what Get Device ID says the controller is; by default `id 0, revision 0, manufacturer 0, product 0, supports chassis` |
+| `device` | what Get Device ID says the controller is; by default `id 0, revision 0, manufacturer 0, product 0, supports what is served` |
+| `invalidSensor` | how a sensor without a valid reading answers Get Sensor Reading, as one of a part that is absent or has no power; by default `raw 0x00, reading unavailable, scanned` |
 | `version` | the pattern that finds the major and the minor of the firmware revision in the controller's version, by its groups `major` and `minor`. See [below](#the-firmware-revision-over-ipmi); by default `(?P<major>[0-9]+)\.(?P<minor>[0-9]+)` |
 | `bootFlagsExpire` | whether the controller clears the valid bit of boot flags where no boot begins within 60 seconds; by default `true`. See [the operator guide](../guides/operator.md#the-boot-flags) |
 | `unservedBootOptions` | the parameters of the system boot options, of 0, 3, 4 and 5, that the controller does not support and answers with 80h. Left out, it has them all |
@@ -518,18 +519,30 @@ controller there carries the users along in the platform's form. A restore of a 
 
 <!-- keys profile.IPMIDevice -->
 
-The value is reported whole: what it leaves out is reported as 0, which for a number says that it is not told. It changes
-nothing of what is served.
+The value is reported whole: what it leaves out, but `support`, is reported as 0, which for a number says that it is not told. It
+changes nothing of what is served.
 
 | Key | Holds |
 |---|---|
 | `id` | the device id |
 | `revision` | the device revision, at most 15 |
-| `sdrs` | true: the device holds sensor data records |
-| `support` | what the device has: `sensors`, `sdrs`, `sel`, `fru`, `ipmb-receiver`, `ipmb-generator`, `bridge` and `chassis` |
+| `sdrs` | false: true says that the device gives the records of its sensors itself, by commands that tyto does not serve, and is refused |
+| `support` | what the device has: `sensors`, `sdrs`, `sel`, `fru`, `ipmb-receiver`, `ipmb-generator`, `bridge` and `chassis`; `[]` for nothing. Left out, what is served: `sensors` and `chassis`, and `sdrs` where the set has [records](#sensor-data-records) |
 | `manufacturer` | the maker's IANA enterprise number, of at most 20 bits |
 | `product` | the product id, at most 65535 |
 | `auxiliary` | four bytes that follow the rest, as the device orders them; none are sent where it is left out |
+
+<!-- keys profile.IPMIInvalidSensor -->
+
+The value is taken whole: what it leaves out is 0 or false. `code` has no other key beside it. Whatever the form, no threshold
+is reported as crossed and no state as asserted.
+
+| Key | Holds |
+|---|---|
+| `code` | the completion code that refuses the command, such as `0xcb` |
+| `raw` | the raw value given |
+| `unavailable` | true: the bit that says that the reading is unavailable is set |
+| `scanning` | true: the bit that says that the sensor is scanned is set |
 
 <!-- keys profile.IPMIAuthentication -->
 
@@ -1191,6 +1204,7 @@ the place that `restorePolicyAt` names, and that of `identify` with its two valu
 | `identify` | the place that Chassis Identify shows at. Left out, Get Chassis Status alone shows it, and the status lists an `ipmi-only` divergence |
 | `control` | what each control of Chassis Control does to the computer that the controller powers |
 | `boot` | whose the boot flags are. Left out, they are the boot override that Redfish shows |
+| `sdr` | the sensor data records, in the order that they are served in; at most 1024. See [below](#sensor-data-records) |
 
 The capture must hold a value at each place. A client changes one over Redfish where the set keeps it, by
 `stored-settings`, and Get Chassis Status has it at once.
@@ -1243,6 +1257,198 @@ act.
 |---|---|
 | `number` | its number, 1 to 11; by default `1` |
 | `limit` | the highest level a session on it may have, as a family names levels; by default `administrator` |
+
+##### Sensor data records
+
+A record is stated by its fields or given as bytes, and its sensors may read something of the machine:
+
+```yaml
+ipmi:
+  sdr:
+    - id: 0x0010
+      full:
+        {owner: 0x20, number: 0x30, type: 1, eventType: 1, units: {base: 1}, m: 5, resultExponent: -1, deassertionMask: 0x1000,
+        readingMask: 0x08, capabilities: {thresholdAccess: 1, hysteresisSupport: 1}, positiveHysteresis: 4,
+        thresholds: {upperNonCritical: 90}, idString: Card Temp}
+      reading: {source: "q:card1.temp0"}
+    - id: 0x0021
+      compact: {owner: 0x20, number: 0x40, type: 0x25, eventType: 0x6f, readingMask: 3, idString: Card}
+      reading: {source: "c:card1", states: {present: 1, absent: 2}}
+    - raw: 000351c0040102a5a5
+```
+
+A key has the name and the value that the IPMI specification gives its field, and one left out is 0, false or empty. A field
+that cannot hold its value, or that the specification reserves it in, is refused, as are a record id or a sensor that two
+records have, a raw record that is broken or a header alone, at which a client may take the records to end, and a reading that
+cannot work. So is a full record by its fields whose masks have a reading compared with a threshold that `thresholds` leaves out;
+one of 0 is stated as 0. The refusal names the record by its place in the set and the key, as `/ipmi/sdr/1/reading/source`. A part
+or a key of the machine that a reading names and the hardware can never have is refused by `roost check` for each machine that
+the tree models, and as a node starts; the refusal names the file of the level too.
+
+A source is what a [stated row](#controller-sets-controllerscontrollerlevelyaml) has, and the sensor reads the value that the
+machine has there, with its noise, a hold, a freeze and what the controller believes in it, as a Redfish place of that source
+does. IPMI only turns it into a raw value, the nearest that the record's factors have, and past their range the last. The two
+differ where Redfish shows something else than the source has now:
+
+- A place whose captured value is not the one that the machine starts with shows the captured one until the source moves.
+- A metric report entry shows the value of its last refresh.
+- A pin holds its place in Redfish alone.
+
+A signal carries no unit, so nothing checks that the record's `units` are those of the signal or of the Redfish place.
+
+The comparison status of a sensor with thresholds has hysteresis: a threshold that was reached stays so until the reading is
+back past it by more than the record's hysteresis, where `hysteresisSupport` is not 0. The controller keeps the status and
+judges it at each second of the machine, so it does not depend on who reads the sensor, or when. It starts afresh, from the
+present reading alone, with a reading that is valid again, once the controller has booted, and after a crash. A snapshot holds
+it, and a move to another level carries it to the sensor of the same owner, LUN and number there, where that has the same
+source, factors and thresholds.
+
+The status lists, by their ids, the records whose sensors read a `value`, those whose sensors have no reading, and those
+served as bytes alone. None of them follows the machine, whatever Redfish shows.
+
+<!-- keys platform.IPMIRecord -->
+
+One form of a record, and for all but a raw one its `id`.
+
+| Key | Holds |
+|---|---|
+| `id` | the record id, not 0 or `0xffff`, which ask for the first and the last record |
+| `full` | a full sensor record |
+| `compact` | a compact sensor record |
+| `eventOnly` | an event-only record |
+| `fruLocator` | a FRU device locator record |
+| `controllerLocator` | a management controller device locator record |
+| `raw` | a whole record with its header, in hexadecimal, at most 260 bytes; for a type that has no key here, or bytes that the fields do not give |
+| `reading` | what the sensors of a full or a compact record read, a raw one included, where the controller owns them: `owner` is `0x20` and `channel` 0. Left out, they never have a valid reading |
+
+<!-- keys platform.IPMIReading -->
+
+Either a `source` or a `value`.
+
+| Key | Holds |
+|---|---|
+| `source` | a signal, `q:<signal>`, for a full record whose factors can be inverted; a part's presence, `c:<part>`; or another key of the machine, such as `host.power`. A key of a computer that has no value yet, as `host.boot-enabled` before an override is set, gives no valid reading |
+| `states` | for a source that is not a signal: by each text of it, the states asserted, as bits from the least significant on, 15 at most. A part is `present` or `absent`, and a power region `off`, `powering-on`, `on` or `powering-off`. A text not named asserts none |
+| `value` | a raw value, or for a sensor without thresholds the states asserted, that never changes |
+
+<!-- keys records.Full -->
+
+| Key | Holds |
+|---|---|
+| `owner` | the slave address of the controller that owns the sensor, or an odd software id |
+| `channel`, `lun` | the channel and the logical unit of the owner |
+| `number` | the sensor's number, at most 254 |
+| `entity` | what the sensor watches |
+| `initialization`, `capabilities` | as below |
+| `type` | the sensor type |
+| `eventType` | the event or reading type; 1 is a sensor with thresholds |
+| `assertionMask`, `deassertionMask` | the events that can be generated. For a sensor with thresholds, bits 12 to 14 of the first are the lower and of the second the upper thresholds that a reading is compared with |
+| `readingMask` | the states that can be read, or the thresholds: those that can be read in bits 0 to 5, and those that can be set in bits 8 to 13 |
+| `units` | the unit of the reading |
+| `format` | the format of the raw value: 0 for unsigned, 1 for ones' complement, 2 for two's complement and 3 for no analog reading |
+| `linearization` | the function applied to the reading, 0 for none |
+| `m`, `b` | the factor and the offset, -512 to 511 |
+| `bExponent`, `resultExponent` | the powers of ten of `b` and of the result, -8 to 7 |
+| `tolerance`, `accuracy`, `accuracyExponent` | how exact the reading is |
+| `direction` | the sensor's direction: 0 for not specified, 1 for input, 2 for output |
+| `nominalSpecified`, `nominal` | whether there is a nominal reading, and its raw value |
+| `normalMaximumSpecified`, `normalMaximum` | the same of the normal maximum |
+| `normalMinimumSpecified`, `normalMinimum` | the same of the normal minimum |
+| `maximum`, `minimum` | the sensor's range, as raw values |
+| `thresholds` | the thresholds |
+| `positiveHysteresis`, `negativeHysteresis` | the hysteresis of the upper and of the lower thresholds, as raw values |
+| `oem` | a byte for the maker's use |
+| `idString` | the sensor's name, empty or of 2 to 16 characters |
+
+<!-- keys records.Compact -->
+
+The keys that a full record has too are the same.
+
+| Key | Holds |
+|---|---|
+| `owner`, `channel`, `lun`, `number`, `entity`, `initialization`, `capabilities` | as in a full record |
+| `type`, `eventType`, `assertionMask`, `deassertionMask`, `readingMask` | as in a full record |
+| `units`, `direction`, `positiveHysteresis`, `negativeHysteresis`, `oem`, `idString` | as in a full record |
+| `fruLUN` | the logical unit of the FRU device |
+| `shareCount` | how many sensors of consecutive numbers share the record |
+| `modifierType`, `modifierOffset` | what is added to the name of each, 0 for a number and 1 for letters, and what it starts from |
+| `entityIncrements` | true: the entity instance counts up with them |
+
+<!-- keys records.EventOnly -->
+
+| Key | Holds |
+|---|---|
+| `owner`, `channel`, `lun`, `number`, `entity`, `type`, `eventType`, `direction`, `oem`, `idString` | as in a full record |
+| `fruLUN`, `shareCount`, `modifierType`, `modifierOffset`, `entityIncrements` | as in a compact record |
+
+<!-- keys records.FRULocator -->
+
+| Key | Holds |
+|---|---|
+| `accessAddress` | the slave address of the controller that gives access to the device |
+| `logical` | true: the device is one of the controller's FRU devices |
+| `device` | its FRU device id where `logical`, and else its slave address |
+| `lun`, `bus`, `channel` | how it is reached |
+| `deviceType`, `deviceTypeModifier` | the kind of device |
+| `entity` | what it belongs to |
+| `oem`, `idString` | as in a full record |
+
+<!-- keys records.ControllerLocator -->
+
+| Key | Holds |
+|---|---|
+| `address`, `channel` | where the controller is |
+| `systemPowerNotification`, `devicePowerNotification` | true: it needs to be told of the ACPI power state of the system, or of the device |
+| `static` | true: it is expected to be there at all times |
+| `logsAgentErrors`, `logAccessErrors` | true: it logs the errors of the initialization agent, or of access to it |
+| `eventMessages` | how the initialization agent sets up its event messages: 0 enables them, 1 disables them and 2 leaves it alone |
+| `chassisDevice`, `bridge`, `eventGenerator`, `eventReceiver` | true: what it is |
+| `inventoryDevice`, `logDevice`, `repositoryDevice`, `sensorDevice` | true: it has FRU, event log, SDR repository or sensor commands |
+| `entity` | what it belongs to |
+| `oem`, `idString` | as in a full record |
+
+<!-- keys records.Entity -->
+
+| Key | Holds |
+|---|---|
+| `id` | the kind of entity |
+| `instance` | which of its kind it is, at most 127 |
+| `container` | true: a logical group |
+
+<!-- keys records.Initialization -->
+
+| Key | Holds |
+|---|---|
+| `settable` | true: software can set the sensor up |
+| `scanning`, `events`, `thresholds`, `hysteresis`, `sensorType` | true: the initialization agent sets it. `thresholds` is of a full record alone |
+| `eventsEnabled`, `scanningEnabled` | true: so it is before the agent runs |
+
+<!-- keys records.Capabilities -->
+
+| Key | Holds |
+|---|---|
+| `ignoreIfAbsent` | true: the sensor is to be ignored where its entity is absent |
+| `autoRearm` | true: its events rearm by themselves |
+| `hysteresisSupport`, `thresholdAccess` | 0 for none, 1 for one that can be read, 2 for one that can be read and set and 3 for one that is fixed. Get Sensor Hysteresis and Get Sensor Thresholds give one that cannot be read as 0 |
+| `eventControl` | how far its events can be turned off: 0 for each state, 1 for the sensor whole, 2 for the controller whole and 3 for not at all |
+
+<!-- keys records.Units -->
+
+| Key | Holds |
+|---|---|
+| `percentage` | true: the reading is a percentage |
+| `base`, `modifier` | the units |
+| `relation` | 0 for no modifier, 1 for base over modifier and 2 for base times modifier |
+| `rate` | the time that it is per, 0 for none |
+
+<!-- keys records.Thresholds -->
+
+Each is a raw value. What the record's masks do not name is neither given nor compared with.
+
+| Key | Holds |
+|---|---|
+| `lowerNonCritical`, `lowerCritical`, `lowerNonRecoverable` | the lower thresholds |
+| `upperNonCritical`, `upperCritical`, `upperNonRecoverable` | the upper thresholds |
 
 ## Machines: `machines/*.yaml`
 

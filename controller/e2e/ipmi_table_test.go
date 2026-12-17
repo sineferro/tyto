@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/ipmi/records"
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
@@ -732,6 +733,58 @@ func TestIPMISavedForm(t *testing.T) {
 			if _, err := controller.ReadDurable(jsonwalk.New([]byte(strings.Replace(text, good, bad, 1))), 0, 0, 0); err == nil {
 				t.Errorf("%s is read", bad)
 			}
+		}
+	}
+}
+
+// A state holds the sensors that are past a threshold and no other, and one that no controller could have saved is refused.
+func TestIPMISensorsSaved(t *testing.T) {
+	// Raw 88 is past the upper non-critical threshold only where the status was so before, and past no other.
+	full := &records.Full{Factors: records.Factors{M: 1}, PositiveHysteresis: 4,
+		Thresholds: records.Thresholds{LowerNonCritical: 1, UpperNonCritical: 90}}
+	full.EventType, full.Capabilities.HysteresisSupport = 1, 1
+	full.AssertionMask, full.DeassertionMask = 0x1000, 0x1000
+	first, second, plain := ipmi.SensorID{LUN: 1, Number: 7}, ipmi.SensorID{Number: 7}, ipmi.SensorID{Number: 8}
+	with := func(sensors ...controller.Sensor) *wrig {
+		ss := sessionsFrom([]byte("seed-ipmi"), configured, families[0].rules)
+		ss.IPMI, ss.Levels, ss.Channel, ss.Sensors = true, levelsA, channelA, sensors
+		return writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss))
+	}
+	w := with(controller.Sensor{IDs: []ipmi.SensorID{first}, Full: full, Raw: 88},
+		controller.Sensor{IDs: []ipmi.SensorID{second}, Full: full, Raw: 88},
+		controller.Sensor{IDs: []ipmi.SensorID{plain}, States: 8})
+	none, d := snapshotted(t, w.sim.Save())
+	if strings.Contains(none, "ipmiSensors") {
+		t.Errorf("with no sensor past a threshold the state is %s", none)
+	}
+	const one = `"ipmiSensors":[{"lun":1,"number":7,"status":8}]`
+	d.Sensors = []controller.SensorStatus{{ID: first, Status: 8}}
+	testkit.Must(t, w.sim.Restore(d))
+	text, again := snapshotted(t, w.sim.Save())
+	if !strings.Contains(text, one) || !slices.Equal(again.Sensors, d.Sensors) {
+		t.Errorf("the state is %s, read as %+v, want %s in it", text, again.Sensors, one)
+	}
+	reads := w.table().Readings()
+	if reads[first].States != 8 || reads[second].States != 0 {
+		t.Errorf("restored, the sensors read %+v, want the first alone past its threshold", reads)
+	}
+	for name, bad := range map[string][]controller.SensorStatus{
+		"a sensor there is not":         {{ID: ipmi.SensorID{Number: 9}, Status: 8}},
+		"one without thresholds":        {{ID: plain, Status: 8}},
+		"one past none":                 {{ID: first}},
+		"one past what is not compared": {{ID: first, Status: 0x18}},
+		"one twice":                     {{ID: first, Status: 8}, {ID: second, Status: 8}, {ID: first, Status: 8}},
+	} {
+		d.Sensors = bad
+		wantDurable(t, w.sim.Restore(d), "%s", name)
+	}
+	d.Sensors = []controller.SensorStatus{{ID: first, Status: 8}}
+	wantDurable(t, with().sim.Restore(d), "a sensor of a controller without any")
+	for _, bad := range []string{`"ipmiSensors":[{"lun":1,"number":7}]`, `"ipmiSensors":[{"lun":1,"number":263,"status":8}]`,
+		`"ipmiSensors":[{"lun":257,"number":7,"status":8}]`, `"ipmiSensors":[{"lun":1,"number":7,"status":264}]`,
+		`"ipmiSensors":[{"lun":1,"number":7,"status":8,"more":0}]`, `"ipmiSensors":null`} {
+		if _, err := controller.ReadDurable(jsonwalk.New([]byte(strings.Replace(text, one, bad, 1))), 0, 0, 0); err == nil {
+			t.Errorf("%s is read", bad)
 		}
 	}
 }

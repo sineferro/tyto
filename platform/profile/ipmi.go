@@ -46,6 +46,31 @@ type IPMI struct {
 	BootFlagsExpire Value[bool] `yaml:"bootFlagsExpire,omitempty" sourced:"boot flags expire"`
 	// UnservedBootOptions are the parameters of the system boot options, of those that tyto has, that are not supported.
 	UnservedBootOptions Value[[]BootOption] `yaml:"unservedBootOptions,omitempty" sourced:"boot options not served,optional"`
+	// InvalidSensor is the answer of a sensor whose reading the controller cannot obtain.
+	InvalidSensor Value[IPMIInvalidSensor] `yaml:"invalidSensor,omitempty" sourced:"invalid sensor"`
+}
+
+// IPMIInvalidSensor is the answer to Get Sensor Reading of a sensor without a reading, whole: either its completion code, or
+// the raw value it gives and whether it says that the reading is unavailable and that the sensor is scanned.
+type IPMIInvalidSensor struct {
+	Code        uint8 `yaml:"code,omitempty"`
+	Raw         uint8 `yaml:"raw,omitempty"`
+	Unavailable bool  `yaml:"unavailable,omitempty"`
+	Scanning    bool  `yaml:"scanning,omitempty"`
+}
+
+func (s IPMIInvalidSensor) String() string {
+	if s.Code != 0 {
+		return fmt.Sprintf("completion code 0x%02x", s.Code)
+	}
+	reading, scanned := "reading available", "not scanned"
+	if s.Unavailable {
+		reading = "reading unavailable"
+	}
+	if s.Scanning {
+		scanned = "scanned"
+	}
+	return fmt.Sprintf("raw 0x%02x, %s, %s", s.Raw, reading, scanned)
 }
 
 // BootOption is a parameter of the system boot options.
@@ -53,9 +78,11 @@ type BootOption uint8
 
 // IPMIDevice is what a controller says it is, whole: what is left out is zero, which says that it is not told.
 type IPMIDevice struct {
-	ID           uint8           `yaml:"id,omitempty"`
-	Revision     uint8           `yaml:"revision,omitempty"`
-	SDRs         bool            `yaml:"sdrs,omitempty"`
+	ID       uint8 `yaml:"id,omitempty"`
+	Revision uint8 `yaml:"revision,omitempty"`
+	// SDRs says that the device gives the records of its sensors itself, by commands that tyto does not serve: true is refused.
+	SDRs bool `yaml:"sdrs,omitempty"`
+	// Support is nil where the family leaves it out, and then what the controller's set has served.
 	Support      []DeviceSupport `yaml:"support,omitempty"`
 	Manufacturer uint32          `yaml:"manufacturer,omitempty"`
 	Product      uint16          `yaml:"product,omitempty"`
@@ -70,6 +97,13 @@ const ResetsController WarmReset = 1
 
 // DeviceSupport is a function that a device says it has, by its bit in what it reports.
 type DeviceSupport uint8
+
+// The functions that a controller has by what its set states.
+const (
+	SensorDevice  DeviceSupport = 0
+	SDRRepository DeviceSupport = 1
+	ChassisDevice DeviceSupport = 7
+)
 
 // IPMIAuthentication are the authentication capabilities a controller reports, whole: what is left out is reported as not
 // there. They change nothing of who may log in.
@@ -190,8 +224,8 @@ var (
 	loginStatusNames = map[LoginStatus]string{AnonymousLogin: "anonymous", NullNames: "null-names", OtherNames: "other-names",
 		UserLevelAuthOff: "user-level-auth-off", PerMessageAuthOff: "per-message-auth-off"}
 	warmResetNames     = map[WarmReset]string{ResetsController: "controller-reset"}
-	deviceSupportNames = map[DeviceSupport]string{0: "sensors", 1: "sdrs", 2: "sel", 3: "fru", 4: "ipmb-receiver",
-		5: "ipmb-generator", 6: "bridge", 7: "chassis"}
+	deviceSupportNames = map[DeviceSupport]string{SensorDevice: "sensors", SDRRepository: "sdrs", 2: "sel", 3: "fru",
+		4: "ipmb-receiver", 5: "ipmb-generator", 6: "bridge", ChassisDevice: "chassis"}
 )
 
 // UnmarshalText reads a WarmReset by its name in a family file.
@@ -204,14 +238,14 @@ func (w WarmReset) String() string { return warmResetNames[w] }
 
 func (d IPMIDevice) String() string {
 	support := "nothing"
-	if len(d.Support) > 0 {
+	switch {
+	case d.Support == nil:
+		support = "what is served"
+	case len(d.Support) > 0:
 		support = spaced(d.Support, deviceSupportNames)
 	}
 	out := fmt.Sprintf("id %d, revision %d, manufacturer %d, product %d, supports %s", d.ID, d.Revision, d.Manufacturer,
 		d.Product, support)
-	if d.SDRs {
-		out += ", holds SDRs"
-	}
 	if len(d.Auxiliary) > 0 {
 		out += fmt.Sprintf(", auxiliary % x", d.Auxiliary)
 	}
@@ -220,7 +254,7 @@ func (d IPMIDevice) String() string {
 
 // Device is d as IPMI tells of it.
 func (d IPMIDevice) Device() ipmi.Device {
-	out := ipmi.Device{ID: d.ID, Revision: d.Revision, SDRs: d.SDRs, Manufacturer: d.Manufacturer, Product: d.Product}
+	out := ipmi.Device{ID: d.ID, Revision: d.Revision, Manufacturer: d.Manufacturer, Product: d.Product}
 	for _, s := range d.Support {
 		out.Support |= 1 << s
 	}
@@ -362,6 +396,9 @@ func (i IPMI) check(at string) error {
 	if err := checkBootOptions(i.UnservedBootOptions, bad); err != nil {
 		return err
 	}
+	if s := i.InvalidSensor.V; s.Code != 0 && s != (IPMIInvalidSensor{Code: s.Code}) {
+		return bad("/invalidSensor/value", "a completion code beside a reading, which it stands in place of")
+	}
 	for role := range i.Roles {
 		if role == "" || len(role) > maxRole || strings.ContainsFunc(role, func(r rune) bool { return r < ' ' || r > '~' }) {
 			return bad("/roles", "a role whose name is not printable text of 1 to 64 bytes")
@@ -393,6 +430,8 @@ func checkDevice(d IPMIDevice, version string, bad func(place, says string) erro
 	switch n, again := twice(d.Support); {
 	case again:
 		return bad(fmt.Sprintf("/device/value/support/%d", n), "an item given twice")
+	case d.SDRs:
+		return bad("/device/value/sdrs", "device SDRs, which tyto does not serve")
 	case d.Revision > 0x0f:
 		return bad("/device/value/revision", "a device revision over 15")
 	case d.Manufacturer >= 1<<20:

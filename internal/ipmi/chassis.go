@@ -5,7 +5,6 @@ package ipmi
 // Device is what a managed system says it is, beside its firmware revision.
 type Device struct {
 	ID, Revision uint8 // the revision is of four bits
-	SDRs         bool  // it holds sensor data records
 	Support      uint8 // bits 0 to 7: sensors, SDRs, SEL, FRU, IPMB receiver and generator, bridge and chassis
 	Manufacturer uint32
 	Product      uint16

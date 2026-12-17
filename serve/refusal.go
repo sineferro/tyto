@@ -75,9 +75,9 @@ func (e *refusedStart) Error() string { return e.text }
 func (e *refusedStart) Unwrap() error { return e.ref }
 
 // describe is "<where> is refused: <words>", with ": <reason>" where the cause is one of reasons, a refusal of stated
-// rows, a firmware that IPMI's set does not name, bundles that differ, or an import's refusal, whose cause and place are fixed
-// words, and else the step of the model that refused it; where falls back to the refusal's own, and the words stand alone for
-// none.
+// rows, a firmware or a reading that IPMI's set cannot have, bundles that differ, or an import's refusal, whose cause
+// and place are fixed words, and else the step of the model that refused it; where falls back to the refusal's own, and
+// the words stand alone for none.
 func describe(ref *admission.Refusal, where string) string {
 	if ref.Where != "" {
 		where = ref.Where
@@ -94,6 +94,9 @@ func describe(ref *admission.Refusal, where string) string {
 	}
 	if f, ok := errors.AsType[*node.FirmwareError](ref); ok {
 		return text + ": " + f.Error()
+	}
+	if r, ok := errors.AsType[*node.ReadingError](ref); ok {
+		return text + ": " + r.Error()
 	}
 	if why := rowWords(ref); why != "" {
 		return text + ": " + why

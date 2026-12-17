@@ -23,17 +23,18 @@ import (
 //	 "lockdown": <bool>, "accounts": [<account>], "nextAccount": <int>, "moved": [<key>],
 //	 "logs": [{"name", "captured", "next", "entries": [{"id", "entry", "at"}]}], "served": <PEM>,
 //	 "ipmiUsers": {"users": [<account>], "next": <int>}, "ipmiChannel": {"mode", "limit"},
-//	 "ipmiBoot": {"aside": {"of", "enabled", "target", "mode", "next"}, "count": {"until", "off", "resets"}}}
+//	 "ipmiBoot": {"aside": {"of", "enabled", "target", "mode", "next"}, "count": {"until", "off", "resets"}},
+//	 "ipmiSensors": [{"lun", "number", "status"}]}
 //
-// with each account {"id", "userName", "roleId", "configured", "enabled", "digest", "failures", "failed",
-// "lockedUntil"}, its digest in hex, and from a controller that gives IPMI ids "ipmi": {"user", "hadKey", "size", "access",
-// "level"} too. It is read within bounds, each member there once and no other. "moved" is written only where a quantity moved,
-// "logs" only where the controller grows one, "served" only where it presents a certificate of its own, "ipmiUsers" only where
-// IPMI's users are a table of their own, at a level of the node that serves no IPMI too, "level" only for one of them that has
-// one and no role, "ipmiChannel", "size" and "access" only where they were set over IPMI, and "ipmiBoot" and each of its members
-// only where the controller holds a boot store beside the machine's, "of" the surface "ipmi" or "redfish", or has boot flags
-// that IPMI set, "until" where it counts down to their end. So the state of a controller that holds none of them reads as it
-// always has.
+// with each account {"id", "userName", "roleId", "configured", "enabled", "digest", "failures", "failed", "lockedUntil"}, its
+// digest in hex, and from a controller that gives IPMI ids "ipmi": {"user", "hadKey", "size", "access", "level"} too. It is
+// read within bounds, each member there once and no other. "moved" is written only where a quantity moved, "logs" only where
+// the controller grows one, "served" only where it presents a certificate of its own, "ipmiUsers" only where IPMI's users are
+// a table of their own, at a level of the node that serves no IPMI too, "level" only for one of them that has one and no
+// role, "ipmiChannel", "size" and "access" only where they were set over IPMI, "ipmiSensors" only where a sensor is past a
+// threshold, and "ipmiBoot" and each of its members only where the controller holds a boot store beside the machine's, "of"
+// the surface "ipmi" or "redfish", or has boot flags that IPMI set, "until" where it counts down to their end. So the state
+// of a controller that holds none of them reads as it always has.
 type durableForm struct {
 	Store       []keptForm    `json:"store"`
 	Reports     []heldForm    `json:"reports"`
@@ -46,6 +47,7 @@ type durableForm struct {
 	IPMIUsers   *usersForm    `json:"ipmiUsers,omitempty"`
 	IPMIChannel *channelForm  `json:"ipmiChannel,omitempty"`
 	IPMIBoot    *bootForm     `json:"ipmiBoot,omitempty"`
+	IPMISensors []sensorForm  `json:"ipmiSensors,omitempty"`
 }
 
 type usersForm struct {
@@ -78,6 +80,12 @@ const ofIPMI, ofRedfish = "ipmi", "redfish"
 type channelForm struct {
 	Mode  uint8 `json:"mode"`
 	Limit uint8 `json:"limit"`
+}
+
+type sensorForm struct {
+	LUN    uint8 `json:"lun"`
+	Number uint8 `json:"number"`
+	Status uint8 `json:"status"`
 }
 
 type logForm struct {
@@ -156,6 +164,9 @@ func (d Durable) Encode() ([]byte, error) {
 				f.IPMIBoot.Aside.Of = ofIPMI
 			}
 		}
+	}
+	for _, s := range d.Sensors {
+		f.IPMISensors = append(f.IPMISensors, sensorForm{s.ID.LUN, s.ID.Number, s.Status})
 	}
 	for _, k := range d.Store {
 		f.Store = append(f.Store, keptForm{Path: k.Path, Pointer: k.Pointer, Value: jsontext.Value(k.Value)})
@@ -271,6 +282,18 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 			})
 		},
 		"ipmiBoot": func() (err error) { d.Boot, err = readBoot(w); return err },
+		"ipmiSensors": func() error {
+			return w.Elements(platform.MaxSDRs, func() error {
+				var s SensorStatus
+				err := w.Object(map[string]func() error{
+					"lun":    func() (err error) { s.ID.LUN, err = octet(w); return err },
+					"number": func() (err error) { s.ID.Number, err = octet(w); return err },
+					"status": func() (err error) { s.Status, err = octet(w); return err },
+				})
+				d.Sensors = append(d.Sensors, s)
+				return err
+			})
+		},
 	})
 	return d, err
 }

@@ -45,13 +45,9 @@ func (c *call) deviceID(s *session, data []byte) (uint8, []byte) {
 	if code := c.ask(s, func(t Table) error { r = t.Revision(); return nil }); code != 0 {
 		return code, nil
 	}
-	const sdrs, version = 0x80, 0x02 // of IPMI, 2.0 in BCD with its digits swapped
+	const version = 0x02 // of IPMI, 2.0 in BCD with its digits swapped
 	d := &c.e.cfg.device
-	revision := d.Revision
-	if d.SDRs {
-		revision |= sdrs
-	}
-	out := []byte{d.ID, revision, r.Major, r.Minor, version, d.Support}
+	out := []byte{d.ID, d.Revision, r.Major, r.Minor, version, d.Support}
 	out = binary.LittleEndian.AppendUint32(out, d.Manufacturer)[:len(out)+3]
 	out = binary.LittleEndian.AppendUint16(out, d.Product)
 	if d.Auxiliary != nil {

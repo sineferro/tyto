@@ -148,6 +148,28 @@ func TestRaw(t *testing.T) {
 	}
 }
 
+// Readings in order are searched in halves, which is what the cost of so many sensors rests on.
+func TestInverseOrder(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		f    Factors
+		want int
+	}{
+		{"a rising line", Factors{M: 5, ResultExponent: -1}, 1},
+		{"a falling line", Factors{Format: twos, M: -5}, -1},
+		{"a logarithm, which the first has none of", Factors{Linearization: ln, M: 1}, 1},
+		{"a power that the last has none of", Factors{Linearization: exp10, M: 5}, 1},
+		{"a power that is nothing at first", Factors{Format: twos, Linearization: exp10, M: 5}, 1},
+		{"a power that is nothing at last", Factors{Format: twos, Linearization: exp10, M: -5}, -1},
+		{"a square, which falls and rises", Factors{Format: twos, Linearization: square, M: 1}, 0},
+		{"an inverse with its pole within", Factors{Format: twos, Linearization: inverse, M: 1}, 0},
+	} {
+		if v, err := c.f.Inverse(); err != nil || v.order != c.want {
+			t.Errorf("%s: %+v, %v, want the order %d", c.name, v, err, c.want)
+		}
+	}
+}
+
 // The bits of Compare.
 const (
 	lowerNonCritical = 1 << iota

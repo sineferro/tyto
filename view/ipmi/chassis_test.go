@@ -35,7 +35,7 @@ func (d *desk) Identify(on bool, lasts time.Duration) error {
 }
 
 // stocked is a device of which every field is.
-var stocked = ipmi.Device{ID: 0x21, Revision: 3, SDRs: true, Support: 0xbf, Manufacturer: 0x0a0b0c, Product: 0x1234,
+var stocked = ipmi.Device{ID: 0x21, Revision: 3, Support: 0xbf, Manufacturer: 0x0a0b0c, Product: 0x1234,
 	Auxiliary: &[4]byte{4, 3, 2, 1}}
 
 // chassisCases are requests of the device and chassis commands to a desk, with what is answered and what the desk is asked.
@@ -48,7 +48,7 @@ var chassisCases = []struct {
 	asked          string
 }{
 	{"the device", app, getDeviceID, nil, 0,
-		[]byte{0x21, 0x83, 0x16, 2, 2, 0xbf, 0x0c, 0x0b, 0x0a, 0x34, 0x12, 4, 3, 2, 1}, ""},
+		[]byte{0x21, 0x03, 0x16, 2, 2, 0xbf, 0x0c, 0x0b, 0x0a, 0x34, 0x12, 4, 3, 2, 1}, ""},
 	{"the device, long", app, getDeviceID, []byte{0}, 0xc7, nil, ""},
 	{"a cold reset", app, coldReset, nil, 0, nil, "reset"},
 	{"a cold reset, long", app, coldReset, []byte{0}, 0xc7, nil, ""},

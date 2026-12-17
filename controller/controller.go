@@ -179,6 +179,8 @@ type Sessions struct {
 	Channel ipmi.ChannelAccess
 	// Chassis is what IPMI's device and chassis commands are of, zero where the controller serves no IPMI at this level.
 	Chassis Chassis
+	// Sensors are the sensors of IPMI that have a reading, each of an id of its own.
+	Sensors []Sensor
 }
 
 // LogEntry is one request as the controller took it, in arrival order. It never holds a credential.
@@ -217,6 +219,7 @@ type Sim struct {
 	pinWrites bool // a PATCH is pinned, not refused
 	ipmiLog   ipmiLog
 	channel   *channel // nil where Sessions.IPMI is not set
+	sensors   *sensors // nil for none
 	writer    turn     // held by the one write under way
 
 	w         *Writes
@@ -385,6 +388,9 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 			return nil, err
 		}
 		if err := s.newBootOptions(); err != nil {
+			return nil, err
+		}
+		if s.sensors, err = newSensors(m, set.sessions.Sensors); err != nil {
 			return nil, err
 		}
 	}

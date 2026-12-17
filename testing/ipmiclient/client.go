@@ -52,6 +52,8 @@ type Client struct {
 	// Fence has each call send a ping after its datagrams, whose pong ends the wait: what was not answered by then will not
 	// be. It needs a server that answers in the order of arrival. Where no pong comes, Wait still ends the call.
 	Fence bool
+	// LUN is the logical unit that commands are for.
+	LUN uint8
 	// Outgoing, when set, gives what is sent in place of a datagram: nothing, the datagram changed, or several. It sees
 	// each datagram that a call makes but the fence, and none that Send is given.
 	Outgoing func(datagram []byte) [][]byte
@@ -310,8 +312,8 @@ const (
 // nil where the datagram is not one of seal's kind.
 func (c *Client) command(ctx context.Context, netFn, command uint8, data []byte, seal func([]byte) ([]byte, error),
 	open func(ipmi.Datagram) ([]byte, error)) (ipmi.Message, error) {
-	m := ipmi.Message{To: systemAddress, From: consoleAddress, NetFn: netFn, Sequence: c.tag() & 0x3f, Command: command,
-		Data: data}
+	m := ipmi.Message{To: systemAddress, ToLUN: c.LUN, From: consoleAddress, NetFn: netFn, Sequence: c.tag() & 0x3f,
+		Command: command, Data: data}
 	request, err := m.MarshalBinary()
 	if err != nil {
 		return ipmi.Message{}, err

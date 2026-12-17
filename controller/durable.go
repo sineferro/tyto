@@ -46,6 +46,8 @@ type Durable struct {
 	Channel *ipmi.ChannelAccess
 	// Boot is what the controller alone holds of the boot override, nil for nothing.
 	Boot *BootKept
+	// Sensors are the sensors of IPMI that are past a threshold. A crash loses them.
+	Sensors []SensorStatus
 }
 
 // IPMIUsers are the users of IPMI as Accounts and NextAccount are the accounts.
@@ -100,6 +102,7 @@ func (s *Sim) Save() Durable {
 	d.Moved = s.apart.held()
 	d.Logs = s.book.kept()
 	d.Channel = s.channel.held()
+	d.Sensors = s.sensors.held()
 	// The accounts are read first: a request holds the table while it lists an unmodelled write, which takes wmu.
 	if s.t != nil {
 		d.Accounts, d.NextAccount = s.t.saved()
@@ -134,10 +137,12 @@ func (s *Sim) Restore(d Durable) error {
 }
 
 // Fit is d, saved by a controller of another level, with only what this controller can take of its moves, of which one of a
-// quantity it holds no place apart for has no captured literal to leave, and of its boot options.
+// quantity it holds no place apart for has no captured literal to leave, and of its boot options. What its sensors hold is for
+// Continue to take on, which knows what they read.
 func (s *Sim) Fit(d Durable) Durable {
 	d.Moved = s.apart.fit(d.Moved)
 	d.Boot = s.fit(d.Boot)
+	d.Sensors = nil
 	return d
 }
 
@@ -157,6 +162,7 @@ type Prepared struct {
 	channel  *ipmi.ChannelAccess
 	boot     *BootKept
 	left     time.Duration // of the countdown of boot
+	sensors  []SensorStatus
 }
 
 // Prepare checks d as Restore does, changing nothing: a restored controller is ready, so a state refused here
@@ -206,6 +212,9 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	if err := s.channel.check(d.Channel); err != nil {
 		return Prepared{}, err
 	}
+	if err := s.sensors.check(d.Sensors); err != nil {
+		return Prepared{}, err
+	}
 	saved := d.Saved
 	if saved.IsZero() {
 		saved = s.clk.Now()
@@ -219,7 +228,7 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	}
 	return Prepared{reports: slices.Clone(d.Reports), store: store, accounts: accounts, next: next, users: users,
 		nextUser: nextUser, lockdown: d.Lockdown, moved: slices.Clone(d.Moved), logs: slices.Clone(d.Logs), served: served,
-		channel: d.Channel, boot: d.Boot, left: left}, nil
+		channel: d.Channel, boot: d.Boot, left: left, sensors: d.Sensors}, nil
 }
 
 // Commit makes p the controller's durable state. It cannot fail: what Prepare read is fixed once the controller is
@@ -232,6 +241,7 @@ func (s *Sim) Commit(p Prepared) {
 	s.apart.commit(p.moved)
 	s.book.commit(p.logs)
 	s.channel.restore(p.channel)
+	s.sensors.set(p.sensors, time.Time{})
 	if p.accounts != nil {
 		s.t.restore(p.accounts, p.next)
 	}

@@ -31,6 +31,8 @@ type IPMI struct {
 	Identify *IPMIIdentify `yaml:"identify,omitempty"`
 	// Control is the act of each control of Chassis Control.
 	Control IPMIControl `yaml:"control,omitempty"`
+	// SDR is the sensor data record repository, in order.
+	SDR []IPMIRecord `yaml:"sdr,omitempty"`
 	// Boot says whose the boot flags are; left out, they are the override that Redfish shows.
 	Boot *IPMIBoot `yaml:"boot,omitempty"`
 }
@@ -181,7 +183,8 @@ func (i *IPMI) check() error {
 			return fmt.Errorf("/ipmi/control/%s: no act that a reset does", r.Name)
 		}
 	}
-	return nil
+	_, err := i.Records()
+	return err
 }
 
 var errNoPlace = errors.New("no place, which is a path and the pointer of a member")

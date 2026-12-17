@@ -664,6 +664,33 @@ takes starts empty, as `Disabled`, and only the controller holds it: it goes on 
 factory default empties it, and so does a move to a bundle whose set does not split the stores alike. `BootOrder` stays one
 for both. Over IPMI the countdown is of the flags that IPMI has. A write of the store that no boot takes never reaches the
 machine, so an armed `boot-override` of a desync neither loses it nor is used up by it.
+### Read the sensors over IPMI
+
+| Command | Level | What it does |
+|---|---|---|
+| Get SDR Repository Info | user | the number of the records. Nothing can add to them, so there is no free space, and no time of a change is told |
+| Reserve SDR Repository | user | a reservation, which ends the one before it, whoever has that |
+| Get SDR | user | a record or a part of it, and the id of the next. A part that does not start at the first byte needs the reservation that holds, C5h else; more than a message has room for is refused with CAh |
+| Get Sensor Reading | user | the raw value, and the thresholds it is past or the states asserted |
+| Get Sensor Thresholds, Get Sensor Hysteresis, Get Sensor Reading Factors | user | what the sensor's record says of them |
+
+The records are those of the set's [`ipmi.sdr`](../reference/roost.md#sensor-data-records), and a set without any serves an
+empty repository. Nothing over IPMI changes a record or a sensor.
+
+A sensor reads what a Redfish sensor of the same source reads at that instant, so every act on the machine shows in both. Put one
+past a threshold with `machine/hold`, and end that with `machine/release`:
+
+```
+curl -s -H "$AUTH" -d '{"signal": "card1.temp0", "value": "45"}' $O/machine/hold
+```
+
+The controller judges the thresholds at each second of the node's clock, and at each act, whether or not a client asks. A
+threshold that was reached stays so until the reading is back past it by more than its hysteresis. What crossed a threshold
+between two of these and came back is not seen, as it is in no Redfish reading either. A sensor of a part that is absent or
+has no power has no valid reading, and answers in the family's form.
+
+A restart of the controller, a crash and a restore end every reservation. The first two have the thresholds judged afresh; a
+snapshot holds which of them were reached, and a restore puts that back.
 
 ### Controller load
 

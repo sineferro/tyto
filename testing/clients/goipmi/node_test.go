@@ -37,11 +37,47 @@ func TestNode(t *testing.T) {
 		s.OperatingPrivilegeLevel != types.PrivilegeLevelAdministrator {
 		t.Errorf("Get Session Info: %+v, %v", s, err)
 	}
+	walkSensors(t, c)
 	walkChassis(t, c)
 	walkTable(t, c)
 	// Which ends the session, so that nothing is left to close.
 	if err := c.ColdReset(t.Context()); err != nil {
 		t.Errorf("Cold Reset: %v", err)
+	}
+}
+
+// walkSensors finds the records that the node is served with, and reads their sensors, with the client's own commands.
+func walkSensors(t *testing.T, c *client.Client) {
+	t.Helper()
+	ctx := t.Context()
+	if i, err := c.GetSDRRepoInfo(ctx); err != nil || i.RecordCount != 5 || !i.SDROperationSupport.SupportReserveSDRRepo {
+		t.Errorf("Get SDR Repository Info: %+v, %v", i, err)
+	}
+	list, err := c.GetSDRs(ctx)
+	if err != nil || len(list) != 5 {
+		t.Fatalf("the records are %v, %v, want 5", list, err)
+	}
+	if full, compact := list[0].Full, list[1].Compact; full == nil || string(full.IDStringBytes) != "Board Temp" ||
+		compact == nil || string(compact.IDStringBytes) != "Host Power" {
+		t.Errorf("the sensors' records are %+v and %+v", full, compact)
+	}
+	if fru, controller := list[3].FRUDeviceLocator, list[4].MgmtControllerDeviceLocator; fru == nil ||
+		string(fru.DeviceIDBytes) != "Board" || controller == nil || string(controller.DeviceIDBytes) != "Controller" {
+		t.Errorf("the locators' records are %+v and %+v", fru, controller)
+	}
+	sensors, err := c.GetSensors(ctx)
+	if err != nil || len(sensors) != 3 {
+		t.Fatalf("the sensors are %v, %v, want 3", sensors, err)
+	}
+	if s := sensors[0]; s.Value != 50 || s.Threshold.UNC != 45 || s.Threshold.UCR != 55 || s.Threshold.PositiveHysteresisRaw != 4 ||
+		s.Threshold.ThresholdStatus != types.SensorThresholdStatus_UNC || !s.ReadingAvailable {
+		t.Errorf("the temperature is %+v", s)
+	}
+	if s := sensors[1]; !s.Discrete.ActiveStates.State_0 || s.Discrete.ActiveStates.State_6 || !s.ReadingAvailable {
+		t.Errorf("the host's power is %+v", s)
+	}
+	if sensors[2].ReadingAvailable {
+		t.Errorf("the sensor of no reading is %+v", sensors[2])
 	}
 }
 

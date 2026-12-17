@@ -177,6 +177,7 @@ func newCore(cfg Config) (*Core, error) {
 		}
 		if k.Class() == QuantityKey {
 			quantities++
+			m.pl.held[k] = struct{}{}
 		}
 	}
 	if quantities > maxQuantities || len(vals)+len(m.hw.Computers) > maxEntries || !m.check(vals, nil) ||

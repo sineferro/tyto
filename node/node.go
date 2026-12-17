@@ -410,6 +410,9 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 	for _, r := range answered {
 		scope.Relays = append(scope.Relays, r.ID)
 	}
+	if set := mo.ipmi(); set != nil {
+		p.IPMI.Device.V = claimed(p.IPMI.Device.V, set)
+	}
 	rows := p.Sourced(scope)
 	if _, ok := own.Example(profile.Page); ok || !paged(p.Errors) {
 		rows = slices.DeleteFunc(rows, func(s profile.Sourced) bool { return s.Name == "not-found page" })
@@ -427,10 +430,18 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		}
 	}
 	sourced = append(sourced, rows...)
+	sdr, err := mo.ipmiRecords()
+	if err != nil {
+		return nil, https.Limits{}, v, err
+	}
 	if i := mo.ipmi(); i != nil {
-		sourced = append(sourced, slices.Concat(channelRows(i.Channel), chassisRows(i, &mo.pl.Hardware))...)
+		sourced = append(sourced, slices.Concat(channelRows(i.Channel), chassisRows(i, &mo.pl.Hardware), sensorRows(sdr))...)
 	}
 	chassis, err := mo.ipmiChassis(p.IPMI)
+	if err != nil {
+		return nil, https.Limits{}, v, err
+	}
+	sensors, err := mo.ipmiSensors(sdr)
 	if err != nil {
 		return nil, https.Limits{}, v, err
 	}
@@ -440,7 +451,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		controller.WithSessions(controller.Sessions{Seed: cfg.Seed, Accounts: cfg.Accounts, Profile: p.Sessions,
 			UnauthorizedPath: unauthorised, IPMI: mo != nil && mo.pl.ServesIPMI(string(answerer.BMC)), LAN: mo.lanSwitch(),
 			SplitUsers: res.SplitUsers(), Levels: ipmiLevels(p.IPMI), Channel: mo.ipmiChannel(p.IPMI),
-			Chassis: chassis}),
+			Chassis: chassis, Sensors: sensors}),
 		pinned}
 	l := &life{relays: map[answerer.ID]*relay{}, pending: map[answerer.ID]bool{}, recovering: make(chan struct{}, 1)}
 	held := map[answerer.ID][]string{}
@@ -531,7 +542,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		// The service holds the sessions in memory, so they go with a process that does not exit cleanly.
 		l.surface.OnLoss(func(lost int) { l.ctl.EndSessions(lost) })
 	}
-	if l.ipmi, err = n.ipmiOf(l, mo, p.IPMI, cfg.Seed, clk); err != nil {
+	if l.ipmi, err = n.ipmiOf(l, mo, p.IPMI, sdr, cfg.Seed, clk); err != nil {
 		return nil, https.Limits{}, v, err
 	}
 	if len(l.surfaces()) > 0 {
@@ -545,6 +556,9 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 	}
 	for _, r := range l.relays {
 		r.bmc = l.ctl
+	}
+	if h := l.ctl.SensorHook(); h != nil {
+		mo.m.Hook(sensorHook, h)
 	}
 	return l, lim, v, nil
 }
@@ -961,6 +975,7 @@ func (n *Node) leave(id string, sim *controller.Sim, durable bool) (h handed, ok
 	if durable {
 		crashPoint(n.index, "keeping")
 		h.kept = sim.Save()
+		h.kept.Sensors = nil // only memory holds them, which goes with the crash
 	}
 	crashPoint(n.index, "handing")
 	h.unmodelled, h.unlisted, h.dropped = sim.Unmodelled(), sim.Unlisted(), sim.Dropped()+len(sim.Log())

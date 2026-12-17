@@ -42,6 +42,7 @@ type desk struct {
 	chassis  ipmi.ChassisState
 	boot     ipmi.BootOptions
 	booted   *ipmi.BootChange // the last that it was asked for
+	readings ipmi.SensorReadings
 }
 
 func (d *desk) ask(format string, args ...any) error {

@@ -124,6 +124,7 @@ var renderers = map[reflect.Type]func(any) string{
 	reflect.TypeFor[uint8]():              func(v any) string { return fmt.Sprintf("0x%02x", v) },
 	reflect.TypeFor[Level]():              func(v any) string { return v.(Level).String() },
 	reflect.TypeFor[IPMIUsers]():          func(v any) string { return v.(IPMIUsers).String() },
+	reflect.TypeFor[IPMIInvalidSensor]():  func(v any) string { return v.(IPMIInvalidSensor).String() },
 	reflect.TypeFor[IPMIDevice]():         func(v any) string { return v.(IPMIDevice).String() },
 	reflect.TypeFor[WarmReset]():          func(v any) string { return v.(WarmReset).String() },
 	reflect.TypeFor[IPMIAuthentication](): func(v any) string { return v.(IPMIAuthentication).String() },

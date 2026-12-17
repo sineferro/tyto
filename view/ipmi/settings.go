@@ -35,6 +35,8 @@ type settings struct {
 	ended       func() uint64
 	table       func(may func() error) Table // nil for none
 	device      ipmi.Device
+	repository  repository
+	invalid     InvalidSensor
 }
 
 // offered is a suite and the highest level it may be used at, which is the top level where it has no limit.
@@ -61,6 +63,8 @@ func newSettings(cfg Config) (settings, error) {
 		ended:       cfg.Ended,
 		table:       cfg.Table,
 		device:      cfg.Device,
+		repository:  newRepository(cfg.Records),
+		invalid:     InvalidSensor{Unavailable: true, Scanning: true},
 		status: Statuses{
 			NoSuite:     cmp.Or(cfg.Statuses.NoSuite, ipmi.StatusNoSuiteMatch),
 			NoResources: cmp.Or(cfg.Statuses.NoResources, ipmi.StatusNoResources),
@@ -82,6 +86,9 @@ func newSettings(cfg Config) (settings, error) {
 			Absent:       cmp.Or(cfg.Codes.Absent, 0xcb),
 			SamePassword: cfg.Codes.SamePassword,
 		},
+	}
+	if cfg.InvalidSensor != nil {
+		s.invalid = *cfg.InvalidSensor
 	}
 	switch {
 	case s.channel > ipmi.MaxChannel:
@@ -137,7 +144,8 @@ func (s *settings) offer(suites []Suite) error {
 func (s *settings) addCommands(cfg Config) error {
 	s.commands = maps.Clone(ownCommands)
 	if cfg.Table != nil {
-		for _, served := range []map[Command]entry{tableCommands, deviceCommands, chassisCommands, bootCommands} {
+		for _, served := range []map[Command]entry{tableCommands, deviceCommands, chassisCommands, bootCommands,
+			sensorCommands} {
 			maps.Copy(s.commands, served)
 		}
 		if !cfg.WarmReset {

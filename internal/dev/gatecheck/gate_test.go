@@ -305,9 +305,10 @@ func TestParseGates(t *testing.T) {
 			!slices.Equal(s.IDs, []string{"T-IPMI-001", "T-IPMI-002", "T-IPMI-003", "T-IPMI-004", "T-IPMI-005",
 				"T-IPMI-006", "T-IPMI-008", "T-IPMI-010", "T-IPMI-011", "T-IPMI-012", "T-IPMI-013", "T-IPMI-014",
 				"T-IPMI-015", "T-IPMI-020", "T-IPMI-021", "T-IPMI-022", "T-IPMI-023", "T-IPMI-024", "T-IPMI-025",
-				"T-IPMI-026", "T-IPMI-027", "T-IPMI-080", "T-IPMI-081", "T-IPMI-082"}) {
-			t.Errorf("suites %v, want IPMI alone, of 001..006, 008, 010..015, 020..027 and 080..082 in ./view/ipmi "+
-				"and ./node", got)
+				"T-IPMI-026", "T-IPMI-027", "T-IPMI-030", "T-IPMI-031", "T-IPMI-032", "T-IPMI-033",
+				"T-IPMI-034", "T-IPMI-080", "T-IPMI-081", "T-IPMI-082"}) {
+			t.Errorf("suites %v, want IPMI alone, of 001..006, 008, 010..015, 020..027, 030..034 and 080..082 in "+
+				"./view/ipmi and ./node", got)
 		}
 	})
 	t.Run("invalid files are refused", func(t *testing.T) {

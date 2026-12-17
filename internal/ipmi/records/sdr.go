@@ -6,7 +6,7 @@
 // thresholds.
 //
 // A field has the name, the code and the raw value that the specification gives it. Text is 8-bit ASCII and Latin-1 alone,
-// held as UTF-8.
+// held as UTF-8. The yaml keys are how a roost states a record.
 //
 // Encode and EncodeFRU refuse a value that its field cannot hold, or that the specification reserves, with ipmi.ErrValue
 // and the field's name. They change nothing to make it fit, except that a date loses what is less than a minute: a text
@@ -17,7 +17,57 @@ package records
 
 import (
 	"bytes"
+
+	"github.com/sineferro/tyto/internal/ipmi"
 )
+
+// Stored is a record as a repository holds it.
+type Stored struct {
+	ID     uint16
+	Bytes  []byte
+	Record Record // nil for one that is served as bytes alone
+}
+
+// SensorOf is what a full or a compact record says of its sensors, nil for another.
+func SensorOf(r Record) *Sensor {
+	switch r := r.(type) {
+	case *Full:
+		return &r.Sensor
+	case *Compact:
+		return &r.Sensor
+	}
+	return nil
+}
+
+// Keys are the sensors that a record is about: more than one where they share it, and none of a locator.
+func Keys(r Record) []Key {
+	var first Key
+	count := uint8(1)
+	switch r := r.(type) {
+	case *Full:
+		first = r.Key
+	case *Compact:
+		first, count = r.Key, max(1, r.Count)
+	case *EventOnly:
+		first, count = r.Key, max(1, r.Count)
+	default:
+		return nil
+	}
+	out := make([]Key, count)
+	for n := range out {
+		out[n] = first
+		out[n].Number += uint8(n & 0xff)
+	}
+	return out
+}
+
+// controllerAddress is the slave address of the management controller.
+const controllerAddress = 0x20
+
+// ID is the sensor as the management controller is asked of it, and false for one of another owner.
+func (k Key) ID() (ipmi.SensorID, bool) {
+	return ipmi.SensorID{LUN: k.LUN, Number: k.Number}, k.Owner == controllerAddress && k.Channel == 0
+}
 
 // Record is a sensor data record: a *Full, *Compact, *EventOnly, *FRULocator or *ControllerLocator.
 type Record interface {
@@ -27,134 +77,163 @@ type Record interface {
 
 // Entity is what a sensor watches or a device belongs to.
 type Entity struct {
-	ID        uint8
-	Instance  uint8 // of seven bits; from 60h on it counts within the controller, not the system
-	Container bool  // the entity is a logical group of its kind
+	ID        uint8 `yaml:"id,omitempty"`
+	Instance  uint8 `yaml:"instance,omitempty"`  // of seven bits; from 60h on it counts within the controller, not the system
+	Container bool  `yaml:"container,omitempty"` // the entity is a logical group of its kind
 }
 
 // Key says which sensor a record is about.
 type Key struct {
-	Owner   uint8 // an even slave address, or an odd system software id
-	Channel uint8
-	LUN     uint8
-	Number  uint8
+	Owner   uint8 `yaml:"owner,omitempty"` // an even slave address, or an odd system software id
+	Channel uint8 `yaml:"channel,omitempty"`
+	LUN     uint8 `yaml:"lun,omitempty"`
+	Number  uint8 `yaml:"number,omitempty"`
 }
 
 // Initialization is what the initialization agent sets in a sensor, and the state it is in before.
 type Initialization struct {
-	Settable                       bool
-	Scanning, Events               bool
-	Thresholds                     bool // not in a compact record
-	Hysteresis, SensorType         bool
-	EventsEnabled, ScanningEnabled bool
+	Settable        bool `yaml:"settable,omitempty"`
+	Scanning        bool `yaml:"scanning,omitempty"`
+	Events          bool `yaml:"events,omitempty"`
+	Thresholds      bool `yaml:"thresholds,omitempty"` // not in a compact record
+	Hysteresis      bool `yaml:"hysteresis,omitempty"`
+	SensorType      bool `yaml:"sensorType,omitempty"`
+	EventsEnabled   bool `yaml:"eventsEnabled,omitempty"`
+	ScanningEnabled bool `yaml:"scanningEnabled,omitempty"`
 }
 
 // Capabilities is what a sensor can do.
 type Capabilities struct {
-	IgnoreIfAbsent    bool
-	AutoRearm         bool
-	HysteresisSupport uint8 // 0 for none, or not specified
-	ThresholdAccess   uint8 // in a compact record not 2, which is thresholds that can be set
-	EventControl      uint8
+	IgnoreIfAbsent    bool  `yaml:"ignoreIfAbsent,omitempty"`
+	AutoRearm         bool  `yaml:"autoRearm,omitempty"`
+	HysteresisSupport uint8 `yaml:"hysteresisSupport,omitempty"` // 0 for none, or not specified
+	ThresholdAccess   uint8 `yaml:"thresholdAccess,omitempty"`   // in a compact record not 2, which is thresholds that can be set
+	EventControl      uint8 `yaml:"eventControl,omitempty"`
 }
 
 // Units is what a reading counts.
 type Units struct {
-	Percentage     bool
-	Rate           uint8
-	Relation       uint8 // how Modifier applies to Base
-	Base, Modifier uint8
+	Percentage bool  `yaml:"percentage,omitempty"`
+	Rate       uint8 `yaml:"rate,omitempty"`
+	Relation   uint8 `yaml:"relation,omitempty"` // how Modifier applies to Base
+	Base       uint8 `yaml:"base,omitempty"`
+	Modifier   uint8 `yaml:"modifier,omitempty"`
 }
 
 // Sensor is what a full and a compact record both say of a sensor.
 type Sensor struct {
-	Key
-	Entity          Entity
-	Initialization  Initialization
-	Capabilities    Capabilities
-	Type, EventType uint8
+	Key            `yaml:",inline"`
+	Entity         Entity         `yaml:"entity,omitempty"`
+	Initialization Initialization `yaml:"initialization,omitempty"`
+	Capabilities   Capabilities   `yaml:"capabilities,omitempty"`
+	Type           uint8          `yaml:"type,omitempty"`
+	EventType      uint8          `yaml:"eventType,omitempty"`
 	// Of a sensor with thresholds, the top bits of the first two masks are the lower and the upper thresholds that a
 	// reading is compared with, and the third holds the thresholds that can be set above those that can be read.
-	AssertionMask, DeassertionMask, ReadingMask uint16
-	Units                                       Units
-	Direction                                   uint8
-	PositiveHysteresis, NegativeHysteresis      uint8
-	OEM                                         uint8
-	IDString                                    string // empty, or of 2 to 16 characters
+	AssertionMask      uint16 `yaml:"assertionMask,omitempty"`
+	DeassertionMask    uint16 `yaml:"deassertionMask,omitempty"`
+	ReadingMask        uint16 `yaml:"readingMask,omitempty"`
+	Units              Units  `yaml:"units,omitempty"`
+	Direction          uint8  `yaml:"direction,omitempty"`
+	PositiveHysteresis uint8  `yaml:"positiveHysteresis,omitempty"`
+	NegativeHysteresis uint8  `yaml:"negativeHysteresis,omitempty"`
+	OEM                uint8  `yaml:"oem,omitempty"`
+	IDString           string `yaml:"idString,omitempty"` // empty, or of 2 to 16 characters
 }
 
 // Thresholds are raw values.
 type Thresholds struct {
-	LowerNonCritical, LowerCritical, LowerNonRecoverable uint8
-	UpperNonCritical, UpperCritical, UpperNonRecoverable uint8
+	LowerNonCritical    uint8 `yaml:"lowerNonCritical,omitempty"`
+	LowerCritical       uint8 `yaml:"lowerCritical,omitempty"`
+	LowerNonRecoverable uint8 `yaml:"lowerNonRecoverable,omitempty"`
+	UpperNonCritical    uint8 `yaml:"upperNonCritical,omitempty"`
+	UpperCritical       uint8 `yaml:"upperCritical,omitempty"`
+	UpperNonRecoverable uint8 `yaml:"upperNonRecoverable,omitempty"`
 }
 
 // Full is the full sensor record, type 01h.
 type Full struct {
-	Sensor
-	Factors
-	NominalSpecified, NormalMaximumSpecified, NormalMinimumSpecified bool
-	Nominal, NormalMaximum, NormalMinimum                            uint8
-	Maximum, Minimum                                                 uint8
-	Thresholds                                                       Thresholds
+	Sensor                 `yaml:",inline"`
+	Factors                `yaml:",inline"`
+	NominalSpecified       bool       `yaml:"nominalSpecified,omitempty"`
+	NormalMaximumSpecified bool       `yaml:"normalMaximumSpecified,omitempty"`
+	NormalMinimumSpecified bool       `yaml:"normalMinimumSpecified,omitempty"`
+	Nominal                uint8      `yaml:"nominal,omitempty"`
+	NormalMaximum          uint8      `yaml:"normalMaximum,omitempty"`
+	NormalMinimum          uint8      `yaml:"normalMinimum,omitempty"`
+	Maximum                uint8      `yaml:"maximum,omitempty"`
+	Minimum                uint8      `yaml:"minimum,omitempty"`
+	Thresholds             Thresholds `yaml:"thresholds,omitempty"`
 }
 
 // Sharing is how sensors of consecutive numbers share one record.
 type Sharing struct {
-	ModifierType     uint8 // what is appended to the id string: 0 for a number, 1 for letters
-	Count            uint8
-	EntityIncrements bool
-	ModifierOffset   uint8
+	ModifierType     uint8 `yaml:"modifierType,omitempty"` // what is appended to the id string: 0 for a number, 1 for letters
+	Count            uint8 `yaml:"shareCount,omitempty"`
+	EntityIncrements bool  `yaml:"entityIncrements,omitempty"`
+	ModifierOffset   uint8 `yaml:"modifierOffset,omitempty"`
 }
 
 // Compact is the compact sensor record, type 02h.
 type Compact struct {
-	Sensor
-	FRULUN uint8
-	Sharing
+	Sensor  `yaml:",inline"`
+	FRULUN  uint8 `yaml:"fruLUN,omitempty"`
+	Sharing `yaml:",inline"`
 }
 
 // EventOnly is the event-only record, type 03h.
 type EventOnly struct {
-	Key
-	FRULUN          uint8
-	Entity          Entity
-	Type, EventType uint8
-	Direction       uint8
-	Sharing
-	OEM      uint8
-	IDString string
+	Key       `yaml:",inline"`
+	FRULUN    uint8  `yaml:"fruLUN,omitempty"`
+	Entity    Entity `yaml:"entity,omitempty"`
+	Type      uint8  `yaml:"type,omitempty"`
+	EventType uint8  `yaml:"eventType,omitempty"`
+	Direction uint8  `yaml:"direction,omitempty"`
+	Sharing   `yaml:",inline"`
+	OEM       uint8  `yaml:"oem,omitempty"`
+	IDString  string `yaml:"idString,omitempty"`
 }
 
 // FRULocator is the FRU device locator record, type 11h.
 type FRULocator struct {
-	AccessAddress uint8
-	Device        uint8 // a FRU device id where Logical, else the slave address of the device
-	Logical       bool
-	LUN, Bus      uint8
-	Channel       uint8
+	AccessAddress uint8 `yaml:"accessAddress,omitempty"`
+	Device        uint8 `yaml:"device,omitempty"` // a FRU device id where Logical, else the slave address of the device
+	Logical       bool  `yaml:"logical,omitempty"`
+	LUN           uint8 `yaml:"lun,omitempty"`
+	Bus           uint8 `yaml:"bus,omitempty"`
+	Channel       uint8 `yaml:"channel,omitempty"`
 
-	DeviceType, DeviceTypeModifier uint8
-	Entity                         Entity
-	OEM                            uint8
-	IDString                       string
+	DeviceType         uint8  `yaml:"deviceType,omitempty"`
+	DeviceTypeModifier uint8  `yaml:"deviceTypeModifier,omitempty"`
+	Entity             Entity `yaml:"entity,omitempty"`
+	OEM                uint8  `yaml:"oem,omitempty"`
+	IDString           string `yaml:"idString,omitempty"`
 }
 
 // ControllerLocator is the management controller device locator record, type 12h.
 type ControllerLocator struct {
-	Address, Channel uint8
+	Address uint8 `yaml:"address,omitempty"`
+	Channel uint8 `yaml:"channel,omitempty"`
 
-	SystemPowerNotification, DevicePowerNotification bool
-	Static                                           bool
-	LogsAgentErrors, LogAccessErrors                 bool
-	EventMessages                                    uint8
+	SystemPowerNotification bool  `yaml:"systemPowerNotification,omitempty"`
+	DevicePowerNotification bool  `yaml:"devicePowerNotification,omitempty"`
+	Static                  bool  `yaml:"static,omitempty"`
+	LogsAgentErrors         bool  `yaml:"logsAgentErrors,omitempty"`
+	LogAccessErrors         bool  `yaml:"logAccessErrors,omitempty"`
+	EventMessages           uint8 `yaml:"eventMessages,omitempty"`
 
-	ChassisDevice, Bridge, EventGenerator, EventReceiver       bool
-	InventoryDevice, LogDevice, RepositoryDevice, SensorDevice bool
+	ChassisDevice    bool `yaml:"chassisDevice,omitempty"`
+	Bridge           bool `yaml:"bridge,omitempty"`
+	EventGenerator   bool `yaml:"eventGenerator,omitempty"`
+	EventReceiver    bool `yaml:"eventReceiver,omitempty"`
+	InventoryDevice  bool `yaml:"inventoryDevice,omitempty"`
+	LogDevice        bool `yaml:"logDevice,omitempty"`
+	RepositoryDevice bool `yaml:"repositoryDevice,omitempty"`
+	SensorDevice     bool `yaml:"sensorDevice,omitempty"`
 
-	Entity   Entity
-	OEM      uint8
-	IDString string
+	Entity   Entity `yaml:"entity,omitempty"`
+	OEM      uint8  `yaml:"oem,omitempty"`
+	IDString string `yaml:"idString,omitempty"`
 }
 
 const (
@@ -224,6 +303,9 @@ func fruLUN(v *uint8) part { return number("FRU device LUN", 2, highestLUN, v) }
 
 const thresholdBased = 1 // the event type of a sensor with thresholds
 
+// HasThresholds says whether the sensor compares a reading with thresholds, and not whether it has any.
+func (s *Sensor) HasThresholds() bool { return s.EventType == thresholdBased }
+
 // lay takes the parts that a full and a compact record do not share.
 func (s *Sensor) lay(l *layout, fru, format part) {
 	s.Key.lay(l, fru)
@@ -236,7 +318,7 @@ func (s *Sensor) lay(l *layout, fru, format part) {
 	l.byte(whole(&s.Type))
 	l.byte(whole(&s.EventType))
 	reading := uint16(0x7fff)
-	if s.EventType == thresholdBased {
+	if s.HasThresholds() {
 		reading = 0x3f3f
 	}
 	l.mask("assertion mask", 0x7fff, &s.AssertionMask)

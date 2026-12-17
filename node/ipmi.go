@@ -111,6 +111,8 @@ func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 		Timeout:   p.Sessions.Timeout.V,
 		HideUsers: p.HideUsers.V,
 		Device:    p.Device.V.Device(),
+		InvalidSensor: &ipmi.InvalidSensor{Code: p.InvalidSensor.V.Code, Raw: p.InvalidSensor.V.Raw,
+			Unavailable: p.InvalidSensor.V.Unavailable, Scanning: p.InvalidSensor.V.Scanning},
 		WarmReset: p.WarmReset.V == profile.ResetsController,
 		Statuses: ipmi.Statuses{NoSuite: proto.Status(st.NoSuite.V), NoResources: proto.Status(st.NoResources.V),
 			Level: proto.Status(st.NoSuchLevel.V), UnknownUser: proto.Status(st.UnknownUser.V),
