@@ -14,6 +14,7 @@ import (
 // a password that the user has already.
 type Table interface {
 	Chassis
+	Boot
 	Users() ipmi.UserTable
 	// SetName names a user, or takes the user away where the name is empty.
 	SetName(id uint8, name string) error
@@ -54,7 +55,7 @@ const (
 	testPassword
 )
 
-// tableCommands are the commands that Config.Table serves, and deviceCommands and chassisCommands are too.
+// tableCommands are the commands that Config.Table serves, and deviceCommands, chassisCommands and bootCommands are too.
 var tableCommands = map[Command]entry{
 	{netFnApp, 0x40}: {ipmi.PrivilegeAdministrator, (*call).setChannelAccess},
 	{netFnApp, 0x41}: {ipmi.PrivilegeUser, (*call).channelAccess},
@@ -86,7 +87,7 @@ func (c *call) ask(s *session, f func(t Table) error) uint8 {
 	}{{nil, 0}, {ipmi.ErrLevel, codes.Privilege}, {ipmi.ErrBusy, codes.Busy}, {ipmi.ErrState, codes.State},
 		{ipmi.ErrRange, codes.Range}, {ipmi.ErrNoUser, codes.Absent}, {ipmi.ErrField, codes.Field},
 		{ipmi.ErrSamePassword, codes.SamePassword}, {ipmi.ErrPassword, wrongPassword},
-		{ipmi.ErrPasswordSize, wrongPasswordSize}} {
+		{ipmi.ErrPasswordSize, wrongPasswordSize}, {ipmi.ErrInProgress, settingAlready}} {
 		if errors.Is(err, r.err) {
 			return r.code
 		}

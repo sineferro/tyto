@@ -463,11 +463,11 @@ ipmi:
 
 tyto serves RMCP+ sessions, IPMI v2.0's, and no IPMI 1.5 ones. A level is `callback`, `user`, `operator`,
 `administrator` or `oem`, the lowest first. A number may be written in hexadecimal, `0x3d`. A list given empty is
-refused, and so is an item given twice and a null within a value. A null takes away a role, `roles` whole or
-`commandLevels`, and is refused in place of any other value, which IPMI needs. A refusal by these rules or those below
-names the file and the place in it, `/defaults/ipmi/...` or `/images/<n>/profile/ipmi/...`, but not the role where a
-role is at fault; a value of the wrong type and a key there is not are refused with no place named. Each default is
-written below as the status lists it.
+refused, and so is an item given twice and a null within a value. A null takes away a role, `roles` whole,
+`commandLevels` or `unservedBootOptions`, and is refused in place of any other value, which IPMI needs. A refusal by
+these rules or those below names the file and the place in it, `/defaults/ipmi/...` or `/images/<n>/profile/ipmi/...`,
+but not the role where a role is at fault; a value of the wrong type and a key there is not are refused with no place
+named. Each default is written below as the status lists it.
 
 <!-- keys profile.IPMI -->
 
@@ -485,6 +485,8 @@ written below as the status lists it.
 | `lockout` | whether a failed IPMI login counts toward the lockout of its account, which it shares with Redfish unless the users are `split`; by default `true`. A right one clears the count either way |
 | `device` | what Get Device ID says the controller is; by default `id 0, revision 0, manufacturer 0, product 0, supports chassis` |
 | `version` | the pattern that finds the major and the minor of the firmware revision in the controller's version, by its groups `major` and `minor`. See [below](#the-firmware-revision-over-ipmi); by default `(?P<major>[0-9]+)\.(?P<minor>[0-9]+)` |
+| `bootFlagsExpire` | whether the controller clears the valid bit of boot flags where no boot begins within 60 seconds; by default `true`. See [the operator guide](../guides/operator.md#the-boot-flags) |
+| `unservedBootOptions` | the parameters of the system boot options, of 0, 3, 4 and 5, that the controller does not support and answers with 80h. Left out, it has them all |
 | `warmReset` | what Warm Reset does: `controller-reset`, what Cold Reset does. Left out, the command is not served |
 
 ##### The firmware revision over IPMI
@@ -1188,9 +1190,21 @@ the place that `restorePolicyAt` names, and that of `identify` with its two valu
 | `restorePolicyAt` | the place whose text Get Chassis Status gives as the power restore policy: `AlwaysOff`, `LastState` or `AlwaysOn`. Any other text, and the key left out, give it as unknown |
 | `identify` | the place that Chassis Identify shows at. Left out, Get Chassis Status alone shows it, and the status lists an `ipmi-only` divergence |
 | `control` | what each control of Chassis Control does to the computer that the controller powers |
+| `boot` | whose the boot flags are. Left out, they are the boot override that Redfish shows |
 
 The capture must hold a value at each place. A client changes one over Redfish where the set keeps it, by
 `stored-settings`, and Get Chassis Status has it at once.
+
+<!-- keys platform.IPMIBoot -->
+
+`boot` is refused in a set without the [`boot-override`](capabilities.md#boot-override) capability. A split store is refused
+too where the capture leaves the controller no override that it can write. Without `boot`, such a controller answers each boot
+option as one that it does not support. The status lists the store.
+
+| Key | Holds |
+|---|---|
+| `store` | `joined`, the boot override of Redfish, or `split`, a store for each surface |
+| `consumes` | the surface whose store a boot takes, `ipmi` or `redfish`. Required where the store is split, and refused elsewhere |
 
 <!-- keys platform.IPMIIdentify -->
 

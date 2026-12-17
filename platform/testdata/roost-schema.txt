@@ -208,12 +208,17 @@ type platform.HostSettings
   part string
 
 type platform.IPMI
+  boot *platform.IPMIBoot omitempty
   channel platform.IPMIChannel omitempty
   control platform.IPMIControl omitempty
   enabledAt *string omitempty
   firmware *string omitempty
   identify *platform.IPMIIdentify omitempty
   restorePolicyAt *string omitempty
+
+type platform.IPMIBoot
+  consumes string omitempty
+  store string
 
 type platform.IPMIChannel
   limit profile.Level omitempty
@@ -490,6 +495,8 @@ words ControllerSet capabilities.stored-settings unstored properties: Descriptio
 words ControllerSet capabilities.stored-settings.pointers[].kind: boolean number string
 words ControllerSet capabilities.surface-life.redfish.triggers[].state: crashed restarting stale stuck
 words ControllerSet capabilities.virtual-media.protocols[]: CIFS FTP HTTP HTTPS NFS SCP SFTP TFTP
+words ControllerSet ipmi.boot.consumes: ipmi redfish
+words ControllerSet ipmi.boot.store: joined split
 words ControllerSet ipmi.control.* values: ac-cycle button dc-cycle host-reset nmi off on restart shutdown
 words Defect breaks: duplicate-name invalid-text
 words Divergence from: capture emulated manual provisional

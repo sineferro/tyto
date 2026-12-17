@@ -56,6 +56,15 @@ func walkChassis(t *testing.T, c *client.Client) {
 	if w, err := c.GetWatchdogTimer(ctx); err != nil || w.TimerIsStarted || w.PresentCountdown != 0 {
 		t.Errorf("Get Watchdog Timer: %+v, %v", w, err)
 	}
+	flags := types.BootOptionParam_BootFlags{BootFlagsValid: true, BIOSBootType: types.BIOSBootTypeEFI,
+		BootDeviceSelector: types.BootDeviceSelectorForcePXE}
+	if err := c.SetBootParamBootFlags(ctx, &flags); err != nil {
+		t.Errorf("Set System Boot Options: %v", err)
+	}
+	var got types.BootOptionParam_BootFlags
+	if err := c.GetSystemBootOptionsParamFor(ctx, &got); err != nil || got != flags {
+		t.Errorf("Get System Boot Options: %+v, %v, want %+v", got, err, flags)
+	}
 	for _, set := range []struct {
 		interval uint8
 		force    bool

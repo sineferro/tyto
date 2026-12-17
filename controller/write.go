@@ -399,14 +399,7 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 		return pl.Path == target && s.w.Properties[pl].Class == WriteActed
 	})
 	for i, p := range props {
-		v := Unjudged
-		if s.w.Behaviour != nil && rules[i].Class == WriteBound {
-			v = s.w.Behaviour.Check(target, p, snap)
-		}
-		bad := s.verdict(v)
-		if v == Unjudged {
-			bad = s.weighed(Place{target, p.Pointer}, p, held[i], settings[i])
-		}
+		bad := s.refuses(Place{target, p.Pointer}, p, held[i], rules[i].Class, settings[i], snap)
 		arg := argOf(p.Value)
 		if settings[i] || secret {
 			arg = ""
@@ -434,17 +427,8 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 			stored = append(stored, p)
 		}
 	}
-	if len(bound) > 0 {
-		var act machine.Act
-		if s.w.Behaviour != nil {
-			act = s.w.Behaviour.Act(target, bound, snap)
-		}
-		if act == nil {
-			return s.reply(f.Machine.V, now, ""), true
-		}
-		if !s.actOn(act) {
-			return s.reply(f.Machine.V, now, ""), true
-		}
+	if len(bound) > 0 && !s.bind(target, bound, snap, false) {
+		return s.reply(f.Machine.V, now, ""), true
 	}
 	ks := make([]Kept, len(stored))
 	for i, p := range stored {
@@ -452,6 +436,18 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 	}
 	s.keep(ks)
 	return s.reply(f.Done.V, now, ""), true
+}
+
+// refuses is the family's refusal of p, a write at pl of class: what its code says of a bound property, and else what the capture
+// holds for it, c, does; nil where it passes.
+func (s *Sim) refuses(pl Place, p Property, c onCapture, class WriteClass, setting bool,
+	snap machine.Instant) *profile.Refusal {
+	if s.w.Behaviour != nil && class == WriteBound {
+		if v := s.w.Behaviour.Check(pl.Path, p, snap); v != Unjudged {
+			return s.verdict(v)
+		}
+	}
+	return s.weighed(pl, p, c, setting)
 }
 
 // verdict is the family's answer to a value or an action its code refuses; nil for one it passes or leaves.
@@ -820,7 +816,7 @@ func (s *Sim) stored(path string, body []byte, ks []Kept, pinned []string, snap 
 		return out, changed
 	}
 	var shown []Kept
-	for _, p := range s.w.Behaviour.Shown(path, body, snap) {
+	for _, p := range s.w.Behaviour.Shown(path, body, s.storeOf(path, snap, false)) {
 		shown = append(shown, Kept{Place: Place{path, p.Pointer}, Value: p.Value})
 	}
 	out, more := spliced(out, shown, pinned)

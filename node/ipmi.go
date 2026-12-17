@@ -81,6 +81,24 @@ func chassisRows(i *platform.IPMI, hw *platform.Hardware) []profile.Sourced {
 	return out
 }
 
+// bootRow says whose the boot flags of a set's IPMI are, and which store a boot takes, where the controller has any.
+func bootRow(b *platform.IPMIBoot, flags bool) operator.Sourced {
+	row := operator.Sourced{Controller: string(answerer.BMC), Name: "IPMI boot store", Value: platform.BootJoined,
+		From: string(profile.Provisional)}
+	if b != nil {
+		row.From = string(profile.Manual)
+	}
+	switch {
+	case !flags:
+		row.Value = "none, as the controller writes no boot override"
+	case b != nil && b.Consumes == platform.BootIPMI:
+		row.Value = "split, a boot takes IPMI's"
+	case b != nil && b.Consumes == platform.BootRedfish:
+		row.Value = "split, a boot takes Redfish's"
+	}
+	return row
+}
+
 // ipmiConfig is what the engine of a controller's IPMI is told by its family's profile p and its set s, both of which
 // loaded. Three of the profile's values are none of the engine's: Users, Roles and Lockout are for the accounts it asks.
 func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
@@ -250,8 +268,9 @@ func (mo *model) ipmiVersion(stated *string) (machine.Key, error) {
 	return "", modelRefused(stepIPMI, refusal)
 }
 
-// ipmiChassis is what the BMC's device and chassis commands are of at the model's level, none where it serves no IPMI.
-func (mo *model) ipmiChassis() (controller.Chassis, error) {
+// ipmiChassis is what the BMC's device and chassis commands are of at the model's level, as the family's profile p says too,
+// none where it serves no IPMI.
+func (mo *model) ipmiChassis(p profile.IPMI) (controller.Chassis, error) {
 	set := mo.ipmi()
 	if set == nil {
 		return controller.Chassis{}, nil
@@ -261,7 +280,13 @@ func (mo *model) ipmiChassis() (controller.Chassis, error) {
 		return controller.Chassis{}, err
 	}
 	c := controller.Chassis{Computer: mo.computer, Acts: map[proto.ChassisControl]platform.ResetAct{},
-		Version: version, Restore: placeOf(set.RestorePolicyAt)}
+		Version: version, Restore: placeOf(set.RestorePolicyAt), Boot: controller.BootStore{Lasting: !p.BootFlagsExpire.V}}
+	if b := set.Boot; b != nil {
+		c.Boot.Split, c.Boot.Redfish = b.Store == platform.BootSplit, b.Consumes == platform.BootRedfish
+	}
+	for _, o := range p.UnservedBootOptions.V {
+		c.Boot.Unserved |= 1 << o
+	}
 	for n, r := range set.Control.Rows() {
 		c.Acts[proto.ChassisControl(n)] = r.Act //nolint:gosec // there are six
 	}

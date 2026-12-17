@@ -88,6 +88,11 @@ part of a snapshot.
 
 **Why.** A test that runs on half a restored state passes or fails for reasons nobody can reproduce.
 
+**Trap.** A snapshot saves the machine and then the controllers, in two steps. It holds the BMC's writer turn over both,
+so that no write and no countdown that a controller ends by itself lands between them. What the controller changes of
+its own and of the machine together must be done in that turn, and nothing that holds the turn may wait for the
+operator's lock.
+
 **Trap.** Applying each part as it is read is shorter and leaves a refused restore half done. Anything new a snapshot
 carries must be checkable before the first commit.
 
@@ -149,8 +154,9 @@ stood when it came, not when it reads.
 the copy keeps, and a read takes it by the view it answers on. See `Memory` in
 [package controller](../controller/memory.go).
 
-A stale IPMI surface has its table of users, channel, device and chassis read a copy and write the controller. What a
-later command reads of the machine belongs in that copy. See `tableCopy` in [package node](../node/ipmi_stale.go).
+A stale IPMI surface has its table of users, channel, device, chassis and boot options read a copy and write the
+controller. What a later command reads of the machine belongs in that copy. See `tableCopy` in [package
+node](../node/ipmi_stale.go).
 
 ## Desync
 

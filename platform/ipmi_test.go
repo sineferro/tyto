@@ -76,6 +76,17 @@ var ipmiCases = []struct {
 	{"a control of no act", "{control: {hardReset: zqcanary}}", "/ipmi/control/hardReset: no act that a reset does"},
 	{"a control of nothing", "{control: {up: \"\"}}", "/ipmi/control/up: no act that a reset does"},
 	{"a control there is not", "{control: {reset: off}}", "a value"},
+	{"a boot store without the capability", "{boot: {store: joined}}",
+		"/ipmi/boot: a store for a set without the boot-override capability"},
+	{"a boot store there is not", "{boot: {store: both}}", "/ipmi/boot/store: neither joined nor split"},
+	{"a boot store of none", "{boot: {}}", "/ipmi/boot/store: neither joined nor split"},
+	{"a split store that no boot is said to take", "{boot: {store: split}}",
+		"/ipmi/boot/consumes: neither ipmi nor redfish, where the stores are split"},
+	{"a split store that a boot takes elsewhere", "{boot: {store: split, consumes: both}}",
+		"/ipmi/boot/consumes: neither ipmi nor redfish, where the stores are split"},
+	{"a choice between joined stores", "{boot: {store: joined, consumes: ipmi}}",
+		"/ipmi/boot/consumes: a choice between stores that are joined"},
+	{"a null boot store", "{boot: ~}", "/ipmi: a null, which would read as left out"},
 	{"a key there is not", "{records: {}}", "a value"},
 	{"a key twice", "{channel: {}, channel: {}}", "a key twice"},
 }
@@ -134,6 +145,15 @@ func TestIPMISet(t *testing.T) {
 			t.Errorf("controls %+v where none is stated", got)
 		}
 	})
+	t.Run("a boot store is read where the set takes the override", func(t *testing.T) {
+		for keys, want := range map[string]platform.IPMIBoot{"{store: joined}": {Store: platform.BootJoined},
+			"{store: split, consumes: redfish}": {Store: platform.BootSplit, Consumes: platform.BootRedfish}} {
+			set := bmcWith("{boot-override: {}}\nipmi: {boot: " + keys + "}")
+			if got := load(t, tree(map[string]string{bmcSet: set}), b1).Sets["bmc"].IPMI.Boot; got == nil || *got != want {
+				t.Errorf("%s is read as %+v", keys, got)
+			}
+		}
+	})
 	t.Run("a firmware is one that a component has", func(t *testing.T) {
 		const words = ": /ipmi/firmware: no firmware of a component"
 		for key, loads := range map[string]bool{"psu.fw": true, "bridge/x3.fw": true, "bridge/x4.fw": false, `""`: false,
@@ -169,7 +189,7 @@ func TestIPMISet(t *testing.T) {
 
 // ipmiWords are a refusal's fixed words, after the place in the set where they name one.
 var ipmiWords = regexp.MustCompile(`^[a-z ,]+(: (/ipmi(/enabledAt|/restorePolicyAt|/firmware|/identify(/at)?|` +
-	`/control/[a-zA-Z]+|/channel(/number|/limit)?)?: )?[a-z0-9 ,-]+)*$`)
+	`/control/[a-zA-Z]+|/channel(/number|/limit)?|/boot(/store|/consumes)?)?: )?[a-z0-9 ,-]+)*$`)
 
 // FuzzIPMISet holds the guard to its word: a set's IPMI keys load with a channel and a limit that a LAN may have, or are
 // refused in fixed words that quote none of the file.

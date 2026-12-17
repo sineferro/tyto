@@ -227,6 +227,7 @@ type Sim struct {
 	downUntil time.Time // the end of the boot that follows a reset, until when the controller answers nothing
 	lan       lanSwitch
 	chassis   chassis
+	options   bootOptions
 	holding   bool   // down with no end, until Hold's release
 	cycling   bool   // down for an AC cycle it handed on, until the cycle is over
 	cycle     string // the computer of the AC cycle a request hands on once it gives its turn
@@ -381,6 +382,9 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	s.book = b
 	if set.sessions != nil {
 		if s.chassis, err = s.newChassis(set.sessions.Chassis); err != nil {
+			return nil, err
+		}
+		if err := s.newBootOptions(); err != nil {
 			return nil, err
 		}
 	}

@@ -137,7 +137,7 @@ func (s *settings) offer(suites []Suite) error {
 func (s *settings) addCommands(cfg Config) error {
 	s.commands = maps.Clone(ownCommands)
 	if cfg.Table != nil {
-		for _, served := range []map[Command]entry{tableCommands, deviceCommands, chassisCommands} {
+		for _, served := range []map[Command]entry{tableCommands, deviceCommands, chassisCommands, bootCommands} {
 			maps.Copy(s.commands, served)
 		}
 		if !cfg.WarmReset {

@@ -57,3 +57,44 @@ const (
 	DiagnosticInterrupt
 	SoftShutdown
 )
+
+// The boot options that a chassis may have, by their parameters in Set and Get System Boot Options.
+const (
+	BootProgress    uint8 = 0 // whether options are being set
+	BootClearing    uint8 = 3 // what does not clear the valid bit of the flags
+	BootAcknowledge uint8 = 4 // who has handled the boot information
+	BootFlagsOption uint8 = 5
+)
+
+// KeepsUncontrolled is the bit of BootOptions.Clearing that has the flags stay valid though no Chassis Control comes in time.
+const KeepsUncontrolled uint8 = 1 << 3
+
+// BootOptions are the boot options of a chassis. Served and Invalid have a bit for each parameter.
+type BootOptions struct {
+	Served       uint8
+	Invalid      uint8 // those marked invalid, which is all that the mark does
+	InProgress   bool
+	Clearing     uint8
+	Acknowledged uint8
+	Flags        BootFlags
+}
+
+// Serves says whether there is an option of the parameter.
+func (o BootOptions) Serves(parameter uint8) bool { return o.Served>>parameter&1 != 0 }
+
+// BootFlags are what the next boot is told, or each boot where they persist. Without Valid the rest says nothing.
+type BootFlags struct {
+	Valid, Persistent, EFI bool
+	Device                 uint8 // the selector of the device
+	// More is what else the second to the fifth byte ask of the boot, which tyto has no model of: kept, and no more.
+	More [4]byte
+}
+
+// BootChange is what a Set System Boot Options changes: the mark of one parameter, and its value too, in its own fields of
+// Value, unless that is nil. Mask are the bits of Acknowledged that are to change.
+type BootChange struct {
+	Parameter uint8
+	Invalid   bool
+	Mask      uint8
+	Value     *BootOptions
+}

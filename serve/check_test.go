@@ -93,7 +93,7 @@ func TestDescribe(t *testing.T) {
 		}
 	}
 	for _, place := range []error{controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace,
-		controller.ErrIdentifyValue} {
+		controller.ErrIdentifyValue, controller.ErrBootStore} {
 		ref := admission.Refuse(admission.KindModel, &node.Unmodelled{Step: "the step", Err: place})
 		if got, want := describe(ref, "m.yaml"), "m.yaml is refused: "+model+": "+place.Error(); got != want {
 			t.Errorf("a place of IPMI's: %q, want %q", got, want)

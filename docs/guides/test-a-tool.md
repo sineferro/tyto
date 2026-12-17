@@ -185,6 +185,10 @@ stuck. A scenario
 names `needs: [surface-life]`; `surface-crash.yaml` and `surface-load.yaml` of the test roost are worked examples. The
 capability's rules are in [capabilities.md](../reference/capabilities.md#surface-life).
 
+Boot flags that a tool sets over IPMI are no longer valid 60 seconds of node time later, unless a boot has begun. To see
+what a tool does that is late with its reset, advance the clock past them before the tool resets the machine. See
+[the boot flags](operator.md#the-boot-flags).
+
 A controller whose set has the `load` capability climbs a ladder as the tool presses it: slower answers, then refusals
 at 503, or 429 with `Retry-After`, then connections taken and left silent, then a last state that recovers by itself or
 stays stuck until a reset or an AC cycle. It steps back down as the load falls.

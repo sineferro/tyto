@@ -22,15 +22,18 @@ import (
 //	{"store": [{"path", "pointer", "value"}], "reports": [{"id", "text", "validity", "at"}],
 //	 "lockdown": <bool>, "accounts": [<account>], "nextAccount": <int>, "moved": [<key>],
 //	 "logs": [{"name", "captured", "next", "entries": [{"id", "entry", "at"}]}], "served": <PEM>,
-//	 "ipmiUsers": {"users": [<account>], "next": <int>}, "ipmiChannel": {"mode", "limit"}}
+//	 "ipmiUsers": {"users": [<account>], "next": <int>}, "ipmiChannel": {"mode", "limit"},
+//	 "ipmiBoot": {"aside": {"of", "enabled", "target", "mode", "next"}, "count": {"until", "off", "resets"}}}
 //
 // with each account {"id", "userName", "roleId", "configured", "enabled", "digest", "failures", "failed",
 // "lockedUntil"}, its digest in hex, and from a controller that gives IPMI ids "ipmi": {"user", "hadKey", "size", "access",
 // "level"} too. It is read within bounds, each member there once and no other. "moved" is written only where a quantity moved,
 // "logs" only where the controller grows one, "served" only where it presents a certificate of its own, "ipmiUsers" only where
 // IPMI's users are a table of their own, at a level of the node that serves no IPMI too, "level" only for one of them that has
-// one and no role, and "ipmiChannel", "size" and "access" only where they were set over IPMI, so the state of a controller that
-// holds none of them reads as it always has.
+// one and no role, "ipmiChannel", "size" and "access" only where they were set over IPMI, and "ipmiBoot" and each of its members
+// only where the controller holds a boot store beside the machine's, "of" the surface "ipmi" or "redfish", or has boot flags
+// that IPMI set, "until" where it counts down to their end. So the state of a controller that holds none of them reads as it
+// always has.
 type durableForm struct {
 	Store       []keptForm    `json:"store"`
 	Reports     []heldForm    `json:"reports"`
@@ -42,12 +45,35 @@ type durableForm struct {
 	Served      string        `json:"served,omitempty"`
 	IPMIUsers   *usersForm    `json:"ipmiUsers,omitempty"`
 	IPMIChannel *channelForm  `json:"ipmiChannel,omitempty"`
+	IPMIBoot    *bootForm     `json:"ipmiBoot,omitempty"`
 }
 
 type usersForm struct {
 	Users []accountForm `json:"users"`
 	Next  int           `json:"next"`
 }
+
+type bootForm struct {
+	Aside *asideForm `json:"aside,omitempty"`
+	Count *countForm `json:"count,omitempty"`
+}
+
+type asideForm struct {
+	Of      string `json:"of"`
+	Enabled string `json:"enabled"`
+	Target  string `json:"target"`
+	Mode    string `json:"mode"`
+	Next    string `json:"next"`
+}
+
+type countForm struct {
+	Until  time.Time `json:"until,omitzero"`
+	Off    bool      `json:"off"`
+	Resets string    `json:"resets"`
+}
+
+// The surfaces that a boot store may be of.
+const ofIPMI, ofRedfish = "ipmi", "redfish"
 
 type channelForm struct {
 	Mode  uint8 `json:"mode"`
@@ -121,6 +147,15 @@ func (d Durable) Encode() ([]byte, error) {
 	}
 	if c := d.Channel; c != nil {
 		f.IPMIChannel = &channelForm{Mode: c.Mode, Limit: uint8(c.Limit)}
+	}
+	if b := d.Boot; b != nil {
+		f.IPMIBoot = &bootForm{Count: (*countForm)(b.Count)}
+		if a := b.Aside; a != nil {
+			f.IPMIBoot.Aside = &asideForm{ofRedfish, a.Enabled, a.Target, a.Mode, a.Next}
+			if b.OfIPMI {
+				f.IPMIBoot.Aside.Of = ofIPMI
+			}
+		}
 	}
 	for _, k := range d.Store {
 		f.Store = append(f.Store, keptForm{Path: k.Path, Pointer: k.Pointer, Value: jsontext.Value(k.Value)})
@@ -235,8 +270,38 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 				},
 			})
 		},
+		"ipmiBoot": func() (err error) { d.Boot, err = readBoot(w); return err },
 	})
 	return d, err
+}
+
+func readBoot(w *jsonwalk.Walk) (*BootKept, error) {
+	var b BootKept
+	return &b, w.ObjectWith(nil, map[string]func() error{
+		"aside": func() error {
+			b.Aside = &AsideBoot{}
+			text := func(to *string) func() error {
+				return func() (err error) { *to, err = w.Text(maxField); return err }
+			}
+			var of string
+			err := w.Object(map[string]func() error{"of": text(&of), "enabled": text(&b.Aside.Enabled),
+				"target": text(&b.Aside.Target), "mode": text(&b.Aside.Mode), "next": text(&b.Aside.Next)})
+			if err == nil && of != ofIPMI && of != ofRedfish {
+				err = jsonwalk.ErrShape
+			}
+			b.OfIPMI = of == ofIPMI
+			return err
+		},
+		"count": func() error {
+			b.Count = &BootCount{}
+			return w.ObjectWith(map[string]func() error{
+				"off":    func() (err error) { b.Count.Off, err = w.Bool(); return err },
+				"resets": func() (err error) { b.Count.Resets, err = w.Text(maxNumber); return err },
+			}, map[string]func() error{
+				"until": func() (err error) { b.Count.Until, err = instant(w); return err },
+			})
+		},
+	})
 }
 
 // readLog reads one log, its entries taken from the bound left, which it lessens by them.

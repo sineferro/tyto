@@ -26,6 +26,8 @@ type Chassis struct {
 	// Identify is the place that shows the identify state, none for none, with the JSON value of each state there.
 	Identify Place
 	Lit, Off string
+	// Boot is whose the boot flags are, and what the controller supports of the boot options.
+	Boot BootStore
 }
 
 // The refusals of a place of a Chassis.
@@ -252,6 +254,7 @@ func (i IPMITable) Control(control ipmi.ChassisControl) error {
 			c.byIPMI = c.resets(after)
 			s.wmu.Unlock()
 		}
+		s.countAgain()
 		return nil
 	})
 }

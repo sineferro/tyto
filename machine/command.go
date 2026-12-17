@@ -195,10 +195,11 @@ const (
 // Boot is the boot request a computer consumes at its next boot: a target and mode, opaque to the machine,
 // and the boot entry a one-time next-boot target names. An empty Target clears the request, and an empty Mode
 // the mode; a request that is not Continuous is consumed at boot complete, its mode kept. A Disabled request holds
-// its target and mode, and no boot consumes it.
+// its target and mode, and no boot consumes it. One that Lapses is the end that a controller gives a request of its own accord,
+// which no write asked it for.
 type Boot struct {
 	Computer, Target, Mode, Next string
-	Continuous, Disabled         bool
+	Continuous, Disabled, Lapses bool
 	Order                        []string // the boot order written with the request; nil leaves it
 }
 

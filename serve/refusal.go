@@ -30,6 +30,7 @@ var reasons = []error{
 	machine.ErrStandby, machine.ErrNeverReset, machine.ErrNeverCleared, machine.ErrSettle, machine.ErrMidBoot,
 	generate.ErrHost, generate.ErrPart, belief.ErrConfig, belief.ErrRule,
 	controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace, controller.ErrIdentifyValue,
+	controller.ErrBootStore,
 }
 
 // rowReasons are the words of each way a stated row is refused, which follow the row they name.

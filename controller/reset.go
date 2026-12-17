@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
 )
@@ -75,6 +76,10 @@ func (s *Sim) Hold() func(by string) {
 	}
 }
 
+// Pause holds off every write, and whatever else the controller has the machine do, until the returned func is called: what is
+// read of both meanwhile is of one state. The controller goes on answering reads. It must not be called from within a request.
+func (s *Sim) Pause() func() { return s.operate() }
+
 // Continue has the controller go on where from left off, as the one that replaces it at another level of its node: it
 // takes from's request logs, and the count of entries each gave way, in place of its own, and the IPMI keys of the
 // users of IPMI that both hold, and boots for what is left of from's boot. from must answer no more requests. It must not be
@@ -134,11 +139,13 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 		s.rep.pause(until)
 	}
 	s.book.rebooted(until)
+	s.invalidate(s.counting())
 	resets := s.chassis.resets(s.m.View())
 	s.wmu.Lock()
 	s.downUntil = until
 	s.lan.ended++
 	s.chassis.forget()
+	s.options.held = ipmi.BootOptions{}
 	if by == ByAC {
 		s.chassis.lostAC = resets
 	}
@@ -154,7 +161,7 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	}
 	s.wmu.Lock()
 	if factory {
-		s.store, s.locked = nil, false
+		s.store, s.locked, s.options.aside = nil, false, nil
 		s.present(nil)
 	}
 	s.wmu.Unlock()

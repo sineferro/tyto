@@ -154,6 +154,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI device","value":"id 33, revision 3, manufacturer 658188, product 3342, supports sel chassis, holds SDRs, auxiliary 01 02 03 04","from":"manual"}
   {"controller":"bmc","name":"IPMI version form","value":"v(?P\u003cmajor\u003e[0-9]+)-(?P\u003cminor\u003e[0-9]+)","from":"manual"}
   {"controller":"bmc","name":"IPMI warm reset","value":"controller-reset","from":"manual"}
+  {"controller":"bmc","name":"IPMI boot flags expire","value":"true","from":"provisional"}
   {"controller":"bmc","name":"IPMI channel number","value":"8","from":"manual"}
   {"controller":"bmc","name":"IPMI channel limit","value":"operator","from":"manual"}
   {"controller":"bmc","name":"IPMI firmware revision","value":"the manager's FirmwareVersion","from":"provisional"}
@@ -163,6 +164,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI chassis control hardReset","value":"host-reset","from":"provisional"}
   {"controller":"bmc","name":"IPMI chassis control diagnostic","value":"nmi","from":"provisional"}
   {"controller":"bmc","name":"IPMI chassis control soft","value":"shutdown","from":"provisional"}
+  {"controller":"bmc","name":"IPMI boot store","value":"none, as the controller writes no boot override","from":"provisional"}
  ]
  "warnings": []
  "unknown": 0
@@ -1671,6 +1673,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI failed logins count to lockout","value":"true","from":"provisional"}
   {"controller":"bmc","name":"IPMI device","value":"id 0, revision 0, manufacturer 0, product 0, supports chassis","from":"provisional"}
   {"controller":"bmc","name":"IPMI version form","value":"(?P\u003cmajor\u003e[0-9]+)\\.(?P\u003cminor\u003e[0-9]+)","from":"provisional"}
+  {"controller":"bmc","name":"IPMI boot flags expire","value":"true","from":"provisional"}
   {"controller":"bmc","name":"IPMI channel number","value":"1","from":"provisional"}
   {"controller":"bmc","name":"IPMI channel limit","value":"administrator","from":"provisional"}
   {"controller":"bmc","name":"IPMI firmware revision","value":"the manager's FirmwareVersion","from":"provisional"}
@@ -1680,6 +1683,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI chassis control hardReset","value":"host-reset","from":"provisional"}
   {"controller":"bmc","name":"IPMI chassis control diagnostic","value":"nmi","from":"provisional"}
   {"controller":"bmc","name":"IPMI chassis control soft","value":"shutdown","from":"provisional"}
+  {"controller":"bmc","name":"IPMI boot store","value":"none, as the controller writes no boot override","from":"provisional"}
  ]
  "warnings": []
  "unknown": 0

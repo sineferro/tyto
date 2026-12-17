@@ -151,7 +151,9 @@ func capabilityNotes() map[string]string {
 			"captured `Allow` of the resource excludes is refused. An `ac-cycle`, here or of a `reset` type, is done as " +
 			"the operator's AC cycle is, once the write is answered: the controllers lose their power and answer nothing " +
 			"until their boot ends. Only the BMC hands an AC cycle on: on a relayed controller's set it is refused.",
-		"BootOverride": "Where a list is not given it takes the values the DMTF schema defines for the property.",
+		"BootOverride": "Where a list is not given it takes the values the DMTF schema defines for the property.\n\n" +
+			"Where the set serves IPMI the override is its [boot flags](../guides/operator.md#the-boot-flags) too, unless the\n" +
+			"set's `ipmi` [splits them](roost.md#ipmi-1).",
 		"StoredSettings": "It never keeps an annotation or the properties " + quote(unstored) + ", and no resource " +
 			"at or under " + quote(notSettings) + ". It names at least one resource or pointer.",
 	}

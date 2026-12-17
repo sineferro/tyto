@@ -40,6 +40,8 @@ type desk struct {
 
 	revision ipmi.Revision
 	chassis  ipmi.ChassisState
+	boot     ipmi.BootOptions
+	booted   *ipmi.BootChange // the last that it was asked for
 }
 
 func (d *desk) ask(format string, args ...any) error {
@@ -88,10 +90,11 @@ var open = ipmi.ChannelAccess{Mode: 0x22, Limit: administrator}
 
 // deskOf is a desk of three users, the first of a fixed name and the second disabled.
 func deskOf() *desk {
-	return &desk{active: open, kept: open, users: ipmi.UserTable{Max: 17, Users: []ipmi.UserEntry{
-		{ID: 2, Name: "root", Enabled: true, Fixed: true, Access: 0x10, Limit: administrator},
-		{ID: 3, Name: "oper", Access: 0x70, Limit: operator},
-		{ID: 5, Name: "a-name-of-over-16-bytes", Enabled: true}}}}
+	return &desk{active: open, kept: open, boot: ipmi.BootOptions{Served: bootServed},
+		users: ipmi.UserTable{Max: 17, Users: []ipmi.UserEntry{
+			{ID: 2, Name: "root", Enabled: true, Fixed: true, Access: 0x10, Limit: administrator},
+			{ID: 3, Name: "oper", Access: 0x70, Limit: operator},
+			{ID: 5, Name: "a-name-of-over-16-bytes", Enabled: true}}}}
 }
 
 func (d *desk) table(may func() error) view.Table {

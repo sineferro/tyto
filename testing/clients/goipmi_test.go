@@ -114,7 +114,10 @@ func ipmiNode(t *testing.T) (ipmi, admin string) {
 	accounts, records := filepath.Join(t.TempDir(), "accounts"), filepath.Join(t.TempDir(), "records")
 	line := strings.Join([]string{ipmiAccount.UserName, ipmiAccount.Password, ipmiAccount.RoleID}, ":") + "\n"
 	testkit.Must(t, os.WriteFile(accounts, []byte(line), 0o600))
-	m := machines.Named(t, "surface")
+	ms, err := machines.Of(machines.Crafted(t, machines.Replace("platforms/boot/controllers/bmc/L1.yaml", "stated:\n",
+		"ipmi: {}\nstated:\n")))
+	testkit.Must(t, err)
+	m := ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "boot" })]
 	set, _, err := cli.Parse(serve.Flags, []string{"--roost", m.Roost, "--platform", m.Machine.Platform, "--accounts", accounts,
 		"--inventory", records, "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback(),
 		"--ipmi-addr", testkit.Loopback()})

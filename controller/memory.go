@@ -9,8 +9,9 @@ import (
 )
 
 // Memory is what a controller holds of its own, apart from the machine, that its reads show, as it stood when it was taken:
-// its settings and the identify state, the logs it grows, its event subscriptions, its Tasks, and what its tags are drawn
-// under. The accounts and the sessions are no part of it, since a stale surface judges and shows those as they are.
+// its settings and the identify state, the logs it grows, its event subscriptions, its Tasks, the boot store that no boot
+// takes, and what its tags are drawn under. The accounts and the sessions are no part of it, since a stale surface judges
+// and shows those as they are.
 type Memory struct {
 	store    []Kept // with the identify state at its place
 	logs     []*grown
@@ -19,6 +20,7 @@ type Memory struct {
 	tasks    []task
 	moved    []machine.Key // the quantities held apart that had moved, sorted
 	tagKey   []byte
+	aside    AsideBoot
 }
 
 // Remembering is a view that holds the memory of each controller, by id, which a read on it shows in place of what that
@@ -51,6 +53,7 @@ func (s *Sim) Memory() *Memory {
 	defer s.wmu.Unlock()
 	// The identify state is settled here: the copy goes on being read past the end of one that was set for a time.
 	m.store = s.chassis.over(s.chassis.Identify.Path, slices.Clone(s.store), s.clk.Now())
+	m.aside = s.options.asideNow()
 	return m
 }
 

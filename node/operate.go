@@ -62,6 +62,9 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 	off := n.acOff()
 	release := n.holdControllers()
 	crashPoint(n.index, "hold")
+	if n.model.cutsAC(a) {
+		n.current().LosePower()
+	}
 	r := n.model.m.Do(c)
 	crashPoint(n.index, "act")
 	// A cycle of a machine that had AC returns it in the same instant, so AC reads the same after but the controllers
@@ -109,6 +112,16 @@ func (n *Node) console(computer string) ([]byte, error) {
 
 // acOff says whether the node's machine has lost AC, which takes the power of its controllers.
 func (n *Node) acOff() bool { return n.model.acOff() }
+
+// cutsAC says whether a, a Feed or an AC cycle, takes the machine's AC.
+func (mo *model) cutsAC(a machine.Act) bool {
+	if f, ok := a.(machine.Feed); ok {
+		return !f.On && mo.pl.Hardware.Power.Sources[f.Feed].External
+	}
+	r, _ := a.(machine.Reset)
+	_, known := mo.pl.Hardware.Computers[r.Target]
+	return known
+}
 
 func (mo *model) acOff() bool {
 	v, _ := mo.m.View().Value(machine.UnitPower)
@@ -299,11 +312,17 @@ func (n *Node) snapshot() (out []byte, err error) {
 	return out, nil
 }
 
-// save is the node's snapshot, taken with the operator's acts held off.
+// save is the node's snapshot, taken with the operator's acts held off. The machine and the controllers are saved in the BMC's
+// turn at writes, which no write and no countdown of its own can then land between. That turn never waits for the operator's
+// lock, so that it is safe to wait for here.
 func (n *Node) save() ([]byte, error) {
 	if err := snapshotFault(); err != nil {
 		return nil, err
 	}
+	n.mu.Lock()
+	l, dark := n.life, n.dark
+	n.mu.Unlock()
+	defer l.ctl.Pause()()
 	var m bytes.Buffer
 	desync := map[string]jsontext.Value{}
 	var held error
@@ -318,9 +337,7 @@ func (n *Node) save() ([]byte, error) {
 	}); err != nil || held != nil {
 		return nil, errors.Join(err, held)
 	}
-	n.mu.Lock()
-	l, dark := n.life, n.dark
-	n.mu.Unlock()
+	crashPoint(n.index, "machine saved")
 	s := snapshotForm{Format: 1, Machine: m.Bytes(), Controllers: map[string]jsontext.Value{}, Desync: desync}
 	states := map[string]controller.Durable{}
 	for id, sim := range l.controllers() {

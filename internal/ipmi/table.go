@@ -54,7 +54,7 @@ func (a ChannelAccess) Valid() bool {
 		a.Limit >= PrivilegeCallback && a.Limit <= PrivilegeOEM
 }
 
-// What is wrong with a request of the user and channel commands, beyond its form.
+// What is wrong with a request of the user, channel and chassis commands, beyond its form.
 var (
 	ErrEnded        = errors.New("ipmi: the session that asks has ended")
 	ErrLevel        = errors.New("ipmi: the session that asks is below the level of the command")
@@ -66,4 +66,5 @@ var (
 	ErrSamePassword = errors.New("ipmi: the password is the one the user has")
 	ErrPassword     = errors.New("ipmi: not the password of the user")
 	ErrPasswordSize = errors.New("ipmi: not the size that the password was set with")
+	ErrInProgress   = errors.New("ipmi: boot options are being set already")
 )

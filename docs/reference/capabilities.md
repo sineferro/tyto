@@ -70,7 +70,9 @@ shows a controller that holds one list over the other.
 `boot-override` takes the system's boot override and next boot; the lists are the values it takes, the defaults where
 not given.
 
-Where a list is not given it takes the values the DMTF schema defines for the property.
+Where a list is not given it takes the values the DMTF schema defines for the property. Where the set serves IPMI the
+override is its [boot flags](../guides/operator.md#the-boot-flags) too, unless the set's `ipmi` [splits
+them](roost.md#ipmi-1).
 
 <!-- keys platform.BootOverride -->
 

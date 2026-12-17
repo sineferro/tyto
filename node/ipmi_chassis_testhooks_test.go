@@ -586,6 +586,10 @@ func underUpdate(t *testing.T, lock string, writes, reset uint8) {
 		}
 	}))
 	r := updating(t, "{codes: {busy: {value: 0xce, from: manual}}}",
+		machines.Replace("machines/update.yaml", "      PowerState: \"On\"\n", "      PowerState: \"On\"\n      Boot: "+
+			"{BootSourceOverrideEnabled: Disabled, BootSourceOverrideTarget: None, BootSourceOverrideMode: UEFI, "+
+			"BootOrder: [Boot0001]}\n"),
+		machines.Replace(updateSet, "stated:\n", "  boot-override: {}\n  boot-order: {}\nstated:\n"),
 		machines.Replace(updateSet, "      bad-image: {now:", "      busy: {now: {status: 409, form: redfish, messageId: "+
 			"ResourceInUse}}\n      bad-image: {now:"),
 		machines.Replace(updateSet, "    mismatch: unknown-image\n", "    mismatch: unknown-image\n    busy: busy\n"+
@@ -610,6 +614,7 @@ func underUpdate(t *testing.T, lock string, writes, reset uint8) {
 	runs(controller.PhaseApply)
 	s := l.as(replayAccount, proto.PrivilegeAdministrator)
 	l.chassis("an identify", s, writes, chassisIdentify, 0, 1)
+	l.chassis("boot flags", s, writes, setBootOptions, flags, onceUEFI, toPXE, 0, 0, 0)
 	l.chassis("a control", s, writes, chassisControl, down)
 	want := []byte{0x61, 0, 0x60, 0}
 	if writes != 0 {

@@ -27,7 +27,8 @@ const ipmiWhole = "{authentication: {value: {authTypes: [none, md2, md5, passwor
 	"device: {value: {id: 0x21, revision: 3, sdrs: true, support: [sensors, sel, chassis], manufacturer: 0x0a0b0c, " +
 	"product: 0x1234, auxiliary: [1, 2, 3, 0xff]}, from: manual}, " +
 	"version: {value: '^v(?P<minor>[0-9]+)[.](?P<major>[0-9]+)$', from: manual}, " +
-	"warmReset: {value: controller-reset, from: manual}}"
+	"warmReset: {value: controller-reset, from: manual}, bootFlagsExpire: {value: false, from: manual}, " +
+	"unservedBootOptions: {value: [0, 4], from: manual}}"
 
 func withIPMI(keys string) string { return head + "defaults: {ipmi: " + keys + "}\n" }
 
@@ -85,6 +86,11 @@ var ipmiRefusals = []struct{ name, keys, at, said string }{
 		"/commandLevels/value/0", "a level for a command asked before there is a session"},
 	{"a command twice", "{commandLevels: {value: [{netFn: 6, command: 1, level: user}, {netFn: 6, command: 2, level: user}, " +
 		"{netFn: 6, command: 1, level: oem}], from: manual}}", "/commandLevels/value/2", "an item given twice"},
+	{"no boot options", "{unservedBootOptions: {value: [], from: manual}}", "/unservedBootOptions/value", "an empty list"},
+	{"a boot option twice", "{unservedBootOptions: {value: [3, 5, 3], from: manual}}", "/unservedBootOptions/value/2",
+		"an item given twice"},
+	{"a boot option there is not", "{unservedBootOptions: {value: [3, 1], from: manual}}", "/unservedBootOptions/value/1",
+		"a boot option that tyto does not serve"},
 	{"no command levels", "{commandLevels: {value: [], from: manual}}", "/commandLevels/value", "an empty list"},
 	{"a role of no name", "{roles: {'': {value: user, from: manual}}}", "/roles",
 		"a role whose name is not printable text of 1 to 64 bytes"},
@@ -257,7 +263,7 @@ func TestIPMIBaseline(t *testing.T) {
 	if d := i.Device.V.Device(); d != (ipmi.Device{Support: 0x80}) {
 		t.Errorf("device %+v, want one of no number, maker or product, with a chassis", d)
 	}
-	if len(i.Roles) != 3 || !i.Lockout.V || i.Users.V != profile.Joined {
+	if len(i.Roles) != 3 || !i.Lockout.V || !i.BootFlagsExpire.V || i.Users.V != profile.Joined {
 		t.Errorf("roles %v, lockout %v, users %v", i.Roles, i.Lockout, i.Users)
 	}
 	var got []string
@@ -277,7 +283,7 @@ func TestIPMIBaseline(t *testing.T) {
 		"code of a write refused in the present state", "code of a user id there is not", "code of a user id without a user",
 		"code of the password a user has", "users", "level of role Administrator", "level of role Operator",
 		"level of role ReadOnly", "unknown users hidden", "failed logins count to lockout", "device",
-		"version form"}; !slices.Equal(got, want) {
+		"version form", "boot flags expire"}; !slices.Equal(got, want) {
 		t.Errorf("the baseline states %q, want %q", got, want)
 	}
 }
@@ -300,8 +306,10 @@ func TestIPMISourced(t *testing.T) {
 		"IPMI failed logins count to lockout":       "false",
 		"IPMI device": "id 33, revision 3, manufacturer 658188, product 4660, supports sensors sel chassis, holds SDRs, " +
 			"auxiliary 01 02 03 ff",
-		"IPMI version form": "^v(?P<minor>[0-9]+)[.](?P<major>[0-9]+)$",
-		"IPMI warm reset":   "controller-reset",
+		"IPMI version form":            "^v(?P<minor>[0-9]+)[.](?P<major>[0-9]+)$",
+		"IPMI warm reset":              "controller-reset",
+		"IPMI boot flags expire":       "false",
+		"IPMI boot options not served": "0, 4",
 	} {
 		if rows[name] != want {
 			t.Errorf("%s: %v, want %q", name, rows[name], want)

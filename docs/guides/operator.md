@@ -476,13 +476,14 @@ port unreachable), and elsewhere drops them: on kernels before about 5.10, refus
 restart ends every IPMI session and no Redfish one. It shares its controller's fate: it answers
 nothing while the controller is down, or while the controller's load has left all of it stuck.
 
-A stale one answers the user and channel commands, Get Device ID and Get Chassis Status from a copy of the users, of the
-channel's access, of the firmware revision and of the chassis, taken as it went stale, and the channel is open or shut
-to messages, and limits its sessions, as the copy has it. Logins, passwords, Test Password and whether a session still
-stands are judged by the accounts as they are, as over a stale Redfish service. A write or a control over IPMI reaches
-the controller as a live one does, so Redfish shows it at once, while IPMI shows the old value until the state ends. A
-lowered channel limit is no exception: it holds no session and no login until then, and all of them from then on.
-Sessions stay open as the surface goes stale and as it catches up. `status` lists no `desync` row for it.
+A stale one answers the user and channel commands, Get Device ID, Get Chassis Status and Get System Boot Options from a
+copy of the users, of the channel's access, of the firmware revision, of the chassis and of the boot options, taken as
+it went stale, and the channel is open or shut to messages, and limits its sessions, as the copy has it. Logins,
+passwords, Test Password and whether a session still stands are judged by the accounts as they are, as over a stale
+Redfish service. A write or a control over IPMI reaches the controller as a live one does, so Redfish shows it at once,
+while IPMI shows the old value until the state ends. A lowered channel limit is no exception: it holds no session and no
+login until then, and all of them from then on. Sessions stay open as the surface goes stale and as it catches up.
+`status` lists no `desync` row for it.
 
 Its triggers count requests, or the sessions open at once. A request is what `ipmi-requests` lists, so a login, a ping and
 a datagram that is dropped count for nothing. The request or the login that takes the load over its count meets the new
@@ -557,6 +558,7 @@ Where the kept setting was disabled too, only a factory default or a restore of 
 | Get Chassis Status | user | the power as the controller has it, which is what Redfish's `PowerState` says at that instant; the restore policy; whether the AC failed, or the system was put on over IPMI; and the identify state |
 | Chassis Control | operator | power down, power up, power cycle, hard reset, diagnostic interrupt and soft shutdown |
 | Chassis Identify | operator | has the chassis show itself for a number of seconds, 15 where none is given, or until it is told otherwise |
+| Set System Boot Options, Get System Boot Options | operator | set and read the boot flags, and the parameters that go with them, as [below](#the-boot-flags); flags that persist need an administrator |
 
 A Chassis Control does to the machine what a Redfish reset of the same act does, in the same time. The set says which act
 each control is, and the status lists them. The code 00h means that the machine took it, not that it is done. What the machine
@@ -588,6 +590,80 @@ it:
 | A snapshot and its restore | never in a snapshot, ended by a restore | as the snapshot has the place; ended where Redfish cannot write it |
 
 Where the set names no place, Get Chassis Status alone shows it, and the status lists an `ipmi-only` divergence.
+
+#### The boot flags
+
+The boot flags, parameter 5, are the controller's boot override, the one that Redfish shows under `Boot`. A write over
+either surface shows on both, unless the set [splits the stores](#where-ipmi-has-a-boot-store-of-its-own). A Set passes what
+a PATCH of the override does: lockdown refuses it with the family's code for `state`, an update that locks the controller's
+writes with its code for `busy`, and what the set or the capture does not take with its code for `field`, CCh by default.
+
+| Boot flags | The override |
+|---|---|
+| not valid | `BootSourceOverrideEnabled` is `Disabled`; a Set of these leaves the target and the mode as they were |
+| valid, for the next boot alone | `Once` |
+| valid, persistent | `Continuous` |
+| legacy, EFI | `BootSourceOverrideMode` is `Legacy`, `UEFI`. Where the override takes one mode alone, the bit says nothing: that mode is set, and reads back |
+| device 0, 1, 2, 4, 5, 6 | `BootSourceOverrideTarget` is `None`, `Pxe`, `Hdd`, `Diags`, `Cd`, `BiosSetup` |
+| device 15 | `Usb`, or `Floppy` where that alone is taken; both read as 15 |
+
+The other devices, the disk in safe mode (3) and the media that the controller redirects (7, 8, 9 and 11), are refused.
+A target that has no device, such as `UefiTarget`, reads as device 0, with the valid bit as the override has it.
+
+The flags may ask for more: a CMOS clear, a locked keyboard, reset, power or sleep button, a blank screen, a verbosity,
+console redirection, progress traps, a password bypass, the shared mode and the mux setting of the serial port, a device
+instance. The controller alone holds these, and does nothing with them, nor does the boot. They read back as they were
+set while the flags stand, and as zero once the flags do not: after the boot that takes them, their expiry, another Set
+or a PATCH of the override. A restart, a crash, a move and a restore forget them too, flags that stay included. A
+reserved bit, a reserved value and a mux setting that IPMI does not define are refused with the code for `field`.
+
+The other parameters are what the controller alone holds, and Redfish shows none of them:
+
+- 0, set in progress: 0 or 1. A Set of 1 where it is 1 has the code 81h. The commit, 2, is refused. A restart of the
+  computer puts it at 0.
+- 3, what keeps the flags valid. Only bit 3 does anything: while it is set no countdown clears them, and a Set without it
+  begins the countdown of flags that IPMI set. The others read back as they were set.
+- 4, the boot info acknowledge: the bits that its mask names are set.
+
+A Set without data marks a parameter as locked or invalid, or takes the mark off. Get shows the mark, and it does nothing
+else. Any other parameter has the code 80h, and so has each of these where the family's `unservedBootOptions` lists it, and
+all of them where the controller writes no boot override: the `IPMI boot store` row of the status says so.
+
+Where no boot begins within 60 seconds of node time after a Set of valid flags, the controller clears their valid bit,
+and Redfish shows `Disabled`. That is no write of the override that a [desync rule](../reference/capabilities.md#desync)
+counts or loses. A family whose `bootFlagsExpire` is false never clears the bit, nor does a restart or a loss of AC there.
+Elsewhere, this becomes of the countdown and of the flags that IPMI set:
+
+| | The countdown | The flags |
+|---|---|---|
+| A boot that begins, whichever surface asked for it | is over | stay for the boot, which takes them |
+| A Chassis Control that the machine takes, where no boot begins | starts again, at 60 s, if it goes on | stay meanwhile |
+| Another Set of valid flags | starts again | as set |
+| A Set of parameter 3 with bit 3 | is over | stay |
+| A Set of parameter 3 without bit 3 | starts, at 60 s, unless it goes on already | stay meanwhile |
+| A PATCH of the override over Redfish, but where the stores are split | is over | as written, and without an end |
+| A PATCH of `BootOrder` alone, a lockdown | goes on | as they were |
+| A restart of the controller | is over | no longer valid, kept by parameter 3 or not, unless a boot has begun |
+| A loss of AC, an AC cycle included | is over | no longer valid, whatever boot has begun or follows |
+| A loss of the controller's own image | is over as the controller boots again | stay until then |
+| A crash of the controller, a move between bundles | goes on with what it had left | as they were; a bundle that serves no IPMI boot flags, or whose flags never expire, drops the countdown and keeps the flags |
+| A snapshot and its restore | goes on from what it had left when the snapshot was taken | as the snapshot has them |
+
+Any boot takes the flags, whoever asked for it: a reset over Redfish and the power button do as a Chassis Control does.
+The IPMI specification has it otherwise: the controller would clear the valid bit at a reset or a power cycle that no
+Chassis Control asked for.
+
+A restart, a crash, a move and a restore each put parameters 0, 3 and 4, and the marks, back to zero. Flags that parameter 3
+kept over a crash, a move or a restore still have no countdown, until a Set of parameter 3 without bit 3 begins one.
+
+##### Where IPMI has a boot store of its own
+
+The `IPMI boot store` row of the status says whether the set splits the stores, and which one a boot takes, as in `split, a
+boot takes IPMI's`. Then each surface shows and writes its own, and a boot leaves the other as it was. The one that no boot
+takes starts empty, as `Disabled`, and only the controller holds it: it goes on over a restart, a crash and a snapshot, a
+factory default empties it, and so does a move to a bundle whose set does not split the stores alike. `BootOrder` stays one
+for both. Over IPMI the countdown is of the flags that IPMI has. A write of the store that no boot takes never reaches the
+machine, so an armed `boot-override` of a desync neither loses it nor is used up by it.
 
 ### Controller load
 

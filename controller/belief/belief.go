@@ -144,7 +144,7 @@ func New(m machine.Machine, cfg Config) (*Machine, error) {
 func empty() held { return held{overlay: map[machine.Key]*row{}, attempts: map[string]int{}} }
 
 // effectOf is the word of an act that a rule may name; none for an act that is not one a controller can desync, such
-// as its own reset.
+// as its own reset or the lapse of a boot request.
 func effectOf(a machine.Act) string {
 	switch a := a.(type) {
 	case machine.Power:
@@ -161,7 +161,9 @@ func effectOf(a machine.Act) string {
 			return "power-cycle"
 		}
 	case machine.Boot:
-		return "boot-override"
+		if !a.Lapses {
+			return "boot-override"
+		}
 	case machine.BootOrder:
 		return "boot-order"
 	case machine.Stage:

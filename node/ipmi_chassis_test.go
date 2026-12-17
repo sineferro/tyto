@@ -309,13 +309,7 @@ func powerBelieved(t *testing.T) {
 	l.chassis("cycle, lost", s, 0, chassisControl, cycle)
 	l.wantChassis("a cycle lost", s, 0x61, 0, 0x40, 0)
 
-	snap := strings.TrimSuffix(strings.TrimSpace(snapshotOf(t, r.n)), "}")
-	before, _, _ := strings.Cut(snap, `,"desync":`)
-	at := `"2026-03-04T05:06:07Z"`
-	believed := before + `,"desync":{"bmc":{"now":` + at + `,"attempts":{},"dropped":0,"overflow":0,"armed":[],"deferred":[],` +
-		`"overlay":[{"key":"host.power","text":"off","validity":"valid","gone":false,"entry":0,"cause":{"id":0,` +
-		`"effect":"boot-order","outcome":"dropped","by":"pattern","at":` + at + `}}],"refused":[]}}}`
-	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", believed)
+	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", believedOff(t, r.n))
 	s = l.in(replayAccount)
 	both("believed off", "Off", 0)
 	if v, _ := r.n.model.m.View().Value(machine.Region("host", machine.PowerRegion)); v.Text != machine.PowerOn {
@@ -325,6 +319,17 @@ func powerBelieved(t *testing.T) {
 		`"differs":[{"key":"host.power","truth":"on","belief":"off",`) {
 		t.Error("the status does not list the truth of the power beside what the controller believes")
 	}
+}
+
+// believedOff is a snapshot of n as it is, but that the BMC, which desyncs the boot order, believes the host to be off.
+func believedOff(t *testing.T, n *Node) string {
+	t.Helper()
+	snap := strings.TrimSuffix(strings.TrimSpace(snapshotOf(t, n)), "}")
+	before, _, _ := strings.Cut(snap, `,"desync":`)
+	at := `"2026-03-04T05:06:07Z"`
+	return before + `,"desync":{"bmc":{"now":` + at + `,"attempts":{},"dropped":0,"overflow":0,"armed":[],"deferred":[],` +
+		`"overlay":[{"key":"host.power","text":"off","validity":"valid","gone":false,"entry":0,"cause":{"id":0,` +
+		`"effect":"boot-order","outcome":"dropped","by":"pattern","at":` + at + `}}],"refused":[]}}}`
 }
 
 // since gives the acts that the BMC has the machine do from here on, where they change something.

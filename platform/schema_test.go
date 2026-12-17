@@ -54,6 +54,8 @@ func schemaLayout() tagdump.Layout {
 			"ControllerSet capabilities.stored-settings unstored properties":   unstored,
 			"ControllerSet capabilities.reset.acts.* values":                   stringsOf(ResetActs),
 			"ControllerSet capabilities.stored-settings.pointers[].kind":       storedKinds,
+			"ControllerSet ipmi.boot.store":                                    bootStores,
+			"ControllerSet ipmi.boot.consumes":                                 bootConsumers,
 			"ControllerSet ipmi.control.* values":                              stringsOf(ResetActs),
 			"ControllerSet capabilities.staged-settings.livePatch":             livePatches,
 			"ControllerSet capabilities.staged-settings.copy":                  copies,

@@ -66,6 +66,7 @@ type profile.Generated
 
 type profile.IPMI
   authentication profile.Value[profile.IPMIAuthentication] omitempty
+  bootFlagsExpire profile.Value[bool] omitempty
   cipherSuites profile.Value[[]profile.CipherSuite] omitempty
   codes profile.IPMICodes omitempty
   commandLevels profile.Value[[]profile.CommandLevel] omitempty
@@ -75,6 +76,7 @@ type profile.IPMI
   roles map[string]profile.Value[profile.Level] omitempty
   sessions profile.IPMISessions omitempty
   statuses profile.IPMIStatuses omitempty
+  unservedBootOptions profile.Value[[]profile.BootOption] omitempty
   users profile.Value[profile.IPMIUsers] omitempty
   version profile.Value[string] omitempty
   warmReset profile.Value[profile.WarmReset] omitempty
@@ -219,6 +221,10 @@ type profile.Token
 type profile.Value[[][]string]
   from profile.From
   value [][]string
+
+type profile.Value[[]profile.BootOption]
+  from profile.From
+  value []profile.BootOption
 
 type profile.Value[[]profile.CipherSuite]
   from profile.From

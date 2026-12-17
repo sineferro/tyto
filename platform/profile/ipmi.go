@@ -17,7 +17,7 @@ import (
 )
 
 // IPMI is how a controller that serves IPMI over LAN opens its sessions and refuses what it does not take. The baseline gives
-// every value but CommandLevels, so that a default in effect is listed as any other value is.
+// every value but the optional ones, so that a default in effect is listed as any other value is.
 type IPMI struct {
 	// Authentication is what the controller reports of how its users may log in.
 	Authentication Value[IPMIAuthentication] `yaml:"authentication,omitempty" sourced:"authentication capabilities"`
@@ -42,7 +42,14 @@ type IPMI struct {
 	Version Value[string] `yaml:"version,omitempty" sourced:"version form"`
 	// WarmReset is what Warm Reset does, which is not served where none is given.
 	WarmReset Value[WarmReset] `yaml:"warmReset,omitempty" sourced:"warm reset,optional"`
+	// BootFlagsExpire has the valid bit of the boot flags cleared where no boot begins within 60 seconds.
+	BootFlagsExpire Value[bool] `yaml:"bootFlagsExpire,omitempty" sourced:"boot flags expire"`
+	// UnservedBootOptions are the parameters of the system boot options, of those that tyto has, that are not supported.
+	UnservedBootOptions Value[[]BootOption] `yaml:"unservedBootOptions,omitempty" sourced:"boot options not served,optional"`
 }
+
+// BootOption is a parameter of the system boot options.
+type BootOption uint8
 
 // IPMIDevice is what a controller says it is, whole: what is left out is zero, which says that it is not told.
 type IPMIDevice struct {
@@ -299,6 +306,14 @@ func commandLevelsText(levels []CommandLevel) string {
 	return strings.Join(out, ", ")
 }
 
+func bootOptionsText(options []BootOption) string {
+	out := make([]string, len(options))
+	for i, o := range options {
+		out[i] = strconv.Itoa(int(o))
+	}
+	return strings.Join(out, ", ")
+}
+
 // barred says whether no role has access, as when a family took every one away, which leaves no row of any.
 func (i IPMI) barred() bool {
 	for _, l := range i.Roles {
@@ -344,10 +359,32 @@ func (i IPMI) check(at string) error {
 	if err := checkDevice(i.Device.V, i.Version.V, bad); err != nil {
 		return err
 	}
+	if err := checkBootOptions(i.UnservedBootOptions, bad); err != nil {
+		return err
+	}
 	for role := range i.Roles {
 		if role == "" || len(role) > maxRole || strings.ContainsFunc(role, func(r rune) bool { return r < ' ' || r > '~' }) {
 			return bad("/roles", "a role whose name is not printable text of 1 to 64 bytes")
 		}
+	}
+	return nil
+}
+
+// bootOptions are the parameters of the system boot options that tyto has.
+var bootOptions = []BootOption{BootOption(ipmi.BootProgress), BootOption(ipmi.BootClearing), BootOption(ipmi.BootAcknowledge),
+	BootOption(ipmi.BootFlagsOption)}
+
+func checkBootOptions(options Value[[]BootOption], bad func(place, says string) error) error {
+	if options.From != "" && len(options.V) == 0 {
+		return bad("/unservedBootOptions/value", "an empty list")
+	}
+	for n, o := range options.V {
+		if !slices.Contains(bootOptions, o) {
+			return bad(fmt.Sprintf("/unservedBootOptions/value/%d", n), "a boot option that tyto does not serve")
+		}
+	}
+	if n, again := twice(options.V); again {
+		return bad(fmt.Sprintf("/unservedBootOptions/value/%d", n), "an item given twice")
 	}
 	return nil
 }

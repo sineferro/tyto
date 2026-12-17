@@ -430,7 +430,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 	if i := mo.ipmi(); i != nil {
 		sourced = append(sourced, slices.Concat(channelRows(i.Channel), chassisRows(i, &mo.pl.Hardware))...)
 	}
-	chassis, err := mo.ipmiChassis()
+	chassis, err := mo.ipmiChassis(p.IPMI)
 	if err != nil {
 		return nil, https.Limits{}, v, err
 	}
@@ -540,6 +540,9 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 	if l.ctl, err = controller.New(own, p.Errors, mo.machineFor(answerer.BMC, m), clk, opts...); err != nil {
 		return nil, https.Limits{}, v, built(err)
 	}
+	if i := mo.ipmi(); i != nil {
+		v.Source = append(v.Source, bootRow(i.Boot, l.ctl.BootFlags()))
+	}
 	for _, r := range l.relays {
 		r.bmc = l.ctl
 	}
@@ -552,7 +555,7 @@ func built(err error) error {
 		return admission.Refuse(admission.KindWrites, err)
 	}
 	if slices.ContainsFunc([]error{controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace,
-		controller.ErrIdentifyValue}, func(refusal error) bool { return errors.Is(err, refusal) }) {
+		controller.ErrIdentifyValue, controller.ErrBootStore}, func(refusal error) bool { return errors.Is(err, refusal) }) {
 		return modelRefused(stepIPMI, err)
 	}
 	return err

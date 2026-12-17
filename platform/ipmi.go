@@ -31,6 +31,40 @@ type IPMI struct {
 	Identify *IPMIIdentify `yaml:"identify,omitempty"`
 	// Control is the act of each control of Chassis Control.
 	Control IPMIControl `yaml:"control,omitempty"`
+	// Boot says whose the boot flags are; left out, they are the override that Redfish shows.
+	Boot *IPMIBoot `yaml:"boot,omitempty"`
+}
+
+// The words of IPMIBoot.
+const (
+	BootJoined  = "joined"
+	BootSplit   = "split"
+	BootIPMI    = "ipmi"
+	BootRedfish = "redfish"
+)
+
+var (
+	bootStores    = []string{BootJoined, BootSplit}
+	bootConsumers = []string{BootIPMI, BootRedfish}
+)
+
+// IPMIBoot is how the boot flags stand to the boot override of Redfish: joined with it, or a store of their own, where
+// Consumes is the surface whose store a boot takes.
+type IPMIBoot struct {
+	Store    string `yaml:"store"`
+	Consumes string `yaml:"consumes,omitempty"`
+}
+
+func (b IPMIBoot) check() error {
+	switch {
+	case !slices.Contains(bootStores, b.Store):
+		return errors.New("/ipmi/boot/store: neither joined nor split")
+	case b.Store == BootSplit && !slices.Contains(bootConsumers, b.Consumes):
+		return errors.New("/ipmi/boot/consumes: neither ipmi nor redfish, where the stores are split")
+	case b.Store == BootJoined && b.Consumes != "":
+		return errors.New("/ipmi/boot/consumes: a choice between stores that are joined")
+	}
+	return nil
 }
 
 // IPMIIdentify is a place of the controller's tree that shows the identify state, and the value of each state there, which are
@@ -135,6 +169,11 @@ func (i *IPMI) check() error {
 			return errors.New("/ipmi/identify: a text and a boolean, which no one property holds")
 		case i.EnabledAt != nil && *i.EnabledAt == d.At || i.RestorePolicyAt != nil && *i.RestorePolicyAt == d.At:
 			return errors.New("/ipmi/identify/at: the place of another key")
+		}
+	}
+	if i.Boot != nil {
+		if err := i.Boot.check(); err != nil {
+			return err
 		}
 	}
 	for _, r := range i.Control.Rows() {

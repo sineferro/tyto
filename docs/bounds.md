@@ -366,12 +366,12 @@ relaying. A trace reader refuses a trace past its limits.
 A surface that goes stale keeps one copy, until it catches up or ends: the views the machine already holds of the
 controllers it answers for, which cost the state they hold and no more, a sample of each metric report entry, and what
 each controller shows of its own, which is no more than the controller itself may hold of it: its settings, the entries
-its logs appended, its Tasks and its subscriptions. A request keeps nothing of it. The samples are at most 16384, each
-of at most 4 KiB of text (`node.maxSamples`, `node.maxSampleText`); an entry past either shows the value its key held in
-the copy, with the stamp it was captured with. Setting a stale surface stale again keeps its copy, so it never holds
-two. The rows that status lists for it are at most 256 for each controller behind it (`belief.maxDiffers`), and
-`unlisted` counts the rest. One of IPMI keeps the users, of whom there are 16 at most, the channel's access, the
-firmware revision and the state of the chassis.
+its logs appended, its Tasks, its subscriptions and the boot store it holds aside. A request keeps nothing of it. The
+samples are at most 16384, each of at most 4 KiB of text (`node.maxSamples`, `node.maxSampleText`); an entry past either
+shows the value its key held in the copy, with the stamp it was captured with. Setting a stale surface stale again keeps
+its copy, so it never holds two. The rows that status lists for it are at most 256 for each controller behind it
+(`belief.maxDiffers`), and `unlisted` counts the rest. One of IPMI keeps the users, of whom there are 16 at most, the
+channel's access, the firmware revision, the state of the chassis and the boot options.
 
 ## Snapshots and restores
 
