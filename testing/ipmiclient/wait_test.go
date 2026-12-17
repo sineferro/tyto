@@ -382,3 +382,34 @@ func TestFenceUnanswered(t *testing.T) {
 		t.Errorf("an answer without a pong: %v", err)
 	}
 }
+
+// A prompt call has its answer from a server that goes down with it, and a pong that comes late is nothing to a later call.
+func TestPrompt(t *testing.T) {
+	c, s, p, clk, ctx := loggedIn(t)
+	c.Fence, c.Prompt = true, true
+	run := func() error { return second(s.Command(ctx, app, getDevice)) }
+	var late []byte
+	p.alters(func(answer []byte) [][]byte {
+		if _, ok := decodedPong(answer); ok {
+			late = answer
+			return nil
+		}
+		return [][]byte{answer}
+	})
+	if err := run(); err != nil {
+		t.Errorf("an answer without a pong: %v", err)
+	}
+	for range 3 + 2 { // the login's, the command and its fence, past which late is the test's
+		<-p.answered
+	}
+	p.alters(func(answer []byte) [][]byte {
+		if _, ok := decodedPong(answer); ok {
+			return [][]byte{late, answer}
+		}
+		return nil
+	})
+	wantErr(t, "silence before a late pong", run(), ipmiclient.ErrSilent)
+	if clk.Waiters() != 0 {
+		t.Error("a timer is left armed")
+	}
+}

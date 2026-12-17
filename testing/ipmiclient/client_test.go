@@ -294,7 +294,7 @@ func TestRefusedLogin(t *testing.T) {
 			ipmiclient.StatusError{Answer: ipmi.PayloadOpenResponse, Status: ipmi.StatusNoSuiteMatch}, 1},
 		{"user name", func(l *ipmiclient.Login) { l.User = "nobody" },
 			ipmiclient.StatusError{Answer: ipmi.PayloadRAKP2, Status: ipmi.StatusUnauthorizedName}, 2},
-		{"password", func(l *ipmiclient.Login) { l.Password = "wrong" }, ipmi.ErrIntegrity, 2},
+		{"password", func(l *ipmiclient.Login) { l.Password = "wrong" }, ipmi.ErrIntegrity, 3},
 		{"BMC key", func(l *ipmiclient.Login) { l.BMCKey = "wrong" }, ipmi.ErrIntegrity, 3},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -305,6 +305,27 @@ func TestRefusedLogin(t *testing.T) {
 			wantErr(t, "login", err, c.want)
 			p.took(c.after)
 		})
+	}
+}
+
+// A console that finds the code of RAKP Message 2 wrong says so in Message 3, and waits for no answer but the fence's.
+func TestWrongPasswordTold(t *testing.T) {
+	for fenced, n := range map[bool]int{false: 3, true: 6} { // the datagrams, each followed by its ping or by none
+		c, p, _, ctx := connected(t, rightLogin)
+		c.Fence = fenced
+		out := 0
+		c.Outgoing = func(b []byte) [][]byte { out++; return [][]byte{b} }
+		l := rightLogin
+		l.Password = "wrong"
+		_, err := c.Login(ctx, l)
+		wantErr(t, "login", err, ipmi.ErrIntegrity)
+		if errors.Is(err, ipmiclient.ErrSilent) || out != 3 {
+			t.Errorf("fenced %v: Outgoing saw %d messages, want 3, and the login gave %v", fenced, out, err)
+		}
+		m, err := ipmi.ParseRAKP3(packetOf(t, p.took(n)[2*n/3]).Payload)
+		if err != nil || m.Status != ipmi.StatusInvalidCheckValue || m.SystemID != systemID || len(m.Code) != 0 {
+			t.Errorf("fenced %v: RAKP Message 3 has status %#02x of session %#x, %v", fenced, m.Status, m.SystemID, err)
+		}
 	}
 }
 

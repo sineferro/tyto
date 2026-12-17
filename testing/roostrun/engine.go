@@ -86,6 +86,7 @@ type engine struct {
 	own   map[string]scenario.Client // the roost's tools it runs
 	web   *http.Client               // to the Redfish service
 	admin *http.Client               // to the operator API
+	lan   *console                   // to IPMI over LAN, nil until a scenario is given it
 }
 
 var _ scenario.Bench = (*engine)(nil)
@@ -107,6 +108,9 @@ func newEngine(w *world, m *machine, tools, own map[string]scenario.Client) *eng
 func (e *engine) close() {
 	e.web.CloseIdleConnections()
 	e.admin.CloseIdleConnections()
+	if e.lan != nil {
+		e.lan.close()
+	}
 	if e.cur != nil {
 		e.cur.close()
 	}
@@ -153,6 +157,10 @@ func (e *engine) target() scenario.Target {
 		Admin: scenario.Login{User: adminUser, Password: adminPass}, Golden: e.w.r.Golden}
 	if len(e.tools)+len(e.own) > 0 {
 		t.Clients, t.Tools, t.ClientAddr = e.tools, e.own, addr
+	}
+	if at := e.cur.n.IPMIAddr(); at != nil {
+		e.lan = &console{at: at, clk: clock.Real()}
+		t.IPMI = e.lan
 	}
 	return t
 }

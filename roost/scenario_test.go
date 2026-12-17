@@ -720,11 +720,11 @@ func TestScenarioRefusals(t *testing.T) {
 			if err != nil && strings.Contains(err.Error(), "HUNTER2") {
 				t.Errorf("the error quotes what it read: %v", err)
 			}
-			hit[c.why] = true
+			hit[unplaced(c.why)] = true
 		})
 	}
 	// Every refusal the checks have, and each of its words, is one a row above makes.
-	for _, f := range []string{"scenario_valid.go", "scenario_checks.go"} {
+	for _, f := range []string{"scenario_valid.go", "scenario_checks.go", "scenario_ipmi.go"} {
 		src, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

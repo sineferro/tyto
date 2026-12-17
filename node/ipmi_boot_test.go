@@ -541,7 +541,7 @@ func TestIPMIBootMore(t *testing.T) {
 func TestIPMIBootExpiresInStep(t *testing.T) {
 	t.Parallel()
 	const set = "platforms/desync/controllers/bmc/L1.yaml"
-	r := modelServed(t, levelRig(t, "desync", machines.Replace(set, "stated:", "ipmi: {}\nstated:"), machines.Replace(set,
+	r := modelServed(t, levelRig(t, "desync", machines.Replace(set,
 		"{effect: power-on, outcome: dropped}\n", "{effect: power-on, outcome: dropped}\n"+
 			"      - {effect: boot-override, outcome: dropped}\n")))
 	l := lanOf(t, r)

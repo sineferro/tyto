@@ -560,11 +560,11 @@ func TestIPMIReadingsStale(t *testing.T) {
 func TestIPMISensorsBelieve(t *testing.T) {
 	t.Parallel()
 	const set = "platforms/desync/controllers/bmc/L1.yaml"
-	r := modelServed(t, levelRig(t, "desync", machines.Replace(set, "stated:", "ipmi:\n  sdr:\n    - id: 1\n"+
+	r := modelServed(t, levelRig(t, "desync", machines.Replace(set, "ipmi: {}\n", "ipmi:\n  sdr:\n    - id: 1\n"+
 		"      compact: {owner: 0x20, number: 0x41, type: 0x22, eventType: 0x6f}\n"+
 		"      reading: {source: host.power, states: {\"on\": 1, \"off\": 2}}\n    - id: 2\n"+
 		"      compact: {owner: 0x20, number: 0x42, type: 0x1e, eventType: 0x6f}\n"+
-		"      reading: {source: host.boot-enabled, states: {disabled: 1, once: 2}}\nstated:"),
+		"      reading: {source: host.boot-enabled, states: {disabled: 1, once: 2}}\n"),
 		machines.Replace(set, "{effect: power-on, outcome: dropped}\n", "{effect: power-on, outcome: dropped}\n"+
 			"      - {effect: boot-override, outcome: dropped, reports: asked}\n")))
 	l := lanOf(t, r)

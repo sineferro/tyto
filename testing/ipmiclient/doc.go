@@ -4,9 +4,9 @@
 // outside them, and breaks the protocol where a test asks it to. It shares its codec, internal/ipmi, with the server it
 // tests, so testing/clients/goipmi holds it to a server that does not.
 //
-// Nothing is sent that a test did not ask for. A Login is the Open Session Request and RAKP Messages 1 and 3 alone; a
-// console of the field asks for the Capabilities and the CipherSuites first, and for a privilege level with SetPrivilege
-// after, since a session starts at the level of a user.
+// Nothing is sent that a test did not ask for. A Login is the Open Session Request and RAKP Messages 1 and 3 alone, the
+// last of them an error where the password is wrong; a console of the field asks for the Capabilities and the CipherSuites
+// first, and for a privilege level with SetPrivilege after, since a session starts at the level of a user.
 //
 // A test misbehaves in one of three ways. The steps of a Setup can be left out, repeated, or given another Handshake
 // between two of them, and a step goes on from where the last one left off even when that failed. Outgoing sees each
@@ -19,7 +19,8 @@
 //
 // Silence is best told by a Fence. The call then sends a ping after its datagrams, and the pong ends it: ErrSilent when
 // nothing came first, and an error when the request was answered twice. That rests on a server that answers in the order
-// of arrival, so it is off until a test that has such a server sets it. Send and Receive can do the same by hand.
+// of arrival, so it is off until a test that has such a server sets it. Send and Receive can do the same by hand. With
+// Prompt an answered call leaves its pong, which a server that the command has go down never sends.
 //
 // Without a fence, or without its pong, silence is a wait on the Client's clock. On a clock.Driven the test advances it
 // while the call runs on a goroutine of its own, and an answer that is on its way through the kernel by then passes for

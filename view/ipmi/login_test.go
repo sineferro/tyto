@@ -828,7 +828,7 @@ func TestOpened(t *testing.T) {
 	if !slices.Equal(told, []int{1, 2}) {
 		t.Errorf("told of %v sessions, want 1 and then 2", told)
 	}
-	r.holds(2, 1) // the setup is of the login without the password, which the console gave up
+	r.holds(2, 0)
 }
 
 func wrong(l ipmiclient.Login) ipmiclient.Login {

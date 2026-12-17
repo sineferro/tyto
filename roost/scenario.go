@@ -133,12 +133,13 @@ type Override struct {
 	With  map[string]Param `yaml:"with"`
 }
 
-// Step is one step: a name, which documents it and is never printed, and exactly one of the six kinds, of which Request
+// Step is one step: a name, which documents it and is never printed, and exactly one of the seven kinds, of which Request
 // is a session of one request, written short; reading a scenario expands it into that session.
 type Step struct {
 	Name     string      `yaml:"name"`
 	Session  *Session    `yaml:"session"`
 	Request  *OneRequest `yaml:"request"`
+	IPMI     *IPMI       `yaml:"ipmi"`
 	Client   *Client     `yaml:"client"`
 	Operator *Operator   `yaml:"operator"`
 	Wait     *Wait       `yaml:"wait"`
@@ -188,16 +189,20 @@ type Each struct {
 	Pick string `yaml:"pick"`
 }
 
-// Save keeps one thing of an answer under Name: the value at a pointer, a header, or the answer whole.
+// Save keeps one thing of an answer under Name: the value at a pointer, a header, or the answer whole. Of the answer of an
+// ipmi command it is the bytes from the offset At on, Length of them or all, kept as hexadecimal text.
 type Save struct {
 	Name   string `yaml:"name"`
 	At     string `yaml:"at"`
+	Length *Num   `yaml:"length"`
 	Header string `yaml:"header"`
 	Answer bool   `yaml:"answer"`
 }
 
 // Expect is what an answer must be, each check made: its class (Outcome or Status; for a client, Exit, a number from 0 to
-// 255 or nonzero), the Headers it must carry, the values At pointers, what is Captured, and what its body must Exclude.
+// 255 or nonzero), the Headers it must carry, the values At pointers, what is Captured, and what its body must Exclude. Of
+// an ipmi command it is the completion Code, none being zero, the Length of the data after it, and the bytes At offsets into
+// that data; or, with nothing else, that the Login is refused.
 type Expect struct {
 	// use is the name of a check of the scenario, written where the expect goes in its place.
 	use     string
@@ -215,14 +220,19 @@ type Expect struct {
 	// Golden is the name of a file of the roost's goldens directory that the output of a client or a tool must equal, but
 	// for the white space around either.
 	Golden string `yaml:"golden"`
+	Code   *Num   `yaml:"code"`
+	Length *Num   `yaml:"length"`
+	Login  string `yaml:"login"`
 }
 
 // Test judges the value at a pointer. Op is "equal" (a bare scalar, or the member equal), "not", "oneOf", "has" or
 // "same". Value is the value of the first three but oneOf, Values of oneOf, Name the saved name of same. A value is
 // JSON, or a mapping of the one member source: a row of the operator status. A oneOf of a source alone has it in Value
-// and no Values: it takes the row, which must be a list, as its values.
+// and no Values: it takes the row, which must be a list, as its values. Mask, of a test of bytes alone, is the bits that
+// count, in hexadecimal as the bytes are.
 type Test struct {
 	Op     string
+	Mask   string
 	Value  Operand
 	Values []Operand
 	Name   string
@@ -328,10 +338,11 @@ type OperatorExpect struct {
 	Status int `yaml:"status"`
 }
 
-// Wait polls a request, or the operator's status, until Expect holds, at most Polls times; after each poll that fails
-// it, the clock advances by Every.
+// Wait polls a request, the operator's status, or a command over IPMI, until Expect holds, at most Polls times; after each
+// poll that fails it, the clock advances by Every.
 type Wait struct {
 	Request        *Request `yaml:"request"`
+	IPMI           *IPMI    `yaml:"ipmi"`
 	OperatorStatus bool     `yaml:"operatorStatus"`
 	Expect         *Expect  `yaml:"expect"`
 	Polls          int      `yaml:"polls"`
@@ -451,8 +462,15 @@ var testOps = []string{"not", "oneOf", "has", "same", "equal"}
 
 // UnmarshalYAML reads a scalar, equal as JSON, a mapping of the one member source, or a mapping of the one member of a
 // test word. An object or a list to compare with is the operand of equal, so that a word added to the tests never
-// changes what a mapping written now means.
+// changes what a mapping written now means. A mask may stand beside the one test word.
 func (t *Test) UnmarshalYAML(n *yaml.Node) error {
+	if rest, mask, ok := masked(n); ok {
+		if err := t.UnmarshalYAML(rest); err != nil {
+			return err
+		}
+		t.Mask = mask
+		return nil
+	}
 	switch {
 	case n.Kind == yaml.ScalarNode, n.Kind == yaml.MappingNode && sourced(n):
 		*t = Test{Op: "equal", Value: operandOf(n)}
@@ -484,6 +502,23 @@ func (t *Test) UnmarshalYAML(n *yaml.Node) error {
 		*t = Test{Op: op, Value: operandOf(n.Content[1])}
 	}
 	return nil
+}
+
+// masked is a mapping of a mask and one test word without its mask. A mask that is not a text of some bytes is given as a
+// text that is no bytes, so that the check of the scenario refuses it.
+func masked(n *yaml.Node) (rest *yaml.Node, mask string, ok bool) {
+	if n.Kind != yaml.MappingNode || len(n.Content) != 4 {
+		return nil, "", false
+	}
+	for i, word := range []int{2, 0} {
+		if n.Content[2*i].Value == "mask" && slices.Contains(testOps, n.Content[word].Value) {
+			if mask, _ = text(n.Content[2*i+1]); mask == "" {
+				mask = "none"
+			}
+			return &yaml.Node{Kind: yaml.MappingNode, Content: n.Content[word : word+2]}, mask, true
+		}
+	}
+	return nil, "", false
 }
 
 // ReadScenario reads one scenario file within its limits, refusing one that is not a valid scenario.

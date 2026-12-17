@@ -312,8 +312,8 @@ func TestIPMIDevicesStale(t *testing.T) {
 // The devices tell what the controller believes, as Redfish does.
 func TestIPMIDevicesBelieve(t *testing.T) {
 	t.Parallel()
-	r := modelServed(t, levelRig(t, "desync", machines.Replace("platforms/desync/controllers/bmc/L1.yaml", "stated:",
-		"ipmi: {fru: [{id: 0, product: {custom: [{source: host.power}, {source: host.boot-enabled}]}}]}\nstated:")))
+	r := modelServed(t, levelRig(t, "desync", machines.Replace("platforms/desync/controllers/bmc/L1.yaml", "ipmi: {}",
+		"ipmi: {fru: [{id: 0, product: {custom: [{source: host.power}, {source: host.boot-enabled}]}}]}")))
 	l := lanOf(t, r)
 	s := l.in(replayAccount)
 	both := func(what, power string) {

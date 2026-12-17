@@ -101,11 +101,14 @@ type roost.ErrorObject
 type roost.Expect
   at map[string]roost.Test
   captured *roost.Captured
+  code *roost.Num
   contains []string
   excludes []string
   exit string
   golden string
   headers map[string]*roost.HeaderValue
+  length *roost.Num
+  login string
   outcome string
   status *int
 
@@ -128,6 +131,16 @@ type roost.HostOff.edits
   pointer string
   value yaml.Node
   when []string
+
+type roost.IPMI
+  command *roost.Num
+  data roost.Doc
+  expect *roost.Expect
+  level string
+  login roost.IPMILogin
+  netFn *roost.Num
+  save []roost.Save
+  suite *roost.Num
 
 type roost.Identity
   class identity.Class
@@ -197,6 +210,7 @@ type roost.Save
   answer bool
   at string
   header string
+  length *roost.Num
   name string
 
 type roost.Scenario
@@ -231,6 +245,7 @@ type roost.Start
 type roost.Step
   bundle *roost.BundleStep
   client *roost.Client
+  ipmi *roost.IPMI
   name string
   operator *roost.Operator
   request *roost.OneRequest
@@ -264,6 +279,7 @@ type roost.ToolRun
 type roost.Wait
   every roost.Duration
   expect *roost.Expect
+  ipmi *roost.IPMI
   operatorStatus bool
   polls int
   request *roost.Request
@@ -294,10 +310,12 @@ custom roost.Doc: any JSON value, as YAML writes it
 custom roost.Duration: a Go duration in a string: 31s, 5m, 1h
 custom roost.Expect: the name of one of the scenario's checks | the mapping of its keys
 custom roost.HeaderValue: a string, or null for a header that is absent
+custom roost.IPMILogin: admin | {user, password}
 custom roost.Login: admin | {user, password}
+custom roost.Num: a whole number from 0, in decimal digits or as 0x and hexadecimal ones
 custom roost.Param: a JSON scalar | a list of strings
 custom roost.PathRef: true | a path
-custom roost.Test: a scalar | {source: a row name} | one member of {not, oneOf, has, same, equal}
+custom roost.Test: a scalar | {source: a row name} | one member of {not, oneOf, has, same, equal}, and a mask beside it for the bytes of an ipmi command
 
 node roost.HostOff.edits.value: free YAML, carried as data
 node roost.Resource.body: free YAML, carried as data
@@ -310,7 +328,9 @@ words Scenario client auth: basic session token
 words Scenario expect exit: 0 1 to 255 nonzero
 words Scenario expect outcome: not-found ok refused
 words Scenario expect.at operators: equal has not oneOf same
-words Scenario needs: attestation boot-order boot-override certificate-replace desync divergences event-log event-service firmware-steps firmware-update host-off load machine-acts metric-report mirrored-boot-order password-keeps-sessions ports post-code relay relays reset reset-keeps-sessions sensors staged-settings stored-settings surface-life virtual-media
+words Scenario ipmi expect login: refused
+words Scenario ipmi level: administrator callback operator user
+words Scenario needs: attestation boot-order boot-override certificate-replace desync divergences event-log event-service firmware-steps firmware-update host-off ipmi load machine-acts metric-report mirrored-boot-order password-keeps-sessions ports post-code relay relays reset reset-keeps-sessions sensors staged-settings stored-settings surface-life virtual-media
 words Scenario redfishtool args options: -1 -E -F -I -L -M -P -a -i -l -m
 words Scenario request method: DELETE GET PATCH POST PUT
 words Scenario roles reserved: item root

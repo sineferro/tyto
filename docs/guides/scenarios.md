@@ -83,7 +83,7 @@ A `name` on a step is documentation: it is never printed, and it is a plain name
 
 ## Steps
 
-A step has exactly one of six kinds: the five below, and `request`, a `session` of one request written short (see
+A step has exactly one of seven kinds: the six below, and `request`, a `session` of one request written short (see
 [Say it once](#say-it-once)).
 
 **`session`** logs in, sends requests and logs out on every way out. `login` is `admin` or `{user, password}`. Each request
@@ -91,9 +91,9 @@ has a `method` and a `path`, and may have a `body`, `match` (send `If-Match` wit
 A request with `each: {in: <saved list>}` repeats once per element, as `{item}`; see `boot-override.yaml` for it, patching
 the boot override once for each target the machine listed.
 
-**`wait`** polls a plain GET, or the operator status with `operatorStatus: true`, until its `expect` holds. After each failed
-poll the node's clock moves by `every`, so a wait covers the time a model takes without sleeping. `polls` bounds it, and
-`every` is needed when there is more than one.
+**`wait`** polls a plain GET, the operator status with `operatorStatus: true`, or a command with `ipmi`, until its
+`expect` holds. After each failed poll the node's clock moves by `every`, so a wait covers the time a model takes without
+sleeping. `polls` bounds it, and `every` is needed when there is more than one.
 
 **`operator`** acts on the node through the operator API: `{act: <operation id>, body: {...}, expect: {status: N}}`. The
 act is one of the names in [operator.md](operator.md#the-calls), and the body is the one it takes. With no `expect`, the act
@@ -142,6 +142,52 @@ capture at a bundle are the ones the primary capture of its platform tree's set 
 The step makes the operator API's `level` act, which an `operator` step may also make by itself, `- operator: {act: level,
 body: {bundle: b2}}`: the node keeps its address and its machine's state and loses its sessions. A machine with no
 platform tree has no `level` act.
+
+**`ipmi`** sends one command over IPMI over LAN and judges the completion code and the bytes of the answer. Its session is
+kept for the `ipmi` steps that follow it directly with the same login, level and suite, and any other step ends it. The
+scenario has `ipmi` in its `needs`, so it runs only on a machine that
+serves IPMI. `ipmi-boot.yaml` sets the boot flags over IPMI, reads them as the boot override over Redfish, changes that
+there, and reads the flags back:
+
+```yaml
+- {name: PXE once in UEFI, ipmi: {login: admin, netFn: 0x00, command: 0x08, data: "05a004000000"}}
+- {request: {login: admin, method: GET, path: "{system}",
+    expect: {at: {/Boot/BootSourceOverrideEnabled: Once, /Boot/BootSourceOverrideTarget: Pxe}}}}
+- {request: {login: admin, method: PATCH, path: "{system}",
+    body: {Boot: {BootSourceOverrideEnabled: Once, BootSourceOverrideTarget: Hdd, BootSourceOverrideMode: UEFI}}}}
+- {name: the disk once in UEFI, ipmi: {login: admin, netFn: 0x00, command: 0x09, data: "050000",
+    expect: {length: 7, at: {1: "05", 2: {mask: "e0", equal: "a0"}, 3: {mask: "3c", equal: "08"}}}}}
+```
+
+Bytes are written as quoted hexadecimal digits, and a placeholder in them takes a text of such digits: a number is refused,
+so write `with: {n: "30"}` for the byte 0x30. `netFn`, `command`, `suite`, `code` and `length` are numbers in plain decimal
+or after `0x`. The keys of `at` are offsets into the answer's data, where 0 is the byte
+after the completion code, and `mask` picks the bits that count. With no `code` the command must succeed, so a refusal is
+`expect: {code: 0xc1}`. `suite` is the session's cipher suite, 17 without it. `save: [{name: id, at: 3, length: 1}]` keeps
+bytes as hexadecimal text, for `data: "{$id}02"` or a test of a later step.
+
+`level` is the session's privilege level, an administrator's without it. A machine may stop its IPMI channel below that, as
+the test roost's `counted` does at an operator's, and refuses the login there: give each step the level its command needs.
+
+A login that must be refused is a step that only logs in. It passes where the user, the password, the level or the suite is
+not taken, and a node without room for a session, or one that does not answer, fails it. A wrong password counts toward the
+account's lockout, as one over Redfish does:
+
+```yaml
+- {name: a wrong password, ipmi: {login: {user: "{user}", password: "{next}"}, level: user, expect: {login: refused}}}
+```
+
+A change that takes time is waited for as over Redfish:
+
+```yaml
+- wait: {ipmi: {login: admin, level: operator, netFn: 0x00, command: 0x01}, expect: {at: {0: {mask: "01", equal: "01"}}},
+    polls: 60, every: 2s}
+```
+
+A protocol fault of IPMI reaches the commands that a step sends by itself too, Set Session Privilege Level (netFn 0x06,
+command 0x3b) after a login and Close Session (0x3c): give the fault the `netFn` and the `command` it is for. A request
+under an `ipmi-latency` fault waits on the node's clock, which no step moves while it waits for its answer, so the step
+fails as `transport`.
 
 ### Expect, save and placeholders
 
@@ -305,6 +351,16 @@ tyto roost check: scenarios/t.yaml names a level act a machine that would run it
 An operator step's `expect` must name a status the act documents. `expect: {status: 418}` is refused and
 `{status: 409}` is not. A body is judged by its values when every value is known, and by its member names alone when one
 is a saved value.
+
+A mistake in an `ipmi` step is refused with the step's index, but for a key it does not have and a value of the wrong type,
+such as a text where a number goes, which name the file alone as they do in any step:
+
+```
+tyto roost check: scenarios/t.yaml is not a valid scenario: step 0: an ipmi command in a scenario that does not need ipmi
+tyto roost check: scenarios/t.yaml is not a valid scenario: step 0: a netFn that no request has: it is even, and 0x00 to
+  0x3e
+tyto roost check: scenarios/t.yaml is not a valid scenario: step 0: a test of bytes past the end of the answer
+```
 
 `check` does not run anything, so it does not say whether a scenario would pass. It also does not refuse a scenario that
 no machine can run, a `needs` that is spelt correctly but offered nowhere: the runner does.

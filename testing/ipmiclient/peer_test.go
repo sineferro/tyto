@@ -241,6 +241,9 @@ func (p *peer) sets(d ipmi.Packet) []byte {
 		return p.packet(ipmi.PayloadRAKP2, rsp)
 	case ipmi.PayloadRAKP3:
 		m, err := ipmi.ParseRAKP3(d.Payload)
+		if m.Status != ipmi.StatusOK {
+			return nil
+		}
 		rsp := ipmi.RAKP4{Tag: m.Tag, ConsoleID: p.hand.ConsoleID}
 		if err != nil || m.SystemID != p.hand.SystemID || p.hand.VerifyRAKP3(m.Code, p.user) != nil {
 			rsp.Status = ipmi.StatusInvalidCheckValue

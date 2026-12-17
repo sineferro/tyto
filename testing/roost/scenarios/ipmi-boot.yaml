@@ -1,0 +1,22 @@
+# The boot flags of IPMI are the boot override of Redfish: set over either, shown by both, and spent by one boot.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [ipmi, reset, boot-override]
+roles: [system]
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"},
+      expect: {at: {"/Boot/BootSourceOverrideTarget@Redfish.AllowableValues": {has: Pxe}}}}}
+steps:
+  - {name: PXE once in UEFI, ipmi: {login: admin, netFn: 0x00, command: 0x08, data: "05a004000000"}}
+  - {request: {login: admin, method: GET, path: "{system}",
+      expect: {at: {/Boot/BootSourceOverrideEnabled: Once, /Boot/BootSourceOverrideTarget: Pxe,
+        /Boot/BootSourceOverrideMode: UEFI}}}}
+  - {request: {login: admin, method: PATCH, path: "{system}",
+      body: {Boot: {BootSourceOverrideEnabled: Once, BootSourceOverrideTarget: Hdd, BootSourceOverrideMode: UEFI}}}}
+  - {name: the disk once in UEFI, ipmi: {login: admin, netFn: 0x00, command: 0x09, data: "050000",
+      expect: {length: 7, at: {1: "05", 2: {mask: "e0", equal: "a0"}, 3: {mask: "3c", equal: "08"}}}}}
+  - {name: hard reset, ipmi: {login: admin, netFn: 0x00, command: 0x02, data: "03"}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/Boot/BootSourceOverrideEnabled: Disabled}}, polls: 60,
+      every: 2s}
+  - {name: no longer valid, ipmi: {login: admin, netFn: 0x00, command: 0x09, data: "050000",
+      expect: {at: {2: {mask: "80", equal: "00"}}}}}

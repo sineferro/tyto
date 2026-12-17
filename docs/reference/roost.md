@@ -1863,6 +1863,7 @@ body is over its bound.
 - `firmware-steps`, where the tree has a `firmware-steps.yaml`;
 - `relay` when its family relays one controller, `relays` when it relays two or more;
 - `host-off`, when it has `hostOff`;
+- `ipmi`, where a set of its platform tree has an `ipmi` block, in any bundle;
 - `ports`, `sensors` and `metric-report`, when a resource it has with every switch off is built as `Port`, `Sensor`
   or `MetricReport`.
 
@@ -1894,7 +1895,7 @@ for each of `roles`, `{<name>}` for each of `with`, and `{$<name>}` for what a s
 | `steps` | the steps, at least one unless there is a `schedule`, and never an empty list; with `require`, at most 1024 |
 
 `needs` takes the capability names of [capabilities.md](capabilities.md) and the features above: `relay`, `relays`,
-`ports`, `sensors`, `metric-report`, `host-off`, `divergences` and `firmware-steps`. A need tyto does not know is
+`ports`, `sensors`, `metric-report`, `host-off`, `ipmi`, `divergences` and `firmware-steps`. A need tyto does not know is
 refused; a scenario that no machine of the roost can run is not.
 
 <!-- keys roost.Start roost.BundleStep -->
@@ -1939,7 +1940,7 @@ whether a step names it, an entry, or the
 `schedule-add` step that holds it. A scenario with a `schedule` and no steps is a mock for `serve`: a run reports it as not
 applicable.
 
-A step has a `name`, which documents it and is never printed, and exactly one of the six kinds. A step name is a plain
+A step has a `name`, which documents it and is never printed, and exactly one of the seven kinds. A step name is a plain
 name, as a file name is, not a sentence. A machine whose platform tree has more than one bundle needs a `start`, in the
 scenario or its `machines` entry: none is guessed, and the scenario fails on that machine without one.
 
@@ -1951,6 +1952,7 @@ scenario or its `machines` entry: none is guessed, and the scenario fails on tha
 | `session` | log in, send requests, log out on every way out |
 | `request` | a session of one request, written short: a `login` and the members of a request, see below |
 | `client` | run a client tool |
+| `ipmi` | send one command over IPMI over LAN |
 | `operator` | act on the machine |
 | `wait` | poll until a check holds |
 | `bundle` | move the machine to another bundle of its tree |
@@ -2013,6 +2015,7 @@ is never a name. Nothing is evaluated. Reading refuses a name no check has, a ch
 | `at` | a JSON Pointer to keep the value at |
 | `header` | a header to keep: `ETag`, `Location` or `X-Auth-Token` |
 | `answer` | true: keep the answer whole |
+| `length` | for an `ipmi` command, how many bytes to keep from the offset `at`; all from there without it |
 
 <!-- keys roost.Expect -->
 
@@ -2027,6 +2030,9 @@ is never a name. Nothing is evaluated. Reading refuses a name no check has, a ch
 | `excludes` | texts the body must not hold |
 | `contains` | for a client or a tool: 1 to 64 texts of 1 to 256 bytes that its output must hold |
 | `golden` | for a client or a tool: the name of a file under `goldens/` that its standard output must equal, apart from the white space around either |
+| `code` | for an `ipmi` command: its completion code, `0x00` without it |
+| `length` | for an `ipmi` command: how many bytes of data its answer has |
+| `login` | for an `ipmi` step: `refused`, alone and with no command; its login must be refused |
 
 A test in `at` is a scalar, `{equal: v}`, `{not: v}`, `{oneOf: [v, ...]}`, `{has: v}` or `{same: <saved name>}`. A scalar
 stands for `{equal: scalar}`, and `{source: <row>}` for `{equal: {source: <row>}}`: a mapping with a `source` member is
@@ -2075,6 +2081,38 @@ one header, their lines joined in the byte order of the names.
 | `expect` | what the run must come to |
 | `save` | what it keeps |
 
+<!-- keys roost.IPMI -->
+
+| Key | Holds |
+|---|---|
+| `login` | `admin`, or `{user, password}`, of at most 16 and 20 bytes |
+| `level` | the privilege level of the session: `callback`, `user`, `operator` or `administrator`, the default |
+| `suite` | the id of the session's cipher suite, one that tyto serves; 17 without it |
+| `netFn` | the command's network function, an even number from 0x00 to 0x3e |
+| `command` | the command's number, 0x00 to 0xff |
+| `data` | its data, up to 512 bytes |
+| `expect` | what the answer must be: `code`, `length` and `at`, or `login` alone; a check's name may stand in its place |
+| `save` | what it keeps of the answer's data |
+
+An `ipmi` step sends one command in a session of its login, level and suite, and needs `ipmi` in the scenario's `needs`.
+`netFn`, `command`, `suite`, `code` and `length` are numbers in decimal digits with no leading zero, or `0x` and
+hexadecimal digits; no other form is taken. Bytes are a quoted string of hexadecimal digits, two for each, with
+placeholders: `"05{$flags}00"`. The value of a placeholder there is a string of whole bytes written so too. A number, a
+truth value, a list, a role or other text is refused, a parameter's as the scenario is read, on any machine, and a saved
+one's by the step, which fails as `substitution`. In `at` a key is an
+offset into the data of the answer, in decimal, and 0 is the first byte after the completion code. A test is of as many
+bytes as it writes: the bytes alone, `{equal: bytes}`, `{not: bytes}`, `{oneOf: [bytes, ...]}` or `{same: <saved name>}`. A
+`mask` beside one, of as many bytes, says which bits of each byte count: `{mask: "e0", equal: "a0"}`. Bytes that the answer
+does not have meet no test, `not` included. A `save` keeps the bytes from the offset `at`, as a string of lower-case
+digits; one past the `length` that the step expects is refused.
+
+The session is opened by the first step that uses it, and kept for the `ipmi` steps that follow each other and name the
+same login, level and suite; one that itself ends the session or sets its level does so for those after it. A step of any
+other kind closes it, as does the end of the run, and each poll of a `wait` opens its own. An `ipmi` step with
+`expect: {login: refused}` always logs in afresh. A login refused is one whose user, password, level or suite the node does
+not take, by the status codes that IPMI gives those refusals. A node that answers with any other refusal, as one whose
+session table is full does, fails the step as `session`, and one that does not answer as `transport`.
+
 An act is any write of the operator API but the restore, named by its operation id: the path below `/admin/v1/` with
 `/` as `-`, as `machine-button`, `machine-os`, `clock-advance`, `controller-reset`, `protocol-faults-add` or `pins-set`.
 The operator API's reference document lists them with the members each body takes. The body is an object of the members
@@ -2109,6 +2147,7 @@ must answer exactly that status, so a refusal is expected as `expect: {status: 4
 |---|---|
 | `request` | a plain GET to poll |
 | `operatorStatus` | true: poll the operator status instead |
+| `ipmi` | a command over IPMI to poll instead, with no `expect` and no `save` of its own |
 | `expect` | what must hold |
 | `polls` | at most this many polls, 1 to 1024 |
 | `every` | how far the clock moves after a failed poll; needed for more than one poll, all of them within a day |

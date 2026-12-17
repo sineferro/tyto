@@ -682,8 +682,8 @@ func (f chargedFile) Read(p []byte) (int, error) {
 func PlatformBytes() int { return maxPlatformBytes }
 
 // Capabilities are the names of the capabilities the platform tree name switches on, in any set any of its bundles
-// selects, and the need divergences where its register lists one, sorted: read with the tree, once and charged to the
-// roost's budget, as its platforms are.
+// selects, and the needs that derivedNeeds adds, sorted: read with the tree, once and charged to the roost's budget, as
+// its platforms are.
 func (r *Roost) Capabilities(name string) ([]string, error) {
 	if !ValidID(name) {
 		return nil, refused(platforms, ErrNoTree)
@@ -696,7 +696,8 @@ func (r *Roost) Capabilities(name string) ([]string, error) {
 }
 
 // derivedNeeds are what a platform tree gives a case to need: the capabilities any set of the platforms switches on, and
-// divergences where any lists one in its register, and firmware-steps where any has a step graph, sorted.
+// divergences where any lists one in its register, firmware-steps where any has a step graph, and ipmi where any serves
+// it, sorted.
 func derivedNeeds(pls []*platform.Platform) []string {
 	var names []string
 	for _, p := range pls {
@@ -708,6 +709,9 @@ func derivedNeeds(pls []*platform.Platform) []string {
 		}
 		for _, s := range p.Sets {
 			names = append(names, s.Capabilities.On()...)
+			if s.IPMI != nil {
+				names = append(names, NeedIPMI)
+			}
 		}
 	}
 	slices.Sort(names)

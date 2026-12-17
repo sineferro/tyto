@@ -52,6 +52,9 @@ type Client struct {
 	// Fence has each call send a ping after its datagrams, whose pong ends the wait: what was not answered by then will not
 	// be. It needs a server that answers in the order of arrival. Where no pong comes, Wait still ends the call.
 	Fence bool
+	// Prompt has a fenced call end at its answer, as one with no fence does: a server that goes down as it answers sends no
+	// pong. The call tells nothing of what comes after.
+	Prompt bool
 	// LUN is the logical unit that commands are for.
 	LUN uint8
 	// Outgoing, when set, gives what is sent in place of a datagram: nothing, the datagram changed, or several. It sees
@@ -224,14 +227,19 @@ func (c *Client) keep() {
 	}
 }
 
+// outgoing is what goes out for a datagram that a call makes.
+func (c *Client) outgoing(datagram []byte) [][]byte {
+	if c.Outgoing != nil {
+		return c.Outgoing(datagram)
+	}
+	return [][]byte{datagram}
+}
+
 // exchange sends a request and has take judge each datagram that comes, until one answers it or is wrong. take reports
 // whether a datagram answers the request, and what is wrong with it or with the answer. With a fence all that comes before
 // the pong is judged, and the first that is wrong is told.
 func (c *Client) exchange(ctx context.Context, request []byte, take func(ipmi.Datagram) (bool, error)) error {
-	out := [][]byte{request}
-	if c.Outgoing != nil {
-		out = c.Outgoing(request)
-	}
+	out := c.outgoing(request)
 	var fence ipmi.Ping
 	if c.Fence {
 		fence.Tag = c.tag()
@@ -260,8 +268,13 @@ func (c *Client) exchange(ctx context.Context, request []byte, take func(ipmi.Da
 			return err
 		}
 		d, err := ipmi.Decode(b, len(b))
-		if p, ok := d.(ipmi.Pong); ok && c.Fence && p.Tag == fence.Tag {
-			return verdict
+		if p, ok := d.(ipmi.Pong); ok && c.Fence {
+			if p.Tag == fence.Tag {
+				return verdict
+			}
+			if c.Prompt { // that of a call which did not wait for it
+				continue
+			}
 		}
 		answers, serial := false, false
 		if err == nil {
@@ -284,7 +297,7 @@ func (c *Client) exchange(ctx context.Context, request []byte, take func(ipmi.Da
 		case !answered:
 			verdict = ErrAnswer
 		}
-		if (answered || wrong) && !c.Fence {
+		if (answered || wrong) && (!c.Fence || c.Prompt) {
 			return verdict
 		}
 	}

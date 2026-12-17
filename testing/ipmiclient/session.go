@@ -5,6 +5,7 @@ package ipmiclient
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 
 	"github.com/sineferro/tyto/internal/ipmi"
 )
@@ -45,7 +46,8 @@ func (c *Client) Setup(l Login) (*Setup, error) {
 		ConsoleID: max(1, binary.LittleEndian.Uint32(id[:])), ConsoleRandom: c.draw()}}, nil
 }
 
-// Login opens a session by every step of a Setup, and stops at the first that fails.
+// Login opens a session by every step of a Setup, and stops at the first that fails. Where the server does not know the
+// password it tells the server so, as a console does, which is how the server comes to count a login that failed.
 func (c *Client) Login(ctx context.Context, l Login) (*Session, error) {
 	u, err := c.Setup(l)
 	if err != nil {
@@ -54,7 +56,11 @@ func (c *Client) Login(ctx context.Context, l Login) (*Session, error) {
 	if _, err := u.Open(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := u.RAKP1(ctx); err != nil {
+	_, err = u.RAKP1(ctx)
+	if errors.Is(err, ipmi.ErrIntegrity) {
+		return nil, errors.Join(err, u.refuse(ctx))
+	}
+	if err != nil {
 		return nil, err
 	}
 	if _, err := u.RAKP3(ctx); err != nil {
@@ -152,6 +158,33 @@ func (u *Setup) RAKP3(ctx context.Context) (ipmi.RAKP4, error) {
 		return a, err
 	}
 	return a, u.Hand.VerifyRAKP4(a.Code, u.user, u.bmc)
+}
+
+// refuse ends the setup with a RAKP Message 3 that says the code of Message 2 is wrong, which no server answers. With a
+// fence it returns once the server has had it.
+func (u *Setup) refuse(ctx context.Context) error {
+	m := ipmi.RAKP3{Tag: u.c.tag(), Status: ipmi.StatusInvalidCheckValue, SystemID: u.Hand.SystemID}
+	payload, err := m.MarshalBinary()
+	if err != nil {
+		return err
+	}
+	b, err := ipmi.Encode(ipmi.Packet{Type: ipmi.PayloadRAKP3, Payload: payload})
+	if err != nil {
+		return err
+	}
+	if u.c.Fence {
+		err = u.c.exchange(ctx, b, func(ipmi.Datagram) (bool, error) { return false, nil })
+		if errors.Is(err, ErrSilent) {
+			return nil
+		}
+		return err
+	}
+	for _, d := range u.c.outgoing(b) {
+		if err := u.c.write(ctx, d); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Session is the session that the steps opened. It sends nothing, so a test may have one that the server does not.

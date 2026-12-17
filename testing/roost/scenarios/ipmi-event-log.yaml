@@ -1,0 +1,37 @@
+# One event log: what is added over IPMI and what the machine's own model logs are on both surfaces, and either clears both.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [ipmi, event-log]
+roles: [manager]
+# The log starts empty, so that the counts are of what the steps add: with the part's removal it holds logged entries, which
+# records is as Get SEL Info writes it.
+with: {log: Events, part: card1, logged: 2, records: "0200"}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{manager}/LogServices/{log}/Entries"}, expect: {outcome: ok}}}
+checks:
+  empty: {at: {1: "0000"}}
+steps:
+  - {name: clear over Redfish, request: {login: admin, method: POST,
+      path: "{manager}/LogServices/{log}/Actions/LogService.ClearLog", body: {}}}
+  - {name: add a record of a fan, ipmi: {login: admin, level: operator, netFn: 0x0a, command: 0x44,
+      data: "000002000000002000040459015a0102", expect: {length: 2}, save: [{name: id, at: 0}]}}
+  - {request: {login: admin, method: GET, path: "{manager}/LogServices/{log}/Entries",
+      save: [{name: added, at: /Members/0/@odata.id}], expect: {at: {/Members@odata.count: 1}}}}
+  - {request: {login: admin, method: GET, path: "{$added}", expect: {at: {/SensorNumber: 89, /EntryType: SEL}}}}
+  - operator: {act: machine-remove, body: {component: "{part}"}}
+  - operator: {act: clock-advance, body: {by: 10s}}
+  - {request: {login: admin, method: GET, path: "{manager}/LogServices/{log}/Entries",
+      expect: {at: {/Members@odata.count: "{logged}"}}}}
+  - {name: the record added and the id of the next, ipmi: {login: admin, level: operator, netFn: 0x0a, command: 0x43,
+      data: "0000{$id}00ff", expect: {length: 18, at: {2: {same: id}, 13: "59"}}, save: [{name: last, at: 0, length: 2}]}}
+  - {name: the last record is of the part, ipmi: {login: admin, level: operator, netFn: 0x0a, command: 0x43,
+      data: "0000{$last}00ff", expect: {at: {0: "ffff", 2: {same: last}}}}}
+  - {name: as many over IPMI, ipmi: {login: admin, level: operator, netFn: 0x0a, command: 0x40, expect: {at: {1: "{records}"}}}}
+  - {name: reserve, ipmi: {login: admin, level: operator, netFn: 0x0a, command: 0x42, save: [{name: held, at: 0}]}}
+  - {name: clear, ipmi: {login: admin, level: operator, netFn: 0x0a, command: 0x47, data: "{$held}434c52aa"}}
+  - {request: {login: admin, method: GET, path: "{manager}/LogServices/{log}/Entries",
+      expect: {at: {/Members@odata.count: 0}}}}
+  - {ipmi: {login: admin, level: operator, netFn: 0x0a, command: 0x44, data: "000002000000002000040459015a0102"}}
+  - {name: one record again, ipmi: {login: admin, level: operator, netFn: 0x0a, command: 0x40, expect: {at: {1: "0100"}}}}
+  - {request: {login: admin, method: POST, path: "{manager}/LogServices/{log}/Actions/LogService.ClearLog", body: {}}}
+  - {ipmi: {login: admin, level: operator, netFn: 0x0a, command: 0x40, expect: empty}}

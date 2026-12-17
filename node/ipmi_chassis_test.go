@@ -296,7 +296,7 @@ func powerMoves(t *testing.T) {
 // as one that it carried out.
 func powerBelieved(t *testing.T) {
 	const set = "platforms/desync/controllers/bmc/L1.yaml"
-	r := modelServed(t, levelRig(t, "desync", machines.Replace(set, "stated:", "ipmi: {}\nstated:"), machines.Replace(set,
+	r := modelServed(t, levelRig(t, "desync", machines.Replace(set,
 		"{effect: power-on, outcome: dropped}\n", "{effect: power-on, outcome: dropped}\n"+
 			"      - {effect: power-cycle, outcome: dropped}\n")))
 	l := lanOf(t, r)
