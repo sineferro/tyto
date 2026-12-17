@@ -20,6 +20,11 @@ func ipmiWith(keys string) string { return bmcWith("{}\nipmi: " + keys) }
 
 const saidSwitch = "/ipmi/enabledAt: no place, which is a path and the pointer of a member"
 
+const (
+	saidAccumulate = "/ipmi/sol/accumulate: no multiple of 5ms from 5ms to 1275ms"
+	saidRetry      = "/ipmi/sol/retryInterval: no multiple of 10ms from 0s to 2550ms"
+)
+
 const saidValues = "/ipmi/identify: no value for lit or for off, or one value for both"
 
 // indicator is a place that shows the identify state.
@@ -88,6 +93,23 @@ var ipmiCases = []struct {
 		"/ipmi/boot/consumes: neither ipmi nor redfish, where the stores are split"},
 	{"a choice between joined stores", "{boot: {store: joined, consumes: ipmi}}",
 		"/ipmi/boot/consumes: a choice between stores that are joined"},
+	{"serial over LAN", "{sol: {}}", ""},
+	{"serial over LAN, stated whole", "{sol: {computer: host, enabled: false, level: oem, accumulate: 1275ms, " +
+		"sendThreshold: 255, retries: 0, retryInterval: 0s, bitRate: 9600}}", ""},
+	{"serial over LAN of null", "{sol: ~}", "/ipmi: a null, which would read as left out"},
+	{"serial over LAN at a level that activates nothing", "{sol: {level: callback}}", "/ipmi/sol/level: a level under user"},
+	{"serial over LAN at no level", "{sol: {level: none}}", "/ipmi/sol/level: a level under user"},
+	{"no accumulation", "{sol: {accumulate: 0s}}", saidAccumulate},
+	{"a long accumulation", "{sol: {accumulate: 1280ms}}", saidAccumulate},
+	{"an accumulation between two", "{sol: {accumulate: 7ms}}", saidAccumulate},
+	{"a threshold of none", "{sol: {sendThreshold: 0}}", "/ipmi/sol/sendThreshold: a number outside 1 to 255"},
+	{"a threshold past a byte", "{sol: {sendThreshold: 256}}", "/ipmi/sol/sendThreshold: a number outside 1 to 255"},
+	{"more retries than there are", "{sol: {retries: 8}}", "/ipmi/sol/retries: a number outside 0 to 7"},
+	{"fewer retries than none", "{sol: {retries: -1}}", "/ipmi/sol/retries: a number outside 0 to 7"},
+	{"a retry interval between two", "{sol: {retryInterval: 15ms}}", saidRetry},
+	{"a long retry interval", "{sol: {retryInterval: 2560ms}}", saidRetry},
+	{"a bit rate there is not", "{sol: {bitRate: 4800}}",
+		"/ipmi/sol/bitRate: none of the rates that IPMI has a number for, 9600 to 115200"},
 	{"a null boot store", "{boot: ~}", "/ipmi: a null, which would read as left out"},
 	{"a key there is not", "{records: {}}", "a value"},
 	{"a key twice", "{channel: {}, channel: {}}", "a key twice"},
@@ -156,6 +178,34 @@ func TestIPMISet(t *testing.T) {
 			}
 		}
 	})
+	t.Run("serial over LAN is read", func(t *testing.T) {
+		for keys, want := range map[string]struct {
+			settings ipmi.SOLSettings
+			rate     uint8
+		}{
+			"{}": {ipmi.SOLSettings{Enabled: true, Level: ipmi.PrivilegeUser, Accumulate: 20, Threshold: 1, Retries: 7,
+				RetryInterval: 10}, 0},
+			"{enabled: false, level: operator, accumulate: 50ms, sendThreshold: 96, retries: 2, retryInterval: 500ms, " +
+				"bitRate: 115200}": {ipmi.SOLSettings{Level: ipmi.PrivilegeOperator, Accumulate: 10, Threshold: 96, Retries: 2,
+				RetryInterval: 50}, 10},
+		} {
+			p := load(t, tree(map[string]string{bmcSet: ipmiWith("{sol: " + keys + "}")}), b1)
+			i := p.Sets["bmc"].IPMI
+			if got := i.SOL.Settings(); got != want.settings || i.SOL.Rate() != want.rate || p.Console("bmc", i) != "host" {
+				t.Errorf("%s is read as %+v at the rate %d of %q", keys, got, i.SOL.Rate(), p.Console("bmc", i))
+			}
+		}
+	})
+	t.Run("serial over LAN is of a computer that there is", func(t *testing.T) {
+		const words = ": /ipmi/sol/computer: no computer of the hardware"
+		for computer, loads := range map[string]bool{"host": true, "zqcanary": false, `""`: false} {
+			_, err := platform.Load(tree(map[string]string{bmcSet: ipmiWith("{sol: {computer: " + computer + "}}")}), b1)
+			refused := errors.Is(err, platform.ErrReference) && strings.HasSuffix(err.Error(), words)
+			if loads != (err == nil) || loads == refused {
+				t.Errorf("the computer %s: %v, want it loaded: %v", computer, err, loads)
+			}
+		}
+	})
 	t.Run("a firmware is one that a component has", func(t *testing.T) {
 		const words = ": /ipmi/firmware: no firmware of a component"
 		for key, loads := range map[string]bool{"psu.fw": true, "bridge/x3.fw": true, "bridge/x4.fw": false, `""`: false,
@@ -192,7 +242,7 @@ func TestIPMISet(t *testing.T) {
 // ipmiWords are a refusal's fixed words, after the place in the set where they name one.
 var ipmiWords = regexp.MustCompile(`^[a-z ,]+(: (/ipmi(/enabledAt|/restorePolicyAt|/firmware|/identify(/at)?|` +
 	`/control/[a-zA-Z]+|/lan/[a-zA-Z]+(/at|/enabledAt|/value|/settable)?|/channel(/number|/limit)?|/boot(/store|/consumes)?|` +
-	`/sdr(/[0-9]+(/[a-zA-Z]+){0,2})?|/fru/[0-9]+(/[a-zA-Z0-9]+){0,3})?: )?[a-zA-Z0-9 ,-]+)*$`)
+	`/sdr(/[0-9]+(/[a-zA-Z]+){0,2})?|/fru/[0-9]+(/[a-zA-Z0-9]+){0,3}|/sol/[a-zA-Z]+)?: )?[a-zA-Z0-9 ,-]+)*$`)
 
 // FuzzIPMISet holds the guard to its word: a set's IPMI keys load with a channel and a limit that a LAN may have, or are
 // refused in fixed words that quote none of the file.
@@ -205,6 +255,10 @@ func FuzzIPMISet(f *testing.F) {
 		"{id: 2, full: {}}",
 		"{id: 2, compact: {owner: 0x20, eventType: 0x6f, shareCount: 2}, reading: {source: 'c:a', states: {present: 1}}}"} {
 		f.Add("sdr: [" + records + "]")
+	}
+	for _, keys := range []string{"{}", "{computer: host, level: operator, accumulate: 5ms, retries: 0, retryInterval: 0s}",
+		"{enabled: false, sendThreshold: 255, bitRate: 38400}", "{computer: a}", "{accumulate: 0s}", "{bitRate: 1}"} {
+		f.Add("{sol: " + keys + "}")
 	}
 	const texts = "{id: 1, part: a, board: {manufactured: 2024-05-17, serialNumber: {source: 'q:a.b'}, custom: [{value: ab}]}}"
 	for _, devices := range []string{texts, texts + ", " + texts, "{id: 0, raw: " + recordDevice + "}", "{id: 2, raw: 01}",
@@ -238,6 +292,12 @@ func FuzzIPMISet(f *testing.F) {
 		}
 		if err != nil || len(stored) != len(i.SDR) {
 			t.Fatalf("loaded %d records and serves %d, %v", len(i.SDR), len(stored), err)
+		}
+		if s := i.SOL; s != nil {
+			if _, ok := p.Hardware.Computers[p.Console("bmc", i)]; !ok || !s.Settings().Valid() || s.Settings().InProgress ||
+				s.Rate() != 0 && (s.Rate() < 6 || s.Rate() > 10) {
+				t.Fatalf("loaded serial over LAN as %+v at the rate %d", s.Settings(), s.Rate())
+			}
 		}
 		devices, err := i.Devices()
 		if err != nil || len(devices) != len(i.FRU) {

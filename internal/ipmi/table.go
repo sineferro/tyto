@@ -18,6 +18,7 @@ type UserEntry struct {
 	Fixed   bool // its name cannot be changed
 	Access  uint8
 	Limit   Privilege // zero for no access
+	NoSOL   bool      // it may not activate serial over LAN
 }
 
 // The bits of UserEntry.Access, as Get User Access shows them.
@@ -66,7 +67,7 @@ var (
 	ErrSamePassword = errors.New("ipmi: the password is the one the user has")
 	ErrPassword     = errors.New("ipmi: not the password of the user")
 	ErrPasswordSize = errors.New("ipmi: not the size that the password was set with")
-	ErrInProgress   = errors.New("ipmi: boot options are being set already")
+	ErrInProgress   = errors.New("ipmi: parameters are being set already")
 	ErrFull         = errors.New("ipmi: the event log is full")
 	ErrReservation  = errors.New("ipmi: the reservation was cancelled")
 )

@@ -33,6 +33,8 @@ type Validity struct {
 	Dropped int `json:"requestsDropped,omitempty"`
 	// IPMIDropped is as many of the log of the requests over IPMI.
 	IPMIDropped int `json:"ipmiRequestsDropped,omitempty"`
+	// SOLLost is how many characters that a host wrote while serial over LAN was active reached no console that said so.
+	SOLLost uint64 `json:"solCharactersLost,omitempty"`
 	// ScheduleFailed is how many scheduled acts the node refused or could not carry out, which a schedule that is clean
 	// has none of.
 	ScheduleFailed int          `json:"scheduleFailed,omitempty"`

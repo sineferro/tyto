@@ -24,7 +24,7 @@ const (
 	NetFnOEMGroup uint8 = 0x2e
 )
 
-// NetFnChassis and NetFnTransport are the network functions of the chassis commands and of the LAN's.
+// NetFnChassis and NetFnTransport are the network functions of the chassis commands and of those of a channel's medium.
 const (
 	NetFnChassis   uint8 = 0x00
 	NetFnTransport uint8 = 0x0c

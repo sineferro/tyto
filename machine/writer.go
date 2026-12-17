@@ -50,13 +50,14 @@ type Core struct {
 
 	cur atomic.Pointer[view] // the state as readers see it: as of the end of the writer's last step
 
-	mu      sync.Mutex // the history, and with it the publishing of a view; the consoles' output
-	hist    []Batch
-	events  int    // in hist
-	bytes   int    // of the keys and texts in hist
-	dropped uint64 // the last sequence number dropped from hist
-	more    chan struct{}
-	outputs map[string]*output // by computer
+	mu       sync.Mutex // the history, and with it the publishing of a view; the consoles' output and which hosts run
+	hist     []Batch
+	events   int    // in hist
+	bytes    int    // of the keys and texts in hist
+	dropped  uint64 // the last sequence number dropped from hist
+	more     chan struct{}
+	outputs  map[string]*output  // by computer
+	hostRuns map[string]*hostRun // by computer
 
 	// Owned by the writer.
 	head   *view   // the state as of the last batch, which the writer's next step builds on
@@ -125,7 +126,7 @@ func newCore(cfg Config) (*Core, error) {
 		hosts[id] = h
 	}
 	m := &Core{clk: cfg.Clock, id: cfg.SKU, hw: cfg.Hardware, delays: delays, hosts: hosts, maxHist: cfg.History,
-		seed: cfg.Seed, outputs: map[string]*output{}, typed: map[string][]byte{},
+		seed: cfg.Seed, outputs: map[string]*output{}, hostRuns: map[string]*hostRun{}, typed: map[string][]byte{},
 		jobs: make(chan *job), quit: make(chan struct{}), done: make(chan struct{}), more: make(chan struct{})}
 	if !m.build() || !savable(cfg.SKU) {
 		return nil, ErrConfig
@@ -189,6 +190,9 @@ func newCore(cfg Config) (*Core, error) {
 	}
 	m.head = m.lay.view(0, vals)
 	m.cur.Store(m.head)
+	for id := range m.hw.Computers {
+		m.hostRuns[id] = &hostRun{m.running(id), make(chan struct{})}
+	}
 	return m, nil
 }
 
@@ -257,8 +261,8 @@ func (m *Core) Events(after uint64) ([]Batch, <-chan struct{}, bool) {
 	return out, m.more, m.dropped <= after
 }
 
-// Stop stops the writer: every later command and restore is refused, no transition is applied, every
-// channel Events and Output handed out is closed, and they hand out none.
+// Stop stops the writer: every later command and restore is refused, no transition is applied, no host runs, every
+// channel Events, Output and Running handed out is closed, and they hand out none.
 func (m *Core) Stop() {
 	m.stop.Do(func() { close(m.quit) })
 	<-m.done
@@ -270,6 +274,10 @@ func (m *Core) Stop() {
 		for _, o := range m.outputs {
 			close(o.more)
 			o.more = nil
+		}
+		for _, r := range m.hostRuns {
+			close(r.changed)
+			r.on, r.changed = false, nil
 		}
 	}
 }
@@ -532,11 +540,12 @@ func (m *Core) publish(b Batch, v *view) {
 	m.held = append(m.held, b)
 }
 
-// flush shows readers what the writer published, then the hooks what they hold of it.
+// flush shows readers what the writer published and which hosts run, then the hooks what they hold of it.
 func (m *Core) flush() {
 	if len(m.held) > 0 {
 		m.show()
 	}
+	m.turned()
 	if len(m.hooks) == 0 {
 		return
 	}

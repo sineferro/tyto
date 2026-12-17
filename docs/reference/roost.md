@@ -1211,6 +1211,7 @@ the place that `restorePolicyAt` names, and that of `identify` with its two valu
 | `fru` | the FRU inventory devices. See [below](#fru-inventory-devices) |
 | `lan` | the parameters of the LAN configuration, each by its key |
 | `sel` | the system event log. Left out, none is served: its commands answer as ones not served, and Get Device ID claims none. See [below](#the-system-event-log) |
+| `sol` | serial over LAN, the serial console of a computer. Left out, the controller serves none. See [below](#serial-over-lan) |
 
 The capture must hold a value at each place. A client changes one over Redfish where the set keeps it, by
 `stored-settings`, and Get Chassis Status has it at once. A pin is of Redfish alone, and no IPMI command shows it.
@@ -1349,6 +1350,25 @@ hold, and the place of the clock.
 
 The clock dates the entries that the controller's logs append and the events that tell of them, and shows at `clockAt`. The `Date`
 header, the timestamps of metric reports, the times of Tasks and a LogService's own `DateTime` do not follow it.
+
+##### Serial over LAN
+
+<!-- keys platform.IPMISOL -->
+
+`sol: {}` serves it with the defaults. A client sets each of `enabled` to `retryInterval` over IPMI, and the controller keeps
+what it sets. The status lists each key, `manual` where the set states it, `provisional` where it is the default, and `client`
+where a client set another. The [operator guide](../guides/operator.md#use-the-console-over-ipmi) tells how it behaves.
+
+| Key | Holds |
+|---|---|
+| `computer` | the computer whose console it is; by default the one that the controller powers. A set is refused where the hardware has no such computer |
+| `enabled` | whether it may be activated; by default `true` |
+| `level` | the lowest level of a session that may activate it, from `user` on; by default `user` |
+| `accumulate` | how long output waits for more before it is sent, a multiple of `5ms` up to `1275ms`; by default `100ms` |
+| `sendThreshold` | how many characters are sent at once, without that wait, 1 to 255; by default 1 |
+| `retries` | how often output that the console does not acknowledge is sent again, 0 to 7; by default 7 |
+| `retryInterval` | how long each of those waits, a multiple of `10ms` from `0s`, which sends them back to back, to `2550ms`; by default `100ms` |
+| `bitRate` | the bit rate that the controller tells of: 9600, 19200, 38400, 57600 or 115200. It slows nothing. Left out, the parameters for it are not supported |
 
 ##### Sensor data records
 

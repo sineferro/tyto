@@ -37,6 +37,9 @@ ipmi:
   channel: {number: 8, limit: operator}
   lan: {backupGateway: {value: 192.0.2.254}, community: {value: made-up}}
   sel: {log: events, clockAt: "/redfish/v1/Managers/1#/DateTime"}
+  sol:
+    {computer: host, enabled: true, level: operator, accumulate: 50ms, sendThreshold: 96, retries: 3, retryInterval: 200ms,
+    bitRate: 115200}
   sdr:
     - id: 0x0010
       full:

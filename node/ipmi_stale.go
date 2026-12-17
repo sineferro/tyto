@@ -25,12 +25,14 @@ type tableCopy struct {
 	lan          proto.LANParameters
 	log          sel.Log // nil for none
 	clock        time.Time
+	serial       proto.SOLSettings
+	console      staleConsole
 }
 
-// frozenTable is the copy of t as it is now, with the event log where sel says that it has one.
-func frozenTable(t liveTable, sel bool) *tableCopy {
+// frozenTable is the copy of t and of the console shows as they are now, with the event log where sel says that it has one.
+func frozenTable(t liveTable, sel bool, shows console) *tableCopy {
 	c := &tableCopy{users: t.Users(), revision: t.Revision(), chassis: t.Chassis(), boot: t.BootOptions(),
-		readings: t.Readings(), devices: t.Devices(), lan: t.LANParameters()}
+		readings: t.Readings(), devices: t.Devices(), lan: t.LANParameters(), serial: t.SOL(), console: shows.frozen()}
 	c.active, c.kept = t.Channel()
 	if sel {
 		c.log, _ = t.EventLog()
@@ -75,7 +77,8 @@ func (t staleTable) EventLog() (sel.Log, uint64) {
 	_, changes := t.Table.EventLog()
 	return t.copied.log, changes
 }
-func (t staleTable) Clock() time.Time { return t.copied.clock }
+func (t staleTable) Clock() time.Time       { return t.copied.clock }
+func (t staleTable) SOL() proto.SOLSettings { return t.copied.serial }
 func (t staleTable) Channel() (active, kept proto.ChannelAccess) {
 	return t.copied.active, t.copied.kept
 }

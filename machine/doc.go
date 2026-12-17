@@ -16,7 +16,8 @@
 //
 // A computer has a serial console, which is no state of the machine: no view, event or snapshot holds it. What its host
 // writes is a stream that a reader follows from a position, and what is typed to the host waits for the host to read it.
-// Each is bounded, and neither a reader that falls behind nor one that types too fast ever holds the machine up.
+// Each is bounded, and neither a reader that falls behind nor one that types too fast ever holds the machine up. Whether the
+// host runs, which it must to write and to be typed to, is told there too: a reset may hold it while its power stays on.
 //
 // A snapshot is taken between steps, once every transition due by then is applied. Restoring one is two calls: Prepare
 // reads and checks it within fixed bounds, changing nothing, and Install then makes it the state as one step, failing

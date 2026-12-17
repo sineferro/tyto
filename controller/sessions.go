@@ -62,6 +62,7 @@ type account struct {
 	failed, lockedTo time.Time
 	user             uint8          // its IPMI user id, 0 where Sessions.IPMI is not set
 	access           uint8          // the bits of its access over IPMI
+	noSOL            bool           // it may not activate serial over LAN
 	level            ipmi.Privilege // its highest level over IPMI, where it has no role to give it one
 	// changes is the times it was disabled, renamed, or given another password. A factory default counts nothing, and a new
 	// controller starts this anew: each ends every IPMI session.

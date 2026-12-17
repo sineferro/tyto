@@ -1,4 +1,4 @@
 # Gate cases for the IPMI over LAN surface.
 # One suite per line: NAME ./pkg [./pkg...]: ENTRY, ENTRY...; the packages are the module's, and the suite's cases run in
 # them and in no others. Ranges are PREFIX-a..b. Read by internal/dev/gatecheck.
-IPMI ./view/ipmi ./node: T-IPMI-001..008, T-IPMI-010..015, T-IPMI-020..027, T-IPMI-030..034, T-IPMI-040..044, T-IPMI-050..052, T-IPMI-060..061, T-IPMI-080..082
+IPMI ./view/ipmi ./node: T-IPMI-001..008, T-IPMI-010..015, T-IPMI-020..027, T-IPMI-030..034, T-IPMI-040..044, T-IPMI-050..052, T-IPMI-060..063, T-IPMI-070..073, T-IPMI-080..082

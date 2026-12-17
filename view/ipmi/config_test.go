@@ -33,6 +33,7 @@ func TestConfig(t *testing.T) {
 		{"an authentication type that is reserved", view.Config{Capabilities: &view.Capabilities{Types: 0x08}}, false},
 		{"a key for the system, which has none", view.Config{Capabilities: &view.Capabilities{Login: 0x20}}, false},
 		{"more bytes of a device than an answer holds", view.Config{MostRead: 247}, false},
+		{"a console without its parts", view.Config{Table: deskOf().table, SOL: &view.SOL{}}, false},
 		{"fewer bytes of a device than none", view.Config{MostRead: -1}, false},
 		{"a cipher suite not served", view.Config{Suites: []view.Suite{{ID: 4}}}, false},
 		{"a cipher suite twice", view.Config{Suites: []view.Suite{{ID: 3}, {ID: 3, Limit: user}}}, false},

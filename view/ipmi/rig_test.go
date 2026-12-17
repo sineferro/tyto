@@ -113,6 +113,7 @@ type rig struct {
 	clk    *clock.Driven
 	users  *roster
 	seen   []view.Request // what the probes were asked
+	links  map[netip.AddrPort]*link
 }
 
 func mustKey(t testing.TB, secret string) ipmi.Key {
@@ -143,7 +144,8 @@ func serving(t testing.TB, cfg view.Config) *rig {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	t.Cleanup(cancel)
-	r := &rig{t: t, ctx: ctx, clk: clock.NewDriven(time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)), users: &roster{}}
+	r := &rig{t: t, ctx: ctx, clk: clock.NewDriven(time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)), users: &roster{},
+		links: map[netip.AddrPort]*link{}}
 	r.users.users = map[string]view.User{
 		"root":    {ID: 2, Key: mustKey(t, passwordOf("root")), Limit: administrator},
 		"oper":    {ID: 3, Key: mustKey(t, passwordOf("oper")), Limit: operator},
@@ -237,6 +239,7 @@ func (r *rig) console(port uint16) *ipmiclient.Client { return r.consoleAt(addre
 func (r *rig) consoleAt(from netip.AddrPort, seed string) *ipmiclient.Client {
 	r.t.Helper()
 	l := &link{engine: r.engine, from: from, came: make(chan []byte, 1024), closed: make(chan struct{})}
+	r.links[from] = l
 	c := ipmiclient.New(l, clock.NewDriven(time.Unix(0, 0)), []byte(seed))
 	c.Fence = true
 	r.t.Cleanup(func() { c.Close() })

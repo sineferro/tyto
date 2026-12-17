@@ -10,8 +10,9 @@ import (
 )
 
 // Table is what the commands read and write: the users, the channel's settings, the device, the chassis, its boot options, the
-// sensors, the FRU inventory devices and the LAN configuration. Its errors are those of the ipmi package that say what is wrong
-// with such a request. Where a write changes nothing it succeeds, but for a password that the user has already.
+// sensors, the FRU inventory devices, the LAN configuration, the event log and serial over LAN. Its errors are those of the ipmi
+// package that say what is wrong with such a request. Where a write changes nothing it succeeds, but for a password that the
+// user has already.
 type Table interface {
 	Chassis
 	Boot
@@ -19,6 +20,7 @@ type Table interface {
 	Inventory
 	LAN
 	Log
+	Serial
 	Users() ipmi.UserTable
 	// SetName names a user, or takes the user away where the name is empty.
 	SetName(id uint8, name string) error
@@ -193,9 +195,9 @@ func (c *call) setChannelAccess(s *session, data []byte) (uint8, []byte) {
 		})
 		return err
 	})
-	if code == 0 && ofLimit == settingActive {
-		c.access.Limit = now.Limit
-		c.review() // now, as a reset may put the limit back before the next datagram
+	if code == 0 && (ofMode == settingActive || ofLimit == settingActive) {
+		c.access = now
+		c.review() // now, as a reset may put them back before the next datagram
 	}
 	return code, nil
 }

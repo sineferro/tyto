@@ -4,7 +4,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"testing"
@@ -13,11 +16,13 @@ import (
 	"github.com/bougou/go-ipmi/pkg/client"
 	"github.com/bougou/go-ipmi/pkg/command/app"
 	"github.com/bougou/go-ipmi/pkg/command/chassis"
+	"github.com/bougou/go-ipmi/pkg/command/transport"
 	"github.com/bougou/go-ipmi/pkg/types"
 )
 
 // TestNode has go-ipmi's own client log in once to a node that the tests of testing/clients serve, at GOIPMI_NODE as the
-// user GOIPMI_USER of the password GOIPMI_PASSWORD, an administrator.
+// user GOIPMI_USER of the password GOIPMI_PASSWORD, an administrator. GOIPMI_ADMIN is the address of the node's operator, who
+// is the host at its console.
 func TestNode(t *testing.T) {
 	text, served := os.LookupEnv("GOIPMI_NODE")
 	if !served {
@@ -45,9 +50,112 @@ func TestNode(t *testing.T) {
 	walkTable(t, c)
 	walkLAN(t, c)
 	walkSEL(t, c)
+	walkSerial(t, c)
 	// Which ends the session, so that nothing is left to close.
 	if err := c.ColdReset(t.Context()); err != nil {
 		t.Errorf("Cold Reset: %v", err)
+	}
+}
+
+// operate has the node's operator do act, and gives the answer.
+func operate(t *testing.T, act string, body map[string]string) []byte {
+	t.Helper()
+	b, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+		"http://"+os.Getenv("GOIPMI_ADMIN")+"/admin/v1/machine/"+act, bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+os.Getenv("TYTO_ADMIN_TOKEN"))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	got, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode/100 != 2 {
+		t.Fatalf("%s = %d, %v", act, resp.StatusCode, err)
+	}
+	return got
+}
+
+// answering is a user at a console, who types reply once the host has written prompt.
+type answering struct {
+	prompt, reply string
+	seen          []byte
+	types         *io.PipeWriter
+}
+
+func (a *answering) Write(b []byte) (int, error) {
+	if a.seen = append(a.seen, b...); string(a.seen) == a.prompt {
+		go func() {
+			_, _ = io.WriteString(a.types, a.reply)
+			a.types.Close()
+		}()
+	}
+	return len(b), nil
+}
+
+// walkSerial reads and sets how serial over LAN is served, and has the host and a user at its console write to each other, with
+// the client's own commands and its own stream.
+func walkSerial(t *testing.T, c *client.Client) {
+	t.Helper()
+	const channel, id = 1, 2
+	ctx := t.Context()
+	if s, err := c.GetChannelPayloadSupport(ctx, channel); err != nil || !s.PayloadTypeIPMI || !s.PayloadTypeSOL ||
+		s.PayloadTypeOEM {
+		t.Errorf("Get Channel Payload Support: %+v, %v", s, err)
+	}
+	if v, err := c.GetChannelPayloadVersion(ctx, channel, types.PayloadTypeSOL); err != nil || v.MajorVersion != 1 ||
+		v.MinorVersion != 0 {
+		t.Errorf("Get Channel Payload Version: %+v, %v", v, err)
+	}
+	if a, err := c.GetUserPayloadAccess(ctx, channel, id); err != nil || !a.PayloadTypeSOL {
+		t.Errorf("Get User Payload Access: %+v, %v", a, err)
+	}
+	if err := c.SetSOLConfigParamFor(ctx, channel, &types.SOLConfigParam_Character{AccumulateInterval5Millis: 2,
+		SendThreshold: 64}); err != nil {
+		t.Errorf("Set SOL Configuration Parameters: %v", err)
+	}
+	p, err := c.GetSOLConfigParams(ctx, channel)
+	if err != nil || !p.SOLEnable.EnableSOLPayload || !p.SOLAuthentication.ForceEncryption ||
+		p.SOLAuthentication.PrivilegeLevel != uint8(types.PrivilegeLevelUser) || p.Character.AccumulateInterval5Millis != 2 ||
+		p.Character.SendThreshold != 64 || p.SOLRetry.RetryCount != 7 || p.NonVolatileBitRate.BitRate != 10 {
+		t.Errorf("Get SOL Configuration Parameters: %v, %v", p, err)
+	}
+	active := func(want bool) {
+		t.Helper()
+		s, err := c.GetPayloadActivationStatus(ctx, types.PayloadTypeSOL)
+		if err != nil || s.Instance01Activated != want {
+			t.Errorf("Get Payload Activation Status: %+v, %v, want it active: %v", s, err, want)
+		}
+	}
+	active(false)
+	in, typed := io.Pipe()
+	out := &answering{prompt: "login: ", reply: "root\r", types: typed}
+	err = c.SOLActivate(ctx, in, out, &client.SOLActivateOptions{
+		OnActivated: func(_ uint8, _ io.Reader, _ io.Writer, res *transport.ActivatePayloadResponse) {
+			if res.TestModeEnabled || res.InboundPayloadSize != 255 || res.OutboundPayloadSize != 255 ||
+				res.PayloadVLANID != 0xffff {
+				t.Errorf("Activate Payload: %+v", res)
+			}
+			active(true)
+			operate(t, "console-write", map[string]string{"computer": "host", "text": out.prompt})
+		},
+		OnDeactivated: func(uint8, io.Reader, io.Writer, *transport.ActivatePayloadResponse) {},
+	})
+	if err != nil || string(out.seen) != out.prompt {
+		t.Errorf("the console shows %d characters, %v, want the %d of the host", len(out.seen), err, len(out.prompt))
+	}
+	active(false)
+	var read struct{ Text string }
+	if err := json.Unmarshal(operate(t, "console", map[string]string{"computer": "host"}), &read); err != nil ||
+		read.Text != out.reply {
+		t.Errorf("the host reads %d characters, %v, want the %d typed", len(read.Text), err, len(out.reply))
 	}
 }
 

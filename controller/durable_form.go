@@ -25,20 +25,22 @@ import (
 //	 "logs": [{"name", "captured", "next", "entries": [{"id", "entry", "at", "record"}],
 //	           "added", "erased", "overflow"}], "served": <PEM>,
 //	 "ipmiUsers": {"users": [<account>], "next": <int>}, "ipmiChannel": {"mode", "limit"},
+//	 "ipmiSOL": {"enabled", "level", "accumulate", "threshold", "retries", "retryInterval"},
 //	 "ipmiBoot": {"aside": {"of", "enabled", "target", "mode", "next"}, "count": {"until", "off", "resets"}},
 //	 "ipmiSensors": [{"lun", "number", "status"}], "clockAhead": <int>}
 //
 // with each account {"id", "userName", "roleId", "configured", "enabled", "digest", "failures", "failed", "lockedUntil"}, its
-// digest in hex, and from a controller that gives IPMI ids "ipmi": {"user", "hadKey", "size", "access", "level"} too. It is
-// read within bounds, each member there once and no other. "moved" is written only where a quantity moved, "logs" only where
-// the controller grows one, "served" only where it presents a certificate of its own, "ipmiUsers" only where IPMI's users are
-// a table of their own, at a level of the node that serves no IPMI too, "level" only for one of them that has one and no
-// role, "ipmiChannel", "size" and "access" only where they were set over IPMI, "ipmiSensors" only where a sensor is past a
-// threshold, and "ipmiBoot" and each of its members only where the controller holds a boot store beside the machine's, "of"
-// the surface "ipmi" or "redfish", or has boot flags that IPMI set, "until" where it counts down to their end. "clockAhead",
-// in nanoseconds, is written only where the controller's clock was set. Of a log "added", "erased" and "overflow" are written
-// only where it is the system event log of IPMI and they say something, and "record", in hex, only for an entry that a client
-// of IPMI gave. So the state of a controller that holds none of them reads as it always has.
+// digest in hex, and from a controller that gives IPMI ids "ipmi": {"user", "hadKey", "size", "access", "level", "noSOL"}
+// too. It is read within bounds, each member there once and no other. "moved" is written only where a quantity moved,
+// "logs" only where the controller grows one, "served" only where it presents a certificate of its own, "ipmiUsers" only
+// where IPMI's users are a table of their own, at a level of the node that serves no IPMI too, "level" only for one of
+// them that has one and no role, "ipmiChannel", "ipmiSOL", "size", "access" and "noSOL" only where they were set over
+// IPMI, "ipmiSensors" only where a sensor is past a threshold, and "ipmiBoot" and each of its members only where the
+// controller holds a boot store beside the machine's, "of" the surface "ipmi" or "redfish", or has boot flags that IPMI
+// set, "until" where it counts down to their end. "clockAhead", in nanoseconds, is written only where the controller's
+// clock was set. Of a log "added", "erased" and "overflow" are written only where it is the system event log of IPMI and
+// they say something, and "record", in hex, only for an entry that a client of IPMI gave. So the state of a controller
+// that holds none of them reads as it always has.
 type durableForm struct {
 	Store       []keptForm    `json:"store"`
 	Reports     []heldForm    `json:"reports"`
@@ -50,6 +52,7 @@ type durableForm struct {
 	Served      string        `json:"served,omitempty"`
 	IPMIUsers   *usersForm    `json:"ipmiUsers,omitempty"`
 	IPMIChannel *channelForm  `json:"ipmiChannel,omitempty"`
+	IPMISOL     *solForm      `json:"ipmiSOL,omitempty"`
 	IPMIBoot    *bootForm     `json:"ipmiBoot,omitempty"`
 	IPMISensors []sensorForm  `json:"ipmiSensors,omitempty"`
 	ClockAhead  int64         `json:"clockAhead,omitzero"`
@@ -81,6 +84,15 @@ type countForm struct {
 
 // The surfaces that a boot store may be of.
 const ofIPMI, ofRedfish = "ipmi", "redfish"
+
+type solForm struct {
+	Enabled       bool  `json:"enabled"`
+	Level         uint8 `json:"level"`
+	Accumulate    uint8 `json:"accumulate"`
+	Threshold     uint8 `json:"threshold"`
+	Retries       uint8 `json:"retries"`
+	RetryInterval uint8 `json:"retryInterval"`
+}
 
 type channelForm struct {
 	Mode  uint8 `json:"mode"`
@@ -144,6 +156,7 @@ type ipmiForm struct {
 	Size   uint8  `json:"size,omitzero"`
 	Access *uint8 `json:"access,omitempty"`
 	Level  uint8  `json:"level,omitzero"`
+	NoSOL  bool   `json:"noSOL,omitzero"`
 }
 
 // The most bytes of a field of the form as written, quotes included: a string, a number, and an instant. A value in
@@ -161,6 +174,10 @@ func (d Durable) Encode() ([]byte, error) {
 		NextAccount: d.NextAccount, Moved: d.Moved, Served: string(d.Served), ClockAhead: int64(d.ClockAhead)}
 	if u := d.IPMIUsers; u != nil {
 		f.IPMIUsers = &usersForm{Users: accountForms(u.Users), Next: u.Next}
+	}
+	if s := d.SOL; s != nil {
+		f.IPMISOL = &solForm{Enabled: s.Enabled, Level: uint8(s.Level), Accumulate: s.Accumulate, Threshold: s.Threshold,
+			Retries: s.Retries, RetryInterval: s.RetryInterval}
 	}
 	if c := d.Channel; c != nil {
 		f.IPMIChannel = &channelForm{Mode: c.Mode, Limit: uint8(c.Limit)}
@@ -207,7 +224,8 @@ func accountForms(accounts []Created) []accountForm {
 			Configured: a.Configured, Enabled: a.Enabled, Digest: hex.EncodeToString(a.Digest), Failures: a.Failures,
 			Failed: a.Failed, LockedUntil: a.LockedUntil}
 		if a.User != 0 {
-			f.IPMI = &ipmiForm{User: a.User, HadKey: a.HadKey, Size: a.Size, Access: a.Access, Level: uint8(a.Level)}
+			f.IPMI = &ipmiForm{User: a.User, HadKey: a.HadKey, Size: a.Size, Access: a.Access, Level: uint8(a.Level),
+				NoSOL: a.NoSOL}
 		}
 		out = append(out, f)
 	}
@@ -301,6 +319,21 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 			n, err := w.Int(maxNumber)
 			d.ClockAhead = time.Duration(n)
 			return err
+		},
+		"ipmiSOL": func() error {
+			d.SOL = &ipmi.SOLSettings{}
+			return w.Object(map[string]func() error{
+				"enabled": func() (err error) { d.SOL.Enabled, err = w.Bool(); return err },
+				"level": func() error {
+					level, err := octet(w)
+					d.SOL.Level = ipmi.Privilege(level)
+					return err
+				},
+				"accumulate":    func() (err error) { d.SOL.Accumulate, err = octet(w); return err },
+				"threshold":     func() (err error) { d.SOL.Threshold, err = octet(w); return err },
+				"retries":       func() (err error) { d.SOL.Retries, err = octet(w); return err },
+				"retryInterval": func() (err error) { d.SOL.RetryInterval, err = octet(w); return err },
+			})
 		},
 		"ipmiBoot": func() (err error) { d.Boot, err = readBoot(w); return err },
 		"ipmiSensors": func() error {
@@ -433,7 +466,8 @@ func readAccount(w *jsonwalk.Walk) (Created, error) {
 				},
 				"hadKey": func() (err error) { a.HadKey, err = w.Bool(); return err },
 			}, map[string]func() error{
-				"size": func() (err error) { a.Size, err = octet(w); return err },
+				"size":  func() (err error) { a.Size, err = octet(w); return err },
+				"noSOL": func() (err error) { a.NoSOL, err = w.Bool(); return err },
 				"level": func() error {
 					level, err := octet(w)
 					a.Level = ipmi.Privilege(level)

@@ -219,6 +219,7 @@ type platform.IPMI
   restorePolicyAt *string omitempty
   sdr []platform.IPMIRecord omitempty
   sel *platform.IPMISEL omitempty
+  sol *platform.IPMISOL omitempty
 
 type platform.IPMIBoardArea
   custom []platform.IPMIText omitempty
@@ -321,6 +322,16 @@ type platform.IPMIRecord
 type platform.IPMISEL
   clockAt *string omitempty
   log string
+
+type platform.IPMISOL
+  accumulate *time.Duration omitempty
+  bitRate *int omitempty
+  computer *string omitempty
+  enabled *bool omitempty
+  level profile.Level omitempty
+  retries *int omitempty
+  retryInterval *time.Duration omitempty
+  sendThreshold *int omitempty
 
 type platform.IPMIText
   source string omitempty

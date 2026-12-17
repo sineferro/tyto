@@ -91,7 +91,7 @@ func TestGoIPMI(t *testing.T) {
 		t.Fatalf("go-ipmi moved from the pin %s to %s", pinned, got)
 	}
 	at, admin := ipmiNode(t)
-	served = append(served, "GOIPMI_NODE="+at)
+	served = append(served, "GOIPMI_NODE="+at, "GOIPMI_ADMIN="+admin)
 	if _, err := run("test", "-modfile="+modfile, "-count=1", "."); err != nil {
 		t.Error(err)
 	}
@@ -109,9 +109,10 @@ func TestGoIPMI(t *testing.T) {
 
 // ipmiRecords are sensor data records that go-ipmi is to find and to read: a temperature of 50 degrees, over one of its
 // thresholds, the power of the host, a sensor of no reading, and the locators of a board and of the controller. The board and
-// the controller have a FRU inventory device each.
+// the controller have a FRU inventory device each, and serial over LAN is the console of the host.
 const ipmiRecords = `ipmi:
   sel: {log: events}
+  sol: {bitRate: 115200}
   sdr:
     - id: 1
       full:

@@ -43,6 +43,9 @@ type ipmiLife struct {
 	rebooted chan struct{}
 	// serving ends as the life stops being served, and has a write over IPMI that waits for its turn give up.
 	serving context.Context
+	console console
+	peer    *datagram // where serial over LAN streams to
+	lost    uint64    // the characters of it that the engine had lost
 }
 
 // ipmiOf is the IPMI that l serves of mo, its family's profile p and its records sdr, or nil for a level that serves none. Its
@@ -53,16 +56,18 @@ func (n *Node) ipmiOf(l *life, mo *model, p profile.IPMI, sdr []platform.StoredR
 	if set == nil {
 		return nil, nil
 	}
-	v := &ipmiLife{ladder: mo.ladder(answerer.BMC), delays: delays{clk: clk}, rebooted: make(chan struct{}, 1)}
+	v := &ipmiLife{ladder: mo.ladder(answerer.BMC), delays: delays{clk: clk}, rebooted: make(chan struct{}, 1),
+		console: console{mo.m, mo.pl.Console(string(answerer.BMC), set)}}
 	var surface platform.Surface
 	if sl := mo.pl.Sets[string(answerer.BMC)].Capabilities.SurfaceLife; sl != nil && sl.IPMI != nil {
 		surface, v.stated = *sl.IPMI, true
 	}
 	revision := p.Revisions()
 	v.surface = surf.New(clk, surface, func() any {
-		return frozenTable(liveTable{l.ctl.IPMITable(context.Background(), nil), revision}, set.SEL != nil)
+		return frozenTable(liveTable{l.ctl.IPMITable(context.Background(), nil), revision}, set.SEL != nil, v.console)
 	}, nil)
 	cfg := ipmiConfig(p, *set)
+	v.serves(&cfg, set, n.IPMIAddr)
 	for _, r := range sdr {
 		cfg.Records = append(cfg.Records, r.Stored)
 	}
@@ -187,7 +192,16 @@ func (n *Node) answerIPMI(ctx context.Context, g *gate, l *life) (err error) {
 		if !l.answerDelayed(n.index, ctx) {
 			return nil
 		}
-		c, err := d.next(l.ipmi.delays.due(), changed, l.ipmi.rebooted)
+		next, on, served := n.stream(ctx, l)
+		if !served {
+			return nil
+		}
+		on[4], on[5] = changed, l.ipmi.rebooted
+		due := l.ipmi.delays.due(next)
+		if !next.IsZero() {
+			crashPoint(n.index, "ipmi-streaming")
+		}
+		c, err := d.next(due, on)
 		switch {
 		case errors.Is(err, errDue):
 			continue
@@ -228,7 +242,9 @@ func (l *life) answer(index int, in *datagram) {
 		crashPoint(index, "ipmi-dropped")
 		return
 	}
-	if out := v.engine.Handle(in.from, in.b); out != nil {
+	out := v.engine.Handle(in.from, in.b)
+	v.remember()
+	if out != nil {
 		_, _ = in.Write(out) // an answer that is lost is asked for again
 	}
 }
@@ -251,8 +267,10 @@ func (l *life) answerDelayed(index int, ctx context.Context) bool {
 			leave()
 			return false
 		}
-		v.came = l.ctl.Arrival()
-		if out := w.answer(l.answersIPMI()); out != nil {
+		v.in, v.came = w.in, l.ctl.Arrival()
+		out := w.answer(l.answersIPMI())
+		v.remember()
+		if out != nil {
 			_, _ = w.in.Write(out)
 		} else {
 			crashPoint(index, "ipmi-dropped")

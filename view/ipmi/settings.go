@@ -38,6 +38,7 @@ type settings struct {
 	repository  repository
 	invalid     InvalidSensor
 	mostRead    int
+	sol         *SOL
 }
 
 // offered is a suite and the highest level it may be used at, which is the top level where it has no limit.
@@ -67,6 +68,7 @@ func newSettings(cfg Config) (settings, error) {
 		repository:  newRepository(cfg.Records),
 		invalid:     InvalidSensor{Unavailable: true, Scanning: true},
 		mostRead:    cmp.Or(cfg.MostRead, DefaultMostRead),
+		sol:         cfg.SOL,
 		status: Statuses{
 			NoSuite:     cmp.Or(cfg.Statuses.NoSuite, ipmi.StatusNoSuiteMatch),
 			NoResources: cmp.Or(cfg.Statuses.NoResources, ipmi.StatusNoResources),
@@ -107,6 +109,10 @@ func newSettings(cfg Config) (settings, error) {
 		return s, refused("bytes of a read")
 	case cfg.Came != nil && cfg.Later == nil:
 		return s, refused("faults with nothing to hold a request back")
+	case s.sol != nil && (s.sol.Console == nil || s.sol.Port == nil || s.sol.Send == nil || cfg.Table == nil):
+		return s, refused("a console with a part of it missing, or without a table")
+	case s.sol != nil && s.sol.BitRate != 0 && (s.sol.BitRate < 6 || s.sol.BitRate > 10):
+		return s, refused("bit rate")
 	}
 	if c := cfg.Capabilities; c != nil {
 		if c.Types&^0x37 != 0 || c.Login > 0x1f {
@@ -156,6 +162,9 @@ func (s *settings) addCommands(cfg Config) error {
 		}
 		if cfg.SEL {
 			maps.Copy(s.commands, logCommands)
+		}
+		if s.sol != nil {
+			maps.Copy(s.commands, solCommands)
 		}
 		if !cfg.WarmReset {
 			delete(s.commands, Command{netFnApp, cmdWarmReset})

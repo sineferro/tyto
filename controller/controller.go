@@ -177,6 +177,8 @@ type Sessions struct {
 	Levels map[string]ipmi.Privilege
 	// Channel is how the IPMI channel may be used until it is set.
 	Channel ipmi.ChannelAccess
+	// SOL is how serial over LAN is served until that is set, nil where it is not.
+	SOL *ipmi.SOLSettings
 	// Chassis is what IPMI's device and chassis commands are of, zero where the controller serves no IPMI at this level.
 	Chassis Chassis
 	// Sensors are the sensors of IPMI that have a reading, each of an id of its own.
@@ -227,6 +229,7 @@ type Sim struct {
 	pinWrites bool // a PATCH is pinned, not refused
 	ipmiLog   ipmiLog
 	channel   *channel // nil where Sessions.IPMI is not set
+	serial    *serial  // nil where Sessions.SOL is
 	sensors   *sensors // nil for none
 	devices   []Device
 	clock     shownClock
@@ -387,6 +390,9 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 				systems = s.w.Systems
 			}
 			s.channel = newChannel(m, systems, set.sessions.Channel)
+			if sol := set.sessions.SOL; sol != nil {
+				s.serial = &serial{stated: *sol, now: *sol}
+			}
 		}
 	}
 	b, err := s.newLogbook(set.writes)

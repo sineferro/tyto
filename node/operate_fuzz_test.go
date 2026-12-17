@@ -56,6 +56,10 @@ func FuzzReadSnapshot(f *testing.F) {
 		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
 			`"nextAccount":2,"ipmiSensors":[{"lun":0,"number":48,"status":8}]}`, 1) +
 			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(strings.Replace(durable, `"nextAccount":2}`,
+			`"nextAccount":2,"ipmiSOL":{"enabled":true,"level":2,"accumulate":20,"threshold":1,"retries":7,"retryInterval":10}}`,
+			1), `"lockedUntil":`, `"ipmi":{"user":2,"hadKey":true,"noSOL":true},"lockedUntil":`, 1) +
+			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
 		`{"format":2,"machine":{},"controllers":{"bmc":{},"satellite":{}}}`,
 		`{"machine":{},"controllers":{"bmc":{},"satellite":{}}}`,
 		`{"format":1,"machine":{},"controllers":{"bmc":{},"satellite":{}},"pins":[]}`,

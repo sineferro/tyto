@@ -222,6 +222,7 @@ func TestConsoleRunning(t *testing.T) {
 				if !runs {
 					want, n = machine.Refused, 0
 				}
+				wantRunning(t, m, "host", runs, "before anything is asked of it")
 				mustDo(t, m, say("host", "x"), want)
 				wantType(t, m, "host", "x", n, runs)
 				clk.Advance(time.Hour)
@@ -236,9 +237,100 @@ func TestConsoleRunning(t *testing.T) {
 		applied(t, m, hostOn)
 		l.set(epoch.Add(transition))
 		mustType(t, m, "x")
+		wantRunning(t, m, "host", true, "once it was typed to")
 		applied(t, m, hostOff)
 		l.set(epoch.Add(2 * transition))
 		wantTyped(t, m, "", "once its power-off is due")
+	})
+}
+
+// wantRunning requires m to say whether computer's host runs, and gives what wakes a reader once that changes.
+func wantRunning(t testing.TB, m *machine.Core, computer string, want bool, why string) <-chan struct{} {
+	t.Helper()
+	on, changed := m.Running(computer)
+	if on != want {
+		t.Errorf("%s: %s runs: %v, want %v", why, computer, on, want)
+	}
+	return changed
+}
+
+// Whoever waits is told once a host starts to run or stops, whether the machine's state changed with it or not.
+func TestConsoleRunningTold(t *testing.T) {
+	const transition = 10 * time.Second
+	slow := map[string]machine.Delays{"host": {On: transition, Off: transition,
+		Resets: map[machine.ResetClass]time.Duration{machine.HostReset: transition, machine.DCCycle: transition}}}
+	for _, c := range []struct {
+		name   string
+		state  map[machine.Key]machine.Value
+		do     machine.Command
+		at     bool // whether it runs as do is applied
+		after  bool
+		silent bool // the machine publishes nothing as what do started ends
+	}{
+		{"a power-on", standby(), hostOn, false, true, false},
+		{"a power-off", powered(), hostOff, true, false, false},
+		{"a reset of the host", powered(), reset(bmc, machine.HostReset), false, true, true},
+		{"a DC cycle", powered(), reset(bmc, machine.DCCycle), false, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, clk := driven(t, rigOpts{state: c.state, delays: slow})
+			on, changed := m.Running("host")
+			step := func(what string, want bool) {
+				t.Helper()
+				if woken(changed) != (on != want) {
+					t.Errorf("%s: a reader is told: %v, though it runs: %v, and did: %v", what, woken(changed), want, on)
+				}
+				on, changed = want, wantRunning(t, m, "host", want, what)
+			}
+			applied(t, m, c.do)
+			step("as it is asked", c.at)
+			clk.Advance(transition - 1)
+			step("short of its end", c.at)
+			_, published, _ := m.Events(m.View().Seq())
+			clk.Advance(1)
+			if woken(published) == c.silent {
+				t.Errorf("at its end the machine published something: %v, want %v", woken(published), !c.silent)
+			}
+			step("at its end", c.after)
+			applied(t, m, cmd(operator, machine.Reseat{Component: "gpu1"}))
+			step("after what is none of the host's", c.after)
+		})
+	}
+	t.Run("one computer's is not another's", func(t *testing.T) {
+		m := build(t, twins())
+		host := wantRunning(t, m, "host", true, "before")
+		arm := wantRunning(t, m, "arm", true, "before")
+		applied(t, m, cmd(armBMC, machine.Power{Computer: "arm", Op: machine.Off}))
+		if woken(host) || !woken(arm) {
+			t.Errorf("told of the host: %v, and of the other computer: %v; want the other's alone", woken(host), woken(arm))
+		}
+		wantRunning(t, m, "host", true, "after")
+		wantRunning(t, m, "arm", false, "after")
+	})
+	t.Run("a restore", func(t *testing.T) {
+		m := build(t, rigOpts{})
+		snap := saved(t, m)
+		applied(t, m, hostOff)
+		changed := wantRunning(t, m, "host", false, "off")
+		mustRestore(t, m, snap)
+		if !woken(changed) {
+			t.Error("a restore that has it run tells no one")
+		}
+		wantRunning(t, m, "host", true, "restored")
+	})
+	t.Run("a stop, after which there is nothing to wait on", func(t *testing.T) {
+		m := build(t, rigOpts{})
+		_, changed := m.Running("host")
+		m.Stop()
+		waitMore(t, changed)
+		if wantRunning(t, m, "host", false, "stopped") != nil {
+			t.Error("a stopped machine gives a reader a channel to wait on")
+		}
+	})
+	t.Run("a part that is no computer never runs", func(t *testing.T) {
+		if wantRunning(t, build(t, rigOpts{}), "gpu1", false, "a part") != nil {
+			t.Error("there is a channel to wait on")
+		}
 	})
 }
 

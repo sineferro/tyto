@@ -62,6 +62,8 @@ type Config struct {
 	MostRead int
 	// WarmReset serves Warm Reset, as the reset that Cold Reset is.
 	WarmReset bool
+	// SOL, where set, serves serial over LAN, which needs Table. The default is none of it.
+	SOL *SOL
 	// Handlers are the commands served beside the engine's own, which they may not replace.
 	Handlers map[Command]Handler
 	// Table, where set, gives what the user, channel, device, chassis, record, sensor and FRU commands read and write, and

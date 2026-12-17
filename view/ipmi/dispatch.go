@@ -216,7 +216,7 @@ func (c *call) run(s *session, m ipmi.Message) (uint8, []byte) {
 	if s == nil && cmd.level > 0 || s != nil && cmd.level > s.level {
 		return e.cfg.codes.Privilege, nil
 	}
-	c.needs, c.lun = cmd.level, m.ToLUN
+	c.needs, c.lun, c.by = cmd.level, m.ToLUN, s
 	code, out := cmd.run(c, s, m.Data)
 	if len(out) > maxData {
 		return tooLong, nil

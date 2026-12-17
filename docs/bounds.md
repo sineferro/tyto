@@ -408,6 +408,11 @@ A restore is whole or changes nothing.
   a reader is told how many it missed.
 - What was typed to a host and not yet read: 4 KiB (`machine.maxTyped`). Past it, no more is taken until the host reads,
   and whoever types is told how many bytes were.
+- Serial over LAN has at most 251 characters of the output under way to its one console, in a packet that goes again at most 7
+  times. One that the console acknowledges in part goes again whole, at once and with all its retries anew, so a console that
+  never takes the whole has the same packet again for as long as it answers so. The rest waits in the 64 KiB above, which a slow
+  console does not hold up. What the bound took before it was sent, and what no retry got through, is counted as
+  `solCharactersLost`. It takes no goroutine and no timer of its own.
 
 ## The operator API
 

@@ -128,6 +128,7 @@ type Node struct {
 	unlisted int                   // and those that found no room
 	// dropped and ipmiDropped are the entries of each request log that the controllers of the lives before this one gave way.
 	dropped, ipmiDropped int
+	solLost              atomic.Uint64 // the characters that serial over LAN lost
 	// dark is by controller id: the map is replaced whole, and only the desync states it points to change in place,
 	// under the operator lock.
 	dark map[string]darkState
@@ -441,6 +442,9 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 	if i := mo.ipmi(); i != nil {
 		sourced = append(sourced, slices.Concat(channelRows(i.Channel), chassisRows(i, &mo.pl.Hardware), sensorRows(sdr),
 			deviceRows)...)
+		if i.SOL != nil {
+			sourced = append(sourced, solRows(i.SOL, mo.pl.Console(string(answerer.BMC), i), i.SOL.Settings())...)
+		}
 	}
 	chassis, err := mo.ipmiChassis(p.IPMI)
 	if err != nil {
@@ -457,7 +461,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 			UnauthorizedPath: unauthorised, IPMI: mo != nil && mo.pl.ServesIPMI(string(answerer.BMC)), LAN: mo.lanSwitch(),
 			SplitUsers: res.SplitUsers(), Levels: ipmiLevels(p.IPMI), Channel: mo.ipmiChannel(p.IPMI),
 			Chassis: chassis, Sensors: sensors, Devices: devices, LANParameters: mo.ipmiLAN(), Locks: p.IPMI.Lockout.V,
-			SEL: mo.ipmiSEL()}),
+			SEL: mo.ipmiSEL(), SOL: mo.sol()}),
 		pinned}
 	l := &life{relays: map[answerer.ID]*relay{}, pending: map[answerer.ID]bool{}, recovering: make(chan struct{}, 1)}
 	held := map[answerer.ID][]string{}
@@ -1233,10 +1237,10 @@ type door struct {
 // errDue is what next gives where a word comes first.
 var errDue = errors.New("node: due before a connection came")
 
-func (d *door) Accept() (net.Conn, error) { return d.next(nil, nil, nil) }
+func (d *door) Accept() (net.Conn, error) { return d.next(nil, wakes{}) }
 
-// next is Accept until a word comes on due, changed or rebooted, of which each may be nil.
-func (d *door) next(due <-chan time.Time, changed, rebooted <-chan struct{}) (net.Conn, error) {
+// next is Accept until a word comes on due or one of on, of which each may be nil.
+func (d *door) next(due <-chan time.Time, on wakes) (net.Conn, error) {
 	crashPoint(d.index, d.g.hook+"accept")
 	select {
 	case a := <-d.g.conns:
@@ -1245,9 +1249,17 @@ func (d *door) next(due <-chan time.Time, changed, rebooted <-chan struct{}) (ne
 		return a.c, a.err
 	case <-due:
 		return nil, errDue
-	case <-changed:
+	case <-on[0]:
 		return nil, errDue
-	case <-rebooted:
+	case <-on[1]:
+		return nil, errDue
+	case <-on[2]:
+		return nil, errDue
+	case <-on[3]:
+		return nil, errDue
+	case <-on[4]:
+		return nil, errDue
+	case <-on[5]:
 		return nil, errDue
 	case <-d.shut:
 		return nil, net.ErrClosed
@@ -1309,6 +1321,7 @@ func (n *Node) Validity() operator.Validity {
 	v.Unvalidated, v.Source = slices.Clone(v.Unvalidated), slices.Clone(v.Source)
 	v.Pins = n.pins.List()
 	v.Dropped, v.IPMIDropped = n.logDropped()
+	v.SOLLost = n.solLost.Load()
 	v.ScheduleFailed = n.sched.failures()
 	if c := n.refusedExpands.Load(); c > 0 {
 		v.Divergences = []operator.Divergence{{Kind: operator.ExpandBounds, Count: int(c)}}
@@ -1323,6 +1336,7 @@ func (n *Node) Validity() operator.Validity {
 			ctl := n.current()
 			channel, _ := ctl.IPMITable(context.Background(), nil).Channel()
 			limitNow(v.Source, set.Channel, channel.Limit)
+			mo.solNow(v.Source, ctl)
 			for _, r := range ctl.IPMIRefusals() {
 				v.Divergences = append(v.Divergences,
 					operator.Divergence{Kind: operator.NoIPMILogin, Where: r.Where, What: r.Why})

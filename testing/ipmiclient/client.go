@@ -67,7 +67,8 @@ type Client struct {
 	tags  uint8
 
 	came   chan arrival
-	kept   [][]byte // what had come before the call under way
+	kept   [][]byte        // what had come before the call under way
+	sol    map[uint32]*SOL // the payload that each session activated last, by the console's id of it
 	closed context.Context
 	end    context.CancelFunc
 	ended  chan struct{}
@@ -84,7 +85,7 @@ type arrival struct {
 func New(conn net.Conn, clk clock.Clock, seed []byte) *Client {
 	// The buffer keeps a server on a net.Pipe from waiting to answer while the client waits to send.
 	c := &Client{Wait: 10 * time.Second, conn: conn, clock: clk, seed: slices.Clone(seed), came: make(chan arrival, 64),
-		ended: make(chan struct{})}
+		ended: make(chan struct{}), sol: map[uint32]*SOL{}}
 	c.closed, c.end = context.WithCancel(context.Background())
 	c.tags = c.draw()[0]
 	go c.read()
@@ -262,7 +263,13 @@ func (c *Client) exchange(ctx context.Context, request []byte, take func(ipmi.Da
 		if p, ok := d.(ipmi.Pong); ok && c.Fence && p.Tag == fence.Tag {
 			return verdict
 		}
-		answers := false
+		answers, serial := false, false
+		if err == nil {
+			serial, err = c.aside(d)
+		}
+		if serial && err == nil {
+			continue
+		}
 		if err == nil {
 			answers, err = take(d)
 		}

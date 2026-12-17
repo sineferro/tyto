@@ -46,6 +46,8 @@ type Durable struct {
 	IPMIUsers *IPMIUsers
 	// Channel is how the IPMI channel may be used after a reset, nil where that was never set.
 	Channel *ipmi.ChannelAccess
+	// SOL is how serial over LAN is served, nil where that was never set.
+	SOL *ipmi.SOLSettings
 	// Boot is what the controller alone holds of the boot override, nil for nothing.
 	Boot *BootKept
 	// Sensors are the sensors of IPMI that are past a threshold. A crash loses them.
@@ -77,6 +79,7 @@ type Created struct {
 	Access *uint8 // the bits of its access over IPMI, nil for those an account is made with
 	// Level is the highest level of a user made over IPMI where IPMI's users are a table of their own. It has no role.
 	Level ipmi.Privilege
+	NoSOL bool // it may not activate serial over LAN
 }
 
 // Kept is one value of the configuration store.
@@ -104,6 +107,7 @@ func (s *Sim) Save() Durable {
 	d.Moved = s.apart.held()
 	d.Logs, d.ClockAhead = s.book.kept(), s.book.clockAhead()
 	d.Channel = s.channel.held()
+	d.SOL = s.serial.held()
 	d.Sensors = s.sensors.held()
 	// The accounts are read first: a request holds the table while it lists an unmodelled write, which takes wmu.
 	if s.t != nil {
@@ -139,8 +143,8 @@ func (s *Sim) Restore(d Durable) error {
 }
 
 // Fit is d, saved by a controller of another level, with only what this controller can take of its moves, of which one of a
-// quantity it holds no place apart for has no captured literal to leave, and of its boot options. What its sensors hold is for
-// Continue to take on, which knows what they read.
+// quantity it holds no place apart for has no captured literal to leave, of its boot options and of serial over LAN. What its
+// sensors hold is for Continue to take on, which knows what they read.
 func (s *Sim) Fit(d Durable) Durable {
 	d.Moved = s.apart.fit(d.Moved)
 	d.Boot = s.fit(d.Boot)
@@ -148,6 +152,9 @@ func (s *Sim) Fit(d Durable) Durable {
 		d.ClockAhead = 0
 	}
 	d.Sensors = nil
+	if s.serial == nil {
+		d.SOL = nil
+	}
 	return d
 }
 
@@ -166,6 +173,7 @@ type Prepared struct {
 	ahead    time.Duration
 	served   *Served
 	channel  *ipmi.ChannelAccess
+	sol      *ipmi.SOLSettings
 	boot     *BootKept
 	left     time.Duration // of the countdown of boot
 	sensors  []SensorStatus
@@ -222,6 +230,9 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	if err := s.channel.check(d.Channel); err != nil {
 		return Prepared{}, err
 	}
+	if err := s.serial.check(d.SOL); err != nil {
+		return Prepared{}, err
+	}
 	if err := s.sensors.check(d.Sensors); err != nil {
 		return Prepared{}, err
 	}
@@ -238,7 +249,8 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	}
 	return Prepared{reports: slices.Clone(d.Reports), store: store, accounts: accounts, next: next, users: users,
 		nextUser: nextUser, lockdown: d.Lockdown, moved: slices.Clone(d.Moved), logs: slices.Clone(d.Logs), ahead: d.ClockAhead,
-		served: served, channel: d.Channel, boot: d.Boot, left: left, sensors: d.Sensors}, nil
+		served: served, channel: d.Channel, sol: d.SOL, boot: d.Boot, left: left,
+		sensors: d.Sensors}, nil
 }
 
 // Commit makes p the controller's durable state. It cannot fail: what Prepare read is fixed once the controller is
@@ -251,6 +263,7 @@ func (s *Sim) Commit(p Prepared) {
 	s.apart.commit(p.moved)
 	s.book.commit(p.logs, p.ahead)
 	s.channel.restore(p.channel)
+	s.serial.restore(p.sol)
 	s.sensors.set(p.sensors, time.Time{})
 	if p.accounts != nil {
 		s.t.restore(p.accounts, p.next)

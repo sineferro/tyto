@@ -176,6 +176,14 @@ run-validity: {
   {"controller":"bmc","name":"IPMI constant FRU texts","value":"of device 0 chassis/custom/0, board/manufacturer, board/productName, board/serialNumber, board/partNumber, board/fileID, board/custom/0, board/custom/1, product/manufacturer, product/name, product/partNumber, product/fileID; of device 1 board/manufacturer, board/productName","from":"manual"}
   {"controller":"bmc","name":"IPMI FRU devices of bytes alone","value":"of devices 2","from":"manual"}
   {"controller":"bmc","name":"IPMI FRU devices without a locator","value":"of devices 1, 2","from":"manual"}
+  {"controller":"bmc","name":"IPMI SOL computer","value":"host","from":"manual"}
+  {"controller":"bmc","name":"IPMI SOL bit rate","value":"115200","from":"manual"}
+  {"controller":"bmc","name":"IPMI SOL enabled","value":"true","from":"manual"}
+  {"controller":"bmc","name":"IPMI SOL level","value":"operator","from":"manual"}
+  {"controller":"bmc","name":"IPMI SOL accumulate interval","value":"50ms","from":"manual"}
+  {"controller":"bmc","name":"IPMI SOL send threshold","value":"96","from":"manual"}
+  {"controller":"bmc","name":"IPMI SOL retries","value":"3","from":"manual"}
+  {"controller":"bmc","name":"IPMI SOL retry interval","value":"200ms","from":"manual"}
   {"controller":"bmc","name":"BMC settings stored","value":"1: every property but annotations and identity, stored as written","from":"provisional"}
   {"controller":"bmc","name":"IPMI boot store","value":"none, as the controller writes no boot override","from":"provisional"}
   {"controller":"bmc","name":"IPMI LAN address","value":"/redfish/v1/Managers/1/EthernetInterfaces/1#/IPv4Addresses/0/Address","from":"provisional"}

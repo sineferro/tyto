@@ -6,6 +6,7 @@ package e2e_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -66,10 +67,11 @@ func TestIPMIWriteWaits(t *testing.T) {
 	}
 }
 
-// An update that locks writes locks those of the channel, and leaves the accounts to be written, as over Redfish.
+// An update that locks writes locks those of the channel and of serial over LAN, and leaves the accounts to be
+// written, as over Redfish.
 func TestIPMIUpdateLock(t *testing.T) {
 	ss := sessionsFrom([]byte("seed-ipmi"), configured, families[0].rules)
-	ss.IPMI, ss.Levels, ss.Channel = true, levelsA, channelA
+	ss.IPMI, ss.Levels, ss.Channel, ss.SOL = true, levelsA, channelA, &solA
 	for _, locks := range []bool{false, true} {
 		t.Run(fmt.Sprintf("its lock %v", locks), func(t *testing.T) {
 			cfg := phased()
@@ -81,6 +83,7 @@ func TestIPMIUpdateLock(t *testing.T) {
 			set := func() error {
 				return f.table().SetChannel(func(a, _ *ipmi.ChannelAccess) bool { a.Limit = ipmi.PrivilegeUser; return false })
 			}
+			serial := func() error { return f.table().SetSOL(func(*ipmi.SOLSettings) error { return nil }) }
 			f.push(pushURI, imgGood)
 			f.wantRun(t, "in the verify", controller.RunRunning, controller.PhaseVerify)
 			want := error(nil)
@@ -88,12 +91,13 @@ func TestIPMIUpdateLock(t *testing.T) {
 				want = ipmi.ErrBusy
 			}
 			wantIs(t, "the channel set in the verify", set(), want)
+			wantIs(t, "serial over LAN set in the verify", serial(), want)
 			testkit.Must(t, f.table().SetPassword(viewerID, "pw-under-01", false))
 			f.after(verifyFor)
 			f.wantRun(t, "in the apply", controller.RunRunning, controller.PhaseApply)
 			f.applyDone("v2")
 			f.settles(t, controller.RunRunning, controller.PhaseActivate)
-			testkit.Must(t, set())
+			testkit.Must(t, errors.Join(set(), serial()))
 		})
 	}
 }

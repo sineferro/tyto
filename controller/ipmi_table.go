@@ -41,7 +41,7 @@ func (i IPMITable) Users() ipmi.UserTable {
 	out := ipmi.UserTable{Max: lastUser}
 	for _, a := range t.accounts {
 		out.Users = append(out.Users, ipmi.UserEntry{ID: a.user, Name: a.name, Enabled: a.enabled, Fixed: a.configured,
-			Access: a.access, Limit: t.levelOf(a)})
+			Access: a.access, Limit: t.levelOf(a), NoSOL: a.noSOL})
 	}
 	return out
 }

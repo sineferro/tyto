@@ -13,8 +13,8 @@ import (
 )
 
 // Engine is one surface's sessions, and what answers its datagrams. Handle is one listener's to call, one datagram at a
-// time: a listener that takes the place of another waits for the other's last call before its own first. Counts and End may be
-// called at any time and from any goroutine, a Handler and Accounts included.
+// time, and Stream is its to call too: a listener that takes the place of another waits for the other's last call before its
+// own first. Counts and End may be called at any time and from any goroutine, a Handler and Accounts included.
 type Engine struct {
 	cfg      settings
 	accounts Accounts
@@ -26,7 +26,9 @@ type Engine struct {
 	sessions []*session // in the order they opened
 	setups   []*setup   // in the order they began
 	dropped  Dropped
-	ended    uint64 // what Config.Ended was as the sessions were last ended by it
+	sol      *payload // nil for none; active says whether it is one still
+	lost     uint64   // characters of serial over LAN
+	ended    uint64   // what Config.Ended was as the sessions were last ended by it
 	// reserved is the reservation of the repository that holds, 0 for none, and reservations the last one given.
 	reserved, reservations uint16
 	logReserved            logReservation
@@ -64,6 +66,7 @@ type call struct {
 	needs    ipmi.Privilege // the level of the command under way
 	lun      uint8          // the logical unit that it is for
 	silent   bool           // which is not answered, as its session ended before it was carried out
+	by       *session       // whose command it is, nil for none
 }
 
 // Handle is the datagram to send back to from in answer to the one that came from there, or nil for none. It keeps no part of
@@ -88,7 +91,7 @@ func (e *Engine) channel() ipmi.ChannelAccess {
 }
 
 // review ends each session whose user has no standing any more, and lowers the limit of one whose user or whose channel has
-// less. It lets go of the lock to ask.
+// less. A channel that takes no messages ends serial over LAN. It lets go of the lock to ask.
 func (c *call) review() {
 	e := c.e
 	if len(e.sessions) == 0 {
@@ -106,6 +109,9 @@ func (c *call) review() {
 		s.level = min(s.level, s.limit)
 	}
 	e.sessions = slices.DeleteFunc(e.sessions, func(s *session) bool { return s.limit == 0 })
+	if c.access.Disabled() {
+		c.deactivate()
+	}
 }
 
 // outside runs f with the lock let go, which is how a Handler and Accounts are called: they may call End and Counts. When it
@@ -137,11 +143,21 @@ func (e *Engine) expire() time.Time {
 // lock takes the engine's lock, with every session that Config.Ended has ended gone. A login under way as it rises opens a
 // session that the next call ends.
 func (e *Engine) lock() {
-	var ended uint64
-	if f := e.cfg.ended; f != nil {
-		ended = f()
-	}
+	ended := e.processes()
 	e.mu.Lock()
+	e.over(ended)
+}
+
+// processes is what Config.Ended gives now. The lock is not held.
+func (e *Engine) processes() uint64 {
+	if f := e.cfg.ended; f != nil {
+		return f()
+	}
+	return 0
+}
+
+// over ends the sessions of the processes that had ended as processes gave ended.
+func (e *Engine) over(ended uint64) {
 	if ended > e.ended { // not the older of two that were asked for at once
 		e.sessions, e.setups, e.reserved, e.logReserved, e.ended = nil, nil, 0, logReservation{}, ended
 	}
@@ -166,7 +182,7 @@ func (e *Engine) Counts() Counts {
 			unfinished++
 		}
 	}
-	return Counts{Sessions: len(e.sessions), Setups: unfinished, Dropped: e.dropped}
+	return Counts{Sessions: len(e.sessions), Setups: unfinished, Dropped: e.dropped, Lost: e.lost}
 }
 
 // Counts are an engine's numbers.
@@ -174,14 +190,17 @@ type Counts struct {
 	Sessions int
 	Setups   int // those that are not over
 	Dropped  Dropped
+	// Lost is the characters that a host wrote while serial over LAN was active and that no console acknowledged.
+	Lost uint64
 }
 
 // Dropped counts the datagrams that were not answered, by the first rule each broke. An ASF ping that asks for no answer
-// breaks none, and nor does a RAKP Message 3 that reports an error.
+// breaks none, and nor does a RAKP Message 3 that reports an error or a packet of serial over LAN without a number.
 type Dropped struct {
 	Malformed uint64 // not a datagram of at most 1024 bytes, or one that breaks its format
-	Unserved  uint64 // an RMCP class, an IPMI 1.5 session, a payload type or a responder that is not served
+	Unserved  uint64 // an RMCP class, an IPMI 1.5 session, a payload type or a responder that is not served, or
+	// serial over LAN that the session has not activated
 	Session   uint64 // of no open session
 	Integrity uint64 // not protected as its session, or with a code its keys do not give
-	Sequence  uint64 // a sequence number outside the window, or seen before
+	Sequence  uint64 // a sequence number outside the window, or seen before, or one of serial over LAN that is late
 }

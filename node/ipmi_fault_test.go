@@ -371,7 +371,7 @@ func TestIPMIDelays(t *testing.T) {
 		t.Helper()
 		clk.Advance(by)
 		select {
-		case <-d.due():
+		case <-d.due(time.Time{}):
 		default:
 			if want != "" {
 				t.Errorf("nothing is due, want %q", want)
@@ -390,8 +390,25 @@ func TestIPMIDelays(t *testing.T) {
 	takes(1, "b")
 	takes(time.Second/2, "")
 	takes(5*time.Second, "cd")
-	if d.due() != nil {
+	if d.due(time.Time{}) != nil {
 		t.Error("a timer is armed with nothing that waits")
+	}
+}
+
+// The one timer is for the sooner of what a latency holds back and of what else is next.
+func TestIPMIDelaysNext(t *testing.T) {
+	for held, next := range map[time.Duration]time.Duration{time.Second: 2 * time.Second, 2 * time.Second: time.Second} {
+		clk := clock.NewDriven(epoch)
+		d := delays{clk: clk}
+		d.add(held, 1, &datagram{}, nil)
+		due := d.due(epoch.Add(next))
+		for at, want := range []int{0, 1} {
+			if len(due) != want {
+				t.Errorf("held back for %v with %v the next, after %d s there are %d words, want %d", held, next, at,
+					len(due), want)
+			}
+			clk.Advance(time.Second)
+		}
 	}
 }
 

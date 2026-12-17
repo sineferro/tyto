@@ -123,6 +123,9 @@ func (c *call) closeSession(s *session, data []byte) (uint8, []byte) {
 	if target == nil {
 		return missing, nil
 	}
+	if p := e.active(); p != nil && p.s == target {
+		c.deactivate()
+	}
 	e.sessions = slices.DeleteFunc(e.sessions, func(t *session) bool { return t == target })
 	return 0, nil
 }

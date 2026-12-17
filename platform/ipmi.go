@@ -41,6 +41,8 @@ type IPMI struct {
 	LAN IPMILAN `yaml:"lan,omitempty"`
 	// SEL is the system event log; left out, none is served.
 	SEL *IPMISEL `yaml:"sel,omitempty"`
+	// SOL is serial over LAN; left out, the controller serves none.
+	SOL *IPMISOL `yaml:"sol,omitempty"`
 }
 
 // The words of IPMIBoot.
@@ -186,6 +188,11 @@ func (i *IPMI) check() error {
 	}
 	if err := i.LAN.check(); err != nil {
 		return err
+	}
+	if i.SOL != nil {
+		if err := i.SOL.check(); err != nil {
+			return err
+		}
 	}
 	for _, r := range i.Control.Rows() {
 		if !slices.Contains(ResetActs, r.Act) {

@@ -38,7 +38,7 @@ func (e *Engine) sessionOf(id uint32) *session {
 // inSession answers a command of a session. The packet is judged before anything of the session moves.
 func (c *call) inSession(p ipmi.Packet) []byte {
 	e := c.e
-	if p.Type == ipmi.PayloadSOL {
+	if p.Type == ipmi.PayloadSOL && e.cfg.sol == nil {
 		return c.drop(&e.dropped.Unserved)
 	}
 	s := e.sessionOf(p.SessionID)
@@ -56,18 +56,21 @@ func (c *call) inSession(p ipmi.Packet) []byte {
 	}
 	// The packet is the console's own, so it keeps the session open and moves it, whatever the message in it is.
 	s.last, s.from = c.now, c.from
+	if p.Type == ipmi.PayloadSOL {
+		return c.serial(s, payload)
+	}
 	m, wrong := c.request(payload)
 	if wrong != nil {
 		return c.drop(wrong)
 	}
-	return c.answer(s, m, func(b []byte) []byte { return e.seal(s, b) })
+	return c.answer(s, m, func(b []byte) []byte { return e.seal(s, ipmi.PayloadIPMI, b) })
 }
 
-// seal is the packet that carries a message to the console of the session. It works for a session that has ended since, and
+// seal is the packet that carries a payload to the console of the session. It works for a session that has ended since, and
 // does not fail: the console's id was checked as the setup began, and the number is never zero.
-func (e *Engine) seal(s *session, payload []byte) []byte {
+func (e *Engine) seal(s *session, kind uint8, payload []byte) []byte {
 	s.answered = max(1, s.answered+1) // zero is no sequence number
-	p := ipmi.Packet{Type: ipmi.PayloadIPMI, SessionID: s.console, Sequence: s.answered, Payload: payload}
+	p := ipmi.Packet{Type: kind, SessionID: s.console, Sequence: s.answered, Payload: payload}
 	return bytesOf(s.cipher.Seal(p, e.rand.block()))
 }
 

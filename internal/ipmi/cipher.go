@@ -44,6 +44,15 @@ func (k *sessionKeys) block() cipher.Block {
 func (k *sessionKeys) encrypted() bool     { return k.suite.Confidentiality != ConfidentialityNone }
 func (k *sessionKeys) authenticated() bool { return k.suite.Integrity != IntegrityNone }
 
+// Protects says whether the packets of the session are encrypted and authenticated. The zero Cipher has no packets.
+func (c Cipher) Protects() (encrypted, authenticated bool) {
+	if c.keys == nil {
+		return false, false
+	}
+	keys := c.keys()
+	return keys.encrypted(), keys.authenticated()
+}
+
 // Seal writes the datagram of a packet of the session, of no more than the 65507 bytes that UDP carries over IPv4. The
 // packet must have a session id, a sequence number and a payload, and no protection of its own. iv is the initialization
 // vector of an encrypted packet, which no two may share; a suite without encryption ignores it.

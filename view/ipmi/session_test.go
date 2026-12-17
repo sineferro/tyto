@@ -397,6 +397,11 @@ func TestEnded(t *testing.T) {
 	ended.Add(2)
 	_, err = old.Command(r.ctx, probes, 1)
 	wantErr(t, "a command in a session that ended", err, ipmiclient.ErrSilent)
+	r.login(con, as("root"))
+	now := ended.Swap(3) // as one who asked before it rose has it later
+	r.holds(1, 0)
+	ended.Store(now)
+	r.holds(1, 0)
 	half = r.begun(con, as("root"), 2)
 	r.users.onLogin = func() { ended.Add(1) }
 	_, _ = half.RAKP3(r.ctx)

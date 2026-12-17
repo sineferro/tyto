@@ -52,7 +52,8 @@ Where the platform serves IPMI over LAN, at any of its bundles, a third line nam
 ipmi 127.0.0.1:8623
 ```
 
-A client needs the port named, as its own default is 623:
+A client needs the port named, as its own default is 623. Behind a port mapping, publish it under the same number, which
+[serial over LAN](operator.md#use-the-console-over-ipmi) tells its client:
 
 ```
 ipmitool -I lanplus -C 17 -H 127.0.0.1 -p 8623 -U admin -P '<password>' session info active
@@ -199,6 +200,7 @@ The answer is one object, `runValidity`. Its members:
 | `failures` | a panic recovered at a node's boundary, which restarts its controllers as their reset does (each keeps its store, lockdown, accounts and metric report entries, unless the crash left them unreadable, when it starts as composed and that panic is listed under its id, and loses its sessions; unlike a reset, their request logs start empty, the old entries counted as dropped; a replay restarts as after an AC restore), or a Redfish or IPMI port that could not be listened on again, with its marker; absent until one occurs |
 | `requestsDropped` | how many entries the log of the requests over Redfish gave way to newer ones |
 | `ipmiRequestsDropped` | how many the log of those over IPMI did |
+| `solCharactersLost` | how many characters a host wrote for an active console of serial over LAN that were dropped before they were sent or given up after their retries. What a console flushed, and what was under way as it ended, [is not counted](operator.md#use-the-console-over-ipmi) |
 | `scheduleFailed` | how many scheduled acts failed, the [schedule](operator.md#schedule-an-act) never trying one again |
 
 The members after `exposure` are listed only when they hold something. The full shape is in
@@ -214,7 +216,7 @@ The `source` list holds only values no capture supplied, so a value the capture 
   or from watching a BMC; tyto gives `emulated` no behaviour of its own.
 - `provisional`: nothing the roost holds says what this machine does, so tyto chose a default. It may differ from the
   real machine.
-- `client`: a client set it while the node ran, as the IPMI channel's limit.
+- `client`: a client set it while the node ran, as the IPMI channel's limit or a setting of serial over LAN.
 
 A `provisional` row is the one to read. The `boot` platform of the test roost lists, for the BMC, a controller boot of
 `30s` and a host power delay of `2s`, both `provisional`: a test that depends on how long a real controller takes to

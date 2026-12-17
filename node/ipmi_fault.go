@@ -21,7 +21,7 @@ const maxDelayed = 256
 type delays struct {
 	clk   clock.Clock
 	rows  []delayed
-	timer clock.Timer // of the first, nil for none
+	timer clock.Timer // of the first or of what due was given, nil for none
 }
 
 type delayed struct {
@@ -51,13 +51,16 @@ func (w *delays) stop() {
 	}
 }
 
-// due gives word once the first is due, and nil where nothing waits.
-func (w *delays) due() <-chan time.Time {
+// due gives word once the first is due or, unless it is zero, at next where that is sooner. It is nil where nothing waits.
+func (w *delays) due(next time.Time) <-chan time.Time {
 	w.stop()
-	if len(w.rows) == 0 {
+	if len(w.rows) > 0 && (next.IsZero() || w.rows[0].at.Before(next)) {
+		next = w.rows[0].at
+	}
+	if next.IsZero() {
 		return nil
 	}
-	w.timer = w.clk.NewTimer(w.rows[0].at.Sub(w.clk.Now()))
+	w.timer = w.clk.NewTimer(next.Sub(w.clk.Now()))
 	return w.timer.C()
 }
 

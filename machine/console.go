@@ -32,6 +32,38 @@ func (o *output) wake() {
 	o.more = make(chan struct{})
 }
 
+// hostRun is whether a computer's host runs, as readers see it.
+type hostRun struct {
+	on      bool
+	changed chan struct{}
+}
+
+// turned shows readers which hosts run, and wakes those who wait for one of which that changed.
+func (m *Core) turned() {
+	for id, r := range m.hostRuns {
+		if on := m.running(id); on != r.on {
+			m.mu.Lock()
+			r.on = on
+			close(r.changed)
+			r.changed = make(chan struct{})
+			m.mu.Unlock()
+		}
+	}
+}
+
+// Running says whether computer's host runs, as Type has it, and gives a channel closed once that changes, nil when it never
+// will or the machine has no such computer. A reset that holds the host is no state of the machine, so that no event need tell
+// of it.
+func (m *Core) Running(computer string) (on bool, changed <-chan struct{}) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.hostRuns[computer]
+	if !ok {
+		return false, nil
+	}
+	return r.on, r.changed
+}
+
 // Output gives a copy of what computer's host wrote to its serial console after the first after bytes of it, as far as
 // the console keeps it, and the position it starts at: past after by the bytes dropped unread, or the output's end where
 // after is past that. It also gives a channel closed once the host writes more, nil when it never will or the machine has

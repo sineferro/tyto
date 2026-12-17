@@ -555,7 +555,7 @@ func (t *table) saved() ([]Created, int) {
 		c := Created{ID: a.id, UserName: a.name, RoleID: a.role, Configured: a.configured,
 			Enabled: a.enabled, Digest: slices.Clone(a.password.d), Failures: a.failures, Failed: a.failed,
 			LockedUntil: a.lockedTo, User: a.user, Key: a.password.key,
-			HadKey: a.password.lost || !a.password.key.IsZero(), Size: a.password.size, Level: a.level}
+			HadKey: a.password.lost || !a.password.key.IsZero(), Size: a.password.size, Level: a.level, NoSOL: a.noSOL}
 		if a.access != defaultAccess {
 			c.Access = new(a.access)
 		}
@@ -608,7 +608,7 @@ func (s *Sim) restorableAccounts(t *table, cs []Created, next int, since time.Du
 			}
 			seen[c.UserName] = true
 			a := out[i]
-			a.enabled, a.access = c.Enabled, t.accessOf(c)
+			a.enabled, a.access, a.noSOL = c.Enabled, t.accessOf(c), c.NoSOL
 			a.password, a.failures, a.failed, a.lockedTo = t.restored(c, a.initial), c.Failures,
 				shifted(c.Failed, since), shifted(c.LockedUntil, since)
 			continue
@@ -625,7 +625,7 @@ func (s *Sim) restorableAccounts(t *table, cs []Created, next int, since time.Du
 			return nil, 0, ErrDurable
 		}
 		out = append(out, &account{id: c.ID, name: c.UserName, role: c.RoleID, enabled: c.Enabled, user: user,
-			access: t.accessOf(c), level: c.Level, password: t.restored(c, secret{}), failures: c.Failures,
+			access: t.accessOf(c), noSOL: c.NoSOL, level: c.Level, password: t.restored(c, secret{}), failures: c.Failures,
 			failed: shifted(c.Failed, since), lockedTo: shifted(c.LockedUntil, since)})
 		next = max(next, n+1)
 	}
@@ -680,13 +680,15 @@ func (t *table) restore(accounts []*account, next int) {
 
 // reset puts a configured account back as it was configured.
 func (a *account) reset() {
-	a.enabled, a.access = true, defaultAccess
+	a.enabled, a.access, a.noSOL = true, defaultAccess, false
 	a.password, a.failures, a.failed, a.lockedTo = a.initial, 0, time.Time{}, time.Time{}
 }
 
-// factoryAccounts leaves only the configured accounts, as configured, in each table, and the IPMI channel as stated.
+// factoryAccounts leaves only the configured accounts, as configured, in each table, and the IPMI channel and
+// serial over LAN as stated.
 func (s *Sim) factoryAccounts() {
 	s.channel.restore(nil)
+	s.serial.restore(nil)
 	s.t.factory()
 	if s.split() {
 		s.users.factory()

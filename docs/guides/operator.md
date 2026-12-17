@@ -477,13 +477,16 @@ restart ends every IPMI session and no Redfish one. It shares its controller's f
 nothing while the controller is down, or while the controller's load has left all of it stuck.
 
 A stale one answers the user and channel commands, Get Device ID, Get Chassis Status, Get System Boot Options, Get LAN
-Configuration Parameters and the commands of the sensors and of the FRU devices from a copy of what they show, taken
-as it went stale. The channel is open or shut to messages, and limits its sessions, as the copy has it. Logins,
-passwords, Test Password and whether a session still stands are judged by the accounts as they are, as over a stale
-Redfish service. A write or a control over IPMI reaches the controller as a live one does, so Redfish shows it at
-once, while IPMI shows the old value until the state ends. A lowered channel limit is no exception: it holds no
-session and no login until then, and all of them from then on. Sessions stay open as the surface goes stale and as it
-catches up. `status` lists no `desync` row for it.
+Configuration Parameters and the commands of the sensors and of the FRU devices from a copy of what they show, taken as it
+went stale. The channel is open or shut to messages, and limits its sessions, as the copy has it. Logins, passwords, Test
+Password and whether a session still stands are judged by the accounts as they are, as over a stale Redfish service. A
+write or a control over IPMI reaches the controller as a live one does, so Redfish shows it at once, while IPMI shows the
+old value until the state ends. Serial over LAN shows the output that the host had written by then, and goes on with the
+rest once the state ends; what is typed reaches the host as it is, at once, while the answer gives the host as it was: off
+or running as the surface went stale. A console activated meanwhile shows nothing until the state ends, and then all that
+the host wrote since the surface went stale. A lowered channel limit is no exception: it holds no session and no login
+until then, and all of them from then on. Sessions stay open as the surface goes stale and as it catches up. `status`
+lists no `desync` row for it.
 
 Its triggers count requests, or the sessions open at once. A request is what `ipmi-requests` lists, so a login, a ping and
 a datagram that is dropped count for nothing. The request or the login that takes the load over its count meets the new
@@ -799,6 +802,65 @@ controller's logs append, and the events that tell of them. What a log holds alr
 on the node's clock, also where the controller writes it: the `Date` header, the timestamps of metric reports, the times of
 Tasks, and the machine's timers. A `DateTime` of a LogService is served as captured. So once the clock is set, the date of
 an entry and the `Date` header of the answer that gives it differ by as much.
+
+### Use the console over IPMI
+
+Where the set has [`ipmi.sol`](../reference/roost.md#serial-over-lan), a client reads and types at the serial console of the
+computer by serial over LAN, as `ipmitool -I lanplus sol activate` does. The activation names the port that the node is bound
+to, and ipmitool compares that with the one it dialled. So where a port mapping stands before the node, publish the port under
+the number that the node is bound to; `--ipmi-addr` sets that. You are the host:
+
+```
+curl -s -H "$AUTH" -d '{"computer": "host", "text": "login: "}' $O/machine/console-write
+curl -s -H "$AUTH" -d '{"computer": "host"}' $O/machine/console
+```
+
+| Command | Level | What it does |
+|---|---|---|
+| Activate Payload | the one set, `user` by default | gives the session the console, at the port of IPMI over LAN. 80h while it is active, in the same session too; 81h where it, the user's access to it or the channel is disabled; 84h where the request does without the encryption that the session has |
+| Deactivate Payload | the same | ends it. That of another session needs an administrator |
+| Get Payload Activation Status, Get Payload Instance Info | user | whether it is active, and in which session |
+| Get Channel Payload Support, Get Channel Payload Version | user | what the channel carries |
+| Get User Payload Access | operator | whether a user may activate it, as each may by default |
+| Set User Payload Access | administrator | sets that. It holds from the next activation on |
+| Get SOL Configuration Parameters | user | the parameters 0 to 8, but for the bit rates where the set states none |
+| Set SOL Configuration Parameters | administrator | sets the parameters 0 to 4. The intervals, the threshold and the retries hold for a console that is active too, the others from the next activation on |
+
+One session has the console at a time, and it starts with what the host writes from then on: what was written before is not
+shown. Each packet of output goes again until the console acknowledges it or the retries are spent, when its characters are
+lost and the stream goes on. A console that answers with a NACK holds the output up until it acknowledges. Output
+that the 64 KiB bound took before it was sent is lost too, and the next packet has its overrun bit set. The status counts both
+as `solCharactersLost`.
+
+That count leaves out what no console was owed: what the host wrote while none was active, what a console flushed, and what
+was unsent or not acknowledged as the console ended. Characters that a console took of a packet that was given up later are
+in it, since the packet goes and is lost as a whole. Nor does it tell of what was typed and not taken, which the answer
+does.
+
+A retry interval of 0 has a packet's copies sent back to back, as IPMI says: with the 7 retries of the default, 8 copies
+at once. The packet is lost where no acknowledgement comes within 10 ms of the last. A client far away needs an interval.
+
+What is typed is taken as far as the host has room, and the answer says how much that was, with a NACK where it was not all.
+Nothing is taken while the host does not run, as it is off or a reset holds it, and the answer says so. A packet that comes
+again is answered as before and typed once. A break, and each other signal of the serial port, is acknowledged and does
+nothing: the host here has no port that would see one.
+
+| What happens | The console |
+|---|---|
+| the host stops running or runs again, at a power-off, a power-on or a reset that takes time | stays, is told of each, and shows what the host writes next |
+| another session deactivates it, closes its session or turns the channel's messages off, or a reset of the computer puts such a setting in force | ends, and is told |
+| its own session does that | ends with the answer to the command, and nothing else tells of it: a client may take the first packet that comes for the answer |
+| its session times out, its account goes, the controller resets or is restored, the IPMI service restarts or crashes, IPMI over LAN is turned off | ends without a word |
+| the IPMI service is stuck | is sent nothing, and takes nothing typed |
+
+What a client sends keeps its session open, an acknowledgement too. Output that nobody acknowledges does not, so a client that
+vanished loses the session at its timeout. A packet is no request: `ipmi-requests` lists none and no fault meets one, while
+the commands above are requests as any other.
+
+The settings and each user's access outlast a reset of the controller, and the snapshot holds them. A factory default puts the
+set's back. The settings belong to a bundle whose set has `ipmi.sol`: a move to one without it drops what a client set, so that
+a move back finds the set's own, and a restore there of a snapshot that holds some is refused. A user's access belongs to the
+account, and goes with it through both.
 
 ### Controller load
 

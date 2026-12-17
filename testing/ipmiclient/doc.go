@@ -27,6 +27,10 @@
 // timers, and to wait out a silence there would age the server's sessions. The context bounds a call whatever the clock
 // does.
 //
+// Activate has a session take up serial over LAN. Its packets come at any time, so those that come during another call wait for
+// the payload's own Next, Type and Read. Read and Type keep to the protocol as a console of the field does, but for sending
+// nothing again by themselves, and Send and Next carry packets as a test makes them.
+//
 // Every random number, initialization vector, session id and tag derives from the seed and the count of those drawn
 // before it, so the same calls, met by the same answers, send the same bytes.
 package ipmiclient
