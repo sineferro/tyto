@@ -168,6 +168,35 @@ func TestClockReports(t *testing.T) {
 	wantStamp(t, "refreshed after that", r, last.Add(20*time.Second-48*time.Hour))
 }
 
+// A date that the machine holds is shown as the capture writes it there, its offset and its fraction too, when it moves as well.
+func TestClockBootProgressForm(t *testing.T) {
+	t.Parallel()
+	for captured, layout := range map[string]string{
+		"2025-12-01T15:00:00+08:00":    offsetForm,
+		"2025-12-01T07:00:00+00:00":    offsetForm,
+		"2025-12-01T07:00:00.250Z":     "2006-01-02T15:04:05.000Z07:00",
+		"2025-12-01T01:30:00.50-05:30": "2006-01-02T15:04:05.00-07:00",
+	} {
+		t.Run(captured, func(t *testing.T) {
+			t.Parallel()
+			r, _ := clocked(t, machines.Replace(countedMachine, "2025-12-01T07:00:00Z", captured))
+			wantShown(t, "as captured", r, theSystem, "/BootProgress/LastStateTime", captured)
+			powered(t, r, "ForceOff")
+			advanced(t, r.n, "10s")
+			got := servedLiteral(t, r, theSystem, "/BootProgress/LastStateTime")
+			at, err := time.Parse(`"`+layout+`"`, got)
+			testkit.Must(t, err)
+			was, err := time.Parse(time.RFC3339, captured)
+			testkit.Must(t, err)
+			_, offset := was.Zone()
+			if want := at.In(time.FixedZone("", offset)).Format(`"` + layout + `"`); got != want || at.Before(epoch) ||
+				at.After(r.n.clk.Now()) {
+				t.Errorf("off, the system came to its last state at %s, want it since %v, written as %s", got, epoch, captured)
+			}
+		})
+	}
+}
+
 // The time that the system came to its last state stays as the clock had it then.
 func TestClockBootProgress(t *testing.T) {
 	t.Parallel()

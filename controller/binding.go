@@ -281,7 +281,7 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 				return nil
 			}
 		}
-		v.Text = s.shownText(of, b.Key, v.Text, snap)
+		v.Text = s.shownText(of, b.Key, lit, v.Text, snap)
 		if text, written := s.placed(b, lit, v, ok, snap); written {
 			cuts = append(cuts, cut{at, text, b.Part != ""})
 		}
