@@ -31,8 +31,8 @@ type node struct {
 }
 
 // Change is one difference between two trees: the JSON pointer where it applies, and its kind,
-// value, presence, type or length.
-type Change struct{ Pointer, Kind string }
+// value, presence, type or length. Was and Now are the texts that a value changed between, a string's decoded.
+type Change struct{ Pointer, Kind, Was, Now string }
 
 // errWalk is every failure of the walk, in words that quote nothing of the body.
 var errWalk = errors.New("redfish: not one JSON value within the walk's bounds")
@@ -164,7 +164,7 @@ func (k *kept) Pop() any {
 
 // diff gives keep the changes from a to b, which sit at path.
 func diff(a, b *node, path []string, keep func(Change)) {
-	add := func(kind string, path []string) { keep(Change{Pointer(path...), kind}) }
+	add := func(kind string, path []string) { keep(Change{Pointer: Pointer(path...), Kind: kind}) }
 	switch {
 	case a.kind != b.kind:
 		add("type", path)
@@ -189,6 +189,6 @@ func diff(a, b *node, path []string, keep func(Change)) {
 			diff(a.items[i], b.items[i], append(path, strconv.Itoa(i)), keep)
 		}
 	case a.text != b.text:
-		add("value", path)
+		keep(Change{Pointer(path...), "value", a.text, b.text})
 	}
 }

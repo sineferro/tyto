@@ -50,6 +50,7 @@ import (
 type Config struct {
 	RedfishAddr string // host:port
 	AdminAddr   string // host:port, or unix:<path>
+	IPMIAddr    string // host:port, over UDP; read only where the platform serves IPMI over LAN at one of its levels
 	AdminToken  string
 	Seed        []byte // every draw of the node derives from it; empty draws one for the node, which status reports
 	Accounts    []controller.Account
@@ -90,6 +91,8 @@ var (
 // overrides and run validity carry on.
 type Node struct {
 	redfish, admin net.Listener
+	ipmi           net.Listener  // nil for a platform that serves no IPMI over LAN
+	unserved       *surf.Surface // what the IPMI socket suits at a level that serves none
 	cert           tls.Certificate
 	validity       operator.Validity
 	token          string
@@ -114,7 +117,7 @@ type Node struct {
 
 	mu       sync.Mutex
 	life     *life
-	gate     *gate // the Redfish socket's, while the node serves
+	gates    []*gate // its sockets', while the node serves
 	failures []operator.Failure
 	crashes  int
 	timeout  time.Duration         // the operator's session timeout override; 0 for none
@@ -123,13 +126,16 @@ type Node struct {
 	levelmu  sync.Mutex            // serialises the level moves and restores, which hold opmu only to take the state
 	carried  []operator.Unmodelled // the unmodelled writes of the lives before this one
 	unlisted int                   // and those that found no room
-	dropped  int                   // the request-log entries the controllers of the lives before this one gave way
+	// dropped and ipmiDropped are the entries of each request log that the controllers of the lives before this one gave way.
+	dropped, ipmiDropped int
+	solLost              atomic.Uint64 // the characters that serial over LAN lost
 	// dark is by controller id: the map is replaced whole, and only the desync states it points to change in place,
 	// under the operator lock.
 	dark map[string]darkState
-	// seen is the active firmware versions the node last took into account, and held those no capture was taken in, nil
-	// for none; both are set under mu, and under levelmu by a move or a self-levelling.
-	seen, held map[fw.Slot]string
+	// seen is the active firmware versions the node last took into account, and held the status row of those that its bundle
+	// does not state, nil for none; both are set under mu, and under levelmu by a move or a self-levelling.
+	seen map[fw.Slot]string
+	held *operator.Unvalidated
 	// drains says a move or a restore waits for the requests under way; levelled is signalled as it begins to and as it
 	// ends.
 	drains   bool
@@ -148,6 +154,7 @@ type life struct {
 	ctl     *controller.Sim
 	relays  map[answerer.ID]*relay          // a modelled node's way to each relayed controller it serves
 	surface *surf.Surface                   // the life of the Redfish service the BMC serves, nil where its set states none
+	ipmi    *ipmiLife                       // the IPMI over LAN it serves, nil for none
 	loads   func(path string) *surf.Surface // the load ladder of the relayed controller that owns a path, nil for none
 	// pending are the controllers whose load drew a recovery, at most once each, which the life's recoveries restart;
 	// recovering is signalled as one is added.
@@ -189,7 +196,7 @@ func New(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 	if len(cfg.AdminToken) < MinToken || !made(r) {
 		return nil, ErrConfig
 	}
-	if cfg.RedfishAddr == "" || cfg.AdminAddr == "" {
+	if cfg.RedfishAddr == "" || cfg.AdminAddr == "" || cfg.IPMIAddr == "" && servesIPMI(r) {
 		return nil, ErrAddr
 	}
 	n, err := start(r, cfg, clk)
@@ -266,8 +273,20 @@ func (n *Node) bind(clk clock.Clock) error {
 	if n.redfish, err = bindRedfish(n.cfg.RedfishAddr); err != nil {
 		return ErrListen
 	}
+	if servesIPMI(n.res) {
+		pc, err := boundPackets(n.cfg.IPMIAddr)
+		if err != nil {
+			n.redfish.Close()
+			return ErrListen
+		}
+		n.ipmi, n.unserved = packets{pc}, surf.New(n.clk, platform.Surface{}, nil, nil)
+		_ = n.unserved.Set(surf.Crashed, 0) // which is a state to set
+	}
 	if n.admin, err = listenAdmin(n.cfg.AdminAddr); err != nil {
 		n.redfish.Close()
+		if n.ipmi != nil {
+			n.ipmi.Close()
+		}
 		return ErrListen
 	}
 	n.validity.Exposure = operator.Exposed(n.admin.Addr())
@@ -317,6 +336,9 @@ func (n *Node) Close() {
 	n.sched.stop()
 	n.redfish.Close()
 	n.admin.Close()
+	if n.ipmi != nil {
+		n.ipmi.Close()
+	}
 	if mo := n.modelNow(); mo != nil {
 		mo.m.Stop()
 	}
@@ -385,9 +407,16 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 			Bounds: rf.Bounds{Bodies: expandBodies, Bytes: expandBytes}, Bounded: func() { refused.Add(1) },
 			Expanding: slots})
 	}
-	scope := profile.Scope{Modelled: mo != nil}
+	scope := profile.Scope{Modelled: mo != nil, IPMI: mo.ipmi() != nil}
 	for _, r := range answered {
 		scope.Relays = append(scope.Relays, r.ID)
+	}
+	devices, deviceRows, err := mo.ipmiDevices(own)
+	if err != nil {
+		return nil, https.Limits{}, v, err
+	}
+	if set := mo.ipmi(); set != nil {
+		p.IPMI.Device.V = claimed(p.IPMI.Device.V, set)
 	}
 	rows := p.Sourced(scope)
 	if _, ok := own.Example(profile.Page); ok || !paged(p.Errors) {
@@ -406,11 +435,39 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		}
 	}
 	sourced = append(sourced, rows...)
+	sdr, err := mo.ipmiRecords()
+	if err != nil {
+		return nil, https.Limits{}, v, err
+	}
+	if i := mo.ipmi(); i != nil {
+		sourced = append(sourced, slices.Concat(channelRows(i.Channel), chassisRows(i, &mo.pl.Hardware), sensorRows(sdr),
+			deviceRows)...)
+		if i.SOL != nil {
+			sourced = append(sourced, solRows(i.SOL, mo.pl.Console(string(answerer.BMC), i), i.SOL.Settings())...)
+		}
+	}
+	chassis, err := mo.ipmiChassis(p.IPMI)
+	if err != nil {
+		return nil, https.Limits{}, v, err
+	}
+	sensors, err := mo.ipmiSensors(sdr)
+	if err != nil {
+		return nil, https.Limits{}, v, err
+	}
+	oem, err := mo.ipmiOEM(p.IPMI)
+	if err != nil {
+		return nil, https.Limits{}, v, err
+	}
 	pinned := controller.WithPins(pins, res.Pinned())
 	opts := []controller.Option{reads(answerer.BMC, p.Queries), controller.WithBinding(binding),
 		controller.WithTagSeed(seedOf(cfg.Seed, "etag", string(answerer.BMC))),
 		controller.WithSessions(controller.Sessions{Seed: cfg.Seed, Accounts: cfg.Accounts, Profile: p.Sessions,
-			UnauthorizedPath: unauthorised}), pinned}
+			UnauthorizedPath: unauthorised, IPMI: mo != nil && mo.pl.ServesIPMI(string(answerer.BMC)), LAN: mo.lanSwitch(),
+			SplitUsers: res.SplitUsers(), Levels: ipmiLevels(p.IPMI), Channel: mo.ipmiChannel(p.IPMI),
+			Chassis: chassis, Sensors: sensors, Devices: devices, LANParameters: mo.ipmiLAN(), Locks: p.IPMI.Lockout.V,
+			BadPasswords: p.IPMI.BadPasswords.V, Suites: suiteIDs(p.IPMI),
+			SEL: mo.ipmiSEL(), SOL: mo.sol(), OEM: oem, Revision: p.IPMI.Versions()}),
+		pinned}
 	l := &life{relays: map[answerer.ID]*relay{}, pending: map[answerer.ID]bool{}, recovering: make(chan struct{}, 1)}
 	held := map[answerer.ID][]string{}
 	for _, r := range t.Store().Resources() {
@@ -455,7 +512,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 			seed := seedOf(cfg.Seed, "etag", string(id), strconv.FormatInt(builds.Add(1)-1, 10))
 			rc, err := controller.New(t.Source(id), rl.Errors, mo.machineFor(id, m), clk,
 				append(slices.Clip(relayOpts), controller.WithTagSeed(seed))...)
-			return rc, built(err)
+			return rc, mo.built(err)
 		}
 		if r.rc, err = build(); err != nil {
 			return nil, https.Limits{}, v, err
@@ -495,23 +552,51 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		v.Source = append(v.Source, operator.Sourced{Controller: string(t.Owner(path)), Name: "captured defect",
 			Value: at + " " + string(declared[at]), From: "capture"})
 	}
-	l.surface = surfaceOf(mo, clk, mo.freeze(clk, reps), l.ladder(mo.ladder(answerer.BMC), cfg.Seed, answerer.BMC))
+	l.surface = surfaceOf(mo, clk, mo.freeze(clk, reps, l.controllers), l.ladder(mo.ladder(answerer.BMC), cfg.Seed, answerer.BMC))
 	if l.surface != nil {
-		opts = append(opts, controller.WithRebooted(func(by string) { n.rebooted(l.surface, by) }))
+		// The service holds the sessions in memory, so they go with a process that does not exit cleanly.
+		l.surface.OnLoss(func(lost int) { l.ctl.EndSessions(lost) })
+	}
+	if l.ipmi, err = n.ipmiOf(l, mo, p.IPMI, sdr, cfg.Seed, clk); err != nil {
+		return nil, https.Limits{}, v, err
+	}
+	if len(l.surfaces()) > 0 {
+		opts = append(opts, controller.WithRebooted(func(by string) { n.rebooted(l, by) }))
 	}
 	if l.ctl, err = controller.New(own, p.Errors, mo.machineFor(answerer.BMC, m), clk, opts...); err != nil {
-		return nil, https.Limits{}, v, built(err)
+		return nil, https.Limits{}, v, mo.built(err)
+	}
+	if i := mo.ipmi(); i != nil {
+		v.Source = append(v.Source, bootRow(i.Boot, l.ctl.BootFlags()))
+		v.Source = append(v.Source, lanRows(l.ctl.LANPlaced())...)
+		v.Source = append(v.Source, mo.selRows(l.ctl)...)
 	}
 	for _, r := range l.relays {
 		r.bmc = l.ctl
+	}
+	if h := l.ctl.SensorHook(); h != nil {
+		mo.m.Hook(sensorHook, h)
 	}
 	return l, lim, v, nil
 }
 
 // built is err, the failure of a controller to build, as a refusal where it is a family with no form for a write.
-func built(err error) error {
+func (mo *model) built(err error) error {
 	if errors.Is(err, controller.ErrWrites) {
 		return admission.Refuse(admission.KindWrites, err)
+	}
+	if l, ok := errors.AsType[*controller.LANError](err); ok {
+		return modelRefused(stepIPMI, &ParameterError{mo.pl.Sets[string(answerer.BMC)].ID, l})
+	}
+	if c, ok := errors.AsType[*controller.OEMError](err); ok {
+		return mo.oemRefused(c)
+	}
+	if slices.ContainsFunc([]error{controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace,
+		controller.ErrIdentifyValue, controller.ErrBootStore, controller.ErrClockPlace,
+		controller.ErrNTPPlace}, func(refusal error) bool {
+		return errors.Is(err, refusal)
+	}) {
+		return modelRefused(stepIPMI, err)
 	}
 	return err
 }
@@ -540,15 +625,20 @@ func listenAdmin(addr string) (net.Listener, error) {
 // backend is the node as the operator API reads and acts on it.
 func (n *Node) backend() operator.Backend {
 	b := operator.Backend{Validity: n.Validity, Seed: hex.EncodeToString(n.cfg.Seed), Requests: n.requests,
+		RedfishLog:  n.redfishLog,
 		RoostDigest: n.cfg.RoostDigest, RoostRevision: n.cfg.RoostRevision, Captures: n.Served,
-		Clock: acted{n.clk, &n.opmu, n.sched, n}, SessionTimeout: n.setTimeout, Faults: n.faults, Pin: n.pin,
-		Unpin: n.unpin, Schedule: n.sched, ReadGuard: readGuard}
+		Clock: acted{n.clk, &n.opmu, n.sched, n}, SessionTimeout: n.setTimeout,
+		Faults: faultTable{n.faults.Table, n.ipmi != nil}, Pin: n.pin, Unpin: n.unpin, Schedule: n.sched, ReadGuard: readGuard}
+	if n.ipmi != nil {
+		b.IPMILog = n.ipmiLog
+	}
 	if n.model != nil {
 		b.Attestation = attests{n}
 	}
 	if n.model != nil {
 		b.Act, b.Controller, b.Snapshot, b.Restore, b.Log = n.act, n.call, n.snapshot, n.restore, n.appendLog
 		b.ApplyFails = n.applyFails
+		b.Console = n.console
 		b.Desync = desyncs{n}
 		b.Surfaces = surfaces{n}
 		b.Updates = updates{n}
@@ -628,9 +718,18 @@ func (n *Node) Serve(ctx context.Context) error {
 	}, func() {
 		n.log("the Redfish port could not be kept: a crashed surface takes each connection and resets it")
 	})
+	gates := []*gate{g}
+	if n.ipmi != nil {
+		gates = append(gates, packetGate(n.ipmi, n.index, n.ipmiSurfaceNow, func() {
+			n.log("%s: the IPMI port could not be listened on again", n.failedAs(operator.KindListen, ipmiSurface))
+		}, func() {
+			n.log("the IPMI port could not be kept: a crashed surface drops each datagram")
+		}))
+	}
 	n.mu.Lock()
-	n.gate = g
+	n.gates = gates
 	n.mu.Unlock()
+	n.suitNow() // the port of a level that serves no IPMI refuses from the start
 	admin := adminServer(n.handler())
 	var (
 		wg       sync.WaitGroup
@@ -648,10 +747,12 @@ func (n *Node) Serve(ctx context.Context) error {
 		n.mu.Unlock()
 		wg.Go(func() { n.selfLevelling(ctx) })
 	}
-	rfErr := n.lives(ctx, g)
+	rfErr := n.lives(ctx, gates)
 	cancel()
 	closeErr := admin.Close()
-	g.close()
+	for _, g := range gates {
+		g.close()
+	}
 	wg.Wait()
 	return errors.Join(rfErr, adminErr, closeErr)
 }
@@ -667,7 +768,7 @@ func (n *Node) stop() {
 // lives serves one life after another, each ended by a crash, until ctx ends, the listener fails or a life cannot
 // start. A run of lives that each end within a second waits a little more before each next, on wall time, as the
 // socket guard does: the node clock may stand still.
-func (n *Node) lives(ctx context.Context, g *gate) error {
+func (n *Node) lives(ctx context.Context, gates []*gate) error {
 	wall := livesClock()
 	for quick := 0; ; {
 		n.mu.Lock()
@@ -677,7 +778,7 @@ func (n *Node) lives(ctx context.Context, g *gate) error {
 		lctx, cancel := context.WithCancel(l.ctx)
 		stop := context.AfterFunc(ctx, cancel)
 		started := wall.Now()
-		err := n.serveLife(lctx, g, l, lim)
+		err := n.serveLife(lctx, gates, l, lim)
 		stop()
 		cancel()
 		crashPoint(n.index, "stopped")
@@ -729,8 +830,9 @@ func pause(ctx context.Context, clk clock.Clock, d time.Duration) bool {
 	}
 }
 
-// serveLife serves l's controller until ctx ends; a panic in its accept loop is l's crash.
-func (n *Node) serveLife(ctx context.Context, g *gate, l *life, lim https.Limits) (err error) {
+// serveLife serves l's controller on gates, the Redfish one first, until ctx ends or a socket is lost; a panic in its accept
+// loop is l's crash.
+func (n *Node) serveLife(ctx context.Context, gates []*gate, l *life, lim https.Limits) (err error) {
 	defer func() {
 		if recover() != nil {
 			n.crash(l, "accept")
@@ -742,11 +844,24 @@ func (n *Node) serveLife(ctx context.Context, g *gate, l *life, lim https.Limits
 		opts = append(opts, https.WithSurface(l.surface))
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	var wg sync.WaitGroup
-	defer wg.Wait()
-	defer cancel()
+	var (
+		wg      sync.WaitGroup
+		ipmiErr error
+	)
+	defer func() {
+		cancel()
+		wg.Wait()
+		err = errors.Join(err, ipmiErr)
+	}()
 	wg.Go(func() { n.recoveries(ctx, l) })
-	return https.Serve(ctx, g.door(n.index), n.cert, hooked{l.ctl, n.index, l.door, n.serving, l.surface, l.loads, n.clk},
+	if l.ipmi != nil {
+		wg.Go(func() {
+			if ipmiErr = n.answerIPMI(ctx, gates[1], l); ipmiErr != nil {
+				cancel()
+			}
+		})
+	}
+	return https.Serve(ctx, gates[0].door(n.index), n.cert, hooked{l.ctl, n.index, l.door, n.serving, l.surface, l.loads, n.clk},
 		lim, func() { n.crash(l, "redfish") }, opts...)
 }
 
@@ -811,7 +926,7 @@ func (n *Node) relive() (err error) {
 	number := was.number + 1
 	n.mu.Unlock()
 	n.mu.Lock()
-	carried, over, dropped := slices.Clone(n.carried), n.unlisted, n.dropped
+	carried, over, dropped, ipmiDropped := slices.Clone(n.carried), n.unlisted, n.dropped, n.ipmiDropped
 	n.mu.Unlock()
 	kept := map[string]controller.Durable{}
 	olds := was.controllers()
@@ -824,6 +939,7 @@ func (n *Node) relive() (err error) {
 		}
 		carried, over = folded(carried, over, h.unmodelled, h.unlisted)
 		dropped += h.dropped // the new life's controllers start with empty logs
+		ipmiDropped += h.ipmiDropped
 		if n.model != nil {
 			kept[id] = h.kept
 		}
@@ -854,21 +970,22 @@ func (n *Node) relive() (err error) {
 		}
 	}
 	n.life.stopSurfaces()
-	n.life, n.carried, n.unlisted, n.dropped = l.begin(number, n.index), carried, over, dropped
+	n.life, n.carried, n.unlisted = l.begin(number, n.index), carried, over
+	n.dropped, n.ipmiDropped = dropped, ipmiDropped
 	n.restarted()
-	if n.gate != nil {
-		n.gate.poke()
+	for _, g := range n.gates {
+		g.poke()
 	}
 	return nil
 }
 
 // handed is what a controller being replaced hands on: its durable state, the unmodelled writes it listed and how many
-// found no room, and how many request-log entries go with it, given way or held.
+// found no room, and how many entries of each request log go with it, given way or held.
 type handed struct {
-	kept       controller.Durable
-	unmodelled []controller.Unmodelled
-	unlisted   int
-	dropped    int
+	kept                 controller.Durable
+	unmodelled           []controller.Unmodelled
+	unlisted             int
+	dropped, ipmiDropped int
 }
 
 // leave is what sim, the controller id being replaced, hands on, its durable state only where durable is set; or false
@@ -884,9 +1001,11 @@ func (n *Node) leave(id string, sim *controller.Sim, durable bool) (h handed, ok
 	if durable {
 		crashPoint(n.index, "keeping")
 		h.kept = sim.Save()
+		h.kept.Sensors = nil // only memory holds them, which goes with the crash
 	}
 	crashPoint(n.index, "handing")
 	h.unmodelled, h.unlisted, h.dropped = sim.Unmodelled(), sim.Unlisted(), sim.Dropped()+len(sim.Log())
+	h.ipmiDropped = sim.IPMIDropped() + len(sim.IPMILog())
 	return h, true
 }
 
@@ -902,15 +1021,16 @@ func (n *Node) end(id string, sim *controller.Sim) {
 	sim.Crashed()
 }
 
-// logDropped is how many request-log entries the node's controllers gave way, across its lives.
-func (n *Node) logDropped() int {
+// logDropped is how many entries of each request log the node's controllers gave way, across its lives.
+func (n *Node) logDropped() (redfish, ipmi int) {
 	n.mu.Lock()
-	l, dropped := n.life, n.dropped
+	l, dropped, ipmiDropped := n.life, n.dropped, n.ipmiDropped
 	n.mu.Unlock()
 	for _, c := range l.controllers() {
 		dropped += c.Dropped()
+		ipmiDropped += c.IPMIDropped()
 	}
-	return dropped
+	return dropped, ipmiDropped
 }
 
 func (n *Node) current() *controller.Sim {
@@ -1120,17 +1240,40 @@ type door struct {
 	index int
 	shut  chan struct{}
 	once  sync.Once
+	took  accepted // the last that Accept gave
 }
 
-func (d *door) Accept() (net.Conn, error) {
-	crashPoint(d.index, "accept")
+// errDue is what next gives where a word comes first.
+var errDue = errors.New("node: due before a connection came")
+
+func (d *door) Accept() (net.Conn, error) { return d.next(nil, wakes{}) }
+
+// next is Accept until a word comes on due or one of on, of which each may be nil.
+func (d *door) next(due <-chan time.Time, on wakes) (net.Conn, error) {
+	crashPoint(d.index, d.g.hook+"accept")
 	select {
 	case a := <-d.g.conns:
+		crashPoint(d.index, d.g.hook+"handed")
+		d.took = a
 		return a.c, a.err
+	case <-due:
+		return nil, errDue
+	case <-on[0]:
+		return nil, errDue
+	case <-on[1]:
+		return nil, errDue
+	case <-on[2]:
+		return nil, errDue
+	case <-on[3]:
+		return nil, errDue
+	case <-on[4]:
+		return nil, errDue
 	case <-d.shut:
 		return nil, net.ErrClosed
 	}
 }
+
+func (d *door) Took() (https.Surface, int) { return d.took.of, d.took.restarts }
 
 // Return hands a connection the life took but never served back to the gate, for the next life to answer.
 func (d *door) Return(c net.Conn) {
@@ -1184,7 +1327,8 @@ func (n *Node) Validity() operator.Validity {
 	n.mu.Unlock()
 	v.Unvalidated, v.Source = slices.Clone(v.Unvalidated), slices.Clone(v.Source)
 	v.Pins = n.pins.List()
-	v.Dropped = n.logDropped()
+	v.Dropped, v.IPMIDropped = n.logDropped()
+	v.SOLLost = n.solLost.Load()
 	v.ScheduleFailed = n.sched.failures()
 	if c := n.refusedExpands.Load(); c > 0 {
 		v.Divergences = []operator.Divergence{{Kind: operator.ExpandBounds, Count: int(c)}}
@@ -1195,19 +1339,63 @@ func (n *Node) Validity() operator.Validity {
 		}
 		v.Fixtures = mo.fixtures(n.clk.Now())
 		v.Divergences = append(v.Divergences, mo.divergences()...)
+		if set := mo.ipmi(); set != nil {
+			ctl := n.current()
+			channel, _ := ctl.IPMITable(context.Background(), nil).Channel()
+			limitNow(v.Source, set.Channel, channel.Limit)
+			mo.solNow(v.Source, ctl)
+			for _, r := range ctl.IPMIRefusals() {
+				v.Divergences = append(v.Divergences,
+					operator.Divergence{Kind: operator.NoIPMILogin, Where: r.Where, What: r.Why})
+			}
+			if set.Identify == nil {
+				v.Divergences = append(v.Divergences, operator.Divergence{Kind: operator.IPMIOnly, What: "the identify state"})
+			}
+		}
 		v.Unmodelled, v.Unlisted = n.unmodelled()
 	}
 	return operator.Present(v)
 }
 
+// requests are the requests of every surface, in the order they came.
 func (n *Node) requests() []operator.Request {
-	log := n.current().Log()
+	log := n.current().Requests()
 	out := make([]operator.Request, len(log))
-	for i, e := range log {
-		out[i] = operator.Request{Method: e.Method, Path: e.Path, Query: e.RawQuery, Auth: e.Auth, Status: e.Status,
-			At: e.At, Done: e.Done, Fault: e.Fault, Pinned: e.Pinned}
+	for k, e := range log {
+		if e.Redfish != nil {
+			out[k] = requested(*e.Redfish)
+			continue
+		}
+		i := ipmiLogged(*e.IPMI)
+		out[k] = operator.Request{At: i.At, Done: i.Done, IPMI: &i.IPMIRequest}
 	}
 	return out
+}
+
+func (n *Node) redfishLog() []operator.Request { return listed(n.current().Log(), requested) }
+
+func (n *Node) ipmiLog() []operator.IPMILogged { return listed(n.current().IPMILog(), ipmiLogged) }
+
+func listed[E, R any](log []E, row func(E) R) []R {
+	out := make([]R, len(log))
+	for k, e := range log {
+		out[k] = row(e)
+	}
+	return out
+}
+
+func requested(e controller.LogEntry) operator.Request {
+	return operator.Request{Method: e.Method, Path: e.Path, Query: e.RawQuery, Auth: e.Auth, Status: e.Status,
+		At: e.At, Done: e.Done, Fault: e.Fault, Pinned: e.Pinned}
+}
+
+func ipmiLogged(e controller.IPMIRequest) operator.IPMILogged {
+	r := operator.IPMIRequest{Channel: e.Channel, Session: e.Session, Privilege: e.Privilege, NetFn: e.NetFn, Command: e.Command,
+		Length: e.Length, Fault: e.Fault}
+	if !e.Lost {
+		r.Code = &e.Code
+	}
+	return operator.IPMILogged{At: e.At, Done: e.Done, IPMIRequest: r}
 }
 
 // modelNow is the model the node runs now, nil for a replay: a level change replaces it.

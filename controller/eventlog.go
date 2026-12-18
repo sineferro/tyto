@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/ipmi/sel"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
@@ -37,26 +38,39 @@ var ErrLog = errors.New("controller: a log or an entry its model does not state"
 // ErrNotLogged is an entry a log did not append: it is full and stops, or its controller is down.
 var ErrNotLogged = errors.New("controller: the log appended nothing")
 
-// Appended is one entry a log appended: its id, the entry of the model it is, and when.
+// Appended is one entry a log appended: its id, the entry of the model it is, or the Record that a client of IPMI gave in
+// place of one, and when, on the controller's clock.
 type Appended struct {
-	ID    int
-	Entry string
-	At    time.Time
+	ID     int
+	Entry  string
+	At     time.Time
+	Record *sel.Record
 }
 
 // LogKept is one log as a snapshot keeps it: how many of its captured entries it still holds, the newest of them, the
-// id it appends next, and the entries it appended, oldest first.
+// id it appends next, and the entries it appended, oldest first; and of the system event log of IPMI what Get SEL Info
+// tells beside them.
 type LogKept struct {
 	Name     string
 	Captured int
 	Next     int
 	Entries  []Appended
+	History  *LogHistory
+}
+
+// LogHistory is when an entry that has a record was last added to a log and when the log was last cleared, zero for never, and
+// whether it has dropped an event since then, as it was full.
+type LogHistory struct {
+	Added, Erased time.Time
+	Overflow      bool
 }
 
 // logbook is a controller's grown logs, and the event service that sends what they append. Safe for concurrent use.
 type logbook struct {
 	m   machine.Machine
 	clk clock.Clock
+	// clock is the controller's, which its entries are dated on.
+	clock *wallClock
 
 	mu   sync.Mutex
 	seq  uint64 // the last machine event the logs took
@@ -83,6 +97,8 @@ type grown struct {
 	added    []Appended
 	next     int
 	first    int // the id the log appends first, as composed
+	history  LogHistory
+	sel      *recorded // what makes it the system event log of IPMI, nil for any other
 }
 
 // newLogbook is the logs w names, each starting with its members captured, through its captured pages, and the event
@@ -96,7 +112,7 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 		return nil, nil
 	}
 	snap := s.m.View()
-	b := &logbook{m: s.m, clk: s.clk, seq: snap.Seq(), unpowered: unpowered(snap)}
+	b := &logbook{m: s.m, clk: s.clk, clock: s.clock, seq: snap.Seq(), unpowered: unpowered(snap)}
 	for _, l := range w.Logs {
 		res, ok := s.src.Captured(l.Entries)
 		if !ok || res.Status/100 != 2 || !redfish.Object(res.Body) {
@@ -125,20 +141,33 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 // reset has g hold what was captured, as composed.
 func (g *grown) reset() {
 	g.kept, g.added, g.next = min(len(g.captured), g.Model.Capacity), nil, g.first
+	g.history = LogHistory{Added: g.sel.newest(g.kept)}
+}
+
+// empty has g hold nothing, as of at.
+func (g *grown) empty(at time.Time) {
+	g.kept, g.added, g.history = 0, nil, LogHistory{Added: g.history.Added, Erased: at}
 }
 
 // highestID is the highest numeric id of the members items and of the entries added, 0 for none.
 func highestID(items [][]byte, added []Appended) int {
 	n := 0
 	for _, it := range items {
-		if id, err := strconv.Atoi(lastSegment(memberID(it))); err == nil {
-			n = max(n, id)
-		}
+		n = max(n, idOf(it))
 	}
 	for _, a := range added {
 		n = max(n, a.ID)
 	}
 	return n
+}
+
+// idOf is the numeric id of a member, 0 for none.
+func idOf(item []byte) int {
+	id, err := strconv.Atoi(lastSegment(memberID(item)))
+	if err != nil {
+		return 0
+	}
+	return id
 }
 
 // lastSegment is the last segment of a path.
@@ -176,7 +205,7 @@ func (b *logbook) sync() <-chan struct{} {
 					if !b.down() && slices.ContainsFunc(g.Model.Entries[name].On, func(t platform.LogTrigger) bool {
 						return fires(t, ev)
 					}) {
-						b.append(g, name, bt.At)
+						b.append(g, Appended{Entry: name}, bt.At)
 					}
 				}
 			}
@@ -274,19 +303,25 @@ func fires(t platform.LogTrigger, ev machine.Event) bool {
 // fire appends the entries a controller's own event names, at at. It requires b.mu held.
 func (b *logbook) fire(event string, at time.Time) {
 	for _, g := range b.logs {
-		for _, name := range slices.Sorted(maps.Keys(g.Model.Entries)) {
-			if slices.ContainsFunc(g.Model.Entries[name].On, func(t platform.LogTrigger) bool { return t.Event == event }) {
-				b.append(g, name, at)
-			}
+		b.fireAt(g, event, at)
+	}
+}
+
+// fireAt is fire for g alone.
+func (b *logbook) fireAt(g *grown, event string, at time.Time) {
+	for _, name := range slices.Sorted(maps.Keys(g.Model.Entries)) {
+		if slices.ContainsFunc(g.Model.Entries[name].On, func(t platform.LogTrigger) bool { return t.Event == event }) {
+			b.append(g, Appended{Entry: name}, at)
 		}
 	}
 }
 
-// append appends entry to g at at, dropping its oldest where it wraps when full, and sends it; it reports false where g
-// stops when full and is. It requires b.mu held.
-func (b *logbook) append(g *grown, entry string, at time.Time) bool {
+// append appends a to g at at on the node's clock, dropping its oldest where it wraps when full, and sends it; it reports
+// false where g stops when full and is. It requires b.mu held.
+func (b *logbook) append(g *grown, a Appended, at time.Time) bool {
 	if g.kept+len(g.added) >= g.Model.Capacity {
 		if g.Model.Full != "wrap" {
+			g.history.Overflow = true
 			return false
 		}
 		if g.kept > 0 {
@@ -295,8 +330,11 @@ func (b *logbook) append(g *grown, entry string, at time.Time) bool {
 			g.added = g.added[1:]
 		}
 	}
-	a := Appended{ID: g.next, Entry: entry, At: at}
+	a.ID, a.At = g.next, b.clock.tell(at)
 	g.next++
+	if _, ok := g.record(a); ok {
+		g.history.Added = a.At
+	}
 	g.added = append(g.added, a)
 	if b.sent != nil {
 		b.sent.send(g, a)
@@ -316,7 +354,7 @@ func (s *Sim) AppendLog(log, entry string) error {
 	b.sync()
 	for _, g := range b.logs {
 		if _, ok := g.Model.Entries[entry]; ok && g.Name == log {
-			if b.down() || !b.append(g, entry, s.clk.Now()) {
+			if b.down() || !b.append(g, Appended{Entry: entry}, s.clk.Now()) {
 				return ErrNotLogged
 			}
 			return nil
@@ -325,18 +363,23 @@ func (s *Sim) AppendLog(log, entry string) error {
 	return ErrLog
 }
 
-// clear empties the log whose service is at service, and reports whether one is; its ids go on.
-func (b *logbook) clear(service string) bool {
+// clear empties the log whose service is at service; its ids go on.
+func (b *logbook) clear(service string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sync()
 	for _, g := range b.logs {
 		if g.Service == service {
-			g.kept, g.added = 0, nil
-			return true
+			b.cleared(g)
 		}
 	}
-	return false
+}
+
+// cleared empties g as a client's clear does, and appends what its model states for one. It requires b.mu held.
+func (b *logbook) cleared(g *grown) {
+	now := b.clk.Now()
+	g.empty(b.clock.tell(now))
+	b.fireAt(g, platform.LogCleared, now)
 }
 
 // FirmwareChanged empties each log whose model says a change of the controller's own firmware does, its ids started
@@ -349,15 +392,16 @@ func (s *Sim) FirmwareChanged() {
 	defer s.book.mu.Unlock()
 	for _, g := range s.book.logs {
 		if g.Model.FirmwareClears {
-			g.kept, g.added, g.next = 0, nil, 1
+			g.empty(s.clock.tell(s.book.clk.Now()))
+			g.next = 1
 		}
 	}
 }
 
-// grownAt is the log whose entries are at p, or the one p is an entry of; nil for neither.
-func (b *logbook) grownAt(p string) (g *grown, member bool) {
+// logAt is the log whose entries are at p, or the one p is an entry of; nil for neither.
+func logAt(logs []*grown, p string) (g *grown, member bool) {
 	p = strings.TrimSuffix(p, "/")
-	for _, g := range b.logs {
+	for _, g := range logs {
 		switch {
 		case p == g.Entries:
 			return g, false
@@ -368,14 +412,26 @@ func (b *logbook) grownAt(p string) (g *grown, member bool) {
 	return nil, false
 }
 
-// resource is the answer a grown log gives at p: its collection, an entry it appended, or for a member captured,
-// whether it holds it still. Where it holds what was captured, the capture answers: a collection as it was, and a
-// member it holds. mine is false for a path of no grown log.
-func (b *logbook) resource(p string) (res Resource, held, mine bool) {
+// grownAt is the answer a grown log gives at p as of snap, as resourceOf gives it.
+func (s *Sim) grownAt(p string, snap machine.Instant) (res Resource, held, mine bool) {
+	if m := s.remembered(snap); m != nil {
+		return resourceOf(m.logs, p)
+	}
+	b := s.book
+	if b == nil {
+		return Resource{}, false, false
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sync()
-	g, member := b.grownAt(p)
+	return resourceOf(b.logs, p)
+}
+
+// resourceOf is the answer a grown log of logs gives at p: its collection, an entry it appended, or for a member captured,
+// whether it holds it still. Where it holds what was captured, the capture answers: a collection as it was, and a
+// member it holds. mine is false for a path of no grown log.
+func resourceOf(logs []*grown, p string) (res Resource, held, mine bool) {
+	g, member := logAt(logs, p)
 	if g == nil {
 		return Resource{}, false, false
 	}
@@ -402,13 +458,10 @@ func (b *logbook) resource(p string) (res Resource, held, mine bool) {
 	return Resource{}, false, true
 }
 
-// logged is the body a grown log answers at p with in place of the capture, and whether it holds one there; mine is
+// logged is the body a grown log answers at p as of snap with in place of the capture, and whether it holds one there; mine is
 // false where the capture answers.
-func (s *Sim) logged(p string) (body []byte, held, mine bool) {
-	if s.book == nil {
-		return nil, false, false
-	}
-	g, held, mine := s.book.resource(p)
+func (s *Sim) logged(p string, snap machine.Instant) (body []byte, held, mine bool) {
+	g, held, mine := s.grownAt(p, snap)
 	if !mine || held && g.Status == 0 {
 		return nil, false, false
 	}
@@ -433,11 +486,13 @@ type logEntry struct {
 	SensorType   string   `json:"SensorType,omitempty"`
 	SensorNumber *int     `json:"SensorNumber,omitempty"`
 	EntryCode    string   `json:"EntryCode,omitempty"`
+
+	OemSensorType string `json:"OemSensorType,omitempty"`
 }
 
 // entry is a as a client reads it, its date in the form of its service's own.
 func (g *grown) entry(a Appended) []byte {
-	m := g.Model.Entries[a.Entry]
+	m := g.modelOf(a)
 	e := logEntry{ODataID: g.entryPath(a.ID), ODataType: cmp.Or(g.Model.Type, platform.DefaultLogEntryType),
 		ID: strconv.Itoa(a.ID), Name: "Log Entry " + strconv.Itoa(a.ID), Created: g.date(a.At), EntryType: m.EntryType,
 		Severity: m.Severity, Message: m.Message, MessageID: m.MessageID, MessageArgs: m.MessageArgs}
@@ -445,6 +500,9 @@ func (g *grown) entry(a Appended) []byte {
 		n := v.SensorNumber
 		e.GeneratorID, e.SensorType, e.SensorNumber = v.Generator, v.SensorType, &n
 		e.EntryCode = map[string]string{"assert": "Assert", "deassert": "Deassert"}[v.Direction]
+	}
+	if a.Record != nil {
+		e.record(*a.Record)
 	}
 	b, _ := jsonv2.Marshal(e)
 	return b
@@ -511,6 +569,9 @@ func (b *logbook) kept() []LogKept {
 	out := make([]LogKept, len(b.logs))
 	for i, g := range b.logs {
 		out[i] = LogKept{Name: g.Name, Captured: g.kept, Next: g.next, Entries: slices.Clone(g.added)}
+		if g.sel != nil {
+			out[i].History = new(g.history)
+		}
 	}
 	return out
 }
@@ -528,7 +589,7 @@ func (b *logbook) check(ks []LogKept) error {
 		seen[k.Name] = true
 		last := 0
 		for _, e := range k.Entries {
-			if e.ID <= last || e.ID >= k.Next || e.At.IsZero() {
+			if e.ID <= last || e.ID >= k.Next || e.At.IsZero() || e.Record != nil && (e.Entry != "" || !e.Record.OfEvent()) {
 				return ErrDurable
 			}
 			last = e.ID
@@ -571,7 +632,7 @@ func (b *logbook) commit(ks []LogKept) {
 		g.kept = min(k.Captured, len(g.captured))
 		g.added = slices.DeleteFunc(slices.Clone(k.Entries), func(a Appended) bool {
 			_, ok := g.Model.Entries[a.Entry]
-			return !ok
+			return !ok && a.Record == nil
 		})
 		over := g.kept + len(g.added) - g.Model.Capacity
 		if drop := min(max(over, 0), g.kept); drop > 0 {
@@ -582,6 +643,15 @@ func (b *logbook) commit(ks []LogKept) {
 			g.added = g.added[over:]
 		}
 		g.next = max(k.Next, highestID(g.captured[len(g.captured)-g.kept:], g.added)+1)
+		if k.History != nil {
+			g.history = *k.History
+			continue
+		}
+		for _, a := range g.added {
+			if _, ok := g.record(a); ok {
+				g.history.Added = a.At
+			}
+		}
 	}
 	snap := b.m.View()
 	b.seq, b.unpowered, b.restoring, b.booting = snap.Seq(), unpowered(snap), false, false

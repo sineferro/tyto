@@ -158,6 +158,20 @@ the bound on one: a capture at that bound leaves as much for the rest. Past it, 
 capture refused. Importing a capture takes about 4.5 times its bytes of memory, and the check frees each capture
 before it reads the next, so its peak is one capture's, not the roost's.
 
+A node that serves IPMI over LAN reads one datagram at a time, of at most 1024 bytes (`ipmi.MaxDatagram` of `view/ipmi`),
+and drops a longer one. Those that come faster than it answers wait in the socket's buffer, and the kernel drops what does
+not fit. At most 256 wait for an `ipmi-latency` fault (`node.maxDelayed`), and one more is dropped.
+
+The protocol faults armed on a node are at most 64, over every surface (`fault.MaxFaults` of `view/fault`).
+
+Each surface has a log of its requests, whose oldest entries give way, and the status counts those that did:
+
+- Redfish: 4096 requests (`controller.maxLog`), and 4 MiB of their methods, paths, queries, kinds of authentication
+  and faults (`controller.maxLogBytes`). Counted as `requestsDropped`.
+- IPMI over LAN: 4096 requests (`controller.maxIPMILog`), which hold no data of theirs. Counted as `ipmiRequestsDropped`.
+
+A flood over one surface takes nothing from the log of the other.
+
 ## Platform trees
 
 `tyto roost check`, and a node started on a tree, read each platform tree under these bounds (`platform` package):
@@ -171,6 +185,21 @@ before it reads the next, so its peak is one capture's, not the roost's.
   (`platform.maxNodes`). Entries in one mapping or sequence: 32 Ki (`platform.maxWidth`), which holds a set to 32768
   stated rows, and a hardware file to 32768 signals; the sets a bundle selects bind at most 32768 together
   ([below](#binding-a-capture)).
+
+- The texts of a set's `ipmi` `identify`: 64 bytes each.
+- The sensor data records of a set's `ipmi` `sdr`: 1024 (`platform.MaxSDRs`), each at most 260 bytes with its header
+  (`platform.maxSDR`). Stated by fields, so many take about 1.5 MB and 100 thousand nodes of the set's file, well within its
+  bounds. The readings of 1024 signals that move at each second cost about 0.15 ms a second of the node's clock, as
+  much as the signals themselves do, so that an advance of 24 h takes about 26 s and not 13 s. A linearization whose
+  readings do not rise or fall throughout costs more, as each of its 256 readings is looked at.
+- The FRU inventory devices of a set's `ipmi` `fru`: 255, by their ids. One has at most 65535 bytes, and where
+  it is stated by its areas 2040 in each of them and 255 in each of its records, with no area starting past byte 2040. These
+  are the bounds of IPMI itself. Each read of a device whose texts are places reads each of their Redfish resources once: 22 texts
+  in a body of 100 KB cost about 1.6 ms a read.
+
+A family's pattern, as the `version` of its `ipmi`, is at most 1 KiB (`profile.maxPattern`). Its OEM commands are at most 128
+rows (`profile.maxOEMRows`), each of which may tell of 255 bytes of a request (`profile.maxOEMData`) and answer 247
+(`profile.maxOEMAnswer`), as many as fit every framing.
 
 Past any of these, the tree is refused and `tyto roost check` exits 4, naming the entry or file.
 
@@ -346,11 +375,16 @@ relaying. A trace reader refuses a trace past its limits.
 ## A stale surface
 
 A surface that goes stale keeps one copy, until it catches up or ends: the views the machine already holds of the
-controllers it answers for, which cost the state they hold and no more, and a sample of each metric report entry. A
-request keeps nothing of it. The samples are at most 16384, each of at most 4 KiB of text (`node.maxSamples`,
-`node.maxSampleText`); an entry past either shows the value its key held in the copy, with the stamp it was captured
-with. Setting a stale surface stale again keeps its copy, so it never holds two. The rows that status lists for it are at
-most 256 for each controller behind it (`belief.maxDiffers`), and `unlisted` counts the rest.
+controllers it answers for, which cost the state they hold and no more, a sample of each metric report entry, and what
+each controller shows of its own, which is no more than the controller itself may hold of it: its settings, the entries
+its logs appended, its Tasks, its subscriptions and the boot store it holds aside. A request keeps nothing of it. The
+samples are at most 16384, each of at most 4 KiB of text (`node.maxSamples`, `node.maxSampleText`); an entry past either
+shows the value its key held in the copy, with the stamp it was captured with. Setting a stale surface stale again keeps
+its copy, so it never holds two. The rows that status lists for it are at most 256 for each controller behind it
+(`belief.maxDiffers`), and `unlisted` counts the rest. One of IPMI keeps the users, of whom there are 16 at most, the
+channel's access, the firmware revision, the state of the chassis, the boot options, the readings of the sensors, the 16
+parameters of the LAN configuration that are not its family's, of at most 18 bytes each, and the entries that the event log
+appended.
 
 ## Snapshots and restores
 
@@ -364,10 +398,23 @@ A snapshot comes from the node, and a restore takes one back through the operato
 - Settings per computer: 4096, 1 MiB of names and values (`machine.maxSettings`, `machine.maxSettingBytes`).
 - Virtual media slots per computer: 16 (`machine.maxMedia`).
 - The event history: 262144 events and 16 MiB (`machine.maxHistEvents`, `machine.maxHistBytes`).
+- The sensors of IPMI past a threshold, of each controller: as many as a set may have records (`platform.MaxSDRs`).
 - The controllers' durable state beside the machine's snapshot: 16 MiB (`operator.MaxDurable`), checked entry by entry.
 - A controller's id: 8 KiB (`node.maxID`). The snapshot's format number: 32 bytes (`node.maxFormat`).
 
 A restore is whole or changes nothing.
+
+## Consoles
+
+- What a computer's host wrote to its serial console: the last 64 KiB (`machine.maxOutput`). The oldest bytes go first, and
+  a reader is told how many it missed.
+- What was typed to a host and not yet read: 4 KiB (`machine.maxTyped`). What would go past it is refused whole until the host
+  reads, and whoever types is told so.
+- Serial over LAN has at most 251 characters of the output under way to its one console, in a packet that goes again at most 7
+  times. One that the console acknowledges in part goes again whole, at once and with all its retries anew, so a console that
+  never takes the whole has the same packet again for as long as it answers so. The rest waits in the 64 KiB above, which a slow
+  console does not hold up. What the bound took before it was sent, and what no retry got through, is counted as
+  `solCharactersLost`. It takes no goroutine and no timer of its own.
 
 ## The operator API
 
@@ -417,7 +464,8 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
 
 - A log's entries: its model's `capacity`, at most 4096 (`platform.MaxLogCapacity`); logs per controller: 8
   (`platform.MaxLogs`). Past its capacity a log that wraps drops its oldest, and one that stops appends nothing. A
-  restore reads no more entries than the controller's logs hold together.
+  restore reads no more entries than the controller's logs hold together. A record that a client of IPMI adds is one entry
+  of them, and holds 16 bytes.
 - Subscriptions: the set's `subscriptions`, at most 64. Past it, the family's limit refusal.
 - A subscription's body: 4 KiB (`controller.maxSubscribe`), its destination 1 KiB (`controller.maxDestination`) and its
   context 256 bytes (`controller.maxContext`). Past any, the family's refusal, which never quotes the body.

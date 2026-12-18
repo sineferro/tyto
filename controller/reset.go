@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
 )
 
 // Lockdown sets or clears the controller's lockdown. It must not be called from within a request.
@@ -34,38 +36,38 @@ func (s *Sim) StopReports(stop bool) error {
 // Reset is the controller's own reset. It must not be called from within a request, which resets by reboot.
 func (s *Sim) Reset() {
 	defer s.operate()()
-	s.reboot(false, ByControllerReset)
+	s.reboot(false, true, ByControllerReset)
 }
 
 // Recover is the restart of a controller that recovered from its load by itself: a reset in all but the act it is by.
 // It must not be called from within a request.
 func (s *Sim) Recover() {
 	defer s.operate()()
-	s.reboot(false, ByRecovery)
+	s.reboot(false, false, ByRecovery)
 }
 
-// FactoryDefault is a reset that also clears the lockdown and empties the configuration store. The unmodelled
-// writes stay listed: they describe the run, not the controller. It must not be called from within a request,
-// which resets by reboot.
+// FactoryDefault is a reset that also clears the lockdown, empties the configuration store and takes a boot override away.
+// The unmodelled writes stay listed: they describe the run, not the controller. It must not be called from within a
+// request, which resets by reboot.
 func (s *Sim) FactoryDefault() {
 	defer s.operate()()
-	s.reboot(true, ByControllerReset)
+	s.reboot(true, false, ByControllerReset)
 }
 
 // Hold takes the controller down, answering nothing, once each write under way has ended; a write still waiting its
-// turn is not taken. It stays down until the returned func is called, which boots it where reboot is set. That
-// makes a change to the machine around the controller one step to its clients. It must not be called from within a
-// request.
-func (s *Sim) Hold() func(reboot bool) {
+// turn is not taken. It stays down until the returned func is called, which boots it where by names the act that the
+// reboot is by. That makes a change to the machine around the controller one step to its clients. It must not be called
+// from within a request.
+func (s *Sim) Hold() func(by string) {
 	s.wmu.Lock()
 	s.holding = true
 	s.wmu.Unlock()
 	give := s.operate()
 	s.book.hold()
-	return func(reboot bool) {
+	return func(by string) {
 		defer give()
-		if reboot {
-			s.reboot(false, ByAC)
+		if by != "" {
+			s.reboot(false, false, by)
 		}
 		s.wmu.Lock()
 		s.holding = false
@@ -74,9 +76,14 @@ func (s *Sim) Hold() func(reboot bool) {
 	}
 }
 
+// Pause holds off every write, and whatever else the controller has the machine do, until the returned func is called: what is
+// read of both meanwhile is of one state. The controller goes on answering reads. It must not be called from within a request.
+func (s *Sim) Pause() func() { return s.operate() }
+
 // Continue has the controller go on where from left off, as the one that replaces it at another level of its node: it
-// takes from's request log, and the count of entries the log gave way, in place of its own, and boots for what is left
-// of from's boot. from must answer no more requests. It must not be called from within a request.
+// takes from's request logs, and the count of entries each gave way, in place of its own, and the IPMI keys of the
+// users of IPMI that both hold, and boots for what is left of from's boot. from must answer no more requests. It must not be
+// called from within a request.
 func (s *Sim) Continue(from *Sim) {
 	if s.t != nil && from.t != nil {
 		from.t.mu.Lock()
@@ -85,14 +92,20 @@ func (s *Sim) Continue(from *Sim) {
 			c := *e
 			log[i] = &c
 		}
-		size, dropped := from.t.logBytes, from.t.dropped
+		size, dropped, arrivals := from.t.logBytes, from.t.dropped, from.t.arrivals
 		from.t.mu.Unlock()
 		s.t.mu.Lock()
-		s.t.log, s.t.logBytes, s.t.dropped = log, size, dropped
+		s.t.log, s.t.logBytes, s.t.dropped, s.t.arrivals = log, size, dropped, arrivals
 		s.t.mu.Unlock()
+		s.users.takeKeys(from.users)
 	}
+	rows, gone := from.ipmiLog.held()
+	s.ipmiLog.mu.Lock()
+	s.ipmiLog.rows, s.ipmiLog.dropped = rows, gone
+	s.ipmiLog.mu.Unlock()
 	s.carryUpdates(from)
 	s.book.carried(from.book)
+	s.sensors.takeOn(from.sensors)
 	from.wmu.Lock()
 	until := from.downUntil
 	from.wmu.Unlock()
@@ -107,14 +120,16 @@ func (s *Sim) Continue(from *Sim) {
 	s.downUntil = until
 }
 
-// reboot drops the sessions and boots the controller, by the act by; from its factory defaults where factory is set.
-func (s *Sim) reboot(factory bool, by string) {
+// reboot boots the controller, by the act by; from its factory defaults where factory is set. Its sessions end, but for
+// those of a platform that keeps them across a reset, where the reset is clean: one its service exits by itself for.
+func (s *Sim) reboot(factory, clean bool, by string) {
 	s.lose()
 	if s.t != nil {
-		s.t.mu.Lock()
-		s.t.live = nil
-		s.t.byKey = map[[32]byte]*session{}
-		s.t.mu.Unlock()
+		if !clean || s.w == nil || !s.w.ResetKeepsSessions {
+			s.t.mu.Lock()
+			s.t.clear()
+			s.t.mu.Unlock()
+		}
 		if factory {
 			s.factoryAccounts()
 		}
@@ -124,9 +139,29 @@ func (s *Sim) reboot(factory bool, by string) {
 	if s.rep != nil {
 		s.rep.pause(until)
 	}
+	if factory && s.ntpOn(nil, s.m.View()) { // before the boot's own entries are dated
+		s.synchronise()
+	}
 	s.book.rebooted(until)
+	if factory {
+		s.disarm()
+	} else {
+		s.invalidate(s.counting())
+	}
+	s.sensors.restart(until)
+	resets := s.chassis.resets(s.m.View())
 	s.wmu.Lock()
 	s.downUntil = until
+	s.lan.ended++
+	s.chassis.forget()
+	s.options.held = ipmi.BootOptions{}
+	for i := range s.options.more {
+		s.options.more[i].Verbosity = 0
+	}
+	s.params.setting = false
+	if by == ByAC {
+		s.chassis.lostAC = resets
+	}
 	s.wmu.Unlock()
 	// A controller whose own image is dark does not boot, so its reset realises nothing.
 	if s.id != "" && !s.bricked(s.m.View()) {
@@ -139,7 +174,7 @@ func (s *Sim) reboot(factory bool, by string) {
 	}
 	s.wmu.Lock()
 	if factory {
-		s.store, s.locked = nil, false
+		s.store, s.locked, s.options.aside, s.params.levels = nil, false, nil, nil
 		s.present(nil)
 	}
 	s.wmu.Unlock()
@@ -201,9 +236,10 @@ func (s *Sim) reset(r *Request, sys string, snap machine.Instant) Answer {
 // managerResets are the manager reset types that restart a controller.
 var managerResets = []string{"GracefulRestart", "ForceRestart"}
 
-// managerReset is the controller's reset of itself by its manager's action: answered, then the controller is down
-// for its boot, answering nothing, its sessions gone. A type the manager does not advertise is refused as not in its
-// list, and an advertised type that is no restart as unsupported and listed.
+// managerReset is the controller's reset of itself by its manager's action: answered, then the controller is down for
+// its boot, answering nothing, its sessions gone unless the platform keeps them and the restart is not forced. A type
+// the manager does not advertise is refused as not in its list, and an advertised type that is no restart as
+// unsupported and listed.
 func (s *Sim) managerReset(r *Request, now time.Time) Answer {
 	f := s.w.Forms
 	rt, refused := s.resetType(r, s.w.Manager, "Manager.Reset", managerResets, now)
@@ -215,8 +251,33 @@ func (s *Sim) managerReset(r *Request, now time.Time) Answer {
 		return s.reply(f.Unsupported.V, now, "", "Manager.Reset")
 	}
 	a := s.reply(f.Done.V, now, "")
-	s.reboot(false, ByManagerReset)
+	s.reboot(false, rt != "ForceRestart", ByManagerReset)
 	return a
+}
+
+// ActOf is what a reset act does to computer c.
+func ActOf(a platform.ResetAct, c string) machine.Act {
+	switch a {
+	case platform.ActOn:
+		return machine.Power{Computer: c, Op: machine.On}
+	case platform.ActOff:
+		return machine.Power{Computer: c, Op: machine.Off}
+	case platform.ActShutdown:
+		return machine.Power{Computer: c, Op: machine.Shutdown}
+	case platform.ActRestart:
+		return machine.Power{Computer: c, Op: machine.Restart}
+	case platform.ActNMI:
+		return machine.Power{Computer: c, Op: machine.NMI}
+	case platform.ActButton:
+		return machine.Power{Computer: c, Op: machine.Button}
+	case platform.ActHostReset:
+		return machine.Reset{Target: c, Class: machine.HostReset}
+	case platform.ActDCCycle:
+		return machine.Reset{Target: c, Class: machine.DCCycle}
+	case platform.ActACCycle:
+		return machine.Reset{Target: c, Class: machine.ACCycle}
+	}
+	return nil
 }
 
 // actOn has the machine carry out act, a write's, from the controller, and says whether it did. An AC cycle, which takes

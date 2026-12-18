@@ -12,3 +12,75 @@ defaults:
       legacy: {value: {reading: omitted, state: Absent, health: Critical}, from: manual}
   writes:
     precondition: {value: {status: 412, form: redfish, messageId: PreconditionFailed}, from: manual}
+  ipmi:
+    authentication:
+      value: {authTypes: [none, md5], login: [other-names, per-message-auth-off], legacySessions: false}
+      from: manual
+    cipherSuites: {value: [{id: 17}, {id: 3, limit: operator}, {id: 8, limit: user}], from: manual}
+    sessions:
+      cap: {value: 20, from: manual}
+      timeout: {value: 3m, from: manual}
+    statuses:
+      noSuite: {value: 0x04, from: manual}
+      noResources: {value: 0x0b, from: manual}
+      noSuchLevel: {value: 0x12, from: manual}
+      unknownUser: {value: 0x0e, from: manual}
+      disabled: {value: 0x02, from: manual}
+      nameLength: {value: 0x0d, from: manual}
+      levelRefused: {value: 0x09, from: manual}
+      integrity: {value: 0x10, from: manual}
+    codes:
+      unserved: {value: 0xd5, from: manual}
+      level: {value: 0xd6, from: manual}
+      length: {value: 0xc8, from: manual}
+      field: {value: 0xc9, from: manual}
+      busy: {value: 0xcf, from: manual}
+      state: {value: 0xcd, from: manual}
+      range: {value: 0xcc, from: manual}
+      absent: {value: 0xca, from: manual}
+      samePassword: {value: 0xce, from: manual}
+      noDevice: {value: 0xd3, from: manual}
+      full: {value: 0xd0, from: manual}
+    commandLevels:
+      value:
+        - {netFn: 0x06, command: 0x3d, level: operator}
+        - {netFn: 0x00, command: 0x01, level: callback}
+      from: manual
+    users: {value: split, from: manual}
+    roles:
+      Operator: {value: administrator, from: manual}
+      ReadOnly: {value: none, from: manual}
+      Auditor: {value: callback, from: manual}
+    hideUsers: {value: true, from: manual}
+    device:
+      value: {id: 0x21, revision: 3, support: [sensors, sdrs, sel, fru, chassis], manufacturer: 0x0a0b0c,
+        product: 0x0d0e, auxiliary: [1, 2, 3, 4]}
+      from: manual
+    invalidSensor: {value: {raw: 0x7f, unavailable: true}, from: manual}
+    solNotices: {value: true, from: manual}
+    fruRead: {value: 24, from: manual}
+    version: {value: 'v(?P<major>[0-9]+)-(?P<minor>[0-9]+)', from: manual}
+    warmReset: {value: controller-reset, from: manual}
+    lockout: {value: true, from: manual}
+    suiteLimits: {value: true, from: manual}
+    badPasswords: {value: true, from: manual}
+    bootFlagsExpire: {value: true, from: manual}
+    oem:
+      value:
+        - {netFn: 0x32, command: 0x10, level: user, length: 0, answer: [{value: "0a01"}]}
+        - netFn: 0x2e
+          group: 0x0a0b0c
+          command: 0x01
+          level: user
+          answer:
+            - {source: "c:card1", words: {present: 1, absent: 0}}
+            - {source: "q:card1.temp0", integer: 2}
+            - {source: "q:card1.serial", text: 16}
+            - {source: "/redfish/v1/Managers/1#/FirmwareVersion", version: device}
+        - {netFn: 0x2e, group: 0x0a0b0c, command: 0x02, level: operator, startsWith: "01", act: host-reset,
+          guard: {host: "on", code: 0x80}}
+        - {netFn: 0x32, command: 0x11, level: user, length: 1, startsWith: "00",
+          answer: [{source: "/redfish/v1/Managers/1#/ServiceIdentification", text: 16}]}
+        - {netFn: 0x32, command: 0x11, level: operator, startsWith: "01",
+          write: {at: "/redfish/v1/Managers/1#/ServiceIdentification", text: 16}}
+      from: manual

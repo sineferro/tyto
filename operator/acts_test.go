@@ -106,6 +106,8 @@ func TestMachineActs(t *testing.T) {
 			machine.Fault{Target: "host", Name: machine.FaultNoBoot}},
 		{"/admin/v1/machine/host-clear", `{"computer":"host","fault":"override-ignored-once"}`,
 			machine.Fault{Target: "host", Name: machine.FaultIgnoreOverride, Clear: true}},
+		{"/admin/v1/machine/console-write", `{"computer":"host","text":"login: \u001b[0m\r\n"}`,
+			machine.ConsoleWrite{Computer: "host", Text: "login: \x1b[0m\r\n"}},
 	}
 	t.Run("each physical act is the machine act its body names, answered 204 when applied", func(t *testing.T) {
 		for _, c := range cases {
@@ -156,6 +158,8 @@ func TestMachineActs(t *testing.T) {
 			{"/admin/v1/machine/host-fault", `{"computer":"host","fault":"absent"}`},
 			{"/admin/v1/machine/host-fault", `{"computer":"host"}`},
 			{"/admin/v1/machine/host-clear", `{"computer":"host","fault":"settings-unconsumed","state":"x"}`},
+			{"/admin/v1/machine/console-write", `{"computer":"host"}`},
+			{"/admin/v1/machine/console-write", `{"computer":"host","text":""}`},
 			{"/admin/v1/machine/reseat", `{"component":"` + strings.Repeat("g", 5<<10) + `"}`},
 		} {
 			a := &acting{outcome: machine.Applied}
@@ -172,6 +176,34 @@ func TestMachineActs(t *testing.T) {
 		a := &acting{outcome: machine.Applied}
 		if w := send(handler(secret, a.backend()), "GET", "/admin/v1/machine/button", ""); w.Code != 405 {
 			t.Errorf("GET of an act = %d, want 405", w.Code)
+		}
+	})
+}
+
+func TestConsoleAct(t *testing.T) {
+	t.Parallel()
+	read := func(typed string, err error) (asked []string, code int, body string) {
+		h := handler(secret, operator.Backend{Console: func(computer string) ([]byte, error) {
+			asked = append(asked, computer)
+			return []byte(typed), err
+		}})
+		w := send(h, "POST", "/admin/v1/machine/console", `{"computer":"host"}`)
+		return asked, w.Code, strings.TrimSpace(w.Body.String())
+	}
+	t.Run("it answers what was typed to the computer, and the bytes themselves where they are no text", func(t *testing.T) {
+		for typed, want := range map[string]string{
+			"":                 `{"text":""}`,
+			"root\r\x03\u00e9": `{"text":"root\r\u0003` + "\u00e9" + `"}`,
+			"a\xffb":           `{"text":"a` + "\ufffd" + `b","base64":"Yf9i"}`,
+		} {
+			if asked, code, body := read(typed, nil); code != 200 || body != want || !reflect.DeepEqual(asked, []string{"host"}) {
+				t.Errorf("typed %q to %v answers %d %s, want 200 %s", typed, asked, code, body, want)
+			}
+		}
+	})
+	t.Run("a refusal of the node is a bare 400", func(t *testing.T) {
+		if _, code, body := read("secret", errRefused); code != 400 || body != "" {
+			t.Errorf("a refused read = %d %q, want a bare 400", code, body)
 		}
 	})
 }

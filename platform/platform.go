@@ -73,7 +73,17 @@ type Platform struct {
 	Sets map[string]*Set
 	// covered holds when the exposing controllers' captures were taken in the selected combination.
 	covered bool
+	// ipmi are the sets that serve IPMI, by controller and then by bundle.
+	ipmi map[string]map[string]*Set
 }
+
+// ServesIPMI says whether controller serves IPMI over LAN at the selected bundle, or at any other where the tree was
+// loaded whole.
+func (p *Platform) ServesIPMI(controller string) bool { return len(p.ipmi[controller]) > 0 }
+
+// IPMISets are the sets of controller that serve IPMI over LAN, by the name of the bundle that selects each: of every bundle
+// where the tree was loaded whole, and else of the selected one.
+func (p *Platform) IPMISets(controller string) map[string]*Set { return maps.Clone(p.ipmi[controller]) }
 
 // Set is one selected controller set.
 type Set struct {

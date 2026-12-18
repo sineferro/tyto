@@ -102,7 +102,67 @@ var vocabulary = []string{
 	"is not a valid family: an invalid form for the reports, or a status word that is not one",
 	"is not a valid family: an error head of over 64 headers, or with one the node frames or that names one resource",
 	"is not a valid family: a seeded tag that is kept, or of no hex digits or over 64",
+	"is not a valid family: IPMI 1.5 sessions, which tyto does not serve",
+	"is not a valid family: device SDRs, which tyto does not serve",
+	"is not a valid family: a completion code beside a reading, which it stands in place of",
+	"is not a valid family: an item given twice", "is not a valid family: an empty list",
+	"is not a valid family: a null within a value",
+	"is not a valid family: a cipher suite that tyto does not serve",
+	"is not a valid family: a cipher suite without its id",
+	"is not a valid family: a level no session has",
+	"is not a valid family: a session cap outside 1 to 63",
+	"is not a valid family: a command without its netFn, its command or its level",
+	"is not a valid family: a network function that no request has",
+	"is not a valid family: a boot option that tyto does not serve",
+	"is not a valid family: a level for a command asked before there is a session",
+	"is not a valid family: a role whose name is not printable text of 1 to 64 bytes",
+	"is not a valid family: a null where IPMI needs a value",
+	"is not a valid family: a command that its netFn and its number do not name whole",
+	"is not a valid family: a refusal of code zero, which says that all is well",
+	"is not a valid family: a device revision over 15",
+	"is not a valid family: a manufacturer of over 20 bits",
+	"is not a valid family: auxiliary bytes that are not four",
+	"is not a valid family: a read outside 1 to 246 bytes",
+	"is not a valid family: a pattern tyto cannot read, or over 1 KiB",
+	"is not a valid family: a pattern whose named groups are not major and minor, each once",
+	"is not a valid family: a network function that is neither a vendor's nor of a group",
+	"is not a valid family: no code of a defining body, which is one byte",
+	"is not a valid family: the body of the commands that give credentials for Redfish, which are never served over LAN",
+	"is not a valid family: no manufacturer number, which is three bytes",
+	"is not a valid family: a group that the network function has no place for",
+	"is not a valid family: no bytes in hexadecimal",
+	"is not a valid family: over 255 bytes",
+	"is not a valid family: a number that is neither decimal digits nor 0x and hexadecimal digits",
+	"is not a valid family: no words",
+	"is not a valid family: a pattern of versions there is not: there is device",
+	"is not a valid family: a place of the boot settings, which are no command's",
+	"is not a valid family: a length under that of the row's startsWith",
+	"is not a valid family: not one of a value and a source",
+	"is not a valid family: a form for a value, which is bytes already",
+	"is not a valid family: not one form of text, integer, version and words",
+	"is not a valid family: an integer that is not of 1, 2 or 4 bytes",
+	"is not a valid family: a text outside 1 to 247 bytes",
+	"is not a valid family: an order of bytes for what has none",
+	"is not a valid family: an answer of over 247 bytes",
+	"is not a valid family: an act and a write",
+	"is not a valid family: a guard of no act",
+	"is not a valid family: neither on nor off",
+	"is not a valid family: a source in the answer to an act or a write",
+	"is not a valid family: no place, which is a path and the pointer of a member",
+	"is not a valid family: a version, which its two bytes do not give back",
+	"is not a valid family: two words of one byte, which a write cannot tell apart",
+	"is not a valid family: a length beside a write, which has that of the row's startsWith and the value",
+	"is not a valid family: over 255 bytes with the row's startsWith",
+	"is not a valid family: a row that no request gets to, as one before it takes them all",
+	"is not a valid family: over 128 rows",
+	"is not a valid family: a level for a command of oem, whose rows have their own",
 }
+
+// ipmiPlace is the place a refusal names, of IPMI's keys alone: those of the format and indexes, and no key a file chose.
+var ipmiPlace = regexp.MustCompile(`^(is not a valid family: )/(?:defaults|images/[0-9]+/profile)/ipmi` +
+	`(?:/(?:authentication|cipherSuites|sessions|statuses|codes|commandLevels|roles|hideUsers|users|lockout|` +
+	`suiteLimits|badPasswords|device|version|warmReset|bootFlagsExpire|unservedBootOptions|invalidSensor|fruRead|oem)` +
+	`(?:/[a-zA-Z]+|/[0-9]+)*)?: `)
 
 // refusedAs fails unless err is fam.yaml refused in exactly the words said, which must be of the vocabulary.
 func refusedAs(t *testing.T, err error, said string) {
@@ -120,6 +180,7 @@ func refusedAs(t *testing.T, err error, said string) {
 }
 
 func contains(words []string, w string) bool {
+	w = ipmiPlace.ReplaceAllString(w, "$1")
 	for _, v := range words {
 		if v == w {
 			return true
@@ -128,7 +189,7 @@ func contains(words []string, w string) bool {
 	return false
 }
 
-func loads(t *testing.T, body string) profile.Table {
+func loads(t testing.TB, body string) profile.Table {
 	t.Helper()
 	table, err := famOf(body)
 	if err != nil {
@@ -583,6 +644,25 @@ func TestFamilyBounds(t *testing.T) {
 	})
 }
 
+// A family that says nothing of deleting one's own account refuses it, and one that says so allows it, at a level as at
+// the defaults.
+func TestDeleteOwnAccount(t *testing.T) {
+	const lvl = "images: [{line: g, channel: c, version: l, profile: {sessions: {deleteOwnAccount: " +
+		"{value: true, from: manual}}}}]\n"
+	key := profile.Key{Family: "fam", Line: "g", Channel: "c", Version: "l"}
+	none := loads(t, keyedFam)
+	if p, _ := none.Select(key); p.Sessions.DeleteOwnAccount.V {
+		t.Error("a family that is silent allows an account to delete itself")
+	}
+	set := loads(t, keyedFam+"defaults: {sessions: {deleteOwnAccount: {value: true, from: manual}}}\n")
+	if p, _ := set.Select(key); !p.Sessions.DeleteOwnAccount.V || p.Sessions.DeleteOwnAccount.From != profile.Manual {
+		t.Errorf("the defaults' deleteOwnAccount reads %+v, want true from manual", p.Sessions.DeleteOwnAccount)
+	}
+	if p, ok := loads(t, keyedFam+lvl).Select(key); !ok || !p.Sessions.DeleteOwnAccount.V {
+		t.Errorf("a level's deleteOwnAccount reads %+v (%v), want true", p.Sessions.DeleteOwnAccount, ok)
+	}
+}
+
 // valid is the vocabulary's words for a value refused.
 func valid(says string) string { return "is not a valid family: " + says }
 
@@ -630,6 +710,7 @@ func TestFamilyValues(t *testing.T) {
 		{"an answer of status 199", "sessions: {forbidden: {value: {status: 199}, from: manual}}", status},
 		{"an answer of status 599", "sessions: {full: {value: {status: 599}, from: manual}}", ""},
 		{"an answer of status 600", "sessions: {full: {value: {status: 600}, from: manual}}", status},
+		{"a switch of deleting one's own account", "sessions: {deleteOwnAccount: {value: true, from: manual}}", ""},
 		{"no session not-found answer", "sessions: {notFound: null}", ""},
 		{"a session not-found answer of a body and no status", "sessions: {notFound: {value: {body: x}, from: manual}}", status},
 		{"no login refusal", "sessions: {loginRefused: null}", status},
@@ -771,6 +852,8 @@ func FuzzFamily(f *testing.F) {
 		head + "defaults: {sessions: {token: {value: {alphabet: ab, length: 2}, from: manual}}}\n",
 		head + "defaults: {relays: {rly: {skew: {value: 25h, from: manual}}}}\n",
 		head + "defaults: {listener: {conns: {value: -1, from: manual}}}\n",
+		head + "defaults: {sessions: {deleteOwnAccount: {value: true, from: manual}}}\n",
+		head + "defaults: {sessions: {deleteOwnAccount: {value: ~, from: manual}}}\n",
 		head + "defaults: {listener: {conns: {value: 1, from: manual}}}\n",
 		head + "defaults: {queries: {all: {value: {status: 600}, from: manual}}}\n",
 		head + "defaults: {sessions: {cap: null, logout: null, session: null, forbidden: null}}\n",

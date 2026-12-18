@@ -203,6 +203,15 @@ func TestAccountsDurable(t *testing.T) {
 			t.Errorf("after a factory default the save holds the created %+v", got)
 		}
 	})
+	t.Run("a factory default forgets a configured account's failures", func(t *testing.T) {
+		long := policyA.with("AccountLockoutDuration", 86400, "AccountLockoutCounterResetAfter", 86400) // past the boot
+		w := acctRig(t, families[0], acctTree(acctMap, acctRoles, long))
+		w.failTimes(viewer.UserName, 2)
+		w.sim.FactoryDefault()
+		w.after(bootPause)
+		w.failTimes(viewer.UserName, 2)
+		w.wantLogsIn("one short of the threshold again", viewer.UserName, viewer.Password)
+	})
 	t.Run("a disabled account is saved and restored disabled", func(t *testing.T) {
 		w := acctRig(t, families[0], acctTree(acctMap, acctRoles, policyA))
 		got := w.write("POST", acctsPath, `{"UserName":"idle-j","Password":"pw-j-97531","RoleId":"Operator","Enabled":false}`)

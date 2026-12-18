@@ -260,13 +260,13 @@ func TestDerivation(t *testing.T) {
 func TestTokenCap(t *testing.T) {
 	clk := clock.NewDriven(time.Unix(0, 0))
 	s, err := New(oneResource{}, testErrs, null.New(clk), clk, WithSessions(Sessions{
-		Seed: []byte("seed"), Profile: logRules}))
+		Seed: []byte("seed"), Profile: logRules, Accounts: []Account{{UserName: "u", RoleID: "Administrator"}}}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []int{maxCredential, maxCredential + 1} {
 		tok := strings.Repeat("t", n)
-		planted := &session{id: "planted", user: "u", role: "Administrator", key: sha256.Sum256([]byte(tok)),
+		planted := &session{id: "planted", user: "u", key: sha256.Sum256([]byte(tok)),
 			last: time.Unix(0, 0)}
 		s.t.mu.Lock()
 		s.t.live = append(s.t.live, planted)
@@ -278,6 +278,23 @@ func TestTokenCap(t *testing.T) {
 			t.Errorf("a planted session's token of %d bytes reads %d, want 200 only within %d", n, got.Status,
 				maxCredential)
 		}
+	}
+}
+
+// A session of a user that no account has is none.
+func TestSessionWithoutAccount(t *testing.T) {
+	clk := clock.NewDriven(time.Unix(0, 0))
+	s, err := New(oneResource{}, testErrs, null.New(clk), clk, WithSessions(Sessions{
+		Seed: []byte("seed"), Profile: logRules, Accounts: []Account{{UserName: "u", RoleID: "Administrator"}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.t.byKey[sha256.Sum256([]byte("tok"))] = &session{id: "planted", user: "gone", last: time.Unix(0, 0)}
+	s.t.live = append(s.t.live, s.t.byKey[sha256.Sum256([]byte("tok"))])
+	got := s.Do(context.Background(), &Request{Method: "GET", Path: "/redfish/v1/Systems",
+		Header: []wire.Header{{Name: "X-Auth-Token", Value: "tok"}}})
+	if got.Status != 401 {
+		t.Errorf("a read in it = %d, want 401", got.Status)
 	}
 }
 

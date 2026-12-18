@@ -1,9 +1,9 @@
 # Test a tool against a node
 
 This guide tests a management tool, one that reads or controls a BMC through the Redfish API, against a node `tyto
-serve` runs in place
-of the machine. It starts a node, points the tool at it, makes the node misbehave in ways tyto models, and reads what
-the node says about the run. The tool here is `curl`, a stand-in for yours, so every command can be tried as written.
+serve` runs in place of the machine. For a tool that talks IPMI, read [the IPMI guide](ipmi.md) beside it. It starts a
+node, points the tool at it, makes the node misbehave in ways tyto models, and reads what the node says about the run.
+The tool here is `curl`, a stand-in for yours, so every command can be tried as written.
 
 [serve.md](serve.md) says how to start and stop a node and [operator.md](operator.md) lists every operator act. This page
 puts them together in the order a test uses them.
@@ -112,12 +112,18 @@ fault. The kinds are:
 | `hang` | no answer until the tool gives up; with `bytes`, part of the answer is sent first |
 | `expire` | the session the request presents ends before the request is answered |
 | `stale-etag` | an ETag that no longer names its body |
+| `ipmi-latency` | over IPMI, the answer after `delay` |
+| `ipmi-drop` | over IPMI, no answer, though the command was carried out |
+| `ipmi-code` | over IPMI, the completion code `code` in place of an answer |
+| `ipmi-truncate` | over IPMI, an answer cut after `bytes` of data |
+| `ipmi-expire` | over IPMI, no answer to a request in a session, as the session has ended |
 
-A fault matches by `method` and `path`, which is a pattern (`/redfish/v1/*`); with neither it matches every request. It
-applies with `probability` (1 by default) and at most `count` times, and `window` bounds it in time on the node's clock:
-`{"after": "1m", "for": "10m"}` starts a minute from when the fault was added and lasts ten. The members of each kind are
-in [operator-api.json](../reference/operator-api.json). List the faults in force with `GET protocol/faults`, which also
-says how often each applied, and remove them with `protocol/faults/clear`:
+A fault matches by `method` and `path`, which is a pattern (`/redfish/v1/*`), or, for a kind of IPMI, by `netFn` and
+`command`; with neither it matches every request of its surface. [ipmi.md](ipmi.md#faults) says more of those of IPMI. A
+fault applies with `probability` (1 by default) and at most `count` times, and `window` bounds it in time on the node's
+clock: `{"after": "1m", "for": "10m"}` starts a minute from when the fault was added and lasts ten. The members of each
+kind are in [operator-api.json](../reference/operator-api.json). List the faults in force with `GET protocol/faults`,
+which also says how often each applied, and remove them with `protocol/faults/clear`:
 
 ```
 $ curl -s -H "$AUTH" -d '{"all": true}' -w '%{http_code}\n' $O/protocol/faults/clear
@@ -166,12 +172,21 @@ the state ends of itself after a `for`:
 $ curl -s -H "$AUTH" -d '{"controller": "bmc", "surface": "redfish", "state": "crashed", "for": "1m"}' $O/surface/set
 ```
 
-A crashed service refuses connections until its `for` and then its `restart` are over; a stuck one takes
-the connection and answers nothing, so set a timeout on the tool. A stale one answers from a copy of what it held when
-it went stale. The set's own `triggers` do the same unasked: the test roost's `surface` machine hangs the service for a
-minute when a client makes more than forty requests in a second. `GET status` lists each surface's state and what
-began it. A scenario names `needs: [surface-life]`; `surface-crash.yaml` and `surface-load.yaml` of the test roost are
-worked examples. The capability's rules are in [capabilities.md](../reference/capabilities.md#surface-life).
+A crashed service refuses connections until its `for` and then its `restart` are over, and has ended every session, so
+the tool must log in again: a token from before answers 401. The state `restarting` is a clean restart, which keeps the
+sessions. A stuck one takes the connection and answers nothing, so set a timeout on the tool. A stale one answers from a
+copy of what it held when it went stale. The set's own `triggers` do the same unasked: the test roost's `surface`
+machine hangs the service for a minute when a client makes more than forty requests in a second. `GET status` lists each
+surface's state and what began it. Where the set gives `ipmi` a life too, `"surface": "ipmi"` does all this to IPMI over
+LAN, and neither touches the other; but a clean restart ends the sessions of IPMI too.
+[ipmi.md](ipmi.md#a-service-that-hangs-crashes-or-goes-stale) has what a client sees. A tool can recover a stuck Redfish
+service by a Cold Reset over IPMI, unless a load of the controller left both stuck. A scenario names
+`needs: [surface-life]`; `surface-crash.yaml` and `surface-load.yaml` of the test roost are worked examples. The capability's
+rules are in [capabilities.md](../reference/capabilities.md#surface-life).
+
+Boot flags that a tool sets over IPMI stay valid until a boot takes them. Some controllers clear them 60 seconds later. To
+see what a tool does there that is late with its reset, have the family say so and advance the clock past them before the
+tool resets the machine. See [where boot flags expire](ipmi.md#where-boot-flags-expire).
 
 A controller whose set has the `load` capability climbs a ladder as the tool presses it: slower answers, then refusals
 at 503, or 429 with `Retry-After`, then connections taken and left silent, then a last state that recovers by itself or

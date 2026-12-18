@@ -16,19 +16,20 @@ import (
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
-	surf "github.com/sineferro/tyto/view/life"
 )
 
 var (
 	errController = errors.New("node: no such controller")
 	errSnapshot   = errors.New("node: not a snapshot this node could have saved")
+	errComputer   = errors.New("node: no such computer")
 	errUnstated   = errors.New("node: a failed apply the controller's set does not state")
 )
 
 // maxUnmodelled is the most unmodelled writes a node lists, as each of its controllers does.
 const maxUnmodelled = 1024
 
-// act is a physical act on the node's machine, by the operator: never refused, an unsafe one having its consequence.
+// act is a physical act on the node's machine, by the operator: never refused, an unsafe one having its consequence. A
+// console write alone is the host's act, refused while the host does not run.
 // The controllers follow the machine's AC, and an AC cycle is a loss of it and its return in one instant. They are
 // held down across an act that can change it, so that no request lands on either side of the change in the machine
 // and the controllers.
@@ -52,32 +53,75 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 	c := machine.Command{From: machine.Source{Kind: machine.Operator}, Act: a}
 	cycle, ok := a.(machine.Reset)
 	cycles := ok && cycle.Class == machine.ACCycle
+	if rp, ok := a.(machine.Replace); ok {
+		return n.replace(c, rp.Component)
+	}
 	if _, feeds := a.(machine.Feed); !feeds && !cycles {
-		dark := n.model.dark(answerer.BMC)
-		r := n.model.m.Do(c)
-		if rp, ok := a.(machine.Replace); ok && r.Outcome == machine.Applied {
-			n.att.armed.ClearPart(rp.Component)
-		}
-		// The BMC whose own image lights again, its part replaced, boots afresh, and its surface with it.
-		if dark && !n.model.dark(answerer.BMC) {
-			n.endSurface()
-		}
-		return r
+		return n.model.m.Do(c)
 	}
 	off := n.acOff()
 	release := n.holdControllers()
 	crashPoint(n.index, "hold")
+	if n.model.cutsAC(a) {
+		n.current().LosePower()
+	}
 	r := n.model.m.Do(c)
 	crashPoint(n.index, "act")
 	// A cycle of a machine that had AC returns it in the same instant, so AC reads the same after but the controllers
 	// lost their power.
 	cycledOn := cycles && r.Outcome == machine.Applied && !off
-	release(n.acOff() != off || cycledOn)
+	by := ""
+	if n.acOff() != off || cycledOn {
+		by = controller.ByAC
+	}
+	release(by)
 	return r
+}
+
+// replace is the act c, which replaces part. A BMC whose own image lights again with it boots afresh, as whatever was open
+// with it is over, and is held down across the act so that it answers nothing before that boot.
+func (n *Node) replace(c machine.Command, part string) machine.Result {
+	release := func(string) {}
+	if n.model.dark(answerer.BMC) {
+		release = n.current().Hold()
+	}
+	r := n.model.m.Do(c)
+	if r.Outcome == machine.Applied {
+		n.att.armed.ClearPart(part)
+	}
+	crashPoint(n.index, "act")
+	by := ""
+	if !n.model.dark(answerer.BMC) {
+		by = controller.ByRecovery
+	}
+	release(by)
+	return r
+}
+
+// console takes what was typed to computer's console, as its host does. It waits for the operator's other acts, so that a
+// move to another level hands on no input already read.
+func (n *Node) console(computer string) ([]byte, error) {
+	n.opmu.Lock()
+	defer n.opmu.Unlock()
+	b, ok := n.model.m.Typed(computer)
+	if !ok {
+		return nil, errComputer
+	}
+	return b, nil
 }
 
 // acOff says whether the node's machine has lost AC, which takes the power of its controllers.
 func (n *Node) acOff() bool { return n.model.acOff() }
+
+// cutsAC says whether a, a Feed or an AC cycle, takes the machine's AC.
+func (mo *model) cutsAC(a machine.Act) bool {
+	if f, ok := a.(machine.Feed); ok {
+		return !f.On && mo.pl.Hardware.Power.Sources[f.Feed].External
+	}
+	r, _ := a.(machine.Reset)
+	_, known := mo.pl.Hardware.Computers[r.Target]
+	return known
+}
 
 func (mo *model) acOff() bool {
 	v, _ := mo.m.View().Value(machine.UnitPower)
@@ -85,17 +129,17 @@ func (mo *model) acOff() bool {
 }
 
 // holdControllers holds each controller of the life down, but a relayed one down after a panic, and gives what
-// releases them, booting them where reboot is set. A relayed controller that panics while held stays down, its reports
-// halted, until the operator resets it.
-func (n *Node) holdControllers() func(reboot bool) {
+// releases them, booting them where by names the act that the reboot is by. A relayed controller that panics while held
+// stays down, its reports halted, until the operator resets it.
+func (n *Node) holdControllers() func(by string) {
 	n.mu.Lock()
 	l := n.life
 	n.mu.Unlock()
 	return l.hold()
 }
 
-func (l *life) hold() func(reboot bool) {
-	var releases []func(bool)
+func (l *life) hold() func(by string) {
+	var releases []func(string)
 	for id, sim := range l.controllers() {
 		r, relayed := l.relays[answerer.ID(id)]
 		if relayed {
@@ -104,16 +148,16 @@ func (l *life) hold() func(reboot bool) {
 			}
 		}
 		release := sim.Hold()
-		releases = append(releases, func(reboot bool) {
-			release(reboot)
+		releases = append(releases, func(by string) {
+			release(by)
 			if relayed {
 				r.rehalt()
 			}
 		})
 	}
-	return func(reboot bool) {
+	return func(by string) {
 		for _, release := range releases {
-			release(reboot)
+			release(by)
 		}
 	}
 }
@@ -121,7 +165,19 @@ func (l *life) hold() func(reboot bool) {
 func (l *life) controllers() map[string]*controller.Sim {
 	out := map[string]*controller.Sim{string(answerer.BMC): l.ctl}
 	for id, r := range l.relays {
-		out[string(id)] = r.owner()
+		out[string(id)] = r.Owner()
+	}
+	return out
+}
+
+// Running is the places of the resources the node serves that show a controller's clock.
+func (n *Node) Running() []controller.Place {
+	n.mu.Lock()
+	l := n.life
+	n.mu.Unlock()
+	var out []controller.Place
+	for _, sim := range l.controllers() {
+		out = append(out, sim.Running()...)
 	}
 	return out
 }
@@ -268,11 +324,17 @@ func (n *Node) snapshot() (out []byte, err error) {
 	return out, nil
 }
 
-// save is the node's snapshot, taken with the operator's acts held off.
+// save is the node's snapshot, taken with the operator's acts held off. The machine and the controllers are saved in the BMC's
+// turn at writes, which no write and no countdown of its own can then land between. That turn never waits for the operator's
+// lock, so that it is safe to wait for here.
 func (n *Node) save() ([]byte, error) {
 	if err := snapshotFault(); err != nil {
 		return nil, err
 	}
+	n.mu.Lock()
+	l, dark := n.life, n.dark
+	n.mu.Unlock()
+	defer l.ctl.Pause()()
 	var m bytes.Buffer
 	desync := map[string]jsontext.Value{}
 	var held error
@@ -287,9 +349,7 @@ func (n *Node) save() ([]byte, error) {
 	}); err != nil || held != nil {
 		return nil, errors.Join(err, held)
 	}
-	n.mu.Lock()
-	l, dark := n.life, n.dark
-	n.mu.Unlock()
+	crashPoint(n.index, "machine saved")
 	s := snapshotForm{Format: 1, Machine: m.Bytes(), Controllers: map[string]jsontext.Value{}, Desync: desync}
 	states := map[string]controller.Durable{}
 	for id, sim := range l.controllers() {
@@ -425,7 +485,6 @@ func (n *Node) restore(b []byte) error {
 	open := l.door.close(func() { n.draining(true) })
 	n.draining(false)
 	defer open(false)
-	var s *surf.Surface
 	changed, err := func() (bool, error) {
 		n.opmu.Lock()
 		defer n.opmu.Unlock()
@@ -436,8 +495,11 @@ func (n *Node) restore(b []byte) error {
 		// Ended before the door opens, as a request let in reads the surface's copy, which until then is the state
 		// before; and with the operator's acts held off, so that a set of the surface made since the state was taken
 		// stands.
-		if s = n.surfaceNow(); s != nil {
+		for _, s := range l.surfaces() {
 			s.Reset()
+		}
+		if l.ipmi != nil {
+			l.ipmi.engine.End()
 		}
 		crashPoint(n.index, "restored")
 		return !maps.Equal(before, n.activesNow()), nil
@@ -447,7 +509,7 @@ func (n *Node) restore(b []byte) error {
 	}
 	open(false)
 	crashPoint(n.index, "reopened")
-	if s != nil {
+	for _, s := range l.surfaces() {
 		n.suit(s)
 	}
 	if changed {
@@ -545,7 +607,7 @@ func (mo *model) install(index int, l *life, b []byte, limits map[string]bounds,
 		cs[id].Commit(st.prepared[i])
 	}
 	if !off && mo.acOff() {
-		l.hold()(true)
+		l.hold()(controller.ByAC)
 	}
 	return st.dark, nil
 }

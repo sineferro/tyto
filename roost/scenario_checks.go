@@ -98,10 +98,16 @@ func uses(st *Step) []**Expect {
 	if st.Client != nil {
 		out = append(out, &st.Client.Expect)
 	}
+	if st.IPMI != nil {
+		out = append(out, &st.IPMI.Expect)
+	}
 	if w := st.Wait; w != nil {
 		out = append(out, &w.Expect)
 		if w.Request != nil {
 			out = append(out, &w.Request.Expect)
+		}
+		if w.IPMI != nil {
+			out = append(out, &w.IPMI.Expect)
 		}
 	}
 	return out

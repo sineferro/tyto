@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
@@ -47,13 +48,17 @@ type Request struct {
 	// Stale gives what a stale surface froze, or nil while it is not stale: a read answers on it in place of the machine.
 	// It is asked as the read takes its view, after any wait, and set for reads alone: a write is judged on the machine
 	// as it stands.
-	Stale  func() *Frozen
+	Stale func() *Frozen
+	// Lost is how many times the surface had lost the sessions it held as it handed the request over, as EndSessions
+	// counts them; 0 for a surface that never does.
+	Lost   int
 	frozen *Frozen // what Stale gave as the read last took its view
+	by     string  // the id of the account it was authenticated as
 }
 
 // Frozen is the views a surface froze as it went stale, at At: the exposing controller's own, and that of each relayed
 // controller that keeps a view of its own, by id. A relayed controller that keeps none answers on the truth beneath
-// the exposing controller's.
+// the exposing controller's. Each view is a Remembering one, where a read is to show what its controller held too.
 type Frozen struct {
 	At      time.Time
 	Own     machine.Instant
@@ -144,6 +149,8 @@ type Relayer interface {
 	NotReady() []byte
 	// Queries are how deep an expand inlines the relayed controller's resources.
 	Queries() profile.Queries
+	// Owner is the relayed controller, whose clock its resources show wherever they are inlined; nil where there is none.
+	Owner() *Sim
 }
 
 // Account is one account that may log in.
@@ -160,6 +167,39 @@ type Sessions struct {
 	Profile profile.Sessions
 	// UnauthorizedPath is the path the Unauthorized body names; an answer to another path names that path there.
 	UnauthorizedPath string
+	// IPMI says that the controller serves IPMI over LAN too, at this level of its node or at another that the node may be
+	// moved to, so that it holds each account's password as IPMI needs it, and gives each account an IPMI user id.
+	IPMI bool
+	// LAN is the place that says whether IPMI over LAN is enabled, which the capture must hold as a boolean; none where
+	// nothing turns it off.
+	LAN Place
+	// SplitUsers says that the users of IPMI are a table of their own, which starts as Accounts are. It counts only with IPMI.
+	SplitUsers bool
+	// Levels are the highest level over IPMI of an account of each role. A role not named has no access.
+	Levels map[string]ipmi.Privilege
+	// Channel is how the IPMI channel may be used until it is set.
+	Channel ipmi.ChannelAccess
+	// SOL is how serial over LAN is served until that is set, nil where it is not.
+	SOL *ipmi.SOLSettings
+	// Chassis is what IPMI's device and chassis commands are of, zero where the controller serves no IPMI at this level.
+	Chassis Chassis
+	// Sensors are the sensors of IPMI that have a reading, each of an id of its own.
+	Sensors []Sensor
+	// Devices are the FRU inventory devices of IPMI, each of an id of its own.
+	Devices []Device
+	// LANParameters are the parameters of IPMI's LAN configuration that a set may state, each of a number of its own.
+	LANParameters []LANParameter
+	// Suites are the ids of the cipher suites that IPMI offers, in their order.
+	Suites []uint8
+	// OEM are the OEM and group-extension commands of IPMI, whose fields read a version as Revision does.
+	OEM      []OEMCommand
+	Revision profile.Revision
+	// Locks has a login over IPMI count for the lockout of its account: a failed one toward it, and a right one clears the count.
+	Locks bool
+	// BadPasswords has the LAN configuration tell the policy of that lockout.
+	BadPasswords bool
+	// SEL is the system event log of IPMI, zero for none.
+	SEL SEL
 }
 
 // LogEntry is one request as the controller took it, in arrival order. It never holds a credential.
@@ -185,6 +225,7 @@ type Sim struct {
 	lives     atomic.Uint64 // the reboots since, each a life of its own tags
 	checks    checks
 	t         *table      // nil for a controller that answers any client, as one reached only through a relay does
+	users     *table      // the users of IPMI: t, or a table of their own, which has no session and no request
 	sessions  string      // the session collection the capture names
 	up        uploadURIs  // the update service's upload targets
 	upd       *updating   // what it holds of its updates; nil where it takes none
@@ -195,6 +236,17 @@ type Sim struct {
 	roles     string      // the role collection
 	pins      Pins
 	pinWrites bool // a PATCH is pinned, not refused
+	ipmiLog   ipmiLog
+	channel   *channel // nil where Sessions.IPMI is not set
+	serial    *serial  // nil where Sessions.SOL is
+	sensors   *sensors // nil for none
+	devices   []Device
+	oem       []OEMCommand
+	revision  profile.Revision // of a field of oem
+	clock     *wallClock
+	shows     shownClock   // where a client sets the clock, none for none
+	running   []shownClock // each place that shows it, that of shows too
+	ntpAt     Place
 	writer    turn // held by the one write under way
 
 	w         *Writes
@@ -203,15 +255,19 @@ type Sim struct {
 	wmu       sync.Mutex // guards the fields below
 	locked    bool
 	downUntil time.Time // the end of the boot that follows a reset, until when the controller answers nothing
-	holding   bool      // down with no end, until Hold's release
-	cycling   bool      // down for an AC cycle it handed on, until the cycle is over
-	cycle     string    // the computer of the AC cycle a request hands on once it gives its turn
+	lan       lanSwitch
+	chassis   chassis
+	options   bootOptions
+	params    lanParameters
+	holding   bool   // down with no end, until Hold's release
+	cycling   bool   // down for an AC cycle it handed on, until the cycle is over
+	cycle     string // the computer of the AC cycle a request hands on once it gives its turn
 	acCycle   func(computer string)
 	boot      time.Duration
 	id        string          // the controller's platform id on the machine; "" for one that does not boot on it
 	own       []string        // the parts that hold the controller's own image, which it answers nothing while one is dark
 	rebooted  func(by string) // is called as each reboot ends, whether or not the machine took a reset of it
-	clk       clock.Clock     // the node clock its sessions, boot and dates run on
+	clk       clock.Clock     // the node's clock, which all that it measures runs on, and its own clock refers to
 	store     []Kept
 	served    *Served // the certificate and key its service presents in place of the node's own; nil for none
 	unmod     []Unmodelled
@@ -255,7 +311,7 @@ func WithImage(parts ...string) Option {
 
 // The acts a reboot is by, as WithRebooted names them: a manager reset by a client, a reset or factory default by the
 // operator, one with AC, each by the word a load ladder clears by, and a restart of the controller that recovered from
-// its load by itself.
+// its load by itself or had the part that holds its image replaced.
 const (
 	ByManagerReset    = platform.ClearManager
 	ByControllerReset = platform.ClearController
@@ -300,9 +356,9 @@ func WithTagSeed(seed []byte) Option { return func(s *settings) { s.tagSeed = sl
 // WithSessions has the controller authenticate its clients and keep their sessions and a log of their requests.
 func WithSessions(ss Sessions) Option { return func(s *settings) { s.sessions = &ss } }
 
-// New returns a controller answering from src, in the error forms errs, whose sessions, boot and dates run on clk,
-// the node's clock, which m shares. It refuses no clock, sessions whose cap or timeout is not positive, and writes with
-// a form it cannot answer.
+// New returns a controller answering from src, in the error forms errs, whose sessions and boot run on clk, the
+// node's clock, which m shares, as does the controller's own clock until it is set. It refuses no clock, sessions whose cap or
+// timeout is not positive, and writes with a form it cannot answer.
 func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, opts ...Option) (*Sim, error) {
 	if clk == nil {
 		return nil, errClock
@@ -322,7 +378,10 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	s := &Sim{src: src, captured: captured, errs: errs, m: m, route: set.route, reads: set.reads, binding: set.binding,
 		tagSeed: set.tagSeed, pins: set.pins, pinWrites: set.pinWrites, w: set.writes, rep: set.reports,
 		priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted, clk: clk,
-		acCycle: set.acCycle}
+		clock: &wallClock{}, acCycle: set.acCycle}
+	if s.rep != nil {
+		s.rep.goBy(s.clock)
+	}
 	if set.binding != nil {
 		s.apart = newApart(m, set.binding.Apart)
 	}
@@ -338,13 +397,50 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 			return nil, err
 		}
 		t.kept = s.storeNow
-		s.t = t
+		s.t, s.users = t, t.usersOf(*set.sessions)
+		if s.lan, err = lanOf(set.sessions.LAN, src); err != nil {
+			return nil, err
+		}
+		if s.users.ipmi {
+			var systems map[string]string
+			if s.w != nil {
+				systems = s.w.Systems
+			}
+			s.channel = newChannel(m, systems, set.sessions.Channel)
+			if sol := set.sessions.SOL; sol != nil {
+				s.serial = &serial{stated: *sol, now: *sol}
+			}
+		}
 	}
 	b, err := s.newLogbook(set.writes)
 	if err != nil {
 		return nil, err
 	}
 	s.book = b
+	if set.sessions != nil {
+		if s.chassis, err = s.newChassis(set.sessions.Chassis); err != nil {
+			return nil, err
+		}
+		if err := s.newBootOptions(); err != nil {
+			return nil, err
+		}
+		if s.sensors, err = newSensors(m, set.sessions.Sensors); err != nil {
+			return nil, err
+		}
+		s.devices = set.sessions.Devices
+		s.params.locks, s.params.tells = set.sessions.Locks, set.sessions.BadPasswords
+		s.params.suites = set.sessions.Suites
+		if err := s.newLANParameters(set.sessions.LANParameters); err != nil {
+			return nil, err
+		}
+		if err := s.newOEM(set.sessions.OEM, set.sessions.Revision); err != nil {
+			return nil, err
+		}
+		if err := s.newSEL(set.sessions.SEL); err != nil {
+			return nil, err
+		}
+	}
+	s.newRunning()
 	return s, nil
 }
 
@@ -412,6 +508,7 @@ func (s *Sim) authorised(ctx context.Context, r *Request, c credentials, snap ma
 	if ok {
 		return a
 	}
+	r.by = p.id
 	if a, refused := s.gate(r, snap); refused {
 		return a
 	}
@@ -469,7 +566,7 @@ func (s *Sim) shut(rl Relayer, snap machine.Instant) Answer {
 	if len(body) == 0 {
 		body = errorBody(s.errs, "GeneralError")
 	}
-	return Answer{Status: http.StatusServiceUnavailable, Header: Dated(typed(s.src.Head(), profile.Redfish), snap.Now()),
+	return Answer{Status: http.StatusServiceUnavailable, Header: s.dated(typed(s.src.Head(), profile.Redfish), snap.Now()),
 		Body: slices.Clone(body), Standin: rl != nil}
 }
 
@@ -487,7 +584,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 		case r.Method == http.MethodPost && s.fetches(r.Path) && (r.Stream != nil || r.Unread):
 			return s.simple(ctx, r, snap)
 		case r.Method == http.MethodGet:
-			if a, ok := s.taskAnswer(r, snap.Now()); ok {
+			if a, ok := s.taskAnswer(r, snap); ok {
 				return a
 			}
 		}
@@ -501,20 +598,21 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 			return a
 		}
 	}
-	if a, ok := s.eventRead(r, snap.Now()); ok {
+	if a, ok := s.eventRead(r, snap); ok {
 		return a
 	}
+	snap = s.timing(snap)
 	gone := s.unlisting(r.Path, snap) == profile.Dropped // not found while its reading cannot be read
 	res, ok := s.src.Captured(r.Path)
 	if res.Defect && r.Method == http.MethodGet {
 		res, ok = s.captured.Captured(r.Path)
 	}
 	grown := false // a grown log answers it in place of the capture
-	if s.book != nil && r.Method == http.MethodGet {
-		if g, held, mine := s.book.resource(r.Path); mine && (!held || g.Status != 0) {
+	if r.Method == http.MethodGet {
+		if g, held, mine := s.grownAt(r.Path, snap); mine && (!held || g.Status != 0) {
 			res, ok, grown = g, held, true
 			if c, captured := s.src.Captured(r.Path); captured && held {
-				res = s.tagged(r.Path, Resource{Status: g.Status, Header: c.Header, Body: c.Body}, c.Body, g.Body)
+				res = s.tagged(r.Path, Resource{Status: g.Status, Header: c.Header, Body: c.Body}, c.Body, g.Body, snap)
 			}
 		}
 	}
@@ -523,9 +621,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 	if grown {
 		kept, changed = true, true
 	} else if ok && !gone && r.Method == http.MethodGet && res.Status/100 == 2 {
-		captured := res.Body
-		res, pinned, kept = s.bound(r.Path, res, snap)
-		changed = !bytes.Equal(res.Body, captured)
+		res, pinned, kept, changed = s.bound(r.Path, res, snap)
 	}
 	var a Answer
 	switch {
@@ -541,7 +637,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 			a = s.notFound(r.Path)
 			break
 		}
-		c, pinned, _ := s.bound(r.Path, c, snap)
+		c, pinned, _, _ := s.bound(r.Path, c, snap)
 		a = answerOf(c)
 		a.Pinned = len(pinned) > 0
 	case !ok:
@@ -559,7 +655,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 	default:
 		a = s.refused(r.Method, res)
 	}
-	a.Header = Dated(firstDate(a.Header), snap.Now())
+	a.Header = Dated(firstDate(a.Header), s.Time(snap))
 	return a
 }
 
@@ -802,7 +898,7 @@ func (s *Sim) Failure(path string, status int) Answer {
 func (s *Sim) Unavailable(status int) Answer { return s.unavailable(status, s.m.View().Now()) }
 
 func (s *Sim) unavailable(status int, now time.Time) Answer {
-	return Answer{Status: status, Header: Dated(s.errorHead(), now), Body: errorBody(s.errs, "GeneralError")}
+	return Answer{Status: status, Header: s.dated(s.errorHead(), now), Body: errorBody(s.errs, "GeneralError")}
 }
 
 // Expire ends the session r's token names, as its idle timeout would, when a token alone is what r presents.
@@ -829,7 +925,7 @@ func (s *Sim) Sessions() int {
 	return len(s.t.live)
 }
 
-// Log is the request log, oldest first: the requests answered, in the order they arrived.
+// Log is the log of the requests over Redfish, oldest first: those answered, in the order they arrived.
 func (s *Sim) Log() []LogEntry {
 	if s.t == nil {
 		return nil

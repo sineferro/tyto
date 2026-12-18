@@ -14,13 +14,14 @@ import (
 )
 
 // words are a refusal's fixed words, which quote nothing of a file.
-var words = regexp.MustCompile(`^[a-z ,:]+$`)
+var words = regexp.MustCompile(`^([a-z0-9 ,:]|(/[a-zA-Z0-9-]+)+)+$`)
 
 // FuzzCapabilities holds the capability guard to its word: whatever a set's behaviours file names, the tree loads with
 // every list and value in bounds, or is refused as malformed or naming what the tree lacks, in words that quote none of
 // the file.
 func FuzzCapabilities(f *testing.F) {
-	for _, seed := range []string{"{}", "{reset: {acts: {On: on}}}", "{boot-override: {modes: [A]}}", "{boot-order: {}}",
+	for _, seed := range []string{"{}", "{reset: {acts: {On: on}}}", "{boot-override: {modes: [A]}}",
+		"{boot-override: {targetAfterOnce: keep}}", "{boot-override: {targetAfterOnce: other}}", "{boot-order: {}}",
 		"{mirrored-boot-order: {resource: '{system}/X', pointer: /O, modePointer: /M, modes: [A], deviceAfter: ':'}}",
 		"{staged-settings: {livePatch: refuse, copy: full, applyOn: immediate}}", "{staged-settings: {copy: half}}",
 		"{staged-settings: {applyFailure: {messages: [A.1.Failed], settings: emptied}}}",
@@ -39,8 +40,10 @@ func FuzzCapabilities(f *testing.F) {
 		"{surface-life: {redfish: {restart: 1s, triggers: [{when: {connections: 64}, state: restarting, for: 1s}]}}}",
 		"{surface-life: {redfish: {restart: 1s, triggers: [{when: {connections: 5, requests: 5, within: 1s}, state: stale}]}}}",
 		"{surface-life: {redfish: {restart: 1s, triggers: [{when: {connections: 5, requests: 0}, state: stuck}]}}}",
+		"{surface-life: {ipmi: {restart: 1s, triggers: [{when: {sessions: 5}, state: stale, for: 1s}]}}}",
 		"{surface-life: {redfish: {restart: 61m}}}", "{surface-life: {redfish: {restart: 1s, triggers: [{state: up}]}}}",
-		"{firmware-update: {}}", "{firmware-update: {maxImage: 9999999999}}",
+		"{reset-keeps-sessions: {}}", "{reset-keeps-sessions: {for: 1s}}", "{firmware-update: {}}",
+		"{firmware-update: {maxImage: 9999999999}}",
 		"{firmware-update: {phases: {verify: {for: 10s, messages: [A.1]}, apply: {for: 1m}}}}",
 		"{firmware-update: {phases: {verify: {for: 2h}}}}", "{firmware-update: {phases: {apply: {for: -1s}}}}",
 		"{firmware-update: {phases: {transfer: {messages: ['a b']}}}}", "{firmware-update: {phases: {}}}",
@@ -58,6 +61,11 @@ func FuzzCapabilities(f *testing.F) {
 		"{event-log: {logs: {s: {service: '{system}/L', capacity: 2, full: wrap, firmwareClears: true, entries: {e: {on: " +
 			"[{key: host.power, to: 'on'}, {event: controller-reset}], entryType: SEL, severity: OK, message: m, " +
 			"event: {generator: g, sensorType: t, sensorNumber: 1, eventType: 1, direction: assert, data: '00'}}}}}}}",
+		"{event-log: {logs: {s: {service: '{system}/L', capacity: 2, full: wrap, entries: {e: {entryType: SEL, severity: OK, " +
+			"message: m, event: {generator: g, sensorType: t, sensorNumber: 010, eventType: 0x1f, direction: assert, " +
+			"data: '00'}}}}}}}",
+		"{surface-life: {ipmi: {restart: 1s, triggers: [{when: {sessions: 0o10}, state: stale}]}}}",
+		"{surface-life: {ipmi: {restart: 1s, triggers: [{when: {sessions: 0x3f}, state: stale}]}}}",
 		"{event-log: {logs: {s: {service: /x, capacity: 0, full: stop, entries: {}}}}}",
 		"{event-service: {subscriptions: 2, streams: 1, timeout: 5s}}", "{event-service: {timeout: 6m}}",
 		"{machine-acts: {acts: [{path: '{system}/Actions/Oem/V.Reset', pointer: /ResetType, value: C, act: ac-cycle}]}}",

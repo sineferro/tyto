@@ -257,11 +257,13 @@ func (u *updating) hold(epoch int, stop context.CancelFunc) (release func()) {
 	}
 }
 
-// finishedTask makes Task id, which has ended, and holds it.
-func (u *updating) finishedTask(id int, exception bool, messages []string, start, end time.Time) task {
+// finishedTask makes a Task of an update that began at start on the node's clock and ends now, and holds it.
+func (s *Sim) finishedTask(exception bool, messages []string, start time.Time) task {
+	u := s.upd
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	t := task{id: id, percent: 100, exception: exception, messages: slices.Clone(messages), start: start, end: end}
+	t := task{id: s.w.Update.Ledger.task(s.id), percent: 100, exception: exception, messages: slices.Clone(messages),
+		start: s.clock.tell(start), end: s.clock.tell(s.clk.Now())}
 	u.add(t)
 	return t
 }
@@ -344,7 +346,7 @@ func (s *Sim) image(ctx context.Context, r *Request, snap machine.Instant) Answe
 	if !ok {
 		return s.untargeted(id, now)
 	}
-	return s.judgedInTurn(ctx, id, epoch, sum, named, now, action(r.Path))
+	return s.judgedInTurn(ctx, r, id, epoch, sum, named, now)
 }
 
 // slotName names one firmware of one component.
@@ -427,9 +429,10 @@ func (s *Sim) busy(id int, r *Request, now time.Time) Answer {
 }
 
 // judgedInTurn judges the image of digest sum in its turn at writes, once it has been read: an update that a reset or the
-// controller's being down overtook while it was is abandoned, and sets nothing.
-func (s *Sim) judgedInTurn(ctx context.Context, id, epoch int, sum [32]byte, named map[slotName]bool, now time.Time,
-	act string) Answer {
+// controller's being down overtook while it was is abandoned, and sets nothing. It is refused where
+// its account is gone by then, or has a role that may not make it.
+func (s *Sim) judgedInTurn(ctx context.Context, r *Request, id, epoch int, sum [32]byte, named map[slotName]bool,
+	now time.Time) Answer {
 	digest := hex.EncodeToString(sum[:])
 	if !s.writer.take(ctx, writeWaits) {
 		return s.endAbandoned(id)
@@ -439,7 +442,21 @@ func (s *Sim) judgedInTurn(ctx context.Context, id, epoch int, sum [32]byte, nam
 		s.end(id, s.clk.Now(), func(run *Run) { run.State, run.SHA256 = RunAbandoned, digest })
 		return Answer{Unanswered: true}
 	}
-	return s.judged(id, digest, sum, named, now, act)
+	if !s.mayStill(r) {
+		return s.endRefused(id, s.form(s.t.rules.Forbidden, r.Path, s.clk.Now()), PhaseTransfer, nil)
+	}
+	return s.judged(id, digest, sum, named, now, action(r.Path))
+}
+
+// mayStill says whether the account that r was authenticated as may make it with the role it has now.
+func (s *Sim) mayStill(r *Request) bool {
+	if s.t == nil {
+		return true
+	}
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	a := s.t.byID(r.by)
+	return a != nil && s.may(a.role, r)
 }
 
 // simple answers a SimpleUpdate: it reads the body, fetches the image it names, and then judges it as it would one
@@ -485,7 +502,7 @@ func (s *Sim) simple(ctx context.Context, r *Request, snap machine.Instant) Answ
 		a, task := s.fetchFailed(s.clk.Now())
 		return s.endRefused(id, a, PhaseTransfer, task)
 	}
-	return s.judgedInTurn(ctx, id, epoch, sum, named, s.clk.Now(), action(r.Path))
+	return s.judgedInTurn(ctx, r, id, epoch, sum, named, s.clk.Now())
 }
 
 // fetchProtocols are the protocols a SimpleUpdate may name: those the fetch reads, and of them only those the action
@@ -573,7 +590,7 @@ func (s *Sim) judged(id int, digest string, sum [32]byte, named map[slotName]boo
 			return a
 		}
 	}
-	t := s.upd.finishedTask(u.Ledger.task(s.id), false, nil, now, s.clk.Now())
+	t := s.finishedTask(false, nil, now)
 	settle(func(run *Run) {
 		run.State, run.Phase, run.Sets, run.Unmapped = RunCompleted, PhaseDone, slotVersions(writes), !found
 		run.Task = taskPath(u.Collection, t.id)
@@ -621,7 +638,7 @@ func (s *Sim) updateRefusal(name string, family profile.Refusal, phase string, n
 // endedTask is the answer to an update whose Task ends in an exception as end says, and what to set on its run.
 func (s *Sim) endedTask(end TaskEnd, now time.Time) (Answer, func(*Run)) {
 	u := s.w.Update
-	t := s.upd.finishedTask(u.Ledger.task(s.id), true, end.Messages, now, s.clk.Now())
+	t := s.finishedTask(true, end.Messages, now)
 	return s.accepted(t, now), func(run *Run) {
 		run.Phase, run.Task = end.Phase, taskPath(u.Collection, t.id)
 	}

@@ -561,6 +561,8 @@ type handingBack struct {
 
 func (l *handingBack) Return(c net.Conn) { l.back = append(l.back, c) }
 
+func (*handingBack) Took() (Surface, int) { return nil, 0 }
+
 func TestServeEnding(t *testing.T) {
 	cert, err := Certificate(epoch)
 	if err != nil {

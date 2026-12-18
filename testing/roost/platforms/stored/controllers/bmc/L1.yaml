@@ -2,9 +2,30 @@ apiVersion: tyto/v1
 kind: ControllerSet
 captures: [{machine: stored}]
 capabilities:
-  reset: {}
+  reset: {acts: {"On": on, ForceOff: off, ForceRestart: restart, PowerCycle: dc-cycle}}
   stored-settings:
     resources: [/redfish/v1/Managers/1/NetworkProtocol]
-    pointers: [{pointer: /DateTimeLocalOffset, kind: string}]
+    pointers: [{pointer: /DateTimeLocalOffset, kind: string}, {pointer: /DateTime, kind: string},
+      {pointer: /NTP/ProtocolEnabled, kind: boolean}]
+  event-log:
+    logs:
+      system:
+        service: /redfish/v1/Managers/1/LogServices/System
+        capacity: 4
+        full: wrap
+        entries:
+          power-off:
+            on: [{key: host.power, to: "off"}]
+            entryType: SEL
+            severity: OK
+            message: Host powered off
+            event: {generator: "0x0020", sensorType: "0x22", sensorNumber: 1, eventType: 0x6f, direction: assert, data: "06"}
+# Each key that says how IPMI acts is left out, here and in the family, for a test to hold the defaults on.
+ipmi:
+  sel:
+    log: system
+    clockAt: "/redfish/v1/Managers/1#/DateTime"
+    ntpAt: "/redfish/v1/Managers/1/NetworkProtocol#/NTP/ProtocolEnabled"
+  sol: {}
 stated:
   - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}

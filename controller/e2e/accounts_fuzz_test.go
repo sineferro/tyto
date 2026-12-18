@@ -77,7 +77,8 @@ func FuzzAccountPatch(f *testing.F) {
 	for _, s := range []string{`{"Password":"pw-new-0123"}`, `{"Password":"x"}`, `{"Password":12345678}`,
 		`{"Password":null}`, `{"Password":{"x":"y"}}`, `{"Locked":false}`, `{"RoleId":"Administrator"}`, `{}`,
 		`{"Password":"pw-new-0123","Enabled":false}`, `{"UserName":"fz-b"}`, `{"Password":"pw\u0000-0123456"}`,
-		`{"@odata.type":"#ManagerAccount.v1_14_2.ManagerAccount","Password":"pw-new-4567"}`, ``, `[`} {
+		`{"@odata.type":"#ManagerAccount.v1_14_2.ManagerAccount","Password":"pw-new-4567"}`, ``, `[`,
+		`{"Links":{"Role":{}}}`, `{"Links":{},"Password":"pw-new-0123"}`, `{"Links":{},"Password":""}`} {
 		f.Add(s, true)
 		f.Add(s, false)
 	}
@@ -105,7 +106,7 @@ func FuzzAccountPatch(f *testing.F) {
 			t.Fatalf("after the PATCH %q the account reads %+v", body, v)
 		}
 		password := "pw-fz-01234"
-		if got.Status/100 == 2 {
+		if got.Status/100 == 2 && sent.Password != "" { // one that sets none may be done too
 			password = sent.Password
 		}
 		if a := w.sessionFor("fz-a", password); a.Status != http.StatusCreated {

@@ -1,0 +1,12 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+captures: [{machine: kept-target}]
+capabilities:
+  reset: {acts: {"On": on, ForceOff: off, ForceRestart: restart}}
+  boot-override: {modes: [UEFI, Legacy], enablements: [Disabled, Once], targetAfterOnce: keep}
+  boot-order: {}
+  mirrored-boot-order: {resource: "{system}/Oem/Synthetic/BootOrder", pointer: /Order, modePointer: /Mode, modes: [UEFI, Legacy],
+    deviceAfter: "Device "}
+  password-keeps-sessions: {}
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}

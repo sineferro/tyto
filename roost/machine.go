@@ -90,9 +90,13 @@ const FirmwareSteps = "firmware-steps"
 // encodings are the answer encodings a controller may name; "" takes the first, compact.
 var encodings = []string{"", "compact", "sorted", "indented"}
 
+// NeedIPMI is the need of a platform tree that serves IPMI over LAN at a bundle. roost derives it from the tree.
+const NeedIPMI = "ipmi"
+
 // Features are what a machine's shape may give a case to need, beside the capabilities its platform tree names; Offers
 // derives each of them.
-var Features = []string{"relay", "relays", "ports", "sensors", "metric-report", "host-off", Divergences, FirmwareSteps}
+var Features = []string{"relay", "relays", "ports", "sensors", "metric-report", "host-off", Divergences, FirmwareSteps,
+	NeedIPMI}
 
 // Oracle is one machine file: the oracle a case builds its fixture from, and the capture a platform tree's set names. It is
 // data as written: a resource, failure or edit with a condition is there only in the variants that meet it.

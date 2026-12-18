@@ -8,6 +8,8 @@ neither prints a value of it. Every flag and exit code is in [cli.md](../referen
 You need a roost holding a sanitized capture in `captures/sanitized/<name>`, its `<name>.sanitize-report.json` beside it,
 and the family the capture belongs to. [capture.md](capture.md) takes a capture; [first-roost.md](first-roost.md) makes a
 roost and a family by hand; [characterize.md](characterize.md) runs both aids in the whole loop, on a simulated unit.
+Neither aid writes or lists anything of IPMI over LAN, which a capture of Redfish does not show: state that by hand, as
+[ipmi.md](ipmi.md#state-it-for-a-platform) says.
 
 ## Scaffold
 

@@ -15,7 +15,7 @@ import (
 
 func TestHold(t *testing.T) {
 	t.Run("a held controller answers nothing, a write and a login included, then boots or answers as freed", func(t *testing.T) {
-		for _, reboot := range []bool{true, false} {
+		for _, by := range []string{controller.ByAC, ""} {
 			w := writeRigOn(t, families[0], tagged(), controller.WithManager(managerAt))
 			token, _ := w.login(admin)
 			release := w.sim.Hold()
@@ -25,8 +25,8 @@ func TestHold(t *testing.T) {
 			w.wantDown("a login while held", w.do("POST", sessionsPath, loginBody(admin)))
 			w.wantStore("after the requests while held")
 			w.wantNoCommand("after the requests while held")
-			release(reboot)
-			if !reboot {
+			release(by)
+			if by == "" {
 				w.wantReads("released with no reboot", token)
 				continue
 			}
@@ -46,7 +46,7 @@ func TestHold(t *testing.T) {
 		var (
 			sim      *controller.Sim
 			queued   = make(chan controller.Answer, 1)
-			released = make(chan func(bool), 1)
+			released = make(chan func(string), 1)
 			first    = true
 		)
 		owns := func(p string) bool {
@@ -72,6 +72,6 @@ func TestHold(t *testing.T) {
 		release := <-released
 		w.wantStore("once held", kept(syslog, "/SyslogServer", `"first"`))
 		w.wantNoCommand("once held")
-		release(false)
+		release("")
 	})
 }

@@ -18,7 +18,7 @@ var messages = files.Base(
 	"QueryNotSupportedOnResource", "QueryParameterValueFormatError", "QueryParameterOutOfRange",
 	"QueryCombinationInvalid", "ResourceAlreadyExists", "PropertyMissing", "CreateLimitReachedForResource",
 	"Success", "PreconditionFailed", "PropertyNotWritable", "PropertyValueNotInList", "PropertyValueTypeError",
-	"PropertyValueFormatError", "MalformedJSON", "ActionNotSupported", "ResourceInUse",
+	"PropertyValueFormatError", "PropertyValueConflict", "MalformedJSON", "ActionNotSupported", "ResourceInUse",
 	"ServiceTemporarilyUnavailable", "ServiceInUnknownState", "OperationNotAllowed",
 )
 

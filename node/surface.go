@@ -84,6 +84,7 @@ func (n *Node) recoveries(ctx context.Context, l *life) {
 			l.pmu.Unlock()
 			for _, id := range ids {
 				n.recover(l, id)
+				crashPoint(n.index, "recovery over")
 			}
 		case <-ctx.Done():
 			return
@@ -121,14 +122,25 @@ func (n *Node) recover(l *life, id answerer.ID) {
 
 // stopSurfaces stops the timers of every surface of l, which no listener follows once l has ended.
 func (l *life) stopSurfaces() {
-	if l.surface != nil {
-		l.surface.Stop()
+	for _, s := range l.surfaces() {
+		s.Stop()
 	}
 	for _, r := range l.relays {
 		if r.load != nil {
 			r.load.Stop()
 		}
 	}
+}
+
+// surfaces are the surfaces that l serves.
+func (l *life) surfaces() (out []*surf.Surface) {
+	if l.surface != nil {
+		out = append(out, l.surface)
+	}
+	if l.ipmi != nil {
+		out = append(out, l.ipmi.surface)
+	}
+	return out
 }
 
 // surfaceNow is the life of the Redfish service the node serves now, nil where its level states none.
@@ -138,45 +150,49 @@ func (n *Node) surfaceNow() *surf.Surface {
 	return n.life.surface
 }
 
-// poke has the Redfish socket look at the surface of the life the node serves now.
-func (n *Node) poke() {
+// sockets are the gates of the node's surfaces, none while it does not serve.
+func (n *Node) sockets() []*gate {
 	n.mu.Lock()
-	g := n.gate
-	n.mu.Unlock()
-	if g != nil {
+	defer n.mu.Unlock()
+	return n.gates
+}
+
+// poke has each socket look at the surface of the life the node serves now.
+func (n *Node) poke() {
+	for _, g := range n.sockets() {
 		g.poke()
 	}
 }
 
-// suitNow waits for the Redfish socket to suit the state of the surface the node serves now, where it has one.
+// suitNow waits for each socket to suit the state of the surface the node serves now, where it has one.
 func (n *Node) suitNow() {
-	if s := n.surfaceNow(); s != nil {
-		n.suit(s)
+	for _, g := range n.sockets() {
+		if s := g.surface(); s != nil {
+			g.settle(s)
+		}
 	}
 }
 
-// suit waits for the Redfish socket to suit the state of s.
+// suit waits for the socket of s to suit its state.
 func (n *Node) suit(s *surf.Surface) {
-	n.mu.Lock()
-	g := n.gate
-	n.mu.Unlock()
-	if g != nil {
+	for _, g := range n.sockets() {
 		g.settle(s)
 	}
 }
 
-// endSurface ends every state of the Redfish service of the life the node serves, as a controller that boots anew does.
-func (n *Node) endSurface() {
-	if s := n.surfaceNow(); s != nil {
-		s.Reset()
+// rebooted ends the states of the surfaces of l that the controller's reboot by the act by ends, and waits for their sockets
+// to suit them.
+func (n *Node) rebooted(l *life, by string) {
+	for _, s := range l.surfaces() {
+		s.Rebooted(by)
 		n.suit(s)
 	}
-}
-
-// rebooted ends the states of s that the controller's reboot by the act by ends, and waits for the socket to suit it.
-func (n *Node) rebooted(s *surf.Surface, by string) {
-	s.Rebooted(by)
-	n.suit(s)
+	if l.ipmi != nil {
+		select {
+		case l.ipmi.rebooted <- struct{}{}:
+		default: // the listener has yet to take the last
+		}
+	}
 }
 
 // surfaceRows has the reports, in out, list what the Redfish surface shows apart from the truth while it is stale: for the
@@ -217,8 +233,8 @@ type surfaces struct{ n *Node }
 var errSurface = errors.New("node: no such surface")
 
 // Set puts the surface of controller in state, which ends after end where it is not zero. A controller the node does not
-// know, or a surface word that is none, is a refusal; a controller that has no such surface at the node's level, a dark
-// one included, or whose own image is dark, is a conflict.
+// know, or a surface that is none or that the node serves at no level, is a refusal; a controller that has no such surface
+// at the node's level, a dark one included, or whose own image is dark, is a conflict.
 func (s surfaces) Set(id, surface, state string, end time.Duration) error {
 	n := s.n
 	n.opmu.Lock()
@@ -226,21 +242,28 @@ func (s surfaces) Set(id, surface, state string, end time.Duration) error {
 	n.mu.Lock()
 	mo, l := n.model, n.life
 	n.mu.Unlock()
-	if _, known := mo.pl.Sets[id]; !known || surface != redfishSurface {
+	if _, known := mo.pl.Sets[id]; !known || surface != redfishSurface && (surface != ipmiSurface || n.ipmi == nil) {
 		return errSurface
 	}
-	if id != string(answerer.BMC) || l.surface == nil || mo.dark(answerer.BMC) {
+	sf := l.surface
+	if surface == ipmiSurface {
+		if l.ipmi == nil || !l.ipmi.stated {
+			return operator.ErrConflict
+		}
+		sf = l.ipmi.surface
+	}
+	if id != string(answerer.BMC) || sf == nil || mo.dark(answerer.BMC) {
 		return operator.ErrConflict
 	}
-	if err := l.surface.Set(surf.State(state), end); err != nil {
+	if err := sf.Set(surf.State(state), end); err != nil {
 		return errors.Join(errSurface, err)
 	}
-	n.suit(l.surface)
+	n.suit(sf)
 	return nil
 }
 
-// List is the surface of each controller that has one, in the order of their ids: the BMC's Redfish service, and that of
-// each relayed controller with a load ladder, as the BMC relays it.
+// List is the surfaces of each controller that has any, in the order of their ids: the BMC's Redfish service and its IPMI
+// over LAN, and the Redfish service of each relayed controller with a load ladder, as the BMC relays it.
 func (s surfaces) List() []operator.Surface {
 	s.n.mu.Lock()
 	l := s.n.life
@@ -255,9 +278,9 @@ func (s surfaces) List() []operator.Surface {
 		}
 	}
 	var rows []operator.Surface
-	for _, id := range slices.Sorted(maps.Keys(sfs)) {
-		st := sfs[id].Status()
-		row := operator.Surface{Controller: string(id), Surface: redfishSurface, State: string(st.State), Since: st.Since,
+	add := func(id answerer.ID, word string, s *surf.Surface) {
+		st := s.Status()
+		row := operator.Surface{Controller: string(id), Surface: word, State: string(st.State), Since: st.Since,
 			By: st.Cause.By}
 		if !st.Until.IsZero() {
 			row.Until = &st.Until
@@ -266,6 +289,18 @@ func (s surfaces) List() []operator.Surface {
 			row.Trigger = &st.Cause.Trigger
 		}
 		rows = append(rows, row)
+	}
+	lan := l.ipmi != nil && l.ipmi.stated
+	if lan && l.surface == nil {
+		sfs[answerer.BMC] = nil
+	}
+	for _, id := range slices.Sorted(maps.Keys(sfs)) {
+		if s := sfs[id]; s != nil {
+			add(id, redfishSurface, s)
+		}
+		if lan && id == answerer.BMC {
+			add(id, ipmiSurface, l.ipmi.surface)
+		}
 	}
 	return rows
 }

@@ -676,7 +676,7 @@ func TestRebooted(t *testing.T) {
 				w.sim.Reset()
 				w.sim.FactoryDefault()
 				w.sim.Recover()
-				w.sim.Hold()(true)
+				w.sim.Hold()(controller.ByAC)
 				want := []string{controller.ByControllerReset, controller.ByControllerReset, controller.ByRecovery,
 					controller.ByAC}
 				if !slices.Equal(acts, want) {

@@ -1,0 +1,16 @@
+# The power state is the machine's, and each surface shows what the other did to it.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [ipmi, reset]
+roles: [system]
+checks:
+  lit: {length: 4, at: {0: {mask: "01", equal: "01"}}}
+  dark: {length: 4, at: {0: {mask: "01", equal: "00"}}}
+steps:
+  - {name: chassis status, ipmi: {login: admin, level: operator, netFn: 0x00, command: 0x01, expect: lit}}
+  - {name: power down, ipmi: {login: admin, level: operator, netFn: 0x00, command: 0x02, data: "00"}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 60, every: 2s}
+  - {ipmi: {login: admin, level: operator, netFn: 0x00, command: 0x01, expect: dark}}
+  - {request: {login: admin, method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: "On"}}}
+  - wait: {ipmi: {login: admin, level: operator, netFn: 0x00, command: 0x01}, expect: lit, polls: 60, every: 2s}
+  - {request: {login: admin, method: GET, path: "{system}", expect: {at: {/PowerState: "On"}}}}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -269,6 +270,43 @@ func TestAlone(t *testing.T) {
 			t.Errorf("after AC loss with no controller present %+v, want %+v", got, want)
 		}
 	})
+}
+
+// What a machine may hold is what its hardware has a place for, whether or not it has a value there now.
+func TestMayHold(t *testing.T) {
+	hw := rigHardware()
+	hw.Components["sbcard"] = platform.Component{Kind: "card", Firmware: []string{"fw", "rom"}}
+	hw.FirmwareRules["card.fw"] = platform.FirmwareRule{RealisedBy: "ac-cycle"}
+	hw.FirmwareRules["card.rom"] = platform.FirmwareRule{RealisedBy: fw.None}
+	state := powered()
+	state["q:gpu1.serial"] = valid("s-1")
+	host := machine.Host{Post: []machine.Step{{State: complete}}, Complete: complete, OS: machine.OSIgnores}
+	of := func(h machine.Host) *machine.Core {
+		return build(t, rigOpts{hw: hw, state: state, hosts: map[string]machine.Host{"host": h}})
+	}
+	bare := of(host)
+	host.SettingsPart, host.SettingsFirmware, host.Failures = "bios", "fw", []string{"A.1"}
+	whole := of(host)
+	host.KeepSettings = true
+	for k, want := range map[machine.Key][2]bool{
+		"host.boot-enabled": {true, true}, "gpu1.boot-enabled": {}, "card9.boot-enabled": {},
+		"host.staged.Mode": {true, true}, "host.setting.Mode": {true, true}, "gpu1.setting.Mode": {},
+		"host.media.1": {true, true}, "gpu1.media.1": {},
+		"host.power": {true, true}, "card9.power": {}, "host.link-set": {},
+		"gpu1.fw.active": {true, true}, "gpu1.fw.pending": {true, true}, "gpu1.fw.applying": {true, true},
+		"sbcard.fw.pending": {true, true}, "sbcard.rom.active": {true, true}, "sbcard.rom.pending": {}, "host.bios.active": {},
+		"f:gpu1.absent": {true, true}, "f:card9.absent": {},
+		"q:gpu1.serial": {true, true}, "q:gpu1.temp9": {},
+		"host.settings-emptied": {false, true}, "host.apply-failed": {false, true},
+		"nothing": {},
+	} {
+		if got := [2]bool{bare.MayHold(k), whole.MayHold(k)}; got != want {
+			t.Errorf("a machine whose host has no settings, and one whose has, may hold %s: %v, want %v", k, got, want)
+		}
+	}
+	if of(host).MayHold("host.settings-emptied") {
+		t.Error("a host that keeps its settings may have them emptied")
+	}
 }
 
 // The keys are those a platform's initial state is written with.

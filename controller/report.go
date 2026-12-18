@@ -34,8 +34,9 @@ type Entry struct {
 // machine the controller reads: an entry takes its quantity as the machine held it at the refresh's tick, after
 // every batch of that instant. Safe for concurrent use.
 type Reports struct {
-	m   machine.Machine
-	clk clock.Clock
+	m     machine.Machine
+	clk   clock.Clock
+	clock *wallClock // what the refreshes are stamped by; nil for the reference
 
 	mu      sync.Mutex
 	entries map[string]*entry
@@ -54,10 +55,11 @@ type entry struct {
 	Entry
 	phase time.Duration
 	val   machine.Value
-	at    time.Time
+	at    time.Time // of the refresh, on the reference, which times the next
+	shown time.Time // and on the controller's clock as it then was, as the entry is stamped
 }
 
-// NewReports returns the entries of a controller reading m on clk, which is the controller's, each holding the value
+// NewReports returns the entries of a controller reading m, refreshed on clk, the node's clock, each holding the value
 // it was captured holding as of its capture, as the unit served it until its next refresh, or where it holds none or
 // was captured after clk's now, its quantity's present value as of its last refresh. It refuses an entry with no id,
 // an id or quantity holding '@', an id given twice, a quantity that names an entry or that m lacks, and an interval
@@ -80,9 +82,10 @@ func NewReports(m machine.Machine, clk clock.Clock, entries []Entry) (*Reports, 
 		if named || !held {
 			return nil, ErrEntry
 		}
-		e.val, e.at = v, lastRefresh(clk.Now(), e.Every, e.phase)
+		at := lastRefresh(clk.Now(), e.Every, e.phase)
+		e.val, e.at, e.shown = v, at, at
 		if e.Held.Validity != "" && !e.Captured.After(clk.Now()) {
-			e.val, e.at = e.Held, e.Captured
+			e.val, e.at, e.shown = e.Held, e.Captured, e.Captured
 		}
 		r.follows[machine.Quantity(e.Of)] = true
 	}
@@ -92,7 +95,21 @@ func NewReports(m machine.Machine, clk clock.Clock, entries []Entry) (*Reports, 
 	return r, nil
 }
 
-// Read is entry id's value as of its last refresh, and the instant of that refresh.
+// goBy has the refreshes from now on stamped by c.
+func (r *Reports) goBy(c *wallClock) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.clock = c
+}
+
+// catchUp takes every refresh due by now.
+func (r *Reports) catchUp() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sync()
+}
+
+// Read is entry id's value as of its last refresh, and when that was on the controller's clock.
 func (r *Reports) Read(id string) (machine.Value, time.Time, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -101,7 +118,7 @@ func (r *Reports) Read(id string) (machine.Value, time.Time, bool) {
 	if !ok {
 		return machine.Value{}, time.Time{}, false
 	}
-	return e.val, e.at, true
+	return e.val, e.shown, true
 }
 
 // Halt stops refreshing, as a controller that is down does: the entries hold while the machine carries on, and a
@@ -174,7 +191,7 @@ func (r *Reports) refresh(until time.Time) {
 		at := lastRefresh(until, e.Every, e.phase)
 		v, held := r.sources[machine.Quantity(e.Of)]
 		if held && at.After(r.from) && !at.Before(r.paused) && (at.After(e.at) || e.at.After(now)) {
-			e.val, e.at = v, at
+			e.val, e.at, e.shown = v, at, r.clock.tell(at)
 		}
 	}
 }
@@ -186,7 +203,7 @@ func (r *Reports) Held() []Held {
 	r.sync()
 	out := make([]Held, 0, len(r.entries))
 	for id, e := range r.entries {
-		out = append(out, Held{ID: id, Value: e.val, At: e.at})
+		out = append(out, Held{ID: id, Value: e.val, At: e.at, Shown: e.shown})
 	}
 	slices.SortFunc(out, func(a, b Held) int { return strings.Compare(a.ID, b.ID) })
 	return out
@@ -228,7 +245,11 @@ func (r *Reports) commit(hs []Held) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, h := range hs {
-		r.entries[h.ID].val, r.entries[h.ID].at = h.Value, h.At
+		e := r.entries[h.ID]
+		e.val, e.at, e.shown = h.Value, h.At, h.Shown
+		if h.Shown.IsZero() {
+			e.shown = h.At
+		}
 	}
 	r.resync(r.m.View())
 	r.from, r.stopped = r.clk.Now(), false

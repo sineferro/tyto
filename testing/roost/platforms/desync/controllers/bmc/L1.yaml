@@ -12,5 +12,6 @@ capabilities:
     effects:
       - {effect: boot-order, outcome: deferred, until: dc-cycle}
       - {effect: power-on, outcome: dropped}
+ipmi: {}
 stated:
   - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}

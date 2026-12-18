@@ -48,8 +48,12 @@ const (
 	Unit         = "node"
 	PowerRegion  = "power"
 	BootProgress = "boot-progress"
-	// BootProgressSince is the region holding when a computer's boot progress last changed, in RFC 3339 UTC.
+	// BootProgressSince is the region holding when a computer's boot progress last changed, in RFC 3339 UTC, with
+	// the fraction of its second.
 	BootProgressSince = "boot-progress-since"
+	// Resets is the region holding a count that moves with every reset of a computer and every time its power goes, and
+	// with nothing else. There is none before the first.
+	Resets = "resets"
 	// OSResponse is the region holding how a computer's OS answers a graceful request, where the operator set it.
 	OSResponse = "os-response"
 	Active     = "active"
@@ -127,7 +131,7 @@ var (
 	Healths = []string{HealthOK, HealthWarning, HealthCritical}
 	// regionWords are the words a region of a chart or of a computer's own state may be.
 	regionWords = []string{PowerRegion, BootProgress, BootProgressSince, OSResponse, activation, LinkSet, LinkWidth,
-		HealthRegion, KeptHealth}
+		HealthRegion, KeptHealth, Resets}
 	// itemWords are the words of a computer's mailbox.
 	itemWords = []string{BootTarget, BootMode, BootNext, BootEnabled, BootEntries, BootConsumed, BootConsumedNext,
 		BootIgnored, SettingsEmptied, ApplyFailed}

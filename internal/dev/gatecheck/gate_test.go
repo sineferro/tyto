@@ -204,7 +204,7 @@ func TestParseGates(t *testing.T) {
 			"T-LOAD-006"}) {
 			t.Errorf("LOAD = %v, want T-LOAD-001..006", l)
 		}
-		if m := model["MODEL"]; len(model) != 7 || len(m) != 277 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
+		if m := model["MODEL"]; len(model) != 7 || len(m) != 280 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
 			slices.Contains(m, "T-MODEL-012") || !slices.Contains(m, "T-MODEL-093") || slices.Contains(m, "T-MODEL-094") ||
 			!slices.Contains(m, "T-MODEL-316") || !slices.Contains(m, "T-MODEL-376") || !slices.Contains(m, "T-MODEL-391") ||
 			!slices.Contains(m, "T-MODEL-339") || !slices.Contains(m, "T-MODEL-340") || !slices.Contains(m, "T-MODEL-352") ||
@@ -218,9 +218,10 @@ func TestParseGates(t *testing.T) {
 			!slices.Contains(m, "T-MODEL-393") || !slices.Contains(m, "T-MODEL-403") || !slices.Contains(m, "T-MODEL-437") ||
 			!slices.Contains(m, "T-MODEL-435") || !slices.Contains(m, "T-MODEL-436") ||
 			!slices.Contains(m, "T-MODEL-447") || !slices.Contains(m, "T-MODEL-455") || !slices.Contains(m, "T-MODEL-456") ||
-			!slices.Contains(m, "T-MODEL-457") || !slices.Contains(m, "T-MODEL-459") || slices.Contains(m, "T-MODEL-460") {
-			t.Errorf("suites %v, want ACCT, ATTEST, SETTING, UPDATE, ACTION, LOAD, and MODEL with 277 cases from T-MODEL-001 to "+
-				"T-MODEL-459 without T-MODEL-012", model)
+			!slices.Contains(m, "T-MODEL-457") || !slices.Contains(m, "T-MODEL-460") ||
+			!slices.Contains(m, "T-MODEL-461") || !slices.Contains(m, "T-MODEL-462") {
+			t.Errorf("suites %v, want ACCT, ATTEST, SETTING, UPDATE, ACTION, LOAD, and MODEL with 280 cases from T-MODEL-001 to "+
+				"T-MODEL-462 without T-MODEL-012", model)
 		}
 		if s := model["SETTING"]; !slices.Equal(s, []string{"T-SETTING-001", "T-SETTING-002", "T-SETTING-003"}) {
 			t.Errorf("SETTING = %v, want T-SETTING-001 to T-SETTING-003", s)
@@ -229,7 +230,7 @@ func TestParseGates(t *testing.T) {
 			t.Errorf("ATTEST = %v, want T-ATTEST-001 to T-ATTEST-003", a)
 		}
 		cases := repoSuites(t, "model.txt")["MODEL"].Cases
-		if len(cases) != 31 || !slices.Equal(cases["T-MODEL-262"], []string{"relay-not-ready", "relay-reset-type"}) ||
+		if len(cases) != 34 || !slices.Equal(cases["T-MODEL-262"], []string{"relay-not-ready", "relay-reset-type"}) ||
 			!slices.Equal(cases["T-MODEL-295"], []string{"client-ac-loss"}) ||
 			!slices.Equal(cases["T-MODEL-300"], []string{"tool-golden"}) || cases["T-MODEL-303"] != nil ||
 			!slices.Equal(cases["T-MODEL-387"], []string{"desync-boot-order"}) ||
@@ -241,8 +242,11 @@ func TestParseGates(t *testing.T) {
 			!slices.Equal(cases["T-MODEL-404"], []string{"client-ac-scheduled"}) ||
 			!slices.Equal(cases["T-MODEL-435"], []string{"surface-crash"}) ||
 			!slices.Equal(cases["T-MODEL-436"], []string{"surface-load"}) ||
-			!slices.Equal(cases["T-MODEL-456"], []string{"downgrade-blocked"}) {
-			t.Errorf("MODEL case lines %v, want 31 with T-MODEL-262 carried by relay-not-ready and relay-reset-type", cases)
+			!slices.Equal(cases["T-MODEL-456"], []string{"downgrade-blocked"}) ||
+			!slices.Equal(cases["T-MODEL-460"], []string{"sessions-kept"}) ||
+			!slices.Equal(cases["T-MODEL-461"], []string{"boot-target-kept"}) ||
+			!slices.Equal(cases["T-MODEL-462"], []string{"own-account-deleted"}) {
+			t.Errorf("MODEL case lines %v, want 34 with T-MODEL-262 carried by relay-not-ready and relay-reset-type", cases)
 		}
 	})
 	t.Run("the repository's telemetry gates file parses", func(t *testing.T) {
@@ -296,6 +300,22 @@ func TestParseGates(t *testing.T) {
 		if s := got["SAN"]; !slices.Equal(s, []string{"T-SAN-037", "T-SAN-065", "T-SAN-200", "T-SAN-201", "T-SAN-202",
 			"T-SAN-203", "T-SAN-204", "T-SAN-205", "T-SAN-206", "T-SAN-207"}) {
 			t.Errorf("SAN = %v, want T-SAN-037, 065 and 200..207", s)
+		}
+	})
+	t.Run("the repository's IPMI gates file parses", func(t *testing.T) {
+		got := repoSuites(t, "ipmi.txt")
+		if s := got["IPMI"]; len(got) != 1 ||
+			!slices.Equal(s.Dirs, []string{"./view/ipmi", "./node", "./testing/roostrun"}) ||
+			!slices.Equal(s.IDs, []string{"T-IPMI-001", "T-IPMI-002", "T-IPMI-003", "T-IPMI-004", "T-IPMI-005",
+				"T-IPMI-006", "T-IPMI-007", "T-IPMI-008", "T-IPMI-010", "T-IPMI-011", "T-IPMI-012", "T-IPMI-013", "T-IPMI-014",
+				"T-IPMI-015", "T-IPMI-020", "T-IPMI-021", "T-IPMI-022", "T-IPMI-023", "T-IPMI-024", "T-IPMI-025",
+				"T-IPMI-026", "T-IPMI-027", "T-IPMI-030", "T-IPMI-031", "T-IPMI-032", "T-IPMI-033",
+				"T-IPMI-034", "T-IPMI-040", "T-IPMI-041", "T-IPMI-042", "T-IPMI-043", "T-IPMI-044",
+				"T-IPMI-050", "T-IPMI-051", "T-IPMI-052", "T-IPMI-060", "T-IPMI-061", "T-IPMI-062", "T-IPMI-063",
+				"T-IPMI-070", "T-IPMI-071", "T-IPMI-072", "T-IPMI-073", "T-IPMI-080", "T-IPMI-081", "T-IPMI-082",
+				"T-IPMI-091", "T-IPMI-092"}) {
+			t.Errorf("suites %v, want IPMI alone, of 001..008, 010..015, 020..027, 030..034, 040..044, 050..052, 060..063, "+
+				"070..073, 080..082, 091 and 092 in ./view/ipmi, ./node and ./testing/roostrun", got)
 		}
 	})
 	t.Run("invalid files are refused", func(t *testing.T) {

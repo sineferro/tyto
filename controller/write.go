@@ -123,6 +123,14 @@ type Writes struct {
 	// KeepSessions leaves an account's sessions in place when its password changes; without it a change ends them,
 	// as deleting the account does.
 	KeepSessions bool
+	// ResetKeepsSessions leaves the sessions in place across a reset of the controller, by its manager's action, the
+	// operator's or IPMI's; without it a reset ends them, as every other reboot does with it too.
+	ResetKeepsSessions bool
+	// BootTargetStays leaves the target of a boot override that a factory default takes away, as a boot that takes a one-time
+	// one does on such a system; without it the target is then None.
+	BootTargetStays bool
+	// Claimed are the places that the behaviour code shows or takes the writes of, where nothing else may show a value.
+	Claimed []Place
 	// Logs are the logs the controller grows, and Events the event service that sends what they append; nil for none.
 	Logs   []EventLog
 	Events *Events
@@ -247,18 +255,24 @@ func annotated(pointer string) bool {
 	return strings.Contains(pointer, "@odata.") || strings.Contains(pointer, "@Redfish.")
 }
 
-// identifyOnly says whether r is a PATCH of the identify indicator alone, of a resource of the controller's own.
+// identifyOnly says whether r is a PATCH of the identify indicator alone, of a resource of the controller's own, or of the
+// place alone that IPMI's Chassis Identify shows at.
 func (s *Sim) identifyOnly(r *Request) bool {
 	props := written(r.Write)
 	if r.Method != http.MethodPatch || len(props) == 0 || s.relayOf(r.Path) != nil {
 		return false
 	}
 	for _, p := range props {
-		if p.Pointer != "/LocationIndicatorActive" {
+		if !s.identifying(Place{r.Path, p.Pointer}) {
 			return false
 		}
 	}
 	return true
+}
+
+// identifying says whether at is a place of the controller's own that shows the identify state, which a lockdown lets be set.
+func (s *Sim) identifying(at Place) bool {
+	return at.Pointer == "/LocationIndicatorActive" || at == s.chassis.Identify
 }
 
 // gate answers a write the controller refuses before it is routed: while it boots, in lockdown, and unread.
@@ -336,7 +350,7 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 		return s.reply(f.Unsupported.V, now, "", action(r.Path)), true
 	case s.acts(r.Path) && !s.advertised(r.Path):
 		a := s.notFound(r.Path)
-		a.Header = Dated(a.Header, now)
+		a.Header = s.dated(a.Header, now)
 		return a, true
 	case r.Method != http.MethodPatch:
 		if res, ok := s.src.Captured(r.Path); ok && res.Status/100 == 2 {
@@ -354,7 +368,7 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 	}
 	if !Allows(res.Header, r.Method) {
 		a := s.refused(r.Method, res)
-		a.Header = Dated(a.Header, now)
+		a.Header = s.dated(a.Header, now)
 		return a, true
 	}
 	if tags, n := joined(r.Header, "If-Match"); n > 0 && f.Precondition.V != (profile.Refusal{}) &&
@@ -365,7 +379,29 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 	if !wellFormed(props) {
 		return s.reply(f.Malformed.V, now, ""), true
 	}
-	held := holds(res.Body, props)
+	if bad := s.patch(target, res, props, snap); bad != nil {
+		s.record(r.Method, r.Path, bad.unclassified...)
+		return s.reply(bad.form, now, bad.prop, bad.args...), true
+	}
+	return s.reply(f.Done.V, now, ""), true
+}
+
+// denied is the refusal of a write: the family's form, the property that it names and what it says of that, and the properties
+// that the family classes in no way that takes a write, which are recorded. machine marks a refusal by the state that the
+// machine or the controller's clock is in, whatever was written.
+type denied struct {
+	form         profile.Refusal
+	prop         string
+	args         []string
+	unclassified []string
+	machine      bool
+}
+
+// patch judges props as a PATCH of the resource at target, captured as res, and lands them, or gives the refusal of them all.
+// It holds the writer turn. An object without a member asks for nothing, so that a PATCH of no more is done and changes nothing.
+func (s *Sim) patch(target string, res Resource, body []Property, snap machine.Instant) *denied {
+	f := s.w.Forms
+	props, held := asked(res.Body, body)
 	rules := make([]WriteRule, len(props))
 	settings := make([]bool, len(props))
 	var unclassified []string
@@ -378,13 +414,12 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 			unclassified = append(unclassified, name(p))
 		}
 	}
-	refuse := func(ref profile.Refusal, prop string, args ...string) Answer {
-		s.record(r.Method, r.Path, unclassified...)
-		return s.reply(ref, now, prop, args...)
+	refuse := func(form profile.Refusal, prop string, args ...string) *denied {
+		return &denied{form: form, prop: prop, args: args, unclassified: unclassified}
 	}
 	for i, p := range props {
 		if rules[i].ReadOnly {
-			return refuse(f.NotWritable.V, name(p), name(p)), true
+			return refuse(f.NotWritable.V, name(p), name(p))
 		}
 	}
 	// A resource holding state only an action sets, such as a certificate, may be sent what that action takes, a
@@ -393,20 +428,13 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 		return pl.Path == target && s.w.Properties[pl].Class == WriteActed
 	})
 	for i, p := range props {
-		v := Unjudged
-		if s.w.Behaviour != nil && rules[i].Class == WriteBound {
-			v = s.w.Behaviour.Check(target, p, snap)
-		}
-		bad := s.verdict(v)
-		if v == Unjudged {
-			bad = s.weighed(Place{target, p.Pointer}, p, held[i], settings[i])
-		}
+		bad := s.refuses(Place{target, p.Pointer}, p, held[i], rules[i].Class, settings[i], snap)
 		arg := argOf(p.Value)
 		if settings[i] || secret {
 			arg = ""
 		}
 		if bad != nil {
-			return refuse(*bad, name(p), arg, name(p)), true
+			return refuse(*bad, name(p), arg, name(p))
 		}
 	}
 	set := make([]Kept, len(props))
@@ -414,13 +442,20 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 		set[i] = Kept{Place: Place{target, p.Pointer}, Value: p.Value}
 	}
 	if bad := s.clash(set, lookup(s.storeNow())); bad != "" {
-		return refuse(f.NotInList.V, bad, "", bad), true
+		return refuse(f.NotInList.V, bad, "", bad)
 	}
 	if len(unclassified) > 0 {
-		return refuse(f.NotWritable.V, unclassified[0], unclassified[0]), true
+		return refuse(f.NotWritable.V, unclassified[0], unclassified[0])
+	}
+	if i := slices.IndexFunc(set, func(k Kept) bool { return s.shows.owns(k.Place) }); i >= 0 && s.ntpOn(s.storeNow(), snap) {
+		return &denied{form: clockSynchronised, prop: name(props[i]),
+			args: []string{name(props[i]), name(Property{Pointer: s.ntpAt.Pointer})}, machine: true}
 	}
 	var bound, stored []Property
 	for i, p := range props {
+		if kind(p.Value) == '{' {
+			continue // one the capture has no object for, which has no member to write
+		}
 		switch rules[i].Class {
 		case WriteBound:
 			bound = append(bound, p)
@@ -428,24 +463,27 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 			stored = append(stored, p)
 		}
 	}
-	if len(bound) > 0 {
-		var act machine.Act
-		if s.w.Behaviour != nil {
-			act = s.w.Behaviour.Act(target, bound, snap)
-		}
-		if act == nil {
-			return s.reply(f.Machine.V, now, ""), true
-		}
-		if !s.actOn(act) {
-			return s.reply(f.Machine.V, now, ""), true
-		}
+	if len(bound) > 0 && !s.bind(target, bound, snap, false) {
+		return &denied{form: f.Machine.V, machine: true}
 	}
 	ks := make([]Kept, len(stored))
 	for i, p := range stored {
 		ks[i] = Kept{Place: Place{target, p.Pointer}, Value: p.Value}
 	}
 	s.keep(ks)
-	return s.reply(f.Done.V, now, ""), true
+	return nil
+}
+
+// refuses is the family's refusal of p, a write at pl of class: what its code says of a bound property, and else what the capture
+// holds for it, c, does; nil where it passes.
+func (s *Sim) refuses(pl Place, p Property, c onCapture, class WriteClass, setting bool,
+	snap machine.Instant) *profile.Refusal {
+	if s.w.Behaviour != nil && class == WriteBound {
+		if v := s.w.Behaviour.Check(pl.Path, p, snap); v != Unjudged {
+			return s.verdict(v)
+		}
+	}
+	return s.weighed(pl, p, c, setting)
 }
 
 // verdict is the family's answer to a value or an action its code refuses; nil for one it passes or leaves.
@@ -526,7 +564,7 @@ func (s *Sim) carryOut(acted Acted, props []Property, now time.Time) Answer {
 	}
 	s.land(acted.Keep, acted.Serve)
 	if acted.Body != nil {
-		return Answer{Status: http.StatusOK, Header: Dated(typed(s.src.Head(), profile.Redfish), now), Body: acted.Body}
+		return Answer{Status: http.StatusOK, Header: s.dated(typed(s.src.Head(), profile.Redfish), now), Body: acted.Body}
 	}
 	return s.reply(s.w.Forms.Done.V, now, "")
 }
@@ -544,6 +582,9 @@ func wellFormed(props []Property) bool {
 	}
 	return true
 }
+
+// clockSynchronised is the refusal of a write of the clock while NTP is on.
+var clockSynchronised = profile.Refusal{Status: http.StatusBadRequest, Form: profile.Redfish, Message: "PropertyValueConflict"}
 
 func name(p Property) string { return strings.TrimPrefix(p.Pointer, "/") }
 
@@ -603,23 +644,38 @@ func holds(body []byte, props []Property) []onCapture {
 	return out
 }
 
+// asked is props but for each object without a member where body has an object, which it leaves as it is, with what body holds
+// for each.
+func asked(body []byte, props []Property) (out []Property, held []onCapture) {
+	for i, c := range holds(body, props) {
+		if kind(props[i].Value) != '{' || kind(c.value) != '{' {
+			out, held = append(out, props[i]), append(held, c)
+		}
+	}
+	return out, held
+}
+
 // refusal is the family's refusal of p against what the capture holds for it, or nil if p passes the value checks.
 func (s *Sim) refusal(p Property, c onCapture) *profile.Refusal {
-	f := s.w.Forms
-	if len(p.Value) > MaxValue {
-		return &f.Format.V
+	return s.verdict(c.takes(p.Value))
+}
+
+// takes judges v by what the capture holds for a property: Unjudged for a value that the property could hold.
+func (c onCapture) takes(v json.RawMessage) Verdict {
+	if len(v) > MaxValue {
+		return FormatError
 	}
-	if c.isValue && kind(c.value) != 'n' && kind(c.value) != kind(p.Value) {
-		return &f.TypeError.V
+	if c.isValue && kind(c.value) != 'n' && kind(c.value) != kind(v) {
+		return TypeError
 	}
 	if c.isAllowed {
 		var vals []string
-		var v string
-		if json.Unmarshal(c.allowed, &vals) != nil || json.Unmarshal(p.Value, &v) != nil || !slices.Contains(vals, v) {
-			return &f.NotInList.V
+		var text string
+		if json.Unmarshal(c.allowed, &vals) != nil || json.Unmarshal(v, &text) != nil || !slices.Contains(vals, text) {
+			return NotInList
 		}
 	}
-	return nil
+	return Unjudged
 }
 
 func kind(v json.RawMessage) byte {
@@ -724,7 +780,7 @@ func (s *Sim) current(path, tags string, snap machine.Instant) bool {
 	if !ok {
 		return true
 	}
-	res, _, _ = s.bound(path, res, snap)
+	res, _, _, _ = s.bound(path, res, snap)
 	tag, _ := header(res.Header, "ETag")
 	if tag == "" {
 		return true
@@ -744,10 +800,10 @@ func (s *Sim) reply(ref profile.Refusal, now time.Time, prop string, args ...str
 	for i, a := range args {
 		echoed[i] = capped(a)
 	}
-	a := Answer{Status: ref.Status, Header: Dated(s.errorHead(), now)}
+	a := Answer{Status: ref.Status, Header: s.dated(s.errorHead(), now)}
 	switch {
 	case ref.Form == profile.Empty:
-		a.Header = Dated(typed(s.src.Head(), profile.Empty), now)
+		a.Header = s.dated(typed(s.src.Head(), profile.Empty), now)
 	case prop != "" && s.w.Forms.Annotated.V:
 		var d struct {
 			Error map[string]json.RawMessage `json:"error"`
@@ -783,23 +839,34 @@ func lands(body []byte, pointer string) bool {
 // parentOf is the pointer to the object holding the value pointer names.
 func parentOf(pointer string) string { return pointer[:strings.LastIndexByte(pointer, '/')] }
 
-// stored is body, captured at path, with the store's values for path and then what the family shows from snap
-// spliced into their places, and whether that changed it.
-func (s *Sim) stored(path string, body []byte, pinned []string, snap machine.Instant) ([]byte, bool) {
+// keptAt is what the controller holds for path as of now, the store's values and the identify state, and the chassis as it was
+// in the same hold.
+func (s *Sim) keptAt(path string, now time.Time) ([]Kept, chassis) {
 	s.wmu.Lock()
-	var mine []Kept
-	for _, k := range s.store {
+	defer s.wmu.Unlock()
+	return s.chassis.over(path, heldAt(s.store, path), now), s.chassis
+}
+
+// heldAt is what store holds for path.
+func heldAt(store []Kept, path string) []Kept {
+	var ks []Kept
+	for _, k := range store {
 		if k.Path == path {
-			mine = append(mine, k)
+			ks = append(ks, k)
 		}
 	}
-	s.wmu.Unlock()
-	out, changed := spliced(body, mine, pinned)
+	return ks
+}
+
+// stored is body, captured at path, with ks, what the controller holds for path, and then what the family shows from snap
+// spliced into their places, and whether that changed it.
+func (s *Sim) stored(path string, body []byte, ks []Kept, pinned []string, snap machine.Instant) ([]byte, bool) {
+	out, changed := spliced(body, ks, pinned)
 	if s.w == nil || s.w.Behaviour == nil {
 		return out, changed
 	}
 	var shown []Kept
-	for _, p := range s.w.Behaviour.Shown(path, body, snap) {
+	for _, p := range s.w.Behaviour.Shown(path, body, s.storeOf(path, snap, false)) {
 		shown = append(shown, Kept{Place: Place{path, p.Pointer}, Value: p.Value})
 	}
 	out, more := spliced(out, shown, pinned)

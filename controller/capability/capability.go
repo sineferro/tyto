@@ -2,8 +2,8 @@
 
 // Package capability is the behaviour a controller's data cannot say, as generic capabilities a controller set
 // switches on by name and parameterises: reset, boot-override, boot-order, mirrored-boot-order, staged-settings,
-// stored-settings, post-code, virtual-media, firmware-update, password-keeps-sessions, attestation, event-log,
-// event-service, certificate-replace and machine-acts. A set of them is the controller's behaviour.
+// stored-settings, post-code, virtual-media, firmware-update, password-keeps-sessions, reset-keeps-sessions,
+// attestation, event-log, event-service, certificate-replace and machine-acts. A set of them is the controller's behaviour.
 package capability
 
 import (
@@ -68,7 +68,15 @@ type Set struct {
 	certificate controller.Place
 	// keepSessions leaves an account's sessions in place when its password changes.
 	keepSessions bool
+	// resetKeeps leaves the sessions in place across a clean reset of the controller.
+	resetKeeps bool
+	// bootTargetStays leaves the boot override its target once the override is over.
+	bootTargetStays bool
+	remarks         []string
 }
+
+// Remarks are what the set states that its capture makes no thing of, each to be read after the set's name: no refusal.
+func (s *Set) Remarks() []string { return slices.Clone(s.remarks) }
 
 // part is one capability as it runs: the places it writes or shows, its classes, and what it shows at a path.
 type part interface {
@@ -121,6 +129,10 @@ var builders = map[string]builder{
 		s.keepSessions = true
 		return nil
 	}},
+	"reset-keeps-sessions": {"survive", func(s *Set, _ *building, _ platform.Capabilities) error {
+		s.resetKeeps = true
+		return nil
+	}},
 }
 
 // building is one build of a set: its context, and what more than one capability reads of the capture.
@@ -133,9 +145,11 @@ type building struct {
 // systemBody is what the capabilities read of the system resource.
 type systemBody struct {
 	Boot struct {
-		Enabled     string `json:"BootSourceOverrideEnabled"`
-		Target      string `json:"BootSourceOverrideTarget"`
-		Mode        string `json:"BootSourceOverrideMode"`
+		Enabled     string          `json:"BootSourceOverrideEnabled"`
+		Target      string          `json:"BootSourceOverrideTarget"`
+		Mode        string          `json:"BootSourceOverrideMode"`
+		Allowed     json.RawMessage `json:"BootSourceOverrideTarget@Redfish.AllowableValues"`
+		BootNext    json.RawMessage
 		BootOptions ref
 		BootOrder   []string
 	}
@@ -268,7 +282,13 @@ func (s *Set) Writes(base controller.Writes) controller.Writes {
 	w.Properties = s.Properties()
 	maps.Copy(w.Properties, base.Properties)
 	w.Settings, w.KeepSessions, w.Update = s.Settings(), s.keepSessions, s.update
+	w.ResetKeepsSessions, w.BootTargetStays = s.resetKeeps, s.bootTargetStays
 	w.Logs, w.Events, w.Certificate = s.logs, s.events, s.certificate
+	for _, p := range s.parts {
+		if _, keeps := p.(*stored); !keeps {
+			w.Claimed = append(w.Claimed, p.claims()...)
+		}
+	}
 	if s.reset != nil {
 		w.Resets, w.Systems = s, s.reset.systems
 	}

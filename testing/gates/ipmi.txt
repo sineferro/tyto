@@ -1,0 +1,6 @@
+# Gate cases for the IPMI over LAN surface.
+# A suite's package line: NAME ./pkg [./pkg...]: ENTRY, ENTRY...; its cases are Go subtests run in those packages, and in no others.
+# A case line: NAME T-X-NNN: SCENARIO [SCENARIO...]; the case is carried by those scenarios of the roost, and by no Go test.
+# Ranges are PREFIX-a..b. Read by internal/dev/gatecheck.
+IPMI ./view/ipmi ./node ./testing/roostrun: T-IPMI-001..008, T-IPMI-010..015, T-IPMI-020..027, T-IPMI-030..034, T-IPMI-040..044, T-IPMI-050..052, T-IPMI-060..063, T-IPMI-070..073, T-IPMI-080..082, T-IPMI-091
+IPMI T-IPMI-092: ipmi-account ipmi-boot ipmi-event-log ipmi-power ipmi-sensor

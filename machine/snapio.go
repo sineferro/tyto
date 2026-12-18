@@ -131,6 +131,7 @@ func (m *Core) install(img *Image) {
 		sched[i] = pending{Due: now.Add(p.Due.Sub(img.now)), Target: p.Target, Event: p.Event}
 	}
 	m.seed = img.seed
+	clear(m.typed)
 	m.reschedule(sched)
 }
 

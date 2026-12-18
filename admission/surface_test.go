@@ -59,6 +59,39 @@ func TestResolveSurfaceTriggers(t *testing.T) {
 	})
 }
 
+// A trigger on open sessions of IPMI waits for more than the family lets open, or it could never fire.
+func TestResolveSessionTriggers(t *testing.T) {
+	t.Parallel()
+	life := func(sessions int) machines.Change {
+		return machines.Replace("platforms/surface/controllers/bmc/L1.yaml", "stuck, for: 1m}\n", "stuck, for: 1m}\n    ipmi: "+
+			fmt.Sprintf("{restart: 1s, triggers: [{when: {requests: 99, within: 1s}, state: stuck}, "+
+				"{when: {sessions: %d}, state: stuck}]}\n", sessions))
+	}
+	limit := machines.Replace("families/plain.yaml", "defaults:\n",
+		"defaults:\n  ipmi: {sessions: {cap: {value: 3, from: manual}}}\n")
+	for _, c := range []struct {
+		name    string
+		changes []machines.Change
+		ok      bool
+	}{
+		{"below the family's cap", []machines.Change{limit, life(2)}, true},
+		{"at the family's cap", []machines.Change{limit, life(3)}, false},
+		{"below the default cap, none being given", []machines.Change{life(14)}, true},
+		{"at the default cap", []machines.Change{life(15)}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := resolved(t, "surface", "b1", c.changes...)
+			if c.ok {
+				if err != nil {
+					t.Fatalf("Resolve = %v, want it admitted", err)
+				}
+				return
+			}
+			wantKind(t, c.name, err, admission.KindLimits, "platforms/surface")
+		})
+	}
+}
+
 // A load step on open connections waits for fewer than the family's listener holds open, or it could never be reached.
 func TestResolveLoadThresholds(t *testing.T) {
 	t.Parallel()

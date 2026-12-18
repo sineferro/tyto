@@ -218,14 +218,14 @@ func TestSurfaceCrashedKeeps(t *testing.T) {
 	t.Parallel()
 	rigs := surfaceRigs(t)
 	t.Run("a crash at the node", func(t *testing.T) {
-		t.Run("a crash changes neither the machine nor the sessions nor the controller, lists no failure", func(t *testing.T) {
+		t.Run("a crash ends the sessions, changes neither the machine nor the controller, lists no failure", func(t *testing.T) {
 			r := modelServed(t, rigs(plainLife))
 			token := tokenOf(t, r)
 			before := snapshotOf(t, r.n)
 			wantSet(t, r.n, "crashed", "")
 			wantSet(t, r.n, "up", "")
-			if got := readWith(t, r, levelsHost, token); got != 200 {
-				t.Errorf("the session made before the crash reads %d after it, want 200", got)
+			if got := readWith(t, r, levelsHost, token); got != 401 {
+				t.Errorf("the session made before the crash reads %d after it, want 401", got)
 			}
 			if after := snapshotOf(t, r.n); after != before {
 				t.Error("the snapshot changed across a crash that took no time")
@@ -234,6 +234,18 @@ func TestSurfaceCrashedKeeps(t *testing.T) {
 				t.Errorf("a modelled crash listed the failures %+v", f)
 			}
 		})
+	})
+	t.Run("one advance crosses what the schedule begins", func(t *testing.T) {
+		for state, want := range map[string]int{`"crashed","for":"1m"`: 401, `"stuck","for":"1m"`: 401, `"restarting"`: 200} {
+			r := modelServed(t, rigs(plainLife))
+			token := tokenOf(t, r)
+			scheduled(t, r.n, "1m", "surface-set", `{"controller":"bmc","surface":"redfish","state":`+state+`}`)
+			advancedBy(t, r.n, "5m")
+			wantState(t, r.n, "up")
+			if got := readWith(t, r, levelsHost, token); got != want {
+				t.Errorf("after %s and its restart the session made before reads %d, want %d", state, got, want)
+			}
+		}
 	})
 }
 

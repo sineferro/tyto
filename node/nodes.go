@@ -52,6 +52,9 @@ func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]
 		if c.RedfishAddr, err = nth(cfg.RedfishAddr, i); err == nil {
 			c.AdminAddr, err = nth(cfg.AdminAddr, i)
 		}
+		if err == nil && servesIPMI(r) {
+			c.IPMIAddr, err = nth(cfg.IPMIAddr, i)
+		}
 		if err == nil && views != nil {
 			c.view = views[i-1]
 		}

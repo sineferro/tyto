@@ -305,10 +305,16 @@ func read(data []byte) (*family, error) {
 // sourced refuses a value f gives that lacks its source or its value. A null is no value: it removes the one under it.
 func (f *family) sourced() error {
 	var values []*yaml.Node
-	mark := func(n *yaml.Node) { values = append(values, n) }
-	valuesOf(profileType, &f.Defaults, mark)
+	mark := func(_ string, n *yaml.Node) { values = append(values, n) }
+	valuesOf(profileType, &f.Defaults, "", mark)
+	if err := nulledIPMI(&f.Defaults, atDefaults); err != nil {
+		return err
+	}
 	for i := range f.Images {
-		valuesOf(profileType, &f.Images[i].Profile, mark)
+		valuesOf(profileType, &f.Images[i].Profile, "", mark)
+		if err := nulledIPMI(&f.Images[i].Profile, atImage(i)); err != nil {
+			return err
+		}
 	}
 	for _, n := range values {
 		keys := keysOf(n)
@@ -326,10 +332,11 @@ func (f *family) sourced() error {
 var profileType = reflect.TypeFor[Profile]()
 
 // valuesOf marks each node of n that stands where t holds a Value, by its place in t and never by its keys, so a
-// relayed controller may be named value or from.
-func valuesOf(t reflect.Type, n *yaml.Node, mark func(*yaml.Node)) {
+// relayed controller may be named value or from. Each is marked with its place under at, of t's keys alone: a key of a map
+// is the file's own, and is left out.
+func valuesOf(t reflect.Type, n *yaml.Node, at string, mark func(at string, n *yaml.Node)) {
 	if t.Implements(valueType) {
-		mark(n)
+		mark(at, n)
 		return
 	}
 	if n.Kind != yaml.MappingNode {
@@ -338,11 +345,11 @@ func valuesOf(t reflect.Type, n *yaml.Node, mark func(*yaml.Node)) {
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		switch t.Kind() {
 		case reflect.Map:
-			valuesOf(t.Elem(), n.Content[i+1], mark)
+			valuesOf(t.Elem(), n.Content[i+1], at, mark)
 		case reflect.Struct:
 			for j := range t.NumField() {
 				if name, _, _ := strings.Cut(t.Field(j).Tag.Get("yaml"), ","); name == n.Content[i].Value {
-					valuesOf(t.Field(j).Type, n.Content[i+1], mark)
+					valuesOf(t.Field(j).Type, n.Content[i+1], at+"/"+name, mark)
 				}
 			}
 		}
@@ -368,7 +375,7 @@ func (f *family) into(t Table, name string, base *yaml.Node, budget *yamlread.Re
 	if err != nil {
 		return nil, err
 	}
-	if t.Defaults[name], err = decoded(defaults); err != nil {
+	if t.Defaults[name], err = decoded(defaults, atDefaults); err != nil {
 		return nil, err
 	}
 	if err := f.check(); err != nil {
@@ -376,7 +383,7 @@ func (f *family) into(t Table, name string, base *yaml.Node, budget *yamlread.Re
 	}
 	t.Rules[name] = f.CaptureRules
 	parts := f.Key.Parts()
-	for _, l := range f.Images {
+	for i, l := range f.Images {
 		k := Key{Family: name, Line: l.Line, Channel: l.Channel, Version: l.Version}
 		_, twice := t.Images[k]
 		if twice || !k.has(parts) {
@@ -386,7 +393,7 @@ func (f *family) into(t Table, name string, base *yaml.Node, budget *yamlread.Re
 		if err != nil {
 			return nil, err
 		}
-		if t.Images[k], err = decoded(n); err != nil {
+		if t.Images[k], err = decoded(n, atImage(i)); err != nil {
 			return nil, err
 		}
 	}
@@ -400,7 +407,7 @@ func overlaid(budget *yamlread.Reader, target, patch *yaml.Node) (*yaml.Node, er
 	case 0:
 	case yaml.MappingNode:
 		values := map[*yaml.Node]bool{}
-		valuesOf(profileType, patch, func(n *yaml.Node) { values[n] = true })
+		valuesOf(profileType, patch, "", func(_ string, n *yaml.Node) { values[n] = true })
 		var err error
 		// A value given over another replaces it whole: a part kept would carry the source of what it does not restate.
 		if merged, err = yamlread.Merge(target, patch, maxWidth, func(n *yaml.Node) bool { return values[n] }); err != nil {
@@ -417,12 +424,22 @@ func overlaid(budget *yamlread.Reader, target, patch *yaml.Node) (*yaml.Node, er
 	return merged, nil
 }
 
-func decoded(n *yaml.Node) (Profile, error) {
+// The places of a file's profiles.
+const atDefaults = "/defaults"
+
+func atImage(i int) string { return fmt.Sprintf("/images/%d/profile", i) }
+
+// decoded is the profile n holds, checked. A refusal of its IPMI keys names their place under at, where the file gives
+// the profile: what it was merged over was checked before it, so what is refused is the file's own there.
+func decoded(n *yaml.Node, at string) (Profile, error) {
 	var p Profile
 	if err := yamlread.Decode(n, &p); err != nil {
 		return Profile{}, err
 	}
-	return p, p.check()
+	if err := p.check(); err != nil {
+		return p, err
+	}
+	return p, p.IPMI.check(at + "/ipmi")
 }
 
 // maxBody is the most bytes of a page or body a profile holds.
@@ -577,11 +594,19 @@ func (p Profile) check() error {
 		}
 	}
 	for _, d := range durations {
-		if (d.From != "" || d.V != 0) && (d.V <= 0 || d.V > 24*time.Hour) {
-			return invalid("a duration not over zero and at most a day")
+		if outOfBounds(d) {
+			return invalid(badDuration)
 		}
 	}
 	return s.Token.V.check()
+}
+
+// badDuration is how a duration that is outOfBounds is refused.
+const badDuration = "a duration not over zero and at most a day"
+
+// outOfBounds says whether a duration is given and is none a node can wait.
+func outOfBounds(d Value[time.Duration]) bool {
+	return (d.From != "" || d.V != 0) && (d.V <= 0 || d.V > 24*time.Hour)
 }
 
 // maxHead is the most headers an error head holds.

@@ -95,7 +95,8 @@ func readSecret(path string) ([]byte, bool, error) {
 // generatedUser is the account serve makes when none is given.
 const generatedUser = "admin"
 
-// generated is one Administrator with a password from the system's random source.
+// generated is one Administrator with a password from the system's random source: 100 bits in the 20 characters that IPMI
+// takes at most.
 func generated() controller.Account {
-	return controller.Account{UserName: generatedUser, Password: rand.Text(), RoleID: "Administrator"}
+	return controller.Account{UserName: generatedUser, Password: rand.Text()[:20], RoleID: "Administrator"}
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/platform/profile"
 )
@@ -151,6 +152,8 @@ type qrelay struct {
 }
 
 func (r *qrelay) Queries() profile.Queries { return r.queries }
+
+func (*qrelay) Owner() *controller.Sim { return nil }
 
 func TestExpandAcrossRelay(t *testing.T) {
 	const board = "/redfish/v1/Systems/Board_0"

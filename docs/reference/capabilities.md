@@ -28,8 +28,9 @@ Parameters take these forms:
 - `staged-settings`: takes the settings `resource` holds at `attributes`, the system's BIOS and its attributes where not
   given, through the settings object it links: `object` names it, else it is the one linked below the system or the
   resource.
-- `stored-settings`: keeps writes in the configuration store: every property of each resource but its annotations and
-  identity, and each pointer wherever a captured body holds a value of its kind there.
+- `stored-settings`: keeps writes in the configuration store: every property at the top level of each resource but its
+  annotations and identity, none within its objects, and each pointer wherever a captured body holds a value of its kind
+  there.
 - `post-code`: shows the host's post code at `pointer` of `resource`: `off` while it is off, `init` through its POST
   states in turn, and the captured code once it has booted.
 - `virtual-media`: takes the insert and eject actions of the slots of `collection`, the system's where not given, for
@@ -37,6 +38,8 @@ Parameters take these forms:
   it.
 - `password-keeps-sessions`: leaves an account's sessions in place when its password changes, for a machine
   characterised that way; without it a change ends them.
+- `reset-keeps-sessions`: leaves the Redfish sessions in place across a reset of the exposing controller, for a machine
+  characterised that way, whose service saves them as it exits cleanly; without it a reset ends them.
 - `desync`: makes the controller report state out of step with the machine's, for the effects it names.
 - `surface-life`: gives each surface of the exposing controller a life of its own.
 - `load`: gives the controller a load ladder, which its load climbs and falls.
@@ -66,14 +69,24 @@ shows a controller that holds one list over the other.
 ## `boot-override`
 
 `boot-override` takes the system's boot override and next boot; the lists are the values it takes, the defaults where
-not given.
+not given. `targetAfterOnce` is what the target shows once a boot has taken a one-time override, or a factory default
+any: none, the default, or keep, the target it had. Either way the next boot shows null.
 
-Where a list is not given it takes the values the DMTF schema defines for the property.
+Where a list is not given it takes the values the DMTF schema defines for the property. Where the set serves IPMI the
+override is its [boot flags](../guides/ipmi.md#the-boot-flags) too, unless the set's `ipmi` [splits
+them](roost.md#ipmi-1). A boot takes a `Once` override as it completes. `BootSourceOverrideEnabled` is then `Disabled`,
+`BootSourceOverrideTarget` `None` and `BootNext` null; the mode stays. Where `targetAfterOnce` is `keep`, or the capture
+lists allowable targets and `None` is not one of them, the target stays the one the boot took, so that a client's write
+of what it reads is one the system lists; a write of `Once` alone then arms that target again. A factory default leaves
+the target of an override as such a boot does. A `Continuous` override stays as it is, and one that a client disabled
+keeps its target. The captured `BootNext` is null as soon as a client writes any of the override, unless that gives
+another.
 
 <!-- keys platform.BootOverride -->
 
 - `modes` (list of text).
 - `enablements` (list of text).
+- `targetAfterOnce` (text); one of `none`, `keep`; `none` where not given.
 
 ## `boot-order`
 
@@ -132,8 +145,9 @@ The members of `applyFailure`:
 
 ## `stored-settings`
 
-`stored-settings` keeps writes in the configuration store: every property of each resource but its annotations and
-identity, and each pointer wherever a captured body holds a value of its kind there.
+`stored-settings` keeps writes in the configuration store: every property at the top level of each resource but its
+annotations and identity, none within its objects, and each pointer wherever a captured body holds a value of its kind
+there.
 
 It never keeps an annotation or the properties `Id`, `Name`, `Description`, `Password`, and no resource at or under
 `/redfish/v1/AccountService/Accounts`, `/redfish/v1/SessionService/Sessions`. It names at least one resource or pointer.
@@ -182,6 +196,17 @@ that way; without it a change ends them.
 
 It takes no parameters: write it `{}`.
 
+## `reset-keeps-sessions`
+
+`reset-keeps-sessions` leaves the Redfish sessions in place across a reset of the exposing controller, for a machine
+characterised that way, whose service saves them as it exits cleanly; without it a reset ends them. It holds for the
+operator's reset, the manager's graceful restart and a Cold Reset over IPMI. A forced restart, a loss of AC, a factory
+default, the boot of a controller whose own image was dark until its part was replaced, a restart of one that its load
+had hung and a reset that finds the service stuck are no clean exit, and end them all the same, as do a move to another
+level and the node's own restart after a panic. No reset keeps an IPMI session.
+
+It takes no parameters: write it `{}`.
+
 ## `desync`
 
 `desync` makes the controller report state out of step with the machine's, for the effects it names.
@@ -226,15 +251,21 @@ The members of `pattern`:
 `surface-life` gives each surface of the exposing controller a life of its own.
 
 A surface is up, stuck, crashed, restarting or stale. A stuck surface takes no connection and answers nothing, a crashed
-or restarting one refuses connections on Linux and elsewhere takes them and resets them, and a stale one answers from a
-copy of its controller's state taken as it went stale. A crashed surface restarts after `restart`, and a state with a
-`for` ends when it is over; with none it holds until the operator ends it or the controller resets. A trigger is tried
+or restarting one refuses connections on Linux and elsewhere takes them and resets them (over IPMI it refuses on Linux
+where the kernel lets it, and else drops what comes), and a stale one answers from a copy of its controller's state
+taken as it went stale. A crashed surface restarts after `restart`, and a state with a `for` ends when it is over; with
+none it holds until the operator ends it or the controller resets. A crash ends every Redfish session, and so does a
+restart of a stuck surface, which is killed; a clean restart, `restarting` by itself, keeps them. A trigger is tried
 only while the surface is up and counts afresh when its state ends. The first trigger that fires wins. A `connections`
-count must be below the connection cap of the controller's family. Only the exposing controller has a surface.
+count must be below the connection cap of the controller's family, and a `sessions` count below its session cap. Only
+the exposing controller has a surface. The set names `redfish`, `ipmi` or both: `ipmi` only where it serves IPMI over
+LAN. `connections` is of `redfish` alone and `sessions` of `ipmi` alone.
 
 <!-- keys platform.SurfaceLife -->
 
 - `redfish` (object): `redfish` is the life of the controller's `redfish` service.
+- `ipmi` (object): `ipmi` is the life of the `ipmi` over LAN that the controller's set states. Every whole number under
+  it, as requests, connections and sessions, is held to the forms of an event-log number.
 
 The members of `redfish`:
 
@@ -260,10 +291,14 @@ The members of `when`:
 <!-- keys platform.SurfaceWhen -->
 
 - `requests` (integer): `requests` fires on the request that makes more than this many within the trailing `within` of
-  node time: from 1 to 65536.
+  node time: from 1 to 65536. Over IPMI the messages of a login, a ping and what is dropped are no requests.
 - `within` (duration): `within` is the window of `requests`: over zero and at most an hour.
 - `connections` (integer): `connections` fires when an accepted connection makes more than this many open at once: from
   1 to 65536, and below the connection cap of the controller's family.
+- `sessions` (integer): `sessions` fires when a login over IPMI makes more than this many sessions open at once: from 1,
+  and below the session cap of the controller's family, which is at most 63.
+
+The members of `ipmi` are those of `redfish` of `surface-life` above.
 
 ## `load`
 
@@ -459,8 +494,11 @@ Each entry of `shows`:
 ## `event-log`
 
 `event-log` grows the controller's logs from the machine's events, by a model of each. A log starts with the entries its
-capture holds, oldest first, and appends an entry for each event of the machine its triggers match, dated by the node
-clock; an operator's act appends one by its name. A log the set does not name is served as captured and never grows.
+capture holds, oldest first, and appends an entry for each event of the machine its triggers match, dated by the
+controller's clock, which is the node's until a client sets it over IPMI or at its DateTime; an operator's act appends
+one by its name. The DateTime of its service shows that clock, where no client writes it. A log the set does not name is
+served as captured and never grows. Every whole number under it, as capacity, sensorNumber and eventType, is decimal
+digits with no leading zero, or 0x and lowercase hexadecimal digits: 1_000, +8 and 010 are refused.
 
 <!-- keys platform.EventLog -->
 
@@ -500,7 +538,8 @@ Each entry of `on`:
   fault.
 - `to` (text): `to` is the value `key` takes that appends it; any value where not given.
 - `gone` (true or false): `gone` appends it as `key` goes, in place of `to`.
-- `event` (text): `event` is an event of the controller's own, `controller-reset`, in place of `key`.
+- `event` (text): `event` is an event of the controller's own in place of `key`: `controller-reset`, or `log-cleared`, a
+  client's clear of the log the entry is of.
 
 The members of `event`:
 

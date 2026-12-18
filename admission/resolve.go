@@ -70,6 +70,7 @@ type Resolved struct {
 	relays []Relay
 	pin    bool
 	bundle string
+	users  profile.IPMIUsers // whose IPMI's users are, as the platform's bundles that serve it say
 
 	// The roost's sanitized capture the start serves, read from roost at the set file at names it from, and its
 	// digest once taken.
@@ -107,8 +108,12 @@ func Resolve(r *roost.Roost, req Request) (*Resolved, error) {
 	}
 	var exposing string
 	var set *platform.Set
+	var users profile.IPMIUsers
 	if pl != nil {
 		exposing, set = pl.Exposing()
+		if users, err = ipmiUsers(table, pl, treePath(req.Platform)); err != nil {
+			return nil, err
+		}
 	}
 	// A start that names no capture, or one the tree's exposing set lists, serves that one, and a refusal of it or of the
 	// capture against it is the tree's; a tree with no such set is one the model refuses.
@@ -155,7 +160,7 @@ func Resolve(r *roost.Roost, req Request) (*Resolved, error) {
 		}
 		return nil, err
 	}
-	res.bundle = bundle
+	res.bundle, res.users = bundle, users
 	if named != nil && named.Sanitized != "" {
 		res.roost, res.sanitized, res.at = r, named.Sanitized, decl.at
 	}

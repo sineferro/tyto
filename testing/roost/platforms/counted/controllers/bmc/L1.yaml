@@ -3,8 +3,105 @@ kind: ControllerSet
 captures: [{machine: counted}]
 capabilities:
   reset: {acts: {"On": on, ForceOff: off, ForceRestart: host-reset}}
+  stored-settings: {resources: [/redfish/v1/Managers/1]}
+  event-log:
+    logs:
+      events:
+        service: /redfish/v1/Managers/1/LogServices/Events
+        capacity: 6
+        full: stop
+        entries:
+          card-in:
+            on: [{key: "f:card1.absent", gone: true}]
+            entryType: SEL
+            severity: OK
+            message: Card inserted
+            event: {generator: "0x0020", sensorType: Entity Presence, sensorNumber: 0x40, eventType: 0x6f, direction: assert,
+              data: "00"}
+          card-out:
+            on: [{key: "f:card1.absent"}]
+            entryType: SEL
+            severity: Critical
+            message: Card removed
+            event: {generator: "0x0020", sensorType: Entity Presence, sensorNumber: 0x40, eventType: 0x6f, direction: deassert,
+              data: "00"}
+          power-off:
+            on: [{key: host.power, to: "off"}]
+            entryType: SEL
+            severity: OK
+            message: Host powered off
+            event: {generator: "0x0120", sensorType: "0x22", sensorNumber: 0x41, eventType: 0x6f, direction: assert,
+              data: "86A1b2"}
+          note: {entryType: Oem, severity: OK, message: Operator note}
+ipmi:
+  channel: {number: 8, limit: operator}
+  lan: {backupGateway: {value: 192.0.2.254}, community: {value: made-up}}
+  sel: {log: events, clockAt: "/redfish/v1/Managers/1#/DateTime"}
+  sol:
+    {computer: host, enabled: true, level: operator, accumulate: 50ms, sendThreshold: 96, retries: 3, retryInterval: 200ms,
+    bitRate: 115200}
+  sdr:
+    - id: 0x0010
+      full:
+        {owner: 0x20, number: 0x30, entity: {id: 7, instance: 1}, capabilities: {thresholdAccess: 1, hysteresisSupport: 1},
+        type: 1, eventType: 1, deassertionMask: 0x3000, readingMask: 0x18, units: {base: 1}, positiveHysteresis: 4,
+        negativeHysteresis: 4, m: 5, resultExponent: -1, maximum: 255, thresholds: {upperNonCritical: 90, upperCritical: 100},
+        idString: Card Temp}
+      reading: {source: "q:card1.temp0"}
+    - id: 0x0020
+      full:
+        {owner: 0x20, number: 0x31, entity: {id: 7, instance: 1}, capabilities: {thresholdAccess: 1}, type: 1, eventType: 1,
+        assertionMask: 0x1000, readingMask: 0x01, units: {base: 1}, format: 2, m: 25, b: 10, resultExponent: -2,
+        thresholds: {lowerNonCritical: 0xe0}, idString: Inlet Temp}
+      reading: {source: "q:chassis.inlet0"}
+    - id: 0x0021
+      compact:
+        {owner: 0x20, number: 0x40, entity: {id: 11, instance: 1}, type: 0x25, eventType: 0x6f, readingMask: 3, idString: Card}
+      reading: {source: "c:card1", states: {present: 1, absent: 2}}
+    - id: 0x0022
+      compact: {owner: 0x20, number: 0x41, type: 0x22, eventType: 0x6f, readingMask: 0x41, idString: Host Power}
+      reading: {source: host.power, states: {"on": 1, "off": 0x40}}
+    - id: 0x0030
+      compact:
+        {owner: 0x20, number: 0x50, type: 0x21, eventType: 0x6f, readingMask: 4, shareCount: 2, entityIncrements: true,
+        idString: Slot}
+      reading: {value: 4}
+    - id: 0x0031
+      compact: {owner: 0x20, number: 0x60, type: 7, eventType: 0x6f, readingMask: 1, idString: Spare}
+    - id: 0x0040
+      eventOnly: {owner: 0x20, number: 0x70, type: 0x12, eventType: 0x6f, idString: Events}
+    - id: 0x0100
+      fruLocator: {accessAddress: 0x20, logical: true, deviceType: 0x10, entity: {id: 7, instance: 1}, idString: Board}
+    - id: 0x0200
+      controllerLocator:
+        {address: 0x20, chassisDevice: true, repositoryDevice: true, sensorDevice: true, entity: {id: 6, instance: 1},
+        idString: Controller}
+    - raw: 000351c0040102a5a5
+  fru:
+    - id: 0
+      chassis:
+        {type: 0x17, partNumber: {source: "/redfish/v1/Chassis/1#/PartNumber"}, serialNumber: {source: "q:chassis.serial"},
+        custom: [{value: row A}]}
+      board:
+        {manufactured: 2026-01-02T03:04:00Z, manufacturer: {value: Synthetic}, productName: {value: Main Board},
+        serialNumber: {value: BRD-0001}, partNumber: {value: BRD-200}, fileID: {value: f.1}, custom: [{value: first}, {value: ""}]}
+      product:
+        {language: 25, manufacturer: {value: Synthetic}, name: {value: Counted Node}, partNumber: {value: NODE-1},
+        version: {source: "/redfish/v1/Managers/1#/FirmwareVersion"},
+        serialNumber: {source: "/redfish/v1/Chassis/1#/SerialNumber"},
+        assetTag: {source: "/redfish/v1/Chassis/1#/AssetTag"}, fileID: {value: f.2}, custom: [{source: host.power}]}
+    - id: 1
+      part: card1
+      board:
+        {manufactured: 2026-01-03T00:00:00Z, manufacturer: {value: Synthetic}, productName: {value: Counted Card},
+        serialNumber: {source: "q:card1.serial"}, partNumber: {source: "/redfish/v1/Chassis/1/PCIeDevices/Card1#/PartNumber"}}
+      multiRecords: [{type: 0xc0, data: "010203"}, {type: 0xd1}]
+    - {id: 2, raw: 01000000000100fec08201ffbe01}
 stated:
   - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}
+  - {at: "/redfish/v1/Chassis/1#/SerialNumber", source: "q:chassis.serial"}
+  - {at: "/redfish/v1/Chassis/1/PCIeDevices/Card1#/SerialNumber", source: "q:card1.serial"}
+  - {at: "/redfish/v1/Chassis/1/PCIeDevices/Card1#/Status/State", source: "c:card1"}
   - {at: "/redfish/v1/Chassis/1/Sensors/CardTemp#/Reading", source: "q:card1.temp0"}
   - {at: "/redfish/v1/Chassis/1/Sensors/CardErrors#/Reading", source: "q:card1.errors0"}
   - {at: "/redfish/v1/Chassis/1/Sensors/BusRetrains#/Reading", source: "q:card1.retrains0"}

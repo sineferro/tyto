@@ -29,7 +29,8 @@ func document(t *testing.T, b operator.Backend) []byte {
 // replayBackend is the parts of a node that replays a capture: none of the machine's, and no snapshot.
 func replayBackend() operator.Backend {
 	b := fullBackend(new(int))
-	b.Act, b.Controller, b.Snapshot, b.Restore, b.Level, b.Attestation = nil, nil, nil, nil, nil, nil
+	b.Act, b.Console, b.Controller, b.Snapshot, b.Restore, b.Level, b.Attestation = nil, nil, nil, nil, nil, nil, nil
+	b.IPMILog = nil
 	return b
 }
 

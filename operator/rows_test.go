@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
+	"github.com/sineferro/tyto/view/ipmi"
 )
 
 var advanceCases = []struct {
@@ -84,7 +86,7 @@ var timeoutCases = []struct {
 
 var faultCases = []struct {
 	body string
-	want https.Fault
+	want fault.Fault
 	ok   bool
 }{
 	{`{"kind":"reset"}`, https.Fault{Kind: https.Reset, Probability: 1}, true},
@@ -108,6 +110,15 @@ var faultCases = []struct {
 		true},
 	{`{"kind":"stale-etag","path":"/redfish/v1/Systems/1"}`, https.Fault{Kind: https.StaleETag, Probability: 1,
 		Path: "/redfish/v1/Systems/1"}, true},
+	{`{"kind":"ipmi-latency","netFn":6,"command":1,"delay":"2s","count":3,"probability":0.5,` +
+		`"window":{"after":"10s","for":"1m"}}`,
+		ipmi.Fault{Kind: ipmi.FaultLatency, NetFn: new(uint8(6)), Command: new(uint8(1)), Probability: 0.5, Count: 3,
+			After: 10 * time.Second, For: time.Minute, Delay: 2 * time.Second}, true},
+	{`{"kind":"ipmi-drop","netFn":0}`, ipmi.Fault{Kind: ipmi.FaultDrop, NetFn: new(uint8), Probability: 1}, true},
+	{`{"kind":"ipmi-code","code":192}`, ipmi.Fault{Kind: ipmi.FaultCode, Probability: 1, Code: 0xc0}, true},
+	{`{"kind":"ipmi-truncate","bytes":2}`, ipmi.Fault{Kind: ipmi.FaultTruncate, Probability: 1, Bytes: 2}, true},
+	{`{"kind":"ipmi-truncate"}`, ipmi.Fault{Kind: ipmi.FaultTruncate, Probability: 1}, true},
+	{`{"kind":"ipmi-expire"}`, ipmi.Fault{Kind: ipmi.FaultExpire, Probability: 1}, true},
 	{"", https.Fault{}, false},
 	{`{}`, https.Fault{}, false},
 	{`null`, https.Fault{}, false},
@@ -240,16 +251,16 @@ func TestClockBodies(t *testing.T) {
 
 // kept is a fault table that keeps what it is asked, and refuses nothing.
 type kept struct {
-	added    []https.Fault
+	added    []fault.Fault
 	cleared  []int
 	allClear int
 }
 
-func (k *kept) Add(f https.Fault) (https.Listed, error) {
+func (k *kept) Add(f fault.Fault) (fault.Listed, error) {
 	k.added = append(k.added, f)
-	return https.Listed{ID: len(k.added), Fault: f}, nil
+	return fault.Listed{ID: len(k.added), Fault: f}, nil
 }
-func (k *kept) List() []https.Listed { return nil }
+func (k *kept) List() []fault.Listed { return nil }
 func (k *kept) Clear(id int) error   { k.cleared = append(k.cleared, id); return nil }
 func (k *kept) ClearAll()            { k.allClear++ }
 

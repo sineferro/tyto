@@ -16,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/platform/profile"
@@ -292,20 +293,22 @@ func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, boo
 	a := t.byID(id)
 	if a == nil {
 		nf := s.notFound(r.Path)
-		nf.Header = Dated(nf.Header, now)
+		nf.Header = s.dated(nf.Header, now)
 		return nf, true
 	}
 	f := s.w.Forms
 	switch r.Method {
 	case http.MethodGet:
-		return Answer{Status: http.StatusOK, Header: Dated(typed(s.src.Head(), profile.Redfish), now),
+		return Answer{Status: http.StatusOK, Header: s.dated(typed(s.src.Head(), profile.Redfish), now),
 			Body: s.accountBody(a)}, true
 	case http.MethodDelete:
 		if a.configured {
 			return s.disallowed(r.Method, "GET, PATCH", now), true
 		}
-		t.accounts = slices.DeleteFunc(t.accounts, func(x *account) bool { return x == a })
-		t.dropSessions(func(user string) bool { return user != a.name })
+		if a.id == p.id && !t.rules.DeleteOwn {
+			return s.form(t.rules.Forbidden, r.Path, now), true // no client deletes the account it is known by
+		}
+		t.delete(a)
 		return s.reply(f.Done.V, now, ""), true
 	case http.MethodPatch:
 		return s.changePassword(r, a, now), true
@@ -319,7 +322,7 @@ func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, boo
 // disallowed is the refusal of method on an account resource that allows only allow.
 func (s *Sim) disallowed(method, allow string, now time.Time) Answer {
 	a := s.refused(method, Resource{Header: []wire.Header{{Name: "Allow", Value: allow}}})
-	a.Header = Dated(a.Header, now)
+	a.Header = s.dated(a.Header, now)
 	return a
 }
 
@@ -327,9 +330,13 @@ func (s *Sim) disallowed(method, allow string, now time.Time) Answer {
 // the value. It requires t.mu held.
 func (s *Sim) changePassword(r *Request, a *account, now time.Time) Answer {
 	f := s.w.Forms
-	props := written(r.Write)
-	if r.Write == nil || len(props) == 0 {
+	body := written(r.Write)
+	if len(body) == 0 {
 		return s.reply(f.Malformed.V, now, "")
+	}
+	props, _ := asked(s.accountBody(a), body)
+	if len(props) == 0 {
+		return s.reply(f.Done.V, now, "")
 	}
 	var raw json.RawMessage
 	for _, x := range props {
@@ -350,11 +357,43 @@ func (s *Sim) changePassword(r *Request, a *account, now time.Time) Answer {
 	if !ok || !s.t.validPassword(password) {
 		return s.reply(f.Format.V, now, "Password", "", "Password")
 	}
-	a.password, a.failures = digested(password), 0
-	if !s.w.KeepSessions {
-		s.t.dropSessions(func(user string) bool { return user != a.name })
-	}
+	s.t.setPassword(a, s.t.secretOf(password), s.w.KeepSessions)
 	return s.reply(f.Done.V, now, "")
+}
+
+// setPassword gives a a password, and ends its sessions unless those over Redfish are kept. It requires t.mu held.
+func (t *table) setPassword(a *account, set secret, keep bool) {
+	if !sameSecret(set, a.password) {
+		a.changes++
+	}
+	a.password, a.failures = set, 0
+	if !keep {
+		t.dropSessions(func(user string) bool { return user != a.name })
+	}
+}
+
+// end ends every session of a. It requires t.mu held.
+func (t *table) end(a *account) {
+	a.changes++
+	t.dropSessions(func(user string) bool { return user != a.name })
+}
+
+// delete deletes a. It requires t.mu held.
+func (t *table) delete(a *account) {
+	t.accounts = slices.DeleteFunc(t.accounts, func(x *account) bool { return x == a })
+	t.dropSessions(func(user string) bool { return user != a.name })
+}
+
+// taken says whether an account other than a has the name. It requires t.mu held.
+func (t *table) taken(name string, a *account) bool {
+	return slices.ContainsFunc(t.accounts, func(b *account) bool { return b != a && strings.EqualFold(b.name, name) })
+}
+
+// add adds a under the next id. It requires t.mu held.
+func (t *table) add(a *account) {
+	a.id = strconv.Itoa(t.nextID)
+	t.nextID++
+	t.accounts = append(t.accounts, a)
 }
 
 // accountBody is what an account reads as: never its password or its digest. It requires t.mu held.
@@ -410,7 +449,7 @@ func (s *Sim) listAccounts(now time.Time) Answer {
 	if captured != "" || !held {
 		h = append(h, wire.Header{Name: "ETag", Value: tag})
 	}
-	return Answer{Status: http.StatusOK, Header: Dated(h, now), Body: body}
+	return Answer{Status: http.StatusOK, Header: s.dated(h, now), Body: body}
 }
 
 // accountsTag is the tag of body, the account listing served in place of was, captured with the tag captured: by the
@@ -498,54 +537,54 @@ func (s *Sim) createAccount(r *Request, p principal, now time.Time) Answer {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if slices.ContainsFunc(t.accounts, func(a *account) bool { return strings.EqualFold(a.name, user) }) {
+	if t.taken(user, nil) {
 		return s.reply(f.Exists.V, now, "UserName", "ManagerAccount", "UserName", "")
 	}
 	if len(t.accounts) >= MaxAccounts {
 		return s.reply(f.Limit.V, now, "")
 	}
-	a := &account{id: strconv.Itoa(t.nextID), name: user, role: role, password: digested(password),
-		enabled: string(vals["Enabled"]) != "false"}
-	t.nextID++
-	t.accounts = append(t.accounts, a)
-	h := append(Dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: s.accts + "/" + a.id})
+	a := &account{name: user, role: role, password: t.secretOf(password), enabled: string(vals["Enabled"]) != "false",
+		user: t.freeUser(t.accounts), access: defaultAccess}
+	t.add(a)
+	h := append(s.dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: s.accts + "/" + a.id})
 	return Answer{Status: http.StatusCreated, Header: h, Body: s.accountBody(a)}
 }
 
-// savedAccounts are every account as a snapshot keeps it, and the id the next create takes.
-func (s *Sim) savedAccounts() ([]Created, int) {
-	if s.t == nil {
-		return nil, 0
-	}
-	s.t.mu.Lock()
-	defer s.t.mu.Unlock()
+// saved are every account as a snapshot keeps it, and the id the next create takes.
+func (t *table) saved() ([]Created, int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	var out []Created
-	for _, a := range s.t.accounts {
-		out = append(out, Created{ID: a.id, UserName: a.name, RoleID: a.role, Configured: a.configured,
+	for _, a := range t.accounts {
+		c := Created{ID: a.id, UserName: a.name, RoleID: a.role, Configured: a.configured,
 			Enabled: a.enabled, Digest: slices.Clone(a.password.d), Failures: a.failures, Failed: a.failed,
-			LockedUntil: a.lockedTo})
+			LockedUntil: a.lockedTo, User: a.user, Key: a.password.key,
+			HadKey: a.password.lost || !a.password.key.IsZero(), Size: a.password.size, Level: a.level, NoSOL: a.noSOL}
+		if a.access != defaultAccess {
+			c.Access = new(a.access)
+		}
+		out = append(out, c)
 	}
-	return out, s.t.nextID
+	return out, t.nextID
 }
 
-// restorableAccounts are the accounts cs restore, and the id the next create takes, or ErrDurable for any account
-// this controller could not have saved. A configured account cs leaves out is restored as configured. Each lock and
-// failure time moves by since, so that what was left of it carries on. A controller that does not model writes holds
-// no accounts to restore, and answers nil.
-func (s *Sim) restorableAccounts(cs []Created, next int, since time.Duration) ([]*account, int, error) {
-	if s.t == nil || s.w == nil {
+// restorableAccounts are the accounts cs restore in t, which is either table, and the id the next create takes, or ErrDurable
+// for any account this controller could not have saved. A configured account cs leaves out is restored as configured. Each
+// lock and failure time moves by since, so that what was left of it carries on. A controller that does not model writes
+// holds no accounts to restore, and answers nil.
+func (s *Sim) restorableAccounts(t *table, cs []Created, next int, since time.Duration) ([]*account, int, error) {
+	if t == nil || s.w == nil {
 		if len(cs) > 0 || next != 0 {
 			return nil, 0, ErrDurable
 		}
 		return nil, 0, nil
 	}
-	t := s.t
 	t.mu.Lock()
 	var out []*account
 	for _, a := range t.accounts {
 		if a.configured {
 			c := *a
-			c.password, c.failures, c.failed, c.lockedTo = a.initial, 0, time.Time{}, time.Time{}
+			c.reset()
 			out = append(out, &c)
 		}
 	}
@@ -557,36 +596,56 @@ func (s *Sim) restorableAccounts(cs []Created, next int, since time.Duration) ([
 	next = max(next, confs+1)
 	seen := map[string]bool{}
 	for _, c := range cs {
-		if len(c.Digest) != sha256.Size || c.Failures < 0 || c.Failures > maxFailures {
+		// Where the users of IPMI are apart each of them has its id, and no account has one. Joined, an account may have none:
+		// the controller that saved it may have served no IPMI.
+		if s.split() && (t == s.t) != (c.User == 0) {
+			return nil, 0, ErrDurable
+		}
+		if len(c.Digest) != sha256.Size || c.Failures < 0 || c.Failures > maxFailures || !c.keepsIPMI() {
 			return nil, 0, ErrDurable
 		}
 		if c.Configured {
 			i := slices.IndexFunc(out[:confs], func(a *account) bool { return a.name == c.UserName })
-			if i < 0 || seen[c.UserName] || out[i].id != c.ID || out[i].role != c.RoleID || !c.Enabled {
+			if i < 0 || seen[c.UserName] || out[i].id != c.ID || out[i].role != c.RoleID || c.Level != 0 ||
+				!t.ipmi && !c.Enabled || t.ipmi && c.User != 0 && c.User != out[i].user {
 				return nil, 0, ErrDurable
 			}
 			seen[c.UserName] = true
 			a := out[i]
-			a.password, a.failures, a.failed, a.lockedTo = secret{d: slices.Clone(c.Digest)}, c.Failures,
+			a.enabled, a.access, a.noSOL = c.Enabled, t.accessOf(c), c.NoSOL
+			a.password, a.failures, a.failed, a.lockedTo = t.restored(c, a.initial), c.Failures,
 				shifted(c.Failed, since), shifted(c.LockedUntil, since)
 			continue
 		}
 		n, err := strconv.Atoi(c.ID)
 		if err != nil || strconv.Itoa(n) != c.ID || n <= 0 || n >= maxNextID || !validName(c.UserName) ||
-			!s.knownRole(c.RoleID) || slices.ContainsFunc(out, func(a *account) bool {
+			!s.ranked(t, c) || slices.ContainsFunc(out, func(a *account) bool {
 			return a.id == c.ID || strings.EqualFold(a.name, c.UserName)
 		}) {
 			return nil, 0, ErrDurable
 		}
-		out = append(out, &account{id: c.ID, name: c.UserName, role: c.RoleID, enabled: c.Enabled,
-			password: secret{d: slices.Clone(c.Digest)}, failures: c.Failures, failed: shifted(c.Failed, since),
-			lockedTo: shifted(c.LockedUntil, since)})
+		user, ok := t.restoredUser(c, out)
+		if !ok {
+			return nil, 0, ErrDurable
+		}
+		out = append(out, &account{id: c.ID, name: c.UserName, role: c.RoleID, enabled: c.Enabled, user: user,
+			access: t.accessOf(c), noSOL: c.NoSOL, level: c.Level, password: t.restored(c, secret{}), failures: c.Failures,
+			failed: shifted(c.Failed, since), lockedTo: shifted(c.LockedUntil, since)})
 		next = max(next, n+1)
 	}
 	if len(out) > MaxAccounts {
 		return nil, 0, ErrDurable
 	}
 	return out, next, nil
+}
+
+// ranked says whether the account that c keeps, created in t, has what gives it its rights there: a role of this controller,
+// or in a table of IPMI's own a level.
+func (s *Sim) ranked(t *table, c Created) bool {
+	if t == s.t {
+		return c.Level == 0 && s.knownRole(c.RoleID)
+	}
+	return c.RoleID == "" && c.Level <= ipmi.PrivilegeOEM
 }
 
 // shifted is t by d, or none where t is none.
@@ -597,10 +656,9 @@ func shifted(t time.Time, d time.Duration) time.Time {
 	return t.Add(d)
 }
 
-// restoreAccounts puts accounts in place. A session lasts only where its account comes back unchanged, so a
+// restore puts accounts in place. A session lasts only where its account comes back unchanged, so a
 // restore never hands one account's session to another of the same name.
-func (s *Sim) restoreAccounts(accounts []*account, next int) {
-	t := s.t
+func (t *table) restore(accounts []*account, next int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	same := func(user string) bool {
@@ -613,16 +671,39 @@ func (s *Sim) restoreAccounts(accounts []*account, next int) {
 		return o.id == n.id && o.role == n.role && o.enabled == n.enabled && sameSecret(n.password, o.password)
 	}
 	t.dropSessions(same)
+	for _, n := range accounts {
+		if o := t.byID(n.id); o != nil {
+			n.changes = o.changes
+			if o.enabled && !n.enabled || !sameSecret(n.password, o.password) {
+				n.changes++
+			}
+		}
+	}
 	t.accounts, t.nextID = accounts, next
 }
 
-// factoryAccounts leaves only the configured accounts, as configured.
+// reset puts a configured account back as it was configured.
+func (a *account) reset() {
+	a.enabled, a.access, a.noSOL = true, defaultAccess, false
+	a.password, a.failures, a.failed, a.lockedTo = a.initial, 0, time.Time{}, time.Time{}
+}
+
+// factoryAccounts leaves only the configured accounts, as configured, in each table, and the IPMI channel and
+// serial over LAN as stated.
 func (s *Sim) factoryAccounts() {
-	t := s.t
+	s.channel.restore(nil)
+	s.serial.restore(nil)
+	s.t.factory()
+	if s.split() {
+		s.users.factory()
+	}
+}
+
+func (t *table) factory() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.accounts = slices.DeleteFunc(t.accounts, func(a *account) bool { return !a.configured })
 	for _, a := range t.accounts {
-		a.password, a.failures, a.failed, a.lockedTo = a.initial, 0, time.Time{}, time.Time{}
+		a.reset()
 	}
 }

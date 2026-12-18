@@ -15,6 +15,7 @@ import (
 
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/operator"
 
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/clock"
@@ -221,7 +222,7 @@ func TestSelfLevel(t *testing.T) {
 				t.Errorf("the node is at %s after %d moves, want b1 and none", at, lives)
 			}
 			if rows := uncovered(t, r); len(rows) != 1 || rows[0].Controller != "node" ||
-				rows[0].Key != "bmc.image IMG-NOWHERE.bin" {
+				rows[0].Key != "bmc.image IMG-NOWHERE.bin" || rows[0].Why == moveFailed {
 				t.Errorf("status rows = %+v, want one for the node naming the image it holds", rows)
 			}
 		})
@@ -414,13 +415,16 @@ func TestSelfLevel(t *testing.T) {
 			if at, tries := r.n.Bundle(), len(w.decided); at != "b1" || tries != 1 {
 				t.Errorf("the node is at %s after %d tries, want b1 after one", at, tries)
 			}
-			if rows := uncovered(t, r); len(rows) != 1 || rows[0].Key != "bmc.image "+imageL2 {
-				t.Errorf("status rows = %+v, want one naming the image the machine holds", rows)
+			if rows := uncovered(t, r); len(rows) != 1 || rows[0].Key != "bmc.image "+imageL2 || rows[0].Why != moveFailed {
+				t.Errorf("status rows = %+v, want one that says the move to the image the machine holds failed", rows)
 			}
 			node.FailSnapshots(false)
 			activate(t, r, imageL3)
 			if at := r.n.Bundle(); at != "b3" {
 				t.Errorf("the node is at %s once the slots changed again, want b3", at)
+			}
+			if rows := uncovered(t, r); len(rows) != 0 {
+				t.Errorf("status holds %+v once a move succeeded, want no row", rows)
 			}
 		})
 		t.Run("for a refusal of the level is not tried again until the slots change", func(t *testing.T) {
@@ -491,6 +495,8 @@ func TestSelfLevel(t *testing.T) {
 			held, let, draining := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			decided := make(chan struct{}, 64)
 			var once, drained atomic.Bool
+			var served atomic.Pointer[replay]
+			var failed atomic.Pointer[operator.Validity]
 			faulting(t, func(node int, unit string) {
 				switch {
 				case node != 1:
@@ -501,10 +507,15 @@ func TestSelfLevel(t *testing.T) {
 				case unit == "drain" && drained.CompareAndSwap(false, true):
 					close(draining)
 				case unit == "self-levelled":
+					if r := served.Load(); r != nil {
+						v := r.n.Validity()
+						failed.CompareAndSwap(nil, &v)
+					}
 					decided <- struct{}{}
 				}
 			})
 			r := modelServed(t, levelsRig(t))
+			served.Store(r)
 			free := sync.OnceFunc(func() { close(let) })
 			defer free()
 			under := r.later(t, "GET", "/redfish/v1")
@@ -515,6 +526,9 @@ func TestSelfLevel(t *testing.T) {
 			nodetest.Within(t, under)
 			for r.n.Bundle() != "b2" {
 				nodetest.Within(t, decided)
+			}
+			if rows := failed.Load().Unvalidated; len(rows) != 1 || rows[0].Why != moveFailed {
+				t.Errorf("status rows as the move failed = %+v, want one that says so", rows)
 			}
 		})
 	})

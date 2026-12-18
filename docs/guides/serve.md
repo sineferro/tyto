@@ -1,10 +1,11 @@
 # Serve a node
 
-`tyto serve` starts a simulated node: a Redfish endpoint over HTTPS for the tool under test, and an operator API on a
-separate listener for you. This guide starts a node from a sanitized capture, then from a platform tree that models the
-machine, shows how to read what the run tells you about itself, and stops it. To drive the node, read
-[operator.md](operator.md), and to test a tool against it, [test-a-tool.md](test-a-tool.md). Every flag is in
-[cli.md](../reference/cli.md) and [config.md](../reference/config.md).
+`tyto serve` starts a simulated node: a Redfish endpoint over HTTPS for the tool under test, [IPMI over LAN](ipmi.md)
+where the platform has it, and an operator API on a separate listener for you. This guide starts a node from a sanitized
+capture, then from a platform tree that models the machine, shows how to read what the run tells you about itself, and
+stops it. To drive the node, read [operator.md](operator.md), and to test a tool against it,
+[test-a-tool.md](test-a-tool.md). Every flag is in [cli.md](../reference/cli.md) and
+[config.md](../reference/config.md).
 
 Build tyto first, from the repository root, with `go build`. The commands below run `tyto` from your path.
 
@@ -38,12 +39,21 @@ tyto serve --replay ~/roosts/lab/captures/sanitized/lab1-20261208T130052Z --roos
     --accounts accounts --addr 127.0.0.1:8443 --admin-addr 127.0.0.1:9443
 ```
 
-`serve` prints the two addresses it listens on, then runs until it is stopped:
+`serve` prints the addresses it listens on, then runs until it is stopped:
 
 ```
 redfish 127.0.0.1:8443
 admin 127.0.0.1:9443
 ```
+
+Where the platform serves IPMI over LAN, at any of its bundles, a third line names its UDP address. `--ipmi-addr` sets it,
+`:8623` by default, every interface. With `--ipmi-addr 127.0.0.1:8623` the line is:
+
+```
+ipmi 127.0.0.1:8623
+```
+
+[The IPMI guide](ipmi.md) says how to reach it, as which user, and what it answers.
 
 The family of the node is the one the capture records. Name another with `--family`, which a capture that records none
 needs. `--roost` lets the roost's own families load beside tyto's. A capture is made with [capture.md](capture.md);
@@ -75,9 +85,10 @@ The tree's set names the capture it is served from, so `--platform` alone serves
 `--replay DIR` to model another capture on the tree. The capture must fit the tree, and `serve` refuses one that does
 not, with exit 4; [roost.md](../reference/roost.md) says what a tree requires of it.
 
-A modelled node serves the same Redfish surface, with the machine's state bound into the answers. A client that powers
-the system off sees it go off, after the delay the model gives. The operator API gains the machine's acts, the
-controllers' resets and lockdown, and snapshot and restore. A model is not served with `--replay-writes=pin`.
+A modelled node serves the same Redfish surface, with the machine's state bound into the answers, and IPMI over LAN
+where its platform states it. A client that powers the system off sees it go off, after the delay the model gives. The
+operator API gains the machine's acts, the controllers' resets and lockdown, and snapshot and restore. A model is not
+served with `--replay-writes=pin`.
 
 What a client may change beyond the machine's power and boot is what the tree's sets switch on
 ([capabilities.md](../reference/capabilities.md)): firmware updates, staged BIOS settings, writes that do machine acts,
@@ -134,9 +145,9 @@ stored  surface  update  uplevels
 - A name that is not in the roost is refused with exit 4, as `platforms/nope is refused: the platform tree does not
   load`. Naming neither `--replay` nor `--platform` is a usage error, exit 2.
 
-To serve several nodes in one process, give `--count N`. Node `i` takes the ports `--addr` and `--admin-addr` name plus
-`i-1`, and serves its own identity, drawn from the capture's under `--deployment-id` and its number. `--inventory` writes
-a JSON record for each node, at mode 0600: its address, first Administrator and password, and the serials, UUIDs and
+To serve several nodes in one process, give `--count N`. Node `i` takes the ports `--addr`, `--admin-addr` and
+`--ipmi-addr` name plus `i-1`, and serves its own identity, drawn from the capture's under `--deployment-id` and its number. `--inventory` writes
+a JSON record for each node, at mode 0600: its addresses, first Administrator and password, and the serials, UUIDs and
 MACs it serves.
 
 `--test-ca` has a node whose tree attests parts re-sign them under a test certificate authority, whose root is drawn
@@ -170,8 +181,10 @@ The answer is one object, `runValidity`. Its members:
 | `unmodelledWrite` | a modelled node's writes no model stands behind, which it refused, each counted |
 | `dark` | the controllers a bundle the node was at served and its bundle now does not, their state held aside |
 | `divergences` | ways the run answers otherwise than the platform would |
-| `failures` | a panic recovered at a node's boundary, which restarts its controllers as their reset does (each keeps its store, lockdown, accounts and metric report entries, unless the crash left them unreadable, when it starts as composed and that panic is listed under its id, and loses its sessions; unlike a reset, their request logs start empty, the old entries counted as dropped; a replay restarts as after an AC restore), or a Redfish port that could not be listened on again, with its marker; absent until one occurs |
-| `requestsDropped` | how many entries the request log gave way to newer ones |
+| `failures` | a panic recovered at a node's boundary, which restarts its controllers as their reset does (each keeps its store, lockdown, accounts and metric report entries, unless the crash left them unreadable, when it starts as composed and that panic is listed under its id, and loses its sessions; unlike a reset, their request logs start empty, the old entries counted as dropped; a replay restarts as after an AC restore), or a Redfish or IPMI port that could not be listened on again, with its marker; absent until one occurs |
+| `requestsDropped` | how many entries the log of the requests over Redfish gave way to newer ones |
+| `ipmiRequestsDropped` | how many the log of those over IPMI did |
+| `solCharactersLost` | how many characters a host wrote for an active console of serial over LAN that were dropped before they were sent or given up after their retries. What a console flushed, and what was under way as it ended, [is not counted](ipmi.md#serial-over-lan) |
 | `scheduleFailed` | how many scheduled acts failed, the [schedule](operator.md#schedule-an-act) never trying one again |
 
 The members after `exposure` are listed only when they hold something. The full shape is in
@@ -187,6 +200,7 @@ The `source` list holds only values no capture supplied, so a value the capture 
   or from watching a BMC; tyto gives `emulated` no behaviour of its own.
 - `provisional`: nothing the roost holds says what this machine does, so tyto chose a default. It may differ from the
   real machine.
+- `client`: a client set it while the node ran, as the IPMI channel's limit or a setting of serial over LAN.
 
 A `provisional` row is the one to read. The `boot` platform of the test roost lists, for the BMC, a controller boot of
 `30s` and a host power delay of `2s`, both `provisional`: a test that depends on how long a real controller takes to

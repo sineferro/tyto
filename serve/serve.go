@@ -36,6 +36,8 @@ var Flags = []config.Flag{
 	RevisionFlag,
 	{Name: "addr", Default: ":8443", Help: "the Redfish listener's host:port"},
 	{Name: "admin-addr", Default: "127.0.0.1:9443", Help: "the operator listener's host:port, or unix:<path>"},
+	{Name: "ipmi-addr", Default: ":8623", Help: "the IPMI over LAN listener's host:port, over UDP; only where the platform " +
+		"serves it"},
 	{Name: "admin-token", Env: "TYTO_ADMIN_TOKEN", Secret: true},
 	{Name: "accounts", Help: "file of the accounts that may log in, one user:password:role per line; over " +
 		"the settings file; with none, one Administrator is generated"},
@@ -54,7 +56,8 @@ var Flags = []config.Flag{
 		"the machine's own capture; excludes --replay, --platform, --bundle and --family"},
 	{Name: "machine", Help: "the machine the scenario starts; the only one it applies to, by default; only with --scenario"},
 	{Name: "seed", Help: "the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and " +
-		"tokens, the draws of protocol faults and of desync; drawn afresh for each node where not given; status reports it"},
+		"tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login " +
+		"recorded in one works in the other; drawn afresh for each node where not given; status reports it"},
 	{Name: "config", Where: config.Alone, Help: "YAML file of flag values"},
 }
 
@@ -158,7 +161,11 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	for _, n := range nodes {
-		if _, err := fmt.Fprintf(env.Stdout, "redfish %s\nadmin %s\n", n.RedfishAddr(), n.AdminAddr()); err != nil {
+		_, err := fmt.Fprintf(env.Stdout, "redfish %s\nadmin %s\n", n.RedfishAddr(), n.AdminAddr())
+		if a := n.IPMIAddr(); err == nil && a != nil {
+			_, err = fmt.Fprintf(env.Stdout, "ipmi %s\n", a)
+		}
+		if err != nil {
 			closed(nodes)
 			return err
 		}
@@ -188,11 +195,11 @@ func refusedNode(err error) error {
 	case errors.Is(err, node.ErrIdentities):
 		return exit.Usagef("the capture's identities cannot be drawn apart for so many nodes: serve fewer")
 	case errors.Is(err, node.ErrListen):
-		return exit.Usagef("cannot listen on --addr or --admin-addr")
+		return exit.Usagef("cannot listen on --addr, --admin-addr or --ipmi-addr")
 	case errors.Is(err, node.ErrPort):
 		return exit.Usagef("--count runs a node's ports past 65535")
 	case errors.Is(err, node.ErrAddr):
-		return exit.Usagef("--addr and --admin-addr must each name an address")
+		return exit.Usagef("--addr, --admin-addr and --ipmi-addr must each name an address")
 	case errors.Is(err, node.ErrTestCA):
 		return exit.Usagef("--test-ca serves a platform that attests its parts: this one attests none")
 	case errors.Is(err, node.ErrConfig):
@@ -264,7 +271,8 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 	if writes != "refuse" && writes != "pin" {
 		return fail(exit.Usagef("--replay-writes is refuse or pin"))
 	}
-	cfg = node.Config{RedfishAddr: eff["addr"].Val, AdminAddr: eff["admin-addr"].Val, AdminToken: eff["admin-token"].Val}
+	cfg = node.Config{RedfishAddr: eff["addr"].Val, AdminAddr: eff["admin-addr"].Val, IPMIAddr: eff["ipmi-addr"].Val,
+		AdminToken: eff["admin-token"].Val}
 	if cfg.RoostRevision, err = Revision(eff); err != nil {
 		return fail(err)
 	}

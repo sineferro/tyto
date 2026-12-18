@@ -12,19 +12,20 @@ test a tool. The README's [Start here](../README.md#start-here) lists them. What
 
 ## In use
 
-`tyto serve` starts a simulated node: an HTTPS Redfish endpoint, plus an operator listener on a separate address. The
-tool under test points at the first, as it would at a real BMC. A test or an operator drives the second, to read the
-run's status, pin a value, inject a fault or press a power button. [serve.md](guides/serve.md) starts a node,
-[operator.md](guides/operator.md) drives it and [test-a-tool.md](guides/test-a-tool.md) puts both to use in a test. What
+`tyto serve` starts a simulated node: an HTTPS Redfish endpoint, [IPMI over LAN](guides/ipmi.md) where its platform has it,
+and an operator listener on a separate address. The tool under test points at the first two, as it would at a real BMC. A
+test or an operator drives the last, to read the run's status, pin a value, inject a fault or press a power button.
+[serve.md](guides/serve.md) starts a node, [operator.md](guides/operator.md) drives it and
+[test-a-tool.md](guides/test-a-tool.md) puts both to use in a test. What
 the node answers comes from data: a real unit's sanitized capture, or a capture modelled on a platform tree, whose
 machine then moves as the real one would.
 
 ## Surfaces
 
-The Redfish API is the first and deepest surface. Other management surfaces can join over the same machine model; they are
-not separate products. Each surface renders its controller's belief of one machine, so the same power, boot,
-firmware and key state shows through each of them. A surface has its own life, and may be stale, so it can show a copy
-of what its controller held earlier while the machine has moved on.
+The Redfish API is the first and deepest surface, and [IPMI over LAN](guides/ipmi.md) is the second. Others can join
+over the same machine model; they are not separate products. Each surface renders its controller's belief of one
+machine, so the same power, boot, firmware and key state shows through each of them. A surface has its own life, and may
+be stale, so it can show a copy of what its controller held earlier while the machine has moved on.
 
 ## The characterization lens
 

@@ -72,6 +72,11 @@ func (s *Sim) rule(pl Place, setting bool) WriteRule {
 // weighed is the family's refusal of p, a write at pl, against c, what the capture holds for it; nil where it passes.
 func (s *Sim) weighed(pl Place, p Property, c onCapture, setting bool) *profile.Refusal {
 	if !setting {
+		if v := c.takes(p.Value); v == Unjudged && pl == s.shows.at {
+			if _, ok := instantOf(p.Value); !ok {
+				return s.verdict(FormatError)
+			}
+		}
 		return s.refusal(p, c)
 	}
 	_, v := setTo(pl, p.Value)

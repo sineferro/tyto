@@ -92,8 +92,9 @@ func sessionStore(t *testing.T, a answers) *importer.Store {
 
 // config is the node's own settings.
 func (c rig) config() Config {
-	cfg := Config{RedfishAddr: c.RedfishAddr, AdminAddr: c.AdminAddr, AdminToken: c.AdminToken, Seed: c.Seed,
-		Accounts: c.Accounts, Generated: c.Generated, Index: c.Index, view: c.view, Level: c.Level}
+	cfg := Config{RedfishAddr: c.RedfishAddr, AdminAddr: c.AdminAddr, IPMIAddr: testkit.Loopback(),
+		AdminToken: c.AdminToken, Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
+		Index: c.Index, view: c.view, Level: c.Level}
 	if c.Log != nil {
 		cfg.Log = c.Log
 	}

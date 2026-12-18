@@ -136,7 +136,7 @@ func expected(a, b *model) []redfish.Change {
 				diff(x.items[i], y.items[i], at+"/"+strconv.Itoa(i))
 			}
 		case x.text != y.text:
-			out = append(out, redfish.Change{Pointer: at, Kind: "value"})
+			out = append(out, redfish.Change{Pointer: at, Kind: "value", Was: x.text, Now: y.text})
 		}
 	}
 	diff(a, b, "")
@@ -204,7 +204,11 @@ func FuzzCompare(f *testing.F) {
 		if want := expected(models[0], models[1]); !slices.Equal(got, want) || capped {
 			t.Fatalf("Compare(%q, %q) =\n%v, capped %v\nwant\n%v", a, b, got, capped, want)
 		}
-		if back, _ := redfish.Compare(trees[1], trees[0], math.MaxInt); !slices.Equal(back, got) {
+		back, _ := redfish.Compare(trees[1], trees[0], math.MaxInt)
+		for i, c := range back {
+			back[i].Was, back[i].Now = c.Now, c.Was
+		}
+		if !slices.Equal(back, got) {
 			t.Fatalf("%v one way, %v the other", got, back)
 		}
 		// Under a cap, the first changes in pointer order, and capped only when some were left out.

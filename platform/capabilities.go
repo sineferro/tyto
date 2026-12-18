@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -31,6 +32,13 @@ type Capabilities struct {
 	// PasswordKeepsSessions leaves an account's sessions in place when its password changes, for a machine
 	// characterised that way; without it a change ends them.
 	PasswordKeepsSessions *PasswordKeepsSessions `yaml:"password-keeps-sessions"`
+	// ResetKeepsSessions leaves the Redfish sessions in place across a reset of the exposing controller, for a machine
+	// characterised that way, whose service saves them as it exits cleanly; without it a reset ends them. It holds for
+	// the operator's reset, the manager's graceful restart and a Cold Reset over IPMI. A forced restart, a loss of AC, a
+	// factory default, the boot of a controller whose own image was dark until its part was replaced, a restart of one
+	// that its load had hung and a reset that finds the service stuck are no clean exit, and end them all the same, as do
+	// a move to another level and the node's own restart after a panic. No reset keeps an IPMI session.
+	ResetKeepsSessions *ResetKeepsSessions `yaml:"reset-keeps-sessions"`
 	// Desync makes the controller report state out of step with the machine's, for the effects it names.
 	Desync *Desync `yaml:"desync"`
 	// SurfaceLife gives each surface of the exposing controller a life of its own.
@@ -46,8 +54,11 @@ type Capabilities struct {
 	Attestation *Attestation `yaml:"attestation"`
 	// EventLog grows the controller's logs from the machine's events, by a model of each. A log starts with the entries
 	// its capture holds, oldest first, and appends an entry for each event of the machine its triggers match, dated by
-	// the node clock; an operator's act appends one by its name. A log the set does not name is served as captured and
-	// never grows.
+	// the controller's clock, which is the node's until a client sets it over IPMI or at its DateTime; an operator's act
+	// appends one by its name. The DateTime of its service shows that clock, where no client writes it. A log the set does
+	// not name is served as captured and never grows. Every whole number under it, as capacity, sensorNumber and
+	// eventType, is decimal digits with no leading zero, or 0x and lowercase hexadecimal digits: 1_000, +8 and 010 are
+	// refused.
 	EventLog *EventLog `yaml:"event-log"`
 	// EventService sends what the event logs append as events, by push and on a stream: to each destination subscribed
 	// in the subscriptions its captured event service links, and to each client of its captured server-sent event
@@ -217,15 +228,23 @@ func (a MachineAct) Taken() string {
 }
 
 // BootOverride takes the system's boot override and next boot; the lists are the values it takes, the defaults
-// where not given.
+// where not given. TargetAfterOnce is what the target shows once a boot has taken a one-time override, or a factory
+// default any: none, the default, or keep, the target it had. Either way the next boot shows null.
 type BootOverride struct {
-	Modes       []string `yaml:"modes"`
-	Enablements []string `yaml:"enablements"`
+	Modes           []string `yaml:"modes"`
+	Enablements     []string `yaml:"enablements"`
+	TargetAfterOnce string   `yaml:"targetAfterOnce"`
 }
+
+// The words of TargetAfterOnce; "" takes the first.
+var onceTargets = []string{"", "none", "keep"}
 
 func (o *BootOverride) check() error {
 	if !values(o.Modes) || !values(o.Enablements) {
 		return errors.New("a boot override list out of bounds")
+	}
+	if !slices.Contains(onceTargets, o.TargetAfterOnce) {
+		return errors.New("a boot override target after a once boot out of its words")
 	}
 	return nil
 }
@@ -322,8 +341,9 @@ func (s *StagedSettings) check() error {
 	return nil
 }
 
-// StoredSettings keeps writes in the configuration store: every property of each resource but its annotations and
-// identity, and each pointer wherever a captured body holds a value of its kind there.
+// StoredSettings keeps writes in the configuration store: every property at the top level of each resource but its
+// annotations and identity, none within its objects, and each pointer wherever a captured body holds a value of its
+// kind there.
 type StoredSettings struct {
 	Resources []string        `yaml:"resources"`
 	Pointers  []StoredPointer `yaml:"pointers"`
@@ -384,6 +404,11 @@ func (m *VirtualMedia) check() error {
 type PasswordKeepsSessions struct{}
 
 func (*PasswordKeepsSessions) check() error { return nil }
+
+// ResetKeepsSessions takes no parameters.
+type ResetKeepsSessions struct{}
+
+func (*ResetKeepsSessions) check() error { return nil }
 
 // The effects a desync rule may match, which are the machine's acts as a controller issues them, and the events a
 // deferred effect may wait for.
@@ -490,17 +515,28 @@ const (
 
 // SurfaceLife gives each surface the exposing controller serves a life of its own, apart from the controller's: it may
 // be stuck, crashed, restarting or stale, by an act of the operator or by a trigger of its own load. A surface is named
-// by its protocol; Redfish is the only one.
+// by its protocol.
 type SurfaceLife struct {
 	// Redfish is the life of the controller's Redfish service.
-	Redfish *Surface `yaml:"redfish"`
+	Redfish *Surface `yaml:"redfish,omitempty"`
+	// IPMI is the life of the IPMI over LAN that the controller's set states. Every whole number under it, as requests,
+	// connections and sessions, is held to the forms of an event-log number.
+	IPMI *Surface `yaml:"ipmi,omitempty"`
 }
 
 func (s *SurfaceLife) check() error {
-	if s.Redfish == nil {
+	if s.Redfish == nil && s.IPMI == nil {
 		return errors.New("a surface life of no surface")
 	}
-	return s.Redfish.check()
+	if s.Redfish != nil {
+		if err := s.Redfish.check(false); err != nil {
+			return err
+		}
+	}
+	if s.IPMI != nil {
+		return s.IPMI.check(true)
+	}
+	return nil
 }
 
 // Surface is one surface's life.
@@ -523,21 +559,29 @@ type SurfaceTrigger struct {
 	For *time.Duration `yaml:"for,omitempty"`
 }
 
-// SurfaceWhen is the load that fires a trigger: exactly one of Requests with Within, or Connections, each written and not zero.
+// SurfaceWhen is the load that fires a trigger: exactly one of Requests with Within, Connections or Sessions, each written and
+// not zero. Connections are Redfish's and Sessions IPMI's.
 type SurfaceWhen struct {
 	// Requests fires on the request that makes more than this many within the trailing Within of node time: from 1 to
-	// 65536.
+	// 65536. Over IPMI the messages of a login, a ping and what is dropped are no requests.
 	Requests *int `yaml:"requests,omitempty"`
 	// Within is the window of Requests: over zero and at most an hour.
 	Within *time.Duration `yaml:"within,omitempty"`
 	// Connections fires when an accepted connection makes more than this many open at once: from 1 to 65536, and below
 	// the connection cap of the controller's family.
 	Connections *int `yaml:"connections,omitempty"`
+	// Sessions fires when a login over IPMI makes more than this many sessions open at once: from 1, and below the session
+	// cap of the controller's family, which is at most 63.
+	Sessions *int `yaml:"sessions,omitempty"`
 }
 
-func (s *Surface) check() error {
+// Open is how many may be open at once, of Connections or of Sessions, nil for a load of requests.
+func (w *SurfaceWhen) Open() *int { return cmp.Or(w.Connections, w.Sessions) }
+
+// check holds the surface to its form; sessions says whether it is one that holds sessions rather than connections.
+func (s *Surface) check(sessions bool) error {
 	if s.Restart <= 0 || s.Restart > maxSurfaceRestart || len(s.Triggers) > maxSurfaceTriggers ||
-		slices.ContainsFunc(s.Triggers, func(t SurfaceTrigger) bool { return !t.valid() }) {
+		slices.ContainsFunc(s.Triggers, func(t SurfaceTrigger) bool { return !t.valid(sessions) }) {
 		return errors.New("a surface with no restart, or one out of bounds, or a trigger not well formed")
 	}
 	return nil
@@ -660,7 +704,7 @@ func (l *Ladder) check() error {
 func (s *LadderStep) valid(i int) bool {
 	slow, refusing, last := i == 0, i == 1, i == 3
 	switch {
-	case s.When == nil || !s.When.valid():
+	case s.When == nil || !s.When.valid(false):
 	case s.For != nil && (last || *s.For <= 0 || *s.For > MaxSurfaceFor):
 	case slow != (s.Delay != 0) || s.Delay < 0 || s.Delay > maxLoadDelay:
 	case !refusing && (s.Status != 0 || s.RetryAfter != 0):
@@ -909,15 +953,18 @@ func (f *FirmwareUpdate) check() error {
 	return nil
 }
 
-func (t SurfaceTrigger) valid() bool {
-	return t.When != nil && slices.Contains(SurfaceStates, t.State) && t.When.valid() &&
+func (t SurfaceTrigger) valid(sessions bool) bool {
+	return t.When != nil && slices.Contains(SurfaceStates, t.State) && t.When.valid(sessions) &&
 		(t.For == nil || *t.For > 0 && *t.For <= MaxSurfaceFor && t.State != "restarting")
 }
 
-func (w *SurfaceWhen) valid() bool {
+func (w *SurfaceWhen) valid(sessions bool) bool {
 	inCount := func(n *int) bool { return *n >= 1 && *n <= maxSurfaceCount }
-	if w.Connections != nil {
-		return w.Requests == nil && w.Within == nil && inCount(w.Connections)
+	if w.Connections != nil && sessions || w.Sessions != nil && !sessions {
+		return false
+	}
+	if open := w.Open(); open != nil {
+		return w.Requests == nil && w.Within == nil && inCount(open)
 	}
 	return w.Requests != nil && w.Within != nil && inCount(w.Requests) && *w.Within > 0 && *w.Within <= time.Hour
 }
@@ -946,10 +993,8 @@ func (r UpdateRefusal) valid() bool {
 const maxCapEntries, maxCapValue = 64, 512
 
 var (
-	// capPath is a capability's path: absolute under the service root, or under the system or the manager.
-	capPath = regexp.MustCompile(`^(/redfish/v1|\{system\}|\{manager\})(/[A-Za-z0-9._~%!$&'()*+,;=:@-]+)*$`)
-	// capPointer is a JSON Pointer to one property, below the body's root.
-	capPointer = regexp.MustCompile(`^(/([^~/]|~[01])+)+$`)
+	// A capability's path and pointer are held to what any place of a roost is.
+	atPath, atPointer = profile.IsPath, profile.IsPointer
 	// storedKinds are the JSON kinds a stored pointer is kept at.
 	storedKinds = []string{"boolean", "number", "string"}
 	// The positions of the staged settings' switches; "" takes the first.
@@ -981,14 +1026,6 @@ func values(vs []string) bool {
 	return len(vs) <= maxCapEntries && !slices.ContainsFunc(vs, func(v string) bool { return !value(v) })
 }
 
-func atPath(p string) bool {
-	segments := strings.Split(p, "/")
-	return len(p) <= maxCapValue && capPath.MatchString(p) && !slices.Contains(segments, "..") &&
-		!slices.Contains(segments, ".")
-}
-
-func atPointer(p string) bool { return len(p) <= maxCapValue && capPointer.MatchString(p) }
-
 func optional(p string, ok func(string) bool) bool { return p == "" || ok(p) }
 
 // The words of a log model: what a full log does, the entry types and severities an entry takes, the directions of an
@@ -998,8 +1035,11 @@ var (
 	LogEntryTypes = []string{"Event", "SEL", "Oem"}
 	LogSeverities = []string{"OK", "Warning", "Critical"}
 	LogDirections = []string{"assert", "deassert"}
-	LogEvents     = []string{"controller-reset"}
+	LogEvents     = []string{"controller-reset", LogCleared}
 )
+
+// LogCleared is the event of a log that a client cleared, which appends to that log alone.
+const LogCleared = "log-cleared"
 
 // The bounds on a log model: the entries a log holds, the logs of a set, the triggers of an entry and the arguments of its
 // message.
@@ -1021,7 +1061,7 @@ type EventLog struct {
 }
 
 // LogModel is one log: the LogService at Service, whose captured entries it starts with, oldest first. It appends the
-// entry of Entries whose triggers match each event of the machine, in the order of their names, dated by the node's
+// entry of Entries whose triggers match each event of the machine, in the order of their names, dated by the controller's
 // clock; an operator's act appends one by its name. It holds at most Capacity entries, from 1 to 4096: when full a log
 // that wraps drops its oldest, and one that stops appends nothing more. With FirmwareClears a change of the
 // controller's own firmware empties it, and its ids start again. Type is the OData type of the entries it appends,
@@ -1092,7 +1132,8 @@ type LogTrigger struct {
 	To string `yaml:"to,omitempty"`
 	// Gone appends it as Key goes, in place of To.
 	Gone bool `yaml:"gone,omitempty"`
-	// Event is an event of the controller's own, `controller-reset`, in place of Key.
+	// Event is an event of the controller's own in place of Key: `controller-reset`, or `log-cleared`, a client's clear of
+	// the log the entry is of.
 	Event string `yaml:"event,omitempty"`
 }
 

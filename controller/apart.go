@@ -64,6 +64,15 @@ func (a *apart) holds(k machine.Key) bool {
 	return !a.moved[k]
 }
 
+// unmoved says whether k, the quantity of a place held apart, had not moved as of snap.
+func (s *Sim) unmoved(k machine.Key, snap machine.Instant) bool {
+	if m := s.remembered(snap); m != nil {
+		_, moved := slices.BinarySearch(m.moved, k)
+		return !moved
+	}
+	return s.apart.holds(k)
+}
+
 // sync takes the batches since seq. Where the machine dropped them, whether a key moved and came back is unknown,
 // so every key is taken as moved: following the machine is never a false answer.
 func (a *apart) sync() {

@@ -35,6 +35,7 @@ type platform.BootOrder
 type platform.BootOverride
   enablements []string
   modes []string
+  targetAfterOnce string
 
 type platform.Bundle
   apiVersion string inline
@@ -57,6 +58,7 @@ type platform.Capabilities
   password-keeps-sessions *platform.PasswordKeepsSessions
   post-code *platform.PostCode
   reset *platform.Reset
+  reset-keeps-sessions *platform.ResetKeepsSessions
   staged-settings *platform.StagedSettings
   stored-settings *platform.StoredSettings
   surface-life *platform.SurfaceLife
@@ -104,6 +106,7 @@ type platform.ControllerSet
   capabilities platform.Capabilities
   capturedIn string
   captures []platform.Capture omitempty
+  ipmi *platform.IPMI omitempty
   key *platform.Key omitempty
   kind string inline
   stated []platform.StatedRow
@@ -204,6 +207,137 @@ type platform.HostSettings
   firmware string
   kept bool
   part string
+
+type platform.IPMI
+  boot *platform.IPMIBoot omitempty
+  channel platform.IPMIChannel omitempty
+  control platform.IPMIControl omitempty
+  enabledAt *string omitempty
+  firmware *string omitempty
+  fru []platform.IPMIFRU omitempty
+  identify *platform.IPMIIdentify omitempty
+  lan platform.IPMILAN omitempty
+  restorePolicyAt *string omitempty
+  sdr []platform.IPMIRecord omitempty
+  sel *platform.IPMISEL omitempty
+  sol *platform.IPMISOL omitempty
+
+type platform.IPMIBoardArea
+  custom []platform.IPMIText omitempty
+  fileID *platform.IPMIText omitempty
+  language uint8 omitempty
+  manufactured *time.Time omitempty
+  manufacturer *platform.IPMIText omitempty
+  partNumber *platform.IPMIText omitempty
+  productName *platform.IPMIText omitempty
+  serialNumber *platform.IPMIText omitempty
+
+type platform.IPMIBoot
+  consumes string omitempty
+  store string
+
+type platform.IPMIChannel
+  limit profile.Level omitempty
+  number *uint8 omitempty
+
+type platform.IPMIChassisArea
+  custom []platform.IPMIText omitempty
+  partNumber *platform.IPMIText omitempty
+  serialNumber *platform.IPMIText omitempty
+  type uint8 omitempty
+
+type platform.IPMIControl
+  cycle *platform.ResetAct omitempty
+  diagnostic *platform.ResetAct omitempty
+  down *platform.ResetAct omitempty
+  hardReset *platform.ResetAct omitempty
+  soft *platform.ResetAct omitempty
+  up *platform.ResetAct omitempty
+
+type platform.IPMIFRU
+  board *platform.IPMIBoardArea omitempty
+  chassis *platform.IPMIChassisArea omitempty
+  id *uint8
+  multiRecords []platform.IPMIInventoryRow omitempty
+  part string omitempty
+  product *platform.IPMIProductArea omitempty
+  raw *string omitempty
+
+type platform.IPMIIdentify
+  at string
+  lit platform.LitValue
+  off platform.LitValue
+
+type platform.IPMIInventoryRow
+  data string omitempty
+  type uint8 omitempty
+
+type platform.IPMILAN
+  address *platform.IPMILANParameter omitempty
+  arpControl *platform.IPMILANParameter omitempty
+  arpInterval *platform.IPMILANParameter omitempty
+  backupGateway *platform.IPMILANParameter omitempty
+  backupGatewayMAC *platform.IPMILANParameter omitempty
+  community *platform.IPMILANParameter omitempty
+  gateway *platform.IPMILANParameter omitempty
+  gatewayMAC *platform.IPMILANParameter omitempty
+  header *platform.IPMILANParameter omitempty
+  mac *platform.IPMILANParameter omitempty
+  mask *platform.IPMILANParameter omitempty
+  source *platform.IPMILANParameter omitempty
+  vlan *platform.IPMILANParameter omitempty
+  vlanPriority *platform.IPMILANParameter omitempty
+
+type platform.IPMILANParameter
+  at *string omitempty
+  enabledAt *string omitempty
+  settable bool omitempty
+  value *platform.LANValue omitempty
+
+type platform.IPMIProductArea
+  assetTag *platform.IPMIText omitempty
+  custom []platform.IPMIText omitempty
+  fileID *platform.IPMIText omitempty
+  language uint8 omitempty
+  manufacturer *platform.IPMIText omitempty
+  name *platform.IPMIText omitempty
+  partNumber *platform.IPMIText omitempty
+  serialNumber *platform.IPMIText omitempty
+  version *platform.IPMIText omitempty
+
+type platform.IPMIReading
+  source string omitempty
+  states map[string]uint16 omitempty
+  value *uint16 omitempty
+
+type platform.IPMIRecord
+  compact *records.Compact omitempty
+  controllerLocator *records.ControllerLocator omitempty
+  eventOnly *records.EventOnly omitempty
+  fruLocator *records.FRULocator omitempty
+  full *records.Full omitempty
+  id *uint16 omitempty
+  raw *string omitempty
+  reading *platform.IPMIReading omitempty
+
+type platform.IPMISEL
+  clockAt *string omitempty
+  log string
+  ntpAt *string omitempty
+
+type platform.IPMISOL
+  accumulate *time.Duration omitempty
+  bitRate *int omitempty
+  computer *string omitempty
+  enabled *bool omitempty
+  level profile.Level omitempty
+  retries *int omitempty
+  retryInterval *time.Duration omitempty
+  sendThreshold *int omitempty
+
+type platform.IPMIText
+  source string omitempty
+  value *string omitempty
 
 type platform.Image
   channel string omitempty
@@ -329,6 +463,8 @@ type platform.PowerSource
 type platform.Reset
   acts map[string]platform.ResetAct
 
+type platform.ResetKeepsSessions
+
 type platform.Signal
   from string
 
@@ -376,7 +512,8 @@ type platform.Surface
   triggers []platform.SurfaceTrigger omitempty
 
 type platform.SurfaceLife
-  redfish *platform.Surface
+  ipmi *platform.Surface omitempty
+  redfish *platform.Surface omitempty
 
 type platform.SurfaceTrigger
   for *time.Duration omitempty
@@ -386,6 +523,7 @@ type platform.SurfaceTrigger
 type platform.SurfaceWhen
   connections *int omitempty
   requests *int omitempty
+  sessions *int omitempty
   within *time.Duration omitempty
 
 type platform.SymptomForm
@@ -440,8 +578,164 @@ type profile.Refusal
   messageId string omitempty
   status int omitempty
 
-custom profile.Form: empty page redfish
+type records.Capabilities
+  autoRearm bool omitempty
+  eventControl uint8 omitempty
+  hysteresisSupport uint8 omitempty
+  ignoreIfAbsent bool omitempty
+  thresholdAccess uint8 omitempty
 
+type records.Compact
+  assertionMask uint16 inline omitempty
+  capabilities records.Capabilities inline omitempty
+  channel uint8 inline omitempty
+  deassertionMask uint16 inline omitempty
+  direction uint8 inline omitempty
+  entity records.Entity inline omitempty
+  entityIncrements bool inline omitempty
+  eventType uint8 inline omitempty
+  fruLUN uint8 omitempty
+  idString string inline omitempty
+  initialization records.Initialization inline omitempty
+  lun uint8 inline omitempty
+  modifierOffset uint8 inline omitempty
+  modifierType uint8 inline omitempty
+  negativeHysteresis uint8 inline omitempty
+  number uint8 inline omitempty
+  oem uint8 inline omitempty
+  owner uint8 inline omitempty
+  positiveHysteresis uint8 inline omitempty
+  readingMask uint16 inline omitempty
+  shareCount uint8 inline omitempty
+  type uint8 inline omitempty
+  units records.Units inline omitempty
+
+type records.ControllerLocator
+  address uint8 omitempty
+  bridge bool omitempty
+  channel uint8 omitempty
+  chassisDevice bool omitempty
+  devicePowerNotification bool omitempty
+  entity records.Entity omitempty
+  eventGenerator bool omitempty
+  eventMessages uint8 omitempty
+  eventReceiver bool omitempty
+  idString string omitempty
+  inventoryDevice bool omitempty
+  logAccessErrors bool omitempty
+  logDevice bool omitempty
+  logsAgentErrors bool omitempty
+  oem uint8 omitempty
+  repositoryDevice bool omitempty
+  sensorDevice bool omitempty
+  static bool omitempty
+  systemPowerNotification bool omitempty
+
+type records.Entity
+  container bool omitempty
+  id uint8 omitempty
+  instance uint8 omitempty
+
+type records.EventOnly
+  channel uint8 inline omitempty
+  direction uint8 omitempty
+  entity records.Entity omitempty
+  entityIncrements bool inline omitempty
+  eventType uint8 omitempty
+  fruLUN uint8 omitempty
+  idString string omitempty
+  lun uint8 inline omitempty
+  modifierOffset uint8 inline omitempty
+  modifierType uint8 inline omitempty
+  number uint8 inline omitempty
+  oem uint8 omitempty
+  owner uint8 inline omitempty
+  shareCount uint8 inline omitempty
+  type uint8 omitempty
+
+type records.FRULocator
+  accessAddress uint8 omitempty
+  bus uint8 omitempty
+  channel uint8 omitempty
+  device uint8 omitempty
+  deviceType uint8 omitempty
+  deviceTypeModifier uint8 omitempty
+  entity records.Entity omitempty
+  idString string omitempty
+  logical bool omitempty
+  lun uint8 omitempty
+  oem uint8 omitempty
+
+type records.Full
+  accuracy uint16 inline omitempty
+  accuracyExponent uint8 inline omitempty
+  assertionMask uint16 inline omitempty
+  b int16 inline omitempty
+  bExponent int8 inline omitempty
+  capabilities records.Capabilities inline omitempty
+  channel uint8 inline omitempty
+  deassertionMask uint16 inline omitempty
+  direction uint8 inline omitempty
+  entity records.Entity inline omitempty
+  eventType uint8 inline omitempty
+  format uint8 inline omitempty
+  idString string inline omitempty
+  initialization records.Initialization inline omitempty
+  linearization uint8 inline omitempty
+  lun uint8 inline omitempty
+  m int16 inline omitempty
+  maximum uint8 omitempty
+  minimum uint8 omitempty
+  negativeHysteresis uint8 inline omitempty
+  nominal uint8 omitempty
+  nominalSpecified bool omitempty
+  normalMaximum uint8 omitempty
+  normalMaximumSpecified bool omitempty
+  normalMinimum uint8 omitempty
+  normalMinimumSpecified bool omitempty
+  number uint8 inline omitempty
+  oem uint8 inline omitempty
+  owner uint8 inline omitempty
+  positiveHysteresis uint8 inline omitempty
+  readingMask uint16 inline omitempty
+  resultExponent int8 inline omitempty
+  thresholds records.Thresholds omitempty
+  tolerance uint8 inline omitempty
+  type uint8 inline omitempty
+  units records.Units inline omitempty
+
+type records.Initialization
+  events bool omitempty
+  eventsEnabled bool omitempty
+  hysteresis bool omitempty
+  scanning bool omitempty
+  scanningEnabled bool omitempty
+  sensorType bool omitempty
+  settable bool omitempty
+  thresholds bool omitempty
+
+type records.Thresholds
+  lowerCritical uint8 omitempty
+  lowerNonCritical uint8 omitempty
+  lowerNonRecoverable uint8 omitempty
+  upperCritical uint8 omitempty
+  upperNonCritical uint8 omitempty
+  upperNonRecoverable uint8 omitempty
+
+type records.Units
+  base uint8 omitempty
+  modifier uint8 omitempty
+  percentage bool omitempty
+  rate uint8 omitempty
+  relation uint8 omitempty
+
+custom platform.LANValue: a text or a whole number
+custom platform.LitValue: a boolean, or a text of 1 to 64 bytes
+custom profile.Form: empty page redfish
+custom profile.Level: administrator callback none oem operator user
+custom time.Time: a date, or a date and a time
+
+words ControllerSet capabilities.boot-override.targetAfterOnce: "" keep none
 words ControllerSet capabilities.desync.effects[].effect: boot-order boot-override firmware-write media power-cycle power-off power-on settings
 words ControllerSet capabilities.desync.effects[].outcome: deferred dropped
 words ControllerSet capabilities.desync.effects[].reports: asked truth
@@ -457,6 +751,9 @@ words ControllerSet capabilities.stored-settings unstored properties: Descriptio
 words ControllerSet capabilities.stored-settings.pointers[].kind: boolean number string
 words ControllerSet capabilities.surface-life.redfish.triggers[].state: crashed restarting stale stuck
 words ControllerSet capabilities.virtual-media.protocols[]: CIFS FTP HTTP HTTPS NFS SCP SFTP TFTP
+words ControllerSet ipmi.boot.consumes: ipmi redfish
+words ControllerSet ipmi.boot.store: joined split
+words ControllerSet ipmi.control.* values: ac-cycle button dc-cycle host-reset nmi off on restart shutdown
 words Defect breaks: duplicate-name invalid-text
 words Divergence from: capture emulated manual provisional
 words StatedRow form: as-captured int-string shortest

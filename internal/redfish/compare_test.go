@@ -74,6 +74,9 @@ func TestWalk(t *testing.T) {
 
 func TestCompare(t *testing.T) {
 	ch := func(pointer, kind string) redfish.Change { return redfish.Change{Pointer: pointer, Kind: kind} }
+	val := func(pointer, was, now string) redfish.Change {
+		return redfish.Change{Pointer: pointer, Kind: "value", Was: was, Now: now}
+	}
 	for _, c := range []struct {
 		name string
 		a, b string
@@ -82,22 +85,23 @@ func TestCompare(t *testing.T) {
 		{"equal decoded strings", `{"e":"A\/B","u":"\u00e9"}`, "{\"e\":\"A/B\",\"u\":\"\u00e9\"}", nil},
 		{"member order and space", `{"a":1, "b":2}`, `{"b":2,"a":1}`, nil},
 		{"a member twice as given last", `{"a":1,"a":2}`, `{"a":2}`, nil},
-		{"a boolean", `{"b":true}`, `{"b":false}`, []redfish.Change{ch("/b", "value")}},
+		{"a boolean", `{"b":true}`, `{"b":false}`, []redfish.Change{val("/b", "true", "false")}},
 		{"a boolean and a string", `{"b":true}`, `{"b":"true"}`, []redfish.Change{ch("/b", "type")}},
 		{"null and a number", `{"b":null}`, `{"b":0}`, []redfish.Change{ch("/b", "type")}},
 		{"numbers by their literal", `{"a":1.0,"b":1e2}`, `{"a":1,"b":100}`,
-			[]redfish.Change{ch("/a", "value"), ch("/b", "value")}},
+			[]redfish.Change{val("/a", "1.0", "1"), val("/b", "1e2", "100")}},
 		{"a member gone, nothing below it", `{"a":{"x":1},"k":1}`, `{"k":1}`, []redfish.Change{ch("/a", "presence")}},
 		{"a member new, nothing below it", `{}`, `{"n":[1,{"y":2}]}`, []redfish.Change{ch("/n", "presence")}},
 		{"an object become an array, nothing below it", `{"o":{"x":1}}`, `{"o":[1]}`, []redfish.Change{ch("/o", "type")}},
 		{"an array grown: its length alone", `{"l":[1,2]}`, `{"l":[1,2,{"z":3}]}`, []redfish.Change{ch("/l", "length")}},
 		{"an array shrunk, a shared index changed", `{"l":[1,2,3]}`, `{"l":[1,9]}`,
-			[]redfish.Change{ch("/l", "length"), ch("/l/1", "value")}},
-		{"array indexes as pointers", `[[0,1],[2]]`, `[[0,5],[3]]`, []redfish.Change{ch("/0/1", "value"), ch("/1/0", "value")}},
+			[]redfish.Change{ch("/l", "length"), val("/l/1", "2", "9")}},
+		{"array indexes as pointers", `[[0,1],[2]]`, `[[0,5],[3]]`,
+			[]redfish.Change{val("/0/1", "1", "5"), val("/1/0", "2", "3")}},
 		{"names of / and ~ escaped", `{"a/b":1,"c~d":1}`, `{"a/b":2,"c~d":2}`,
-			[]redfish.Change{ch("/a~1b", "value"), ch("/c~0d", "value")}},
+			[]redfish.Change{val("/a~1b", "1", "2"), val("/c~0d", "1", "2")}},
 		{"pointers by byte, not folded", `{"a":1,"B":1}`, `{"a":2,"B":2}`,
-			[]redfish.Change{ch("/B", "value"), ch("/a", "value")}},
+			[]redfish.Change{val("/B", "1", "2"), val("/a", "1", "2")}},
 		{"the whole document", `{}`, `[]`, []redfish.Change{ch("", "type")}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -17,7 +17,7 @@ func FuzzScenario(f *testing.F) {
 	words := map[string]bool{}
 	for _, c := range slices.Concat(scRefusals, scScheduleRefusals) {
 		f.Add([]byte(c.body))
-		words[c.why] = true
+		words[unplaced(c.why)] = true
 	}
 	for _, c := range slices.Concat(scAccepted, scScheduleAccepted) {
 		f.Add([]byte(c.body))
@@ -33,7 +33,7 @@ func FuzzScenario(f *testing.F) {
 				t.Fatalf("read once, refused again: %v", again)
 			}
 		case strings.HasPrefix(err.Error(), bad):
-			if !words[err.Error()] {
+			if !words[unplaced(err.Error())] {
 				t.Fatalf("a refusal outside the vocabulary: %q", err)
 			}
 		case !slices.Contains(machineSaid, err.Error()):

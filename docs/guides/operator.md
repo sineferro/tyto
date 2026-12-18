@@ -25,7 +25,9 @@ Reads are `GET` and take no body:
 |---|---|
 | `status` | the run's validity block, as [serve.md](serve.md#read-the-runs-validity) describes; the `seed` the node draws from, in hex, a drawn one included; on a node started with `--roost`, the roost's content digest as `roostDigest`, and its `--roost-revision` label as `roostRevision` when one was given, and `captures`, each sanitized capture of the roost the node has served, by `name` and `digest`, in the order first served; on a node with a controller that can desync, or a dark one that holds desync, a `desync` block too; a `surfaces` block, the state of each surface that has a life of its own, on a node that has one; an `updates` block of the counts of updates under way, refused, or taken with no version set, when any is not nought |
 | `updates` | the firmware updates: the images expected, the refusals armed, the runs the node kept (the last 64, and how many older were dropped) with their state, phase and task, and no image or client byte |
-| `requests` | the requests the node answered: method, path, query, authentication, status, times, and any fault or pin |
+| `requests` | the requests the node answered, over every surface, in the order they came: method, path, query, authentication, status, times, and any fault or pin; one that came over IPMI has its times and an `ipmi` member, which holds what `ipmi-requests` lists, and the others empty |
+| `redfish-requests` | those of them that came over Redfish alone |
+| `ipmi-requests` | those that came over IPMI alone, on a node whose platform serves it at any of its bundles: times, channel, session, level, network function, command, completion code, the length of its data, never the data, and any fault; the time of a request that an `ipmi-latency` fault delayed is the end of its wait, not when it came, or when it was dropped; a request that a fault left neither carried out nor answered has no code; a login and a ping are no requests |
 | `clock` | `{"now": ..., "scale": 1}` |
 | `protocol/faults` | the faults in force |
 | `schedule` | the node's schedule: `{"now", "entries": [...], "dropped"}` (below) |
@@ -55,7 +57,7 @@ a JSON object.
 | `update-stall-clear` | `{"id": 1}` or `{"all": true}` | 204 | modelled, a controller whose `firmware-update` has `phases` |
 | `attestation-arm` | `{"part", "symptom"}`, the symptom one of `mismatch`, `missing-certificate` and `recovery` | 204 | modelled, a part a controller's `attestation` names |
 | `attestation-clear` | `{"part", "symptom"}` | 204 | modelled, a part a controller's `attestation` names |
-| `surface-set` | `{"controller", "surface": "redfish", "state"}` with `state` one of `up`, `stuck`, `crashed`, `restarting`, `stale`, and optionally `"for"` (over zero, at most a day, not with `up` or `restarting`) | 204 | modelled, an exposing controller that has `surface-life` or `load` |
+| `surface-set` | `{"controller", "surface": "redfish"` or `"ipmi", "state"}` with `state` one of `up`, `stuck`, `crashed`, `restarting` and `stale`, and optionally `"for"` (over zero, at most a day, not with `up` or `restarting`) | 204 | modelled, an exposing controller that has `surface-life` or `load` |
 | `controller-session-timeout` | `{"seconds": 600}` | 204 | any node |
 | `controller-reset` | `{"controller": "bmc"}` | 204 | modelled |
 | `controller-factory-default` | `{"controller": "bmc"}` | 204 | modelled |
@@ -80,6 +82,8 @@ a JSON object.
 | `machine-link` | `{"component": ..., "width": 4}`: the lanes its link is set to train at, 0 for down | 204 | modelled, a part that is in (409 for one out) |
 | `machine-condition` | `{"component": ..., "health": "critical"}`; `"warning"`; `"ok"` ends it | 204 | modelled |
 | `machine-os` | `{"computer": "host", "response": "honours"}`; `"ignores"`; `"delays"` with `"delay": "5s"` | 204 | modelled |
+| `machine-console-write` | `{"computer": "host", "text": "login: "}`: the host writes it to its serial console | 204 | modelled, a host that runs (409 for one that is off, starting or in a reset) |
+| `machine-console` | `{"computer": "host"}`: the host reads what was typed to its serial console, which no later read gives | 200, `{"text": "..."}`, with the bytes as `base64` too where they are not UTF-8 | modelled |
 | `machine-host-fault` | `{"computer": "host", "fault": ...}`: `post-hang` with `"state"`, a POST state it holds at; `settings-unconsumed`; `override-ignored-once`, whose ignored boot no Redfish resource shows, only the `boot-ignored` item of a snapshot's machine state; `no-bootable-device`, on a host that states `noBoot` | 204 | modelled, a host with a POST |
 | `machine-host-clear` | `{"computer": "host", "fault": ...}`: a host fault, or `settings-apply-fails` | 204 | modelled, a host with a POST; for `settings-apply-fails`, a host whose settings may fail to apply (400 otherwise) |
 | `level` | `{"bundle": "b2"}` | 204 | a modelled node serving a platform tree's own capture |
@@ -104,6 +108,13 @@ while it sits badly; a reseat sets the width back to the link's own. An offset s
 `machine-release` ends the hold; a second release ends the offset. An offset the signal's range cannot take, such as one
 that could drive it past the largest number it can be written as, is refused 400, and so is one written with a leading
 zero or as `-0`.
+
+A computer has a serial console: the bytes its host writes to it, and the bytes typed to the host. With no host behind
+it, you are the host. The console keeps the last 64 KiB written, through the host's power, its resets, a loss of AC and a
+controller's reset. The host holds 4 KiB typed and not yet read, and takes no more until you read it. A host that is not
+running takes nothing typed, and one that powers off, resets or loses its AC loses what it had not read. A scheduled
+`machine-console` reads what was typed and discards it. A `text` is UTF-8 in JSON, so write a control character as its
+escape: `"\r\n"`, `"\u001b[0m"`.
 
 `restore` is a write that is no act: `POST /admin/v1/restore` takes a snapshot as its body and answers 204.
 
@@ -162,6 +173,11 @@ changes nothing, and drops every pin.
 A snapshot bears secrets: each account's password digest, BIOS settings as they were staged or applied, passwords
 included, and, where a certificate was replaced, the replacement's private key in clear PEM. Keep a snapshot file as
 you would keep that key.
+
+Where the platform serves IPMI over LAN, at any of its bundles, a snapshot holds of each account what IPMI needs but its
+password. So after a restore an account that was created, or whose password was changed, while the node ran logs in over
+Redfish but not over IPMI, [until its password is set again](ipmi.md#who-cannot-log-in). A restore ends every IPMI session.
+
 The machine here is off, as the button example left it. Take a snapshot, power it on, then restore:
 
 ```
@@ -189,6 +205,8 @@ of it at the snapshot: a timer of the machine, an account's lock and its window 
 window and its deferred effects. History keeps its instants: a metric report entry's date, and when a desync effect
 applied or was refused. On a clock behind the snapshot that history is dated after now, as on a BMC whose clock was
 set back, and a report entry takes its next refresh at the node's now.
+
+A snapshot holds nothing of a console. A restore drops what was typed and not read, and leaves what the host wrote.
 
 On a node that does not model a machine, such as a replay, the machine and controller routes (all but
 `controller/session-timeout`), `snapshot` and `restore` answer 404.
@@ -220,9 +238,10 @@ a node started at that bundle holds them.
 A node also moves itself. When a firmware slot becomes active, whether a controller's reset realised it, `machine/firmware`
 wrote it or a `restore` brought it back, the node moves to the one bundle whose `components` versions are the machine's
 active ones, by the same move and with the same effects, and the firmware steps never judge it: the machine holds what
-it holds. Where no bundle or several state those versions, or the move fails, it stays, and `status` lists the versions
-the machine holds as a combination no capture was taken in. A move that failed because the controllers crashed is made
-once they restart; any other is made again only once the versions change.
+it holds. Where no bundle or several state those versions it stays, and `status` lists the versions the machine holds
+as a combination no capture was taken in. Where the move fails it stays too, and `status` lists them as ones that the move
+to their bundle failed for. A move that failed because the controllers crashed is made once they restart; any other is
+made again only once the versions change.
 
 An act, an advance or a restore that makes a firmware slot active is answered once the node has moved, where it moves.
 There are two exceptions. An act made while a move waits for the requests under way is answered at once, and the node
@@ -239,12 +258,12 @@ An act made while the move waits, such as a `desync-arm` or a session timeout, t
 What the move keeps and what it loses:
 
 - Kept: the machine's state (its power, its firmware slots but the active ones the new bundle states, anything an act
-  set), each controller's durable state and
+  set), its consoles, each controller's durable state and
   what it holds out of step with the machine (its armed entries and deferred effects, which land at their events at the
   new bundle, as below; its counts of attempts, its refused landings and the values it believes only for the rules
   the new bundle has, so that a value believed by a rule the new bundle lacks reads true again), a controller's boot
   under way (a BMC that was booting boots on for the rest of its boot), a
-  relayed controller down after a panic (down until a `controller/reset`), the request log, the clock, the node's
+  relayed controller down after a panic (down until a `controller/reset`), the request logs, the clock, the node's
   identity and accounts, the faults in force, the session timeout the operator set, and the failures and unmodelled
   writes `status` lists.
 - Lost, as in a restart of the controllers: every session and every pin.
@@ -330,6 +349,10 @@ answers cannot answer while that controller is down or booting, or its relay is 
 form, as any read does then, and the fault keeps its count. One on a path the BMC answers answers whatever the relay's
 state.
 
+The kinds that begin with `ipmi-` are of IPMI over LAN, and the others of Redfish: a fault never touches the other
+surface. Those of IPMI match by `netFn` and `command` in place of a method and a path: see
+[the IPMI guide](ipmi.md#faults).
+
 ### Desync: a controller that reports state out of step
 
 A controller whose set has the `desync` capability can answer success to a write or an action and then not do it, or
@@ -345,23 +368,24 @@ $ curl -s -H "$AUTH" -d '{"controller": "bmc", "effect": "boot-order"}' $O/desyn
 The next write of the boot order is answered as done. `status` then holds a `desync` block: for each controller what is
 armed, what is deferred and until which event, each value the controller reports otherwise than the machine holds it,
 with the cause, and each deferred effect the machine refused when its event came. A key the machine has not held yet,
-such as a boot order nothing has written, shows a `truth` of null. While a surface is stale, the rows of `desync` for its
-controller, and for each controller it relays, list what that controller shows through the surface apart from the truth,
-in key order, from its copy against the machine as it stands, each with the surface's name. Each of them has a block
-while the surface is stale, and the controller whose surface it is has one whether or not it can desync. A row the
+such as a boot order nothing has written, shows a `truth` of null. While a surface is stale, the rows of `desync` for
+its controller, and for each controller it relays, list what that controller shows through the surface apart from the
+truth, in key order, from its copy against the machine as it stands, each with the surface's name. Each of them has a
+block while the surface is stale, and the controller whose surface it is has one whether or not it can desync. A row the
 controller's own belief explains, because the copy holds that belief's value, carries the belief's cause. Any other has
 `"by": "stale"` and the instant the copy was taken as `at`, which setting the surface stale again does not move, with no
 `effect` or `outcome`. Readings that move make many rows; the first 256 of each controller are listed, and `unlisted`
-counts the rest. A surface that is not stale adds no rows. `desync/clear` removes an armed entry by its id, or
-all of them, and with all of them the counts of attempts, the dropped and overflow counts and the refused landings; a
-deferred write is not cleared. It lands at its event, as the event happens and before anything after
-it, whether or not anyone looks: status, a snapshot and every other controller see it at once. A later write the
-controller makes to the same key, which the machine takes, supersedes it and ends what the controller believed of that
-key. A snapshot holds the armed entries, the deferred effects and what each controller believes, and a restore puts them
-back, each instant moved by as much as the clock has since the save; a snapshot of a node that never desynced holds no
-`desync` member. An effect the machine would refuse is refused as before and uses up nothing. Arming an effect of a
-controller that has no `desync` is a 409. Start the node with `--seed` to repeat a `probability` pattern; `status` reports
-the seed of every run, so copying it into `--seed` repeats a run that drew its own.
+counts the rest. What a controller holds of its own, such as a setting it stores, is no key of the machine's and has no
+row. A surface that is not stale adds no rows. `desync/clear` removes an armed entry by its id, or all of them, and with
+all of them the counts of attempts, the dropped and overflow counts and the refused landings; a deferred write is not
+cleared. It lands at its event, as the event happens and before anything after it, whether or not anyone looks: status,
+a snapshot and every other controller see it at once. A later write the controller makes to the same key, which the
+machine takes, supersedes it and ends what the controller believed of that key. A snapshot holds the armed entries, the
+deferred effects and what each controller believes, and a restore puts them back, each instant moved by as much as the
+clock has since the save; a snapshot of a node that never desynced holds no `desync` member. An effect the machine would
+refuse is refused as before and uses up nothing. Arming an effect of a controller that has no `desync` is a 409. Start
+the node with `--seed` to repeat a `probability` pattern; `status` reports the seed of every run, so copying it into
+`--seed` repeats a run that drew its own.
 
 ### Surface life
 
@@ -379,18 +403,61 @@ end the state, and `surface-set` on a controller whose own image is dark is a 40
 the service restarted meanwhile. A shutdown, a reset or a move to another level never waits on a held request. `status`
 lists each surface with its state, when it began, when it ends of itself and what began it.
 
-A stale service answers every read, a `HEAD` and a query included, from a copy of what its controller and the
-controllers it relays held when it went stale, and shows nothing the machine did since: not the power, a reading, a
-replaced part, the metric report entries, nor an answer a relayed controller would give. A relayed controller that
-desyncs answers from its own copy, with what it believed then; one that does not answers from the machine as it stood. A
-query the family answers after a delay is answered from the copy as the service holds it once the delay is over. A
-metric report entry past the copy's bounds shows the value its key held in the copy, with the stamp it was captured
-with. Answers are dated by the node clock, and sessions, accounts and the request log stay live. A write through a stale
-service is taken by the machine as a live one is, and a read of it through the same service shows the old value until
-the service is up again, so a write under an `If-Match` taken from a read of a stale service is refused in the family's
-precondition form, where the family states one. A state set again while stale keeps the copy it holds. The copy ends
-with the state, after its `for` where it has one, or by an act or a reset of the controller, and the service then shows
-the machine as it is.
+The service holds its sessions in memory and saves them as it exits cleanly. So a crash, however it came, ends every
+Redfish session, and a login then under way opens none. So does a restart that ends a hang, set over `stuck` or at the end
+of its `for`, since a hung process is killed and saves nothing; `up` set over `stuck` lets the same process go on, with
+its sessions. `restarting` set on a service that is not stuck is a clean restart and keeps them, idling on the node clock
+meanwhile. A reset of the controller ends them too, unless its set has the `reset-keeps-sessions` capability, which names
+[the reboots that end them all the same](../reference/capabilities.md#reset-keeps-sessions). Accounts, settings and event
+subscriptions outlast a crash of the service.
+
+A stale service answers every read, a query included, from a copy of what its controller and the controllers it relays
+held when it went stale, and shows nothing the machine did since: not the power, a reading, a replaced part, the metric
+report entries, nor an answer a relayed controller would give. Nor does it show what a controller took for its own
+since: a setting it stores, the identify state, whichever surface set it, an entry its log took or lost, a Task or how
+far it has come, or an event subscription. A relayed controller that desyncs answers from its own copy, with what it
+believed then; one that does not answers from the machine as it stood. A query the family answers after a delay is
+answered from the copy as the service holds it once the delay is over. A metric report entry past the copy's bounds
+shows the value its key held in the copy, with the stamp it was captured with. Answers are dated by the controller's clock, and
+sessions, accounts and the request log stay live. So does what the operator sets: a pin, and an armed attestation
+symptom. Events go on to the subscriptions the controller has, and the event stream opens and goes on. A relayed
+controller that is down, or that its load has stopped, answers as not ready. A write through a stale service is taken by
+the machine and its controller as a live one is, and a read of it through the same service shows the old value until the
+service is up again. What is so written holds at once, though the service shows the old value: an account policy, a
+session timeout, the certificate that new connections get, or IPMI over LAN switched off. A write under way as the
+service goes stale may show in part, and the Task or the subscription that a write makes is not found at its `Location`
+until then. A write is judged by what the controller holds, so once the resource has changed, a write under an
+`If-Match` taken from a read of a stale service is refused in the family's precondition form, where the family states
+one. A state set again while stale keeps the copy it holds. The copy ends with the state, after its `for` where it has
+one, or by an act or a reset of the controller, and the service then shows the machine as it is.
+
+Where the set's `surface-life` names `ipmi`, the controller's IPMI service has a life of its own too, set by
+`surface-set` with `"surface": "ipmi"`, and neither service's state touches the other. [The IPMI
+guide](ipmi.md#a-service-that-hangs-crashes-or-goes-stale) says what a client sees of each state.
+
+### IPMI over LAN
+
+A node whose platform states it answers IPMI over LAN beside Redfish, as a view of the same machine and controller: each act
+here shows in both. [The IPMI guide](ipmi.md) says how to start and reach one, what it answers, and what becomes of its
+accounts, boot flags, event log and settings over a reset, a move and a restore.
+
+### The controller's clock
+
+Each controller of a node has a clock: the machine's, which is the node's, plus an offset of its own. The offset is zero until a
+client sets the clock, which it can only where [IPMI serves the event log](ipmi.md#the-clock-and-ntp).
+
+Every time that a controller shows is of its clock: the `Date` header, the dates of log entries and the events that tell of
+them, the `StartTime` and `EndTime` of a Task, the timestamps of metric reports, the `LastStateTime` of a boot's progress,
+IPMI's Get SEL Time, and the place where the set has Redfish show the clock. What is dated already keeps its date, so a Task
+under way as the clock is set back may end before it started. The `DateTime` of a LogService runs with the clock, in its
+captured time zone, where the controller grows the log, unless the set has a client write it by `stored-settings`; the
+resource's `ETag` leaves it out. Any other `DateTime` is served as captured. An answer that the BMC relays has the BMC's
+`Date`, and in its body the times of the controller that it comes from, as a resource of that controller has where the BMC
+answers with it expanded.
+
+What a controller measures goes by the node's clock, which a client does not set: boots, timeouts, lockouts, sessions, a
+report's refreshes and sensors. So a set of the clock ends no session and fires nothing. The operator API and the request
+log tell the node's time too.
 
 ### Controller load
 
@@ -405,8 +472,8 @@ counts as an answer and is logged as one; a controller booting meanwhile answers
 service notices, on Linux only, a client it holds that leaves, and the connection stops counting; elsewhere give a silent
 step reached by `connections` a `for`. The last state is drawn
 from the seed of the node's life, so a restart after a panic or a move to another level draws afresh: self-recovery,
-where the service restarts at once, the request that reached it dropped and its connections reset, and the controller
-restarts with it, its sessions ending, and answers once it has booted; or stuck, where its Redfish service answers
+where the service restarts at once, the request that reached it dropped, its connections reset and its sessions ended, and
+the controller restarts with it and answers once it has booted; or stuck, where its Redfish service answers
 nothing until an act the ladder names ends it: a manager reset through the service, while the service still answers, a
 reset of the controller, or an AC cycle. Any reset of the controller before the restart is made stands for it, and a `surface-set` before it cancels it. A stuck
 state scoped to the surface also ends with a reset of the controller, while one scoped to the controller does not. A
@@ -578,6 +645,28 @@ level end the streams too; a move carries the subscriptions clients made, and th
 which lists them beside those of its own capture, less any a client deleted.
 [bounds.md](../bounds.md#event-logs-and-the-event-service) gives the limits.
 
+### Writes of objects and arrays
+
+On a modelled node a PATCH of an object is one of its members, at any depth: each is judged and kept as if it were sent
+alone, and those it leaves out stay as they are. An object without a member, `{}`, asks for nothing. A PATCH that names a
+property and comes down to nothing, as `{"NTP": {}}`, is answered as done and changes nothing, an account's too. A body of
+`{}`, or of annotations alone, has the family's `malformed` form.
+
+`{}` is judged against what was captured at its place, whatever a client has written there since. Over a string, a number, a
+boolean or an array it is refused as a value of the wrong type. Over a null, or at a property that the resource does not show,
+it is refused as one that may not be written, unless it may: then it asks for nothing too, but where the property is the
+machine's and has values of its own, which `{}` is none of.
+
+Two limits, where Redfish has more:
+
+- An array is taken whole, with the objects in it. Redfish has an element `{}` leave the one at its place as it is, null take
+  it away, and an object given in part merge into it; here each is stored as given.
+- A resource that [`stored-settings`](../reference/capabilities.md#stored-settings) keeps whole takes no write of a member
+  within its objects: that has the family's `notWritable` form, unless `pointers` names the member.
+
+A snapshot of an earlier version may hold an object that a client gave as `{}`, which then hid each of its members.
+A restore takes it for nothing, so the members show again, as captured or as a client last wrote them.
+
 ### Accounts and sessions
 
 On a modelled node a client may write the account policy and the session timeout, where the captured resource shows the
@@ -612,4 +701,5 @@ A call that is refused changes nothing. A scenario's operator step may expect on
 - [operator-api.json](../reference/operator-api.json) holds every member of every body, and every status of every call.
 - [serve.md](serve.md) says how to start the node and read its validity.
 - [test-a-tool.md](test-a-tool.md) puts the acts, faults and pins to use in a test of a tool.
+- [ipmi.md](ipmi.md) is the guide to a node's IPMI over LAN.
 - [scenarios.md](scenarios.md) drives these acts from a scenario, so a run is repeatable.

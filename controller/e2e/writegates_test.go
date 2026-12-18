@@ -3,6 +3,7 @@
 package e2e_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -148,7 +149,9 @@ func TestWritesNeedCredentials(t *testing.T) {
 		m.Script(func(machine.Command, machine.Instant) (machine.Result, []machine.Change) {
 			return machine.Result{Outcome: machine.Applied}, nil
 		})
-		sim, err := controller.New(writeTree(), direct, m, clk, controller.WithWrites(writesWith(formsA, &recBinder{})),
+		ws, cfg := writesWith(formsA, &recBinder{}), updated()
+		ws.Update = &cfg
+		sim, err := controller.New(writeTree(), direct, m, clk, controller.WithWrites(ws),
 			controller.WithBootTime("bmc", bootPause))
 		if err != nil {
 			t.Fatal(err)
@@ -156,6 +159,8 @@ func TestWritesNeedCredentials(t *testing.T) {
 		w := &wrig{rig: &rig{t: t, sim: sim, clk: clk}, m: m, f: families[0], binder: &recBinder{}}
 		w.wantDone("a PATCH with no credentials", w.send("PATCH", syslog, nil, handed(t, `{"EnableSyslog":true}`), nil))
 		w.wantStore("the PATCH with no credentials", kept(syslog, "/EnableSyslog", "true"))
+		wantStatus(t, sim.Do(t.Context(), &controller.Request{Method: "POST", Path: pushURI, Stream: bytes.NewReader(imgGood),
+			Length: int64(len(imgGood))}), 202, "an upload with no credentials")
 		sim.Lockdown(true)
 		w.wantRefusal("a PATCH with no credentials in lockdown", w.send("PATCH", syslog, nil,
 			handed(t, `{"SyslogServer":"x"}`), nil), formsA.Lockdown)

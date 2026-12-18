@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -23,6 +24,10 @@ func triggersOf(n int) string {
 }
 
 func surfaceLife(redfish string) string { return "{surface-life: {redfish: " + redfish + "}}" }
+
+func ipmiLife(triggers string) string {
+	return "{surface-life: {ipmi: {restart: 1s, triggers: [" + triggers + "]}}}\nipmi: {}"
+}
 
 func TestSurfaceLifeParameters(t *testing.T) {
 	t.Run("T-MODEL-415", func(t *testing.T) {
@@ -52,8 +57,27 @@ func TestSurfaceLifeParameters(t *testing.T) {
 			{"a capability left empty", "{surface-life: null}", false},
 			{"a surface of nothing", "{surface-life: {redfish: {}}}", false},
 			{"a surface left empty", "{surface-life: {redfish: null}}", false},
-			{"a surface no node has", "{surface-life: {ipmi: {restart: 1s}}}", false},
-			{"a surface named beside redfish", "{surface-life: {redfish: {restart: 1s}, ipmi: {restart: 1s}}}", false},
+			{"a surface no node has", "{surface-life: {web: {restart: 1s}}}", false},
+			{"an ipmi surface of a set that states no ipmi", "{surface-life: {ipmi: {restart: 1s}}}", false},
+			{"an ipmi surface alone", "{surface-life: {ipmi: {restart: 1s}}}\nipmi: {}", true},
+			{"an ipmi surface beside redfish", "{surface-life: {redfish: {restart: 1s}, ipmi: {restart: 1s}}}\nipmi: {}", true},
+			{"an ipmi surface beside a redfish that is malformed",
+				"{surface-life: {redfish: {restart: 0s}, ipmi: {restart: 1s}}}\nipmi: {}", false},
+			{"an ipmi surface with no restart", "{surface-life: {ipmi: {}}}\nipmi: {}", false},
+			{"an ipmi surface left empty", "{surface-life: {redfish: {restart: 1s}, ipmi: null}}\nipmi: {}", false},
+			{"an ipmi trigger on requests", ipmiLife("{when: {requests: 5, within: 1s}, state: stale, for: 1m}"), true},
+			{"an ipmi trigger on sessions", ipmiLife("{when: {sessions: 1}, state: stuck}"), true},
+			{"an ipmi trigger on connections", ipmiLife("{when: {connections: 1}, state: stuck}"), false},
+			{"a redfish trigger on sessions", surfaceLife("{restart: 1s, triggers: [{when: {sessions: 1}, state: stuck}]}"),
+				false},
+			{"sessions of zero", ipmiLife("{when: {sessions: 0}, state: stuck}"), false},
+			{"sessions past the bound", ipmiLife("{when: {sessions: 65537}, state: stuck}"), false},
+			{"sessions left empty", ipmiLife("{when: {sessions: null}, state: stuck}"), false},
+			{"sessions with a window", ipmiLife("{when: {sessions: 1, within: 1s}, state: stuck}"), false},
+			{"sessions with requests", ipmiLife("{when: {sessions: 1, requests: 1, within: 1s}, state: stuck}"), false},
+			{"sessions with connections", ipmiLife("{when: {sessions: 1, connections: 1}, state: stuck}"), false},
+			{"an ipmi trigger to up", ipmiLife("{when: {sessions: 1}, state: up}"), false},
+			{"nine ipmi triggers", ipmiLife(strings.Repeat("{when: {sessions: 1}, state: stuck}, ", 9)), false},
 			{"triggers and no restart", surfaceLife("{triggers: [{when: {connections: 5}, state: stale}]}"), false},
 			{"a restart of zero", surfaceLife("{restart: 0s}"), false},
 			{"a restart below zero", surfaceLife("{restart: -1s}"), false},
@@ -160,4 +184,37 @@ func TestSurfaceLifeParameters(t *testing.T) {
 			t.Errorf("Load of the same relay set with another capability = %v", err)
 		}
 	})
+}
+
+// The sessions a trigger waits for are counted as digits, so a form that YAML reads as another number is refused.
+func TestSurfaceLifeSessionForms(t *testing.T) {
+	t.Parallel()
+	const at = "/capabilities/surface-life/ipmi/triggers/0/when/sessions: "
+	for _, c := range []struct {
+		name, sessions, said string
+	}{
+		{"decimal", "8", ""},
+		{"hexadecimal", "0x08", ""},
+		{"the most in hexadecimal", "0x3f", ""},
+		{"octal", "010", at + misread},
+		{"the other octal", "0o10", at + misread},
+		{"binary", "0b11", at + misread},
+		{"an underscore", "1_0", at + misread},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			caps := ipmiLife("{when: {sessions: " + c.sessions + "}, state: stuck}")
+			_, err := platform.Load(tree(map[string]string{bmcSet: bmcWith(caps)}), b1)
+			if c.said == "" {
+				if err != nil {
+					t.Errorf("Load = %v, want it to load", err)
+				}
+				return
+			}
+			if want := "platform: " + bmcSet + " is not valid platform data: " + c.said; !errors.Is(err, platform.ErrMalformed) ||
+				!errors.Is(err, yamlread.ErrNumber) || err.Error() != want {
+				t.Errorf("Load = %v, want %q", err, want)
+			}
+		})
+	}
 }

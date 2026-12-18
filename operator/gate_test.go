@@ -184,7 +184,7 @@ func TestRefusalsAfterAuthentication(t *testing.T) {
 	t.Run("T-REPLAY-219", func(t *testing.T) {
 		var calls int
 		b := watched(&calls)
-		b.Act, b.Controller, b.Snapshot, b.Restore = nil, nil, nil, nil
+		b.Act, b.Console, b.Controller, b.Snapshot, b.Restore = nil, nil, nil, nil, nil
 		replay := handler(secret, b)
 		for _, r := range registered(t) {
 			method, body := sampleOf(t, r.Path)

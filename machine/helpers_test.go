@@ -25,15 +25,16 @@ var (
 	armBMC   = machine.Source{Kind: machine.Controller, ID: "armbmc"}
 	sched    = machine.Source{Kind: machine.Scheduler}
 
-	nodePower = machine.Region(machine.Unit, machine.PowerRegion)
-	hostPower = machine.Region("host", machine.PowerRegion)
-	hostBoot  = machine.Region("host", machine.BootProgress)
-	hostSince = machine.Region("host", machine.BootProgressSince)
-	armPower  = machine.Region("arm", machine.PowerRegion)
-	gpuActive = machine.Slot("gpu1", "fw", machine.Active)
-	gpuStaged = machine.Slot("gpu1", "fw", machine.Pending)
-	bioActive = machine.Slot("bios", "fw", machine.Active)
-	bioStaged = machine.Slot("bios", "fw", machine.Pending)
+	nodePower  = machine.Region(machine.Unit, machine.PowerRegion)
+	hostPower  = machine.Region("host", machine.PowerRegion)
+	hostBoot   = machine.Region("host", machine.BootProgress)
+	hostSince  = machine.Region("host", machine.BootProgressSince)
+	hostResets = machine.Region("host", machine.Resets)
+	armPower   = machine.Region("arm", machine.PowerRegion)
+	gpuActive  = machine.Slot("gpu1", "fw", machine.Active)
+	gpuStaged  = machine.Slot("gpu1", "fw", machine.Pending)
+	bioActive  = machine.Slot("bios", "fw", machine.Active)
+	bioStaged  = machine.Slot("bios", "fw", machine.Pending)
 
 	// The parts of the rig below the node with a power region, in the order a cascade visits them.
 	rigParts = []string{"fan1", "host", "gpu1", "nic1", "nicport", "pex1", "pexport", "sbcard", "psu1"}
@@ -240,7 +241,7 @@ func set(key machine.Key, text string) machine.Change {
 }
 
 // stampAt is an instant as the machine stamps a boot progress change.
-func stampAt(at time.Time) string { return at.UTC().Format(time.RFC3339) }
+func stampAt(at time.Time) string { return at.UTC().Format(time.RFC3339Nano) }
 
 // wantBatches requires got to be exactly the batches want, by cause, instant and changes, in order.
 func wantBatches(t testing.TB, got []machine.Batch, want ...machine.Batch) {

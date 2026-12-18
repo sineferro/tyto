@@ -27,7 +27,7 @@ var checkCaptureBytes = 2 * importer.DefaultLimits().Bytes
 // sanitized capture the checkout does not hold is not refused: its set's file is listed in the report, and the rest of the
 // check goes on. The report is the lines to print for what the check found that is no refusal.
 func CheckRoost(dir string) (report []string, err error) {
-	absent := []string(nil)
+	var absent, remarks []string
 	r, err := roost.Open(dir)
 	if err != nil {
 		return nil, err
@@ -41,7 +41,14 @@ func CheckRoost(dir string) (report []string, err error) {
 	check := func(s roost.Launch) error {
 		res, err := admission.Resolve(r, admission.For(s))
 		if err == nil {
-			err = node.Check(res)
+			var got []node.Remark
+			got, err = node.Remarks(res)
+			for _, g := range got {
+				line := "platforms/" + s.Tree + "/controllers/" + res.Platform().Sets[g.Controller].ID + ".yaml " + g.Text
+				if !slices.Contains(remarks, line) {
+					remarks = append(remarks, line)
+				}
+			}
 		}
 		var ref *admission.Refusal
 		if errors.As(err, &ref) && ref.Kind == admission.KindCapture && ref.Where != "" && errors.Is(err, importer.ErrAbsent) {
@@ -77,7 +84,7 @@ func CheckRoost(dir string) (report []string, err error) {
 	for _, set := range absent {
 		report = append(report, set+" names a capture this checkout does not hold")
 	}
-	return append(report, ch.Notices()...), nil
+	return append(append(report, ch.Notices()...), remarks...), nil
 }
 
 // takenAct says whether the operator API has the act of the step, takes its body (or, where a value is only known at a

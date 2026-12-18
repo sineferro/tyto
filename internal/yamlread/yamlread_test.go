@@ -3,10 +3,12 @@
 package yamlread_test
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -14,6 +16,7 @@ import (
 	"syscall"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -497,4 +500,95 @@ func TestKnownFields(t *testing.T) {
 			t.Errorf("DecodeText(%q) = %v, want %v", text, err, want)
 		}
 	}
+}
+
+// own decodes its node itself.
+type own string
+
+func (o *own) UnmarshalYAML(n *yaml.Node) error { *o = own(n.Value); return nil }
+
+// word is a number that is written as a text.
+type word uint8
+
+func (w *word) UnmarshalText([]byte) error { *w = 1; return nil }
+
+type numbered struct {
+	Byte   *uint8        `yaml:"byte,omitempty"`
+	Int    int           `yaml:"int,omitempty"`
+	Small  int8          `yaml:"small,omitempty"`
+	Signed int16         `yaml:"signed,omitempty"`
+	Long   int32         `yaml:"long,omitempty"`
+	Part   float64       `yaml:"part,omitempty"`
+	For    time.Duration `yaml:"for,omitempty"`
+	Text   string        `yaml:"text,omitempty"`
+	Word   word          `yaml:"word,omitempty"`
+	Own    *own          `yaml:"own,omitempty"`
+	Nested `yaml:",inline"`
+}
+
+type Nested struct {
+	List   []numbered        `yaml:"list,omitempty"`
+	Bits   map[string]uint16 `yaml:"bits,omitempty"`
+	Number uint32            `yaml:"number,omitempty"`
+	Octets []uint8           `yaml:"octets,omitempty"`
+}
+
+func TestNumbers(t *testing.T) {
+	misread := func(t *testing.T, text string) string {
+		t.Helper()
+		doc, err := yamlread.New(yamlread.Limits{Bytes: 1 << 10, Nodes: 100, Width: 10, Depth: 10}).Parse([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = yamlread.Numbers(reflect.TypeFor[numbered](), doc.Content[0], "/top"); err == nil {
+			return ""
+		}
+		place, ok := strings.CutSuffix(err.Error(), ": "+yamlread.ErrNumber.Error())
+		if !ok || !errors.Is(err, yamlread.ErrNumber) {
+			t.Fatalf("%s: refused as %q", text, err)
+		}
+		return place
+	}
+	t.Run("the forms of a number", func(t *testing.T) {
+		for _, form := range []string{"0", "8", "255", "0x8", "0x08", "0xFf", "99999999999999999999", `"010"`, "~", "x", "1:30",
+			"[1]"} {
+			if got := misread(t, "byte: "+form); got != "" {
+				t.Errorf("%s is refused at %s", form, got)
+			}
+		}
+		for _, form := range []string{"010", "00", "0o10", "0b1000", "1_0", "0x1_0", "+8", "-8", "8.0", "1e1", ".inf",
+			"!!int '010'"} {
+			if got := misread(t, "byte: "+form); got != "/top/byte" {
+				t.Errorf("%s is refused at %q, want it refused at its place", form, got)
+			}
+		}
+	})
+	t.Run("the forms of one that may be below zero", func(t *testing.T) {
+		for _, form := range []string{"0", "8", "-8", "0x8", "-0x10", `"-010"`, "--8"} {
+			if got := misread(t, "signed: "+form); got != "" {
+				t.Errorf("%s is refused at %s", form, got)
+			}
+		}
+		for _, form := range []string{"010", "-010", "-0o10", "-0b1000", "-1_0", "+8", "-8.0", "1.5", "-.inf",
+			"!!int '--8'"} {
+			if got := misread(t, "signed: "+form); got != "/top/signed" {
+				t.Errorf("%s is refused at %q, want it refused at its place", form, got)
+			}
+		}
+	})
+	t.Run("what has a number", func(t *testing.T) {
+		for text, want := range map[string]string{
+			"int: 010": "/top/int", "own: 010": "/top/own", "number: 010": "/top/number",
+			"list: [{int: 8}, {list: [{byte: 010}]}]": "/top/list/1/list/0/byte", "bits: {a: 1, secret: 010}": "/top/bits",
+			"small: 010": "/top/small", "long: 010": "/top/long", "int: -8": "/top/int", "part: -1.50": "",
+			"for: 010": "", "text: 010": "", "word: 010": "", "own: 8": "", "other: 010": "",
+			"byte: {int: 010}": "", "list: {int: 010}": "", "bits: [8, 010]": "", "octets: {a: 010}": "",
+			"list: [[int, 010]]":    "",
+			"{list: [8], int: 010}": "/top/int",
+		} {
+			if got := misread(t, text); got != want {
+				t.Errorf("%s is refused at %q, want %q", text, got, want)
+			}
+		}
+	})
 }

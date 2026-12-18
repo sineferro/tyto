@@ -354,6 +354,26 @@ func (r *Roost) checkRuleFiles(table profile.Table) (notices []string, err error
 	return notices, nil
 }
 
+// suiteNotices names each family that states the limit of a cipher suite and leaves suiteLimits out, in its defaults or for
+// an image, so that no login is held to what may have been meant to hold it.
+func suiteNotices(table profile.Table) (notices []string) {
+	tells := func(p profile.Profile) bool {
+		return p.IPMI.SuiteLimits.From == profile.Provisional &&
+			slices.ContainsFunc(p.IPMI.CipherSuites.V, func(c profile.CipherSuite) bool { return c.Limit != 0 })
+	}
+	for _, fam := range slices.Sorted(maps.Keys(table.Defaults)) {
+		found := tells(table.Defaults[fam])
+		for k, p := range table.Images {
+			found = found || k.Family == fam && tells(p)
+		}
+		if found {
+			notices = append(notices, families+"/"+fam+".yaml limits a cipher suite and leaves out suiteLimits, "+
+				"so no login is held to the limit")
+		}
+	}
+	return notices
+}
+
 // Families is the roost's directory of families; one the roost does not have holds none.
 func (r *Roost) Families() fs.FS {
 	if r.families == nil {
@@ -430,7 +450,7 @@ func (r *Roost) Checked() (*Checked, error) {
 	}
 	ch, err := launches(names, trees, ms, entries)
 	if ch != nil {
-		ch.acts, ch.notices = acts, notices
+		ch.acts, ch.notices = acts, slices.Concat(notices, suiteNotices(table))
 	}
 	return ch, err
 }
@@ -682,8 +702,8 @@ func (f chargedFile) Read(p []byte) (int, error) {
 func PlatformBytes() int { return maxPlatformBytes }
 
 // Capabilities are the names of the capabilities the platform tree name switches on, in any set any of its bundles
-// selects, and the need divergences where its register lists one, sorted: read with the tree, once and charged to the
-// roost's budget, as its platforms are.
+// selects, and the needs that derivedNeeds adds, sorted: read with the tree, once and charged to the roost's budget, as
+// its platforms are.
 func (r *Roost) Capabilities(name string) ([]string, error) {
 	if !ValidID(name) {
 		return nil, refused(platforms, ErrNoTree)
@@ -696,7 +716,8 @@ func (r *Roost) Capabilities(name string) ([]string, error) {
 }
 
 // derivedNeeds are what a platform tree gives a case to need: the capabilities any set of the platforms switches on, and
-// divergences where any lists one in its register, and firmware-steps where any has a step graph, sorted.
+// divergences where any lists one in its register, firmware-steps where any has a step graph, and ipmi where any serves
+// it, sorted.
 func derivedNeeds(pls []*platform.Platform) []string {
 	var names []string
 	for _, p := range pls {
@@ -708,6 +729,9 @@ func derivedNeeds(pls []*platform.Platform) []string {
 		}
 		for _, s := range p.Sets {
 			names = append(names, s.Capabilities.On()...)
+			if s.IPMI != nil {
+				names = append(names, NeedIPMI)
+			}
 		}
 	}
 	slices.Sort(names)

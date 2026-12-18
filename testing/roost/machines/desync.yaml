@@ -1,4 +1,5 @@
-# The boot machine with desync: a boot order that lands at the next power cycle and a power-on that can be dropped. Every value is synthetic.
+# The boot machine with desync: a boot order that lands at the next power cycle and a power-on that can be dropped. It serves
+# IPMI, whose boot flags are its boot override. Every value is synthetic.
 apiVersion: tyto/v1
 kind: Machine
 family: plain

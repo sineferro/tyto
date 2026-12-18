@@ -7,10 +7,6 @@ compatible; where it cannot, the interface moves to a new version with a migrati
 The Go packages carry no compatibility promise at any version: tyto's interfaces are the CLI, the operator API and the
 roost format.
 
-## v0.3: IPMI
-
-The IPMI surface over the same machine model, including Serial over LAN.
-
 ## v0.4: a host behind the controller
 
 A virtual host under the simulated controller: boot, identity, network boot and the host-side interfaces a controller

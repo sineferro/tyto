@@ -44,7 +44,7 @@ type Checked struct {
 }
 
 // Notices are what the check found worth saying that is no refusal, one line each: a rule file holding a rule that
-// tyto's own base also gives.
+// tyto's own base also gives, and a family that limits a cipher suite without saying whether logins are held to that.
 func (c *Checked) Notices() []string { return c.notices }
 
 // scenarioActs are the operator steps of a scenario, by index, and each way the check runs it.

@@ -33,31 +33,6 @@ func buildReset(s *Set, b *building, caps platform.Capabilities) error {
 	return nil
 }
 
-// machineAct is what a reset act does to computer c.
-func machineAct(a platform.ResetAct, c string) machine.Act {
-	switch a {
-	case platform.ActOn:
-		return machine.Power{Computer: c, Op: machine.On}
-	case platform.ActOff:
-		return machine.Power{Computer: c, Op: machine.Off}
-	case platform.ActShutdown:
-		return machine.Power{Computer: c, Op: machine.Shutdown}
-	case platform.ActRestart:
-		return machine.Power{Computer: c, Op: machine.Restart}
-	case platform.ActNMI:
-		return machine.Power{Computer: c, Op: machine.NMI}
-	case platform.ActButton:
-		return machine.Power{Computer: c, Op: machine.Button}
-	case platform.ActHostReset:
-		return machine.Reset{Target: c, Class: machine.HostReset}
-	case platform.ActDCCycle:
-		return machine.Reset{Target: c, Class: machine.DCCycle}
-	case platform.ActACCycle:
-		return machine.Reset{Target: c, Class: machine.ACCycle}
-	}
-	return nil
-}
-
 func (*reset) claims() []controller.Place                           { return nil }
 func (*reset) properties(map[controller.Place]controller.WriteRule) {}
 func (*reset) shown(string, machine.Instant) []controller.Property  { return nil }
@@ -84,7 +59,7 @@ func (r *reset) action(path string, props []controller.Property) controller.Acte
 	if !given {
 		act = dmtfResets[rt]
 	}
-	if do := machineAct(act, computer); do != nil {
+	if do := controller.ActOf(act, computer); do != nil {
 		return controller.Acted{Verdict: controller.Passed, Act: do}
 	}
 	return controller.Acted{}

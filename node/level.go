@@ -150,6 +150,7 @@ func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()
 	if err != nil {
 		return nil, false, err
 	}
+	mo.m.TakeConsoles(n.model.m)
 	carried, over := n.unmodelled()
 	n.mu.Lock()
 	was := n.model
