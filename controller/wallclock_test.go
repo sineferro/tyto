@@ -363,13 +363,13 @@ func TestDatingsRefused(t *testing.T) {
 	for text, want := range map[string]string{"1970-01-01T00:10:00Z": "1970-01-01T00:00:07Z",
 		"1970-01-01T00:10:01Z": "1970-01-01T00:10:01Z", "1970-01-01T00:10:00.7Z": "1970-01-01T00:10:00Z", "none": "none"} {
 		testkit.Must(t, s.Restore(Durable{Dated: []Dating{one}}))
-		if got := s.shownText("/a", since, text, m.View()); got != want {
+		if got := s.shownText("/a", since, []byte("null"), text, m.View()); got != want {
 			t.Errorf("%s shows as %s, want %s", text, got, want)
 		}
 	}
 	const text = "1970-01-01T00:10:01Z"
 	s.clock.now.Store(&reading{ahead: time.Hour})
-	if got := s.shownText("/a", machine.Region("host", machine.BootTarget), text, m.View()); got != text {
+	if got := s.shownText("/a", machine.Region("host", machine.BootTarget), nil, text, m.View()); got != text {
 		t.Errorf("another key's text shows as %s", got)
 	}
 }
