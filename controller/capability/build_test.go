@@ -5,10 +5,13 @@ package capability_test
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/machines"
 )
 
@@ -60,7 +63,11 @@ func liveState(p string) bool {
 	return false
 }
 
-// Before any write every resource of the capture the capabilities do not name reads as captured, byte for byte.
+// clockAt is the one time in a body that runs, in a log's service.
+var clockAt = regexp.MustCompile(`"DateTime": ?"[^"]*"`)
+
+// Before any write every resource of the capture the capabilities do not name reads as captured, byte for byte, but for the
+// clock that the service of a log the controller grows shows.
 func TestCapturedBytes(t *testing.T) {
 	machines.Each(t, []string{"reset"}, func(t *testing.T, m *machines.M) {
 		b := bmcOf(t, m)
@@ -73,6 +80,10 @@ func TestCapturedBytes(t *testing.T) {
 			}
 			compared++
 			a := b.send("GET", p, "", admin)
+			if l := b.caps.EventLog; l != nil && slices.ContainsFunc(slices.Collect(maps.Values(l.Logs)),
+				func(m platform.LogModel) bool { return strings.Replace(m.Service, "{system}", b.system, 1) == p }) {
+				want = clockAt.ReplaceAll(want, clockAt.Find(a.Body))
+			}
 			if a.Status != 200 || !bytes.Equal(a.Body, want) {
 				t.Errorf("GET %s = %d %s, want the captured bytes %s", p, a.Status, a.Body, want)
 			}

@@ -15,7 +15,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/view/https"
+	"github.com/sineferro/tyto/view/fault"
 )
 
 // maxAdvance is the longest one advance may step: a modelled node works through the step a second at a time.
@@ -63,15 +63,9 @@ func (bl *builder) reads() {
 				Updates: updatesOf(b.Updates), Surfaces: surfacesOf(b.Surfaces)}}, nil
 		})
 	}
-	if b.Requests != nil {
-		add(bl, get("requests"), 0, func(context.Context, *struct{}) (*reply[[]Request], error) {
-			rows := b.Requests()
-			if rows == nil {
-				rows = []Request{}
-			}
-			return &reply[[]Request]{rows}, nil
-		})
-	}
+	lists(bl, "requests", b.Requests)
+	lists(bl, "redfish-requests", b.RedfishLog)
+	lists(bl, "ipmi-requests", b.IPMILog)
 	if b.Clock == nil {
 		return
 	}
@@ -104,6 +98,20 @@ func (bl *builder) reads() {
 		})
 }
 
+// lists serves the rows that read gives at path, where the node has them.
+func lists[T any](bl *builder, path string, read func() []T) {
+	if read == nil {
+		return
+	}
+	add(bl, get(path), 0, func(context.Context, *struct{}) (*reply[[]T], error) {
+		rows := read()
+		if rows == nil {
+			rows = []T{}
+		}
+		return &reply[[]T]{rows}, nil
+	})
+}
+
 func (bl *builder) timeout() {
 	if bl.b.SessionTimeout == nil {
 		return
@@ -128,15 +136,15 @@ func (bl *builder) faults() {
 	})
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "protocol/faults/add"}, maxActBytes,
 		func(_ context.Context, in *named[faultBody]) (*reply[Fault], error) {
-			fault, err := in.Body.fault()
+			asked, err := in.Body.fault()
 			if err != nil {
 				return nil, err
 			}
-			l, err := f.Add(fault)
+			l, err := f.Add(asked)
 			if err != nil {
 				return nil, err
 			}
-			return &reply[Fault]{listed([]https.Listed{l})[0]}, nil
+			return &reply[Fault]{listed([]fault.Listed{l})[0]}, nil
 		})
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "protocol/faults/clear", DefaultStatus: 204}, maxActBytes,
 		func(_ context.Context, in *named[clearBody]) (*ack, error) {

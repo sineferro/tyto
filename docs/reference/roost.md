@@ -77,13 +77,15 @@ rule file and `dmtf` baseline may change between releases: a roost rule that `ba
 refused, and a new value a node needs has a default in the baseline. Decoding stays strict: a tyto refuses a key, kind,
 word or version it does not know, so a roost that uses something added later is refused by an older tyto, by file and
 fixed reason, never read in part: an error names the file and the kind of fault, not the key, since a key is file
-content and errors never quote file content. Client names, their options and operator acts that a scenario names
-follow the harness and the operator API, not this rule. A tool's placeholders and their meaning follow this rule; what
-a tool does is the roost's own. A change this rule does not allow waits for `tyto/v2`, which comes with a way to move
-a roost to it.
+content and errors never quote file content. An IPMI value that its own rules refuse is the exception: the error names
+its place, of the format's own keys and indexes alone. One of the wrong type, and a key there is not, name no place
+there either. Client names, their options and operator acts that a scenario names follow the harness and the operator
+API, not this rule. A tool's placeholders and their meaning follow this rule; what a tool does is the roost's own. A
+change this rule does not allow waits for `tyto/v2`, which comes with a way to move a roost to it.
 
-A machine, a profile and a scenario's requests describe the Redfish surface. A second surface would come as new keys and
-new kinds of file, never as a change to these.
+A machine, a scenario's requests and every key of a profile but `ipmi` describe the Redfish surface. A second surface
+comes as new keys and new kinds of file, never as a change to these. The keys of IPMI over LAN are the first: `ipmi` in a
+profile and `ipmi` in a controller set. [The IPMI guide](../guides/ipmi.md) says what a node does with them.
 
 ### Limits
 
@@ -216,6 +218,9 @@ A roost that declares nothing gets these, each `provisional`, and a run's status
 - Bodies: a fresh ETag of 20 hex digits for a body a write changes. A family whose fingerprint tells controllers by
   their ETag digits gives each controller the form it fingerprints, or a fresh tag is told as no controller's.
 - Writes: every write form but `precondition` and `annotated` (below).
+- IPMI: every value of a profile's `ipmi` but `commandLevels`, each with the default given [below](#ipmi). The role
+  `Administrator` up to `administrator`, `Operator` up to `operator`, `ReadOnly` up to `user`, and any other role without
+  access.
 
 ### Profiles: `defaults` and `images[].profile`
 
@@ -253,6 +258,7 @@ The `from` words say who stands behind a value, and the status lists the values 
 | `listener` | what its clients can hold |
 | `writes` | how it answers the writes it judges |
 | `bodies` | how it writes the readings in its bodies |
+| `ipmi` | how it opens IPMI sessions and refuses what it does not take |
 
 <!-- keys profile.Errors -->
 
@@ -322,6 +328,7 @@ A refusal is a fixed answer. Its status is 200 to 599.
 | `full` | the answer to a session create while the table is full |
 | `malformed` | the answer to a body that is not what the request needs |
 | `forbidden` | the answer to a request the credentials' role may not make |
+| `deleteOwnAccount` | true: a DELETE of an account that its own request is logged in as is carried out, and the account's sessions end as for any deleted account, that one's among them; by default not set, and it is refused with the `forbidden` answer. A configured account is never deleted |
 | `notFound` | the answer to a session that is not live; none answers it as any path not found |
 | `logout` | the answer to a logout; a 2xx |
 | `session` | the session resource's type and name |
@@ -372,7 +379,7 @@ replaces the baseline's whole. A form is an empty body or a Base message with a 
 | `notInList` | a value outside the property's allowable values |
 | `typeError` | a value of another JSON type than the property's |
 | `format` | a value longer than the controller holds |
-| `malformed` | a body that is not one JSON object, or an action body naming none of its parameters |
+| `malformed` | a body that is not one JSON object, a PATCH of `{}` or of annotations alone, or an action body naming none of its parameters |
 | `unsupported` | an action the controller does not carry out |
 | `machine` | a write the machine did not carry out |
 | `exists` | a create naming what the controller already holds |
@@ -432,6 +439,291 @@ cannot be read keeps its captured value, and no mark is written.
 | `bodies` | the relayed controller's bodies |
 | `notReady` | the body the BMC answers the relayed paths with while the relay is shut, with a 503 |
 | `notReadyMatch` | how a captured answer is told to be the not-ready one: `message-id` (the default) or `status` |
+
+#### `ipmi`
+
+How a controller answers IPMI over LAN, where its set says that it serves it (see [IPMI](#ipmi-1)). Where the set does,
+the status lists the keys as it lists a profile's other values, the defaults as `provisional`.
+
+```yaml
+# families/<family>.yaml
+defaults:
+  ipmi:
+    cipherSuites: {value: [{id: 17}, {id: 3, limit: operator}], from: manual}
+    suiteLimits: {value: true, from: manual}
+    sessions:
+      cap: {value: 4, from: manual}
+    roles:
+      ReadOnly: {value: none, from: manual}
+```
+
+```yaml
+# platforms/<platform>/controllers/<controller>/<level>.yaml
+ipmi:
+  channel: {number: 8, limit: operator}
+```
+
+tyto serves RMCP+ sessions, IPMI v2.0's, and no IPMI 1.5 ones. A level is `callback`, `user`, `operator`, `administrator` or
+`oem`, the lowest first. A whole number, here and in a set's `ipmi`, is decimal digits with no leading zero, or `0x` and
+hexadecimal digits, as `0x3d`, after a `-` where it is below zero. Any other form is refused: `010` is 8 to YAML. The numbers of a set's [`event-log`](capabilities.md#event-log) and of its `surface-life.ipmi` are held to the same two forms. A list
+given empty is refused, and so is an item given twice and a null within a value. A null takes away a role, `roles` whole,
+`commandLevels`, `unservedBootOptions` or `oem`, and is refused in place of any other value, which IPMI needs. A refusal by
+these rules or those below names the file and the place in it, `/defaults/ipmi/...` or `/images/<n>/profile/ipmi/...`, but
+not the role where a role is at fault; a value of the wrong type and a key there is not are refused with no place named. Each
+default is written below as the status lists it.
+
+<!-- keys profile.IPMI -->
+
+| Key | Holds |
+|---|---|
+| `authentication` | what the controller reports of how its users may log in; by default `no IPMI 1.5 type; login other-names` |
+| `cipherSuites` | the cipher suites offered, in order, each with the highest level that it is said to be for; by default `3, 17`, neither with one |
+| `sessions` | the bounds on its sessions |
+| `statuses` | the status code that refuses the setup of a session, by what is wrong |
+| `codes` | the completion code that refuses a command, by what is wrong |
+| `commandLevels` | the commands that need another level than the IPMI specification gives them; one that tyto does not serve changes nothing. See the warning below |
+| `users` | whose the users of IPMI are: `joined`, the accounts of Redfish, or `split`, a table of their own. See [below](#a-user-table-of-its-own); by default `joined` |
+| `roles` | by Redfish role, the highest level its accounts may have, where `split` those of the accounts file alone, or `none`; a role not named has no access. Where none has any, the status lists `no role has access`. A name is printable ASCII of 1 to 64 bytes |
+| `hideUsers` | true: a login that names no user, or one that may not log in, is answered as one with a wrong password. Offering suite 0, which asks for no password, defeats it; by default `false` |
+| `lockout` | whether an IPMI login counts for the lockout of its account, which it shares with Redfish unless the users are `split`: a failed one toward it, and a right one clears the count; by default `false`, where none moves the count. An account that is locked has no IPMI login either way |
+| `suiteLimits` | whether a login is held to the `limit` of its suite; by default `false`: the LAN configuration tells the limits, and no login heeds them. `roost check` reports a family that states a limit and leaves this out |
+| `badPasswords` | whether the LAN configuration has its parameter 26, the threshold of bad passwords, which tells the lockout where `lockout` is true and zeros elsewhere; by default `false`, the code 80h |
+| `device` | what Get Device ID says the controller is; by default `id 0, revision 0, manufacturer 0, product 0, supports what is served` |
+| `invalidSensor` | how a sensor without a valid reading answers Get Sensor Reading, as one of a part that is absent or has no power; by default `raw 0x00, reading unavailable, scanned` |
+| `fruRead` | the most bytes of a FRU inventory device that one Read FRU Data gives, 1 to 246; by default `246`, as much as fits an answer. Under 8 it breaks a common client, which reads the 8 bytes of a device's header at once and takes what it gets for all of them |
+| `selAddsDropped` | true: every Add SEL Entry, of whatever type, stores nothing and answers with the id `FFFFh`, as a controller does whose log is its own to write; by default `false`, which stores events. A record of any other type than 02h is dropped whatever this says |
+| `selReadsWhole` | true: Get SEL Entry gives whole records alone, and an offset other than 0 or a count other than `FFh` has the code `CAh`; by default `false` |
+| `solNotices` | true: serial over LAN tells its console when the host goes off or on and when another session ends it, and refuses what is typed while the host is off; by default `false`, which tells nothing, and acknowledges and loses what is typed to a host that is off. See [the IPMI guide](../guides/ipmi.md#serial-over-lan) |
+| `version` | the pattern that finds the major and the minor of the firmware revision in the controller's version, by its groups `major` and `minor`. See [below](#the-firmware-revision-over-ipmi); by default `(?P<major>[0-9]+)\.(?P<minor>[0-9]+)` |
+| `bootFlagsExpire` | whether the controller clears the valid bit of boot flags where no boot begins within 60 seconds, after a restart of the controller and after a loss of AC, as the IPMI specification has it, and lets parameter 3 of the boot options keep it; by default `false`: the flags stay until a boot takes them, and parameter 3 only reads back. See [the IPMI guide](../guides/ipmi.md#where-boot-flags-expire) |
+| `unservedBootOptions` | the parameters of the system boot options, of 0, 3, 4 and 5, that the controller does not support and answers with 80h. Left out, it has them all |
+| `warmReset` | what Warm Reset does: `controller-reset`, what Cold Reset does. Left out, the command is not served |
+| `oem` | the rows of the OEM and group-extension commands, 1 to 128, of which tyto has none of its own. See [below](#oem-commands). Left out, each such command is answered with the code for `unserved` |
+
+##### The firmware revision over IPMI
+
+Get Device ID gives the active version of the firmware that the `ipmi.firmware` of the
+[set](#controller-sets-controllerscontrollerlevelyaml) names. Where the set names none it is that of the one firmware that the
+controller flashes and its own reset realises, so after an update it is the old version until the controller has restarted.
+Where there is no such firmware, or the machine holds no version of it, the manager's `FirmwareVersion` stands in. The status
+says which firmware it is.
+
+The revision holds less than a version does: a major of 0 to 127 and a minor of 0 to 99. A major of 2000 or more gives its
+last two digits, as a year, any other over 127 its low seven bits, and a minor over 99 gives 99. The pattern need not match
+the whole version, unless it is anchored. A version that it finds no numbers in gives 0.00.
+
+##### A user table of its own
+
+With `users: {value: split, from: manual}` the table starts with the accounts that the node is started with, under the same
+ids, passwords and levels, and from then on neither surface changes what the other has. An account made over Redfish has no
+login over IPMI, and a user made over IPMI none over Redfish. Each table counts its own failed logins and has its own locks.
+One account policy, the one that the account service shows, says for both what a password may be and when a login locks.
+
+A user made over IPMI has a level and no role, so `roles` has no say in it.
+
+Whose the users are is one fact of a platform, as its bundles that serve IPMI have it. Nothing says how a controller turns
+one form into the other, so a tree where two of them differ is refused, by `roost check` and by a start at any of its
+bundles, each bundle named with its form: `platforms/<tree> is refused: the tree's bundles that serve IPMI differ in the
+ipmi.users of their family: b1 joined, b2 split`. What the family says for a bundle without IPMI counts for nothing: a
+controller there carries the users along in the platform's form. A restore of a snapshot taken with the other form is refused.
+
+<!-- keys profile.IPMIDevice -->
+
+The value is reported whole: what it leaves out, but `support`, is reported as 0, which for a number says that it is not told. It
+changes nothing of what is served.
+
+| Key | Holds |
+|---|---|
+| `id` | the device id |
+| `revision` | the device revision, at most 15 |
+| `sdrs` | false: true says that the device gives the records of its sensors itself, by commands that tyto does not serve, and is refused |
+| `support` | what the device has: `sensors`, `sdrs`, `sel`, `fru`, `ipmb-receiver`, `ipmb-generator`, `bridge` and `chassis`; `[]` for nothing. Left out, what is served: `sensors` and `chassis`, `sdrs` where the set has [records](#sensor-data-records), `sel` where it has an [event log](#the-system-event-log), and `fru` where it has [FRU inventory devices](#fru-inventory-devices). `sel` is never claimed where the set has none, stated here or not |
+| `manufacturer` | the maker's IANA enterprise number, of at most 20 bits |
+| `product` | the product id, at most 65535 |
+| `auxiliary` | four bytes that follow the rest, as the device orders them; none are sent where it is left out |
+
+<!-- keys profile.IPMIInvalidSensor -->
+
+The value is taken whole: what it leaves out is 0 or false. `code` has no other key beside it. Whatever the form, no threshold
+is reported as crossed and no state as asserted.
+
+| Key | Holds |
+|---|---|
+| `code` | the completion code that refuses the command, such as `0xcb` |
+| `raw` | the raw value given |
+| `unavailable` | true: the bit that says that the reading is unavailable is set |
+| `scanning` | true: the bit that says that the sensor is scanned is set |
+
+<!-- keys profile.IPMIAuthentication -->
+
+The value is reported whole: what it leaves out is reported as not there. It changes nothing of who may log in.
+
+| Key | Holds |
+|---|---|
+| `authTypes` | the IPMI 1.5 authentication types: `none`, `md2`, `md5`, `password` and `oem` |
+| `login` | the login status: `anonymous`, `null-names` (users with no name), `other-names` (users with one), `user-level-auth-off` and `per-message-auth-off` |
+| `legacySessions` | whether the controller opens IPMI 1.5 sessions. `true` is refused: tyto does not serve them. Leave it out where the BMC takes them as well as 2.0 ones, and tyto reports 2.0 only |
+
+<!-- keys profile.CipherSuite -->
+
+| Key | Holds |
+|---|---|
+| `id` | its id: 0, 1, 2, 3, 6, 7, 8, 15, 16 or 17, the suites tyto serves. Any other is refused. 0, 1, 6 and 15 have no integrity, so whoever knows a session's id can send in it |
+| `limit` | the highest level it is said to be for, to which a login is held where `suiteLimits` is true. Left out, it is told as `administrator` and holds no login. A client of IPMI may [set](../guides/ipmi.md#the-levels-of-the-cipher-suites) the levels, which then are in place of it |
+
+<!-- keys profile.IPMISessions -->
+
+| Key | Holds |
+|---|---|
+| `cap` | the most sessions open at once, 1 to 63; by default `15` |
+| `timeout` | how long a session may idle, over 0 and at most a day; by default `1m0s` |
+
+A status and a code are a byte, and not 0, which says that all is well, unless the table says so.
+The defaults are the IPMI specification's.
+
+<!-- keys profile.IPMIStatuses -->
+
+| Key | Holds |
+|---|---|
+| `noSuite` | no offered suite is proposed, or, where `suiteLimits` is true, none at the level asked for; by default `0x11` |
+| `noResources` | every session is taken; by default `0x01` |
+| `noSuchLevel` | an Open Session Request for a level there is not; by default `0x09` |
+| `unknownUser` | a name of no user; by default `0x0d` |
+| `disabled` | a user disabled or locked out; by default `0x0d` |
+| `nameLength` | a user name too long, or padded; by default `0x0c` |
+| `levelRefused` | a RAKP Message 1 for a level there is not, or of a user with no access; by default `0x0a` |
+| `integrity` | the client does not hold the password; by default `0x0f` |
+
+<!-- keys profile.IPMICodes -->
+
+| Key | Holds |
+|---|---|
+| `unserved` | a command the controller does not serve; by default `0xc1` |
+| `level` | a session at too low a level, or none; by default `0xd4` |
+| `length` | a request of the wrong length; by default `0xc7` |
+| `field` | a request with an invalid field; by default `0xcc` |
+| `busy` | a write of the channel's access, a chassis control, an identify or a reset of the controller while an update locks such writes, which a write of an account does not wait for; by default `0xc0` |
+| `state` | a write that the present state refuses: in lockdown one of an account or of the channel and a reset of the controller, a chassis control that the machine refuses, a power cycle of a system that is off, a Set of the LAN address, its mask or its gateway while DHCP gives the address, or a write that the account cannot take, as another role for one that the node was started with; by default `0xd5` |
+| `range` | a user id of 0, or past the last; by default `0xc9` |
+| `absent` | a password, or access, for a user id that has no user; by default `0xcb` |
+| `samePassword` | a password set that the user has already; by default `0x00`, which says that it was set |
+| `noDevice` | a FRU inventory device that is not there, or whose part is absent; by default `0xcb` |
+| `full` | a record added to an event log that is full and stops; by default `0xc4` |
+
+<!-- keys profile.CommandLevel -->
+
+Each key is required.
+
+| Key | Holds |
+|---|---|
+| `netFn` | the network function of the request: even, at most `0x3e`, and neither `0x2c` nor `0x2e`, whose commands are named by the body of the request too |
+| `command` | the command's number. The two that a client asks before it has a session, `0x38` and `0x54` of function `0x06`, are refused |
+| `level` | the level a session needs for it |
+
+Stating a level below administrator for `0x43`, `0x45` or `0x47` of function `0x06` hands the account table over to
+every user of that level: Set User Access gives any of them the administrator's role, and Set User Password sets any
+password, an administrator's included. A test of a password, which `0x47` makes too, counts towards no lockout and is not
+slowed down, so a user of that level can also guess at the passwords of others.
+
+##### OEM commands
+
+A vendor's commands, and those of a standards body under function `0x2c`, are rows of the family. A row says which
+requests it takes, what it answers, and what it does. tyto has no such command of its own.
+
+```yaml
+oem:
+  from: manual
+  value:
+    # The same bytes always.
+    - {netFn: 0x32, command: 0x10, level: user, length: 0, answer: [{value: "0a01"}]}
+    # Whether a card is there, its temperature, its serial number and the major and minor of a version.
+    - netFn: 0x2e
+      group: 0x0a0b0c
+      command: 0x01
+      level: user
+      answer:
+        - {source: "c:card1", words: {present: 1, absent: 0}}
+        - {source: "q:card1.temp0", integer: 2}
+        - {source: "q:card1.serial", text: 16}
+        - {source: "/redfish/v1/Managers/1#/FirmwareVersion", version: device}
+    # A reset of the host, refused with 80h while it is off.
+    - {netFn: 0x2e, group: 0x0a0b0c, command: 0x02, level: operator, startsWith: "01", act: host-reset,
+      guard: {host: "on", code: 0x80}}
+    # A text that is read by 00h, and set by 01h with 16 bytes after it.
+    - {netFn: 0x32, command: 0x11, level: user, length: 1, startsWith: "00",
+      answer: [{source: "/redfish/v1/Managers/1#/ServiceIdentification", text: 16}]}
+    - {netFn: 0x32, command: 0x11, level: operator, startsWith: "01",
+      write: {at: "/redfish/v1/Managers/1#/ServiceIdentification", text: 16}}
+```
+
+A row takes its requests at any logical unit. The first row that takes a request answers it, so a narrower row goes
+before a wider one. A request that no row takes is answered with the family's code for `unserved`, whatever the
+command's other rows take; a last row without `length` and `startsWith` gives such a request a code of its own. A row
+that no request could get to, as one before it takes them all, is refused. A command that tyto serves cannot have a
+row, nor one under any function below `0x2c`.
+
+Every answer under `0x2c` and `0x2e` begins with the group that the request names, one that no row takes too. A
+request too short to name one is answered with the family's code for `length`.
+
+<!-- keys profile.OEMCommand -->
+
+| Key | Holds |
+|---|---|
+| `netFn` | the network function of the request: `0x2c`, `0x2e`, or an even one from `0x30` to `0x3e`. Required |
+| `group` | whose the command is: under `0x2c` the code of the defining body, one byte, and under `0x2e` the manufacturer's number, of three bytes, which a request has lowest byte first. Required there, and refused elsewhere. `0x52`, whose commands give out credentials for Redfish, is refused: they are never served over LAN |
+| `command` | the command's number. Required |
+| `level` | the level a session needs for it. Required. `commandLevels` cannot name a command that has rows |
+| `length` | how many bytes the request has after its group, at most 255; left out, any number. Refused beside `write`, which has that of `startsWith` and the value |
+| `startsWith` | what those bytes begin with, in hexadecimal; left out, anything |
+| `code` | the completion code of the answer; left out, `0x00` |
+| `answer` | the bytes of the answer, in order; left out, none. With the group at most 247 |
+| `act` | what the system's computer does, in the words of a [chassis control](#ipmi-1): `on`, `off`, `shutdown`, `restart`, `nmi`, `button`, `host-reset`, `dc-cycle` or `ac-cycle`. The answer, which can have no source then, is given once it is done |
+| `guard` | the state the host must be in for `act`; left out, the machine alone judges |
+| `write` | a setting that the request gives the value of. It has no `act` beside it, and no source in the answer |
+
+<!-- keys profile.OEMField -->
+
+A part of an answer is a `value`, or a `source` with one of the forms `text`, `integer`, `version` and `words`.
+
+| Key | Holds |
+|---|---|
+| `value` | bytes that never change, in hexadecimal |
+| `source` | a key of the machine or a part's presence, as the source of a sensor's [reading](#sensor-data-records) is, or a place, `<path>#<pointer>`, in the controller's tree that holds a text, a number or a boolean. The path has no slash at its end |
+| `text` | a text in so many bytes, 1 to 247, cut to them after a whole character or filled with zeros. A key reads as Redfish has it: `host.power` as `On`, `Off`, `PoweringOn` or `PoweringOff` |
+| `integer` | a number in so many bytes, 1, 2 or 4, the lowest first, rounded to a whole one |
+| `bigEndian` | true: the highest byte of an `integer` first |
+| `version` | `device`: the major and the minor of a version, two bytes, as [Get Device ID](#the-firmware-revision-over-ipmi) has them |
+| `words` | a byte by each text that the source may have: for a place what Redfish shows, as `On` or `true`, and for a key the machine's own words. A part is `present` or `absent` and `host.power` is `on`, `off`, `powering-on` or `powering-off`: where a key has such a closed list of states, `words` must name them all |
+
+A field answers with zeros in all its bytes where its source has no value now, or one that the form cannot say: a
+reading that the controller cannot obtain, a number below zero or too large, a text that `words` does not name or that
+holds a zero byte, a version that the family's pattern does not find, or a place that a PATCH has emptied or whose
+resource is gone. What the machine starts with at the level and what its capture holds must fit the form, and are
+refused if they do not.
+
+A place is refused where Redfish does not show the capture's value with what was set since: in an account, a session,
+the entries of a log that the set models, a Task or a subscription, in the collection of any of these, and an entity
+tag. One under a system's `Boot` is refused too.
+
+<!-- keys profile.OEMWrite -->
+
+| Key | Holds |
+|---|---|
+| `at` | the place, `<path>#<pointer>`, whose value a PATCH may write, as that of a settable [LAN parameter](#ipmi-1). It is refused where a source is: a row sets neither a boot option nor a password |
+| `text`, `integer`, `bigEndian`, `words` | how the bytes after `startsWith` say the value, as in an answer. The value is of the kind that the capture holds there. No two `words` may share a byte |
+| `version` | refused: two bytes do not give a version back |
+
+<!-- keys profile.OEMGuard -->
+
+| Key | Holds |
+|---|---|
+| `host` | `on` or `off`, as Get Chassis Status tells of the host |
+| `code` | the completion code that refuses the act in the other state, not 0 |
+
+A key or a part that the hardware does not have, an act there is not, and a place that the capture has nothing fitting
+at are refused by `tyto roost check` and by a start alike, at each level that serves IPMI: `families/<family>.yaml:
+/ipmi/oem/value/<n>/...`, counted from 0. So a family's rows must hold for every machine of it that serves IPMI; rows
+for some alone go in the `profile` of their images.
 
 ## Sanitizer rule files: `sanitizer/*.yaml`
 
@@ -887,6 +1179,7 @@ A set takes its templates from exactly one source:
 | `capturedIn` | a set id |
 | `templatesFrom` | a set id |
 | `capabilities` | the capabilities the set switches on, each by name with its parameters; none when left out. [capabilities.md](capabilities.md) lists each with its parameters |
+| `ipmi` | says that the controller serves IPMI over LAN, and how it is set up; `{}` takes the defaults, and none when left out. Only a set of an exposed controller may state it |
 | `stated` | hand-written binding rows, below; none when left out |
 
 The key names the BMC image a capture of the set was taken from, by the parts the family's image pattern cuts: the
@@ -988,6 +1281,499 @@ rows name, answered as another controller's, the rows are not skipped and the st
 | `transform` | `floor`, or nothing |
 | `form` | how it writes the value: `as-captured`, `shortest` or `int-string`; none follows the surface's number form |
 | `shared` | true: its name may stand at the places of several quantities, which then share it |
+
+#### IPMI
+
+A set's `ipmi` holds what the controller is set up with. How it answers is its family's [`ipmi`](#ipmi). A null in it is
+refused.
+
+Each level's set states its own `ipmi`, so a controller serves IPMI at the levels whose sets say so. `templatesFrom` does
+not carry it: a stand-in that serves IPMI says so itself. At a level that serves none, the port refuses what comes.
+
+`enabledAt` names the place whose value turns IPMI over LAN off and on, such as
+`/redfish/v1/Managers/1/NetworkProtocol#/IPMI/ProtocolEnabled`. The capture must hold a boolean there. A client writes it
+where the set keeps it, by `stored-settings`. While it is false the controller answers no datagram, and its sessions are
+over.
+
+`limit` and the family's `authentication` are the channel's access until a client sets it. The
+[IPMI guide](../guides/ipmi.md#the-channel) tells what a client changes.
+
+The set's keys carry no `from`, as its other keys do not. Their whole numbers are written [as those of the family
+are](#ipmi). Where the set states `ipmi`, the status lists the channel's number and the limit in force, each `manual` where
+the set states it and `provisional` where it is the default. A limit that a client set over IPMI is listed as from `client`.
+
+The status lists the act of each control of `control` and the firmware of `firmware` too, `manual` or `provisional` likewise,
+the place that `restorePolicyAt` names, and that of `identify` with its two values.
+
+<!-- keys platform.IPMI -->
+
+| Key | Holds |
+|---|---|
+| `channel` | the LAN channel |
+| `enabledAt` | the place, a path and a pointer joined by `#`, whose boolean turns IPMI over LAN on; on for good when left out |
+| `firmware` | the firmware whose version Get Device ID gives, as `<kind>[/<class>].<firmware>`: one of one part that the controller flashes. Left out, it is the one that the controller's own reset realises, and where there are several the set is refused |
+| `restorePolicyAt` | the place whose text Get Chassis Status gives as the power restore policy: `AlwaysOff`, `LastState` or `AlwaysOn`. Any other text, and the key left out, give it as unknown |
+| `identify` | the place that Chassis Identify shows at. Left out, Get Chassis Status alone shows it, and the status lists an `ipmi-only` divergence |
+| `control` | what each control of Chassis Control does to the computer that the controller powers |
+| `boot` | whose the boot flags are. Left out, they are the boot override that Redfish shows |
+| `sdr` | the sensor data records, in the order that they are served in; at most 1024. See [below](#sensor-data-records) |
+| `fru` | the FRU inventory devices. See [below](#fru-inventory-devices) |
+| `lan` | the parameters of the LAN configuration, each by its key |
+| `sel` | the system event log. Left out, none is served: its commands answer as ones not served, and Get Device ID claims none. See [below](#the-system-event-log) |
+| `sol` | serial over LAN, the serial console of a computer. Left out, the controller serves none. See [below](#serial-over-lan) |
+
+The capture must hold a value at each place. A client changes one over Redfish where the set keeps it, by
+`stored-settings`, and Get Chassis Status has it at once. A pin is of Redfish alone, and no IPMI command shows it.
+
+<!-- keys platform.IPMIBoot -->
+
+`boot` is refused in a set without the [`boot-override`](capabilities.md#boot-override) capability. A split store is refused
+too where the capture leaves the controller no override that it can write. Without `boot`, such a controller answers each boot
+option as one that it does not support. The status lists the store.
+
+| Key | Holds |
+|---|---|
+| `store` | `joined`, the boot override of Redfish, or `split`, a store for each surface |
+| `consumes` | the surface whose store a boot takes, `ipmi` or `redfish`. Required where the store is split, and refused elsewhere |
+
+<!-- keys platform.IPMIIdentify -->
+
+Each key is required. `lit` and `off` are two booleans or two texts of 1 to 64 bytes, and not the same. Any other value at the
+place, as `Blinking` where `lit` is `Lit`, reads as off.
+
+The place is one that nothing else writes: not one that a stated row or a capability but `stored-settings` shows, nor an
+account's, nor a resource's `Id`, `Name` or `Description`, nor that of `enabledAt` or `restorePolicyAt`. The capture must hold
+a value there of the kind of `lit` and `off`, and where it lists the allowable values, both must be among them. Redfish shows
+the state at the place even where the set does not keep it there by `stored-settings`, and a client then changes it over IPMI
+alone. An `IndicatorLED` that no stated row binds may be the place.
+
+| Key | Holds |
+|---|---|
+| `at` | the place, such as `/redfish/v1/Systems/1#/LocationIndicatorActive` |
+| `lit` | its value while the chassis shows itself |
+| `off` | its value otherwise |
+
+<!-- keys platform.IPMILAN -->
+
+Each is a place or a constant, stated as the next table has it. One left out has the default here and is not settable. The
+interface of a default is the first `EthernetInterface` that the controller's manager lists. Where the capture holds no value
+at a default place, the parameter is zeros; but such a mask is 255.255.255.255 where there is no address either.
+
+| Key | Holds |
+|---|---|
+| `address` | the address, as `192.0.2.10`; by default `/IPv4Addresses/0/Address` of the interface |
+| `source` | where it comes from: `Static`, `DHCP`, `BOOTP` or `IPv4LinkLocal`; by default `/IPv4Addresses/0/AddressOrigin` of the interface |
+| `mac` | the MAC, as `02:00:5E:00:00:01`; by default `/MACAddress` of the interface |
+| `mask` | the subnet mask; by default `/IPv4Addresses/0/SubnetMask` of the interface |
+| `header` | the time to live, the flags and the precedence of the IPv4 header, as six hexadecimal digits; by default `"404010"` |
+| `arpControl` | 1 for gratuitous ARPs, 2 for ARP responses, 3 for both; by default `2` |
+| `arpInterval` | the interval of gratuitous ARPs, in steps of half a second from one; by default `3` |
+| `gateway` | the default gateway; by default `/IPv4Addresses/0/Gateway` of the interface |
+| `gatewayMAC` | its MAC; by default zeros |
+| `backupGateway` | the backup gateway; by default `0.0.0.0` |
+| `backupGatewayMAC` | its MAC; by default zeros |
+| `community` | the community string, of at most 18 characters of ASCII; by default `public`. A capture's is a secret: state a made-up one |
+| `vlan` | the VLAN's id, 0 to 4094, where a constant is of a VLAN that is on, and 0 is none; by default `/VLAN/VLANId` of the interface, on as `/VLAN/VLANEnable` says |
+| `vlanPriority` | the VLAN's priority, 0 to 7; by default `0` |
+
+<!-- keys platform.IPMILANParameter -->
+
+Each has `at` or `value`, and no place is that of two. The value at a place is what `value` would state: a text, or a number for
+the ARP keys and the VLAN's. A null or an empty text there reads as zeros, but for the mask
+of no address. A mask that `value` states always reads as that.
+
+The capture must hold a value there that the parameter may have, or a null. A settable one needs a place whose value a PATCH
+may write: on a resource that allows it, kept by `stored-settings`, which names the two places of a VLAN as `pointers`, and
+with no stated row over it. The array that holds one, which a Set writes whole, has at most 4 KiB without its white space and
+nests no deeper than a PATCH may. A resource that a relayed controller answers holds no place. `roost check` refuses any
+other, and so do a start and a move to the set's level, by the set's file and the key, as `controllers/bmc/L1.yaml:
+/ipmi/lan/address`.
+
+| Key | Holds |
+|---|---|
+| `at` | the place, such as `/redfish/v1/Managers/1/EthernetInterfaces/1#/IPv4Addresses/0/Address` |
+| `enabledAt` | the place, in the same resource, whose boolean turns a VLAN on; required with the `at` of `vlan`, and refused elsewhere |
+| `settable` | whether Set LAN Configuration Parameters writes the place; by default `false` |
+| `value` | the constant, a text or a whole number |
+
+<!-- keys platform.IPMIControl -->
+
+Each is an act, as the acts of [`reset`](capabilities.md#reset). A power cycle of a system that is off does nothing, whatever its
+act.
+
+| Key | Holds |
+|---|---|
+| `down` | power down; by default `off` |
+| `up` | power up; by default `on` |
+| `cycle` | power cycle; by default `dc-cycle` |
+| `hardReset` | hard reset; by default `host-reset` |
+| `diagnostic` | the diagnostic interrupt; by default `nmi` |
+| `soft` | soft shutdown; by default `shutdown` |
+
+<!-- keys platform.IPMIChannel -->
+
+| Key | Holds |
+|---|---|
+| `number` | its number, 1 to 11; by default `1` |
+| `limit` | the highest level a session on it may have, as a family names levels; by default `administrator` |
+
+##### The system event log
+
+IPMI serves a log that the set's [`event-log`](capabilities.md#event-log) models, the same one that Redfish has:
+
+```yaml
+capabilities:
+  event-log:
+    logs:
+      events:
+        service: /redfish/v1/Managers/1/LogServices/Events
+        capacity: 512
+        full: wrap
+        entries:
+          card-out:
+            on: [{key: "f:card1.absent"}]
+            entryType: SEL
+            severity: Critical
+            message: Card removed
+            event: {generator: "0x0020", sensorType: Entity Presence, sensorNumber: 0x40, eventType: 0x6f,
+              direction: deassert, data: "00"}
+ipmi:
+  sel: {log: events, clockAt: "/redfish/v1/Managers/1#/DateTime"}
+```
+
+<!-- keys platform.IPMISEL -->
+
+| Key | Holds |
+|---|---|
+| `log` | the name of the log in `event-log`. Required |
+| `clockAt` | the place of the controller's date and time, which shows its clock from then on. The capture must hold one there, in no array and in a resource that the BMC answers itself, and nothing but `stored-settings` may show a value at it. Left out, no client sets the clock over Redfish |
+| `ntpAt` | the place of the boolean that says whether the controller's NTP is on, as `/redfish/v1/Managers/1/NetworkProtocol#/NTP/ProtocolEnabled`. The capture must hold one there, it is of no other key, and nothing but `stored-settings` may show a value at it. While it is true the controller's clock is the node's and neither surface sets it; a client turns it off there only where `stored-settings` keeps it, by name among its `pointers`. Left out, NTP is off, and how far the clock is from the node's is the client's to set |
+
+An entry of the model is a record by its `event`. Each field must fit a record, or the set is refused: `generator` is two
+bytes in hexadecimal, the low one first in the record, so `0x0020` is the controller; `sensorType` is a word of DMTF's or
+a byte, as `0xc1`; `eventType` is at most 127. Data left out are `ff`. An entry without an `event` is in Redfish alone.
+
+A captured entry is a record where it has all of one in the members that DMTF gives them: an `EntryType` of `SEL`, a number as
+its id, `Created`, `GeneratorId`, `SensorType`, `SensorNumber`, and a `MessageId` of the form `0xNNaabbcc`, the direction and
+event type and the three data bytes. Any other is in Redfish alone. The captured entries are taken in the order of their ids, as
+the oldest first, whichever way round the capture lists them. The status lists the log, the entries that no record could
+hold, and the places of the clock and of NTP.
+
+Every time that the controller shows is of its clock, whether or not the set names a place for it. The
+[operator guide](../guides/operator.md#the-controllers-clock) lists them.
+
+##### Serial over LAN
+
+<!-- keys platform.IPMISOL -->
+
+`sol: {}` serves it with the defaults. A client sets each of `enabled` to `retryInterval` over IPMI, and the controller keeps
+what it sets. The status lists each key, `manual` where the set states it, `provisional` where it is the default, and `client`
+where a client set another. The [IPMI guide](../guides/ipmi.md#serial-over-lan) tells how it behaves.
+
+| Key | Holds |
+|---|---|
+| `computer` | the computer whose console it is; by default the one that the controller powers. A set is refused where the hardware has no such computer |
+| `enabled` | whether it may be activated; by default `true` |
+| `level` | the lowest level of a session that may activate it, from `user` on; by default `user` |
+| `accumulate` | how long output waits for more before it is sent, a multiple of `5ms` up to `1275ms`; by default `100ms` |
+| `sendThreshold` | how many characters are sent at once, without that wait, 1 to 255; by default 1 |
+| `retries` | how often output that the console does not acknowledge is sent again, 0 to 7; by default 7 |
+| `retryInterval` | how long each of those waits, a multiple of `10ms` from `0s`, which sends them back to back, to `2550ms`; by default `100ms` |
+| `bitRate` | the bit rate that the controller tells of: 9600, 19200, 38400, 57600 or 115200. It slows nothing. Left out, the parameters for it are not supported |
+
+##### Sensor data records
+
+A record is stated by its fields or given as bytes, and its sensors may read something of the machine:
+
+```yaml
+ipmi:
+  sdr:
+    - id: 0x0010
+      full:
+        {owner: 0x20, number: 0x30, type: 1, eventType: 1, units: {base: 1}, m: 5, resultExponent: -1, deassertionMask: 0x1000,
+        readingMask: 0x08, capabilities: {thresholdAccess: 1, hysteresisSupport: 1}, positiveHysteresis: 4,
+        thresholds: {upperNonCritical: 90}, idString: Card Temp}
+      reading: {source: "q:card1.temp0"}
+    - id: 0x0021
+      compact: {owner: 0x20, number: 0x40, type: 0x25, eventType: 0x6f, readingMask: 3, idString: Card}
+      reading: {source: "c:card1", states: {present: 1, absent: 2}}
+    - raw: 000351c0040102a5a5
+```
+
+A key has the name and the value that the IPMI specification gives its field, and one left out is 0, false or empty. A field
+that cannot hold its value, or that the specification reserves it in, is refused, as are a record id or a sensor that two
+records have, a raw record that is broken or a header alone, at which a client may take the records to end, and a reading that
+cannot work. So is a full record by its fields whose masks have a reading compared with a threshold that `thresholds` leaves out;
+one of 0 is stated as 0. The refusal names the record by its place in the set and the key, as `/ipmi/sdr/1/reading/source`. A part
+or a key of the machine that a reading names and the hardware can never have is refused by `roost check` for each machine that
+the tree models, and as a node starts; the refusal names the file of the level too.
+
+A source is what a [stated row](#controller-sets-controllerscontrollerlevelyaml) has, and the sensor reads the value that the
+machine has there, with its noise, a hold, a freeze and what the controller believes in it, as a Redfish place of that source
+does. IPMI only turns it into a raw value, the nearest that the record's factors have, and past their range the last. The two
+differ where Redfish shows something else than the source has now:
+
+- A place whose captured value is not the one that the machine starts with shows the captured one until the source moves.
+- A metric report entry shows the value of its last refresh.
+- A pin holds its place in Redfish alone.
+
+A signal carries no unit, so nothing checks that the record's `units` are those of the signal or of the Redfish place.
+
+The comparison status of a sensor with thresholds has hysteresis: a threshold that was reached stays so until the reading is
+back past it by more than the record's hysteresis, where `hysteresisSupport` is not 0. The controller keeps the status and
+judges it at each second of the machine, so it does not depend on who reads the sensor, or when. It starts afresh, from the
+present reading alone, with a reading that is valid again, once the controller has booted, and after a crash. A snapshot holds
+it, and a move to another level carries it to the sensor of the same owner, LUN and number there, where that has the same
+source, factors and thresholds.
+
+The status lists, by their ids, the records whose sensors read a `value`, those whose sensors have no reading, and those
+served as bytes alone. None of them follows the machine, whatever Redfish shows.
+
+<!-- keys platform.IPMIRecord -->
+
+One form of a record, and for all but a raw one its `id`.
+
+| Key | Holds |
+|---|---|
+| `id` | the record id, not 0 or `0xffff`, which ask for the first and the last record |
+| `full` | a full sensor record |
+| `compact` | a compact sensor record |
+| `eventOnly` | an event-only record |
+| `fruLocator` | a FRU device locator record |
+| `controllerLocator` | a management controller device locator record |
+| `raw` | a whole record with its header, in hexadecimal, at most 260 bytes; for a type that has no key here, or bytes that the fields do not give |
+| `reading` | what the sensors of a full or a compact record read, a raw one included, where the controller owns them: `owner` is `0x20` and `channel` 0. Left out, they never have a valid reading |
+
+<!-- keys platform.IPMIReading -->
+
+Either a `source` or a `value`.
+
+| Key | Holds |
+|---|---|
+| `source` | a signal, `q:<signal>`, for a full record whose factors can be inverted; a part's presence, `c:<part>`; or another key of the machine, such as `host.power`. A key of a computer that has no value yet, as `host.boot-enabled` before an override is set, gives no valid reading |
+| `states` | for a source that is not a signal: by each text of it, the states asserted, as bits from the least significant on, 15 at most. A part is `present` or `absent`, and a power region `off`, `powering-on`, `on` or `powering-off`. A text not named asserts none |
+| `value` | a raw value, or for a sensor without thresholds the states asserted, that never changes |
+
+<!-- keys records.Full -->
+
+| Key | Holds |
+|---|---|
+| `owner` | the slave address of the controller that owns the sensor, or an odd software id |
+| `channel`, `lun` | the channel and the logical unit of the owner |
+| `number` | the sensor's number, at most 254 |
+| `entity` | what the sensor watches |
+| `initialization`, `capabilities` | as below |
+| `type` | the sensor type |
+| `eventType` | the event or reading type; 1 is a sensor with thresholds |
+| `assertionMask`, `deassertionMask` | the events that can be generated. For a sensor with thresholds, bits 12 to 14 of the first are the lower and of the second the upper thresholds that a reading is compared with |
+| `readingMask` | the states that can be read, or the thresholds: those that can be read in bits 0 to 5, and those that can be set in bits 8 to 13 |
+| `units` | the unit of the reading |
+| `format` | the format of the raw value: 0 for unsigned, 1 for ones' complement, 2 for two's complement and 3 for no analog reading |
+| `linearization` | the function applied to the reading, 0 for none |
+| `m`, `b` | the factor and the offset, -512 to 511 |
+| `bExponent`, `resultExponent` | the powers of ten of `b` and of the result, -8 to 7 |
+| `tolerance`, `accuracy`, `accuracyExponent` | how exact the reading is |
+| `direction` | the sensor's direction: 0 for not specified, 1 for input, 2 for output |
+| `nominalSpecified`, `nominal` | whether there is a nominal reading, and its raw value |
+| `normalMaximumSpecified`, `normalMaximum` | the same of the normal maximum |
+| `normalMinimumSpecified`, `normalMinimum` | the same of the normal minimum |
+| `maximum`, `minimum` | the sensor's range, as raw values |
+| `thresholds` | the thresholds |
+| `positiveHysteresis`, `negativeHysteresis` | the hysteresis of the upper and of the lower thresholds, as raw values |
+| `oem` | a byte for the maker's use |
+| `idString` | the sensor's name, empty or of 2 to 16 characters |
+
+<!-- keys records.Compact -->
+
+The keys that a full record has too are the same.
+
+| Key | Holds |
+|---|---|
+| `owner`, `channel`, `lun`, `number`, `entity`, `initialization`, `capabilities` | as in a full record |
+| `type`, `eventType`, `assertionMask`, `deassertionMask`, `readingMask` | as in a full record |
+| `units`, `direction`, `positiveHysteresis`, `negativeHysteresis`, `oem`, `idString` | as in a full record |
+| `fruLUN` | the logical unit of the FRU device |
+| `shareCount` | how many sensors of consecutive numbers share the record |
+| `modifierType`, `modifierOffset` | what is added to the name of each, 0 for a number and 1 for letters, and what it starts from |
+| `entityIncrements` | true: the entity instance counts up with them |
+
+<!-- keys records.EventOnly -->
+
+| Key | Holds |
+|---|---|
+| `owner`, `channel`, `lun`, `number`, `entity`, `type`, `eventType`, `direction`, `oem`, `idString` | as in a full record |
+| `fruLUN`, `shareCount`, `modifierType`, `modifierOffset`, `entityIncrements` | as in a compact record |
+
+<!-- keys records.FRULocator -->
+
+| Key | Holds |
+|---|---|
+| `accessAddress` | the slave address of the controller that gives access to the device |
+| `logical` | true: the device is one of the controller's FRU devices |
+| `device` | its FRU device id where `logical`, and else its slave address |
+| `lun`, `bus`, `channel` | how it is reached |
+| `deviceType`, `deviceTypeModifier` | the kind of device |
+| `entity` | what it belongs to |
+| `oem`, `idString` | as in a full record |
+
+<!-- keys records.ControllerLocator -->
+
+| Key | Holds |
+|---|---|
+| `address`, `channel` | where the controller is |
+| `systemPowerNotification`, `devicePowerNotification` | true: it needs to be told of the ACPI power state of the system, or of the device |
+| `static` | true: it is expected to be there at all times |
+| `logsAgentErrors`, `logAccessErrors` | true: it logs the errors of the initialization agent, or of access to it |
+| `eventMessages` | how the initialization agent sets up its event messages: 0 enables them, 1 disables them and 2 leaves it alone |
+| `chassisDevice`, `bridge`, `eventGenerator`, `eventReceiver` | true: what it is |
+| `inventoryDevice`, `logDevice`, `repositoryDevice`, `sensorDevice` | true: it has FRU, event log, SDR repository or sensor commands |
+| `entity` | what it belongs to |
+| `oem`, `idString` | as in a full record |
+
+<!-- keys records.Entity -->
+
+| Key | Holds |
+|---|---|
+| `id` | the kind of entity |
+| `instance` | which of its kind it is, at most 127 |
+| `container` | true: a logical group |
+
+<!-- keys records.Initialization -->
+
+| Key | Holds |
+|---|---|
+| `settable` | true: software can set the sensor up |
+| `scanning`, `events`, `thresholds`, `hysteresis`, `sensorType` | true: the initialization agent sets it. `thresholds` is of a full record alone |
+| `eventsEnabled`, `scanningEnabled` | true: so it is before the agent runs |
+
+<!-- keys records.Capabilities -->
+
+| Key | Holds |
+|---|---|
+| `ignoreIfAbsent` | true: the sensor is to be ignored where its entity is absent |
+| `autoRearm` | true: its events rearm by themselves |
+| `hysteresisSupport`, `thresholdAccess` | 0 for none, 1 for one that can be read, 2 for one that can be read and set and 3 for one that is fixed. Get Sensor Hysteresis and Get Sensor Thresholds give one that cannot be read as 0 |
+| `eventControl` | how far its events can be turned off: 0 for each state, 1 for the sensor whole, 2 for the controller whole and 3 for not at all |
+
+<!-- keys records.Units -->
+
+| Key | Holds |
+|---|---|
+| `percentage` | true: the reading is a percentage |
+| `base`, `modifier` | the units |
+| `relation` | 0 for no modifier, 1 for base over modifier and 2 for base times modifier |
+| `rate` | the time that it is per, 0 for none |
+
+<!-- keys records.Thresholds -->
+
+Each is a raw value. What the record's masks do not name is neither given nor compared with.
+
+| Key | Holds |
+|---|---|
+| `lowerNonCritical`, `lowerCritical`, `lowerNonRecoverable` | the lower thresholds |
+| `upperNonCritical`, `upperCritical`, `upperNonRecoverable` | the upper thresholds |
+
+##### FRU inventory devices
+
+A device is stated by its areas or given as bytes, and a text of an area may be one that Redfish shows too:
+
+```yaml
+ipmi:
+  fru:
+    - id: 0
+      product:
+        {manufacturer: {value: Synthetic}, name: {value: Node}, serialNumber: {source: "/redfish/v1/Chassis/1#/SerialNumber"}}
+    - id: 1
+      part: card1
+      board: {manufactured: 2026-01-03, productName: {value: Card}, serialNumber: {source: "q:card1.serial"}}
+    - {id: 2, raw: 01000000000100fec08201ffbe01}
+```
+
+Device 0 is the controller's own. A text that a source gives is read at each read of the device. Like what Redfish shows of the
+same source, it follows a part that is replaced, a write over Redfish and what the controller believes, in the words that
+Redfish has: `On` for a `host.power` of `on`. Give the identity of a part a source, and not a value, or the device keeps the old
+one when the part is replaced. The two differ where Redfish shows something else than the source has:
+
+- A pin holds its place in Redfish alone.
+- A Redfish property whose captured value is not the one that the machine starts with shows the captured one until the source
+  moves, and a key of the machine gives what the machine has.
+- A key of the machine that has no valid value, as a `pending` firmware version once the image is the active one, gives an empty
+  field. A Redfish property keeps the text that was captured at it, which the key does not tell. A place gives that text too.
+- A signal's number is as the machine has it, and not in the form of a Redfish property.
+
+A place gives an empty field while the controller cannot read its resource's own reading and the family drops such a resource, as
+the sensor of a part that is gone.
+
+A device that cannot be served as it is stated is refused, by its place in the set and the key, as
+`/ipmi/fru/1/board/serialNumber`. So is one whose areas could pass their bounds once each text that has a source is as long as
+a text can be. A part, a key of the machine or a place that it names and that is not there is refused by `roost check` for each
+machine that the tree models, and as a node starts, and so is a source with a text that no area can hold as the machine starts;
+the refusal names the file of the level too.
+
+An area holds a text of 2 to 63 characters of Latin-1, or an empty one. A source may come to have another, as the serial number
+of a part that replaced the first. The field is then empty, which says that nothing is told. Redfish shows the text as it is.
+
+The status lists, by their ids, the devices without a text that has a source and those given as bytes, and of each other device
+the keys of the texts with a `value`. The rest of such a device never changes either and is not listed: its types, its
+language codes, the date of its board and its `multiRecords`. It lists too where the devices and the
+[records](#sensor-data-records) do not agree: the devices but 0 that no `fruLocator` of the controller's own names, and the
+records of such locators that name no device. A locator is the controller's own with `logical`, the `accessAddress` `0x20`, and
+a `lun` and a `channel` of 0.
+
+<!-- keys platform.IPMIFRU -->
+
+The `id`, and either one area or more, or `raw`.
+
+| Key | Holds |
+|---|---|
+| `id` | the device id, 0 to 254, which no other device has |
+| `part` | the component that the device is on: while it is absent, or dark after a flash, the device is not there. Left out, the device is always there |
+| `chassis` | the chassis info area |
+| `board` | the board info area |
+| `product` | the product info area |
+| `multiRecords` | the records of the multi-record area, in order |
+| `raw` | the whole contents, in hexadecimal, at most 65535 bytes, with or without a `part`. It is refused only where it is broken, so it may hold what the keys do not give, as an internal use area or a text in another form |
+
+<!-- keys platform.IPMIChassisArea -->
+
+| Key | Holds |
+|---|---|
+| `type` | the chassis type, as a number |
+| `partNumber`, `serialNumber` | texts |
+| `custom` | further texts, in order |
+
+<!-- keys platform.IPMIBoardArea -->
+
+| Key | Holds |
+|---|---|
+| `language` | the language code: 0, the default, or 25, which are English, whose texts are in Latin-1 |
+| `manufactured` | when the board was made, as a date or with a time in UTC, cut to its minute: after 1996-01-01 and up to 2027-11-24T20:15:00Z. Left out, it is not told |
+| `manufacturer`, `productName`, `serialNumber`, `partNumber`, `fileID` | texts |
+| `custom` | further texts, in order |
+
+<!-- keys platform.IPMIProductArea -->
+
+| Key | Holds |
+|---|---|
+| `language` | as in a board area |
+| `manufacturer`, `name`, `partNumber`, `version`, `serialNumber`, `assetTag`, `fileID` | texts |
+| `custom` | further texts, in order |
+
+<!-- keys platform.IPMIInventoryRow -->
+
+| Key | Holds |
+|---|---|
+| `type` | the record's type, as a number |
+| `data` | its bytes, in hexadecimal, at most 255 |
+
+<!-- keys platform.IPMIText -->
+
+Either a `source` or a `value`. A text left out is empty.
+
+| Key | Holds |
+|---|---|
+| `source` | a key of the machine, as a [stated row](#controller-sets-controllerscontrollerlevelyaml) has, such as a part's serial number `q:<part>.serial` or a firmware's version `<part>.<firmware>.active`, but not a presence; or a place, a path and a pointer joined by `#`, whose text the capture holds and Redfish shows |
+| `value` | a text that never changes |
 
 ## Machines: `machines/*.yaml`
 
@@ -1188,6 +1974,7 @@ body is over its bound.
 - `firmware-steps`, where the tree has a `firmware-steps.yaml`;
 - `relay` when its family relays one controller, `relays` when it relays two or more;
 - `host-off`, when it has `hostOff`;
+- `ipmi`, where a set of its platform tree has an `ipmi` block, in any bundle;
 - `ports`, `sensors` and `metric-report`, when a resource it has with every switch off is built as `Port`, `Sensor`
   or `MetricReport`.
 
@@ -1219,7 +2006,7 @@ for each of `roles`, `{<name>}` for each of `with`, and `{$<name>}` for what a s
 | `steps` | the steps, at least one unless there is a `schedule`, and never an empty list; with `require`, at most 1024 |
 
 `needs` takes the capability names of [capabilities.md](capabilities.md) and the features above: `relay`, `relays`,
-`ports`, `sensors`, `metric-report`, `host-off`, `divergences` and `firmware-steps`. A need tyto does not know is
+`ports`, `sensors`, `metric-report`, `host-off`, `ipmi`, `divergences` and `firmware-steps`. A need tyto does not know is
 refused; a scenario that no machine of the roost can run is not.
 
 <!-- keys roost.Start roost.BundleStep -->
@@ -1264,7 +2051,7 @@ whether a step names it, an entry, or the
 `schedule-add` step that holds it. A scenario with a `schedule` and no steps is a mock for `serve`: a run reports it as not
 applicable.
 
-A step has a `name`, which documents it and is never printed, and exactly one of the six kinds. A step name is a plain
+A step has a `name`, which documents it and is never printed, and exactly one of the seven kinds. A step name is a plain
 name, as a file name is, not a sentence. A machine whose platform tree has more than one bundle needs a `start`, in the
 scenario or its `machines` entry: none is guessed, and the scenario fails on that machine without one.
 
@@ -1276,6 +2063,7 @@ scenario or its `machines` entry: none is guessed, and the scenario fails on tha
 | `session` | log in, send requests, log out on every way out |
 | `request` | a session of one request, written short: a `login` and the members of a request, see below |
 | `client` | run a client tool |
+| `ipmi` | send one command over IPMI over LAN |
 | `operator` | act on the machine |
 | `wait` | poll until a check holds |
 | `bundle` | move the machine to another bundle of its tree |
@@ -1338,6 +2126,7 @@ is never a name. Nothing is evaluated. Reading refuses a name no check has, a ch
 | `at` | a JSON Pointer to keep the value at |
 | `header` | a header to keep: `ETag`, `Location` or `X-Auth-Token` |
 | `answer` | true: keep the answer whole |
+| `length` | for an `ipmi` command, how many bytes to keep from the offset `at`; all from there without it |
 
 <!-- keys roost.Expect -->
 
@@ -1352,6 +2141,9 @@ is never a name. Nothing is evaluated. Reading refuses a name no check has, a ch
 | `excludes` | texts the body must not hold |
 | `contains` | for a client or a tool: 1 to 64 texts of 1 to 256 bytes that its output must hold |
 | `golden` | for a client or a tool: the name of a file under `goldens/` that its standard output must equal, apart from the white space around either |
+| `code` | for an `ipmi` command: its completion code, `0x00` without it |
+| `length` | for an `ipmi` command: how many bytes of data its answer has |
+| `login` | for an `ipmi` step: `refused`, alone and with no command; its login must be refused |
 
 A test in `at` is a scalar, `{equal: v}`, `{not: v}`, `{oneOf: [v, ...]}`, `{has: v}` or `{same: <saved name>}`. A scalar
 stands for `{equal: scalar}`, and `{source: <row>}` for `{equal: {source: <row>}}`: a mapping with a `source` member is
@@ -1400,6 +2192,38 @@ one header, their lines joined in the byte order of the names.
 | `expect` | what the run must come to |
 | `save` | what it keeps |
 
+<!-- keys roost.IPMI -->
+
+| Key | Holds |
+|---|---|
+| `login` | `admin`, or `{user, password}`, of at most 16 and 20 bytes |
+| `level` | the privilege level of the session: `callback`, `user`, `operator` or `administrator`, the default |
+| `suite` | the id of the session's cipher suite, one that tyto serves; 17 without it |
+| `netFn` | the command's network function, an even number from 0x00 to 0x3e |
+| `command` | the command's number, 0x00 to 0xff |
+| `data` | its data, up to 512 bytes |
+| `expect` | what the answer must be: `code`, `length` and `at`, or `login` alone; a check's name may stand in its place |
+| `save` | what it keeps of the answer's data |
+
+An `ipmi` step sends one command in a session of its login, level and suite, and needs `ipmi` in the scenario's `needs`.
+`netFn`, `command`, `suite`, `code` and `length` are numbers in decimal digits with no leading zero, or `0x` and
+hexadecimal digits; no other form is taken. Bytes are a quoted string of hexadecimal digits, two for each, with
+placeholders: `"05{$flags}00"`. The value of a placeholder there is a string of whole bytes written so too. A number, a
+truth value, a list, a role or other text is refused, a parameter's as the scenario is read, on any machine, and a saved
+one's by the step, which fails as `substitution`. In `at` a key is an
+offset into the data of the answer, in decimal, and 0 is the first byte after the completion code. A test is of as many
+bytes as it writes: the bytes alone, `{equal: bytes}`, `{not: bytes}`, `{oneOf: [bytes, ...]}` or `{same: <saved name>}`. A
+`mask` beside one, of as many bytes, says which bits of each byte count: `{mask: "e0", equal: "a0"}`. Bytes that the answer
+does not have meet no test, `not` included. A `save` keeps the bytes from the offset `at`, as a string of lower-case
+digits; one past the `length` that the step expects is refused.
+
+The session is opened by the first step that uses it, and kept for the `ipmi` steps that follow each other and name the
+same login, level and suite; one that itself ends the session or sets its level does so for those after it. A step of any
+other kind closes it, as does the end of the run, and each poll of a `wait` opens its own. An `ipmi` step with
+`expect: {login: refused}` always logs in afresh. A login refused is one whose user, password, level or suite the node does
+not take, by the status codes that IPMI gives those refusals. A node that answers with any other refusal, as one whose
+session table is full does, fails the step as `session`, and one that does not answer as `transport`.
+
 An act is any write of the operator API but the restore, named by its operation id: the path below `/admin/v1/` with
 `/` as `-`, as `machine-button`, `machine-os`, `clock-advance`, `controller-reset`, `protocol-faults-add` or `pins-set`.
 The operator API's reference document lists them with the members each body takes. The body is an object of the members
@@ -1434,6 +2258,7 @@ must answer exactly that status, so a refusal is expected as `expect: {status: 4
 |---|---|
 | `request` | a plain GET to poll |
 | `operatorStatus` | true: poll the operator status instead |
+| `ipmi` | a command over IPMI to poll instead, with no `expect` and no `save` of its own |
 | `expect` | what must hold |
 | `polls` | at most this many polls, 1 to 1024 |
 | `every` | how far the clock moves after a failed poll; needed for more than one poll, all of them within a day |
@@ -1606,11 +2431,12 @@ Step 10 holds the capture each start serves to the tree that models it, as `tyto
   a unit, the same `unit`. A capture that records its host's power as changed over its run is the primary's alone.
 - Every write form but `precondition` and `annotated` has an answer, from the baseline or the family; its profile holds
   no negative limit, and no `connections` trigger of the exposing set's `surface-life` waits for as many connections as
-  the listener's cap, the profile's `conns` or its default raised to at most 65536, which it could never see.
+  the listener's cap, the profile's `conns` or its default raised to at most 65536, nor a `sessions` one for as many as
+  the session cap of the profile's `ipmi`, which it could never see.
 
 A refusal there prints `<place> is refused: <reason>`. The place is the start's machine file, or
 `platforms/<tree>/bundles/<bundle>.yaml with the capture <name>` for a start of a sanitized capture the platform cannot
-model, or `platforms/<tree>` for a refusal of the tree's captures, key or joins, or the set file whose capture is
+model, or `platforms/<tree>` for a refusal of the tree's captures, key, joins or `users` of IPMI, or the set file whose capture is
 sanitized or declares defects, for a refusal of that capture or of what it declares, or of its tags; a reason may be
 followed by a finer one. The platform cannot model a capture for a stated row, named as `row <n> of
 controllers/<controller>/<level>.yaml` by its index in the set's `stated`, and how it is refused, such as `matches no
@@ -1637,9 +2463,10 @@ The reasons:
 | the capture's family is not among the profiles | 4 |
 | the family's profile relays a controller the node does not serve, or none the capture relays | 4 |
 | a join's readiness needs a host that boots | 4 |
-| the family's profile has a negative limit, or a surface trigger or load step waits for more connections than it allows | 4 |
+| the family's profile has a negative limit, or a surface trigger or load step waits for more connections or sessions than it allows | 4 |
 | the family's profile gives no form for a write the node must answer | 4 |
 | the platform cannot model the capture | 4 |
+| the tree's bundles that serve IPMI differ in the ipmi.users of their family | 4 |
 
 ### Output and exit codes
 

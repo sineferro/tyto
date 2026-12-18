@@ -8,5 +8,6 @@ capabilities:
       restart: 45s
       triggers:
         - {when: {requests: 40, within: 1s}, state: stuck, for: 1m}
+ipmi: {}
 stated:
   - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}

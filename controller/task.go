@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform/profile"
 )
 
@@ -23,7 +24,7 @@ type task struct {
 	percent    int
 	exception  bool
 	messages   []string
-	start, end time.Time
+	start, end time.Time // on the controller's clock as it then was
 }
 
 type taskMessage struct {
@@ -71,26 +72,30 @@ func ended(t task) string {
 // taskPath is the path of task id in collection.
 func taskPath(collection string, id int) string { return collection + "/" + strconv.Itoa(id) }
 
-// taskAnswer answers a GET of the Task collection or a member of it, and reports whether the path is one of those.
-func (s *Sim) taskAnswer(r *Request, now time.Time) (Answer, bool) {
+// taskAnswer answers a GET of the Task collection or a member of it as of snap, and reports whether the path is one of those.
+func (s *Sim) taskAnswer(r *Request, snap machine.Instant) (Answer, bool) {
 	u := s.w.Update
 	rest, below := strings.CutPrefix(r.Path, u.Collection)
 	if !below || rest != "" && !strings.HasPrefix(rest, "/") {
 		return Answer{}, false
 	}
-	head := Dated(typed(s.src.Head(), profile.Redfish), now)
+	head := s.dated(typed(s.src.Head(), profile.Redfish), snap.Now())
 	s.upd.mu.Lock()
 	defer s.upd.mu.Unlock()
+	tasks := s.upd.tasks
+	if m := s.remembered(snap); m != nil {
+		tasks = m.tasks
+	}
 	if rest == "" {
-		members := make([]map[string]string, len(s.upd.tasks))
-		for i, t := range s.upd.tasks {
+		members := make([]map[string]string, len(tasks))
+		for i, t := range tasks {
 			members[i] = map[string]string{"@odata.id": taskPath(u.Collection, t.id)}
 		}
 		b, _ := json.Marshal(map[string]any{"@odata.id": u.Collection, "@odata.type": "#TaskCollection.TaskCollection",
 			"Name": "Task Collection", "Members": members, "Members@odata.count": len(members)})
 		return Answer{Status: 200, Header: head, Body: b}, true
 	}
-	for _, t := range s.upd.tasks {
+	for _, t := range tasks {
 		if r.Path == taskPath(u.Collection, t.id) {
 			return Answer{Status: 200, Header: head, Body: t.view(r.Path, u.Type)}, true
 		}
@@ -101,6 +106,6 @@ func (s *Sim) taskAnswer(r *Request, now time.Time) (Answer, bool) {
 // accepted is the answer to an update that made a Task: 202, naming the Task and holding it.
 func (s *Sim) accepted(t task, now time.Time) Answer {
 	path := taskPath(s.w.Update.Collection, t.id)
-	head := append(Dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: path})
+	head := append(s.dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: path})
 	return Answer{Status: 202, Header: head, Body: t.view(path, s.w.Update.Type)}
 }

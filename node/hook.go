@@ -9,6 +9,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/view/ipmi"
 )
 
 // crashPoint is the test's hook on node index entering unit, or reaching "listed" once a panic is listed, which may
@@ -31,6 +32,9 @@ func keptFault() error { return nil }
 
 // snapshotFault is the test's hook on a snapshot being taken, which may fail it.
 func snapshotFault() error { return nil }
+
+// ipmiHandlers are the commands a test adds to the IPMI the nodes serve: none.
+func ipmiHandlers() map[ipmi.Command]ipmi.Handler { return nil }
 
 // livesClock is what a node's lives are timed and paused on: the wall clock.
 func livesClock() clock.Clock { return clock.Real() }

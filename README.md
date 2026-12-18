@@ -5,7 +5,8 @@ characterizing them.
 
 tyto serves simulated nodes that a tool can be tested against without the machines. The Redfish API is its first and
 deepest surface. What makes one machine differ from another is data, kept in a roost (a repository of families,
-platforms, machines, scenarios and captures), never code in tyto. You record a machine with tyto, sanitize what it
+platforms, machines, scenarios and captures), never code in tyto. A node answers IPMI over LAN too, where its platform
+has it. You record a machine with tyto, sanitize what it
 recorded so it can be shared, and serve the result.
 
 ## Why
@@ -32,13 +33,14 @@ why it is built that way. Then pick what you want to do:
    [capture a BMC](docs/guides/capture.md) and [start a platform tree from a capture](docs/guides/author.md) take each
    in depth. Read the [security page](docs/security.md) before you capture a real one.
 5. **Test a tool against `tyto serve`**: [test a tool](docs/guides/test-a-tool.md), which uses
-   [serve a node](docs/guides/serve.md) and [the operator API](docs/guides/operator.md).
+   [serve a node](docs/guides/serve.md) and [the operator API](docs/guides/operator.md). For a tool that talks IPMI, read
+   [use IPMI over LAN](docs/guides/ipmi.md).
 
 Testing a specific tool: [record a client](docs/guides/record.md) to see what it asks for.
 
 ## Where it is going
 
-[ROADMAP.md](ROADMAP.md): IPMI, then a host behind the controller.
+[ROADMAP.md](ROADMAP.md): a host behind the controller is next.
 
 ## Read
 

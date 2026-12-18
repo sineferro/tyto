@@ -56,6 +56,7 @@ const (
 	stepReports      = "a metric report entry is not one the machine can refresh"
 	stepShown        = "the binding writes a resource the staged settings show"
 	stepCapabilities = "a set's capabilities do not build over the capture"
+	stepIPMI         = "the IPMI the BMC's set states cannot be served over the capture"
 )
 
 // modelRefused is the refusal of a platform that cannot model the capture, at step, for cause.
@@ -87,6 +88,10 @@ type model struct {
 	ledger    *controller.Ledger // the node's firmware updates, which outlive the model
 	bundle    string             // the bundle of the platform tree the node is at
 	att       attestation        // what its controllers attest with, which outlives the model
+
+	start map[machine.Key]string // the machine's state as the level starts it, which no later level's is
+
+	remarks []Remark // what the controllers' sets state that the capture makes no thing of
 }
 
 // inputsOf is what a start r, its capture as t serves it, gives a modelled node to derive its machine from.
@@ -125,6 +130,7 @@ func modelOf(r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int
 	mo := &model{b: d.Binding, pl: pl, computer: pl.Hardware.Wiring[string(answerer.BMC)].Power,
 		host: d.Hosts[pl.Hardware.Wiring[string(answerer.BMC)].Power], systems: d.Systems, classes: writeClasses(),
 		taken: r.Taken(), rows: d.Rows, bootRow: d.Boot, ledger: ledger, bundle: r.Bundle(), att: att}
+	mo.b.Rows = slices.DeleteFunc(mo.b.Rows, func(r generate.Row) bool { return mo.identifies(t, r) })
 	if key := machine.Region(mo.computer, machine.PowerRegion); mo.computer != "" {
 		mo.hostPower = controller.Rendered(key, d.Values[key].Text)
 	}
@@ -134,11 +140,12 @@ func modelOf(r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int
 	if cfg.State, untouched, err = machine.Start(cfg, mo.computer); err != nil {
 		return nil, modelRefused(stepStart, err)
 	}
+	mo.start = make(map[machine.Key]string, len(cfg.State))
+	for k, v := range cfg.State {
+		mo.start[k] = v.Text
+	}
 	if mo.att.start == nil {
-		mo.att.start = make(map[machine.Key]string, len(cfg.State))
-		for k, v := range cfg.State {
-			mo.att.start[k] = v.Text
-		}
+		mo.att.start = mo.start
 	}
 	for _, k := range untouched {
 		mo.unset = append(mo.unset, profile.Sourced{Name: "start of " + k.String(), Value: cfg.State[k].Text,
@@ -226,18 +233,24 @@ func samplesOf(held []controller.Held) map[string]belief.Sample {
 	samples := map[string]belief.Sample{}
 	for _, h := range held {
 		if len(samples) < maxSamples && len(h.Value.Text) <= maxSampleText {
-			samples[h.ID] = belief.Sample{Value: h.Value, At: h.At}
+			samples[h.ID] = belief.Sample{Value: h.Value, At: h.Shown}
 		}
 	}
 	return samples
 }
 
 // freeze is how a stale surface takes its copy as it goes stale: the view the exposing controller answers on, that of each
-// relayed controller that keeps a view of its own, and the metric report entries of every controller as they stand. The
-// views lie over one truth, read after every belief, so that the copy is of one instant. It takes no lock of the node's,
-// since a surface calls it with its own locked.
-func (mo *model) freeze(clk clock.Clock, reps map[answerer.ID]*controller.Reports) func() any {
+// relayed controller that keeps a view of its own, the metric report entries of every controller as they stand, and what
+// each of controllers holds of its own. The views lie over one truth, read after every belief and every controller, so that
+// the machine in the copy is of one instant. A surface calls it with its own locked, which a reset does in its controller's
+// turn to write: so it takes no such turn, and a write under way may be in the copy in part.
+func (mo *model) freeze(clk clock.Clock, reps map[answerer.ID]*controller.Reports,
+	controllers func() map[string]*controller.Sim) func() any {
 	return func() any {
+		memories := map[string]*controller.Memory{}
+		for id, c := range controllers() {
+			memories[id] = c.Memory()
+		}
 		var held []controller.Held
 		for _, id := range slices.Sorted(maps.Keys(reps)) {
 			if reps[id] != nil {
@@ -250,11 +263,11 @@ func (mo *model) freeze(clk clock.Clock, reps map[answerer.ID]*controller.Report
 			beliefs[id] = b.Beliefs()
 		}
 		truth := mo.m.View()
-		f := &controller.Frozen{At: truth.Now(), Own: belief.Frozen(beliefs[answerer.BMC].Over(truth), clk, samples),
+		f := &controller.Frozen{At: truth.Now(), Own: belief.Frozen(beliefs[answerer.BMC].Over(truth), clk, samples, memories),
 			Relayed: map[string]machine.Instant{}}
 		for id, h := range beliefs {
 			if id != answerer.BMC {
-				f.Relayed[string(id)] = belief.Frozen(h.Over(truth), clk, samples)
+				f.Relayed[string(id)] = belief.Frozen(h.Over(truth), clk, samples, memories)
 			}
 		}
 		return f
@@ -314,10 +327,10 @@ func (mo *model) sourced() []profile.Sourced {
 }
 
 // unvalidated is the row that says no capture covers the combination the node runs, with the host as it is, or nil when
-// one does; held is the firmware the machine holds where no capture was taken in it, which the row then names.
-func (mo *model) unvalidated(held map[fw.Slot]string) *operator.Unvalidated {
+// one does; held is the row of a node at a bundle that does not state the firmware its machine holds, which then says it.
+func (mo *model) unvalidated(held *operator.Unvalidated) *operator.Unvalidated {
 	if held != nil {
-		return &operator.Unvalidated{Controller: "node", Key: heldKey(held), Why: "no capture was taken in this combination"}
+		return held
 	}
 	key := machine.Region(mo.computer, machine.PowerRegion)
 	on, _ := mo.m.View().Value(key)
@@ -329,7 +342,7 @@ func (mo *model) unvalidated(held map[fw.Slot]string) *operator.Unvalidated {
 		levels = append(levels, c+" "+mo.pl.Bundle.Controllers[c])
 	}
 	return &operator.Unvalidated{Controller: "node", Key: strings.Join(levels, ", "),
-		Why: "no capture was taken in this combination"}
+		Why: unstated}
 }
 
 // fixtures are the captures each controller's set was taken from, aged on the node clock now.
@@ -397,6 +410,17 @@ func (mo *model) binding(t *recorded.Tree, p profile.Profile, reps map[answerer.
 	return b
 }
 
+// identifies says whether r is the state that the capture alone gives an indicator at the place where the set has IPMI show
+// the identify state, which takes that row's place.
+func (mo *model) identifies(t *recorded.Tree, r generate.Row) bool {
+	set := mo.ipmi()
+	if set == nil || set.Identify == nil || r.Rule != generate.StateRule || r.Pointer != "/IndicatorLED" {
+		return false
+	}
+	at := placeOf(&set.Identify.At)
+	return controller.Place{Path: r.Path, Pointer: r.Pointer} == controller.Place{Path: t.Kept(at.Path), Pointer: at.Pointer}
+}
+
 // writes are the BMC's write path over own, its capture holding paths: the family's forms, its systems' resets, and the classes
 // and code of the capabilities its set names, or fail-closed classes where it names none.
 func (mo *model) writes(own controller.Recorded, paths []string, p profile.Profile) (controller.Option, []profile.Sourced,
@@ -418,6 +442,7 @@ func (mo *model) writes(own controller.Recorded, paths []string, p profile.Profi
 	if set == nil || err != nil {
 		return controller.WithWrites(w), nil, err
 	}
+	mo.remark(answerer.BMC, set)
 	// The staged settings show the live values from the machine; a row there would show them again in the binding's
 	// own encoding.
 	if live := set.Live(); live != "" && slices.ContainsFunc(mo.b.Rows, func(r generate.Row) bool { return r.Path == live }) {
@@ -444,11 +469,22 @@ func (mo *model) relayWrites(id answerer.ID, src controller.Recorded, paths []st
 	if set == nil || err != nil {
 		return nil, nil, err
 	}
+	mo.remark(id, set)
 	rows := set.Sourced()
 	for i := range rows {
 		rows[i].Controller = string(id)
 	}
 	return []controller.Option{controller.WithWrites(set.Writes(controller.Writes{Forms: p.Writes}))}, rows, nil
+}
+
+// remark keeps what the set of controller id remarks on, once each over the node's lives.
+func (mo *model) remark(id answerer.ID, set *capability.Set) {
+	for _, text := range set.Remarks() {
+		r := Remark{Controller: string(id), Text: text}
+		if !slices.Contains(mo.remarks, r) {
+			mo.remarks = append(mo.remarks, r)
+		}
+	}
 }
 
 // capabilities are the capabilities the set of controller id names, built over ctx with the id and the tier-3

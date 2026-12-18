@@ -12,7 +12,7 @@ import (
 	surf "github.com/sineferro/tyto/view/life"
 )
 
-// gate keeps a node's Redfish socket open across its lives: one goroutine accepts on it, and hands each connection,
+// gate keeps a surface's socket open across its node's lives: one goroutine accepts on it, and hands each connection,
 // or error, to the life serving. A connection made while the node restarts waits for its next life.
 //
 // It also keeps the socket as the surface it serves says. While the surface is stuck it takes no connection from the
@@ -21,17 +21,23 @@ import (
 // that clients are refused and no other listener takes the port; it listens again when the surface is up. A surface
 // restarted while the listener stayed open loses its backlog the same way. Where it cannot keep the port, it takes each
 // connection and resets it.
+//
+// The IPMI socket's connections are its datagrams, each one by itself. They are taken while the surface is stuck too, and
+// dropped by the life, as nothing is to answer them once it is up.
 type gate struct {
 	addr    net.Addr // the port the socket is bound to, which it keeps
 	conns   chan accepted
 	shut    chan struct{}
 	poked   chan struct{}
 	wg      sync.WaitGroup
-	surface func() *surf.Surface // the surface of the life serving, nil for none
+	surface func() *surf.Surface                 // the surface of the life serving, nil for none
+	hold    func(ln net.Listener) (*held, error) // keeps the port that ln leaves as it closes
 	again   func(addr net.Addr) (net.Listener, error)
 	failed  func() // is called when the port cannot be listened on again
 	unheld  func() // is called when the port cannot be kept while the surface refuses
 	index   int    // the node's, for the test's hook
+	hook    string // goes before each unit the hook is told of
+	drains  bool   // it takes connections while the surface is stuck
 
 	mu    sync.Mutex
 	of    *surf.Surface // the surface seen is of
@@ -43,15 +49,45 @@ type gate struct {
 type accepted struct {
 	c   net.Conn
 	err error
+	// The surface it was taken from the socket for, nil for one given back, and the restarts that had counted.
+	of       *surf.Surface
+	restarts int
 }
 
 func newGate(ln net.Listener, index int, surface func() *surf.Surface, failed, unheld func()) *gate {
-	g := &gate{addr: ln.Addr(), conns: make(chan accepted), shut: make(chan struct{}), poked: make(chan struct{}, 1),
-		surface: surface, moved: make(chan struct{}), done: make(chan struct{}), failed: failed, unheld: unheld,
-		index: index, again: func(addr net.Addr) (net.Listener, error) { return listenShared("tcp", addr.String()) }}
+	return (&gate{surface: surface, failed: failed, unheld: unheld, index: index,
+		hold:  func(ln net.Listener) (*held, error) { return holdPort(ln.Addr()) },
+		again: func(addr net.Addr) (net.Listener, error) { return listenShared("tcp", addr.String()) }}).open(ln)
+}
+
+// packetGate is the gate of a node's IPMI socket.
+func packetGate(ln net.Listener, index int, surface func() *surf.Surface, failed, unheld func()) *gate {
+	return (&gate{surface: surface, failed: failed, unheld: unheld, index: index, hook: "ipmi-", drains: true,
+		hold: func(ln net.Listener) (*held, error) {
+			p, ok := ln.(packets)
+			if !ok {
+				return nil, errHold
+			}
+			return holdPackets(p.UDPConn)
+		},
+		again: func(addr net.Addr) (net.Listener, error) {
+			pc, err := listenPackets(addr.String())
+			if err != nil {
+				return nil, err
+			}
+			return packets{pc}, nil
+		}}).open(ln)
+}
+
+func (g *gate) open(ln net.Listener) *gate {
+	g.addr, g.conns, g.shut, g.poked = ln.Addr(), make(chan accepted), make(chan struct{}), make(chan struct{}, 1)
+	g.moved, g.done = make(chan struct{}), make(chan struct{})
 	g.wg.Go(func() { g.run(ln) })
 	return g
 }
+
+// at tells the test's hook of the gate being at unit.
+func (g *gate) at(unit string) { crashPoint(g.index, g.hook+unit) }
 
 func (g *gate) close() {
 	close(g.shut)
@@ -70,7 +106,7 @@ func (g *gate) settle(s *surf.Surface) {
 		if g.surface() != s || of == s && same(seen, want) {
 			return
 		}
-		crashPoint(g.index, "settling")
+		g.at("settling")
 		select {
 		case <-moved:
 		case <-g.done:
@@ -104,7 +140,7 @@ func (g *gate) poke() {
 // acceptor is one listener's accepting goroutine. refusing is set before stop is closed for a surface that refuses, so
 // that what it holds then is reset; any other close is the node's, and closes it plainly.
 type acceptor struct {
-	index    int // the node's, for the test's hook
+	g        *gate
 	ln       net.Listener
 	out      chan accepted
 	stop     chan struct{}
@@ -124,8 +160,8 @@ func (a *acceptor) run() {
 	}
 	for {
 		c, err := a.ln.Accept()
-		crashPoint(a.index, "accepted")
-		if err == nil {
+		a.g.at("accepted")
+		if err == nil && !a.g.drains {
 			acceptedAt(c.LocalAddr())
 		}
 		select {
@@ -135,7 +171,7 @@ func (a *acceptor) run() {
 		default:
 		}
 		select {
-		case a.out <- accepted{c, err}:
+		case a.out <- accepted{c: c, err: err}:
 		case <-a.stop:
 			drop(c)
 			return
@@ -158,7 +194,7 @@ func (g *gate) run(ln net.Listener) {
 		count   int
 	)
 	listening := func(l net.Listener) {
-		a := &acceptor{index: g.index, ln: l, out: make(chan accepted), stop: make(chan struct{})}
+		a := &acceptor{g: g, ln: l, out: make(chan accepted), stop: make(chan struct{})}
 		cur = a
 		g.wg.Go(a.run)
 	}
@@ -184,7 +220,7 @@ func (g *gate) run(ln net.Listener) {
 			changed = s.Changed()
 			now = s.Status()
 		}
-		crashPoint(g.index, "suiting")
+		g.at("suiting")
 		// A surface restarted while its listener stayed open, its stuck state ending within one step of the clock, lost
 		// the clients it had not yet read: its listener goes, with them, and comes back, as a crashed surface's does.
 		restarted := s == of && now.Restarts != count
@@ -196,7 +232,7 @@ func (g *gate) run(ln net.Listener) {
 			has = false
 		}
 		if refuse && cur != nil && !unheld {
-			if h, err := holdPort(g.addr); err == nil {
+			if h, err := g.hold(cur.ln); err == nil {
 				cur.refusing.Store(true)
 				close(cur.stop)
 				cur.ln.Close()
@@ -226,13 +262,14 @@ func (g *gate) run(ln net.Listener) {
 		switch {
 		case has: // the life holds one that meets a stuck surface itself
 			send = g.conns
-		case !has && cur != nil && now.State != surf.Stuck:
+		case cur != nil && (g.drains || now.State != surf.Stuck):
 			recv = cur.out
 		}
 		select {
 		case a := <-recv:
-			crashPoint(g.index, "taken")
+			g.at("taken")
 			pend, has = a, true
+			pend.of, pend.restarts = of, count
 		case send <- pend:
 			has = false
 			if errors.Is(pend.err, net.ErrClosed) || dead {

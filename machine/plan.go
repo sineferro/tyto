@@ -155,6 +155,7 @@ func (m *Core) build() bool {
 		pl.flashes[ctl] = slices.Compact(pl.flashes[ctl])
 	}
 	for id := range hw.Computers {
+		pl.held[Region(id, Resets)] = struct{}{}
 		for _, item := range []string{BootTarget, BootMode, BootNext, BootEnabled, BootEntries, BootConsumed,
 			BootConsumedNext, BootIgnored, SettingsEmptied, ApplyFailed} {
 			pl.held[Region(id, item)] = struct{}{}
@@ -303,6 +304,28 @@ func (p *plan) holds(k Key) bool {
 	return k.Class() == QuantityKey
 }
 
+// MayHold says whether a state of the hardware can have a value at k, whatever the machine has there now: a quantity is one of a
+// signal, or one that it started with.
+func (m *Core) MayHold(k Key) bool {
+	h := m.hosts[k.Owner()]
+	switch k.Class() {
+	case StagedKey, SettingKey, MediaKey:
+		_, computer := m.hw.Computers[k.Owner()]
+		return computer
+	case SlotKey:
+		if k.Slot() == Pending && m.pl.slots[k] == fw.None {
+			return false
+		}
+	case RegionKey:
+		if k.Name() == SettingsEmptied && (h.SettingsPart == "" || h.KeepSettings) || k.Name() == ApplyFailed &&
+			len(h.Failures) == 0 {
+			return false
+		}
+	}
+	_, held := m.pl.held[k]
+	return held
+}
+
 // setting reads a key of a computer's settings, staged or applied, as the computer and the setting's name.
 func (m *Core) setting(k Key) (computer, name string, ok bool) {
 	if c := k.Class(); c != StagedKey && c != SettingKey {
@@ -318,8 +341,8 @@ func (m *Core) attachment(k Key) (computer string, ok bool) {
 	return k.Owner(), known && k.Class() == MediaKey
 }
 
-// stateWords are the states a key may hold, nil where it holds any text.
-func stateWords(k Key) []string {
+// StateWords are the states a key may hold, nil where it holds any text.
+func StateWords(k Key) []string {
 	switch {
 	case k == UnitPower:
 		return UnitStates
@@ -337,7 +360,7 @@ func stateWords(k Key) []string {
 
 // vocabulary says whether word is one the key's states allow.
 func vocabulary(k Key, word string) bool {
-	w := stateWords(k)
+	w := StateWords(k)
 	return w == nil || slices.Contains(w, word)
 }
 
@@ -405,7 +428,8 @@ func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
 		}
 		if k.Class() == RegionKey && slices.Contains([]string{BootEnabled, HealthRegion, KeptHealth}, k.Name()) &&
 			!vocabulary(k, v.Text) ||
-			k.Class() == RegionKey && k.Name() == OSResponse && v.Text != osText(respond(Host{}, v.Text)) {
+			k.Class() == RegionKey && k.Name() == OSResponse && v.Text != osText(respond(Host{}, v.Text)) ||
+			k.Class() == RegionKey && k.Name() == Resets && !countText(v.Text) {
 			return false
 		}
 		if class, slot := m.pl.slots[k]; slot && (v.Text == "" || class == fw.None && k.Slot() == Pending) {

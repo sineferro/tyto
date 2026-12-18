@@ -292,7 +292,7 @@ func TestCheckedTestRoost(t *testing.T) {
 		got = append(got, l.Machine+" "+fmt.Sprint(l.Bundle, l.On))
 	}
 	want := []string{"boot b1[]", "counted b1[]", "desync b1[]", "enumerated b1[]", "integrity b1[]", "integrity b2[]",
-		"levels b1[]", "levels b2[l2]",
+		"kept-target b1[]", "levels b1[]", "levels b2[l2]",
 		"levels b3[l2]", "media b1[]", "media b2[]",
 		"pair b1[]", "pair b2[dark-far]",
 		"refuse b1[]", "relay b1[]", "riser b1[]", "riser-default b1[]", "stage b1[]", "stepped b1[]", "stepped b2[]",
@@ -337,4 +337,28 @@ func TestStarting(t *testing.T) {
 			t.Error("Starting on no tree, want it refused")
 		}
 	})
+}
+
+// A family that limits a suite, in its defaults or for an image, and does not say whether logins are held to the limit is a
+// notice and no refusal.
+func TestSuiteLimitNotice(t *testing.T) {
+	const head = "apiVersion: tyto/v1\nkind: Family\nbaseline: dmtf\n"
+	const suites = "ipmi: {cipherSuites: {value: [{id: 3}, {id: 17, limit: operator}], from: manual}"
+	const keyed = "roles: {fw: /redfish/v1/Fw, sys: /redfish/v1/S, ch: /redfish/v1/C}\n" +
+		"key: {image: {role: fw, pointer: /V, pattern: '^(?P<line>g)-(?P<channel>c)-(?P<version>l)$'}, " +
+		"model: {role: sys, pointer: /M}, board: {role: ch, pointer: /M}}\n"
+	ch, err := check(made(t, map[string]string{
+		"families/held.yaml":   head + "defaults:\n  " + suites + ", suiteLimits: {value: true, from: manual}}\n",
+		"families/image.yaml":  head + keyed + "images: [{line: g, channel: c, version: l, profile: {" + suites + "}}}]\n",
+		"families/plain.yaml":  head + "defaults:\n  ipmi: {cipherSuites: {value: [{id: 3}], from: manual}}\n",
+		"families/told.yaml":   head + "defaults:\n  " + suites + "}\n",
+		"families/waived.yaml": head + "defaults:\n  " + suites + ", suiteLimits: {value: false, from: manual}}\n",
+	}))
+	if err != nil {
+		t.Fatalf("Check = %v, want the roost taken", err)
+	}
+	const says = ".yaml limits a cipher suite and leaves out suiteLimits, so no login is held to the limit"
+	if got, want := ch.Notices(), []string{"families/image" + says, "families/told" + says}; !slices.Equal(got, want) {
+		t.Errorf("Notices = %q, want %q", got, want)
+	}
 }

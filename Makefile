@@ -32,14 +32,15 @@ RACESKIP     = ./testing/fixtures ./ingest/importer ./ingest/recorded ./ingest/g
 	./platform ./scenario ./author/e2e ./capture/e2e ./sanitize/e2e
 # The packages race runs though it would not choose them. First those whose test binaries hold no go statement of the
 # module's: their tests exist for the detector, and start goroutines themselves or through AfterFunc. clock: its clocks
-# are safe to read while driven. view/life: every method of a surface is safe from any goroutine. internal/atrest:
-# parallel opens of one directory. internal/wire, internal/transport: clients against servers on goroutines of the tests.
-# Then the e2e packages whose tests exercise concurrency themselves. node/e2e: clients and operators at once on a node
-# whose machine moves, resets and changes level under them. controller/e2e: many clients beside log reads and clock
-# steps, and writes queued behind one held. record/e2e: requests in flight through the proxy as it cuts, drains and
-# stops, which no test of record's own starts whole.
-RACEALSO     = ./clock ./view/life ./internal/atrest ./internal/wire ./internal/transport ./node/e2e ./controller/e2e \
-	./record/e2e
+# are safe to read while driven. view/life: every method of a surface is safe from any goroutine. view/ipmi: sessions
+# ended and counted while datagrams come. internal/atrest: parallel opens of one directory. internal/wire,
+# internal/transport: clients against servers on goroutines of the tests. Then the e2e packages whose tests exercise
+# concurrency themselves. node/e2e: clients and operators at once on a node whose machine moves, resets and changes level
+# under them. controller/e2e: many clients beside log reads and clock steps, and writes queued behind one held.
+# record/e2e: requests in flight through the proxy as it cuts, drains and stops, which no test of record's own starts
+# whole.
+RACEALSO     = ./clock ./view/life ./view/ipmi ./internal/atrest ./internal/wire ./internal/transport ./node/e2e \
+	./controller/e2e ./record/e2e
 # The untagged pass runs the tests the tag leaves out of the build, which -untagged-only finds, and these besides: a
 # file only the release build compiles (built !testhooks) is exercised by no tagged test, and with the release-only
 # tests these are the fewest that fail when one of those files misbehaves, as scripts/release-mutants.sh proves.

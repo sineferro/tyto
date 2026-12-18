@@ -1,0 +1,26 @@
+# An account made over Redfish logs in over IPMI. Its password changed over IPMI is the one that Redfish takes from then on,
+# and a wrong one, the old one or that of an account deleted is refused.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [ipmi]
+roles: [system]
+# next-bytes is next as Set User Password takes it: in 16 bytes, filled up with zeros.
+with: {user: made-op, first: pw-made-4567, next: pw-next-89, next-bytes: 70772d6e6578742d3839000000000000}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{root}/AccountService/Accounts"}, expect: {outcome: ok}}}
+steps:
+  - {request: {login: admin, method: POST, path: "{root}/AccountService/Accounts",
+      body: {UserName: "{user}", Password: "{first}", RoleId: Operator, Enabled: true}, expect: {status: 201},
+      save: [{name: made, header: Location}]}}
+  - {name: a wrong password, ipmi: {login: {user: "{user}", password: "{next}"}, level: user, expect: {login: refused}}}
+  - {name: past its role, ipmi: {login: {user: "{user}", password: "{first}"}, expect: {login: refused}}}
+  - {name: its user id, ipmi: {login: {user: "{user}", password: "{first}"}, level: operator, netFn: 0x06, command: 0x3d,
+      data: "00", save: [{name: id, at: 3, length: 1}]}}
+  - {name: set its password, ipmi: {login: admin, netFn: 0x06, command: 0x47, data: "{$id}02{next-bytes}"}}
+  - {request: {login: {user: "{user}", password: "{next}"}, method: GET, path: "{system}"}}
+  - {request: {login: admin, method: POST, path: "{root}/SessionService/Sessions",
+      body: {UserName: "{user}", Password: "{first}"}, expect: {status: 401}}}
+  - {ipmi: {login: {user: "{user}", password: "{first}"}, level: user, expect: {login: refused}}}
+  - {ipmi: {login: {user: "{user}", password: "{next}"}, level: user, netFn: 0x06, command: 0x01}}
+  - {request: {login: admin, method: DELETE, path: "{$made}"}}
+  - {ipmi: {login: {user: "{user}", password: "{next}"}, level: user, expect: {login: refused}}}

@@ -1,0 +1,27 @@
+# Where its family lets an account delete itself, an account logged in as itself deletes itself: the deletion is done,
+# the account is gone, and its session ends with it.
+apiVersion: tyto/v1
+kind: Scenario
+roles: [satmgr]
+with: {user: self-r, password: pw-self-4567, role: Administrator}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{satmgr}"}, expect: {outcome: ok}}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{root}/AccountService", save: [{name: accounts, at: /Accounts/@odata.id}]}
+        - {method: POST, path: "{$accounts}", body: {UserName: "{user}", Password: "{password}", RoleId: "{role}",
+           Enabled: true}, save: [{name: made, header: Location}], expect: {status: 201}}
+  - session:
+      login: {user: "{user}", password: "{password}"}
+      requests:
+        - {method: GET, path: "{satmgr}", expect: {outcome: ok}}
+        - {method: DELETE, path: "{$made}", expect: {outcome: ok}}
+        - {method: GET, path: "{satmgr}", expect: {status: 401}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{$made}", expect: {outcome: not-found}}
+        - {method: POST, path: "{root}/SessionService/Sessions", body: {UserName: "{user}", Password: "{password}"},
+           expect: {status: 401}}

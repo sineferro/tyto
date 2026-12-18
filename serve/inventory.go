@@ -21,6 +21,7 @@ import (
 type record struct {
 	Node     int      `json:"node"`
 	Redfish  string   `json:"redfish"`
+	IPMI     string   `json:"ipmi,omitempty"` // none where the platform serves no IPMI over LAN
 	User     string   `json:"user,omitempty"` // none when no account can log in
 	Password string   `json:"password,omitempty"`
 	Systems  []system `json:"systems"`
@@ -44,6 +45,9 @@ type nic struct {
 func inventory(n *node.Node, index int, a controller.Account) record {
 	r := record{Node: index, Redfish: n.RedfishAddr().String(), User: a.UserName, Password: a.Password,
 		Systems: []system{}, MACs: []nic{}}
+	if a := n.IPMIAddr(); a != nil {
+		r.IPMI = a.String()
+	}
 	for _, res := range n.Resources() {
 		if res.Defect != "" {
 			continue

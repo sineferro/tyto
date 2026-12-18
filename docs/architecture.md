@@ -48,8 +48,9 @@ that hold them.
   same way and run on the node's one clock.
 - **Capabilities.** Generic behaviours (reset, boot override, staged settings, virtual media) that a controller runs
   when its platform tree names them. They hold no vendor knowledge: parameters come from data.
-- **Surfaces.** A view of the machine in one protocol. The Redfish API is the first. A surface translates, and owns its
-  own life (up, stuck, crashed, restarting) and the copy a stale one answers from, none of the machine's state.
+- **Surfaces.** A view of the machine in one protocol. The Redfish API is the first, IPMI over LAN the second. A surface
+  translates, and owns its own life (up, stuck, crashed, restarting) and the copy a stale one answers from, none of the
+  machine's state.
 - **Node.** One machine, its controllers, its surfaces and its operator listener, composed and served.
 - **Operator API.** A separate listener, off the tool under test's network, that observes and steers a run: run
   validity, pinned values, injected faults, the clock and, on a modelled node, physical acts and snapshots. A restore is

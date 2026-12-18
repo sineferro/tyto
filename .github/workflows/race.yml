@@ -21,13 +21,14 @@ jobs:
     name: race tests ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v7.0.1
-      # The cache is keyed on the pinned client's sums too, so that the build of its module tree a test makes is kept.
+      # The cache is keyed on the pinned clients' sums too, so that the builds of their module trees that tests make are kept.
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             testing/clients/bmclib/go.sum
+            testing/clients/goipmi/go.sum
       # Two packages at a time: the race detector's memory on a hosted runner.
       - name: test (race)
         run: |

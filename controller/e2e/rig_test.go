@@ -65,6 +65,7 @@ type sessionRules struct {
 	Token            profile.Token
 	Collection       []byte
 	UnauthorizedPath string
+	DeleteOwnAccount bool
 }
 
 // sessionsFrom are the sessions of a controller whose accounts and rules are given, and whose timeout is the capture's
@@ -203,6 +204,8 @@ func (s relaySpy) Open(machine.Instant) bool { return !s.shut }
 func (relaySpy) NotReady() []byte { return nil }
 
 func (relaySpy) Queries() profile.Queries { return profile.Queries{} }
+
+func (relaySpy) Owner() *controller.Sim { return nil }
 
 func (s relaySpy) Relay(ctx context.Context, r *controller.Request, _ machine.Instant) controller.Answer {
 	return s.Do(ctx, r)
@@ -354,9 +357,10 @@ func profileOf(r sessionRules) profile.Sessions {
 		Timeout:      profile.Value[time.Duration]{V: r.Timeout, From: profile.Manual},
 		Unauthorized: val(r.Unauthorized), LoginRefused: val(r.LoginRefused), Full: val(r.Refused),
 		NotFound: val(r.NotFound), Malformed: val(r.Malformed), Forbidden: val(r.Forbidden), Logout: val(r.Logout),
-		Session:    profile.Value[profile.Named]{V: r.Session, From: profile.Manual},
-		Token:      profile.Value[profile.Token]{V: r.Token, From: profile.Manual},
-		Collection: profile.Value[string]{V: string(r.Collection), From: profile.Manual}}
+		Session:          profile.Value[profile.Named]{V: r.Session, From: profile.Manual},
+		Token:            profile.Value[profile.Token]{V: r.Token, From: profile.Manual},
+		DeleteOwnAccount: profile.Value[bool]{V: r.DeleteOwnAccount, From: profile.Manual},
+		Collection:       profile.Value[string]{V: string(r.Collection), From: profile.Manual}}
 }
 
 // answerOf is the answer a profile gives.

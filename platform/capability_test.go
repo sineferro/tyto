@@ -77,9 +77,13 @@ func TestCapabilityParameters(t *testing.T) {
 		{"a reset act no system takes", "{reset: {acts: {On: explode}}}", false},
 		{"64 override modes", "{boot-override: {modes: " + listOf(64) + "}}", true},
 		{"65 override modes", "{boot-override: {modes: " + listOf(65) + "}}", false},
+		{"an override that keeps its target once taken", "{boot-override: {targetAfterOnce: keep}}", true},
+		{"an override that shows none once taken", "{boot-override: {targetAfterOnce: none}}", true},
+		{"an override of another target once taken", "{boot-override: {targetAfterOnce: other}}", false},
 		{"an enablement of 512 bytes", "{boot-override: {enablements: [" + long + "]}}", true},
 		{"an enablement of 513 bytes", "{boot-override: {enablements: [x" + long + "]}}", false},
 		{"a boot order with a parameter", "{boot-order: {at: x}}", false},
+		{"sessions kept across a reset, with a parameter", "{reset-keeps-sessions: {for: 1s}}", false},
 		{"a mirrored boot order of no modes", "{" + strings.Replace(mirror(""), "modes: [A]", "modes: []", 1) + "}", false},
 		{"a mirrored boot order of no device rule or mode", "{mirrored-boot-order: {resource: '{system}/Oem/Fixed', " +
 			"pointer: /Order, modes: [A]}}", true},
@@ -347,15 +351,16 @@ func TestEveryCapabilityLoadsAlone(t *testing.T) {
 		"stored-settings":     "{pointers: [{pointer: /X, kind: boolean}]}",
 		"post-code":           "{resource: '{manager}/Post', pointer: /Code, off: '0', init: [a]}",
 		"virtual-media":       "{protocols: [HTTP]}", "password-keeps-sessions": "{}",
-		"desync":              "{effects: [{effect: power-on, outcome: dropped}]}",
-		"surface-life":        "{redfish: {restart: 1s}}",
-		"load":                "{silent: {when: {connections: 1}}}",
-		"firmware-update":     "{}",
-		"attestation":         "{parts: [{part: gpu1, integrity: /redfish/v1/ComponentIntegrity/G1}]}",
-		"event-log":           "{logs: {sel: {service: '{system}/Log', capacity: 1, full: stop, entries: {e: " + entry + "}}}}",
-		"event-service":       "{subscriptions: 1, streams: 1, timeout: 1s}",
-		"certificate-replace": "{certificate: '{manager}/NetworkProtocol/HTTPS/Certificates/1'}",
-		"machine-acts":        "{acts: [{path: '{system}/Actions/Oem/V.Reset', pointer: /ResetType, value: X, act: ac-cycle}]}"}
+		"reset-keeps-sessions": "{}",
+		"desync":               "{effects: [{effect: power-on, outcome: dropped}]}",
+		"surface-life":         "{redfish: {restart: 1s}}",
+		"load":                 "{silent: {when: {connections: 1}}}",
+		"firmware-update":      "{}",
+		"attestation":          "{parts: [{part: gpu1, integrity: /redfish/v1/ComponentIntegrity/G1}]}",
+		"event-log":            "{logs: {sel: {service: '{system}/Log', capacity: 1, full: stop, entries: {e: " + entry + "}}}}",
+		"event-service":        "{subscriptions: 1, streams: 1, timeout: 1s}",
+		"certificate-replace":  "{certificate: '{manager}/NetworkProtocol/HTTPS/Certificates/1'}",
+		"machine-acts":         "{acts: [{path: '{system}/Actions/Oem/V.Reset', pointer: /ResetType, value: X, act: ac-cycle}]}"}
 	if len(alone) != len(platform.CapabilityNames()) {
 		t.Fatalf("%d rows for %d capabilities", len(alone), len(platform.CapabilityNames()))
 	}

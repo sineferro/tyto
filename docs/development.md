@@ -15,7 +15,7 @@ page explains what the pieces are.
   roost, and fails unless every listed case ran, once, and passed. A failed case is listed with the errors its tests
   reported, and a run that failed anything else lists every test and package it failed (`gatecheck -failed`): a test
   with its errors, a package with its build's output, its first panic, or the last of its own output. CI's unit
-  workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt` and `proxy.txt` with one
+  workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `proxy.txt` and `ipmi.txt` with one
   `make gate FROM=<file>`, which takes the Go cases from the tagged pass `make test COUNT=1 JSONDIR=<dir>` already made
   (`<dir>/test-hooks.json`) instead of running the tests again, and still runs the scenarios; it needs `python3` and
   the network for the scenarios that run a client tool. `make gate ROOST=<dir> GATES=<file>` runs only the case lines,
@@ -26,6 +26,12 @@ page explains what the pieces are.
   proved on it, never on a real product: a new capability needs a machine here that switches it on.
 - **The stub BMC**, `testing/stubbmc`, is a scripted HTTPS server that answers from a DMTF mockup and from rules, and
   records what it was asked. Tests that need a BMC (capture, record, the client lanes) talk to it.
+- **The IPMI console**, `testing/ipmiclient`, is a deterministic RMCP+ client that breaks the protocol where a test asks,
+  and the client of a scenario's `ipmi` steps. It shares `internal/ipmi` with the server, so `testing/clients/goipmi`
+  holds both to an independent library.
+- **The real ipmitool** is optional here. `TestIpmitool` in `testing/clients` runs the one on the path against nodes of the
+  test roost, and is skipped where there is none. `TYTO_TEST_IPMITOOL=<path>` names another, and fails the test if that does not
+  run, as CI's unit job does with Ubuntu's package.
 - **Fixtures built from a seed**, `testing/fixtures`, turn a vendored DMTF mockup into a raw dump, a capture directory
   or a trace, with every value invented and the identity values planted where a sanitizer must find them. The seed
   fixes the output, so a failure reproduces. Nothing it builds is committed; `testing/testdata/` holds only the public

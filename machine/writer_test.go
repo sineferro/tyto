@@ -375,8 +375,8 @@ func hooked(t testing.TB, seed uint64) (*machine.Core, func()) {
 }
 
 // Seeded runs publish what they published before a tick sampled signals by place and views shared structure: the
-// digest of their batches and final snapshots, as that code gave it, pins every sample and every change. The hooked
-// runs nest commits inside steps, decline some, and restore.
+// digest of their batches and final snapshots, as that code gave it but for the fraction of a second that a boot progress is
+// now stamped with, pins every sample and every change. The hooked runs nest commits inside steps, decline some, and restore.
 func TestSeededRuns(t *testing.T) {
 	for _, c := range []struct {
 		name         string
@@ -384,8 +384,8 @@ func TestSeededRuns(t *testing.T) {
 		seeds, steps int
 		want         string
 	}{
-		{"plain", stepper, 20, 100, "fa4f7e1cf576586758dd7325ca25ed242fdff1f5c9641cabb829eb35b1514ba6"},
-		{"hooked", hooked, 30, 150, "eae73981c993e6f8cecffe0044078b8a70e056dee5cda74e1d616bbed0f318f7"},
+		{"plain", stepper, 20, 100, "1091b8a81d877f7a7bac64d7660550138aab2efd7b91744eab23396cdcce1b78"},
+		{"hooked", hooked, 30, 150, "5f7251ef8a348f4523e1c43f81a57ec29b9382eb8c787bfc398c6d4cad76690f"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := sha256.New()

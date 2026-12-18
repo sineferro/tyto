@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/format/capdir"
@@ -36,7 +37,11 @@ const (
 	reportsHeld = "/redfish/v1/TelemetryService/MetricReports"
 	reportAt    = reportsHeld + "/R"
 	siblingAt   = accountAt + "X"
+	clockAt     = "/redfish/v1/Managers/1/LogServices/Log"
 )
+
+// runs is the live rules of a node that shows its clock at the DateTime of the log service alone.
+var runs = Served([]controller.Place{{Path: clockAt, Pointer: "/DateTime"}})
 
 // heldHead is the head every answer of the store is captured with.
 var heldHead = []answerer.Header{{Name: "Content-Type", Value: "application/json"}, {Name: "ETag", Value: `"1"`},
@@ -51,6 +56,8 @@ const (
 	memberBody  = `{"UserName": "u"}`
 	reportBody  = `{"Timestamp": "t0", "MetricValues": [{"MetricValue": "1", "Timestamp": "t0", "X": {"Timestamp": "t0"}}]}`
 	counted     = `{"Name": "C", "Members@odata.count": 1}`
+	clockBody   = `{"DateTime": "2026-01-01T00:00:00Z", "Logs": [{"DateTime": "2026-01-01T00:00:00+02:00"},
+		{"DateTime": "0000-00-00T00:00:00Z"}, {"DateTime": "day 1"}], "LastDateTime": "2026-01-01T00:00:00Z"}`
 )
 
 // heldStore is a capture of a root that links its systems, holds a peer that only a link the crawl skips names, and
@@ -66,7 +73,8 @@ func heldWith(t *testing.T, head []answerer.Header) *importer.Store {
 	t.Helper()
 	var recs []answerer.Record
 	for _, r := range [][2]string{{rootAt, rootBody}, {systemsAt, systemsBody}, {peerAt, peerBody}, {sessionAt, sessionBody},
-		{accountAt, accountBody}, {memberAt, memberBody}, {reportAt, reportBody}, {reportsHeld, counted}, {siblingAt, counted}} {
+		{accountAt, accountBody}, {memberAt, memberBody}, {reportAt, reportBody}, {reportsHeld, counted}, {siblingAt, counted},
+		{clockAt, clockBody}} {
 		h := heldHead
 		if r[0] == systemsAt {
 			h = head
@@ -102,7 +110,7 @@ func crawlOf(rs ...Read) iter.Seq2[Read, error] {
 func fullCrawl(edit func(*Read)) []Read {
 	rs := []Read{asHeld(rootAt, rootBody), asHeld(systemsAt, systemsBody), asHeld(sessionAt, sessionBody),
 		asHeld(accountAt, accountBody), asHeld(memberAt, memberBody), asHeld(reportAt, reportBody), asHeld(reportsHeld, counted),
-		asHeld(siblingAt, counted)}
+		asHeld(siblingAt, counted), asHeld(clockAt, clockBody)}
 	for i := range rs {
 		if edit != nil && rs[i].Path == systemsAt {
 			edit(&rs[i])
@@ -114,7 +122,8 @@ func fullCrawl(edit func(*Read)) []Read {
 func TestDiff(t *testing.T) {
 	t.Parallel()
 	bodies := map[string]string{rootAt: rootBody, systemsAt: systemsBody, peerAt: peerBody, sessionAt: sessionBody,
-		accountAt: accountBody, memberAt: memberBody, reportAt: reportBody, reportsHeld: counted, siblingAt: counted}
+		accountAt: accountBody, memberAt: memberBody, reportAt: reportBody, reportsHeld: counted, siblingAt: counted,
+		clockAt: clockBody}
 	// instead is the full crawl with the reads given in place of those at their paths.
 	instead := func(given ...Read) []Read {
 		rs := fullCrawl(nil)
@@ -242,11 +251,30 @@ func TestDiff(t *testing.T) {
 		{name: "a time of a resource that is no metric report",
 			reads: at(systemsAt, held, `{"Name": "S", "Members": [1, 2], "Flag": true, "Timestamp": "t1"}`),
 			want:  []Difference{{systemsAt, "/Timestamp", Presence}}},
+		{name: "a clock, which runs, and one that is no string now", reads: at(clockAt, held,
+			`{"DateTime": "2031-02-03T04:05:06Z", "Logs": [{"DateTime": "2026-01-01T00:00:00+02:00"}, {"DateTime": 1},
+				{"DateTime": "day 1"}], "LastDateTime": "2031-02-03T04:05:06Z"}`),
+			want: []Difference{{clockAt, "/LastDateTime", Value}, {clockAt, "/Logs/1/DateTime", Type}}},
+		{name: "a DateTime that moved where the node shows no clock", reads: at(clockAt, held,
+			`{"DateTime": "2026-01-01T00:00:00Z", "Logs": [{"DateTime": "2031-02-03T04:05:06+02:00"},
+				{"DateTime": "0000-00-00T00:00:00Z"}, {"DateTime": "day 1"}], "LastDateTime": "2026-01-01T00:00:00Z"}`),
+			want: []Difference{{clockAt, "/Logs/0/DateTime", Value}}},
+		{name: "a clock of another form, or of no date on either side or on both", reads: at(clockAt, held,
+			`{"DateTime": "2026-13-01T00:00:00Z", "Logs": [{"DateTime": "2026-01-01T00:00:00.1234Z"},
+				{"DateTime": "2026-01-01T00:00:00Z"}, {"DateTime": "day 2"}], "LastDateTime": "2026-01-01T00:00:00Z"}`),
+			want: []Difference{{clockAt, "/DateTime", Value}, {clockAt, "/Logs/0/DateTime", Value},
+				{clockAt, "/Logs/1/DateTime", Value}, {clockAt, "/Logs/2/DateTime", Value}}},
+		{name: "a clock under another tag, or gone", reads: at(clockAt, tagged,
+			strings.Replace(clockBody, `"DateTime": "2026-01-01T00:00:00Z", `, "", 1)),
+			want: []Difference{{clockAt, "/DateTime", Presence}, {clockAt, "ETag", Header}}},
+		{name: "with no live rules, a clock", strict: true,
+			reads: at(clockAt, held, strings.Replace(clockBody, "2026", "2031", 1)),
+			want:  []Difference{{clockAt, "/DateTime", Value}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			var asked []string
-			live := Live(Served)
+			live := runs
 			if c.strict {
 				live = nil
 			}
@@ -288,7 +316,7 @@ func TestDiffCapsOneBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := Diff(s, crawlOf(Read{Path: rootAt, Status: 200, Body: []byte("{" + strings.Join(served, ",") + "}")}),
-		func(string) (Read, error) { t.Fatal("nothing should be read by its path"); return Read{}, nil }, Served, wide)
+		func(string) (Read, error) { t.Fatal("nothing should be read by its path"); return Read{}, nil }, runs, wide)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,13 +330,13 @@ func TestDiffErrors(t *testing.T) {
 	t.Parallel()
 	broken := errors.New("broken")
 	failing := func(yield func(Read, error) bool) { yield(Read{}, broken) }
-	if _, err := Diff(heldStore(t), failing, func(string) (Read, error) { return Read{}, nil }, Served, wide); !errors.Is(err,
+	if _, err := Diff(heldStore(t), failing, func(string) (Read, error) { return Read{}, nil }, runs, wide); !errors.Is(err,
 		broken) {
 		t.Errorf("a crawl that cannot be read: Diff = %v, want its error", err)
 	}
 	if _, err := Diff(heldStore(t), crawlOf(fullCrawl(nil)...), func(string) (Read, error) {
 		return Read{}, broken
-	}, Served, wide); !errors.Is(err, broken) {
+	}, runs, wide); !errors.Is(err, broken) {
 		t.Errorf("a read by path that fails: Diff = %v, want its error", err)
 	}
 }
@@ -420,7 +448,7 @@ func TestDiffQueries(t *testing.T) {
 						t.Errorf("%s was read by its target, which nothing here answers", target)
 					}
 					return asHeld(pagedAt, unlinked[target]), nil
-				}, Served, wide)
+				}, runs, wide)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -448,7 +476,7 @@ func TestDiffQueries(t *testing.T) {
 				got, err := Diff(s, Crawled(d), func(target string) (Read, error) {
 					t.Errorf("%s was read by its target, though the crawl read every answer it holds", target)
 					return Read{}, nil
-				}, Served, wide)
+				}, runs, wide)
 				if err != nil || len(got) != 0 {
 					t.Errorf("Diff = %v (%v), want no difference", got, err)
 				}
@@ -556,7 +584,7 @@ func TestDiffCoding(t *testing.T) {
 					func(target string) (Read, error) {
 						t.Errorf("%s was read by its target", target)
 						return Read{}, nil
-					}, Served, cmp.Or(c.bounds, wide))
+					}, runs, cmp.Or(c.bounds, wide))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -599,7 +627,7 @@ func TestDiffCodedAbsent(t *testing.T) {
 					return c.again, nil
 				}
 				return asHeld(path, peerBody), nil
-			}, Served, wide)
+			}, runs, wide)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -696,7 +724,7 @@ func TestDiffFraming(t *testing.T) {
 				}
 				got, err := Diff(held, crawlOf(reads...), func(string) (Read, error) {
 					return asHeld(peerAt, peerBody), nil
-				}, Served, wide)
+				}, runs, wide)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -821,4 +849,66 @@ func sent(r Read) string {
 		return r.Path
 	}
 	return r.Path + "?" + r.Query
+}
+
+func TestDiffClockInlined(t *testing.T) {
+	t.Parallel()
+	const date, moved = "2026-01-01T00:00:00Z", "2031-02-03T04:05:06Z"
+	list := func(id, when string, deeper bool) string {
+		if deeper {
+			return `{"Members": [{"@odata.id": "` + id + `", "Sub": {"DateTime": "` + when + `"}}], "Members@odata.count": 1}`
+		}
+		return `{"Members": [{"@odata.id": "` + id + `", "DateTime": "` + when + `"}], "Members@odata.count": 1}`
+	}
+	for _, c := range []struct {
+		name, id, served string
+		deeper           bool
+		want             []Difference
+	}{
+		{name: "a clock's resource inlined, which runs", id: clockAt, served: moved},
+		{name: "a resource inlined that is no clock", id: peerAt, served: moved,
+			want: []Difference{{rootAt, "/Members/0/DateTime", Value}}},
+		{name: "a clock inlined that runs to another form", id: clockAt, served: "2031-02-03T04:05:06.5Z",
+			want: []Difference{{rootAt, "/Members/0/DateTime", Value}}},
+		{name: "a date deeper than the clock's own place in its resource", id: clockAt, served: moved, deeper: true,
+			want: []Difference{{rootAt, "/Members/0/Sub/DateTime", Value}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s, _, err := importer.ImportRecords([]answerer.Record{{Path: rootAt, Status: 200,
+				Body: []byte(list(c.id, date, c.deeper))}}, importer.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := Diff(s, crawlOf(Read{Path: rootAt, Status: 200, Body: []byte(list(c.id, c.served, c.deeper))}),
+				func(string) (Read, error) { t.Fatal("nothing should be read by its path"); return Read{}, nil }, runs, wide)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("Diff = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// A node writes its clock only where the path asked for is the one it names, so a resource read by a path with a slash
+// that the clock's place lacks keeps the date it was captured with.
+func TestDiffClockSlashed(t *testing.T) {
+	t.Parallel()
+	const date, moved = "2026-01-01T00:00:00Z", "2031-02-03T04:05:06Z"
+	at := clockAt + "/"
+	s, _, err := importer.ImportRecords([]answerer.Record{{Path: at, Status: 200,
+		Body: []byte(`{"DateTime": "` + date + `"}`)}}, importer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Diff(s, crawlOf(Read{Path: at, Status: 200, Body: []byte(`{"DateTime": "` + moved + `"}`)}),
+		func(string) (Read, error) { t.Fatal("nothing should be read by its path"); return Read{}, nil }, runs, wide)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Difference{{at, "/DateTime", Value}}; !slices.Equal(got, want) {
+		t.Errorf("Diff = %v, want %v", got, want)
+	}
 }

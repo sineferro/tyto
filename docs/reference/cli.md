@@ -503,14 +503,14 @@ compared, since no start serves them. tyto's own capture crawls the served node 
 under the crawl caps the capture records (a capture that records no member cap followed every member), from the family's
 seeds and each path the capture holds that none of its answers links, which a seed its family named when it was taken
 reached, and what it read is held to the capture the node was built from: every answer as captured, but for what is live
-state: its Date, the session and account collections' members, a metric report's times, and the ETag and length that
-move with them. A read with a query, such as a page of a collection, is held to the capture's answer to that same query,
-in any spelling serve answers alike. A body that came content-coded is held decoded, as tyto's capture writes it, and
-its coding as its Content-Encoding header; its length, which coding it again moves, is not compared. Nor is the framing
-of an answer either side gave chunked alone, a Transfer-Encoding of chunked and the Content-Length: they are the
-transport's, which a client reads either way, and a node frames every answer by its length. Another transfer coding,
-and an answer framed both ways, are not the transport's, and are compared. A set is named <tree>/<controller>/<level>, as
-its file under platforms/<tree>/controllers/ is.
+state: its Date, a DateTime that shows the controller's clock, where both are dates of one form, the session and account
+collections' members, a metric report's times, and the ETag and length that move with them. A read with a query, such as a
+page of a collection, is held to the capture's answer to that same query, in any spelling serve answers alike. A body that
+came content-coded is held decoded, as tyto's capture writes it, and its coding as its Content-Encoding header; its length,
+which coding it again moves, is not compared. Nor is the framing of an answer either side gave chunked alone, a
+Transfer-Encoding of chunked and the Content-Length: they are the transport's, which a client reads either way, and a node
+frames every answer by its length. Another transfer coding, and an answer framed both ways, are not the transport's, and are
+compared. A set is named <tree>/<controller>/<level>, as its file under platforms/<tree>/controllers/ is.
 
 Each set gets a line: "same"; "not compared" and why: its capture is not in this checkout, no bundle serves it, or the
 capture of the served node stopped, and the reason it stopped; or its differences counted by class, then one line each,
@@ -778,12 +778,13 @@ delays, and "delay" with delays}), the controllers' reset, factory-default, lock
 (POST /admin/v1/controller/...), and GET /admin/v1/snapshot
 and POST /admin/v1/restore of the machine and each controller's durable state, which drops every pin. A reset of a
 controller, by the operator or by the BMC's own Manager.Reset, takes it down for its boot: the BMC then drops every
-connection unanswered, sessions ended, and the relayed controller answers through the BMC's not-ready form. The
-controllers' power is the machine's: while its AC is lost every controller is dark, the BMC dropping every connection
-unanswered, writes included, and their sessions end with it; when the AC comes back each boots as after its reset. An
-AC cycle is a loss and a return at once: the controllers lose their sessions and boot. A restore of a snapshot taken
-without AC leaves them dark, and one taken with it finds them up. A panic in the relayed controller takes it alone
-down, listed among the failures, until the operator resets it. A model is not served with --replay-writes=pin.
+connection unanswered, sessions ended unless its set has reset-keeps-sessions, and the relayed controller answers
+through the BMC's not-ready form. The controllers' power is the machine's: while its AC is lost every controller is
+dark, the BMC dropping every connection unanswered, writes included, and their sessions end with it; when the AC comes
+back each boots as after its reset. An AC cycle is a loss and a return at once: the controllers lose their sessions
+and boot. A restore of a snapshot taken without AC leaves them dark, and one taken with it finds them up. A panic in
+the relayed controller takes it alone down, listed among the failures, until the operator resets it. A model is not
+served with --replay-writes=pin.
 
 --scenario names a scenario of the --roost and serves a node at its start: the machine it applies to (--machine names it,
 and may be left out when there is one), on the bundle the scenario gives it, with the machine's own capture. The
@@ -795,8 +796,11 @@ The operator API's token is read from TYTO_ADMIN_TOKEN only, and holds at least 
 listener off any network the tool under test can reach: loopback (the default) or unix:<path>; status reports
 exposure otherwise. It speaks plain HTTP, not TLS. A clock advance steps at most 24 hours.
 
-With --count N it serves N nodes in the one process, node i on the ports --addr and --admin-addr name plus
-i-1 (a port of 0 binds any free one), or on unix:<path>.i; it prints each node's two addresses in turn. Each
+Where the platform serves IPMI over LAN, at any of its bundles, the node answers it over UDP on --ipmi-addr and
+prints that address after the other two. Elsewhere the flag does nothing.
+
+With --count N it serves N nodes in the one process, node i on the ports --addr, --admin-addr and --ipmi-addr name
+plus i-1 (a port of 0 binds any free one), or on unix:<path>.i; it prints each node's addresses in turn. Each
 node serves its own identity, drawn from the capture's under --deployment-id and its number, so the same
 deployment id and number always serve the same identity. A panic in one node restarts that node alone, as after
 a reset of its controllers (on a replay, an AC restore), and is listed in its own run validity. --inventory writes
@@ -824,6 +828,7 @@ Flags:
       --family string           the capture's controller family; the one the capture records, by default; only with --replay
   -h, --help[=true|false]       help for serve
       --inventory string        the file to write each node's record to
+      --ipmi-addr string        the IPMI over LAN listener's host:port, over UDP; only where the platform serves it (default ":8623")
       --machine string          the machine the scenario starts; the only one it applies to, by default; only with --scenario
       --platform string         the platform tree of --roost to model the capture on
       --replay string           the capture directory to serve, or to model with --platform; with --platform alone, the tree's own capture is served
@@ -831,6 +836,6 @@ Flags:
       --roost string            the roost whose families load beside tyto's own
       --roost-revision string   an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty
       --scenario string         the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family
-      --seed string             the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, the draws of protocol faults and of desync; drawn afresh for each node where not given; status reports it
+      --seed string             the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login recorded in one works in the other; drawn afresh for each node where not given; status reports it
       --test-ca[=true|false]    attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root
 ```

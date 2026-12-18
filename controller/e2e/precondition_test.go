@@ -41,6 +41,8 @@ func TestPrecondition(t *testing.T) {
 					return []wire.Header{basicFor(admin), {Name: "If-Match", Value: tag}}
 				}
 				w.wantRefusal("an older tag", w.write("PATCH", sys1, body, ifMatch(`"t0"`)...), stale)
+				w.wantRefusal("an older tag on no member of an object", w.write("PATCH", sys1, `{"Boot":{}}`, ifMatch(`"t0"`)...),
+					stale)
 				w.wantRefusal("a list of older tags", w.write("PATCH", sys1, body, ifMatch(`"t0", W/"t2"`)...), stale)
 				w.wantStore("after the stale writes")
 				lines := []wire.Header{basicFor(admin), {Name: "If-Match", Value: `"t0"`}, {Name: "If-Match", Value: `"t2"`}}

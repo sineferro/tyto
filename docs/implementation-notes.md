@@ -88,6 +88,11 @@ part of a snapshot.
 
 **Why.** A test that runs on half a restored state passes or fails for reasons nobody can reproduce.
 
+**Trap.** A snapshot saves the machine and then the controllers, in two steps. It holds the BMC's writer turn over both,
+so that no write and no countdown that a controller ends by itself lands between them. What the controller changes of
+its own and of the machine together must be done in that turn, and nothing that holds the turn may wait for the
+operator's lock.
+
 **Trap.** Applying each part as it is read is shorter and leaves a refused restore half done. Anything new a snapshot
 carries must be checkable before the first commit.
 
@@ -136,13 +141,22 @@ let another process take it.
 
 **Guarantee.** A stale surface answers reads from a copy taken at the instant it went stale. Each read decides copy or
 live as it takes its view, after any wait it makes, so a relayed controller answering within that read uses the same
-copy. Writes are judged on the live machine and do not refresh the copy. Status lists what the copy hides as `desync`
-rows `by: stale`. See `Request.Stale` in [package controller](../controller/controller.go).
+copy. A write under way at that instant may be in the copy in part, its machine half without what the controller stores,
+since the copy waits for no write. Writes are judged on the live machine and do not refresh the copy. Status lists what
+the copy hides as `desync` rows `by: stale`. See `Request.Stale` in [package controller](../controller/controller.go).
 
 **Why.** One instant for one read keeps an answer and the relayed parts inlined into it consistent with each other.
 
 **Trap.** Deciding when the request arrives breaks a read that waits on node time: it would answer as the surface
 stood when it came, not when it reads.
+
+**Trap.** A view holds the machine alone. What a controller holds of its own and a read shows belongs in its memory, which
+the copy keeps, and a read takes it by the view it answers on. See `Memory` in
+[package controller](../controller/memory.go).
+
+A stale IPMI surface has its table of users, channel, device, chassis, boot options, sensors, FRU devices, LAN
+configuration, event log, serial over LAN and OEM commands read a copy and write the controller. What a later command reads of the
+machine belongs in that copy. See `tableCopy` in [package node](../node/ipmi_stale.go).
 
 ## Desync
 

@@ -189,7 +189,8 @@ func TestInventoryDefect(t *testing.T) {
 	}
 	a := controller.Account{UserName: "admin", Password: "inventory-test-password", RoleID: "Administrator"}
 	nodes, err := node.Bind(res, node.Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
-		AdminToken: strings.Repeat("t", 32), Seed: []byte("inventory"), Accounts: []controller.Account{a}},
+		IPMIAddr: testkit.Loopback(), AdminToken: strings.Repeat("t", 32), Seed: []byte("inventory"),
+		Accounts: []controller.Account{a}},
 		node.Replicas{Count: 1}, clock.NewDriven(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)))
 	if err != nil {
 		t.Fatal(err)

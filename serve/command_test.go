@@ -338,7 +338,7 @@ func TestServeRefusals(t *testing.T) {
 			t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
 			code, stdout, stderr := ranServe(t, rootDump(t),
 				append([]string{"--replay", "x", "--" + c.other, testkit.Loopback()}, sources[c.from](t, c.flag)...)...)
-			const want = "tyto serve: --addr and --admin-addr must each name an address\n"
+			const want = "tyto serve: --addr, --admin-addr and --ipmi-addr must each name an address\n"
 			if code != 2 || stdout != "" || stderr != want {
 				t.Errorf("exit %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
 			}
@@ -503,7 +503,7 @@ func TestServeAccounts(t *testing.T) {
 			t.Fatalf("the inventory %q (%v), want one record", b, err)
 		}
 		user, password := records[0].User, records[0].Password
-		if !strings.HasPrefix(line, told+user+";") || !strings.Contains(line, inv) || len(password) < 16 ||
+		if !strings.HasPrefix(line, told+user+";") || !strings.Contains(line, inv) || len(password) != 20 ||
 			strings.Contains(warned, password) {
 			t.Fatalf("stderr %q, want one line naming the generated account and the inventory, never its password", warned)
 		}

@@ -36,12 +36,13 @@ delays, and "delay" with delays}), the controllers' reset, factory-default, lock
 (POST /admin/v1/controller/...), and GET /admin/v1/snapshot
 and POST /admin/v1/restore of the machine and each controller's durable state, which drops every pin. A reset of a
 controller, by the operator or by the BMC's own Manager.Reset, takes it down for its boot: the BMC then drops every
-connection unanswered, sessions ended, and the relayed controller answers through the BMC's not-ready form. The
-controllers' power is the machine's: while its AC is lost every controller is dark, the BMC dropping every connection
-unanswered, writes included, and their sessions end with it; when the AC comes back each boots as after its reset. An
-AC cycle is a loss and a return at once: the controllers lose their sessions and boot. A restore of a snapshot taken
-without AC leaves them dark, and one taken with it finds them up. A panic in the relayed controller takes it alone
-down, listed among the failures, until the operator resets it. A model is not served with --replay-writes=pin.
+connection unanswered, sessions ended unless its set has reset-keeps-sessions, and the relayed controller answers
+through the BMC's not-ready form. The controllers' power is the machine's: while its AC is lost every controller is
+dark, the BMC dropping every connection unanswered, writes included, and their sessions end with it; when the AC comes
+back each boots as after its reset. An AC cycle is a loss and a return at once: the controllers lose their sessions
+and boot. A restore of a snapshot taken without AC leaves them dark, and one taken with it finds them up. A panic in
+the relayed controller takes it alone down, listed among the failures, until the operator resets it. A model is not
+served with --replay-writes=pin.
 
 --scenario names a scenario of the --roost and serves a node at its start: the machine it applies to (--machine names it,
 and may be left out when there is one), on the bundle the scenario gives it, with the machine's own capture. The
@@ -53,8 +54,11 @@ The operator API's token is read from TYTO_ADMIN_TOKEN only, and holds at least 
 listener off any network the tool under test can reach: loopback (the default) or unix:<path>; status reports
 exposure otherwise. It speaks plain HTTP, not TLS. A clock advance steps at most 24 hours.
 
-With --count N it serves N nodes in the one process, node i on the ports --addr and --admin-addr name plus
-i-1 (a port of 0 binds any free one), or on unix:<path>.i; it prints each node's two addresses in turn. Each
+Where the platform serves IPMI over LAN, at any of its bundles, the node answers it over UDP on --ipmi-addr and
+prints that address after the other two. Elsewhere the flag does nothing.
+
+With --count N it serves N nodes in the one process, node i on the ports --addr, --admin-addr and --ipmi-addr name
+plus i-1 (a port of 0 binds any free one), or on unix:<path>.i; it prints each node's addresses in turn. Each
 node serves its own identity, drawn from the capture's under --deployment-id and its number, so the same
 deployment id and number always serve the same identity. A panic in one node restarts that node alone, as after
 a reset of its controllers (on a replay, an AC restore), and is listed in its own run validity. --inventory writes

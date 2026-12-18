@@ -52,8 +52,8 @@ const (
 
 // Binding is what a controller writes from the machine: the bound properties of the resource at each path, and how
 // the controller that owns each path tags a body they changed. Report reads a metric report entry as of its last
-// refresh, and the instant of that refresh; nil reads none. Drops says whether a bound of At may leave its resource
-// out; where none may, no read looks for one.
+// refresh, and when that was on the controller's clock; nil reads none. Drops says whether a bound of At may leave its
+// resource out; where none may, no read looks for one.
 type Binding struct {
 	Drops  bool
 	At     func(path string) []Bound
@@ -77,29 +77,42 @@ func WithBinding(b Binding) Option { return func(s *settings) { s.binding = &b }
 const maxScalars = 1 << 20
 
 // bound is res, captured at path, as the pins, the store and what the family shows, then the binding as of snap
-// make it, with the pointers of the pins applied and whether the store or the family changed it. A pin wins over the
-// store, the family and the binding at its place and below it. A body changed is tagged by the rule of the
-// controller that owns it, once.
-func (s *Sim) bound(path string, res Resource, snap machine.Instant) (Resource, []string, bool) {
+// make it, with the pointers of the pins applied, whether the store or the family changed it, and whether anything but the
+// clock did. A pin wins over the store, the family and the binding at its place and below it. A body changed is tagged by the
+// rule of the controller that owns it, once.
+func (s *Sim) bound(path string, res Resource, snap machine.Instant) (_ Resource, pinned []string, kept, changed bool) {
+	if m := s.remembered(snap); m != nil {
+		return s.boundWith(path, res, heldAt(m.store, path), snap)
+	}
+	ks, _ := s.keptAt(path, snap.Now())
+	return s.boundWith(path, res, ks, snap)
+}
+
+// boundWith is bound with ks as what the controller holds for path.
+func (s *Sim) boundWith(path string, res Resource, ks []Kept, snap machine.Instant) (_ Resource, pinned []string,
+	kept, changed bool) {
 	was := res.Body
-	var pinned []string
 	if s.pins != nil {
 		res.Body, pinned = s.pins.Over(path, res.Body)
 	}
-	var kept bool
-	res.Body, kept = s.stored(path, res.Body, pinned, snap)
-	return s.tagged(path, res, was, s.written(path, res.Body, snap, pinned)), pinned, kept
+	res.Body, kept = s.stored(path, res.Body, ks, pinned, snap)
+	res = s.tagged(path, res, was, s.written(path, res.Body, snap, pinned), snap)
+	changed = !bytes.Equal(res.Body, was)
+	res.Body = s.run(path, res.Body, pinned, snap)
+	return res, pinned, kept, changed
 }
 
 // rendered is res, the capture's answer at path to a query, with the binding written as of snap into the resource
 // and into every object within it that names a bound resource, tagged once where that changed it.
 func (s *Sim) rendered(path string, res Resource, snap machine.Instant) Resource {
-	return s.tagged(path, res, res.Body, s.written(path, res.Body, snap, nil))
+	res = s.tagged(path, res, res.Body, s.written(path, res.Body, snap, nil), snap)
+	res.Body = s.run(path, res.Body, nil, snap)
+	return res
 }
 
 // tagged is res with body in place of was, the body it was captured with, tagged by the rule of path's controller
-// where they differ.
-func (s *Sim) tagged(path string, res Resource, was, body []byte) Resource {
+// where they differ, as of snap.
+func (s *Sim) tagged(path string, res Resource, was, body []byte, snap machine.Instant) Resource {
 	if bytes.Equal(body, was) {
 		return res
 	}
@@ -115,8 +128,12 @@ func (s *Sim) tagged(path string, res Resource, was, body []byte) Resource {
 			break
 		}
 	}
+	key := s.tagKey()
+	if m := s.remembered(snap); m != nil {
+		key = m.tagKey
+	}
 	rule := s.binding.ETag(path)
-	fresh := rule.Tag(s.tagKey(), path, tag, was, body)
+	fresh := rule.Tag(key, path, tag, was, body)
 	res.Header = slices.Clone(res.Header)
 	switch {
 	case at < 0 && rule.InBody != 0:
@@ -152,7 +169,7 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 		return body
 	}
 	report := s.binding.Report
-	if f, ok := snap.(Sampled); ok {
+	if f, ok := beneath(snap).(Sampled); ok {
 		report = f.Sample
 	}
 	byID := map[string]map[string]Bound{}
@@ -208,6 +225,7 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 			strings.HasSuffix(pointer, "/Status/Health") {
 			spans[pointer], lits[pointer] = at, lit
 		}
+		of := path
 		b, found := own[pointer]
 		for i := 1; i < len(pointer); i++ {
 			if pointer[i] != '/' {
@@ -220,7 +238,7 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 			held[pointer[:i]] = id
 			if !found {
 				if nb, ok := places(id)[pointer[i:]]; ok {
-					b, found = nb, true
+					b, found, of = nb, true, id
 					b.Pointer = pointer
 					if b.Stamp != "" {
 						b.Stamp = pointer[:i] + b.Stamp
@@ -263,6 +281,7 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 				return nil
 			}
 		}
+		v.Text = s.shownText(of, b.Key, v.Text, snap)
 		if text, written := s.placed(b, lit, v, ok, snap); written {
 			cuts = append(cuts, cut{at, text, b.Part != ""})
 		}
@@ -339,6 +358,11 @@ func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []s
 // unlisting is how the resource at path is left out as of snap, or 0 where it is not: its own reading, at its top,
 // cannot be read, no pin sets it, and its form leaves it out.
 func (s *Sim) unlisting(path string, snap machine.Instant) profile.Listing {
+	return s.leaving(path, snap, s.pinned)
+}
+
+// leaving is unlisting with pinned as what says whether a pin sets a pointer of the resource, nil for no pin at all.
+func (s *Sim) leaving(path string, snap machine.Instant, pinned func(path, pointer string) bool) profile.Listing {
 	if s.binding == nil || !s.binding.Drops || s.binding.At == nil {
 		return 0
 	}
@@ -347,7 +371,7 @@ func (s *Sim) unlisting(path string, snap machine.Instant) profile.Listing {
 			b.Key == "" {
 			continue
 		}
-		if v, held := snap.Value(b.Key); !held || v.Validity == machine.Valid || s.pinned(path, b.Pointer) {
+		if v, held := snap.Value(b.Key); !held || v.Validity == machine.Valid || pinned != nil && pinned(path, b.Pointer) {
 			continue
 		}
 		return b.Invalid.Resource
@@ -507,12 +531,11 @@ func escaped(body []byte, i int) bool {
 
 // gone says whether the part b names is absent, by the machine's absent fault, or dark, which a flash left it. A capture
 // lists members whose own state reads Absent, so only a part's absence takes a member out.
-func (s *Sim) gone(b Bound, snap machine.Instant) bool {
-	if b.Part == "" {
-		return false
-	}
+func (s *Sim) gone(b Bound, snap machine.Instant) bool { return b.Part != "" && goneIn(b.Part, snap) }
+
+func goneIn(part string, snap machine.Instant) bool {
 	for _, fault := range []string{machine.FaultAbsent, machine.FaultDark} {
-		if _, gone := snap.Value(machine.Faulted(b.Part, fault)); gone {
+		if _, gone := snap.Value(machine.Faulted(part, fault)); gone {
 			return true
 		}
 	}
@@ -533,7 +556,7 @@ func (s *Sim) placed(b Bound, lit []byte, v machine.Value, held bool, snap machi
 		}
 	}
 	switch {
-	case !held, b.Apart && s.apart.holds(b.Key):
+	case !held, b.Apart && s.unmoved(b.Key, snap):
 		return nil, false
 	case v.Validity != machine.Valid && b.Entry != "" && b.Forms.Invalid != "" && lit[0] == '"':
 		q, err := jsontext.AppendQuote(nil, b.Forms.Invalid)
@@ -621,16 +644,22 @@ func entryNumber(form profile.Number, lit []byte, v string) ([]byte, bool) {
 	return number(form, lit, v)
 }
 
+// dateIn is the text of lit, a JSON string, and the date and time that it is, if it is one.
+func dateIn(lit []byte) (text string, at time.Time, ok bool) {
+	b, err := jsontext.AppendUnquote(nil, lit)
+	if err != nil {
+		return "", time.Time{}, false
+	}
+	at, err = time.Parse(time.RFC3339Nano, string(b))
+	return string(b), at, err == nil
+}
+
 // stamped is t written as lit, a captured timestamp, was: its count of decimals and its offset, Z where it wrote Z.
 func stamped(lit []byte, t time.Time) ([]byte, bool) {
-	if len(lit) < 2 || lit[0] != '"' {
+	text, was, ok := dateIn(lit)
+	if !ok {
 		return nil, false
 	}
-	was, err := time.Parse(time.RFC3339Nano, string(lit[1:len(lit)-1]))
-	if err != nil {
-		return nil, false
-	}
-	text := string(lit[1 : len(lit)-1])
 	layout := "2006-01-02T15:04:05"
 	if dot := strings.IndexByte(text, '.'); dot >= 0 {
 		n := strings.IndexAny(text[dot:], "Zz+-")

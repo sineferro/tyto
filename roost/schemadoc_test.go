@@ -5,10 +5,16 @@ package roost_test
 import (
 	"maps"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/profile"
 )
 
 // The schema goldens of every package that decodes a file of a roost, and the pages that document their keys.
@@ -21,7 +27,7 @@ var (
 var (
 	fileRow   = regexp.MustCompile(`^file (.+) kind (\S+) reader \S+ type (\S+)$`)
 	keysMark  = regexp.MustCompile(`^<!-- keys ((?:\S+ )+)-->$`)
-	codeSpan  = regexp.MustCompile("^`([^`]+)`")
+	codeSpans = regexp.MustCompile("^`[^`]+`(?:, `[^`]+`)*")
 	valueType = regexp.MustCompile(`^profile\.Value\[.*\]$`)
 )
 
@@ -77,7 +83,7 @@ func readGoldens(texts []string) documented {
 }
 
 // readPages is the keys the pages document, by block: the rows of the table or list after each keys marker, up to the
-// first blank line, a row's key the code span it opens with. A marker may name several blocks that share their keys.
+// first blank line, a row's keys the code spans it opens with. A marker may name several blocks that share their keys.
 // twice are the blocks marked more than once.
 func readPages(texts []string) (keys map[string][]string, twice []string) {
 	keys = map[string][]string{}
@@ -103,12 +109,12 @@ func readPages(texts []string) (keys map[string][]string, twice []string) {
 				row, ok = strings.CutPrefix(line, "|")
 				row = strings.TrimSpace(row)
 			}
-			m := codeSpan.FindStringSubmatch(row)
-			if !ok || m == nil {
+			spans := codeSpans.FindString(row)
+			if !ok || spans == "" {
 				continue
 			}
 			for _, b := range blocks {
-				keys[b] = append(keys[b], m[1])
+				keys[b] = append(keys[b], strings.Split(strings.Trim(spans, "`"), "`, `")...)
 			}
 		}
 	}
@@ -185,6 +191,102 @@ func TestSchemaReference(t *testing.T) {
 	}
 }
 
+var (
+	ipmiRow   = regexp.MustCompile("^\\| `([^`]+)` \\| (.*) \\|$")
+	byDefault = regexp.MustCompile("by default `([^`]+)`")
+	roleLevel = regexp.MustCompile("`([A-Za-z]+)` up to `([a-z]+)`")
+)
+
+// ipmiRows is what a page says of each IPMI key, by the key's block and name.
+func ipmiRows(page string) map[string]string {
+	out := map[string]string{}
+	block := ""
+	for line := range strings.Lines(page) {
+		line = strings.TrimSpace(line)
+		if m := keysMark.FindStringSubmatch(line); m != nil {
+			block = strings.TrimSpace(m[1])
+		}
+		if m := ipmiRow.FindStringSubmatch(line); m != nil {
+			out[block+"."+m[1]] = m[2]
+		}
+	}
+	return out
+}
+
+// baselineIPMI is the default of each IPMI key as the status lists it, by the key's block and name, empty for a key with
+// none, and the level of each role.
+func baselineIPMI(t *testing.T) (defaults, roles map[string]string) {
+	t.Helper()
+	table, err := profile.Families()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := table.Defaults["dmtf"]
+	listed := map[string]string{}
+	for _, s := range p.Sourced(profile.Scope{IPMI: true}) {
+		listed[s.Name], _ = s.Value.(string)
+	}
+	roles = map[string]string{}
+	for role, level := range p.IPMI.Roles {
+		roles[role] = level.V.String()
+	}
+	number, limit := platform.IPMIChannel{}.InEffect()
+	defaults = map[string]string{"platform.IPMIChannel.number": strconv.Itoa(int(number)),
+		"platform.IPMIChannel.limit": limit.String()}
+	var add func(block reflect.Type)
+	add = func(block reflect.Type) {
+		for f := range block.Fields() {
+			key, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+			row, _, _ := strings.Cut(f.Tag.Get("sourced"), ",")
+			switch {
+			case row != "" && f.Type.Kind() != reflect.Map:
+				defaults["profile."+block.Name()+"."+key] = listed["IPMI "+row]
+			case row == "":
+				add(f.Type)
+			}
+		}
+	}
+	add(reflect.TypeFor[profile.IPMI]())
+	return defaults, roles
+}
+
+// The page gives each IPMI default as the baseline has it, and the cipher suites that tyto has.
+func TestIPMIReference(t *testing.T) {
+	page := readAll(t, schemaPages[:1])[0]
+	rows := ipmiRows(page)
+	defaults, roles := baselineIPMI(t)
+	if len(defaults) < 20 || len(roles) == 0 {
+		t.Fatalf("the code gives %d defaults and %d roles: their form has changed", len(defaults), len(roles))
+	}
+	for key, want := range defaults {
+		got := ""
+		if m := byDefault.FindStringSubmatch(rows[key]); m != nil {
+			got = m[1]
+		}
+		if got != want {
+			t.Errorf("the page gives %s the default %q, and the code %q", key, got, want)
+		}
+	}
+	documented := map[string]string{}
+	for _, m := range roleLevel.FindAllStringSubmatch(page, -1) {
+		documented[m[1]] = m[2]
+	}
+	if !maps.Equal(documented, roles) {
+		t.Errorf("the page gives the roles %v, and the baseline %v", documented, roles)
+	}
+	var ids []string
+	for id := range 256 {
+		if _, ok := ipmi.LookupSuite(uint8(id)); ok {
+			ids = append(ids, strconv.Itoa(id))
+		}
+	}
+	last := len(ids) - 1
+	if want := "its id: " + strings.Join(ids[:last], ", ") + " or " + ids[last] + ","; !strings.Contains(
+		rows["profile.CipherSuite.id"], want) {
+		t.Errorf("the page does not say of a suite %q", want)
+	}
+}
+
 func TestSchemaDrift(t *testing.T) {
 	const golden = "file a.yaml kind A reader yaml type p.A\n\ntype p.A\n  apiVersion string\n  kind string\n" +
 		"  one string\n  two p.B\n\ntype p.B\n  three profile.Value[int]\n\ntype profile.Value[int]\n  from profile.From\n" +
@@ -192,7 +294,7 @@ func TestSchemaDrift(t *testing.T) {
 	const header = "file roost.yaml kind Roost reader yaml type platform.Header\n\ntype platform.Header\n" +
 		"  apiVersion string\n  kind string\n"
 	const page = "`a.yaml` and `roost.yaml`\n\n<!-- keys platform.Header -->\n\n| Key | Holds |\n|---|---|\n" +
-		"| `apiVersion` | the version |\n| `kind` | the kind |\n\n<!-- keys p.A -->\n- `one`: a text\n- `two`: a B\n\n" +
+		"| `apiVersion`, `kind` | the version and the kind |\n\n<!-- keys p.A -->\n- `one`: a text\n- `two`: a B\n\n" +
 		"<!-- keys p.B -->\n| `three` | a value |\n\n<!-- keys profile.Value -->\n- `v`\n- `from`\n"
 	if got := schemaDrift([]string{golden, header}, []string{page}); len(got) > 0 {
 		t.Fatalf("a page that documents every key drifts: %q", got)

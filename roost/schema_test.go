@@ -42,12 +42,15 @@ func schemaLayout() tagdump.Layout {
 		Custom: map[reflect.Type]string{
 			reflect.TypeFor[Doc]():         "any JSON value, as YAML writes it",
 			reflect.TypeFor[Login]():       "admin | {user, password}",
+			reflect.TypeFor[IPMILogin]():   "admin | {user, password}",
+			reflect.TypeFor[Num]():         "a whole number from 0, in decimal digits or as 0x and hexadecimal ones",
 			reflect.TypeFor[PathRef]():     "true | a path",
 			reflect.TypeFor[Duration]():    "a Go duration in a string: 31s, 5m, 1h",
 			reflect.TypeFor[HeaderValue](): "a string, or null for a header that is absent",
 			reflect.TypeFor[Param]():       "a JSON scalar | a list of strings",
 			reflect.TypeFor[Expect]():      "the name of one of the scenario's checks | the mapping of its keys",
-			reflect.TypeFor[Test]():        "a scalar | {source: a row name} | one member of {not, oneOf, has, same, equal}",
+			reflect.TypeFor[Test](): "a scalar | {source: a row name} | one member of {not, oneOf, has, same, equal}, " +
+				"and a mask beside it for the bytes of an ipmi command",
 		},
 		Nodes: map[string]string{
 			"roost.HostOff.edits.value": "free YAML, carried as data",
@@ -66,6 +69,8 @@ func schemaLayout() tagdump.Layout {
 			"Scenario client auth":              auths,
 			"Scenario expect exit":              {"0", "nonzero", "1 to 255"},
 			"Scenario save header":              headers,
+			"Scenario ipmi level":               privileges,
+			"Scenario ipmi expect login":        {"refused"},
 			"Scenario redfishtool args options": options,
 			"Scenario expect.at operators":      testOps,
 			"Tool output":                       outputs,

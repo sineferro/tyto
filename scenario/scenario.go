@@ -68,9 +68,9 @@ func (s Status) String() string {
 // Failure is where a scenario failed and why, in fixed words and indexes. It never holds a byte of an answer, a
 // scenario or a roost: Step is the index of the step, Request that of the request in its session (or of the
 // element, for a step with none; -1 where it has none), Check that of the check in its expect (-1 where none).
-// Why is one of: outcome, status, exit, headers, equals, not, oneOf, has, same, captured, contains, golden and the name
-// of the golden, excludes, wait bound, bundle refused, bound exceeded, login, transport, timeout, substitution, match,
-// save, act, unavailable.
+// Why is one of: outcome, status, exit, code, length, headers, equals, not, oneOf, has, same, captured, contains, golden
+// and the name of the golden, excludes, wait bound, bundle refused, bound exceeded, login, transport, timeout,
+// substitution, match, save, act, unavailable.
 type Failure struct {
 	Step, Request, Check int
 	Why                  string
@@ -135,6 +135,7 @@ type Target struct {
 	Clients    map[string]Client
 	Tools      map[string]Client // the roost's tools, which a step names by tool where a built-in client's step names by name
 	ClientAddr string
+	IPMI       Console // nil for a machine that serves none
 	Bench      Bench
 	// Golden is the bytes of the roost's golden of a name, which a client or tool step's output may be held to.
 	Golden func(name string) ([]byte, error)
@@ -142,7 +143,7 @@ type Target struct {
 
 // The run-time bounds of a scenario.
 const (
-	maxRunRequests = 4096     // Redfish requests of a run, each element of an each counted, and each poll of a wait
+	maxRunRequests = 4096     // requests of a run over Redfish and IPMI, each element of an each and each poll counted
 	maxEach        = 256      // elements of an each
 	maxSaved       = 64 << 10 // bytes of one saved value
 	maxSavedAll    = 1 << 20  // bytes saved in all
@@ -244,6 +245,7 @@ func execute(ctx context.Context, s *roost.Scenario, t Target, steps []roost.Ste
 	}
 	run, cancel := context.WithTimeout(ctx, maxRunTime)
 	defer cancel()
+	defer r.hangUp(run)
 	for i, st := range steps {
 		if f := r.step(run, st); f.Why != "" {
 			if err := ctx.Err(); err != nil {
@@ -283,6 +285,7 @@ type play struct {
 	rows     map[string][]byte // the operator's source rows, read once for a judge
 	rowsRead bool
 	item     *string // the {item} of the request being sent
+	consoles []kept  // the sessions of IPMI open now
 }
 
 // saved is what a step kept: a JSON value, or an answer whole.
@@ -295,7 +298,12 @@ type saved struct {
 func bad(why string) Failure { return Failure{Request: -1, Check: -1, Why: why} }
 
 func (r *play) step(ctx context.Context, st roost.Step) Failure {
+	if st.IPMI == nil { // which may end a session on the node: by its clock, its accounts or what serves it
+		r.hangUp(ctx)
+	}
 	switch {
+	case st.IPMI != nil:
+		return r.ipmi(ctx, st.IPMI)
 	case st.Session != nil:
 		return r.session(ctx, st.Session)
 	case st.Client != nil:
@@ -351,11 +359,10 @@ func (r *play) level(ctx context.Context, b *roost.BundleStep) Failure {
 // clock, which the advances move. The wall clock is never read.
 func (r *play) wait(ctx context.Context, w *roost.Wait) Failure {
 	for k := 1; ; k++ {
-		a, own, f := r.poll(ctx, w)
+		why, idx, f := r.polled(ctx, w)
 		if f.Why != "" {
 			return f
 		}
-		why, idx := r.judge(ctx, w.Expect, a, own)
 		if why == "" {
 			return Failure{}
 		}
@@ -373,6 +380,25 @@ func (r *play) wait(ctx context.Context, w *roost.Wait) Failure {
 			return bad("unavailable")
 		}
 	}
+}
+
+// polled is one poll of a wait: the check that what it reads fails first.
+func (r *play) polled(ctx context.Context, w *roost.Wait) (why string, idx int, f Failure) {
+	if w.IPMI != nil {
+		defer r.hangUp(ctx)
+		a, f := r.commanded(ctx, w.IPMI)
+		if f.Why != "" {
+			return "", 0, f
+		}
+		why, idx = r.judgeIPMI(w.Expect, a)
+		return why, idx, Failure{}
+	}
+	a, own, f := r.poll(ctx, w)
+	if f.Why != "" {
+		return "", 0, f
+	}
+	why, idx = r.judge(ctx, w.Expect, a, own)
+	return why, idx, Failure{}
 }
 
 // poll reads what a wait judges: the operator's status, or its request answered in a session of its own.

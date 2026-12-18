@@ -20,6 +20,15 @@ type profile.Bodies
   report profile.Value[profile.EntryForms] omitempty
   unreadNull profile.Value[bool] omitempty
 
+type profile.CipherSuite
+  id *uint8
+  limit profile.Level omitempty
+
+type profile.CommandLevel
+  command *uint8
+  level profile.Level
+  netFn *uint8
+
 type profile.ETag
   digits int omitempty
   inBody profile.Repeat omitempty
@@ -55,6 +64,78 @@ type profile.Fingerprint
 type profile.Generated
   pathContains string omitempty
 
+type profile.IPMI
+  authentication profile.Value[profile.IPMIAuthentication] omitempty
+  badPasswords profile.Value[bool] omitempty
+  bootFlagsExpire profile.Value[bool] omitempty
+  cipherSuites profile.Value[[]profile.CipherSuite] omitempty
+  codes profile.IPMICodes omitempty
+  commandLevels profile.Value[[]profile.CommandLevel] omitempty
+  device profile.Value[profile.IPMIDevice] omitempty
+  fruRead profile.Value[int] omitempty
+  hideUsers profile.Value[bool] omitempty
+  invalidSensor profile.Value[profile.IPMIInvalidSensor] omitempty
+  lockout profile.Value[bool] omitempty
+  oem profile.Value[[]profile.OEMCommand] omitempty
+  roles map[string]profile.Value[profile.Level] omitempty
+  selAddsDropped profile.Value[bool] omitempty
+  selReadsWhole profile.Value[bool] omitempty
+  sessions profile.IPMISessions omitempty
+  solNotices profile.Value[bool] omitempty
+  statuses profile.IPMIStatuses omitempty
+  suiteLimits profile.Value[bool] omitempty
+  unservedBootOptions profile.Value[[]profile.BootOption] omitempty
+  users profile.Value[profile.IPMIUsers] omitempty
+  version profile.Value[string] omitempty
+  warmReset profile.Value[profile.WarmReset] omitempty
+
+type profile.IPMIAuthentication
+  authTypes []profile.AuthType omitempty
+  legacySessions bool omitempty
+  login []profile.LoginStatus omitempty
+
+type profile.IPMICodes
+  absent profile.Value[uint8] omitempty
+  busy profile.Value[uint8] omitempty
+  field profile.Value[uint8] omitempty
+  full profile.Value[uint8] omitempty
+  length profile.Value[uint8] omitempty
+  level profile.Value[uint8] omitempty
+  noDevice profile.Value[uint8] omitempty
+  range profile.Value[uint8] omitempty
+  samePassword profile.Value[uint8] omitempty
+  state profile.Value[uint8] omitempty
+  unserved profile.Value[uint8] omitempty
+
+type profile.IPMIDevice
+  auxiliary []uint8 omitempty
+  id uint8 omitempty
+  manufacturer uint32 omitempty
+  product uint16 omitempty
+  revision uint8 omitempty
+  sdrs bool omitempty
+  support []profile.DeviceSupport omitempty
+
+type profile.IPMIInvalidSensor
+  code uint8 omitempty
+  raw uint8 omitempty
+  scanning bool omitempty
+  unavailable bool omitempty
+
+type profile.IPMISessions
+  cap profile.Value[int] omitempty
+  timeout profile.Value[time.Duration] omitempty
+
+type profile.IPMIStatuses
+  disabled profile.Value[uint8] omitempty
+  integrity profile.Value[uint8] omitempty
+  levelRefused profile.Value[uint8] omitempty
+  nameLength profile.Value[uint8] omitempty
+  noResources profile.Value[uint8] omitempty
+  noSuchLevel profile.Value[uint8] omitempty
+  noSuite profile.Value[uint8] omitempty
+  unknownUser profile.Value[uint8] omitempty
+
 type profile.ImageSource
   pattern string inline omitempty
   pointer string inline omitempty
@@ -87,9 +168,44 @@ type profile.Named
   name string
   type string
 
+type profile.OEMCommand
+  act string omitempty
+  answer []profile.OEMField omitempty
+  code uint8 omitempty
+  command *uint8
+  group *uint32 omitempty
+  guard *profile.OEMGuard omitempty
+  length *int omitempty
+  level profile.Level
+  netFn *uint8
+  startsWith string omitempty
+  write *profile.OEMWrite omitempty
+
+type profile.OEMField
+  bigEndian bool inline omitempty
+  integer *int inline omitempty
+  source string omitempty
+  text *int inline omitempty
+  value string omitempty
+  version *string inline omitempty
+  words map[string]uint8 inline omitempty
+
+type profile.OEMGuard
+  code uint8
+  host string
+
+type profile.OEMWrite
+  at string
+  bigEndian bool inline omitempty
+  integer *int inline omitempty
+  text *int inline omitempty
+  version *string inline omitempty
+  words map[string]uint8 inline omitempty
+
 type profile.Profile
   bodies profile.Bodies omitempty
   errors profile.Errors omitempty
+  ipmi profile.IPMI omitempty
   listener profile.Listener omitempty
   queries profile.Queries omitempty
   relays map[string]profile.Relay omitempty
@@ -132,6 +248,7 @@ type profile.Rule
 type profile.Sessions
   cap profile.Value[int] omitempty
   collection profile.Value[string] omitempty
+  deleteOwnAccount profile.Value[bool] omitempty
   forbidden profile.Value[profile.Answer] omitempty
   full profile.Value[profile.Answer] omitempty
   loginRefused profile.Value[profile.Answer] omitempty
@@ -155,6 +272,22 @@ type profile.Token
 type profile.Value[[][]string]
   from profile.From
   value [][]string
+
+type profile.Value[[]profile.BootOption]
+  from profile.From
+  value []profile.BootOption
+
+type profile.Value[[]profile.CipherSuite]
+  from profile.From
+  value []profile.CipherSuite
+
+type profile.Value[[]profile.CommandLevel]
+  from profile.From
+  value []profile.CommandLevel
+
+type profile.Value[[]profile.OEMCommand]
+  from profile.From
+  value []profile.OEMCommand
 
 type profile.Value[bool]
   from profile.From
@@ -188,9 +321,29 @@ type profile.Value[profile.Form]
   from profile.From
   value profile.Form
 
+type profile.Value[profile.IPMIAuthentication]
+  from profile.From
+  value profile.IPMIAuthentication
+
+type profile.Value[profile.IPMIDevice]
+  from profile.From
+  value profile.IPMIDevice
+
+type profile.Value[profile.IPMIInvalidSensor]
+  from profile.From
+  value profile.IPMIInvalidSensor
+
+type profile.Value[profile.IPMIUsers]
+  from profile.From
+  value profile.IPMIUsers
+
 type profile.Value[profile.Invalid]
   from profile.From
   value profile.Invalid
+
+type profile.Value[profile.Level]
+  from profile.From
+  value profile.Level
 
 type profile.Value[profile.Match]
   from profile.From
@@ -216,6 +369,10 @@ type profile.Value[profile.Token]
   from profile.From
   value profile.Token
 
+type profile.Value[profile.WarmReset]
+  from profile.From
+  value profile.WarmReset
+
 type profile.Value[string]
   from profile.From
   value string
@@ -223,6 +380,10 @@ type profile.Value[string]
 type profile.Value[time.Duration]
   from profile.From
   value time.Duration
+
+type profile.Value[uint8]
+  from profile.From
+  value uint8
 
 type profile.Writes
   annotated profile.Value[bool] omitempty
@@ -260,10 +421,15 @@ type profile.family.images
   profile yaml.Node
   version string
 
+custom profile.AuthType: md2 md5 none oem password
+custom profile.DeviceSupport: bridge chassis fru ipmb-generator ipmb-receiver sdrs sel sensors
 custom profile.Envelope: direct wrapped
 custom profile.Form: empty page redfish
 custom profile.From: capture emulated manual provisional
+custom profile.IPMIUsers: joined split
+custom profile.Level: administrator callback none oem operator user
 custom profile.Listing: dropped kept unlisted
+custom profile.LoginStatus: anonymous null-names other-names per-message-auth-off user-level-auth-off
 custom profile.Match: message-id status
 custom profile.Number: as-captured int-string shortest
 custom profile.Repeat: header
@@ -271,6 +437,7 @@ custom profile.Spelling: as-captured digits words
 custom profile.Support: ignored refused served
 custom profile.Surface: legacy listed report sensor-reading
 custom profile.Unread: last null omitted
+custom profile.WarmReset: controller-reset
 
 node profile.family.defaults: decoded as a Profile, merged over the baseline's defaults
 node profile.family.images.profile: decoded as a Profile, merged over the family's defaults

@@ -46,6 +46,8 @@ func (bootGated) NotReady() []byte { return nil }
 
 func (bootGated) Queries() profile.Queries { return profile.Queries{} }
 
+func (bootGated) Owner() *controller.Sim { return nil }
+
 // owned is a controller's capture of the paths it answers.
 type owned map[string]controller.Resource
 

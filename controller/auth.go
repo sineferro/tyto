@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/platform/profile"
 )
@@ -28,7 +29,13 @@ const (
 
 // secret is a credential held: the digest of a password, made once. It cannot be compared with ==; sameSecret is
 // its only comparer.
-type secret struct{ d []byte }
+type secret struct {
+	d []byte
+	// key is the password as IPMI needs it, zero for none. It is held with the digest so that neither outlives the other.
+	key  ipmi.Key
+	lost bool  // there was a key, or may have been, that a restore did not give back
+	size uint8 // the bytes that IPMI gave it in, 16 or 20, and 0 for one that was not set over IPMI
+}
 
 func digested(s string) secret {
 	d := sha256.Sum256([]byte(s))

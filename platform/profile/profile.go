@@ -130,6 +130,9 @@ type Sessions struct {
 	Malformed Value[Answer] `yaml:"malformed,omitempty" sourced:"malformed body form"`
 	// a request the credentials' role may not make
 	Forbidden Value[Answer] `yaml:"forbidden,omitempty" sourced:"forbidden form"`
+	// DeleteOwnAccount lets an account be deleted by a request that is logged in as it, which is refused with the forbidden
+	// form where it is not set.
+	DeleteOwnAccount Value[bool] `yaml:"deleteOwnAccount,omitempty" sourced:"own account deletable"`
 	// NotFound answers a session that is not live; zero answers it as any path not found.
 	NotFound Value[Answer] `yaml:"notFound,omitempty" sourced:"session not-found form"`
 	Logout   Value[Answer] `yaml:"logout,omitempty" sourced:"logout form"`       // a session logged out
@@ -166,6 +169,7 @@ type Profile struct {
 	Listener Listener         `yaml:"listener,omitempty"`
 	Writes   Writes           `yaml:"writes,omitempty"`
 	Bodies   Bodies           `yaml:"bodies,omitempty"`
+	IPMI     IPMI             `yaml:"ipmi,omitempty" sourced:"IPMI "`
 }
 
 // Key selects a profile: the family, and the parts of its BMC image's name that the family's key names. Line is

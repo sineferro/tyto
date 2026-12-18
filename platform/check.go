@@ -491,6 +491,18 @@ func checkSet(file string, s *ControllerSet) error {
 	if err := s.Capabilities.check(); err != nil {
 		return fmt.Errorf("platform: %s %w: %s", file, ErrMalformed, err.Error())
 	}
+	if s.IPMI != nil {
+		if err := s.IPMI.check(); err != nil {
+			return fmt.Errorf("platform: %s %w: %s", file, ErrMalformed, err.Error())
+		}
+		if s.IPMI.Boot != nil && s.Capabilities.BootOverride == nil {
+			return fmt.Errorf("platform: %s %w: /ipmi/boot: a store for a set without the boot-override capability", file,
+				ErrMalformed)
+		}
+		if err := s.IPMI.checkSEL(&s.Capabilities); err != nil {
+			return fmt.Errorf("platform: %s %w: %s", file, ErrMalformed, err.Error())
+		}
+	}
 	at := map[string]bool{}
 	for _, r := range s.Stated {
 		if r.At == "" || at[r.At] {

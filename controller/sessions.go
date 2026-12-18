@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/platform/profile"
@@ -52,19 +53,26 @@ var (
 )
 
 type account struct {
-	id, name, role   string
+	id, name, role   string // it has no role where IPMI made it in a table of its own
 	password         secret
 	enabled          bool
 	configured       bool
 	initial          secret // a configured account's password as configured
 	failures         int
 	failed, lockedTo time.Time
+	user             uint8          // its IPMI user id, 0 where Sessions.IPMI is not set
+	access           uint8          // the bits of its access over IPMI
+	noSOL            bool           // it may not activate serial over LAN
+	level            ipmi.Privilege // its highest level over IPMI, where it has no role to give it one
+	// changes is the times it was disabled, renamed, or given another password. A factory default counts nothing, and a new
+	// controller starts this anew: each ends every IPMI session.
+	changes uint64
 }
 
 type session struct {
-	id, user, role string
-	key            [32]byte // the digest of its token
-	last           time.Time
+	id, user string
+	key      [32]byte // the digest of its token
+	last     time.Time
 }
 
 // table is a controller's sessions and its request log, which one lock keeps whole: every change to either is
@@ -77,6 +85,8 @@ type table struct {
 	nextID   int
 	unknown  secret // compared against when a login names no account, so a guess costs the same either way
 	rules    ruleSet
+	ipmi     bool // these are the users of IPMI
+	levels   map[string]ipmi.Privilege
 	// unauthorized is the Unauthorized body cut where it names its path, so an answer names the request's there.
 	unauthorized [][]byte
 	// now reads the node clock. It is read only under mu, so no request stamps the table with a time older than one
@@ -88,13 +98,16 @@ type table struct {
 	made     uint64
 	live     []*session // in the order they were made
 	byKey    map[[32]byte]*session
+	lost     int // the most EndSessions was given
 	log      []*logged
 	logBytes int
-	dropped  int // entries the log gave way to newer ones
+	dropped  int    // entries the log gave way to newer ones
+	arrivals uint64 // the requests of every surface that have come
 }
 
 type logged struct {
 	LogEntry
+	came uint64 // its place among the requests of every surface
 	done bool
 }
 
@@ -112,6 +125,7 @@ type ruleSet struct {
 	Session      profile.Named
 	Token        profile.Token
 	Collection   []byte
+	DeleteOwn    bool
 }
 
 func profiled(a profile.Value[profile.Answer]) Answer {
@@ -130,7 +144,8 @@ func ruleSetOf(p profile.Sessions) ruleSet {
 	return ruleSet{Cap: p.Cap.V, Timeout: p.Timeout.V, Unauthorized: profiled(p.Unauthorized),
 		LoginRefused: profiled(p.LoginRefused), Refused: profiled(p.Full), NotFound: profiled(p.NotFound),
 		Malformed: profiled(p.Malformed), Forbidden: profiled(p.Forbidden), Logout: profiled(p.Logout),
-		Session: p.Session.V, Token: p.Token.V, Collection: []byte(p.Collection.V)}
+		Session: p.Session.V, Token: p.Token.V, Collection: []byte(p.Collection.V),
+		DeleteOwn: p.DeleteOwnAccount.V}
 }
 
 func newTable(ss Sessions, src Recorded, now func() time.Time) (*table, error) {
@@ -157,17 +172,24 @@ func newTable(ss Sessions, src Recorded, now func() time.Time) (*table, error) {
 	}
 	unknown := derive(unknownLabel, seed, 0)
 	t := &table{seed: seed, rules: r, byKey: map[[32]byte]*session{}, now: now, unknown: secret{d: unknown[:]},
-		unauthorized: [][]byte{r.Unauthorized.Body}}
+		ipmi: ss.IPMI && !ss.SplitUsers, levels: ss.Levels, unauthorized: [][]byte{r.Unauthorized.Body}}
 	if ss.UnauthorizedPath != "" {
 		t.unauthorized = cut(r.Unauthorized.Body, ss.UnauthorizedPath)
 	}
-	for i, a := range ss.Accounts {
-		t.accounts = append(t.accounts, &account{id: strconv.Itoa(i + 1), name: a.UserName, role: a.RoleID,
-			password: digested(a.Password), initial: digested(a.Password), enabled: true, configured: true})
-	}
-	t.nextID = len(ss.Accounts) + 1
+	t.configure(ss.Accounts)
 	t.captured = capturedPolicy(src)
 	return t, nil
+}
+
+// configure gives an empty table the accounts the controller is configured with.
+func (t *table) configure(accounts []Account) {
+	for i, a := range accounts {
+		password := t.secretOf(a.Password)
+		t.accounts = append(t.accounts, &account{id: strconv.Itoa(i + 1), name: a.UserName, role: a.RoleID,
+			password: password, initial: password, enabled: true, configured: true, user: t.freeUser(t.accounts),
+			access: defaultAccess})
+	}
+	t.nextID = len(accounts) + 1
 }
 
 func jsonText(s string) []byte {
@@ -270,8 +292,9 @@ func (t *table) arrive(r *Request, auth string) *logged {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	clip := func(s string) string { return s[:min(len(s), maxLogField)] }
+	t.arrivals++
 	e := &logged{LogEntry: LogEntry{Method: clip(r.Method), Path: clip(r.Path), RawQuery: clip(r.RawQuery), Auth: auth,
-		At: t.now(), Fault: r.Fault}}
+		At: t.now(), Fault: r.Fault}, came: t.arrivals}
 	t.log = append(t.log, e)
 	t.logBytes += size(e.LogEntry)
 	drop := 0
@@ -295,39 +318,60 @@ func (t *table) finish(e *logged, status int, pinned bool) {
 }
 
 func (t *table) entries() []LogEntry {
+	es := t.answered()
+	out := make([]LogEntry, 0, len(es))
+	for _, e := range es {
+		out = append(out, e.LogEntry)
+	}
+	return out
+}
+
+// answered are the entries of the log that are done.
+func (t *table) answered() []logged {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := make([]LogEntry, 0, len(t.log))
+	out := make([]logged, 0, len(t.log))
 	for _, e := range t.log {
 		if e.done {
-			out = append(out, e.LogEntry)
+			out = append(out, *e)
 		}
 	}
 	return out
 }
 
-// principal is who a request's credentials name.
-type principal struct{ user, role string }
+// principal is who a request's credentials name: an account, by its id, with the role it has as they are read.
+type principal struct{ id, user, role string }
+
+func (a *account) principal() principal { return principal{a.id, a.name, a.role} }
 
 // login is the account user and password name, if they name one. A user no account holds costs a comparison all
 // the same.
 func (t *table) login(user, password string) (principal, bool) {
-	for _, a := range t.accounts {
-		if a.name == user {
-			right := sameSecret(digested(password), a.password)
-			return principal{a.name, a.role}, t.judge(a, right)
-		}
+	if a := t.named(user); a != nil {
+		right := sameSecret(digested(password), a.password)
+		return a.principal(), t.judge(a, right)
 	}
 	sameSecret(digested(password), t.unknown)
 	return principal{}, false
 }
+
+func (t *table) named(user string) *account {
+	i := slices.IndexFunc(t.accounts, func(a *account) bool { return a.name == user })
+	if i < 0 {
+		return nil
+	}
+	return t.accounts[i]
+}
+
+// shut says whether the account lets no login in, whatever its password.
+func (a *account) shut(now time.Time) bool { return !a.enabled || now.Before(a.lockedTo) }
 
 // judge applies the lockout to a login of a whose password was right or not, and says whether it is let in. A
 // failure while locked neither counts nor lengthens the lock, and a lock starts the count again. It requires t.mu
 // held.
 func (t *table) judge(a *account, right bool) bool {
 	now := t.now()
-	if !a.enabled || now.Before(a.lockedTo) {
+	if a.shut(now) {
 		return false
 	}
 	if right {
@@ -395,8 +439,12 @@ func (t *table) authenticate(c credentials) (principal, bool) {
 	if !ok {
 		return principal{}, false
 	}
+	a := t.named(s.user)
+	if a == nil {
+		return principal{}, false
+	}
 	s.last = now
-	return principal{s.user, s.role}, true
+	return a.principal(), true
 }
 
 // create makes a session from a login body: the body is read first, then the credentials, then the table's room.
@@ -416,10 +464,15 @@ func (t *table) create(body []byte, now time.Time) (*session, string, *Answer) {
 	t.made++
 	id := idMAC(t.seed, t.made)
 	token := printed(tokenMAC(t.seed, t.made), t.rules.Token)
-	s := &session{id: hex.EncodeToString(id[:8]), user: p.user, role: p.role, key: sha256.Sum256([]byte(token)), last: now}
+	s := &session{id: hex.EncodeToString(id[:8]), user: p.user, key: sha256.Sum256([]byte(token)), last: now}
 	t.live = append(t.live, s)
 	t.byKey[s.key] = s
 	return s, token, nil
+}
+
+// clear ends every session. It requires t.mu held.
+func (t *table) clear() {
+	t.live, t.byKey = nil, map[[32]byte]*session{}
 }
 
 func (t *table) find(id string) *session {
@@ -433,6 +486,20 @@ func (t *table) find(id string) *session {
 func (t *table) remove(s *session) {
 	t.live = slices.DeleteFunc(t.live, func(x *session) bool { return x == s })
 	delete(t.byKey, s.key)
+}
+
+// EndSessions ends every session, as the process that held them has lost what it held lost times in all. A count it was
+// given before, or one below it, ends nothing, and a login its process read before the last loss opens no session.
+func (s *Sim) EndSessions(lost int) {
+	if s.t == nil {
+		return
+	}
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	if lost > s.t.lost {
+		s.t.lost = lost
+		s.t.clear()
+	}
 }
 
 // SessionCollection is the session collection the capture src holds: the one its root names, as
@@ -630,12 +697,15 @@ func (s *Sim) serveSessions(r *Request, c credentials) (Answer, bool, principal)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if r.Method == http.MethodPost && s.collection(r.Path) {
+		if r.Lost < t.lost {
+			return Answer{Unanswered: true}, true, principal{}
+		}
 		now := t.now()
 		made, token, refused := t.create(r.Body, now)
 		if refused != nil {
 			return s.form(*refused, r.Path, now), true, principal{}
 		}
-		h := append(Dated(s.src.Head(), now), wire.Header{Name: "Location", Value: s.sessions + "/" + made.id},
+		h := append(s.dated(s.src.Head(), now), wire.Header{Name: "Location", Value: s.sessions + "/" + made.id},
 			wire.Header{Name: "X-Auth-Token", Value: token})
 		body := sessionBody(made, t.rules.Session, s.sessions)
 		return Answer{Status: http.StatusCreated, Header: h, Body: body}, true, principal{}
@@ -650,7 +720,7 @@ func (s *Sim) serveSessions(r *Request, c credentials) (Answer, bool, principal)
 	case r.Method == http.MethodGet && s.collection(r.Path):
 		t.expire(now)
 		h, body := s.listed()
-		return Answer{Status: http.StatusOK, Header: Dated(h, now), Body: body}, true, p
+		return Answer{Status: http.StatusOK, Header: s.dated(h, now), Body: body}, true, p
 	case !isMember || r.Method != http.MethodGet && r.Method != http.MethodDelete:
 		if ok, handled := s.mayAccount(p, r); handled {
 			if !ok {
@@ -670,13 +740,13 @@ func (s *Sim) serveSessions(r *Request, c credentials) (Answer, bool, principal)
 		return s.form(t.rules.NotFound, r.Path, now), true, p
 	case r.Method == http.MethodGet:
 		body := sessionBody(found, t.rules.Session, s.sessions)
-		return Answer{Status: http.StatusOK, Header: Dated(s.src.Head(), now), Body: body}, true, p
+		return Answer{Status: http.StatusOK, Header: s.dated(s.src.Head(), now), Body: body}, true, p
 	case found.user != p.user && p.role != administrator:
 		return s.form(t.rules.Forbidden, r.Path, now), true, p
 	}
 	t.remove(found)
 	out := t.rules.Logout
-	return Answer{Status: out.Status, Header: Dated(out.Header, now), Body: slices.Clone(out.Body)}, true, p
+	return Answer{Status: out.Status, Header: s.dated(out.Header, now), Body: slices.Clone(out.Body)}, true, p
 }
 
 // unauthorised is the family's unauthorised answer to a request for path, naming path where the form names one.
@@ -687,18 +757,18 @@ func (t *table) unauthorised(s *Sim, path string, now time.Time) Answer {
 	return a
 }
 
-// form is the family's answer a: as it is given, but for a Date it holds, which is now; a zero answer to a path not
-// found is the controller's own.
+// form is the family's answer a: as it is given, but for a Date it holds, which is the clock's at now; a zero answer to a path
+// not found is the controller's own.
 func (s *Sim) form(a Answer, path string, now time.Time) Answer {
 	if a.Status == 0 {
 		nf := s.notFound(path)
-		nf.Header = Dated(nf.Header, now)
+		nf.Header = s.dated(nf.Header, now)
 		return nf
 	}
 	h := slices.Clone(a.Header)
 	for i, x := range h {
 		if strings.EqualFold(x.Name, "Date") {
-			h[i].Value = now.UTC().Format(http.TimeFormat)
+			h[i].Value = s.clock.tell(now).UTC().Format(http.TimeFormat)
 		}
 	}
 	return Answer{Status: a.Status, Header: h, Body: slices.Clone(a.Body)}

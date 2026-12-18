@@ -46,11 +46,18 @@ func LoadBundles(fsys fs.FS, bundles []string) ([]*Platform, error) {
 		}
 	}
 	all := make(map[string]Bundle, len(out))
+	ipmi := map[string]map[string]*Set{}
 	for i, p := range out {
 		all[bundles[i]] = p.Bundle
+		for c, sets := range p.ipmi {
+			if ipmi[c] == nil {
+				ipmi[c] = map[string]*Set{}
+			}
+			maps.Copy(ipmi[c], sets)
+		}
 	}
 	for _, p := range out {
-		p.Bundles = all
+		p.Bundles, p.ipmi = all, ipmi
 	}
 	return out, nil
 }
@@ -164,6 +171,12 @@ func (l *loader) load(sel Selection) (*Platform, error) {
 			return nil, err
 		}
 	}
+	p.ipmi = map[string]map[string]*Set{}
+	for c, s := range p.Sets {
+		if s.IPMI != nil {
+			p.ipmi[c] = map[string]*Set{sel.Bundle: s}
+		}
+	}
 	if p.Steps != nil {
 		if err := checkStepsRefusal(p.Steps, p.Sets); err != nil {
 			return nil, err
@@ -239,8 +252,23 @@ func (l *loader) set(sid string) (*setFile, error) {
 		return nil, fmt.Errorf("platform: %s %w: a surface life on a set seen only through a join, which has no surface",
 			file, ErrMalformed)
 	}
+	if s.IPMI != nil && l.joined(controller) {
+		return nil, fmt.Errorf("platform: %s %w: /ipmi: a set seen only through a join, which has no address to serve it at",
+			file, ErrMalformed)
+	}
+	if sl := s.Capabilities.SurfaceLife; sl != nil && sl.IPMI != nil && s.IPMI == nil {
+		return nil, fmt.Errorf("platform: %s %w: a life of the ipmi surface on a set that states no ipmi", file, ErrMalformed)
+	}
 	if err := checkSet(file, &s.ControllerSet); err != nil {
 		return nil, err
+	}
+	if i := s.IPMI; i != nil && i.Firmware != nil && !firmwareOf(&l.p.Hardware, *i.Firmware) {
+		return nil, fmt.Errorf("platform: %s %w: /ipmi/firmware: no firmware of a component", file, ErrReference)
+	}
+	if i := s.IPMI; i != nil && i.SOL != nil {
+		if _, ok := i.SOL.of(&l.p.Hardware, l.p.Hardware.Wiring[controller].Power); !ok {
+			return nil, fmt.Errorf("platform: %s %w: /ipmi/sol/computer: no computer of the hardware", file, ErrReference)
+		}
 	}
 	if ld := s.Capabilities.Ladder; ld != nil && !ld.fits(l.joined(controller)) {
 		return nil, fmt.Errorf("platform: %s %w: a load ladder counting connections a relayed controller never holds, "+

@@ -30,6 +30,7 @@ const (
 	ofRedfish answer = iota // a Redfish answer
 	ofClient                // a run of the client
 	ofStatus                // the operator's status
+	ofIPMI                  // the answer of a command over IPMI
 )
 
 // checker holds what a scenario has named so far, as its steps are read in order.
@@ -93,8 +94,11 @@ func (s *Scenario) valid() error {
 	}
 	// What the checks before the steps saved is not carried to them: the node they ran on is thrown away.
 	c.saved = map[string]bool{}
-	for _, st := range s.Steps {
+	for i, st := range s.Steps {
 		if err := c.step(st, false); err != nil {
+			if st.overIPMI() {
+				return placed(i, err)
+			}
 			return err
 		}
 	}
@@ -177,7 +181,8 @@ func (c *checker) step(st Step, require bool) error {
 		return bad("a step name that is not a name")
 	}
 	kinds := 0
-	for _, given := range []bool{st.Session != nil, st.Client != nil, st.Operator != nil, st.Wait != nil, st.Bundle != nil} {
+	for _, given := range []bool{st.Session != nil, st.Client != nil, st.Operator != nil, st.Wait != nil, st.Bundle != nil,
+		st.IPMI != nil} {
 		if given {
 			kinds++
 		}
@@ -195,6 +200,8 @@ func (c *checker) step(st Step, require bool) error {
 		return c.act(st.Operator)
 	case st.Wait != nil:
 		return c.wait(st.Wait)
+	case st.IPMI != nil:
+		return c.ipmi(st.IPMI)
 	}
 	return c.bundle(st.Bundle)
 }
@@ -436,7 +443,7 @@ func (c *checker) expect(e *Expect, as answer, item bool) error {
 	}
 	checks := len(e.At) + len(e.Excludes) + len(e.Headers)
 	for _, given := range []bool{e.Outcome != "", e.Status != nil, e.Exit != "", e.Captured != nil, len(e.Contains) > 0,
-		e.Golden != ""} {
+		e.Golden != "", e.Code != nil, e.Length != nil, e.Login != ""} {
 		if given {
 			checks++
 		}
@@ -444,6 +451,8 @@ func (c *checker) expect(e *Expect, as answer, item bool) error {
 	switch {
 	case checks == 0 || checks > maxChecks:
 		return bad("an expect of no checks, or more than allowed")
+	case e.Code != nil || e.Length != nil || e.Login != "":
+		return bad("a code, a length or a login of an answer that is not an ipmi command's")
 	case e.Outcome != "" && (as != ofRedfish || !slices.Contains(outcomes, e.Outcome)),
 		e.Status != nil && (as == ofStatus || *e.Status < 100 || *e.Status > 599 || e.Outcome != ""),
 		e.Exit != "" && (as != ofClient || !exitOK(e.Exit)):
@@ -466,6 +475,9 @@ func (c *checker) expect(e *Expect, as answer, item bool) error {
 			// YAML leaves a null as the zero Test without reading it; it is the JSON null, tested for equality.
 			t = Test{Op: "equal"}
 			e.At[p] = t
+		}
+		if t.Mask != "" {
+			return bad("a mask of a value that is not bytes")
 		}
 		if err := c.test(t, item); err != nil {
 			return err
@@ -598,6 +610,15 @@ func (c *checker) saves(list []Save, as answer) error {
 		switch {
 		case !name.MatchString(sv.Name) || c.used[sv.Name] || len(c.used) >= maxSaves:
 			return bad("a saved name that is no name, or taken, or more names than allowed")
+		case as == ofIPMI:
+			if err := numbers(sv.Length); err != nil {
+				return err
+			}
+			if !ipmiSave(sv) {
+				return bad("a save that is not of bytes the answer of an ipmi command can hold")
+			}
+		case sv.Length != nil:
+			return bad("a save of a length of an answer that is not an ipmi command's")
 		case forms != 1, sv.At != "" && !pointerOK(sv.At),
 			sv.Header != "" && (as == ofClient || !slices.Contains(headers, sv.Header)):
 			return bad("a save of no form or more than one, of a pointer that is no pointer, or of a header not kept")
@@ -740,11 +761,22 @@ func (c *checker) wait(w *Wait) error {
 	r := w.Request
 	every, polls := time.Duration(w.Every), w.Polls
 	switch {
-	case (r != nil) == w.OperatorStatus, w.Expect == nil:
+	case w.IPMI != nil && (r != nil || w.OperatorStatus):
+		return bad("a wait of an ipmi command and of something else")
+	case (r != nil) == (w.OperatorStatus || w.IPMI != nil), w.Expect == nil:
 		return bad("a wait of a request and a status, or of neither, or of no expect")
 	case polls < 1 || polls > maxPolls || every < 0 || every > maxSpan || polls > 1 && every == 0 ||
 		every > maxSpan/time.Duration(polls):
 		return bad("a wait of polls outside 1 to 1024, an interval outside 24 hours, or no interval, or over 24 hours in all")
+	}
+	if i := w.IPMI; i != nil {
+		if i.Expect != nil || len(i.Save) > 0 {
+			return bad("a wait's ipmi command with an expect or a save of its own")
+		}
+		if err := c.ipmi(i); err != nil {
+			return err
+		}
+		return c.ipmiExpect(w.Expect)
 	}
 	as := ofStatus
 	if r != nil {

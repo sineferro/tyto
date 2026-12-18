@@ -149,15 +149,20 @@ func (r *play) pathText(p string) (string, bool) {
 	return s, ok && roost.PathOK(s)
 }
 
+// login is what a step logs in with, its placeholders filled in.
+func (r *play) login(l roost.Login) (Login, bool) {
+	if l.Admin {
+		return r.t.Admin, true
+	}
+	user, ok1 := r.text(l.User)
+	pass, ok2 := r.text(l.Password)
+	return Login{User: user, Password: pass}, ok1 && ok2 && len(user) <= maxText && len(pass) <= maxText
+}
+
 func (r *play) session(ctx context.Context, se *roost.Session) Failure {
-	l := r.t.Admin
-	if !se.Login.Admin {
-		user, ok1 := r.text(se.Login.User)
-		pass, ok2 := r.text(se.Login.Password)
-		if !ok1 || !ok2 || len(user) > maxText || len(pass) > maxText {
-			return bad("substitution")
-		}
-		l = Login{User: user, Password: pass}
+	l, ok := r.login(se.Login)
+	if !ok {
+		return bad("substitution")
 	}
 	s, f := r.open(ctx, l)
 	if f.Why != "" {
@@ -308,12 +313,20 @@ func (r *play) save(list []roost.Save, a reply) Failure {
 		default:
 			s.answer, size = &reply{status: a.status, body: slices.Clone(a.body)}, len(a.body)
 		}
-		if size > maxSaved || r.kept+size > maxSavedAll {
-			return bad("bound exceeded")
+		if f := r.keep(sv.Name, s, size); f.Why != "" {
+			return f
 		}
-		r.kept += size
-		r.saved[sv.Name] = s
 	}
+	return Failure{}
+}
+
+// keep saves s of size bytes under name.
+func (r *play) keep(name string, s saved, size int) Failure {
+	if size > maxSaved || r.kept+size > maxSavedAll {
+		return bad("bound exceeded")
+	}
+	r.kept += size
+	r.saved[name] = s
 	return Failure{}
 }
 
@@ -352,13 +365,11 @@ func (r *play) tool(ctx context.Context, t *roost.Client) Failure {
 		}
 		call.Token = tok
 	}
-	if t.Login != nil && !t.Login.Admin {
-		user, ok1 := r.text(t.Login.User)
-		pass, ok2 := r.text(t.Login.Password)
-		if !ok1 || !ok2 || len(user) > maxText || len(pass) > maxText {
+	if t.Login != nil {
+		var ok bool
+		if call.Login, ok = r.login(*t.Login); !ok {
 			return bad("substitution")
 		}
-		call.Login = Login{User: user, Password: pass}
 	}
 	ran, err := client.Run(ctx, call, args...)
 	switch {

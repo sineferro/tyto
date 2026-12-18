@@ -63,15 +63,15 @@ func TestStoreUnderPin(t *testing.T) {
 	}
 }
 
-// facilityPin pins a member of the Syslog facility, which a restored store may hold whole.
+// facilityPin pins a member in the Syslog facility, an array that the store holds whole.
 type facilityPin struct{}
 
 func (facilityPin) Over(path string, body []byte) ([]byte, []string) {
 	if path != syslog {
 		return body, nil
 	}
-	return []byte(strings.Replace(string(body), `"Facility":{"Level":1}`, `"Facility":{"Level":7}`, 1)),
-		[]string{"/Facility/Level"}
+	return []byte(strings.Replace(string(body), `"Facility":[{"Level":1}]`, `"Facility":[{"Level":7}]`, 1)),
+		[]string{"/Facility/0/Level"}
 }
 
 func (facilityPin) Write(string, []controller.Property) bool { return false }
@@ -79,15 +79,13 @@ func (facilityPin) Write(string, []controller.Property) bool { return false }
 func TestStoreAbovePin(t *testing.T) {
 	tree := writeTree()
 	res := tree[syslog]
-	res.Body = []byte(strings.Replace(string(res.Body), `"Facility":null`, `"Facility":{"Level":1}`, 1))
+	res.Body = []byte(strings.Replace(string(res.Body), `"Facility":null`, `"Facility":[{"Level":1}]`, 1))
 	tree[syslog] = res
 	w := writeRigOn(t, families[0], tree, controller.WithPins(facilityPin{}, false))
-	if err := w.sim.Restore(controller.Durable{Store: []controller.Kept{kept(syslog, "/Facility", `{"Level":3}`),
-		kept(syslog, "/SyslogServer", `"192.0.2.7"`)}}); err != nil {
-		t.Fatalf("restore of an object holding a pinned member: %v", err)
-	}
+	w.wantDone("PATCH of an array holding a pinned member", w.write("PATCH", syslog,
+		`{"Facility":[{"Level":3}],"SyslogServer":"192.0.2.7"}`))
 	a := w.read(syslog)
-	if v, _ := valueAt(t, a, "/Facility/Level"); v != `7` || !a.Pinned {
+	if v, _ := valueAt(t, a, "/Facility"); v != `[{"Level":7}]` || !a.Pinned {
 		t.Errorf("the pinned member reads %s, marked %v; want the pin's 7, marked", v, a.Pinned)
 	}
 	if v, _ := valueAt(t, a, "/SyslogServer"); v != `"192.0.2.7"` {
@@ -137,20 +135,20 @@ func TestStoredAdditions(t *testing.T) {
 
 func TestStoredOverlap(t *testing.T) {
 	tree := writeTree()
-	tree[syslog] = allowing("GET, PATCH", `{"Facility":{"Level":1},"SyslogServer":""}`)
+	tree[syslog] = allowing("GET, PATCH", `{"Facility":[{"Level":1}],"SyslogServer":""}`)
 	ws := writesWith(formsA, &recBinder{})
 	ws.Properties = map[controller.Place]controller.WriteRule{
-		{Path: syslog, Pointer: "/Facility"}:       {Class: controller.WriteStored},
-		{Path: syslog, Pointer: "/Facility/Level"}: {Class: controller.WriteStored},
-		{Path: syslog, Pointer: "/Facility/Unit"}:  {Class: controller.WriteStored},
+		{Path: syslog, Pointer: "/Facility"}:         {Class: controller.WriteStored},
+		{Path: syslog, Pointer: "/Facility/0/Level"}: {Class: controller.WriteStored},
+		{Path: syslog, Pointer: "/Facility/0/Unit"}:  {Class: controller.WriteStored},
 	}
 	w := writeRigOn(t, families[0], tree, controller.WithWrites(ws))
-	if err := w.sim.Restore(controller.Durable{Store: []controller.Kept{kept(syslog, "/Facility", `{"Level":3}`),
-		kept(syslog, "/Facility/Level", `5`), kept(syslog, "/Facility/Unit", `"u"`)}}); err != nil {
+	if err := w.sim.Restore(controller.Durable{Store: []controller.Kept{kept(syslog, "/Facility", `[{"Level":3}]`),
+		kept(syslog, "/Facility/0/Level", `5`), kept(syslog, "/Facility/0/Unit", `"u"`)}}); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(w.read(syslog).Body), `{"Facility":{"Level":3},"SyslogServer":""}`; got != want {
-		t.Errorf("places within a stored object are served as %s, want the object's value alone, %s", got, want)
+	if got, want := string(w.read(syslog).Body), `{"Facility":[{"Level":3}],"SyslogServer":""}`; got != want {
+		t.Errorf("places within a stored array are served as %s, want the array's value alone, %s", got, want)
 	}
 }
 
@@ -582,7 +580,6 @@ func TestRestoreValues(t *testing.T) {
 		{"arrays seven deep", strings.Repeat("[", 7) + strings.Repeat("]", 7), true},
 		{"arrays eight deep", strings.Repeat("[", 8) + strings.Repeat("]", 8), false},
 		{"arrays two thousand deep", strings.Repeat("[", 2000) + strings.Repeat("]", 2000), false},
-		{"an object", `{"a":1,"b":2}`, true},
 		{"an object with a name twice", `{"a":1,"a":2}`, false},
 		{"a surrogate pair", `"\ud83d\ude00"`, true},
 		{"a lone surrogate", `"\ud800"`, false},

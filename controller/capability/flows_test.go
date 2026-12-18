@@ -68,7 +68,7 @@ func TestBootOverride(t *testing.T) {
 		machines.Each(t, needs, func(t *testing.T, m *machines.M) {
 			sys := m.System()
 			for _, target := range targetsOf(t, m) {
-				b := bmcOf(t, m)
+				b := bmcOf(t, m, func(c *platform.Capabilities) { c.BootOverride.TargetAfterOnce = "none" })
 				b.wantDone("PATCH Once "+target, b.write("PATCH", sys, override("Once", "UEFI", target)))
 				b.wantAt(target, sys, "/Boot/BootSourceOverrideEnabled", `"Once"`, "/Boot/BootSourceOverrideTarget",
 					quoted(target))
@@ -80,10 +80,26 @@ func TestBootOverride(t *testing.T) {
 				b.wantAt(target+" before boot complete", sys, "/Boot/BootSourceOverrideEnabled", `"Once"`)
 				b.clk.Advance(time.Hour)
 				b.wantAt(target+" after boot complete", sys, "/Boot/BootSourceOverrideEnabled", `"Disabled"`,
-					"/Boot/BootSourceOverrideTarget", quoted(target))
+					"/Boot/BootSourceOverrideTarget", `"None"`)
 				if got := b.mailbox(boxConsumed); got != target {
 					t.Errorf("%s: boot complete consumed %q", target, got)
 				}
+			}
+		})
+	})
+	t.Run("a kept target outlasts the boot that took it, and a write of Once alone arms it again", func(t *testing.T) {
+		machines.Each(t, needs, func(t *testing.T, m *machines.M) {
+			sys, target := m.System(), targetsOf(t, m)[0]
+			b := bmcOf(t, m, func(c *platform.Capabilities) { c.BootOverride.TargetAfterOnce = "keep" })
+			b.wantDone("PATCH Once", b.write("PATCH", sys, override("Once", "UEFI", target)))
+			b.boot()
+			b.wantAt("after the boot", sys, "/Boot/BootSourceOverrideEnabled", `"Disabled"`,
+				"/Boot/BootSourceOverrideTarget", quoted(target))
+			b.wantDone("PATCH Once alone", b.write("PATCH", sys, `{"Boot":{"BootSourceOverrideEnabled":"Once"}}`))
+			b.wantAt("after Once alone", sys, "/Boot/BootSourceOverrideEnabled", `"Once"`,
+				"/Boot/BootSourceOverrideTarget", quoted(target))
+			if got := b.mailbox(boxTarget); got != target {
+				t.Errorf("the boot request holds %q, want the kept target %q", got, target)
 			}
 		})
 	})

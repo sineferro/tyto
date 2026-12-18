@@ -2,7 +2,9 @@ apiVersion: tyto/v1
 kind: Scenario
 needs: [reset, boot-override, boot-order]
 roles: [system]
-with: {next: Boot000B, order: [Boot000B, Boot000A], short: [Boot000A]}
+with: {next: Boot000B, order: [Boot000B, Boot000A], short: [Boot000A], spent: None}
+machines:
+  kept-target: {with: {spent: UefiBootNext}}
 steps:
   - session:
       login: admin
@@ -16,7 +18,8 @@ steps:
         - {method: GET, path: "{system}", expect: {at: {/Boot/BootNext: "{next}"}}}
         - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceRestart}, expect: {outcome: ok}}
   - wait: {request: {method: GET, path: "{system}"},
-      expect: {at: {/Boot/BootNext: null, /Boot/BootSourceOverrideEnabled: Disabled}}, polls: 30, every: 2s}
+      expect: {at: {/Boot/BootNext: null, /Boot/BootSourceOverrideEnabled: Disabled, /Boot/BootSourceOverrideTarget: "{spent}"}},
+      polls: 30, every: 2s}
   - session:
       login: admin
       requests:

@@ -211,8 +211,9 @@ func compared(ctx context.Context, r *roost.Roost, s set, clk clock.Clock) ([]Di
 	}
 	token, password := secret(), secret()
 	account := controller.Account{UserName: "compare", Password: password, RoleID: "Administrator"}
-	n, err := node.New(res, node.Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", AdminToken: token,
-		Seed: []byte("compare"), Accounts: []controller.Account{account}}, clock.NewDriven(heldAt(res.Taken(), res.Store())))
+	n, err := node.New(res, node.Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", IPMIAddr: "127.0.0.1:0",
+		AdminToken: token, Seed: []byte("compare"), Accounts: []controller.Account{account}},
+		clock.NewDriven(heldAt(res.Taken(), res.Store())))
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +248,7 @@ func compared(ctx context.Context, r *roost.Roost, s set, clk clock.Clock) ([]Di
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(auth.User+":"+auth.Password))
 	return Diff(res.Store(), Crawled(d), func(path string) (Read, error) {
 		return fetched(ctx, client, target.Host, basic, path)
-	}, Served, Bounds{Body: lim.MaxBody, Total: maxDecoded})
+	}, Served(n.Running()), Bounds{Body: lim.MaxBody, Total: maxDecoded})
 }
 
 // maxDecoded is the most a compare decodes of coded bodies in all, as the sanitizer bounds its own run.

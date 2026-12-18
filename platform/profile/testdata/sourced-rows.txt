@@ -1,3 +1,45 @@
+IPMI OEM commands | 0x01/0x01 of 0x1 at callback does s | manual
+IPMI authentication capabilities | IPMI 1.5 types md2; login null-names | manual
+IPMI bad password threshold served | true | manual
+IPMI boot flags expire | true | manual
+IPMI boot options not served | 1 | manual
+IPMI cipher suites | 1 at callback | manual
+IPMI code of a FRU device that is not there | 0x01 | manual
+IPMI code of a command not served | 0x01 | manual
+IPMI code of a controller that takes no write now | 0x01 | manual
+IPMI code of a full event log | 0x01 | manual
+IPMI code of a level too low | 0x01 | manual
+IPMI code of a user id there is not | 0x01 | manual
+IPMI code of a user id without a user | 0x01 | manual
+IPMI code of a write refused in the present state | 0x01 | manual
+IPMI code of a wrong length | 0x01 | manual
+IPMI code of an invalid field | 0x01 | manual
+IPMI code of the password a user has | 0x01 | manual
+IPMI command levels | 0x01/0x01 at callback | manual
+IPMI device | id 1, revision 1, manufacturer 1, product 1, supports sdrs, auxiliary 01 | manual
+IPMI event log adds dropped | true | manual
+IPMI event log read whole | true | manual
+IPMI failed logins count to lockout | true | manual
+IPMI invalid sensor | completion code 0x01 | manual
+IPMI level of role PortCollection | callback | manual
+IPMI level of role rly | callback | manual
+IPMI logins held to suite limits | true | manual
+IPMI most bytes per FRU read | 1 | manual
+IPMI serial over LAN notices | true | manual
+IPMI session cap | 1 | manual
+IPMI session timeout | 3s | manual
+IPMI status of a disabled user | 0x01 | manual
+IPMI status of a level not allowed | 0x01 | manual
+IPMI status of a level there is not | 0x01 | manual
+IPMI status of a name too long | 0x01 | manual
+IPMI status of a wrong password | 0x01 | manual
+IPMI status of an unknown user | 0x01 | manual
+IPMI status where every session is taken | 0x01 | manual
+IPMI status where no cipher suite matches | 0x01 | manual
+IPMI unknown users hidden | true | manual
+IPMI users | joined | manual
+IPMI version form | s | manual
+IPMI warm reset | controller-reset | manual
 action not supported | 1 s | manual
 combination of parameters | 1 s | manual
 count out of range | 1 s | manual
@@ -29,6 +71,7 @@ not-found form | page | manual
 not-found page | 1 bytes | manual
 null reading form | true | manual
 only | refused | manual
+own account deletable | true | manual
 page error head | WWW-Authenticate | manual
 page size of PortCollection | 1 | manual
 page size of rly | 1 | manual

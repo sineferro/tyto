@@ -203,6 +203,7 @@ refused, naming it, except those that begin `TYTO_TEST_`, which belong to the te
 | `roost-revision` | flag, `TYTO_ROOST_REVISION`, file |  | an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty |
 | `addr` | flag, file | `:8443` | the Redfish listener's host:port |
 | `admin-addr` | flag, file | `127.0.0.1:9443` | the operator listener's host:port, or unix:\<path\> |
+| `ipmi-addr` | flag, file | `:8623` | the IPMI over LAN listener's host:port, over UDP; only where the platform serves it |
 | `admin-token` | `TYTO_ADMIN_TOKEN` |  | a credential |
 | `accounts` | flag, file |  | file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated |
 | `count` | flag, file | `1` | the number of nodes to serve, from 1 to 64 |
@@ -214,5 +215,5 @@ refused, naming it, except those that begin `TYTO_TEST_`, which belong to the te
 | `bundle` | flag, file |  | the bundle of the --platform tree the node runs; the tree's only one, by default |
 | `scenario` | flag, file |  | the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family |
 | `machine` | flag, file |  | the machine the scenario starts; the only one it applies to, by default; only with --scenario |
-| `seed` | flag, file |  | the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, the draws of protocol faults and of desync; drawn afresh for each node where not given; status reports it |
+| `seed` | flag, file |  | the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login recorded in one works in the other; drawn afresh for each node where not given; status reports it |
 | `config` | flag |  | YAML file of flag values |

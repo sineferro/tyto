@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/machinetest"
+	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/profile"
+)
+
+// copied is a view that holds one memory, whoever asks.
+type copied struct {
+	machine.Instant
+	m *Memory
+}
+
+func (c copied) Memory(string) *Memory { return c.m }
+
+// collections is a capture of one empty collection, tagged, at every path.
+type collections struct{}
+
+var collection = Resource{Status: 200, Body: []byte(`{"Members":[],"Members@odata.count":0}`),
+	Header: []wire.Header{{Name: "ETag", Value: `"captured"`}}}
+
+func (collections) Captured(string) (Resource, bool)        { return collection, true }
+func (collections) Query(_, _ string) (Resource, bool)      { return Resource{}, false }
+func (collections) Example(_ profile.Form) (Resource, bool) { return Resource{}, false }
+func (collections) Head() []wire.Header                     { return nil }
+
+// Each body the controller changes goes on under the tag it had for a reader of the memory, through a reset that has the
+// controller draw its seeded tags anew.
+func TestMemoryKeepsItsTags(t *testing.T) {
+	clk := clock.NewDriven(time.Unix(0, 0))
+	m := machinetest.New(clk, map[machine.Key]machine.Value{"count": {Text: "3", Validity: machine.Valid}})
+	s, err := New(collections{}, profile.Errors{}, m, clk, WithTagSeed([]byte("seed")), WithBinding(Binding{
+		At: func(path string) []Bound {
+			if path == "/queried" {
+				return []Bound{{Pointer: "/Members@odata.count", Key: "count"}}
+			}
+			return nil
+		},
+		ETag: func(string) profile.ETag { return profile.ETag{Digits: 12, Seeded: true} }}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.book = &logbook{m: m, clk: clk, logs: []*grown{{EventLog: EventLog{Entries: "/log"}, shell: collection.Body,
+		added: []Appended{{ID: 1}}, next: 2}}, sent: &sender{svc: &Events{Subscriptions: "/subscriptions"},
+		shell: collection.Body, subs: []*subscription{{id: 1}}}}
+	tagAt := func(path string, snap machine.Instant) string {
+		if path == "/queried" {
+			tag, _ := header(s.rendered(path, collection, snap).Header, "ETag")
+			return tag
+		}
+		a := s.Answer(context.Background(), &Request{Method: http.MethodGet, Path: path}, snap)
+		tag, _ := header(a.Header, "ETag")
+		return tag
+	}
+	s.lives.Add(1) // tags drawn anew already, so not under the key they began with
+	held := copied{m.View(), s.Memory()}
+	paths := []string{"/log", "/subscriptions", "/queried"}
+	was := map[string]string{}
+	for _, p := range paths {
+		was[p] = tagAt(p, m.View())
+	}
+	s.lives.Add(1)
+	for _, p := range paths {
+		if got := tagAt(p, held); got != was[p] {
+			t.Errorf("after a reset the memory's %s is tagged %s, want the %s it had", p, got, was[p])
+		}
+		if got := tagAt(p, m.View()); got == was[p] || got == "" {
+			t.Errorf("after a reset %s is tagged %q, want it drawn anew", p, got)
+		}
+	}
+}
+
+// What the machine did before a memory is taken is in it, though the logs have yet to take it.
+func TestMemoryTakesTheEventsBefore(t *testing.T) {
+	model := platform.LogModel{Capacity: 8, Full: "wrap", Entries: map[string]platform.LogEntry{
+		"out": {On: []platform.LogTrigger{{Key: "f:p.absent"}}}}}
+	clk := clock.NewDriven(time.Unix(0, 0))
+	h := &history{whole: true, batches: []machine.Batch{{At: clk.Now(), Events: []machine.Event{
+		{Seq: 1, Change: machine.Change{Key: "f:p.absent"}}}}}}
+	s := &Sim{clk: clk, book: &logbook{m: h, clk: clk,
+		logs: []*grown{{EventLog: EventLog{Name: "sel", Entries: "/e", Model: model}, next: 1}}}}
+	if _, held, _ := resourceOf(s.Memory().logs, "/e/1"); !held {
+		t.Error("the memory lacks the entry of an event before it")
+	}
+}
+
+func TestMemoryKeepsEachSettingToItsResource(t *testing.T) {
+	m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), nil)
+	s := &Sim{clk: clock.NewDriven(time.Unix(0, 0)), m: m, store: []Kept{{Place{"/a", "/Set"}, json.RawMessage("1")},
+		{Place{"/b", "/Set"}, json.RawMessage("2")}}}
+	held := copied{m.View(), s.Memory()}
+	for path, want := range map[string]string{"/a": `{"Set":1}`, "/b": `{"Set":2}`, "/c": "{}"} {
+		if got, _, _, _ := s.bound(path, Resource{Status: 200, Body: []byte("{}")}, held); string(got.Body) != want {
+			t.Errorf("the memory's %s reads %s, want %s", path, got.Body, want)
+		}
+	}
+}

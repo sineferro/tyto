@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package controller
+
+import (
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/ipmi/records"
+	"github.com/sineferro/tyto/machine"
+)
+
+// Sensor is one or more sensors of IPMI that read one thing.
+type Sensor struct {
+	IDs []ipmi.SensorID
+	// Full turns a number at Key into a raw value, and where it has thresholds compares that with them. It is nil for a sensor
+	// that does neither.
+	Full *records.Full
+	// Key is of the number or the word of the machine that is read, and Part the part whose presence is, as PartPresent or
+	// PartAbsent. Where both are empty the sensor always reads Raw and States.
+	Key    machine.Key
+	Part   string
+	Words  map[string]uint16 // the states asserted by each word
+	Raw    uint8
+	States uint16
+}
+
+// The words for the presence of a part.
+const (
+	PartPresent = "present"
+	PartAbsent  = "absent"
+)
+
+// sensors are what the sensors of IPMI read, and the comparison status of each with its hysteresis. They follow the machine
+// as the controller believes it, at each of its steps and not as someone asks, so the status is the same whoever asked and
+// when: that of the values it was sampled at. A reading that is not valid ends what the status remembers, and so does a reset
+// of the controller, which remembers nothing until it has booted, and nothing then of its boot.
+type sensors struct {
+	m   machine.Machine
+	now atomic.Pointer[ipmi.SensorReadings]
+
+	mu    sync.Mutex
+	list  []sensor
+	at    time.Time // the machine's last step
+	until time.Time // the end of the boot under way, zero once a step has been judged that is past it
+}
+
+type sensor struct {
+	Sensor
+	raw    *records.Inverse // nil where Key holds no number
+	text   string           // the number that was last turned into a raw value, and that value
+	last   uint8
+	status uint8 // the comparison status, which the next one depends on
+	reads  ipmi.SensorReading
+}
+
+func newSensors(m machine.Machine, stated []Sensor) (*sensors, error) {
+	if len(stated) == 0 {
+		return nil, nil
+	}
+	h := &sensors{m: m, list: make([]sensor, len(stated)), at: m.View().Now()}
+	for i, s := range stated {
+		h.list[i].Sensor = s
+		if s.Key.Class() != machine.QuantityKey {
+			continue
+		}
+		v, err := s.Full.Inverse()
+		if err != nil {
+			return nil, err
+		}
+		h.list[i].raw = v
+	}
+	h.follow()
+	return h, nil
+}
+
+// follow reads each sensor from the machine as it is. A machine that has not changed since changes nothing. h.mu is held, or h
+// is no one else's yet.
+func (h *sensors) follow() {
+	snap, booting := h.m.View(), !h.until.IsZero()
+	if !h.at.Before(h.until) {
+		h.until = time.Time{}
+	}
+	changed := h.now.Load() == nil
+	for i := range h.list {
+		s := &h.list[i]
+		if booting {
+			s.status = 0
+		}
+		r := s.read(snap)
+		changed, s.reads = changed || r != s.reads, r
+	}
+	if !changed {
+		return
+	}
+	out := make(ipmi.SensorReadings, len(h.list))
+	for _, s := range h.list {
+		for _, id := range s.IDs {
+			out[id] = s.reads
+		}
+	}
+	h.now.Store(&out)
+}
+
+func (s *sensor) read(snap machine.Instant) ipmi.SensorReading {
+	r := ipmi.SensorReading{Raw: s.Raw, States: s.States, Valid: true}
+	switch {
+	case s.Part != "":
+		word := PartPresent
+		if goneIn(s.Part, snap) {
+			word = PartAbsent
+		}
+		r.States = s.Words[word]
+	case s.Key != "":
+		v, ok := snap.Value(s.Key)
+		if !ok || v.Validity != machine.Valid || s.raw != nil && !s.convert(v.Text) {
+			s.status = 0
+			return ipmi.SensorReading{}
+		}
+		r.Raw, r.States = s.last, s.Words[v.Text]
+	}
+	if s.compares() {
+		s.status = s.Full.Compare(r.Raw, s.status)
+		r.States = uint16(s.status)
+	}
+	return r
+}
+
+// convert has s hold the raw value of a number, and says whether it is one.
+func (s *sensor) convert(text string) bool {
+	if text == s.text {
+		return text != ""
+	}
+	v, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		return false
+	}
+	raw, err := s.raw.Raw(v)
+	if err != nil {
+		return false
+	}
+	s.text, s.last = text, raw
+	return true
+}
+
+// Take follows machine.Hook: a sensor stands in the way of nothing.
+func (h *sensors) Take(machine.Command, []machine.Change, []machine.Key, time.Time) bool { return true }
+
+// Took follows machine.Hook.
+func (h *sensors) Took(_ machine.Command, at time.Time, _ []machine.Key, _ machine.Instant,
+	_ func(machine.Command) machine.Result) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.at = at
+}
+
+// Shown follows machine.Hook.
+func (h *sensors) Shown() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.follow()
+}
+
+// restart has the sensors remember nothing until the controller has booted.
+func (h *sensors) restart(until time.Time) { h.set(nil, until) }
+
+// takeOn has the sensors go on from those of the controller that this one replaces, each from the one of its id where that read
+// the same thing by the same factors and has the same thresholds: the status of another says nothing of this one.
+func (h *sensors) takeOn(from *sensors) {
+	if h == nil || from == nil {
+		return
+	}
+	var held []SensorStatus
+	from.mu.Lock()
+	until := from.until
+	for i := range h.list {
+		s := &h.list[i].Sensor // which nothing changes
+		n := slices.IndexFunc(from.list, func(o sensor) bool { return o.IDs[0] == s.IDs[0] })
+		if n >= 0 && s.like(&from.list[n].Sensor) {
+			held = append(held, SensorStatus{s.IDs[0], from.list[n].status})
+		}
+	}
+	from.mu.Unlock()
+	h.set(held, until)
+}
+
+func (s *Sensor) like(o *Sensor) bool {
+	return s.Key == o.Key && s.Raw == o.Raw && s.compares() && o.compares() && s.Full.Factors == o.Full.Factors &&
+		s.Full.Thresholds == o.Full.Thresholds
+}
+
+func (s *Sensor) compares() bool { return s.Full != nil && s.Full.HasThresholds() }
+
+// SensorStatus is the comparison status of a sensor with thresholds.
+type SensorStatus struct {
+	ID     ipmi.SensorID
+	Status uint8
+}
+
+// held is the status of each sensor that is past a threshold, in the order of their records.
+func (h *sensors) held() []SensorStatus {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []SensorStatus
+	for _, s := range h.list {
+		if s.status != 0 {
+			out = append(out, SensorStatus{s.IDs[0], s.status})
+		}
+	}
+	return out
+}
+
+// check takes what held could give: of sensors that compare, each once, and the thresholds that it compares with.
+func (h *sensors) check(held []SensorStatus) error {
+	if h == nil && held != nil {
+		return ErrDurable
+	}
+	seen := map[ipmi.SensorID]bool{}
+	for _, k := range held {
+		n := slices.IndexFunc(h.list, func(s sensor) bool { return s.IDs[0] == k.ID && s.compares() })
+		if n < 0 || seen[k.ID] || k.Status == 0 || k.Status&^h.list[n].Full.Compared() != 0 {
+			return ErrDurable
+		}
+		seen[k.ID] = true
+	}
+	return nil
+}
+
+// set has the sensors of held go on from its status and the others from none, or where until is not zero has them remember
+// nothing until then.
+func (h *sensors) set(held []SensorStatus, until time.Time) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.until = until
+	for i := range h.list {
+		s := &h.list[i]
+		s.status = 0
+		if n := slices.IndexFunc(held, func(k SensorStatus) bool { return k.ID == s.IDs[0] }); n >= 0 {
+			s.status = held[n].Status
+		}
+	}
+	h.follow()
+}
+
+// Readings are what the sensors read now. A nil h has none.
+func (h *sensors) Readings() ipmi.SensorReadings {
+	if h == nil {
+		return nil
+	}
+	return *h.now.Load()
+}
+
+// SensorHook is what has the sensors of IPMI follow the machine, once the machine is given it under an id that sorts after the
+// controller's own hook, whose beliefs they read; nil where there are none.
+func (s *Sim) SensorHook() machine.Hook {
+	if s.sensors == nil {
+		return nil
+	}
+	return s.sensors
+}
+
+// Readings are what the sensors read, all at one instant.
+func (i IPMITable) Readings() ipmi.SensorReadings { return i.s.sensors.Readings() }

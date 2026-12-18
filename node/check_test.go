@@ -41,7 +41,8 @@ func startErr(t *testing.T, m *machines.M, bundle string, on ...string) error {
 // bound is what Bind says of a start already resolved: nil when its node binds.
 func bound(t *testing.T, res *admission.Resolved) error {
 	t.Helper()
-	nodes, err := Bind(res, Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret},
+	nodes, err := Bind(res, Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
+		IPMIAddr: testkit.Loopback(), AdminToken: adminSecret},
 		Replicas{Count: 1}, clock.NewDriven(epoch))
 	for _, n := range nodes {
 		n.Close()
@@ -133,7 +134,8 @@ func TestCheckAgreesWithBind(t *testing.T) {
 // A start that Resolve did not make is no start: Check and Bind refuse it, and a Resolved holds nothing a caller could set.
 func TestCheckRefusesWhatResolveDidNotMake(t *testing.T) {
 	t.Parallel()
-	cfg := Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret}
+	cfg := Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
+		IPMIAddr: testkit.Loopback(), AdminToken: adminSecret}
 	for name, res := range map[string]*admission.Resolved{"none": nil, "a zero one": {}} {
 		if err := Check(res); !errors.Is(err, ErrConfig) {
 			t.Errorf("%s: Check = %v, want ErrConfig", name, err)

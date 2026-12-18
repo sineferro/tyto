@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
@@ -19,13 +18,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/draw"
 	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/view/fault"
 )
 
 // Kind is what a protocol fault does to a request it applies to.
@@ -76,151 +74,42 @@ type Fault struct {
 	Bytes int
 }
 
-// Listed is a fault as the table holds it.
-type Listed struct {
-	ID      int
-	Fault   Fault
-	Added   time.Time // on the node clock
-	Applied int
-	Holding int // connections a hang holds now
-}
-
-// The bounds on a fault table.
+// The bounds on a fault of this surface.
 const (
-	maxFaults  = 64
 	maxGiven   = 4 << 10
 	maxPattern = 1024
-	maxDelay   = 24 * time.Hour
 	maxBytes   = maxBody
 )
 
-var (
-	errFault     = errors.New("redfish: not a fault the listener can apply")
-	errFull      = errors.New("redfish: the fault table is full")
-	errNoFault   = errors.New("redfish: no such fault")
-	errFaultable = errors.New("redfish: faults need a controller that can take them")
-)
+var errFaultable = errors.New("redfish: faults need a controller that can take them")
 
-// Faults is a listener's protocol fault table, changed while it serves. Which matches apply is drawn from its seed,
-// so a run with the same seed and the same requests applies the same faults.
-type Faults struct {
-	clk  clock.Clock
-	seed []byte
-
-	mu   sync.Mutex
-	next int
-	set  []*entry
+// Rule is when f applies.
+func (f Fault) Rule() fault.Rule {
+	return fault.Rule{Probability: f.Probability, Count: f.Count, After: f.After, For: f.For}
 }
 
-type entry struct {
-	Listed
-	matched uint64 // matches seen, the index of each one's draw
+// Clone is f with a body of its own.
+func (f Fault) Clone() fault.Fault {
+	f.Given = slices.Clone(f.Given)
+	return f
 }
+
+// Faults is a node's table of protocol faults, as this surface finds its own in it.
+type Faults struct{ *fault.Table }
 
 // NewFaults returns an empty table on clk, drawing from seed; an empty seed draws one from the system.
 func NewFaults(clk clock.Clock, seed []byte) (*Faults, error) {
-	seed = slices.Clone(seed)
-	if len(seed) == 0 {
-		seed = make([]byte, 32)
-		if _, err := rand.Read(seed); err != nil {
-			return nil, err
-		}
-	}
-	return &Faults{clk: clk, seed: seed}, nil
+	t, err := fault.New(clk, seed)
+	return &Faults{t}, err
 }
 
-// Add adds f, applying from now, and returns it as listed.
-func (fs *Faults) Add(f Fault) (Listed, error) {
-	if !f.valid() {
-		return Listed{}, errFault
-	}
-	f.Given = slices.Clone(f.Given)
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-	if len(fs.set) >= maxFaults {
-		return Listed{}, errFull
-	}
-	fs.next++
-	e := &entry{Listed: Listed{ID: fs.next, Fault: f, Added: fs.clk.Now()}}
-	fs.set = append(fs.set, e)
-	return e.copied(), nil
-}
-
-// copied is e as listed, sharing nothing with the table.
-func (e *entry) copied() Listed {
-	l := e.Listed
-	l.Fault.Given = slices.Clone(l.Fault.Given)
-	return l
-}
-
-// List is every fault the table holds, oldest first.
-func (fs *Faults) List() []Listed {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-	out := make([]Listed, 0, len(fs.set))
-	for _, e := range fs.set {
-		out = append(out, e.copied())
-	}
-	return out
-}
-
-// Clear removes the fault id.
-func (fs *Faults) Clear(id int) error {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-	i := slices.IndexFunc(fs.set, func(e *entry) bool { return e.ID == id })
-	if i < 0 {
-		return errNoFault
-	}
-	fs.set = slices.Delete(fs.set, i, i+1)
-	return nil
-}
-
-// ClearAll removes every fault.
-func (fs *Faults) ClearAll() {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-	fs.set = nil
-}
-
-// match is the fault that applies to a request of method at p now, if one does: the first added that matches it and
-// whose draw for this match comes up. A draw that does not come up uses none of the fault's count; a match a stand-in
-// answers uses its draw, and gives its count back through unapply.
+// match is the fault that applies to a request of method at p now, if one does.
 func (fs *Faults) match(method, p string) (applied, bool) {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-	now := fs.clk.Now()
-	for _, e := range fs.set {
-		f := e.Fault
-		from := e.Added.Add(f.After)
-		switch {
-		case f.Count > 0 && e.Applied >= f.Count,
-			f.Method != "" && f.Method != method,
-			f.Path != "" && !matches(f.Path, p) && !matches(slashed(f.Path), p),
-			now.Before(from),
-			f.For > 0 && !now.Before(from.Add(f.For)):
-			continue
-		}
-		n := e.matched
-		e.matched++
-		if f.Probability < 1 && fs.draw(e.ID, n) >= f.Probability {
-			continue
-		}
-		e.Applied++
-		return applied{e.copied().Fault, e.ID}, true
-	}
-	return applied{}, false
-}
-
-// unapply gives back the count a fault applied to a request it did not answer after all.
-func (fs *Faults) unapply(id int) {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-	for _, e := range fs.set {
-		if e.ID == id && e.Applied > 0 {
-			e.Applied--
-		}
-	}
+	f, id, ok := fault.Match(fs.Table, func(f Fault) bool {
+		return (f.Method == "" || f.Method == method) &&
+			(f.Path == "" || matches(f.Path, p) || matches(slashed(f.Path), p))
+	})
+	return applied{f, id}, ok
 }
 
 // applied is a fault applied to one request, and which of the table's it is.
@@ -241,31 +130,15 @@ func slashed(p string) string {
 	return p + "/"
 }
 
-// holds counts a connection the fault id holds, or no longer holds; a cleared fault counts nothing.
-func (fs *Faults) holds(id, by int) {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-	for _, e := range fs.set {
-		if e.ID == id {
-			e.Holding += by
-		}
-	}
-}
-
 func matches(pattern, p string) bool {
 	ok, _ := path.Match(pattern, p) // the pattern was checked when added
 	return ok
 }
 
-// draw is the fault id's draw for its nth match, in [0, 1): keyed by the seed, so it is the same in every run.
-func (fs *Faults) draw(id int, n uint64) float64 {
-	return draw.Unit(fs.seed, "fault-draw", strconv.Itoa(id), strconv.FormatUint(n, 10))
-}
-
 // stale is tag with its opaque part replaced by one of the same length and character classes, derived from the seed,
 // so a tag is always made stale the same way and never left as it was. What is no entity tag becomes a quoted one.
 func (fs *Faults) stale(tag string) string {
-	h := hmac.New(sha256.New, fs.seed)
+	h := hmac.New(sha256.New, fs.Seed())
 	h.Write([]byte("stale-etag\x00" + tag))
 	key := h.Sum(nil)
 	weak, opaque := "", tag
@@ -316,13 +189,9 @@ func classOf(c byte, opaque string) string {
 	return ""
 }
 
-// Valid says whether f is a fault a table takes.
-func Valid(f Fault) bool { return f.valid() }
-
-// valid says whether f is one the listener can apply: each field in range, and only its own kind's set.
-func (f Fault) valid() bool {
-	if !(f.Probability > 0 && f.Probability <= 1) || f.Count < 0 || f.After < 0 || f.For < 0 ||
-		!validMethod(f.Method) || !validPattern(f.Path) {
+// Valid says whether f is one the listener can apply: each field in range, and only its own kind's set.
+func (f Fault) Valid() bool {
+	if !f.Rule().Valid() || !validMethod(f.Method) || !validPattern(f.Path) {
 		return false
 	}
 	if f.Kind != Latency && f.Delay != 0 || f.Kind != Status && (f.Code != 0 || f.RetryAfter != "" || f.Body != "") ||
@@ -331,7 +200,7 @@ func (f Fault) valid() bool {
 	}
 	switch f.Kind {
 	case Latency:
-		return f.Delay > 0 && f.Delay <= maxDelay
+		return f.Delay > 0 && f.Delay <= fault.MaxDelay
 	case Status:
 		if bodiless(f.Code) && f.Body != EmptyBody {
 			return false
@@ -461,8 +330,8 @@ func (fl *faulting) hold(conn *tls.Conn, id int) error {
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
 		return err
 	}
-	fl.fs.holds(id, 1)
-	defer fl.fs.holds(id, -1)
+	fl.fs.Holds(id, 1)
+	defer fl.fs.Holds(id, -1)
 	connHeld(conn.LocalAddr())
 	_, _ = io.Copy(io.Discard, conn)
 	return errFaulted
@@ -473,7 +342,7 @@ func (fl *faulting) hold(conn *tls.Conn, id int) error {
 // reading once it returns.
 func (fl *faulting) delayed(ctx context.Context, conn *tls.Conn, br *bufio.Reader, d time.Duration) bool {
 	ctx, stop := watch(ctx, conn, br)
-	t := fl.fs.clk.NewTimer(d)
+	t := fl.fs.Clock().NewTimer(d)
 	defer t.Stop()
 	waited := false
 	select {

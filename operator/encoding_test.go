@@ -13,6 +13,7 @@ import (
 
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
 )
 
@@ -20,12 +21,12 @@ var update = flag.Bool("update", false, "rewrite the testdata golden files")
 
 // faultRows are listed faults whose fields hold the zero values, empty values and nil slices an encoder may treat
 // differently.
-type faultRows struct{ rows []https.Listed }
+type faultRows struct{ rows []fault.Listed }
 
-func (f faultRows) Add(x https.Fault) (https.Listed, error) {
-	return https.Listed{ID: 0, Fault: x, Added: noon}, nil
+func (f faultRows) Add(x fault.Fault) (fault.Listed, error) {
+	return fault.Listed{ID: 0, Fault: x, Added: noon}, nil
 }
-func (f faultRows) List() []https.Listed { return f.rows }
+func (f faultRows) List() []fault.Listed { return f.rows }
 func (f faultRows) Clear(int) error      { return nil }
 func (f faultRows) ClearAll()            {}
 
@@ -58,7 +59,7 @@ func responses() (reqs []struct{ method, path, body string }, b operator.Backend
 			}
 		},
 		Clock: &steered{now: at, scale: 1.5},
-		Faults: faultRows{rows: []https.Listed{
+		Faults: faultRows{rows: []fault.Listed{
 			{ID: 1, Added: at, Fault: https.Fault{Kind: https.Status, Probability: 1, Code: 503, Body: https.GivenBody,
 				Given: []byte{}}},
 			{ID: 2, Added: at, Applied: 2, Holding: 1, Fault: https.Fault{Kind: https.Truncate, Probability: 0.5}},

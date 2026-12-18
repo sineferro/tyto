@@ -22,6 +22,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/view/fault"
 )
 
 // step is one thing a fault did through the controller, or the controller's own answer.
@@ -136,7 +137,7 @@ func rigged(t *testing.T, seed string, lim limits) *rig {
 	return &rig{addr: ln.Addr().String(), clk: clk, fs: fs, c: c, stop: stop}
 }
 
-func (r *rig) add(t *testing.T, f Fault) Listed {
+func (r *rig) add(t *testing.T, f Fault) fault.Listed {
 	t.Helper()
 	l, err := r.fs.Add(f)
 	if err != nil {
@@ -812,7 +813,7 @@ func faultAdd(t *testing.T) {
 		"a control byte in the path": {Kind: Reset, Probability: 1, Path: "/a\x00b"},
 		"a path over the bound":      {Kind: Reset, Probability: 1, Path: "/" + strings.Repeat("a", maxPattern)},
 		"latency with no delay":      {Kind: Latency, Probability: 1},
-		"latency over the bound":     {Kind: Latency, Probability: 1, Delay: maxDelay + 1},
+		"latency over the bound":     {Kind: Latency, Probability: 1, Delay: fault.MaxDelay + 1},
 		"a delay on another kind":    {Kind: Reset, Probability: 1, Delay: time.Second},
 		"a status under 200":         {Kind: Status, Probability: 1, Code: 101, Body: ErrorBody},
 		"a status over 599":          {Kind: Status, Probability: 1, Code: 600, Body: ErrorBody},
@@ -847,13 +848,13 @@ func faultAdd(t *testing.T) {
 		}
 		t.Run("the table holds at most its bound", func(t *testing.T) {
 			fs := tableOn(t, "s")
-			for i := range maxFaults {
+			for i := range fault.MaxFaults {
 				if _, err := fs.Add(valid["reset"]); err != nil {
 					t.Fatalf("fault %d refused: %v", i+1, err)
 				}
 			}
-			if _, err := fs.Add(valid["reset"]); err == nil || len(fs.List()) != maxFaults {
-				t.Errorf("one past the bound: %v with %d listed, want refused at %d", err, len(fs.List()), maxFaults)
+			if _, err := fs.Add(valid["reset"]); err == nil || len(fs.List()) != fault.MaxFaults {
+				t.Errorf("one past the bound: %v with %d listed, want refused at %d", err, len(fs.List()), fault.MaxFaults)
 			}
 		})
 		t.Run("a listed fault is a copy, and is listed as added", func(t *testing.T) {
@@ -864,8 +865,8 @@ func faultAdd(t *testing.T) {
 				t.Fatal(err)
 			}
 			given.Given[0] = 'x'
-			l.Fault.Given[0] = 'y'
-			if got := fs.List(); len(got) != 1 || string(got[0].Fault.Given) != "{}" || got[0].ID != l.ID {
+			l.Fault.(Fault).Given[0] = 'y'
+			if got := fs.List(); len(got) != 1 || string(got[0].Fault.(Fault).Given) != "{}" || got[0].ID != l.ID {
 				t.Errorf("listed %+v, want the fault as added, untouched by its caller", got)
 			}
 		})

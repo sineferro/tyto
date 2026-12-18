@@ -17,7 +17,7 @@ import (
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/view/https"
+	"github.com/sineferro/tyto/view/fault"
 )
 
 // ErrUnknownAct is a name that is no act of the API.
@@ -123,6 +123,7 @@ func accepting() Backend {
 		Pin:            func(pins.Pin) error { return nil },
 		Unpin:          func(pins.Target) error { return nil },
 		Act:            func(machine.Act) machine.Result { return machine.Result{Outcome: machine.Applied} },
+		Console:        func(string) ([]byte, error) { return nil, nil },
 		Controller:     func(string, Call) error { return nil },
 		Log:            func(string, string, string) error { return nil },
 		ApplyFails:     func(string, string) error { return nil },
@@ -187,8 +188,8 @@ func (idle) SetScale(float64) error      { return nil }
 // listless is a fault table that holds nothing and takes every fault.
 type listless struct{}
 
-func (listless) Add(f https.Fault) (https.Listed, error) { return https.Listed{Fault: f}, nil }
-func (listless) List() []https.Listed                    { return nil }
+func (listless) Add(f fault.Fault) (fault.Listed, error) { return fault.Listed{Fault: f}, nil }
+func (listless) List() []fault.Listed                    { return nil }
 func (listless) Clear(int) error                         { return nil }
 func (listless) ClearAll()                               {}
 

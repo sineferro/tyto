@@ -33,7 +33,7 @@ func TestFrozen(t *testing.T) {
 			t.Fatalf("the controller sees %s, want the order it believes", v.Text)
 		}
 		samples := map[string]belief.Sample{"e": {Value: valid("5"), At: epoch}}
-		f := belief.Frozen(view, w.clk, samples)
+		f := belief.Frozen(view, w.clk, samples, nil)
 		w.clk.Advance(time.Hour)
 		if got := f.Now(); !got.Equal(w.clk.Now()) {
 			t.Errorf("a frozen view is dated %s, want the clock's %s", got, w.clk.Now())

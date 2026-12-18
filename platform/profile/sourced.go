@@ -21,9 +21,11 @@ type Sourced struct {
 }
 
 // Scope is which of a profile's values a node runs on: the errors, queries and sessions always, the writes and the
-// controller's own body forms where its bodies are rebound from a model, and the relays it serves.
+// controller's own body forms where its bodies are rebound from a model, the IPMI ones where the controller's set states
+// that it serves IPMI, and the relays it serves.
 type Scope struct {
 	Modelled bool
+	IPMI     bool
 	Relays   []string // the relayed controllers served
 }
 
@@ -32,6 +34,9 @@ type Scope struct {
 func (p Profile) Sourced(s Scope) []Sourced {
 	if !s.Modelled {
 		p.Writes, p.Bodies = Writes{}, Bodies{}
+	}
+	if !s.IPMI {
+		p.IPMI = IPMI{}
 	}
 	served := map[string]Relay{}
 	for _, id := range s.Relays {
@@ -49,7 +54,11 @@ func (p Profile) Sourced(s Scope) []Sourced {
 			p.Relays[id] = r
 		}
 	}
-	return sourcedRows(reflect.ValueOf(p), "")
+	rows := sourcedRows(reflect.ValueOf(p), "")
+	if s.IPMI && p.IPMI.barred() {
+		rows = append(rows, Sourced{Name: "IPMI roles", Value: "no role has access", From: Manual})
+	}
+	return rows
 }
 
 // A Value is recognised by this method, never by its type's name.
@@ -105,16 +114,27 @@ func parseTag(s string) (tag, error) {
 
 // renderers write each type a Value holds the way a row shows it.
 var renderers = map[reflect.Type]func(any) string{
-	reflect.TypeFor[Form]():          func(v any) string { return v.(Form).String() },
-	reflect.TypeFor[Envelope]():      func(v any) string { return v.(Envelope).String() },
-	reflect.TypeFor[Match]():         func(v any) string { return v.(Match).String() },
-	reflect.TypeFor[string]():        func(v any) string { return v.(string) },
-	reflect.TypeFor[time.Duration](): func(v any) string { return v.(time.Duration).String() },
-	reflect.TypeFor[int]():           func(v any) string { return strconv.Itoa(v.(int)) },
-	reflect.TypeFor[bool]():          func(v any) string { return strconv.FormatBool(v.(bool)) },
-	reflect.TypeFor[Number]():        func(v any) string { return numberNames[v.(Number)] },
-	reflect.TypeFor[Invalid]():       func(v any) string { return v.(Invalid).String() },
-	reflect.TypeFor[Rule]():          func(v any) string { return v.(Rule).Support.String() },
+	reflect.TypeFor[Form]():               func(v any) string { return v.(Form).String() },
+	reflect.TypeFor[Envelope]():           func(v any) string { return v.(Envelope).String() },
+	reflect.TypeFor[Match]():              func(v any) string { return v.(Match).String() },
+	reflect.TypeFor[string]():             func(v any) string { return v.(string) },
+	reflect.TypeFor[time.Duration]():      func(v any) string { return v.(time.Duration).String() },
+	reflect.TypeFor[int]():                func(v any) string { return strconv.Itoa(v.(int)) },
+	reflect.TypeFor[bool]():               func(v any) string { return strconv.FormatBool(v.(bool)) },
+	reflect.TypeFor[uint8]():              func(v any) string { return fmt.Sprintf("0x%02x", v) },
+	reflect.TypeFor[Level]():              func(v any) string { return v.(Level).String() },
+	reflect.TypeFor[IPMIUsers]():          func(v any) string { return v.(IPMIUsers).String() },
+	reflect.TypeFor[IPMIInvalidSensor]():  func(v any) string { return v.(IPMIInvalidSensor).String() },
+	reflect.TypeFor[IPMIDevice]():         func(v any) string { return v.(IPMIDevice).String() },
+	reflect.TypeFor[WarmReset]():          func(v any) string { return v.(WarmReset).String() },
+	reflect.TypeFor[IPMIAuthentication](): func(v any) string { return v.(IPMIAuthentication).String() },
+	reflect.TypeFor[[]CipherSuite]():      func(v any) string { return suitesText(v.([]CipherSuite)) },
+	reflect.TypeFor[[]CommandLevel]():     func(v any) string { return commandLevelsText(v.([]CommandLevel)) },
+	reflect.TypeFor[[]OEMCommand]():       func(v any) string { return oemText(v.([]OEMCommand)) },
+	reflect.TypeFor[[]BootOption]():       func(v any) string { return bootOptionsText(v.([]BootOption)) },
+	reflect.TypeFor[Number]():             func(v any) string { return numberNames[v.(Number)] },
+	reflect.TypeFor[Invalid]():            func(v any) string { return v.(Invalid).String() },
+	reflect.TypeFor[Rule]():               func(v any) string { return v.(Rule).Support.String() },
 	reflect.TypeFor[Refusal](): func(v any) string {
 		r := v.(Refusal)
 		return strconv.Itoa(r.Status) + " " + r.Message

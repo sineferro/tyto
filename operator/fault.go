@@ -5,23 +5,29 @@ package operator
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
+	"github.com/sineferro/tyto/view/ipmi"
 )
 
-// Fault is one protocol fault as the operator API reads and lists it.
+// Fault is one protocol fault as the operator API reads and lists it. Its kind says which surface it is of.
 type Fault struct {
 	ID          int        `json:"id,omitempty"`
 	Kind        string     `json:"kind"`
+	NetFn       *uint8     `json:"netFn,omitempty"`
+	Command     *uint8     `json:"command,omitempty"`
 	Method      string     `json:"method,omitempty"`
 	Path        string     `json:"path,omitempty"`
 	Probability float64    `json:"probability"`
 	Count       int        `json:"count,omitempty"`
 	Window      *Window    `json:"window,omitempty"`
 	Delay       string     `json:"delay,omitempty"`
+	Code        *uint8     `json:"code,omitempty"`
 	Status      int        `json:"status,omitempty"`
 	RetryAfter  string     `json:"retryAfter,omitempty"`
 	Body        string     `json:"body,omitempty"`
@@ -55,6 +61,9 @@ type faultBody struct {
 	Body        *string     `json:"body,omitempty"`
 	Given       *string     `json:"given,omitempty"`
 	Bytes       *int        `json:"bytes,omitempty"`
+	NetFn       *uint8      `json:"netFn,omitempty"`
+	Command     *uint8      `json:"command,omitempty"`
+	Code        *uint8      `json:"code,omitempty"`
 }
 
 type windowBody struct {
@@ -63,7 +72,7 @@ type windowBody struct {
 }
 
 // The shapes of a fault by kind, for the schema alone: a kind takes the members of its shape and no other. Each
-// repeats the members every kind takes, since Huma reads no unexported embedded struct.
+// repeats the members every kind of its surface takes, since Huma reads no unexported embedded struct.
 type (
 	faultLatency struct {
 		Kind        string      `json:"kind"`
@@ -103,17 +112,56 @@ type (
 		Count       *int        `json:"count,omitempty"`
 		Window      *windowBody `json:"window,omitempty"`
 	}
+	ipmiLatency struct {
+		Kind        string      `json:"kind"`
+		Delay       string      `json:"delay" minLength:"1"`
+		NetFn       *uint8      `json:"netFn,omitempty" maximum:"62" multipleOf:"2"`
+		Command     *uint8      `json:"command,omitempty" maximum:"255" dependentRequired:"netFn"`
+		Probability *float64    `json:"probability,omitempty"`
+		Count       *int        `json:"count,omitempty"`
+		Window      *windowBody `json:"window,omitempty"`
+	}
+	ipmiCode struct {
+		Kind        string      `json:"kind"`
+		Code        uint8       `json:"code" maximum:"255"`
+		NetFn       *uint8      `json:"netFn,omitempty" maximum:"62" multipleOf:"2"`
+		Command     *uint8      `json:"command,omitempty" maximum:"255" dependentRequired:"netFn"`
+		Probability *float64    `json:"probability,omitempty"`
+		Count       *int        `json:"count,omitempty"`
+		Window      *windowBody `json:"window,omitempty"`
+	}
+	ipmiBytes struct {
+		Kind        string      `json:"kind"`
+		Bytes       *int        `json:"bytes,omitempty" minimum:"0" maximum:"247"`
+		NetFn       *uint8      `json:"netFn,omitempty" maximum:"62" multipleOf:"2"`
+		Command     *uint8      `json:"command,omitempty" maximum:"255" dependentRequired:"netFn"`
+		Probability *float64    `json:"probability,omitempty"`
+		Count       *int        `json:"count,omitempty"`
+		Window      *windowBody `json:"window,omitempty"`
+	}
+	ipmiPlain struct {
+		Kind        string      `json:"kind"`
+		NetFn       *uint8      `json:"netFn,omitempty" maximum:"62" multipleOf:"2"`
+		Command     *uint8      `json:"command,omitempty" maximum:"255" dependentRequired:"netFn"`
+		Probability *float64    `json:"probability,omitempty"`
+		Count       *int        `json:"count,omitempty"`
+		Window      *windowBody `json:"window,omitempty"`
+	}
 )
 
 // faultShapes say which kinds take which shape.
 var faultShapes = []struct {
 	of    reflect.Type
-	kinds []https.Kind
+	kinds []any
 }{
-	{reflect.TypeFor[faultLatency](), []https.Kind{https.Latency}},
-	{reflect.TypeFor[faultStatus](), []https.Kind{https.Status}},
-	{reflect.TypeFor[faultBytes](), []https.Kind{https.Truncate, https.Hang}},
-	{reflect.TypeFor[faultPlain](), []https.Kind{https.Reset, https.TLS, https.Expire, https.StaleETag}},
+	{reflect.TypeFor[faultLatency](), words2any([]https.Kind{https.Latency})},
+	{reflect.TypeFor[faultStatus](), words2any([]https.Kind{https.Status})},
+	{reflect.TypeFor[faultBytes](), words2any([]https.Kind{https.Truncate, https.Hang})},
+	{reflect.TypeFor[faultPlain](), words2any([]https.Kind{https.Reset, https.TLS, https.Expire, https.StaleETag})},
+	{reflect.TypeFor[ipmiLatency](), words2any([]ipmi.FaultKind{ipmi.FaultLatency})},
+	{reflect.TypeFor[ipmiCode](), words2any([]ipmi.FaultKind{ipmi.FaultCode})},
+	{reflect.TypeFor[ipmiBytes](), words2any([]ipmi.FaultKind{ipmi.FaultTruncate})},
+	{reflect.TypeFor[ipmiPlain](), words2any([]ipmi.FaultKind{ipmi.FaultDrop, ipmi.FaultExpire})},
 }
 
 // Schema is a one-of by kind, each kind with the members it takes.
@@ -123,7 +171,7 @@ func (faultBody) Schema(r huma.Registry) *huma.Schema {
 		ref := r.Schema(sh.of, true, "")
 		out.OneOf = append(out.OneOf, ref)
 		for _, k := range sh.kinds {
-			out.Discriminator.Mapping[string(k)] = ref.Ref
+			out.Discriminator.Mapping[k.(string)] = ref.Ref
 		}
 	}
 	return out
@@ -142,12 +190,24 @@ func (s faultBytes) TransformSchema(r huma.Registry, sc *huma.Schema) *huma.Sche
 func (s faultPlain) TransformSchema(r huma.Registry, sc *huma.Schema) *huma.Schema {
 	return kindEnum(sc, s)
 }
+func (s ipmiLatency) TransformSchema(r huma.Registry, sc *huma.Schema) *huma.Schema {
+	return kindEnum(sc, s)
+}
+func (s ipmiCode) TransformSchema(r huma.Registry, sc *huma.Schema) *huma.Schema {
+	return kindEnum(sc, s)
+}
+func (s ipmiBytes) TransformSchema(r huma.Registry, sc *huma.Schema) *huma.Schema {
+	return kindEnum(sc, s)
+}
+func (s ipmiPlain) TransformSchema(r huma.Registry, sc *huma.Schema) *huma.Schema {
+	return kindEnum(sc, s)
+}
 
 // kindEnum sets the kinds of the shape v is as its kind member's words.
 func kindEnum(sc *huma.Schema, v any) *huma.Schema {
 	for _, sh := range faultShapes {
 		if sh.of == reflect.TypeOf(v) {
-			sc.Properties["kind"].Enum = words2any(sh.kinds)
+			sc.Properties["kind"].Enum = sh.kinds
 		}
 	}
 	return sc
@@ -173,25 +233,18 @@ func duration(s string) (time.Duration, error) {
 	return d, nil
 }
 
-// fault is the fault b asks for: its members read, each in range, and only its own kind's set.
-func (b faultBody) fault() (https.Fault, error) {
-	f := https.Fault{Kind: https.Kind(b.Kind), Method: b.Method, Path: b.Path, Probability: 1}
+// rule is when the fault b asks for applies, and its delay.
+func (b faultBody) rule() (r fault.Rule, delay time.Duration, err error) {
+	r.Probability = 1
 	if b.Probability != nil {
-		f.Probability = *b.Probability
+		r.Probability = *b.Probability
 	}
 	if b.Count != nil {
-		f.Count = *b.Count
+		r.Count = *b.Count
 	}
-	if b.Status != nil {
-		f.Code = *b.Status
-	}
-	if b.RetryAfter != nil {
-		f.RetryAfter = *b.RetryAfter
-	}
-	var err error
 	if b.Delay != nil {
-		if f.Delay, err = duration(*b.Delay); err != nil || f.Delay == 0 {
-			return https.Fault{}, ErrBody
+		if delay, err = duration(*b.Delay); err != nil || delay == 0 {
+			return r, 0, ErrBody
 		}
 	}
 	if b.Window != nil {
@@ -203,11 +256,53 @@ func (b faultBody) fault() (https.Fault, error) {
 			span = *b.Window.For
 		}
 		errA, errF := error(nil), error(nil)
-		f.After, errA = duration(after)
-		f.For, errF = duration(span)
+		r.After, errA = duration(after)
+		r.For, errF = duration(span)
 		if errA != nil || errF != nil {
-			return https.Fault{}, ErrBody
+			return r, 0, ErrBody
 		}
+	}
+	return r, delay, nil
+}
+
+// fault is the fault b asks for: its members read, each in range, and only its own kind's set.
+func (b faultBody) fault() (fault.Fault, error) {
+	r, delay, err := b.rule()
+	if err != nil || b.Bytes != nil && *b.Bytes < 0 {
+		return nil, ErrBody
+	}
+	var f fault.Fault
+	if strings.HasPrefix(b.Kind, "ipmi-") {
+		f = b.ipmiFault(r, delay)
+	} else {
+		f = b.redfishFault(r, delay)
+	}
+	if !f.Valid() {
+		return nil, ErrBody
+	}
+	return f, nil
+}
+
+func (b faultBody) ipmiFault(r fault.Rule, delay time.Duration) ipmi.Fault {
+	f := ipmi.Fault{Kind: ipmi.FaultKind(b.Kind), NetFn: b.NetFn, Command: b.Command, Probability: r.Probability,
+		Count: r.Count, After: r.After, For: r.For, Delay: delay}
+	if b.Code != nil {
+		f.Code = *b.Code
+	}
+	if b.Bytes != nil {
+		f.Bytes = *b.Bytes
+	}
+	return f
+}
+
+func (b faultBody) redfishFault(r fault.Rule, delay time.Duration) https.Fault {
+	f := https.Fault{Kind: https.Kind(b.Kind), Method: b.Method, Path: b.Path, Probability: r.Probability, Count: r.Count,
+		After: r.After, For: r.For, Delay: delay}
+	if b.Status != nil {
+		f.Code = *b.Status
+	}
+	if b.RetryAfter != nil {
+		f.RetryAfter = *b.RetryAfter
 	}
 	if f.Kind == https.Status {
 		f.Body = https.ErrorBody
@@ -219,17 +314,12 @@ func (b faultBody) fault() (https.Fault, error) {
 		f.Given = []byte(*b.Given)
 	}
 	switch {
-	case b.Bytes != nil && *b.Bytes < 0:
-		return https.Fault{}, ErrBody
 	case b.Bytes != nil:
 		f.Bytes = *b.Bytes
 	case f.Kind == https.Hang:
 		f.Bytes = -1
 	}
-	if !https.Valid(f) {
-		return https.Fault{}, ErrBody
-	}
-	return f, nil
+	return f
 }
 
 // clearBody is which faults to clear: one by its id, or all.
@@ -254,35 +344,54 @@ func (clearBody) Schema(r huma.Registry) *huma.Schema {
 }
 
 // listed is each fault as the API lists it.
-func listed(ls []https.Listed) []Fault {
+func listed(ls []fault.Listed) []Fault {
 	out := make([]Fault, 0, len(ls))
 	for _, l := range ls {
-		f := l.Fault
-		added := l.Added
-		o := Fault{ID: l.ID, Kind: string(f.Kind), Method: f.Method, Path: f.Path, Probability: f.Probability,
-			Count: f.Count, Status: f.Code, RetryAfter: f.RetryAfter, Body: string(f.Body), Added: &added,
-			Applied: l.Applied, Holding: l.Holding}
-		if f.After != 0 || f.For != 0 {
-			o.Window = &Window{}
-			if f.After != 0 {
-				o.Window.After = f.After.String()
-			}
-			if f.For != 0 {
-				o.Window.For = f.For.String()
-			}
+		var o Fault
+		switch f := l.Fault.(type) {
+		case https.Fault:
+			o = redfishListed(f)
+		case ipmi.Fault:
+			o = ipmiListed(f)
 		}
-		if f.Delay != 0 {
-			o.Delay = f.Delay.String()
-		}
-		if f.Body == https.GivenBody {
-			g := string(f.Given)
-			o.Given = &g
-		}
-		if f.Kind == https.Truncate || f.Kind == https.Hang && f.Bytes >= 0 {
-			b := f.Bytes
-			o.Bytes = &b
+		r := l.Fault.Rule()
+		o.ID, o.Probability, o.Count, o.Added, o.Applied, o.Holding = l.ID, r.Probability, r.Count, new(l.Added), l.Applied,
+			l.Holding
+		if r.After != 0 || r.For != 0 {
+			o.Window = &Window{After: span(r.After), For: span(r.For)}
 		}
 		out = append(out, o)
 	}
 	return out
+}
+
+// span is d as the API lists it, which leaves out none.
+func span(d time.Duration) string {
+	if d == 0 {
+		return ""
+	}
+	return d.String()
+}
+
+func ipmiListed(f ipmi.Fault) Fault {
+	o := Fault{Kind: string(f.Kind), NetFn: f.NetFn, Command: f.Command, Delay: span(f.Delay)}
+	if f.Kind == ipmi.FaultCode {
+		o.Code = &f.Code
+	}
+	if f.Kind == ipmi.FaultTruncate {
+		o.Bytes = &f.Bytes
+	}
+	return o
+}
+
+func redfishListed(f https.Fault) Fault {
+	o := Fault{Kind: string(f.Kind), Method: f.Method, Path: f.Path, Delay: span(f.Delay), Status: f.Code,
+		RetryAfter: f.RetryAfter, Body: string(f.Body)}
+	if f.Body == https.GivenBody {
+		o.Given = new(string(f.Given))
+	}
+	if f.Kind == https.Truncate || f.Kind == https.Hang && f.Bytes >= 0 {
+		o.Bytes = &f.Bytes
+	}
+	return o
 }

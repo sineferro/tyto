@@ -44,6 +44,8 @@ func (r *answering) Queries() profile.Queries {
 	return profile.Queries{Expand: map[string]profile.Value[profile.Expansion]{"": {V: profile.Expansion{Levels: r.levels}}}}
 }
 
+func (*answering) Owner() *controller.Sim { return nil }
+
 // twoRelays is a controller that relays the paths under /a/ to one relay and those under /b/ to another, and answers
 // the rest from bodies.
 func twoRelays(t *testing.T, a, b *answering, bodies map[string]string, opts ...controller.Option) (*controller.Sim,

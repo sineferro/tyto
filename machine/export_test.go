@@ -66,6 +66,13 @@ func SetMedia(n int) func() {
 	return func() { maxMedia = m }
 }
 
+// SetConsole sets how many bytes a console keeps each way until the function it returns restores them.
+func SetConsole(output, typed int) func() {
+	o, t := maxOutput, maxTyped
+	maxOutput, maxTyped = output, typed
+	return func() { maxOutput, maxTyped = o, t }
+}
+
 // Order is the order the machine runs transitions of one computer due at one instant, by their events.
 func Order(events []string) []string {
 	p := make([]pending, len(events))

@@ -19,6 +19,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
 )
@@ -167,7 +168,7 @@ func (snd *sender) dropped() {
 
 // event is the Event that tells of a, appended to g, as id, with the subscription's context where it gives one.
 func (snd *sender) event(g *grown, a Appended, id int, with string) []byte {
-	m := g.Model.Entries[a.Entry]
+	m := g.modelOf(a)
 	type record struct {
 		EventType         string            `json:"EventType"`
 		EventID           string            `json:"EventId"`
@@ -337,7 +338,7 @@ func (s *Sim) subscriptions(r *Request, now time.Time) (Answer, bool) {
 		defer b.mu.Unlock()
 		b.sync()
 		i := slices.IndexFunc(snd.subs, func(sub *subscription) bool { return strconv.Itoa(sub.id) == id })
-		c := snd.capturedAt(r.Path)
+		c := capturedAt(snd.captured, r.Path)
 		switch {
 		case i >= 0:
 			snd.subs[i].idle()
@@ -347,13 +348,13 @@ func (s *Sim) subscriptions(r *Request, now time.Time) (Answer, bool) {
 			snd.captured = slices.Delete(snd.captured, c, c+1)
 		default:
 			nf := s.notFound(r.Path)
-			nf.Header = Dated(nf.Header, now)
+			nf.Header = s.dated(nf.Header, now)
 			return nf, true
 		}
 		return s.reply(f.Done.V, now, ""), true
 	case coll || member:
 		a := s.refused(r.Method, Resource{})
-		a.Header = Dated(a.Header, now)
+		a.Header = s.dated(a.Header, now)
 		return a, true
 	default:
 		return Answer{}, false
@@ -378,7 +379,7 @@ func (s *Sim) subscriptions(r *Request, now time.Time) (Answer, bool) {
 		snd.run(sub)
 	}
 	path := snd.svc.Subscriptions + "/" + strconv.Itoa(sub.id)
-	h := append(Dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: path})
+	h := append(s.dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: path})
 	return Answer{Status: http.StatusCreated, Header: h, Body: snd.destination(sub)}, true
 }
 
@@ -389,9 +390,9 @@ func (snd *sender) member(p string) (string, bool) {
 }
 
 // capturedAt is the index in captured of the subscription captured at p, -1 for none.
-func (snd *sender) capturedAt(p string) int {
+func capturedAt(captured [][]byte, p string) int {
 	p = strings.TrimSuffix(p, "/")
-	return slices.IndexFunc(snd.captured, func(it []byte) bool { return memberID(it) == p })
+	return slices.IndexFunc(captured, func(it []byte) bool { return memberID(it) == p })
 }
 
 // destination is sub as a client reads it.
@@ -409,55 +410,59 @@ func (snd *sender) destination(sub *subscription) []byte {
 	return b
 }
 
-// eventRead is the answer to a GET of the subscription collection, a subscription, or the stream; false for any other
-// path. The stream answers, past its bound, in the family's general error, 503.
-func (s *Sim) eventRead(r *Request, now time.Time) (Answer, bool) {
+// eventRead is the answer to a GET of the subscription collection, a subscription, or the stream, as of snap; false for
+// any other path. The stream answers, past its bound, in the family's general error, 503.
+func (s *Sim) eventRead(r *Request, snap machine.Instant) (Answer, bool) {
 	b := s.book
 	if b == nil || b.sent == nil || r.Method != http.MethodGet {
 		return Answer{}, false
 	}
-	snd := b.sent
-	head := Dated(typed(s.src.Head(), profile.Redfish), now)
+	snd, now := b.sent, snap.Now()
+	head := s.dated(typed(s.src.Head(), profile.Redfish), now)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sync()
+	subs, captured := snd.subs, snd.captured
+	if m := s.remembered(snap); m != nil {
+		subs, captured = m.subs, m.captured
+	}
 	p := strings.TrimSuffix(r.Path, "/")
 	if p == snd.svc.Subscriptions && snd.shell != nil {
-		if len(snd.subs) == 0 && len(snd.captured) == len(snd.listed) {
+		if len(subs) == 0 && len(captured) == len(snd.listed) {
 			return Answer{}, false // as captured
 		}
-		items := slices.Clone(snd.captured)
-		for _, sub := range snd.subs {
+		items := slices.Clone(captured)
+		for _, sub := range subs {
 			items = append(items, ref(snd.svc.Subscriptions+"/"+strconv.Itoa(sub.id)))
 		}
 		c, _ := s.src.Captured(snd.svc.Subscriptions)
 		res := s.tagged(p, Resource{Status: http.StatusOK, Header: c.Header, Body: c.Body}, c.Body,
-			withMembers(snd.shell, items))
-		return Answer{Status: http.StatusOK, Header: Dated(res.Header, now), Body: res.Body}, true
+			withMembers(snd.shell, items), snap)
+		return Answer{Status: http.StatusOK, Header: s.dated(res.Header, now), Body: res.Body}, true
 	}
 	if id, ok := snd.member(r.Path); ok {
-		for _, sub := range snd.subs {
+		for _, sub := range subs {
 			if strconv.Itoa(sub.id) == id {
 				return Answer{Status: http.StatusOK, Header: head, Body: snd.destination(sub)}, true
 			}
 		}
-		if snd.capturedAt(p) >= 0 {
+		if capturedAt(captured, p) >= 0 {
 			return Answer{}, false // as captured
 		}
 		nf := s.notFound(r.Path)
-		nf.Header = Dated(nf.Header, now)
+		nf.Header = s.dated(nf.Header, now)
 		return nf, true
 	}
 	if snd.svc.Stream == "" || p != snd.svc.Stream {
 		return Answer{}, false
 	}
 	if len(snd.streams) >= snd.svc.Streams {
-		return Answer{Status: http.StatusServiceUnavailable, Header: Dated(s.errorHead(), now),
+		return Answer{Status: http.StatusServiceUnavailable, Header: s.dated(s.errorHead(), now),
 			Body: errorBody(s.errs, "GeneralError")}, true
 	}
 	st := &stream{feed: make(chan []byte, maxQueued)}
 	snd.streams = append(snd.streams, st)
-	h := Dated([]wire.Header{{Name: "Content-Type", Value: "text/event-stream"}, {Name: "Cache-Control", Value: "no-cache"}},
+	h := s.dated([]wire.Header{{Name: "Content-Type", Value: "text/event-stream"}, {Name: "Cache-Control", Value: "no-cache"}},
 		now)
 	return Answer{Status: http.StatusOK, Header: h, Feed: st.feed, Done: func() {
 		b.mu.Lock()

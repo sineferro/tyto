@@ -11,6 +11,7 @@ import (
 
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
+	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -181,9 +182,9 @@ func (n *Node) selfLevel() {
 
 // judge takes into account the active versions the machine holds, if they are not those it last took into account: the
 // node moves to the one bundle that states them, which the firmware steps do not judge, since the machine holds what it
-// holds. It stays, and says no capture was taken in the combination, where none or several do, or the move fails. A
-// move a crash failed is taken again once the controllers restart; any other is taken again only once the versions
-// change. A node shut down moves no more. It requires levelmu held.
+// holds. It stays, and says why, where none or several do, or the move fails. A move a crash failed is taken again once
+// the controllers restart; any other is taken again only once the versions change. A node shut down moves no more. It
+// requires levelmu held.
 func (n *Node) judge() {
 	now, unseen := n.unseen()
 	if !unseen {
@@ -198,7 +199,7 @@ func (n *Node) judge() {
 	case !states(pl.Bundles), len(match) == 1 && match[0] == at:
 		n.took(now, nil)
 	case len(match) != 1:
-		n.took(now, now)
+		n.took(now, heldRow(now, unstated))
 	default:
 		to, err := n.cfg.Level(match[0])
 		if err == nil {
@@ -210,10 +211,10 @@ func (n *Node) judge() {
 		case errors.Is(err, errShutdown):
 		case errors.Is(err, errCrashed):
 			n.log("self-levelling failed: the controllers crashed; it is taken again once they restart")
-			n.uncovered(now)
+			n.stays(heldRow(now, unmoved))
 		default:
 			n.log("self-levelling failed")
-			n.took(now, now)
+			n.took(now, heldRow(now, unmoved))
 		}
 	}
 }
@@ -230,22 +231,23 @@ func (n *Node) placed() {
 		n.took(now, nil)
 		return
 	}
-	n.took(now, now)
+	n.took(now, heldRow(now, unstated))
 }
 
-// took makes now the active versions the node has taken into account, and held those of them no capture was taken in,
-// nil for none.
-func (n *Node) took(now, held map[fw.Slot]string) {
+// took makes now the active versions the node has taken into account, and row what says why it runs at a bundle that does not
+// state them, nil where it does.
+func (n *Node) took(now map[fw.Slot]string, row *operator.Unvalidated) {
 	n.mu.Lock()
-	n.seen, n.held = now, held
+	n.seen, n.held = now, row
 	n.mu.Unlock()
 	crashPoint(n.index, "self-levelled")
 }
 
-// uncovered says no capture was taken in held, which the node has not taken into account, so that it is judged again.
-func (n *Node) uncovered(held map[fw.Slot]string) {
+// stays has row say why the node runs at a bundle that does not state the versions the machine holds, without taking them into
+// account, so that they are judged again.
+func (n *Node) stays(row *operator.Unvalidated) {
 	n.mu.Lock()
-	n.held = held
+	n.held = row
 	n.mu.Unlock()
 	crashPoint(n.index, "self-levelled")
 }
@@ -271,12 +273,18 @@ func states(bundles map[string]platform.Bundle) bool {
 	return false
 }
 
-// heldKey names versions as the operator reads them: "<component>.<firmware> <version>", sorted.
-func heldKey(versions map[fw.Slot]string) string {
+// Why a node runs at a bundle that does not state the firmware its machine holds.
+const (
+	unstated = "no capture was taken in this combination"
+	unmoved  = "the move to the bundle that states this combination failed"
+)
+
+// heldRow says why for versions, each named as the operator reads it: "<component>.<firmware> <version>", sorted.
+func heldRow(versions map[fw.Slot]string, why string) *operator.Unvalidated {
 	var out []string
 	for s, v := range versions {
 		out = append(out, s.Component+"."+s.Firmware+" "+v)
 	}
 	slices.Sort(out)
-	return strings.Join(out, ", ")
+	return &operator.Unvalidated{Controller: "node", Key: strings.Join(out, ", "), Why: why}
 }

@@ -497,6 +497,8 @@ func (s *shutRelay) NotReady() []byte { return s.body }
 
 func (s *shutRelay) Queries() profile.Queries { return profile.Queries{} }
 
+func (*shutRelay) Owner() *controller.Sim { return nil }
+
 // pinnedAt stands in for the operator's pins: at path it serves body, the pins applied at the pointers given.
 type pinnedAt struct {
 	path, body string

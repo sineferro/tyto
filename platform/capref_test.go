@@ -69,20 +69,21 @@ func readGoDoc(path string) (goDoc, error) {
 // none is given, if any.
 func capabilityWords() map[string][]string {
 	return map[string][]string{
-		"Reset.Acts":               stringsOf(ResetActs),
-		"StagedSettings.LivePatch": livePatches,
-		"StagedSettings.Copy":      copies,
-		"StagedSettings.ApplyOn":   applyOns,
-		"StoredPointer.Kind":       storedKinds,
-		"VirtualMedia.Protocols":   slices.Sorted(maps.Keys(TransferProtocols)),
-		"DesyncEffect.Effect":      DesyncEffects,
-		"DesyncEffect.Outcome":     {DesyncDropped, DesyncDeferred},
-		"DesyncEffect.Until":       DesyncUntil,
-		"DesyncEffect.Reports":     {ReportsTruth, ReportsAsked},
-		"SurfaceTrigger.State":     SurfaceStates,
-		"Ladder.Scope":             LoadScopes,
-		"Ladder.Clears":            LoadClears,
-		"SymptomForm.Symptom":      Symptoms,
+		"Reset.Acts":                   stringsOf(ResetActs),
+		"BootOverride.TargetAfterOnce": onceTargets,
+		"StagedSettings.LivePatch":     livePatches,
+		"StagedSettings.Copy":          copies,
+		"StagedSettings.ApplyOn":       applyOns,
+		"StoredPointer.Kind":           storedKinds,
+		"VirtualMedia.Protocols":       slices.Sorted(maps.Keys(TransferProtocols)),
+		"DesyncEffect.Effect":          DesyncEffects,
+		"DesyncEffect.Outcome":         {DesyncDropped, DesyncDeferred},
+		"DesyncEffect.Until":           DesyncUntil,
+		"DesyncEffect.Reports":         {ReportsTruth, ReportsAsked},
+		"SurfaceTrigger.State":         SurfaceStates,
+		"Ladder.Scope":                 LoadScopes,
+		"Ladder.Clears":                LoadClears,
+		"SymptomForm.Symptom":          Symptoms,
 	}
 }
 
@@ -100,14 +101,17 @@ func capabilityNotes() map[string]string {
 			"state needs a second machine. A `pattern` gives `every` or `probability`, never both, and `offset` goes only " +
 			"with `every`, below it. A deferred effect lands as its event happens, in order with every other write, and a " +
 			"later write of the controller's to one of its keys supersedes it.",
-		"SurfaceLife": "A surface is up, stuck, crashed, restarting or stale. A stuck surface takes no connection and " +
-			"answers nothing, a crashed or restarting one refuses connections on Linux and elsewhere takes " +
-			"them and resets them, and a stale one answers from a copy of its controller's state taken as it " +
-			"went stale. A crashed surface restarts after `restart`, and a state with a `for` ends when it is " +
-			"over; with none it holds until the operator ends it or the controller resets. A trigger is tried " +
-			"only while the surface is up and counts afresh when its state ends. The first trigger that fires " +
-			"wins. A `connections` count must be below the connection cap of the controller's family. Only " +
-			"the exposing controller has a surface.",
+		"SurfaceLife": "A surface is up, stuck, crashed, restarting or stale. A stuck surface takes no connection and answers " +
+			"nothing, a crashed or restarting one refuses connections on Linux and elsewhere takes them and resets them " +
+			"(over IPMI it refuses on Linux where the kernel lets it, and else drops what comes), and a stale one answers " +
+			"from a copy of its controller's state taken as it went stale. A crashed surface restarts after `restart`, " +
+			"and a state with a `for` ends when it is over; with none it holds until the operator ends it or the " +
+			"controller resets. A crash ends every Redfish session, and so does a restart of a stuck surface, which is " +
+			"killed; a clean restart, `restarting` by itself, keeps them. A trigger is tried only while the " +
+			"surface is up and counts afresh when its state ends. The first trigger that fires wins. A `connections` " +
+			"count must be below the connection cap of the controller's family, and a `sessions` count below its session cap. " +
+			"Only the exposing controller has a surface. The set names `redfish`, `ipmi` or both: `ipmi` only where it " +
+			"serves IPMI over LAN. `connections` is of `redfish` alone and `sessions` of `ipmi` alone.",
 		"Ladder": "Thresholds are the platform's data; each step's `when` holds as a surface trigger's does, counting the " +
 			"connections of the process up now. A step holds what its time and load leave it, and steps down by itself on " +
 			"the node clock, with no request needed. The exposing controller's slow and refusing steps answer in its " +
@@ -148,7 +152,16 @@ func capabilityNotes() map[string]string {
 			"captured `Allow` of the resource excludes is refused. An `ac-cycle`, here or of a `reset` type, is done as " +
 			"the operator's AC cycle is, once the write is answered: the controllers lose their power and answer nothing " +
 			"until their boot ends. Only the BMC hands an AC cycle on: on a relayed controller's set it is refused.",
-		"BootOverride": "Where a list is not given it takes the values the DMTF schema defines for the property.",
+		"BootOverride": "Where a list is not given it takes the values the DMTF schema defines for the property.\n\n" +
+			"Where the set serves IPMI the override is its [boot flags](../guides/ipmi.md#the-boot-flags) too, unless the\n" +
+			"set's `ipmi` [splits them](roost.md#ipmi-1). " +
+			"A boot takes a `Once` override as it completes. `BootSourceOverrideEnabled` is then `Disabled`, " +
+			"`BootSourceOverrideTarget` `None` and `BootNext` null; the mode stays. Where `targetAfterOnce` is `keep`, or the " +
+			"capture lists allowable targets and `None` is not one of them, the target stays the one the boot took, so " +
+			"that a client's write of what it reads is one the system lists; a write of `Once` alone then arms that target " +
+			"again. A factory default leaves the target of an override as such a boot does. " +
+			"A `Continuous` override stays as it is, and one that a client disabled keeps its target. " +
+			"The captured `BootNext` is null as soon as a client writes any of the override, unless that gives another.",
 		"StoredSettings": "It never keeps an annotation or the properties " + quote(unstored) + ", and no resource " +
 			"at or under " + quote(notSettings) + ". It names at least one resource or pointer.",
 	}

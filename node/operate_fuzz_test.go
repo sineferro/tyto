@@ -32,8 +32,39 @@ func FuzzReadSnapshot(f *testing.F) {
 				`"at":"2026-03-04T05:06:07Z"}]}]}`, 1) + `,"satellite":{"store":[],"reports":[],"lockdown":false,` +
 			`"accounts":[],"nextAccount":0}}}`,
 		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
+			`"nextAccount":2,"clockAhead":-5000000000,"logs":[{"name":"sel","captured":0,"next":3,"entries":[{"id":2,`+
+				`"entry":"","at":"2026-03-04T05:06:07Z","record":"000002000000002000040130015aff80"}],`+
+				`"added":"2026-03-04T05:06:07Z","erased":"2026-03-04T05:06:06Z","overflow":true}]}`, 1) +
+			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
 			`"nextAccount":2,"served":"-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n"}`, 1) +
 			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"lockedUntil":`,
+			`"ipmi":{"user":2,"hadKey":true},"lockedUntil":`, 1) + `,"satellite":{"store":[],"reports":[],"lockdown":false,` +
+			`"accounts":[],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
+			`"nextAccount":2,"ipmiUsers":{"users":`+strings.Replace(oneAccount, `"lockedUntil":`,
+				`"ipmi":{"user":2,"hadKey":true,"level":3},"lockedUntil":`, 1)+`,"next":2}}`, 1) +
+			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
+			`"nextAccount":2,"ipmiSuites":{"ids":"0311","levels":"2300000000000000"},`+
+				`"ipmiBoot":{"count":{"off":false,"resets":""},"clearCMOS":true}}`, 1) +
+			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
+			`"nextAccount":2,"ipmiBoot":{"aside":{"of":"ipmi","enabled":"once","target":"Pxe","mode":"UEFI","next":""},`+
+				`"count":{"until":"2026-03-04T05:06:07Z","off":true,"resets":"3"}}}`, 1) +
+			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
+			`"nextAccount":2,"ipmiSensors":[{"lun":0,"number":48,"status":8}]}`, 1) +
+			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(strings.Replace(durable, `"nextAccount":2}`,
+			`"nextAccount":2,"ipmiSOL":{"enabled":true,"level":2,"accumulate":20,"threshold":1,"retries":7,"retryInterval":10}}`,
+			1), `"lockedUntil":`, `"ipmi":{"user":2,"hadKey":true,"noSOL":true},"lockedUntil":`, 1) +
+			`,"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
+		`{"format":1,"machine":{},"controllers":{"bmc":{"store":[],"reports":[{"id":"e","text":"1","validity":"",` +
+			`"at":"2026-03-04T05:06:07Z","shown":"2026-03-04T06:06:07Z"}],"lockdown":false,"accounts":[],"nextAccount":0,` +
+			`"dated":[{"key":"host.boot-progress-since","at":"2026-03-04T05:06:07.25Z","shown":"2026-03-04T06:06:07Z"}]},` +
+			`"satellite":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":0}}}`,
 		`{"format":2,"machine":{},"controllers":{"bmc":{},"satellite":{}}}`,
 		`{"machine":{},"controllers":{"bmc":{},"satellite":{}}}`,
 		`{"format":1,"machine":{},"controllers":{"bmc":{},"satellite":{}},"pins":[]}`,

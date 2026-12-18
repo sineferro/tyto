@@ -5,10 +5,14 @@ package serve
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/exit"
@@ -80,12 +84,36 @@ func TestDescribe(t *testing.T) {
 			"m.yaml is refused: " + model + ": " + generate.ErrManyPlaces.Error()},
 		"the step of the model where its cause is no sentinel": {admission.Refuse(admission.KindModel,
 			&node.Unmodelled{Step: "the step", Err: errors.New(canary)}), "m.yaml is refused: " + model + ": the step"},
+		"the firmware that IPMI tells of": {admission.Refuse(admission.KindModel,
+			&node.Unmodelled{Step: "the step", Err: &node.FirmwareError{Among: []string{"a.b", "a.c"}}}),
+			"m.yaml is refused: " + model + ": /ipmi/firmware: left out, where it could be any of a.b, a.c"},
+		"what a sensor of IPMI reads": {admission.Refuse(admission.KindModel,
+			&node.Unmodelled{Step: "the step", Err: &node.ReadingError{Set: "bmc/L2", Record: 3, Key: "source",
+				Err: errors.New("the reason")}}),
+			"m.yaml is refused: " + model + ": controllers/bmc/L2.yaml: /ipmi/sdr/3/reading/source: the reason"},
+		"what a FRU device of IPMI has": {admission.Refuse(admission.KindModel, &node.Unmodelled{Step: "the step",
+			Err: &node.DeviceError{Set: "bmc/L2", Device: 2, Key: "board/serialNumber", Err: errors.New("the reason")}}),
+			"m.yaml is refused: " + model + ": controllers/bmc/L2.yaml: /ipmi/fru/2/board/serialNumber: the reason"},
+		"a parameter of the LAN": {admission.Refuse(admission.KindModel, &node.Unmodelled{Step: "the step",
+			Err: &node.ParameterError{Set: "bmc/L2", LANError: &controller.LANError{Key: "mask", Err: controller.ErrLANPlace}}}),
+			"m.yaml is refused: " + model + ": controllers/bmc/L2.yaml: /ipmi/lan/mask: " + controller.ErrLANPlace.Error()},
+		"an OEM command of the family": {admission.Refuse(admission.KindModel, &node.Unmodelled{Step: "the step",
+			Err: &node.CommandError{Family: "fam", OEMError: &controller.OEMError{Row: 3, Key: "write/at",
+				Err: controller.ErrOEMSet}}}),
+			"m.yaml is refused: " + model + ": families/fam.yaml: /ipmi/oem/value/3/write/at: " + controller.ErrOEMSet.Error()},
 		"a sentinel, not the step of the model": {admission.Refuse(admission.KindModel,
 			&node.Unmodelled{Step: "the step", Err: machine.ErrStandby}),
 			"m.yaml is refused: " + model + ": " + machine.ErrStandby.Error()},
 	} {
 		if got := describe(c.ref, "m.yaml"); got != c.want || strings.Contains(got, canary) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+	for _, place := range []error{controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace,
+		controller.ErrIdentifyValue, controller.ErrBootStore} {
+		ref := admission.Refuse(admission.KindModel, &node.Unmodelled{Step: "the step", Err: place})
+		if got, want := describe(ref, "m.yaml"), "m.yaml is refused: "+model+": "+place.Error(); got != want {
+			t.Errorf("a place of IPMI's: %q, want %q", got, want)
 		}
 	}
 	if got := describe(admission.Refuse(admission.KindBundle, nil), ""); got != "the tree has several bundles: name one" {
@@ -267,4 +295,57 @@ func TestCheckRoostActs(t *testing.T) {
 			t.Errorf("CheckRoost = %v, want a scenario no machine runs checked: %q", err, want)
 		}
 	})
+}
+
+// A set that states none for the target after a one-time boot, where the capture lists no none, is remarked on by the
+// check, and is taken; where the capture lists none, or the set keeps the target, nothing is said.
+func TestCheckRoostRemarks(t *testing.T) {
+	const (
+		set     = "platforms/kept-target/controllers/bmc/L1.yaml"
+		machine = "machines/kept-target.yaml"
+		listed  = "[None, Pxe, Hdd, BiosSetup, UefiBootNext]"
+		lacking = "[Pxe, Hdd, BiosSetup, UefiBootNext]"
+		tree    = "platforms/kept-target/"
+		remark  = " states targetAfterOnce none, which its capture's allowable targets lack, so the target stays"
+	)
+	stated := machines.Replace(set, "targetAfterOnce: keep", "targetAfterOnce: none")
+	for _, c := range []struct {
+		name    string
+		changes []machines.Change
+		want    []string
+	}{
+		{"none, where the capture lists no none", []machines.Change{stated, machines.Replace(machine, listed, lacking)},
+			[]string{set + remark}},
+		{"none, in the sets of two trees", append([]machines.Change{stated, machines.Replace(machine, listed, lacking)},
+			twin(t, "kept-two", "none", listed, lacking)...),
+			[]string{set + remark, strings.Replace(set, "kept-target", "kept-two", 1) + remark}},
+		{"none, where the capture lists none", []machines.Change{stated}, nil},
+		{"keep, where the capture lists no none", []machines.Change{machines.Replace(machine, listed, lacking)}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			report, err := CheckRoost(machines.Crafted(t, c.changes...))
+			if err != nil || !slices.Equal(report, c.want) {
+				t.Errorf("CheckRoost = %q, %v; want %q and no error", report, err, c.want)
+			}
+		})
+	}
+}
+
+// twin is the changes that add a copy of the kept-target machine and its tree, as name, its set stating targetAfterOnce
+// as given and its capture listing what is given in place of listed.
+func twin(t *testing.T, name, after, listed, lacking string) []machines.Change {
+	t.Helper()
+	var out []machines.Change
+	for _, f := range []string{"machines/kept-target.yaml", "platforms/kept-target/topology.yaml",
+		"platforms/kept-target/hardware.yaml", "platforms/kept-target/bundles/b1.yaml",
+		"platforms/kept-target/controllers/bmc/L1.yaml"} {
+		body, err := os.ReadFile(filepath.Join(machines.Own(t), f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.ReplaceAll(string(body), "kept-target", name)
+		text = strings.Replace(strings.Replace(text, "targetAfterOnce: keep", "targetAfterOnce: "+after, 1), listed, lacking, 1)
+		out = append(out, machines.Write(strings.ReplaceAll(f, "kept-target", name), text))
+	}
+	return out
 }

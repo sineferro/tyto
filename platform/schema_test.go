@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/sineferro/tyto/internal/dev/tagdump"
 	"github.com/sineferro/tyto/internal/redfish"
@@ -37,8 +38,12 @@ func schemaRoots() []tagdump.Root {
 
 func schemaLayout() tagdump.Layout {
 	return tagdump.Layout{
-		Roots:  schemaRoots(),
-		Custom: map[reflect.Type]string{reflect.TypeFor[profile.Form](): "empty page redfish"},
+		Roots: schemaRoots(),
+		Custom: map[reflect.Type]string{reflect.TypeFor[profile.Form](): "empty page redfish",
+			reflect.TypeFor[profile.Level](): "administrator callback none oem operator user",
+			reflect.TypeFor[LitValue]():      "a boolean, or a text of 1 to 64 bytes",
+			reflect.TypeFor[time.Time]():     "a date, or a date and a time",
+			reflect.TypeFor[LANValue]():      "a text or a whole number"},
 		Words: map[string][]string{
 			"every file apiVersion":          {yamlread.APIVersion},
 			"Topology controllers.*.exposed": exposedWords,
@@ -52,7 +57,11 @@ func schemaLayout() tagdump.Layout {
 			"ControllerSet capabilities.stored-settings unstored properties":   unstored,
 			"ControllerSet capabilities.reset.acts.* values":                   stringsOf(ResetActs),
 			"ControllerSet capabilities.stored-settings.pointers[].kind":       storedKinds,
+			"ControllerSet ipmi.boot.store":                                    bootStores,
+			"ControllerSet ipmi.boot.consumes":                                 bootConsumers,
+			"ControllerSet ipmi.control.* values":                              stringsOf(ResetActs),
 			"ControllerSet capabilities.staged-settings.livePatch":             livePatches,
+			"ControllerSet capabilities.boot-override.targetAfterOnce":         onceTargets,
 			"ControllerSet capabilities.staged-settings.copy":                  copies,
 			"ControllerSet capabilities.staged-settings.applyOn":               applyOns,
 			"ControllerSet capabilities.virtual-media.protocols[]":             slices.Collect(maps.Keys(TransferProtocols)),

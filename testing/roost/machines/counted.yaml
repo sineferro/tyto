@@ -1,6 +1,7 @@
 # One BMC with a card's and a chassis's counters and readings, each counter on its sensor, on a second resource and in
 # a periodic metric report but one; a card temperature on a sensor, a legacy thermal member and a listed reading, and a reset
-# that restarts the host, which resets the card. Every value is synthetic.
+# that restarts the host, which resets the card. The chassis and the card show their serial and part numbers. Every value is
+# synthetic.
 apiVersion: tyto/v1
 kind: Machine
 family: counted
@@ -50,6 +51,7 @@ resources:
     version: v1_29_0
     body:
       Name: System
+      Links: {ManagedBy: [{"@odata.id": /redfish/v1/Managers/1}]}
       PowerState: "On"
       Actions:
         "#ComputerSystem.Reset":
@@ -61,10 +63,64 @@ resources:
     collection: {type: ManagerCollection, name: Managers, members: [/redfish/v1/Managers/1]}
   - path: /redfish/v1/Managers/1
     style: bmc
-    allow: GET
+    allow: GET, PATCH
     build: Manager
     version: v1_25_0
-    body: {Name: Manager, ManagerType: BMC, FirmwareVersion: "1.0"}
+    body: {Name: Manager, ManagerType: BMC, FirmwareVersion: v1-00, DateTime: "2026-01-01T02:00:00+02:00",
+      ServiceIdentification: rack 7 unit 3,
+      EthernetInterfaces: {"@odata.id": /redfish/v1/Managers/1/EthernetInterfaces},
+      LogServices: {"@odata.id": /redfish/v1/Managers/1/LogServices}}
+  - path: /redfish/v1/Managers/1/EthernetInterfaces
+    style: bmc
+    allow: GET
+    collection: {type: EthernetInterfaceCollection, name: Interfaces, members: [/redfish/v1/Managers/1/EthernetInterfaces/1]}
+  - path: /redfish/v1/Managers/1/EthernetInterfaces/1
+    style: bmc
+    allow: GET
+    build: EthernetInterface
+    version: v1_12_4
+    body:
+      Name: Interface
+      MACAddress: "02:00:5E:00:00:08"
+      VLAN: {VLANEnable: false, VLANId: 8}
+      IPv4Addresses:
+        - {Address: 192.0.2.8, SubnetMask: 255.255.255.0, AddressOrigin: DHCP, Gateway: 192.0.2.1}
+  - path: /redfish/v1/Managers/1/LogServices
+    style: bmc
+    allow: GET
+    collection: {type: LogServiceCollection, name: Log Services, members: [/redfish/v1/Managers/1/LogServices/Events]}
+  - path: /redfish/v1/Managers/1/LogServices/Events
+    style: bmc
+    allow: GET
+    build: LogService
+    version: v1_9_0
+    body:
+      Name: Event Log
+      LogEntryType: SEL
+      Entries: {"@odata.id": /redfish/v1/Managers/1/LogServices/Events/Entries}
+      Actions:
+        "#LogService.ClearLog": {target: /redfish/v1/Managers/1/LogServices/Events/Actions/LogService.ClearLog}
+  - path: /redfish/v1/Managers/1/LogServices/Events/Entries
+    style: bmc
+    allow: GET
+    collection:
+      type: LogEntryCollection
+      name: Entries
+      members: [/redfish/v1/Managers/1/LogServices/Events/Entries/3, /redfish/v1/Managers/1/LogServices/Events/Entries/4]
+  - path: /redfish/v1/Managers/1/LogServices/Events/Entries/3
+    style: bmc
+    allow: GET
+    build: LogEntry
+    version: v1_15_0
+    body: {Name: Log Entry 3, EntryType: SEL, Severity: Warning, Message: Captured temperature event,
+      Created: "2025-12-31T23:00:00Z", GeneratorId: "0x0020", SensorType: Temperature, SensorNumber: 48,
+      EntryCode: Upper Non-critical - going high, MessageId: "0x01575a5a"}
+  - path: /redfish/v1/Managers/1/LogServices/Events/Entries/4
+    style: bmc
+    allow: GET
+    build: LogEntry
+    version: v1_15_0
+    body: {Name: Log Entry 4, EntryType: Event, Severity: OK, Message: Captured note, Created: "2025-12-31T23:30:00Z"}
   - path: /redfish/v1/Chassis
     style: bmc
     allow: GET
@@ -76,10 +132,24 @@ resources:
     version: v1_29_0
     body:
       Name: Chassis
+      SerialNumber: SYN-CHS-0001
+      PartNumber: CHS-100
+      AssetTag: rack 7
       Sensors: {"@odata.id": /redfish/v1/Chassis/1/Sensors}
+      PCIeDevices: {"@odata.id": /redfish/v1/Chassis/1/PCIeDevices}
       Thermal: {"@odata.id": /redfish/v1/Chassis/1/Thermal}
       ThermalSubsystem: {"@odata.id": /redfish/v1/Chassis/1/ThermalSubsystem}
       Oem: {Synthetic: {Counters: {"@odata.id": /redfish/v1/Chassis/1/Oem/Synthetic/Counters}}}
+  - path: /redfish/v1/Chassis/1/PCIeDevices
+    style: bmc
+    allow: GET
+    collection: {type: PCIeDeviceCollection, name: PCIe Devices, members: [/redfish/v1/Chassis/1/PCIeDevices/Card1]}
+  - path: /redfish/v1/Chassis/1/PCIeDevices/Card1
+    style: bmc
+    allow: GET
+    build: PCIeDevice
+    version: v1_14_0
+    body: {Name: Card 1, SerialNumber: SYN-CRD-0001, PartNumber: CRD-300, Status: {State: Enabled, Health: OK}}
   - path: /redfish/v1/Chassis/1/Sensors
     style: bmc
     allow: GET
