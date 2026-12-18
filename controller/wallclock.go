@@ -182,8 +182,8 @@ func (s *Sim) owner(path string) *Sim {
 }
 
 // shownText is v, the text at key as of snap, as the resource at path shows it: a date by the reference as the clock of the
-// controller that the resource is of had it, to the second.
-func (s *Sim) shownText(path string, key machine.Key, v string, snap machine.Instant) string {
+// controller that the resource is of had it, in the form of the captured date lit, in UTC to the second where lit is none.
+func (s *Sim) shownText(path string, key machine.Key, lit []byte, v string, snap machine.Instant) string {
 	if key.Class() != machine.RegionKey || key.Name() != machine.BootProgressSince {
 		return v
 	}
@@ -196,7 +196,11 @@ func (s *Sim) shownText(path string, key machine.Key, v string, snap machine.Ins
 	if m := o.remembered(snap); m != nil {
 		told = m.clock
 	}
-	return told.dating(key, at).UTC().Format(time.RFC3339)
+	shown := told.dating(key, at)
+	if q, ok := stamped(lit, shown); ok {
+		return string(q[1 : len(q)-1])
+	}
+	return shown.UTC().Format(time.RFC3339)
 }
 
 // shownClock is the place that shows the controller's clock, none for none, and what the capture holds there.
