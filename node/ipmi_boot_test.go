@@ -757,8 +757,8 @@ func TestIPMIBootAside(t *testing.T) {
 	l.wantFlags("IPMI's", l.operates(), spent, toNone)
 }
 
-// A boot that takes a one-time override leaves the target None and no next boot, over either surface and whichever set it, and
-// whatever the capture shows. Any other override keeps its target.
+// A boot that takes a one-time override leaves the target None and no next boot, over either surface and whichever set it,
+// unless the capture lists no None, which the system then never shows: the target stays. Any other override keeps its target.
 func TestIPMIBootTaken(t *testing.T) {
 	t.Parallel()
 	const listed = "[None, Pxe, Hdd, BiosSetup, UefiBootNext]"
@@ -793,29 +793,42 @@ func TestIPMIBootTaken(t *testing.T) {
 			t.Fatalf("PATCH = %d %s", got.Status, got.Body)
 		}
 	}
-	for name, allowed := range map[string]string{"a capture of a target and a next boot": listed,
-		"one that does not list None": "[Pxe, Hdd, UefiBootNext]"} {
+	for name, c := range map[string]struct {
+		allowed string
+		kept    bool
+	}{"a capture of a target and a next boot": {listed, false},
+		"one that does not list None, which never shows it": {"[Pxe, Hdd, UefiBootNext]", true}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r, l, wants := start(t, shown("Hdd", "Boot000A", allowed))
+			r, l, wants := start(t, shown("Hdd", "Boot000A", c.allowed))
+			// afterwards is what a spent override shows of the target it had, and the device its flags keep.
+			afterwards := func(target string, device byte) (string, byte) {
+				if c.kept {
+					return target, device
+				}
+				return "None", toNone
+			}
 			wants("as captured", "Disabled Hdd UEFI", `"Boot000A"`, spent, toDisk)
 			l.setsFlags("PXE once", l.operates(), onceUEFI, toPXE)
 			boots(t, r)
-			wants("set over IPMI and taken", "Disabled None UEFI", "null", spent, toNone)
+			target, device := afterwards("Pxe", toPXE)
+			wants("set over IPMI and taken", "Disabled "+target+" UEFI", "null", spent, device)
 			taken := snapshotOf(t, r.n)
 			nextOnce(t, r, "Once")
 			wants("set over Redfish", "Once UefiBootNext UEFI", `"Boot000B"`, onceUEFI, toNone)
 			boots(t, r)
-			wants("set over Redfish and taken", "Disabled None UEFI", "null", spent, toNone)
+			target, device = afterwards("UefiBootNext", toNone)
+			wants("set over Redfish and taken", "Disabled "+target+" UEFI", "null", spent, device)
 			overrides(t, r, "Disabled", "Pxe", "Legacy")
 			boots(t, r)
 			wants("disabled by a client", "Disabled Pxe Legacy", "null", 0, toPXE)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", taken)
-			wants("restored as it was taken", "Disabled None UEFI", "null", spent, toNone)
+			target, device = afterwards("Pxe", toPXE)
+			wants("restored as it was taken", "Disabled "+target+" UEFI", "null", spent, device)
 			if got := r.fetch(t, "PATCH", theSystem, `{"Boot":{"BootSourceOverrideEnabled":"Once"}}`); got.Status/100 != 2 {
 				t.Fatalf("PATCH = %d %s", got.Status, got.Body)
 			}
-			wants("enabled alone", "Once None UEFI", "null", onceUEFI, toNone)
+			wants("enabled alone", "Once "+target+" UEFI", "null", onceUEFI, device)
 		})
 	}
 	t.Run("one that stands is not taken", func(t *testing.T) {

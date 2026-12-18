@@ -170,6 +170,18 @@ func (l *life) controllers() map[string]*controller.Sim {
 	return out
 }
 
+// Running is the places of the resources the node serves that show a controller's clock.
+func (n *Node) Running() []controller.Place {
+	n.mu.Lock()
+	l := n.life
+	n.mu.Unlock()
+	var out []controller.Place
+	for _, sim := range l.controllers() {
+		out = append(out, sim.Running()...)
+	}
+	return out
+}
+
 // call makes an operator's call on a controller of the node's life, outside every request. Only the BMC judges
 // writes, so only it locks down; a reset brings a down relayed controller back composed anew.
 func (n *Node) call(id string, c operator.Call) error {

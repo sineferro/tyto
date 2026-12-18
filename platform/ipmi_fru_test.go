@@ -45,7 +45,7 @@ var fruCases = []struct {
 		"{id: 2, multiRecords: [{type: 1}]}, {id: 3, raw: " + recordDevice + "}", ""},
 	{"no id", "{board: {}}", "0/id: left out"},
 	{"the reserved id", "{id: 255, board: {}}", "0/id: a device id of FFh, which is reserved"},
-	{"an id past a byte", "{id: 256, board: {}}", "a value"},
+	{"an id past a byte", "{id: 256, board: {}}", "0/id: " + wrongType},
 	{"an id twice", "{id: 1, board: {}}, {id: 1, raw: " + recordDevice + "}", "1/id: the id of another device"},
 	{"nothing in it", "{id: 1}", "0: neither an area nor bytes"},
 	{"a key there is not", "{id: 1, board: {zqcanary: {value: ab}}}", "a value"},

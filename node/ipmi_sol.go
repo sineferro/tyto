@@ -84,9 +84,10 @@ func (v *ipmiLife) serves(cfg *ipmi.Config, set *platform.IPMI, port func() net.
 
 // remember keeps where serial over LAN streams to, once the engine answered the datagram in hand. One that activated it late is
 // from elsewhere where its session moved as it waited, and is then the best there is to tell of the address that was asked.
+// A peer that heard on another socket is of a process that ended, whose socket is closed.
 func (v *ipmiLife) remember() {
 	to := v.engine.Streaming()
-	if to.IsValid() && (v.in.from == to || v.peer == nil || v.peer.from != to) {
+	if to.IsValid() && (v.in.from == to || v.peer == nil || v.peer.from != to || v.peer.pc != v.in.pc) {
 		v.peer = &datagram{from: to, pc: v.in.pc, control: v.in.control}
 	}
 }

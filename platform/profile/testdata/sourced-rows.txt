@@ -71,6 +71,7 @@ not-found form | page | manual
 not-found page | 1 bytes | manual
 null reading form | true | manual
 only | refused | manual
+own account deletable | true | manual
 page error head | WWW-Authenticate | manual
 page size of PortCollection | 1 | manual
 page size of rly | 1 | manual

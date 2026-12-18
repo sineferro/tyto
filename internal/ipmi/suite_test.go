@@ -40,27 +40,3 @@ func TestSuites(t *testing.T) {
 		}
 	}
 }
-
-// A server is given three algorithms and answers with the suite that has them.
-func TestSuiteOfAlgorithms(t *testing.T) {
-	for id, want := range suites {
-		s := want.suite
-		if got, ok := SuiteOf(s.Authentication, s.Integrity, s.Confidentiality); !ok || got != s {
-			t.Errorf("suite %d is found as %+v, %v", id, got, ok)
-		}
-	}
-	for _, c := range []struct {
-		name string
-		a    Authentication
-		i    Integrity
-		c    Confidentiality
-	}{
-		{"an integrity algorithm of another hash", AuthenticationHMACSHA1, IntegrityHMACSHA256, ConfidentialityNone},
-		{"encryption without integrity", AuthenticationHMACSHA1, IntegrityNone, ConfidentialityAESCBC128},
-		{"an algorithm that is not served", 0x3f, IntegrityNone, ConfidentialityNone},
-	} {
-		if got, ok := SuiteOf(c.a, c.i, c.c); ok || got != (Suite{}) {
-			t.Errorf("%s is found as %+v", c.name, got)
-		}
-	}
-}

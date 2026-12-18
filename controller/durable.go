@@ -298,6 +298,9 @@ func (s *Sim) Commit(p Prepared) {
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
+	if s.lan.on(s.store) && !s.lan.on(p.store) {
+		s.lan.ended++
+	}
 	s.store, s.locked, s.downUntil = p.store, p.lockdown, time.Time{}
 	s.chassis.forget()
 	s.chassis.lostAC, s.chassis.byIPMI = "", ""

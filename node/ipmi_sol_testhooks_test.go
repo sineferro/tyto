@@ -509,6 +509,52 @@ func TestIPMISerialPeer(t *testing.T) {
 	}
 }
 
+// Output goes out of the socket that the node listens on now, whatever the console that it last streamed to had spoken to
+// before its surface restarted.
+func TestIPMISerialRestarted(t *testing.T) {
+	r := modelServed(t, levelRig(t, "surface", serialOf("")...))
+	conn := dialled(t, r.n)
+	from := conn.LocalAddr() // the console goes, and a socket bound to its address has no client to read what comes
+	first := lanOn(t, conn)
+	first.activates("before the restart", first.as(replayAccount, proto.PrivilegeAdministrator))
+	testkit.Must(t, first.c.Close())
+	old, err := net.DialUDP("udp", from.(*net.UDPAddr), r.n.IPMIAddr().(*net.UDPAddr))
+	testkit.Must(t, err)
+	t.Cleanup(func() { old.Close() })
+	ipmiSet(t, r.n, "restarting", 204)
+	ipmiSet(t, r.n, "up", 204)
+
+	beside, a := lanOf(t, r), patientOf(t, r)
+	armed(t, r.n, `{"kind":"ipmi-latency","netFn":6,"delay":"3s","count":1}`)
+	done := make(chan *ipmiclient.SOL, 1)
+	go func() {
+		p, err := a.s.Activate(a.ctx)
+		if err != nil {
+			t.Error(err)
+		}
+		done <- p
+	}()
+	nodetest.Within(t, a.sent)
+	beside.pings("as the activation waits")
+	text, err := proto.SOL{Acked: 1}.MarshalBinary()
+	testkit.Must(t, err)
+	b, err := a.s.Seal(proto.PayloadSOL, text)
+	testkit.Must(t, err)
+	_, err = old.Write(b) // the session moves to the address that the node streamed to before
+	testkit.Must(t, err)
+	beside.pings("after it moved")
+	advanced(t, r.n, "3s")
+	nodetest.Within(t, done)
+	cleared(t, r.n)
+	hostWrites(t, r, "seen")
+	testkit.Must(t, old.SetReadDeadline(time.Now().Add(surfaceWait)))
+	got := make([]byte, 1024)
+	const kind = 5 // the place of the payload's type, beside two flags
+	if n, err := old.Read(got); err != nil || n <= kind || got[kind]&0x3f != proto.PayloadSOL {
+		t.Errorf("at the address of before the restart %d bytes, %v, want the output", n, err)
+	}
+}
+
 // A life that ended sends nothing more and waits for nothing, whether its context or its door says so.
 func TestIPMISerialLeft(t *testing.T) {
 	r := modelServed(t, levelRig(t, "levels", append(withAccounts("levels"), machines.Replace(

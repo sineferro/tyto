@@ -68,13 +68,3 @@ func LookupSuite(id uint8) (Suite, bool) {
 func (s Suite) AppendRecord(b []byte) []byte {
 	return append(b, 0xc0, s.ID, byte(s.Authentication), 0x40|byte(s.Integrity), 0x80|byte(s.Confidentiality))
 }
-
-// SuiteOf is the cipher suite that has the three algorithms, which a managed system is given in place of an id.
-func SuiteOf(a Authentication, i Integrity, c Confidentiality) (Suite, bool) {
-	for _, s := range suiteTable {
-		if s.Authentication == a && s.Integrity == i && s.Confidentiality == c {
-			return s, true
-		}
-	}
-	return Suite{}, false
-}

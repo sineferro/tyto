@@ -503,14 +503,14 @@ compared, since no start serves them. tyto's own capture crawls the served node 
 under the crawl caps the capture records (a capture that records no member cap followed every member), from the family's
 seeds and each path the capture holds that none of its answers links, which a seed its family named when it was taken
 reached, and what it read is held to the capture the node was built from: every answer as captured, but for what is live
-state: its Date, a DateTime where both are dates of one form, the session and account collections' members, a metric
-report's times, and the ETag and length that move with them. A read with a query, such as a page of a collection, is held
-to the capture's answer to that same query, in any spelling serve answers alike. A body that came content-coded is held
-decoded, as tyto's capture writes it, and its coding as its Content-Encoding header; its length, which coding it again
-moves, is not compared. Nor is the framing of an answer either side gave chunked alone, a Transfer-Encoding of chunked and
-the Content-Length: they are the transport's, which a client reads either way, and a node frames every answer by its length.
-Another transfer coding, and an answer framed both ways, are not the transport's, and are compared. A set is named
-<tree>/<controller>/<level>, as its file under platforms/<tree>/controllers/ is.
+state: its Date, a DateTime that shows the controller's clock, where both are dates of one form, the session and account
+collections' members, a metric report's times, and the ETag and length that move with them. A read with a query, such as a
+page of a collection, is held to the capture's answer to that same query, in any spelling serve answers alike. A body that
+came content-coded is held decoded, as tyto's capture writes it, and its coding as its Content-Encoding header; its length,
+which coding it again moves, is not compared. Nor is the framing of an answer either side gave chunked alone, a
+Transfer-Encoding of chunked and the Content-Length: they are the transport's, which a client reads either way, and a node
+frames every answer by its length. Another transfer coding, and an answer framed both ways, are not the transport's, and are
+compared. A set is named <tree>/<controller>/<level>, as its file under platforms/<tree>/controllers/ is.
 
 Each set gets a line: "same"; "not compared" and why: its capture is not in this checkout, no bundle serves it, or the
 capture of the served node stopped, and the reason it stopped; or its differences counted by class, then one line each,

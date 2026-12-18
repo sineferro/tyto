@@ -70,7 +70,11 @@ type Set struct {
 	keepSessions bool
 	// resetKeeps leaves the sessions in place across a clean reset of the controller.
 	resetKeeps bool
+	remarks    []string
 }
+
+// Remarks are what the set states that its capture makes no thing of, one line each: no refusal.
+func (s *Set) Remarks() []string { return slices.Clone(s.remarks) }
 
 // part is one capability as it runs: the places it writes or shows, its classes, and what it shows at a path.
 type part interface {
@@ -139,9 +143,10 @@ type building struct {
 // systemBody is what the capabilities read of the system resource.
 type systemBody struct {
 	Boot struct {
-		Enabled     string `json:"BootSourceOverrideEnabled"`
-		Target      string `json:"BootSourceOverrideTarget"`
-		Mode        string `json:"BootSourceOverrideMode"`
+		Enabled     string          `json:"BootSourceOverrideEnabled"`
+		Target      string          `json:"BootSourceOverrideTarget"`
+		Mode        string          `json:"BootSourceOverrideMode"`
+		Allowed     json.RawMessage `json:"BootSourceOverrideTarget@Redfish.AllowableValues"`
 		BootNext    json.RawMessage
 		BootOptions ref
 		BootOrder   []string

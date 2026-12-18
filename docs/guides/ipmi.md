@@ -540,14 +540,20 @@ an update that locks the controller's writes does, and what the set or the captu
 **Devices without a word.** The override has none for the disk in safe mode (3) and the media that the controller
 redirects (7, 8, 9 and 11), among others. A Set of one is answered with 00h and writes the rest of the flags, valid or
 not, the EFI bit included, and the target stays as it was. That is a trap: a client that asks for a safe mode once arms
-the device that stood before, which is none where a boot took the last flags. A device that the override has a word for
+the device that stood before. By default that is none where a boot took the last flags; where the target is kept (below),
+it is the device the boot took. A device that the override has a word for
 and does not take is refused with the code for `field`. A target that has no device, such as `UefiTarget`, reads as
 device 0, with the valid bit as the override has it.
 
 **What a boot does with them.** The flags stay until a boot takes them or a client writes them, over a restart of the
 controller, a loss of AC, a crash and a snapshot, as a setting of the controller does. A boot takes those for the next
-boot alone, whichever surface set them: they are then no longer valid and of no device, the override is `Disabled`, and
-its target `None`. The mode stays.
+boot alone, whichever surface set them: they are then no longer valid, the override is `Disabled`, and by default they are of
+no device and its target is `None`. The mode stays.
+
+A set that gives its boot override `targetAfterOnce: keep` has the target stay as the boot took it. So does a capture
+whose allowable targets list no `None`, whatever the set states, as a write of `None` would fail there. The flags then
+stay of the device the boot took, with the valid bit clear. That is the device the trap above arms: a Set of a safe mode
+once, which is answered and not taken, arms that device again.
 
 Any boot takes them, whoever asked for it, as the host's firmware would: a reset over Redfish and the power button do as
 a Chassis Control does. The IPMI specification has it otherwise: the controller would clear the valid bit at a reset or

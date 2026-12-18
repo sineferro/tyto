@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/sha256"
+	"encoding/json/jsontext"
 	"iter"
 	"math"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/capture"
+	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
@@ -72,39 +74,74 @@ type Read struct {
 type Live func(path string) Moving
 
 // Moving is what of one answer moves: the whole of it, or the values of the headers named, each still given as often,
-// and the body's changes that Body says do.
+// and the body's changes that the func Body returns for the captured body says do.
 type Moving struct {
 	Whole bool
 	Heads []string
-	Body  func(redfish.Change) bool
+	Body  func(captured []byte) func(redfish.Change) bool
+}
+
+// always is a Body that judges each change alone.
+func always(moves func(redfish.Change) bool) func([]byte) func(redfish.Change) bool {
+	return func([]byte) func(redfish.Change) bool { return moves }
 }
 
 // Served is what moves in a node served for a compare: its accounts are the run's own, never the captured unit's, and a
 // metric report's times are those of its reading, its ETag and length moving with them; the account collection's ETag
-// moves in its body too, where it repeats it. A DateTime is the controller's clock, which no ETag is of, and moves between dates
-// of one form. Only a value or a length moves, but for the account list's entries: a live property dropped or of another type
-// still differs.
-func Served(path string) Moving {
+// moves in its body too, where it repeats it. A clock is the controller's, which no ETag is of: each of clocks, the places
+// of a node that show it, moves between dates of one form, and no other place does. Only a value or a length moves, but
+// for the account list's entries: a live property dropped or of another type still differs.
+func Served(clocks []controller.Place) Live {
+	return func(path string) Moving { return servedAt(path, clocks) }
+}
+
+func servedAt(path string, clocks []controller.Place) Moving {
 	moved := func(c redfish.Change) bool { return c.Kind == string(Value) || c.Kind == string(Length) }
 	heads := []string{"ETag", "Content-Length"}
 	switch kept := strings.TrimSuffix(path, "/"); {
 	case strings.HasPrefix(kept, accountsAt+"/"):
 		return Moving{Whole: true}
 	case kept == accountsAt:
-		return Moving{Heads: heads, Body: func(c redfish.Change) bool {
+		return Moving{Heads: heads, Body: always(func(c redfish.Change) bool {
 			return strings.HasPrefix(c.Pointer, "/Members/") ||
 				moved(c) && (c.Pointer == "/Members" || c.Pointer == "/Members@odata.count" || c.Pointer == "/@odata.etag")
-		}}
+		})}
 	case strings.HasPrefix(kept, reportsAt+"/"):
-		return Moving{Heads: heads, Body: func(c redfish.Change) bool {
+		return Moving{Heads: heads, Body: always(func(c redfish.Change) bool {
 			value, ok := strings.CutPrefix(c.Pointer, "/MetricValues/")
 			_, rest, _ := strings.Cut(value, "/")
 			return moved(c) && (c.Pointer == "/Timestamp" || ok && rest == "Timestamp")
-		}}
+		})}
 	}
-	return Moving{Body: func(c redfish.Change) bool {
-		form := dateForm(c.Was)
-		return strings.HasSuffix(c.Pointer, "/DateTime") && form != "" && form == dateForm(c.Now)
+	return Moving{Body: func(captured []byte) func(redfish.Change) bool {
+		var ids map[string]string
+		// shown says whether the controller writes its clock at pointer: in the resource at path, exactly as asked
+		// for, or in an object that holds a clock's resource whole, as a collection that inlines
+		// its members does.
+		shown := func(pointer string) bool {
+			if slices.Contains(clocks, controller.Place{Path: path, Pointer: pointer}) {
+				return true
+			}
+			if ids == nil {
+				ids = map[string]string{}
+				_ = redfish.VisitScalars(captured, math.MaxInt, func(p []byte, _ byte, at redfish.Span) error {
+					if prefix, ok := strings.CutSuffix(string(p), "/@odata.id"); ok {
+						if id, err := jsontext.AppendUnquote(nil, captured[at.Start:at.End]); err == nil {
+							ids[prefix] = string(id)
+						}
+					}
+					return nil
+				})
+			}
+			return slices.ContainsFunc(clocks, func(c controller.Place) bool {
+				prefix, ok := strings.CutSuffix(pointer, c.Pointer)
+				return ok && prefix != "" && ids[prefix] == c.Path
+			})
+		}
+		return func(c redfish.Change) bool {
+			form := dateForm(c.Was)
+			return form != "" && form == dateForm(c.Now) && shown(c.Pointer)
+		}
 	}}
 }
 
@@ -486,7 +523,7 @@ func answer(got Read, want importer.Resource, m Moving, decode coder) []Differen
 		at("", Form)
 	}
 	if m.Body != nil {
-		changes = slices.DeleteFunc(changes, m.Body)
+		changes = slices.DeleteFunc(changes, m.Body(wantBody))
 	}
 	for _, c := range changes[:min(len(changes), maxChanges)] {
 		at(c.Pointer, Class(c.Kind))

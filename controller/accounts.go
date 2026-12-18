@@ -305,7 +305,7 @@ func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, boo
 		if a.configured {
 			return s.disallowed(r.Method, "GET, PATCH", now), true
 		}
-		if a.id == p.id {
+		if a.id == p.id && !t.rules.DeleteOwn {
 			return s.form(t.rules.Forbidden, r.Path, now), true // no client deletes the account it is known by
 		}
 		t.delete(a)

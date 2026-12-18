@@ -13,13 +13,22 @@ import (
 // it without binding a listener. Whatever a node refuses at its start, the platform's or the family's profile's, is
 // refused here as the node refuses it.
 func Check(r *admission.Resolved) error {
+	_, err := Remarks(r)
+	return err
+}
+
+// Remarks checks the start r as Check does, and returns what the sets of its controllers state that its capture makes no
+// thing of, one line each: no refusal.
+func Remarks(r *admission.Resolved) ([]string, error) {
 	n, err := start(r, Config{}, clock.NewDriven(time.Unix(0, 0).UTC()))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if n.model != nil {
 		defer n.model.m.Stop()
 	}
-	_, _, _, err = n.compose(n.res, n.tree, n.model, 0)
-	return err
+	if _, _, _, err = n.compose(n.res, n.tree, n.model, 0); err != nil || n.model == nil {
+		return nil, err
+	}
+	return n.model.remarks, nil
 }

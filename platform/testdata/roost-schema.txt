@@ -35,6 +35,7 @@ type platform.BootOrder
 type platform.BootOverride
   enablements []string
   modes []string
+  targetAfterOnce string
 
 type platform.Bundle
   apiVersion string inline
@@ -734,6 +735,7 @@ custom profile.Form: empty page redfish
 custom profile.Level: administrator callback none oem operator user
 custom time.Time: a date, or a date and a time
 
+words ControllerSet capabilities.boot-override.targetAfterOnce: "" keep none
 words ControllerSet capabilities.desync.effects[].effect: boot-order boot-override firmware-write media power-cycle power-off power-on settings
 words ControllerSet capabilities.desync.effects[].outcome: deferred dropped
 words ControllerSet capabilities.desync.effects[].reports: asked truth

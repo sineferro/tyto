@@ -59,7 +59,7 @@ func (l *LANValue) UnmarshalYAML(n *yaml.Node) error {
 	return errLANValue
 }
 
-var errLANValue = errors.New("platform: a parameter's value that is no text and no whole number")
+var errLANValue = errors.New("the value of a parameter that is no text and no whole number")
 
 // LANRow is a parameter that a set may state: its key, its number, and what the set states of it, nil for nothing.
 type LANRow struct {

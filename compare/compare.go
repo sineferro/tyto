@@ -248,7 +248,7 @@ func compared(ctx context.Context, r *roost.Roost, s set, clk clock.Clock) ([]Di
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(auth.User+":"+auth.Password))
 	return Diff(res.Store(), Crawled(d), func(path string) (Read, error) {
 		return fetched(ctx, client, target.Host, basic, path)
-	}, Served, Bounds{Body: lim.MaxBody, Total: maxDecoded})
+	}, Served(n.Running()), Bounds{Body: lim.MaxBody, Total: maxDecoded})
 }
 
 // maxDecoded is the most a compare decodes of coded bodies in all, as the sanitizer bounds its own run.

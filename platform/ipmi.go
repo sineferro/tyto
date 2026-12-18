@@ -106,7 +106,7 @@ func (l *LitValue) UnmarshalYAML(n *yaml.Node) error {
 	return errLitValue
 }
 
-var errLitValue = errors.New("platform: an identify value that is no boolean and no text of 1 to 64 bytes")
+var errLitValue = errors.New("an identify value that is no boolean and no text of 1 to 64 bytes")
 
 // IPMIControl are the acts of the controls that IPMI has of a chassis, each a default where it is left out.
 type IPMIControl struct {

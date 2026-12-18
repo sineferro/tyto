@@ -616,6 +616,68 @@ func TestAccountDelete(t *testing.T) {
 			w.wantLogsIn("the account after its DELETEs", self.UserName, self.Password)
 		})
 	})
+	t.Run("where the family lets an account delete itself, it does, and its sessions end as for any deleted account",
+		func(t *testing.T) {
+			for i, f := range families {
+				f.rules.DeleteOwnAccount = true
+				w := acctRig(t, f, acctTree(acctMap, acctRoles, policies[i]))
+				self := controller.Account{UserName: "self-m", Password: "pw-m-11223", RoleID: "Administrator"}
+				loc := w.enrolled(self.UserName, self.Password, self.RoleID)
+				tok, at := w.login(self)
+				other, otherAt := w.login(self)
+				kept, keptAt := w.login(admin2)
+				w.wantDone("the DELETE of itself by its session", w.write("DELETE", loc, "", bearing(tok)))
+				w.wantForm(f.name+": its own token after it", w.do("GET", systemsPath, "", bearing(tok)), f.rules.Unauthorized)
+				w.wantForm(f.name+": its other session", w.do("GET", systemsPath, "", bearing(other)), f.rules.Unauthorized)
+				w.wantReads(f.name+": another account's session", kept)
+				members, _ := w.listed(bearing(kept))
+				if slices.Contains(members, at) || slices.Contains(members, otherAt) || !slices.Contains(members, keptAt) {
+					t.Errorf("%s: after the delete the sessions listed are %q, want %s and %s gone and %s kept", f.name, members,
+						at, otherAt, keptAt)
+				}
+				if slices.Contains(w.roster(), loc) {
+					t.Errorf("%s: the collection still lists the account that deleted itself", f.name)
+				}
+				if got := w.do("GET", loc, "", basicFor(admin)); got.Status != http.StatusNotFound {
+					t.Errorf("%s: GET of the deleted member = %d, want 404", f.name, got.Status)
+				}
+				w.wantShutOut("the account that deleted itself", self.UserName, self.Password)
+			}
+		})
+	t.Run("where the family lets an account delete itself, a Basic DELETE of itself does, and it logs in no more",
+		func(t *testing.T) {
+			for i, f := range families {
+				f.rules.DeleteOwnAccount = true
+				w := acctRig(t, f, acctTree(acctMap, acctRoles, policies[i]))
+				self := controller.Account{UserName: "self-b", Password: "pw-b-33445", RoleID: "Administrator"}
+				loc := w.enrolled(self.UserName, self.Password, self.RoleID)
+				w.wantDone("the DELETE of itself by Basic", w.write("DELETE", loc, "", basicFor(self)))
+				if slices.Contains(w.roster(), loc) {
+					t.Errorf("%s: the collection still lists the account that deleted itself", f.name)
+				}
+				w.wantShutOut("the account that deleted itself by Basic", self.UserName, self.Password)
+			}
+		})
+	t.Run("a configured account still answers 405 to its own DELETE where the family lets accounts delete themselves",
+		func(t *testing.T) {
+			for i, f := range families {
+				f.rules.DeleteOwnAccount = true
+				w := acctRig(t, f, acctTree(acctMap, acctRoles, policies[i]))
+				var loc string
+				for l, name := range w.names() {
+					if name == admin2.UserName {
+						loc = l
+					}
+				}
+				tok, _ := w.login(admin2)
+				got := w.write("DELETE", loc, "", bearing(tok))
+				if got.Status != http.StatusMethodNotAllowed || !strings.Contains(string(got.Body), "ResourceCannotBeDeleted") {
+					t.Errorf("%s: DELETE of a configured account by itself = %d %q, want 405 ResourceCannotBeDeleted", f.name,
+						got.Status, got.Body)
+				}
+				w.wantReads(f.name+": the configured account's session", tok)
+			}
+		})
 }
 
 func TestAccountPrivileges(t *testing.T) {

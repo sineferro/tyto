@@ -328,6 +328,7 @@ A refusal is a fixed answer. Its status is 200 to 599.
 | `full` | the answer to a session create while the table is full |
 | `malformed` | the answer to a body that is not what the request needs |
 | `forbidden` | the answer to a request the credentials' role may not make |
+| `deleteOwnAccount` | true: a DELETE of an account that its own request is logged in as is carried out, and the account's sessions end as for any deleted account, that one's among them; by default not set, and it is refused with the `forbidden` answer. A configured account is never deleted |
 | `notFound` | the answer to a session that is not live; none answers it as any path not found |
 | `logout` | the answer to a logout; a 2xx |
 | `session` | the session resource's type and name |
@@ -464,7 +465,7 @@ ipmi:
 
 tyto serves RMCP+ sessions, IPMI v2.0's, and no IPMI 1.5 ones. A level is `callback`, `user`, `operator`, `administrator` or
 `oem`, the lowest first. A whole number, here and in a set's `ipmi`, is decimal digits with no leading zero, or `0x` and
-hexadecimal digits, as `0x3d`, after a `-` where it is below zero. Any other form is refused: `010` is 8 to YAML. A list
+hexadecimal digits, as `0x3d`, after a `-` where it is below zero. Any other form is refused: `010` is 8 to YAML. The numbers of a set's [`event-log`](capabilities.md#event-log) and of its `surface-life.ipmi` are held to the same two forms. A list
 given empty is refused, and so is an item given twice and a null within a value. A null takes away a role, `roles` whole,
 `commandLevels`, `unservedBootOptions` or `oem`, and is refused in place of any other value, which IPMI needs. A refusal by
 these rules or those below names the file and the place in it, `/defaults/ipmi/...` or `/images/<n>/profile/ipmi/...`, but

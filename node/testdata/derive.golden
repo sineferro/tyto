@@ -117,6 +117,15 @@ default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryIni
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
 default "controller boot" = "1s" from manual
+== kept-target b1 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
 == levels b1 on []
 row {Path:/redfish/v1/Systems/Self Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value bmc.image.active = "IMG-ALPHA-STD-L1.bin"

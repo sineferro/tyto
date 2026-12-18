@@ -38,6 +38,8 @@ defaults:
       bodies:
         etag: {value: {digits: 10}, from: manual}
         report: {value: {invalid: nan, stale: /Oem/Synthetic/MetricValueStale}, from: manual}
+  sessions:
+    deleteOwnAccount: {value: true, from: manual}
   writes:
     precondition: {value: {status: 412, form: redfish, messageId: PreconditionFailed}, from: manual}
 images:

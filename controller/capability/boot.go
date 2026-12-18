@@ -76,6 +76,7 @@ type boot struct {
 	live               bool      // the capture shows boot options or an order
 	captured           [2]string // the override's target and mode as captured
 	names              bool      // the capture names a next boot
+	noneAfterOnce      bool      // a spent override shows no target
 	opts               *bootOptions
 	modes, enablements []string
 }
@@ -91,12 +92,22 @@ func buildBoot(s *Set, b *building, caps platform.Capabilities) error {
 	}
 	bt := &boot{system: b.ctx.System, computer: b.ctx.Computer, override: caps.BootOverride != nil,
 		ordered: caps.BootOrder != nil && sys.Boot.BootOrder != nil, captured: [2]string{sys.Boot.Target, sys.Boot.Mode},
-		opts: opts, modes: defaultModes, enablements: defaultEnablements}
+		opts: opts, modes: defaultModes, enablements: defaultEnablements, noneAfterOnce: true}
 	bt.live = opts.refs != nil || bt.ordered
 	var next string
 	bt.names = json.Unmarshal(sys.Boot.BootNext, &next) == nil && next != ""
 	if o := caps.BootOverride; o != nil {
 		bt.modes, bt.enablements = cmpList(o.Modes, defaultModes), cmpList(o.Enablements, defaultEnablements)
+		bt.noneAfterOnce = o.TargetAfterOnce != "keep"
+	}
+	// A target the system does not list would fail a client's write of what it reads.
+	var listed []string
+	if json.Unmarshal(sys.Boot.Allowed, &listed) == nil && listed != nil && !slices.Contains(listed, noTarget) {
+		if caps.BootOverride != nil && caps.BootOverride.TargetAfterOnce == "none" {
+			s.remarks = append(s.remarks, "controller "+b.ctx.ID+" states targetAfterOnce none, which its capture's allowable "+
+				"targets lack, so the target stays")
+		}
+		bt.noneAfterOnce = false
 	}
 	for _, e := range bt.enablements {
 		if _, err := controller.MachineWord(bt.enabledKey(), e); err != nil {
@@ -211,10 +222,10 @@ func (bt *boot) spent(snap machine.Instant) bool {
 	return item(snap, bt.computer, machine.BootEnabled) == "" && item(snap, bt.computer, machine.BootConsumed) != ""
 }
 
-// target is the override target as the system shows it: none once a boot took the override, else the request's, or the one
-// the last boot consumed where the controller believes in a request that is gone.
+// target is the override target as the system shows it: none once a boot took the override, unless the system keeps its
+// target, else the request's, or the one the last boot consumed where the controller believes in a request that is gone.
 func (bt *boot) target(snap machine.Instant) string {
-	if bt.spent(snap) {
+	if bt.spent(snap) && bt.noneAfterOnce {
 		return noTarget
 	}
 	return cmpOr(item(snap, bt.computer, machine.BootTarget), item(snap, bt.computer, machine.BootConsumed))

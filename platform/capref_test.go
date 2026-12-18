@@ -69,20 +69,21 @@ func readGoDoc(path string) (goDoc, error) {
 // none is given, if any.
 func capabilityWords() map[string][]string {
 	return map[string][]string{
-		"Reset.Acts":               stringsOf(ResetActs),
-		"StagedSettings.LivePatch": livePatches,
-		"StagedSettings.Copy":      copies,
-		"StagedSettings.ApplyOn":   applyOns,
-		"StoredPointer.Kind":       storedKinds,
-		"VirtualMedia.Protocols":   slices.Sorted(maps.Keys(TransferProtocols)),
-		"DesyncEffect.Effect":      DesyncEffects,
-		"DesyncEffect.Outcome":     {DesyncDropped, DesyncDeferred},
-		"DesyncEffect.Until":       DesyncUntil,
-		"DesyncEffect.Reports":     {ReportsTruth, ReportsAsked},
-		"SurfaceTrigger.State":     SurfaceStates,
-		"Ladder.Scope":             LoadScopes,
-		"Ladder.Clears":            LoadClears,
-		"SymptomForm.Symptom":      Symptoms,
+		"Reset.Acts":                   stringsOf(ResetActs),
+		"BootOverride.TargetAfterOnce": onceTargets,
+		"StagedSettings.LivePatch":     livePatches,
+		"StagedSettings.Copy":          copies,
+		"StagedSettings.ApplyOn":       applyOns,
+		"StoredPointer.Kind":           storedKinds,
+		"VirtualMedia.Protocols":       slices.Sorted(maps.Keys(TransferProtocols)),
+		"DesyncEffect.Effect":          DesyncEffects,
+		"DesyncEffect.Outcome":         {DesyncDropped, DesyncDeferred},
+		"DesyncEffect.Until":           DesyncUntil,
+		"DesyncEffect.Reports":         {ReportsTruth, ReportsAsked},
+		"SurfaceTrigger.State":         SurfaceStates,
+		"Ladder.Scope":                 LoadScopes,
+		"Ladder.Clears":                LoadClears,
+		"SymptomForm.Symptom":          Symptoms,
 	}
 }
 
@@ -155,8 +156,10 @@ func capabilityNotes() map[string]string {
 			"Where the set serves IPMI the override is its [boot flags](../guides/ipmi.md#the-boot-flags) too, unless the\n" +
 			"set's `ipmi` [splits them](roost.md#ipmi-1). " +
 			"A boot takes a `Once` override as it completes. `BootSourceOverrideEnabled` is then `Disabled`, " +
-			"`BootSourceOverrideTarget` `None` whether or not the capture lists it as allowable, and `BootNext` null; the mode " +
-			"stays. A `Continuous` override stays as it is, and one that a client disabled keeps its target. " +
+			"`BootSourceOverrideTarget` `None` and `BootNext` null; the mode stays. Where `targetAfterOnce` is `keep`, or the " +
+			"capture lists allowable targets and `None` is not one of them, the target stays the one the boot took, so " +
+			"that a client's write of what it reads is one the system lists; a write of `Once` alone then arms that target " +
+			"again. A `Continuous` override stays as it is, and one that a client disabled keeps its target. " +
 			"The captured `BootNext` is null as soon as a client writes any of the override, unless that gives another.",
 		"StoredSettings": "It never keeps an annotation or the properties " + quote(unstored) + ", and no resource " +
 			"at or under " + quote(notSettings) + ". It names at least one resource or pointer.",

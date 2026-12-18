@@ -5,6 +5,9 @@ package serve
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -292,4 +295,57 @@ func TestCheckRoostActs(t *testing.T) {
 			t.Errorf("CheckRoost = %v, want a scenario no machine runs checked: %q", err, want)
 		}
 	})
+}
+
+// A set that states none for the target after a one-time boot, where the capture lists no none, is remarked on by the
+// check, and is taken; where the capture lists none, or the set keeps the target, nothing is said.
+func TestCheckRoostRemarks(t *testing.T) {
+	const (
+		set     = "platforms/kept-target/controllers/bmc/L1.yaml"
+		machine = "machines/kept-target.yaml"
+		listed  = "[None, Pxe, Hdd, BiosSetup, UefiBootNext]"
+		lacking = "[Pxe, Hdd, BiosSetup, UefiBootNext]"
+		tree    = "platforms/kept-target/"
+		remark  = "controller bmc states targetAfterOnce none, which its capture's allowable targets lack, so the target stays"
+	)
+	stated := machines.Replace(set, "targetAfterOnce: keep", "targetAfterOnce: none")
+	for _, c := range []struct {
+		name    string
+		changes []machines.Change
+		want    []string
+	}{
+		{"none, where the capture lists no none", []machines.Change{stated, machines.Replace(machine, listed, lacking)},
+			[]string{set + ": " + remark}},
+		{"none, in the sets of two trees", append([]machines.Change{stated, machines.Replace(machine, listed, lacking)},
+			twin(t, "kept-two", "none", listed, lacking)...),
+			[]string{set + ": " + remark, strings.Replace(set, "kept-target", "kept-two", 1) + ": " + remark}},
+		{"none, where the capture lists none", []machines.Change{stated}, nil},
+		{"keep, where the capture lists no none", []machines.Change{machines.Replace(machine, listed, lacking)}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			report, err := CheckRoost(machines.Crafted(t, c.changes...))
+			if err != nil || !slices.Equal(report, c.want) {
+				t.Errorf("CheckRoost = %q, %v; want %q and no error", report, err, c.want)
+			}
+		})
+	}
+}
+
+// twin is the changes that add a copy of the kept-target machine and its tree, as name, its set stating targetAfterOnce
+// as given and its capture listing what is given in place of listed.
+func twin(t *testing.T, name, after, listed, lacking string) []machines.Change {
+	t.Helper()
+	var out []machines.Change
+	for _, f := range []string{"machines/kept-target.yaml", "platforms/kept-target/topology.yaml",
+		"platforms/kept-target/hardware.yaml", "platforms/kept-target/bundles/b1.yaml",
+		"platforms/kept-target/controllers/bmc/L1.yaml"} {
+		body, err := os.ReadFile(filepath.Join(machines.Own(t), f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.ReplaceAll(string(body), "kept-target", name)
+		text = strings.Replace(strings.Replace(text, "targetAfterOnce: keep", "targetAfterOnce: "+after, 1), listed, lacking, 1)
+		out = append(out, machines.Write(strings.ReplaceAll(f, "kept-target", name), text))
+	}
+	return out
 }

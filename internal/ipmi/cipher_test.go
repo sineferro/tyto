@@ -7,6 +7,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"go/parser"
 	"go/token"
@@ -376,6 +377,67 @@ func TestWindow(t *testing.T) {
 			})
 		}
 	}
+}
+
+// FuzzWindow opens packets of any numbers, some with a bad code, and a number is taken exactly as a plain set of the numbers
+// that were taken says: once at most, 15 above the highest or 16 below it, never zero, and not by a packet that was refused.
+// Each operation is five bytes: its flags (1 a bad code, 2 a number relative to the highest taken) and a number.
+func FuzzWindow(f *testing.F) {
+	seed := func(steps ...[2]uint32) (ops []byte) { // each a number and whether its code is bad
+		for _, s := range steps {
+			ops = binary.BigEndian.AppendUint32(append(ops, byte(s[1])), s[0])
+		}
+		return ops
+	}
+	f.Add(seed([2]uint32{1000}, [2]uint32{1000}, [2]uint32{1016}, [2]uint32{983}, [2]uint32{984}, [2]uint32{1015}))
+	f.Add(seed([2]uint32{0}, [2]uint32{1}, [2]uint32{1}, [2]uint32{0}))
+	f.Add(seed([2]uint32{15}, [2]uint32{31}, [2]uint32{30}, [2]uint32{46}, [2]uint32{45}))
+	f.Add(seed([2]uint32{3}, [2]uint32{18}, [2]uint32{33}, [2]uint32{16}, [2]uint32{17}, [2]uint32{17}, [2]uint32{32}))
+	f.Add(seed([2]uint32{5}, [2]uint32{21, 1}, [2]uint32{4}, [2]uint32{20, 1}, [2]uint32{20}, [2]uint32{3}))
+	f.Add(seed([2]uint32{0xfffffffd}, [2]uint32{0}, [2]uint32{13}, [2]uint32{12}, [2]uint32{0xfffffffb},
+		[2]uint32{0xfffffffc}, [2]uint32{0xfffffffe}, [2]uint32{1}, [2]uint32{1}, [2]uint32{12}))
+	f.Add(seed([2]uint32{2}, [2]uint32{0}, [2]uint32{0xffffffff}, [2]uint32{0xfffffff1}, [2]uint32{0xfffffff2}, [2]uint32{17}))
+	e := login(f, 17)
+	c := e.cipher(f)
+	f.Fuzz(func(t *testing.T, ops []byte) {
+		var (
+			w       Window
+			started bool
+			highest uint32
+			taken   = map[uint32]bool{}
+		)
+		for i := 0; i+5 <= len(ops) && i < 5*200; i += 5 {
+			n := binary.BigEndian.Uint32(ops[i+1:])
+			if ops[i]&2 != 0 {
+				n += highest
+			}
+			ahead, behind := n-highest, highest-n
+			want := n != 0 && (!started || ahead >= 1 && ahead <= 15 || behind >= 1 && behind <= 16 && !taken[n])
+			p := Packet{SessionID: e.ConsoleID, Sequence: n, Payload: encrypted(e, iv1, whole)}
+			p.Encrypted, p.Authenticated = true, true
+			b := forged(e, p)
+			bad := ops[i]&1 != 0
+			if bad {
+				b[len(b)-1] ^= 1
+			}
+			got, err := opened(c, b, &w)
+			switch {
+			case want && !bad && (err != nil || !bytes.Equal(got, sample)):
+				t.Fatalf("op %d: number %#x was not taken, %v", i/5, n, err)
+			case (!want || bad) && err == nil:
+				t.Fatalf("op %d: number %#x was taken, bad code %v, highest %#x", i/5, n, bad, highest)
+			case want && bad && !errors.Is(err, ErrIntegrity):
+				t.Fatalf("op %d: number %#x with a bad code is refused as %v", i/5, n, err)
+			}
+			if err == nil {
+				taken[n] = true
+				if !started || ahead <= 15 {
+					highest = n
+				}
+				started = true
+			}
+		}
+	})
 }
 
 // A packet that is refused neither starts a window nor moves one, however good its number.

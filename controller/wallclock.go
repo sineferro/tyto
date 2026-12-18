@@ -226,6 +226,15 @@ func (s *Sim) newRunning() {
 	}
 }
 
+// Running is the places that show the controller's clock, which a client's set moves and no capture holds.
+func (s *Sim) Running() []Place {
+	out := make([]Place, len(s.running))
+	for i, c := range s.running {
+		out[i] = c.at
+	}
+	return out
+}
+
 // run is body, the answer at path as of snap, with the time in each place that shows the clock of the controller that the
 // resource there is of, in its own resource and in each that it holds whole, but in what one of pinned holds. It comes after
 // the entity tag is drawn, which leaves the time out.

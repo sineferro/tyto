@@ -644,6 +644,25 @@ func TestFamilyBounds(t *testing.T) {
 	})
 }
 
+// A family that says nothing of deleting one's own account refuses it, and one that says so allows it, at a level as at
+// the defaults.
+func TestDeleteOwnAccount(t *testing.T) {
+	const lvl = "images: [{line: g, channel: c, version: l, profile: {sessions: {deleteOwnAccount: " +
+		"{value: true, from: manual}}}}]\n"
+	key := profile.Key{Family: "fam", Line: "g", Channel: "c", Version: "l"}
+	none := loads(t, keyedFam)
+	if p, _ := none.Select(key); p.Sessions.DeleteOwnAccount.V {
+		t.Error("a family that is silent allows an account to delete itself")
+	}
+	set := loads(t, keyedFam+"defaults: {sessions: {deleteOwnAccount: {value: true, from: manual}}}\n")
+	if p, _ := set.Select(key); !p.Sessions.DeleteOwnAccount.V || p.Sessions.DeleteOwnAccount.From != profile.Manual {
+		t.Errorf("the defaults' deleteOwnAccount reads %+v, want true from manual", p.Sessions.DeleteOwnAccount)
+	}
+	if p, ok := loads(t, keyedFam+lvl).Select(key); !ok || !p.Sessions.DeleteOwnAccount.V {
+		t.Errorf("a level's deleteOwnAccount reads %+v (%v), want true", p.Sessions.DeleteOwnAccount, ok)
+	}
+}
+
 // valid is the vocabulary's words for a value refused.
 func valid(says string) string { return "is not a valid family: " + says }
 
@@ -691,6 +710,7 @@ func TestFamilyValues(t *testing.T) {
 		{"an answer of status 199", "sessions: {forbidden: {value: {status: 199}, from: manual}}", status},
 		{"an answer of status 599", "sessions: {full: {value: {status: 599}, from: manual}}", ""},
 		{"an answer of status 600", "sessions: {full: {value: {status: 600}, from: manual}}", status},
+		{"a switch of deleting one's own account", "sessions: {deleteOwnAccount: {value: true, from: manual}}", ""},
 		{"no session not-found answer", "sessions: {notFound: null}", ""},
 		{"a session not-found answer of a body and no status", "sessions: {notFound: {value: {body: x}, from: manual}}", status},
 		{"no login refusal", "sessions: {loginRefused: null}", status},
@@ -832,6 +852,8 @@ func FuzzFamily(f *testing.F) {
 		head + "defaults: {sessions: {token: {value: {alphabet: ab, length: 2}, from: manual}}}\n",
 		head + "defaults: {relays: {rly: {skew: {value: 25h, from: manual}}}}\n",
 		head + "defaults: {listener: {conns: {value: -1, from: manual}}}\n",
+		head + "defaults: {sessions: {deleteOwnAccount: {value: true, from: manual}}}\n",
+		head + "defaults: {sessions: {deleteOwnAccount: {value: ~, from: manual}}}\n",
 		head + "defaults: {listener: {conns: {value: 1, from: manual}}}\n",
 		head + "defaults: {queries: {all: {value: {status: 600}, from: manual}}}\n",
 		head + "defaults: {sessions: {cap: null, logout: null, session: null, forbidden: null}}\n",

@@ -1,0 +1,25 @@
+# A one-time override whose target the machine keeps once a boot took it: the target stays, the override is disabled, and a
+# write of Once alone arms that target again.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset, boot-override]
+roles: [system]
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {at: {/Name: Kept System}}}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: PATCH, path: "{system}",
+           body: {Boot: {BootSourceOverrideEnabled: Once, BootSourceOverrideMode: UEFI, BootSourceOverrideTarget: Hdd}},
+           expect: {outcome: ok}}
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceRestart}, expect: {outcome: ok}}
+  - wait: {request: {method: GET, path: "{system}"},
+      expect: {at: {/Boot/BootSourceOverrideEnabled: Disabled, /Boot/BootSourceOverrideTarget: Hdd}},
+      polls: 30, every: 2s}
+  - session:
+      login: admin
+      requests:
+        - {method: PATCH, path: "{system}", body: {Boot: {BootSourceOverrideEnabled: Once}}, expect: {outcome: ok}}
+        - {method: GET, path: "{system}",
+           expect: {at: {/Boot/BootSourceOverrideEnabled: Once, /Boot/BootSourceOverrideTarget: Hdd}}}

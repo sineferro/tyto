@@ -285,3 +285,53 @@ func TestLANInterface(t *testing.T) {
 		}
 	}
 }
+
+// A restore ends the IPMI sessions as turning IPMI over LAN off does, whichever way the controller came to be off.
+func TestRestoreEndsSessionsOfSwitchedOff(t *testing.T) {
+	at := Place{boundsPath, "/Enabled"}
+	place := func(on string) []Kept { return []Kept{{Place: at, Value: []byte(on)}} }
+	for _, c := range []struct {
+		name         string
+		taken, now   string // the switch in the snapshot, and when it is restored
+		wantOn       bool
+		wantEnded    uint64
+		wantEndedNow uint64
+	}{
+		{"switched off by the snapshot", "false", "true", false, 2, 1},
+		{"switched on both before and after", "true", "true", true, 0, 0},
+		{"switched on by the snapshot", "true", "false", true, 1, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			src := tree{boundsPath: {Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}},
+				Body: []byte(`{"Enabled":true}`)}}
+			clk := clock.NewDriven(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
+			s, err := New(src, testErrs, machinetest.New(clk, nil), clk, WithBootTime("bmc", 0),
+				WithWrites(Writes{Forms: writeForms(), Behaviour: judging(Passed),
+					Properties: map[Place]WriteRule{at: {Class: WriteStored}}}),
+				WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LAN: at}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			set := func(on string) {
+				s.wmu.Lock()
+				defer s.wmu.Unlock()
+				s.put(place(on))
+			}
+			set(c.taken)
+			d := s.Save()
+			set(c.now)
+			if _, ended := s.IPMILAN(); ended != c.wantEndedNow {
+				t.Fatalf("setting the switch to %s ended %d times, want %d", c.now, ended, c.wantEndedNow)
+			}
+			p, err := s.Prepare(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Commit(p)
+			if on, ended := s.IPMILAN(); on != c.wantOn || ended != c.wantEnded {
+				t.Errorf("after the restore IPMI over LAN is %t and the sessions have ended %d times, want %t and %d",
+					on, ended, c.wantOn, c.wantEnded)
+			}
+		})
+	}
+}

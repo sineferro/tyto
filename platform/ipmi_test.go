@@ -30,6 +30,12 @@ const saidValues = "/ipmi/identify: no value for lit or for off, or one value fo
 // indicator is a place that shows the identify state.
 const indicator = "\"/redfish/v1/Systems/1#/LocationIndicatorActive\""
 
+const (
+	wrongType = "has a value of the wrong type"
+	saidLit   = "an identify value that is no boolean and no text of 1 to 64 bytes"
+	saidLAN   = "the value of a parameter that is no text and no whole number"
+)
+
 const misread = "a number that is neither decimal digits nor 0x and hexadecimal digits"
 
 var ipmiCases = []struct {
@@ -52,8 +58,8 @@ var ipmiCases = []struct {
 	{"a channel of zero", "{channel: {number: 0}}", "/ipmi/channel/number: a channel number outside 1 to 11"},
 	{"a channel no LAN has", "{channel: {number: 12}}", "/ipmi/channel/number: a channel number outside 1 to 11"},
 	{"a limit of no level", "{channel: {limit: none}}", "/ipmi/channel/limit: a level no session has"},
-	{"a channel past a byte", "{channel: {number: 257}}", "a value"},
-	{"a limit there is not", "{channel: {limit: zqcanary}}", "a value"},
+	{"a channel past a byte", "{channel: {number: 257}}", "/ipmi/channel/number: " + wrongType},
+	{"a limit there is not", "{channel: {limit: zqcanary}}", "/ipmi/channel/limit: " + wrongType},
 	{"a restore policy", "{restorePolicyAt: \"/redfish/v1/Systems/1#/PowerRestorePolicy\"}", ""},
 	{"a restore policy of null", "{restorePolicyAt: ~}", "/ipmi: a null, which would read as left out"},
 	{"a restore policy at no pointer", "{restorePolicyAt: /redfish/v1/Systems/1}",
@@ -72,13 +78,14 @@ var ipmiCases = []struct {
 	{"an indicator never lit", "{identify: {at: " + indicator + ", off: false}}", saidValues},
 	{"an indicator never off", "{identify: {at: " + indicator + ", lit: true}}", saidValues},
 	{"an indicator of one value", "{identify: {at: " + indicator + ", lit: Lit, off: Lit}}", saidValues},
-	{"an indicator of a number", "{identify: {at: " + indicator + ", lit: 1, off: 0}}", "a value"},
-	{"an indicator of an empty text", "{identify: {at: " + indicator + ", lit: Lit, off: \"\"}}", "a value"},
+	{"an indicator of a number", "{identify: {at: " + indicator + ", lit: 1, off: 0}}", "/ipmi/identify/lit: " + saidLit},
+	{"an indicator of an empty text", "{identify: {at: " + indicator + ", lit: Lit, off: \"\"}}",
+		"/ipmi/identify/off: " + saidLit},
 	{"an indicator of the longest text", "{identify: {at: " + indicator + ", lit: " + strings.Repeat("x", 64) + ", off: Off}}",
 		""},
 	{"an indicator of a text too long", "{identify: {at: " + indicator + ", lit: " + strings.Repeat("x", 65) + ", off: Off}}",
-		"a value"},
-	{"an indicator of a list", "{identify: {at: " + indicator + ", lit: [true], off: false}}", "a value"},
+		"/ipmi/identify/lit: " + saidLit},
+	{"an indicator of a list", "{identify: {at: " + indicator + ", lit: [true], off: false}}", "/ipmi/identify/lit: " + saidLit},
 	{"controls", "{control: {down: shutdown, up: button, cycle: ac-cycle, hardReset: restart, diagnostic: host-reset, " +
 		"soft: off}}", ""},
 	{"a control of null", "{control: {cycle: ~}}", "/ipmi: a null, which would read as left out"},
@@ -261,8 +268,9 @@ func TestIPMISet(t *testing.T) {
 
 // ipmiWords are a refusal's fixed words, after the place in the set where they name one.
 var ipmiWords = regexp.MustCompile(`^[a-z ,]+(: (/ipmi(/enabledAt|/restorePolicyAt|/firmware|/identify(/at|/lit|/off)?|` +
-	`/control/[a-zA-Z]+|/lan/[a-zA-Z]+(/at|/enabledAt|/value|/settable)?|/channel(/number|/limit)?|/boot(/store|/consumes)?|` +
-	`/sdr(/[0-9]+(/[a-zA-Z]+){0,3})?|/fru/[0-9]+(/[a-zA-Z0-9]+){0,3}|/sol/[a-zA-Z]+)?: )?[a-zA-Z0-9 ,-]+)*$`)
+	`/control(/[a-zA-Z]+)?|/lan(/[a-zA-Z]+(/at|/enabledAt|/value|/settable)?)?|/channel(/number|/limit)?|` +
+	`/boot(/store|/consumes)?|` +
+	`/sdr(/[0-9]+(/[a-zA-Z]+){0,4})?|/fru(/[0-9]+(/[a-zA-Z0-9]+){0,4})?|/sol(/[a-zA-Z]+)?)?: )?[a-zA-Z0-9 ,-]+)*$`)
 
 // FuzzIPMISet holds the guard to its word: a set's IPMI keys load with a channel and a limit that a LAN may have, or are
 // refused in fixed words that quote none of the file.

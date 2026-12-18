@@ -125,6 +125,7 @@ type ruleSet struct {
 	Session      profile.Named
 	Token        profile.Token
 	Collection   []byte
+	DeleteOwn    bool
 }
 
 func profiled(a profile.Value[profile.Answer]) Answer {
@@ -143,7 +144,8 @@ func ruleSetOf(p profile.Sessions) ruleSet {
 	return ruleSet{Cap: p.Cap.V, Timeout: p.Timeout.V, Unauthorized: profiled(p.Unauthorized),
 		LoginRefused: profiled(p.LoginRefused), Refused: profiled(p.Full), NotFound: profiled(p.NotFound),
 		Malformed: profiled(p.Malformed), Forbidden: profiled(p.Forbidden), Logout: profiled(p.Logout),
-		Session: p.Session.V, Token: p.Token.V, Collection: []byte(p.Collection.V)}
+		Session: p.Session.V, Token: p.Token.V, Collection: []byte(p.Collection.V),
+		DeleteOwn: p.DeleteOwnAccount.V}
 }
 
 func newTable(ss Sessions, src Recorded, now func() time.Time) (*table, error) {

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -466,6 +467,83 @@ func TestOverrideAndOrder(t *testing.T) {
 	if props := ordered.Properties(); len(props) != 1 || props[controller.Place{Path: sysAt, Pointer: "/Boot/BootOrder"}].Class !=
 		controller.WriteBound {
 		t.Errorf("the boot order alone classes %v, want the order alone", props)
+	}
+}
+
+// What a one-time override's target shows once a boot took it: none by default, the target the boot took where the
+// capability keeps it or the capture lists no none, and a write of Once alone then arms that target.
+func TestTargetAfterOnce(t *testing.T) {
+	boot := func(listed string) neutral {
+		src := capture()
+		src[sysAt] = strings.Replace(src[sysAt], `"Boot":{`, `"Boot":{"BootNext":"B1",`+listed, 1)
+		return src
+	}
+	const target = "/Boot/BootSourceOverrideTarget"
+	spent := snapOf(map[machine.Key]string{machine.Region("host", machine.BootConsumed): "Cd"})
+	once := []controller.Property{prop("/Boot/BootSourceOverrideEnabled", `"Once"`)}
+	for _, c := range []struct {
+		name   string
+		src    neutral
+		after  string
+		target string
+	}{
+		{"by default", boot(""), "", `"None"`},
+		{"none, with none listed", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":["None","Cd"],`), "none", `"None"`},
+		{"none, with no list", boot(""), "none", `"None"`},
+		{"keep", boot(""), "keep", `"Cd"`},
+		{"keep, with none listed", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":["None","Cd"],`), "keep", `"Cd"`},
+		{"the default, with a list that lacks none", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":["Pxe","Cd"],`),
+			"", `"Cd"`},
+		{"none, with a list that lacks none", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":["Pxe","Cd"],`),
+			"none", `"Cd"`},
+		{"none, with a null list", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":null,`), "none", `"None"`},
+		{"none, with a malformed list", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":["Pxe",1],`), "none", `"None"`},
+		{"none, with a string for a list", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":"Pxe",`), "none", `"None"`},
+		{"none, with an empty list", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":[],`), "none", `"Cd"`},
+		{"the default, with an empty list", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":[],`), "", `"Cd"`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := built(t, over(c.src), platform.Capabilities{BootOverride: &platform.BootOverride{TargetAfterOnce: c.after}})
+			shown := shownAt(s, sysAt, spent)
+			if shown[target] != c.target || shown["/Boot/BootSourceOverrideEnabled"] != `"Disabled"` ||
+				shown["/Boot/BootNext"] != "null" {
+				t.Errorf("shown %v, want target %s, Disabled and a null next boot", shown, c.target)
+			}
+			arms, ok := s.Act(sysAt, once, spent).(machine.Boot)
+			if !ok || arms.Target != strings.Trim(c.target, `"`) || arms.Disabled || arms.Continuous {
+				t.Errorf("a write of Once alone acts %+v, want it to arm the target shown", arms)
+			}
+
+		})
+	}
+}
+
+// A set that states none for the target after a one-time boot on a capture that lists no none states what never
+// happens, and the set remarks on it; stating it where it holds, or leaving it out, is no remark.
+func TestTargetAfterOnceRemark(t *testing.T) {
+	const allowed = `"BootSourceOverrideTarget@Redfish.AllowableValues":`
+	for _, c := range []struct {
+		name, list, after string
+		remarks           int
+	}{
+		{"none, with a list that lacks none", `["Pxe","Cd"]`, "none", 1},
+		{"none, with an empty list", `[]`, "none", 1},
+		{"none, with none listed", `["None","Cd"]`, "none", 0},
+		{"none, with no list", ``, "none", 0},
+		{"none, with a null list", `null`, "none", 0},
+		{"the default, with a list that lacks none", `["Pxe","Cd"]`, "", 0},
+		{"keep, with a list that lacks none", `["Pxe","Cd"]`, "keep", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			src := capture()
+			if c.list != "" {
+				src[sysAt] = strings.Replace(src[sysAt], `"Boot":{`, `"Boot":{`+allowed+c.list+`,`, 1)
+			}
+			s := built(t, over(src), platform.Capabilities{BootOverride: &platform.BootOverride{TargetAfterOnce: c.after}})
+			if got := s.Remarks(); len(got) != c.remarks {
+				t.Errorf("Remarks = %q, want %d", got, c.remarks)
+			}
+		})
 	}
 }
 

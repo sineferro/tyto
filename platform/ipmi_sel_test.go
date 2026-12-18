@@ -5,8 +5,10 @@ package platform_test
 import (
 	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -93,5 +95,47 @@ func TestIPMISELWithoutModel(t *testing.T) {
 	want := "platform: " + bmcSet + " is not valid platform data: /ipmi/sel/log: no log that the event-log capability models"
 	if err == nil || err.Error() != want {
 		t.Errorf("Load = %v, want %q", err, want)
+	}
+}
+
+// The numbers of an event reach the record of the log as they are written, so only decimal digits and 0x with hexadecimal
+// ones are read: 010 would otherwise be 8.
+func TestIPMISELNumberForms(t *testing.T) {
+	t.Parallel()
+	const at = "/capabilities/event-log/logs/entries/event/"
+	for _, c := range []struct {
+		name, field, value, said string
+	}{
+		{"a sensor in decimal", "sensorNumber", "8", ""},
+		{"a sensor in hexadecimal", "sensorNumber", "0x08", ""},
+		{"a sensor of the most", "sensorNumber", "255", ""},
+		{"a sensor of the most in hexadecimal", "sensorNumber", "0xff", ""},
+		{"an event type in decimal", "eventType", "8", ""},
+		{"an event type in hexadecimal", "eventType", "0x08", ""},
+		{"a sensor in octal", "sensorNumber", "010", at + "sensorNumber: " + misread},
+		{"a sensor in the other octal", "sensorNumber", "0o10", at + "sensorNumber: " + misread},
+		{"a sensor in binary", "sensorNumber", "0b11", at + "sensorNumber: " + misread},
+		{"a sensor with an underscore", "sensorNumber", "1_0", at + "sensorNumber: " + misread},
+		{"an event type in octal", "eventType", "010", at + "eventType: " + misread},
+		{"an event type in the other octal", "eventType", "0o10", at + "eventType: " + misread},
+		{"an event type in binary", "eventType", "0b11", at + "eventType: " + misread},
+		{"an event type with an underscore", "eventType", "1_0", at + "eventType: " + misread},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			event := `{generator: "0x0120", sensorType: Fan, sensorNumber: 1, eventType: 1, direction: assert, data: "01"}`
+			event = strings.Replace(event, c.field+": 1,", c.field+": "+c.value+",", 1)
+			_, err := platform.Load(tree(map[string]string{bmcSet: logged(event, "{sel: {log: events}}")}), b1)
+			if c.said == "" {
+				if err != nil {
+					t.Errorf("Load = %v, want it to load", err)
+				}
+				return
+			}
+			if want := "platform: " + bmcSet + " is not valid platform data: " + c.said; !errors.Is(err, platform.ErrMalformed) ||
+				!errors.Is(err, yamlread.ErrNumber) || err.Error() != want {
+				t.Errorf("Load = %v, want %q", err, want)
+			}
+		})
 	}
 }

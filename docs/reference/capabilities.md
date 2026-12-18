@@ -69,19 +69,23 @@ shows a controller that holds one list over the other.
 ## `boot-override`
 
 `boot-override` takes the system's boot override and next boot; the lists are the values it takes, the defaults where
-not given.
+not given. `targetAfterOnce` is what the target shows once a boot has taken a one-time override: none, the default, or
+keep, the target the boot took. Either way the next boot shows null.
 
 Where a list is not given it takes the values the DMTF schema defines for the property. Where the set serves IPMI the
 override is its [boot flags](../guides/ipmi.md#the-boot-flags) too, unless the set's `ipmi` [splits
 them](roost.md#ipmi-1). A boot takes a `Once` override as it completes. `BootSourceOverrideEnabled` is then `Disabled`,
-`BootSourceOverrideTarget` `None` whether or not the capture lists it as allowable, and `BootNext` null; the mode stays.
-A `Continuous` override stays as it is, and one that a client disabled keeps its target. The captured `BootNext` is null
-as soon as a client writes any of the override, unless that gives another.
+`BootSourceOverrideTarget` `None` and `BootNext` null; the mode stays. Where `targetAfterOnce` is `keep`, or the capture
+lists allowable targets and `None` is not one of them, the target stays the one the boot took, so that a client's write
+of what it reads is one the system lists; a write of `Once` alone then arms that target again. A `Continuous` override
+stays as it is, and one that a client disabled keeps its target. The captured `BootNext` is null as soon as a client
+writes any of the override, unless that gives another.
 
 <!-- keys platform.BootOverride -->
 
 - `modes` (list of text).
 - `enablements` (list of text).
+- `targetAfterOnce` (text); one of `none`, `keep`; `none` where not given.
 
 ## `boot-order`
 
@@ -259,7 +263,8 @@ LAN. `connections` is of `redfish` alone and `sessions` of `ipmi` alone.
 <!-- keys platform.SurfaceLife -->
 
 - `redfish` (object): `redfish` is the life of the controller's `redfish` service.
-- `ipmi` (object): `ipmi` is the life of the `ipmi` over LAN that the controller's set states.
+- `ipmi` (object): `ipmi` is the life of the `ipmi` over LAN that the controller's set states. Every whole number under
+  it, as requests, connections and sessions, is held to the forms of an event-log number.
 
 The members of `redfish`:
 
@@ -491,7 +496,8 @@ Each entry of `shows`:
 capture holds, oldest first, and appends an entry for each event of the machine its triggers match, dated by the
 controller's clock, which is the node's until a client sets it over IPMI or at its DateTime; an operator's act appends
 one by its name. The DateTime of its service shows that clock, where no client writes it. A log the set does not name is
-served as captured and never grows.
+served as captured and never grows. Every whole number under it, as capacity, sensorNumber and eventType, is decimal
+digits with no leading zero, or 0x and lowercase hexadecimal digits: 1_000, +8 and 010 are refused.
 
 <!-- keys platform.EventLog -->
 

@@ -52,8 +52,8 @@ var lanCases = []struct {
 	{"a value that is none of the parameter's", "{lan: {address: {value: zqcanary}}}", "/ipmi/lan/address" + saidValue},
 	{"a number where a text is", "{lan: {header: {value: 404010}}}", "/ipmi/lan/header" + saidValue},
 	{"a VLAN past the last", "{lan: {vlan: {value: 4095}}}", "/ipmi/lan/vlan" + saidValue},
-	{"a value of a list", "{lan: {address: {value: [192.0.2.1]}}}", "a value"},
-	{"a value that is a truth", "{lan: {arpControl: {value: true}}}", "a value"},
+	{"a value of a list", "{lan: {address: {value: [192.0.2.1]}}}", "/ipmi/lan/address/value: " + saidLAN},
+	{"a value that is a truth", "{lan: {arpControl: {value: true}}}", "/ipmi/lan/arpControl/value: " + saidLAN},
 	{"a null parameter", "{lan: {address: ~}}", "/ipmi: a null, which would read as left out"},
 	{"a parameter there is not", "{lan: {suites: {value: 1}}}", "a value"},
 }

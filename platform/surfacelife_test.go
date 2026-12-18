@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -183,4 +184,37 @@ func TestSurfaceLifeParameters(t *testing.T) {
 			t.Errorf("Load of the same relay set with another capability = %v", err)
 		}
 	})
+}
+
+// The sessions a trigger waits for are counted as digits, so a form that YAML reads as another number is refused.
+func TestSurfaceLifeSessionForms(t *testing.T) {
+	t.Parallel()
+	const at = "/capabilities/surface-life/ipmi/triggers/0/when/sessions: "
+	for _, c := range []struct {
+		name, sessions, said string
+	}{
+		{"decimal", "8", ""},
+		{"hexadecimal", "0x08", ""},
+		{"the most in hexadecimal", "0x3f", ""},
+		{"octal", "010", at + misread},
+		{"the other octal", "0o10", at + misread},
+		{"binary", "0b11", at + misread},
+		{"an underscore", "1_0", at + misread},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			caps := ipmiLife("{when: {sessions: " + c.sessions + "}, state: stuck}")
+			_, err := platform.Load(tree(map[string]string{bmcSet: bmcWith(caps)}), b1)
+			if c.said == "" {
+				if err != nil {
+					t.Errorf("Load = %v, want it to load", err)
+				}
+				return
+			}
+			if want := "platform: " + bmcSet + " is not valid platform data: " + c.said; !errors.Is(err, platform.ErrMalformed) ||
+				!errors.Is(err, yamlread.ErrNumber) || err.Error() != want {
+				t.Errorf("Load = %v, want %q", err, want)
+			}
+		})
+	}
 }

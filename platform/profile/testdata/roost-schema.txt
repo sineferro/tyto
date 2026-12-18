@@ -248,6 +248,7 @@ type profile.Rule
 type profile.Sessions
   cap profile.Value[int] omitempty
   collection profile.Value[string] omitempty
+  deleteOwnAccount profile.Value[bool] omitempty
   forbidden profile.Value[profile.Answer] omitempty
   full profile.Value[profile.Answer] omitempty
   loginRefused profile.Value[profile.Answer] omitempty

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/ingest/importer"
@@ -27,7 +28,7 @@ var checkCaptureBytes = 2 * importer.DefaultLimits().Bytes
 // sanitized capture the checkout does not hold is not refused: its set's file is listed in the report, and the rest of the
 // check goes on. The report is the lines to print for what the check found that is no refusal.
 func CheckRoost(dir string) (report []string, err error) {
-	absent := []string(nil)
+	var absent, remarks []string
 	r, err := roost.Open(dir)
 	if err != nil {
 		return nil, err
@@ -41,7 +42,14 @@ func CheckRoost(dir string) (report []string, err error) {
 	check := func(s roost.Launch) error {
 		res, err := admission.Resolve(r, admission.For(s))
 		if err == nil {
-			err = node.Check(res)
+			var got []string
+			got, err = node.Remarks(res)
+			for _, g := range got {
+				g = inSet(res, s.Tree, g)
+				if !slices.Contains(remarks, g) {
+					remarks = append(remarks, g)
+				}
+			}
 		}
 		var ref *admission.Refusal
 		if errors.As(err, &ref) && ref.Kind == admission.KindCapture && ref.Where != "" && errors.Is(err, importer.ErrAbsent) {
@@ -77,7 +85,18 @@ func CheckRoost(dir string) (report []string, err error) {
 	for _, set := range absent {
 		report = append(report, set+" names a capture this checkout does not hold")
 	}
-	return append(report, ch.Notices()...), nil
+	return append(append(report, ch.Notices()...), remarks...), nil
+}
+
+// inSet is the remark of a controller's set, led by the file of the set it is of, so that each set that makes the same
+// mistake is told of once.
+func inSet(res *admission.Resolved, tree, remark string) string {
+	for c, set := range res.Platform().Sets {
+		if strings.HasPrefix(remark, "controller "+c+" ") {
+			return "platforms/" + tree + "/controllers/" + set.ID + ".yaml: " + remark
+		}
+	}
+	return remark
 }
 
 // takenAct says whether the operator API has the act of the step, takes its body (or, where a value is only known at a
