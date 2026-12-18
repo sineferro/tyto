@@ -829,6 +829,11 @@ func TestIPMIBootTaken(t *testing.T) {
 				t.Fatalf("PATCH = %d %s", got.Status, got.Body)
 			}
 			wants("enabled alone", "Once "+target+" UEFI", "null", onceUEFI, device)
+			overrides(t, r, "Once", "Hdd", "UEFI")
+			r.n.current().FactoryDefault()
+			booted(t, r.n)
+			target, device = afterwards("Hdd", toDisk)
+			wants("at the factory defaults", "Disabled "+target+" UEFI", "null", spent, device)
 		})
 	}
 	t.Run("one that stands is not taken", func(t *testing.T) {
@@ -1036,6 +1041,12 @@ func TestIPMIBootFactory(t *testing.T) {
 	r.n.current().FactoryDefault()
 	booted(t, r.n)
 	wantOverride(t, r, "at the factory defaults of a controller without IPMI", "Disabled None UEFI")
+
+	r = modelServed(t, levelRig(t, "kept-target"))
+	overrides(t, r, "Once", "Pxe", "UEFI")
+	r.n.current().FactoryDefault()
+	booted(t, r.n)
+	wantOverride(t, r, "at the factory defaults of a controller that keeps its target", "Disabled Pxe UEFI")
 
 	r = booting(t, "{}", "")
 	l := lanOf(t, r)

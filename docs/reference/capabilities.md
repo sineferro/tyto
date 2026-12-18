@@ -69,17 +69,18 @@ shows a controller that holds one list over the other.
 ## `boot-override`
 
 `boot-override` takes the system's boot override and next boot; the lists are the values it takes, the defaults where
-not given. `targetAfterOnce` is what the target shows once a boot has taken a one-time override: none, the default, or
-keep, the target the boot took. Either way the next boot shows null.
+not given. `targetAfterOnce` is what the target shows once a boot has taken a one-time override, or a factory default
+any: none, the default, or keep, the target it had. Either way the next boot shows null.
 
 Where a list is not given it takes the values the DMTF schema defines for the property. Where the set serves IPMI the
 override is its [boot flags](../guides/ipmi.md#the-boot-flags) too, unless the set's `ipmi` [splits
 them](roost.md#ipmi-1). A boot takes a `Once` override as it completes. `BootSourceOverrideEnabled` is then `Disabled`,
 `BootSourceOverrideTarget` `None` and `BootNext` null; the mode stays. Where `targetAfterOnce` is `keep`, or the capture
 lists allowable targets and `None` is not one of them, the target stays the one the boot took, so that a client's write
-of what it reads is one the system lists; a write of `Once` alone then arms that target again. A `Continuous` override
-stays as it is, and one that a client disabled keeps its target. The captured `BootNext` is null as soon as a client
-writes any of the override, unless that gives another.
+of what it reads is one the system lists; a write of `Once` alone then arms that target again. A factory default leaves
+the target of an override as such a boot does. A `Continuous` override stays as it is, and one that a client disabled
+keeps its target. The captured `BootNext` is null as soon as a client writes any of the override, unless that gives
+another.
 
 <!-- keys platform.BootOverride -->
 

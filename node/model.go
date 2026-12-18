@@ -91,7 +91,7 @@ type model struct {
 
 	start map[machine.Key]string // the machine's state as the level starts it, which no later level's is
 
-	remarks []string // what the controllers' sets state that the capture makes no thing of
+	remarks []Remark // what the controllers' sets state that the capture makes no thing of
 }
 
 // inputsOf is what a start r, its capture as t serves it, gives a modelled node to derive its machine from.
@@ -442,7 +442,7 @@ func (mo *model) writes(own controller.Recorded, paths []string, p profile.Profi
 	if set == nil || err != nil {
 		return controller.WithWrites(w), nil, err
 	}
-	mo.remark(set)
+	mo.remark(answerer.BMC, set)
 	// The staged settings show the live values from the machine; a row there would show them again in the binding's
 	// own encoding.
 	if live := set.Live(); live != "" && slices.ContainsFunc(mo.b.Rows, func(r generate.Row) bool { return r.Path == live }) {
@@ -469,7 +469,7 @@ func (mo *model) relayWrites(id answerer.ID, src controller.Recorded, paths []st
 	if set == nil || err != nil {
 		return nil, nil, err
 	}
-	mo.remark(set)
+	mo.remark(id, set)
 	rows := set.Sourced()
 	for i := range rows {
 		rows[i].Controller = string(id)
@@ -477,9 +477,10 @@ func (mo *model) relayWrites(id answerer.ID, src controller.Recorded, paths []st
 	return []controller.Option{controller.WithWrites(set.Writes(controller.Writes{Forms: p.Writes}))}, rows, nil
 }
 
-// remark keeps what set remarks on, once each over the node's lives.
-func (mo *model) remark(set *capability.Set) {
-	for _, r := range set.Remarks() {
+// remark keeps what the set of controller id remarks on, once each over the node's lives.
+func (mo *model) remark(id answerer.ID, set *capability.Set) {
+	for _, text := range set.Remarks() {
+		r := Remark{Controller: string(id), Text: text}
 		if !slices.Contains(mo.remarks, r) {
 			mo.remarks = append(mo.remarks, r)
 		}

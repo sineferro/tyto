@@ -159,7 +159,8 @@ func capabilityNotes() map[string]string {
 			"`BootSourceOverrideTarget` `None` and `BootNext` null; the mode stays. Where `targetAfterOnce` is `keep`, or the " +
 			"capture lists allowable targets and `None` is not one of them, the target stays the one the boot took, so " +
 			"that a client's write of what it reads is one the system lists; a write of `Once` alone then arms that target " +
-			"again. A `Continuous` override stays as it is, and one that a client disabled keeps its target. " +
+			"again. A factory default leaves the target of an override as such a boot does. " +
+			"A `Continuous` override stays as it is, and one that a client disabled keeps its target. " +
 			"The captured `BootNext` is null as soon as a client writes any of the override, unless that gives another.",
 		"StoredSettings": "It never keeps an annotation or the properties " + quote(unstored) + ", and no resource " +
 			"at or under " + quote(notSettings) + ". It names at least one resource or pointer.",

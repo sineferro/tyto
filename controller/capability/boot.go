@@ -104,8 +104,8 @@ func buildBoot(s *Set, b *building, caps platform.Capabilities) error {
 	var listed []string
 	if json.Unmarshal(sys.Boot.Allowed, &listed) == nil && listed != nil && !slices.Contains(listed, noTarget) {
 		if caps.BootOverride != nil && caps.BootOverride.TargetAfterOnce == "none" {
-			s.remarks = append(s.remarks, "controller "+b.ctx.ID+" states targetAfterOnce none, which its capture's allowable "+
-				"targets lack, so the target stays")
+			s.remarks = append(s.remarks, "states targetAfterOnce none, which its capture's allowable targets lack, so the "+
+				"target stays")
 		}
 		bt.noneAfterOnce = false
 	}
@@ -114,6 +114,7 @@ func buildBoot(s *Set, b *building, caps platform.Capabilities) error {
 			return ErrConfig
 		}
 	}
+	s.bootTargetStays = !bt.noneAfterOnce
 	s.parts = append(s.parts, bt)
 	return nil
 }

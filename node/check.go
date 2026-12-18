@@ -17,9 +17,11 @@ func Check(r *admission.Resolved) error {
 	return err
 }
 
-// Remarks checks the start r as Check does, and returns what the sets of its controllers state that its capture makes no
-// thing of, one line each: no refusal.
-func Remarks(r *admission.Resolved) ([]string, error) {
+// Remark is what the set of a controller states that its capture makes no thing of, its Text to be read after the set's name.
+type Remark struct{ Controller, Text string }
+
+// Remarks checks the start r as Check does, and returns what it remarks on the sets of its controllers: no refusal.
+func Remarks(r *admission.Resolved) ([]Remark, error) {
 	n, err := start(r, Config{}, clock.NewDriven(time.Unix(0, 0).UTC()))
 	if err != nil {
 		return nil, err

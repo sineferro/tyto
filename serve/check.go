@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/ingest/importer"
@@ -42,12 +41,12 @@ func CheckRoost(dir string) (report []string, err error) {
 	check := func(s roost.Launch) error {
 		res, err := admission.Resolve(r, admission.For(s))
 		if err == nil {
-			var got []string
+			var got []node.Remark
 			got, err = node.Remarks(res)
 			for _, g := range got {
-				g = inSet(res, s.Tree, g)
-				if !slices.Contains(remarks, g) {
-					remarks = append(remarks, g)
+				line := "platforms/" + s.Tree + "/controllers/" + res.Platform().Sets[g.Controller].ID + ".yaml " + g.Text
+				if !slices.Contains(remarks, line) {
+					remarks = append(remarks, line)
 				}
 			}
 		}
@@ -86,17 +85,6 @@ func CheckRoost(dir string) (report []string, err error) {
 		report = append(report, set+" names a capture this checkout does not hold")
 	}
 	return append(append(report, ch.Notices()...), remarks...), nil
-}
-
-// inSet is the remark of a controller's set, led by the file of the set it is of, so that each set that makes the same
-// mistake is told of once.
-func inSet(res *admission.Resolved, tree, remark string) string {
-	for c, set := range res.Platform().Sets {
-		if strings.HasPrefix(remark, "controller "+c+" ") {
-			return "platforms/" + tree + "/controllers/" + set.ID + ".yaml: " + remark
-		}
-	}
-	return remark
 }
 
 // takenAct says whether the operator API has the act of the step, takes its body (or, where a value is only known at a

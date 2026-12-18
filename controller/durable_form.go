@@ -511,11 +511,11 @@ func readAccount(w *jsonwalk.Walk) (Created, error) {
 		"ipmi": func() error {
 			return w.ObjectWith(map[string]func() error{
 				"user": func() error {
-					id, err := w.Int(maxNumber)
+					id, err := octet(w)
 					if err == nil && (id < firstUser || id > lastUser) {
 						err = jsonwalk.ErrShape
 					}
-					a.User = uint8(id) //nolint:gosec // within the ids given, or refused
+					a.User = id
 					return err
 				},
 				"hadKey": func() (err error) { a.HadKey, err = w.Bool(); return err },
@@ -547,10 +547,13 @@ func readAccount(w *jsonwalk.Walk) (Created, error) {
 // octet reads a number of one byte.
 func octet(w *jsonwalk.Walk) (uint8, error) {
 	n, err := w.Int(maxNumber)
-	if err == nil && (n < 0 || n > math.MaxUint8) {
-		err = jsonwalk.ErrShape
+	if err != nil {
+		return 0, err
 	}
-	return uint8(n), err //nolint:gosec // within a byte, or refused
+	if n < 0 || n > math.MaxUint8 {
+		return 0, jsonwalk.ErrShape
+	}
+	return uint8(n), nil
 }
 
 func instant(w *jsonwalk.Walk) (time.Time, error) {

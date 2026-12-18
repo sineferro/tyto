@@ -5,9 +5,9 @@ package sel
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"math"
 	"slices"
-	"strconv"
 	"time"
 )
 
@@ -128,7 +128,7 @@ func SensorTypeName(code uint8) (string, bool) {
 // watchdog of IPMI v1.5 and later.
 func SensorTypeOf(name string) (uint8, bool) {
 	if code, ok := Hex(name, 1); ok {
-		return uint8(code), true //nolint:gosec // of one byte
+		return code[0], true
 	}
 	if name == sensorTypes[watchdog2] {
 		return watchdog2, true
@@ -137,13 +137,16 @@ func SensorTypeOf(name string) (uint8, bool) {
 	return uint8(max(n, 0)), n > 0 //nolint:gosec // an index of few words
 }
 
-// Hex is the number of so many bytes that text writes as 0x and two digits a byte.
-func Hex(text string, size int) (uint32, bool) {
+// Hex is the number of so many bytes that text writes as 0x and two digits a byte, its first byte the high one.
+func Hex(text string, size int) ([]byte, bool) {
 	if len(text) != 2+2*size || text[0] != '0' || text[1]|0x20 != 'x' {
-		return 0, false
+		return nil, false
 	}
-	n, err := strconv.ParseUint(text[2:], 16, 32)
-	return uint32(n), err == nil //nolint:gosec // parsed as one
+	b, err := hex.DecodeString(text[2:])
+	if err != nil {
+		return nil, false
+	}
+	return b, true
 }
 
 // Info is what Get SEL Info tells of a log.

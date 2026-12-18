@@ -126,6 +126,9 @@ type Writes struct {
 	// ResetKeepsSessions leaves the sessions in place across a reset of the controller, by its manager's action, the
 	// operator's or IPMI's; without it a reset ends them, as every other reboot does with it too.
 	ResetKeepsSessions bool
+	// BootTargetStays leaves the target of a boot override that a factory default takes away, as a boot that takes a one-time
+	// one does on such a system; without it the target is then None.
+	BootTargetStays bool
 	// Claimed are the places that the behaviour code shows or takes the writes of, where nothing else may show a value.
 	Claimed []Place
 	// Logs are the logs the controller grows, and Events the event service that sends what they append; nil for none.

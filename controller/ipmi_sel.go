@@ -125,9 +125,8 @@ func recordOf(body []byte) (sel.Record, bool) {
 	if err != nil || !told || !known || !whole {
 		return sel.Record{}, false
 	}
-	r := sel.Event{Generator: uint16(generator), //nolint:gosec // of two bytes
-		SensorType: kind, SensorNumber: *e.SensorNumber}.Record()
-	binary.BigEndian.PutUint32(r[12:], what)
+	r := sel.Event{Generator: binary.BigEndian.Uint16(generator), SensorType: kind, SensorNumber: *e.SensorNumber}.Record()
+	copy(r[12:], what)
 	return r.Logged(0, at), true
 }
 

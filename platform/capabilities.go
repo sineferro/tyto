@@ -228,8 +228,8 @@ func (a MachineAct) Taken() string {
 }
 
 // BootOverride takes the system's boot override and next boot; the lists are the values it takes, the defaults
-// where not given. TargetAfterOnce is what the target shows once a boot has taken a one-time override: none, the
-// default, or keep, the target the boot took. Either way the next boot shows null.
+// where not given. TargetAfterOnce is what the target shows once a boot has taken a one-time override, or a factory
+// default any: none, the default, or keep, the target it had. Either way the next boot shows null.
 type BootOverride struct {
 	Modes           []string `yaml:"modes"`
 	Enablements     []string `yaml:"enablements"`

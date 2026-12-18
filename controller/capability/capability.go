@@ -70,10 +70,12 @@ type Set struct {
 	keepSessions bool
 	// resetKeeps leaves the sessions in place across a clean reset of the controller.
 	resetKeeps bool
-	remarks    []string
+	// bootTargetStays leaves the boot override its target once the override is over.
+	bootTargetStays bool
+	remarks         []string
 }
 
-// Remarks are what the set states that its capture makes no thing of, one line each: no refusal.
+// Remarks are what the set states that its capture makes no thing of, each to be read after the set's name: no refusal.
 func (s *Set) Remarks() []string { return slices.Clone(s.remarks) }
 
 // part is one capability as it runs: the places it writes or shows, its classes, and what it shows at a path.
@@ -280,7 +282,7 @@ func (s *Set) Writes(base controller.Writes) controller.Writes {
 	w.Properties = s.Properties()
 	maps.Copy(w.Properties, base.Properties)
 	w.Settings, w.KeepSessions, w.Update = s.Settings(), s.keepSessions, s.update
-	w.ResetKeepsSessions = s.resetKeeps
+	w.ResetKeepsSessions, w.BootTargetStays = s.resetKeeps, s.bootTargetStays
 	w.Logs, w.Events, w.Certificate = s.logs, s.events, s.certificate
 	for _, p := range s.parts {
 		if _, keeps := p.(*stored); !keeps {

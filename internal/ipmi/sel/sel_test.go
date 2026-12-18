@@ -112,19 +112,18 @@ func FuzzHex(f *testing.F) {
 			return
 		}
 		n, ok := sel.Hex(text, size)
-		if ok && !strings.EqualFold(text, fmt.Sprintf("0x%0*x", 2*size, n)) {
-			t.Errorf("%q is read as %#x of %d bytes", text, n, size)
-		}
-		if !ok && n != 0 {
-			t.Errorf("%q is refused with %#x", text, n)
-		}
-		if size > 0 {
-			if back, ok := sel.Hex(fmt.Sprintf("0x%0*x", 2*size, n), size); ok && back != n {
-				t.Errorf("%#x is written and read back as %#x", n, back)
+		if !ok {
+			if n != nil {
+				t.Errorf("%q is refused with % x", text, n)
 			}
-			shout := "0X" + strings.ToUpper(fmt.Sprintf("%0*x", 2*size, n))
-			if back, ok := sel.Hex(shout, size); !ok || back != n {
-				t.Errorf("%s is read as %#x, %v, want %#x", shout, back, ok, n)
+			return
+		}
+		if len(n) != size || !strings.EqualFold(text, fmt.Sprintf("0x%x", n)) {
+			t.Errorf("%q is read as % x, want %d bytes", text, n, size)
+		}
+		for _, again := range []string{fmt.Sprintf("0x%x", n), fmt.Sprintf("0X%X", n)} {
+			if back, ok := sel.Hex(again, size); !ok || !bytes.Equal(back, n) {
+				t.Errorf("%s is read as % x, %v, want % x", again, back, ok, n)
 			}
 		}
 	})
@@ -142,8 +141,8 @@ func FuzzSensorTypeOf(f *testing.F) {
 			t.Errorf("%q is refused with the type %#x", name, got)
 		}
 		if hexed, isHex := sel.Hex(name, 1); isHex {
-			if !ok || uint32(got) != hexed {
-				t.Errorf("%q is the type %#x, %v, want %#x", name, got, ok, hexed)
+			if !ok || got != hexed[0] {
+				t.Errorf("%q is the type %#x, %v, want % x", name, got, ok, hexed)
 			}
 		} else if ok {
 			if word, named := sel.SensorTypeName(got); !named || word != name {

@@ -260,7 +260,10 @@ func (s *Sim) badPasswords() []byte {
 	tens := func(d time.Duration) uint16 {
 		return uint16(min((d+10*time.Second-1)/(10*time.Second), math.MaxUint16)) //nolint:gosec // none is below 0
 	}
-	out[1] = byte(min(p.threshold, math.MaxUint8))
+	out[1] = math.MaxUint8
+	if p.threshold < math.MaxUint8 {
+		out[1] = byte(p.threshold)
+	}
 	binary.LittleEndian.PutUint16(out[2:], tens(p.resetAfter))
 	binary.LittleEndian.PutUint16(out[4:], tens(p.duration))
 	return out

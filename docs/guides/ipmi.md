@@ -559,8 +559,8 @@ Any boot takes them, whoever asked for it, as the host's firmware would: a reset
 a Chassis Control does. The IPMI specification has it otherwise: the controller would clear the valid bit at a reset or
 a power cycle that no Chassis Control asked for.
 
-A factory default leaves an override that either surface set as a boot does, whether or not a boot ever took one. An
-override that nothing ever set stays as captured. Where the stores are split, a factory default empties the one that no
+A factory default leaves an override that either surface set as a boot does, whether or not a boot ever took one: its target
+is `None`, or stays where a boot leaves it. An override that nothing ever set stays as captured. Where the stores are split, a factory default empties the one that no
 boot takes, its mode too, and it shows what was captured.
 
 **What else the flags ask for.** Neither the controller nor the boot does anything with it:

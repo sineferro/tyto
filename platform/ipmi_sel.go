@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -73,7 +74,7 @@ func (v *LogEvent) Record() (sel.Record, error) {
 	if !ok {
 		return sel.Record{}, errors.New("generator: not two bytes in hex, as 0x0020, which a record of the log of IPMI holds")
 	}
-	e.Generator = uint16(generator) //nolint:gosec // of two bytes
+	e.Generator = binary.BigEndian.Uint16(generator)
 	if e.SensorType, ok = sel.SensorTypeOf(v.SensorType); !ok {
 		return sel.Record{}, errors.New("sensorType: no type of sensor that DMTF names, nor a byte in hex, as 0xc1")
 	}

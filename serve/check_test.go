@@ -306,7 +306,7 @@ func TestCheckRoostRemarks(t *testing.T) {
 		listed  = "[None, Pxe, Hdd, BiosSetup, UefiBootNext]"
 		lacking = "[Pxe, Hdd, BiosSetup, UefiBootNext]"
 		tree    = "platforms/kept-target/"
-		remark  = "controller bmc states targetAfterOnce none, which its capture's allowable targets lack, so the target stays"
+		remark  = " states targetAfterOnce none, which its capture's allowable targets lack, so the target stays"
 	)
 	stated := machines.Replace(set, "targetAfterOnce: keep", "targetAfterOnce: none")
 	for _, c := range []struct {
@@ -315,10 +315,10 @@ func TestCheckRoostRemarks(t *testing.T) {
 		want    []string
 	}{
 		{"none, where the capture lists no none", []machines.Change{stated, machines.Replace(machine, listed, lacking)},
-			[]string{set + ": " + remark}},
+			[]string{set + remark}},
 		{"none, in the sets of two trees", append([]machines.Change{stated, machines.Replace(machine, listed, lacking)},
 			twin(t, "kept-two", "none", listed, lacking)...),
-			[]string{set + ": " + remark, strings.Replace(set, "kept-target", "kept-two", 1) + ": " + remark}},
+			[]string{set + remark, strings.Replace(set, "kept-target", "kept-two", 1) + remark}},
 		{"none, where the capture lists none", []machines.Change{stated}, nil},
 		{"keep, where the capture lists no none", []machines.Change{machines.Replace(machine, listed, lacking)}, nil},
 	} {
