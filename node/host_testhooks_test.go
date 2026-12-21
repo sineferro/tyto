@@ -328,6 +328,9 @@ func TestHostLost(t *testing.T) {
 		power(machine.PowerOn)
 		host.Die()
 		power(machine.PowerOff)
+		// The machine shows the computer off before the node lists the loss; the node does both under its operator's lock.
+		r.n.opmu.Lock()
+		r.n.opmu.Unlock() //nolint:staticcheck // the lock is taken only to wait for the word that holds it to finish
 		f := r.n.Validity().Failures
 		if len(f) != 1 || f[0].Kind != operator.KindHost || f[0].Unit != computer || f[0].Marker != "host-1" {
 			t.Fatalf("the failures are %+v, want the lost host with its marker", f)
