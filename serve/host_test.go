@@ -4,12 +4,15 @@ package serve
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/node"
@@ -133,6 +136,17 @@ func hosted(t *testing.T, p *vmtest.Program) string {
 	return vmFile(t, "qemu: "+p.Path+"\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+filepath.Join(p.Root, "vms")+"\n")
 }
 
+// vmLine is --vm with the settings file of a VM run by the fake program, the sandbox off where the system has none, and
+// extra after it.
+func vmLine(t *testing.T, p *vmtest.Program, extra ...string) []string {
+	t.Helper()
+	line := []string{"--vm", hosted(t, p)}
+	if vmtest.NoSandbox {
+		line = append(line, "--no-sandbox")
+	}
+	return append(line, extra...)
+}
+
 // levels is the command line of the levels machine, which has a host, with settings in extra.
 func levels(t *testing.T, extra ...string) []string {
 	t.Helper()
@@ -157,18 +171,28 @@ func TestServeHost(t *testing.T) {
 	t.Run("a node run with --vm runs its host in the program, and ends it with the node", func(t *testing.T) {
 		p := vmtest.NewProgram(t)
 		gone(t, p)
-		launched(t, "", levels(t, "--vm", hosted(t, p))...)
+		launched(t, "", levels(t, vmLine(t, p)...)...)
 		if proof := p.Next(); proof.Alive() {
 			t.Error("the proof of the settings left its process")
 		}
-		if host := p.Next(); !host.Alive() {
-			t.Error("the host does not run")
+		if host := p.Next(); !host.Alive() || slices.Contains(host.Args, "-sandbox") == vmtest.NoSandbox {
+			t.Errorf("the host does not run, sandboxed: alive %v, args %q", host.Alive(), host.Args)
+		}
+	})
+	t.Run("with --no-sandbox the host runs outside the sandbox", func(t *testing.T) {
+		p := vmtest.NewProgram(t)
+		gone(t, p)
+		launched(t, "", levels(t, "--vm", hosted(t, p), "--no-sandbox")...)
+		for _, what := range []string{"the proof of the settings", "the host"} {
+			if f := p.Next(); slices.Contains(f.Args, "-sandbox") {
+				t.Errorf("%s runs sandboxed: %q", what, f.Args)
+			}
 		}
 	})
 	t.Run("every node of a count has a directory of its own", func(t *testing.T) {
 		p := vmtest.NewProgram(t)
 		gone(t, p)
-		launchedNodes(t, "", 2, levels(t, "--count", "2", "--vm", hosted(t, p))...)
+		launchedNodes(t, "", 2, levels(t, vmLine(t, p, "--count", "2")...)...)
 		for _, d := range []string{"node-1", "node-2"} {
 			if fi, err := os.Stat(filepath.Join(p.Root, "vms", d)); err != nil || !fi.IsDir() {
 				t.Errorf("%s: %v", d, err)
@@ -181,7 +205,7 @@ func TestServeHost(t *testing.T) {
 		script := filepath.Join(p.Root, "signals")
 		testkit.Must(t, os.WriteFile(script, []byte("#!/bin/sh\nkill -TERM $PPID\nexec "+p.Path+" \"$@\"\n"), 0o700))
 		p.Path = script
-		code, stdout, stderr := ranServe(t, "", levels(t, "--vm", hosted(t, p))...)
+		code, stdout, stderr := ranServe(t, "", levels(t, vmLine(t, p)...)...)
 		if code != 0 || !strings.HasPrefix(stdout, "redfish ") {
 			t.Errorf("exit %d, stdout %q, stderr %.300q; want 0 and the addresses", code, stdout, stderr)
 		}
@@ -196,7 +220,7 @@ func TestServeHost(t *testing.T) {
 			"body: {scale: 2}}")))
 		t.Setenv("TYTO_TEST_FAMILY", "")
 		t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
-		code, stdout, stderr := ranServe(t, "", scenarioLine(dir, "far", "--machine", "levels", "--vm", hosted(t, p))...)
+		code, stdout, stderr := ranServe(t, "", scenarioLine(dir, "far", vmLine(t, p, "--machine", "levels")...)...)
 		if code != 4 || stdout != "" {
 			t.Errorf("exit %d, stdout %q, stderr %.300q; want 4 and nothing printed", code, stdout, stderr)
 		}
@@ -213,7 +237,7 @@ func TestServeHost(t *testing.T) {
 		want string
 	}{
 		"a capture that is replayed, not modelled": {func(t *testing.T, p *vmtest.Program) []string {
-			return append(modelledFrom(t, machines.Named(t, "levels")).line(), "--vm", hosted(t, p))
+			return append(modelledFrom(t, machines.Named(t, "levels")).line(), vmLine(t, p)...)
 		}, "--vm runs the host of a modelled node"},
 		"a program that is not there": {func(t *testing.T, p *vmtest.Program) []string {
 			return levels(t, "--vm", vmFile(t, "qemu: /absent/qemu\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+
@@ -224,8 +248,12 @@ func TestServeHost(t *testing.T) {
 				filepath.Join(p.Root, "vms")+"\n"))
 		}, "the firmware files"},
 		"a directory the program cannot use": {func(t *testing.T, p *vmtest.Program) []string {
-			return levels(t, "--vm", vmFile(t, "qemu: "+p.Path+"\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+
-				filepath.Join(p.Code, "inside")+"\n"))
+			line := []string{"--vm", vmFile(t, "qemu: "+p.Path+"\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+
+				filepath.Join(p.Code, "inside")+"\n")}
+			if vmtest.NoSandbox {
+				line = append(line, "--no-sandbox")
+			}
+			return levels(t, line...)
 		}, "the directory cannot be made"},
 		"a file that does not read": {func(t *testing.T, p *vmtest.Program) []string {
 			return levels(t, "--vm", vmFile(t, "speed: 3\n"))
@@ -249,7 +277,8 @@ func TestServeHost(t *testing.T) {
 		t.Setenv("TYTO_TEST_FAMILY", "")
 		t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
 		line := []string{"--roost", dir, "--platform", "levels", "--bundle", "b1", "--addr", testkit.Loopback(),
-			"--admin-addr", testkit.Loopback(), "--vm", hosted(t, p)}
+			"--admin-addr", testkit.Loopback()}
+		line = append(line, vmLine(t, p)...)
 		code, stdout, stderr := ranServe(t, "", line...)
 		if code != 2 || stdout != "" || !strings.Contains(stderr, "--vm runs a host") {
 			t.Errorf("exit %d, stdout %q, stderr %.300q; want 2 and the words", code, stdout, stderr)
@@ -262,6 +291,12 @@ func TestHostRefused(t *testing.T) {
 		err := hostRefused(errors.Join(node.ErrHost, &vm.TapError{Name: "tytotap9"}))
 		if err == nil || !strings.Contains(err.Error(), `"tytotap9"`) {
 			t.Errorf("the refusal is %v", err)
+		}
+	})
+	t.Run("a sandbox the system's program does not have is refused, naming the flag that turns it off", func(t *testing.T) {
+		err := hostRefused(errors.Join(node.ErrHost, vm.ErrSandbox))
+		if code := exit.Code(err); code != 2 || !strings.Contains(err.Error(), "--no-sandbox") {
+			t.Errorf("the refusal is %v, exit %d", err, code)
 		}
 	})
 	t.Run("a variable store that cannot be read is refused as that", func(t *testing.T) {
@@ -279,6 +314,44 @@ func TestHostRefused(t *testing.T) {
 					t.Errorf("the refusal is %v", err)
 				}
 			})
+		}
+	})
+}
+
+func TestServeNoSandbox(t *testing.T) {
+	t.Setenv("TYTO_TEST_FAMILY", "")
+	t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
+	env := Env{Getenv: func(k string) (string, bool) {
+		return map[string]string{"TYTO_ADMIN_TOKEN": adminSecret}[k], k == "TYTO_ADMIN_TOKEN"
+	}}
+	m := machines.Named(t, "levels")
+	modelled := func(set map[string]string) map[string]string {
+		set["roost"], set["platform"] = m.Roost, m.Machine.Platform
+		return set
+	}
+	t.Run("a settings file turns the sandbox off as the flag does", func(t *testing.T) {
+		conf := filepath.Join(t.TempDir(), "serve.yaml")
+		testkit.Must(t, os.WriteFile(conf, []byte("no-sandbox: true\n"), 0o600))
+		set := modelled(map[string]string{"config": conf, "vm": vmFile(t, "qemu: q\ndirectory: d\n")})
+		cfg, _, _, _, err := settings(env, set)
+		if err != nil || cfg.Host == nil || !cfg.Host.NoSandbox {
+			t.Errorf("host %+v, %v; want the sandbox off", cfg.Host, err)
+		}
+	})
+	t.Run("on without --vm, or neither true nor false, it is a usage error naming it", func(t *testing.T) {
+		for name, set := range map[string]map[string]string{
+			"without --vm": modelled(map[string]string{"no-sandbox": "true"}),
+			"not a bool":   modelled(map[string]string{"no-sandbox": "maybe", "vm": vmFile(t, "qemu: q\ndirectory: d\n")}),
+		} {
+			_, _, _, _, err := settings(env, set)
+			if exit.Code(err) != 2 || !strings.Contains(fmt.Sprint(err), "--no-sandbox") {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+	})
+	t.Run("off without --vm says nothing of a VM", func(t *testing.T) {
+		if cfg, _, _, _, err := settings(env, modelled(map[string]string{"no-sandbox": "false"})); err != nil || cfg.Host != nil {
+			t.Errorf("host %+v, %v", cfg.Host, err)
 		}
 	})
 }

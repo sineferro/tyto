@@ -15,6 +15,7 @@ claim that it answers as a particular real server does.
 - `/dev/kvm`, where there is one: the program asks for KVM and falls back to software emulation, which boots more slowly.
 - A disk image with an OS on it, if you want the guest to boot more than the firmware. See [disks](#identity-and-disks).
 - For a guest on a tap, root, once, to make the tap ([network](#network)).
+- On Linux, a QEMU built with seccomp, which the project's is, or `--no-sandbox` ([the sandbox](#the-sandbox)).
 
 ## The settings file
 
@@ -34,6 +35,14 @@ Only a modelled node whose BMC powers a computer with a host and a POST can run 
 the node listens it runs the program once, as it will run the host, and ends it. A step that fails refuses the start with exit
 2 and names the step: the program, the firmware, the variables, the directory, or a tap. A node that was powered on when it
 started has its guest running when it is announced.
+
+## The sandbox
+
+The node runs the program in QEMU's seccomp sandbox, which denies it spawning other programs, raising its privileges,
+setting its resources and the system calls QEMU marks obsolete. A tap that takes no script needs none of these. Only Linux
+has the sandbox: on macOS and the BSDs, or with a QEMU built without seccomp, give `--no-sandbox` beside `--vm`, or
+`no-sandbox: true` in the `--config` file. Elsewhere than Linux, a node without it refuses to start with exit 2 and names
+the flag. `--no-sandbox` without `--vm` is refused too.
 
 ## What the node does with the power
 

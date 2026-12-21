@@ -95,7 +95,7 @@ func TestOpen(t *testing.T) {
 		os.Rename(r.qemu, filepath.Join(bin, "fake"))
 		os.Rename(r.qemu+".json", filepath.Join(bin, "fake.json"))
 		r.qemu = filepath.Join(bin, "fake")
-		s := Settings{QEMU: r.qemu}
+		s := Settings{QEMU: r.qemu, NoSandbox: vmtest.NoSandbox}
 		v, err := Open(s, r.config())
 		if err != nil {
 			t.Fatal(err)

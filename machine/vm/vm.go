@@ -115,6 +115,8 @@ var (
 	ErrInUse = errors.New("vm: directory in use")
 	// ErrDisks is the refusal of more disks than the VM has room for.
 	ErrDisks = errors.New("vm: more disks than the machine holds")
+	// ErrSandbox is the refusal of a sandbox on a system whose program has none.
+	ErrSandbox = errors.New("vm: sandbox only on linux")
 	// ErrStart is the failure of the program to start and greet as the settings have it.
 	ErrStart = errors.New("vm: program did not start")
 )
@@ -138,6 +140,7 @@ type Settings struct {
 	Memory     int    // MiB; 2048 if zero
 	Processors int    // 2 if zero
 	Disk       int    // MiB of each disk made, 1024 if zero; a disk that is there already is as it is
+	NoSandbox  bool   // runs the program outside its seccomp sandbox, which only Linux's program has
 }
 
 // Config is what the node that holds a VM gives it.
@@ -262,7 +265,10 @@ func (s Settings) resolve() (Settings, error) {
 
 // Open makes the VM's directory and proves the settings by running the program. The VM keeps the directory locked until
 // Close.
-func Open(s Settings, c Config) (*VM, error) {
+func Open(s Settings, c Config) (*VM, error) { return open(s, c, runtime.GOOS) }
+
+// open is Open on the system goos names, so that what only Linux has is tested on every system.
+func open(s Settings, c Config, goos string) (*VM, error) {
 	s, err := s.resolve()
 	if err != nil {
 		return nil, err
@@ -286,6 +292,9 @@ func Open(s Settings, c Config) (*VM, error) {
 	}) {
 		return nil, ErrSettings
 	}
+	if err := s.sandbox(goos); err != nil {
+		return nil, err
+	}
 	if err := checkNetwork(c); err != nil {
 		return nil, err
 	}
@@ -308,6 +317,14 @@ func Open(s Settings, c Config) (*VM, error) {
 	v.wait()
 	v.goroutine(v.teller)
 	return v, nil
+}
+
+// sandbox refuses the sandbox on a system other than Linux: it is seccomp's, which no other system's program has.
+func (s Settings) sandbox(goos string) error {
+	if !s.NoSandbox && goos != "linux" {
+		return ErrSandbox
+	}
+	return nil
 }
 
 // checkNetwork refuses cards whose addresses cannot be, or that repeat one, and a network that cannot be used or whose tap
@@ -627,12 +644,13 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		v.st.unmet = nil
 		_ = v.st.copyTo(none)
 		v.st.mu.Unlock()
-		args = commandLine(runtime.GOOS, v.set.Code, none, nil, v.set.Memory, v.set.Processors)
+		args = commandLine(runtime.GOOS, v.set.Code, none, nil, v.set.Memory, v.set.Processors, !v.set.NoSandbox)
 	default:
 		if host {
 			g = v.provision(start, b)
 		}
-		args = append(commandLine(runtime.GOOS, v.set.Code, v.vars, v.disks, v.set.Memory, v.set.Processors),
+		args = append(commandLine(runtime.GOOS, v.set.Code, v.vars, v.disks, v.set.Memory, v.set.Processors,
+			!v.set.NoSandbox),
 			networkArgs(v.cards, v.cfg.Network)...)
 	}
 	if v.cfg.SecondPort {

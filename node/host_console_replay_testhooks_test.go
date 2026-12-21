@@ -62,7 +62,7 @@ func TestHostHangReplay(t *testing.T) {
 	t.Run("T-HOST-033", func(t *testing.T) {
 		p := vmtest.NewProgram(t)
 		cfg := levelRig(t, "counted", machines.Replace("machines/counted.yaml", `PowerState: "On"`, `PowerState: "Off"`))
-		cfg.Host = &HostVM{Settings: vm.Settings{QEMU: p.Path, Code: p.Code, Vars: p.Vars},
+		cfg.Host = &HostVM{Settings: vm.Settings{QEMU: p.Path, Code: p.Code, Vars: p.Vars, NoSandbox: vmtest.NoSandbox},
 			Directory: filepath.Join(p.Root, "vms")}
 		p.Configure(p.Path, vmtest.Conf{Recording: untilNMI(t)})
 		var mu sync.Mutex

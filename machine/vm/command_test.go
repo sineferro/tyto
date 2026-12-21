@@ -3,6 +3,8 @@
 package vm
 
 import (
+	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -22,13 +24,13 @@ func TestCommandLine(t *testing.T) {
 			"-chardev", "socket,id=con,fd=4", "-serial", "chardev:con",
 			"-device", "virtio-rng-pci,addr=0x1e", "-device", "qemu-xhci,id=usb,addr=0x1d",
 		}
-		if got := commandLine("linux", "/fw/code.fd", "/node/vars.fd", nil, 512, 3); !slices.Equal(got, want) {
+		if got := commandLine("linux", "/fw/code.fd", "/node/vars.fd", nil, 512, 3, false); !slices.Equal(got, want) {
 			t.Errorf("got  %q\nwant %q", got, want)
 		}
 	})
 	t.Run("each disk is a drive of its own controller, at the next address and with its serial", func(t *testing.T) {
 		ds := []drive{{"/node/disk0.raw", "S0"}, {"/node/disk1.raw", "S 1"}}
-		got := commandLine("linux", "/c", "/v", ds, 1, 1)
+		got := commandLine("linux", "/c", "/v", ds, 1, 1, false)
 		want := []string{"-drive", "if=none,id=disk0,format=raw,file=/node/disk0.raw",
 			"-device", "nvme,drive=disk0,serial=S0,addr=0x11.0,multifunction=on",
 			"-drive", "if=none,id=disk1,format=raw,file=/node/disk1.raw",
@@ -40,7 +42,7 @@ func TestCommandLine(t *testing.T) {
 	t.Run("the disks' addresses are clear of the other devices' and each other's at the most", func(t *testing.T) {
 		used := map[string]bool{}
 		var addrs []string
-		for _, a := range commandLine("linux", "/c", "/v", make([]drive, MaxDisks), 1, 1) {
+		for _, a := range commandLine("linux", "/c", "/v", make([]drive, MaxDisks), 1, 1, false) {
 			if _, at, ok := strings.Cut(a, ",addr="); ok && strings.HasPrefix(a, "nvme") {
 				addr, _, _ := strings.Cut(at, ",")
 				if slot, _, _ := strings.Cut(addr, "."); used[addr] || slices.Contains([]string{"0x1d", "0x1e", "0x1f"}, slot) {
@@ -55,7 +57,7 @@ func TestCommandLine(t *testing.T) {
 		}
 	})
 	t.Run("a comma in a path or a serial is doubled", func(t *testing.T) {
-		got := commandLine("linux", "/a,b/code", "/c,d/vars", []drive{{"/e,f/disk", "g,h"}}, 1, 1)
+		got := commandLine("linux", "/a,b/code", "/c,d/vars", []drive{{"/e,f/disk", "g,h"}}, 1, 1, false)
 		for _, want := range []string{"if=pflash,unit=0,format=raw,readonly=on,file=/a,,b/code",
 			"if=pflash,unit=1,format=raw,file=/c,,d/vars", "if=none,id=disk0,format=raw,file=/e,,f/disk",
 			"nvme,drive=disk0,serial=g,,h,addr=0x11.0,multifunction=on"} {
@@ -67,9 +69,19 @@ func TestCommandLine(t *testing.T) {
 	t.Run("accelerators: the hardware's where there is one, and software emulation last", func(t *testing.T) {
 		for goos, want := range map[string]string{"linux": "kvm:tcg", "darwin": "hvf:tcg", "freebsd": "tcg", "openbsd": "tcg",
 			"netbsd": "tcg"} {
-			if got := commandLine(goos, "/c", "/v", nil, 1, 1)[1]; got != "q35,accel="+want {
+			if got := commandLine(goos, "/c", "/v", nil, 1, 1, false)[1]; got != "q35,accel="+want {
 				t.Errorf("%s: %s", goos, got)
 			}
+		}
+	})
+	t.Run("sandboxed, the program may not spawn, raise privileges, set resources or use the obsolete", func(t *testing.T) {
+		want := []string{"-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"}
+		got := commandLine("linux", "/c", "/v", nil, 1, 1, true)
+		if i := slices.Index(got, "-sandbox"); i < 0 || i+2 > len(got) || !slices.Equal(got[i:i+2], want) {
+			t.Errorf("sandboxed: %q", got)
+		}
+		if got := commandLine("linux", "/c", "/v", nil, 1, 1, false); slices.Contains(got, "-sandbox") {
+			t.Errorf("unsandboxed: %q", got)
 		}
 	})
 	t.Run("the fake program finds the streams where the command line puts them", func(t *testing.T) {
@@ -131,6 +143,37 @@ func TestConsolePort(t *testing.T) {
 			}
 			if i := slices.Index(second, "null"); i < 1 || !slices.Equal(slices.Delete(second, i-1, i+1), first) {
 				t.Errorf("%s: but for its first port the host is run with %q, want %q", what, second, first)
+			}
+		}
+	})
+}
+
+func TestSandbox(t *testing.T) {
+	t.Run("elsewhere than Linux the sandbox is refused, and turned off it is not; on Linux either is taken", func(t *testing.T) {
+		opened := func(goos string, off bool) error {
+			r := newRig(t)
+			s := r.settings()
+			s.NoSandbox = off
+			v, err := open(s, r.config(), goos)
+			if err == nil {
+				v.Close()
+			}
+			return err
+		}
+		for _, goos := range []string{"darwin", "freebsd", "openbsd", "netbsd"} {
+			if err := opened(goos, false); !errors.Is(err, ErrSandbox) {
+				t.Errorf("%s, sandboxed: %v", goos, err)
+			}
+			if err := opened(goos, true); errors.Is(err, ErrSandbox) {
+				t.Errorf("%s, unsandboxed: %v", goos, err)
+			}
+		}
+		if runtime.GOOS != "linux" {
+			return
+		}
+		for _, off := range []bool{false, true} {
+			if err := opened("linux", off); err != nil {
+				t.Errorf("linux, sandbox off %v: %v", off, err)
 			}
 		}
 	})

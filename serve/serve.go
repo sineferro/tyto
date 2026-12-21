@@ -60,7 +60,10 @@ var Flags = []config.Flag{
 		"beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk " +
 		"made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, " +
 		"or the unrestricted user network with tftp, bootfile and http; nowhere if left out); only with a modelled node whose " +
-		"BMC powers a computer that has a host"},
+		"BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising " +
+		"its privileges, setting its resources and what is obsolete: Linux alone has it"},
+	{Name: "no-sandbox", Default: "false", Type: "bool", Bare: "true", Help: "run the --vm program outside its sandbox: " +
+		"for macOS, the BSDs and a program built without seccomp; only with --vm"},
 	{Name: "seed", Help: "the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and " +
 		"tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login " +
 		"recorded in one works in the other; drawn afresh for each node where not given; status reports it"},
@@ -318,6 +321,13 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 	if cfg.Accounts, cfg.Generated, err = accounts(env, eff["accounts"]); err != nil {
 		return fail(err)
 	}
+	unsandboxed, perr := strconv.ParseBool(eff["no-sandbox"].Val)
+	switch {
+	case perr != nil:
+		return fail(exit.Usagef("--no-sandbox is true or false"))
+	case unsandboxed && eff["vm"].From == "":
+		return fail(exit.Usagef("--no-sandbox runs the host of --vm outside the sandbox: name --vm too"))
+	}
 	if f := eff["vm"]; f.From != "" {
 		if replay != "" && platformName == "" {
 			return fail(exit.Usagef("--vm runs the host of a modelled node: name --platform or --scenario"))
@@ -325,6 +335,7 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 		if cfg.Host, err = hostSettings(f.Val); err != nil {
 			return fail(err)
 		}
+		cfg.Host.NoSandbox = unsandboxed
 		if n := cfg.Host.Network; n != nil && many.Count > 1 && !strings.Contains(n.Tap, "%n") && n.Tap != "" {
 			return fail(exit.Usagef("--vm: a tap is one node's: put %%n in its name, for the node's number, to run several"))
 		}

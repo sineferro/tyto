@@ -38,9 +38,9 @@ func accelerators(goos string) string {
 func quote(s string) string { return strings.ReplaceAll(s, ",", ",,") }
 
 // commandLine is the arguments of the program: a PC with its monitor on descriptor 3 and its serial port on 4, no
-// default devices, no display, stopped until told to go, and still there once its guest has shut down. Each disk is an NVMe
-// controller of its own, from the address 0x11.0 on, clear of the devices above it.
-func commandLine(goos, code, vars string, disks []drive, memory, processors int) []string {
+// default devices, no display, stopped until told to go, and still there once its guest has shut down, and sandboxed if
+// asked. Each disk is an NVMe controller of its own, from the address 0x11.0 on, clear of the devices above it.
+func commandLine(goos, code, vars string, disks []drive, memory, processors int, sandboxed bool) []string {
 	args := []string{
 		"-machine", "q35,accel=" + accelerators(goos), "-cpu", "max",
 		"-m", strconv.Itoa(memory), "-smp", strconv.Itoa(processors),
@@ -50,6 +50,10 @@ func commandLine(goos, code, vars string, disks []drive, memory, processors int)
 		"-chardev", "socket,id=qmp,fd=" + strconv.Itoa(qmpFD), "-object", "monitor-qmp,id=mon0,chardev=qmp",
 		"-chardev", "socket,id=con,fd=" + strconv.Itoa(consoleFD), "-serial", "chardev:con",
 		"-device", "virtio-rng-pci,addr=0x1e", "-device", "qemu-xhci,id=usb,addr=0x1d",
+	}
+	if sandboxed {
+		// Nothing the program is given spawns: a tap is opened with no script.
+		args = append(args, "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny")
 	}
 	for i, d := range disks {
 		id := "disk" + strconv.Itoa(i)

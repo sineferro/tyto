@@ -188,6 +188,11 @@ first time and writes the guest's boot into, and the guest's disks, `disk0.raw`,
 will run the host and ending it, and refuses the start, with exit 2 and the step named, when the program, the firmware, the
 variables or the directory is unusable or the program does not start.
 
+The program runs in QEMU's seccomp sandbox, with spawning, raising privileges, setting resources and the obsolete system
+calls denied. Only Linux has it: on macOS and the BSDs, or with a QEMU built without seccomp, `--no-sandbox` runs the program
+outside it. Elsewhere than Linux, a node with `--vm` and without `--no-sandbox` refuses the start with exit 2, naming the
+flag, and `--no-sandbox` without `--vm` is a usage error.
+
 Only a modelled node whose BMC powers a computer that has a host can run it: `--vm` with `--replay` alone is refused, as
 is a platform whose computer has no POST. A host of a node that was powered on when it started is running when the node is
 announced. The program and the guest end when the node does. On Linux that is so whichever way it ends; elsewhere a tyto that

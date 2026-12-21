@@ -19,7 +19,7 @@ func runnable(t *testing.T) (rig, *vmtest.Program) {
 	t.Helper()
 	p := vmtest.NewProgram(t)
 	cfg := levelsRig(t)
-	cfg.Host = &HostVM{Settings: vm.Settings{QEMU: p.Path, Code: p.Code, Vars: p.Vars},
+	cfg.Host = &HostVM{Settings: vm.Settings{QEMU: p.Path, Code: p.Code, Vars: p.Vars, NoSandbox: vmtest.NoSandbox},
 		Directory: filepath.Join(p.Root, "vms")}
 	return cfg, p
 }

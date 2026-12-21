@@ -92,7 +92,9 @@ func (r *rig) configure(c fakeConf) {
 // next is the next process of the fake, waited for.
 func (r *rig) next() *fake { return r.prog.Next() }
 
-func (r *rig) settings() Settings { return Settings{QEMU: r.qemu, Code: r.code, Vars: r.vars} }
+func (r *rig) settings() Settings {
+	return Settings{QEMU: r.qemu, Code: r.code, Vars: r.vars, NoSandbox: vmtest.NoSandbox}
+}
 
 func (r *rig) config() Config {
 	return Config{Directory: r.dir, Computer: "host", Clock: r.clk, Log: &r.log, Tell: r.tell,

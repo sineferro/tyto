@@ -10,10 +10,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
 )
+
+// NoSandbox is what a test's settings say of the program's sandbox: off on a system other than Linux, which has none.
+const NoSandbox = runtime.GOOS != "linux"
 
 // Program is a fake program on disk, with the stand-ins for its firmware, and the processes it has run.
 type Program struct {

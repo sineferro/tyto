@@ -861,25 +861,26 @@ Usage:
   tyto serve [flags]
 
 Flags:
-      --accounts string         file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated
-      --addr string             the Redfish listener's host:port (default ":8443")
-      --admin-addr string       the operator listener's host:port, or unix:<path> (default "127.0.0.1:9443")
-      --bundle string           the bundle of the --platform tree the node runs; the tree's only one, by default
-      --config string           YAML file of flag values
-      --count count             the number of nodes to serve, from 1 to 64 (default 1)
-      --deployment-id string    the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own
-      --family string           the capture's controller family; the one the capture records, by default; only with --replay
-  -h, --help[=true|false]       help for serve
-      --inventory string        the file to write each node's record to
-      --ipmi-addr string        the IPMI over LAN listener's host:port, over UDP; only where the platform serves it (default ":8623")
-      --machine string          the machine the scenario starts; the only one it applies to, by default; only with --scenario
-      --platform string         the platform tree of --roost to model the capture on
-      --replay string           the capture directory to serve, or to model with --platform; with --platform alone, the tree's own capture is served
-      --replay-writes string    what a write does: refuse, as the family refuses it, or pin, stored as an operator pin (default "refuse")
-      --roost string            the roost whose families load beside tyto's own
-      --roost-revision string   an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty
-      --scenario string         the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family
-      --seed string             the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login recorded in one works in the other; drawn afresh for each node where not given; status reports it
-      --test-ca[=true|false]    attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root
-      --vm string               YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out); only with a modelled node whose BMC powers a computer that has a host
+      --accounts string           file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated
+      --addr string               the Redfish listener's host:port (default ":8443")
+      --admin-addr string         the operator listener's host:port, or unix:<path> (default "127.0.0.1:9443")
+      --bundle string             the bundle of the --platform tree the node runs; the tree's only one, by default
+      --config string             YAML file of flag values
+      --count count               the number of nodes to serve, from 1 to 64 (default 1)
+      --deployment-id string      the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own
+      --family string             the capture's controller family; the one the capture records, by default; only with --replay
+  -h, --help[=true|false]         help for serve
+      --inventory string          the file to write each node's record to
+      --ipmi-addr string          the IPMI over LAN listener's host:port, over UDP; only where the platform serves it (default ":8623")
+      --machine string            the machine the scenario starts; the only one it applies to, by default; only with --scenario
+      --no-sandbox[=true|false]   run the --vm program outside its sandbox: for macOS, the BSDs and a program built without seccomp; only with --vm
+      --platform string           the platform tree of --roost to model the capture on
+      --replay string             the capture directory to serve, or to model with --platform; with --platform alone, the tree's own capture is served
+      --replay-writes string      what a write does: refuse, as the family refuses it, or pin, stored as an operator pin (default "refuse")
+      --roost string              the roost whose families load beside tyto's own
+      --roost-revision string     an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty
+      --scenario string           the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family
+      --seed string               the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login recorded in one works in the other; drawn afresh for each node where not given; status reports it
+      --test-ca[=true|false]      attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root
+      --vm string                 YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it
 ```

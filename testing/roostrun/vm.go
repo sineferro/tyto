@@ -5,6 +5,7 @@ package roostrun
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node"
@@ -67,7 +68,7 @@ func (v *VMHost) host() (*hosting, error) {
 		h.remove()
 		return nil, err
 	}
-	h.host = &node.HostVM{Settings: vm.Settings{QEMU: v.QEMU, Memory: 512}, Directory: dir,
+	h.host = &node.HostVM{Settings: vm.Settings{QEMU: v.QEMU, Memory: 512, NoSandbox: runtime.GOOS != "linux"}, Directory: dir,
 		Network: &vm.Network{TFTP: filepath.Dir(v.Image.Boot), Bootfile: filepath.Base(v.Image.Boot)}}
 	return h, nil
 }

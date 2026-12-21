@@ -118,8 +118,9 @@ func hostRefused(err error) error {
 		{vm.ErrDirectory, "the directory cannot be made, or it or a file in it cannot be read or written"},
 		{vm.ErrInUse, "the directory is in use by another node or process"},
 		{vm.ErrDisks, "the computer has more disks than the virtual machine holds"},
+		{vm.ErrSandbox, "the program runs in a sandbox that only Linux has: give --no-sandbox"},
 		{node.ErrStorage, "the computer's storage lists more than the node follows to find its drives"},
-		{vm.ErrStart, "the program did not start as the file gives it"},
+		{vm.ErrStart, "the program did not start as the file gives it; one built without a sandbox needs --no-sandbox"},
 		{vm.ErrSettings, "the settings of the file cannot be used"},
 	} {
 		if errors.Is(err, s.err) {
