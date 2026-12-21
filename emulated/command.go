@@ -46,10 +46,15 @@ func macString(m [6]byte) string {
 }
 
 // commandLine is the emulator's arguments for r: its storage files in dir, each port's MAC, and the host:port that the
-// serving port's service is forwarded to. It is a function of its arguments alone.
-func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, forward string) ([]string, error) {
+// serving port's HTTPS service is forwarded from, and its UDP service where packets is not empty. It is a function of its
+// arguments alone.
+func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, forward, packets string) ([]string, error) {
 	host, port, err := net.SplitHostPort(forward)
 	if err != nil || r == nil {
+		return nil, ErrSettings
+	}
+	phost, pport, err := net.SplitHostPort(packets)
+	if packets != "" && err != nil {
 		return nil, ErrSettings
 	}
 	// No sound card may reach the host's audio: a board's own one is given the backend that discards all.
@@ -87,6 +92,9 @@ func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, forwar
 		net := "user,id=" + id + ",restrict=on"
 		if p.Serves {
 			net += ",hostfwd=tcp:" + host + ":" + port + "-:443"
+			if packets != "" {
+				net += ",hostfwd=udp:" + phost + ":" + pport + "-:623"
+			}
 		}
 		args = append(args, "-netdev", net, "-net", "nic,netdev="+id+",macaddr="+macString(mac))
 	}

@@ -22,7 +22,7 @@ MODEL T-MODEL-288: stored-etag
 MODEL T-MODEL-292: tool-json tool-text
 MODEL T-MODEL-295: client-ac-loss
 MODEL T-MODEL-300: tool-golden
-MODEL T-MODEL-301: operator-acts
+MODEL T-MODEL-301: operator-acts connection-faults
 MODEL T-MODEL-302: controller-calls
 MODEL T-MODEL-387: desync-boot-order
 MODEL T-MODEL-388: desync-power-on

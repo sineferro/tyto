@@ -69,7 +69,7 @@ func emuManager() []machines.Change {
 }
 
 // emuRig is the levels machine with an emulation file for its BMC that lists the image it writes, run by the fake program;
-// the node's own Redfish address is any free one, which a node that emulates never listens on.
+// the node's own Redfish and IPMI addresses are any free ones.
 func emuRig(t *testing.T, listed bool, more ...machines.Change) (rig, *vmtest.Program) {
 	t.Helper()
 	p := vmtest.NewProgram(t)
@@ -270,30 +270,23 @@ func TestEmulatedStart(t *testing.T) {
 }
 
 func TestEmulatedSurface(t *testing.T) {
-	t.Run("a node binds no listener of its own, and gives the address the controller serves on", func(t *testing.T) {
+	t.Run("the node listens on its own addresses, and the firmware's forward is a loopback port", func(t *testing.T) {
 		cfg, p := emuRig(t, true)
 		e := emuServed(t, cfg, p)
 		a, ok := e.n.RedfishAddr().(*net.TCPAddr)
 		if !ok || a.Port == 0 {
-			t.Fatalf("the Redfish address is %v, want the one the forward is to", e.n.RedfishAddr())
+			t.Fatalf("the Redfish address is %v", e.n.RedfishAddr())
 		}
-		if c, err := net.DialTimeout("tcp", a.String(), failsafe); err == nil {
-			c.Close()
-			t.Errorf("something listens on %v, which the controller's forward alone is to take", a)
+		u, ok := e.n.IPMIAddr().(*net.UDPAddr)
+		if !ok || u.Port == 0 {
+			t.Fatalf("the IPMI address is %v", e.n.IPMIAddr())
 		}
-		if e.n.IPMIAddr() != nil {
-			t.Errorf("the node listens for IPMI on %v", e.n.IPMIAddr())
+		c := e.n.bmc.(*emulatedBMC).c
+		if f := c.Addr().(*net.TCPAddr); f.IP.String() != "127.0.0.1" || f.Port == a.Port {
+			t.Errorf("the forward is %v, beside the node's own %v", f, a)
 		}
-	})
-	t.Run("the node's Redfish address, once given, is the controller's", func(t *testing.T) {
-		cfg, p := emuRig(t, true)
-		free, err := net.Listen("tcp", testkit.Loopback())
-		testkit.Must(t, err)
-		want := free.Addr().String()
-		free.Close()
-		cfg.RedfishAddr = want
-		if got := emuServed(t, cfg, p).n.RedfishAddr().String(); got != want {
-			t.Errorf("the Redfish address is %s, want %s", got, want)
+		if f := c.PacketAddr().(*net.UDPAddr); f.IP.String() != "127.0.0.1" || f.Port == u.Port {
+			t.Errorf("the UDP forward is %v, beside the node's own %v", f, u)
 		}
 	})
 	t.Run("the clock of the node is neither scaled nor advanced by the operator", func(t *testing.T) {
@@ -474,7 +467,7 @@ func TestEmulatedWords(t *testing.T) {
 			if strings.Contains(cfg.Log.String(), "answered") {
 				t.Fatalf("the log %q has the service answer before it did", cfg.Log.String())
 			}
-			ln, err := net.Listen("tcp", e.n.RedfishAddr().String())
+			ln, err := net.Listen("tcp", e.n.bmc.(*emulatedBMC).c.Addr().String())
 			testkit.Must(t, err)
 			hit := make(chan struct{}, 1)
 			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {

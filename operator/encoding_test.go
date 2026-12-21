@@ -52,11 +52,11 @@ func responses() (reqs []struct{ method, path, body string }, b operator.Backend
 				Failures: []operator.Failure{{Kind: "panic", Unit: "admin", Marker: "crash-1", At: at}},
 			}
 		},
-		Requests: func() []operator.Request {
+		Requests: func() ([]operator.Request, error) {
 			return []operator.Request{
 				{Method: "GET", Path: "/a\xffb", Query: "q=<&>", Auth: "none", At: at, Done: at},
 				{Method: "POST", Path: "/p", Status: 201, At: at, Done: at, Fault: "reset", Pinned: true},
-			}
+			}, nil
 		},
 		Clock: &steered{now: at, scale: 1.5},
 		Faults: faultRows{rows: []fault.Listed{

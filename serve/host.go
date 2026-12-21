@@ -193,7 +193,7 @@ func emulatedRefused(err error) error {
 		{emulated.ErrImage, "the image named by --image cannot be read"},
 		{emulated.ErrImageSize, "the image does not fit the storage of the recipe in the emulation file"},
 		{emulated.ErrStart, "the program did not start as the recipe in the emulation file gives it"},
-		{emulated.ErrSettings, "the recipe in the emulation file, or --addr, which is an IPv4 address, cannot be used"},
+		{emulated.ErrSettings, "the recipe in the emulation file cannot be used"},
 	} {
 		if errors.Is(err, s.err) {
 			why = s.why

@@ -3,7 +3,9 @@
 package emulated
 
 import (
+	"context"
 	"crypto/tls"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/emulated/forward"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -84,6 +87,33 @@ func TestLive(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Errorf("the service root answered %d", resp.StatusCode)
 		}
+		// The same read through the splice a node puts before the firmware.
+		front, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(func() { cancel(); front.Close() })
+		go func() {
+			for {
+				conn, err := front.Accept()
+				if err != nil {
+					return
+				}
+				go forward.Splice(ctx, clock.Real(), conn, func(ctx context.Context) (net.Conn, error) {
+					var d net.Dialer
+					return d.DialContext(ctx, "tcp", c.Addr().String())
+				}, time.Minute)
+			}
+		}()
+		through, err := client.Get("https://" + front.Addr().String() + "/redfish/v1/")
+		if err != nil {
+			t.Fatalf("the service root through the splice: %v", err)
+		}
+		through.Body.Close()
+		if through.StatusCode != http.StatusOK {
+			t.Errorf("the service root through the splice answered %d", through.StatusCode)
+		}
 	})
 }
 
@@ -108,7 +138,8 @@ func TestSDKRecipe(t *testing.T) {
 			t.Fatalf("storage %d has no index, which a loaded recipe carries", i)
 		}
 	}
-	if _, err := commandLine(rec, t.TempDir(), map[string][6]byte{"eth0": macOne}, "127.0.0.1:8443"); err != nil {
+	macs := map[string][6]byte{"eth0": macOne}
+	if _, err := commandLine(rec, t.TempDir(), macs, "127.0.0.1:8443", "127.0.0.1:8623"); err != nil {
 		t.Errorf("the SDK recipe makes no command line: %v", err)
 	}
 }

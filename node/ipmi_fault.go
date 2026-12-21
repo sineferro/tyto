@@ -82,12 +82,16 @@ func (w *delays) next(process uint64) (delayed, bool) {
 // faultTable is the node's protocol faults as the operator sets them: one of IPMI needs a node that serves it.
 type faultTable struct {
 	*fault.Table
-	ipmi bool
+	ipmi     bool
+	emulated bool // the BMC is a firmware's, whose requests and answers the node never reads
 }
 
 var errNoIPMI = operator.Invalid("no-ipmi", errors.New("node: a fault of a surface that the node serves at no level"))
 
 func (t faultTable) Add(f fault.Fault) (fault.Listed, error) {
+	if t.emulated && !connectionLevel(f) {
+		return fault.Listed{}, errEmulatedRequest
+	}
 	if _, of := f.(ipmi.Fault); of && !t.ipmi {
 		return fault.Listed{}, errNoIPMI
 	}

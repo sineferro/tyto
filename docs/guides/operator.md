@@ -34,6 +34,9 @@ Reads are `GET` and take no body:
 | `attestation/root` | `{"root": "<PEM>"}`, the test CA's root certificate (a node served with `--test-ca` only) |
 | `snapshot` | the machine's and each controller's durable state, and what any controller holds out of step, as JSON (a modelled node only) |
 
+On a node whose BMC runs from its firmware image, the three request logs are refused with `bmc-emulated-simulated`: the
+node reads none of the firmware's requests.
+
 Writes are `POST` with a JSON body, but `controller/session-timeout`, which is `PUT`. Each is an **act**, named by its
 operation id: the path below `/admin/v1/` with `/` written as `-`. A scenario names an act by that id; see
 [scenarios.md](scenarios.md). The success status is 204 with no body, except where the table says 200 and the answer is
@@ -369,6 +372,9 @@ state.
 The kinds that begin with `ipmi-` are of IPMI over LAN, and the others of Redfish: a fault never touches the other
 surface. Those of IPMI match by `netFn` and `command` in place of a method and a path: see
 [the IPMI guide](ipmi.md#faults).
+
+On a node whose BMC runs from its firmware image, only the faults of a connection or a datagram work, and the rest are refused
+by name: see [what an emulated BMC serves](serve.md#what-an-emulated-bmc-serves).
 
 ### Desync: a controller that reports state out of step
 
@@ -746,6 +752,8 @@ The reasons a client can meet:
 | `host-vm-clock` | 409 | The host runs in a virtual machine, whose clock the node's scale and advance cannot move |
 | `bmc-emulator-clock` | 409 | The BMC runs from its firmware image in an emulator, on wall time, which the node's scale and advance cannot move |
 | `bmc-factory-default` | 409 | The emulated BMC's firmware is not yet reset to its factory state |
+| `bmc-emulated-request` | 409 | The BMC runs from its firmware image in an emulator, whose requests and answers the node never reads or rewrites: a fault that needs them, a pin or a desync |
+| `bmc-emulated-simulated` | 409 | The call is on the simulated controller, and the node's BMC is an emulated one |
 | `host-on` | 409 | The host that runs in a virtual machine is on or changing its power, so the node takes no snapshot and no restore |
 | `snapshot-host-on` | 409 | The snapshot holds the host on or changing its power, which a virtual machine cannot be restored to |
 | `bundle-not-followed` | 409 | The platform's firmware steps do not take the node to that bundle from here |

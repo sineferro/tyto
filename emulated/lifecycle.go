@@ -42,22 +42,29 @@ type run struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	gs      sync.WaitGroup // its goroutines, which only the controller's loop adds to and waits for
+	number  uint64         // the number of the start that launched it
 
 	ours     bool // the controller ended it, or is about to, so its end is no loss
 	lost     bool
 	restarts int
 }
 
-func (c *Controller) order(o order) {
+// order queues o, and gives the number of starts ordered so far.
+func (c *Controller) order(o order) uint64 {
 	c.mu.Lock()
 	if !c.closed {
 		c.orders = append(c.orders, o)
+		if o == start {
+			c.starts++
+		}
 	}
+	starts := c.starts
 	c.mu.Unlock()
 	select {
 	case c.wake <- struct{}{}:
 	default:
 	}
+	return starts
 }
 
 // interrupt makes the run that is under way give up what waits on its monitor, so that an order to end it is not held up by
@@ -100,7 +107,8 @@ func (c *Controller) loop() {
 			}
 			switch o {
 			case start:
-				c.launch()
+				c.launched++
+				c.launch(c.launched)
 			case stop:
 				c.end()
 			case reset:
@@ -167,7 +175,7 @@ func (c *Controller) lose(r *run) {
 		c.keepConsole(r)
 	}
 	r.finish()
-	c.tell(Word{Kind: Lost})
+	c.tell(Word{Kind: Lost, Run: r.number})
 }
 
 // keepConsole writes the console's last text of r to the controller's directory and says so in the log. No start after
@@ -195,10 +203,10 @@ func (c *Controller) freshConsole() error {
 
 // spawn starts the emulator on the controller's arguments and brings its monitor up. The run is the controller's current one
 // from the moment it exists; the caller ends it where an error comes back.
-func (c *Controller) spawn(console bool) (*run, error) {
+func (c *Controller) spawn(console bool, number uint64) (*run, error) {
 	proc, children := qemu.New(c.cfg.QEMU, c.args, qemu.Capped(&c.logMu, c.cfg.Log, qemu.MaxStderr))
 	proc.Cmd.Dir = c.cfg.Directory
-	r := &run{proc: proc, ring: &ring{}}
+	r := &run{proc: proc, ring: &ring{}, number: number}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	c.mu.Lock()
 	if c.closed {
@@ -265,7 +273,7 @@ func (c *Controller) drain(p *qemu.Process, to *ring) {
 
 // proof launches the emulator once, stopped, to see that it runs and greets, and ends it.
 func (c *Controller) proof() error {
-	r, err := c.spawn(false)
+	r, err := c.spawn(false, 0)
 	if r == nil {
 		return ErrStart
 	}
@@ -286,7 +294,7 @@ func (c *Controller) classify(r *run, err error) error {
 
 // launch starts a run, if none is, and lets it go. It first waits for the run before to have ended, with its goroutines, so
 // that no two processes share the storage and every word of that run is queued before this one launches.
-func (c *Controller) launch() {
+func (c *Controller) launch(number uint64) {
 	c.mu.Lock()
 	running, last := c.cur != nil, c.last
 	c.mu.Unlock()
@@ -302,13 +310,13 @@ func (c *Controller) launch() {
 		c.logLine("the boot environment of the boot flash holds something unreadable, which was left as it was")
 	case err != nil:
 		c.logLine("the boot environment could not be written")
-		c.tell(Word{Kind: Unstarted})
+		c.tell(Word{Kind: Unstarted, Run: number})
 		return
 	}
 	if c.freshConsole() != nil {
 		c.logLine("the console's file of the start before could not be removed")
 	}
-	r, err := c.spawn(true)
+	r, err := c.spawn(true, number)
 	if r == nil {
 		return
 	}
@@ -394,14 +402,14 @@ func (c *Controller) poll(r *run, bound, tick clock.Timer) {
 		select {
 		case <-tick.C():
 			if c.try(r) {
-				c.tell(Word{Kind: Ready})
+				c.tell(Word{Kind: Ready, Run: r.number})
 				return
 			}
 			tick = c.cfg.Clock.NewTimer(pollEvery)
 		case <-passed:
 			passed = nil
 			c.mu.Lock()
-			w := Word{Kind: NotReady, Restarts: r.restarts}
+			w := Word{Kind: NotReady, Run: r.number, Restarts: r.restarts}
 			c.mu.Unlock()
 			c.keepConsole(r)
 			c.tell(w)

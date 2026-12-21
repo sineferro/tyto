@@ -111,9 +111,9 @@ func TestPinsAPI(t *testing.T) {
 					{Target: pins.Target{Controller: "satellite", Path: "/r", MetricProperty: "/p#/a", MetricID: "T"},
 						Value: json.RawMessage(`40`), At: at.Add(time.Second)}}}
 			},
-			Requests: func() []operator.Request {
+			Requests: func() ([]operator.Request, error) {
 				return []operator.Request{{Method: "GET", Path: "/s", Auth: "basic", Status: 200, At: at, Done: at,
-					Pinned: true}, {Method: "GET", Path: "/t", Auth: "basic", Status: 200, At: at, Done: at}}
+					Pinned: true}, {Method: "GET", Path: "/t", Auth: "basic", Status: 200, At: at, Done: at}}, nil
 			},
 		})
 		var got struct {

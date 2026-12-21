@@ -11,11 +11,14 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/emulated/forward"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
+	"github.com/sineferro/tyto/view/ipmi"
+	surf "github.com/sineferro/tyto/view/life"
 )
 
 // EmulatedBMC says that a node runs its BMC's own firmware image in an emulator, as the platform's emulation file for the
@@ -42,13 +45,17 @@ var (
 type emulatedBMC struct {
 	n    *Node
 	c    *emulated.Controller
-	late bool // its service was logged as not ready and has not answered since; the operator's lock holds it
+	late bool   // its service was logged as not ready and has not answered since; the operator's lock holds it
+	run  uint64 // the number of the run the node started last; the operator's lock holds it
+	// sf is up while the firmware answers and crashed while it does not, so that the node's sockets refuse then.
+	sf *surf.Surface
+	fw forwards
 }
 
 // begin starts the controller where the machine has AC.
 func (e *emulatedBMC) begin() {
 	if !e.n.acOff() {
-		e.c.Start()
+		e.run = e.c.Start()
 	}
 }
 
@@ -61,12 +68,43 @@ func (e *emulatedBMC) around(_, cycles bool, act func() machine.Result) machine.
 	case on && (off || cycles && r.Outcome == machine.Applied):
 		if !off {
 			e.c.Stop()
+			e.cut()
 		}
-		e.c.Start()
+		e.run = e.c.Start()
 	case !on && !off:
 		e.c.Stop()
+		e.cut()
 	}
 	return r
+}
+
+// answers has the node's sockets suit the firmware: they refuse where it does not answer.
+func (e *emulatedBMC) answers(up bool) {
+	want := surf.Crashed
+	if up {
+		want = surf.Up
+	}
+	if e.sf.Status().State == want {
+		return
+	}
+	_ = e.sf.Set(want, 0)
+	e.n.suit(e.sf)
+}
+
+// cut is the end of what the firmware held: its connections and flows are over, and it answers no more.
+func (e *emulatedBMC) cut() {
+	e.answers(false)
+	e.drop()
+}
+
+// drop ends the connections and flows that the firmware's process held, which a reset of it ends too, and drops the datagrams
+// held back for it.
+func (e *emulatedBMC) drop() {
+	e.fw.conns.Reset()
+	e.fw.delayed.stop()
+	if e.fw.flows != nil {
+		e.fw.flows.Drop()
+	}
 }
 
 func (e *emulatedBMC) reset(factory bool) error {
@@ -74,11 +112,19 @@ func (e *emulatedBMC) reset(factory bool) error {
 		return operator.Conflict("bmc-factory-default", errFactory)
 	}
 	e.c.Reset()
+	e.drop()
 	return nil
 }
 
-func (e *emulatedBMC) addr() net.Addr { return e.c.Addr() }
-func (e *emulatedBMC) close()         { e.c.Close() }
+func (e *emulatedBMC) addr() net.Addr { return e.n.redfish.Addr() }
+
+func (e *emulatedBMC) close() {
+	e.c.Close()
+	e.fw.conns.Close()
+	if e.fw.flows != nil {
+		e.fw.flows.Close()
+	}
+}
 
 // openEmulated opens the emulated controller of a node whose settings ask for one, before any listener is bound, and takes
 // it as the node's BMC. The controller runs on the base clock, as its firmware does on wall time.
@@ -99,11 +145,19 @@ func (n *Node) openEmulated(clk clock.Clock) error {
 		return ErrNoRecipe
 	}
 	dir := filepath.Join(e.Directory, "node-"+strconv.Itoa(n.index), "bmc")
-	b := &emulatedBMC{n: n}
-	c, err := emulated.Open(emulated.Config{QEMU: e.QEMU, Directory: dir, Image: e.Image, Recipe: recipe,
-		MACs: bmcMACs(n.tree, n.index, recipe.Network), Addr: n.cfg.RedfishAddr, Clock: clk, Log: n.cfg.Log, Tell: b.word})
+	b := &emulatedBMC{n: n, sf: surf.New(n.clk, platform.Surface{}, nil, nil), fw: forwards{conns: forward.NewTable(maxRelayed)}}
+	_ = b.sf.Set(surf.Crashed, 0) // until the firmware answers
+	cfg := emulated.Config{QEMU: e.QEMU, Directory: dir, Image: e.Image, Recipe: recipe,
+		MACs: bmcMACs(n.tree, n.index, recipe.Network), Addr: "127.0.0.1:0", Clock: clk, Log: n.cfg.Log, Tell: b.word}
+	if n.cfg.IPMIAddr != "" {
+		cfg.PacketAddr = "127.0.0.1:0"
+	}
+	c, err := emulated.Open(cfg)
 	if err != nil {
 		return errors.Join(ErrEmulated, err)
+	}
+	if pa, ok := c.PacketAddr().(*net.UDPAddr); ok {
+		b.fw.flows = forward.NewFlows(n.clk, pa, maxFlows, flowIdle, ipmi.MaxDatagram)
 	}
 	if c.Unlisted() {
 		n.log("the image of the BMC is not listed in its emulation file: it runs as the recipe says, untried with it")
@@ -122,10 +176,12 @@ func (e *emulatedBMC) word(w emulated.Word) {
 	switch w.Kind {
 	case emulated.Lost:
 		e.late = false
+		e.cut()
 		n.log("%s: the emulator of the BMC was lost: its process ended or its monitor broke though nothing told it to",
 			n.failedAs(operator.KindController, string(answerer.BMC)))
 	case emulated.Unstarted:
 		e.late = false
+		e.cut()
 		n.log("%s: the emulator of the BMC was not started: the boot environment of its flash could not be written",
 			n.failedAs(operator.KindController, string(answerer.BMC)))
 	case emulated.NotReady:
@@ -133,6 +189,10 @@ func (e *emulatedBMC) word(w emulated.Word) {
 		n.log("the service of the BMC is not ready: it did not answer within the recipe's bound, after %d restarts of the "+
 			"firmware", w.Restarts)
 	case emulated.Ready:
+		// A run that was ended may have answered before its end and been told after it: its answer is not the firmware's now.
+		if w.Run == e.run && !e.n.acOff() {
+			e.answers(true)
+		}
 		if e.late {
 			e.late = false
 			n.log("the service of the BMC answered, after it was logged as not ready")

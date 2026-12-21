@@ -217,7 +217,7 @@ func TestRequestsAPI(t *testing.T) {
 			Done: noon.Add(2 * time.Second)},
 	}
 	t.Run("the request log is served in order, each entry with its fields", func(t *testing.T) {
-		h := handler(secret, operator.Backend{Requests: func() []operator.Request { return rows }})
+		h := handler(secret, operator.Backend{Requests: func() ([]operator.Request, error) { return rows, nil }})
 		w := send(h, "GET", "/admin/v1/requests", "")
 		const want = `[{"method":"POST","path":"/redfish/v1/SessionService/Sessions","query":"","auth":"none",` +
 			`"status":201,"at":"2026-03-04T12:00:00Z","done":"2026-03-04T12:00:00Z"},` +
@@ -232,10 +232,12 @@ func TestRequestsAPI(t *testing.T) {
 		q := operator.IPMIRequest{Channel: 1, Session: 9, Privilege: 4, NetFn: 6, Command: 0x3d, Code: new(uint8(0xc1)),
 			Length: 2}
 		h := handler(secret, operator.Backend{
-			Requests:   func() []operator.Request { return []operator.Request{{At: noon, Done: noon, IPMI: &q}} },
-			RedfishLog: func() []operator.Request { return rows[:1] },
-			IPMILog: func() []operator.IPMILogged {
-				return []operator.IPMILogged{{At: noon, Done: noon.Add(time.Second), IPMIRequest: q}}
+			Requests: func() ([]operator.Request, error) {
+				return []operator.Request{{At: noon, Done: noon, IPMI: &q}}, nil
+			},
+			RedfishLog: func() ([]operator.Request, error) { return rows[:1], nil },
+			IPMILog: func() ([]operator.IPMILogged, error) {
+				return []operator.IPMILogged{{At: noon, Done: noon.Add(time.Second), IPMIRequest: q}}, nil
 			}})
 		const of = `"channel":1,"session":9,"privilege":4,"netFn":6,"command":61,"code":193,"length":2}`
 		for path, want := range map[string]string{
@@ -252,8 +254,9 @@ func TestRequestsAPI(t *testing.T) {
 	})
 	t.Run("an empty log is an empty list, refused to another method, and one the node has not is not found", func(t *testing.T) {
 		none, h := handler(secret, operator.Backend{}), handler(secret, operator.Backend{
-			Requests: func() []operator.Request { return nil }, RedfishLog: func() []operator.Request { return nil },
-			IPMILog: func() []operator.IPMILogged { return nil }})
+			Requests:   func() ([]operator.Request, error) { return nil, nil },
+			RedfishLog: func() ([]operator.Request, error) { return nil, nil },
+			IPMILog:    func() ([]operator.IPMILogged, error) { return nil, nil }})
 		for _, path := range []string{"/admin/v1/requests", "/admin/v1/redfish-requests", "/admin/v1/ipmi-requests"} {
 			if w := send(h, "GET", path, ""); w.Code != 200 || strings.TrimSpace(w.Body.String()) != "[]" {
 				t.Errorf("an empty log at %s = %d %q, want 200 []", path, w.Code, w.Body.String())
@@ -426,9 +429,9 @@ var routes = []struct{ method, path, body string }{
 func watched(called *int) operator.Backend {
 	return operator.Backend{
 		Validity:       func() operator.Validity { *called++; return operator.Validity{} },
-		Requests:       func() []operator.Request { *called++; return nil },
-		RedfishLog:     func() []operator.Request { *called++; return nil },
-		IPMILog:        func() []operator.IPMILogged { *called++; return nil },
+		Requests:       func() ([]operator.Request, error) { *called++; return nil, nil },
+		RedfishLog:     func() ([]operator.Request, error) { *called++; return nil, nil },
+		IPMILog:        func() ([]operator.IPMILogged, error) { *called++; return nil, nil },
 		Clock:          &counted{steered: steered{now: noon, scale: 1}, called: called},
 		SessionTimeout: func(time.Duration) error { *called++; return nil },
 		Faults:         &noted{called: called},

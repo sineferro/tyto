@@ -46,7 +46,7 @@ func pair(t *testing.T, args []string, flag, value string) {
 
 func TestCommandLine(t *testing.T) {
 	const dir = "/run/node/bmc"
-	args, err := commandLine(board(), dir, macs, "127.0.0.1:8443")
+	args, err := commandLine(board(), dir, macs, "127.0.0.1:8443", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestCommandLine(t *testing.T) {
 		bare := board()
 		bare.Machine = platform.RecipeMachine{Type: "ast2600-evb"}
 		bare.Globals, bare.Devices = nil, nil
-		got, err := commandLine(bare, dir, macs, "127.0.0.1:8443")
+		got, err := commandLine(bare, dir, macs, "127.0.0.1:8443", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,27 +87,41 @@ func TestCommandLine(t *testing.T) {
 		pair(t, args, "-drive", "file="+dir+"/flash1.img,if=mtd,format=raw,index=2")
 		pair(t, args, "-drive", "file="+dir+"/emmc0.img,if=sd,format=raw,index=2")
 	})
-	t.Run("the forward is on the serving port only, and every network leads nowhere out", func(t *testing.T) {
-		pair(t, args, "-netdev", "user,id=n0,restrict=on,hostfwd=tcp:127.0.0.1:8443-:443")
-		pair(t, args, "-netdev", "user,id=n1,restrict=on")
-		pair(t, args, "-net", "nic,netdev=n0,macaddr=02:00:00:aa:bb:cc")
-		pair(t, args, "-net", "nic,netdev=n1,macaddr=02:00:00:aa:bb:dd")
-		pair(t, args, "-netdev", "user,id=l0,restrict=on,net=172.31.13.0/24,host=172.31.13.251")
-		pair(t, args, "-device", "usb-net,netdev=l0,bus=usb-bus.0,usb_version=2")
-		forwards := 0
-		for i, a := range args {
-			if i > 0 && args[i-1] == "-netdev" {
-				if !strings.Contains(a, ",restrict=on") {
-					t.Errorf("a network is not restricted: %q", a)
+	t.Run("T-EMUC-014", func(t *testing.T) {
+		both, err := commandLine(board(), dir, macs, "127.0.0.1:8443", "127.0.0.1:8623")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Run("the forwards are on the serving port only, from the loopback, and no guest forward is given", func(t *testing.T) {
+			pair(t, args, "-netdev", "user,id=n0,restrict=on,hostfwd=tcp:127.0.0.1:8443-:443")
+			pair(t, both, "-netdev", "user,id=n0,restrict=on,hostfwd=tcp:127.0.0.1:8443-:443,hostfwd=udp:127.0.0.1:8623-:623")
+			pair(t, args, "-netdev", "user,id=n1,restrict=on")
+			pair(t, args, "-net", "nic,netdev=n0,macaddr=02:00:00:aa:bb:cc")
+			pair(t, args, "-net", "nic,netdev=n1,macaddr=02:00:00:aa:bb:dd")
+			pair(t, args, "-netdev", "user,id=l0,restrict=on,net=172.31.13.0/24,host=172.31.13.251")
+			pair(t, args, "-device", "usb-net,netdev=l0,bus=usb-bus.0,usb_version=2")
+		})
+		t.Run("every network is restricted, whatever is forwarded", func(t *testing.T) {
+			for _, line := range [][]string{args, both} {
+				networks := 0
+				for i, a := range line {
+					if i > 0 && line[i-1] == "-netdev" {
+						networks++
+						if !strings.Contains(a, ",restrict=on") || strings.Contains(a, "guestfwd") {
+							t.Errorf("a network leads out or is forwarded into the guest: %q", a)
+						}
+						if strings.Count(a, "hostfwd") > 0 && !strings.Contains(a, "hostfwd=tcp:127.0.0.1:") {
+							t.Errorf("a forward is not from the loopback: %q", a)
+						}
+					}
 				}
-				if strings.Contains(a, "hostfwd") {
-					forwards++
+				if networks != 3 {
+					t.Errorf("%d networks are given", networks)
 				}
 			}
-		}
-		if forwards != 1 {
-			t.Errorf("%d forwards are given", forwards)
-		}
+		})
+	})
+	t.Run("the cards are in the order of the ports", func(t *testing.T) {
 		if i, j := slices.Index(args, "-net"), slices.Index(args, "nic,netdev=n1,macaddr=02:00:00:aa:bb:dd"); i < 0 || j < i {
 			t.Error("the cards are not in the order of the ports")
 		}
@@ -135,7 +149,7 @@ func TestCommandLine(t *testing.T) {
 		r.Devices = []platform.RecipeDevice{{Driver: "tmp105", Bus: "bus.0",
 			Options: map[string]platform.Value{"y": "2", "x": "1"}}}
 		for range 32 {
-			got, err := commandLine(r, dir, macs, "127.0.0.1:8443")
+			got, err := commandLine(r, dir, macs, "127.0.0.1:8443", "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -165,7 +179,7 @@ func TestCommandLine(t *testing.T) {
 		second := r.Links[0]
 		second.Net, second.Peer, second.Options = "172.31.14.0/24", "172.31.14.251", nil
 		r.Links = append(r.Links, second)
-		got, err := commandLine(r, dir, macs, "127.0.0.1:8443")
+		got, err := commandLine(r, dir, macs, "127.0.0.1:8443", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -179,7 +193,7 @@ func TestCommandLine(t *testing.T) {
 		pair(t, got, "-device", "usb-net,netdev=l1,bus=usb-bus.0")
 	})
 	t.Run("a comma in the directory is doubled, as the drive's syntax takes one", func(t *testing.T) {
-		got, err := commandLine(board(), "/run/no,de/bmc", macs, "127.0.0.1:8443")
+		got, err := commandLine(board(), "/run/no,de/bmc", macs, "127.0.0.1:8443", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -188,11 +202,11 @@ func TestCommandLine(t *testing.T) {
 	t.Run("settings that cannot make a command line are refused", func(t *testing.T) {
 		for name, call := range map[string]func() error{
 			"a port without an address": func() error {
-				_, err := commandLine(board(), dir, map[string][6]byte{"eth0": macs["eth0"]}, "127.0.0.1:8443")
+				_, err := commandLine(board(), dir, map[string][6]byte{"eth0": macs["eth0"]}, "127.0.0.1:8443", "")
 				return err
 			},
-			"no recipe":              func() error { _, err := commandLine(nil, dir, macs, "127.0.0.1:8443"); return err },
-			"a forward with no port": func() error { _, err := commandLine(board(), dir, macs, "127.0.0.1"); return err },
+			"no recipe":              func() error { _, err := commandLine(nil, dir, macs, "127.0.0.1:8443", ""); return err },
+			"a forward with no port": func() error { _, err := commandLine(board(), dir, macs, "127.0.0.1", ""); return err },
 		} {
 			if err := call(); !errors.Is(err, ErrSettings) {
 				t.Errorf("%s: err = %v", name, err)

@@ -868,12 +868,12 @@ Flags:
       --config string             YAML file of flag values
       --count count               the number of nodes to serve, from 1 to 64 (default 1)
       --deployment-id string      the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own
-      --emulate string            the controllers to run from their own firmware images in an emulator, as the platform tree's emulation file for each says: bmc only. The node then binds no Redfish listener of its own: --addr is where the firmware's service is forwarded to, an IPv4 address. Needs --image and --vm, whose file gives emulator (the program that runs the image, required) and directory (required); only with a modelled node, and on Linux only, since the emulator always runs in its sandbox
+      --emulate string            the controllers to run from their own firmware images in an emulator, as the platform tree's emulation file for each says: bmc only. The node still listens on --addr and --ipmi-addr and hands what comes, unread, to the firmware's own services, so that only faults of a connection or a datagram apply, and the operator's calls on the simulated controller are refused. Needs --image and --vm, whose file gives emulator (the program that runs the image, required) and directory (required); only with a modelled node, and on Linux only, since the emulator always runs in its sandbox
       --family string             the capture's controller family; the one the capture records, by default; only with --replay
   -h, --help[=true|false]         help for serve
       --image controller=FILE     the firmware image of the controller --emulate runs, as bmc=FILE; one that the emulation file does not list runs too, with a warning
       --inventory string          the file to write each node's record to
-      --ipmi-addr string          the IPMI over LAN listener's host:port, over UDP; only where the platform serves it (default ":8623")
+      --ipmi-addr string          the IPMI over LAN listener's host:port, over UDP; only where the platform serves it, or the BMC is emulated (default ":8623")
       --machine string            the machine the scenario starts; the only one it applies to, by default; only with --scenario
       --no-sandbox[=true|false]   run the --vm program outside its sandbox: for macOS, the BSDs and a program built without seccomp; only with --vm
       --platform string           the platform tree of --roost to model the capture on

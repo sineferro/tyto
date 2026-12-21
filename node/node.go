@@ -299,10 +299,8 @@ func (n *Node) bind(clk clock.Clock) error {
 	if n.cert, err = https.Certificate(clk.Now()); err != nil {
 		return err
 	}
-	if n.cfg.Emulate == nil {
-		if err = n.bindSurfaces(); err != nil {
-			return err
-		}
+	if err = n.bindSurfaces(); err != nil {
+		return err
 	}
 	if n.admin, err = listenAdmin(n.cfg.AdminAddr); err != nil {
 		n.closeSurfaces()
@@ -312,13 +310,13 @@ func (n *Node) bind(clk clock.Clock) error {
 	return nil
 }
 
-// bindSurfaces binds the sockets of the surfaces the node serves itself: its Redfish one and, for a platform that serves
-// IPMI, its IPMI one.
+// bindSurfaces binds the sockets of the surfaces the node serves: its Redfish one and, for a platform that serves IPMI, or
+// a node whose BMC is emulated and has an address for it, its IPMI one.
 func (n *Node) bindSurfaces() (err error) {
 	if n.redfish, err = bindRedfish(n.cfg.RedfishAddr); err != nil {
 		return ErrListen
 	}
-	if servesIPMI(n.res) {
+	if servesIPMI(n.res) || n.cfg.Emulate != nil && n.cfg.IPMIAddr != "" {
 		pc, err := boundPackets(n.cfg.IPMIAddr)
 		if err != nil {
 			n.redfish.Close()
@@ -330,7 +328,7 @@ func (n *Node) bindSurfaces() (err error) {
 	return nil
 }
 
-// closeSurfaces closes the sockets bindSurfaces bound, which a node that emulates its BMC has none of.
+// closeSurfaces closes the sockets bindSurfaces bound.
 func (n *Node) closeSurfaces() {
 	if n.redfish != nil {
 		n.redfish.Close()
@@ -670,13 +668,14 @@ func listenAdmin(addr string) (net.Listener, error) {
 
 // backend is the node as the operator API reads and acts on it.
 func (n *Node) backend() operator.Backend {
-	b := operator.Backend{Validity: n.Validity, Seed: hex.EncodeToString(n.cfg.Seed), Requests: n.requests,
-		RedfishLog:  n.redfishLog,
+	b := operator.Backend{Validity: n.Validity, Seed: hex.EncodeToString(n.cfg.Seed), Requests: readable(n.requests),
+		RedfishLog:  readable(n.redfishLog),
 		RoostDigest: n.cfg.RoostDigest, RoostRevision: n.cfg.RoostRevision, Captures: n.Served,
 		Clock: acted{n.clk, &n.opmu, n.sched, n}, SessionTimeout: n.setTimeout,
-		Faults: faultTable{n.faults, n.ipmi != nil}, Pin: n.pin, Unpin: n.unpin, Schedule: n.sched, ReadGuard: readGuard}
+		Faults: faultTable{n.faults, n.ipmi != nil, n.cfg.Emulate != nil}, Pin: n.pin, Unpin: n.unpin, Schedule: n.sched,
+		ReadGuard: readGuard}
 	if n.ipmi != nil {
-		b.IPMILog = n.ipmiLog
+		b.IPMILog = readable(n.ipmiLog)
 	}
 	if n.model != nil {
 		b.Attestation = attests{n}
@@ -691,6 +690,9 @@ func (n *Node) backend() operator.Backend {
 		b.RestoreBytes = machine.MaxSnapshot + maxDurable
 		if n.cfg.Level != nil && n.cfg.view == nil {
 			b.Level = n.level
+		}
+		if n.cfg.Emulate != nil {
+			refuseSimulated(&b)
 		}
 	}
 	return b
@@ -779,6 +781,7 @@ func (n *Node) Serve(ctx context.Context) error {
 	n.bmc.begin()
 	n.opmu.Unlock()
 	n.suitNow() // the port of a level that serves no IPMI refuses from the start
+	crashPoint(n.index, "sockets-made")
 	admin := adminServer(n.handler())
 	var (
 		wg       sync.WaitGroup
@@ -807,19 +810,21 @@ func (n *Node) Serve(ctx context.Context) error {
 }
 
 // newGates are the gates of the node's own sockets, made before the operator can act so that an act that changes a surface
-// finds the socket to wait for: the Redfish one first. A node that emulates its BMC has none.
+// finds the socket to wait for: the Redfish one first. The sockets of a node that emulates its BMC follow its firmware.
 func (n *Node) newGates() []*gate {
-	if n.redfish == nil {
-		return nil
+	redfish, ipmiOf := n.surfaceNow, n.ipmiSurfaceNow
+	if e, ok := n.bmc.(*emulatedBMC); ok {
+		redfish = func() *surf.Surface { return e.sf }
+		ipmiOf = redfish
 	}
-	g := newGate(n.redfish, n.index, n.surfaceNow, func() {
+	g := newGate(n.redfish, n.index, redfish, func() {
 		n.log("%s: the Redfish port could not be listened on again", n.failedAs(operator.KindListen, "redfish"))
 	}, func() {
 		n.log("the Redfish port could not be kept: a crashed surface takes each connection and resets it")
 	})
 	gates := []*gate{g}
 	if n.ipmi != nil {
-		gates = append(gates, packetGate(n.ipmi, n.index, n.ipmiSurfaceNow, func() {
+		gates = append(gates, packetGate(n.ipmi, n.index, ipmiOf, func() {
 			n.log("%s: the IPMI port could not be listened on again", n.failedAs(operator.KindListen, ipmiSurface))
 		}, func() {
 			n.log("the IPMI port could not be kept: a crashed surface drops each datagram")
@@ -925,9 +930,8 @@ func (n *Node) serveLife(ctx context.Context, gates []*gate, l *life, lim https.
 		err = errors.Join(err, ipmiErr)
 	}()
 	wg.Go(func() { n.recoveries(ctx, l) })
-	if n.redfish == nil {
-		<-ctx.Done() // the emulated controller answers; the node serves no life on a socket
-		return nil
+	if e, ok := n.bmc.(*emulatedBMC); ok {
+		return e.serve(ctx, gates) // the firmware answers; the life serves nothing on these sockets
 	}
 	if l.ipmi != nil {
 		wg.Go(func() {
@@ -1456,6 +1460,11 @@ func (n *Node) requests() []operator.Request {
 func (n *Node) redfishLog() []operator.Request { return listed(n.current().Log(), requested) }
 
 func (n *Node) ipmiLog() []operator.IPMILogged { return listed(n.current().IPMILog(), ipmiLogged) }
+
+// readable is a log that is read with no error.
+func readable[R any](log func() []R) func() ([]R, error) {
+	return func() ([]R, error) { return log(), nil }
+}
 
 func listed[E, R any](log []E, row func(E) R) []R {
 	out := make([]R, len(log))

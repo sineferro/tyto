@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -193,6 +194,28 @@ func TestReadiness(t *testing.T) {
 			r.awaitIdle() // the poll has ended: it asks no more, and its bound is no more
 			r.clk.Advance(within)
 			r.noWord()
+		})
+		t.Run("each run's words carry the number its start gave, and the next start's is another", func(t *testing.T) {
+			r := newRig(t)
+			r.svc.status.Store(200)
+			c := r.open(recipe(within))
+			first := c.Start()
+			f := r.prog.Next()
+			f.Await("cont")
+			r.settle()
+			r.clk.Advance(time.Second)
+			if w := r.word(); w.Kind != Ready || w.Run != first {
+				t.Fatalf("told %+v, want the answer of run %d", w.Word, first)
+			}
+			c.Stop()
+			<-f.Gone
+			second := c.Start()
+			r.prog.Next().Await("cont")
+			r.clk.AwaitArms(t, time.Second, 2)
+			r.clk.Advance(time.Second)
+			if w := r.word(); w.Kind != Ready || w.Run != second || second == first {
+				t.Errorf("told %+v of the start numbered %d, after %d", w.Word, second, first)
+			}
 		})
 		t.Run("a service that answers after it was told as not ready is then told as ready", func(t *testing.T) {
 			r := newRig(t)
@@ -752,4 +775,34 @@ func TestForwardIsIPv4(t *testing.T) {
 	if _, err := Open(cfg); !errors.Is(err, ErrSettings) {
 		t.Errorf("Open with an IPv6 forward: %v", err)
 	}
+}
+
+func TestPacketForward(t *testing.T) {
+	t.Run("a UDP forward is a loopback port of its own, given to the command line", func(t *testing.T) {
+		r := newRig(t)
+		cfg := r.config(recipe(time.Minute))
+		cfg.Addr, cfg.PacketAddr = "127.0.0.1:0", "127.0.0.1:0"
+		c := r.openWith(cfg)
+		udp, ok := c.PacketAddr().(*net.UDPAddr)
+		if !ok || udp.Port == 0 {
+			t.Fatalf("the UDP forward is %v", c.PacketAddr())
+		}
+		want := "hostfwd=udp:" + udp.String() + "-:623"
+		if !slices.ContainsFunc(c.args, func(a string) bool { return strings.Contains(a, want) }) {
+			t.Errorf("no argument holds %q: %q", want, c.args)
+		}
+	})
+	t.Run("no UDP forward is none, and an IPv6 one is refused", func(t *testing.T) {
+		r := newRig(t)
+		c := r.open(recipe(time.Minute))
+		udp := func(a string) bool { return strings.Contains(a, "hostfwd=udp") }
+		if c.PacketAddr() != nil || slices.ContainsFunc(c.args, udp) {
+			t.Error("a UDP forward is given where none was asked")
+		}
+		cfg := r.config(recipe(time.Minute))
+		cfg.PacketAddr = "[::1]:8623"
+		if _, err := Open(cfg); !errors.Is(err, ErrSettings) {
+			t.Errorf("Open with an IPv6 UDP forward: %v", err)
+		}
+	})
 }

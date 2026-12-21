@@ -38,7 +38,7 @@ var Flags = []config.Flag{
 	{Name: "addr", Default: ":8443", Help: "the Redfish listener's host:port"},
 	{Name: "admin-addr", Default: "127.0.0.1:9443", Help: "the operator listener's host:port, or unix:<path>"},
 	{Name: "ipmi-addr", Default: ":8623", Help: "the IPMI over LAN listener's host:port, over UDP; only where the platform " +
-		"serves it"},
+		"serves it, or the BMC is emulated"},
 	{Name: "admin-token", Env: "TYTO_ADMIN_TOKEN", Secret: true},
 	{Name: "accounts", Help: "file of the accounts that may log in, one user:password:role per line; over " +
 		"the settings file; with none, one Administrator is generated"},
@@ -67,8 +67,9 @@ var Flags = []config.Flag{
 	{Name: "no-sandbox", Default: "false", Type: "bool", Bare: "true", Help: "run the --vm program outside its sandbox: " +
 		"for macOS, the BSDs and a program built without seccomp; only with --vm"},
 	{Name: "emulate", Help: "the controllers to run from their own firmware images in an emulator, as the platform tree's " +
-		"emulation file for each says: bmc only. The node then binds no Redfish listener of its own: --addr is where the " +
-		"firmware's service is forwarded to, an IPv4 address. Needs --image and --vm, whose file gives emulator (the " +
+		"emulation file for each says: bmc only. The node still listens on --addr and --ipmi-addr and hands what comes, " +
+		"unread, to the firmware's own services, so that only faults of a connection or a datagram apply, and the " +
+		"operator's calls on the simulated controller are refused. Needs --image and --vm, whose file gives emulator (the " +
 		"program that runs the image, required) and directory (required); only with a modelled node, and on Linux only, " +
 		"since the emulator always runs in its sandbox"},
 	{Name: "image", Type: "controller=FILE", Help: "the firmware image of the controller --emulate runs, as bmc=FILE; one " +

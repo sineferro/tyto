@@ -179,10 +179,10 @@ type Clock interface {
 // give the refusal its reason.
 type Backend struct {
 	Validity       func() Validity
-	Seed           string              // the seed every draw of the node derives from, in hex, which status reports
-	Requests       func() []Request    // the requests of every surface, in the order they came
-	RedfishLog     func() []Request    // those over Redfish
-	IPMILog        func() []IPMILogged // those over IPMI
+	Seed           string                       // the seed every draw of the node derives from, in hex, which status reports
+	Requests       func() ([]Request, error)    // the requests of every surface, in the order they came
+	RedfishLog     func() ([]Request, error)    // those over Redfish
+	IPMILog        func() ([]IPMILogged, error) // those over IPMI
 	Clock          Clock
 	SessionTimeout func(time.Duration) error        // overrides the unit's session idle timeout
 	Faults         FaultTable                       // the protocol faults of every surface

@@ -96,12 +96,17 @@ func (bl *builder) reads() {
 }
 
 // lists serves the rows that read gives at path, where the node has them.
-func lists[T any](bl *builder, path string, read func() []T) {
+func lists[T any](bl *builder, path string, read func() ([]T, error)) {
 	if read == nil {
 		return
 	}
-	add(bl, get(path), 0, func(context.Context, *struct{}) (*reply[[]T], error) {
-		rows := read()
+	op := get(path)
+	op.Metadata = map[string]any{"refusals": []int{http.StatusConflict}}
+	add(bl, op, 0, func(context.Context, *struct{}) (*reply[[]T], error) {
+		rows, err := read()
+		if err != nil {
+			return nil, err
+		}
 		if rows == nil {
 			rows = []T{}
 		}

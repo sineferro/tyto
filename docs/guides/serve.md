@@ -316,12 +316,46 @@ directory, and the log says where. Each start removes the file of the start befo
 
 `--emulate` runs on Linux only: the emulator always runs in its sandbox (`-sandbox`), which QEMU has on Linux alone, and
 `tyto serve` refuses `--emulate` by name elsewhere. The emulator runs in the controller's directory, with no sound and
-networks that lead nowhere but the forward of the service.
+networks that lead nowhere: only the firmware's HTTPS port (443) and its IPMI over LAN port (UDP 623) are forwarded, from
+loopback ports of the node's own, and the firmware's other ports are closed.
 
-What it does not yet do: the node binds no Redfish or IPMI listener of its own, so `--addr` is where the firmware's service
-is forwarded to, an IPv4 address, on the loopback where it names no host, and not the node's own address. The node's connection faults and the operator's calls on
-its surfaces are not offered for it, a factory default of the BMC is refused with 409, and the node's clock cannot be scaled
-or advanced, since the firmware runs on wall time.
+### What an emulated BMC serves
+
+The node listens on `--addr` and, where `--ipmi-addr` is given, on `--ipmi-addr`, and hands every connection and datagram to
+the firmware's own service byte for byte. It reads no request and rewrites no answer, so what a client sees, its Redfish
+tree, its IPMI and its sessions, is the firmware's, and the roost's capture of the BMC is not what is served. The node
+refuses connections while the firmware does not answer: before it has, after an AC loss or a cycle until it answers again,
+and once it is lost. Connections and flows open when the firmware ends, or is reset, are ended with it. At most 256 connections
+are held at once; one more is reset. A client that shuts its end of a connection leaves the firmware's end open for a minute
+at most. An IPMI client's flow ends after a minute with no datagram.
+
+These faults work, since they need no request: `reset`, `hang` and `latency` of Redfish connections, and `ipmi-latency` and
+`ipmi-drop` of IPMI datagrams, each with no `method`, `path`, `netFn` or `command`. They meet each connection, or datagram,
+where a simulated node's meet each request, so `count`, `probability` and `window` count connections and datagrams, and a
+connection a fault holds counts as `holding` until it ends. An IPMI fault counts every datagram, presence pings and malformed
+ones included, where a simulated BMC counts only the commands it parses. A `hang` has no `bytes`. An `ipmi-drop` has the
+firmware carry out the datagram and loses its answer; an `ipmi-latency` holds the datagram back before the firmware sees it,
+and a datagram held back when the firmware ends, or is reset, is dropped and keeps its count.
+
+Since the node reads no datagram, it gives each answer of the firmware to the oldest datagram of that client not yet
+answered. A datagram the firmware never answers, such as a request before its IPMI service is up, is forgotten once the
+client's flow has had no answer for a second; until then, an `ipmi-drop` after it lets its own datagram's answer through and
+loses the next one's.
+
+The loopback ports that the firmware's services are forwarded from are chosen once, when the node opens the controller, and
+kept for every start. While the emulator restarts, another process on the machine could take one of them, and the firmware
+would then not be reached.
+
+Everything that needs a request read or an answer rewritten is refused with 409 and the reason `bmc-emulated-request`: the
+faults `status`, `tls`, `truncate`, `expire` and `stale-etag`, `ipmi-code`, `ipmi-truncate` and `ipmi-expire`, any fault with a
+`method`, `path`, `netFn` or `command`, a `hang` with `bytes`, pins and desync. The calls on the simulated controller are
+refused with the reason `bmc-emulated-simulated`: the session timeout, `controller-lockdown`, `controller-unlock`,
+`controller-reports`, `controller-log`, `controller-apply-fails`, a call on any controller but the BMC's reset, `surface-set`,
+the update expectations, refusals and stalls, the attestation symptoms, the snapshot and the restore, and the request logs
+`requests`, `redfish-requests` and `ipmi-requests`, which only the simulated controller keeps. A factory default of the
+BMC is refused with `bmc-factory-default`, and the node's clock cannot be scaled or advanced, since the firmware runs on wall
+time. The acts on the machine, AC, buttons, the host, are the node's own and work as before, and the operator's reset of the
+BMC is a reset of the emulated machine, which ends the connections the firmware held.
 
 ## Choose a machine or platform
 
