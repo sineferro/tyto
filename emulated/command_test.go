@@ -46,13 +46,17 @@ func pair(t *testing.T, args []string, flag, value string) {
 
 func TestCommandLine(t *testing.T) {
 	const dir = "/run/node/bmc"
-	args, err := commandLine(board(), dir, macs, "127.0.0.1:8443", "")
+	args, err := commandLine(board(), dir, macs, "127.0.0.1:8443", "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Run("the emulator is sandboxed and given no defaults it needs not", func(t *testing.T) {
 		pair(t, args, "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny")
 		pair(t, args, "-display", "none")
+		bare, err := commandLine(board(), dir, macs, "127.0.0.1:8443", "", false)
+		if err != nil || slices.Contains(bare, "-sandbox") || len(bare) != len(args)-2 {
+			t.Errorf("unsandboxed: %q, %v", bare, err)
+		}
 		pair(t, args, "-audio", "none")
 		for _, flag := range []string{"-no-user-config", "-S"} {
 			if !slices.Contains(args, flag) {
@@ -71,7 +75,7 @@ func TestCommandLine(t *testing.T) {
 		bare := board()
 		bare.Machine = platform.RecipeMachine{Type: "ast2600-evb"}
 		bare.Globals, bare.Devices = nil, nil
-		got, err := commandLine(bare, dir, macs, "127.0.0.1:8443", "")
+		got, err := commandLine(bare, dir, macs, "127.0.0.1:8443", "", true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +92,7 @@ func TestCommandLine(t *testing.T) {
 		pair(t, args, "-drive", "file="+dir+"/emmc0.img,if=sd,format=raw,index=2")
 	})
 	t.Run("T-EMUC-014", func(t *testing.T) {
-		both, err := commandLine(board(), dir, macs, "127.0.0.1:8443", "127.0.0.1:8623")
+		both, err := commandLine(board(), dir, macs, "127.0.0.1:8443", "127.0.0.1:8623", true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -149,7 +153,7 @@ func TestCommandLine(t *testing.T) {
 		r.Devices = []platform.RecipeDevice{{Driver: "tmp105", Bus: "bus.0",
 			Options: map[string]platform.Value{"y": "2", "x": "1"}}}
 		for range 32 {
-			got, err := commandLine(r, dir, macs, "127.0.0.1:8443", "")
+			got, err := commandLine(r, dir, macs, "127.0.0.1:8443", "", true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -179,7 +183,7 @@ func TestCommandLine(t *testing.T) {
 		second := r.Links[0]
 		second.Net, second.Peer, second.Options = "172.31.14.0/24", "172.31.14.251", nil
 		r.Links = append(r.Links, second)
-		got, err := commandLine(r, dir, macs, "127.0.0.1:8443", "")
+		got, err := commandLine(r, dir, macs, "127.0.0.1:8443", "", true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -193,7 +197,7 @@ func TestCommandLine(t *testing.T) {
 		pair(t, got, "-device", "usb-net,netdev=l1,bus=usb-bus.0")
 	})
 	t.Run("a comma in the directory is doubled, as the drive's syntax takes one", func(t *testing.T) {
-		got, err := commandLine(board(), "/run/no,de/bmc", macs, "127.0.0.1:8443", "")
+		got, err := commandLine(board(), "/run/no,de/bmc", macs, "127.0.0.1:8443", "", true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -202,11 +206,17 @@ func TestCommandLine(t *testing.T) {
 	t.Run("settings that cannot make a command line are refused", func(t *testing.T) {
 		for name, call := range map[string]func() error{
 			"a port without an address": func() error {
-				_, err := commandLine(board(), dir, map[string][6]byte{"eth0": macs["eth0"]}, "127.0.0.1:8443", "")
+				_, err := commandLine(board(), dir, map[string][6]byte{"eth0": macs["eth0"]}, "127.0.0.1:8443", "", true)
 				return err
 			},
-			"no recipe":              func() error { _, err := commandLine(nil, dir, macs, "127.0.0.1:8443", ""); return err },
-			"a forward with no port": func() error { _, err := commandLine(board(), dir, macs, "127.0.0.1", ""); return err },
+			"no recipe": func() error {
+				_, err := commandLine(nil, dir, macs, "127.0.0.1:8443", "", true)
+				return err
+			},
+			"a forward with no port": func() error {
+				_, err := commandLine(board(), dir, macs, "127.0.0.1", "", true)
+				return err
+			},
 		} {
 			if err := call(); !errors.Is(err, ErrSettings) {
 				t.Errorf("%s: err = %v", name, err)

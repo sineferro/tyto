@@ -30,7 +30,8 @@ roost (see tyto roost --help): its families load beside tyto's own, and one with
 when the tree has one: the capture --replay names is then modelled on the tree, served through the platform's
 machine, its bound values moving with the machine's state, and the BMC judges writes as the family does, refusing
 and listing in status each write no model stands behind. The operator API gains the machine's physical acts
-(POST /admin/v1/machine/button, button-hold, ac-loss, ac-restore, ac-cycle, reseat, replace, firmware, hold and release), how a
+(POST /admin/v1/machine/button, button-hold, reset-button, nmi-button, ac-loss, ac-restore, ac-cycle, reseat, replace,
+firmware, hold and release), how a
 computer's OS answers a graceful request (POST /admin/v1/machine/os {"computer", "response": honours, ignores or
 delays, and "delay" with delays}), the controllers' reset, factory-default, lockdown and unlock
 (POST /admin/v1/controller/...), and GET /admin/v1/snapshot

@@ -79,6 +79,8 @@ func TestMachineActs(t *testing.T) {
 	}{
 		{"/admin/v1/machine/button", `{"computer":"host"}`, machine.Power{Computer: "host", Op: machine.Button}},
 		{"/admin/v1/machine/button-hold", `{"computer":"host"}`, machine.Power{Computer: "host", Op: machine.ButtonHold}},
+		{"/admin/v1/machine/reset-button", `{"computer":"host"}`, machine.Reset{Target: "host", Class: machine.HostReset}},
+		{"/admin/v1/machine/nmi-button", `{"computer":"host"}`, machine.Power{Computer: "host", Op: machine.NMI}},
 		{"/admin/v1/machine/ac-loss", `{"feed":"feed-a"}`, machine.Feed{Feed: "feed-a"}},
 		{"/admin/v1/machine/ac-restore", `{"feed":"feed-a"}`, machine.Feed{Feed: "feed-a", On: true}},
 		{"/admin/v1/machine/ac-cycle", `{"computer":"host"}`, machine.Reset{Target: "host", Class: machine.ACCycle}},
@@ -149,6 +151,8 @@ func TestMachineActs(t *testing.T) {
 			{"/admin/v1/machine/button", `{"computer":"host"} {}`},
 			{"/admin/v1/machine/button", `["host"]`},
 			{"/admin/v1/machine/button-hold", `{}`},
+			{"/admin/v1/machine/reset-button", `{}`},
+			{"/admin/v1/machine/nmi-button", `{"computer":""}`},
 			{"/admin/v1/machine/replace", `{"component":"gpu3"}`},
 			{"/admin/v1/machine/firmware", `{"component":"gpu3","firmware":"fw","slot":"pending"}`},
 			{"/admin/v1/machine/hold", `{"signal":"gpu1.temp0","value":""}`},

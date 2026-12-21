@@ -47,8 +47,9 @@ func macString(m [6]byte) string {
 
 // commandLine is the emulator's arguments for r: its storage files in dir, each port's MAC, and the host:port that the
 // serving port's HTTPS service is forwarded from, and its UDP service where packets is not empty. It is a function of its
-// arguments alone.
-func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, forward, packets string) ([]string, error) {
+// arguments alone. The emulator runs in its seccomp sandbox where sandboxed.
+func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, forward, packets string,
+	sandboxed bool) ([]string, error) {
 	host, port, err := net.SplitHostPort(forward)
 	if err != nil || r == nil {
 		return nil, ErrSettings
@@ -58,8 +59,11 @@ func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, forwar
 		return nil, ErrSettings
 	}
 	// No sound card may reach the host's audio: a board's own one is given the backend that discards all.
-	args := []string{"-sandbox", sandbox, "-no-user-config", "-display", "none", "-audio", "none", "-S",
+	args := []string{"-no-user-config", "-display", "none", "-audio", "none", "-S",
 		"-machine", r.Machine.Type + kv(r.Machine.Options)}
+	if sandboxed {
+		args = append([]string{"-sandbox", sandbox}, args...)
+	}
 	if r.Machine.Memory > 0 {
 		args = append(args, "-m", strconv.FormatInt(int64(r.Machine.Memory)>>20, 10))
 	}

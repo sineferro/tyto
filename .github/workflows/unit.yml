@@ -42,6 +42,7 @@ jobs:
             > "$RUNNER_TEMP/procs.go"
           echo "nproc $(nproc), GOMAXPROCS $(go run "$RUNNER_TEMP/procs.go")"
           make test COUNT=1 JSONDIR=timings
+          make reaper COUNT=1
       - name: gate cases, from the tagged pass
         run: >-
           make gate GATES='testing/gates/tools.txt testing/gates/replay.txt testing/gates/model.txt

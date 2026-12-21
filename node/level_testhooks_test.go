@@ -205,9 +205,12 @@ func TestLevelHooks(t *testing.T) {
 			n, err := levelsRig(t).New(t, clock.NewDriven(epoch))
 			testkit.Must(t, err)
 			ctx, cancel := context.WithCancel(context.Background())
+			s := stopping(t, "sockets-made", "saved")
 			served := make(chan error, 1)
 			go func() { served <- n.Serve(ctx) }()
-			s := stopping(t, "saved")
+			// A move that took the state before the node served would hold off its start, not its stop.
+			nodetest.Within(t, s.at["sockets-made"])
+			s.let["sockets-made"]()
 			moved := make(chan error, 1)
 			go func() { moved <- n.level("b2") }()
 			nodetest.Within(t, s.at["saved"])

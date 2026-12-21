@@ -27,7 +27,7 @@ func fitted() *platform.Recipe {
 
 func TestPartArguments(t *testing.T) {
 	const dir = "/run/node/bmc"
-	args, err := commandLine(fitted(), dir, macs, "127.0.0.1:8443", "")
+	args, err := commandLine(fitted(), dir, macs, "127.0.0.1:8443", "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,18 +40,18 @@ func TestPartArguments(t *testing.T) {
 		pair(t, args, "-device", "i2c-extern,chardev=i2c2,bus=aspeed.i2c.bus.5,address=0x20")
 	})
 	t.Run("a comma of the directory is doubled", func(t *testing.T) {
-		args, err := commandLine(fitted(), "/run/a,b/bmc", macs, "127.0.0.1:8443", "")
+		args, err := commandLine(fitted(), "/run/a,b/bmc", macs, "127.0.0.1:8443", "", true)
 		if err != nil {
 			t.Fatal(err)
 		}
 		pair(t, args, "-chardev", "socket,id=i2c0,path=/run/a,,b/bmc/i2c0.sock,server=on,wait=off")
 	})
 	t.Run("a directory whose socket would not fit its address is refused", func(t *testing.T) {
-		_, err := commandLine(fitted(), "/"+strings.Repeat("d", 100), macs, "127.0.0.1:8443", "")
+		_, err := commandLine(fitted(), "/"+strings.Repeat("d", 100), macs, "127.0.0.1:8443", "", true)
 		if !errors.Is(err, ErrDirectory) {
 			t.Errorf("commandLine = %v, want ErrDirectory", err)
 		}
-		if _, err := commandLine(board(), "/"+strings.Repeat("d", 100), macs, "127.0.0.1:8443", ""); err != nil {
+		if _, err := commandLine(board(), "/"+strings.Repeat("d", 100), macs, "127.0.0.1:8443", "", true); err != nil {
 			t.Errorf("a board with no part was refused for its directory: %v", err)
 		}
 	})

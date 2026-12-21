@@ -15,3 +15,4 @@ func (*Controller) hookTellerGone()   {}
 func (*Controller) hookAwaitTeller()  {}
 func (*Controller) hookDraining()     {}
 func (*Controller) hookAwaitRun()     {}
+func (*Controller) hookHeld()         {}

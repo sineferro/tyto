@@ -93,7 +93,7 @@ CROSSVET    ?= both
 # test that measures peak memory sets its own. race keeps Go's setting: the detector's memory is many times a test's own.
 test test-release: export GOGC ?= 400
 
-.PHONY: all build check test test-release test-fast test-full test-v race fuzz fmt lint cross spdx gate \
+.PHONY: all build check test test-release test-fast test-full test-v reaper race fuzz fmt lint cross spdx gate \
 	scenarios journeys times public-documents clean help
 
 all: build
@@ -136,6 +136,12 @@ test-full:
 ## test-v: verbose tests; narrow with RUN=<test name pattern> and/or PKG=./testing/stubbmc
 test-v:
 	$(GO) test -tags testhooks -v -run '$(RUN)' $(or $(PKG),./...)
+
+## reaper: the tests of the packages that run QEMU, with the testhooks build tag and every program run under the reaper
+## that every system but Linux runs it under, so that a Linux run tests that path too
+reaper:
+	TYTO_TEST_REAPER=1 $(GO) test -tags testhooks -timeout 20m $(TESTFLAGS) ./internal/qemu ./machine/vm ./emulated ./serve \
+		./node ./node/e2e
 
 ## race: tests under the race detector, with the testhooks build tag, of the packages whose test binaries start goroutines
 ## and RACESKIP does not name, and those RACEALSO names, sharded as test is; the timeout covers the slowest

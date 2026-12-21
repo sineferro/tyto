@@ -151,8 +151,9 @@ func keyed(m *yaml.Node, key string) bool {
 	return false
 }
 
-// hostRefused is the exit a node whose host could not be run in a virtual machine takes, naming the step.
-func hostRefused(err error) error {
+// hostRefused is the exit a node whose host could not be run in a virtual machine takes, naming the step, and the flag that
+// turns the sandbox off where it was on.
+func hostRefused(err error, sandboxed bool) error {
 	if tap, ok := errors.AsType[*vm.TapError](err); ok {
 		return exit.Usagef("--vm: the tap %q cannot be opened: it must be there, made for this user, with no script", tap.Name)
 	}
@@ -169,7 +170,7 @@ func hostRefused(err error) error {
 		{vm.ErrDisks, "the computer has more disks than the virtual machine holds"},
 		{vm.ErrSandbox, "the program runs in a sandbox that only Linux has: give --no-sandbox"},
 		{node.ErrStorage, "the computer's storage lists more than the node follows to find its drives"},
-		{vm.ErrStart, "the program did not start as the file gives it; one built without a sandbox needs --no-sandbox"},
+		{vm.ErrStart, "the program did not start as the file gives it" + unsandboxedHint(sandboxed)},
 		{vm.ErrSettings, "the settings of the file cannot be used"},
 	} {
 		if errors.Is(err, s.err) {
@@ -180,8 +181,9 @@ func hostRefused(err error) error {
 	return exit.Usagef("--vm: %s", why)
 }
 
-// emulatedRefused is the exit a node whose BMC could not be run from its image takes, naming the step.
-func emulatedRefused(err error) error {
+// emulatedRefused is the exit a node whose BMC could not be run from its image takes, naming the step, and the flag that
+// turns the sandbox off where it was on.
+func emulatedRefused(err error, sandboxed bool) error {
 	why := "the emulator did not open"
 	for _, s := range []struct {
 		err error
@@ -192,7 +194,8 @@ func emulatedRefused(err error) error {
 		{emulated.ErrInUse, "the directory is in use by another node or process"},
 		{emulated.ErrImage, "the image named by --image cannot be read"},
 		{emulated.ErrImageSize, "the image does not fit the storage of the recipe in the emulation file"},
-		{emulated.ErrStart, "the program did not start as the recipe in the emulation file gives it"},
+		{emulated.ErrStart, "the program did not start as the recipe in the emulation file gives it" +
+			unsandboxedHint(sandboxed)},
 		{emulated.ErrSettings, "the recipe in the emulation file cannot be used"},
 	} {
 		if errors.Is(err, s.err) {
@@ -201,4 +204,12 @@ func emulatedRefused(err error) error {
 		}
 	}
 	return exit.Usagef("--emulate: %s", why)
+}
+
+// unsandboxedHint tells of --no-sandbox, after why a program did not start, where it ran in the sandbox.
+func unsandboxedHint(sandboxed bool) string {
+	if sandboxed {
+		return "; one built without a sandbox needs --no-sandbox"
+	}
+	return ""
 }

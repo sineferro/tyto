@@ -1964,8 +1964,29 @@ register the file does not name reads as 0.
 |---|---|
 | `within` | how long a start may take before it is told as not ready, above 0 and at most 30m; by default `3m` |
 
-`lines`, `kcs` and `console` are checked against the tree, but a run does not use them yet: they say how the
-controller is wired to its machine, which the emulated board is not yet joined to.
+`kcs` and `console` are checked against the tree, but a run does not use them yet: they say how the host's channels are wired,
+which the emulated board is not yet joined to.
+
+The `lines` join the firmware's pins to the node's machine, for the computer the BMC powers. A line the file does not name is
+never touched. Every line named is set before the firmware runs and again at each reset of the board, whoever made it: the
+outputs to their inactive level, the inputs to what the machine holds then, the buttons released. A line is set again only
+where its level changes.
+
+| Line | What it does |
+|---|---|
+| `power-out` | the firmware's power button. A press acts where it begins: on a computer that is off it turns it on, and on one that is on it asks its OS to stop. Held 4 seconds, with the computer on or powering on and the press not the one that turned it on, it turns the computer off at once. Releasing it earlier does nothing more |
+| `reset-out` | asserted, resets the computer |
+| `nmi-out` | asserted, sends the computer an NMI |
+| `standby-good` | asserted while the firmware runs |
+| `power-good`, `sio-power-good`, `sio-on-control`, `host-ready` | asserted while the computer is on or turning off |
+| `sio-s5` | asserted while the computer is off |
+| `post-complete` | asserted while the computer is on and its boot has reached its last state, or on where it has no boot progress |
+| `power-button`, `reset-button`, `nmi-button` | asserted while an operator's press of the button is shown: a quarter of a second for a press, five seconds for a hold of the power button. The machine does what the press asks as it would without the firmware; the firmware only sees it. A press while the firmware does not run is shown to no one, and a reset of the board ends one shown |
+| `id-button` | never asserted |
+
+The outputs are read every 20 milliseconds. The machine may refuse what an output asks, as it refuses a controller's request
+for its own reasons, and the order is not given again. A pin the emulator refuses is named once in the log, by its line, and
+the run goes on.
 
 A size is a whole number of bytes, written in decimal or as `0x` and hexadecimal digits, or a whole number of `KiB`,
 `MiB` or `GiB` (`64MiB`). A piece with no `length` is judged by its `at` alone when the file is checked, and against

@@ -20,9 +20,13 @@ var lines = []struct {
 	{"greeting with other members",
 		`{"QMP": {"x": [1], "version": {"y": {}, "qemu": {"micro": 3, "minor": 1, "major": 11, "z": 1}}}, "q": 1}`,
 		message{kind: greeting}},
-	{"result", `{"return": {}, "id": 1}`, message{kind: answer, id: 1}},
-	{"result listing", `{"id": 7, "return": [{"a": 1}], "x": null}`, message{kind: answer, id: 7}},
-	{"result of a string", `{"return": "x", "id": 0}`, message{kind: answer}},
+	{"result", `{"return": {}, "id": 1}`, message{kind: answer, id: 1, value: []byte(`{}`)}},
+	{"result listing", `{"id": 7, "return": [{"a": 1}], "x": null}`, message{kind: answer, id: 7, value: []byte(`[{"a": 1}]`)}},
+	{"result of a string", `{"return": "x", "id": 0}`, message{kind: answer, value: []byte(`"x"`)}},
+	{"result of a bool", `{"return": true, "id": 2}`, message{kind: answer, id: 2, value: []byte(`true`)}},
+	{"result at the bound", `{"return": "` + strings.Repeat("d", maxData-2) + `", "id": 1}`,
+		message{kind: answer, id: 1, value: []byte(`"` + strings.Repeat("d", maxData-2) + `"`)}},
+	{"result past the bound", `{"return": "` + strings.Repeat("d", maxData-1) + `", "id": 1}`, message{}},
 	{"result cut short", `{"return": [1, "id": 1}`, message{}},
 	{"error", `{"id": 1, "error": {"class": "CommandNotFound", "desc": "nope"}}`, message{kind: answer, id: 1, refused: true}},
 	{"event",
@@ -78,6 +82,7 @@ func TestDecode(t *testing.T) {
 				t.Fatal(err)
 			}
 			same := got.kind == c.want.kind && got.id == c.want.id && got.refused == c.want.refused && got.name == c.want.name
+			same = same && string(got.value) == string(c.want.value)
 			same = same && string(got.data) == string(c.want.data) && (got.data == nil) == (c.want.data == nil)
 			if !same {
 				t.Fatalf("got %+v, want %+v", got, c.want)

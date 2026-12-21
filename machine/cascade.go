@@ -56,6 +56,9 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 			r = m.realiseOwn(tx, a.Target)
 		} else {
 			r = m.reset(tx, now, a, c.From.Kind == Operator && a.Class == ACCycle)
+			if r.Outcome == Refused && c.From.Kind == Operator && a.Class == HostReset {
+				r = refuse(true, r.Constraint) // the reset button is pressed whatever the machine would do
+			}
 		}
 	case Flash:
 		r = m.flash(tx, now, a)

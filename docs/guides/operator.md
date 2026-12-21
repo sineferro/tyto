@@ -71,6 +71,8 @@ a JSON object.
 | `controller-apply-fails` | `{"controller": "bmc", "message": "<id>"}`: the next POST with settings staged applies none, leaving them kept or emptied, and the current settings show the message until an apply succeeds; a `machine-host-clear` of `settings-apply-fails` disarms it | 204 | modelled, a controller whose `staged-settings` states an `applyFailure` with that message (400 otherwise) |
 | `machine-button` | `{"computer": "host"}`: turns a computer that is off on; on one that runs, asks its OS to shut down | 204 | modelled |
 | `machine-button-hold` | `{"computer": "host"}`: turns a computer that is off on; one that runs, off at once | 204 | modelled |
+| `machine-reset-button` | `{"computer": "host"}`: resets a computer that runs, as its reset button does; nothing happens to one that is off or changing its power | 204 | modelled |
+| `machine-nmi-button` | `{"computer": "host"}`: sends the computer an NMI, as its NMI button does | 204 | modelled |
 | `machine-ac-cycle` | `{"computer": "host"}` | 204 | modelled |
 | `machine-ac-loss` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-ac-restore` | `{"feed": "feed-a"}` | 204 | modelled |
@@ -161,7 +163,10 @@ or ignores it, and a computer whose OS is not yet up ignores it too. A host run 
 the guest in any state of its boot, and the guest answers it or not. A computer with no host, no OS to ask, turns off at
 once. Holding the button, `machine-button-hold`, turns a computer that runs off whatever its OS does, and one that is off
 on, as pressing it does. Neither is ever refused: where the hardware will not carry it out, it is answered 204 and nothing
-happens.
+happens. The same holds of the other two buttons of the front panel, `machine-reset-button`, which resets a computer that
+runs as a controller's host reset does, and `machine-nmi-button`, an NMI. A controller's request of either is refused where
+the machine's rules say so; the button is not. On a node that runs its BMC's firmware, the firmware sees each press on the
+button's line, for a quarter of a second, and a hold for five seconds.
 
 Neither finishes at once: the host takes the power delay of its model, and the clock has to pass it.
 

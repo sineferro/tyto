@@ -5,10 +5,15 @@
 //
 // A client runs one command at a time and bounds each by a timeout on the clock it is given. A stream that breaks stays
 // broken: it ends on a read or write that fails, a line that is overlong or not a greeting, an answer or an event, an
-// event whose data is over 4 KiB, an answer to a command not asked, more events waiting than the handler has taken, a
-// command that went unanswered past its timeout, and Close. An answer that would come after a timeout never does, since the
-// timeout breaks the stream and closes it. Every command asked of a broken client fails with ErrBroken, and none of the
-// monitor's words is in an error.
+// event whose data is over 4 KiB, an answer of any command whose returned value is over 4 KiB, an answer to a command not
+// asked, more events waiting than the handler has taken, a command that went unanswered past its timeout, and Close. An
+// answer that would come after a timeout never does, since the timeout breaks the stream and closes it. Every command asked
+// of a broken client fails with ErrBroken, and none of the monitor's words is in an error.
+//
+// Query gives the value of an answer, bounded as the data of an event is, and Seen counts the events of the names given to New
+// in the order of the stream, apart from the handler, which lags the stream: a caller that must know whether an event came
+// before an answer reads it from the answer's own count. Only those names are counted, so no other event a monitor sends
+// can take the place of one.
 //
 // Events reach the handler one at a time, in the order they were read, on a goroutine of the client's own, so a handler
 // that is slow holds up no command. The handler may call Execute and Close. Once the stream breaks, the handler is still
@@ -63,6 +68,7 @@ type Client struct {
 	mu      sync.Mutex
 	cond    *sync.Cond // the handler's goroutine waits on it for events and for the end
 	pending *call
+	counts  map[string]uint64 // the events read so far of each name that is counted
 	queue   []Event
 	broken  bool
 	closed  bool
@@ -73,19 +79,25 @@ type Client struct {
 }
 
 type call struct {
-	id  int
-	ans chan message
+	id    int
+	event string // whose count the answer is to be stamped with
+	ans   chan message
+	seen  uint64 // the events of that name read before the answer, set as it is read
 }
 
 // New reads the greeting from conn, negotiates, and returns a client of it.
-// The handler, which may be nil, is given the events. Close of conn must end a read and a write that wait on it. New
-// closes conn if it fails, as Close does when it succeeds.
-func New(conn io.ReadWriteCloser, clk clock.Clock, handler func(Event)) (*Client, error) {
+// The handler, which may be nil, is given the events. The events named in counted are counted for Seen and Query. Close of
+// conn must end a read and a write that wait on it. New closes conn if it fails, as Close does when it succeeds.
+func New(conn io.ReadWriteCloser, clk clock.Clock, handler func(Event), counted ...string) (*Client, error) {
 	if handler == nil {
 		handler = func(Event) {}
 	}
+	counts := make(map[string]uint64, len(counted))
+	for _, name := range counted {
+		counts[name] = 0
+	}
 	c := &Client{conn: conn, clk: clk, handler: handler, r: bufio.NewReaderSize(conn, 4096),
-		dead: make(chan struct{}), readerDone: make(chan struct{}), done: make(chan struct{})}
+		counts: counts, dead: make(chan struct{}), readerDone: make(chan struct{}), done: make(chan struct{})}
 	c.cond = sync.NewCond(&c.mu)
 	t := clk.AfterFunc(timeout, c.fail)
 	err := c.negotiate()
@@ -131,20 +143,29 @@ func (c *Client) Execute(name string) error { return c.Run(name, nil) }
 // Run is Execute with the command's arguments, which marshal as a JSON object; nil sends none. A value that does not marshal
 // is a refusal.
 func (c *Client) Run(name string, args any) error {
+	_, _, err := c.Query(name, args, "")
+	return err
+}
+
+// Query is Run that gives the value the monitor returned, which is a JSON value of at most 4 KiB as written: a longer one
+// breaks the stream, as it would for any command. It also gives how many events named event were read before the answer was,
+// in the order the stream gave them: a handler runs apart from the answers and so cannot say. The count of a name not given
+// to New is 0.
+func (c *Client) Query(name string, args any, event string) (json.RawMessage, uint64, error) {
 	var raw []byte
 	if args != nil {
 		var err error
 		if raw, err = json.Marshal(args); err != nil {
-			return ErrRefused
+			return nil, 0, ErrRefused
 		}
 	}
 	c.exec.Lock()
 	defer c.exec.Unlock()
-	p := &call{id: c.next + 1, ans: make(chan message, 1)}
+	p := &call{id: c.next + 1, event: event, ans: make(chan message, 1)}
 	c.mu.Lock()
 	if c.broken {
 		c.mu.Unlock()
-		return ErrBroken
+		return nil, 0, ErrBroken
 	}
 	c.pending = p
 	c.mu.Unlock()
@@ -152,7 +173,7 @@ func (c *Client) Run(name string, args any) error {
 	defer t.Stop()
 	if err := c.ask(name, raw); err != nil {
 		c.fail()
-		return ErrBroken
+		return nil, 0, ErrBroken
 	}
 	var a message
 	select {
@@ -161,13 +182,21 @@ func (c *Client) Run(name string, args any) error {
 		select {
 		case a = <-p.ans:
 		default:
-			return ErrBroken
+			return nil, 0, ErrBroken
 		}
 	}
 	if a.refused {
-		return ErrRefused
+		return nil, 0, ErrRefused
 	}
-	return nil
+	return a.value, p.seen, nil
+}
+
+// Seen is how many events named event have been read so far, which an answer read after it may have followed; 0 for a name
+// not given to New.
+func (c *Client) Seen(event string) uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.counts[event]
 }
 
 // Done is closed once the stream has broken and the handler has returned from the last event it will be given.
@@ -248,6 +277,9 @@ func (c *Client) push(e Event) error {
 	if len(c.queue) == maxEvents {
 		return ErrBroken
 	}
+	if _, counted := c.counts[e.Name]; counted {
+		c.counts[e.Name]++
+	}
 	c.queue = append(c.queue, e)
 	c.cond.Signal()
 	return nil
@@ -261,6 +293,7 @@ func (c *Client) deliver(m message) error {
 		return ErrBroken
 	}
 	c.pending = nil
+	p.seen = c.counts[p.event]
 	p.ans <- m
 	return nil
 }

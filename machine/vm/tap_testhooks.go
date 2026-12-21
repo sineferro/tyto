@@ -159,5 +159,5 @@ func (v *VM) PID() int {
 	if v.cur.Err != nil {
 		return 0
 	}
-	return v.cur.cmd.Process.Pid
+	return v.cur.Pid
 }

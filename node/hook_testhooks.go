@@ -12,6 +12,8 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/view/ipmi"
@@ -171,4 +173,22 @@ func partsFedNow() (uint64, <-chan struct{}) {
 		fed.next = make(chan struct{})
 	}
 	return fed.seq, fed.next
+}
+
+// takingLines is what lineTaken calls: a test's hook on the node having taken a word of a line, and the act it ordered. A test
+// sets it with onLineTaken, and nil undoes it.
+var takingLines atomic.Pointer[func(emulated.Word, machine.Act)]
+
+func lineTaken(w emulated.Word, a machine.Act) {
+	if f := takingLines.Load(); f != nil {
+		(*f)(w, a)
+	}
+}
+
+func onLineTaken(f func(emulated.Word, machine.Act)) {
+	if f == nil {
+		takingLines.Store(nil)
+		return
+	}
+	takingLines.Store(&f)
 }

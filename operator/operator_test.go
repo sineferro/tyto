@@ -377,6 +377,8 @@ var routes = []struct{ method, path, body string }{
 	{"POST", "/admin/v1/pins/clear", `{"controller":"bmc","path":"/r","pointer":"/A"}`},
 	{"POST", "/admin/v1/machine/button", `{"computer":"host"}`},
 	{"POST", "/admin/v1/machine/button-hold", `{"computer":"host"}`},
+	{"POST", "/admin/v1/machine/reset-button", `{"computer":"host"}`},
+	{"POST", "/admin/v1/machine/nmi-button", `{"computer":"host"}`},
 	{"POST", "/admin/v1/machine/ac-loss", `{"feed":"feed-a"}`},
 	{"POST", "/admin/v1/machine/ac-restore", `{"feed":"feed-a"}`},
 	{"POST", "/admin/v1/machine/ac-cycle", `{"computer":"host"}`},

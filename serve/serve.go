@@ -64,14 +64,15 @@ var Flags = []config.Flag{
 		"or the unrestricted user network with tftp, bootfile and http; nowhere if left out); only with a modelled node whose " +
 		"BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising " +
 		"its privileges, setting its resources and what is obsolete: Linux alone has it"},
-	{Name: "no-sandbox", Default: "false", Type: "bool", Bare: "true", Help: "run the --vm program outside its sandbox: " +
-		"for macOS, the BSDs and a program built without seccomp; only with --vm"},
+	{Name: "no-sandbox", Default: "false", Type: "bool", Bare: "true", Help: "run the --vm program and the --emulate " +
+		"emulator outside their sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a " +
+		"program built without seccomp; only with --vm or --emulate"},
 	{Name: "emulate", Help: "the controllers to run from their own firmware images in an emulator, as the platform tree's " +
 		"emulation file for each says: bmc only. The node still listens on --addr and --ipmi-addr and hands what comes, " +
 		"unread, to the firmware's own services, so that only faults of a connection or a datagram apply, and the " +
 		"operator's calls on the simulated controller are refused. Needs --image and --vm, whose file gives emulator (the " +
-		"program that runs the image, required) and directory (required); only with a modelled node, and on Linux only, " +
-		"since the emulator always runs in its sandbox"},
+		"program that runs the image, required) and directory (required); only with a modelled node. The emulator runs in " +
+		"its seccomp sandbox, which Linux alone has: elsewhere give --no-sandbox"},
 	{Name: "image", Type: "controller=FILE", Help: "the firmware image of the controller --emulate runs, as bmc=FILE; one " +
 		"that the emulation file does not list runs too, with a warning"},
 	{Name: "seed", Help: "the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and " +
@@ -120,6 +121,7 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	if err != nil {
 		return err
 	}
+	sandboxed := (cfg.Host == nil || !cfg.Host.NoSandbox) && (cfg.Emulate == nil || !cfg.Emulate.NoSandbox)
 	var r *roost.Roost
 	if dir != "" {
 		if r, err = roost.Open(dir); err != nil {
@@ -138,7 +140,7 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 		return exit.Usagef("--family is needed: the capture records no family this build has profiles for")
 	}
 	if err != nil {
-		return refusedNode(err)
+		return refusedNode(err, sandboxed)
 	}
 	if r != nil {
 		if cfg.RoostDigest, err = r.Digest(); err != nil {
@@ -153,7 +155,7 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	defer stop()
 	nodes, err := node.Bind(res, cfg, many.Replicas, env.Clock)
 	if err != nil {
-		return refusedNode(err)
+		return refusedNode(err, sandboxed)
 	}
 	for _, n := range nodes {
 		if node.Preload(n, preload) != nil {
@@ -210,8 +212,9 @@ type replicaSettings struct {
 
 const maxCount, maxSeed = 64, 64
 
-// refusedNode is the exit a node that cannot start takes: a refusal as its kind's, a bind failure as a usage error.
-func refusedNode(err error) error {
+// refusedNode is the exit a node that cannot start takes: a refusal as its kind's, a bind failure as a usage error. A program
+// that did not start is told of --no-sandbox where it ran sandboxed.
+func refusedNode(err error, sandboxed bool) error {
 	switch {
 	case errors.Is(err, node.ErrIdentities):
 		return exit.Usagef("the capture's identities cannot be drawn apart for so many nodes: serve fewer")
@@ -226,14 +229,14 @@ func refusedNode(err error) error {
 	case errors.Is(err, node.ErrNoHost):
 		return exit.Usagef("--vm runs a host: the node is not modelled or its BMC powers no computer that has one")
 	case errors.Is(err, node.ErrHost):
-		return hostRefused(err)
+		return hostRefused(err, sandboxed)
 	case errors.Is(err, node.ErrNoEmulation):
 		return exit.Usagef("--emulate runs a modelled node's BMC: the node is not modelled, or its platform has no " +
 			"emulation/bmc.yaml for the BMC")
 	case errors.Is(err, node.ErrNoRecipe):
 		return exit.Usagef("--emulate: no recipe of emulation/bmc.yaml holds for the BMC's level in the bundle")
 	case errors.Is(err, node.ErrEmulated):
-		return emulatedRefused(err)
+		return emulatedRefused(err, sandboxed)
 	case errors.Is(err, node.ErrConfig):
 		return exit.Usagef("the node is missing a setting")
 	}
@@ -342,16 +345,18 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 	switch {
 	case perr != nil:
 		return fail(exit.Usagef("--no-sandbox is true or false"))
-	case unsandboxed && eff["vm"].From == "":
-		return fail(exit.Usagef("--no-sandbox runs the host of --vm outside the sandbox: name --vm too"))
+	case unsandboxed && eff["vm"].From == "" && eff["emulate"].From == "":
+		return fail(exit.Usagef("--no-sandbox runs the host of --vm or the emulator of --emulate outside the sandbox: " +
+			"name --vm or --emulate too"))
 	}
 	switch f := eff["vm"]; {
 	case eff["emulate"].From != "" || eff["image"].From != "":
-		if unsandboxed {
-			return fail(exit.Usagef("--no-sandbox is for the host of --vm: --emulate always runs its emulator in the sandbox"))
-		}
-		if cfg.Host, cfg.Emulate, err = emulation(eff, replay != "" && platformName == "", runtime.GOOS); err != nil {
+		modelled := replay == "" || platformName != ""
+		if cfg.Host, cfg.Emulate, err = emulation(eff, !modelled, runtime.GOOS, unsandboxed); err != nil {
 			return fail(err)
+		}
+		if cfg.Host != nil {
+			cfg.Host.NoSandbox = unsandboxed
 		}
 	case f.From != "":
 		if replay != "" && platformName == "" {
@@ -382,15 +387,15 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 }
 
 // emulation is the host and the emulated BMC that --emulate, --image and the settings file --vm give, a replay being a
-// start with no platform to model, on the system goos. The host is nil where the file gives no qemu.
-func emulation(eff config.Effective, replay bool, goos string) (*node.HostVM, *node.EmulatedBMC, error) {
+// start with no platform to model, on the system goos, whose emulator runs outside its sandbox where unsandboxed. The host is
+// nil where the file gives no qemu.
+func emulation(eff config.Effective, replay bool, goos string, unsandboxed bool) (*node.HostVM, *node.EmulatedBMC, error) {
 	emu, image, file := eff["emulate"], eff["image"], eff["vm"]
 	switch {
 	case emu.From == "":
 		return nil, nil, exit.Usagef("--image is the firmware image of a controller --emulate runs: name it with --emulate")
-	case goos != "linux":
-		// The emulator is run in a sandbox, which it has on Linux alone; it is never run without one.
-		return nil, nil, exit.Usagef("--emulate runs on Linux only: the emulator's sandbox is Linux's")
+	case goos != "linux" && !unsandboxed:
+		return nil, nil, exit.Usagef("--emulate runs its emulator in a sandbox that only Linux has: give --no-sandbox")
 	}
 	for c := range strings.SplitSeq(emu.Val, ",") {
 		if c != "bmc" {
@@ -410,7 +415,7 @@ func emulation(eff config.Effective, replay bool, goos string) (*node.HostVM, *n
 	}
 	h, e, err := emulatorSettings(file.Val)
 	if e != nil {
-		e.Image = path
+		e.Image, e.NoSandbox = path, unsandboxed
 	}
 	return h, e, err
 }

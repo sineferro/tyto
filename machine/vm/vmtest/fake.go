@@ -12,8 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
+
+	"github.com/sineferro/tyto/internal/qemu"
 )
 
 // The test binary stands in for the program: run by a name that a test linked it under, it plays a monitor on descriptor 3
@@ -37,11 +40,16 @@ type Conf struct {
 	Stray     bool   // it leaves a process in a group of its own, which holds its standard error and outlives it
 	Keep      bool   // it tells of no device that it was asked to delete, as the test does by Proc.Event if any is to be told
 	Refuse    string // the command it answers with an error
+	RefusePin string // the pin of the GPIO device that qom-get and qom-set of it answer with an error
 }
+
+// gpioPath is the object whose properties are the pins that the fake keeps levels of, as the emulated SoC's GPIO device has.
+const gpioPath = "/machine/soc/gpio"
 
 // Main plays the fake program if this process is the test binary linked under its name, and never returns then;
 // otherwise it returns. Call it first in a TestMain.
 func Main() {
+	qemu.Reaper()
 	if filepath.Base(os.Args[0]) == "fake" {
 		fakeMain()
 	}
@@ -91,7 +99,7 @@ func fakeMain() {
 		}
 	}
 	f := &fakeProc{ctl: ctl, qmp: os.NewFile(MonitorFD, "qmp"), con: os.NewFile(ConsoleFD, "console"),
-		goOn: make(chan struct{}, 64)}
+		goOn: make(chan struct{}, 64), pins: map[string]bool{}}
 	dir, _ := os.Getwd()
 	f.say(map[string]any{"hello": os.Getpid(), "pgid": syscall.Getpgrp(), "args": os.Args[1:], "stray": stray, "dir": dir})
 	cr := bufio.NewReader(ctl)
@@ -117,6 +125,24 @@ type fakeProc struct {
 	// goOn lets a recording's console go on past a reset.
 	goOn chan struct{}
 	mu   sync.Mutex // the writes to the monitor, which the control's events share with the answers
+
+	gm      sync.Mutex      // the pins
+	pins    map[string]bool // the level of each pin, false where none was set
+	glitch  bool            // the next read of a pin is preceded by a reset of the firmware's own
+	resetAt string          // the pin whose next set is followed, before its answer, by a reset of the firmware's own
+}
+
+// drop is what a reset does to the pins: each reads 0 until it is driven again.
+func (f *fakeProc) drop() {
+	f.gm.Lock()
+	defer f.gm.Unlock()
+	clear(f.pins)
+}
+
+func (f *fakeProc) guestReset() {
+	f.drop()
+	f.write(f.qmp, `{"timestamp": {"seconds": 1, "microseconds": 2}, "event": "RESET", `+
+		`"data": {"guest": true, "reason": "guest-reset"}}`+"\r\n")
 }
 
 func (f *fakeProc) say(m map[string]any) {
@@ -148,6 +174,12 @@ func (f *fakeProc) control(r *bufio.Reader) {
 			Ping    bool
 			Listen  bool
 			GoOn    bool
+			Pin     string
+			Level   *bool
+			Reset   bool
+			Glitch  bool
+			ResetAt string
+			Ask     string
 		}
 		if json.Unmarshal(line, &m) != nil {
 			os.Exit(9)
@@ -165,6 +197,25 @@ func (f *fakeProc) control(r *bufio.Reader) {
 			go f.typed()
 		case m.GoOn:
 			f.goOn <- struct{}{}
+		case m.Pin != "" && m.Level != nil:
+			f.gm.Lock()
+			f.pins[m.Pin] = *m.Level
+			f.gm.Unlock()
+		case m.Reset:
+			f.guestReset()
+		case m.Glitch:
+			f.gm.Lock()
+			f.glitch = true
+			f.gm.Unlock()
+		case m.ResetAt != "":
+			f.gm.Lock()
+			f.resetAt = m.ResetAt
+			f.gm.Unlock()
+		case m.Ask != "":
+			f.gm.Lock()
+			level := f.pins[m.Ask]
+			f.gm.Unlock()
+			f.say(map[string]any{"pin": m.Ask, "level": level})
 		case m.Ping:
 			f.say(map[string]any{"pong": true})
 		}
@@ -211,10 +262,16 @@ func (f *fakeProc) serve(conf Conf) {
 			if json.Unmarshal(line, &c) != nil {
 				os.Exit(9)
 			}
-			f.say(map[string]any{"saw": c.Execute, "args": c.Arguments})
+			onPin := (c.Execute == "qom-get" || c.Execute == "qom-set") && strings.Contains(string(c.Arguments), gpioPath+`"`)
+			if !onPin {
+				f.say(map[string]any{"saw": c.Execute, "args": c.Arguments})
+			}
 			stuck = stuck || c.Execute == hang
 			if stuck {
 				continue
+			}
+			if c.Execute == "system_reset" {
+				f.drop()
 			}
 			if c.Execute == "system_reset" && !silent {
 				f.write(f.qmp, `{"timestamp": {"seconds": 1, "microseconds": 2}, "event": "RESET", `+
@@ -222,6 +279,10 @@ func (f *fakeProc) serve(conf Conf) {
 			}
 			if c.Execute == conf.Refuse {
 				f.write(f.qmp, fmt.Sprintf(`{"error": {"class": "GenericError", "desc": "refused"}, "id": %d}`+"\r\n", c.ID))
+				continue
+			}
+			if onPin {
+				f.pin(c.Execute, c.ID, c.Arguments, conf.RefusePin)
 				continue
 			}
 			f.write(f.qmp, fmt.Sprintf(`{"return": {}, "id": %d}`+"\r\n", c.ID))
@@ -232,6 +293,49 @@ func (f *fakeProc) serve(conf Conf) {
 			}
 		}
 	}()
+}
+
+// pin answers a read or a write of a pin of the GPIO device: a read of a pin that a glitch is armed for first has the firmware
+// reset, and so answers the level after the reset, which is the stream's order that a client with a handler cannot know.
+func (f *fakeProc) pin(command string, id int, args json.RawMessage, refuse string) {
+	var a struct {
+		Path     string
+		Property string
+		Value    bool
+	}
+	said := map[string]any{"saw": command, "args": args}
+	if json.Unmarshal(args, &a) != nil || a.Property == refuse {
+		f.say(said)
+		f.write(f.qmp, fmt.Sprintf(`{"error": {"class": "GenericError", "desc": "refused"}, "id": %d}`+"\r\n", id))
+		return
+	}
+	if command == "qom-set" {
+		f.gm.Lock()
+		f.pins[a.Property] = a.Value
+		reset := a.Property == f.resetAt
+		if reset {
+			f.resetAt = ""
+		}
+		f.gm.Unlock()
+		if reset {
+			f.guestReset()
+		}
+		f.say(said) // after the level is held, so that whoever waits on being told of it finds it
+		f.write(f.qmp, fmt.Sprintf(`{"return": {}, "id": %d}`+"\r\n", id))
+		return
+	}
+	f.say(said)
+	f.gm.Lock()
+	glitch := f.glitch
+	f.glitch = false
+	f.gm.Unlock()
+	if glitch {
+		f.guestReset()
+	}
+	f.gm.Lock()
+	level := f.pins[a.Property]
+	f.gm.Unlock()
+	f.write(f.qmp, fmt.Sprintf(`{"return": %t, "id": %d}`+"\r\n", level, id))
 }
 
 // play plays a recording: on the monitor, what QEMU said up to the next thing tyto sent, then that message, required to be

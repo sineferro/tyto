@@ -21,14 +21,16 @@ type message struct {
 	kind    kind
 	id      int    // of an answer
 	refused bool   // an answer that is an error
+	value   []byte // of an answer that is not, the value it returned as written, a copy
 	name    string // of an event
 	data    []byte // of an event, a copy; nil when it has none
 }
 
 const (
 	maxName = 128 // the most bytes of an event's name
-	// maxData is the most bytes of an event's data. The data of every event a monitor has is far smaller, and the bound
-	// keeps the events that wait for the handler, which are bounded by count, within a few MiB as well.
+	// maxData is the most bytes of an event's data, and of the value an answer returns. The data of every event a monitor
+	// has, and the value of every command tyto asks, is far smaller, and the bound keeps the events that wait for the
+	// handler, which are bounded by count, within a few MiB as well.
 	maxData = 4 << 10
 )
 
@@ -39,11 +41,11 @@ func decode(line []byte) (message, error) {
 	most := len(line)
 	var m message
 	var id int
-	var data []byte
+	var data, value []byte
 	var name string
 	seen, err := members(w, most, map[string]func() error{
 		"QMP":    func() error { return greets(w, most) },
-		"return": func() (err error) { _, err = w.Raw(most); return },
+		"return": func() (err error) { value, err = w.Raw(maxData); return },
 		"error":  func() (err error) { _, err = w.Raw(most); return },
 		"id":     func() (err error) { id, err = w.Int(20); return },
 		"event":  func() (err error) { name, err = w.Text(maxName); return },
@@ -70,6 +72,9 @@ func decode(line []byte) (message, error) {
 		m.kind, m.name, m.data = event, name, bytes.Clone(data)
 	case (seen["return"] || seen["error"]) && seen["id"] && id >= 0:
 		m.kind, m.id, m.refused = answer, id, seen["error"]
+		if seen["return"] {
+			m.value = bytes.Clone(value)
+		}
 	default:
 		return message{}, jsonwalk.ErrShape
 	}

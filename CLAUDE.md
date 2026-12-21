@@ -45,6 +45,7 @@ make gate GATES=testing/gates/<file>.txt                               # a gates
 make gate ROOST=<dir> GATES=<file>                                     # only its case lines, on another roost's scenarios
 go test -count=1 ./internal/dev/gatecheck                              # after changing any gates file
 scripts/release-mutants.sh                                             # after changing a !testhooks file or RELEASEALSO
+make reaper                                                            # after changing internal/qemu: every QEMU under the reaper
 ```
 
 Plain ASCII in the files a change touches, checked so that a grep that cannot run does not pass:

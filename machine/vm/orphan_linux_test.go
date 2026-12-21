@@ -59,7 +59,9 @@ func TestParentKilled(t *testing.T) {
 	if _, err := syscall.Wait4(pid, &status, 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !status.Signaled() || status.Signal() != syscall.SIGKILL {
+	// Under a reaper, the process is the reaper, which ends with the status of the program it killed.
+	if underReaper && status.ExitStatus() != 128+int(syscall.SIGKILL) ||
+		!underReaper && (!status.Signaled() || status.Signal() != syscall.SIGKILL) {
 		t.Errorf("the process ended with %v, not by a kill", status)
 	}
 }
@@ -77,7 +79,7 @@ func TestGroupKeepsItsNumber(t *testing.T) {
 	<-r.next().Gone
 	f := r.start(v, 1)
 	v.mu.Lock()
-	pid := v.cur.cmd.Process.Pid
+	pid := v.cur.Pid
 	v.mu.Unlock()
 	fd, err := unix.PidfdOpen(pid, 0)
 	if err != nil {

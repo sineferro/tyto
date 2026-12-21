@@ -43,10 +43,14 @@ type Kind int
 
 // The words a controller tells.
 const (
-	Ready     Kind = iota + 1 // the service answered
-	NotReady                  // the service did not answer within the recipe's bound
-	Lost                      // the process ended or its monitor broke, without our order
-	Unstarted                 // a start was not made: the boot environment could not be written
+	Ready        Kind = iota + 1 // the service answered
+	NotReady                     // the service did not answer within the recipe's bound
+	Lost                         // the process ended or its monitor broke, without our order
+	Unstarted                    // a start was not made: the boot environment could not be written
+	PowerOut                     // the firmware asserted its power line: the press has begun
+	PowerOutHeld                 // it still holds the line a hold limit after it began, with the controller's own clock
+	ResetOut                     // it asserted its reset line
+	NMIOut                       // it asserted its NMI line
 )
 
 // Word is what a controller tells: its kind, the run it is of, by the number Start gave, and the restarts the firmware made
@@ -60,6 +64,7 @@ type Word struct {
 // Config is what a controller is opened with.
 type Config struct {
 	QEMU       string             // the emulator program
+	NoSandbox  bool               // runs it outside its seccomp sandbox, which only Linux's program has
 	Directory  string             // the controller's own, made if missing and locked from Open to Close
 	Image      string             // the firmware image
 	Recipe     *platform.Recipe   // how it is run
@@ -87,6 +92,11 @@ type Controller struct {
 	logMu    sync.Mutex // the writes to Config.Log
 
 	files sync.Mutex // the console's file
+
+	lm     sync.Mutex        // the inputs and the presses shown; apart from mu, so that setting them waits for nothing
+	inputs map[string]bool   // for each line key, whether the machine asserts it
+	shown  map[string]*press // the presses on the buttons' lines
+	nudge  chan struct{}     // the lines have something to apply
 
 	mu      sync.Mutex // everything below
 	cur     *run       // the process that runs or is being launched
@@ -135,7 +145,7 @@ func Open(cfg Config) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := commandLine(cfg.Recipe, cfg.Directory, cfg.MACs, "127.0.0.1:1", "127.0.0.1:1"); err != nil {
+	if _, err := commandLine(cfg.Recipe, cfg.Directory, cfg.MACs, "127.0.0.1:1", "127.0.0.1:1", !cfg.NoSandbox); err != nil {
 		return nil, err
 	}
 	addr, err := resolve("tcp", cfg.Addr)
@@ -162,6 +172,7 @@ func Open(cfg Config) (*Controller, error) {
 		return nil, ErrDirectory
 	}
 	c := &Controller{cfg: cfg, parts: parts, lock: lock, addr: addr, packets: packets, wake: make(chan struct{}, 1),
+		inputs: map[string]bool{}, shown: map[string]*press{}, nudge: make(chan struct{}, 1),
 		tellers: make(chan struct{}, 1), quit: make(chan struct{}), tellerDone: make(chan struct{}), http: client()}
 	if err := c.prepare(); err != nil {
 		lock.Close()
@@ -184,7 +195,8 @@ func (c *Controller) prepare() error {
 	if c.unlisted, err = unlisted(c.cfg.Image, c.cfg.Recipe.Images); err != nil {
 		return err
 	}
-	if c.args, err = commandLine(c.cfg.Recipe, c.cfg.Directory, c.cfg.MACs, c.addr.String(), c.packetsText()); err != nil {
+	c.args, err = commandLine(c.cfg.Recipe, c.cfg.Directory, c.cfg.MACs, c.addr.String(), c.packetsText(), !c.cfg.NoSandbox)
+	if err != nil {
 		return err
 	}
 	return c.proof()

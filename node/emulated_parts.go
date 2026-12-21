@@ -61,6 +61,7 @@ type image struct {
 // to it are kept until the machine's FRU changes, and what the part cannot hold is said once, not at each batch.
 func (e *emulatedBMC) push(ctx context.Context, mo *model, fed []image) {
 	view := mo.m.View()
+	e.pushLines(mo, view)
 	parts := e.c.Parts()
 	for i, x := range e.i2c {
 		switch part := parts[i].(type) {

@@ -203,6 +203,10 @@ func (bl *builder) acts() {
 	act(bl, "button-hold", func(b computerBody) machine.Act {
 		return machine.Power{Computer: b.Computer, Op: machine.ButtonHold}
 	})
+	act(bl, "reset-button", func(b computerBody) machine.Act {
+		return machine.Reset{Target: b.Computer, Class: machine.HostReset}
+	})
+	act(bl, "nmi-button", func(b computerBody) machine.Act { return machine.Power{Computer: b.Computer, Op: machine.NMI} })
 	act(bl, "ac-loss", func(b feedBody) machine.Act { return machine.Feed{Feed: b.Feed} })
 	act(bl, "ac-restore", func(b feedBody) machine.Act { return machine.Feed{Feed: b.Feed, On: true} })
 	act(bl, "ac-cycle", func(b computerBody) machine.Act { return machine.Reset{Target: b.Computer, Class: machine.ACCycle} })

@@ -234,7 +234,7 @@ func (c *Controller) spawn(console bool, number uint64) (*run, error) {
 			c.drain(proc, r.ring)
 		})
 	}
-	client, err := qmp.New(proc.Monitor, c.cfg.Clock, func(e qmp.Event) { c.event(r, e) })
+	client, err := qmp.New(proc.Monitor, c.cfg.Clock, func(e qmp.Event) { c.event(r, e) }, resetName)
 	if err != nil {
 		return r, ErrStart
 	}
@@ -329,9 +329,17 @@ func (c *Controller) launch(number uint64) {
 		c.lose(r)
 	})
 	c.keepParts(r)
+	w := c.newWire(r)
+	if w != nil && w.rest() != nil {
+		c.lose(r)
+		return
+	}
 	if r.client.Execute("cont") != nil {
 		c.lose(r) // a process that does not go is of no use, whatever its monitor said
 		return
+	}
+	if w != nil {
+		c.goroutine(r, func() { c.watch(r, w) })
 	}
 	bound := c.cfg.Clock.NewTimer(c.cfg.Recipe.Ready.Within)
 	tick := c.cfg.Clock.NewTimer(pollEvery)
@@ -346,9 +354,10 @@ func (c *Controller) logLine(s string) {
 
 // event takes an event of the monitor: a reset the firmware made of its own is a restart.
 func (c *Controller) event(r *run, e qmp.Event) {
-	if e.Name != "RESET" {
+	if e.Name != resetName {
 		return
 	}
+	c.nudgeLines()
 	var d struct{ Guest bool }
 	if json.Unmarshal(e.Data, &d) != nil || !d.Guest {
 		return

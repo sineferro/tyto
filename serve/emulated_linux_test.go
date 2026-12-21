@@ -8,8 +8,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -113,6 +115,21 @@ func TestServeEmulate(t *testing.T) {
 				t.Error("a third process ran: the host is not to be run")
 			}
 		})
+		for _, off := range []bool{false, true} {
+			t.Run(fmt.Sprintf("the emulator runs sandboxed unless --no-sandbox: %v", off), func(t *testing.T) {
+				e := emulating(t, true)
+				extra := e.emulates()
+				if off {
+					extra = append(extra, "--no-sandbox")
+				}
+				launched(t, "", e.line(extra...)...)
+				for _, what := range []string{"proof", "run"} {
+					if f := e.prog.Next(); slices.Contains(f.Args, "-sandbox") == off {
+						t.Errorf("with --no-sandbox %v, the %s runs with %q", off, what, f.Args)
+					}
+				}
+			})
+		}
 		t.Run("an image the file does not list runs, with a warning in the log", func(t *testing.T) {
 			e := emulating(t, false)
 			_, _, stderr := launched(t, "", e.line(e.emulates()...)...)
@@ -152,9 +169,6 @@ func TestServeEmulate(t *testing.T) {
 			"no settings file": {func(e emuSetup) []string {
 				return e.line("--emulate", "bmc", "--image", "bmc="+e.image)
 			}, "--vm"},
-			"the sandbox opted out of": {func(e emuSetup) []string {
-				return append(e.line(e.emulates()...), "--no-sandbox")
-			}, "--no-sandbox"},
 			"a settings file that gives no emulator": {func(e emuSetup) []string {
 				return e.line("--emulate", "bmc", "--image", "bmc="+e.image, "--vm",
 					vmFile(t, "qemu: "+e.prog.Path+"\ndirectory: "+filepath.Join(e.prog.Root, "emu")+"\n"))

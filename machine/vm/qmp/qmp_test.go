@@ -391,3 +391,86 @@ func (l *lagging) Read(b []byte) (int, error) {
 	}
 	return n, err
 }
+
+func TestQuery(t *testing.T) {
+	t.Run("an answer gives its value", func(t *testing.T) {
+		c, p := open(t, clock.NewDriven(epoch), nil)
+		type result struct {
+			value string
+			err   error
+		}
+		got := make(chan result, 1)
+		go func() {
+			v, _, err := c.Query("qom-get", map[string]any{"property": "x"}, "")
+			got <- result{string(v), err}
+		}()
+		s := p.recv()
+		if s.Execute != "qom-get" || string(s.Arguments) != `{"property":"x"}` {
+			t.Fatalf("the monitor was sent %+v", s)
+		}
+		p.reply(s.ID, `true`)
+		if r := <-got; r.err != nil || r.value != "true" {
+			t.Errorf("Query gave %q, %v, want true", r.value, r.err)
+		}
+	})
+	t.Run("a refusal is a refusal and leaves the client as it was", func(t *testing.T) {
+		c, p := open(t, clock.NewDriven(epoch), nil)
+		out := make(chan error, 1)
+		go func() { _, _, err := c.Query("qom-get", nil, ""); out <- err }()
+		p.mustSend(`{"error": {"class": "GenericError", "desc": "no"}, "id": ` + strconv.Itoa(p.recv().ID) + `}`)
+		if err := <-out; !errors.Is(err, ErrRefused) {
+			t.Fatalf("Query = %v, want ErrRefused", err)
+		}
+		next := ask(c, "cont")
+		p.reply(p.recv().ID, `{}`)
+		if err := <-next; err != nil {
+			t.Errorf("the next command = %v after a refusal, want it to run", err)
+		}
+	})
+	t.Run("a value past the bound breaks the stream", func(t *testing.T) {
+		c, p := open(t, clock.NewDriven(epoch), nil)
+		out := make(chan error, 1)
+		go func() { _, _, err := c.Query("qom-get", nil, ""); out <- err }()
+		p.reply(p.recv().ID, `"`+strings.Repeat("d", maxData)+`"`)
+		if err := <-out; !isBroken(err) {
+			t.Fatalf("Query = %v, want the stream broken", err)
+		}
+	})
+	t.Run("an answer counts the events read before it, in the stream's order", func(t *testing.T) {
+		c, p := open(t, clock.NewDriven(epoch), func(Event) {}, "RESET", "STOP")
+		type result struct {
+			seen uint64
+			err  error
+		}
+		got := make(chan result, 1)
+		go func() { _, n, err := c.Query("qom-get", nil, "RESET"); got <- result{n, err} }()
+		s := p.recv()
+		p.mustSend(`{"event": "STOP"}`)
+		p.mustSend(`{"event": "RESET", "data": {"guest": true}}`)
+		p.mustSend(`{"event": "RESET", "data": {"guest": false}}`)
+		p.reply(s.ID, `false`)
+		p.mustSend(`{"event": "RESET", "data": {"guest": true}}`)
+		if r := <-got; r.err != nil || r.seen != 2 {
+			t.Fatalf("Query counted %d, %v, want the 2 that came before the answer", r.seen, r.err)
+		}
+		next := make(chan uint64, 1)
+		go func() { _, n, _ := c.Query("qom-get", nil, "RESET"); next <- n }()
+		p.reply(p.recv().ID, `false`)
+		if n := <-next; n != 3 || c.Seen("RESET") != 3 || c.Seen("STOP") != 1 || c.Seen("OTHER") != 0 {
+			t.Errorf("the next answer counted %d, Seen RESET %d STOP %d, want 3, 3 and 1", n, c.Seen("RESET"), c.Seen("STOP"))
+		}
+	})
+	t.Run("only the names given are counted, however many others come first", func(t *testing.T) {
+		c, p := open(t, clock.NewDriven(epoch), func(Event) {}, "RESET")
+		for i := range 64 {
+			p.mustSend(`{"event": "E` + strconv.Itoa(i) + `"}`)
+		}
+		p.mustSend(`{"event": "RESET"}`)
+		out := make(chan uint64, 1)
+		go func() { _, n, _ := c.Query("x", nil, "RESET"); out <- n }()
+		p.reply(p.recv().ID, `{}`)
+		if n := <-out; n != 1 || c.Seen("E0") != 0 {
+			t.Errorf("the reset after the others counted %d and the first other %d, want 1 and 0", n, c.Seen("E0"))
+		}
+	})
+}

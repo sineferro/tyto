@@ -42,7 +42,8 @@ The node runs the program in QEMU's seccomp sandbox, which denies it spawning ot
 setting its resources and the system calls QEMU marks obsolete. A tap that takes no script needs none of these. Only Linux
 has the sandbox: on macOS and the BSDs, or with a QEMU built without seccomp, give `--no-sandbox` beside `--vm`, or
 `no-sandbox: true` in the `--config` file. Elsewhere than Linux, a node without it refuses to start with exit 2 and names
-the flag. `--no-sandbox` without `--vm` is refused too.
+the flag. `--no-sandbox` without `--vm` or `--emulate` is refused. Without the sandbox nothing filters the program's system
+calls.
 
 ## What the node does with the power
 

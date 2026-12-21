@@ -89,4 +89,6 @@ mutant 'a host panics on its console text' machine/vm/hook.go \
   's/tapConsole\(\*proc, \[\]byte\) \{\}/tapConsole(*proc, []byte) { panic("console") }/'
 mutant 'an emulated controller stops at a hook' emulated/hook.go \
   's/func \(\*Controller\) hookQueued\(Word\)   \{\}/func (*Controller) hookQueued(Word) { panic("hook") }/'
+mutant 'a program runs under a reaper on Linux' internal/qemu/reaped_linux.go \
+  's/const reaped = false/const reaped = true/'
 exit $survived

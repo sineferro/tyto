@@ -72,7 +72,11 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 		return n.replace(c, rp.Component)
 	}
 	if _, feeds := a.(machine.Feed); !feeds && !cycles {
-		return n.model.m.Do(c)
+		r := n.model.m.Do(c)
+		if e, ok := n.bmc.(*emulatedBMC); ok {
+			e.pressed(a)
+		}
+		return r
 	}
 	return n.bmc.around(n.model.cutsAC(a), cycles, func() machine.Result { return n.model.m.Do(c) })
 }

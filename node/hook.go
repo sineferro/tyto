@@ -9,6 +9,8 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/view/ipmi"
 )
@@ -54,3 +56,7 @@ func hostConfig(c vm.Config, _ int) vm.Config { return c }
 
 // partsFed is the test's hook on the emulated controller's parts having been set to the machine as it was at seq.
 func partsFed(uint64) {}
+
+// lineTaken is the test's hook on the node having taken the emulated controller's word of a line, and the act it ordered of
+// the machine for it, nil for none.
+func lineTaken(emulated.Word, machine.Act) {}

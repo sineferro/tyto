@@ -36,12 +36,13 @@ type Proc struct {
 	typedAt    int    // the step of the last typing that the console took, -1 for none
 	waitsMore  chan struct{}
 	pong       chan struct{}
+	levels     chan bool     // what the fake said a pin it was asked about reads
 	Gone       chan struct{} // closed once the connection to it ended, which its end does
 }
 
 func newProc(t *testing.T, conn net.Conn) (*Proc, bool) {
 	f := &Proc{t: t, conn: conn, pong: make(chan struct{}, 1), Gone: make(chan struct{}), typedMore: make(chan struct{}, 1),
-		sawMore: make(chan struct{}, 1), waitsMore: make(chan struct{}, 1), typedAt: -1}
+		sawMore: make(chan struct{}, 1), levels: make(chan bool, 1), waitsMore: make(chan struct{}, 1), typedAt: -1}
 	r := bufio.NewReader(conn)
 	line, err := r.ReadBytes('\n')
 	var hello struct {
@@ -76,6 +77,8 @@ func (f *Proc) read(r *bufio.Reader) {
 			WaitsAt  *int
 			Command  string
 			TypedAt  *int
+			Pin      string
+			Level    bool
 		}
 		if json.Unmarshal(line, &m) != nil {
 			continue
@@ -109,6 +112,8 @@ func (f *Proc) read(r *bufio.Reader) {
 			}
 		case m.TypedAt != nil:
 			f.typedAt = *m.TypedAt
+		case m.Pin != "":
+			f.levels <- m.Level
 		case m.Pong:
 			f.pong <- struct{}{}
 		}
@@ -250,3 +255,53 @@ func (f *Proc) AwaitN(name string, n int) {
 // Write has the fake write text to its console. It returns at once; Sync returns once the fake has written it all, which
 // is when whoever reads the console has taken it.
 func (f *Proc) Write(text string) { f.Tell(map[string]any{"console": text}) }
+
+// SetPin sets the level of a pin of the fake's GPIO device as the firmware would drive it.
+// It returns once the fake has done it.
+func (f *Proc) SetPin(pin string, level bool) {
+	f.Tell(map[string]any{"pin": pin, "level": level})
+	f.heard()
+}
+
+// Pin is the level the fake holds of a pin, once everything told it before has been done.
+func (f *Proc) Pin(pin string) bool {
+	f.t.Helper()
+	f.Tell(map[string]any{"ask": pin})
+	select {
+	case level := <-f.levels:
+		return level
+	case <-f.Gone:
+	case <-time.After(Failsafe):
+		f.t.Fatal("the fake did not answer")
+	}
+	return false
+}
+
+// AwaitPin returns once the fake holds pin at level, looking again each time it has been asked a command.
+func (f *Proc) AwaitPin(pin string, level bool) {
+	f.t.Helper()
+	for f.Pin(pin) != level {
+		select {
+		case <-f.sawMore:
+		case <-f.Gone:
+			f.t.Fatalf("the fake ended before pin %s read %t", pin, level)
+		case <-time.After(Failsafe):
+			f.t.Fatalf("pin %s never read %t", pin, level)
+		}
+	}
+}
+
+// FirmwareReset has the firmware reset itself: every pin drops to 0 and the monitor tells of a reset of the guest.
+func (f *Proc) FirmwareReset() { f.Tell(map[string]any{"reset": true}) }
+
+// ResetAtSet has the firmware reset itself once, as the next set of pin is made and before the set is answered.
+func (f *Proc) ResetAtSet(pin string) {
+	f.Tell(map[string]any{"resetAt": pin})
+	f.heard()
+}
+
+// Glitch has the next read of a pin come after a reset of the firmware, which the monitor tells of just before it answers.
+func (f *Proc) Glitch() {
+	f.Tell(map[string]any{"glitch": true})
+	f.heard()
+}

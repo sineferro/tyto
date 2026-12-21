@@ -794,7 +794,8 @@ roost (see tyto roost --help): its families load beside tyto's own, and one with
 when the tree has one: the capture --replay names is then modelled on the tree, served through the platform's
 machine, its bound values moving with the machine's state, and the BMC judges writes as the family does, refusing
 and listing in status each write no model stands behind. The operator API gains the machine's physical acts
-(POST /admin/v1/machine/button, button-hold, ac-loss, ac-restore, ac-cycle, reseat, replace, firmware, hold and release), how a
+(POST /admin/v1/machine/button, button-hold, reset-button, nmi-button, ac-loss, ac-restore, ac-cycle, reseat, replace,
+firmware, hold and release), how a
 computer's OS answers a graceful request (POST /admin/v1/machine/os {"computer", "response": honours, ignores or
 delays, and "delay" with delays}), the controllers' reset, factory-default, lockdown and unlock
 (POST /admin/v1/controller/...), and GET /admin/v1/snapshot
@@ -868,14 +869,14 @@ Flags:
       --config string             YAML file of flag values
       --count count               the number of nodes to serve, from 1 to 64 (default 1)
       --deployment-id string      the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own
-      --emulate string            the controllers to run from their own firmware images in an emulator, as the platform tree's emulation file for each says: bmc only. The node still listens on --addr and --ipmi-addr and hands what comes, unread, to the firmware's own services, so that only faults of a connection or a datagram apply, and the operator's calls on the simulated controller are refused. Needs --image and --vm, whose file gives emulator (the program that runs the image, required) and directory (required); only with a modelled node, and on Linux only, since the emulator always runs in its sandbox
+      --emulate string            the controllers to run from their own firmware images in an emulator, as the platform tree's emulation file for each says: bmc only. The node still listens on --addr and --ipmi-addr and hands what comes, unread, to the firmware's own services, so that only faults of a connection or a datagram apply, and the operator's calls on the simulated controller are refused. Needs --image and --vm, whose file gives emulator (the program that runs the image, required) and directory (required); only with a modelled node. The emulator runs in its seccomp sandbox, which Linux alone has: elsewhere give --no-sandbox
       --family string             the capture's controller family; the one the capture records, by default; only with --replay
   -h, --help[=true|false]         help for serve
       --image controller=FILE     the firmware image of the controller --emulate runs, as bmc=FILE; one that the emulation file does not list runs too, with a warning
       --inventory string          the file to write each node's record to
       --ipmi-addr string          the IPMI over LAN listener's host:port, over UDP; only where the platform serves it, or the BMC is emulated (default ":8623")
       --machine string            the machine the scenario starts; the only one it applies to, by default; only with --scenario
-      --no-sandbox[=true|false]   run the --vm program outside its sandbox: for macOS, the BSDs and a program built without seccomp; only with --vm
+      --no-sandbox[=true|false]   run the --vm program and the --emulate emulator outside their sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a program built without seccomp; only with --vm or --emulate
       --platform string           the platform tree of --roost to model the capture on
       --replay string             the capture directory to serve, or to model with --platform; with --platform alone, the tree's own capture is served
       --replay-writes string      what a write does: refuse, as the family refuses it, or pin, stored as an operator pin (default "refuse")

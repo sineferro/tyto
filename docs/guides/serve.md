@@ -190,8 +190,17 @@ variables or the directory is unusable or the program does not start.
 
 The program runs in QEMU's seccomp sandbox, with spawning, raising privileges, setting resources and the obsolete system
 calls denied. Only Linux has it: on macOS and the BSDs, or with a QEMU built without seccomp, `--no-sandbox` runs the program
-outside it. Elsewhere than Linux, a node with `--vm` and without `--no-sandbox` refuses the start with exit 2, naming the
-flag, and `--no-sandbox` without `--vm` is a usage error.
+outside it, and nothing then filters the program's system calls. Elsewhere than Linux, a node with `--vm` and without
+`--no-sandbox` refuses the start with exit 2, naming the flag, and `--no-sandbox` without `--vm` or `--emulate` is a usage
+error. The flag is one for every QEMU the node runs, the host's and an emulated controller's.
+
+Where the kernel does not end a child with its parent, which is every system but Linux, each QEMU is run under a small
+reaper, the `tyto` binary run again in a process group of its own, which starts the program in another, the program's. When
+the node ends the program, or the node itself ends, by a crash or a signal it does not take too, the reaper kills the
+program's whole group, waits for the program and then ends; a node that ends a program returns only once it is gone. A
+reaper that is killed or stopped from outside while the node runs is passed over: the node kills the program's group itself
+when it ends the program. Only a reaper killed after the node has ended leaves the program running. On Linux the kernel
+ends the program with the node.
 
 Only a modelled node whose BMC powers a computer that has a host can run it: `--vm` with `--replay` alone is refused, as
 is a platform whose computer has no POST. A host of a node that was powered on when it started is running when the node is
@@ -320,10 +329,12 @@ and a register file reads the presence, power and firmware versions of the machi
 last gave it and never waits on the node. A part that answers too late is cut off by the emulator and connected again, which
 loses one transfer; the firmware runs on.
 
-`--emulate` runs on Linux only: the emulator always runs in its sandbox (`-sandbox`), which QEMU has on Linux alone, and
-`tyto serve` refuses `--emulate` by name elsewhere. The emulator runs in the controller's directory, with no sound and
-networks that lead nowhere: only the firmware's HTTPS port (443) and its IPMI over LAN port (UDP 623) are forwarded, from
-loopback ports of the node's own, and the firmware's other ports are closed.
+The emulator runs in QEMU's seccomp sandbox (`-sandbox`), which QEMU has on Linux alone: elsewhere `tyto serve` refuses
+`--emulate` and names `--no-sandbox`, which runs the emulator outside the sandbox, as it runs the host's program, and so
+with no filter on the firmware's system calls. Where the emulator does not start in the sandbox, as one built without
+seccomp does not, the refusal names the flag too, unless it was given. The emulator runs in the controller's directory, with
+no sound and networks that lead nowhere: only the firmware's HTTPS port (443) and its IPMI over LAN port (UDP 623) are
+forwarded, from loopback ports of the node's own, and the firmware's other ports are closed.
 
 ### What an emulated BMC serves
 

@@ -29,6 +29,7 @@ type EmulatedBMC struct {
 	QEMU      string // the emulator program
 	Directory string
 	Image     string // the firmware image
+	NoSandbox bool   // runs the emulator outside its seccomp sandbox
 }
 
 var (
@@ -48,11 +49,14 @@ type emulatedBMC struct {
 	n    *Node
 	c    *emulated.Controller
 	late bool   // its service was logged as not ready and has not answered since; the operator's lock holds it
-	run  uint64 // the number of the run the node started last; the operator's lock holds it
+	run  uint64 // the number of the run the node started last, 0 once it stopped it; the operator's lock holds it
+	// started is whether the press of the firmware's power line under way found the computer off; the operator's lock holds it.
+	started bool
 	// sf is up while the firmware answers and crashed while it does not, so that the node's sockets refuse then.
-	sf  *surf.Surface
-	fw  forwards
-	i2c []platform.RecipeI2C
+	sf    *surf.Surface
+	fw    forwards
+	i2c   []platform.RecipeI2C
+	lines map[string]platform.Line
 	// stopFeed ends the goroutine that keeps the controller's parts at what the machine holds, and fed waits for it.
 	stopFeed context.CancelFunc
 	fed      sync.WaitGroup
@@ -60,7 +64,7 @@ type emulatedBMC struct {
 
 // begin starts the controller where the machine has AC, and the parts that it finds on its buses.
 func (e *emulatedBMC) begin() {
-	if len(e.i2c) > 0 && e.stopFeed == nil {
+	if (len(e.i2c) > 0 || len(e.lines) > 0) && e.stopFeed == nil {
 		var ctx context.Context
 		ctx, e.stopFeed = context.WithCancel(context.Background())
 		e.fed.Go(func() { e.feed(ctx) })
@@ -84,6 +88,7 @@ func (e *emulatedBMC) around(_, cycles bool, act func() machine.Result) machine.
 		e.run = e.c.Start()
 	case !on && !off:
 		e.c.Stop()
+		e.run = 0 // a word of the stopped run that was on its way is of no run the node has
 		e.cut()
 	}
 	return r
@@ -161,9 +166,9 @@ func (n *Node) openEmulated(clk clock.Clock) error {
 	}
 	dir := filepath.Join(e.Directory, "node-"+strconv.Itoa(n.index), "bmc")
 	b := &emulatedBMC{n: n, sf: surf.New(n.clk, platform.Surface{}, nil, nil), fw: forwards{conns: forward.NewTable(maxRelayed)},
-		i2c: recipe.I2C}
+		i2c: recipe.I2C, lines: recipe.Lines}
 	_ = b.sf.Set(surf.Crashed, 0) // until the firmware answers
-	cfg := emulated.Config{QEMU: e.QEMU, Directory: dir, Image: e.Image, Recipe: recipe,
+	cfg := emulated.Config{QEMU: e.QEMU, NoSandbox: e.NoSandbox, Directory: dir, Image: e.Image, Recipe: recipe,
 		MACs: bmcMACs(n.tree, n.index, recipe.Network), Addr: "127.0.0.1:0", Clock: clk, Log: n.cfg.Log, Tell: b.word}
 	if n.cfg.IPMIAddr != "" {
 		cfg.PacketAddr = "127.0.0.1:0"
@@ -200,6 +205,8 @@ func (e *emulatedBMC) word(w emulated.Word) {
 		e.cut()
 		n.log("%s: the emulator of the BMC was not started: the boot environment of its flash could not be written",
 			n.failedAs(operator.KindController, string(answerer.BMC)))
+	case emulated.PowerOut, emulated.PowerOutHeld, emulated.ResetOut, emulated.NMIOut:
+		lineTaken(w, e.line(w))
 	case emulated.NotReady:
 		e.late = true
 		n.log("the service of the BMC is not ready: it did not answer within the recipe's bound, after %d restarts of the "+
