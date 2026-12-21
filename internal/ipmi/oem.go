@@ -2,39 +2,7 @@
 
 package ipmi
 
-import (
-	"bytes"
-	"errors"
-)
-
-// BodyRedfish is the defining body of a group extension whose commands hand out credentials for Redfish, which are for the
-// system interface alone.
-const BodyRedfish = 0x52
-
-// GroupOf is what the data of a request under the network function begins with to name whose command it is, as that of its answer
-// does, none for a function that is of no groups. It is false for data too short to hold that.
-func GroupOf(netFn uint8, data []byte) ([]byte, bool) {
-	size := GroupSize(netFn)
-	if len(data) < size {
-		return nil, false
-	}
-	return data[:size], true
-}
-
-// GroupSize is how many bytes name a group under the network function: the code of a defining body or the number of a
-// manufacturer, and none for a function that is of no groups.
-func GroupSize(netFn uint8) int {
-	switch netFn {
-	case NetFnGroup:
-		return 1
-	case NetFnOEMGroup:
-		return 3
-	}
-	return 0
-}
-
-// ErrGuard refuses an act of an OEM command while the host is not as the command needs it.
-var ErrGuard = errors.New("ipmi: the host is not in the state that the command is for")
+import "bytes"
 
 // OEMMatch is the requests that a row of the OEM and group-extension commands is of.
 type OEMMatch struct {

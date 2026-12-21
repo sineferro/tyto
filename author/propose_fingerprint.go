@@ -20,7 +20,7 @@ import (
 func (p *proposer) fingerprint(g Gap) {
 	f := p.familyAt(g, "/fingerprint/controllers/bmc")
 	heads, _ := p.o.unnamed()
-	if stated := p.o.table.Rules[p.o.store.Family()].Fingerprint.Controllers; len(stated) > 0 {
+	if stated := p.o.rules().Fingerprint.Controllers; len(stated) > 0 {
 		f.Judgements = []string{"answers name no controller by the marks the family states: say whose they are, " +
 			tagShapes(heads, stated)}
 	} else {
@@ -33,7 +33,7 @@ func (p *proposer) fingerprint(g Gap) {
 // documents, which the BMC's web server tags as it tags files, so that no mark is to be found for them.
 func (o *opened) unnamed() (open [][]answerer.Header, known int) {
 	return unnamed(slices.Concat(o.store.Resources(), o.store.Queries()),
-		o.table.Rules[o.store.Family()].Fingerprint.Controllers)
+		o.rules().Fingerprint.Controllers)
 }
 
 func unnamed(rs []importer.Resource, controllers map[string]profile.Marks) (open [][]answerer.Header, known int) {

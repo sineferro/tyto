@@ -19,20 +19,24 @@ import (
 
 // Fault is one surface's fault. Its type says which surface that is.
 type Fault interface {
-	Rule() Rule
+	// When is the rule that says when it applies.
+	When() Rule
 	// Valid says whether the surface can apply it, its rule included.
 	Valid() bool
 	// Clone shares no memory with the fault.
 	Clone() Fault
 }
 
-// Rule is when a fault applies to the requests it matches.
+// Rule is when a fault applies to the requests it matches. A fault embeds it, so that these fields are its own.
 type Rule struct {
 	Probability float64 // of a match applying, in (0, 1]
 	Count       int     // the most times it applies; 0 for no limit
 	// After and For are its window on the node clock, from when it was added; For 0 leaves it open.
 	After, For time.Duration
 }
+
+// When is r itself, which a fault that embeds a Rule gets for its interface.
+func (r Rule) When() Rule { return r }
 
 // Valid says whether each part of the rule is in range.
 func (r Rule) Valid() bool {
@@ -159,7 +163,7 @@ func Match[F Fault](t *Table, matches func(F) bool) (f F, id int, ok bool) {
 		if !ours {
 			continue
 		}
-		r := f.Rule()
+		r := f.When()
 		from := e.Added.Add(r.After)
 		if r.Count > 0 && e.Applied >= r.Count || !matches(f) || now.Before(from) ||
 			r.For > 0 && !now.Before(from.Add(r.For)) {

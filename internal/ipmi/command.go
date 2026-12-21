@@ -2,21 +2,6 @@
 
 package ipmi
 
-// The limits of what a managed system may be configured with, which the view that serves it and the reader of its
-// configuration both hold to.
-const (
-	// MaxChannel is the highest number a LAN channel may have. The lowest is 1.
-	MaxChannel = 11
-	// MaxSessions is the most sessions that Get Session Info can count.
-	MaxSessions = 63
-)
-
-// The channel and its limit where the configuration states none.
-const (
-	DefaultChannel uint8 = 1
-	DefaultLimit         = PrivilegeAdministrator
-)
-
 // The network functions of the group extensions and of the OEM groups, whose commands share their numbers: the request's
 // body says which group's it is.
 const (
@@ -44,3 +29,29 @@ func Sessionless(netFn, command uint8) bool {
 
 // IsRequest says whether a network function is one that a request has: of six bits, and even.
 func IsRequest(netFn uint8) bool { return netFn <= 0x3f && netFn&1 == 0 }
+
+// BodyRedfish is the defining body of a group extension whose commands hand out credentials for Redfish, which are for the
+// system interface alone.
+const BodyRedfish = 0x52
+
+// GroupOf is what the data of a request under the network function begins with to name whose command it is, as that of its answer
+// does, none for a function that is of no groups. It is false for data too short to hold that.
+func GroupOf(netFn uint8, data []byte) ([]byte, bool) {
+	size := GroupSize(netFn)
+	if len(data) < size {
+		return nil, false
+	}
+	return data[:size], true
+}
+
+// GroupSize is how many bytes name a group under the network function: the code of a defining body or the number of a
+// manufacturer, and none for a function that is of no groups.
+func GroupSize(netFn uint8) int {
+	switch netFn {
+	case NetFnGroup:
+		return 1
+	case NetFnOEMGroup:
+		return 3
+	}
+	return 0
+}

@@ -284,8 +284,7 @@ func (b faultBody) fault() (fault.Fault, error) {
 }
 
 func (b faultBody) ipmiFault(r fault.Rule, delay time.Duration) ipmi.Fault {
-	f := ipmi.Fault{Kind: ipmi.FaultKind(b.Kind), NetFn: b.NetFn, Command: b.Command, Probability: r.Probability,
-		Count: r.Count, After: r.After, For: r.For, Delay: delay}
+	f := ipmi.Fault{Kind: ipmi.FaultKind(b.Kind), NetFn: b.NetFn, Command: b.Command, Rule: r, Delay: delay}
 	if b.Code != nil {
 		f.Code = *b.Code
 	}
@@ -296,8 +295,7 @@ func (b faultBody) ipmiFault(r fault.Rule, delay time.Duration) ipmi.Fault {
 }
 
 func (b faultBody) redfishFault(r fault.Rule, delay time.Duration) https.Fault {
-	f := https.Fault{Kind: https.Kind(b.Kind), Method: b.Method, Path: b.Path, Probability: r.Probability, Count: r.Count,
-		After: r.After, For: r.For, Delay: delay}
+	f := https.Fault{Kind: https.Kind(b.Kind), Method: b.Method, Path: b.Path, Rule: r, Delay: delay}
 	if b.Status != nil {
 		f.Code = *b.Status
 	}
@@ -354,7 +352,7 @@ func listed(ls []fault.Listed) []Fault {
 		case ipmi.Fault:
 			o = ipmiListed(f)
 		}
-		r := l.Fault.Rule()
+		r := l.Fault.When()
 		o.ID, o.Probability, o.Count, o.Added, o.Applied, o.Holding = l.ID, r.Probability, r.Count, new(l.Added), l.Applied,
 			l.Holding
 		if r.After != 0 || r.For != 0 {

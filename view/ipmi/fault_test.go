@@ -368,13 +368,15 @@ func TestLatency(t *testing.T) {
 
 func TestFaultValid(t *testing.T) {
 	good := map[string]view.Fault{
-		"latency":              {Kind: view.FaultLatency, Probability: 1, Delay: fault.MaxDelay},
-		"a drop of a function": {Kind: view.FaultDrop, Probability: 1, NetFn: new(uint8)},
-		"a drop of a command":  {Kind: view.FaultDrop, Probability: 1, NetFn: new(uint8(0x3e)), Command: new(uint8(0xff))},
-		"a code":               {Kind: view.FaultCode, Probability: 1, Code: 0xff},
-		"a code of success":    {Kind: view.FaultCode, Probability: 1},
-		"a truncation":         {Kind: view.FaultTruncate, Probability: 1, Bytes: 247},
-		"an expiry":            {Kind: view.FaultExpire, Probability: 0.5, Count: 3, After: time.Second, For: time.Second},
+		"latency":              {Kind: view.FaultLatency, Rule: fault.Rule{Probability: 1}, Delay: fault.MaxDelay},
+		"a drop of a function": {Kind: view.FaultDrop, Rule: fault.Rule{Probability: 1}, NetFn: new(uint8)},
+		"a drop of a command": {Kind: view.FaultDrop, Rule: fault.Rule{Probability: 1}, NetFn: new(uint8(0x3e)),
+			Command: new(uint8(0xff))},
+		"a code":            {Kind: view.FaultCode, Rule: fault.Rule{Probability: 1}, Code: 0xff},
+		"a code of success": {Kind: view.FaultCode, Rule: fault.Rule{Probability: 1}},
+		"a truncation":      {Kind: view.FaultTruncate, Rule: fault.Rule{Probability: 1}, Bytes: 247},
+		"an expiry": {Kind: view.FaultExpire, Rule: fault.Rule{Probability: 0.5, Count: 3, After: time.Second,
+			For: time.Second}},
 	}
 	for what, f := range good {
 		if !f.Valid() {
@@ -383,23 +385,23 @@ func TestFaultValid(t *testing.T) {
 	}
 	for what, f := range map[string]view.Fault{
 		"no kind":                       {Probability: 1},
-		"a kind of another surface":     {Kind: "reset", Probability: 1},
+		"a kind of another surface":     {Kind: "reset", Rule: fault.Rule{Probability: 1}},
 		"no probability":                {Kind: view.FaultDrop},
-		"a probability that is none":    {Kind: view.FaultDrop, Probability: math.NaN()},
-		"a probability over one":        {Kind: view.FaultDrop, Probability: 1.1},
-		"a count below zero":            {Kind: view.FaultDrop, Probability: 1, Count: -1},
-		"a window that begins before":   {Kind: view.FaultDrop, Probability: 1, After: -1},
-		"a window of less than nothing": {Kind: view.FaultDrop, Probability: 1, For: -1},
-		"a function of responses":       {Kind: view.FaultDrop, Probability: 1, NetFn: new(uint8(7))},
-		"a function over six bits":      {Kind: view.FaultDrop, Probability: 1, NetFn: new(uint8(0x40))},
-		"a command of no function":      {Kind: view.FaultDrop, Probability: 1, Command: new(uint8(1))},
-		"latency of none":               {Kind: view.FaultLatency, Probability: 1},
-		"latency over the bound":        {Kind: view.FaultLatency, Probability: 1, Delay: fault.MaxDelay + 1},
-		"a delay of another kind":       {Kind: view.FaultDrop, Probability: 1, Delay: 1},
-		"a code of another kind":        {Kind: view.FaultDrop, Probability: 1, Code: 1},
-		"bytes of another kind":         {Kind: view.FaultDrop, Probability: 1, Bytes: 1},
-		"a truncation below none":       {Kind: view.FaultTruncate, Probability: 1, Bytes: -1},
-		"a truncation over any answer":  {Kind: view.FaultTruncate, Probability: 1, Bytes: 248},
+		"a probability that is none":    {Kind: view.FaultDrop, Rule: fault.Rule{Probability: math.NaN()}},
+		"a probability over one":        {Kind: view.FaultDrop, Rule: fault.Rule{Probability: 1.1}},
+		"a count below zero":            {Kind: view.FaultDrop, Rule: fault.Rule{Probability: 1, Count: -1}},
+		"a window that begins before":   {Kind: view.FaultDrop, Rule: fault.Rule{Probability: 1, After: -1}},
+		"a window of less than nothing": {Kind: view.FaultDrop, Rule: fault.Rule{Probability: 1, For: -1}},
+		"a function of responses":       {Kind: view.FaultDrop, Rule: fault.Rule{Probability: 1}, NetFn: new(uint8(7))},
+		"a function over six bits":      {Kind: view.FaultDrop, Rule: fault.Rule{Probability: 1}, NetFn: new(uint8(0x40))},
+		"a command of no function":      {Kind: view.FaultDrop, Rule: fault.Rule{Probability: 1}, Command: new(uint8(1))},
+		"latency of none":               {Kind: view.FaultLatency, Rule: fault.Rule{Probability: 1}},
+		"latency over the bound":        {Kind: view.FaultLatency, Rule: fault.Rule{Probability: 1}, Delay: fault.MaxDelay + 1},
+		"a delay of another kind":       {Kind: view.FaultDrop, Rule: fault.Rule{Probability: 1}, Delay: 1},
+		"a code of another kind":        {Kind: view.FaultDrop, Rule: fault.Rule{Probability: 1}, Code: 1},
+		"bytes of another kind":         {Kind: view.FaultDrop, Rule: fault.Rule{Probability: 1}, Bytes: 1},
+		"a truncation below none":       {Kind: view.FaultTruncate, Rule: fault.Rule{Probability: 1}, Bytes: -1},
+		"a truncation over any answer":  {Kind: view.FaultTruncate, Rule: fault.Rule{Probability: 1}, Bytes: 248},
 	} {
 		if f.Valid() {
 			t.Errorf("%s: taken", what)

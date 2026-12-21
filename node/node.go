@@ -42,6 +42,7 @@ import (
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
 	surf "github.com/sineferro/tyto/view/life"
 )
@@ -98,8 +99,8 @@ type Node struct {
 	token          string
 	clk            *clock.Scaled
 	limits         https.Limits
-	faults         *https.Faults // kept across lives, as the operator set them
-	refusedExpands atomic.Int64  // expands refused at the node's own bounds
+	faults         *fault.Table // kept across lives, as the operator set them
+	refusedExpands atomic.Int64 // expands refused at the node's own bounds
 	cfg            Config
 	res            *admission.Resolved
 	captures       []operator.Captured // the roost's sanitized captures the node has served, in the order served
@@ -264,7 +265,7 @@ func (n *Node) bind(clk clock.Clock) error {
 	if n.levels = n.model != nil && n.cfg.Level != nil && n.cfg.view == nil; n.levels {
 		n.seen = n.model.actives()
 	}
-	if n.faults, err = https.NewFaults(n.clk, faultSeed(n.cfg.Seed, n.index)); err != nil {
+	if n.faults, err = fault.New(n.clk, faultSeed(n.cfg.Seed, n.index)); err != nil {
 		return err
 	}
 	if n.cert, err = https.Certificate(clk.Now()); err != nil {
@@ -628,7 +629,7 @@ func (n *Node) backend() operator.Backend {
 		RedfishLog:  n.redfishLog,
 		RoostDigest: n.cfg.RoostDigest, RoostRevision: n.cfg.RoostRevision, Captures: n.Served,
 		Clock: acted{n.clk, &n.opmu, n.sched, n}, SessionTimeout: n.setTimeout,
-		Faults: faultTable{n.faults.Table, n.ipmi != nil}, Pin: n.pin, Unpin: n.unpin, Schedule: n.sched, ReadGuard: readGuard}
+		Faults: faultTable{n.faults, n.ipmi != nil}, Pin: n.pin, Unpin: n.unpin, Schedule: n.sched, ReadGuard: readGuard}
 	if n.ipmi != nil {
 		b.IPMILog = n.ipmiLog
 	}

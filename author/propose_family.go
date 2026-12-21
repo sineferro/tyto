@@ -15,7 +15,6 @@ import (
 	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/roost"
@@ -30,21 +29,18 @@ func (p *proposer) familyAt(g Gap, at string) Fragment {
 		p.created = true
 		name := strings.TrimSuffix(path.Base(p.family), ".yaml")
 		then := "tyto capture tag --in " + roost.SanitizedDir + "/" + p.o.name + " --family " + name
+		f := g.fragment(p.family, "")
+		f.Then = then
 		if p.doc(p.family) == nil {
-			p.put(Fragment{Class: g.Class, Count: g.Count, File: p.family, Create: true,
-				Value:      Map{{"apiVersion", yamlread.APIVersion}, {"kind", "Family"}, {"baseline", p.o.store.Family()}},
-				Judgements: []string{"the capture is read as a baseline: its forms go in a family of the roost's"},
-				Then:       then})
+			f.Create, f.Value = true, document("Family", Member{"baseline", p.o.store.Family()})
+			p.judge(f, "the capture is read as a baseline: its forms go in a family of the roost's")
 		} else {
-			p.put(Fragment{Class: g.Class, Count: g.Count, File: p.family,
-				Judgements: []string{"the family is there, but the capture is still read as the baseline: tag it, then " +
-					"propose again"},
-				Then: then})
+			p.judge(f, "the family is there, but the capture is still read as the baseline: tag it, then propose again")
 			p.staged = true
 		}
 		p.moved(g, name)
 	}
-	return Fragment{Class: g.Class, Count: g.Count, File: p.family, At: p.statedAt(at)}
+	return g.fragment(p.family, p.statedAt(at))
 }
 
 // statedAt is the place of the family file whose value is in force for the capture, of those at the defaults' place at:
@@ -223,7 +219,7 @@ func errBodyOf(r importer.Resource) (errBody, bool) {
 func (p *proposer) moved(g Gap, name string) {
 	var trees []string
 	for _, h := range p.o.sets.names {
-		if tree := strings.Join(strings.SplitN(h.file, "/", 3)[:2], "/"); !slices.Contains(trees, tree) {
+		if tree := treeOfFile(h.file); !slices.Contains(trees, tree) {
 			trees = append(trees, tree)
 		}
 	}
@@ -233,17 +229,15 @@ func (p *proposer) moved(g Gap, name string) {
 		if cs == nil || cs.Kind != yaml.MappingNode {
 			continue
 		}
-		for i := 0; i+1 < len(cs.Content); i += 2 {
-			if text(nodeAt(cs.Content[i+1], "/family")) == p.o.store.Family() {
-				p.put(Fragment{Class: g.Class, Count: g.Count, File: file, Replace: true,
-					At: "/controllers/" + escaped(cs.Content[i].Value) + "/family", Value: name})
+		for k, v := range pairs(cs) {
+			if text(nodeAt(v, "/family")) == p.o.store.Family() {
+				f := g.fragment(file, "/controllers/"+escaped(k.Value)+"/family")
+				f.Replace, f.Value = true, name
+				p.put(f)
 			}
 		}
 	}
 }
-
-// imageEntry is the index of the family's image entry for the capture's image, -1 for none.
-func (p *proposer) imageEntry() int { return p.imageIndex(p.o.store.Image()) }
 
 // imageIndex is the index of the family's image entry for the image img, where ok, -1 for none.
 func (p *proposer) imageIndex(img importer.Image, ok bool) int {
@@ -287,7 +281,7 @@ type reads struct {
 	roost   *roost.Roost                  // the roost the captures served reads are read from, within one budget
 }
 
-// r is the run's reads, made where a proposer stands alone.
+// r is the run's reads, with each part made where it is not there yet.
 func (p *proposer) r() *reads {
 	if p.reads == nil {
 		p.reads = &reads{}
@@ -296,6 +290,13 @@ func (p *proposer) r() *reads {
 	if rd.applied == nil {
 		rd.applied, rd.rows, rd.listed = map[string]*yaml.Node{}, map[string]*rowsRead{}, map[string][]platform.Capture{}
 		rd.trees, rd.served = map[string][]bundleOf{}, map[string]*served{}
+	}
+	if rd.proposed == nil {
+		rd.proposed = &proposed{at: map[string]string{}, signals: map[string]bool{}, chassis: map[string]bool{},
+			rows: map[string]bool{}}
+	}
+	if rd.used == nil {
+		rd.used = &usage{files: map[string][2]int{}, trees: map[string][2]int{}, roost: -1, work: map[string]int{}}
 	}
 	return rd
 }
@@ -348,7 +349,7 @@ func (p *proposer) read(name string, texts bool) other {
 	case err == nil:
 		x = other{read: true, family: o.store.Family(), model: modelsOf(o.store), shapes: shapesOf(o.store)}
 		if texts {
-			x.texts = relayTexts(o.store, o.table.Rules[o.store.Family()])
+			x.texts = relayTexts(o.store, o.rules())
 		}
 		o.close()
 	case !errors.Is(err, ErrFamily) && !errors.Is(err, ErrUntaggable):

@@ -116,8 +116,8 @@ func TestFaultDefaults(t *testing.T) {
 	h := handler(secret, operator.Backend{Faults: k})
 	send(h, "POST", "/admin/v1/protocol/faults/add", `{"kind":"reset","count":0}`)
 	send(h, "POST", "/admin/v1/protocol/faults/add", `{"kind":"reset","probability":0.5}`)
-	if len(k.added) != 2 || k.added[0].Rule() != (fault.Rule{Probability: 1}) ||
-		k.added[1].Rule() != (fault.Rule{Probability: 0.5}) {
+	if len(k.added) != 2 || k.added[0].When() != (fault.Rule{Probability: 1}) ||
+		k.added[1].When() != (fault.Rule{Probability: 0.5}) {
 		t.Errorf("faults added %+v, want an absent probability as 1, an explicit zero count as sent, and 0.5 as sent", k.added)
 	}
 }

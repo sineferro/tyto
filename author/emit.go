@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/sineferro/tyto/internal/yamlread"
 )
 
 // Member is one key of a Map and its value.
@@ -23,6 +25,11 @@ type List []any
 // Raw is a scalar written as it is: a number, or null, as JSON writes it. A caller gives only text that reads back as
 // the scalar it means.
 type Raw string
+
+// document is a file of the roost of the kind given, with its members after the version and the kind.
+func document(kind string, members ...Member) Map {
+	return append(Map{{"apiVersion", yamlread.APIVersion}, {"kind", kind}}, members...)
+}
 
 // The emitter writes the one block style, two spaces to a level, with every string that could be read as another type
 // quoted. It exists because the YAML library writes a struct's zero fields and sorts nothing a reader would expect, and

@@ -48,14 +48,8 @@ type proposed struct {
 	signals, chassis, rows map[string]bool
 }
 
-// run is the run's proposed, made where a proposer stands alone.
-func (p *proposer) run() *proposed {
-	if p.r().proposed == nil {
-		p.reads.proposed = &proposed{at: map[string]string{}, signals: map[string]bool{}, chassis: map[string]bool{},
-			rows: map[string]bool{}}
-	}
-	return p.reads.proposed
-}
+// run is what the run has proposed.
+func (p *proposer) run() *proposed { return p.r().proposed }
 
 // sized is the bytes and nodes f adds to its file once applied at two spaces to a level, as tyto writes its files: a
 // line for each key on the way to its place the file lacks, and its value at the depth of its place, entries added to a
@@ -77,7 +71,7 @@ func (p *proposer) sized(f Fragment) [2]int {
 		}
 	}
 	text, depth := Emit(Map{{unescaped(segs[len(segs)-1]), f.Value}}), len(segs)-1
-	if _, list := f.Value.(List); list && !f.Replace {
+	if _, adds := f.adds(); adds {
 		if at := nodeAt(doc, f.At); at != nil && at.Kind == yaml.SequenceNode {
 			text, depth = Emit(f.Value), len(segs)
 		}
@@ -150,13 +144,8 @@ func (p *proposer) take(f Fragment) {
 	}
 }
 
-// usage is the run's, made where a proposer stands alone.
-func (p *proposer) usage() *usage {
-	if p.r().used == nil {
-		p.reads.used = &usage{files: map[string][2]int{}, trees: map[string][2]int{}, roost: -1, work: map[string]int{}}
-	}
-	return p.reads.used
-}
+// usage is what the run has proposed in the files it goes in.
+func (p *proposer) usage() *usage { return p.r().used }
 
 // treeUsed is what the files of tree hold in all with what is proposed in them, read once as a tree's loader reads them.
 func (p *proposer) treeUsed(tree string) [2]int {

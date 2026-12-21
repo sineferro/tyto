@@ -23,7 +23,7 @@ import (
 // lists a capture of the family, at the version the rule cuts from it, since once the family has a key, a set with none
 // fails.
 func (p *proposer) imageKey(g Gap) {
-	rules := p.o.table.Rules[p.o.store.Family()]
+	rules := p.o.rules()
 	f := p.familyAt(g, "/key/image")
 	captures := p.familyShapes()
 	members, evidence := imageSources(captures, rules.Roles)
@@ -106,7 +106,7 @@ func (c capSet) holds(s shapes) bool {
 // setKey is the key of the set file that lists captures of the family: the version rule cuts from the text of the member
 // m, where every capture of the family the set lists gives the same.
 func (p *proposer) setKey(g Gap, file string, m imageMember, rule profile.ImageSource) Fragment {
-	f := Fragment{Class: g.Class, Count: g.Count, File: file, At: "/key"}
+	f := g.fragment(file, "/key")
 	versions := map[string]bool{}
 	for _, l := range p.o.sets.lists {
 		for _, s := range p.familyShapes() {
@@ -306,7 +306,7 @@ type roleNames struct {
 }
 
 func (p *proposer) roles(g Gap) *roleNames {
-	return &roleNames{p: p, g: g, roles: maps.Clone(p.o.table.Rules[p.o.store.Family()].Roles)}
+	return &roleNames{p: p, g: g, roles: maps.Clone(p.o.rules().Roles)}
 }
 
 // role is the role of the resource at, the family's where it names one, else one proposed by the name want.
@@ -362,7 +362,7 @@ func (p *proposer) unkeyed(g Gap) {
 		}
 	}
 	id, relay := strings.CutPrefix(g.Pointer, "/key/relays/")
-	rules := p.o.table.Rules[p.o.store.Family()]
+	rules := p.o.rules()
 	rule, ruled := rules.Key.Relays[id]
 	switch {
 	case relay && ruled && why == uncut:
@@ -375,22 +375,19 @@ func (p *proposer) unkeyed(g Gap) {
 		p.put(f)
 		return
 	case !relay || ruled:
-		f.Judgements = []string{why}
-		p.put(f)
+		p.judge(f, why)
 		return
 	}
 	// A key that reads anything reads a model and a board, so a relay's rule waits on them where the family names none.
 	if k := rules.Key; (k.Model == profile.Source{} || k.Board == profile.Source{}) &&
 		(!p.valued(p.family, "/key/model") || !p.valued(p.family, "/key/board")) {
-		f.Judgements = []string{"the family's key names no model and board, which the controller's rule needs beside it: " +
-			"write them first"}
-		p.put(f)
+		p.judge(f, "the family's key names no model and board, which the controller's rule needs beside it: "+
+			"write them first")
 		return
 	}
 	members := levelMembers(p.o.store, id)
 	if len(members) == 0 {
-		f.Judgements = []string{"no member the controller answered names its level: write its rule by hand"}
-		p.put(f)
+		p.judge(f, "no member the controller answered names its level: write its rule by hand")
 		return
 	}
 	judged := ""
@@ -406,8 +403,7 @@ func (p *proposer) unkeyed(g Gap) {
 		rs.put([]Fragment{f})
 		return
 	}
-	f.Judgements = []string{judged}
-	p.put(f)
+	p.judge(f, judged)
 }
 
 // relayNames are the texts the member at path and pointer gives where relay id answered it: in the capture, and in each

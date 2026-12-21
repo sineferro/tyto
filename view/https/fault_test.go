@@ -93,7 +93,7 @@ var (
 type rig struct {
 	addr string
 	clk  *clock.Driven
-	fs   *Faults
+	fs   *fault.Table
 	c    *reachable
 	stop func() error // ends the listener and returns what serve did
 }
@@ -101,7 +101,7 @@ type rig struct {
 func rigged(t *testing.T, seed string, lim limits) *rig {
 	t.Helper()
 	clk := clock.NewDriven(epoch)
-	fs, err := NewFaults(clk, []byte(seed))
+	fs, err := fault.New(clk, []byte(seed))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,8 +201,8 @@ func TestFaults(t *testing.T) {
 		faultAdd(t)
 		t.Run("a fault applies to the method and path it matches, and only there", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Status, Method: "GET", Path: "/redfish/v1/Systems/*", Probability: 1, Code: 503,
-				Body: ErrorBody})
+			r.add(t, Fault{Kind: Status, Method: "GET", Path: "/redfish/v1/Systems/*", Rule: fault.Rule{Probability: 1},
+				Code: 503, Body: ErrorBody})
 			head, body := r.answered(t, "GET", "/redfish/v1/Systems/1")
 			if statusLine(head) != "HTTP/1.1 503 Service Unavailable" || body != string(failForm.Body) {
 				t.Errorf("the matched GET answered %q %q, want 503 in the failure form", head, body)
@@ -222,8 +222,10 @@ func TestFaults(t *testing.T) {
 		})
 		t.Run("a path matches in either slash form", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Status, Path: "/redfish/v1/Systems", Probability: 1, Code: 503, Body: EmptyBody})
-			r.add(t, Fault{Kind: Status, Path: "/redfish/v1/Chassis/", Probability: 1, Code: 500, Body: EmptyBody})
+			r.add(t, Fault{Kind: Status, Path: "/redfish/v1/Systems", Rule: fault.Rule{Probability: 1}, Code: 503,
+				Body: EmptyBody})
+			r.add(t, Fault{Kind: Status, Path: "/redfish/v1/Chassis/", Rule: fault.Rule{Probability: 1}, Code: 500,
+				Body: EmptyBody})
 			for p, want := range map[string]string{"/redfish/v1/Systems": "HTTP/1.1 503 Service Unavailable",
 				"/redfish/v1/Systems/": "HTTP/1.1 503 Service Unavailable",
 				"/redfish/v1/Chassis":  "HTTP/1.1 500 Internal Server Error",
@@ -236,7 +238,7 @@ func TestFaults(t *testing.T) {
 		})
 		t.Run("a fault with no method or path matches every request", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Status, Probability: 1, Code: 500, Body: EmptyBody})
+			r.add(t, Fault{Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 500, Body: EmptyBody})
 			for _, m := range []string{"GET", "DELETE", "PATCH"} {
 				if head, _ := r.answered(t, m, "/any/where"); statusLine(head) != "HTTP/1.1 500 Internal Server Error" {
 					t.Errorf("%s answered %q, want 500", m, head)
@@ -245,7 +247,8 @@ func TestFaults(t *testing.T) {
 		})
 		t.Run("a fault applies at most its count, then the controller answers", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			id := r.add(t, Fault{Kind: Status, Path: "/x", Probability: 1, Count: 2, Code: 503, Body: EmptyBody}).ID
+			id := r.add(t, Fault{Kind: Status, Path: "/x", Rule: fault.Rule{Probability: 1, Count: 2}, Code: 503,
+				Body: EmptyBody}).ID
 			var got []string
 			for range 4 {
 				head, _ := r.answered(t, "GET", "/x")
@@ -263,8 +266,8 @@ func TestFaults(t *testing.T) {
 		t.Run("a fault applies only within its window on the node clock, from when it was added", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
 			r.clk.Advance(time.Hour)
-			l := r.add(t, Fault{Kind: Status, Path: "/x", Probability: 1, After: 10 * time.Second, For: 20 * time.Second,
-				Code: 503, Body: EmptyBody})
+			l := r.add(t, Fault{Kind: Status, Path: "/x", Rule: fault.Rule{Probability: 1, After: 10 * time.Second,
+				For: 20 * time.Second}, Code: 503, Body: EmptyBody})
 			if !l.Added.Equal(epoch.Add(time.Hour)) {
 				t.Errorf("added at %v, want the node clock's %v", l.Added, epoch.Add(time.Hour))
 			}
@@ -289,7 +292,8 @@ func TestFaults(t *testing.T) {
 		})
 		t.Run("a window with no end applies from its start on", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Status, Path: "/x", Probability: 1, After: time.Second, Code: 503, Body: EmptyBody})
+			r.add(t, Fault{Kind: Status, Path: "/x", Rule: fault.Rule{Probability: 1, After: time.Second}, Code: 503,
+				Body: EmptyBody})
 			r.clk.Advance(1000 * time.Hour)
 			if head, _ := r.answered(t, "GET", "/x"); statusLine(head) != "HTTP/1.1 503 Service Unavailable" {
 				t.Errorf("long after its start: %q, want 503", head)
@@ -297,8 +301,8 @@ func TestFaults(t *testing.T) {
 		})
 		t.Run("the first fault added that applies is the one applied", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Status, Path: "/x", Probability: 1, Count: 1, Code: 503, Body: EmptyBody})
-			r.add(t, Fault{Kind: Status, Path: "/*", Probability: 1, Code: 429, Body: EmptyBody})
+			r.add(t, Fault{Kind: Status, Path: "/x", Rule: fault.Rule{Probability: 1, Count: 1}, Code: 503, Body: EmptyBody})
+			r.add(t, Fault{Kind: Status, Path: "/*", Rule: fault.Rule{Probability: 1}, Code: 429, Body: EmptyBody})
 			var got []string
 			for _, p := range []string{"/x", "/x", "/y"} {
 				head, _ := r.answered(t, "GET", p)
@@ -312,8 +316,8 @@ func TestFaults(t *testing.T) {
 		})
 		t.Run("a cleared fault stops at once; clearing all empties the table", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			a := r.add(t, Fault{Kind: Status, Path: "/a", Probability: 1, Code: 503, Body: EmptyBody})
-			r.add(t, Fault{Kind: Status, Path: "/b", Probability: 1, Code: 503, Body: EmptyBody})
+			a := r.add(t, Fault{Kind: Status, Path: "/a", Rule: fault.Rule{Probability: 1}, Code: 503, Body: EmptyBody})
+			r.add(t, Fault{Kind: Status, Path: "/b", Rule: fault.Rule{Probability: 1}, Code: 503, Body: EmptyBody})
 			if err := r.fs.Clear(a.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -330,7 +334,7 @@ func TestFaults(t *testing.T) {
 			if head, _ := r.answered(t, "GET", "/b"); statusLine(head) != "HTTP/1.1 200 OK" || len(r.fs.List()) != 0 {
 				t.Errorf("after clearing all: %q with %d listed, want 200 and none", head, len(r.fs.List()))
 			}
-			if b := r.add(t, Fault{Kind: Status, Probability: 1, Code: 503, Body: EmptyBody}); b.ID <= a.ID+1 {
+			if b := r.add(t, Fault{Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 503, Body: EmptyBody}); b.ID <= a.ID+1 {
 				t.Errorf("a fault added after clearing took id %d, want a new one past %d", b.ID, a.ID+1)
 			}
 		})
@@ -338,7 +342,7 @@ func TestFaults(t *testing.T) {
 }
 
 // holding waits until the one fault fs lists holds n connections, failing the test past the failsafe.
-func holding(t *testing.T, fs *Faults, n int) {
+func holding(t *testing.T, fs *fault.Table, n int) {
 	t.Helper()
 	eventually(t, func() bool { return fs.List()[0].Holding == n }, fmt.Sprintf("the fault never held %d connections", n))
 }
@@ -354,17 +358,17 @@ func eventually(t *testing.T, cond func() bool, why string) {
 }
 
 // drawn is which of n matches of a GET at p the table applies, in order.
-func drawn(fs *Faults, p string, n int) []bool {
+func drawn(fs *fault.Table, p string, n int) []bool {
 	out := make([]bool, n)
 	for i := range out {
-		_, out[i] = fs.match("GET", p)
+		_, _, out[i] = fault.Match(fs, func(f Fault) bool { return f.matches("GET", p) })
 	}
 	return out
 }
 
-func tableOn(t *testing.T, seed string, fs ...Fault) *Faults {
+func tableOn(t *testing.T, seed string, fs ...Fault) *fault.Table {
 	t.Helper()
-	table, err := NewFaults(clock.NewDriven(epoch), []byte(seed))
+	table, err := fault.New(clock.NewDriven(epoch), []byte(seed))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +381,7 @@ func tableOn(t *testing.T, seed string, fs ...Fault) *Faults {
 }
 
 func faultDraws(t *testing.T) {
-	half := Fault{Kind: Status, Path: "/x", Probability: 0.5, Code: 503, Body: EmptyBody}
+	half := Fault{Kind: Status, Path: "/x", Rule: fault.Rule{Probability: 0.5}, Code: 503, Body: EmptyBody}
 	t.Run("draws", func(t *testing.T) {
 		t.Run("the same seed draws the same matches; another seed others", func(t *testing.T) {
 			first := drawn(tableOn(t, "seed-a", half), "/x", 256)
@@ -405,7 +409,7 @@ func faultDraws(t *testing.T) {
 		})
 		t.Run("a fault's draws are its own: requests another fault matches do not move them", func(t *testing.T) {
 			alone := drawn(tableOn(t, "seed-a", half), "/x", 64)
-			other := Fault{Kind: Status, Path: "/y", Probability: 0.5, Code: 503, Body: EmptyBody}
+			other := Fault{Kind: Status, Path: "/y", Rule: fault.Rule{Probability: 0.5}, Code: 503, Body: EmptyBody}
 			mixed := tableOn(t, "seed-a", half, other)
 			var got []bool
 			for range 64 {
@@ -430,7 +434,7 @@ func faultDraws(t *testing.T) {
 			fs := tableOn(t, "seed-a", half, sure)
 			alone := drawn(tableOn(t, "seed-a", half), "/x", 64)
 			for i, hit := range alone {
-				f, ok := fs.match("GET", "/x")
+				f, _, ok := fault.Match(fs, func(f Fault) bool { return f.matches("GET", "/x") })
 				if want := map[bool]int{true: 503, false: 500}[hit]; !ok || f.Code != want {
 					t.Fatalf("match %d: %d (applied %v), want %d", i, f.Code, ok, want)
 				}
@@ -464,7 +468,7 @@ func faultKinds(t *testing.T) {
 	t.Run("kinds", func(t *testing.T) {
 		t.Run("latency holds the request on the node clock before the controller is asked", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Latency, Path: "/slow", Probability: 1, Delay: 5 * time.Second})
+			r.add(t, Fault{Kind: Latency, Path: "/slow", Rule: fault.Rule{Probability: 1}, Delay: 5 * time.Second})
 			_, br := r.ask(t, "GET", "/slow")
 			if err := r.clk.BlockUntil(1, failsafe); err != nil {
 				t.Fatal(err)
@@ -489,7 +493,7 @@ func faultKinds(t *testing.T) {
 		})
 		t.Run("latency ends when its client goes, and frees its connection at once", func(t *testing.T) {
 			r := rigged(t, "seed", limits{conns: 1, guard: time.Hour})
-			r.add(t, Fault{Kind: Latency, Path: "/slow", Probability: 1, Count: 1, Delay: time.Hour})
+			r.add(t, Fault{Kind: Latency, Path: "/slow", Rule: fault.Rule{Probability: 1, Count: 1}, Delay: time.Hour})
 			held, _ := r.ask(t, "GET", "/slow")
 			if err := r.clk.BlockUntil(1, failsafe); err != nil {
 				t.Fatal(err)
@@ -504,7 +508,7 @@ func faultKinds(t *testing.T) {
 		})
 		t.Run("latency lets a pipelined request wait its turn", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Latency, Path: "/slow", Probability: 1, Count: 1, Delay: time.Second})
+			r.add(t, Fault{Kind: Latency, Path: "/slow", Rule: fault.Rule{Probability: 1, Count: 1}, Delay: time.Second})
 			c := tlsDial(t, r.addr)
 			send(t, c, "GET /slow HTTP/1.1\r\n\r\nGET /next HTTP/1.1\r\n\r\n")
 			if err := r.clk.BlockUntil(1, failsafe); err != nil {
@@ -524,8 +528,8 @@ func faultKinds(t *testing.T) {
 		})
 		t.Run("a status override answers in the controller's place", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Status, Path: "/x", Probability: 1, Code: 429, RetryAfter: "5", Body: GivenBody,
-				Given: []byte("slow down")})
+			r.add(t, Fault{Kind: Status, Path: "/x", Rule: fault.Rule{Probability: 1}, Code: 429, RetryAfter: "5",
+				Body: GivenBody, Given: []byte("slow down")})
 			head, body := r.answered(t, "POST", "/x")
 			if statusLine(head) != "HTTP/1.1 429 Too Many Requests" || body != "slow down" ||
 				!slices.Equal(headerOf(head, "Retry-After"), []string{"5"}) {
@@ -537,7 +541,7 @@ func faultKinds(t *testing.T) {
 		})
 		t.Run("a status override's empty form has no body and says no type", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Status, Path: "/x", Probability: 1, Code: 503, Body: EmptyBody})
+			r.add(t, Fault{Kind: Status, Path: "/x", Rule: fault.Rule{Probability: 1}, Code: 503, Body: EmptyBody})
 			head, body := r.answered(t, "GET", "/x")
 			if body != "" || len(headerOf(head, "Content-Type")) != 0 || len(headerOf(head, "OData-Version")) != 1 {
 				t.Errorf("answered %q %q, want the failure form's head less its type, and no body", head, body)
@@ -545,7 +549,7 @@ func faultKinds(t *testing.T) {
 		})
 		t.Run("a reset resets the connection unanswered", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Reset, Path: "/x", Probability: 1})
+			r.add(t, Fault{Kind: Reset, Path: "/x", Rule: fault.Rule{Probability: 1}})
 			_, br := r.ask(t, "GET", "/x")
 			if b, err := readErr(br); len(b) != 0 || !errors.Is(err, syscall.ECONNRESET) {
 				t.Errorf("read %q, %v; want the connection reset with nothing written", b, err)
@@ -556,7 +560,7 @@ func faultKinds(t *testing.T) {
 		})
 		t.Run("a down controller answers nothing, though a status fault matches, and no fault is taken", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Status, Path: "/x", Probability: 1, Code: 503, Body: ErrorBody})
+			r.add(t, Fault{Kind: Status, Path: "/x", Rule: fault.Rule{Probability: 1}, Code: 503, Body: ErrorBody})
 			r.c.mu.Lock()
 			r.c.down = true
 			r.c.mu.Unlock()
@@ -570,7 +574,7 @@ func faultKinds(t *testing.T) {
 		})
 		t.Run("a TLS failure sends what the client's TLS cannot read", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: TLS, Path: "/x", Probability: 1})
+			r.add(t, Fault{Kind: TLS, Path: "/x", Rule: fault.Rule{Probability: 1}})
 			_, br := r.ask(t, "GET", "/x")
 			b, err := readErr(br)
 			var op *net.OpError
@@ -583,7 +587,7 @@ func faultKinds(t *testing.T) {
 		})
 		t.Run("a truncated body declares its whole length and stops short", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Truncate, Path: "/x", Probability: 1, Bytes: 3})
+			r.add(t, Fault{Kind: Truncate, Path: "/x", Rule: fault.Rule{Probability: 1}, Bytes: 3})
 			_, br := r.ask(t, "GET", "/x")
 			got, _ := readErr(br)
 			head, rest, _ := strings.Cut(string(got), "\r\n\r\n")
@@ -598,7 +602,7 @@ func faultKinds(t *testing.T) {
 		})
 		t.Run("a truncated answer is closed with a close_notify", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Truncate, Path: "/x", Probability: 1, Bytes: 3})
+			r.add(t, Fault{Kind: Truncate, Path: "/x", Rule: fault.Rule{Probability: 1}, Bytes: 3})
 			raw, err := net.Dial("tcp", r.addr)
 			if err != nil {
 				t.Fatal(err)
@@ -619,7 +623,7 @@ func faultKinds(t *testing.T) {
 		})
 		t.Run("a truncated body never reads as whole, however many bytes are asked for", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Truncate, Path: "/x", Probability: 1, Bytes: 1 << 20})
+			r.add(t, Fault{Kind: Truncate, Path: "/x", Rule: fault.Rule{Probability: 1}, Bytes: 1 << 20})
 			_, br := r.ask(t, "GET", "/x")
 			got, _ := readErr(br)
 			if _, rest, _ := strings.Cut(string(got), "\r\n\r\n"); len(rest) >= len(okAnswer.Body) {
@@ -629,7 +633,7 @@ func faultKinds(t *testing.T) {
 		t.Run("an empty answer truncated is cut inside its head", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
 			r.c.answer = controller.Answer{Status: 204}
-			r.add(t, Fault{Kind: Truncate, Path: "/x", Probability: 1})
+			r.add(t, Fault{Kind: Truncate, Path: "/x", Rule: fault.Rule{Probability: 1}})
 			_, br := r.ask(t, "GET", "/x")
 			if got, _ := readErr(br); len(got) == 0 || strings.Contains(string(got), "\r\n\r\n") {
 				t.Errorf("read %q, want part of a head and never its end", got)
@@ -637,7 +641,7 @@ func faultKinds(t *testing.T) {
 		})
 		t.Run("a hang takes the request and never answers, while the listener answers others", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Hang, Method: "DELETE", Path: "/s/*", Probability: 1, Bytes: -1})
+			r.add(t, Fault{Kind: Hang, Method: "DELETE", Path: "/s/*", Rule: fault.Rule{Probability: 1}, Bytes: -1})
 			hung, hungBr := r.ask(t, "DELETE", "/s/1")
 			eventually(t, func() bool { return slices.Contains(r.c.seen(), step{"taken", "/s/1", "hang", 0}) },
 				"the hung request was never taken")
@@ -659,7 +663,7 @@ func faultKinds(t *testing.T) {
 		})
 		t.Run("a hang ends when its client goes, and frees its connection", func(t *testing.T) {
 			r := rigged(t, "seed", limits{conns: 1, guard: time.Hour})
-			r.add(t, Fault{Kind: Hang, Path: "/s", Probability: 1, Count: 1, Bytes: -1})
+			r.add(t, Fault{Kind: Hang, Path: "/s", Rule: fault.Rule{Probability: 1, Count: 1}, Bytes: -1})
 			hung, _ := r.ask(t, "GET", "/s")
 			eventually(t, func() bool { return len(r.c.seen()) != 0 }, "the hung request was never taken")
 			holding(t, r.fs, 1)
@@ -672,7 +676,7 @@ func faultKinds(t *testing.T) {
 			r := rigged(t, "seed", defaults)
 			released := make(chan struct{})
 			r.c.answer.Done = func() { close(released) }
-			r.add(t, Fault{Kind: Hang, Path: "/x", Probability: 1, Bytes: 2})
+			r.add(t, Fault{Kind: Hang, Path: "/x", Rule: fault.Rule{Probability: 1}, Bytes: 2})
 			hung, br := r.ask(t, "POST", "/x")
 			head := []string{}
 			for {
@@ -718,7 +722,7 @@ func faultKinds(t *testing.T) {
 		})
 		t.Run("a forced expiry ends the request's session before the controller answers", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: Expire, Path: "/x", Probability: 1})
+			r.add(t, Fault{Kind: Expire, Path: "/x", Rule: fault.Rule{Probability: 1}})
 			r.answered(t, "GET", "/x", "X-Auth-Token", "tok")
 			want := []step{{"expire", "/x", "expire", 0}, {"do", "/x", "expire", 0}}
 			if got := r.c.seen(); !reflect.DeepEqual(got, want) {
@@ -727,7 +731,7 @@ func faultKinds(t *testing.T) {
 		})
 		t.Run("a stale ETag stands in for the answer's own, in its form, the same each time", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
-			r.add(t, Fault{Kind: StaleETag, Path: "/x", Probability: 1})
+			r.add(t, Fault{Kind: StaleETag, Path: "/x", Rule: fault.Rule{Probability: 1}})
 			first, body := r.answered(t, "GET", "/x")
 			again, _ := r.answered(t, "GET", "/x")
 			tag := headerOf(first, "ETag")
@@ -749,7 +753,7 @@ func faultKinds(t *testing.T) {
 			stale := func(seed string) string {
 				r := rigged(t, seed, defaults)
 				r.c.answer.Header = []wire.Header{{Name: "etag", Value: `W/"Ab12"`}}
-				r.add(t, Fault{Kind: StaleETag, Probability: 1})
+				r.add(t, Fault{Kind: StaleETag, Rule: fault.Rule{Probability: 1}})
 				head, _ := r.answered(t, "GET", "/x")
 				tag := headerOf(head, "etag")
 				if len(tag) != 1 || !strings.HasPrefix(tag[0], `W/"`) || len(tag[0]) != len(`W/"Ab12"`) ||
@@ -784,55 +788,60 @@ func handshakes(addr string) bool {
 
 func faultAdd(t *testing.T) {
 	valid := map[string]Fault{
-		"latency": {Kind: Latency, Probability: 1, Delay: time.Second},
-		"status":  {Kind: Status, Probability: 1, Code: 503, Body: ErrorBody},
-		"status, dated": {Kind: Status, Probability: 1, Code: 503, RetryAfter: "Wed, 21 Oct 2026 07:28:00 GMT",
-			Body: EmptyBody},
-		"status, given":     {Kind: Status, Probability: 1, Code: 429, Body: GivenBody, Given: []byte("{}")},
-		"a bodiless status": {Kind: Status, Probability: 1, Code: 304, Body: EmptyBody},
-		"reset":             {Kind: Reset, Method: "GET", Path: "/redfish/v1/*", Probability: 0.25, Count: 3},
-		"tls":               {Kind: TLS, Probability: 1, After: time.Second, For: time.Minute},
-		"truncate":          {Kind: Truncate, Probability: 1, Bytes: 0},
-		"hang":              {Kind: Hang, Probability: 1, Bytes: -1},
-		"hang after a head": {Kind: Hang, Probability: 1, Bytes: 10},
-		"expire":            {Kind: Expire, Probability: 1},
-		"stale-etag":        {Kind: StaleETag, Probability: 1},
+		"latency": {Kind: Latency, Rule: fault.Rule{Probability: 1}, Delay: time.Second},
+		"status":  {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 503, Body: ErrorBody},
+		"status, dated": {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 503,
+			RetryAfter: "Wed, 21 Oct 2026 07:28:00 GMT", Body: EmptyBody},
+		"status, given":     {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 429, Body: GivenBody, Given: []byte("{}")},
+		"a bodiless status": {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 304, Body: EmptyBody},
+		"reset":             {Kind: Reset, Method: "GET", Path: "/redfish/v1/*", Rule: fault.Rule{Probability: 0.25, Count: 3}},
+		"tls":               {Kind: TLS, Rule: fault.Rule{Probability: 1, After: time.Second, For: time.Minute}},
+		"truncate":          {Kind: Truncate, Rule: fault.Rule{Probability: 1}, Bytes: 0},
+		"hang":              {Kind: Hang, Rule: fault.Rule{Probability: 1}, Bytes: -1},
+		"hang after a head": {Kind: Hang, Rule: fault.Rule{Probability: 1}, Bytes: 10},
+		"expire":            {Kind: Expire, Rule: fault.Rule{Probability: 1}},
+		"stale-etag":        {Kind: StaleETag, Rule: fault.Rule{Probability: 1}},
 	}
 	invalid := map[string]Fault{
 		"no kind":                    {Probability: 1},
-		"an unknown kind":            {Kind: "melt", Probability: 1},
+		"an unknown kind":            {Kind: "melt", Rule: fault.Rule{Probability: 1}},
 		"probability zero":           {Kind: Reset},
-		"probability over one":       {Kind: Reset, Probability: 1.5},
-		"probability NaN":            {Kind: Reset, Probability: math.NaN()},
-		"a negative count":           {Kind: Reset, Probability: 1, Count: -1},
-		"a negative window start":    {Kind: Reset, Probability: 1, After: -time.Second},
-		"a negative window length":   {Kind: Reset, Probability: 1, For: -time.Second},
-		"a lower-case method":        {Kind: Reset, Probability: 1, Method: "get"},
-		"a relative path":            {Kind: Reset, Probability: 1, Path: "redfish/v1"},
-		"a bad pattern":              {Kind: Reset, Probability: 1, Path: "/redfish/["},
-		"a control byte in the path": {Kind: Reset, Probability: 1, Path: "/a\x00b"},
-		"a path over the bound":      {Kind: Reset, Probability: 1, Path: "/" + strings.Repeat("a", maxPattern)},
-		"latency with no delay":      {Kind: Latency, Probability: 1},
-		"latency over the bound":     {Kind: Latency, Probability: 1, Delay: fault.MaxDelay + 1},
-		"a delay on another kind":    {Kind: Reset, Probability: 1, Delay: time.Second},
-		"a status under 200":         {Kind: Status, Probability: 1, Code: 101, Body: ErrorBody},
-		"a status over 599":          {Kind: Status, Probability: 1, Code: 600, Body: ErrorBody},
-		"a status with no form":      {Kind: Status, Probability: 1, Code: 503},
-		"an unknown form":            {Kind: Status, Probability: 1, Code: 503, Body: "html"},
-		"a bad Retry-After":          {Kind: Status, Probability: 1, Code: 503, RetryAfter: "soon", Body: ErrorBody},
-		"a negative Retry-After":     {Kind: Status, Probability: 1, Code: 503, RetryAfter: "-5", Body: ErrorBody},
-		"a given body with no form":  {Kind: Status, Probability: 1, Code: 503, Body: ErrorBody, Given: []byte("x")},
-		"a given form with no body":  {Kind: Status, Probability: 1, Code: 503, Body: GivenBody},
-		"a given body over the bound": {Kind: Status, Probability: 1, Code: 503, Body: GivenBody,
+		"probability over one":       {Kind: Reset, Rule: fault.Rule{Probability: 1.5}},
+		"probability NaN":            {Kind: Reset, Rule: fault.Rule{Probability: math.NaN()}},
+		"a negative count":           {Kind: Reset, Rule: fault.Rule{Probability: 1, Count: -1}},
+		"a negative window start":    {Kind: Reset, Rule: fault.Rule{Probability: 1, After: -time.Second}},
+		"a negative window length":   {Kind: Reset, Rule: fault.Rule{Probability: 1, For: -time.Second}},
+		"a lower-case method":        {Kind: Reset, Rule: fault.Rule{Probability: 1}, Method: "get"},
+		"a relative path":            {Kind: Reset, Rule: fault.Rule{Probability: 1}, Path: "redfish/v1"},
+		"a bad pattern":              {Kind: Reset, Rule: fault.Rule{Probability: 1}, Path: "/redfish/["},
+		"a control byte in the path": {Kind: Reset, Rule: fault.Rule{Probability: 1}, Path: "/a\x00b"},
+		"a path over the bound": {Kind: Reset, Rule: fault.Rule{Probability: 1}, Path: "/" + strings.Repeat("a",
+			maxPattern)},
+		"latency with no delay":   {Kind: Latency, Rule: fault.Rule{Probability: 1}},
+		"latency over the bound":  {Kind: Latency, Rule: fault.Rule{Probability: 1}, Delay: fault.MaxDelay + 1},
+		"a delay on another kind": {Kind: Reset, Rule: fault.Rule{Probability: 1}, Delay: time.Second},
+		"a status under 200":      {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 101, Body: ErrorBody},
+		"a status over 599":       {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 600, Body: ErrorBody},
+		"a status with no form":   {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 503},
+		"an unknown form":         {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 503, Body: "html"},
+		"a bad Retry-After": {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 503, RetryAfter: "soon",
+			Body: ErrorBody},
+		"a negative Retry-After": {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 503, RetryAfter: "-5",
+			Body: ErrorBody},
+		"a given body with no form": {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 503, Body: ErrorBody,
+			Given: []byte("x")},
+		"a given form with no body": {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 503, Body: GivenBody},
+		"a given body over the bound": {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 503, Body: GivenBody,
 			Given: make([]byte, maxGiven+1)},
-		"a code on another kind":       {Kind: Reset, Probability: 1, Code: 503},
-		"a 204 with the error form":    {Kind: Status, Probability: 1, Code: 204, Body: ErrorBody},
-		"a 205 with a given body":      {Kind: Status, Probability: 1, Code: 205, Body: GivenBody, Given: []byte("x")},
-		"a 304 with the error form":    {Kind: Status, Probability: 1, Code: 304, Body: ErrorBody},
-		"a negative truncation":        {Kind: Truncate, Probability: 1, Bytes: -1},
-		"a truncation over the bound":  {Kind: Truncate, Probability: 1, Bytes: maxBytes + 1},
-		"a hang below the bytes floor": {Kind: Hang, Probability: 1, Bytes: -2},
-		"bytes on another kind":        {Kind: Reset, Probability: 1, Bytes: 3},
+		"a code on another kind":    {Kind: Reset, Rule: fault.Rule{Probability: 1}, Code: 503},
+		"a 204 with the error form": {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 204, Body: ErrorBody},
+		"a 205 with a given body": {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 205, Body: GivenBody,
+			Given: []byte("x")},
+		"a 304 with the error form":    {Kind: Status, Rule: fault.Rule{Probability: 1}, Code: 304, Body: ErrorBody},
+		"a negative truncation":        {Kind: Truncate, Rule: fault.Rule{Probability: 1}, Bytes: -1},
+		"a truncation over the bound":  {Kind: Truncate, Rule: fault.Rule{Probability: 1}, Bytes: maxBytes + 1},
+		"a hang below the bytes floor": {Kind: Hang, Rule: fault.Rule{Probability: 1}, Bytes: -2},
+		"bytes on another kind":        {Kind: Reset, Rule: fault.Rule{Probability: 1}, Bytes: 3},
 	}
 	t.Run("adding", func(t *testing.T) {
 		for name, f := range valid {
@@ -893,13 +902,13 @@ func FuzzStale(f *testing.F) {
 	for _, s := range staleSeeds {
 		f.Add(s)
 	}
-	fs, err := NewFaults(clock.NewDriven(epoch), []byte("fuzz"))
+	fs, err := fault.New(clock.NewDriven(epoch), []byte("fuzz"))
 	if err != nil {
 		f.Fatal(err)
 	}
 	f.Fuzz(func(t *testing.T, tag string) {
-		got := fs.stale(tag)
-		if got == tag || fs.stale(tag) != got {
+		got := stale(fs.Seed(), tag)
+		if got == tag || stale(fs.Seed(), tag) != got {
 			t.Fatalf("stale(%q) = %q, want another tag, the same each time", tag, got)
 		}
 		opaque, weak := strings.CutPrefix(tag, "W/")

@@ -3,34 +3,19 @@
 package author
 
 import (
+	"cmp"
 	"math/big"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
-	"go.yaml.in/yaml/v3"
-
+	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
 	machinesignal "github.com/sineferro/tyto/machine/signal"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
 )
-
-// An entry written for a set reads back as the capture it was made of, so that one a proposal lists again is kept whole.
-func TestEntryMap(t *testing.T) {
-	for _, c := range []platform.Capture{
-		{Sanitized: "cap"},
-		{Machine: "mach", On: []string{"a", "b"}, Levels: map[string]string{"bmc": "L1", "sat": "L2"},
-			HostPower: platform.PowerOff, States: []string{"s"}, Unit: "u1",
-			Defects: []platform.Defect{{Path: "/redfish/v1", Breaks: "duplicate-name"}}},
-	} {
-		var got platform.Capture
-		if err := yaml.Unmarshal(Emit(entryMap(c)), &got); err != nil || !reflect.DeepEqual(got, c) {
-			t.Errorf("entryMap(%+v) reads back as %+v, %v", c, got, err)
-		}
-	}
-}
 
 func TestSignalValue(t *testing.T) {
 	t.Run("T-ROOST-136", func(t *testing.T) {
@@ -124,6 +109,38 @@ func FuzzSignalValue(f *testing.F) {
 		is, _ := new(big.Rat).SetString(got)
 		if was == nil || was.Cmp(is) != 0 {
 			t.Fatalf("%q gives %q, another number", text, got)
+		}
+	})
+}
+
+func TestSignalNames(t *testing.T) {
+	t.Run("T-ROOST-023", func(t *testing.T) {
+		dir := authortest.Roost(t, "relay", "cap")
+		o, err := open(Request{Roost: dir, Capture: "cap"}, true, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer o.close()
+		var rs []generate.Resource
+		for _, r := range o.store.Resources() {
+			rs = append(rs, generate.Resource{Path: r.Path, Body: r.Body, Controller: string(cmp.Or(r.Controller, answerer.BMC))})
+			if r.Path == "/redfish/v1/Chassis/1/Sensors/Inlet" {
+				for _, tail := range []string{"_", "__", "___"} {
+					rs = append(rs, generate.Resource{Path: r.Path + tail, Body: r.Body, Controller: string(answerer.BMC)})
+				}
+			}
+		}
+		var names []string
+		for _, s := range signalsOf(rs, o.table.Rules["relayed"].Aliases) {
+			if strings.Contains(s.id, "sensors-inlet") {
+				names = append(names, s.id)
+			}
+		}
+		want := []string{"chassis.chassis-1-sensors-inlet-reading", "chassis.chassis-1-sensors-inlet-reading-2",
+			"chassis.chassis-1-sensors-inlet-reading-3", "chassis.chassis-1-sensors-inlet-reading-4"}
+		slices.Sort(names)
+		if !slices.Equal(names, want) {
+			t.Errorf("signals named %v, want %v", names, want)
 		}
 	})
 }

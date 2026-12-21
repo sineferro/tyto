@@ -37,19 +37,40 @@ func (p *proposer) notFound(g Gap) {
 		return
 	}
 	f.Value = valued(d.body)
-	var needs []string
 	if d.others > 0 {
 		f.Judgements = append(f.Judgements, fmt.Sprintf("%d not-found answers of the controller show another form", d.others))
-		needs = []string{"not-found-by-prefix"}
+		f.Needs = []string{"not-found-by-prefix"}
 	}
-	f.Needs = needs
 	errs := strings.TrimSuffix(strings.TrimPrefix(g.Pointer, "/defaults/"), "/notFound")
-	fs := []Fragment{f}
-	for _, ia := range fa.images {
+	images, notes := p.notFoundImages(g, fa.images, d, errs)
+	f.Judgements = append(f.Judgements, notes...)
+	head := strings.TrimSuffix(f.At, "/notFound") + "/heads/" + d.body
+	heads := d.heads
+	if len(heads) == 0 && p.headGuessed(head, errs, d.body) {
+		if heads = d.own; len(heads) == 0 {
+			f.Judgements = append(f.Judgements, "the captures show the controller's own head, which they differ in "+
+				"or give none of, and the family states another: state it by hand")
+		}
+	}
+	if p.putAll(append([]Fragment{f}, images...)...) && len(heads) > 0 {
+		v, blank, _ := stating(heads, nil, false, 0)
+		h := g.fragment(f.File, head)
+		h.Value, h.Judgements = valued(v), slices.Concat(blank, d.notes)
+		p.put(h)
+	}
+}
+
+// notFoundImages are the fragments of the images whose not-found answer differs from the default d, each by its place in the
+// family's entry for it, and the judgements on the images, which go with the default's. errs is where the answers are in a
+// profile.
+func (p *proposer) notFoundImages(g Gap, images []imageAnswer, d *answerShape, errs string) ([]Fragment, []string) {
+	var fs []Fragment
+	var notes []string
+	for _, ia := range images {
 		a := ia.answer
 		var parts []Member
 		if a.unformed {
-			fs[0].Judgements = append(fs[0].Judgements, "an image shows it in no form a family states, and takes the default")
+			notes = append(notes, "an image shows it in no form a family states, and takes the default")
 			continue
 		}
 		if a.body != d.body {
@@ -59,35 +80,23 @@ func (p *proposer) notFound(g Gap) {
 		if len(heads) == 0 && (a.body == d.body && len(d.heads) > 0 ||
 			nodeAt(p.doc(p.family), "/defaults/"+errs+"/heads/"+a.body) != nil) {
 			if heads = a.own; len(heads) == 0 && !p.headStated(ia.image, errs, a.body) {
-				fs[0].Judgements = append(fs[0].Judgements, "an image shows its controller's own head, which its captures "+
+				notes = append(notes, "an image shows its controller's own head, which its captures "+
 					"differ in or give none of, and takes the default's: state it by hand")
 			}
 		}
-		var notes []string
+		var apart []string
 		if len(heads) > 0 && p.headStated(ia.image, errs, a.body) {
-			fs[0].Judgements = append(fs[0].Judgements, "an image's entry states its head from a capture or by hand, which "+
+			notes = append(notes, "an image's entry states its head from a capture or by hand, which "+
 				"stands: change it by hand where its captures show another")
 		} else if len(heads) > 0 {
 			v, blank, _ := stating(heads, nil, false, 0)
-			parts, notes = append(parts, Member{errs + "/heads/" + a.body, valued(v)}), slices.Concat(blank, a.notes)
+			parts, apart = append(parts, Member{errs + "/heads/" + a.body, valued(v)}), slices.Concat(blank, a.notes)
 		}
 		if len(parts) > 0 {
-			fs = append(fs, p.imageAt(g, ia.image, parts, notes)...)
+			fs = append(fs, p.imageAt(g, ia.image, parts, apart)...)
 		}
 	}
-	head := strings.TrimSuffix(f.At, "/notFound") + "/heads/" + d.body
-	heads := d.heads
-	if len(heads) == 0 && p.headGuessed(head, errs, d.body) {
-		if heads = d.own; len(heads) == 0 {
-			fs[0].Judgements = append(fs[0].Judgements, "the captures show the controller's own head, which they differ in "+
-				"or give none of, and the family states another: state it by hand")
-		}
-	}
-	if p.putAll(fs...) && len(heads) > 0 {
-		v, blank, _ := stating(heads, nil, false, 0)
-		p.put(Fragment{Class: g.Class, Count: g.Count, File: f.File, Value: valued(v), At: head,
-			Judgements: slices.Concat(blank, d.notes)})
-	}
+	return fs, notes
 }
 
 // headStated says whether the family's entry for the image img states the head of the form body, of those at errs of a
@@ -187,8 +196,7 @@ func (p *proposer) unauthorized(g Gap) {
 	f := p.familyAt(g, g.Pointer)
 	fa := p.answerOver(unauthorised(f.At), (*answerShape).key, fromCaptures(nil))
 	if fa.deflt == nil {
-		f.Judgements = fa.notes
-		p.put(f)
+		p.judge(f, fa.notes...)
 		return
 	}
 	// A stated value the captures' is proposed over keeps what it states of a header they show no form of, as no capture
@@ -217,8 +225,7 @@ func (p *proposer) headerOrder(g Gap) {
 	stated := p.profile.Sessions.Unauthorized.V
 	fa := p.answerOver(unauthorised(place), (*answerShape).order, fromCaptures(stated.Headers))
 	if fa.deflt == nil {
-		f.Judgements = fa.notes
-		p.put(f)
+		p.judge(f, fa.notes...)
 		return
 	}
 	var fs []Fragment
@@ -254,7 +261,7 @@ func (p *proposer) headerOrder(g Gap) {
 // imageAt are the fragments of the parts of the profile of the image img, each by its place in a profile: at their places
 // in the family's entry for the image, or one new entry of them all where it has none. The notes go with the last.
 func (p *proposer) imageAt(g Gap, img importer.Image, parts []Member, notes []string) []Fragment {
-	f := Fragment{Class: g.Class, Count: g.Count, File: p.family}
+	f := g.fragment(p.family, "")
 	if i := p.imageIndex(img, true); i >= 0 {
 		var fs []Fragment
 		for _, part := range parts {
@@ -265,14 +272,11 @@ func (p *proposer) imageAt(g Gap, img importer.Image, parts []Member, notes []st
 		return fs
 	}
 	f.At, f.Judgements = "/images", notes
-	var entry Map
-	for _, part := range []Member{{"line", img.Line}, {"channel", img.Channel}, {"version", img.Version}} {
-		if t := part.Val.(string); t != "" {
-			if !versionTok.MatchString(t) {
-				f.Judgements = append(f.Judgements, "the image's name is no token: write its entry by hand")
-				return []Fragment{f}
-			}
-			entry = append(entry, part)
+	entry := imageParts(img)
+	for _, part := range entry {
+		if !versionTok.MatchString(part.Val.(string)) {
+			f.Judgements = append(f.Judgements, "the image's name is no token: write its entry by hand")
+			return []Fragment{f}
 		}
 	}
 	prof := Map{}

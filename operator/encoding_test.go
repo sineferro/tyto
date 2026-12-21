@@ -60,11 +60,14 @@ func responses() (reqs []struct{ method, path, body string }, b operator.Backend
 		},
 		Clock: &steered{now: at, scale: 1.5},
 		Faults: faultRows{rows: []fault.Listed{
-			{ID: 1, Added: at, Fault: https.Fault{Kind: https.Status, Probability: 1, Code: 503, Body: https.GivenBody,
-				Given: []byte{}}},
-			{ID: 2, Added: at, Applied: 2, Holding: 1, Fault: https.Fault{Kind: https.Truncate, Probability: 0.5}},
-			{ID: 3, Added: at, Fault: https.Fault{Kind: https.Hang, Probability: 1, After: time.Second, Bytes: -1}},
-			{ID: 4, Added: at, Fault: https.Fault{Kind: https.Latency, Probability: 1, Delay: time.Minute, For: time.Hour}},
+			{ID: 1, Added: at, Fault: https.Fault{Kind: https.Status, Rule: fault.Rule{Probability: 1}, Code: 503,
+				Body: https.GivenBody, Given: []byte{}}},
+			{ID: 2, Added: at, Applied: 2, Holding: 1, Fault: https.Fault{Kind: https.Truncate,
+				Rule: fault.Rule{Probability: 0.5}}},
+			{ID: 3, Added: at, Fault: https.Fault{Kind: https.Hang, Rule: fault.Rule{Probability: 1, After: time.Second},
+				Bytes: -1}},
+			{ID: 4, Added: at, Fault: https.Fault{Kind: https.Latency, Rule: fault.Rule{Probability: 1, For: time.Hour},
+				Delay: time.Minute}},
 		}},
 	}
 	reqs = []struct{ method, path, body string }{

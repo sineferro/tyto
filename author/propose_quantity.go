@@ -13,7 +13,6 @@ import (
 
 	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/internal/yamlread"
 )
 
 // resources are the capture's answers as the generator reads them.
@@ -24,28 +23,23 @@ func (p *proposer) resources() []generate.Resource {
 	return p.rs
 }
 
+// measure is a measure of the capture a row is proposed for: its gap and the set that binds it, and the hardware file of the
+// set's tree, which holds the signals.
+type measure struct {
+	g       Gap
+	q       *generate.Quantity
+	set, hw string
+}
+
 func (p *proposer) quantity(g Gap) {
-	// A capture no set names has no tree to bind its measures in, so they are judged once, all of them; but where the run
-	// lists it, the set it goes in binds them.
+	// Where the run lists a capture that no set names, the set it goes in binds its measures.
 	if len(p.o.sets.names) == 0 && p.listedAs == nil {
-		if p.measures > 0 {
-			p.put(Fragment{Class: g.Class, Count: p.measures, Judgements: []string{"no set names the capture, so no tree " +
-				"binds its measures: list it in a set, as its untagged proposal says, then propose again"}})
-			p.measures = 0
-		}
+		p.noSetNames(g)
 		return
 	}
-	if p.qs == nil {
-		table := generate.Aliases(p.resources(), p.o.table.Rules[p.o.store.Family()].Aliases)
-		p.qs = map[string]*generate.Quantity{}
-		for i := range table.Quantities {
-			p.qs[table.Quantities[i].ID()] = &table.Quantities[i]
-		}
-	}
-	q := p.qs[g.Pointer]
+	q := p.quantityOf(g.Pointer)
 	if q == nil {
-		p.put(Fragment{Class: g.Class, Count: g.Count, File: g.File, Judgements: []string{
-			"the place holds characters a proposal does not print: bind it by hand"}})
+		p.judge(g.fragment(g.File, ""), "the place holds characters a proposal does not print: bind it by hand")
 		return
 	}
 	if len(p.o.sets.names) == 0 {
@@ -54,114 +48,151 @@ func (p *proposer) quantity(g Gap) {
 			return
 		}
 	}
-	// The gap names the set that binds the measure, of the tree it is a gap of, as measureSet gives it.
-	set := g.File
-	tree := strings.Join(strings.SplitN(set, "/", 3)[:2], "/") + "/"
-	if !strings.HasSuffix(set, ".yaml") {
-		p.put(Fragment{Class: g.Class, Count: g.Count, File: set, Judgements: []string{
-			"the relay's level is no id a set can be named by: bind it in the set of its level by hand"}})
-		return
-	}
-	hw := tree + "hardware.yaml"
-	frag := func(file, at string) Fragment { return Fragment{Class: g.Class, Count: g.Count, File: file, At: at} }
-	if p.now(set) == nil || p.now(hw) == nil {
-		f := frag(set, "/stated")
-		f.Judgements = []string{"the tree has no set of the controller, or no hardware file, to bind it in"}
-		p.put(f)
-		return
-	}
-	proposed := func() bool {
-		if p.run().rows[set+"\x00"+q.ID()] {
-			p.withheld(set, Fragment{Class: g.Class, Count: g.Count}, "another capture of the run proposes its row: "+
-				"apply that, and the gap closes")
-			return true
-		}
-		return false
-	}
-	if proposed() {
+	m, ok := p.measureOf(g, q)
+	if !ok || p.rowProposed(m) {
 		return
 	}
 	shares := "the set of another level of the controller binds the place to the signal, which this row shares"
-	shared, why := p.shared(set, hw, q.ID())
-	if own, beside, held, at := p.besideOf(set, hw, q.ID()); at != "" {
-		shared, why, shares = held, beside, "a set of another bundle that selects "+set+" binds the place to the "+
+	shared, why := p.shared(m.set, m.hw, q.ID())
+	if own, beside, held, at := p.besideOf(m.set, m.hw, q.ID()); at != "" {
+		shared, why, shares = held, beside, "a set of another bundle that selects "+m.set+" binds the place to the "+
 			"signal, which this row shares in the set that lists the capture"
-		set = own
-		if proposed() {
+		m.set = own
+		if p.rowProposed(m) {
 			return
 		}
 	}
-	rows := counterRows(p.now(hw))
-	counter := q.Kind == generate.Counter
-	if why != "" {
-		p.withheld(set, Fragment{Class: g.Class, Count: g.Count}, why)
-		return
-	} else if shared != "" {
-		if why := p.rowFits(set, q.ID()); why != "" {
-			p.withheld(set, Fragment{Class: g.Class, Count: g.Count}, why)
-			return
+	switch {
+	case why != "":
+		p.withheld(m.set, g.fragment("", ""), why)
+	case shared != "":
+		p.sharedRow(m, shared, shares)
+	default:
+		p.ownSignal(m)
+	}
+}
+
+// noSetNames judges the measures of a capture no set names, which has no tree to bind them in: once, all of them.
+func (p *proposer) noSetNames(g Gap) {
+	if p.measures > 0 {
+		g.Count = p.measures
+		p.judge(g.fragment("", ""), "no set names the capture, so no tree binds its measures: list it in a set, as its "+
+			"untagged proposal says, then propose again")
+		p.measures = 0
+	}
+}
+
+// quantityOf is the capture's measure at id, nil for none, as the generator tables them, read once.
+func (p *proposer) quantityOf(id string) *generate.Quantity {
+	if p.qs == nil {
+		table := generate.Aliases(p.resources(), p.o.rules().Aliases)
+		p.qs = map[string]*generate.Quantity{}
+		for i := range table.Quantities {
+			p.qs[table.Quantities[i].ID()] = &table.Quantities[i]
 		}
-		row := frag(set, "/stated")
-		row.Value = List{Map{{"at", q.ID()}, {"source", "q:" + shared}, {"form", "as-captured"}}}
-		row.Judgements = []string{shares}
-		if p.putAll(row) {
-			p.run().rows[set+"\x00"+q.ID()] = true
-		}
+	}
+	return p.qs[id]
+}
+
+// measureOf is the measure q with the set that binds it, which the gap names as measureSet gives it, of the tree it is a gap
+// of. Where that is no set a row can go in, it judges the measure and says false.
+func (p *proposer) measureOf(g Gap, q *generate.Quantity) (measure, bool) {
+	set := g.File
+	if !strings.HasSuffix(set, ".yaml") {
+		p.judge(g.fragment(set, ""), "the relay's level is no id a set can be named by: bind it in the set of its level by hand")
+		return measure{}, false
+	}
+	hw := treeOfFile(set) + "/hardware.yaml"
+	if p.now(set) == nil || p.now(hw) == nil {
+		p.judge(g.fragment(set, "/stated"), "the tree has no set of the controller, or no hardware file, to bind it in")
+		return measure{}, false
+	}
+	return measure{g, q, set, hw}, true
+}
+
+// rowProposed says whether another capture of the run proposes the row of the measure in its set, which is then counted as
+// withheld.
+func (p *proposer) rowProposed(m measure) bool {
+	if p.run().rows[m.set+"\x00"+m.q.ID()] {
+		p.withheld(m.set, m.g.fragment("", ""), "another capture of the run proposes its row: apply that, and the gap closes")
+		return true
+	}
+	return false
+}
+
+// sharedRow proposes the row that binds the measure of m to the signal another set binds the place to.
+func (p *proposer) sharedRow(m measure, signal, shares string) {
+	if why := p.rowFits(m.set, m.q.ID()); why != "" {
+		p.withheld(m.set, m.g.fragment("", ""), why)
 		return
 	}
-	taken := func(id string) bool {
-		if p.run().signals[hw+" "+id] || nodeAt(p.now(hw), "/signals/"+escaped(id)) != nil {
+	row := m.g.fragment(m.set, "/stated")
+	row.Value = List{Map{{"at", m.q.ID()}, {"source", "q:" + signal}, {"form", "as-captured"}}}
+	row.Judgements = []string{shares}
+	if p.putAll(row) {
+		p.run().rows[m.set+"\x00"+m.q.ID()] = true
+	}
+}
+
+// ownSignal proposes a signal of its own for the measure of m, with the row that binds it, and the chassis the signals hang
+// on where the hardware file has none.
+func (p *proposer) ownSignal(m measure) {
+	rows := counterRows(p.now(m.hw))
+	counter := m.q.Kind == generate.Counter
+	id, free := signalName(m.q.ID(), func(id string) bool {
+		if p.signalHeld(m.hw, id) {
 			return true
 		}
 		_, held := heldBy(rows, id)
 		return !counter && held
-	}
-	id, free := signalName(q.ID(), taken)
+	})
 	if !free {
-		first, _ := signalName(q.ID(), func(string) bool { return false })
-		f := frag(hw, "/signals/"+escaped(first))
-		f.Judgements = []string{"a row of the counter table takes every name the gauge could have: narrow its pattern, " +
-			"or name the signal by hand"}
-		p.put(f)
+		first, _ := signalName(m.q.ID(), func(string) bool { return false })
+		p.judge(m.g.fragment(m.hw, "/signals/"+escaped(first)), "a row of the counter table takes every name the gauge "+
+			"could have: narrow its pattern, or name the signal by hand")
 		return
 	}
-	sig := frag(hw, "/signals/"+escaped(id))
-	switch {
-	case counter:
+	sig := m.g.fragment(m.hw, "/signals/"+escaped(id))
+	if counter {
 		sig.Value = Map{{"from", "counter(0)"}}
 		sig.Judgements = []string{"one capture shows no rate: give the counter the rate it counts at"}
 		if _, held := heldBy(rows, id); !held {
 			sig.Judgements = append(sig.Judgements,
 				"no row of the counter table holds it, so it never resets: add it to the row of what resets it")
 		}
-	default:
-		value, why := readingOf(p.resources(), *q)
+	} else {
+		value, why := readingOf(p.resources(), *m.q)
 		if value == "" {
-			sig.Judgements = []string{why}
-			p.put(sig)
+			p.judge(sig, why)
 			return
 		}
 		sig.Value = Map{{"from", value}}
 	}
-	if why := p.rowFits(set, q.ID()); why != "" {
-		p.withheld(set, sig, why)
+	if why := p.rowFits(m.set, m.q.ID()); why != "" {
+		p.withheld(m.set, sig, why)
 		return
 	}
-	row := frag(set, "/stated")
-	row.Value = List{Map{{"at", q.ID()}, {"source", "q:" + id}, {"form", "as-captured"}}}
+	row := m.g.fragment(m.set, "/stated")
+	row.Value = List{Map{{"at", m.q.ID()}, {"source", "q:" + id}, {"form", "as-captured"}}}
 	both := []Fragment{sig, row}
-	chassis := !p.run().chassis[hw] && nodeAt(p.now(hw), "/components/chassis") == nil
+	chassis := !p.run().chassis[m.hw] && nodeAt(p.now(m.hw), "/components/chassis") == nil
 	if chassis {
-		both = append([]Fragment{{Class: g.Class, Count: g.Count, File: hw, At: "/components/chassis",
-			Value: Map{{"kind", "chassis"}}}}, both...)
+		hang := m.g.fragment(m.hw, "/components/chassis")
+		hang.Value = Map{{"kind", "chassis"}}
+		both = append([]Fragment{hang}, both...)
 	}
 	// A signal goes with its row, or the tree names a signal it does not hold.
 	if !p.putAll(both...) {
 		return
 	}
-	p.run().signals[hw+" "+id] = true
-	p.run().chassis[hw] = p.run().chassis[hw] || chassis
-	p.run().rows[set+"\x00"+q.ID()] = true
+	p.run().signals[m.hw+" "+id] = true
+	p.run().chassis[m.hw] = p.run().chassis[m.hw] || chassis
+	p.run().rows[m.set+"\x00"+m.q.ID()] = true
+}
+
+// signalHeld says whether the hardware file hw holds the signal id, or the run proposes it.
+func (p *proposer) signalHeld(hw, id string) bool {
+	return p.run().signals[hw+" "+id] || nodeAt(p.now(hw), "/signals/"+escaped(id)) != nil
 }
 
 // listedIn is the set that binds the measure at place, of the set the run lists the capture in, as gaps would name it
@@ -229,12 +260,8 @@ func (p *proposer) besideOf(set, hw, place string) (own, why, held, at string) {
 				return set, "a set of another bundle that selects the set binds the place, and the bundle selects the " +
 					"set that lists the capture too: bind it by hand", "", file
 			}
-			for _, r := range p.rowsOf(file).rows {
-				s, ok := strings.CutPrefix(r.Source, "q:")
-				if r.At == place && ok && generate.Literal(r) &&
-					(p.run().signals[hw+" "+s] || nodeAt(p.now(hw), "/signals/"+escaped(s)) != nil) {
-					return own, "", s, file
-				}
+			if s, ok := p.literalRow(file, hw, place); ok {
+				return own, "", s, file
 			}
 			return own, "a row of a pattern, or of no signal, binds the place in a set of another bundle that selects " +
 				"the set: bind it in this set by hand, to what that row binds it to", "", file
@@ -256,6 +283,18 @@ func (p *proposer) holder(tree string) string {
 	return ""
 }
 
+// literalRow is the signal that a row of the set file binds place to by that place alone, where the hardware file hw holds
+// the signal or the run proposes it.
+func (p *proposer) literalRow(file, hw, place string) (string, bool) {
+	for _, r := range p.rowsOf(file).rows {
+		s, ok := strings.CutPrefix(r.Source, "q:")
+		if r.At == place && ok && generate.Literal(r) && p.signalHeld(hw, s) {
+			return s, true
+		}
+	}
+	return "", false
+}
+
 // shared is the signal a set of another level of set's controller binds place to by a row of that place alone, which
 // a row of set shares, where the tree holds it; or why none is proposed, where a row of a pattern binds it there.
 func (p *proposer) shared(set, hw, place string) (string, string) {
@@ -266,12 +305,8 @@ func (p *proposer) shared(set, hw, place string) (string, string) {
 		if file == set || !strings.HasSuffix(name, ".yaml") {
 			continue
 		}
-		for _, r := range p.rowsOf(file).rows {
-			s, ok := strings.CutPrefix(r.Source, "q:")
-			if r.At == place && ok && generate.Literal(r) &&
-				(p.run().signals[hw+" "+s] || nodeAt(p.now(hw), "/signals/"+escaped(s)) != nil) {
-				return s, ""
-			}
+		if s, ok := p.literalRow(file, hw, place); ok {
+			return s, ""
 		}
 		if p.boundIn(file, true)[place] {
 			return "", "a row of a pattern binds the place in the set of another level of the controller: bind it in " +
@@ -281,17 +316,6 @@ func (p *proposer) shared(set, hw, place string) (string, string) {
 	return "", ""
 }
 
-// resources are the capture's answers, as the generator reads them.
-func (o *opened) resources() []generate.Resource {
-	var rs []generate.Resource
-	for _, r := range o.store.Resources() {
-		if r.Defect == "" {
-			rs = append(rs, generate.Resource{Path: r.Path, Body: r.Body, Controller: ownerOf(r)})
-		}
-	}
-	return rs
-}
-
 // counterRows are the counter table's rows of a hardware file, each by name with its patterns.
 func counterRows(hw *yaml.Node) map[string][]string {
 	out := map[string][]string{}
@@ -299,10 +323,10 @@ func counterRows(hw *yaml.Node) map[string][]string {
 	if n == nil || n.Kind != yaml.MappingNode {
 		return out
 	}
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		if s := nodeAt(n.Content[i+1], "/signals"); s != nil {
+	for k, v := range pairs(n) {
+		if s := nodeAt(v, "/signals"); s != nil {
 			for _, x := range s.Content {
-				out[n.Content[i].Value] = append(out[n.Content[i].Value], x.Value)
+				out[k.Value] = append(out[k.Value], x.Value)
 			}
 		}
 	}
@@ -333,23 +357,21 @@ func (p *proposer) states(g Gap) {
 			missing, names = append(missing, st), append(names, st)
 		}
 	}
-	p.put(Fragment{Class: g.Class, Count: g.Count, File: g.File, At: g.Pointer, Value: missing})
-	file := strings.Join(strings.SplitN(g.File, "/", 3)[:2], "/") + "/states.yaml"
-	what := Map{{"what", "named by the capture's tag: say what it is"}}
-	why := []string{"say what each state is"}
+	listed := g.fragment(g.File, g.Pointer)
+	listed.Value = missing
+	p.put(listed)
+	file := treeOfFile(g.File) + "/states.yaml"
 	if p.doc(file) == nil {
-		entries := Map{}
-		for _, st := range names {
-			entries = append(entries, Member{st, what})
-		}
-		p.put(Fragment{Class: g.Class, Count: g.Count, File: file, Create: true, Judgements: why,
-			Value: Map{{"apiVersion", yamlread.APIVersion}, {"kind", "States"}, {"entries", entries}}})
+		register := g.fragment(file, "")
+		register.Create, register.Value = true, document("States", Member{"entries", stateEntries(names)})
+		p.judge(register, "say what each state is")
 		return
 	}
 	for _, st := range names {
 		if nodeAt(p.doc(file), "/entries/"+escaped(st)) == nil {
-			p.put(Fragment{Class: g.Class, Count: g.Count, File: file, At: "/entries/" + escaped(st), Value: what,
-				Judgements: why})
+			state := g.fragment(file, "/entries/"+escaped(st))
+			state.Value = stateWhat()
+			p.judge(state, "say what each state is")
 		}
 	}
 }
@@ -368,6 +390,8 @@ func (p *proposer) level(g Gap) {
 	id := path.Base(g.Pointer)
 	// The key rule cuts a relay's version to a token, which is an id a set can be named by.
 	if level := relayLevels(p.o.store, p.resources())[id]; level != "" {
-		p.put(Fragment{Class: g.Class, Count: g.Count, File: g.File, At: g.Pointer, Value: level})
+		f := g.fragment(g.File, g.Pointer)
+		f.Value = level
+		p.put(f)
 	}
 }

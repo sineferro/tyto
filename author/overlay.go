@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -35,87 +34,6 @@ func (p *proposer) apply(f Fragment) {
 	}
 	rd.applied[f.File] = applied(doc, f)
 	rd.forget(f)
-}
-
-// applied is doc with f applied; doc is changed in place where it is there.
-func applied(doc *yaml.Node, f Fragment) *yaml.Node {
-	if f.Create || doc == nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		if f.Create {
-			return nodeOf(f.Value)
-		}
-		doc = &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
-	}
-	cur := doc.Content[0]
-	segs := strings.Split(f.At, "/")[1:]
-	for i, seg := range segs {
-		key := unescaped(seg)
-		if n, err := strconv.Atoi(key); err == nil && cur.Kind == yaml.SequenceNode {
-			// A gap's pointer names an entry of a list the file holds already.
-			if n < 0 || n >= len(cur.Content) {
-				break
-			}
-			if i < len(segs)-1 {
-				cur = cur.Content[n]
-				continue
-			}
-			cur.Content[n] = nodeOf(Map{{"v", f.Value}}).Content[0].Content[1]
-			break
-		}
-		at := -1
-		for j := 0; j+1 < len(cur.Content); j += 2 {
-			if cur.Content[j].Value == key {
-				at = j + 1
-			}
-		}
-		if i < len(segs)-1 {
-			if at < 0 || cur.Content[at].Kind != yaml.MappingNode && cur.Content[at].Kind != yaml.SequenceNode {
-				next := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-				cur.Content, at = setKey(cur.Content, at, key, next)
-			}
-			cur = cur.Content[at]
-			continue
-		}
-		v := nodeOf(Map{{key, f.Value}}).Content[0].Content[1]
-		if _, list := f.Value.(List); list && !f.Replace && at >= 0 && cur.Content[at].Kind == yaml.SequenceNode {
-			cur.Content[at].Content = append(cur.Content[at].Content, v.Content...)
-			break
-		}
-		cur.Content, _ = setKey(cur.Content, at, key, v)
-	}
-	return doc
-}
-
-// setKey puts v as the value at index at of a mapping's content, or adds key with v where at is none, and gives the
-// content and v's index.
-func setKey(content []*yaml.Node, at int, key string, v *yaml.Node) ([]*yaml.Node, int) {
-	if at >= 0 {
-		content[at] = v
-		return content, at
-	}
-	return append(content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, v), len(content) + 1
-}
-
-// nodeOf is the document of v as tyto writes it.
-func nodeOf(v any) *yaml.Node {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(Emit(v), &doc); err != nil || len(doc.Content) == 0 {
-		return &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
-	}
-	return &doc
-}
-
-// clone is a copy of n that shares nothing with it.
-func clone(n *yaml.Node) *yaml.Node {
-	if n == nil {
-		return nil
-	}
-	c := *n
-	c.Content = make([]*yaml.Node, len(n.Content))
-	for i, x := range n.Content {
-		c.Content[i] = clone(x)
-	}
-	c.Alias = clone(n.Alias)
-	return &c
 }
 
 // treeFS is the tree as the run holds it, with extra applied too: what a load of the tree reads once all is applied.

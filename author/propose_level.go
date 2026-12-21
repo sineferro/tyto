@@ -16,23 +16,14 @@ import (
 // levelSet proposes the capture into the one tree whose captures each show its model, where the tree's BMC has no set at
 // the level the capture's image gives, as a further level set: the set, keyed by the image and listing the capture, the
 // level in the topology, and a bundle at it, each relay at the level the capture shows. It is never proposed into a tree
-// whose captures, or machines, show another model. ok is false where no tree shows the capture's model.
-func (p *proposer) levelSet(judge func(string) Fragment) (f Fragment, ok bool) {
+// whose captures, or machines, show another model. It says false where no tree shows the capture's model.
+func (p *proposer) levelSet(judge func(string) Fragment) (Fragment, bool) {
 	own := modelsOf(p.o.store)
 	img, imaged := p.o.store.Image()
-	if own == ([2]string{}) || !imaged || p.o.table.Rules[p.o.store.Family()].Key.Image.Pattern == "" {
+	if own == ([2]string{}) || !imaged || p.o.rules().Key.Image.Pattern == "" {
 		return Fragment{}, false
 	}
-	var trees []string
-	for _, c := range p.o.sets.lists {
-		topology := p.doc("platforms/" + c.tree + "/topology.yaml")
-		if c.controller != string(answerer.BMC) || slices.Contains(trees, c.tree) ||
-			text(nodeAt(topology, "/controllers/bmc/family")) != p.o.store.Family() || !p.showsModel(c.tree, own) {
-			continue
-		}
-		trees = append(trees, c.tree)
-	}
-	slices.Sort(trees)
+	trees := p.modelTrees(own)
 	switch {
 	case len(trees) == 0:
 		return Fragment{}, false
@@ -51,39 +42,73 @@ func (p *proposer) levelSet(judge func(string) Fragment) (f Fragment, ok bool) {
 	if p.now(file) != nil {
 		return judge("the tree holds a set at the capture's level keyed by another image: list the capture by hand"), true
 	}
+	sh, e, why := p.levelEntry(tree, level)
+	if why != "" {
+		return judge(why), true
+	}
+	f := Fragment{File: file, Create: true, Value: sh.set(setOf{"bmc", level}, p.o.name)}
+	with := p.levelWith(root, level, sh)
+	if why := p.startsOn(tree, "bmc/"+level, e, append([]Fragment{f}, with...)...); why != "" {
+		return judge(why), true
+	}
+	p.placedWith, p.entryOf = with, &e
+	return f, true
+}
+
+// modelTrees are the trees whose captures each show the model own, in name order, of those that give the capture's family
+// to the BMC.
+func (p *proposer) modelTrees(own [2]string) []string {
+	var trees []string
+	for _, c := range p.o.sets.lists {
+		topology := p.doc("platforms/" + c.tree + "/topology.yaml")
+		if c.controller != string(answerer.BMC) || slices.Contains(trees, c.tree) ||
+			text(nodeAt(topology, "/controllers/bmc/family")) != p.o.store.Family() || !p.showsModel(c.tree, own) {
+			continue
+		}
+		trees = append(trees, c.tree)
+	}
+	slices.Sort(trees)
+	return trees
+}
+
+// levelEntry is the shape of the capture and its entry in a set of tree at level, where the tree would take the entry; else
+// why not.
+func (p *proposer) levelEntry(tree, level string) (*shape, platform.Capture, string) {
+	root := "platforms/" + tree + "/"
 	pl, err := p.treeOf(tree)
 	if err != nil {
-		return judge("the tree of the capture's model does not load: roost check says why"), true
+		return nil, platform.Capture{}, "the tree of the capture's model does not load: roost check says why"
 	}
 	sh, err := shapeOf(p.o, Request{Platform: tree})
 	if err != nil {
-		return judge("the capture does not read as a set's entry: list it once its other gaps are closed"), true
+		return nil, platform.Capture{}, "the capture does not read as a set's entry: list it once its other gaps are closed"
 	}
 	sh.signals, sh.off = nil, admission.HostOff(pl, p.o.store)
-	for _, u := range p.o.rep.Undeclared {
-		if !roost.DefectPathOK(u.At) {
-			return judge("a body the capture breaks is at a path no set can declare as it stands: declare it by hand"), true
-		}
-		sh.defects = append(sh.defects, platform.Defect{Path: u.At, Breaks: u.Breaks})
+	if !sh.declaring(p.o.rep.Undeclared) {
+		return nil, platform.Capture{}, undeclarable
 	}
-	slices.SortFunc(sh.defects, func(a, b platform.Defect) int { return strings.Compare(a.Path, b.Path) })
 	for _, r := range sh.relays {
 		if _, held := pl.Topology.Controllers[r.id]; !held || p.now(root+"controllers/"+r.id+"/"+r.level+".yaml") == nil {
-			return judge("the capture shows the relay " + r.id + " at a level the tree holds no set of: list it by hand"), true
+			return nil, platform.Capture{}, "the capture shows the relay " + r.id + " at a level the tree holds no set of: " +
+				"list it by hand"
 		}
 	}
 	e := sh.entry(p.o.name)
 	if err := pl.CheckCaptures("bmc", "bmc/"+level, []platform.Capture{e}); err != nil {
-		return judge("the tree refuses the entry: " + err.Error()), true
+		return nil, platform.Capture{}, "the tree refuses the entry: " + err.Error()
 	}
+	return sh, e, ""
+}
+
+// levelWith are the fragments that go with a level set: the level in the topology, and a bundle at it.
+func (p *proposer) levelWith(root, level string, sh *shape) []Fragment {
 	name := ""
 	for i := 1; name == ""; i++ {
 		if b := fmt.Sprintf("b%d", i); p.now(root+"bundles/"+b+".yaml") == nil {
 			name = b
 		}
 	}
-	f = Fragment{File: file, Create: true, Value: sh.set(setOf{"bmc", level}, p.o.name)}
-	with := []Fragment{
+	return []Fragment{
 		{File: root + "topology.yaml", At: "/controllers/bmc/levels", Value: List{level}},
 		// A firmware's version is the capture's own text, which a proposal does not print.
 		{File: root + "bundles/" + name + ".yaml", Create: true, Value: slices.DeleteFunc(sh.bundle(), func(m Member) bool {
@@ -91,11 +116,6 @@ func (p *proposer) levelSet(judge func(string) Fragment) (f Fragment, ok bool) {
 		}), Judgements: []string{"state the bundle's components by hand: the version each firmware's slot holds at this " +
 			"level, for a node to follow its firmware to the bundle"}},
 	}
-	if why := p.startsOn(tree, "bmc/"+level, e, append([]Fragment{f}, with...)...); why != "" {
-		return judge(why), true
-	}
-	p.placedWith, p.entryOf = with, &e
-	return f, true
 }
 
 // showsModel says whether every capture and machine the sets of tree list shows the system and chassis model own, and

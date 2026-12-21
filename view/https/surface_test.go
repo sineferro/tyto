@@ -19,6 +19,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/life"
 	"github.com/sineferro/tyto/view/life/lifetest"
 )
@@ -120,7 +121,7 @@ type alive struct {
 	clk  *clock.Driven
 	s    *observed
 	c    *lent
-	fs   *Faults
+	fs   *fault.Table
 	stop func() error
 }
 
@@ -134,7 +135,7 @@ func living(t *testing.T, conns int, triggers ...lifetest.Trigger) *alive {
 func livingOn(t *testing.T, conns int, made func(*clock.Driven) *life.Surface) *alive {
 	t.Helper()
 	clk := clock.NewDriven(epoch)
-	fs, err := NewFaults(clk, []byte("surface"))
+	fs, err := fault.New(clk, []byte("surface"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -746,7 +747,8 @@ func TestSurfaceFaults(t *testing.T) {
 			a := living(t, defaults.conns)
 			c, held := a.open(t)
 			readAnswer(t, held)
-			if _, err := a.fs.Add(Fault{Kind: Status, Code: 503, Probability: 1, Count: 1, Body: ErrorBody}); err != nil {
+			if _, err := a.fs.Add(Fault{Kind: Status, Code: 503, Rule: fault.Rule{Probability: 1, Count: 1},
+				Body: ErrorBody}); err != nil {
 				t.Fatal(err)
 			}
 			a.set(t, life.Stuck, 0)
@@ -768,7 +770,8 @@ func TestSurfaceFaults(t *testing.T) {
 			a := living(t, defaults.conns)
 			_, held := a.open(t)
 			readAnswer(t, held)
-			if _, err := a.fs.Add(Fault{Kind: Status, Code: 503, Probability: 1, Count: 1, Body: ErrorBody}); err != nil {
+			if _, err := a.fs.Add(Fault{Kind: Status, Code: 503, Rule: fault.Rule{Probability: 1, Count: 1},
+				Body: ErrorBody}); err != nil {
 				t.Fatal(err)
 			}
 			a.set(t, life.Crashed, 0)
@@ -784,7 +787,7 @@ func TestSurfaceFaults(t *testing.T) {
 		})
 		t.Run("a fault applies while the surface is stale", func(t *testing.T) {
 			a := living(t, defaults.conns)
-			if _, err := a.fs.Add(Fault{Kind: Status, Code: 503, Probability: 1, Body: ErrorBody}); err != nil {
+			if _, err := a.fs.Add(Fault{Kind: Status, Code: 503, Rule: fault.Rule{Probability: 1}, Body: ErrorBody}); err != nil {
 				t.Fatal(err)
 			}
 			a.set(t, life.Stale, 0)

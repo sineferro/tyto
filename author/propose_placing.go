@@ -15,6 +15,9 @@ import (
 	"github.com/sineferro/tyto/serve"
 )
 
+// undeclarable is the judgement on a broken body at a path no set can declare.
+const undeclarable = "a body the capture breaks is at a path no set can declare as it stands: declare it by hand"
+
 // untagged proposes the capture into the one set it fits, of a tree whose captures show its model, as scaffold lists a
 // capture, where the tree takes the entry: the conditions the capture shows on that tree, and the declarations of the
 // bodies it breaks. Where its model is not shown or not the tree's, several sets fit, the tree would refuse the entry, or it
@@ -32,32 +35,47 @@ func (p *proposer) untagged(g Gap) {
 // placing is the untagged proposal of the capture, its class and count left to the gap's, made once: an unlinked set's
 // judgement holds to it.
 func (p *proposer) placing() Fragment {
-	if p.placed != nil {
-		return *p.placed
+	if p.placed == nil {
+		f := p.placement()
+		p.placed = &f
 	}
-	f := Fragment{At: "/captures"}
-	p.placed = &f
-	judge := func(why string) Fragment {
-		f.Judgements = []string{why}
-		return f
+	return *p.placed
+}
+
+// judging makes untagged proposals that are a judgement alone, at the set file given, "" where none is chosen.
+func judging(file string) func(string) Fragment {
+	return func(why string) Fragment { return Fragment{File: file, At: "/captures", Judgements: []string{why}} }
+}
+
+// placement is the capture's entry in the set that fits it, or else a set of its own level, or the judgement that says why
+// neither is proposed.
+func (p *proposer) placement() Fragment {
+	c, instead, chosen := p.choosing(judging(""))
+	if !chosen {
+		return instead
 	}
+	return p.entering(c)
+}
+
+// choosing is the one set the capture fits and shows the model of. Where there is none, chosen is false and instead is what to
+// propose: a set of the capture's level, where its tree has none, or a judgement.
+func (p *proposer) choosing(judge func(string) Fragment) (set capSet, instead Fragment, chosen bool) {
 	sets := p.fitting()
 	_, imaged := p.o.store.Image()
-	if len(sets) == 0 && !imaged && p.o.table.Rules[p.o.store.Family()].Key.Image.Pattern != "" {
-		return judge("the family's key does not read the capture's image, which a set is keyed by: close its unkeyed gap, then " +
-			"propose again")
+	if len(sets) == 0 && !imaged && p.o.rules().Key.Image.Pattern != "" {
+		return capSet{}, judge("the family's key does not read the capture's image, which a set is keyed by: close its " +
+			"unkeyed gap, then propose again"), false
 	}
 	if len(sets) == 0 {
 		if l, ok := p.levelSet(judge); ok {
-			f = l
-			return f
+			return capSet{}, l, false
 		}
-		return judge("no set that lists captures fits the capture's family and image: scaffold a tree from it, or list it in a " +
-			"set by hand")
+		return capSet{}, judge("no set that lists captures fits the capture's family and image: scaffold a tree from it, " +
+			"or list it in a set by hand"), false
 	}
 	own := modelsOf(p.o.store)
 	if own == ([2]string{}) {
-		return judge("the capture shows no system or chassis model to hold to the captures of a tree")
+		return capSet{}, judge("the capture shows no system or chassis model to hold to the captures of a tree"), false
 	}
 	var placed []capSet
 	why := ""
@@ -72,20 +90,25 @@ func (p *proposer) placing() Fragment {
 	switch {
 	case len(placed) == 0:
 		if l, ok := p.levelSet(judge); ok {
-			f = l
-			return f
+			return capSet{}, l, false
 		}
-		return judge(why)
+		return capSet{}, judge(why), false
 	case len(placed) > 1:
 		var files []string
 		for _, c := range placed {
 			files = append(files, c.file)
 		}
-		return judge("the sets " + strings.Join(files, ", ") + " fit the capture and show its model: add it to the tree of " +
-			"its own platform")
+		return capSet{}, judge("the sets " + strings.Join(files, ", ") + " fit the capture and show its model: add it to " +
+			"the tree of its own platform"), false
 	}
-	c := placed[0]
-	f.File = c.file
+	return placed[0], Fragment{}, true
+}
+
+// entering is the capture's entry in the set c, as scaffold lists a capture, or the judgement where the tree would not take
+// it. A set that lists a machine and no capture is replaced by one that lists the capture first.
+func (p *proposer) entering(c capSet) Fragment {
+	f := Fragment{File: c.file, At: "/captures"}
+	judge := judging(c.file)
 	sh, err := shapeOf(p.o, Request{})
 	if err != nil {
 		return judge("the capture does not read as a set's entry: list it once its other gaps are closed")
@@ -99,13 +122,9 @@ func (p *proposer) placing() Fragment {
 			return judge("the capture shows the relay " + r.id + ", which the tree does not hold")
 		}
 	}
-	for _, u := range p.o.rep.Undeclared {
-		if !roost.DefectPathOK(u.At) {
-			return judge("a body the capture breaks is at a path no set can declare as it stands: declare it by hand")
-		}
-		sh.defects = append(sh.defects, platform.Defect{Path: u.At, Breaks: u.Breaks})
+	if !sh.declaring(p.o.rep.Undeclared) {
+		return judge(undeclarable)
 	}
-	slices.SortFunc(sh.defects, func(a, b platform.Defect) int { return strings.Compare(a.Path, b.Path) })
 	// The host is off where the tree reads it off, at every place it binds the host's power to, as a start holds the entry.
 	sh.off = admission.HostOff(pl, p.o.store)
 	e := sh.entry(p.o.name)
@@ -139,7 +158,6 @@ func (p *proposer) placing() Fragment {
 	}
 	f.Value = entries
 	if why := p.startsOn(c.tree, id, e, f); why != "" {
-		f.Value, f.Replace = nil, false
 		return judge(why)
 	}
 	p.entryOf = &e
@@ -190,7 +208,7 @@ func (p *proposer) treeOf(tree string) (*platform.Platform, error) {
 func (p *proposer) fitting() []capSet {
 	s := p.o.store
 	img, imaged := s.Image()
-	keyed := p.o.table.Rules[s.Family()].Key.Image.Pattern != ""
+	keyed := p.o.rules().Key.Image.Pattern != ""
 	var out []capSet
 	for _, c := range p.o.sets.lists {
 		topology := p.doc("platforms/" + c.tree + "/topology.yaml")
@@ -198,8 +216,7 @@ func (p *proposer) fitting() []capSet {
 			continue
 		}
 		k := c.set.Key
-		if keyed && (k == nil || !imaged || k.Image != (platform.Image{Line: img.Line, Channel: img.Channel,
-			Version: img.Version})) || !keyed && k != nil {
+		if keyed && (k == nil || !imaged || k.Image != platform.Image(img)) || !keyed && k != nil {
 			continue
 		}
 		out = append(out, c)

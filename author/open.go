@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
@@ -78,6 +79,30 @@ type opened struct {
 }
 
 func (o *opened) close() { o.roost.Close() }
+
+// rules are the rules the capture's family states for reading its captures.
+func (o *opened) rules() profile.CaptureRules { return o.table.Rules[o.store.Family()] }
+
+// selected is the profile the capture's family gives the image the capture shows.
+func (o *opened) selected() profile.Profile {
+	img, _ := o.store.Image()
+	p, _ := o.table.Select(profile.Key{Family: o.store.Family(), Line: img.Line, Channel: img.Channel, Version: img.Version})
+	return p
+}
+
+// resources are the capture's answers as the generator reads them.
+func (o *opened) resources() []generate.Resource { return readable(o.store.Resources()) }
+
+// readable are the answers given, but for those whose body strict JSON refuses, as the generator reads them.
+func readable(answers []importer.Resource) []generate.Resource {
+	var rs []generate.Resource
+	for _, r := range answers {
+		if r.Defect == "" {
+			rs = append(rs, generate.Resource{Path: r.Path, Body: r.Body, Controller: ownerOf(r)})
+		}
+	}
+	return rs
+}
 
 // open reads the capture of req as a roost holds it, after its report verifies. A capture is read only once it has no
 // marker and a report that holds it to the rule files it was swept with, so what is read is what the sanitizer left.

@@ -3,8 +3,6 @@
 package author
 
 import (
-	"bytes"
-	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -158,48 +156,4 @@ func formed(v any) any {
 		}
 	}
 	return v
-}
-
-// jsonOf is v, as object reads it, written as compact JSON in the order read.
-func jsonOf(v any) []byte {
-	var b bytes.Buffer
-	var write func(v any)
-	str := func(s string) {
-		enc := json.NewEncoder(&b)
-		enc.SetEscapeHTML(false)
-		_ = enc.Encode(s)
-		b.Truncate(b.Len() - 1)
-	}
-	write = func(v any) {
-		switch v := v.(type) {
-		case Map:
-			b.WriteByte('{')
-			for i, m := range v {
-				if i > 0 {
-					b.WriteByte(',')
-				}
-				str(m.Key)
-				b.WriteByte(':')
-				write(m.Val)
-			}
-			b.WriteByte('}')
-		case List:
-			b.WriteByte('[')
-			for i, e := range v {
-				if i > 0 {
-					b.WriteByte(',')
-				}
-				write(e)
-			}
-			b.WriteByte(']')
-		case string:
-			str(v)
-		case Raw:
-			b.WriteString(string(v))
-		case bool:
-			b.WriteString(strconv.FormatBool(v))
-		}
-	}
-	write(v)
-	return b.Bytes()
 }

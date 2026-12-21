@@ -83,7 +83,7 @@ func (n *Node) ipmiOf(l *life, mo *model, p profile.IPMI, sdr []platform.StoredR
 		if !answering(v.surface.Request(v.restarts).State) {
 			return f, false
 		}
-		f, v.fault, _ = fault.Match(n.faults.Table, func(f ipmi.Fault) bool { return f.Matches(c, inSession) })
+		f, v.fault, _ = fault.Match(n.faults, func(f ipmi.Fault) bool { return f.Matches(c, inSession) })
 		return f, true
 	}
 	cfg.Later = func(d time.Duration, answer func(bool) []byte) {

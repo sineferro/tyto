@@ -111,7 +111,7 @@ func (p *proposer) ballot(keys []string, of []shapes, repeats map[string]bool, w
 	for _, k := range keys {
 		forms[k] = true
 	}
-	imaged := p.o.table.Rules[p.o.store.Family()].Key.Image.Pattern != "" &&
+	imaged := p.o.rules().Key.Image.Pattern != "" &&
 		!slices.ContainsFunc(of, func(s shapes) bool { return !s.imaged })
 	switch {
 	case len(forms) == 1:

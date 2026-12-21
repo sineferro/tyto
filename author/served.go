@@ -56,8 +56,8 @@ func (p *proposer) bundles(tree string) []bundleOf {
 			continue
 		}
 		b := bundleOf{file: file, sets: map[string]string{}}
-		for i := 0; i+1 < len(cs.Content); i += 2 {
-			b.sets[cs.Content[i].Value] = tree + "/controllers/" + cs.Content[i].Value + "/" + cs.Content[i+1].Value + ".yaml"
+		for k, v := range pairs(cs) {
+			b.sets[k.Value] = tree + "/controllers/" + k.Value + "/" + v.Value + ".yaml"
 		}
 		out = append(out, b)
 	}
@@ -187,8 +187,7 @@ func (p *proposer) entriesOf(file string) []platform.Capture {
 // forget drops what the run read of the file f goes in, which f changes, but for the rows and captures f adds to its
 // lists, which are counted in.
 func (rd *reads) forget(f Fragment) {
-	l, list := f.Value.(List)
-	added := list && !f.Create && !f.Replace
+	l, added := f.adds()
 	if rr, ok := rd.rows[f.File]; ok && added && f.At == "/stated" {
 		rr.add(statedOf(nodeOf(Map{{"stated", l}}))...)
 	} else {
@@ -240,15 +239,10 @@ func (p *proposer) served(e platform.Capture) (*served, error) {
 		return nil, nil
 	}
 	s := &served{places: map[string]bool{}, paths: map[string]bool{}, answered: map[string]bool{}}
-	var rs []generate.Resource
+	rs := readable(res.Store().Resources())
 	bodies := map[string][]byte{}
-	for _, r := range res.Store().Resources() {
-		if r.Defect != "" {
-			continue
-		}
-		owner := ownerOf(r)
-		rs = append(rs, generate.Resource{Path: r.Path, Body: r.Body, Controller: owner})
-		s.paths[r.Path], s.answered[owner], bodies[r.Path] = true, true, r.Body
+	for _, r := range rs {
+		s.paths[r.Path], s.answered[r.Controller], bodies[r.Path] = true, true, r.Body
 		rd.held += len(r.Path)
 	}
 	read := map[string]bool{}

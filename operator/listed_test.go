@@ -17,16 +17,16 @@ func TestListedFaults(t *testing.T) {
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	got, err := json.Marshal(listed([]fault.Listed{
 		{ID: 2, Added: at, Applied: 4, Holding: 1, Fault: https.Fault{Kind: https.Status, Method: "GET", Path: "/a",
-			Probability: 0.5,
-			Count:       9, After: time.Second, For: time.Minute, Code: 503, RetryAfter: "5", Body: https.GivenBody,
-			Given: []byte("x")}},
-		{ID: 3, Added: at, Fault: https.Fault{Kind: https.Hang, Probability: 1, Bytes: -1}},
-		{ID: 4, Added: at, Fault: https.Fault{Kind: https.Latency, Probability: 1, Delay: 2 * time.Second}},
+			Rule: fault.Rule{Probability: 0.5, Count: 9, After: time.Second, For: time.Minute}, Code: 503, RetryAfter: "5",
+			Body: https.GivenBody, Given: []byte("x")}},
+		{ID: 3, Added: at, Fault: https.Fault{Kind: https.Hang, Rule: fault.Rule{Probability: 1}, Bytes: -1}},
+		{ID: 4, Added: at, Fault: https.Fault{Kind: https.Latency, Rule: fault.Rule{Probability: 1}, Delay: 2 * time.Second}},
 		{ID: 5, Added: at, Applied: 1, Fault: ipmi.Fault{Kind: ipmi.FaultCode, NetFn: new(uint8), Command: new(uint8(1)),
-			Probability: 1, Count: 2}},
-		{ID: 6, Added: at, Fault: ipmi.Fault{Kind: ipmi.FaultTruncate, NetFn: new(uint8(6)), Probability: 1}},
-		{ID: 7, Added: at, Fault: ipmi.Fault{Kind: ipmi.FaultLatency, Probability: 1, Delay: time.Second, For: time.Minute}},
-		{ID: 8, Added: at, Fault: ipmi.Fault{Kind: ipmi.FaultDrop, Probability: 1}},
+			Rule: fault.Rule{Probability: 1, Count: 2}}},
+		{ID: 6, Added: at, Fault: ipmi.Fault{Kind: ipmi.FaultTruncate, NetFn: new(uint8(6)), Rule: fault.Rule{Probability: 1}}},
+		{ID: 7, Added: at, Fault: ipmi.Fault{Kind: ipmi.FaultLatency, Rule: fault.Rule{Probability: 1, For: time.Minute},
+			Delay: time.Second}},
+		{ID: 8, Added: at, Fault: ipmi.Fault{Kind: ipmi.FaultDrop, Rule: fault.Rule{Probability: 1}}},
 	}))
 	const want = `[{"id":2,"kind":"status","method":"GET","path":"/a","probability":0.5,"count":9,` +
 		`"window":{"after":"1s","for":"1m0s"},"status":503,"retryAfter":"5","body":"given","given":"x",` +

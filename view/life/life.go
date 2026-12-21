@@ -170,9 +170,9 @@ func (s *Surface) status() Status {
 	return st
 }
 
-// Wait waits d on the surface's clock, as a slow surface delays what it answers, and reports false where ctx ended first.
-func (s *Surface) Wait(ctx context.Context, d time.Duration) bool {
-	t := s.clk.NewTimer(d)
+// Wait waits d on clk and reports false where ctx ended first.
+func Wait(ctx context.Context, clk clock.Clock, d time.Duration) bool {
+	t := clk.NewTimer(d)
 	defer t.Stop()
 	select {
 	case <-t.C():
@@ -181,6 +181,9 @@ func (s *Surface) Wait(ctx context.Context, d time.Duration) bool {
 		return false
 	}
 }
+
+// Wait waits d on the surface's clock, as a slow surface delays what it answers, and reports false where ctx ended first.
+func (s *Surface) Wait(ctx context.Context, d time.Duration) bool { return Wait(ctx, s.clk, d) }
 
 // Changed is closed when the state is next set, caused, ended by the clock or reset, whatever it was set from. A waiter
 // takes it before it reads Status, or a change between the two is missed.

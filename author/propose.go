@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -42,6 +41,21 @@ type Fragment struct {
 	place string
 }
 
+// fragment is a fragment of the gap g at the place at of file.
+func (g Gap) fragment(file, at string) Fragment {
+	return Fragment{Class: g.Class, Count: g.Count, File: file, At: at}
+}
+
+// adds gives the entries f adds to the list at its place, and says whether it adds any: a value that is a list is added
+// unless it is the whole of a new file or replaces what is there.
+func (f Fragment) adds() (List, bool) {
+	l, list := f.Value.(List)
+	return l, list && !f.Create && !f.Replace
+}
+
+// key is f's file and place as the run keeps what it proposes: where f proposes the from of a value alone, the value's place.
+func (f Fragment) key() string { return f.File + "\x00" + cmp.Or(f.place, f.At) }
+
 // Proposals are what would close the gaps of one capture, in the order of the files they go in. More counts the gaps
 // past the bound on a listing, which are not proposed.
 type Proposals struct {
@@ -73,7 +87,7 @@ func Propose(req Request) ([]Proposals, error) {
 		// reads it as.
 		if _, ok := rs.others[o.name]; !ok || r.Waivers == "" {
 			rs.others[o.name] = other{read: true, waived: r.Waivers != "", family: o.store.Family(),
-				model: modelsOf(o.store), texts: relayTexts(o.store, o.table.Rules[o.store.Family()]), shapes: shapesOf(o.store)}
+				model: modelsOf(o.store), texts: relayTexts(o.store, o.rules()), shapes: shapesOf(o.store)}
 		}
 		return proposalsOf(o, rs)
 	}, func(name, why string) Proposals {
@@ -152,11 +166,8 @@ type proposer struct {
 }
 
 func proposalsOf(o *opened, rs *reads) (Proposals, error) {
-	img, _ := o.store.Image()
 	p := &proposer{o: o, y: platform.Reader(), docs: map[string]*yaml.Node{}, family: "families/" + o.store.Family() + ".yaml",
-		reads: rs}
-	p.profile, _ = o.table.Select(profile.Key{Family: o.store.Family(), Line: img.Line, Channel: img.Channel,
-		Version: img.Version})
+		reads: rs, profile: o.selected()}
 	// A baseline is tyto's own: what a capture read as one shows goes in a family of the roost's, named for the capture,
 	// which is an id no capture value shapes.
 	if o.table.Origins[o.store.Family()] == profile.Embedded {
@@ -228,7 +239,7 @@ func (p *proposer) propose(g Gap) {
 		default:
 			why += "the capture is not proposed as its primary, as " + f.Judgements[0]
 		}
-		p.put(Fragment{Class: g.Class, Count: g.Count, File: g.File, At: g.Pointer, Judgements: []string{why}})
+		p.judge(g.fragment(g.File, g.Pointer), why)
 	case PageSize:
 		p.pageSize(g)
 	case Defect:
@@ -249,10 +260,9 @@ func (p *proposer) defect(g Gap) {
 		}
 	}
 	i, found := p.undeclared[g.Pointer]
-	f := Fragment{Class: g.Class, Count: g.Count, File: g.File}
+	f := g.fragment(g.File, "")
 	if !found || !roost.DefectPathOK(p.o.rep.Undeclared[i].At) {
-		f.Judgements = []string{"the path is none a set can declare as it stands: declare it by hand"}
-		p.put(f)
+		p.judge(f, "the path is none a set can declare as it stands: declare it by hand")
 		return
 	}
 	u := p.o.rep.Undeclared[i]
@@ -263,9 +273,8 @@ func (p *proposer) defect(g Gap) {
 			return
 		}
 	}
-	f.Judgements = []string{"no set names the capture: the entry that lists it declares the body, as roost scaffold and " +
-		"the proposal of an untagged capture write it"}
-	p.put(f)
+	p.judge(f, "no set names the capture: the entry that lists it declares the body, as roost scaffold and "+
+		"the proposal of an untagged capture write it")
 }
 
 // doc is the file of the roost as read, nil where it is not there.
@@ -293,6 +302,12 @@ func (p *proposer) doc(file string) *yaml.Node {
 
 // put adds f, as putAll adds it alone.
 func (p *proposer) put(f Fragment) { p.putAll(f) }
+
+// judge adds f with the judgement why in place of any it has.
+func (p *proposer) judge(f Fragment, why ...string) {
+	f.Judgements = why
+	p.put(f)
+}
 
 // putAll adds fs together: a value is dropped where its file states what it goes at already, not as a list it adds to,
 // or another capture of the run proposes it, and then none of theirs is proposed, as they go together; where they would
@@ -370,7 +385,7 @@ func (p *proposer) entered(f Fragment) bool {
 	if !list || f.File != p.family || f.At != "/images" {
 		return false
 	}
-	if _, same := p.run().at[f.File+"\x00"+f.At+"\x00"+string(Emit(l))]; same {
+	if _, same := p.run().at[f.key()+"\x00"+string(Emit(l))]; same {
 		return false
 	}
 	part := func(name string) string { t, _ := memberOf(l[0].(Map), name).(string); return t }
@@ -416,11 +431,14 @@ func sameValue(n *yaml.Node, v any) bool {
 	return reflect.DeepEqual(stated, m["v"])
 }
 
+// proposedElsewhere is the judgement on a value another capture of the run proposes.
+const proposedElsewhere = "another capture of the run proposes it: apply that, and the gap closes"
+
 // once keeps f from proposing what another capture of the run proposes: entries of a list it proposes already are
 // dropped, and a value at a place it proposes is judged, as the same or as another.
 func (p *proposer) once(f *Fragment) {
-	key := f.File + "\x00" + cmp.Or(f.place, f.At)
-	if l, list := f.Value.(List); list && !f.Create && !f.Replace {
+	key := f.key()
+	if l, adds := f.adds(); adds {
 		var kept List
 		for _, e := range l {
 			if _, seen := p.run().at[key+"\x00"+string(Emit(List{e}))]; !seen {
@@ -431,15 +449,13 @@ func (p *proposer) once(f *Fragment) {
 			f.Value = kept
 			return
 		}
-		f.Value, f.Judgements = nil, append(f.Judgements, "another capture of the run proposes it: apply that, and the gap "+
-			"closes")
+		f.Value, f.Judgements = nil, append(f.Judgements, proposedElsewhere)
 		return
 	}
 	switch was, seen := p.run().at[key]; {
 	case !seen:
 	case was == f.At+"\x00"+string(Emit(Map{{"v", f.Value}})):
-		f.Value, f.Judgements = nil, append(f.Judgements, "another capture of the run proposes it: apply that, and the gap "+
-			"closes")
+		f.Value, f.Judgements = nil, append(f.Judgements, proposedElsewhere)
 	default:
 		f.Value, f.Judgements = nil, append(f.Judgements, "another capture of the run proposes another value here: settle "+
 			"which by hand, then propose again")
@@ -448,8 +464,8 @@ func (p *proposer) once(f *Fragment) {
 
 // record counts f among what the run proposes, as once reads it.
 func (p *proposer) record(f Fragment) {
-	key := f.File + "\x00" + cmp.Or(f.place, f.At)
-	if l, list := f.Value.(List); list && !f.Create && !f.Replace {
+	key := f.key()
+	if l, adds := f.adds(); adds {
 		for _, e := range l {
 			p.run().at[key+"\x00"+string(Emit(List{e}))] = ""
 		}
@@ -491,55 +507,3 @@ func (p Proposals) Text() string {
 	}
 	return b.String()
 }
-
-// nodeAt is the node at a JSON Pointer under n, a document or not, nil where there is none.
-func nodeAt(n *yaml.Node, pointer string) *yaml.Node {
-	if n != nil && n.Kind == yaml.DocumentNode {
-		if len(n.Content) == 0 {
-			return nil
-		}
-		n = n.Content[0]
-	}
-	if pointer == "" || n == nil {
-		return n
-	}
-	for _, seg := range strings.Split(pointer, "/")[1:] {
-		seg = strings.NewReplacer("~1", "/", "~0", "~").Replace(seg)
-		switch n.Kind {
-		case yaml.MappingNode:
-			var next *yaml.Node
-			for i := 0; i+1 < len(n.Content); i += 2 {
-				if n.Content[i].Value == seg {
-					next = n.Content[i+1]
-				}
-			}
-			n = next
-		case yaml.SequenceNode:
-			i, err := strconv.Atoi(seg)
-			if err != nil || i < 0 || i >= len(n.Content) {
-				return nil
-			}
-			n = n.Content[i]
-		default:
-			return nil
-		}
-		if n == nil {
-			return nil
-		}
-	}
-	return n
-}
-
-// text is a scalar node's value, "" for none.
-func text(n *yaml.Node) string {
-	if n == nil || n.Kind != yaml.ScalarNode {
-		return ""
-	}
-	return n.Value
-}
-
-// escaped is s as one segment of a JSON Pointer.
-func escaped(s string) string { return strings.NewReplacer("~", "~0", "/", "~1").Replace(s) }
-
-// unescaped is a segment of a JSON Pointer as the key it names.
-func unescaped(seg string) string { return strings.NewReplacer("~1", "/", "~0", "~").Replace(seg) }

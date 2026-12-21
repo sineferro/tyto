@@ -588,10 +588,10 @@ func TestOperatorBodies(t *testing.T) {
 }
 
 // table is a fault table with its own clock, behind the operator API.
-func table(t *testing.T) (*https.Faults, *clock.Driven) {
+func table(t *testing.T) (*fault.Table, *clock.Driven) {
 	t.Helper()
 	clk := clock.NewDriven(noon)
-	fs, err := https.NewFaults(clk, []byte("api"))
+	fs, err := fault.New(clk, []byte("api"))
 	if err != nil {
 		t.Fatal(err)
 	}

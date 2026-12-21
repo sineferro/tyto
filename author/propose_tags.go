@@ -60,15 +60,13 @@ func (p *proposer) etag(g Gap) {
 		if len(all) > 0 {
 			why = "no capture shows one form of the tags: write it by hand"
 		}
-		f.Judgements = slices.Concat([]string{why}, notes, p.unread())
-		p.put(f)
+		p.judge(f, slices.Concat([]string{why}, notes, p.unread())...)
 		return
 	}
 	b := p.ballot(keys, of, nil, "the tags", owner != string(answerer.BMC))
 	notes = slices.Concat(notes, p.unread(), b.notes)
 	if b.why != "" {
-		f.Judgements = append([]string{b.why}, notes...)
-		p.put(f)
+		p.judge(f, append([]string{b.why}, notes...)...)
 		return
 	}
 	deflt, judged, needs := by[b.deflt].form(forms[b.deflt])

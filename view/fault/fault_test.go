@@ -16,7 +16,7 @@ type near struct {
 	mark *string
 }
 
-func (f near) Rule() fault.Rule { return f.rule }
+func (f near) When() fault.Rule { return f.rule }
 func (f near) Valid() bool      { return f.rule.Valid() && f.mark != nil }
 func (f near) Clone() fault.Fault {
 	f.mark = new(*f.mark)
