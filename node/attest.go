@@ -36,8 +36,8 @@ type attests struct{ n *Node }
 func (a attests) Arm(part, symptom string) error {
 	a.n.opmu.Lock()
 	defer a.n.opmu.Unlock()
-	if !a.known(part, symptom) {
-		return operator.ErrBody
+	if err := a.known(part, symptom); err != nil {
+		return err
 	}
 	serial, _ := a.n.model.m.View().Value(machine.Serial(part))
 	a.n.att.armed.Arm(part, symptom, serial.Text)
@@ -48,8 +48,8 @@ func (a attests) Arm(part, symptom string) error {
 func (a attests) Clear(part, symptom string) error {
 	a.n.opmu.Lock()
 	defer a.n.opmu.Unlock()
-	if !a.known(part, symptom) {
-		return operator.ErrBody
+	if err := a.known(part, symptom); err != nil {
+		return err
 	}
 	a.n.att.armed.Clear(part, symptom)
 	return nil
@@ -63,10 +63,15 @@ func (a attests) Root() []byte {
 	return a.n.att.ca.Root()
 }
 
-func (a attests) known(part, symptom string) bool {
-	return slices.Contains(platform.Symptoms, symptom) && a.n.attests(func(p platform.AttestedPart) bool {
-		return p.Part == part
-	})
+// known refuses a symptom of no word, and a part that no set of the node's model attests.
+func (a attests) known(part, symptom string) error {
+	switch {
+	case !slices.Contains(platform.Symptoms, symptom):
+		return operator.ErrBody
+	case !a.n.attests(func(p platform.AttestedPart) bool { return p.Part == part }):
+		return operator.Invalid("no-attested-part")
+	}
+	return nil
 }
 
 // attests says whether a set of the node's model attests a part that is so.

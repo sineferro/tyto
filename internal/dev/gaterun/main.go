@@ -2,7 +2,7 @@
 
 // Command gaterun runs the scenarios of a roost on its machines.
 //
-//	gaterun -roost DIR [-roost-revision LABEL] [-json] [SCENARIO...]
+//	gaterun -roost DIR [-roost-revision LABEL] [-json] [-vm QEMU] [-timeout DURATION] [SCENARIO...]
 //
 // With no names it runs every scenario of the roost; with names, exactly those, and a name the roost lacks is absent. A
 // scenario runs on each machine of the roost that has what it needs, each in a node served as tyto serves one.
@@ -18,8 +18,18 @@
 // a scenario that applied to none, and last "scenarios: served NAME DIGEST" for each capture served. The make targets
 // give the revision; gaterun runs no version control.
 //
+// With -vm, the program of QEMU, each node runs the host of its computer as a virtual machine, booted from tyto's own test
+// guest, which gaterun builds first, with its console on the first serial port: a tool or module the build lacks ends the
+// run, naming it. The nodes' clocks are real, and the pairs run one at a time. A scenario that writes the console or scales
+// the clock is not applicable there, and nor is a machine with no host, one with no drive, or one whose host's console is on
+// another port. An advance of the clock waits on the real clock: an operator's step for its whole length, a wait's poll
+// until the machine comes to rest, for no longer. The program must be an executable file.
+//
+// With -timeout, a run, the guest's build with it, that lasts longer ends there, as a run that could not go on.
+//
 // Exit codes: 0 every scenario ran, whatever its results with -json, and with every line pass or n/a without it; 1 an
-// internal error; 2 usage, a roost that does not open, and without -json any fail, pending or absent result.
+// internal error, a guest that cannot be built, or a run that outlasted -timeout; 2 usage, a roost that does not open, and
+// without -json any fail, pending or absent result.
 package main
 
 import (
@@ -34,7 +44,9 @@ import (
 	"syscall"
 
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/tyto/testing/guest"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/roostrun"
 )
@@ -57,13 +69,32 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dir := fs.String("roost", "", "the roost's directory")
 	asJSON := fs.Bool("json", false, "write one JSON line for each scenario and machine")
+	qemu := fs.String("vm", "", "the program of QEMU, to run the scenarios on a node whose host is a virtual machine")
 	revision := fs.String("roost-revision", "", "an opaque label of the roost's revision, shown beside its digest")
+	limit := fs.Duration("timeout", 0, "how long the run may last; no bound where zero")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if *limit < 0 {
+		fmt.Fprintln(stderr, "gaterun: -timeout is a duration of no less than zero")
+		return 2
+	}
+	if *limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, *limit)
+		defer cancel()
 	}
 	if *dir == "" {
 		fmt.Fprintln(stderr, "gaterun: -roost names the roost to run")
 		return 2
+	}
+	var vmHost *roostrun.VMHost
+	if flagGiven(fs, "vm") {
+		if info, err := os.Stat(*qemu); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+			fmt.Fprintln(stderr, "gaterun: -vm names the program of QEMU, an executable file")
+			return 2
+		}
+		vmHost = &roostrun.VMHost{QEMU: *qemu}
 	}
 	if !roost.ValidRevision(*revision) {
 		fmt.Fprintln(stderr, "gaterun: -roost-revision is at most 128 bytes of printable ASCII, with no space")
@@ -89,11 +120,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "gaterun: the test roost's generated machine could not be made: %v\n", err)
 		return 1
 	}
+	if vmHost != nil {
+		img, err := guest.Build(ctx, platform.FirstPort, stderr)
+		if err != nil {
+			fmt.Fprintf(stderr, "gaterun: the guest could not be built: %v\n", err)
+			return 1
+		}
+		vmHost.Image = img
+	}
 	out := &report{w: stdout, json: *asJSON}
 	if !out.json {
 		out.write("scenarios: " + roost.Provenance(digest, *revision) + "\n")
 	}
-	err = roostrun.Run(ctx, roostrun.Options{Roost: served, Scenarios: only}, out.add)
+	err = roostrun.Run(ctx, roostrun.Options{Roost: served, Scenarios: only, VM: vmHost}, out.add)
 	out.finish()
 	if err == nil && len(roostrun.Served(out.captures)) > roostrun.MaxCaptures {
 		err = errTooMany
@@ -111,6 +150,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case errors.Is(err, roostrun.ErrRoost):
 		fmt.Fprintln(stderr, "gaterun:", err)
 		return 2
+	case errors.Is(err, context.DeadlineExceeded):
+		fmt.Fprintln(stderr, "gaterun: the run outlasted -timeout")
+		return 1
 	case err != nil:
 		fmt.Fprintln(stderr, "gaterun: the run could not go on")
 		return 1
@@ -121,6 +163,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	return 0
+}
+
+// flagGiven says whether the flag of name was set on the command line, to an empty value or not.
+func flagGiven(fs *flag.FlagSet, name string) bool {
+	given := false
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == name })
+	return given
 }
 
 // report writes the results as they come, and keeps what a text run needs to say of each scenario.

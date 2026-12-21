@@ -139,8 +139,8 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	if s.rep != nil {
 		s.rep.pause(until)
 	}
-	if factory && s.ntpOn(nil, s.m.View()) { // before the boot's own entries are dated
-		s.synchronise()
+	if factory { // before the boot's own entries are dated
+		s.ntpClock(nil, s.m.View())
 	}
 	s.book.rebooted(until)
 	if factory {

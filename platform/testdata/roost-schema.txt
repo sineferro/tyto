@@ -55,6 +55,7 @@ type platform.Capabilities
   load *platform.Ladder
   machine-acts *platform.MachineActs
   mirrored-boot-order *platform.MirroredBootOrder
+  network-links *platform.NetworkLinks
   password-keeps-sessions *platform.PasswordKeepsSessions
   post-code *platform.PostCode
   reset *platform.Reset
@@ -197,6 +198,7 @@ type platform.Hardware
 
 type platform.Host
   complete string
+  consolePort string
   noBoot string
   post []platform.PostStep
   powerTime *time.Duration
@@ -433,6 +435,9 @@ type platform.MirroredBootOrder
   resource string
   showModePointer string
   showPointer string
+
+type platform.NetworkLinks
+  collection string
 
 type platform.PasswordKeepsSessions
 
@@ -756,6 +761,7 @@ words ControllerSet ipmi.boot.store: joined split
 words ControllerSet ipmi.control.* values: ac-cycle button dc-cycle host-reset nmi off on restart shutdown
 words Defect breaks: duplicate-name invalid-text
 words Divergence from: capture emulated manual provisional
+words Hardware hosts.*.consolePort: ttyS0 ttyS1
 words StatedRow form: as-captured int-string shortest
 words StatedRow source shapes: <owner>.<name> c:<part> q:<signal>
 words StatedRow transform: floor

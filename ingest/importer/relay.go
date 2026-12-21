@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 )
 

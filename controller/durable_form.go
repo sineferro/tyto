@@ -40,10 +40,11 @@ import (
 // "noSOL" only where they were set over IPMI, "ipmiSensors" only where a sensor is past a threshold, and "ipmiBoot" and
 // each of its members only where the controller holds a boot store beside the machine's, "of" the surface "ipmi" or
 // "redfish", or has boot flags that IPMI set, "until" where it counts down to their end, and "clearCMOS" where they ask
-// for that. "clockAhead", in nanoseconds, is written only where the controller's clock was set, as is "dated", and "shown" of
-// a report's entry only where that clock had its date otherwise than the node's. Of a log "added", "erased" and "overflow"
-// are written only where it is the system event log of IPMI and they say something, and "record", in hex, only for an entry
-// that a client of IPMI gave. So the state of a controller that holds none of them reads as it always has.
+// for that. "clockAhead", in nanoseconds, is written only where the controller's clock was set or NTP keeps it from an
+// RTC that is off the node's, as is "dated", and "shown" of a report's entry only where that clock had its date
+// otherwise than the node's. Of a log "added", "erased" and "overflow" are written only where it is the system event
+// log of IPMI and they say something, and "record", in hex, only for an entry that a client of IPMI gave. So the state
+// of a controller that holds none of them reads as it always has.
 type durableForm struct {
 	Store       []keptForm    `json:"store"`
 	Reports     []heldForm    `json:"reports"`

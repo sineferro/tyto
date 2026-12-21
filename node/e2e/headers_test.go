@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/format/capdir"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/testing/fixtures"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"

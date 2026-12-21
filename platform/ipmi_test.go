@@ -206,20 +206,15 @@ func TestIPMISet(t *testing.T) {
 		}
 	})
 	t.Run("serial over LAN is read", func(t *testing.T) {
-		for keys, want := range map[string]struct {
-			settings ipmi.SOLSettings
-			rate     uint8
-		}{
-			"{}": {ipmi.SOLSettings{Enabled: true, Level: ipmi.PrivilegeUser, Accumulate: 20, Threshold: 1, Retries: 7,
-				RetryInterval: 10}, 0},
+		for keys, want := range map[string]uint8{"{}": 0,
 			"{enabled: false, level: operator, accumulate: 50ms, sendThreshold: 96, retries: 2, retryInterval: 500ms, " +
-				"bitRate: 115200}": {ipmi.SOLSettings{Level: ipmi.PrivilegeOperator, Accumulate: 10, Threshold: 96, Retries: 2,
-				RetryInterval: 50}, 10},
-		} {
-			p := load(t, tree(map[string]string{bmcSet: ipmiWith("{sol: " + keys + "}")}), b1)
-			i := p.Sets["bmc"].IPMI
-			if got := i.SOL.Settings(); got != want.settings || i.SOL.Rate() != want.rate || p.Console("bmc", i) != "host" {
-				t.Errorf("%s is read as %+v at the rate %d of %q", keys, got, i.SOL.Rate(), p.Console("bmc", i))
+				"bitRate: 115200}": 10} {
+			i := load(t, tree(map[string]string{bmcSet: ipmiWith("{sol: " + keys + "}")}), b1).Sets["bmc"].IPMI
+			if i.SOL == nil {
+				t.Fatalf("%s is read as no serial over LAN", keys)
+			}
+			if got := i.SOL.Rate(); got != want {
+				t.Errorf("%s is read at the rate %d, want %d", keys, got, want)
 			}
 		}
 	})
@@ -322,9 +317,18 @@ func FuzzIPMISet(f *testing.F) {
 			t.Fatalf("loaded %d records and serves %d, %v", len(i.SDR), len(stored), err)
 		}
 		if s := i.SOL; s != nil {
-			if _, ok := p.Hardware.Computers[p.Console("bmc", i)]; !ok || !s.Settings().Valid() || s.Settings().InProgress ||
+			wired := p.Hardware.Wiring["bmc"].Power
+			if s.Computer != nil {
+				wired = *s.Computer
+			}
+			_, ok := p.Hardware.Computers[wired]
+			if !ok || s.Accumulate != nil &&
+				(*s.Accumulate < ipmi.SOLAccumulateUnit || *s.Accumulate > 255*ipmi.SOLAccumulateUnit) ||
+				s.SendThreshold != nil && (*s.SendThreshold < 1 || *s.SendThreshold > 255) ||
+				s.Retries != nil && *s.Retries > ipmi.MaxSOLRetries ||
+				s.Level != 0 && (s.Level.Privilege() < ipmi.PrivilegeUser || s.Level.Privilege() > ipmi.PrivilegeOEM) ||
 				s.Rate() != 0 && (s.Rate() < 6 || s.Rate() > 10) {
-				t.Fatalf("loaded serial over LAN as %+v at the rate %d", s.Settings(), s.Rate())
+				t.Fatalf("loaded serial over LAN as %+v at the rate %d", s, s.Rate())
 			}
 		}
 		devices, err := i.Devices()

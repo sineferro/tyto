@@ -566,7 +566,8 @@ func TestScenarioWait(t *testing.T) {
 		if got := n.advanced(); !slices.Equal(got, []time.Duration{10 * time.Second, 10 * time.Second, 10 * time.Second}) {
 			t.Fatalf("advanced %v", got)
 		}
-		if want := []string{`{"by":"10s"}`, `{"by":"10s"}`, `{"by":"10s"}`}; !slices.Equal(n.clockOps, want) {
+		advance := scenario.WaitAdvance + ` {"by":"10s"}`
+		if want := []string{advance, advance, advance}; !slices.Equal(n.clockOps, want) {
 			t.Fatalf("the clock was advanced with %q, want %q", n.clockOps, want)
 		}
 		if got := len(b.reads()); got != 4 {
@@ -665,18 +666,18 @@ func TestScenarioOperator(t *testing.T) {
 			step := func(expect string) string { return act("{act: machine-button, body: {computer: c}" + expect + "}") }
 			scPassed(t, scGo(t, scn(t, "", step("")), tg))
 			scPassed(t, scGo(t, scn(t, "", step(", expect: {status: 204}")), tg))
-			scFailed(t, scGo(t, scn(t, "", step(", expect: {status: 409}")), tg), 0, -1, -1, "outcome")
+			scFailed(t, scGo(t, scn(t, "", step(", expect: {status: 409}")), tg), 0, -1, -1, "outcome 204")
 			n.refuse = 200
 			scPassed(t, scGo(t, scn(t, "", step("")), tg))
-			scFailed(t, scGo(t, scn(t, "", step(", expect: {status: 204}")), tg), 0, -1, -1, "outcome")
-			n.refuse = 400
-			scFailed(t, scGo(t, scn(t, "", step("")), tg), 0, -1, -1, "outcome")
+			scFailed(t, scGo(t, scn(t, "", step(", expect: {status: 204}")), tg), 0, -1, -1, "outcome 200")
+			n.refuse, n.because = 400, "no-computer"
+			scFailed(t, scGo(t, scn(t, "", step("")), tg), 0, -1, -1, "outcome 400 no-computer")
 			scPassed(t, scGo(t, scn(t, "", step(", expect: {status: 400}")), tg))
-			scFailed(t, scGo(t, scn(t, "", step(", expect: {status: 409}")), tg), 0, -1, -1, "outcome")
-			n.refuse = 404
-			scFailed(t, scGo(t, scn(t, "", step("")), tg), 0, -1, -1, "outcome")
+			scFailed(t, scGo(t, scn(t, "", step(", expect: {status: 409}")), tg), 0, -1, -1, "outcome 400 no-computer")
+			n.refuse, n.because = 404, ""
+			scFailed(t, scGo(t, scn(t, "", step("")), tg), 0, -1, -1, "outcome 404")
 			n.refuse = 301
-			scFailed(t, scGo(t, scn(t, "", step("")), tg), 0, -1, -1, "outcome")
+			scFailed(t, scGo(t, scn(t, "", step("")), tg), 0, -1, -1, "outcome 301")
 		})
 	})
 	t.Run("a call that itself fails, and a run with no node", func(t *testing.T) {
@@ -700,18 +701,23 @@ func TestScenarioOperator(t *testing.T) {
 		big := act("{act: machine-button, body: {l: [" + strings.Repeat("\"{a}\", ", 70) + "]}}")
 		scFailed(t, scRun(t, long, big, tg), 0, -1, -1, "bound exceeded")
 	})
-	t.Run("the clock's advance is an act like the others, and is the wait's own", func(t *testing.T) {
+	t.Run("the clock's advance is an act like the others, and not the wait's own", func(t *testing.T) {
 		tg, n := setup(t)
 		scPassed(t, scGo(t, scn(t, "", act("{act: clock-advance, body: {by: 31s}}")), tg))
-		if got := n.advanced(); !slices.Equal(got, []time.Duration{31 * time.Second}) || len(n.ops) != 0 {
-			t.Fatalf("advanced %v, ops %v", got, n.ops)
+		if want := []string{scenario.ClockAdvance + ` {"by":"31s"}`}; !slices.Equal(n.clockOps, want) || len(n.ops) != 0 {
+			t.Fatalf("advanced by %q, ops %v; want %q", n.clockOps, n.ops, want)
 		}
 		n.refuse = http.StatusBadRequest
-		scFailed(t, scGo(t, scn(t, "", act("{act: clock-advance, body: {by: 31s}}")), tg), 0, -1, -1, "outcome")
+		scFailed(t, scGo(t, scn(t, "", act("{act: clock-advance, body: {by: 31s}}")), tg), 0, -1, -1, "outcome 400")
 		scPassed(t, scGo(t, scn(t, "", act("{act: clock-advance, body: {by: 31s}, expect: {status: 400}}")), tg))
 		n.opErr = fmt.Errorf("down")
 		again := scn(t, "", act("{act: clock-advance, body: {by: 31s}, expect: {status: 400}}"))
 		scFailed(t, scGo(t, again, tg), 0, -1, -1, "act")
+		n.opErr, n.refuse, n.clockOps = nil, 0, nil
+		scFailed(t, scGo(t, scn(t, "", act("{act: wait-advance, body: {by: 31s}}")), tg), 0, -1, -1, "act")
+		if len(n.clockOps) != 0 {
+			t.Errorf("a step that names the wait's own advance advanced the clock by %q", n.clockOps)
+		}
 	})
 }
 

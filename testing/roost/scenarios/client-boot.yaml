@@ -2,6 +2,8 @@ apiVersion: tyto/v1
 kind: Scenario
 needs: [reset, boot-override]
 roles: [system]
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}}}
 steps:
   - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}", setBootOverride, Once, Pxe], expect: {exit: 0}}}
   - {client: {name: redfishtool, auth: basic, args: [Systems, -L, "{system}"],

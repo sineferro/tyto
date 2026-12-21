@@ -1,0 +1,44 @@
+# A pulled cable shows its interface's link down, and only that interface's, until the operator or the schedule puts it back,
+# through a move to another level. An interface whose captured body states no link status is left as captured, and a port the
+# system does not list is refused.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [network-links]
+roles: [system]
+with: {computer: host, port: Eth0, plain: Eth1}
+machines:
+  media: {start: {bundle: b1}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}/EthernetInterfaces/{plain}"},
+      expect: {outcome: ok, excludes: [LinkStatus]}}}
+schedule:
+  - {after: 10m, act: machine-cable, body: {computer: "{computer}", port: "{port}", out: false}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}/EthernetInterfaces", save: [{name: linked, at: /Members/0/@odata.id},
+           {name: plain, at: /Members/1/@odata.id}]}
+        - {method: GET, path: "{$linked}", expect: {at: {/LinkStatus: LinkUp}}}
+        - {method: GET, path: "{$plain}", expect: {excludes: [LinkStatus]}}
+  - operator: {act: machine-cable, body: {computer: nobody, port: "{port}", out: true}, expect: {status: 400}}
+  - operator: {act: machine-cable, body: {computer: "{computer}", port: nowhere, out: true}, expect: {status: 400}}
+  - operator: {act: machine-cable, body: {computer: "{computer}", port: "{port}", out: true}}
+  - operator: {act: level, body: {bundle: b2}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{$linked}", expect: {at: {/LinkStatus: LinkDown}}}
+        - {method: GET, path: "{$plain}", expect: {excludes: [LinkStatus]}}
+  - operator: {act: machine-cable, body: {computer: "{computer}", port: "{port}", out: false}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{$linked}", expect: {at: {/LinkStatus: LinkUp}}}
+  - operator: {act: machine-cable, body: {computer: "{computer}", port: "{port}", out: true}}
+  - operator: {act: clock-advance, body: {by: 11m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{$linked}", expect: {at: {/LinkStatus: LinkUp}}}
+  - wait: {operatorStatus: true, polls: 1, expect: {excludes: [scheduleFailed]}}

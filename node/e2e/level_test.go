@@ -252,7 +252,7 @@ func TestLevelAct(t *testing.T) {
 			r := levelled(t, nil)
 			token := redfishDo(t, r.n, "POST", sessionsAt, loginJSON(replayAccount), "Content-Type", "application/json").
 				Header.Get("X-Auth-Token")
-			adminWant(t, r.n, 400, "POST", "/admin/v1/level", `{"bundle":"b9"}`)
+			adminWant(t, r.n, 400, "POST", "/admin/v1/level", `{"bundle":"b9"}`, "no-bundle")
 			if got := redfishDo(t, r.n, "GET", hostAt, "", "X-Auth-Token", token); got.Status != 200 || r.version(t) !=
 				"IMG-ALPHA-STD-L1.bin" {
 				t.Errorf("after the refused act the session reads %d and the image %s, want both as they were", got.Status,
@@ -270,7 +270,7 @@ func TestLevelAct(t *testing.T) {
 			})
 			token := redfishDo(t, r.n, "POST", sessionsAt, loginJSON(replayAccount), "Content-Type", "application/json").
 				Header.Get("X-Auth-Token")
-			adminWant(t, r.n, 400, "POST", "/admin/v1/level", `{"bundle":"b3"}`)
+			adminWant(t, r.n, 400, "POST", "/admin/v1/level", `{"bundle":"b3"}`, "bundle-refused")
 			if got := redfishDo(t, r.n, "GET", hostAt, "", "X-Auth-Token", token); got.Status != 200 || r.version(t) !=
 				"IMG-ALPHA-STD-L1.bin" {
 				t.Errorf("after the refused act the session reads %d and the image %s, want both as they were", got.Status,
@@ -282,7 +282,7 @@ func TestLevelAct(t *testing.T) {
 			r := levelled(t, unfit(t))
 			token := redfishDo(t, r.n, "POST", sessionsAt, loginJSON(replayAccount), "Content-Type", "application/json").
 				Header.Get("X-Auth-Token")
-			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b2"}`, "bundle-snapshot")
 			if got := redfishDo(t, r.n, "GET", hostAt, "", "X-Auth-Token", token); got.Status != 200 || r.version(t) !=
 				"IMG-ALPHA-STD-L1.bin" {
 				t.Errorf("after the refused act the session reads %d and the image %s, want both as they were", got.Status,
@@ -468,7 +468,7 @@ func TestLevelDarkRestore(t *testing.T) {
 			snap := snapshotOf(t, r.n)
 			stored := `{"store":[],"reports":[],"lockdown":true,"accounts":[],"nextAccount":0}`
 			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", withHeld(t, snap, "far", stored))
-			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
+			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b1"}`, "bundle-snapshot")
 			if got := darkOf(t, r.n); !slices.Equal(got, []string{"far"}) {
 				t.Errorf("after the refused act status shows %v dark, want the far controller", got)
 			}
@@ -480,20 +480,21 @@ func TestLevelDarkRestore(t *testing.T) {
 			}
 			adminWant(t, r.n, 400, "POST", "/admin/v1/restore", withHeld(t, snap, "near",
 				`{"store":[{"path":"/redfish/v1/NoSuchThing","pointer":"/A","value":1}],"reports":[],"lockdown":false,`+
-					`"accounts":[],"nextAccount":0}`))
+					`"accounts":[],"nextAccount":0}`), "not-snapshot")
 			var gone map[string]json.RawMessage
 			testkit.Must(t, json.Unmarshal([]byte(controllersOf(t, snap)), &gone))
 			delete(gone, "far")
 			b, err := json.Marshal(gone)
 			testkit.Must(t, err)
-			adminWant(t, r.n, 400, "POST", "/admin/v1/restore", strings.Replace(snap, controllersOf(t, snap), string(b), 1))
+			adminWant(t, r.n, 400, "POST", "/admin/v1/restore", strings.Replace(snap, controllersOf(t, snap), string(b), 1),
+				"not-snapshot")
 		})
 		t.Run("what a dark controller holds out of step is held aside with it, and a level serving it without desync "+
 			"conflicts", func(t *testing.T) {
 			r := modelServed(t, levelRig(t, "pair"))
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 			snap := snapshotOf(t, r.n)
-			adminWant(t, r.n, 400, "POST", "/admin/v1/restore", withDesync(t, snap, "near"))
+			adminWant(t, r.n, 400, "POST", "/admin/v1/restore", withDesync(t, snap, "near"), "not-snapshot")
 			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", withDesync(t, snap, "far"))
 			var top struct{ Desync map[string]json.RawMessage }
 			testkit.Must(t, json.Unmarshal([]byte(snapshotOf(t, r.n)), &top))
@@ -501,7 +502,7 @@ func TestLevelDarkRestore(t *testing.T) {
 				t.Errorf("the snapshot holds %d controllers' desync, the far one's %s; want the far one's alone, as restored",
 					len(top.Desync), got)
 			}
-			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
+			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b1"}`, "bundle-snapshot")
 		})
 	})
 }
@@ -551,7 +552,7 @@ func TestLevelDesyncHistory(t *testing.T) {
 		t.Run("an entry armed of a rule the new level lacks conflicts", func(t *testing.T) {
 			r := modelServed(t, levelRig(t, "levels", desyncing(levelsL1, offDropped)))
 			armOf(t, r.n, "bmc", "power-off")
-			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b2"}`, "bundle-snapshot")
 			if got := desyncByName(t, r.n)["bmc"].Armed; len(got) != 1 {
 				t.Errorf("after the refused move the BMC holds %+v armed, want its entry", got)
 			}
@@ -643,7 +644,7 @@ func TestLevelDarkDesync(t *testing.T) {
 			if got := desyncByName(t, r.n)["far"]; len(got.Armed) != 1 || got.Armed[0].ID != 7 || got.Dropped != 2 {
 				t.Fatalf("status reports the dark far controller as %+v, want its entry 7 and its count", got)
 			}
-			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
+			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b1"}`, "bundle-snapshot")
 			adminWant(t, r.n, 204, "POST", "/admin/v1/desync/clear", `{"id":7}`)
 			if got := desyncByName(t, r.n)["far"].Armed; len(got) != 0 {
 				t.Errorf("after the clear the far controller holds %+v armed", got)
@@ -721,7 +722,7 @@ func TestLevelSteps(t *testing.T) {
 	t.Run("T-MODEL-411", func(t *testing.T) {
 		t.Run("a bundle the current one is not followed by is a conflict and the node stays", func(t *testing.T) {
 			r := modelServed(t, stepsRigAt(t, "b1"))
-			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b3"}`)
+			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b3"}`, "bundle-not-followed")
 			if got := imageOf(t, r); got != l1 {
 				t.Errorf("after the refused act the image is %s, want %s", got, l1)
 			}
@@ -729,12 +730,9 @@ func TestLevelSteps(t *testing.T) {
 				t.Errorf("after the refused act the fixtures are %+v, want the node at b1", f)
 			}
 		})
-		t.Run("the refusal is a bare status and a later act is judged from the same bundle", func(t *testing.T) {
+		t.Run("the refusal gives its reason alone, and a later act is judged from the same bundle", func(t *testing.T) {
 			r := modelServed(t, stepsRigAt(t, "b1"))
-			code, body := adminSend(t, r.n, "POST", "/admin/v1/level", `{"bundle":"b3"}`)
-			if code != 409 || strings.Contains(string(body), "b3") {
-				t.Errorf("the act answered %d %q, want a bare 409", code, body)
-			}
+			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b3"}`, "bundle-not-followed")
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 			if got := imageOf(t, r); got != l2 {
 				t.Errorf("the image is %s, want %s", got, l2)
@@ -745,12 +743,12 @@ func TestLevelSteps(t *testing.T) {
 				r := modelServed(t, stepsRigAt(t, "b1"))
 				adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 				adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b3"}`)
-				adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
-				adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+				adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b1"}`, "bundle-not-followed")
+				adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b2"}`, "bundle-not-followed")
 			})
 		t.Run("a bundle the tree lacks is still a bad request", func(t *testing.T) {
 			r := modelServed(t, stepsRigAt(t, "b1"))
-			adminWant(t, r.n, 400, "POST", "/admin/v1/level", `{"bundle":"no-such-bundle"}`)
+			adminWant(t, r.n, 400, "POST", "/admin/v1/level", `{"bundle":"no-such-bundle"}`, "no-bundle")
 		})
 	})
 	t.Run("T-MODEL-412", func(t *testing.T) {
@@ -760,7 +758,7 @@ func TestLevelSteps(t *testing.T) {
 				t.Fatalf("the image is %s, want %s", got, l2)
 			}
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b3"}`)
-			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
+			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b1"}`, "bundle-not-followed")
 		})
 	})
 	t.Run("T-MODEL-414", func(t *testing.T) {

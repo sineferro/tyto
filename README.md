@@ -13,7 +13,8 @@ recorded so it can be shared, and serve the result.
 
 Hardware is scarce. Developing tools against real machines competes with everything else that needs them, and the
 wait for a machine becomes the bottleneck. tyto aims to remove that bottleneck: you capture a machine to characterize
-it, and tyto serves what the roost models of it, simulated today, with emulated layers an aim for later.
+it, and tyto serves what the roost models of it: the controller simulated, and the computer's host, where a test needs
+one that boots, run as a virtual machine.
 
 Existing tools either do only part of this or simulate an ideal machine rather than a real one. Flaky management
 controllers, stuck services, or power pulled in the middle of a flash are hard to reproduce on demand. tyto aims to
@@ -34,13 +35,14 @@ why it is built that way. Then pick what you want to do:
    in depth. Read the [security page](docs/security.md) before you capture a real one.
 5. **Test a tool against `tyto serve`**: [test a tool](docs/guides/test-a-tool.md), which uses
    [serve a node](docs/guides/serve.md) and [the operator API](docs/guides/operator.md). For a tool that talks IPMI, read
-   [use IPMI over LAN](docs/guides/ipmi.md).
+   [use IPMI over LAN](docs/guides/ipmi.md). For one that needs a computer that boots, read
+   [run the host in a virtual machine](docs/guides/host-vm.md).
 
 Testing a specific tool: [record a client](docs/guides/record.md) to see what it asks for.
 
 ## Where it is going
 
-[ROADMAP.md](ROADMAP.md): a host behind the controller is next.
+[ROADMAP.md](ROADMAP.md): emulated controller firmware is next.
 
 ## Read
 
@@ -71,7 +73,7 @@ macOS on amd64 and arm64, and for FreeBSD, NetBSD and OpenBSD on amd64.
 
 Licensed under BSD-3-Clause (`LICENSE`). Vendored DMTF mockups under `testing/testdata/dmtf/` keep their own BSD-3-Clause
 license (`testing/testdata/dmtf/LICENSE.md`). So does the DMTF data built into the binary, each file under the
-`LICENSE-DMTF.md` beside it: `controller/files/Base.1.20.4.json` and `controller/files/dmtf-readonly.txt`, and
+`LICENSE-DMTF.md` beside it: `platform/registry/Base.1.20.4.json` and `controller/files/dmtf-readonly.txt`, and
 `internal/rules/files/dmtf-vocabulary.txt`, `internal/rules/files/dmtf-properties.txt` and
 `internal/rules/files/public-documents.txt`.
 

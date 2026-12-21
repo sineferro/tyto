@@ -9,6 +9,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -38,3 +39,15 @@ func ipmiHandlers() map[ipmi.Command]ipmi.Handler { return nil }
 
 // livesClock is what a node's lives are timed and paused on: the wall clock.
 func livesClock() clock.Clock { return clock.Real() }
+
+// openVM opens the virtual machine of a node's host: package vm's.
+func openVM(s vm.Settings, c vm.Config) (vm.Host, error) {
+	v, err := vm.Open(s, c)
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// hostConfig is the configuration of node index's VM: the node's own, which only a test adds to.
+func hostConfig(c vm.Config, _ int) vm.Config { return c }

@@ -22,6 +22,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/view/fault"
 )
 
 const upload = "/up"
@@ -83,16 +84,16 @@ func hashing(got chan<- string) func(*controller.Request) controller.Answer {
 }
 
 // served runs s on a fault-capable listener with lim and gives its address and fault table.
-func served(t *testing.T, s *streamer, lim limits) (addr string, fs *Faults) {
+func served(t *testing.T, s *streamer, lim limits) (addr string, fs *fault.Table) {
 	t.Helper()
 	return servedOn(t, s, listening(t), lim)
 }
 
 // servedOn is served on ln.
-func servedOn(t *testing.T, s *streamer, ln net.Listener, lim limits) (addr string, fs *Faults) {
+func servedOn(t *testing.T, s *streamer, ln net.Listener, lim limits) (addr string, fs *fault.Table) {
 	t.Helper()
 	clk := clock.NewDriven(epoch)
-	fs, err := NewFaults(clk, []byte("seed"))
+	fs, err := fault.New(clk, []byte("seed"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +414,8 @@ func TestStreamedBodies(t *testing.T) {
 		t.Run("a protocol fault on the upload path answers before the body is read", func(t *testing.T) {
 			s := &streamer{limit: limit}
 			addr, fs := served(t, s, defaults)
-			fault := Fault{Kind: Status, Method: "POST", Path: upload, Probability: 1, Code: 503, Body: ErrorBody}
+			fault := Fault{Kind: Status, Method: "POST", Path: upload, Rule: fault.Rule{Probability: 1}, Code: 503,
+				Body: ErrorBody}
 			if _, err := fs.Add(fault); err != nil {
 				t.Fatal(err)
 			}

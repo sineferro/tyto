@@ -1,0 +1,158 @@
+# Run a computer's host in a virtual machine
+
+By default a modelled node's computer boots by the machine's own timers, and nothing answers inside it. `--vm` has the node
+run the computer's host as a virtual machine instead, so that a tool under test powers on, resets and shuts down
+something that boots, and reads a console that something writes. This guide walks through it, from what to install to how to
+test against it. [serve.md](serve.md#run-the-host-in-a-virtual-machine) is the reference for every rule and number, and
+[operator.md](operator.md) lists the acts. The guest is a stand-in for an OS and its firmware, run on QEMU; tyto makes no
+claim that it answers as a particular real server does.
+
+## What you need
+
+- A QEMU build for x86-64 with its firmware beside it, the project's own where you can: `bin/qemu-system-x86_64` and
+  `share/qemu/edk2-x86_64-code.fd` with `share/qemu/edk2-i386-vars.fd`. Without `code` and `vars` in the settings file, the node
+  looks for the firmware at that place beside the program.
+- `/dev/kvm`, where there is one: the program asks for KVM and falls back to software emulation, which boots more slowly.
+- A disk image with an OS on it, if you want the guest to boot more than the firmware. See [disks](#identity-and-disks).
+- For a guest on a tap, root, once, to make the tap ([network](#network)).
+- On Linux, a QEMU built with seccomp, which the project's is, or `--no-sandbox` ([the sandbox](#the-sandbox)).
+
+## The settings file
+
+`--vm FILE` names a YAML file. Two keys are required:
+
+```
+$ cat vm.yaml
+qemu: /opt/qemu/bin/qemu-system-x86_64
+directory: vms
+$ tyto serve --roost testing/roost --platform boot --accounts accounts --vm vm.yaml
+```
+
+`memory`, `processors`, `disk` and `code` and `vars` have defaults, and `network` says where the first network card leads.
+[serve.md](serve.md#run-the-host-in-a-virtual-machine) has the table of keys. A path in the file is relative to the file.
+
+Only a modelled node whose BMC powers a computer with a host and a POST can run one: `--vm` with `--replay` is refused. Before
+the node listens it runs the program once, as it will run the host, and ends it. A step that fails refuses the start with exit
+2 and names the step: the program, the firmware, the variables, the directory, or a tap. A node that was powered on when it
+started has its guest running when it is announced.
+
+## The sandbox
+
+The node runs the program in QEMU's seccomp sandbox, which denies it spawning other programs, raising its privileges,
+setting its resources and the system calls QEMU marks obsolete. A tap that takes no script needs none of these. Only Linux
+has the sandbox: on macOS and the BSDs, or with a QEMU built without seccomp, give `--no-sandbox` beside `--vm`, or
+`no-sandbox: true` in the `--config` file. Elsewhere than Linux, a node without it refuses to start with exit 2 and names
+the flag. `--no-sandbox` without `--vm` is refused too.
+
+## What the node does with the power
+
+The computer's power, its POST and its boot progress stay the machine's. The guest is what the OS answers with.
+
+| the computer is... | the node... |
+| --- | --- |
+| powered on | starts the program, with the guest's clock set from the node's |
+| powered off, or loses power (a hold of the button, an AC loss) | ends the program with a signal, never by asking it |
+| reset | asks the program to reset the guest; one that is off is started |
+| cycled (DC or AC) | ends the program, and starts it again when the power comes back |
+| asked to shut down or restart | tells the guest, which answers or not; a restart powers on if the guest is off in five minutes |
+
+What the guest does of its own accord, turn itself off or reset, the machine takes as the computer's own act. A program
+that is killed from outside, or crashes, is a power loss to the computer, and the run's `failures` lists it. The program ends
+with the node, whichever way the node ends, on Linux.
+
+## What the guest boots
+
+The firmware finds its boot options from what the model says: the guest's disks, its network cards and the images a client
+inserted, each by the device it stands for. A boot order that you write, and a boot override, are written to the guest's EFI
+variables before the next boot; a boot order the guest writes is shown once it reboots or goes off. An override is the
+firmware's next boot, in place of one the guest asked for.
+
+The POST walks its states by the node's clock to the last one before boot complete, and waits there. The boot is complete when
+the firmware hands over to a disk, a network entry or a medium. A guest with nothing to boot leaves the host at the platform's
+no-boot state, where it names one. What the guest could not be given is listed among the run's divergences as `host-boot`,
+in fixed words: a target or an option with no device, variables that could not be read, a card with no room, or an image that
+could not be given. A boot that finds no server on the network took about a minute to give up on the project's QEMU build.
+That is as observed, not a bound the node keeps.
+
+The guest's variable store is `vars.fd` in the node's directory. A guest killed while its firmware rearranges a full store can
+leave one that nothing can read; the next start is then refused. Remove `vars.fd` and start again.
+
+## The console
+
+Serial over LAN, and the operator's console, carry what the guest writes to the serial port the platform gives serial over
+LAN, firmware included, and what a client types goes to the guest. The machine keeps the last 64 KiB of the output. The
+operator's `machine-console-write` is refused with 409.
+
+An OS image needs `console=` on its kernel command line, naming the serial port the platform gives serial over LAN. That is
+`ttyS0` unless the platform's host states `consolePort: ttyS1`. Without it serial over LAN shows the firmware and most likely goes
+quiet after the boot loader, though the OS runs. A real server does the same, since Linux picks its console by that argument.
+
+## The clock
+
+The guest's RTC and the controllers' clock are one. The program starts with its RTC at the node's time, so the guest reads what
+Redfish and IPMI show, and a guest that sets its RTC moves the controllers' times after it. The node's clock runs at the real
+rate, so the operator's `clock-advance` and `clock-scale` are refused with 409, as is a schedule entry that would make either.
+
+## Network
+
+Each card is a virtio network card with the MAC of the model's EthernetInterface, at most eight. Where the first card leads is
+the `network` mapping:
+
+- left out: nowhere. A guest that boots by network finds no server.
+- `tftp` and `bootfile`: the program's own network serves that directory by TFTP, and a network boot fetches the file. `http`
+  names an address that an HTTP boot fetches.
+- `tap`: a tap you made for the node's user beforehand, with no script, as root:
+  `ip tuntap add dev tap0 mode tap user USER`. The node refuses to start when the tap is missing and names it. Taps are for Linux.
+
+The user network is unrestricted: the guest reaches what the machine that runs the node reaches. The operator's `machine-cable`
+pulls a card's cable, which the guest sees as its carrier going, and Redfish shows the link down. Both come back when it is put
+back. See [the network](serve.md#the-guests-network) for the rules.
+
+## Media
+
+A virtual media slot a client inserts into is fetched by the node, from the address the client gave, and attached as a read-only
+USB device: a CD for an ISO 9660 volume, a USB disk otherwise. Four are held at once. The fetch is bounded: `http` and `https`
+only, at most three redirects, a login in the address, or in a redirect, refused, an image of at most 16 GiB, thirty seconds
+without a byte, thirty minutes in all. [bounds.md](../bounds.md) has them all. The insert answers at once, as it does without a
+host.
+
+A boot that asks for a CD or a USB disk while an image is still on its way waits for the fetches, up to a minute. One that asks
+for anything else goes on at once. See [cables and virtual media](serve.md#cables-and-virtual-media).
+
+## Identity and disks
+
+The guest reads its identity (manufacturer, model, serial number, UUID and SKU, and the first chassis's) from the machine, so a
+tool that reads the guest's DMI data and one that reads Redfish see the same. It has one NVMe disk for each drive of the system's
+Storage resources. The disks are files in the node's directory, `disk0.raw`, `disk1.raw` and so on, made sparse the first time
+and never changed after: put an image at `disk0.raw` before the first start, and the guest boots it.
+See [identity and disks](serve.md#the-guests-identity-and-disks).
+
+## The directory and its lock
+
+Node *i* of `--count` keeps its files in `directory/node-i`, made with mode 0700 and locked while the node runs. A second node, or
+a second tyto, on the same directory refuses to start. Give the node a new directory when the machine's drives change.
+
+## What the node refuses on a VM host
+
+| act | answer | because |
+| --- | --- | --- |
+| `machine-console-write` | 409 `guest-console` | the guest reads its console itself |
+| `clock-advance`, `clock-scale` | 409 `host-vm-clock` | the guest's RTC runs at the real rate |
+| `snapshot`, `restore`, computer on | 409 `host-on`, `snapshot-host-on` | a process is no part of a snapshot |
+
+[operator.md](operator.md#errors) lists the reasons. A move to another firmware level leaves the guest running.
+
+## Test against it
+
+A tool under test uses the node as it uses any other: Redfish, IPMI and serial over LAN. For tyto's own tests there are three
+more layers:
+
+- The units replay recordings of what crossed the program's monitor and console, and run without QEMU.
+- The journeys run a guest of tyto's own in a real QEMU. `make journeys` needs `TYTO_TEST_QEMU` to name the program. It builds the
+  guest from a pinned kernel that `scripts/guest-kernel.sh` fetches into a cache, runs the host tests of `node/e2e`, then the
+  journey scenarios on that host.
+- `make scenarios HOST=vm` runs the journey scenarios (`host-provision`, `host-run`) of a roost, `ROOST=<dir>`, on VM
+  hosts. A scenario that needs an act the node refuses, or a machine with no host, no drive or a console on the second port,
+  is `n/a`; see [scenarios.md](scenarios.md).
+
+[development.md](../development.md) says how the journeys are recorded and gated.

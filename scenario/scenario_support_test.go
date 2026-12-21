@@ -148,10 +148,11 @@ type scNode struct {
 	clk      *clock.Driven
 	mu       sync.Mutex
 	advances []time.Duration
-	clockOps []string // the bodies the clock was advanced with
+	clockOps []string // the act and body the clock was advanced by, each
 	ops      []scOp   // what was asked of it, other than to advance the clock
 	opErr    error    // what every act fails with
 	refuse   int      // the status every act answers, in place of its success
+	because  string   // the reason it answers with
 	status   string
 	captured map[string][]byte
 	heads    map[string]scCap
@@ -166,30 +167,30 @@ func newSCNode() *scNode {
 		captured: map[string][]byte{}, heads: map[string]scCap{}, bound: map[string][]string{}}
 }
 
-// Operate answers 204 to an act, 200 to the clock's advance, which it takes, or what refuse says.
-func (n *scNode) Operate(_ context.Context, act string, body []byte) (int, error) {
+// Operate answers 204 to an act, 200 to the clock's advance, by the operator or a wait, which it takes, or what refuse says.
+func (n *scNode) Operate(_ context.Context, act string, body []byte) (int, string, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	switch {
 	case n.opErr != nil:
-		return 0, n.opErr
+		return 0, "", n.opErr
 	case n.refuse != 0:
-		return n.refuse, nil
-	case act == scenario.ClockAdvance:
+		return n.refuse, n.because, nil
+	case act == scenario.ClockAdvance || act == scenario.WaitAdvance:
 		var in struct{ By string }
 		if err := json.Unmarshal(body, &in); err != nil {
-			return http.StatusBadRequest, nil
+			return http.StatusBadRequest, "", nil
 		}
 		d, err := time.ParseDuration(in.By)
 		if err != nil {
-			return http.StatusBadRequest, nil
+			return http.StatusBadRequest, "", nil
 		}
-		n.advances, n.clockOps = append(n.advances, d), append(n.clockOps, string(body))
+		n.advances, n.clockOps = append(n.advances, d), append(n.clockOps, act+" "+string(body))
 		n.clk.Advance(d)
-		return http.StatusOK, nil
+		return http.StatusOK, "", nil
 	}
 	n.ops = append(n.ops, scOp{act, string(body)})
-	return http.StatusNoContent, nil
+	return http.StatusNoContent, "", nil
 }
 
 func (n *scNode) Status(context.Context) ([]byte, error) {

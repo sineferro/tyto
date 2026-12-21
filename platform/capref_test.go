@@ -131,7 +131,8 @@ func capabilityNotes() map[string]string {
 			"is refused as `mismatch`; where none is, it is taken and sets no version. A `SimpleUpdate` action is " +
 			"unsupported unless `fetch` is given. With it the controller fetches the image the action names over HTTP or " +
 			"HTTPS, with no check of the certificate, no proxy and none of the client's credentials, and following at most " +
-			"three redirects to a protocol it takes, and answers when the fetch is done: the image is judged as a pushed one " +
+			"three redirects, each to a protocol it takes and an address with no login, and answers when the fetch is done: " +
+			"the image is judged as a pushed one " +
 			"is. A fetch that fails for any reason, a body over `maxImage`, one cut off and one framed only by the " +
 			"connection's close included, is refused as `fetchFailed`, which says nothing of the cause. A protocol the " +
 			"action names that `fetch` does not take, or one the action does not advertise, inline or in its " +
@@ -161,6 +162,7 @@ func capabilityNotes() map[string]string {
 			"that a client's write of what it reads is one the system lists; a write of `Once` alone then arms that target " +
 			"again. A factory default leaves the target of an override as such a boot does. " +
 			"A `Continuous` override stays as it is, and one that a client disabled keeps its target. " +
+			"An override that the capture shows armed stands from the start, and the first boot takes it. " +
 			"The captured `BootNext` is null as soon as a client writes any of the override, unless that gives another.",
 		"StoredSettings": "It never keeps an annotation or the properties " + quote(unstored) + ", and no resource " +
 			"at or under " + quote(notSettings) + ". It names at least one resource or pointer.",

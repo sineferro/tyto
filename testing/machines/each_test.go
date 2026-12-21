@@ -62,7 +62,8 @@ func ran(out string) (on, na []string) {
 	return on, na
 }
 
-var own = []string{"boot", "counted", "desync", "enumerated", "forms", "integrity", "kept-target", "levels", "media", "pair",
+var own = []string{"boot", "counted", "desync", "enumerated", "forms", "host", "integrity", "kept-target", "levels", "media",
+	"pair",
 	"plain", "public-rackmount1", "refuse", "relay", "riser-default", "riser", "stage", "stepped", "stored",
 	"surface", "update", "uplevels"}
 
@@ -103,10 +104,11 @@ func TestSample(t *testing.T) {
 	sample := func(needs string) (string, int) { return child(t, needs, sampled+"=1") }
 	t.Run("a case runs on the first machine of each family, and no other is listed", func(t *testing.T) {
 		out, code := sample("platform")
-		if on, na := ran(out); code != 0 || !slices.Equal(on, []string{"boot", "counted", "levels", "pair", "relay",
+		if on, na := ran(out); code != 0 || !slices.Equal(on, []string{"boot", "counted", "host", "levels", "pair", "relay",
 			"riser-default"}) ||
 			len(na) != 0 {
-			t.Errorf("exit %d, ran on %v, n/a %v; want 0, boot, counted, levels, pair, relay and riser-default, none listed",
+			t.Errorf("exit %d, ran on %v, n/a %v; want 0, boot, counted, host, levels, pair, relay and riser-default, "+
+				"none listed",
 				code, on, na)
 		}
 	})

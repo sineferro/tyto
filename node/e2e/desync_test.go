@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller/belief"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -227,9 +227,7 @@ func TestDesyncNode(t *testing.T) {
 			if rep != nil && !m.Has("surface-life") || m.Has("surface-life") && (len(rep) != 1 || len(rep[0].Differs) != 0) {
 				t.Errorf("status %+v, want no desync member of a set that cannot desync, bar an empty block of a surface's", rep)
 			}
-			if code := armDesync(t, r, "boot-order"); code != 409 {
-				t.Errorf("arm of a controller that cannot desync = %d, want 409", code)
-			}
+			adminWant(t, r.n, 409, "POST", "/admin/v1/desync/arm", `{"controller":"bmc","effect":"boot-order"}`, "no-desync")
 			if code, _ := adminSend(t, r.n, "POST", "/admin/v1/desync/clear", `{"all":true}`); code != 204 {
 				t.Errorf("clear of nothing = %d, want 204", code)
 			}
@@ -240,21 +238,19 @@ func TestDesyncNode(t *testing.T) {
 		machines.Each(t, []string{machines.Platform, "desync"}, func(t *testing.T, m *machines.M) {
 			r := firstModelled(t, m)
 			for _, c := range []struct {
-				body string
-				want int
+				body, because string
 			}{
-				{`{"controller":"nobody","effect":"boot-order"}`, 400},
-				{`{"controller":"bmc","effect":"media"}`, 400},
-				{`{"controller":"bmc","effect":"boot-order","count":-1}`, 400},
-				{`{"controller":"bmc","effect":"boot-order"}`, 200},
+				{`{"controller":"nobody","effect":"boot-order"}`, "no-controller"},
+				{`{"controller":"bmc","effect":"media"}`, "no-effect"},
+				{`{"controller":"bmc","effect":"boot-order","count":-1}`, "bad-body"},
 			} {
-				if code, _ := adminSend(t, r.n, "POST", "/admin/v1/desync/arm", c.body); code != c.want {
-					t.Errorf("arm %s = %d, want %d", c.body, code, c.want)
-				}
+				adminWant(t, r.n, 400, "POST", "/admin/v1/desync/arm", c.body, c.because)
 			}
-			if code, _ := adminSend(t, r.n, "POST", "/admin/v1/desync/clear", `{"id":99999}`); code != 400 {
-				t.Errorf("clear of an id nobody armed = %d, want 400", code)
+			for range 64 {
+				armOf(t, r.n, "bmc", "boot-order")
 			}
+			adminWant(t, r.n, 409, "POST", "/admin/v1/desync/arm", `{"controller":"bmc","effect":"boot-order"}`, "desync-full")
+			adminWant(t, r.n, 400, "POST", "/admin/v1/desync/clear", `{"id":99999}`, "no-entry")
 		})
 	})
 

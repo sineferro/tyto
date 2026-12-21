@@ -15,6 +15,7 @@ import (
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/signal"
 	"github.com/sineferro/tyto/platform/profile"
 )
 
@@ -577,12 +578,13 @@ func (s *Sim) placed(b Bound, lit []byte, v machine.Value, held bool, snap machi
 		q, err := jsontext.AppendQuote(nil, Rendered(b.Key, v.Text))
 		return q, err == nil
 	}
-	text, ok := plainOf(v.Text)
-	if !ok {
-		return nil, false
-	}
+	text := v.Text
 	if b.Floor {
-		text = floored(text)
+		plain, ok := plainOf(text)
+		if !ok {
+			return nil, false
+		}
+		text = floored(plain)
 	}
 	if b.Entry != "" && (lit[0] == '"' || string(lit) == "null") {
 		return entryNumber(b.Number, lit, text)
@@ -620,28 +622,38 @@ func boolean(lit []byte, v string, spelt profile.Spelling) ([]byte, bool) {
 var spellings = map[profile.Spelling][]byte{profile.Words: []byte(`"true"`), profile.Digits: []byte(`"1"`)}
 
 // entryNumber is v written as a report entry's value, which is a string whatever its form: in lit's exponent form where
-// the captured value held one, else shortest where the form says so or lit, a string or null, holds no number to take
-// its decimals from.
+// the captured value held one, else as bare writes it, shortest, where the form says so or lit, a string or null, holds no
+// number to take its decimals from.
 func entryNumber(form profile.Number, lit []byte, v string) ([]byte, bool) {
 	inner := ""
 	if lit[0] == '"' {
 		inner = string(lit[1 : len(lit)-1])
 	}
+	plain, ok := plainOf(v)
 	e, exp := exponentOf(inner)
 	switch {
-	case !decimal(v):
+	case !ok:
 		return nil, false
 	case form == profile.IntString:
-		return []byte(`"` + rounded(v, 0) + `"`), true
+		return []byte(`"` + rounded(plain, 0) + `"`), true
 	case exp:
-		return []byte(`"` + e.write(v, form == profile.Shortest) + `"`), true
+		return []byte(`"` + e.write(plain, form == profile.Shortest) + `"`), true
 	case form == profile.Shortest || !decimal(inner):
-		if strings.Contains(v, ".") {
-			v = strings.TrimSuffix(strings.TrimRight(v, "0"), ".")
-		}
-		return []byte(`"` + rounded(v, decimals(v)) + `"`), true
+		return []byte(`"` + bare(v, plain, true) + `"`), true
 	}
 	return number(form, lit, v)
+}
+
+// bare is v, plain as a plain decimal, written where its place gives it no count of decimals: as it reads, in the fewest
+// digits where shortest. One a signal is fixed at stays in exponent form, which may be hundreds of digits long without it.
+func bare(v, plain string, shortest bool) string {
+	if fixed, ok := signal.Fixed(v); ok {
+		return fixed
+	}
+	if shortest && strings.Contains(plain, ".") {
+		plain = strings.TrimSuffix(strings.TrimRight(plain, "0"), ".")
+	}
+	return rounded(plain, decimals(plain))
 }
 
 // dateIn is the text of lit, a JSON string, and the date and time that it is, if it is one.
@@ -790,48 +802,36 @@ func retagged(body []byte, captured, fresh string) []byte {
 	return slices.Concat(body[:ms[i].Value.Start], quoted, body[ms[i].Value.End:])
 }
 
-// number is v, a plain decimal, written over the captured literal lit in form, and whether form writes it: as
-// captured keeps lit's JSON type and its count of decimals, rounding half away from zero; shortest writes a number in
-// the fewest digits; an integer string writes a string of v rounded. Over a null, which shows no form, v is written
-// as it reads, shortest where the form is. A literal in exponent form keeps that form, its
-// mantissa's decimals, its exponent's sign and digits; shortest drops its mantissa's trailing zeros. A literal that is
-// not a number, or a string where a number is wanted, is not written.
+// number is v, plain or in exponent form, written over the captured literal lit in form, and whether form writes it: as
+// captured keeps lit's JSON type and its count of decimals, rounding half away from zero; shortest writes a number as bare
+// does, in the fewest digits; an integer string writes a string of v rounded. Over a null, which shows no form, v is
+// written as bare does, shortest where the form is. A literal in exponent form keeps that form, its mantissa's decimals,
+// its exponent's sign and digits; shortest drops its mantissa's trailing zeros. A literal that is not a number, or a
+// string where a number is wanted, is not written.
 func number(form profile.Number, lit []byte, v string) ([]byte, bool) {
 	quoted := len(lit) > 1 && lit[0] == '"' && lit[len(lit)-1] == '"'
 	inner := string(lit)
 	if quoted {
 		inner = string(lit[1 : len(lit)-1])
 	}
-	if !decimal(v) || form == profile.Shortest && quoted {
+	plain, ok := plainOf(v)
+	if !ok || form == profile.Shortest && quoted {
 		return nil, false
 	}
-	if string(lit) == "null" {
-		switch form {
-		case profile.IntString:
-			return []byte(`"` + rounded(v, 0) + `"`), true
-		case profile.Shortest:
-			if strings.Contains(v, ".") {
-				v = strings.TrimSuffix(strings.TrimRight(v, "0"), ".")
-			}
-		}
-		return []byte(rounded(v, decimals(v))), true
-	}
+	null := string(lit) == "null"
 	if e, ok := exponentOf(inner); ok && !quoted && form != profile.IntString {
-		return []byte(e.write(v, form == profile.Shortest)), true
+		return []byte(e.write(plain, form == profile.Shortest)), true
 	}
-	if !decimal(inner) {
+	if !null && !decimal(inner) {
 		return nil, false
 	}
 	if form == profile.IntString {
-		return []byte(`"` + rounded(v, 0) + `"`), true
+		return []byte(`"` + rounded(plain, 0) + `"`), true
 	}
-	text := rounded(v, decimals(inner))
-	if form == profile.Shortest {
-		if strings.Contains(v, ".") {
-			v = strings.TrimSuffix(strings.TrimRight(v, "0"), ".")
-		}
-		text = rounded(v, decimals(v))
+	if null || form == profile.Shortest {
+		return []byte(bare(v, plain, form == profile.Shortest)), true
 	}
+	text := rounded(plain, decimals(inner))
 	if quoted {
 		text = `"` + text + `"`
 	}
@@ -906,8 +906,9 @@ func (e exponent) write(v string, trim bool) string {
 	return m + string(e.letter) + sign + digits
 }
 
-// maxShift bounds the exponent a value in exponent form may have, so its plain form stays short.
-const maxShift = 400
+// maxShift bounds the exponent a value in exponent form may have, so its plain form stays short. It is a signal's bound, or
+// one fixed in that form would not be written.
+const maxShift = signal.MaxExponent
 
 // plainOf is the number v as a plain decimal, and whether v is a number: plain already, or in exponent form with an
 // exponent within maxShift.
@@ -941,6 +942,26 @@ func plainOf(v string) (string, bool) {
 		out = "-" + out
 	}
 	return out, true
+}
+
+// Plain is lit, a captured JSON number in exponent form, as a plain decimal with no trailing zeros to its fraction, and
+// whether lit is one that, written as captured over lit, gives lit again: one whose reading a plain signal holds.
+func Plain(lit string) (string, bool) {
+	if _, ok := exponentOf(lit); !ok {
+		return "", false
+	}
+	v, ok := plainOf(lit)
+	if !ok {
+		return "", false
+	}
+	if strings.Contains(v, ".") {
+		v = strings.TrimSuffix(strings.TrimRight(v, "0"), ".")
+	}
+	back, ok := number(profile.AsCaptured, []byte(lit), v)
+	if !ok || string(back) != lit {
+		return "", false
+	}
+	return v, true
 }
 
 // floored is the plain number v rounded down to an integer; a form's rounding drops a negative zero.

@@ -9,9 +9,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/sineferro/tyto/internal/ipmi"
 )
@@ -94,61 +92,6 @@ func (f OEMForm) Size() int {
 		return 2
 	}
 	return 1
-}
-
-// Bytes say a value, if the form can: a text is cut to its field after a whole character and has no zero in it, which would
-// end it, a number is rounded, and revision reads a version.
-func (f OEMForm) Bytes(value string, revision Revision) ([]byte, bool) {
-	switch {
-	case f.Text != nil:
-		n := min(*f.Text, len(value))
-		for n > 0 && n < len(value) && !utf8.RuneStart(value[n]) {
-			n--
-		}
-		return append([]byte(value[:n]), make([]byte, *f.Text-n)...), !strings.Contains(value, "\x00")
-	case f.Version != nil:
-		r, ok := revision(value)
-		return []byte{r.Major, r.Minor}, ok
-	case f.Integer == nil:
-		if b, ok := f.Words[value]; ok {
-			return []byte{b}, true
-		}
-		return nil, false
-	}
-	n, err := strconv.ParseFloat(value, 64)
-	if n = math.Round(n); err != nil || !(n >= 0 && n < math.Exp2(float64(8**f.Integer))) {
-		return nil, false
-	}
-	out := binary.LittleEndian.AppendUint32(nil, uint32(n))[:*f.Integer]
-	if f.BigEndian {
-		slices.Reverse(out)
-	}
-	return out, true
-}
-
-// Value is what bytes of the form's size say, if it is anything. A Version's say nothing.
-func (f OEMForm) Value(b []byte) (string, bool) {
-	switch {
-	case f.Text != nil:
-		text := strings.TrimRight(string(b), "\x00")
-		return text, utf8.ValidString(text) && !strings.Contains(text, "\x00")
-	case f.Integer != nil:
-		var n uint32
-		for i := range b {
-			at := i
-			if !f.BigEndian {
-				at = len(b) - 1 - i
-			}
-			n = n<<8 | uint32(b[at])
-		}
-		return strconv.FormatUint(uint64(n), 10), true
-	}
-	for word, byWord := range f.Words {
-		if byWord == b[0] {
-			return word, true
-		}
-	}
-	return "", false
 }
 
 // Match is the requests that the row, which loaded, takes.

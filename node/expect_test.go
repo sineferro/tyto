@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/testing/machines"
 )
 

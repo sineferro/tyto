@@ -11,10 +11,10 @@ import (
 	"strings"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 )
 
@@ -91,6 +91,9 @@ func (mo *model) oemField(a profile.OEMField, revision profile.Revision) (f cont
 		if !mo.m.MayHold(f.Key) {
 			return f, "source", errNoSource
 		}
+		if f.Form.Integer != nil && mo.fixed(f.Key) {
+			return f, "source", errFixed
+		}
 		known = machine.StateWords(f.Key)
 	}
 	for _, word := range slices.Sorted(maps.Keys(f.Form.Words)) {
@@ -105,7 +108,7 @@ func (mo *model) oemField(a profile.OEMField, revision profile.Revision) (f cont
 		return f, "words", errFewWords
 	}
 	if held := mo.start[f.Key]; held != "" {
-		if _, ok := f.Form.Bytes(f.Text(held), revision); !ok {
+		if _, ok := controller.OEMBytes(f.Form, f.Text(held), revision); !ok {
 			return f, "source", controller.ErrOEMValue
 		}
 	}

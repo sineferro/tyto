@@ -26,6 +26,7 @@ func every(n, m string) []machine.Key {
 		machine.Region(n, machine.BootTarget), machine.Region(n, machine.BootConsumedNext),
 		machine.Slot(n, m, machine.Active), machine.Slot(n, m, machine.Pending),
 		machine.Staged(n, m), machine.Setting(n, m+".x.y"), machine.Attached(n, m),
+		machine.Unplugged(n, m),
 	}
 }
 
@@ -46,6 +47,8 @@ func rebuilt(k machine.Key) machine.Key {
 		return machine.Setting(k.Owner(), k.Name())
 	case machine.MediaKey:
 		return machine.Attached(k.Owner(), k.Name())
+	case machine.CableKey:
+		return machine.Unplugged(k.Owner(), k.Name())
 	}
 	return ""
 }
@@ -83,6 +86,7 @@ func TestParseKey(t *testing.T) {
 			{"host.setting.a.b.c", machine.SettingKey, "host", "a.b.c", ""},
 			{"host.staged.Boot Mode", machine.StagedKey, "host", "Boot Mode", ""},
 			{"host.media.Slot1", machine.MediaKey, "host", "Slot1", ""},
+			{"host.cable.NIC.Slot.1", machine.CableKey, "host", "NIC.Slot.1", ""},
 		} {
 			got, err := machine.ParseKey(c.key.String())
 			if err != nil || got.Class() != c.class || got.Owner() != c.owner || got.Name() != c.name ||
@@ -149,7 +153,7 @@ func FuzzParseKey(f *testing.F) {
 		f.Add(k.String())
 	}
 	for _, s := range []string{"", "q:", "f:", "node.power", "a.b.c.d", "x.setting.", ".", "..", "q:\xff", "f:a.b.hold",
-		"f:a.b.offset", "f:.offset", "f:a.b.misseat", "a.health-kept.x"} {
+		"f:a.b.offset", "f:.offset", "f:a.b.misseat", "a.health-kept.x", "a.cable.", "a.cable.b.c"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {

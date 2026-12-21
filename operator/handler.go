@@ -74,13 +74,10 @@ func (bl *builder) reads() {
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "clock/advance"}, maxActBytes,
 		func(_ context.Context, in *named[advanceBody]) (*reply[clockBody], error) {
 			d, err := time.ParseDuration(in.Body.By)
-			if err == nil && (d <= 0 || d > maxAdvance) {
-				err = ErrBody
+			if err != nil || d <= 0 || d > maxAdvance {
+				return nil, ErrBody
 			}
-			if err == nil {
-				err = b.Clock.Advance(d)
-			}
-			if err != nil {
+			if err := b.Clock.Advance(d); err != nil {
 				return nil, err
 			}
 			return now(), nil

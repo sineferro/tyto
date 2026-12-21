@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/ipmi"
 )
@@ -84,11 +85,17 @@ type faultTable struct {
 	ipmi bool
 }
 
-var errNoIPMI = errors.New("node: a fault of a surface that the node serves at no level")
+var errNoIPMI = operator.Invalid("no-ipmi", errors.New("node: a fault of a surface that the node serves at no level"))
 
 func (t faultTable) Add(f fault.Fault) (fault.Listed, error) {
 	if _, of := f.(ipmi.Fault); of && !t.ipmi {
 		return fault.Listed{}, errNoIPMI
 	}
-	return t.Table.Add(f)
+	l, err := t.Table.Add(f)
+	if errors.Is(err, fault.ErrFull) {
+		err = operator.Invalid("faults-full", err)
+	}
+	return l, err
 }
+
+func (t faultTable) Clear(id int) error { return notHeld(t.Table.Clear(id)) }

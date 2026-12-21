@@ -397,6 +397,7 @@ A snapshot comes from the node, and a restore takes one back through the operato
 - Quantities: 16384 (`machine.maxQuantities`).
 - Settings per computer: 4096, 1 MiB of names and values (`machine.maxSettings`, `machine.maxSettingBytes`).
 - Virtual media slots per computer: 16 (`machine.maxMedia`).
+- Network cables pulled out, per computer: 64 (`machine.maxCables`).
 - The event history: 262144 events and 16 MiB (`machine.maxHistEvents`, `machine.maxHistBytes`).
 - The sensors of IPMI past a threshold, of each controller: as many as a set may have records (`platform.MaxSDRs`).
 - The controllers' durable state beside the machine's snapshot: 16 MiB (`operator.MaxDurable`), checked entry by entry.
@@ -415,6 +416,33 @@ A restore is whole or changes nothing.
   never takes the whole has the same packet again for as long as it answers so. The rest waits in the 64 KiB above, which a slow
   console does not hold up. What the bound took before it was sent, and what no retry got through, is counted as
   `solCharactersLost`. It takes no goroutine and no timer of its own.
+
+## A host's virtual machine
+
+Where `serve --vm` runs a computer's host, the program's monitor and console are held to these bounds:
+
+- A line of the monitor: 1 MiB (`qmp.maxLine`). An event's data: 4 KiB (`qmp.maxData`). Events waiting to be handled:
+  1024 (`qmp.maxEvents`). Past any of them the stream breaks and the host is lost, as it is when a command or the
+  greeting takes more than 10 seconds (`qmp.timeout`).
+- Words of the guest waiting to be told to the machine: 64 (`vm.maxTold`). Past it a guest's resets are dropped, and the
+  oldest word of a firmware's boot gives way to a newer one.
+- Console text held for the machine: the last 64 KiB (`vm.maxText`), told at most 4 KiB at once (`vm.maxWrote`), and 1 MiB
+  taken ahead of an event (`vm.maxSettle`). Text typed that the guest has not read: 4 KiB (`vm.maxTyped`). A line the
+  console is watched for: 2 KiB (`vm.maxLine`); a longer one is dropped whole.
+- What the program writes to its standard error: the first 8 KiB of each run (`vm.maxStderr`).
+- The firmware's variables: a store of 4 MiB (`efivars.maxImage`), 2048 variables (`efivars.maxVars`), names of 1 KiB
+  (`efivars.maxName`), and 32 nodes a boot option's path (`efivars.maxNodes`).
+
+## A host's virtual media
+
+Where `serve --vm` runs a computer's host, an image that a client inserts is fetched by the node and held to these bounds:
+
+- An image: 16 GiB (`vm.defaultLimits`). One declared or sent past it is not given, and is said to be too large.
+- A fetch: no byte for 30 seconds, or 30 minutes in all, of the node's clock, and it has stalled (`vm.defaultLimits`).
+- Redirects: 3, each to `http` or `https` (`fetch.maxRedirects`), and a response head of 32 KiB (`fetch.maxHead`).
+- Images held at once: 4 (`vm.MaxMedia`). A slot past them waits for a port to free.
+- A boot that asks for an image on its way waits a minute of the node's clock for it (`vm.defaultLimits`).
+- An eject waits 5 seconds for the guest to let the device go (`vm.defaultLimits`).
 
 ## The operator API
 

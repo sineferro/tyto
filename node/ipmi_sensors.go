@@ -10,11 +10,12 @@ import (
 	"strings"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/internal/ipmi/records"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/signal"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 )
 
@@ -41,6 +42,7 @@ var (
 	errNoPart   = errors.New("a part that the hardware does not have")
 	errNoSource = errors.New("nothing that the machine can hold")
 	errNoWord   = errors.New("a text that the source never has")
+	errFixed    = errors.New("a signal fixed in exponent form, which no number of IPMI holds")
 )
 
 // ipmiRecords are the sensor data records of the BMC at the model's level, none where it serves no IPMI.
@@ -100,6 +102,9 @@ func (mo *model) bound(r platform.StoredRecord) (s controller.Sensor, key string
 		if !mo.m.MayHold(k) { // and not what it holds now, which a node that starts again after a crash may find gone
 			return s, "source", errNoSource
 		}
+		if mo.fixed(k) {
+			return s, "source", errFixed
+		}
 		s.Key, known = k, machine.StateWords(k)
 	}
 	for _, word := range slices.Sorted(maps.Keys(s.Words)) {
@@ -108,6 +113,15 @@ func (mo *model) bound(r platform.StoredRecord) (s controller.Sensor, key string
 		}
 	}
 	return s, "", nil
+}
+
+// fixed says whether k is the quantity of a signal fixed in exponent form.
+func (mo *model) fixed(k machine.Key) bool {
+	if k.Class() != machine.QuantityKey {
+		return false
+	}
+	_, ok := signal.Fixed(mo.pl.Hardware.Signals[k.Name()].From)
+	return ok
 }
 
 // claimed is what the controller says it is, with what tyto serves of set as its support where its family states none: the

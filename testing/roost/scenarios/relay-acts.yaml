@@ -35,7 +35,7 @@ steps:
       login: admin
       requests:
         - {method: GET, path: "{bmcimage}", expect: {at: {/Version: {same: was}}}}
-  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - operator: {act: machine-button-hold, body: {computer: "{computer}"}}
   - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 10, every: 1s}
   - operator: {act: machine-ac-cycle, body: {computer: "{computer}"}}
   - operator: {act: clock-advance, body: {by: 10m}}
@@ -60,6 +60,7 @@ steps:
   - operator: {act: machine-reseat, body: {component: nothing}, expect: {status: 400}}
   - operator: {act: machine-hold, body: {signal: "{signal}", value: hot}, expect: {status: 400}}
   - operator: {act: machine-button, body: {computer: nothing}, expect: {status: 400}}
+  - operator: {act: machine-button-hold, body: {computer: nothing}, expect: {status: 400}}
   - operator: {act: machine-replace, body: {component: "{psu}", serial: SYN-PSU-1}, expect: {status: 400}}
   - operator: {act: machine-firmware, body: {component: "{bmcComponent}", firmware: "{bmcFirmware}", slot: nosuch, version: v},
        expect: {status: 400}}

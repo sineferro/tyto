@@ -29,6 +29,8 @@ func FuzzCapabilities(f *testing.F) {
 		"{staged-settings: {applyFailure: {messages: [A.1, A.1], settings: kept}}}",
 		"{stored-settings: {pointers: [{pointer: /X, kind: boolean}]}}", "{stored-settings: {resources: [/redfish/v1/../x]}}",
 		"{post-code: {resource: '{manager}/P', pointer: /C, off: '0', init: [a]}}", "{virtual-media: {protocols: []}}",
+		"{network-links: {}}", "{network-links: {collection: '{manager}/Interfaces'}}",
+		"{network-links: {collection: Interfaces}}",
 		"{jobs: {}}", "{reset: {speed: 9}}", "{desync: {effects: [{effect: power-on, outcome: dropped}]}}",
 		"{desync: {effects: [{effect: boot-order, outcome: deferred, until: dc-cycle, reports: asked}]}}",
 		"{desync: {effects: [{effect: power-on, outcome: dropped, reports: asked}]}}",

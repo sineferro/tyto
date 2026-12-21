@@ -29,6 +29,7 @@ import (
 	rf "github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/tlscert"
 	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/life"
 )
 
@@ -79,12 +80,12 @@ type Faultable interface {
 type Option func(*options)
 
 type options struct {
-	faults  *Faults
+	faults  *fault.Table
 	surface Surface
 }
 
 // WithFaults has the listener apply the faults fs holds, changed while it serves; the controller must be Faultable.
-func WithFaults(fs *Faults) Option { return func(o *options) { o.faults = fs } }
+func WithFaults(fs *fault.Table) Option { return func(o *options) { o.faults = fs } }
 
 // Surface is the life of the surface the listener serves, which says what the listener does with the connections and
 // requests it meets: a stuck surface reads and answers nothing, a silent one takes connections and requests and answers
@@ -219,7 +220,7 @@ func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Control
 		var raw net.Conn
 		if raw, err = ln.Accept(); transient(err) {
 			wait = min(max(2*wait, minBackoff), maxBackoff)
-			if !pause(ctx, clk, wait) {
+			if !life.Wait(ctx, clk, wait) {
 				break
 			}
 			continue
@@ -310,18 +311,6 @@ const (
 // transient is an Accept error that passes once descriptors are freed.
 func transient(err error) bool {
 	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE)
-}
-
-// pause waits d on clk, and reports false if ctx ended first.
-func pause(ctx context.Context, clk clock.Clock, d time.Duration) bool {
-	t := clk.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C():
-		return true
-	case <-ctx.Done():
-		return false
-	}
 }
 
 // answer serves one connection's requests in turn. Anything it cannot frame closes the connection unanswered,
@@ -491,18 +480,6 @@ func (lv lived) waiting(ctx context.Context, raw net.Conn) error {
 // wait waits out a delay of a request, false where ctx ended first.
 type wait func(ctx context.Context) bool
 
-// waitedOn waits d out on clk, false where ctx ended first.
-func waitedOn(ctx context.Context, clk clock.Clock, d time.Duration) bool {
-	t := clk.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C():
-		return true
-	case <-ctx.Done():
-		return false
-	}
-}
-
 // slowed waits out each of the delays of a request before it is asked of the controller, and then meets the surface as
 // it is: a state that began meanwhile holds or ends the request as it would one just read. A client that goes while it
 // waits ends its connection, as does the death of the process that took it; one whose body is streamed is watched for
@@ -622,7 +599,7 @@ func respond(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader
 	}
 	if dl, ok := c.(Delayer); ok {
 		if d, on := dl.Delay(r); d > 0 {
-			waits = append(waits, func(ctx context.Context) bool { return waitedOn(ctx, on, d) })
+			waits = append(waits, func(ctx context.Context) bool { return life.Wait(ctx, on, d) })
 		}
 	}
 	if err := lv.slowed(ctx, raw, conn, br, waits, st != nil); err != nil {
@@ -641,7 +618,8 @@ func respond(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader
 	faulted := false
 	// A controller that is down answers nothing, so no fault answers or breaks in its place.
 	if fl != nil && !fl.c.Down() {
-		f, faulted = fl.fs.match(r.Method, path)
+		g, id, ok := fault.Match(fl.fs, func(f Fault) bool { return f.matches(r.Method, path) })
+		f, faulted = applied{g, id}, ok
 	}
 	var a controller.Answer
 	switch {
@@ -713,7 +691,7 @@ func respond(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader
 		}
 	}
 	if faulted && f.Kind == StaleETag {
-		a.Header = fl.fs.staled(a.Header)
+		a.Header = staled(fl.fs.Seed(), a.Header)
 	}
 	if err := conn.SetReadDeadline(time.Now().Add(guard)); err != nil {
 		return err

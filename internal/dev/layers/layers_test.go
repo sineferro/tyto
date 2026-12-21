@@ -38,7 +38,13 @@ func crossing(from, to string) string {
 	case within(from, "machine") && (within(to, "controller") || within(to, "view") || within(to, "operator") ||
 		within(to, "node")):
 		return "the machine knows nothing that observes or acts on it"
-	case within(from, "machine") && (within(to, "internal/wire") || within(to, "internal/redfish")):
+	case within(to, "machine/backend") && !within(from, "machine"):
+		return "only the machine's own packages use the host port"
+	case within(to, "machine/vm") && (within(from, "controller") || within(from, "view") || within(from, "operator") ||
+		within(from, "machine") && !within(from, "machine/vm")):
+		return "what runs a host in a virtual machine is known to its own package and to what composes a node"
+	case within(from, "machine") && (within(to, "internal/wire") || within(to, "internal/redfish") ||
+		within(to, "platform/registry")):
 		return "the machine knows no protocol"
 	// roost compare serves a set as serve does, in-process, so that the node it captures is the one serve would start.
 	case within(to, "node") && !within(to, "node/nodetest") && from != "serve" && from != "compare" &&
@@ -48,7 +54,7 @@ func crossing(from, to string) string {
 		within(to, "operator") || within(to, "node") || within(to, "ingest")):
 		return "platform data knows nothing that reads it"
 	case (within(from, "machine") || within(from, "controller") || within(from, "view") || within(from, "operator")) &&
-		within(to, "ingest"):
+		(within(to, "ingest") || within(to, "platform/answerer")):
 		return "only the node reads a capture"
 	case within(to, "roost") && (within(from, "machine") || within(from, "controller") || within(from, "view") ||
 		within(from, "operator") || within(from, "node") || within(from, "platform") || within(from, "ingest")):
@@ -79,12 +85,16 @@ func runner(from, to, file string) string {
 }
 
 // oracle names the rule a simulator file breaks by importing to, or "" when it breaks none: a machine's fixture is
-// built from its file alone, so only the simulator's tests reach the builders.
+// built from its file alone, so only the simulator's tests reach the builders, and the sanitizer reads a roost, so only
+// they reach more of it than what its base rules class.
 func oracle(from, to, file string) string {
 	simulator := slices.ContainsFunc([]string{"machine", "controller", "view", "operator", "node", "platform", "ingest"},
 		func(layer string) bool { return within(from, layer) })
 	if simulator && (within(to, "testing/build") || within(to, "testing/machines")) && !strings.HasSuffix(file, "_test.go") {
 		return "the simulator never reads the machine oracle"
+	}
+	if simulator && within(to, "sanitize") && !within(to, "sanitize/classed") && !strings.HasSuffix(file, "_test.go") {
+		return "the simulator knows no more of the sanitizer than what its base rules class"
 	}
 	return ""
 }
@@ -144,8 +154,17 @@ func TestScenarioLayerRules(t *testing.T) {
 		{"machine", "internal/jsonwalk", "snapio.go", false},
 		{"controller", "internal/jsonwalk", "durable_form.go", false},
 		{"node", "internal/jsonwalk", "operate.go", false},
+		{"machine", "platform/registry", "machine.go", true},
+		{"controller", "platform/registry", "errors.go", false},
+		{"controller", "platform/answerer", "pins.go", true},
+		{"node", "platform/answerer", "node.go", false},
+		{"ingest/replica", "sanitize", "replica.go", true},
+		{"ingest/replica", "sanitize", "replica_test.go", false},
+		{"ingest/replica", "sanitize/classed", "replica.go", false},
+		{"compare", "sanitize", "compare.go", false},
 	} {
-		if rule := cmp.Or(crossing(c.from, c.to), runner(c.from, c.to, c.file)); (rule != "") != c.broken {
+		rule := cmp.Or(crossing(c.from, c.to), runner(c.from, c.to, c.file), oracle(c.from, c.to, c.file))
+		if (rule != "") != c.broken {
 			t.Errorf("%s/%s importing %s breaks %q, want broken %v", c.from, c.file, c.to, rule, c.broken)
 		}
 	}
@@ -181,6 +200,31 @@ func skipped(root, dir string, keep map[string]bool) bool {
 	name := filepath.Base(dir)
 	return dir != root && (slices.Contains(unwalked, name) && filepath.Dir(dir) == root || name == "testdata" ||
 		strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || keep != nil && !keep[filepath.ToSlash(rel)])
+}
+
+// goFiles calls visit with every Go file of the module at root that the walk reaches, and the module-relative directory it is
+// in, which is "" for the module root.
+func goFiles(root string, visit func(file, dir string) error) error {
+	keep, err := kept(root)
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if skipped(root, file, keep) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(file, ".go") {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, filepath.Dir(file))
+		return visit(file, strings.TrimPrefix(filepath.ToSlash(rel), "."))
+	})
 }
 
 // libraries are the third-party modules only the test harness links, and where each may be imported from: the Go client
@@ -240,40 +284,42 @@ func TestExternalRules(t *testing.T) {
 }
 
 // layers are the packages the walk must find, so that none goes unchecked.
-var layers = []string{"machine", "machine/null", "machine/machinetest", "machine/signal", "machine/fw", "controller",
-	"controller/controllertest", "controller/pins", "controller/capability", "view/https", "view/ipmi", "operator",
-	"node", "platform", "platform/profile", "clock", "serve", "compare", "node/nodetest", "roost", "scenario", "admission",
-	"testing/build", "testing/machines", "internal/jsonwalk", "ingest/recorded", "ingest/replica"}
+var layers = []string{"machine", "machine/null", "machine/machinetest", "machine/signal", "machine/fw", "machine/backend",
+	"controller", "controller/controllertest", "controller/pins", "controller/capability", "view/https", "view/ipmi", "operator",
+	"node", "platform", "platform/answerer", "platform/profile", "platform/registry", "clock", "serve",
+	"compare", "node/nodetest", "roost", "scenario", "admission", "testing/build", "testing/machines",
+	"internal/jsonwalk", "ingest/recorded", "ingest/replica", "machine/vm", "machine/vm/qmp",
+	"machine/vm/efivars"}
+
+// hostName names the rule a file breaks by holding the name of the program that runs a host, in any case, or "" when it
+// breaks none: only the package that runs one, and what composes a node, know it.
+func hostName(from string, src []byte) string {
+	barred := within(from, "controller") || within(from, "view") || within(from, "operator") ||
+		within(from, "machine") && !within(from, "machine/vm")
+	if barred && strings.Contains(strings.ToLower(string(src)), "qemu") {
+		return "only its own package knows it by name"
+	}
+	return ""
+}
 
 // walkLayers reads every Go file of the module at root and returns the layers it found and each import that breaks a rule.
 func walkLayers(root string) (seen, broken []string, err error) {
-	keep, err := kept(root)
-	if err != nil {
-		return nil, nil, err
-	}
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if skipped(root, path, keep) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		rel, _ := filepath.Rel(root, filepath.Dir(path))
-		from := strings.TrimPrefix(filepath.ToSlash(rel), ".")
-		if !strings.HasSuffix(path, ".go") {
-			return nil
-		}
+	err = goFiles(root, func(path, from string) error {
 		if slices.Contains(layers, from) && !slices.Contains(seen, from) {
 			seen = append(seen, from)
 		}
-		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+		src, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		name := d.Name()
+		f, err := parser.ParseFile(token.NewFileSet(), path, src, parser.ImportsOnly)
+		if err != nil {
+			return err
+		}
+		name := filepath.Base(path)
+		if rule := hostName(from, src); rule != "" {
+			broken = append(broken, path+" names the host's virtual machine: "+rule)
+		}
 		for _, imp := range f.Imports {
 			imported, _ := strconv.Unquote(imp.Path.Value)
 			if slices.Contains(parsers, imported) && !slices.Contains([]string{"internal/cli", "internal/cli/command"}, from) {
@@ -357,21 +403,8 @@ var (
 
 // calls lists the calls of names, of the package at path, that each non-test file under root makes, as file:call.
 func calls(root, path string, names []string) (found []string, err error) {
-	keep, err := kept(root)
-	if err != nil {
-		return nil, err
-	}
-	err = filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if skipped(root, file, keep) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(file, ".go") || strings.HasSuffix(file, "_test.go") {
+	err = goFiles(root, func(file, _ string) error {
+		if strings.HasSuffix(file, "_test.go") {
 			return nil
 		}
 		f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
@@ -485,4 +518,61 @@ func TestCallsPlanted(t *testing.T) {
 	if got := plant(t, head+"var _ imp.Options\nfunc f() { other.Import() }\n"); len(got) != 0 {
 		t.Errorf("no call of the importer's: %v", got)
 	}
+}
+
+// The host port is the machine's alone, and what runs a host in a VM is known by name to its own package and to what
+// composes a node.
+func TestHostPortRules(t *testing.T) {
+	t.Run("T-HOST-005", func(t *testing.T) {
+		for _, c := range []struct {
+			from, imported, text string
+			broken               bool
+		}{
+			{"machine", "machine/backend", "", false},
+			{"machine/machinetest", "machine/backend", "", false},
+			{"machine/vm", "machine/backend", "", false},
+			{"controller", "machine/backend", "", true},
+			{"controller/capability", "machine/backend", "", true},
+			{"view/ipmi", "machine/backend", "", true},
+			{"operator", "machine/backend", "", true},
+			{"node", "machine/backend", "", true},
+			{"serve", "machine/backend", "", true},
+			{"node", "machine/vm", "", false},
+			{"machine/vm", "machine/vm/efivars", "", false},
+			{"machine", "machine/vm", "", true},
+			{"machine/machinetest", "machine/vm", "", true},
+			{"controller", "machine/vm", "", true},
+			{"view/https", "machine/vm", "", true},
+			{"operator", "machine/vm/efivars", "", true},
+			{"machine/vm", "", "qemu-system", false},
+			{"machine/vm/efivars", "", "QEMU", false},
+			{"node", "", "QEMU", false},
+			{"machine", "", "qemu", true},
+			{"machine/backend", "", "QEMU", true},
+			{"machine/vmx", "", "QEMU", true},
+			{"controller", "", "Qemu", true},
+			{"view/ipmi", "", "qemu", true},
+			{"operator", "", "QEMU", true},
+			{"operator", "", "a virtual machine", false},
+		} {
+			root := t.TempDir()
+			src := "package p\n\n// " + c.text + "\n"
+			if c.imported != "" {
+				src = "package p\n\nimport _ \"" + module + "/" + c.imported + "\"\n"
+			}
+			if err := os.MkdirAll(filepath.Join(root, c.from), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, c.from, "p.go"), []byte(src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, broken, err := walkLayers(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(broken) > 1 || (len(broken) == 1) != c.broken {
+				t.Errorf("%s with import %q and text %q breaks %q, want broken %v", c.from, c.imported, c.text, broken, c.broken)
+			}
+		}
+	})
 }

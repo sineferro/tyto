@@ -809,6 +809,24 @@ func TestEscapeValue(t *testing.T) {
 	}
 }
 
+func TestRedacted(t *testing.T) {
+	for in, want := range map[string]struct {
+		n  int
+		ok bool
+	}{
+		"<redacted:12>":        {12, true},
+		"<redacted:0>":         {0, true},
+		"":                     {0, false},
+		"<redacted:012>":       {0, false},
+		"<redacted:12>x":       {0, false},
+		"Bearer <redacted:12>": {0, false},
+	} {
+		if n, ok := capdir.Redacted(in); n != want.n || ok != want.ok {
+			t.Errorf("Redacted(%q) = %d, %v; want %d, %v", in, n, ok, want.n, want.ok)
+		}
+	}
+}
+
 // linkRules are the rules a skipped link can carry.
 var linkRules = []capdir.Rule{"action", "sse", "upload", "attachment", "image", "uri", "session", "outside"}
 

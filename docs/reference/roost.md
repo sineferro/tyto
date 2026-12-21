@@ -366,7 +366,10 @@ A refusal is a fixed answer. Its status is 200 to 599.
 
 The `dmtf` baseline gives every write form but `precondition` and `annotated`, the standard Base messages, as
 `provisional`, and the run's status lists them as such. A family gives a form only to differ from them, and one it gives
-replaces the baseline's whole. A form is an empty body or a Base message with a status.
+replaces the baseline's whole. A form is an empty body or a Base message with a status, any of the DMTF's Base registry
+whose text takes no arguments or the ones the refusal has, said alike: the property for `notWritable` and `missing`, the
+value and the property for `notInList`, `typeError` and `format`, the type, property and value for `exists`, and the
+action for `unsupported`; the others have none. `ServiceTemporarilyUnavailable` alone is served with its wait left open.
 
 <!-- keys profile.Writes -->
 
@@ -392,7 +395,7 @@ replaces the baseline's whole. A form is an empty body or a Base message with a 
 
 | Key | Holds |
 |---|---|
-| `numbers` | by surface (`sensor-reading`, `legacy`, `listed`, `report`), `as-captured`, `shortest` or `int-string`; a `report` entry captured as a string or null is written as a string once its quantity is read, keeps an exponent form it was captured in, and takes `shortest` where it held no number, unless the form is `int-string` |
+| `numbers` | by surface (`sensor-reading`, `legacy`, `listed`, `report`), `as-captured`, `shortest` or `int-string`; a `report` entry captured as a string or null is written as a string once its quantity is read, keeps an exponent form it was captured in, and takes `shortest` where it held no number, unless the form is `int-string`; a signal fixed in exponent form is then its own text, trailing zeros too |
 | `etag` | how a body whose readings changed is tagged |
 | `unreadNull` | true: a reading the controller cannot read is written null, outside metric reports |
 | `report` | how a metric report entry's value is written beyond its number form |
@@ -690,7 +693,7 @@ A part of an answer is a `value`, or a `source` with one of the forms `text`, `i
 | `value` | bytes that never change, in hexadecimal |
 | `source` | a key of the machine or a part's presence, as the source of a sensor's [reading](#sensor-data-records) is, or a place, `<path>#<pointer>`, in the controller's tree that holds a text, a number or a boolean. The path has no slash at its end |
 | `text` | a text in so many bytes, 1 to 247, cut to them after a whole character or filled with zeros. A key reads as Redfish has it: `host.power` as `On`, `Off`, `PoweringOn` or `PoweringOff` |
-| `integer` | a number in so many bytes, 1, 2 or 4, the lowest first, rounded to a whole one |
+| `integer` | a number in so many bytes, 1, 2 or 4, the lowest first, rounded to a whole one, so a place captured as `0.2` or `1.5e-254` says 0 |
 | `bigEndian` | true: the highest byte of an `integer` first |
 | `version` | `device`: the major and the minor of a version, two bytes, as [Get Device ID](#the-firmware-revision-over-ipmi) has them |
 | `words` | a byte by each text that the source may have: for a place what Redfish shows, as `On` or `true`, and for a key the machine's own words. A part is `present` or `absent` and `host.power` is `on`, `off`, `powering-on` or `powering-off`: where a key has such a closed list of states, `words` must name them all |
@@ -953,6 +956,19 @@ cannot count from, such as one past 2^63-1 or written with an exponent, reads as
 A counter is never noised, a sum over one is refused, and a signal reading a count past that range, or one it does not
 count, reads nothing.
 
+A whole `from` may also be a number in exponent form, such as `1.5e-254`, for a reading past what any other signal
+holds, such as a very small error rate. The signal always reads that text as it is written, and a place captured in
+exponent form is served in the form it has, so one whose capture holds the same text gives it back byte for byte, but
+for trailing zeros that `shortest` drops. A place captured as a plain number shows it rounded to its own decimals, as it
+does any signal: `1.5e-254` at one captured `24.5` is `0.0`, and `7.5e+300` there has 301 digits before the point. One
+that gives no decimals, as a null, a report entry that held no number, or a plain number written `shortest`, shows the
+signal's own text, and one written `int-string` shows it rounded to a whole number. The number has one digit before the
+point, not 0, and at most 16 after it, then `e` or `E`, a sign or none, and an exponent of 1 to 3 digits from -400 to
+400, with no minus on one of 0. No other signal may read it, it is no term of an expression, and it takes no offset; it
+can be held, at a number or at one in this form, which no other signal can, and frozen. No sensor of IPMI, and no
+`integer` of an OEM answer, may have it as its source, as its raw value would be 0 or the last one. `roost check`
+refuses a file that breaks these rules, and the operator's act is refused 400.
+
 A signal is written with as many decimals as the finest number in its expression, or in a signal it reads, at most 6;
 a counter, with its rate's, or those of the value it last read where they are finer. The value is rounded half away
 from zero to them, and one whose digits written are all zero has no sign: never `-0`.
@@ -1055,6 +1071,7 @@ ignores.
 | `post` | its POST states in order, each held for its time |
 | `complete` | the state that completes the boot; `SystemHardwareInitializationComplete` where left out. An empty string is refused |
 | `noBoot` | the state a POST that finds nothing to boot ends at, in place of `complete`; none where left out |
+| `consolePort` | the host's serial port that its console is on, the one wired to the controller, `ttyS0` or `ttyS1`; `ttyS0` where left out. An empty string is refused. It changes nothing of a simulated host; a host in a virtual machine has its console on that port |
 | `settings` | the firmware of a part that holds the host's settings, below; none where left out |
 | `shutdownTime` | how long its OS takes to honour a graceful request, over zero and at most a day; 1s where left out |
 | `powerTime` | how long the computer takes to power on or off, over zero and at most a day; 2s where left out |
@@ -2261,7 +2278,7 @@ must answer exactly that status, so a refusal is expected as `expect: {status: 4
 | `ipmi` | a command over IPMI to poll instead, with no `expect` and no `save` of its own |
 | `expect` | what must hold |
 | `polls` | at most this many polls, 1 to 1024 |
-| `every` | how far the clock moves after a failed poll; needed for more than one poll, all of them within a day |
+| `every` | how far the clock moves after a failed poll; on a node whose host is a virtual machine, whose clock is real, the longest the poll waits for the machine to come to rest; needed for more than one poll, all of them within a day |
 
 A scenario is refused when it is not valid on its own, and by the whole-roost check when it names a role no family has,
 a machine the roost does not have, a bundle or switch a machine that would run it lacks, or a tool the roost does not

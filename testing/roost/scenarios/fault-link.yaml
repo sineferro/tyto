@@ -9,7 +9,7 @@ steps:
   - operator: {act: machine-link, body: {component: "{part}", width: 4}}
   - {request: {login: admin, method: GET, path: "{card}", expect: {at: {/PCIeInterface/LanesInUse: 4}}}}
   - name: host-off
-    operator: {act: machine-button, body: {computer: "{computer}"}}
+    operator: {act: machine-button-hold, body: {computer: "{computer}"}}
   - wait: {request: {method: GET, path: "{host}"}, expect: {at: {/PowerState: "Off"}}, polls: 30, every: 1s}
   - operator: {act: machine-reseat, body: {component: "{part}"}}
   - {request: {login: admin, method: GET, path: "{card}", expect: {at: {/PCIeInterface/LanesInUse: "{width}"}}}}

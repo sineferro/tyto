@@ -14,11 +14,11 @@ import (
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/admitted"
 	"github.com/sineferro/tyto/testing/fixtures"
@@ -46,6 +46,7 @@ type rig struct {
 	Bundle    string
 	PinWrites bool
 	Level     func(bundle string) (*admission.Resolved, error)
+	Host      *HostVM
 	roost     string // the roost the families and the platform tree come from; tyto's test roost for a replay where empty
 }
 
@@ -94,7 +95,7 @@ func sessionStore(t *testing.T, a answers) *importer.Store {
 func (c rig) config() Config {
 	cfg := Config{RedfishAddr: c.RedfishAddr, AdminAddr: c.AdminAddr, IPMIAddr: testkit.Loopback(),
 		AdminToken: c.AdminToken, Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
-		Index: c.Index, view: c.view, Level: c.Level}
+		Index: c.Index, view: c.view, Level: c.Level, Host: c.Host}
 	if c.Log != nil {
 		cfg.Log = c.Log
 	}

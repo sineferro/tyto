@@ -90,6 +90,29 @@ func TestStartsAreCopies(t *testing.T) {
 	}
 }
 
+// What a caller does to a machine reaches no later caller: not to what it declares, nor to its capabilities and offers.
+func TestMachinesAreCopies(t *testing.T) {
+	t.Parallel()
+	read := func() *machines.M {
+		ms, err := machines.Of(machines.Own(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "levels" })
+		if i < 0 {
+			t.Fatal("the test roost has no levels machine")
+		}
+		return ms[i]
+	}
+	m := read()
+	family, capability, offer := m.Machine.Family, m.Capabilities[0], m.Offers[0]
+	m.Machine.Family, m.Capabilities[0], m.Offers[0] = "edited", "edited", "edited"
+	if m = read(); m.Machine.Family != family || m.Capabilities[0] != capability || m.Offers[0] != offer {
+		t.Errorf("an edit reached a later reader: family %q, capability %q, offer %q; want %q, %q, %q",
+			m.Machine.Family, m.Capabilities[0], m.Offers[0], family, capability, offer)
+	}
+}
+
 // A roost other than the test roost is read for each content it has: a copy a test edits shows its edit, and the test
 // roost does not.
 func TestEditedRoostIsNotKept(t *testing.T) {

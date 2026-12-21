@@ -12,6 +12,7 @@ import (
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/signal"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
@@ -30,7 +31,7 @@ var reasons = []error{
 	machine.ErrStandby, machine.ErrNeverReset, machine.ErrNeverCleared, machine.ErrSettle, machine.ErrMidBoot,
 	generate.ErrHost, generate.ErrPart, belief.ErrConfig, belief.ErrRule,
 	controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace, controller.ErrIdentifyValue,
-	controller.ErrBootStore,
+	controller.ErrBootStore, signal.ErrExponent, signal.ErrDefinition,
 }
 
 // rowReasons are the words of each way a stated row is refused, which follow the row they name.

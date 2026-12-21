@@ -58,7 +58,7 @@ func (s *Sim) contents(devices []Device) map[uint8][]byte {
 				return texts[from.Place]
 			}
 			if v, ok := snap.Value(from.Key); ok && v.Validity == machine.Valid {
-				return Rendered(from.Key, v.Text)
+				return Rendered(from.Key, s.ownText(from.Key, v.Text, snap))
 			}
 			return "" // where Redfish shows what was captured at the place, which a key alone does not tell
 		})

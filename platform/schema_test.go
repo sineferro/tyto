@@ -52,6 +52,7 @@ func schemaLayout() tagdump.Layout {
 			"StatedRow source shapes":        {"<owner>.<name>", "c:<part>", "q:<signal>"},
 			"Defect breaks":                  {string(redfish.DuplicateName), string(redfish.InvalidText)},
 			"Divergence from":                FromWords,
+			"Hardware hosts.*.consolePort":   consolePorts,
 			"Topology joins[].mode":          stringsOf(joinModes),
 			"Topology joins[].readiness":     stringsOf(readinesses),
 			"ControllerSet capabilities.stored-settings unstored properties":   unstored,

@@ -22,7 +22,8 @@ const (
 
 var (
 	errNoEntry = errors.New("node: no such schedule entry")
-	errTooLate = errors.New("node: a schedule entry due past the last instant the node clock reaches")
+	errTooLate = operator.Invalid("too-late",
+		errors.New("node: a schedule entry due past the last instant the node clock reaches"))
 )
 
 // schedule is the operator's acts that a node holds ahead of time, each due a wait after it was added, on the node
@@ -82,12 +83,14 @@ func (s *schedule) add(after time.Duration, act string, body []byte) (*entry, er
 	defer s.mu.Unlock()
 	due := s.n.clk.Now().Add(after)
 	switch {
+	case act == "clock-scale" && s.n.hostTime() != nil:
+		return nil, s.n.hostTime()
 	case s.stopped:
 		return nil, operator.ErrUnavailable
 	case due.After(clock.Last):
 		return nil, errTooLate
 	case s.pending() >= maxPending:
-		return nil, operator.ErrConflict
+		return nil, operator.Conflict("schedule-full")
 	}
 	s.next++
 	e := &entry{Entry: operator.Entry{ID: s.next, Act: act, Body: slices.Clone(body), Due: due, State: operator.StatePending}}
@@ -118,9 +121,9 @@ func (s *schedule) Cancel(id int) error {
 	i := slices.IndexFunc(s.rows, func(e *entry) bool { return e.ID == id })
 	switch {
 	case i < 0:
-		return errNoEntry
+		return notHeld(errNoEntry)
 	case s.rows[i].State != operator.StatePending || s.rows[i].running:
-		return operator.ErrConflict
+		return operator.Conflict("not-pending")
 	}
 	s.cancel(s.rows[i])
 	s.trim()
@@ -216,7 +219,8 @@ func (s *schedule) fire() {
 		}
 	}()
 	for e := s.claim(); e != nil; e = s.claim() {
-		s.finish(e, s.n.make(e.Act, e.Body))
+		status, reason := s.n.make(e.Act, e.Body)
+		s.finish(e, status, reason)
 	}
 	ended = true
 }
@@ -249,11 +253,11 @@ func (s *schedule) claim() *entry {
 	return next
 }
 
-func (s *schedule) finish(e *entry, status int) {
+func (s *schedule) finish(e *entry, status int, reason string) {
 	s.mu.Lock()
 	e.running = false
 	at := e.at
-	e.At, e.Status, e.State = &at, status, operator.StateFired
+	e.At, e.Status, e.Reason, e.State = &at, status, reason, operator.StateFired
 	if status/100 != 2 {
 		e.State = operator.StateFailed
 		s.failed++
@@ -263,7 +267,10 @@ func (s *schedule) finish(e *entry, status int) {
 	s.idle.Broadcast()
 	s.mu.Unlock()
 	if failed {
-		s.n.log("schedule entry %d: the act %s answered %d", id, act, status)
+		if reason != "" {
+			reason = " " + reason
+		}
+		s.n.log("schedule entry %d: the act %s answered %d%s", id, act, status, reason)
 	}
 	crashPoint(s.n.index, "scheduled")
 }
@@ -283,19 +290,19 @@ func (s *schedule) stop() {
 	}
 }
 
-// make is the status the node's own operator API answers act with body with. An act that panics is the node's crash,
-// which its API has noted, and an entry that failed.
-func (n *Node) make(act string, body []byte) (status int) {
+// make is the status the node's own operator API answers act with body with, and the reason it gives where it refuses
+// with one. An act that panics is the node's crash, which its API has noted, and an entry that failed.
+func (n *Node) make(act string, body []byte) (status int, reason string) {
 	defer func() {
 		if recover() != nil {
-			status = http.StatusInternalServerError
+			status, reason = http.StatusInternalServerError, ""
 		}
 	}()
-	status, err := operator.Do(n.handler(), n.token, act, body)
+	status, reason, err := operator.Do(n.handler(), n.token, act, body)
 	if err != nil {
-		return http.StatusInternalServerError
+		return http.StatusInternalServerError, ""
 	}
-	return status
+	return status, reason
 }
 
 // handler is the node's operator API, built once.

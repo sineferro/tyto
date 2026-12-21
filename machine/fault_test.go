@@ -232,6 +232,40 @@ func TestOffset(t *testing.T) {
 	})
 }
 
+// A signal fixed in exponent form freezes at its own text; a snapshot that offsets one, or holds another signal at such a
+// text, is no state the machine could have saved.
+func TestFixedSignal(t *testing.T) {
+	const lit = "1.5e-254"
+	rate := machine.Quantity("psu1.rate")
+	rig := func(from string) (*machine.Core, *clock.Driven) {
+		hw, state := sigHardware(), sigOn()
+		hw.Signals["psu1.rate"] = platform.Signal{From: from}
+		state[rate] = valid(from)
+		return driven(t, rigOpts{hw: hw, state: state})
+	}
+	m, clk := rig(lit)
+	mustDo(t, m, cmd(operator, machine.Freeze{Quantity: "psu1.rate"}), machine.Applied)
+	clk.Advance(2 * time.Second)
+	wantValue(t, m, rate, lit, "two ticks after a freeze")
+	blob := saved(t, m)
+	again, clk := rig(lit)
+	mustRestore(t, again, blob)
+	clk.Advance(2 * time.Second)
+	wantValue(t, again, rate, lit, "two ticks after a restore")
+	offset := bytes.Replace(blob, []byte(`"f:psu1.rate.hold":{"text":"`+lit+`"`), []byte(`"f:psu1.rate.offset":{"text":"1"`), 1)
+	if bytes.Equal(offset, blob) {
+		t.Fatal("the snapshot holds no freeze to make an offset of")
+	}
+	if err := again.Restore(bytes.NewReader(offset)); !errors.Is(err, machine.ErrSnapshot) {
+		t.Errorf("Restore of an offset of it = %v, want ErrSnapshot", err)
+	}
+	plain, _ := rig("2")
+	mustRestore(t, plain, offset)
+	if err := plain.Restore(bytes.NewReader(blob)); !errors.Is(err, machine.ErrSnapshot) {
+		t.Errorf("Restore of a plain signal held at %s = %v, want ErrSnapshot", lit, err)
+	}
+}
+
 func TestLinks(t *testing.T) {
 	link := func(part string, width int) machine.Command {
 		return cmd(operator, machine.Link{Component: part, Width: width})

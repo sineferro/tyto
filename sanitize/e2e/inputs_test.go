@@ -171,6 +171,15 @@ func TestInputs(t *testing.T) {
 			writtenFile(t, filepath.Join(plain, "notes.txt"), []byte("notes on the rack "+canary+"\n"))
 			refused(t, "a directory of no format", "--in", plain, "--out", filepath.Join(t.TempDir(), "out"), "--key", key)
 		})
+		t.Run("the IPMI dumps the fixtures build hold no field the sanitizer does not know", func(t *testing.T) {
+			ipmi, _ := ipmiBuild(t)
+			out, _ := sanitized(t, ipmi, testKey)
+			for _, f := range reportOf(t, out).Findings {
+				if f.Kind == "notice" && f.Matcher == "field" {
+					t.Errorf("%s has a field notice at %s", f.File, f.Pointer)
+				}
+			}
+		})
 		runHooked(t, "inputs")
 	})
 

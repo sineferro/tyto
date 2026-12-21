@@ -163,6 +163,9 @@ func TestCapabilityParameters(t *testing.T) {
 			true},
 		{"virtual media of a protocol it has no URL rule for", "{virtual-media: {protocols: [OEM]}}", false},
 		{"virtual media from a collection not a path", "{virtual-media: {protocols: [HTTP], collection: Media}}", false},
+		{"network links of the system's interfaces", "{network-links: {}}", true},
+		{"network links of a collection under the manager", "{network-links: {collection: '{manager}/Interfaces'}}", true},
+		{"network links from a collection not a path", "{network-links: {collection: Interfaces}}", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fsys := tree(map[string]string{bmcSet: bmcWith(c.caps)})
@@ -350,7 +353,7 @@ func TestEveryCapabilityLoadsAlone(t *testing.T) {
 		"mirrored-boot-order": "{resource: '{system}/Oem/Order', pointer: /Order}",
 		"stored-settings":     "{pointers: [{pointer: /X, kind: boolean}]}",
 		"post-code":           "{resource: '{manager}/Post', pointer: /Code, off: '0', init: [a]}",
-		"virtual-media":       "{protocols: [HTTP]}", "password-keeps-sessions": "{}",
+		"virtual-media":       "{protocols: [HTTP]}", "network-links": "{}", "password-keeps-sessions": "{}",
 		"reset-keeps-sessions": "{}",
 		"desync":               "{effects: [{effect: power-on, outcome: dropped}]}",
 		"surface-life":         "{redfish: {restart: 1s}}",
@@ -399,6 +402,16 @@ func TestHostTimings(t *testing.T) {
 		p.Hardware.Hosts["host"].Post) != 64 {
 		t.Errorf("a POST of 64 states loads %d", len(p.Hardware.Hosts["host"].Post))
 	}
+	if h.ConsolePort != "" {
+		t.Errorf("a host that states no console port loads %q", h.ConsolePort)
+	}
+	for _, port := range []string{"ttyS0", "ttyS1"} {
+		at := strings.Replace(hosts, "complete: C", "complete: C, consolePort: "+port, 1)
+		p := load(t, tree(map[string]string{"hardware.yaml": base["hardware.yaml"] + at}), b1)
+		if got := p.Hardware.Hosts["host"].ConsolePort; got != port {
+			t.Errorf("a console on %s loads %q", port, got)
+		}
+	}
 	unstated := strings.Replace(hosts, "shutdownTime: 3s", "shutdownTime: ", 1)
 	unset := tree(map[string]string{"hardware.yaml": base["hardware.yaml"] + unstated})
 	if h := load(t, unset, b1).Hardware.Hosts["host"]; h.ShutdownTime != nil {
@@ -435,6 +448,12 @@ func TestHostTimings(t *testing.T) {
 		{"settings held by a part and no firmware", strings.Replace(hosts, "complete: C",
 			"complete: C, settings: {part: bios}", 1), platform.ErrReference},
 		{"a no-boot state of the boot complete", strings.Replace(hosts, "complete: C", "complete: C, noBoot: C", 1),
+			platform.ErrMalformed},
+		{"a console on a third port", strings.Replace(hosts, "complete: C", "complete: C, consolePort: ttyS2", 1),
+			platform.ErrMalformed},
+		{"a console on a device's path", strings.Replace(hosts, "complete: C", "complete: C, consolePort: /dev/ttyS1", 1),
+			platform.ErrMalformed},
+		{"a console on nothing", strings.Replace(hosts, "complete: C", "complete: C, consolePort: ''", 1),
 			platform.ErrMalformed},
 		{"a negative shutdown", strings.Replace(hosts, "shutdownTime: 3s", "shutdownTime: -1s", 1), platform.ErrMalformed},
 		{"a power delay past a day", strings.Replace(hosts, "powerTime: 4s", "powerTime: 24h1s", 1), platform.ErrMalformed},

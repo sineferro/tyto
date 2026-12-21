@@ -54,6 +54,11 @@ linters:
       - path: node/nodetest/nodetest\.go|testing/machines/relayed\.go
         linters: [gosec]
         text: G703
+      # The test guest's builder runs tools on the files and variables a test names, shares one read-only image, makes the
+      # directories of a cache, and packs fields whose sizes it has already bounded; its program is the guest's own init.
+      - path: testing/guest/
+        linters: [gosec]
+        text: G115|G204|G301|G306|G703
       # G104 duplicates errcheck, which owns unchecked errors and honours the preset above.
       - linters: [gosec]
         text: G104

@@ -9,7 +9,7 @@ import (
 	"github.com/sineferro/tyto/operator"
 )
 
-var errPinTarget = errors.New("node: a pin names no resource that controller answers")
+var errPinTarget = operator.Invalid("no-pin-target", errors.New("node: a pin names no resource that controller answers"))
 
 // pin and unpin wait for the operator's other acts: a level drops the pins of the level it leaves, and no others.
 func (n *Node) pin(p pins.Pin) error {
@@ -27,13 +27,13 @@ func (n *Node) unpin(t pins.Target) error {
 	n.opmu.Lock()
 	defer n.opmu.Unlock()
 	t.Path = n.treeNow().Kept(t.Path)
-	return n.pins.Clear(t)
+	return notHeld(n.pins.Clear(t))
 }
 
 // fullIsConflict is err, as the operator answers it: a pin table with no room is a conflict with its state.
 func fullIsConflict(err error) error {
 	if errors.Is(err, pins.ErrFull) {
-		return errors.Join(operator.ErrConflict, err)
+		return operator.Conflict("pins-full", err)
 	}
 	return err
 }

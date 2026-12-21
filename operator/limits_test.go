@@ -29,12 +29,12 @@ func TestBodyCaps(t *testing.T) {
 				var called int
 				h := handler(secret, watched(&called))
 				chunked := &tally{r: strings.NewReader(strings.Repeat(" ", int(r.Max)+1<<10))}
-				bareAnswer(t, "undeclared cap+1", call(h, method, r.Path, "Bearer "+secret, chunked, -1), 413)
+				refusedAs(t, "undeclared cap+1", call(h, method, r.Path, "Bearer "+secret, chunked, -1), 413)
 				if int64(chunked.n) > r.Max+1 || called != 0 {
 					t.Errorf("an undeclared body over the cap: %d read, %d calls, want at most cap+1 and none", chunked.n, called)
 				}
 				endless := &tally{r: &endless{}}
-				bareAnswer(t, "endless", call(h, method, r.Path, "Bearer "+secret, endless, -1), 413)
+				refusedAs(t, "endless", call(h, method, r.Path, "Bearer "+secret, endless, -1), 413)
 				if int64(endless.n) > r.Max+1 {
 					t.Errorf("an endless body was read for %d bytes, cap %d", endless.n, r.Max)
 				}
@@ -45,7 +45,7 @@ func TestBodyCaps(t *testing.T) {
 			h := handler(secret, watched(&called))
 			five := strings.Repeat(" ", 5<<10)
 			reads := &tally{r: strings.NewReader(five)}
-			bareAnswer(t, "5 KiB on an act", call(h, "POST", "/admin/v1/clock/advance", "Bearer "+secret, reads, 5<<10), 413)
+			refusedAs(t, "5 KiB on an act", call(h, "POST", "/admin/v1/clock/advance", "Bearer "+secret, reads, 5<<10), 413)
 			if reads.n != 0 {
 				t.Errorf("5 KiB declared on an act: %d bytes read, want none", reads.n)
 			}
@@ -80,16 +80,16 @@ func TestReadDeadlines(t *testing.T) {
 				}
 			}
 		})
-		t.Run("a body that fails mid-read is a bare 400, not Huma's 500", func(t *testing.T) {
+		t.Run("a body that fails mid-read is a 400, not Huma's 500", func(t *testing.T) {
 			var called int
 			w := call(handler(secret, watched(&called)), "POST", "/admin/v1/clock/advance", "Bearer "+secret,
 				&slow{first: `{"by":`, then: errors.New("the connection broke")}, -1)
-			bareAnswer(t, "a body that broke", w, 400)
+			refusedAs(t, "a body that broke", w, 400)
 			if called != 0 {
 				t.Errorf("a body that broke reached the node")
 			}
 		})
-		t.Run("a body that stalls past the guard is a bare 400, not a 408", func(t *testing.T) {
+		t.Run("a body that stalls past the guard is a 400, not a 408", func(t *testing.T) {
 			var called int
 			b := watched(&called)
 			b.ReadGuard, b.RestoreBytes = 50*time.Millisecond, machineMax
@@ -108,8 +108,9 @@ func TestReadDeadlines(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer resp.Body.Close()
-			if n, _ := io.Copy(io.Discard, resp.Body); resp.StatusCode != 400 || n != 0 || called != 0 {
-				t.Errorf("a stalled body = %d with %d body bytes and %d calls, want a bare 400", resp.StatusCode, n, called)
+			got, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode != 400 || string(got) != "{\"reason\":\"bad-body\"}\n" || called != 0 {
+				t.Errorf("a stalled body = %d %q with %d calls, want 400 and bad-body", resp.StatusCode, got, called)
 			}
 		})
 	})

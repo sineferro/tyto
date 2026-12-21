@@ -119,6 +119,182 @@ does not apply to, several machines and none named, and a tree of several bundle
 with exit 4, a scenario that does not read and a start its tree lacks. The node takes the `level` act as a node served
 with `--platform` does: it moves to the new bundle's own capture. A machine with no tree has no such act.
 
+## Run the host in a virtual machine
+
+[host-vm.md](host-vm.md) is the walk-through; this is the reference.
+
+By default the computer a modelled node's BMC powers boots by the machine's own timers: its POST, its OS and its answers
+to a graceful shutdown are the platform's figures, and no guest is there. `--vm FILE` has the node run that computer's host
+as a virtual machine, a process of QEMU that the node starts when the computer is powered on and ends when it is powered
+off, so that a tool under test powers on, resets and shuts down something that boots. The computer's power, its
+POST and its boot progress are still the machine's: the guest is what the OS answers with, and what it does of its own
+accord (turn itself off, reset) the machine takes as the computer's own act.
+
+The guest's console is the computer's console: what the guest writes, firmware included, is what serial over LAN and the
+operator's console read, and what a client types goes to the guest. The machine holds the last 64 KiB of the output. Of
+what is typed, no more than 4 KiB waits for a guest that does not read it: what is typed past that is lost, though the client
+is told that it was taken, as a serial port loses what its host has no room for. A power loss or reset drops what the guest
+has not read, so none of it is typed at the next boot. The operator's `machine-console-write` is refused with 409, and
+`machine-console` has nothing to give, as the guest reads what is typed itself.
+
+The console is the guest's first serial port, `ttyS0`, unless the platform's host states `consolePort: ttyS1` (see
+[hardware.yaml](../reference/roost.md#hardwareyaml)): the guest then has two, and the first leads nowhere. An operating system
+has to have its console on that port (`console=ttyS1` on a Linux kernel's command line), or serial over LAN shows the
+firmware's text alone.
+
+The POST walks its states by the node's clock up to the last one before boot complete, and waits there: the boot is
+complete when the guest's firmware hands over to a boot entry that is a disk, a network or a medium. A firmware that reports
+no bootable entry, or that starts its own shell, leaves the host at the platform's no-boot state where it names one, until
+you pick an entry there that it hands over to; a setup or boot menu is neither. A guest that resets begins the POST again. The
+`post-hang` fault stops the guest while it stands, at the state it names or at the handover if that is sooner. Clearing it, or
+moving it to a state that the POST has passed, lets the guest go on and the boot complete.
+
+A boot order that you write is given to the guest's firmware at its next boot, and one that the guest writes is shown once it
+reboots or goes off. An entry stands for a boot option by the device that its path names. The entry that an operating system
+makes for itself at its installation names a partition and a file, and so no device: it is no disk's. A written order that
+starts with a disk puts the disk's own entry, and the others it names, ahead of the operating system's, and an order in which
+the operating system's entry comes first is shown by the devices that follow it. A boot override changes no order: it is the
+firmware's next boot (`BootNext`) of each boot that it is for, in place of one that the guest asked for itself.
+
+A host that is killed while its firmware rearranges a full variable store can leave one that neither the firmware nor the node can
+read. The guest then stops before its first console output, and the next start of the node is refused for its variables. Remove
+`vars.fd` from the node's directory and start again: the node makes a new one from the template. The boot entries that the guest
+made, and its other variables, go with the old file; its disks do not.
+
+```
+$ cat vm.yaml
+qemu: /opt/qemu/bin/qemu-system-x86_64
+directory: vms
+$ tyto serve --roost testing/roost --platform boot --accounts accounts --vm vm.yaml
+```
+
+The file is YAML, and an unknown key is refused:
+
+| key | |
+| --- | --- |
+| `qemu` | the program: a path, or a name looked up on the path of programs; required. A script may stand in for it if it ends in `exec` of the program: a tyto that is killed takes its own child with it and no process under that, so a script that runs the program as a command would leave it running |
+| `code` and `vars` | the firmware's code image and its variables' template, both or neither; by default `../share/qemu/edk2-x86_64-code.fd` and `../share/qemu/edk2-i386-vars.fd` beside the program |
+| `memory` | MiB of memory, 2048 by default |
+| `processors` | how many, 2 by default |
+| `disk` | MiB of each disk file the node makes, 1024 by default; at most 1048576 |
+| `directory` | where the node keeps its files; required |
+| `network` | where the first network card leads, a mapping ([below](#the-guests-network)); left out, nowhere |
+
+A relative path in the file is the file's own directory's, a program named without a directory excepted. Node *i* of
+`--count` uses `directory/node-i`, made if it is not there, with mode 0700 and locked while the node runs: a second node,
+or a second tyto, on the same directory refuses to start. It holds `vars.fd`, which the node copies from the template the
+first time and writes the guest's boot into, and the guest's disks, `disk0.raw`, `disk1.raw` and so on
+([below](#the-guests-identity-and-disks)). The node proves the settings before it listens, by running the program once as it
+will run the host and ending it, and refuses the start, with exit 2 and the step named, when the program, the firmware, the
+variables or the directory is unusable or the program does not start.
+
+The program runs in QEMU's seccomp sandbox, with spawning, raising privileges, setting resources and the obsolete system
+calls denied. Only Linux has it: on macOS and the BSDs, or with a QEMU built without seccomp, `--no-sandbox` runs the program
+outside it. Elsewhere than Linux, a node with `--vm` and without `--no-sandbox` refuses the start with exit 2, naming the
+flag, and `--no-sandbox` without `--vm` is a usage error.
+
+Only a modelled node whose BMC powers a computer that has a host can run it: `--vm` with `--replay` alone is refused, as
+is a platform whose computer has no POST. A host of a node that was powered on when it started is running when the node is
+announced. The program and the guest end when the node does. On Linux that is so whichever way it ends; elsewhere a tyto that
+crashes, or is ended by any signal but SIGINT and SIGTERM, leaves the program running, to be ended by hand. A host that vanishes without the
+node's say (the program killed from outside, or crashing) is a power loss to the computer: it turns off, and `failures`
+lists it with kind `host` and the computer's id, a marker the log names too. The operator's `snapshot` and `restore`
+answer 409 while the computer is on or changing its power, and a restore does for a snapshot that holds it so: a process is
+no part of a snapshot. A graceful restart asks the guest to shut down, and powers the computer on again only if the guest is
+off within five minutes by the node's clock. A move to another level, by the operator or by a firmware update, leaves the guest
+running.
+
+The guest's RTC and the clock of the node's controllers are one clock. The program starts, and starts again at each power-on
+and DC cycle, with its RTC at the node's time plus the offset the machine holds for the computer, which is none at first;
+so a guest's clock reads what Redfish and IPMI show. A guest that sets its RTC sets the offset: the controllers' times follow
+it from then on, on Redfish, IPMI and the logs, while what they have dated already keeps its date. A controller whose NTP is on
+tells the node's time whatever the RTC, and a time that a client set keeps its distance from the RTC's. The offset is part of
+the machine, so it outlives power off, AC loss, a snapshot and a move to another level. A change of
+under two seconds from the offset held is no set.
+The node's clock is the RTC's reference and runs at the real rate, so the operator's `clock-advance` and `clock-scale` are refused
+with 409 on a node that runs a host, as are a schedule entry or scenario that would make either; the clock a test of tyto itself
+drives is another matter.
+
+### The guest's identity and disks
+
+The guest reads its identity from the machine, not from the settings: the manufacturer, model, serial number, UUID and
+SKU of the ComputerSystem the node serves for that computer, and the manufacturer, serial number and asset tag of the first
+chassis it links, as its firmware's system and chassis tables, so a tool that reads the guest's DMI data and one that
+reads Redfish see the same. Each replica of `--count` has the identity its own tree serves. A value the machine does
+not show, or that a table cannot carry (longer than 64 characters, or not printable ASCII), is left to the program's
+default and never made up, and a UUID that is not in the 8-4-4-4-12 form is left out.
+
+The guest has one NVMe disk for each Drive of that system's Storage resources that the served tree holds, in the order
+of the links, each with the drive's serial number. A drive whose `Status.State` is `Absent` is none, and so is one the
+tree has no resource for. A SimpleStorage resource is not read: it lists devices inline and has no Drive to take a serial
+from. A model with no drives gives the guest no disk. At most 64 are held; a computer with more refuses the start (exit 2),
+and so does one that lists more than 1024 Storage resources, or more than 1024 drives in all of them, empty bays
+included. The disks are read when the node starts: a move to another level, or a firmware update, leaves the guest as it
+was opened.
+
+NVMe serials are at most 20 characters. A longer one is cut to its last 20 characters, and a drive that shows no serial,
+or one that an earlier disk shows, or one that is not printable ASCII, is `disk` and its place in the list (`disk1`
+for the second). The node's directory holds the disks as `disk0.raw`, `disk1.raw` and so on, by place in the list, a
+sparse file of `disk` MiB made the first time the node opens. A file that is there is the disk as it is: never
+truncated, grown or replaced, so what the guest wrote stays through a power cycle, a kill and a new tyto, and an image
+put at `disk0.raw` before the first start is what the first disk holds, and what the guest boots if the machine has a
+drive at all. The files go by place in the list, not by drive, so give the node a new directory when the machine's
+drives change. A `disk.raw` left by an earlier tyto is no longer attached, and is not touched.
+
+### The guest's network
+
+The guest has one virtio network card for each EthernetInterface of the system that the served tree holds, in the order of the
+collection, at the PCI addresses `0x10.0` to `0x10.7`. A card's address is the interface's `MACAddress`, or else its
+`PermanentMACAddress`; an interface that is `Absent`, or has no unicast address of its own, or repeats one that an earlier has,
+is no card, and each replica of `--count` has the addresses its own tree serves. A machine that shows no card has one, with the
+address `52:54:00:12:34:55` plus the node's number. At most eight cards are given: the rest are listed among the run's divergences,
+as `host-boot`, with the words "network cards with no room", for as long as the guest lives.
+
+The boot options of the system stand for the cards in order: the first network option for the first card, the second for the
+second, and so for the options of an HTTP boot. A request for `Pxe` or `UefiHttp` is of the first card.
+
+Each card leads nowhere unless the file's `network` mapping says where the first one does. Left out, none does: a guest
+that boots by network finds no server. The mapping holds either `tap` or the others, and is refused with exit 2 if it does not
+read:
+
+| key | |
+| --- | --- |
+| `tap` | the name of a tap that you made for the node's user, with no script (`ip tuntap add dev NAME mode tap user USER`), which the first card is on; `%n` stands for the node's number, and more than one node needs it. A tap that is not there or cannot be opened ends the start with exit 2, naming it; the other cards lead nowhere. Taps are for Linux |
+| `tftp` | a directory, relative to the file's own, that the program's own network serves by TFTP; this and the keys below put the first card on that network, which is unrestricted: it reaches what the machine reaches |
+| `bootfile` | the name of the file in `tftp` that a network boot is told to fetch; needs `tftp` |
+| `http` | an `http` or `https` address, with no login and of at most 1024 characters, that an HTTP boot fetches: the boot entry that the node makes for an HTTP boot holds it |
+
+`network: {}` is the program's own network alone, with outside access. An address of the machine that runs the node is reached
+from the guest as `10.0.2.2`.
+
+### Cables and virtual media
+
+A cable that the operator pulls (`machine-cable`) puts that card's link down in the guest, which sees its carrier go, and
+the interface's `LinkStatus` in Redfish follows; put back, both are up again. The port is the `Id` of the card's
+EthernetInterface, and a port that no card stands for does nothing. A guest started again has the cables as they are.
+
+An image that a client inserts into a virtual media slot is fetched by the node from the address the client gave, so the node
+makes that request, from the machine that runs it: it follows the client's address, and reaches what the machine reaches. The
+node fetches `http` and `https` only, through no proxy, without checking a certificate, sending no login (an address with one,
+or a redirect to one, is refused), and following at most three redirects. An image is at most 16 GiB; a transfer that gets no
+byte for 30 seconds has stalled, and one is ended at 30 minutes in all. The image is kept in a file in the node's directory until it is ejected or the
+host is powered off, and a file that a run that died left is removed at the next start. A fetch never holds anything up:
+Redfish answers the insert as it does without a host, and the guest has the image once it is there.
+
+Each image is a read-only USB device on the guest's controller at PCI `0x1d.0`, a CD where it holds an ISO 9660 volume and a
+USB disk where it does not, plugged into the running guest, or, for a guest that starts, before it runs. At most four are held
+at once; the rest are listed. An eject takes the device out, waiting up to five seconds for the guest to let it go. A boot
+request of `Cd` or `UsbCd` is of the first CD and one of `Usb` of the first USB disk; one with no such device is listed as
+no device. A boot that asks for one that is not there while an image is still on its way waits for the fetches to end, up to
+a minute, and a power-off, a newer start or reset and the end of the node cut the wait; a boot that asks for anything else
+goes on at once. A slot past the four takes the first place that an eject frees. A boot order that puts media first while
+its image is not in is put in at the first start that has it.
+
+An image that could not be given is listed among the run's divergences, as `host-boot`, with the words "virtual media", the slot's name and one cause for as long as the slot holds it:
+"an address that is neither http nor https", "an address that refused, or did not answer", "an answer that was no image",
+"a transfer that stalled or took too long", "an image that was too large", "an image that could not be stored or attached" and
+"more images than the VM holds". The address is never in it.
+
 ## Choose a machine or platform
 
 List the roost's `platforms/` directory: each subdirectory is a tree you can serve. Each holds the `bundles/` that say
@@ -181,7 +357,7 @@ The answer is one object, `runValidity`. Its members:
 | `unmodelledWrite` | a modelled node's writes no model stands behind, which it refused, each counted |
 | `dark` | the controllers a bundle the node was at served and its bundle now does not, their state held aside |
 | `divergences` | ways the run answers otherwise than the platform would |
-| `failures` | a panic recovered at a node's boundary, which restarts its controllers as their reset does (each keeps its store, lockdown, accounts and metric report entries, unless the crash left them unreadable, when it starts as composed and that panic is listed under its id, and loses its sessions; unlike a reset, their request logs start empty, the old entries counted as dropped; a replay restarts as after an AC restore), or a Redfish or IPMI port that could not be listened on again, with its marker; absent until one occurs |
+| `failures` | a panic recovered at a node's boundary, which restarts its controllers as their reset does (each keeps its store, lockdown, accounts and metric report entries, unless the crash left them unreadable, when it starts as composed and that panic is listed under its id, and loses its sessions; unlike a reset, their request logs start empty, the old entries counted as dropped; a replay restarts as after an AC restore), a Redfish or IPMI port that could not be listened on again, or a host run by `--vm` that vanished, each with its marker; absent until one occurs |
 | `requestsDropped` | how many entries the log of the requests over Redfish gave way to newer ones |
 | `ipmiRequestsDropped` | how many the log of those over IPMI did |
 | `solCharactersLost` | how many characters a host wrote for an active console of serial over LAN that were dropped before they were sent or given up after their retries. What a console flushed, and what was under way as it ended, [is not counted](ipmi.md#serial-over-lan) |
@@ -228,7 +404,8 @@ anywhere else. It speaks plain HTTP, not TLS. On a replay the machine and contro
 404; see [operator.md](operator.md). The Redfish address defaults to `:8443`, every interface; give `--addr 127.0.0.1:8443`
 if the tool under test runs on the same host.
 
-Stop the node with SIGINT (Ctrl-C) or SIGTERM. It exits 0. From a script, stop the process you started, by its PID:
+Stop the node with SIGINT (Ctrl-C) or SIGTERM. It exits 0. One sent while the node starts waits for the start: the node
+then ends, with 0, or with the exit of a start that failed. From a script, stop the process you started, by its PID:
 
 ```
 tyto serve ... &

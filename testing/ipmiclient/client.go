@@ -50,7 +50,8 @@ type Client struct {
 	// Wait is how long an answer is waited for, 10 seconds unless set.
 	Wait time.Duration
 	// Fence has each call send a ping after its datagrams, whose pong ends the wait: what was not answered by then will not
-	// be. It needs a server that answers in the order of arrival. Where no pong comes, Wait still ends the call.
+	// be. It needs a server that answers in the order of arrival. Where no pong comes, Wait still ends the call. A closed
+	// port may refuse the ping once the call has ended, which fails the next call: ask such a port without a fence.
 	Fence bool
 	// Prompt has a fenced call end at its answer, as one with no fence does: a server that goes down as it answers sends no
 	// pong. The call tells nothing of what comes after.

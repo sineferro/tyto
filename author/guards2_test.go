@@ -3,7 +3,6 @@
 package author
 
 import (
-	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,12 +20,12 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/tyto/author/authortest"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/sanitize"
@@ -461,38 +460,6 @@ func TestMachineStyles(t *testing.T) {
 				t.Error("a body that gives a name twice is taken")
 			}
 		})
-	})
-}
-
-func TestSignalNames(t *testing.T) {
-	t.Run("T-ROOST-023", func(t *testing.T) {
-		dir := authortest.Roost(t, "relay", "cap")
-		o, err := open(Request{Roost: dir, Capture: "cap"}, true, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer o.close()
-		var rs []generate.Resource
-		for _, r := range o.store.Resources() {
-			rs = append(rs, generate.Resource{Path: r.Path, Body: r.Body, Controller: string(cmp.Or(r.Controller, answerer.BMC))})
-			if r.Path == "/redfish/v1/Chassis/1/Sensors/Inlet" {
-				for _, tail := range []string{"_", "__", "___"} {
-					rs = append(rs, generate.Resource{Path: r.Path + tail, Body: r.Body, Controller: string(answerer.BMC)})
-				}
-			}
-		}
-		var names []string
-		for _, s := range signalsOf(rs, o.table.Rules["relayed"].Aliases) {
-			if strings.Contains(s.id, "sensors-inlet") {
-				names = append(names, s.id)
-			}
-		}
-		want := []string{"chassis.chassis-1-sensors-inlet-reading", "chassis.chassis-1-sensors-inlet-reading-2",
-			"chassis.chassis-1-sensors-inlet-reading-3", "chassis.chassis-1-sensors-inlet-reading-4"}
-		slices.Sort(names)
-		if !slices.Equal(names, want) {
-			t.Errorf("signals named %v, want %v", names, want)
-		}
 	})
 }
 

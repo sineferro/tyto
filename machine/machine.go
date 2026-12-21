@@ -20,10 +20,14 @@ type Instant interface {
 // Events returns, oldest first, every batch holding an event after seq: a batch is never split, so an after in
 // the middle of one returns that batch whole. It also returns a channel closed once a later batch is published,
 // nil when none ever will be, and ok, false when batches after seq were dropped from the history kept.
+//
+// ClockAt is how far computer's RTC was ahead of the node's clock once every batch of the instant at was applied, whatever
+// of the history was dropped since, as ClockHistory keeps it.
 type Machine interface {
 	View() Instant
 	Do(c Command) Result
 	Events(after uint64) (batches []Batch, more <-chan struct{}, ok bool)
+	ClockAt(computer string, at time.Time) time.Duration
 }
 
 // Value is one piece of machine state: a region's state, a firmware slot's version or a signal's reading.

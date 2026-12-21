@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/testing/machines"
 )
 
@@ -65,12 +65,20 @@ func physicalActs(t *testing.T, m *machines.M) {
 	causedBy("firmware", bs, machine.WriteSlot{Component: bmc, Firmware: pl.Hardware.Components[bmc].Firmware[0],
 		Slot: machine.Pending, Version: "7.7"})
 	computer := fmt.Sprintf(`{"computer":%q}`, host)
+	bs = operatedBatches(t, n, "button-hold", computer)
+	causedBy("button-hold", bs, machine.Power{Computer: host, Op: machine.ButtonHold})
+	r.clk.Advance(powerOf(t, m))
+	if v := machineAt(t, n, machine.Region(host, machine.PowerRegion)); v.Text != machine.PowerOff {
+		t.Errorf("the host is %+v after the hold, want off", v)
+	}
 	bs = operatedBatches(t, n, "button", computer)
 	causedBy("button", bs, machine.Power{Computer: host, Op: machine.Button})
 	r.clk.Advance(powerOf(t, m))
-	if v := machineAt(t, n, machine.Region(host, machine.PowerRegion)); v.Text != machine.PowerOff {
-		t.Errorf("the host is %+v after the button, want off", v)
+	if v := machineAt(t, n, machine.Region(host, machine.PowerRegion)); v.Text != machine.PowerOn {
+		t.Errorf("the host is %+v after the button, want on", v)
 	}
+	operatedBatches(t, n, "button-hold", computer)
+	r.clk.Advance(powerOf(t, m))
 	bs = operatedBatches(t, n, "ac-cycle", computer)
 	causedBy("ac-cycle", bs, machine.Reset{Target: host, Class: machine.ACCycle})
 	r.clk.Advance(bootOf(t, m, answerer.BMC) + powerOf(t, m))
@@ -524,7 +532,7 @@ func TestStatusFaultWhereItSits(t *testing.T) {
 	faulted("once it has booted")
 
 	computer := nodetest.OnlyKey(t, "computers", m.PlatformAt(t, m.Bundles(t)[0]).Hardware.Computers)
-	operated(t, r.n, "button", `{"computer":"`+computer+`"}`)
+	operated(t, r.n, "button-hold", `{"computer":"`+computer+`"}`)
 	for range 120 {
 		if r.fetch(t, "GET", board).Status == 503 {
 			break

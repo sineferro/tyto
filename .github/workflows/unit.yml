@@ -13,12 +13,12 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The cache is keyed on the pinned clients' sums too, so that the builds of their module trees that tests make are
       # kept, and on this file, as a key is saved once: under race's key this job found only what race had compiled.
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache-dependency-path: |
@@ -45,11 +45,11 @@ jobs:
       - name: gate cases, from the tagged pass
         run: >-
           make gate GATES='testing/gates/tools.txt testing/gates/replay.txt testing/gates/model.txt
-          testing/gates/telemetry.txt testing/gates/proxy.txt testing/gates/ipmi.txt'
+          testing/gates/telemetry.txt testing/gates/proxy.txt testing/gates/ipmi.txt testing/gates/host.txt'
           FROM=timings/test-hooks.json
       # Every test's events, kept so that test times can be studied across runs: from a pull request too, where a slower
       # suite first shows, and when the run fails.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: test-timings

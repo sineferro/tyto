@@ -9,6 +9,7 @@ machines:
   uplevels: {start: {bundle: b1}}
   stepped: {start: {bundle: b1}}
 require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}}}
   - {wait: {polls: 1, request: {method: GET, path: /redfish/v1/Systems}, expect: {at: {"/Members@odata.count": 1}}}}
   - {wait: {polls: 1, request: {method: GET, path: "{system}"},
       expect: {at: {"/Actions/#ComputerSystem.Reset/ResetType@Redfish.AllowableValues": {has: ForceOff}}}}}

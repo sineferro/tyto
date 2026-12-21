@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/controller/belief"
-	"github.com/sineferro/tyto/ingest/answerer"
+	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // FuzzReadSnapshot holds the node's snapshot reader to its form: what it takes it reads back the same once written

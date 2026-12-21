@@ -399,6 +399,11 @@ func (b *Machine) Events(after uint64) ([]machine.Batch, <-chan struct{}, bool) 
 	return b.m.Events(after)
 }
 
+// ClockAt is the machine's, which no belief is of.
+func (b *Machine) ClockAt(computer string, at time.Time) time.Duration {
+	return b.m.ClockAt(computer, at)
+}
+
 // Arm arms an entry and returns its id.
 func (b *Machine) Arm(a Arm) (int, error) {
 	if _, ok := b.rules[a.Effect]; !ok {

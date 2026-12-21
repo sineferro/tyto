@@ -55,22 +55,31 @@ type Core struct {
 	events   int    // in hist
 	bytes    int    // of the keys and texts in hist
 	dropped  uint64 // the last sequence number dropped from hist
+	clocks   ClockHistory
 	more     chan struct{}
+	rest     bool                // whether the machine, as last shown, has come to rest
+	restMore chan struct{}       // closed at the next change shown or of rest, which may come with nothing shown
 	outputs  map[string]*output  // by computer
 	hostRuns map[string]*hostRun // by computer
 
 	// Owned by the writer.
-	head   *view   // the state as of the last batch, which the writer's next step builds on
-	held   []Batch // the batches of this step, which readers see once it ends
+	head   *view       // the state as of the last batch, which the writer's next step builds on
+	held   []heldBatch // the batches of this step, which readers see once it ends
 	seed   uint64
 	sched  []pending // by due time, then computer
 	timers []clock.Timer
 	next   time.Time // the next tick, when the machine has anything to sample
+	still  time.Time // the instant a machine at rest stands still at; zero while it runs
 	ticker clock.Timer
 	typed  map[string][]byte // by computer, what was typed to its console that its host has not read
 
-	hooks map[string]Hook // by controller
-	depth int             // how deep in a cascade of hooks' landings the writer is
+	runners map[string]hostRunner  // by computer
+	backed  map[string]*attachment // by computer, those whose host a backend runs
+	ordered map[string]bool        // the computers whose boot order was written since their last boot was given one
+	hooks   map[string]Hook        // by controller
+	given   []hostOrder            // the orders of this step, which the backends get once readers see it
+	again   []string               // the computers a restart powers on, once the commit that ended their power-off is done
+	depth   int                    // how deep in a cascade of hooks' landings the writer is
 
 	graph  *signal.Graph
 	order  []string       // the signals, in the order they are evaluated
@@ -126,8 +135,11 @@ func newCore(cfg Config) (*Core, error) {
 		hosts[id] = h
 	}
 	m := &Core{clk: cfg.Clock, id: cfg.SKU, hw: cfg.Hardware, delays: delays, hosts: hosts, maxHist: cfg.History,
-		seed: cfg.Seed, outputs: map[string]*output{}, hostRuns: map[string]*hostRun{}, typed: map[string][]byte{},
-		jobs: make(chan *job), quit: make(chan struct{}), done: make(chan struct{}), more: make(chan struct{})}
+		seed: cfg.Seed, outputs: map[string]*output{}, hostRuns: map[string]*hostRun{},
+		runners: map[string]hostRunner{}, backed: map[string]*attachment{}, ordered: map[string]bool{},
+		typed: map[string][]byte{},
+		jobs:  make(chan *job), quit: make(chan struct{}), done: make(chan struct{}), more: make(chan struct{}),
+		restMore: make(chan struct{})}
 	if !m.build() || !savable(cfg.SKU) {
 		return nil, ErrConfig
 	}
@@ -190,8 +202,10 @@ func newCore(cfg Config) (*Core, error) {
 	}
 	m.head = m.lay.view(0, vals)
 	m.cur.Store(m.head)
+	m.rest = m.atRest()
 	for id := range m.hw.Computers {
 		m.hostRuns[id] = &hostRun{m.running(id), make(chan struct{})}
+		m.runners[id] = postTimers{m}
 	}
 	return m, nil
 }
@@ -261,8 +275,15 @@ func (m *Core) Events(after uint64) ([]Batch, <-chan struct{}, bool) {
 	return out, m.more, m.dropped <= after
 }
 
+// ClockAt follows Machine.
+func (m *Core) ClockAt(computer string, at time.Time) time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.clocks.At(computer, at, stamped{view: m.cur.Load()})
+}
+
 // Stop stops the writer: every later command and restore is refused, no transition is applied, no host runs, every
-// channel Events, Output and Running handed out is closed, and they hand out none.
+// channel Events, Output, Running and Settled handed out is closed, and they hand out none.
 func (m *Core) Stop() {
 	m.stop.Do(func() { close(m.quit) })
 	<-m.done
@@ -270,7 +291,8 @@ func (m *Core) Stop() {
 	defer m.mu.Unlock()
 	if m.more != nil {
 		close(m.more)
-		m.more = nil
+		close(m.restMore)
+		m.more, m.restMore = nil, nil
 		for _, o := range m.outputs {
 			close(o.more)
 			o.more = nil
@@ -326,15 +348,38 @@ func (m *Core) loop() {
 // savable says whether a snapshot can hold text: Restore reads no longer text, nor any not UTF-8.
 func savable(text string) bool { return len(text) <= maxText && utf8.ValidString(text) }
 
-// fire is every timer's callback: it applies every transition and tick due by now, then arms the timers
-// again, so one that fired early is not lost.
+// now is the machine's instant: the clock's, or the one it stands still at while at rest.
+func (m *Core) now() time.Time {
+	if !m.still.IsZero() {
+		return m.still
+	}
+	return m.clk.Now()
+}
+
+// fire is every timer's callback. At rest it does nothing, since what ends the rest catches up.
 func (m *Core) fire() {
 	m.submit(func() {
-		m.drain(m.clk.Now())
-		m.arm()
-		if m.ticking() {
-			m.armTick()
+		if m.still.IsZero() {
+			m.catchUp()
 		}
+	})
+}
+
+// catchUp applies every transition and tick due by now, then arms the timers again, so one that fired early is not lost.
+func (m *Core) catchUp() {
+	m.drain(m.clk.Now())
+	m.arm()
+	if m.ticking() {
+		m.armTick()
+	}
+}
+
+// Resume ends the rest SaveAtRest left m in, for a machine that nothing replaced after all: what fell due meanwhile is
+// applied now, each at its own instant. A machine that is not at rest goes on as it was.
+func (m *Core) Resume() {
+	m.submit(func() {
+		m.still = time.Time{}
+		m.catchUp()
 	})
 }
 
@@ -382,12 +427,8 @@ func (m *Core) drain(now time.Time) {
 		switch p.Event {
 		case evProgress:
 			cause = Command{From: guest, Act: Progress{Computer: p.Target, State: m.step(tx, p.Due, p.Target)}}
-		case evShutdown:
-			m.answer(tx, p.Due, p.Target, p.Event)
-			cause = Command{From: guest, Act: Power{Computer: p.Target, Op: Off}}
-		case evRestart:
-			m.answer(tx, p.Due, p.Target, p.Event)
-			cause = Command{From: guest, Act: Reset{Target: p.Target, Class: HostReset}}
+		case evShutdown, evRestart:
+			cause = m.runners[p.Target].due(tx, p.Due, p.Target, p.Event)
 		case evApplyDone:
 			m.applied(tx, p.Target)
 			cause.Act = Flash{Images: []FlashImage{{Component: p.Target}}}
@@ -407,6 +448,9 @@ func (m *Core) drain(now time.Time) {
 // commit publishes what tx changed as one batch, if it changed anything, and takes its schedule. What tx
 // changed may change which signals are valid, so their validity is taken again inside the same batch.
 func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
+	if tx.cause.Act != nil {
+		cause = tx.cause
+	}
 	old := m.head
 	changes, slots := m.diff(tx, old)
 	if len(changes) > 0 {
@@ -418,6 +462,7 @@ func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
 	}
 	m.reschedule(tx.sched)
 	m.console(tx)
+	m.number(tx)
 	if len(m.hooks) > 0 {
 		apply := func(c Command) Result {
 			c = owned(c)
@@ -432,6 +477,11 @@ func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
 			m.hooks[id].Took(cause, at, tx.order, stamped{m.head, at}, apply)
 		}
 		m.depth--
+	}
+	for len(m.again) > 0 {
+		c := m.again[0]
+		m.again = m.again[1:]
+		m.restart(c, at, now)
 	}
 	// Readers see a commit once what lands at it has landed, and no later: a step of many commits is held no longer.
 	if m.depth == 0 {
@@ -534,24 +584,39 @@ func (p pending) same(o pending) bool {
 	return p.Due.Equal(o.Due) && p.Target == o.Target && p.Event == o.Event
 }
 
-// publish makes v the machine's state and b its last batch, for the writer alone; flush shows both to readers.
-func (m *Core) publish(b Batch, v *view) {
-	m.head = v
-	m.held = append(m.held, b)
+// heldBatch is a batch of a step and the machine before it, which the clock history takes the batch against.
+type heldBatch struct {
+	Batch
+	before *view
 }
 
-// flush shows readers what the writer published and which hosts run, then the hooks what they hold of it.
+// publish makes v the machine's state and b its last batch, for the writer alone; flush shows both to readers.
+func (m *Core) publish(b Batch, v *view) {
+	m.held = append(m.held, heldBatch{b, m.head})
+	m.head = v
+}
+
+// flush shows readers what the writer published and which hosts run, then the hooks what they hold of it, and then gives
+// the backends their orders, so that one which reads the machine sees what its order came of.
 func (m *Core) flush() {
 	if len(m.held) > 0 {
 		m.show()
+	} else if rest := m.atRest(); rest != m.rest {
+		// A rest that begins or ends with nothing to show is still the change Settled promised its waiters, though no
+		// reader of the events is told of it.
+		m.mu.Lock()
+		m.rest = rest
+		close(m.restMore)
+		m.restMore = make(chan struct{})
+		m.mu.Unlock()
 	}
 	m.turned()
-	if len(m.hooks) == 0 {
-		return
+	if len(m.hooks) > 0 {
+		for _, id := range slices.Sorted(maps.Keys(m.hooks)) {
+			m.hooks[id].Shown()
+		}
 	}
-	for _, id := range slices.Sorted(maps.Keys(m.hooks)) {
-		m.hooks[id].Shown()
-	}
+	m.dispatch()
 }
 
 // show appends the held batches to the history and makes the writer's state the machine's, together, before waking its
@@ -560,7 +625,9 @@ func (m *Core) flush() {
 func (m *Core) show() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, b := range m.held {
+	for _, h := range m.held {
+		b := h.Batch
+		m.clocks.Take(b, stamped{view: h.before})
 		m.hist = append(m.hist, b)
 		m.events, m.bytes = m.events+len(b.Events), m.bytes+weight(b)
 		n := 0
@@ -576,8 +643,10 @@ func (m *Core) show() {
 	clear(m.held)
 	m.held = m.held[:0]
 	m.cur.Store(m.head)
+	m.rest = m.atRest()
 	close(m.more)
-	m.more = make(chan struct{})
+	close(m.restMore)
+	m.more, m.restMore = make(chan struct{}), make(chan struct{})
 }
 
 // txn is one command's working copy: nothing reaches the machine until it commits.
@@ -590,8 +659,12 @@ type txn struct {
 	place []int // by place in order, the key's slot, or -1 for one outside them
 	sched []pending
 
-	wrote  ConsoleWrite // what a host writes to its console
-	unread []string     // the computers whose hosts lose what was typed to them
+	wrote   ConsoleWrite // what a host writes to its console
+	unread  []string     // the computers whose hosts lose what was typed to them
+	orders  []hostOrder  // what the backends of computers are told, once it commits
+	ordered []string     // the computers whose boot order it writes, other than by their guests' word
+	ending  string       // the computer whose power-off request ends in it, while it does
+	cause   Command      // what the batch is caused by in place of the command that made it, when that has one
 }
 
 type cell struct {
@@ -683,12 +756,23 @@ func (t *txn) keys(class KeyClass, owner string) []Key {
 
 // Save writes the machine as a snapshot, between commands, once every transition due by now is applied. with, if
 // given, runs between the same commands, so that what it reads of the hooks is of the same instant.
-func (m *Core) Save(w io.Writer, with func()) error {
+func (m *Core) Save(w io.Writer, with func()) error { return m.save(w, with, false) }
+
+// SaveAtRest is Save for a machine that another is to replace, and leaves m at rest, whether or not it fails: time stands
+// still for it at the snapshot's instant, so that no transition or tick falls due on it that the snapshot holds, and each
+// happens once, on the machine that goes on. At rest m answers reads and takes commands as ever, as of that instant; what a
+// command changes then is lost with m, or kept where Resume ends the rest. TakeBackends leaves m at rest for good.
+func (m *Core) SaveAtRest(w io.Writer, with func()) error { return m.save(w, with, true) }
+
+func (m *Core) save(w io.Writer, with func(), rest bool) error {
 	var b []byte
 	var err error
 	if !m.submit(func() {
-		now := m.clk.Now()
+		now := m.now()
 		m.drain(now)
+		if rest {
+			m.still = now
+		}
 		b, err = m.encode(now)
 		if with != nil {
 			with()

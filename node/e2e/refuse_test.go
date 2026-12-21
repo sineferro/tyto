@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/machines"
 )
 
@@ -124,24 +125,22 @@ func TestRefuseNode(t *testing.T) {
 			if !m.Has("firmware-update") {
 				for _, c := range [][2]string{{"update/refuse", `{"form":"bad-image"}`}, {"update/refuse/clear", `{"id":1}`},
 					{"update/refuse/clear", `{"all":true}`}} {
-					if code, _ := adminSend(t, r.n, "POST", "/admin/v1/"+c[0], c[1]); code != 409 {
-						t.Errorf("%s %s on a node that takes no update = %d, want 409", c[0], c[1], code)
-					}
+					adminWant(t, r.n, 409, "POST", "/admin/v1/"+c[0], c[1], "no-updates")
 				}
 				return
 			}
-			for name, c := range map[string][2]string{
-				"a form no controller states":     {"update/refuse", `{"form":"no-such-form"}`},
-				"a controller the node lacks":     {"update/refuse", `{"form":"bad-image","controller":"nowhere"}`},
-				"a component the node lacks":      {"update/refuse", `{"form":"bad-image","component":"nowhere"}`},
-				"a component nothing flashes":     {"update/refuse", `{"form":"bad-image","component":"board"}`},
-				"a window that is not a window":   {"update/refuse", `{"form":"bad-image","window":{"after":"soon"}}`},
-				"a count below none":              {"update/refuse", `{"form":"bad-image","count":-1}`},
-				"a clear of an entry not held":    {"update/refuse/clear", `{"id":7}`},
-				"a clear with neither id nor all": {"update/refuse/clear", `{}`},
+			for name, c := range map[string][3]string{
+				"a form none states":       {"update/refuse", `{"form":"no-such-form"}`, "no-refusal"},
+				"a controller not held":    {"update/refuse", `{"form":"bad-image","controller":"nowhere"}`, "no-controller"},
+				"a component not held":     {"update/refuse", `{"form":"bad-image","component":"nowhere"}`, "no-component"},
+				"a component none flashes": {"update/refuse", `{"form":"bad-image","component":"board"}`, "no-component"},
+				"a window that is none":    {"update/refuse", `{"form":"bad-image","window":{"after":"soon"}}`, "bad-body"},
+				"a count below none":       {"update/refuse", `{"form":"bad-image","count":-1}`, "bad-body"},
+				"a clear of no entry":      {"update/refuse/clear", `{"id":7}`, "no-entry"},
+				"a clear with no member":   {"update/refuse/clear", `{}`, "bad-body"},
 			} {
-				if code, _ := adminSend(t, r.n, "POST", "/admin/v1/"+c[0], c[1]); code != 400 {
-					t.Errorf("%s = %d, want 400", name, code)
+				if code, got := adminSend(t, r.n, "POST", "/admin/v1/"+c[0], c[1]); code != 400 || got != nodetest.Refused(c[2]) {
+					t.Errorf("%s = %d %q, want 400 %s", name, code, got, c[2])
 				}
 			}
 			if got := armedOf(t, r); len(got) != 0 {
@@ -152,9 +151,7 @@ func TestRefuseNode(t *testing.T) {
 					t.Fatalf("arming %d = %d, want 200", i+1, code)
 				}
 			}
-			if code, _ := adminSend(t, r.n, "POST", "/admin/v1/update/refuse", `{"form":"bad-image"}`); code != 409 {
-				t.Errorf("a 65th arming = %d, want 409", code)
-			}
+			adminWant(t, r.n, 409, "POST", "/admin/v1/update/refuse", `{"form":"bad-image"}`, "arms-full")
 			adminWant(t, r.n, 204, "POST", "/admin/v1/update/refuse/clear", `{"all":true}`)
 			if got := armedOf(t, r); len(got) != 0 {
 				t.Errorf("after a clear of all %+v is armed", got)
@@ -194,9 +191,7 @@ func TestRefuseNode(t *testing.T) {
 			r := levelledOf(t, machines.Named(t, "uplevels"), nil)
 			adminWant(t, r.n, 200, "POST", "/admin/v1/update/refuse", `{"form":"bad-image"}`)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b3"}`)
-			if code, _ := adminSend(t, r.n, "POST", "/admin/v1/update/refuse", `{"form":"bad-image"}`); code != 409 {
-				t.Errorf("an arming at a level that takes no update = %d, want 409", code)
-			}
+			adminWant(t, r.n, 409, "POST", "/admin/v1/update/refuse", `{"form":"bad-image"}`, "no-updates")
 			pushed(t, r)
 			if got := armedOf(t, r); len(got) != 1 || got[0].Applied != 0 {
 				t.Fatalf("at the level that takes no update %+v is armed, want the entry unapplied", got)

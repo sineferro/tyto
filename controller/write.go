@@ -139,7 +139,8 @@ type Writes struct {
 // ErrWrites is a write path missing a form a write the controller answers needs.
 var ErrWrites = errors.New("controller: writes need every form, each one a controller answers")
 
-// complete says whether w has every form in a Base message or empty, with a status, and an update service that can run.
+// complete says whether w has every form in a Base message that its arguments fill or empty, with a status, and an update
+// service that can run.
 func (w *Writes) complete() bool {
 	if w.Update != nil && !w.Update.valid() {
 		return false
@@ -149,9 +150,15 @@ func (w *Writes) complete() bool {
 		if !unset && !answerable(f.Refusal) {
 			return false
 		}
+		if m := f.Refusal.Message; !fills(m, f.Args) && m != unfilled {
+			return false
+		}
 	}
 	return true
 }
+
+// unfilled is the one message served with a place left open: how long a controller will be is not known.
+const unfilled = "ServiceTemporarilyUnavailable"
 
 // answerable says whether a controller can give r: a status, and a Base message or an empty body.
 func answerable(r profile.Refusal) bool {

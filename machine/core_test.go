@@ -248,12 +248,8 @@ func TestAlone(t *testing.T) {
 		deps := strings.Fields(string(out))
 		const module = "github.com/sineferro/tyto/"
 		for _, d := range deps {
-			// The answerer holds the record type the fixtures hand over, and imports nothing above it.
-			if d == module+"ingest/answerer" {
-				continue
-			}
 			for _, layer := range []string{"controller", "view", "operator", "node", "host", "inband", "guest", "ingest",
-				"rack"} {
+				"rack", "platform/answerer", "platform/registry"} {
 				if rest, ok := strings.CutPrefix(d, module+layer); ok && (rest == "" || strings.HasPrefix(rest, "/")) {
 					t.Errorf("the machine's tests pull in %s", d)
 				}

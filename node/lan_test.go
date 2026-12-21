@@ -86,6 +86,9 @@ const keepsPorts = runtime.GOOS == "linux"
 func wantUnreachable(t *testing.T, what string, l *lan, at net.Addr) {
 	t.Helper()
 	if keepsPorts {
+		// With no fence, whose own refusal may come after the call and then fail the next one, though the port is open by then.
+		l.c.Fence = false
+		defer func() { l.c.Fence = true }()
 		if _, err := l.c.Ping(l.ctx); !errors.Is(err, syscall.ECONNREFUSED) {
 			t.Errorf("%s: a ping ends %v, want it refused", what, err)
 		}
@@ -115,13 +118,11 @@ func (l *lan) unanswered(read func(), call func() error) error {
 	return nodetest.Within(l.t, ended)
 }
 
-// ipmiSet sets the IPMI surface of the node's BMC to state and checks the status the act answers.
-func ipmiSet(t *testing.T, n *Node, state string, want int) {
+// ipmiSet sets the IPMI surface of the node's BMC to state and checks what the act answers.
+func ipmiSet(t *testing.T, n *Node, state string, want int, because ...string) {
 	t.Helper()
 	body := `{"controller":"bmc","surface":"ipmi","state":"` + state + `"}`
-	if code, got := adminSend(t, n, "POST", "/admin/v1/surface/set", body); code != want {
-		t.Fatalf("setting the IPMI surface to %s = %d %s, want %d", state, code, got, want)
-	}
+	adminWant(t, n, want, "POST", "/admin/v1/surface/set", body, because...)
 }
 
 // tokened is the status of a read in the Redfish session of the token.
@@ -242,20 +243,21 @@ func TestIPMISurface(t *testing.T) {
 		if got, want := states(), []string{"bmc redfish up ", "bmc ipmi stuck act"}; !reflect.DeepEqual(got, want) {
 			t.Errorf("status lists %q, want %q", got, want)
 		}
-		adminWant(t, r.n, 400, "POST", "/admin/v1/surface/set", `{"controller":"bmc","surface":"web","state":"stuck"}`)
+		adminWant(t, r.n, 400, "POST", "/admin/v1/surface/set", `{"controller":"bmc","surface":"web","state":"stuck"}`,
+			"no-surface")
 		if got := states()[1]; got != "bmc ipmi stuck act" {
 			t.Errorf("a refused act leaves the surface %q", got)
 		}
 	})
 	t.Run("a surface that the set gives no life cannot be set, and is served", func(t *testing.T) {
 		r := surfaceAccounts(t)
-		ipmiSet(t, r.n, "crashed", 409)
+		ipmiSet(t, r.n, "crashed", 409, "surface-absent")
 		wantState(t, r.n, "up")
 		lanOf(t, r).in(replayAccount)
 	})
 	t.Run("a surface that only another level serves is in conflict, and one that none serves is no surface", func(t *testing.T) {
-		ipmiSet(t, modelServed(t, levelsAccounts(t, "L2")).n, "crashed", 409)
-		ipmiSet(t, modelServed(t, levelsAccounts(t)).n, "crashed", 400)
+		ipmiSet(t, modelServed(t, levelsAccounts(t, "L2")).n, "crashed", 409, "surface-absent")
+		ipmiSet(t, modelServed(t, levelsAccounts(t)).n, "crashed", 400, "no-surface")
 	})
 }
 

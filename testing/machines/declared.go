@@ -162,18 +162,15 @@ func (m *M) DeclaredMember(t testing.TB, path, member string) string {
 	return ""
 }
 
-// Families is the families of the roost the machine is in, read once for each content its families directory has had,
-// and each caller gets a copy of its own.
+// Families is the families of the roost the machine is in, as they stand now; each caller gets a copy of its own.
 func (m *M) Families(t testing.TB) profile.Table {
 	t.Helper()
-	table, err := tables.of(m.Roost, "families")
+	table, err := familiesOf(m.Roost)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return table
 }
-
-var tables = byContent[profile.Table]{read: familiesOf}
 
 func familiesOf(dir string) (profile.Table, error) {
 	root, err := os.OpenRoot(filepath.Join(dir, "families"))
@@ -231,10 +228,16 @@ func Starts(dir string) ([]roost.Launch, error) {
 			return nil, err
 		}
 	}
-	return starts.of(dir, "")
+	return starts.of(dir)
 }
 
-var starts = byContent[[]roost.Launch]{read: startsOf}
+var starts = byContent[[]roost.Launch]{read: startsOf, copy: func(s []roost.Launch) []roost.Launch {
+	out := slices.Clone(s)
+	for i := range out {
+		out[i].On = slices.Clone(out[i].On)
+	}
+	return out
+}}
 
 func startsOf(dir string) ([]roost.Launch, error) {
 	r, err := roost.Open(dir)

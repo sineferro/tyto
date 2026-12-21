@@ -265,10 +265,8 @@ func (l *loader) set(sid string) (*setFile, error) {
 	if i := s.IPMI; i != nil && i.Firmware != nil && !firmwareOf(&l.p.Hardware, *i.Firmware) {
 		return nil, fmt.Errorf("platform: %s %w: /ipmi/firmware: no firmware of a component", file, ErrReference)
 	}
-	if i := s.IPMI; i != nil && i.SOL != nil {
-		if _, ok := i.SOL.of(&l.p.Hardware, l.p.Hardware.Wiring[controller].Power); !ok {
-			return nil, fmt.Errorf("platform: %s %w: /ipmi/sol/computer: no computer of the hardware", file, ErrReference)
-		}
+	if i := s.IPMI; i != nil && i.SOL != nil && !i.SOL.on(&l.p.Hardware, l.p.Hardware.Wiring[controller].Power) {
+		return nil, fmt.Errorf("platform: %s %w: /ipmi/sol/computer: no computer of the hardware", file, ErrReference)
 	}
 	if ld := s.Capabilities.Ladder; ld != nil && !ld.fits(l.joined(controller)) {
 		return nil, fmt.Errorf("platform: %s %w: a load ladder counting connections a relayed controller never holds, "+

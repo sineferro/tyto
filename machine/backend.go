@@ -1,0 +1,503 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package machine
+
+import (
+	"encoding/json"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/sineferro/tyto/machine/backend"
+)
+
+// maxOrders bounds the orders that wait for one computer's backend.
+var maxOrders = 1 << 10
+
+// staleStart is the constraint of a guest's word about a start that does not run, or a boot of it that a reset has ended.
+const staleStart = "stale-start"
+
+// restartFor is how long after its press a graceful restart waits for the guest to turn off before the ask lapses.
+const restartFor = 5 * time.Minute
+
+// hostOrder is an order for the backend of a computer, its start numbered once the transaction that holds it commits. It
+// may instead be a note to the attachment, with no Op of a backend's, which no backend gets.
+type hostOrder struct {
+	computer string
+	backend.Order
+	at      time.Time // the transaction's instant
+	restart bool      // of a press: it asks a restart, not a shutdown
+	ends    bool      // of a kill: it ends a power-off request
+}
+
+// The notes a transaction holds for an attachment, in place of an order.
+const (
+	noteForget backend.Op = "forget" // the boot ended: a restart asked for, and a handover held, are forgotten
+	noteUnask  backend.Op = "unask"  // a press asked the OS to go down: only a restart asked for is forgotten
+	noteReboot backend.Op = "reboot" // the guest reset itself: a reset of the machine's where its boot is to be given something
+	noteSpent  backend.Op = "spent"  // the boot takes no request any more: it took its own, or could not be given it
+	noteMissed backend.Op = "missed" // the boot could not be given the order written last
+	noteLeave  backend.Op = "leave"  // the guest turned itself off
+)
+
+// attachment is what the writer keeps of a computer's backend: which start the computer is at, the orders waiting
+// to reach the backend, and the restart asked for. It is no state of the machine.
+type attachment struct {
+	last    uint64 // the number of the last start
+	resets  uint64 // how many resets have been ordered of it, 0 while it does not run
+	running bool   // whether that start still runs
+	queue   *orderQueue
+	asked   time.Time // when a restart asked of the OS lapses; zero when none
+	leaving bool      // the guest turned itself off in time to restart, and its power-off has not ended
+	held    string    // the handover the guest's firmware made while its POST was hung, heldFound or heldNothing; "" for none
+
+	attached backend.Attached // what the backend was last told of its computer's media and cables
+
+	boot    backend.Boot // what the last start or reset was given
+	request string       // the boot request it was given and has yet to take, as the region has it, "" for none
+	ignored bool         // whether that request is one the boot ignores
+	written uint64       // how many orders its boots were given since the backend was attached
+	missed  bool         // the boot could not be given the last of them
+}
+
+// forget drops what the end of a start, or a reset of it, leaves of no use: a restart asked for, and a handover held for the
+// boot that is over.
+func (a *attachment) forget() { a.asked, a.leaving, a.held = time.Time{}, false, "" }
+
+// outside runs a host in a backend: each moment is an order, and the POST still walks by the timers, as it does for
+// the timers' own host.
+type outside struct{ postTimers }
+
+func (o outside) start(tx *txn, at time.Time, computer string) {
+	tx.give(computer, backend.Start)
+	o.postTimers.start(tx, at, computer)
+}
+
+func (o outside) reset(tx *txn, at time.Time, computer string) {
+	tx.give(computer, backend.Reset)
+	o.postTimers.reset(tx, at, computer)
+}
+
+func (outside) kill(tx *txn, computer string) {
+	tx.give(computer, backend.Kill)
+	tx.orders[len(tx.orders)-1].ends = tx.ending == computer
+}
+
+func (outside) nmi(tx *txn, computer string) { tx.give(computer, backend.NMI) }
+
+// press asks the OS by an order at once, or at the end of its delay once it is up to delay it. An OS that ignores it is
+// asked nothing, whatever state it is in.
+func (o outside) press(tx *txn, at time.Time, a Power) {
+	c := a.Computer
+	resp, delay := respond(o.m.hosts[c], tx.text(Region(c, OSResponse)))
+	if tx.text(Region(c, PowerRegion)) != PowerOn || resp == OSIgnores || tx.asked(c) {
+		return
+	}
+	if a.Op != Restart {
+		tx.give(c, noteUnask)
+	}
+	if resp == OSDelays && !o.m.booting(tx, c) {
+		ev := evShutdown
+		if a.Op == Restart {
+			ev = evRestart
+		}
+		tx.sched = append(tx.sched, pending{Due: at.Add(delay), Target: c, Event: ev})
+		return
+	}
+	tx.pressed(c, a.Op == Restart)
+}
+
+// due gives the press a delayed request waits for.
+func (outside) due(tx *txn, _ time.Time, computer, ev string) Command {
+	tx.pressed(computer, ev == evRestart)
+	op := Shutdown
+	if ev == evRestart {
+		op = Restart
+	}
+	return Command{From: Source{Kind: Scheduler}, Act: Power{Computer: computer, Op: op}}
+}
+
+func (tx *txn) give(computer string, op backend.Op) {
+	tx.orders = append(tx.orders, hostOrder{computer: computer, Order: backend.Order{Op: op}, at: tx.at})
+}
+
+func (tx *txn) note(computer string, n backend.Op) { tx.give(computer, n) }
+
+func (tx *txn) pressed(computer string, restart bool) {
+	tx.give(computer, backend.Press)
+	tx.orders[len(tx.orders)-1].restart = restart
+}
+
+// Attach has b run computer's host from now on, in place of the timers, and gives it a start at once if the computer is
+// powered. The computer must be one of the machine's hosts and have no backend yet, or Attach is ErrConfig.
+func (m *Core) Attach(computer string, b backend.Backend) error {
+	err := ErrConfig
+	if !m.submit(func() {
+		m.drain(m.now())
+		_, hosted := m.hosts[computer]
+		if b == nil || !hosted || m.backed[computer] != nil {
+			return
+		}
+		m.backed[computer] = &attachment{queue: &orderQueue{b: b}}
+		m.ordered[computer] = m.head.text(Region(computer, BootEntries)) != ""
+		m.runners[computer] = outside{postTimers{m}}
+		m.align()
+		err = nil
+	}) {
+		return ErrStopped
+	}
+	return err
+}
+
+// TakeBackends has m go on with the backends of from, a machine it replaces, and ends m's rest: SaveAtRest left from at
+// rest, and InstallAtRest m with what it saved. The order queues move with what waits in them, each computer's last start
+// and whether it runs, a restart asked for, and whether a boot order waits for its next boot. from has none afterwards and
+// gives no more orders; a backend of a computer m has no host for is killed, and any other is given a start or a kill where its
+// computer's power and its start disagree.
+//
+// It runs on m's writer and, within that, on from's, which never waits for m. A transition goes
+// on in m, from its install, with what was left of it at the save; what falls due on m before it has the backends is applied
+// once it has them. So each transition is ordered once. A boot order written to from after its save is lost with from, and m
+// gives the next boot the one it has from the save, as if that was written again.
+func (m *Core) TakeBackends(from *Core) {
+	m.submit(func() {
+		var taken map[string]*attachment
+		var ordered map[string]bool
+		detach := func() {
+			taken, from.backed = from.backed, map[string]*attachment{}
+			ordered, from.ordered = from.ordered, map[string]bool{}
+			for c := range taken {
+				from.runners[c] = postTimers{from}
+			}
+		}
+		if !from.submit(detach) {
+			<-from.done
+			detach()
+		}
+		for _, c := range slices.Sorted(maps.Keys(taken)) {
+			a := taken[c]
+			if _, hosted := m.hosts[c]; !hosted {
+				a.queue.give(backend.Order{Op: backend.Kill, Start: a.last, Resets: a.resets})
+				continue
+			}
+			m.backed[c] = a
+			m.ordered[c] = m.ordered[c] || ordered[c]
+			m.runners[c] = outside{postTimers{m}}
+		}
+		m.align()
+		m.still = time.Time{}
+		m.catchUp()
+	})
+}
+
+// hostPowered says whether a computer's power region says its host runs: it is on, or going off.
+func (m *Core) hostPowered(computer string) bool {
+	switch m.head.text(Region(computer, PowerRegion)) {
+	case PowerOn, PoweringOff:
+		return true
+	}
+	return false
+}
+
+// align gives each backend a start where its computer is powered and no start runs, and a kill where it is not and one does.
+func (m *Core) align() {
+	for _, c := range slices.Sorted(maps.Keys(m.backed)) {
+		switch a := m.backed[c]; {
+		case m.hostPowered(c) && !a.running:
+			a.last++
+			a.running = true
+			m.given = append(m.given, hostOrder{computer: c, Order: backend.Order{Op: backend.Start, Start: a.last,
+				Boot: m.carry(c, a), Attached: m.tell(c, a)}})
+			if hung := m.head.text(Faulted(c, FaultPostHang)); hung != "" && hung == m.head.text(Region(c, BootProgress)) {
+				m.given = append(m.given, hostOrder{computer: c, Order: backend.Order{Op: backend.Pause, Start: a.last}})
+			}
+		case !m.hostPowered(c) && a.running:
+			m.given = append(m.given, hostOrder{computer: c, Order: backend.Order{Op: backend.Kill, Start: a.last,
+				Resets: a.resets}})
+			a.running, a.resets = false, 0
+			a.forget()
+		case a.running:
+			m.reconcile(c, a)
+		}
+	}
+}
+
+// attachedOf is what is attached to a computer, as the machine holds it now.
+func (m *Core) attachedOf(computer string) backend.Attached {
+	images, ports := map[string]string{}, []string{}
+	for k, v := range m.head.all() {
+		if k.Owner() != computer {
+			continue
+		}
+		switch k.Class() {
+		case MediaKey:
+			images[k.Name()] = v.Text
+		case CableKey:
+			ports = append(ports, k.Name())
+		}
+	}
+	slices.Sort(ports)
+	var out backend.Attached
+	if len(images) > 0 {
+		b, _ := json.Marshal(images)
+		out.Media = string(b)
+	}
+	if len(ports) > 0 {
+		b, _ := json.Marshal(ports)
+		out.Cables = string(b)
+	}
+	return out
+}
+
+// tell is what a start or reset of a computer's backend is told of what is attached, which the attachment then holds as told.
+func (m *Core) tell(c string, a *attachment) backend.Attached {
+	a.attached = m.attachedOf(c)
+	return a.attached
+}
+
+// reconcile tells the backend of a computer that runs what is attached to it, where that is not what it was last told.
+func (m *Core) reconcile(c string, a *attachment) {
+	now := m.attachedOf(c)
+	for _, o := range []struct {
+		op      backend.Op
+		changed bool
+	}{{backend.Media, now.Media != a.attached.Media}, {backend.Cable, now.Cables != a.attached.Cables}} {
+		if o.changed {
+			m.given = append(m.given, hostOrder{computer: c, Order: backend.Order{Op: o.op, Start: a.last, Resets: a.resets,
+				Attached: now}})
+		}
+	}
+	a.attached = now
+}
+
+// bootOf is what a boot of a computer is given, as the machine holds it now, and the request it is given as the region has it.
+// A boot order written since the last boot counts as one more, whatever its text: the guest may have left it unheard.
+func (m *Core) bootOf(c string, a *attachment) (b backend.Boot, request string, ignored bool) {
+	armed := func(name string) bool { _, ok := m.head.Value(Faulted(c, name)); return ok }
+	b = backend.Boot{Entries: m.head.text(Region(c, BootEntries)), Written: a.written, Nothing: armed(FaultNoBoot)}
+	if m.ordered[c] {
+		b.Written++
+	}
+	enabled := m.head.text(Region(c, BootEnabled))
+	if target := m.head.text(Region(c, BootTarget)); target != "" && (enabled == Once || enabled == Continuous) {
+		next := m.head.text(Region(c, BootNext))
+		request = requestText(target, next, enabled)
+		ignored = armed(FaultIgnoreOverride)
+		if !ignored {
+			b.Target, b.Next = target, next
+		}
+	}
+	return b, request, ignored
+}
+
+// carry is what a start or reset of a computer's backend gives its boot, which the attachment then holds as given.
+func (m *Core) carry(c string, a *attachment) backend.Boot {
+	b, request, ignored := m.bootOf(c, a)
+	a.written, a.missed, m.ordered[c] = b.Written, false, false
+	a.boot, a.request, a.ignored = b, request, ignored
+	return b
+}
+
+// owed says whether the boot that a guest's own reset begins is to be given something: a request stands, an order was written
+// or is one that the last boot could not be given, or the boot finds what it did not.
+func (m *Core) owed(c string, a *attachment) bool {
+	b, request, _ := m.bootOf(c, a)
+	return request != "" || b.Written != a.written || a.missed || b.Nothing != a.boot.Nothing
+}
+
+// restart is the power-on that ends a restart asked of a computer's OS, as it would be asked for by the scheduler: it
+// takes the guards, constraints and delay of any power-on, and leaves the computer off where one refuses it.
+func (m *Core) restart(computer string, at, now time.Time) {
+	tx := m.begin(at)
+	if r := m.power(tx, at, Power{Computer: computer, Op: On}, false); r.Outcome != "" {
+		return
+	}
+	m.relink(tx)
+	m.commit(tx, Command{From: Source{Kind: Scheduler}, Act: Power{Computer: computer, Op: On}}, at, now)
+}
+
+// number takes the orders tx holds, as the starts they are of, for dispatch to give: a start while one runs, and any other
+// order while none runs, is none. It also takes what tx notes of a restart asked for.
+func (m *Core) number(tx *txn) {
+	for _, c := range tx.ordered {
+		m.ordered[c] = true
+	}
+	for _, o := range tx.orders {
+		a := m.backed[o.computer]
+		if o.Op == noteReboot {
+			o.Op = noteForget
+			// One that the boot has not taken may stand in the backend still, withdrawn or not.
+			untaken := a.request != ""
+			if a.request = ""; untaken || m.owed(o.computer, a) {
+				o.Op = backend.Reset
+			}
+		}
+		switch o.Op {
+		case noteForget:
+			a.forget()
+			continue
+		case noteUnask:
+			// The boot goes on until the OS goes down, so what it held stays.
+			a.asked, a.leaving = time.Time{}, false
+			continue
+		case noteLeave:
+			a.leaving = !a.asked.IsZero() && !o.at.After(a.asked)
+			if !a.leaving {
+				a.forget()
+			}
+			continue
+		case noteSpent:
+			a.request = ""
+			continue
+		case noteMissed:
+			a.missed = true
+			continue
+		case noteHold:
+			a.held = o.Data
+			continue
+		case noteRelease:
+			a.held = ""
+			continue
+		case backend.Reset:
+			a.forget()
+		case backend.Kill:
+			if o.ends && a.leaving {
+				m.again = append(m.again, o.computer)
+			}
+			a.forget()
+		}
+		if (o.Op == backend.Start) == a.running {
+			continue
+		}
+		switch o.Op {
+		case backend.Start:
+			a.last++
+			a.running, a.resets = true, 0
+		case backend.Reset:
+			a.resets++
+		case backend.Kill:
+			a.running = false
+		case backend.Press:
+			if o.restart {
+				a.asked = o.at.Add(restartFor)
+			}
+		}
+		o.Start, o.Resets = a.last, a.resets
+		if !a.running {
+			a.resets = 0
+		}
+		switch o.Op {
+		case backend.Start, backend.Reset:
+			o.Boot, o.Attached = m.carry(o.computer, a), m.tell(o.computer, a)
+		case backend.Media, backend.Cable:
+			// A change undone before its order is given leaves the backend with what it was told.
+			was := a.attached
+			if o.Attached = m.tell(o.computer, a); o.Attached == was {
+				continue
+			}
+		}
+		m.given = append(m.given, o)
+	}
+}
+
+// dispatch gives the backends the orders of this step.
+func (m *Core) dispatch() {
+	for _, o := range m.given {
+		m.backed[o.computer].queue.give(o.Order)
+	}
+	m.given = m.given[:0]
+}
+
+// orderQueue is the orders waiting for one backend, and the one goroutine that gives them to it while any wait.
+type orderQueue struct {
+	b       backend.Backend
+	mu      sync.Mutex
+	waiting []backend.Order
+	giving  bool
+}
+
+// give queues o for the backend and never waits for it. At the bound a press, NMI or typing is dropped, a kill takes the
+// place of everything that waits, and a reset that of all but starts and kills: a machine that counts a reset its backend
+// never hears of would take no word of the guest again. A start follows a kill, and always goes in, and so does a pause or
+// resume, which takes the place of those that wait, since the last alone matters. A typing that follows one goes with it,
+// so that one-byte typings fill no slot; what waits of them goes with the kill or reset that comes after.
+func (q *orderQueue) give(o backend.Order) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	switch o.Op {
+	case backend.Kill, backend.Reset:
+		full := len(q.waiting) >= maxOrders
+		q.waiting = slices.DeleteFunc(q.waiting, func(w backend.Order) bool {
+			return w.Op == backend.Type || full && (o.Op == backend.Kill || w.Op != backend.Start && w.Op != backend.Kill)
+		})
+	case backend.Pause, backend.Resume:
+		if len(q.waiting) >= maxOrders {
+			q.waiting = slices.DeleteFunc(q.waiting, func(w backend.Order) bool {
+				return w.Op == backend.Pause || w.Op == backend.Resume
+			})
+		}
+	case backend.Media, backend.Cable:
+		q.supersede(o.Op)
+	case backend.Type:
+		if n := len(q.waiting); n > 0 && q.waiting[n-1].Op == backend.Type && q.waiting[n-1].Start == o.Start {
+			q.waiting[n-1].Data += o.Data
+			return
+		}
+	}
+	switch o.Op {
+	case backend.Press, backend.NMI, backend.Type:
+		if len(q.waiting) >= maxOrders {
+			return
+		}
+	}
+	q.waiting = append(q.waiting, o)
+	if !q.giving {
+		q.giving = true
+		go q.run()
+	}
+}
+
+// supersede drops the order of op that waits for the order of it that is given now, which carries all that it did: the one that
+// waits after the last start, kill and reset, and, at the bound, every one that waits.
+func (q *orderQueue) supersede(op backend.Op) {
+	from := 0
+	if len(q.waiting) < maxOrders {
+		for i := len(q.waiting); i > 0 && from == 0; i-- {
+			switch q.waiting[i-1].Op {
+			case backend.Start, backend.Kill, backend.Reset:
+				from = i
+			}
+		}
+	}
+	kept := slices.DeleteFunc(q.waiting[from:], func(w backend.Order) bool { return w.Op == op })
+	q.waiting = q.waiting[:from+len(kept)]
+}
+
+// typing is how many bytes of typing wait for the backend.
+func (q *orderQueue) typing() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	n := 0
+	for _, o := range q.waiting {
+		if o.Op == backend.Type {
+			n += len(o.Data)
+		}
+	}
+	return n
+}
+
+func (q *orderQueue) run() {
+	for {
+		q.mu.Lock()
+		if len(q.waiting) == 0 {
+			q.giving = false
+			q.mu.Unlock()
+			return
+		}
+		o := q.waiting[0]
+		q.waiting = q.waiting[1:]
+		q.mu.Unlock()
+		q.b.Do(o)
+	}
+}

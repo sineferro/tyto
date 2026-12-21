@@ -19,6 +19,7 @@ import (
 //	<computer>.staged.<name>              a setting staged for the next POST
 //	<computer>.setting.<name>             a setting applied
 //	<computer>.media.<slot>               an image attached to a virtual media slot
+//	<computer>.cable.<port>               a network cable pulled out of a port, held while it is out
 //	<component>.<firmware>.<slot>         a firmware slot, active, pending or applying
 type Key string
 
@@ -40,6 +41,7 @@ const (
 	StagedKey
 	SettingKey
 	MediaKey
+	CableKey
 )
 
 // Words of the key grammar: Unit, the owner of the whole unit's own state, which keys spell "node"; the regions and
@@ -49,7 +51,7 @@ const (
 	PowerRegion  = "power"
 	BootProgress = "boot-progress"
 	// BootProgressSince is the region holding when a computer's boot progress last changed, in RFC 3339 UTC, with
-	// the fraction of its second.
+	// the fraction of its second, and what each RTC was ahead of the node's clock then, which StampOf reads.
 	BootProgressSince = "boot-progress-since"
 	// Resets is the region holding a count that moves with every reset of a computer and every time its power goes, and
 	// with nothing else. There is none before the first.
@@ -131,7 +133,7 @@ var (
 	Healths = []string{HealthOK, HealthWarning, HealthCritical}
 	// regionWords are the words a region of a chart or of a computer's own state may be.
 	regionWords = []string{PowerRegion, BootProgress, BootProgressSince, OSResponse, activation, LinkSet, LinkWidth,
-		HealthRegion, KeptHealth, Resets}
+		HealthRegion, KeptHealth, Resets, ClockOffset}
 	// itemWords are the words of a computer's mailbox.
 	itemWords = []string{BootTarget, BootMode, BootNext, BootEnabled, BootEntries, BootConsumed, BootConsumedNext,
 		BootIgnored, SettingsEmptied, ApplyFailed}
@@ -140,14 +142,15 @@ var (
 		FaultUnconsumed, FaultIgnoreOverride, FaultNoBoot, FaultApplyFails}
 	// Slots are the slots of a firmware kind.
 	Slots = []string{Active, Pending}
-	// classWords are the words that start a setting, staged or applied, or a media slot, after a computer.
-	classWords = []string{stagedWord, settingWord, mediaWord}
+	// classWords are the words that start a setting, staged or applied, a media slot or a cable, after a computer.
+	classWords = []string{stagedWord, settingWord, mediaWord, cableWord}
 )
 
 const (
 	stagedWord  = "staged"
 	settingWord = "setting"
 	mediaWord   = "media"
+	cableWord   = "cable"
 )
 
 type parts struct {
@@ -188,6 +191,8 @@ func decode(s string) (p parts, ok bool) {
 		return parts{class: SettingKey, owner: owner, name: tail}, tail != ""
 	case mediaWord:
 		return parts{class: MediaKey, owner: owner, name: tail}, tail != ""
+	case cableWord:
+		return parts{class: CableKey, owner: owner, name: tail}, tail != ""
 	}
 	return parts{class: SlotKey, owner: owner, name: word, slot: tail},
 		platform.IsName(word) && (slices.Contains(Slots, tail) || tail == Applying)
@@ -215,7 +220,7 @@ func (k Key) Class() KeyClass { return k.parts().class }
 func (k Key) Owner() string { return k.parts().owner }
 
 // Name is the region or item of a region key, the firmware kind of a slot, the name of a setting, the slot of a
-// media attachment, the fault of a fault key and the id of a quantity.
+// media attachment, the port of a cable, the fault of a fault key and the id of a quantity.
 func (k Key) Name() string { return k.parts().name }
 
 // Slot is the slot, Active or Pending, of a slot key.
@@ -232,6 +237,9 @@ func Quantity(id string) Key { return Key("q:" + id) }
 
 // Attached is the key of the image attached to one virtual media slot of a computer.
 func Attached(computer, slot string) Key { return Key(computer + "." + mediaWord + "." + slot) }
+
+// Unplugged is the key of the network cable of one port of a computer, held while the cable is out.
+func Unplugged(computer, port string) Key { return Key(computer + "." + cableWord + "." + port) }
 
 // Staged is the key of a setting a computer applies at its next POST.
 func Staged(computer, name string) Key { return Key(computer + "." + stagedWord + "." + name) }

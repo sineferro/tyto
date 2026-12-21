@@ -41,13 +41,13 @@ func TestConsole(t *testing.T) {
 				t.Errorf("the act reads %s, want %s", got, want)
 			}
 		}
-		adminWant(t, r.n, 400, "POST", at, `{"computer":"nowhere"}`)
+		adminWant(t, r.n, 400, "POST", at, `{"computer":"nowhere"}`, "no-computer")
 	})
 	t.Run("a host that is off writes nothing", func(t *testing.T) {
 		r := modelServed(t, levelsRig(t))
 		adminWant(t, r.n, 204, "POST", "/admin/v1/machine/button", host)
 		advancedBy(t, r.n, "1h")
-		adminWant(t, r.n, 409, "POST", at+"-write", `{"computer":"host","text":"x"}`)
+		adminWant(t, r.n, 409, "POST", at+"-write", `{"computer":"host","text":"x"}`, "not-running")
 	})
 	t.Run("a move to another level leaves the console as it is", func(t *testing.T) {
 		r := modelServed(t, levelsRig(t))

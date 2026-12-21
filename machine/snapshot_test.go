@@ -681,9 +681,11 @@ func TestReaderLimits(t *testing.T) {
 		defer machine.SetQuantities(0)()
 		defer machine.SetSettings(0)()
 		defer machine.SetMedia(0)()
-		// the rig's regions, its computer's boot progress stamp and count of resets, its slots, an absent, a dark, a fallback
-		// and a misseat fault, a health and a health kept per part, its computer's mailbox, and that computer's transitions
-		const limit = 13 + 6 + 6*9 + 10 + 3
+		defer machine.SetCables(0)()
+		// the rig's regions, its computer's boot progress stamp, count of resets and clock offset, its slots, an absent, a dark,
+		// a fallback and a misseat fault, a health and a health kept per part, its computer's mailbox, and that computer's
+		// transitions
+		const limit = 13 + 7 + 6*9 + 10 + 3
 		keys := func(n int) []byte {
 			return mutate(t, blob, func(v map[string]any) {
 				for i := range n - len(stateOf(v)) - 1 {
@@ -693,6 +695,10 @@ func TestReaderLimits(t *testing.T) {
 		}
 		tryRestore(t, keys(limit), machine.ErrSnapshot)
 		tryRestore(t, keys(limit+1), machine.ErrTooLarge)
+		// Each cable that its computer may have out is room for one more.
+		defer machine.SetCables(2)()
+		tryRestore(t, keys(limit+2), machine.ErrSnapshot)
+		tryRestore(t, keys(limit+3), machine.ErrTooLarge)
 	})
 	t.Run("nesting past the limit stops the read before the format is known", func(t *testing.T) {
 		two := mutate(t, blob, func(v map[string]any) { v["format"] = 1 })

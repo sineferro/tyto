@@ -30,18 +30,10 @@ type Fault struct {
 	Kind FaultKind
 	// NetFn is a request's network function, and Command its command of that function; nil matches any.
 	NetFn, Command *uint8
-	Probability    float64 // of a match applying, in (0, 1]
-	Count          int     // the most times it applies; 0 for no limit
-	// After and For are its window, from when it was added; For 0 leaves it open.
-	After, For time.Duration
-	Delay      time.Duration // FaultLatency
-	Code       uint8         // FaultCode
-	Bytes      int           // FaultTruncate
-}
-
-// Rule is when f applies.
-func (f Fault) Rule() fault.Rule {
-	return fault.Rule{Probability: f.Probability, Count: f.Count, After: f.After, For: f.For}
+	fault.Rule
+	Delay time.Duration // FaultLatency
+	Code  uint8         // FaultCode
+	Bytes int           // FaultTruncate
 }
 
 // Clone is f with numbers of its own.
@@ -59,7 +51,7 @@ func (f Fault) Clone() fault.Fault {
 // Valid says whether f is one the engine can apply: each field in range, and only its own kind's set. A command is one of a
 // network function, so that it is matched only with that.
 func (f Fault) Valid() bool {
-	if !f.Rule().Valid() || f.NetFn != nil && !ipmi.IsRequest(*f.NetFn) || f.NetFn == nil && f.Command != nil ||
+	if !f.Rule.Valid() || f.NetFn != nil && !ipmi.IsRequest(*f.NetFn) || f.NetFn == nil && f.Command != nil ||
 		f.Kind != FaultLatency && f.Delay != 0 || f.Kind != FaultCode && f.Code != 0 ||
 		f.Kind != FaultTruncate && f.Bytes != 0 {
 		return false

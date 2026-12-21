@@ -31,6 +31,7 @@ import (
 	"github.com/sineferro/tyto/controller/controllertest"
 	rf "github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/view/fault"
 )
 
 var epoch = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
@@ -934,7 +935,7 @@ func TestOverCapFaulted(t *testing.T) {
 	}
 	t.Run("a fault on the method and path answers the over-cap request in the controller's place", func(t *testing.T) {
 		r := rigged(t, "seed", defaults)
-		r.add(t, Fault{Kind: Status, Method: "POST", Path: upload, Probability: 1, Code: 503, Body: ErrorBody})
+		r.add(t, Fault{Kind: Status, Method: "POST", Path: upload, Rule: fault.Rule{Probability: 1}, Code: 503, Body: ErrorBody})
 		if head := overCap(t, r); statusLine(head) != "HTTP/1.1 503 Service Unavailable" {
 			t.Errorf("the faulted over-cap upload answered %q, want the fault's 503", head)
 		}
@@ -944,7 +945,7 @@ func TestOverCapFaulted(t *testing.T) {
 	})
 	t.Run("a fault on another method leaves the over-cap request to the controller", func(t *testing.T) {
 		r := rigged(t, "seed", defaults)
-		r.add(t, Fault{Kind: Status, Method: "PUT", Path: upload, Probability: 1, Code: 503, Body: ErrorBody})
+		r.add(t, Fault{Kind: Status, Method: "PUT", Path: upload, Rule: fault.Rule{Probability: 1}, Code: 503, Body: ErrorBody})
 		if head := overCap(t, r); statusLine(head) != "HTTP/1.1 200 OK" {
 			t.Errorf("the over-cap upload answered %q, want the controller's 200", head)
 		}

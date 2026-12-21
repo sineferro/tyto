@@ -340,6 +340,7 @@ func rowOf(v reflect.Value, name string, tg tag) []Sourced {
 type WriteForm struct {
 	Refusal  Refusal
 	Optional bool
+	Args     string // the arguments it comes with, as its args tag names them
 }
 
 // Forms are the refusals the writes hold, in the order they are declared.
@@ -349,7 +350,7 @@ func (w Writes) Forms() []WriteForm {
 	for i := range v.NumField() {
 		if r, ok := v.Field(i).Interface().(Value[Refusal]); ok {
 			tg, _ := parseTag(v.Type().Field(i).Tag.Get("sourced"))
-			out = append(out, WriteForm{Refusal: r.V, Optional: tg.optional})
+			out = append(out, WriteForm{Refusal: r.V, Optional: tg.optional, Args: v.Type().Field(i).Tag.Get("args")})
 		}
 	}
 	return out

@@ -49,13 +49,13 @@ func TestDesyncActs(t *testing.T) {
 	t.Run("T-MODEL-382", func(t *testing.T) {
 		t.Run("a controller that cannot desync is a conflict, and nothing is armed", func(t *testing.T) {
 			d := &desyncing{err: operator.ErrConflict}
-			bareAnswer(t, "arm", send(handler(secret, d.backend()), "POST", "/admin/v1/desync/arm",
+			refusedAs(t, "arm", send(handler(secret, d.backend()), "POST", "/admin/v1/desync/arm",
 				`{"controller":"bmc","effect":"boot-order"}`), 409)
-			bareAnswer(t, "clear", send(handler(secret, d.backend()), "POST", "/admin/v1/desync/clear", `{"id":1}`), 409)
+			refusedAs(t, "clear", send(handler(secret, d.backend()), "POST", "/admin/v1/desync/clear", `{"id":1}`), 409)
 		})
 		t.Run("a request the node refuses is a bad request", func(t *testing.T) {
 			d := &desyncing{err: errRefused}
-			bareAnswer(t, "arm", send(handler(secret, d.backend()), "POST", "/admin/v1/desync/arm",
+			refusedAs(t, "arm", send(handler(secret, d.backend()), "POST", "/admin/v1/desync/arm",
 				`{"controller":"bmc","effect":"nothing"}`), 400)
 		})
 		t.Run("the acts are in the vocabulary a scenario names", func(t *testing.T) {
@@ -117,7 +117,7 @@ func TestDesyncActs(t *testing.T) {
 			`{"controller":"bmc","effect":"x","window":{"for":"x"}}`, `{"controller":"bmc","effect":"x","window":{"until":"1s"}}`,
 			`{"controller":"bmc","effect":"x","probability":0.5}`} {
 			d := &desyncing{}
-			bareAnswer(t, body, send(handler(secret, d.backend()), "POST", "/admin/v1/desync/arm", body), 400)
+			refusedAs(t, body, send(handler(secret, d.backend()), "POST", "/admin/v1/desync/arm", body), 400)
 			if len(d.arms) != 0 {
 				t.Errorf("POST %s reached the node: %+v", body, d.arms)
 			}
@@ -126,29 +126,29 @@ func TestDesyncActs(t *testing.T) {
 	t.Run("clearing is by id or all", func(t *testing.T) {
 		d := &desyncing{}
 		h := handler(secret, d.backend())
-		bareAnswer(t, "clear one", send(h, "POST", "/admin/v1/desync/clear", `{"id":4}`), 204)
-		bareAnswer(t, "clear all", send(h, "POST", "/admin/v1/desync/clear", `{"all":true}`), 204)
+		refusedAs(t, "clear one", send(h, "POST", "/admin/v1/desync/clear", `{"id":4}`), 204)
+		refusedAs(t, "clear all", send(h, "POST", "/admin/v1/desync/clear", `{"all":true}`), 204)
 		if !reflect.DeepEqual(d.cleared, []int{4}) || d.all != 1 {
 			t.Errorf("cleared %v and all %d, want 4 and one all", d.cleared, d.all)
 		}
 		for _, body := range []string{`{}`, `{"id":0}`, `{"id":1,"all":true}`, `{"all":false}`} {
-			bareAnswer(t, body, send(h, "POST", "/admin/v1/desync/clear", body), 400)
+			refusedAs(t, body, send(h, "POST", "/admin/v1/desync/clear", body), 400)
 		}
 		if !reflect.DeepEqual(d.cleared, []int{4}) || d.all != 1 {
 			t.Errorf("a refused body reached the node: cleared %v, all %d", d.cleared, d.all)
 		}
 		d.err = errRefused
-		bareAnswer(t, "an unknown id", send(h, "POST", "/admin/v1/desync/clear", `{"id":9}`), 400)
+		refusedAs(t, "an unknown id", send(h, "POST", "/admin/v1/desync/clear", `{"id":9}`), 400)
 	})
 	t.Run("a node with nothing to desync has no routes", func(t *testing.T) {
 		for _, path := range []string{"/admin/v1/desync/arm", "/admin/v1/desync/clear"} {
-			bareAnswer(t, path, send(handler(secret, operator.Backend{}), "POST", path, `{}`), 404)
+			refusedAs(t, path, send(handler(secret, operator.Backend{}), "POST", path, `{}`), 404)
 		}
 	})
 	t.Run("the routes are POST alone, behind the token", func(t *testing.T) {
 		d := &desyncing{}
 		for _, path := range []string{"/admin/v1/desync/arm", "/admin/v1/desync/clear"} {
-			bareAnswer(t, path, send(handler(secret, d.backend()), "GET", path, ""), 405)
+			refusedAs(t, path, send(handler(secret, d.backend()), "GET", path, ""), 405)
 			if w := ask(handler(secret, d.backend()), "POST", path, ""); w.Code != 401 {
 				t.Errorf("POST %s without the token = %d, want 401", path, w.Code)
 			}

@@ -6,6 +6,8 @@ roles: [system]
 checks:
   lit: {length: 4, at: {0: {mask: "01", equal: "01"}}}
   dark: {length: 4, at: {0: {mask: "01", equal: "00"}}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}}}
 steps:
   - {name: chassis status, ipmi: {login: admin, level: operator, netFn: 0x00, command: 0x01, expect: lit}}
   - {name: power down, ipmi: {login: admin, level: operator, netFn: 0x00, command: 0x02, data: "00"}}

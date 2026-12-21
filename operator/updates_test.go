@@ -71,15 +71,15 @@ func TestUpdateActs(t *testing.T) {
 	t.Run("T-MODEL-350", func(t *testing.T) {
 		t.Run("a node no controller of which takes updates answers a conflict, and expects nothing", func(t *testing.T) {
 			u := &updating{err: operator.ErrConflict}
-			bareAnswer(t, "expect", send(handler(secret, u.backend()), "POST", "/admin/v1/update/expect",
+			refusedAs(t, "expect", send(handler(secret, u.backend()), "POST", "/admin/v1/update/expect",
 				`{"sha256":"`+digest64+`","sets":{"gpu.firmware":"v1"}}`), 409)
-			bareAnswer(t, "clear", send(handler(secret, u.backend()), "POST", "/admin/v1/update/expect/clear", `{"id":1}`), 409)
-			bareAnswer(t, "clear all", send(handler(secret, u.backend()), "POST", "/admin/v1/update/expect/clear",
+			refusedAs(t, "clear", send(handler(secret, u.backend()), "POST", "/admin/v1/update/expect/clear", `{"id":1}`), 409)
+			refusedAs(t, "clear all", send(handler(secret, u.backend()), "POST", "/admin/v1/update/expect/clear",
 				`{"all":true}`), 409)
 		})
 		t.Run("a request the node refuses is a bad request", func(t *testing.T) {
 			u := &updating{err: errRefused}
-			bareAnswer(t, "expect", send(handler(secret, u.backend()), "POST", "/admin/v1/update/expect",
+			refusedAs(t, "expect", send(handler(secret, u.backend()), "POST", "/admin/v1/update/expect",
 				`{"sha256":"`+digest64+`","refuse":"nowhere"}`), 400)
 		})
 		t.Run("the acts are in the vocabulary a scenario names", func(t *testing.T) {
@@ -137,7 +137,7 @@ func TestUpdateActs(t *testing.T) {
 		for _, body := range []string{``, `[]`, `{}`, `{"sha256":"` + digest64 + `"}`,
 			`{"sha256":"` + digest64 + `","sets":{"a.b":"1"},"refuse":"x"}`, `{"sha256":"` + digest64 + `","refuse":""}`} {
 			u := &updating{}
-			bareAnswer(t, body, send(handler(secret, u.backend()), "POST", "/admin/v1/update/expect", body), 400)
+			refusedAs(t, body, send(handler(secret, u.backend()), "POST", "/admin/v1/update/expect", body), 400)
 			if len(u.expects) != 0 {
 				t.Errorf("POST %s asked the node for %+v, want nothing", body, u.expects)
 			}
@@ -195,17 +195,17 @@ func TestRefuseActs(t *testing.T) {
 	t.Run("T-MODEL-370", func(t *testing.T) {
 		t.Run("a node no controller of which takes updates answers a conflict, and arms nothing", func(t *testing.T) {
 			u := &updating{err: operator.ErrConflict}
-			bareAnswer(t, "refuse", send(handler(secret, u.backend()), "POST", "/admin/v1/update/refuse",
+			refusedAs(t, "refuse", send(handler(secret, u.backend()), "POST", "/admin/v1/update/refuse",
 				`{"form":"bad-image"}`), 409)
-			bareAnswer(t, "clear", send(handler(secret, u.backend()), "POST", "/admin/v1/update/refuse/clear", `{"id":1}`), 409)
-			bareAnswer(t, "clear all", send(handler(secret, u.backend()), "POST", "/admin/v1/update/refuse/clear",
+			refusedAs(t, "clear", send(handler(secret, u.backend()), "POST", "/admin/v1/update/refuse/clear", `{"id":1}`), 409)
+			refusedAs(t, "clear all", send(handler(secret, u.backend()), "POST", "/admin/v1/update/refuse/clear",
 				`{"all":true}`), 409)
 		})
 		t.Run("a form the node does not state, or an id it does not hold, is a bad request", func(t *testing.T) {
 			u := &updating{err: errRefused}
-			bareAnswer(t, "refuse", send(handler(secret, u.backend()), "POST", "/admin/v1/update/refuse",
+			refusedAs(t, "refuse", send(handler(secret, u.backend()), "POST", "/admin/v1/update/refuse",
 				`{"form":"nowhere"}`), 400)
-			bareAnswer(t, "clear", send(handler(secret, u.backend()), "POST", "/admin/v1/update/refuse/clear", `{"id":9}`), 400)
+			refusedAs(t, "clear", send(handler(secret, u.backend()), "POST", "/admin/v1/update/refuse/clear", `{"id":9}`), 400)
 		})
 		t.Run("the acts are in the vocabulary a scenario names, and check the body the route takes", func(t *testing.T) {
 			names := map[string]bool{}
@@ -264,7 +264,7 @@ func TestRefuseActs(t *testing.T) {
 	t.Run("a window that is not a duration is refused before the node is asked", func(t *testing.T) {
 		for _, body := range []string{`{"form":"x","window":{"after":"1 minute"}}`, `{"form":"x","window":{"for":"-5s"}}`} {
 			u := &updating{}
-			bareAnswer(t, body, send(handler(secret, u.backend()), "POST", "/admin/v1/update/refuse", body), 400)
+			refusedAs(t, body, send(handler(secret, u.backend()), "POST", "/admin/v1/update/refuse", body), 400)
 			if len(u.armed) != 0 {
 				t.Errorf("POST %s asked the node for %+v, want nothing", body, u.armed)
 			}
@@ -315,7 +315,7 @@ func TestRefuseActs(t *testing.T) {
 		}
 		u := &updating{}
 		for _, body := range []string{`{}`, `{"phase":"later"}`, `{"phase":"verify","count":-1}`, `{"phase":"apply","x":1}`} {
-			bareAnswer(t, body, send(handler(secret, u.backend()), "POST", "/admin/v1/update/stall", body), 400)
+			refusedAs(t, body, send(handler(secret, u.backend()), "POST", "/admin/v1/update/stall", body), 400)
 		}
 		if len(u.stalled) != 0 {
 			t.Errorf("a stall not well formed asked the node for %+v, want nothing", u.stalled)

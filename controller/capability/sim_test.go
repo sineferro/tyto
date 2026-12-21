@@ -42,6 +42,12 @@ type sim struct {
 
 func simOf(t *testing.T, caps platform.Capabilities) *sim {
 	t.Helper()
+	return simOn(t, capture(), caps)
+}
+
+// simOn is simOf over src.
+func simOn(t *testing.T, src neutral, caps platform.Capabilities) *sim {
+	t.Helper()
 	clk := clock.NewDriven(time.Unix(0, 0))
 	valid := func(text string) machine.Value { return machine.Value{Text: text, Validity: machine.Valid} }
 	const p = "propagate"
@@ -65,7 +71,6 @@ func simOf(t *testing.T, caps platform.Capabilities) *sim {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Stop)
-	src := capture()
 	set := built(t, over(src), caps)
 	table, err := profile.Families()
 	if err != nil {
@@ -166,4 +171,35 @@ func TestPasswordNotStored(t *testing.T) {
 	s.wantStatus("PATCH a setting", s.send("PATCH", logAt, `{"Server":"log.example"}`), forms.Done)
 	s.holds("after the writes", logAt, "hunter-secret", false)
 	s.holds("after the writes", logAt, "log.example", true)
+}
+
+// A system that shows an override takes one, whether or not its capture lists boot options or an order.
+func TestOverrideWithoutOptions(t *testing.T) {
+	with := func(boot string) *sim {
+		src := capture()
+		src[sysAt] = `{"Boot":` + boot + `}`
+		return simOn(t, src, platform.Capabilities{BootOverride: &platform.BootOverride{}})
+	}
+	const once = `{"Boot":{"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"Pxe"}}`
+	const shown = `{"BootSourceOverrideEnabled":"Disabled","BootSourceOverrideTarget":"None","BootSourceOverrideMode":"UEFI"}`
+	t.Run("an override is taken, shown, and spent by a boot", func(t *testing.T) {
+		s := with(shown)
+		s.wantStatus("PATCH Once", s.send("PATCH", sysAt, once), forms.Done)
+		s.holds("armed", sysAt, `"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"Pxe"`, true)
+		on := s.m.Do(machine.Command{From: operator, Act: machine.Power{Computer: "host", Op: machine.On}})
+		if on.Outcome != machine.Applied {
+			t.Fatalf("power on = %+v", on)
+		}
+		s.clk.Advance(time.Minute)
+		s.holds("spent", sysAt, `"BootSourceOverrideEnabled":"Disabled","BootSourceOverrideTarget":"None"`, true)
+	})
+	t.Run("it has no next boot to take", func(t *testing.T) {
+		s := with(shown)
+		s.wantStatus("PATCH BootNext", s.send("PATCH", sysAt, `{"Boot":{"BootNext":"B1"}}`), forms.NotWritable)
+	})
+	t.Run("a system that shows no override takes and grows none", func(t *testing.T) {
+		s := with(`{"StopBootOnFault":"Never"}`)
+		s.wantStatus("PATCH Once", s.send("PATCH", sysAt, once), forms.NotWritable)
+		s.holds("as captured", sysAt, "BootSourceOverride", false)
+	})
 }

@@ -23,11 +23,11 @@ import (
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/admitted"
 	"github.com/sineferro/tyto/testing/fixtures"
@@ -54,6 +54,7 @@ type rig struct {
 	Bundle    string
 	PinWrites bool
 	Level     func(bundle string) (*admission.Resolved, error)
+	Host      *node.HostVM
 	roost     string // the roost the families and the platform tree come from; tyto's test roost for a replay where empty
 }
 
@@ -102,7 +103,7 @@ func sessionStore(t *testing.T, a answers) *importer.Store {
 func (c rig) config() node.Config {
 	cfg := node.Config{RedfishAddr: c.RedfishAddr, AdminAddr: c.AdminAddr, IPMIAddr: testkit.Loopback(),
 		AdminToken: c.AdminToken, Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
-		Index: c.Index, Level: c.Level}
+		Index: c.Index, Level: c.Level, Host: c.Host}
 	if c.Log != nil {
 		cfg.Log = c.Log
 	}
@@ -341,6 +342,13 @@ func serving(t *testing.T, cfg rig) *node.Node {
 // servingOn is serving on clk.
 func servingOn(t *testing.T, cfg rig, clk clock.Clock) *node.Node {
 	t.Helper()
+	n, _ := servingStoppable(t, cfg, clk)
+	return n
+}
+
+// servingStoppable is servingOn with a way to end the node before the test does, from the test or subtest it is given.
+func servingStoppable(t *testing.T, cfg rig, clk clock.Clock) (*node.Node, func(*testing.T)) {
+	t.Helper()
 	n, err := cfg.New(t, clk)
 	if err != nil {
 		t.Fatal(err)
@@ -348,13 +356,17 @@ func servingOn(t *testing.T, cfg rig, clk clock.Clock) *node.Node {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- n.Serve(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := nodetest.Within(t, done); err != nil {
-			t.Errorf("Serve = %v after its context ended, want nil", err)
-		}
-	})
-	return n
+	var once sync.Once
+	stop := func(t *testing.T) {
+		once.Do(func() {
+			cancel()
+			if err := nodetest.Within(t, done); err != nil {
+				t.Errorf("Serve = %v after its context ended, want nil", err)
+			}
+		})
+	}
+	t.Cleanup(func() { stop(t) })
+	return n, stop
 }
 
 // replayNode serves a node on a with nodeRules, driven by base, until the test ends.

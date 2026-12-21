@@ -81,6 +81,11 @@ type Update struct {
 // maxTaskMessages is the most messages a Task ends in an exception holding.
 const maxTaskMessages = 8
 
+// updateUnfilled are the messages with places that an update's refusal may name, though it has no arguments: roosts do.
+var updateUnfilled = []string{"ResourceNotFound", "ResourceAlreadyExists", "PropertyMissing", "PropertyNotWritable",
+	"PropertyValueNotInList", "PropertyValueTypeError", "PropertyValueFormatError", "PropertyValueConflict",
+	"ActionNotSupported", "QueryParameterValueFormatError", "QueryParameterOutOfRange", unfilled}
+
 // valid says whether the update can be run: every form it names is stated and answerable.
 func (u *Update) valid() bool {
 	if u.Ledger == nil || u.Slots == nil || u.MaxImage <= 0 || u.Collection == "" || u.Type == "" ||
@@ -106,6 +111,8 @@ func (u *Update) valid() bool {
 		case (r.Now == nil) == (r.Task == nil):
 			return false
 		case r.Now != nil && !answerable(*r.Now):
+			return false
+		case r.Now != nil && !fills(r.Now.Message, "") && !slices.Contains(updateUnfilled, r.Now.Message):
 			return false
 		case r.Task != nil && (r.Task.Phase == "" || len(r.Task.Messages) > maxTaskMessages):
 			return false

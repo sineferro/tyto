@@ -43,6 +43,10 @@ that hold them.
   surfaces and controllers read and change it through one API. Each controller holds a belief of it, which is what that
   controller reports. The belief matches the truth unless the controller's platform has a desync capability, and status
   shows where the two differ.
+- **Host backend.** What runs a computer's host: the machine's own timers, or a virtual machine whose guest boots, reads
+  the console and sets its clock. The machine gives a backend its orders in order and takes its words as the computer's own
+  acts; the backend holds no machine state. The guest's clock is the node's and its console is the computer's.
+  See [host-vm.md](guides/host-vm.md).
 - **Controllers.** Each answering controller of a node, with its own identity, readiness, answer forms, durable state
   and belief of the machine. The BMC and each relayed controller, which answers on behalf of another, are built the
   same way and run on the node's one clock.

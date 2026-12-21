@@ -7,14 +7,21 @@ compatible; where it cannot, the interface moves to a new version with a migrati
 The Go packages carry no compatibility promise at any version: tyto's interfaces are the CLI, the operator API and the
 roost format.
 
-## v0.4: a host behind the controller
+## v0.5: emulated controllers
 
-A virtual host under the simulated controller: boot, identity, network boot and the host-side interfaces a controller
-talks to.
+Real controller firmware, public firmware first, run under emulation in the place of a simulated controller, then the
+whole machine emulated. An emulated controller is one more client of the machine model, joined to it by wires instead
+of calls: power lines, the KCS channel, the serial port, I2C, flash and USB. Whether a controller is emulated is a
+choice of the serving, as the host's virtual machine is; how its board runs is data in the roost. A refactor of the
+controller, the node and the machine around that boundary follows in v0.5.1.
 
-## Later
+## v0.6: the split
 
-Emulated controller firmware, more kinds of device, and more surfaces, each over the same machine model.
+The roost and what makes one, capture, sanitize and record, with the platform definitions, move to a repository of their
+own, which tyto imports and which imports nothing of tyto's. The roost format keeps `tyto/v1`, and tyto keeps its
+commands through v0.6 and says where each went.
 
-In-band characterization data, such as `lshw`'s JSON output, for the PCIe tree and NUMA topology a given BIOS, BMC and
-kernel report.
+## v0.7: the host's PCIe layout
+
+In-band characterization data, such as `lshw`'s JSON output, sanitized and taken into the roost, then the PCIe tree and
+NUMA topology a given BIOS, BMC and kernel report, given to the host's virtual machine and compared with the captures.

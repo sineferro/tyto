@@ -291,7 +291,8 @@ func TestCheckedTestRoost(t *testing.T) {
 	for _, l := range ch.Starts() {
 		got = append(got, l.Machine+" "+fmt.Sprint(l.Bundle, l.On))
 	}
-	want := []string{"boot b1[]", "counted b1[]", "desync b1[]", "enumerated b1[]", "integrity b1[]", "integrity b2[]",
+	want := []string{"boot b1[]", "counted b1[]", "desync b1[]", "enumerated b1[]", "host b1[]", "integrity b1[]",
+		"integrity b2[]",
 		"kept-target b1[]", "levels b1[]", "levels b2[l2]",
 		"levels b3[l2]", "media b1[]", "media b2[]",
 		"pair b1[]", "pair b2[dark-far]",

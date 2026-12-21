@@ -189,6 +189,21 @@ func TestSkewInDurations(t *testing.T) {
 	}
 }
 
+func TestClone(t *testing.T) {
+	m, err := roost.ReadMachine([]byte(skewed("{behind: 2s, spread: 1m}")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := m.Clone()
+	if !reflect.DeepEqual(c, m) {
+		t.Fatalf("the copy is %+v, want %+v", c, m)
+	}
+	c.Styles["c"].Skew.Behind, c.Styles["other"] = 0, roost.AnswerStyle{}
+	if s := m.Styles["c"].Skew; time.Duration(s.Behind) != 2*time.Second || len(m.Styles) != 1 {
+		t.Errorf("an edit of the copy reached the machine: %+v", m.Styles)
+	}
+}
+
 func TestIndent(t *testing.T) {
 	write := func(style string) string {
 		m, err := roost.ReadMachine([]byte(strings.Replace(root, "c: {}", "c: "+style, 1)))

@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/platform/answerer"
 	surf "github.com/sineferro/tyto/view/life"
 
 	"github.com/sineferro/tyto/internal/wire"
@@ -70,7 +70,8 @@ func TestSurfaceDarkImage(t *testing.T) {
 	t.Run("a BMC whose own image is dark takes no surface act, and a replace of its part ends its surface's state",
 		func(t *testing.T) {
 			r := darkCrashed(t)
-			adminWant(t, r.n, 409, "POST", "/admin/v1/surface/set", `{"controller":"bmc","surface":"redfish","state":"up"}`)
+			adminWant(t, r.n, 409, "POST", "/admin/v1/surface/set", `{"controller":"bmc","surface":"redfish","state":"up"}`,
+				"controller-dark")
 			if got := surfaceState(t, r.n); got != "crashed" {
 				t.Fatalf("the surface is %s after a refused act, want crashed", got)
 			}

@@ -53,7 +53,7 @@ func (s *Sim) Memory() *Memory {
 		s.upd.mu.Unlock()
 	}
 	now := s.clk.Now()
-	m.clock = s.clock.reading()
+	m.clock = s.clock.at(now)
 	m.at = m.clock.tell(now)
 	s.wmu.Lock()
 	defer s.wmu.Unlock()

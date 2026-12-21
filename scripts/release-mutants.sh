@@ -71,6 +71,11 @@ mutant 'a node fails every snapshot' node/hook.go \
 mutant 'a node times its lives on a clock that stands still' node/hook.go \
   's/import \(\n/import (\n\t"time"\n/ and '\
 's/return clock.Real\(\)/return clock.NewDriven(time.Unix(0, 0))/'
+mutant 'a node opens no virtual machine for its host' node/hook.go \
+  's/import \(\n/import (\n\t"errors"\n/ and '\
+'s/v, err := vm.Open\(s, c\)/v, err := vm.Open(s, c); err = errors.Join(err, errors.New("x"))/'
+mutant 'a node opens its host with no configuration of its own' node/hook.go \
+  's/func hostConfig\(c vm.Config, _ int\) vm.Config \{ return c \}/func hostConfig(vm.Config, int) vm.Config { return vm.Config{} }/'
 mutant 'a trace write is cut short' internal/format/trace/hook.go \
   's/package trace\n/package trace\n\nimport "io"\n/ and '\
 's/\{ return n, nil \}/{ return n \/ 2, io.ErrShortWrite }/'
@@ -78,4 +83,8 @@ mutant 'a scaffold binds one signal fewer' author/hook.go \
   's/\{ return maxSignals \}/{ return maxSignals - 1 }/'
 mutant 'the version is reported wrong' internal/version/hook.go \
   's/\{ return v \}/{ return v + "-x" }/'
+mutant 'the monitor stream of a host is wrapped' machine/vm/hook.go \
+  's/\{ return p\.qmp \}/{ return struct{ net.Conn }{p.qmp} }/'
+mutant 'a host panics on its console text' machine/vm/hook.go \
+  's/tapConsole\(\*proc, \[\]byte\) \{\}/tapConsole(*proc, []byte) { panic("console") }/'
 exit $survived

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/ingest/answerer"
+	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // Served is a resource of an expanded machine as its controller answers a read of it: its body as the controller writes

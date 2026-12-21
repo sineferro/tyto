@@ -295,6 +295,7 @@ type settings struct {
 	rebooted  func(by string)
 	acCycle   func(computer string)
 	tagSeed   []byte
+	clockOf   string
 }
 
 // WithBootTime makes the controller the machine's controller id: after each reset it boots for boot, answering nothing
@@ -302,6 +303,10 @@ type settings struct {
 func WithBootTime(id string, boot time.Duration) Option {
 	return func(s *settings) { s.id, s.boot = id, boot }
 }
+
+// WithClockOf has the controller's clock be that of computer's RTC: the node's clock plus the offset the machine holds for it,
+// and the controller's own offset from that. Without it the clock is the node's, and the controller's own offset from it.
+func WithClockOf(computer string) Option { return func(s *settings) { s.clockOf = computer } }
 
 // WithImage names the parts that hold the controller's own image: while a flash has left one dark, the controller answers
 // nothing, until the part is replaced.
@@ -378,7 +383,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	s := &Sim{src: src, captured: captured, errs: errs, m: m, route: set.route, reads: set.reads, binding: set.binding,
 		tagSeed: set.tagSeed, pins: set.pins, pinWrites: set.pinWrites, w: set.writes, rep: set.reports,
 		priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted, clk: clk,
-		clock: &wallClock{}, acCycle: set.acCycle}
+		clock: &wallClock{m: m, of: set.clockOf}, acCycle: set.acCycle}
 	if s.rep != nil {
 		s.rep.goBy(s.clock)
 	}
@@ -441,6 +446,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		}
 	}
 	s.newRunning()
+	s.clock.now.Store(&reading{ref: s.ntpOn(nil, m.View())})
 	return s, nil
 }
 

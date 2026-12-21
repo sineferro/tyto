@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/capture"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // Form is what Build writes.

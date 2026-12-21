@@ -35,13 +35,13 @@ func TestScheduleBounds(t *testing.T) {
 					first = id
 				}
 			}
-			scheduledAs(t, n, 409, "1h", "clock-scale", scaleAct(2))
+			scheduledAs(t, n, 409, "1h", "clock-scale", scaleAct(2), "schedule-full")
 			if got := len(scheduleOf(t, n).Entries); got != 256 {
 				t.Errorf("the schedule holds %d entries after a refused add, want 256", got)
 			}
 			adminWant(t, n, 204, "POST", "/admin/v1/schedule/clear", fmt.Sprintf(`{"id":%d}`, first))
 			scheduled(t, n, "1h", "clock-scale", scaleAct(2))
-			scheduledAs(t, n, 409, "1h", "clock-scale", scaleAct(2))
+			scheduledAs(t, n, 409, "1h", "clock-scale", scaleAct(2), "schedule-full")
 		})
 		t.Run("at most 256 finished entries are kept, the oldest given up and counted", func(t *testing.T) {
 			n := serving(t, rootCfg(t, testkit.Loopback()))
@@ -79,7 +79,7 @@ func TestScheduleBounds(t *testing.T) {
 		t.Run("an entry due past the last instant the clock reaches is refused, and nothing is held", func(t *testing.T) {
 			n := serving(t, rootCfg(t, testkit.Loopback()))
 			nearLast(t, n, time.Minute)
-			scheduledAs(t, n, 400, "1m1ns", "clock-scale", scaleAct(2))
+			scheduledAs(t, n, 400, "1m1ns", "clock-scale", scaleAct(2), "too-late")
 			if got := scheduleOf(t, n); len(got.Entries) != 0 {
 				t.Fatalf("the schedule holds %+v after the refusal, want nothing", got.Entries)
 			}

@@ -32,6 +32,7 @@ const (
 	RunModelled = "L0"
 	KindPanic   = "panic"
 	KindListen  = "listen"
+	KindHost    = "host"
 )
 
 const (
@@ -39,39 +40,52 @@ const (
 	maxActBytes = 4 << 10
 )
 
-// bare is an answer that is a status and nothing else: the one error body of the API.
-type bare struct{ status int }
+// refusal is an answer that is a status, and for a 400 or a 409 the one reason it gives: the only error body of the API.
+type refusal struct {
+	status int
+	word   string
+}
 
 var words = map[int]string{400: "bad-request", 401: "unauthorized", 404: "not-found", 405: "method-not-allowed",
 	409: "conflict", 413: "too-large", 415: "unsupported-media-type", 500: "internal"}
 
-func (e bare) Error() string           { return words[e.status] }
-func (e bare) GetStatus() int          { return e.status }
-func (bare) ContentType(string) string { return "application/json" }
+// refuse is the refusal of status: a 400 or a 409 says word, and any other nothing.
+func refuse(status int, word string) refusal {
+	if status != http.StatusBadRequest && status != http.StatusConflict {
+		word = ""
+	}
+	return refusal{status, word}
+}
 
-// answer is the status an error from a Backend part is answered with.
+func (e refusal) Error() string           { return words[e.status] }
+func (e refusal) GetStatus() int          { return e.status }
+func (refusal) ContentType(string) string { return "application/json" }
+
+// answer is the refusal an error from a Backend part is answered with.
 func answer(err error) error {
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, ErrConflict):
-		return bare{http.StatusConflict}
+		return refuse(http.StatusConflict, reasonOf(err, "conflict"))
 	case errors.Is(err, ErrUnavailable):
-		return bare{http.StatusInternalServerError}
+		return refuse(http.StatusInternalServerError, "")
+	case errors.Is(err, ErrBody):
+		return refuse(http.StatusBadRequest, reasonOf(err, "bad-body"))
 	}
-	return bare{http.StatusBadRequest}
+	return refuse(http.StatusBadRequest, reasonOf(err, "bad-request"))
 }
 
-// installErrors makes every refusal Huma raises a bare status, once for the process: its constructors are package
-// variables. A status Huma reports as 408 (a stalled body), 422 (a schema) or 500 (a body that failed mid-read) is a
-// 400, as a body this API cannot read always was. answer builds its own 500, so none reaches here from a handler.
+// installErrors makes every refusal Huma raises a refusal of this API, once for the process: its constructors are
+// package variables. A status Huma reports as 408 (a stalled body), 422 (a schema) or 500 (a body that failed mid-read)
+// is a 400, as a body this API cannot read always was. answer builds its own 500, so none reaches here from a handler.
 var installErrors = sync.OnceFunc(func() {
 	huma.NewError = func(status int, _ string, _ ...error) huma.StatusError {
 		switch status {
 		case http.StatusRequestTimeout, http.StatusUnprocessableEntity, http.StatusInternalServerError:
 			status = http.StatusBadRequest
 		}
-		return bare{status}
+		return refuse(status, "bad-body")
 	}
 	huma.NewErrorWithContext = func(_ huma.Context, status int, msg string, errs ...error) huma.StatusError {
 		return huma.NewError(status, msg, errs...)
@@ -90,10 +104,15 @@ var nullOnlyRaw = jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(func(dec *jso
 	return errors.ErrUnsupported
 }))
 
-// marshal writes v as json.Marshal of v1 would, and a newline: the same bytes the API always sent.
+// marshal writes v as json.Marshal of v1 would, and a newline: the same bytes the API always sent. A refusal is its
+// reason, or nothing where it gives none.
 func marshal(w io.Writer, v any) error {
-	if _, ok := v.(bare); ok {
-		return nil
+	if r, ok := v.(refusal); ok {
+		if r.word == "" {
+			return nil
+		}
+		_, err := io.WriteString(w, `{"reason":"`+r.word+"\"}\n")
+		return err
 	}
 	if err := jsonv2.MarshalWrite(w, v, json.DefaultOptionsV1()); err != nil {
 		return err
@@ -141,13 +160,19 @@ func newBuilder(b Backend) *builder {
 	return &builder{api: humago.New(mux, cfg), mux: mux, b: b, table: map[string]route{}}
 }
 
-// documented gives an operation body-less answers for each refusal it can make, in place of Huma's error model, and
-// the cap its body is read to, which Huma does not write.
-func documented(_ *huma.OpenAPI, op *huma.Operation) {
+// documented gives an operation the answer of each refusal it can make, in place of Huma's error model: a 400 and a
+// 409 give a reason, and the others no body. It gives the cap its body is read to too, which Huma does not write.
+func documented(oapi *huma.OpenAPI, op *huma.Operation) {
 	delete(op.Responses, "default")
 	codes, _ := op.Metadata["refusals"].([]int)
 	for _, c := range append([]int{http.StatusUnauthorized}, codes...) {
-		op.Responses[fmt.Sprint(c)] = &huma.Response{Description: http.StatusText(c) + ", with no body"}
+		r := &huma.Response{Description: http.StatusText(c) + ", with no body"}
+		if c == http.StatusBadRequest || c == http.StatusConflict {
+			r.Description = http.StatusText(c) + ", with its reason"
+			r.Content = map[string]*huma.MediaType{"application/json": {
+				Schema: oapi.Components.Schemas.Schema(reflect.TypeFor[reasonBody](), true, "")}}
+		}
+		op.Responses[fmt.Sprint(c)] = r
 	}
 	if op.RequestBody != nil {
 		if op.Extensions == nil {
@@ -186,7 +211,7 @@ func add[I, O any](bl *builder, op huma.Operation, max int64, h func(context.Con
 			// Encoded whole before anything is written, so a value that cannot be is a 500, never half a 200.
 			if f := reflect.ValueOf(out).Elem().FieldByName("Body"); f.IsValid() && f.Kind() != reflect.Func &&
 				marshal(io.Discard, f.Interface()) != nil {
-				return nil, bare{http.StatusInternalServerError}
+				return nil, refuse(http.StatusInternalServerError, "")
 			}
 		}
 		return out, nil

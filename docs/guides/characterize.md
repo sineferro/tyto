@@ -111,13 +111,12 @@ $ echo $?
 1
 ```
 
-`gaps` exits 1 when it lists gaps, and 0 when it has none to list; neither is a failure. Each line is a place a file
-could say more: the capture shows errors and refusals whose form the family leaves to its baseline, so they are gaps
-until you state them, and two counters the capture shows have no signal a scaffold can hold a reading in, so no row of
-the set binds them. The set scaffold wrote lists the capture, and the machine beside it, so `gaps` holds the set's
-bindings to the capture. [author.md](author.md)
-lists the classes. Closing gaps and replacing stand-ins with what you know of the machine is the hand-written part of
-the loop.
+`gaps` exits 1 when it lists gaps, and 0 when it has none to list but answers it counts as `known`; neither is a
+failure. Each line here is a place a file could say more: the capture shows errors and refusals whose form the family
+leaves to its baseline, so they are gaps until you state them, and two counters the capture shows have no signal a
+scaffold can hold a reading in, so no row of the set binds them. The set scaffold wrote lists the capture, and the
+machine beside it, so `gaps` holds the set's bindings to the capture. [author.md](author.md) lists the classes. Closing
+gaps and replacing stand-ins with what you know of the machine is the hand-written part of the loop.
 
 ## 7. Check the roost
 
@@ -159,7 +158,7 @@ kind: Scenario
 roles: [system]
 steps:
   - request: {login: admin, method: GET, path: "{system}", expect: {at: {/PowerState: "On"}}}
-  - operator: {act: machine-button, body: {computer: host}}
+  - operator: {act: machine-button-hold, body: {computer: host}}
   - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 10, every: 5s}
 EOF
 $ make scenarios ROOST=$HOME/lab
@@ -167,7 +166,7 @@ $ make scenarios ROOST=$HOME/lab
 scenarios: power-button unit1 pass
 ```
 
-The scenario presses the machine's power button and waits for the system to go off. It runs on every machine of the
+The scenario holds the machine's power button and waits for the system to go off. It runs on every machine of the
 roost that has what it needs. [scenarios.md](scenarios.md) writes scenarios.
 
 ## 10. Hold the roost to a gates file

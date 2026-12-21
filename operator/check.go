@@ -193,10 +193,11 @@ func (listless) List() []fault.Listed                    { return nil }
 func (listless) Clear(int) error                         { return nil }
 func (listless) ClearAll()                               {}
 
-// answered is the status an API wrote and nothing else of its answer.
+// answered is the status an API wrote, and the reason of a refusal that gave one: nothing else of its answer.
 type answered struct {
-	head http.Header
-	code int
+	head   http.Header
+	code   int
+	reason string
 }
 
 func (a *answered) Header() http.Header { return a.head }
@@ -209,6 +210,7 @@ func (a *answered) WriteHeader(code int) {
 
 func (a *answered) Write(b []byte) (int, error) {
 	a.WriteHeader(http.StatusOK)
+	a.reason = Reason(a.code, b)
 	return len(b), nil
 }
 
@@ -226,7 +228,7 @@ func Check(act string, body []byte) error {
 // served is nil when h answers body at a's method and path with a success, and ErrBody for any other answer, none
 // included.
 func served(h http.Handler, a Act, body []byte) error {
-	if code, err := do(h, checkToken, a, body); err != nil || code/100 != 2 {
+	if code, _, err := do(h, checkToken, a, body); err != nil || code/100 != 2 {
 		return ErrBody
 	}
 	return nil

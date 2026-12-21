@@ -339,7 +339,8 @@ type OperatorExpect struct {
 }
 
 // Wait polls a request, the operator's status, or a command over IPMI, until Expect holds, at most Polls times; after each
-// poll that fails it, the clock advances by Every.
+// poll that fails it, the clock advances by Every, or on a node whose clock is real the engine waits, no longer than Every,
+// for the machine to come to rest.
 type Wait struct {
 	Request        *Request `yaml:"request"`
 	IPMI           *IPMI    `yaml:"ipmi"`

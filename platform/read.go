@@ -269,8 +269,9 @@ func writtenEmpty(item *yaml.Node, key string) bool {
 	return false
 }
 
-// emptied says whether a hardware document writes an empty string for a host's complete, a statechart's parent or a
-// constraint's when, each of which reads as leaving it out. The decoder cannot tell the two apart.
+// emptied says whether a hardware document writes an empty string for a host's complete, noBoot or consolePort, a
+// statechart's parent or a constraint's when, each of which reads as leaving it out. The decoder cannot tell the two
+// apart.
 func emptied(doc *yaml.Node) bool {
 	root := doc
 	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
@@ -288,7 +289,7 @@ func emptied(doc *yaml.Node) bool {
 		v := root.Content[i+1]
 		switch root.Content[i].Value {
 		case "hosts":
-			if empty(v, "complete") || empty(v, "noBoot") {
+			if empty(v, "complete") || empty(v, "noBoot") || empty(v, "consolePort") {
 				return true
 			}
 		case "statechart":

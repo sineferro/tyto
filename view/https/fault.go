@@ -20,10 +20,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/view/fault"
+	"github.com/sineferro/tyto/view/life"
 )
 
 // Kind is what a protocol fault does to a request it applies to.
@@ -57,13 +57,10 @@ func StatusBodies() []StatusBody { return []StatusBody{ErrorBody, EmptyBody, Giv
 
 // Fault is one protocol fault: what it does and what it matches.
 type Fault struct {
-	Kind        Kind
-	Method      string  // "" matches any
-	Path        string  // a path.Match pattern; "" matches any
-	Probability float64 // of a match applying, in (0, 1]
-	Count       int     // the most times it applies; 0 for no limit
-	// After and For are its window on the node clock, from when it was added; For 0 leaves it open.
-	After, For time.Duration
+	Kind   Kind
+	Method string // "" matches any
+	Path   string // a path.Match pattern; "" matches any
+	fault.Rule
 	Delay      time.Duration // Latency
 	Code       int           // Status
 	RetryAfter string        // Status: seconds or an HTTP-date; "" sends none
@@ -83,33 +80,16 @@ const (
 
 var errFaultable = errors.New("redfish: faults need a controller that can take them")
 
-// Rule is when f applies.
-func (f Fault) Rule() fault.Rule {
-	return fault.Rule{Probability: f.Probability, Count: f.Count, After: f.After, For: f.For}
-}
-
 // Clone is f with a body of its own.
 func (f Fault) Clone() fault.Fault {
 	f.Given = slices.Clone(f.Given)
 	return f
 }
 
-// Faults is a node's table of protocol faults, as this surface finds its own in it.
-type Faults struct{ *fault.Table }
-
-// NewFaults returns an empty table on clk, drawing from seed; an empty seed draws one from the system.
-func NewFaults(clk clock.Clock, seed []byte) (*Faults, error) {
-	t, err := fault.New(clk, seed)
-	return &Faults{t}, err
-}
-
-// match is the fault that applies to a request of method at p now, if one does.
-func (fs *Faults) match(method, p string) (applied, bool) {
-	f, id, ok := fault.Match(fs.Table, func(f Fault) bool {
-		return (f.Method == "" || f.Method == method) &&
-			(f.Path == "" || matches(f.Path, p) || matches(slashed(f.Path), p))
-	})
-	return applied{f, id}, ok
+// matches says whether f is for a request of method at p.
+func (f Fault) matches(method, p string) bool {
+	return (f.Method == "" || f.Method == method) &&
+		(f.Path == "" || matches(f.Path, p) || matches(slashed(f.Path), p))
 }
 
 // applied is a fault applied to one request, and which of the table's it is.
@@ -137,8 +117,8 @@ func matches(pattern, p string) bool {
 
 // stale is tag with its opaque part replaced by one of the same length and character classes, derived from the seed,
 // so a tag is always made stale the same way and never left as it was. What is no entity tag becomes a quoted one.
-func (fs *Faults) stale(tag string) string {
-	h := hmac.New(sha256.New, fs.Seed())
+func stale(seed []byte, tag string) string {
+	h := hmac.New(sha256.New, seed)
 	h.Write([]byte("stale-etag\x00" + tag))
 	key := h.Sum(nil)
 	weak, opaque := "", tag
@@ -191,7 +171,7 @@ func classOf(c byte, opaque string) string {
 
 // Valid says whether f is one the listener can apply: each field in range, and only its own kind's set.
 func (f Fault) Valid() bool {
-	if !f.Rule().Valid() || !validMethod(f.Method) || !validPattern(f.Path) {
+	if !f.Rule.Valid() || !validMethod(f.Method) || !validPattern(f.Path) {
 		return false
 	}
 	if f.Kind != Latency && f.Delay != 0 || f.Kind != Status && (f.Code != 0 || f.RetryAfter != "" || f.Body != "") ||
@@ -279,11 +259,11 @@ func override(c Faultable, f Fault, p string) controller.Answer {
 }
 
 // staled is head with each ETag made stale.
-func (fs *Faults) staled(head []wire.Header) []wire.Header {
+func staled(seed []byte, head []wire.Header) []wire.Header {
 	out := slices.Clone(head)
 	for i, h := range out {
 		if strings.EqualFold(h.Name, "ETag") {
-			out[i] = wire.Header{Name: h.Name, Value: fs.stale(h.Value)}
+			out[i] = wire.Header{Name: h.Name, Value: stale(seed, h.Value)}
 		}
 	}
 	return out
@@ -291,7 +271,7 @@ func (fs *Faults) staled(head []wire.Header) []wire.Header {
 
 // faulting is a listener's fault table and the controller its faults reach.
 type faulting struct {
-	fs *Faults
+	fs *fault.Table
 	c  Faultable
 }
 
@@ -342,14 +322,7 @@ func (fl *faulting) hold(conn *tls.Conn, id int) error {
 // reading once it returns.
 func (fl *faulting) delayed(ctx context.Context, conn *tls.Conn, br *bufio.Reader, d time.Duration) bool {
 	ctx, stop := watch(ctx, conn, br)
-	t := fl.fs.Clock().NewTimer(d)
-	defer t.Stop()
-	waited := false
-	select {
-	case <-t.C():
-		waited = true
-	case <-ctx.Done():
-	}
+	waited := life.Wait(ctx, fl.fs.Clock(), d)
 	return stop() && waited
 }
 

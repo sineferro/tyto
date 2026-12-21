@@ -237,16 +237,15 @@ func TestStagedSettings(t *testing.T) {
 		})
 		t.Run("a message the set does not state, or a set that states none, arms nothing", func(t *testing.T) {
 			r, m := hostServed(t, "stage", withApplyFailure("kept"))
-			if code := applyFails(t, r, "bmc", "Synthetic.1.0.Unstated"); code != 400 {
-				t.Errorf("arming an unstated message = %d, want 400", code)
+			refused := func(r *replay, ctl, message, because string) {
+				t.Helper()
+				adminWant(t, r.n, 400, "POST", "/admin/v1/controller/apply-fails",
+					`{"controller":"`+ctl+`","message":"`+message+`"}`, because)
 			}
-			if code := applyFails(t, r, "nosuch", applyFailed); code != 400 {
-				t.Errorf("arming on no controller = %d, want 400", code)
-			}
+			refused(r, "bmc", "Synthetic.1.0.Unstated", "unstated-apply")
+			refused(r, "nosuch", applyFailed, "no-controller")
 			bare, bm := hostServed(t, "stage")
-			if code := applyFails(t, bare, "bmc", applyFailed); code != 400 {
-				t.Errorf("arming on a set that states no failed apply = %d, want 400", code)
-			}
+			refused(bare, "bmc", applyFailed, "unstated-apply")
 			for _, served := range []struct {
 				r *replay
 				m *machines.M

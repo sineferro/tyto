@@ -10,9 +10,45 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sineferro/tyto/machine/backend"
 )
 
-// The transitions of a computer's host backend: a POST step, and its OS acting on a graceful request.
+// hostRunner is what runs a computer's host, told of the moments of its life inside the transaction that brings each.
+type hostRunner interface {
+	start(tx *txn, at time.Time, computer string) // the computer's power came on
+	kill(tx *txn, computer string)                // the computer's power went
+	reset(tx *txn, at time.Time, computer string) // a host reset ended
+	press(tx *txn, at time.Time, a Power)         // a graceful shutdown or restart is asked of its OS
+	nmi(tx *txn, computer string)                 // an NMI reached the host
+
+	// due is a graceful request that was in hand falling due, and the command it is the cause of.
+	due(tx *txn, at time.Time, computer, ev string) Command
+}
+
+// postTimers run a host as a POST that steps through its states by the machine's own transitions, and an OS that answers
+// a graceful request at its time. Everything they hold is in the transaction's schedule.
+type postTimers struct{ m *Core }
+
+func (t postTimers) start(tx *txn, at time.Time, computer string) { t.m.post(tx, at, computer) }
+func (t postTimers) reset(tx *txn, at time.Time, computer string) { t.m.post(tx, at, computer) }
+func (t postTimers) press(tx *txn, at time.Time, a Power)         { t.m.ask(tx, at, a) }
+
+func (t postTimers) due(tx *txn, at time.Time, computer, ev string) Command {
+	t.m.answer(tx, at, computer, ev)
+	guest := Source{Kind: Computer, ID: computer}
+	if ev == evRestart {
+		return Command{From: guest, Act: Reset{Target: computer, Class: HostReset}}
+	}
+	return Command{From: guest, Act: Power{Computer: computer, Op: Off}}
+}
+
+// kill and nmi have nothing for the timers to do: what a lost power ends is dropped as the part loses it, and no OS of
+// theirs answers an NMI.
+func (postTimers) kill(*txn, string) {}
+func (postTimers) nmi(*txn, string)  {}
+
+// The transitions of a computer's host: a POST step, and the timers' OS acting on a graceful request.
 const (
 	evProgress = "boot-progress"
 	evShutdown = "shutdown"
@@ -22,7 +58,7 @@ const (
 // evApplyDone is the transition that ends a part's firmware apply.
 const evApplyDone = "apply-done"
 
-// quiet drops what a computer's host backend has in hand: power going away ends POST and the OS with it. No
+// quiet drops what a computer's host has in hand: power going away ends POST and the OS with it. No
 // power transition of the computer is pending when it is called. A flash is the part's, not its host's: a reset that
 // does not take the part's power leaves it running.
 func (tx *txn) quiet(computer string) {
@@ -66,7 +102,9 @@ var messageID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._]{0,127}$`)
 // other among its settings.
 func apply(tx *txn, computer, name, v string) {
 	switch name {
-	case BootEntries, BootMode:
+	case BootEntries:
+		tx.reorder(computer, v)
+	case BootMode:
 		tx.put(Region(computer, name), v)
 	default:
 		tx.put(Setting(computer, name), v)
@@ -75,20 +113,28 @@ func apply(tx *txn, computer, name, v string) {
 
 // enter moves a computer's boot progress to the i-th state of its POST at at, and on through any held for no
 // time. At the last, boot complete, the computer consumes a one-time boot request; before it, the next step is
-// scheduled. A POST that finds nothing to boot ends at the no-boot state in place of boot complete.
+// scheduled. A POST that finds nothing to boot ends at the no-boot state in place of boot complete. Where a backend runs the
+// host the walk stops before boot complete, which the guest's firmware ends by handing over, and a step that no clock reaches
+// stands for the wait; a POST that is hung stops the guest too.
 func (m *Core) enter(tx *txn, at time.Time, computer string, i int) {
 	post := m.hosts[computer].Post
 	for ; ; i++ {
-		if _, none := tx.get(Faulted(computer, FaultNoBoot)); none && i == len(post)-1 {
-			progress(tx, computer, m.hosts[computer].NoBoot, at)
+		last := i == len(post)-1
+		if _, none := tx.get(Faulted(computer, FaultNoBoot)); none && last {
+			m.progress(tx, computer, m.hosts[computer].NoBoot, at)
 			return
 		}
-		progress(tx, computer, post[i].State, at)
+		if _, backed := m.backed[computer]; backed && last {
+			tx.sched = append(tx.sched, pending{Due: at.Add(parked), Target: computer, Event: evProgress})
+			return
+		}
+		m.progress(tx, computer, post[i].State, at)
 		if post[i].State == m.hosts[computer].Complete {
 			m.consume(tx, computer)
 			return
 		}
 		if tx.text(Faulted(computer, FaultPostHang)) == post[i].State {
+			m.pause(tx, computer)
 			return
 		}
 		if post[i].For > 0 {
@@ -100,14 +146,23 @@ func (m *Core) enter(tx *txn, at time.Time, computer string, i int) {
 
 // consume is boot complete taking a computer's boot request: it records the target, and the entry a next-boot
 // target names, and a one-time request is gone. A host that ignores the request records it ignored, which spends the
-// fault.
+// fault. A boot that a backend runs takes only the request it was given, once, and ignores it as it was given.
 func (m *Core) consume(tx *txn, computer string) {
 	target := tx.text(Region(computer, BootTarget))
 	if target == "" || tx.text(Region(computer, BootEnabled)) == Disabled {
 		return
 	}
+	_, ignore := tx.get(Faulted(computer, FaultIgnoreOverride))
+	if a, backed := m.backed[computer]; backed {
+		if requestText(target, tx.text(Region(computer, BootNext)), tx.text(Region(computer, BootEnabled))) != a.request ||
+			tx.spent(computer) {
+			return
+		}
+		ignore = a.ignored
+		tx.give(computer, noteSpent)
+	}
 	tx.put(Region(computer, BootConsumed), target)
-	if _, ignore := tx.get(Faulted(computer, FaultIgnoreOverride)); ignore {
+	if ignore {
 		tx.put(Region(computer, BootIgnored), target)
 		tx.drop(Faulted(computer, FaultIgnoreOverride))
 	} else if _, held := tx.get(Region(computer, BootIgnored)); held {
@@ -125,19 +180,46 @@ func (m *Core) consume(tx *txn, computer string) {
 	}
 }
 
+// spent says whether tx notes that a computer's boot takes no request any more.
+func (tx *txn) spent(computer string) bool {
+	return slices.ContainsFunc(tx.orders, func(o hostOrder) bool { return o.computer == computer && o.Op == noteSpent })
+}
+
+// requestText is a boot request as an attachment holds it.
+func requestText(target, next, enabled string) string {
+	return target + "\x00" + next + "\x00" + enabled
+}
+
 // hang sets or clears a computer's POST hang at now. A POST standing at the hung state stops there; one standing
-// at a state the hang no longer holds goes on, its state held for its time again.
+// at a state the hang no longer holds goes on, its state held for its time again. Where a backend runs the host, the hang
+// stops its guest as well, and clearing it, or moving it to where it does not hold the guest, lets the guest go. That ends the
+// boot that its firmware handed over in the meantime, unless the hang moved to a state that the walk has yet to reach.
 func (m *Core) hang(tx *txn, now time.Time, a Fault) {
 	key := Faulted(a.Target, FaultPostHang)
+	h := m.hosts[a.Target]
+	at := tx.text(Region(a.Target, BootProgress))
+	i := slices.IndexFunc(h.Post, func(s Step) bool { return s.State == at })
+	stood := tx.text(key) == at
 	if a.Clear {
 		tx.drop(key)
 	} else {
 		tx.put(key, a.Arg)
 	}
-	h := m.hosts[a.Target]
-	at := tx.text(Region(a.Target, BootProgress))
-	i := slices.IndexFunc(h.Post, func(s Step) bool { return s.State == at })
-	if i < 0 || at == h.Complete || tx.text(Region(a.Target, PowerRegion)) != PowerOn || tx.busy(a.Target) {
+	walks := at != h.Complete && tx.text(Region(a.Target, PowerRegion)) == PowerOn && !tx.busy(a.Target)
+	if att, backed := m.backed[a.Target]; backed {
+		held := att.held != ""
+		free := a.Clear || held && !m.hangs(tx, a.Target) || !held && stood && a.Arg != at
+		if free {
+			tx.give(a.Target, backend.Resume)
+		}
+		if free && held && walks {
+			tx.give(a.Target, noteRelease)
+			if m.settle(tx, now, a.Target, att.held == heldFound) {
+				return
+			}
+		}
+	}
+	if i < 0 || !walks {
 		return
 	}
 	stepping := slices.ContainsFunc(tx.sched, func(p pending) bool { return p.Target == a.Target && p.Event == evProgress })
@@ -146,6 +228,9 @@ func (m *Core) hang(tx *txn, now time.Time, a Fault) {
 		tx.sched = slices.DeleteFunc(tx.sched, func(p pending) bool {
 			return p.Target == a.Target && p.Event == evProgress
 		})
+		m.pause(tx, a.Target)
+	case held:
+		m.pause(tx, a.Target)
 	case !held && !stepping:
 		tx.sched = append(tx.sched, pending{Due: now.Add(h.Post[i].For), Target: a.Target, Event: evProgress})
 	}
@@ -154,10 +239,20 @@ func (m *Core) hang(tx *txn, now time.Time, a Fault) {
 // reorder writes the boot entry order a computer's firmware reads; no entries clear it.
 func (m *Core) reorder(tx *txn, a BootOrder) {
 	if len(a.Entries) == 0 {
-		tx.drop(Region(a.Computer, BootEntries))
+		tx.reorder(a.Computer, "")
 		return
 	}
-	tx.put(Region(a.Computer, BootEntries), entries(a.Entries))
+	tx.reorder(a.Computer, entries(a.Entries))
+}
+
+// reorder writes a computer's boot order as its region has it, "" for none, for its next boot to be given.
+func (tx *txn) reorder(computer, text string) {
+	tx.ordered = append(tx.ordered, computer)
+	if text == "" {
+		tx.drop(Region(computer, BootEntries))
+		return
+	}
+	tx.put(Region(computer, BootEntries), text)
 }
 
 // stagedText says whether v is a value a setting named name can stage: a boot order a list of entries, none empty,
@@ -182,15 +277,39 @@ func entries(es []string) string {
 // would then hold more attachments than it can.
 func (m *Core) attach(tx *txn, a Media) bool {
 	key := Attached(a.Computer, a.Slot)
-	if a.Image == "" {
-		tx.drop(key)
-		return true
-	}
-	if _, held := tx.get(key); !held && len(tx.keys(MediaKey, a.Computer)) >= maxMedia {
+	if _, held := tx.get(key); a.Image != "" && !held && len(tx.keys(MediaKey, a.Computer)) >= maxMedia {
 		return false
 	}
-	tx.put(key, a.Image)
+	if a.Image == "" {
+		tx.drop(key)
+	} else {
+		tx.put(key, a.Image)
+	}
+	m.told(tx, a.Computer, backend.Media)
 	return true
+}
+
+// unplug takes the cable of a computer's port out, or puts it back, unless the computer would then have more out than it can.
+func (m *Core) unplug(tx *txn, a Cable) bool {
+	key := Unplugged(a.Computer, a.Port)
+	if _, out := tx.get(key); a.Out && !out && len(tx.keys(CableKey, a.Computer)) >= maxCables {
+		return false
+	}
+	if a.Out {
+		tx.put(key, "")
+	} else {
+		tx.drop(key)
+	}
+	m.told(tx, a.Computer, backend.Cable)
+	return true
+}
+
+// told has the backend of a computer, if it has one, told of a change to what is attached to it, once the act that made it is
+// over.
+func (m *Core) told(tx *txn, computer string, op backend.Op) {
+	if m.backed[computer] != nil {
+		tx.give(computer, op)
+	}
 }
 
 // step takes a computer's POST from its present state to the next at at, and says which state it reached.
@@ -206,11 +325,8 @@ func (m *Core) step(tx *txn, at time.Time, computer string) string {
 func (m *Core) ask(tx *txn, now time.Time, a Power) {
 	h := m.hosts[a.Computer]
 	h.OS, h.Delay = respond(h, tx.text(Region(a.Computer, OSResponse)))
-	asked := slices.ContainsFunc(tx.sched, func(p pending) bool {
-		return p.Target == a.Computer && (p.Event == evShutdown || p.Event == evRestart)
-	})
-	booting := len(h.Post) > 0 && tx.text(Region(a.Computer, BootProgress)) != h.Complete
-	if tx.text(Region(a.Computer, PowerRegion)) != PowerOn || h.OS == OSIgnores || asked || booting {
+	if tx.text(Region(a.Computer, PowerRegion)) != PowerOn || h.OS == OSIgnores || tx.asked(a.Computer) ||
+		m.booting(tx, a.Computer) {
 		return
 	}
 	ev, d := evShutdown, h.Shutdown
@@ -225,6 +341,19 @@ func (m *Core) ask(tx *txn, now time.Time, a Power) {
 		return
 	}
 	tx.sched = append(tx.sched, pending{Due: now.Add(d), Target: a.Computer, Event: ev})
+}
+
+// asked says whether a computer's OS has a graceful request in hand.
+func (tx *txn) asked(computer string) bool {
+	return slices.ContainsFunc(tx.sched, func(p pending) bool {
+		return p.Target == computer && (p.Event == evShutdown || p.Event == evRestart)
+	})
+}
+
+// booting says whether a computer's POST has not reached boot complete, so that no OS is up.
+func (m *Core) booting(tx *txn, computer string) bool {
+	h := m.hosts[computer]
+	return len(h.Post) > 0 && tx.text(Region(computer, BootProgress)) != h.Complete
 }
 
 // osText is a response as the machine holds it: its name, and a delaying one's time after it.
@@ -342,13 +471,13 @@ func (m *Core) constrained(tx *txn, ev string) string {
 
 // progress moves a computer's boot progress to state at at, stamping when it changed; a state it holds already
 // keeps its stamp.
-func progress(tx *txn, computer, state string, at time.Time) {
+func (m *Core) progress(tx *txn, computer, state string, at time.Time) {
 	key := Region(computer, BootProgress)
 	if v, ok := tx.get(key); ok && v.Text == state {
 		return
 	}
 	tx.put(key, state)
-	tx.put(Region(computer, BootProgressSince), at.UTC().Format(time.RFC3339Nano))
+	tx.put(Region(computer, BootProgressSince), m.stamp(tx, at))
 }
 
 // countText says whether v is how a computer's resets are counted.

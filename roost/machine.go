@@ -290,7 +290,7 @@ func readMachine(data []byte, shared *yamlread.Reader) (*Oracle, error) {
 		if err != nil || !kept {
 			return m, err
 		}
-		return clone.Of(m), nil
+		return m.Clone(), nil
 	}
 	flights.Lock()
 	if f, ok := flights.at[key]; ok {
@@ -300,7 +300,7 @@ func readMachine(data []byte, shared *yamlread.Reader) (*Oracle, error) {
 		if f.err != nil {
 			return nil, f.err
 		}
-		return clone.Of(f.m), nil
+		return f.m.Clone(), nil
 	}
 	f := &flight{done: make(chan struct{}), err: errNotRead}
 	flights.at[key] = f
@@ -309,8 +309,12 @@ func readMachine(data []byte, shared *yamlread.Reader) (*Oracle, error) {
 	if err != nil || !kept && waiting == 0 {
 		return m, err
 	}
-	return clone.Of(m), nil
+	return m.Clone(), nil
 }
+
+// Clone is a copy of o with every map, slice and pointer of its exported fields copied, so that an edit of either
+// is not seen in the other.
+func (o *Oracle) Clone() *Oracle { return clone.Of(o) }
 
 // machineKey is what a reading of data is known by: its bytes and the bounds it is read within.
 func machineKey(data []byte) string {

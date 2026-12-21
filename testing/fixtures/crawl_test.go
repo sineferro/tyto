@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/testing/build"
 	"github.com/sineferro/tyto/testing/fixtures"

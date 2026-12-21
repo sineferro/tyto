@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/ingest/answerer"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/fixtures"
 	"github.com/sineferro/tyto/testing/machines"

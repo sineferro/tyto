@@ -20,7 +20,6 @@ import (
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/internal/identity"
 	"github.com/sineferro/tyto/machine"
@@ -28,6 +27,7 @@ import (
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/fixtures"
 	"github.com/sineferro/tyto/testing/machines"
@@ -334,6 +334,60 @@ func atPrecision(t *testing.T, held, captured string) string {
 	return strconv.FormatFloat(math.Floor(v*scale+0.5)/scale, 'f', len(frac), 64)
 }
 
+// A signal fixed in exponent form holds a reading past what any other can: it is served as captured, its report entry
+// too, over ticks, a snapshot and a restore; held, it is written in the captured form; and it takes no offset.
+func TestFixedReading(t *testing.T) {
+	t.Parallel()
+	t.Run("T-MODEL-463", func(t *testing.T) {
+		const inlet, hardware, made = "/redfish/v1/Chassis/1/Sensors/Inlet", "platforms/relay/hardware.yaml",
+			"machines/relay.yaml"
+		const report = "/redfish/v1/TelemetryService/MetricReports/Board_0"
+		for lit, held := range map[string]struct{ at, shown string }{"1.50e-254": {"0.000035", "3.50e-005"},
+			"-9.25E+300": {"2.5e400", "2.50E+400"}, "1e-400": {"7.00E-400", "7e-400"}} {
+			t.Run(lit, func(t *testing.T) {
+				t.Parallel()
+				cfg := func() rig {
+					return levelRig(t, "relay", machines.Replace(hardware, "noise(24.5, 0.5)", lit),
+						machines.Replace(made, "Reading: 24.5, ReadingUnits", "Reading: "+lit+", ReadingUnits"),
+						machines.Replace(made, `MetricValue: "24.500000"`, `MetricValue: "`+lit+`"`))
+				}
+				r := modelServed(t, cfg())
+				shows := func(r *replay, when, want string) {
+					t.Helper()
+					if got := servedLiteral(t, r, inlet, "/Reading"); got != want {
+						t.Errorf("%s the sensor reads %s, want %s", when, got, want)
+					}
+					if got := servedLiteral(t, r, report, "/MetricValues/1/MetricValue"); got != `"`+want+`"` {
+						t.Errorf("%s the report entry reads %s, want %s", when, got, want)
+					}
+				}
+				shows(r, "at the start", lit)
+				r.clk.Advance(2 * time.Minute)
+				shows(r, "after two minutes", lit)
+				for _, by := range []string{"1", "1e3"} {
+					if code, _ := adminSend(t, r.n, "POST", "/admin/v1/machine/offset",
+						fmt.Sprintf(`{"signal":"chassis.inlet0","by":%q}`, by)); code != 400 {
+						t.Errorf("an offset by %s = %d, want 400", by, code)
+					}
+				}
+				snap := snapshotOf(t, r.n)
+				operated(t, r.n, "hold", holding("chassis.inlet0", held.at))
+				r.clk.Advance(2 * time.Minute)
+				shows(r, "held", held.shown)
+				fresh := modelServed(t, cfg())
+				for when, r := range map[string]*replay{"restored over a hold": r, "restored on another node": fresh} {
+					if code, body := adminSend(t, r.n, "POST", "/admin/v1/restore", snap); code != 204 {
+						t.Fatalf("%s: restore = %d %s", when, code, body)
+					}
+					shows(r, when, lit)
+					r.clk.Advance(2 * time.Minute)
+					shows(r, when+", after two minutes", lit)
+				}
+			})
+		}
+	})
+}
+
 func TestModelPins(t *testing.T) {
 	t.Parallel()
 	bmc := string(answerer.BMC)
@@ -405,7 +459,7 @@ func TestPostCodeFollowsPost(t *testing.T) {
 			want = append(want, quoted(code.Init[i%len(code.Init)]))
 		}
 		want = append(want, m.Declared(t, path, code.Pointer))
-		pressedFor(t, m, r)
+		heldFor(t, m, r)
 		r.clk.Advance(10 * time.Second)
 		got := []string{shown()}
 		pressedFor(t, m, r)
@@ -462,7 +516,7 @@ func progressing(t *testing.T, m *machines.M, withTime bool) rig {
 			stated["complete"], hosts[computer], hw["hosts"] = "OSRunning", stated, hosts
 		})
 	})
-	return planted(t, m, cfg, map[string]map[string]any{m.System(): {"/BootProgress": shown}})
+	return planted(t, m, cfg, map[string]map[string]any{m.System(): {"/BootProgress": shown, "/PowerState": "On"}})
 }
 
 // progressOf is the system's boot progress as the node serves it: its last state, and when it was reached, "" where
@@ -481,6 +535,13 @@ func pressedFor(t *testing.T, m *machines.M, r *replay) {
 	t.Helper()
 	computer := nodetest.OnlyKey(t, "computers", m.PlatformAt(t, m.Bundles(t)[0]).Hardware.Computers)
 	operated(t, r.n, "button", `{"computer":"`+computer+`"}`)
+}
+
+// heldFor holds the power button of m's computer through r's operator API.
+func heldFor(t *testing.T, m *machines.M, r *replay) {
+	t.Helper()
+	computer := nodetest.OnlyKey(t, "computers", m.PlatformAt(t, m.Bundles(t)[0]).Hardware.Computers)
+	operated(t, r.n, "button-hold", `{"computer":"`+computer+`"}`)
 }
 
 // cycled has off take r's host off and on bring it back, reading the boot progress each second from the power-on, and
@@ -524,7 +585,7 @@ func TestBootProgress(t *testing.T) {
 			if s, at := progressOf(t, m, r); s != quoted("OSRunning") || at != quoted(reachedAt) {
 				t.Errorf("before the cycle the system shows %s at %s, want the captured state and time", s, at)
 			}
-			states, times := cycled(t, m, r, func() { pressedFor(t, m, r) }, func() { pressedFor(t, m, r) })
+			states, times := cycled(t, m, r, func() { heldFor(t, m, r) }, func() { pressedFor(t, m, r) })
 			want, at := wanted(t, m)
 			if !slices.Equal(states, want) {
 				t.Fatalf("the system showed %v, want %v", states, want)
@@ -539,7 +600,7 @@ func TestBootProgress(t *testing.T) {
 	t.Run("a capture that shows no time of the last state gets none, the state moving all the same", func(t *testing.T) {
 		machines.Each(t, []string{machines.Platform}, func(t *testing.T, m *machines.M) {
 			r := modelServed(t, progressing(t, m, false))
-			states, times := cycled(t, m, r, func() { pressedFor(t, m, r) }, func() { pressedFor(t, m, r) })
+			states, times := cycled(t, m, r, func() { heldFor(t, m, r) }, func() { pressedFor(t, m, r) })
 			if want, _ := wanted(t, m); !slices.Equal(states, want) {
 				t.Errorf("the system showed %v, want %v", states, want)
 			}

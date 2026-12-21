@@ -14,6 +14,7 @@ import (
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/internal/cli/command"
 	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/tyto/testing/machines"
 )
 
 // run is tyto with args in the environment environ lists, and what it exited with, printed and said.
@@ -191,8 +192,8 @@ func TestRoostAuthoringAids(t *testing.T) {
 				t.Errorf("exited %d, printing %q, want 0 and nothing", code, stdout)
 			}
 			code, stdout, _ = run([]string{"roost", "gaps", "--roost", covered, "--json"})
-			if code != 0 || strings.Contains(stdout, "empty") {
-				t.Errorf("exited %d, printing %q, want no empty field", code, stdout)
+			if code != 0 || strings.TrimSpace(stdout) != `{"captures":[{"capture":"cap","gaps":[]}]}` {
+				t.Errorf("exited %d, printing %q, want the capture with no gaps and no other member", code, stdout)
 			}
 		})
 		t.Run("a capture the roost does not hold is a usage error", func(t *testing.T) {
@@ -275,5 +276,79 @@ func TestRoostGapsWaivers(t *testing.T) {
 				t.Errorf("exited %d, printing %q and saying %q, want a usage error naming --waivers", code, stdout, stderr)
 			}
 		})
+	})
+}
+
+// webServed are the changes that give the plain machine the Redfish service's own documents, tagged as its web server tags
+// files, and its chassis' style the one given.
+func webServed(chassis string) []machines.Change {
+	const plain = "machines/plain.yaml"
+	return []machines.Change{
+		machines.Replace(plain, "errors:\n  error:\n", `  web:
+    etag: {digits: 12, quoted: false}
+    contentType: application/json
+    headers: [[Content-Type, "${type}"], [Content-Length, "${length}"], [ETag, "${etag}"], [Date, "${date}"]]
+errors:
+  error:
+`),
+		machines.Replace(plain, "  - path: /redfish/v1/Systems\n", `  - path: /redfish/v1/odata
+    style: web
+    allow: GET
+    body: {"@odata.context": /redfish/v1/$metadata, value: []}
+  - path: /redfish/v1/Registries
+    style: web
+    allow: GET
+    collection: {type: MessageRegistryFileCollection, name: Registries, members: [/redfish/v1/Registries/Base]}
+  - path: /redfish/v1/Registries/Base
+    style: web
+    allow: GET
+    body: {"@odata.type": "#MessageRegistryFile.v1_1_0.MessageRegistryFile", Id: Base, Name: Base,
+      Links: {"@odata.id": "/redfish/v1/Registries/Base?$select=Name"}}
+  - path: /redfish/v1/Systems
+`),
+		machines.Replace(plain, "  - path: /redfish/v1/Chassis/1\n    style: bmc\n",
+			"  - path: /redfish/v1/Chassis/1\n    style: "+chassis+"\n"),
+	}
+}
+
+// Answers no mark names at the service's own documents are counted as known, a query's as any, and are no gap; any other is
+// one.
+func TestRoostGapsKnown(t *testing.T) {
+	t.Run("T-ROOST-145", func(t *testing.T) {
+		const line = "cap\tknown\t-\t4\t/fingerprint/controllers\n"
+		for _, c := range []struct {
+			chassis, text, json, said, shapes string
+			code                              exit.Kind
+		}{
+			{"bmc", line, `{"captures":[{"capture":"cap","gaps":[],"known":4}]}`, "", "", exit.OK},
+			{"web", "cap\tfingerprint\tfamilies/plain.yaml\t1\t/fingerprint/controllers\n" + line,
+				`{"captures":[{"capture":"cap","gaps":[{"class":"fingerprint","file":"families/plain.yaml",` +
+					`"pointer":"/fingerprint/controllers","count":1}],"known":4}]}`,
+				"tyto roost gaps: 1 gaps\n", "by the shape of their ETag: 1 hex of 12 digits with no quotes\n", exit.Findings},
+		} {
+			t.Run("a chassis of the style "+c.chassis, func(t *testing.T) {
+				dir := authortest.Empty(t)
+				authortest.CaptureOf(t, dir, machines.Crafted(t, webServed(c.chassis)...), "plain", "cap")
+				scaffold := []string{"roost", "scaffold", "--roost", dir, "--capture", "cap", "--platform", "scaf"}
+				if code, _, stderr := run(scaffold); code != 0 {
+					t.Fatalf("scaffold exited %d: %s", code, stderr)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "families/plain.yaml"), []byte(coveredFamily), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				gaps := []string{"roost", "gaps", "--roost", dir}
+				if code, stdout, stderr := run(gaps); code != int(c.code) || stdout != c.text || stderr != c.said {
+					t.Errorf("exited %d, printing %q and saying %q, want %d, %q and %q", code, stdout, stderr, c.code, c.text,
+						c.said)
+				}
+				if code, stdout, _ := run(append(gaps, "--json")); code != int(c.code) || strings.TrimSpace(stdout) != c.json {
+					t.Errorf("--json exited %d, printing %q, want %d and %q", code, stdout, c.code, c.json)
+				}
+				code, stdout, _ := run(append(gaps, "--propose"))
+				if code != int(c.code) || (stdout == "") != (c.shapes == "") || !strings.HasSuffix(stdout, c.shapes) {
+					t.Errorf("--propose exited %d, printing %q, want %d and the open answers alone", code, stdout, c.code)
+				}
+			})
+		}
 	})
 }

@@ -68,9 +68,10 @@ a capture that lacks it. What is written, as new files under platforms/<platform
                                   shows no trace of is not written; a join waits for the host's boot where the capture
                                   shows the host on and past its POST, and answers always where it does not
   hardware.yaml                   the computer, a signal for each gauge and discrete reading the capture shows that holds
-                                  it, the wiring and statechart the model needs, and the state its boot completes at where
-                                  the capture shows the host on and past its POST; a counter is left to gaps --propose,
-                                  which judges the rate one capture cannot show
+                                  it, an exponent form's as its plain decimal or, past what one holds, as captured, the
+                                  wiring and statechart the model needs, and the state its boot completes at where the capture
+                                  shows the host on and past its POST; a counter is left to gaps --propose, which judges the
+                                  rate one capture cannot show
   bundles/b1.yaml                 the one bundle, each controller at its level
   controllers/<id>/<level>.yaml   a set for each controller: the BMC's names the capture, with its image key where the family
                                   reads one and the level of each relayed controller that answered, as the family's key reads

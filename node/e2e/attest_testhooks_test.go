@@ -544,11 +544,10 @@ func TestArmedSymptoms(t *testing.T) {
 						t.Errorf("%s cleared: the part reads otherwise than before it was armed", symptom)
 					}
 				}
-				for _, body := range []string{`{"part":"nic1","symptom":"mismatch"}`, `{"part":"gpu9","symptom":"mismatch"}`,
-					`{"part":"` + part.Part + `","symptom":"tampered"}`} {
-					if code, _ := adminSend(t, r.n, "POST", "/admin/v1/attestation/arm", body); code != 400 {
-						t.Errorf("an arm of %s = %d, want 400", body, code)
-					}
+				for body, because := range map[string]string{`{"part":"nic1","symptom":"mismatch"}`: "no-attested-part",
+					`{"part":"gpu9","symptom":"mismatch"}`:              "no-attested-part",
+					`{"part":"` + part.Part + `","symptom":"tampered"}`: "bad-body"} {
+					adminWant(t, r.n, 400, "POST", "/admin/v1/attestation/arm", body, because)
 				}
 			})
 		}

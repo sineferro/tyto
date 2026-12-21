@@ -12,6 +12,8 @@
 //     case-mismatched name, invalid UTF-8 and null anywhere a value is taken are all refused, as is a body that does
 //     not fit the shape the document gives.
 //
-// Every refusal is a bare status: no Content-Type and no body, so it says nothing of the request. A refusal of the
-// request is 400; a Backend part that wraps ErrConflict is 409 and one that wraps ErrUnavailable is 500.
+// Every refusal says nothing of the request. A 401, 404, 405, 413 and 500 are bare statuses, with no Content-Type and no
+// body. A refusal of the request is 400, and a Backend part that wraps ErrConflict is 409: each has the body
+// {"reason": "<word>"}, a fixed word that a part names with Conflict or Invalid, and otherwise "bad-body", "bad-request"
+// or "conflict". A part that wraps ErrUnavailable is 500.
 package operator

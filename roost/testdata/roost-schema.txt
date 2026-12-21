@@ -330,7 +330,7 @@ words Scenario expect outcome: not-found ok refused
 words Scenario expect.at operators: equal has not oneOf same
 words Scenario ipmi expect login: refused
 words Scenario ipmi level: administrator callback operator user
-words Scenario needs: attestation boot-order boot-override certificate-replace desync divergences event-log event-service firmware-steps firmware-update host-off ipmi load machine-acts metric-report mirrored-boot-order password-keeps-sessions ports post-code relay relays reset reset-keeps-sessions sensors staged-settings stored-settings surface-life virtual-media
+words Scenario needs: attestation boot-order boot-override certificate-replace desync divergences event-log event-service firmware-steps firmware-update host-off ipmi load machine-acts metric-report mirrored-boot-order network-links password-keeps-sessions ports post-code relay relays reset reset-keeps-sessions sensors staged-settings stored-settings surface-life virtual-media
 words Scenario redfishtool args options: -1 -E -F -I -L -M -P -a -i -l -m
 words Scenario request method: DELETE GET PATCH POST PUT
 words Scenario roles reserved: item root

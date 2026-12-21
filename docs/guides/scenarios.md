@@ -58,8 +58,8 @@ steps:
       login: admin
       requests:
         - {method: GET, path: "{system}", save: [{name: before, at: /PowerState}], expect: {at: {/PowerState: "On"}}}
-  - name: press
-    operator: {act: machine-button, body: {computer: "{computer}"}}
+  - name: hold
+    operator: {act: machine-button-hold, body: {computer: "{computer}"}}
   - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 10, every: 5s}
   - operator: {act: machine-button, body: {computer: nowhere}, expect: {status: 400}}
   - name: press-again
@@ -98,13 +98,25 @@ sleeping. `polls` bounds it, and `every` is needed when there is more than one.
 **`operator`** acts on the node through the operator API: `{act: <operation id>, body: {...}, expect: {status: N}}`. The
 act is one of the names in [operator.md](operator.md#the-calls), and the body is the one it takes. With no `expect`, the act
 must succeed with its success status, any 2xx. With one it must answer exactly that status, so a refusal is
-`expect: {status: 400}` or `{status: 409}`. `relevel.yaml` stages a firmware version for the next level:
+`expect: {status: 400}` or `{status: 409}`. A step that gets another status fails with it, and with the API's
+[reason](operator.md#errors) where it gives one: `outcome 409 guest-console`. `relevel.yaml` stages a firmware version for
+the next level:
 
 ```yaml
 - operator: {act: machine-firmware, body: {component: bmc, firmware: image, slot: pending, version: "{next}"}}
 ```
 
 and `provision-accounts.yaml` lets time pass for a lockout: `- operator: {act: clock-advance, body: {by: 31s}}`.
+
+On a node whose host runs as a virtual machine (`make scenarios HOST=vm`) the clock is real, and nothing moves it.
+There an operator's `clock-advance` waits out its whole `by` in real time, and a wait's poll that fails waits instead
+for the machine to come to rest, never longer than `every`. At rest means that no transition is due and every host is
+off or has finished its boot. A machine already at rest when the poll fails is waited on until it next changes, since
+its guest may act at any time. On the simulated host both are the driven advance. A scenario that writes the console
+(`machine-console-write`) or scales the clock (`clock-scale`), in a step or its schedule, is `n/a` there:
+`step N: unoffered <act>`. So is a machine with no host for a VM to run
+(`no host`), one with no drive to boot (`no drive`), and one whose host's console is not on the first serial port
+(`console port`).
 
 **`client`** runs a client tool the harness carries (`gofish`, `bmclib` or `redfishtool`) against the node and checks its
 exit and what it fetched:

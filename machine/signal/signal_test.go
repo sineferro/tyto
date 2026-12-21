@@ -5,6 +5,7 @@ package signal_test
 import (
 	"errors"
 	"maps"
+	"math/big"
 	"regexp"
 	"slices"
 	"strconv"
@@ -108,7 +109,26 @@ func TestCompile(t *testing.T) {
 			"a number too long":                       "1234567890",
 			"too many decimals":                       "1.1234567",
 			"a number with no digits after the point": "1.",
-			"an exponent":                             "1e3",
+			"an exponent of two whole digits":         "12e3",
+			"an exponent led by a zero":               "0.5e3",
+			"a zero in exponent form":                 "0e0",
+			"an exponent of no digits":                "1e",
+			"an exponent of four digits":              "1e0001",
+			"an exponent past the bound":              "1e401",
+			"an exponent past the bound below":        "1e-401",
+			"a zero exponent with a minus":            "1e-00",
+			"an exponent after too many decimals":     "1.00000000000000001e-9",
+			"no digits between a dot and an e":        "1.e3",
+			"an exponent signed twice":                "1e+-3",
+			"an exponent with text after it":          "1e3 x",
+			"an exponent in a sum":                    "sum(1.5e-254, 1)",
+			"an exponent after 7 decimals in a sum":   "sum(1.2345678e-9, 1)",
+			"an exponent of a capital E in a sum":     "sum(1E3, 1)",
+			"an exponent below zero in a sum":         "sum(-1.5e-9, 1)",
+			"an exponent in noise":                    "noise(1.5e-9, 0)",
+			"an exponent as an amplitude":             "noise(1, 1.5e-9)",
+			"an exponent in on":                       "on(host.power, 1.5e-9, 0)",
+			"a counter of an exponent":                "counter(1.5e-9)",
 			"a plus sign":                             "+1",
 			"calls nested too deep":                   deep,
 			"too many arguments":                      "sum(1, 2, 3, 4, 5, 6, 7, 8, 9)",
@@ -144,6 +164,9 @@ func TestCompile(t *testing.T) {
 				if !errors.Is(err, signal.ErrDefinition) || g != nil {
 					t.Fatalf("Compile = %v, %v; want refused", g, err)
 				}
+				if got, want := errors.Is(err, signal.ErrExponent), strings.Contains(name, "xponent"); got != want {
+					t.Errorf("Compile = %v; want ErrExponent: %v", err, want)
+				}
 				if strings.Contains(err.Error(), canary) || def != "" && strings.Contains(err.Error(), def) {
 					t.Errorf("the refusal %q quotes the definition", err)
 				}
@@ -162,6 +185,84 @@ func TestCompile(t *testing.T) {
 			if _, err := signal.Compile(map[string]string{id: "1"}); !errors.Is(err, signal.ErrDefinition) {
 				t.Errorf("Compile with id %q = %v; want refused", id, err)
 			}
+		}
+	})
+}
+
+func TestFixed(t *testing.T) {
+	t.Run("a whole definition in exponent form is the signal's text, as written, at every tick", func(t *testing.T) {
+		defs := map[string]string{"a.x": "1.5e-254", "a.big": "-9.99E+400", "a.low": "1e-400", "a.pad": " \t2.50e+007 ",
+			"a.full": "1.2345678901234567e0", "a.k": "2"}
+		want := maps.Clone(defs)
+		want["a.pad"] = "2.50e+007"
+		g := compiled(t, defs)
+		for tick := range int64(3) {
+			if got := sampled(g, 7, tick, everything, lit, nil); !maps.Equal(got, want) {
+				t.Fatalf("tick %d: Sample = %v, want %v", tick, got, want)
+			}
+		}
+		if got := sampled(g, 7, 1, func(id string) bool { return id == "a.k" }, lit, nil); len(got) != 1 {
+			t.Errorf("Sample with only a.k live = %v; want it alone", got)
+		}
+		if zero, ok := g.Zero("a.x"); ok {
+			t.Errorf("Zero = %q; want none, as it is no counter", zero)
+		}
+	})
+	t.Run("no signal may read one, whatever reads it", func(t *testing.T) {
+		for _, def := range []string{"a.x", "sum(a.x, 1)", "noise(a.x, 1)", "on(host.power, 1, a.x)", "counter(a.x)"} {
+			g, err := signal.Compile(map[string]string{"a.x": "1.5e-254", "a.r": def})
+			if !errors.Is(err, signal.ErrExponent) || g != nil {
+				t.Errorf("Compile of %s = %v, %v; want ErrExponent", def, g, err)
+			}
+			compiled(t, map[string]string{"a.x": "1.5", "a.r": def})
+		}
+	})
+	t.Run("held it reads its held text, and whatever offset it is given it reads its own", func(t *testing.T) {
+		g := compiled(t, map[string]string{"a.x": "1.5e-254"})
+		for _, held := range []string{"2.5e+300", "7.5"} {
+			if got := sampled(g, 1, 5, everything, dark, map[string]string{"a.x": held})["a.x"]; got != held {
+				t.Errorf("held at %s it reads %q", held, got)
+			}
+		}
+		got := g.Sample(1, 5, []bool{true}, dark, nil, map[int]string{0: "1"}, []string{"2.5e+300"})
+		if !slices.Equal(got, []string{"1.5e-254"}) {
+			t.Errorf("offset by 1, and last read held, it reads %v, want its own text", got)
+		}
+	})
+}
+
+// FuzzCompile holds a definition to its graph: a fixed one reads its own text, which is a number that is not zero, and
+// is read by no other; any other, where it compiles, reads a plain number or nothing.
+func FuzzCompile(f *testing.F) {
+	for _, def := range []string{"1.5e-254", "-9.99E+400", "1e401", "1e-00", " 2.50e+007\t", "12e3", "0e0", "1e", "1.e3",
+		"1e99999999999999999999", "sum(1e3, 1)", "noise(1, 1e3)", "24.50", "noise(40, 2)", "on(host.power, 1, -2.5)",
+		"counter(2)", "sum(a.k, 1)", "", "1e3 x", "1.00000000000000001e-9"} {
+		f.Add(def)
+	}
+	f.Fuzz(func(t *testing.T, def string) {
+		g, err := signal.Compile(map[string]string{"a.x": def, "a.k": "2"})
+		text, fixed := signal.Fixed(def)
+		if err != nil {
+			if !errors.Is(err, signal.ErrDefinition) || fixed && len(def) <= 256 {
+				t.Fatalf("%q, fixed %v: %v", def, fixed, err)
+			}
+			return
+		}
+		got := sampled(g, 1, 5, everything, lit, nil)["a.x"]
+		if !fixed {
+			if got != "" && !decimal.MatchString(got) {
+				t.Fatalf("%q reads %q, no plain number", def, got)
+			}
+			return
+		}
+		if got != text || text != strings.Trim(def, " \t") || !g.Takes("a.x", text) || g.Shifts("a.x", "1") {
+			t.Fatalf("%q reads %q; want its own text, which it can be held at, and no offset taken", def, got)
+		}
+		if n, ok := new(big.Rat).SetString(text); !ok || n.Sign() == 0 {
+			t.Fatalf("%q is no number but zero", text)
+		}
+		if _, err := signal.Compile(map[string]string{"a.x": def, "a.r": "a.x"}); err == nil {
+			t.Fatalf("a signal reads %q", def)
 		}
 	})
 }

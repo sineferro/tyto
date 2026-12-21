@@ -12,15 +12,14 @@ import (
 	"slices"
 	"strconv"
 	"sync"
-
-	"github.com/sineferro/tyto/internal/clone"
 )
 
 // byContent holds what one reading gave of each roost read so far, by the content of its files: a reading depends on
 // that alone, and the cases copy tyto's own roost many times over, mostly with the same few changes. Each caller gets a
-// copy of its own. A reading that fails is not kept.
+// copy of its own, which copy makes. A reading that fails is not kept.
 type byContent[T any] struct {
 	read func(dir string) (T, error)
+	copy func(T) T
 	m    sync.Map // content -> *readOnce[T]
 }
 
@@ -30,12 +29,11 @@ type readOnce[T any] struct {
 	err  error
 }
 
-// of is the reading of the roost at dir, kept by the content of its directory sub, or of the whole roost where sub is
-// empty. Tyto's own test roost is read-only, so it is kept by its name.
-func (c *byContent[T]) of(dir, sub string) (T, error) {
+// of is the reading of the roost at dir, kept by its content. Tyto's own test roost is read-only, so it is kept by its name.
+func (c *byContent[T]) of(dir string) (T, error) {
 	key, err := "own", error(nil)
 	if own, ownErr := OwnDir(); ownErr != nil || filepath.Clean(dir) != own {
-		key, err = contentOf(filepath.Join(dir, sub))
+		key, err = contentOf(dir)
 	}
 	if err != nil {
 		return c.read(dir)
@@ -47,7 +45,7 @@ func (c *byContent[T]) of(dir, sub string) (T, error) {
 		c.m.CompareAndDelete(key, e)
 		return c.read(dir)
 	}
-	return clone.Of(e.v), nil
+	return c.copy(e.v), nil
 }
 
 // contentOf is a digest of every name, kind, permission and content under dir, in lexical order.

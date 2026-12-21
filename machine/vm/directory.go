@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package vm
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"syscall"
+
+	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/machine/vm/efivars"
+)
+
+// The files of a VM's directory.
+const (
+	varsFile = "vars.fd"
+	diskFmt  = "disk%d.raw"
+)
+
+// partInfix marks a file that replace or makeSparse writes before it takes the place of another. A user may keep their own
+// copies in the directory, so the mark is one no person would pick.
+const partInfix = ".tyto-part-"
+
+// prepare makes the directory if it is not there, locks it, and sees that what the VM needs of it is there and can be read
+// and written: the variables, copied from the template the first time, and each disk, made the first time.
+func (v *VM) prepare() error {
+	dir := v.cfg.Directory
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ErrDirectory
+	}
+	lock, err := atrest.Lock(v.cfg.Clock, dir, true)
+	switch {
+	case errors.Is(err, syscall.EWOULDBLOCK):
+		return ErrInUse
+	case err != nil:
+		return ErrDirectory
+	}
+	if err := v.fill(dir); err != nil {
+		lock.Close()
+		if errors.Is(err, ErrVariables) {
+			return ErrVariables
+		}
+		return ErrDirectory
+	}
+	v.lock = lock
+	return nil
+}
+
+// halfWritten is the name of a file that replace or makeSparse writes before it takes the place of another.
+var halfWritten = regexp.MustCompile(`^(` + regexp.QuoteMeta(varsFile) + `|` + regexp.QuoteMeta(noneFile) +
+	`|disk[0-9]+\.raw)` + regexp.QuoteMeta(partInfix) + `[0-9]+$`)
+
+// sweep removes what a VM that was killed in the middle of replace left, by the form of its names.
+func sweep(dir string) error {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		if e.Type().IsRegular() && halfWritten.MatchString(e.Name()) {
+			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (v *VM) fill(dir string) error {
+	if err := sweep(dir); err != nil {
+		return err
+	}
+	if err := sweepImages(dir); err != nil {
+		return err
+	}
+	v.vars = filepath.Join(dir, varsFile)
+	if _, err := os.Lstat(v.vars); errors.Is(err, fs.ErrNotExist) {
+		if err := usable(v.set.Vars); err != nil {
+			return err
+		}
+		if err := copyNew(v.set.Vars, v.vars); err != nil {
+			return err
+		}
+	}
+	if !opens(v.vars, os.O_RDWR) {
+		return fs.ErrPermission
+	}
+	if err := usable(v.vars); err != nil {
+		return err
+	}
+	serials := diskSerials(v.cfg.Disks)
+	for i, serial := range serials {
+		disk := filepath.Join(dir, fmt.Sprintf(diskFmt, i))
+		switch _, err := os.Lstat(disk); {
+		case errors.Is(err, fs.ErrNotExist):
+			if err := makeSparse(disk, int64(v.set.Disk)<<20); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		}
+		if !opens(disk, os.O_RDWR) {
+			return fs.ErrPermission
+		}
+		v.disks = append(v.disks, drive{disk, serial})
+	}
+	return nil
+}
+
+// usable says whether a file holds a variable store, with or without a write of the firmware's pending.
+func usable(path string) error {
+	if _, err := load(path); err != nil && !errors.Is(err, efivars.ErrPending) {
+		return ErrVariables
+	}
+	return nil
+}
+
+// drive is a disk of the guest: its file and the serial of its controller.
+type drive struct{ path, serial string }
+
+// makeSparse makes the file at path of size bytes of holes, which appears whole or not at all.
+func makeSparse(path string, size int64) error {
+	return replace(path, func(f *os.File) error { return f.Truncate(size) })
+}
+
+// copyNew writes a copy of from to the path to, which appears whole or not at all.
+func copyNew(from, to string) error {
+	src, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	return replace(to, func(f *os.File) error { _, err := io.Copy(f, src); return err })
+}
+
+// replace has the file at path hold what fill writes to it, whole or not at all: it is written beside and renamed over.
+func replace(path string, fill func(*os.File) error) error {
+	dst, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+partInfix+"*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(dst.Name())
+	err = fill(dst)
+	if err == nil {
+		err = dst.Sync()
+	}
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(dst.Name(), path)
+}

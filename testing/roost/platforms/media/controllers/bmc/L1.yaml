@@ -4,5 +4,6 @@ captures: [{machine: media}]
 capabilities:
   reset: {}
   virtual-media: {collection: /redfish/v1/Managers/1/VirtualMedia, protocols: [HTTP, HTTPS], ejectKeepsImage: true}
+  network-links: {}
 stated:
   - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}

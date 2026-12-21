@@ -21,7 +21,7 @@ steps:
         - {method: GET, path: "{card}", expect: {at: {/PCIeInterface/LanesInUse: "{hotWide}"}}}
         - {method: GET, path: "{narrowcard}", expect: {at: {/PCIeInterface/LanesInUse: "{hotNarrow}"}}}
   - operator: {act: machine-misseat, body: {component: "{riser}"}}
-  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - operator: {act: machine-button-hold, body: {computer: "{computer}"}}
   - wait: {request: {method: GET, path: "{host}"}, expect: {at: {/PowerState: "Off"}}, polls: 30, every: 1s}
   - name: cold-reseat
     operator: {act: machine-reseat, body: {component: "{riser}"}}

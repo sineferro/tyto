@@ -3,6 +3,7 @@
 package controller
 
 import (
+	"math/big"
 	"testing"
 	"time"
 
@@ -37,7 +38,7 @@ func TestNumber(t *testing.T) {
 		{"a null literal under the shortest form writes the fewest digits", "null", "1.50", profile.Shortest, "1.5", true},
 		{"a literal that is no number is not written", `"abc"`, "1", profile.AsCaptured, "", false},
 		{"a lone quote is not written", `"`, "1", profile.AsCaptured, "", false},
-		{"a reading that is no plain decimal is not written", "44", "9e400", profile.AsCaptured, "", false},
+		{"a reading that is no plain decimal is not written", "44", "9e401", profile.AsCaptured, "", false},
 		{"a negative zero is written without its sign", "-0.4", "-0.0", profile.AsCaptured, "0.0", true},
 	} {
 		t.Run(c.what, func(t *testing.T) {
@@ -76,4 +77,53 @@ func TestWrittenScalars(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPlain(t *testing.T) {
+	for _, c := range []struct {
+		lit, want string
+		ok        bool
+	}{
+		{"2.5e+01", "25", true},
+		{"2.50e+1", "25", true},
+		{"-1.25e-02", "-0.0125", true},
+		{"1.0000000e-1", "0.1", true},
+		{"1.2346E+09", "1234600000", true},
+		{"0.00e+00", "0", true},
+		{"9e-7", "0.0000009", true},
+		{"12.5e1", "", false},
+		{"0.5e1", "", false},
+		{"-0.0e+00", "", false},
+		{"1e401", "", false},
+		{"1e99999999999999999999", "", false},
+		{"25", "", false},
+		{"null", "", false},
+		{`"2.5e+01"`, "", false},
+		{"e1", "", false},
+		{"", "", false},
+	} {
+		if got, ok := Plain(c.lit); got != c.want || ok != c.ok {
+			t.Errorf("Plain(%q) = %q, %v; want %q, %v", c.lit, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func FuzzPlain(f *testing.F) {
+	for _, s := range []string{"2.5e+01", "1.0000000e-1", "-1.25E-02", "0e0", "1e401", "12.5e1", "25", "1e+-5", "1e++5"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, lit string) {
+		v, ok := Plain(lit)
+		if !ok {
+			return
+		}
+		want, isNum := new(big.Rat).SetString(lit)
+		got, plain := new(big.Rat).SetString(v)
+		if !isNum || !plain || want.Cmp(got) != 0 {
+			t.Fatalf("Plain(%q) = %q, which is another number", lit, v)
+		}
+		if back, ok := number(profile.AsCaptured, []byte(lit), v); !ok || string(back) != lit {
+			t.Fatalf("%q is written over %q as %q", v, lit, back)
+		}
+	})
 }

@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package node
+
+import (
+	"encoding/json"
+	"net"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/sineferro/tyto/ingest/recorded"
+	"github.com/sineferro/tyto/machine/vm"
+)
+
+// The bounds of what the host's identity is read through: a body, the storage resources of a system, and the links to
+// drives of all of them together. The links are many more than the disks, since an empty bay may be a drive too.
+const (
+	maxBody  = 1 << 20
+	maxLinks = 1024
+)
+
+// hostIdentity reads from the capture as the node serves it the identity of the system at path, and the serials of its
+// drives. The chassis is the first the system links; the drives are those of the system's storage resources, in the order
+// of the links, that the tree holds and whose slot is not empty. A SimpleStorage is not read: it lists devices inline and
+// has no resource for a drive, so it has no serial of a drive's. Anything the tree does not show is empty or missing, not
+// guessed. At most vm.MaxDisks+1 drives are returned, one more than the VM holds, so that it may refuse. A storage
+// that links more than maxLinks is ErrStorage: to leave the rest out would be to lose disks unsaid.
+func hostIdentity(t *recorded.Tree, system string) (vm.Identity, []string, error) {
+	sys := objectAt(t, system)
+	if sys == nil {
+		return vm.Identity{}, nil, nil
+	}
+	id := vm.Identity{Manufacturer: textOf(sys, "Manufacturer"), Product: textOf(sys, "Model"),
+		Serial: textOf(sys, "SerialNumber"), UUID: textOf(sys, "UUID"), SKU: textOf(sys, "SKU")}
+	if chassis := objectAt(t, firstLink(sys["Links"], "Chassis")); chassis != nil {
+		id.ChassisManufacturer, id.ChassisSerial, id.ChassisAsset = textOf(chassis, "Manufacturer"),
+			textOf(chassis, "SerialNumber"), textOf(chassis, "AssetTag")
+	}
+	drives, err := drivesOf(t, sys)
+	return id, drives, err
+}
+
+// hostCards are the network cards of the system at path as the node serves them: its EthernetInterfaces in the order of the
+// collection, each with its Id and its MACAddress, or else its PermanentMACAddress. An interface that is absent, or has no
+// unicast address, or one that an earlier has, is left out. A machine that shows none has one card, whose address is the
+// default's plus the node's number, so that two nodes on one segment never share one.
+func hostCards(t *recorded.Tree, system string, index int) []vm.Card {
+	var cards []vm.Card
+	seen := map[[6]byte]bool{}
+	members, _ := objectAt(t, linkOf(objectAt(t, system)["EthernetInterfaces"]))["Members"].([]any)
+	for _, m := range members[:min(len(members), maxLinks)] {
+		at := linkOf(m)
+		nic := objectAt(t, at)
+		if nic == nil || stateOf(nic) == "Absent" {
+			continue
+		}
+		mac, ok := addressOf(nic, "MACAddress")
+		if !ok {
+			mac, ok = addressOf(nic, "PermanentMACAddress")
+		}
+		if !ok || seen[mac] {
+			continue
+		}
+		seen[mac] = true
+		id := textOf(nic, "Id")
+		if id == "" {
+			id = path.Base(at)
+		}
+		cards = append(cards, vm.Card{ID: id, MAC: mac})
+	}
+	if len(cards) == 0 {
+		return []vm.Card{{MAC: [6]byte{0x52, 0x54, 0, 0x12, 0x34, 0x55 + byte(index)}}} //nolint:gosec // at most 64
+	}
+	return cards
+}
+
+// addressOf is the unicast address that the member of o named key holds.
+func addressOf(o map[string]any, key string) (mac [6]byte, ok bool) {
+	hw, err := net.ParseMAC(textOf(o, key))
+	if err != nil || len(hw) != len(mac) {
+		return mac, false
+	}
+	return [6]byte(hw), vm.ValidMAC([6]byte(hw))
+}
+
+// Where a boot option's device is told by its path: the names of its nodes.
+var (
+	diskNodes = []string{"nvme", "sata", "ata", "scsi", "sas", "sasex", "ufs", "emmc"}
+	aliases   = map[string]vm.Device{"Hdd": vm.DeviceDisk, "Pxe": vm.DeviceNetwork, "UefiHttp": vm.DeviceHTTP,
+		"Cd": vm.DeviceCD, "UsbCd": vm.DeviceCD, "Usb": vm.DeviceUSB}
+)
+
+// hostOptions is the boot options of the system at path as the node serves them, in the order of the collection's members, with
+// the device of the VM each stands for: by the nodes of its UEFI device path, or where those say none, by its alias, and never
+// by its display name. The order is the one that the system shows; a system that shows none as a list has no options either.
+func hostOptions(t *recorded.Tree, system string) (out []vm.BootOption, order []string) {
+	boot, _ := objectAt(t, system)["Boot"].(map[string]any)
+	shown, listed := boot["BootOrder"].([]any)
+	if !listed {
+		return nil, nil
+	}
+	for _, e := range shown[:min(len(shown), maxLinks)] {
+		if ref, _ := e.(string); ref != "" && !slices.Contains(order, ref) {
+			order = append(order, ref)
+		}
+	}
+	members, _ := objectAt(t, linkOf(boot["BootOptions"]))["Members"].([]any)
+	for _, m := range members[:min(len(members), maxLinks)] {
+		o := objectAt(t, linkOf(m))
+		ref := textOf(o, "BootOptionReference")
+		if ref == "" {
+			continue
+		}
+		d := deviceOf(textOf(o, "UefiDevicePath"))
+		if d == "" {
+			d = aliases[textOf(o, "Alias")]
+		}
+		out = append(out, vm.BootOption{Reference: ref, Device: d})
+	}
+	return out, order
+}
+
+// deviceOf is the device that the nodes of a UEFI device path name, "" for none.
+func deviceOf(path string) vm.Device {
+	var names []string
+	for _, node := range strings.Split(path, "/") {
+		name, _, _ := strings.Cut(node, "(")
+		names = append(names, strings.ToLower(name))
+	}
+	has := func(n string) bool { return slices.Contains(names, n) }
+	switch {
+	case has("mac") && has("ipv6"):
+		return ""
+	case has("mac") && has("uri"):
+		return vm.DeviceHTTP
+	case has("mac"):
+		return vm.DeviceNetwork
+	case slices.ContainsFunc(diskNodes, has):
+		return vm.DeviceDisk
+	case has("cdrom"):
+		return vm.DeviceCD
+	case has("usb"):
+		return vm.DeviceUSB
+	}
+	return ""
+}
+
+// drivesOf is the serials of the drives the system's storage lists.
+func drivesOf(t *recorded.Tree, sys map[string]any) ([]string, error) {
+	var serials []string
+	seen := map[string]bool{}
+	members, _ := objectAt(t, linkOf(sys["Storage"]))["Members"].([]any)
+	if len(members) > maxLinks {
+		return nil, ErrStorage
+	}
+	left := maxLinks
+	for _, member := range members {
+		drives, _ := objectAt(t, linkOf(member))["Drives"].([]any)
+		if left -= len(drives); left < 0 {
+			return nil, ErrStorage
+		}
+		for _, d := range drives {
+			path := linkOf(d)
+			drive := objectAt(t, path)
+			if drive == nil || seen[path] || stateOf(drive) == "Absent" {
+				continue
+			}
+			seen[path] = true
+			if serials = append(serials, textOf(drive, "SerialNumber")); len(serials) > vm.MaxDisks {
+				return serials, nil
+			}
+		}
+	}
+	return serials, nil
+}
+
+// objectAt is the JSON object the tree holds at path, nil for none.
+func objectAt(t *recorded.Tree, path string) map[string]any {
+	if path == "" {
+		return nil
+	}
+	r, ok := t.Store().Resource(t.Kept(path))
+	if !ok || r.Status/100 != 2 || len(r.Body) > maxBody {
+		return nil
+	}
+	var o map[string]any
+	if json.Unmarshal(r.Body, &o) != nil {
+		return nil
+	}
+	return o
+}
+
+// textOf is the string at key, empty where there is none.
+func textOf(o map[string]any, key string) string {
+	s, _ := o[key].(string)
+	return s
+}
+
+func stateOf(drive map[string]any) string {
+	status, _ := drive["Status"].(map[string]any)
+	return textOf(status, "State")
+}
+
+// linkOf is the address a reference holds, empty for none.
+func linkOf(v any) string {
+	o, _ := v.(map[string]any)
+	return textOf(o, "@odata.id")
+}
+
+// firstLink is the first reference the array under key of the object v holds.
+func firstLink(v any, key string) string {
+	o, _ := v.(map[string]any)
+	a, _ := o[key].([]any)
+	for _, x := range a {
+		if p := linkOf(x); p != "" {
+			return p
+		}
+	}
+	return ""
+}

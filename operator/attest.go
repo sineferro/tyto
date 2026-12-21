@@ -7,7 +7,7 @@ import (
 )
 
 // Attestation is the node's attestation as the operator acts on it: it arms and clears a symptom on a part one of the
-// controllers attests, ErrBody for a part none attests or a symptom of no word, and gives the test CA's root.
+// controllers attests, refusing a part none attests and a symptom of no word, and gives the test CA's root.
 type Attestation interface {
 	Arm(part, symptom string) error
 	Clear(part, symptom string) error

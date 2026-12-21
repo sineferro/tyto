@@ -23,10 +23,10 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/pins"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/testing/admitted"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -232,14 +232,12 @@ func TestOperatorErrors(t *testing.T) {
 					t.Fatalf("filling the table: %v", err)
 				}
 			}
-			if code, body := adminSend(t, n, "POST", "/admin/v1/pins/set", pin(big)); code != 409 || body != "" {
-				t.Errorf("a pin past the table's room = %d %q, want a bare 409", code, body)
-			}
+			adminWant(t, n, 409, "POST", "/admin/v1/pins/set", pin(big), "pins-full")
+			adminWant(t, n, 400, "POST", "/admin/v1/pins/clear", pinJSON("bmc", systemsAt, "/Members@odata.count", "", "", ""),
+				"no-entry")
 		})
 		t.Run("a snapshot this node could not have taken is a 400", func(t *testing.T) {
-			if code, body := adminSend(t, n, "POST", "/admin/v1/restore", `{"format":1}`); code != 400 || body != "" {
-				t.Errorf("a restore of no snapshot of this node = %d %q, want a bare 400", code, body)
-			}
+			adminWant(t, n, 400, "POST", "/admin/v1/restore", `{"format":1}`, "not-snapshot")
 		})
 	})
 }
@@ -269,7 +267,7 @@ func twoStatesOf(t *testing.T, m *machines.M) (r *replay, sys, on, off string) {
 		t.Fatal("the first state is not On/a")
 	}
 	computer := nodetest.OnlyKey(t, "computers", m.PlatformAt(t, m.Bundles(t)[0]).Hardware.Computers)
-	operated(t, r.n, "button", `{"computer":"`+computer+`"}`)
+	operated(t, r.n, "button-hold", `{"computer":"`+computer+`"}`)
 	for range 120 {
 		if strings.HasPrefix(seenOf(t, r.fetch(t, "GET", sys).Body), "Off/") {
 			break

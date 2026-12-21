@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/sineferro/tyto/internal/credential"
 )
 
 // isEscaped reports whether v is a header value written as capture records one that is not valid
@@ -49,6 +51,9 @@ func EscapeValue(v string) (string, bool) {
 	}
 	return escape(v), true
 }
+
+// Redacted is the length of the redaction a header value is exactly, as a capture holds one.
+func Redacted(v string) (int, bool) { return credential.Redacted(v) }
 
 func escape(v string) string {
 	var b strings.Builder

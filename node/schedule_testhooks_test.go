@@ -48,7 +48,7 @@ func TestScheduleLevelBarrier(t *testing.T) {
 				t.Errorf("the entry due within the second advance is %s and the scale %v, want pending and 1", e.State,
 					scaleOf(t, r.n))
 			}
-			adminWant(t, r.n, 409, "POST", "/admin/v1/schedule/clear", fmt.Sprintf(`{"id":%d}`, move))
+			adminWant(t, r.n, 409, "POST", "/admin/v1/schedule/clear", fmt.Sprintf(`{"id":%d}`, move), "not-pending")
 			s.letAll()
 			if got := nodetest.Within(t, first); got != 200 {
 				t.Errorf("the advance that fired the move = %d, want 200", got)

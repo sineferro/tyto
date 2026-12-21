@@ -351,6 +351,18 @@ func capturedAccount() []machines.Change {
 				"    body: {Name: Account, UserName: made, Password: \"****\", RoleId: Operator, Enabled: true}\n"))
 }
 
+// An answer says a signal fixed in exponent form as a text, which takes it whole.
+func TestIPMIOEMFixed(t *testing.T) {
+	t.Parallel()
+	r := modelServed(t, levelRig(t, "counted", fixedRate, machines.Replace(countedFamily, oemFrom,
+		oemFrom+"        - {netFn: 0x34, command: 1, level: user, answer: [{source: \"q:chassis.rate0\", text: 10}]}\n")))
+	advanced(t, r.n, "1s")
+	l := lanOf(t, r)
+	if got := l.answers("a signal's text", l.in(replayAccount), 0, 0x34, 1); string(got) != "1.5e-254\x00\x00" {
+		t.Errorf("the signal is % x, want its text and two zeros", got)
+	}
+}
+
 // What the machine can never have, or the capture does not, is refused by a check and by a start alike.
 func TestIPMIOEMRefused(t *testing.T) {
 	t.Parallel()
@@ -366,6 +378,7 @@ func TestIPMIOEMRefused(t *testing.T) {
 		{"an act there is not", "act: controller-reset", "act", errNoAct},
 		{"a key that is none", shows("card1", "integer: 1"), source, errNoSource},
 		{"a key that the machine never holds", shows("q:card9.temp0", "integer: 1"), source, errNoSource},
+		{"a number of a signal fixed in exponent form", shows("q:chassis.rate0", "integer: 1"), source, errFixed},
 		{"a part there is not", shows("c:card9", "words: {present: 1}"), source, errNoPart},
 		{"a word of no presence", shows("c:card1", "words: {Enabled: 1}"), "answer/1/words", errNoWord},
 		{"words that leave out a state", shows("host.power", "words: {\"off\": 0, \"on\": 1}"), "answer/1/words", errFewWords},
@@ -397,7 +410,8 @@ func TestIPMIOEMRefused(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			cfg := levelRig(t, "counted", append(capturedAccount(), machines.Replace(countedFamily, oemFrom,
-				oemFrom+"        - {netFn: 0x34, command: 1, level: user, "+strings.ReplaceAll(c.row, "\\\"", "\"")+"}\n"))...)
+				oemFrom+"        - {netFn: 0x34, command: 1, level: user, "+strings.ReplaceAll(c.row, "\\\"", "\"")+"}\n"),
+				fixedRate)...)
 			_, started := cfg.New(t, clock.NewDriven(epoch))
 			want := "families/counted.yaml: /ipmi/oem/value/0/" + c.key + ": " + c.want.Error()
 			for by, err := range map[string]error{"a check": cfg.Check(t), "a start": started} {

@@ -9,12 +9,12 @@ import (
 	"strings"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/answerer"
 	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/view/ipmi"
 )
@@ -108,6 +108,27 @@ func suiteIDs(p profile.IPMI) []uint8 {
 	return out
 }
 
+// ipmiDevice is d as IPMI tells of it.
+func ipmiDevice(d profile.IPMIDevice) proto.Device {
+	out := proto.Device{ID: d.ID, Revision: d.Revision, Manufacturer: d.Manufacturer, Product: d.Product}
+	for _, s := range d.Support {
+		out.Support |= 1 << s
+	}
+	if len(d.Auxiliary) > 0 {
+		out.Auxiliary = (*[4]byte)(d.Auxiliary)
+	}
+	return out
+}
+
+// revisionsOf is i.Versions with 0.00 for a version that the form finds no numbers in.
+func revisionsOf(i profile.IPMI) func(version string) proto.Revision {
+	revision := i.Versions()
+	return func(version string) proto.Revision {
+		r, _ := revision(version)
+		return r
+	}
+}
+
 // ipmiConfig is what the engine of a controller's IPMI is told by its family's profile p and its set s, both of which
 // loaded. Users and Roles of the profile are for the accounts that the engine asks, and Lockout, BootFlagsExpire and
 // BadPasswords for the controller.
@@ -120,7 +141,7 @@ func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 		Sessions:  p.Sessions.Cap.V,
 		Timeout:   p.Sessions.Timeout.V,
 		HideUsers: p.HideUsers.V, SuiteLimits: p.SuiteLimits.V,
-		Device: p.Device.V.Device(),
+		Device: ipmiDevice(p.Device.V),
 		InvalidSensor: &ipmi.InvalidSensor{Code: p.InvalidSensor.V.Code, Raw: p.InvalidSensor.V.Raw,
 			Unavailable: p.InvalidSensor.V.Unavailable, Scanning: p.InvalidSensor.V.Scanning},
 		WarmReset: p.WarmReset.V == profile.ResetsController,
