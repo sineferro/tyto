@@ -151,6 +151,18 @@ func TestDiffer(t *testing.T) {
 				t.Error("a report of a clock set that the other run does not have is no difference")
 			}
 		})
+		t.Run("a command's reply and the events of the command under way are the same in either order", func(t *testing.T) {
+			event := `{"from":{"data":{"device":"usb1","path":"/machine/peripheral/usb1"},"event":"DEVICE_DELETED"}}` + "\n"
+			at := func(i int) *Recording {
+				return recorded(t, withLines(func(l []string) []string { return slices.Insert(l, i, event) }))
+			}
+			if err := Differ(at(lnReply+1), at(lnReply)); err != nil {
+				t.Errorf("an event before the reply of its command differs from one after it: %v", err)
+			}
+			if err := Differ(at(lnReply+1), at(lnArgs)); !errors.Is(err, ErrDiffer) {
+				t.Errorf("an event before the command itself is no difference: %v", err)
+			}
+		})
 		differs := func(t *testing.T, text, want string) {
 			t.Helper()
 			err := Differ(recorded(t, journey), recorded(t, text))

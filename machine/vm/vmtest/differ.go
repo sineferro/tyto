@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/sineferro/tyto/testing/guest/agent"
@@ -56,6 +57,16 @@ func relied(r *Recording) []reliance {
 		}
 		if n := len(out); n > 0 && x.kind == "event" && strings.HasPrefix(key, "RTC_CHANGE") && out[n-1].key == setRTC {
 			out[n-1], x = x, out[n-1]
+		}
+		if x.kind == "reply" {
+			// A command's events and its reply come in the order the program's threads have them, so the reply is taken
+			// straight after its command, ahead of the events that came while it was under way.
+			i := len(out)
+			for i > 0 && out[i-1].kind == "event" {
+				i--
+			}
+			out = slices.Insert(out, i, x)
+			return
 		}
 		out = append(out, x)
 	}
