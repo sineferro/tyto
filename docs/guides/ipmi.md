@@ -831,7 +831,9 @@ are not modelled. A pin of the place is of Redfish's view alone, and changes nei
 
 A client reads and types at the serial console of the computer, as `ipmitool -I lanplus sol activate` does. The
 activation names the port that the node is bound to, and ipmitool compares that with the one it dialled. You are the
-host. Write to the console, and read what was typed there:
+host; for a host that runs in a virtual machine, the guest is the host, and
+[which of its serial ports](serve.md#run-the-host-in-a-virtual-machine) is the console is the platform's to say. Write to the
+console, and read what was typed there:
 
 ```
 curl -s -H "$AUTH" -d '{"computer": "host", "text": "login: "}' $O/machine/console-write

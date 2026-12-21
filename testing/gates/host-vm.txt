@@ -1,0 +1,8 @@
+# Gate cases of the host that only the journeys carry: a guest booted in a virtual machine of the project's QEMU.
+# Judged from the journeys' run by make journeys, which needs QEMU; it is not in the unit workflow's gate.
+# T-HOST-070 is the journey scenarios on both hosts: host.txt carries it on the timers, and its VM half is host-provision and
+# host-run under make scenarios HOST=vm, which make journeys runs and judges by exit code.
+# A suite's package line: NAME ./pkg [./pkg...]: ENTRY, ENTRY...; its cases are Go subtests run in those packages, and in no others.
+# A case line: NAME T-X-NNN: SCENARIO [SCENARIO...]; the case is carried by those scenarios of the roost, and by no Go test.
+# Ranges are PREFIX-a..b. Read by internal/dev/gatecheck.
+HOST ./node/e2e: T-HOST-010, T-HOST-011, T-HOST-013, T-HOST-014, T-HOST-017, T-HOST-020, T-HOST-021, T-HOST-030, T-HOST-036, T-HOST-041, T-HOST-044..046, T-HOST-048, T-HOST-052..054, T-HOST-080..082

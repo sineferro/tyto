@@ -36,9 +36,14 @@ func call(h http.Handler, method, target, auth string, r io.Reader, length int64
 	return w
 }
 
-// bareAnswer says w is a status and nothing else: no Content-Type, and no body.
-func bareAnswer(t *testing.T, what string, w *httptest.ResponseRecorder, status int) {
+// refusedAs says w is a refusal of the status and nothing more: a 400 or a 409 gives exactly one reason, and any other
+// status has no Content-Type and no body.
+func refusedAs(t *testing.T, what string, w *httptest.ResponseRecorder, status int) {
 	t.Helper()
+	if status == 400 || status == 409 {
+		reasonOf(t, what, w, status)
+		return
+	}
 	if w.Code != status || w.Header().Get("Content-Type") != "" || w.Body.Len() != 0 {
 		t.Errorf("%s = %d %q %q, want a bare %d", what, w.Code, w.Header().Get("Content-Type"), w.Body.String(), status)
 	}
@@ -105,7 +110,7 @@ func TestBeforeAuthentication(t *testing.T) {
 				for _, s := range shapes {
 					called, reads.n = 0, 0
 					w := call(h, s.method, s.target, auth, reads, s.length)
-					bareAnswer(t, s.what+" with "+auth, w, 401)
+					refusedAs(t, s.what+" with "+auth, w, 401)
 					if w.Header().Get("WWW-Authenticate") != "Bearer" || reads.n != 0 || called != 0 {
 						t.Errorf("%s with %q: WWW-Authenticate %q, %d bytes read, %d calls; want Bearer, none, none",
 							s.what, auth, w.Header().Get("WWW-Authenticate"), reads.n, called)
@@ -126,12 +131,12 @@ func TestRefusalsAfterAuthentication(t *testing.T) {
 				"/admin/v1/./status", "/admin/v1/%73tatus", "/admin/v1%2Fstatus", "/admin/v1/openapi.yaml", "/admin/v1/docs",
 				"/admin/v1/schemas/Status", "/admin/v1/openapi-3.0.json"} {
 				reads := &tally{r: strings.NewReader("{}")}
-				bareAnswer(t, "GET "+p, call(full, "GET", p, "Bearer "+secret, reads, 2), 404)
+				refusedAs(t, "GET "+p, call(full, "GET", p, "Bearer "+secret, reads, 2), 404)
 				if reads.n != 0 {
 					t.Errorf("GET %s read %d bytes of a body", p, reads.n)
 				}
 			}
-			bareAnswer(t, "OPTIONS *", call(full, "OPTIONS", "*", "Bearer "+secret, nil, 0), 404)
+			refusedAs(t, "OPTIONS *", call(full, "OPTIONS", "*", "Bearer "+secret, nil, 0), 404)
 		})
 		t.Run("another method, HEAD included, is a bare 405 naming the method the route takes", func(t *testing.T) {
 			for _, r := range registered(t) {
@@ -141,7 +146,7 @@ func TestRefusalsAfterAuthentication(t *testing.T) {
 					}
 					called = 0
 					w := call(full, m, r.Path, "Bearer "+secret, nil, 0)
-					bareAnswer(t, m+" "+r.ID, w, 405)
+					refusedAs(t, m+" "+r.ID, w, 405)
 					if w.Header().Get("Allow") != r.Method || called != 0 {
 						t.Errorf("%s %s: Allow %q with %d calls, want %q and none", m, r.ID, w.Header().Get("Allow"), called,
 							r.Method)
@@ -157,7 +162,7 @@ func TestRefusalsAfterAuthentication(t *testing.T) {
 				method, body := sampleOf(t, r.Path)
 				called = 0
 				reads := &tally{r: strings.NewReader(strings.Repeat(" ", int(min(r.Max+1, 1<<20))))}
-				bareAnswer(t, r.ID+" over", call(full, method, r.Path, "Bearer "+secret, reads, r.Max+1), 413)
+				refusedAs(t, r.ID+" over", call(full, method, r.Path, "Bearer "+secret, reads, r.Max+1), 413)
 				if reads.n != 0 || called != 0 {
 					t.Errorf("%s over the cap: %d bytes read, %d calls", r.ID, reads.n, called)
 				}
@@ -192,7 +197,7 @@ func TestRefusalsAfterAuthentication(t *testing.T) {
 				strings.HasPrefix(r.ID, "controller-") && r.ID != "controller-session-timeout"
 			w := call(replay, method, r.Path, "Bearer "+secret, strings.NewReader(body), int64(len(body)))
 			if held {
-				bareAnswer(t, r.ID+" on a replay node", w, 404)
+				refusedAs(t, r.ID+" on a replay node", w, 404)
 			} else if w.Code >= 400 {
 				t.Errorf("%s on a replay node = %d, want it served", r.ID, w.Code)
 			}

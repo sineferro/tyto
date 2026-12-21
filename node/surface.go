@@ -12,10 +12,10 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/answerer"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -230,7 +230,7 @@ func (n *Node) surfaceRows(mo *model, truth machine.Instant, out map[string]beli
 // surfaces are the node's surfaces as the operator sets and reads them.
 type surfaces struct{ n *Node }
 
-var errSurface = errors.New("node: no such surface")
+var errSurface = operator.Invalid("no-surface", errors.New("node: no such surface"))
 
 // Set puts the surface of controller in state, which ends after end where it is not zero. A controller the node does not
 // know, or a surface that is none or that the node serves at no level, is a refusal; a controller that has no such surface
@@ -242,21 +242,27 @@ func (s surfaces) Set(id, surface, state string, end time.Duration) error {
 	n.mu.Lock()
 	mo, l := n.model, n.life
 	n.mu.Unlock()
-	if _, known := mo.pl.Sets[id]; !known || surface != redfishSurface && (surface != ipmiSurface || n.ipmi == nil) {
+	if _, known := mo.pl.Sets[id]; !known {
+		return errController
+	}
+	if surface != redfishSurface && (surface != ipmiSurface || n.ipmi == nil) {
 		return errSurface
 	}
 	sf := l.surface
 	if surface == ipmiSurface {
 		if l.ipmi == nil || !l.ipmi.stated {
-			return operator.ErrConflict
+			return operator.Conflict("surface-absent")
 		}
 		sf = l.ipmi.surface
 	}
-	if id != string(answerer.BMC) || sf == nil || mo.dark(answerer.BMC) {
-		return operator.ErrConflict
+	switch {
+	case id != string(answerer.BMC) || sf == nil:
+		return operator.Conflict("surface-absent")
+	case mo.dark(answerer.BMC):
+		return operator.Conflict("controller-dark")
 	}
 	if err := sf.Set(surf.State(state), end); err != nil {
-		return errors.Join(errSurface, err)
+		return err
 	}
 	n.suit(sf)
 	return nil

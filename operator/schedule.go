@@ -34,6 +34,7 @@ type Entry struct {
 	Due    time.Time       `json:"due"`
 	State  string          `json:"state"`
 	Status int             `json:"status,omitempty"` // what the act answered
+	Reason string          `json:"reason,omitempty"` // the reason it gave, where it was refused and gave one
 	At     *time.Time      `json:"at,omitempty"`     // when it fired
 }
 
@@ -94,10 +95,12 @@ func (bl *builder) entry(b scheduleBody) (time.Duration, error) {
 	}
 	v := theVocabulary()
 	a, ok := v.find(b.Act)
-	if !ok || b.Act == "clock-advance" || b.Act == "schedule-add" || b.Act == "schedule-clear" {
-		return 0, ErrBody
+	r, held := bl.table[a.Path]
+	if !ok || !held || r.method != a.Method || b.Act == "clock-advance" || b.Act == "schedule-add" ||
+		b.Act == "schedule-clear" {
+		return 0, Invalid("no-act")
 	}
-	if r, held := bl.table[a.Path]; !held || r.method != a.Method || served(v.handler, a, b.Body) != nil {
+	if served(v.handler, a, b.Body) != nil {
 		return 0, ErrBody
 	}
 	return after, nil
@@ -140,26 +143,26 @@ func (bl *builder) schedule() {
 		})
 }
 
-// Do sends the act named to h, as a client bearing token does, and gives the status h answered. It is how a node makes
-// one of its own entries through its own API: the entry is validated, serialised and answered as the same call from
-// outside. ErrUnknownAct is a name that is no act, and nothing is sent.
-func Do(h http.Handler, token, act string, body []byte) (int, error) {
+// Do sends the act named to h, as a client bearing token does, and gives the status h answered, and the reason it gave
+// where it refused with one. It is how a node makes one of its own entries through its own API: the entry is validated,
+// serialised and answered as the same call from outside. ErrUnknownAct is a name that is no act, and nothing is sent.
+func Do(h http.Handler, token, act string, body []byte) (status int, reason string, err error) {
 	a, ok := theVocabulary().find(act)
 	if !ok {
-		return 0, ErrUnknownAct
+		return 0, "", ErrUnknownAct
 	}
 	return do(h, token, a, body)
 }
 
-// do sends body at a's method and path to h with token, and gives the status h wrote, none included.
-func do(h http.Handler, token string, a Act, body []byte) (int, error) {
+// do sends body at a's method and path to h with token, and gives the status h wrote, none included, and the reason.
+func do(h http.Handler, token string, a Act, body []byte) (int, string, error) {
 	r, err := http.NewRequestWithContext(context.Background(), a.Method, a.Path, bytes.NewReader(body))
 	if err != nil {
-		return 0, ErrBody
+		return 0, "", ErrBody
 	}
 	r.ContentLength = int64(len(body))
 	r.Header.Set("Authorization", "Bearer "+token)
 	w := &answered{head: http.Header{}}
 	h.ServeHTTP(w, r)
-	return w.code, nil
+	return w.code, w.reason, nil
 }

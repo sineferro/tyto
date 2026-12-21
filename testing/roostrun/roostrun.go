@@ -68,6 +68,9 @@ const (
 	whyRun        = "run could not be made"
 	whyNoSteps    = "no steps"
 	whySchedule   = "schedule refused"
+	whyNoHost     = "no host"
+	whyNoDrive    = "no drive"
+	whyConsole    = "console port"
 	whyUnfetched  = "client unfetched"
 	whyUnknown    = "unavailable"
 	whyInstalling = "client install failed"
@@ -100,6 +103,8 @@ type Options struct {
 	Scenarios []string
 	Tools     *Registry
 	Jobs      int // the pairs of a scenario and a machine run at once: one for each processor where it is not above zero
+	// VM, where it is not nil, has each node run its computer's host as a virtual machine, and the pairs run one at a time.
+	VM *VMHost
 }
 
 // newRegistry is the registry a run makes for itself, which a test replaces.
@@ -129,6 +134,10 @@ func Run(ctx context.Context, o Options, emit func(Result)) error {
 	scenarios, err := scenariosOf(r, o.Scenarios)
 	if err != nil {
 		return err
+	}
+	box.vm = o.VM
+	if o.VM != nil {
+		o.Jobs = 1
 	}
 	own := tytoOwn()
 	var work []pair

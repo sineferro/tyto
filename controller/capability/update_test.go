@@ -24,7 +24,7 @@ func TestFirmwareUpdate(t *testing.T) {
 			if u == nil {
 				t.Fatal("a set that names the capability gives no update")
 			}
-			if u.MaxImage != 1<<20 || u.Collection != platform.DefaultTaskCollection || u.Type != platform.DefaultTaskType {
+			if u.MaxImage != 1<<20 || u.Collection != capability.DefaultTaskCollection || u.Type != capability.DefaultTaskType {
 				t.Errorf("the update is %d bytes into %s of %s, want the set's bound and the defaults", u.MaxImage, u.Collection,
 					u.Type)
 			}
@@ -61,8 +61,8 @@ func TestFirmwareUpdate(t *testing.T) {
 			t.Fatal(err)
 		}
 		u := s.Writes(controller.Writes{}).Update
-		if u.MaxImage != platform.DefaultMaxImage || u.Collection != platform.DefaultTaskCollection ||
-			u.Type != platform.DefaultTaskType {
+		if u.MaxImage != capability.DefaultMaxImage || u.Collection != capability.DefaultTaskCollection ||
+			u.Type != capability.DefaultTaskType {
 			t.Errorf("the update is %d bytes into %s of %s, want the defaults", u.MaxImage, u.Collection, u.Type)
 		}
 	})
@@ -135,7 +135,7 @@ func TestFirmwareUpdate(t *testing.T) {
 			failed string
 		}{
 			"none":        {nil, 0, ""},
-			"the default": {&platform.UpdateFetch{Protocols: []string{"HTTPS"}}, platform.DefaultFetchLimit, ""},
+			"the default": {&platform.UpdateFetch{Protocols: []string{"HTTPS"}}, capability.DefaultFetchLimit, ""},
 			"a limit stated": {&platform.UpdateFetch{Protocols: []string{"HTTP", "HTTPS"}, Limit: time.Minute}, time.Minute,
 				"bad"},
 		} {

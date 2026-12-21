@@ -56,9 +56,15 @@ var newNode = node.New
 // serve is a node of rs, on a driven clock set to at, listening on addresses of its own.
 func serve(ctx context.Context, rs *admission.Resolved, at time.Time, level func(string) (*admission.Resolved, error)) (
 	*served, error) {
+	return serveOn(ctx, rs, clock.NewDriven(at), level, nil)
+}
+
+// serveOn is serve on clk, with the host of its computer run by host where that is not nil.
+func serveOn(ctx context.Context, rs *admission.Resolved, clk clock.Clock, level func(string) (*admission.Resolved, error),
+	host *node.HostVM) (*served, error) {
 	n, err := newNode(rs, node.Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
 		IPMIAddr: testkit.Loopback(), AdminToken: adminToken, Seed: []byte("roostrun"), Accounts: []controller.Account{{
-			UserName: adminUser, Password: adminPass, RoleID: "Administrator"}}, Level: level}, clock.NewDriven(at))
+			UserName: adminUser, Password: adminPass, RoleID: "Administrator"}}, Level: level, Host: host}, clk)
 	if err != nil {
 		return nil, err
 	}
@@ -87,6 +93,11 @@ type engine struct {
 	web   *http.Client               // to the Redfish service
 	admin *http.Client               // to the operator API
 	lan   *console                   // to IPMI over LAN, nil until a scenario is given it
+	// Where the node's host is a virtual machine: the node's clock, which is real, the node as the wait for its rest sees
+	// it, and the VM's directory, removed once the node is closed. All nil on a node whose clock is driven.
+	vmClk clock.Clock
+	rest  settler
+	vmDir *hosting
 }
 
 var _ scenario.Bench = (*engine)(nil)
@@ -104,7 +115,8 @@ func newEngine(w *world, m *machine, tools, own map[string]scenario.Client) *eng
 		admin: &http.Client{Transport: &http.Transport{}, Timeout: time.Minute, CheckRedirect: unfollowed}}
 }
 
-// close stops the node serving now, and the connections to it.
+// close stops the node serving now, and the connections to it, and then removes its VM's directory, which the node's VM
+// uses until the node has closed it.
 func (e *engine) close() {
 	e.web.CloseIdleConnections()
 	e.admin.CloseIdleConnections()
@@ -114,17 +126,44 @@ func (e *engine) close() {
 	if e.cur != nil {
 		e.cur.close()
 	}
+	if e.vmDir != nil {
+		e.vmDir.remove()
+	}
 }
 
 // play runs s on m, served from rs, with the clients it runs: the node is stopped however the run ends.
 func play(ctx context.Context, w *world, s *roost.Scenario, m *machine, rs *admission.Resolved,
 	tools, own map[string]scenario.Client, res Result) (Result, error) {
+	if w.vm != nil {
+		if rep, ok := scenario.Unoffered(s, unoffered); ok {
+			res.Status, res.Why = NotApplicable, rep.Failure.String()
+			return res, nil
+		}
+		if !onFirstPort(rs.Platform()) {
+			res.Status, res.Why = NotApplicable, whyConsole
+			return res, nil
+		}
+	}
 	e := newEngine(w, m, tools, own)
 	defer e.close()
 	var err error
-	if e.cur, err = serve(ctx, rs, epoch, w.levelTo(m)); err != nil {
+	if w.vm == nil {
+		e.cur, err = serve(ctx, rs, epoch, w.levelTo(m))
+	} else if e.vmDir, err = w.vm.host(); err == nil {
+		e.cur, err = serveOn(ctx, rs, clock.Real(), w.levelTo(m), e.vmDir.host)
+	}
+	switch {
+	case errors.Is(err, node.ErrNoHost):
+		res.Status, res.Why = NotApplicable, whyNoHost
+		return res, nil
+	case err != nil:
 		res.Status, res.Why = Fail, unmade("node", err)
 		return res, nil
+	case w.vm != nil && e.cur.n.HostDisks() == 0:
+		res.Status, res.Why = NotApplicable, whyNoDrive
+		return res, nil
+	case w.vm != nil:
+		e.vmClk, e.rest = clock.Real(), e.cur.n
 	}
 	entries, err := s.ScheduleOf(m.name, m.roles)
 	loads := make([]node.Entry, len(entries))
@@ -187,15 +226,45 @@ func (e *engine) send(ctx context.Context, method, path string, body []byte, lim
 	return resp.StatusCode, b, nil
 }
 
-// Operate makes the act of the operator API that a scenario names, by its method and path, and gives the status it answered.
-func (e *engine) Operate(ctx context.Context, act string, body []byte) (int, error) {
+// Operate makes the act of the operator API that a scenario names, by its method and path, and gives the status it answered,
+// and the reason where it was refused with one.
+func (e *engine) Operate(ctx context.Context, act string, body []byte) (int, string, error) {
+	switch {
+	case e.vmClk != nil && (act == scenario.ClockAdvance || act == scenario.WaitAdvance):
+		return e.advance(ctx, body, act == scenario.WaitAdvance)
+	case act == scenario.WaitAdvance:
+		act = scenario.ClockAdvance
+	}
 	acts := operator.Acts()
 	i := slices.IndexFunc(acts, func(a operator.Act) bool { return a.Name == act })
 	if i < 0 {
-		return 0, errNoAct
+		return 0, "", errNoAct
 	}
-	code, _, err := e.send(ctx, acts[i].Method, acts[i].Path, body, maxAnswer)
-	return code, err
+	code, answer, err := e.send(ctx, acts[i].Method, acts[i].Path, body, maxAnswer)
+	return code, operator.Reason(code, answer), err
+}
+
+// advance is an advance of the clock on a node whose clock is real, where nothing moves it: an operator's step waits out
+// its whole length on that clock, and a wait's poll waits for the machine to come to rest, for no longer. It answers as
+// the operator's act does: 200, or 400 for a body that gives no length.
+func (e *engine) advance(ctx context.Context, body []byte, poll bool) (int, string, error) {
+	var step struct{ By string }
+	if json.Unmarshal(body, &step) != nil {
+		return http.StatusBadRequest, "", nil
+	}
+	by, err := time.ParseDuration(step.By)
+	if err != nil || by <= 0 {
+		return http.StatusBadRequest, "", nil
+	}
+	if poll {
+		err = waitSettled(ctx, e.vmClk, e.rest, by)
+	} else {
+		err = waitOut(ctx, e.vmClk, by)
+	}
+	if err != nil {
+		return 0, "", err
+	}
+	return http.StatusOK, "", nil
 }
 
 // Status is the operator's status document.
@@ -223,7 +292,7 @@ func (e *engine) Level(ctx context.Context, bundle string) error {
 	if err != nil {
 		return errLevel
 	}
-	if code, err := e.Operate(ctx, "level", body); err != nil || code != http.StatusNoContent {
+	if code, _, err := e.Operate(ctx, "level", body); err != nil || code != http.StatusNoContent {
 		return errLevel
 	}
 	return nil

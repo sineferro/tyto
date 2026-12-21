@@ -37,13 +37,14 @@ type Hardware struct {
 
 // Host is how the host of one computer, keyed by its id, boots and stops: its POST states, each held for its time,
 // the state that completes the boot, the state a POST that finds nothing to boot ends at instead, how long its OS
-// takes to honour a graceful request, how long the computer takes to power on or off, and the part that holds its
-// settings. A field not given takes the node's default; a host with no no-boot state cannot be left with nothing to
-// boot.
+// takes to honour a graceful request, how long the computer takes to power on or off, the part that holds its
+// settings, and which of its serial ports its console is on, the one wired to the controller. A field not given takes
+// the node's default; a host with no no-boot state cannot be left with nothing to boot.
 type Host struct {
 	Post         []PostStep     `yaml:"post"`
 	Complete     string         `yaml:"complete"`
 	NoBoot       string         `yaml:"noBoot"`
+	ConsolePort  string         `yaml:"consolePort"`
 	Settings     *HostSettings  `yaml:"settings"`
 	ShutdownTime *time.Duration `yaml:"shutdownTime"`
 	PowerTime    *time.Duration `yaml:"powerTime"`
@@ -308,6 +309,12 @@ type Capture struct {
 	Unit      string            `yaml:"unit,omitempty"`
 	Defects   []Defect          `yaml:"defects,omitempty"`
 }
+
+// The serial ports a host's console may be on: its first and its second.
+const (
+	FirstPort  = "ttyS0"
+	SecondPort = "ttyS1"
+)
 
 // HostPower is the host's power a capture shows, when it is not on: none is on.
 type HostPower string

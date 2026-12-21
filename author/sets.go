@@ -14,11 +14,11 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/roost"
 )
 

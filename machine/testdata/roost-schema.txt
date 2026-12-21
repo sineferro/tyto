@@ -10,11 +10,11 @@ words hardware firmwareRules realisedBy: ac-cycle controller-reset dc-cycle host
 words hardware parent actions: ac-cycle ac-loss ac-restore controller-reset dc-cycle host-reset perst power-off power-on propagate reseat standby
 words hardware parent events and guard events: ac-cycle ac-loss ac-restore controller-reset dc-cycle host-reset perst power-off power-on reseat standby
 words hardware statechart regions: boot-progress firmware-activation power
-words key classes that follow a computer: media setting staged
+words key classes that follow a computer: cable media setting staged
 words key faults: absent dark fallback hold misseat no-bootable-device offset override-ignored-once post-hang settings-apply-fails settings-unconsumed
 words key firmware slots: active pending
 words key mailbox items: apply-failed boot-consumed boot-consumed-next boot-enabled boot-ignored boot-mode boot-next boot-order boot-target settings-emptied
-words key regions: boot-progress boot-progress-since firmware-activation health health-kept link-set link-width os-response power resets
+words key regions: boot-progress boot-progress-since clock-offset firmware-activation health health-kept link-set link-width os-response power resets
 words node power states: ac-off main standby
 words snapshot format: 2
 words snapshot members: format now scheduled seed sku state

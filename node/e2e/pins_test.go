@@ -21,8 +21,8 @@ import (
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
 
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/fixtures"
 	"github.com/sineferro/tyto/testing/machines"
@@ -373,9 +373,8 @@ func TestPinnedWriteShapes(t *testing.T) {
 				t.Errorf("PATCH %s %s = %d, want refused", w.path, w.body, got.Status)
 			}
 		}
-		if code := pinAt(t, r.n, "set", pinJSON("bmc", sessionsAt, "/Members@odata.count", "", "", "5")); code != 400 {
-			t.Errorf("an operator pin on the session table = %d, want 400", code)
-		}
+		adminWant(t, r.n, 400, "POST", "/admin/v1/pins/set", pinJSON("bmc", sessionsAt, "/Members@odata.count", "", "", "5"),
+			"no-pin-target")
 		if n := len(pinsOf(t, statusBlock(t, r.n)["pins"])); n != before {
 			t.Errorf("%d pins after the refusals, want %d", n, before)
 		}

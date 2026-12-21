@@ -73,6 +73,15 @@ LDFLAGS      = -X github.com/sineferro/tyto/internal/version.stamped=$(VERSION)
 # The gate checker. A gates file names the packages its Go cases run in and the scenarios its case lines are carried by:
 # gatecheck -names lists those scenarios, and it judges a run of the suites and a run of the scenarios.
 GATECHECK    = $(GO) run -ldflags '$(LDFLAGS)' ./internal/dev/gatecheck
+# The scenarios that run on a host's virtual machine, as well as on the simulated host.
+JOURNEYS     = host-provision host-run
+# Where the guest's kernel is kept, unpacked from the pinned packages, so that every run builds the same guest.
+KERNELDIR   ?= $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/tyto/guest-kernel
+# A command's prefix that fetches the pinned kernel into KERNELDIR and runs the command with the guest build's inputs set.
+GUESTKERNEL  = kernel=$$(scripts/guest-kernel.sh '$(KERNELDIR)') && \
+	while IFS= read -r line; do export "$$line"; done <<< "$$kernel" &&
+# How long the journey scenarios may take on a host's virtual machine, the guest's build with them.
+VMTIMEOUT   ?= 20m
 # The scenario runner: the scenarios of a roost, each on the machines that have what it needs.
 GATERUN      = $(GO) run -ldflags '$(LDFLAGS)' ./internal/dev/gaterun
 # The unix systems make cross builds and vets for, and the tag sets it vets: both, or testhooks alone, as CI's build
@@ -85,7 +94,7 @@ CROSSVET    ?= both
 test test-release: export GOGC ?= 400
 
 .PHONY: all build check test test-release test-fast test-full test-v race fuzz fmt lint cross spdx gate \
-	scenarios times public-documents clean help
+	scenarios journeys times public-documents clean help
 
 all: build
 
@@ -205,13 +214,34 @@ gate:
 
 ## scenarios: every scenario of a roost on its machines, ROOST=<dir>, tyto's own test roost without it: each scenario runs on
 ## every machine that has what it needs, and a scenario that applies to no machine, or a roost with none, fails; the lines
-## it prints say pass, fail or n/a for each scenario and machine
+## it prints say pass, fail or n/a for each scenario and machine. HOST=vm runs only the journey scenarios, each node
+## running its computer's host as a virtual machine of the program TYTO_TEST_QEMU names (exit 2 where it is not an
+## executable), booted from the test guest built from the kernel that scripts/guest-kernel.sh fetches into KERNELDIR, the
+## run bounded by VMTIMEOUT; any other HOST is refused
 scenarios: export ROOST := $(or $(ROOST),testing/roost)
 scenarios:
+	@case '$(HOST)' in ''|vm) ;; *) echo 'scenarios: HOST is vm, or none'; exit 2;; esac
+	@if [ '$(HOST)' = vm ]; then test -f "$$TYTO_TEST_QEMU" -a -x "$$TYTO_TEST_QEMU" || \
+		{ echo 'scenarios: HOST=vm needs TYTO_TEST_QEMU to name the QEMU program'; exit 2; }; fi
 	@ls "$$ROOST"/machines/*.yaml >/dev/null 2>&1 || { echo 'scenarios: the roost ROOST names holds no machines'; exit 2; }
 	@ls "$$ROOST"/scenarios/*.yaml >/dev/null 2>&1 || { echo 'scenarios: the roost ROOST names holds no scenarios'; exit 2; }
 	$(UNREAD) $(GO) run . roost check --roost-revision '$(call ROOST_REVISION,$(ROOST))' "$$ROOST"
-	$(GATERUN) -roost-revision '$(call ROOST_REVISION,$(ROOST))' -roost "$$(cd "$$ROOST" && pwd)"
+	$(if $(HOST),$(GUESTKERNEL)) $(GATERUN) -roost-revision '$(call ROOST_REVISION,$(ROOST))' \
+		-roost "$$(cd "$$ROOST" && pwd)" $(if $(HOST),-vm "$$TYTO_TEST_QEMU" -timeout $(VMTIMEOUT) $(JOURNEYS))
+
+## journeys: the host journeys, which boot a guest in the virtual machine of the program TYTO_TEST_QEMU names (exit 2 where
+## it is not an executable), judged against testing/gates/host-vm.txt, then the journey scenarios on that host. The guest
+## is built from the kernel that scripts/guest-kernel.sh unpacks into KERNELDIR, and a failed fetch ends the run unjudged;
+## TYTO_TEST_RECORD=<dir> writes each run's recordings there
+journeys:
+	@test -f "$$TYTO_TEST_QEMU" -a -x "$$TYTO_TEST_QEMU" || \
+		{ echo 'journeys: TYTO_TEST_QEMU must name the QEMU program'; exit 2; }
+	@tmp=$$(mktemp -d '$(or $(TMPDIR),/tmp)/journeys.XXXXXX') || exit 1; trap 'rm -rf -- "$$tmp"' EXIT; rc=0; \
+	$(GUESTKERNEL) { $(GO) test -tags testhooks -count=1 -timeout 30m -json -run '^TestHost' ./node/e2e > "$$tmp/run.json" || \
+		{ rc=1; $(GATECHECK) -failed < "$$tmp/run.json" || :; }; } || exit 2; \
+	$(GATECHECK) testing/gates/host-vm.txt < "$$tmp/run.json" || rc=1; \
+	test $$rc -eq 0 || exit $$rc; \
+	$(MAKE) scenarios HOST=vm
 
 ## times: rewrite the recorded test times that balance the shards and parts of test and race, from a run of every test;
 ## FROM=<file> takes them from a run already made instead, the test-hooks.json of a CI unit run's test-timings artifact

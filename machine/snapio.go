@@ -65,6 +65,28 @@ type Image struct {
 // Saved is the instant the snapshot was taken at, on the clock of its instants.
 func (img *Image) Saved() time.Time { return img.now }
 
+// Powered says whether the snapshot holds computer on, or with a power or reset transition pending.
+func (img *Image) Powered(computer string) bool {
+	return poweredIn(img.vals[Region(computer, PowerRegion)].Text, img.sched, computer)
+}
+
+// poweredIn says whether a computer whose power region reads power, with sched pending, is on or about to change.
+func poweredIn(power string, sched []pending, computer string) bool {
+	return power == PowerOn || slices.ContainsFunc(sched, func(p pending) bool {
+		return p.Target == computer && slices.Contains(requestWords, p.Event)
+	})
+}
+
+// Powered says whether computer is on now, or has a power or reset transition pending: what Image.Powered says of a
+// snapshot, of the machine as one step leaves it.
+func (m *Core) Powered(computer string) (on bool) {
+	m.submit(func() {
+		m.drain(m.now())
+		on = poweredIn(m.head.text(Region(computer, PowerRegion)), m.sched, computer)
+	})
+	return on
+}
+
 // Holds says whether the image holds k.
 func (img *Image) Holds(k Key) bool {
 	_, ok := img.vals[k]
@@ -88,9 +110,19 @@ func (m *Core) Prepare(r io.Reader) (*Image, error) {
 
 // Install makes img the machine's state, as one batch. with, if given, runs between the same commands, so that what it
 // puts back of the hooks is of the same instant; no hook is told of the batch. It fails only when the machine is stopped.
-func (m *Core) Install(img *Image, with func()) error {
+func (m *Core) Install(img *Image, with func()) error { return m.installWith(img, with, false) }
+
+// InstallAtRest is Install on a machine that is to replace another, and leaves m at rest until TakeBackends: nothing falls
+// due on it before it has the backends of the machine it replaces.
+func (m *Core) InstallAtRest(img *Image, with func()) error { return m.installWith(img, with, true) }
+
+func (m *Core) installWith(img *Image, with func(), rest bool) error {
 	if !m.submit(func() {
-		m.install(img)
+		if rest {
+			m.still = m.clk.Now()
+			m.drain(m.still)
+		}
+		m.install(img, rest)
 		if with != nil {
 			with()
 		}
@@ -100,9 +132,10 @@ func (m *Core) Install(img *Image, with func()) error {
 	return nil
 }
 
-// install makes img the machine's state.
-func (m *Core) install(img *Image) {
-	now := m.clk.Now()
+// install makes img the machine's state. At rest it is the state of a machine that this one replaces, and otherwise one that an
+// operator puts back, whose boot orders are written with it.
+func (m *Core) install(img *Image, rest bool) {
+	now := m.now()
 	old := m.head
 	keys := slices.Collect(maps.Keys(img.vals))
 	for k := range old.all() {
@@ -132,7 +165,14 @@ func (m *Core) install(img *Image) {
 	}
 	m.seed = img.seed
 	clear(m.typed)
+	for c := range m.hw.Computers {
+		k := Region(c, BootEntries)
+		if !rest && (old.text(k) != "" || m.head.text(k) != "") {
+			m.ordered[c] = true
+		}
+	}
 	m.reschedule(sched)
+	m.align()
 }
 
 // read takes a snapshot off r within the limits and checks everything about it that does not depend on the
@@ -147,7 +187,7 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 	case !utf8.Valid(data):
 		return nil, ErrSnapshot
 	}
-	limit := min(maxEntries, len(m.pl.held)+(3+2*maxSettings+maxMedia)*len(m.hw.Computers)+maxQuantities)
+	limit := min(maxEntries, len(m.pl.held)+(3+2*maxSettings+maxMedia+maxCables)*len(m.hw.Computers)+maxQuantities)
 	w := walker{w: jsonwalk.New(data), limit: limit}
 	err = w.top()
 	if err == nil {

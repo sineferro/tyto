@@ -16,9 +16,9 @@ import (
 
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/admitted"
 	"github.com/sineferro/tyto/testing/fixtures"

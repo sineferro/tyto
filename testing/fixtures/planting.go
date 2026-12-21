@@ -19,11 +19,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/identity"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/platform/answerer"
 )
 
 type swap struct{ from, to string }

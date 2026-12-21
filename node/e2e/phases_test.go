@@ -224,7 +224,7 @@ func TestPhasedUpdateNode(t *testing.T) {
 		}
 	})
 	t.Run("a power-off or a reset of the host takes no power from the BMC, whose flash lands", func(t *testing.T) {
-		for _, act := range []string{"button", "ac-cycle"} {
+		for _, act := range []string{"button-hold", "ac-cycle"} {
 			t.Run(act, func(t *testing.T) {
 				r := phasedNode(t, "", ", interrupted: dark")
 				pushImage(t, r, imageGood)
@@ -233,7 +233,7 @@ func TestPhasedUpdateNode(t *testing.T) {
 				code, _ := adminSend(t, r.n, "POST", "/admin/v1/machine/"+act, `{"computer":"host"}`)
 				r.clk.Advance(2 * time.Minute)
 				switch act {
-				case "button":
+				case "button-hold":
 					if code != 204 {
 						t.Fatalf("%s = %d, want 204", act, code)
 					}

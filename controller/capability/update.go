@@ -8,11 +8,21 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/platform"
+)
+
+// What an update service has where its set says nothing: the most bytes of an image, how long a fetch may take, and where
+// Tasks are created and of what type.
+const (
+	defaultMaxImage       = 256 << 20
+	defaultFetchLimit     = 2 * time.Minute
+	defaultTaskCollection = "/redfish/v1/TaskService/Tasks"
+	defaultTaskType       = "#Task.v1_4_3.Task"
 )
 
 // buildUpdate takes the firmware images pushed to the update service, or fetched from the address a SimpleUpdate names:
@@ -26,12 +36,12 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 	u := &controller.Update{Ledger: ctx.Ledger, MaxImage: p.MaxImage, Collection: p.Task.Collection, Type: p.Task.Type,
 		Mismatch: p.Mismatch, Busy: p.Busy, TooLarge: p.TooLarge, Refusals: map[string]controller.UpdateRefusal{},
 		Catalogue: map[[32]byte]controller.Image{}}
-	u.MaxImage = cmp.Or(u.MaxImage, platform.DefaultMaxImage)
-	u.Collection = cmp.Or(u.Collection, platform.DefaultTaskCollection)
-	u.Type = cmp.Or(u.Type, platform.DefaultTaskType)
+	u.MaxImage = cmp.Or(u.MaxImage, defaultMaxImage)
+	u.Collection = cmp.Or(u.Collection, defaultTaskCollection)
+	u.Type = cmp.Or(u.Type, defaultTaskType)
 	if p.Fetch != nil {
 		u.Fetch = &controller.Fetch{Protocols: slices.Clone(p.Fetch.Protocols),
-			Limit: cmp.Or(p.Fetch.Limit, platform.DefaultFetchLimit)}
+			Limit: cmp.Or(p.Fetch.Limit, defaultFetchLimit)}
 		u.FetchFailed = p.FetchFailed
 	}
 	u.Targets = p.Targets

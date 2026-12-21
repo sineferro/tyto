@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package backend is the port through which something outside the machine runs a computer's host.
+//
+// A machine gives a backend its orders one at a time and in order, on a goroutine that serves that backend alone: Do may
+// take as long as it likes, and may call the machine, which never waits for it. A start is the computer's power coming on,
+// numbered from 1 for each computer, and every order carries the number of the start it is of; a kill, that of the start it
+// ends. It carries too how many resets the machine has ordered of that start, a reset order itself the last of them, and that
+// count tells a guest's word from before a reset from one after it.
+//
+// Only so many orders wait for a backend that is slow. Past them a press, an NMI and a typing are dropped, a reset takes the
+// place of all that wait but starts and kills, and a kill takes the place of all that wait, a start and an earlier kill among
+// them. So neither is lost, the count of a reset may go up by more than one, and a kill may name a start the backend was never
+// given, and it ends whatever still runs of any start up to its own. Of the pauses and resumes that wait past the bound only
+// the last is kept, since it alone matters; and what is typed and waits goes with the kill or reset that comes after it, as a
+// guest that lost its power or was reset reads none of it.
+//
+// A press asks the guest's OS to shut down or to restart, and the backend does not tell which: the machine itself powers
+// the computer on again once the guest of a restart has turned off. A press is given at once, or after the delay the
+// OS has, and none where the OS ignores it. A computer may be powered when its backend is attached to it or handed on to
+// a new machine, and then it is given a start, or a kill where the computer is off and a start runs, or has no host.
+// Orders the machine it replaces gave come first, in order, and what falls due in the handing on is ordered once.
+//
+// A pause stops the guest where it is, and a resume lets it go again; a reset of a guest that is paused leaves it going, and
+// a resume of one that is not paused changes nothing. A typing is text the guest's console is to be given, in order. A backend
+// holds only so much of what the guest has not read, and drops, untold, a typing that it has no room for.
+//
+// A backend tells the machine what its guest does of its own accord. An off refused because the computer is in a transition
+// is followed by the reset or the kill that ends it, and a reset starts a guest that is off; a backend whose guest is still
+// off after the next order tells of it again. A guest that is gone though nothing told it to go is told as an off that is
+// lost, which no restart follows. It tells too what its guest writes to the console, of any start the machine has had, even
+// one that has ended; and where its guest's firmware got in its boot, as having nothing to boot, once for each boot at most,
+// and as a handover to what it boots, which may follow that where a person picks an entry; and its setting its clock.
+//
+// A start and a reset carry what the boot they begin is given: the boot request, the order of the boot options last written, and
+// whether the boot finds nothing. Each carries all of it, as the machine holds it once the act that brings the order is over, so
+// that what an order that a kill replaced was to give is given by the next. The order the guest's firmware has comes back
+// as the list of the boot options in the rank it gives them, and is told only where it differs from the one last given or told.
+//
+// A start and a reset carry too what is attached to the computer: the image each of its virtual media slots holds, and which of
+// its network cables are out. A media and a cable order tell of a change while a start runs, and a computer that is off is told
+// at its start. Each carries all of it, not the change, so that a backend keeps no memory of it, and one that a kill left unheard
+// of the changes is right at its next start. Of the media and cable orders that wait only the last of each matters: a newer
+// takes the place of the one that waits, when no start, kill or reset follows that one, and past the bound it takes the place of
+// all of its op that wait, as a pause and a resume do. A machine that takes over a computer's backend, or has its state
+// replaced, tells it what it holds where that is not what the backend was last told.
+//
+// A word of the guest carries the start it is of and, but for what it writes and its setting its clock, the count of the
+// resets ordered of that start that the guest has been through. The machine takes none of an older count: what the guest
+// did before the reset is no part of the boot after it, where a clock stays as it was set. So a backend goes over to an
+// order's count only once the reset has happened, and a guest that turned off before it did is started again, as any
+// that is off when a reset comes.
+package backend
+
+// Backend runs the host of one computer.
+type Backend interface {
+	Do(Order)
+}
+
+// Order is one thing a backend is told to do to its host, of the start numbered Start, of which the machine has ordered
+// Resets resets. Data is the text of a typing.
+type Order struct {
+	Op     Op
+	Start  uint64
+	Resets uint64
+	Data   string
+	Boot   Boot // of a start and a reset only
+
+	// Attached is what is attached to the computer, of a start, a reset, a media order and a cable order.
+	Attached Attached
+}
+
+// Attached is what is attached to a computer, which is all comparable: the image each virtual media slot holds, and the network
+// ports whose cable is out. It is whole, not what changed.
+type Attached struct {
+	Media  string // the slots and their images, as a JSON object; "" where none holds one
+	Cables string // the ports whose cable is out, in order, as a JSON list; "" where none is
+}
+
+// Boot is what a boot is given, which is all comparable. A request that a boot ignores is not given: its Target is empty.
+type Boot struct {
+	Target  string // what the boot request names, "" for none
+	Next    string // the boot option a next-boot target names
+	Entries string // the order of the boot options last written, as a JSON list; "" where none was
+	Written uint64 // how many orders were written since the backend was attached
+	Nothing bool   // the boot finds nothing to boot
+}
+
+// Op is what an order asks of a host.
+type Op string
+
+const (
+	Start Op = "start" // power came on to the computer
+	Kill  Op = "kill"  // its power went
+	Reset Op = "reset" // a host reset ended
+	Press Op = "press" // a graceful shutdown or restart is asked of its OS
+	NMI   Op = "nmi"   // a non-maskable interrupt reached it
+
+	Pause  Op = "pause"  // its guest is stopped where it is
+	Resume Op = "resume" // its guest goes on from where it was stopped
+	Type   Op = "type"   // text is typed at its serial console
+
+	Media Op = "media" // what is attached changed, in its media
+	Cable Op = "cable" // what is attached changed, in its cables
+)

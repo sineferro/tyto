@@ -42,7 +42,7 @@ func (n *Node) level(bundle string) error {
 	switch {
 	case err != nil:
 	case !pl.Steps.Follows(at, bundle):
-		return errors.Join(operator.ErrConflict, errNotFollowed)
+		return operator.Conflict("bundle-not-followed", errNotFollowed)
 	default:
 		if err = n.moveTo(res, true); err == nil {
 			n.placed()
@@ -50,10 +50,14 @@ func (n *Node) level(bundle string) error {
 	}
 	var refused *admission.Refusal
 	switch {
-	case err == nil, errors.Is(err, admission.ErrNoBundle), errors.As(err, &refused):
-		return err
+	case err == nil:
+		return nil
+	case errors.Is(err, admission.ErrNoBundle):
+		return operator.Invalid("no-bundle", err)
+	case errors.As(err, &refused):
+		return operator.Invalid("bundle-refused", err)
 	case errors.Is(err, errSnapshot):
-		return errors.Join(operator.ErrConflict, err)
+		return operator.Conflict("bundle-snapshot", err)
 	}
 	return errors.Join(operator.ErrUnavailable, err)
 }
@@ -126,7 +130,9 @@ func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 }
 
 // swap makes l, over mo, the node's life number in place of old, with the operator's acts held off, and gives the model it
-// replaced and whether old was serving; set makes the rest of the new level the node's, under the node's lock.
+// replaced and whether old was serving; set makes the rest of the new level the node's, under the node's lock. From the
+// taking of its state the machine replaced is at rest, so that what falls due meanwhile happens once: on mo's, or on it
+// where the move fails.
 func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()) (*model, bool, error) {
 	n.mu.Lock()
 	gone, timeout, ended := n.life != old || old.crashed, n.timeout, n.served != nil && n.served.Err() != nil
@@ -143,6 +149,12 @@ func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()
 			return nil, false, err
 		}
 	}
+	from, replaced := n.model.m, false
+	defer func() {
+		if !replaced {
+			from.Resume()
+		}
+	}()
 	dark, err := n.handOver(old, l, mo)
 	if err == nil && stated {
 		err = mo.stated()
@@ -150,7 +162,9 @@ func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()
 	if err != nil {
 		return nil, false, err
 	}
-	mo.m.TakeConsoles(n.model.m)
+	replaced = true
+	mo.m.TakeConsoles(from)
+	mo.m.TakeBackends(from)
 	carried, over := n.unmodelled()
 	n.mu.Lock()
 	was := n.model
@@ -170,7 +184,7 @@ func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()
 // holds, as far as they hold it, and gives the states held aside at l's level. A controller of both lives goes on with
 // its boot and request log, and a relayed one down stays down.
 func (n *Node) handOver(old, l *life, mo *model) (map[string]darkState, error) {
-	snap, err := n.save()
+	snap, err := n.save(n.model.m.SaveAtRest)
 	if err != nil {
 		return nil, err
 	}

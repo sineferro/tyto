@@ -20,6 +20,16 @@ test or an operator drives the last, to read the run's status, pin a value, inje
 the node answers comes from data: a real unit's sanitized capture, or a capture modelled on a platform tree, whose
 machine then moves as the real one would.
 
+## The host
+
+A modelled node's BMC powers a computer, and the computer has a **host**: its POST, its OS and its console. A **backend**
+runs the host. The default one is the machine's own timers, which give a computer's boot the platform's figures and no OS to
+answer. `tyto serve --vm` swaps in a virtual machine, a process of QEMU that boots a guest. The seam is one-way: the machine
+orders a start, a kill, a reset or a press, and the backend tells the machine what its guest did of its own accord, what
+it wrote to the console and when its firmware handed over to a boot entry. The machine stays the truth about the computer's
+power, POST and boot progress, and the surfaces show it. The VM owns the guest's process, its firmware variables and its disks,
+and nothing the machine holds. [host-vm.md](guides/host-vm.md) says how to run one.
+
 ## Surfaces
 
 The Redfish API is the first and deepest surface, and [IPMI over LAN](guides/ipmi.md) is the second. Others can join

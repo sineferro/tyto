@@ -72,9 +72,9 @@ func TestSurfaceActs(t *testing.T) {
 			}
 		})
 		t.Run("a refusal of the node is a bad request, and a conflict a conflict", func(t *testing.T) {
-			bareAnswer(t, "refused", send(handler(secret, operator.Backend{Surfaces: &surfacing{err: errRefused},
+			refusedAs(t, "refused", send(handler(secret, operator.Backend{Surfaces: &surfacing{err: errRefused},
 				Validity: validity}), "POST", "/admin/v1/surface/set", head+`"stuck"}`), 400)
-			bareAnswer(t, "conflict", send(handler(secret, operator.Backend{Surfaces: &surfacing{err: operator.ErrConflict},
+			refusedAs(t, "conflict", send(handler(secret, operator.Backend{Surfaces: &surfacing{err: operator.ErrConflict},
 				Validity: validity}), "POST", "/admin/v1/surface/set", head+`"stuck"}`), 409)
 		})
 		t.Run("the act is in the vocabulary a scenario names, with its members", func(t *testing.T) {

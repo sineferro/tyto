@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package vmtest
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"syscall"
+)
+
+// The test binary stands in for the program: run by a name that a test linked it under, it plays a monitor on descriptor 3
+// and a console on 4, as the settings in the file beside it say, and is held by a connection to the test that started it.
+
+// The descriptors the fake finds its streams on, which are those the VM's command line gives.
+const (
+	MonitorFD = 3
+	ConsoleFD = 4
+)
+
+// Conf says how the fake program behaves. The file is read afresh by each process, so a test may change it between starts.
+type Conf struct {
+	Ctl       string // where the test listens
+	Recording string // a recording to play in place of answering by itself
+	Run       int    // which process of the recording to play, from 1; 0 for all that it holds as one
+	Hang      string // the command it stops answering at, or "greeting" for no greeting at all
+	Die       string // what it writes to its standard error before it exits at once
+	Silent    bool   // it tells of no reset that it was asked for, as the test does by Proc.Event if any is to be told
+	Deaf      bool   // it reads nothing of what is typed at its console until Proc.Listen
+	Stray     bool   // it leaves a process in a group of its own, which holds its standard error and outlives it
+	Keep      bool   // it tells of no device that it was asked to delete, as the test does by Proc.Event if any is to be told
+	Refuse    string // the command it answers with an error
+}
+
+// Main plays the fake program if this process is the test binary linked under its name, and never returns then;
+// otherwise it returns. Call it first in a TestMain.
+func Main() {
+	if filepath.Base(os.Args[0]) == "fake" {
+		fakeMain()
+	}
+}
+
+func writeConf(path string, c Conf) error {
+	b, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o600)
+}
+
+func fakeMain() {
+	var conf Conf
+	b, err := os.ReadFile(os.Args[0] + ".json") //nolint:gosec // the file beside the program, which a test wrote
+	if err == nil {
+		err = json.Unmarshal(b, &conf)
+	}
+	if err != nil {
+		os.Exit(9)
+	}
+	if conf.Die != "" {
+		fmt.Fprint(os.Stderr, conf.Die)
+		os.Exit(1)
+	}
+	ctl, err := net.Dial("tcp", conf.Ctl)
+	if err != nil {
+		os.Exit(9)
+	}
+	stray := 0
+	if conf.Stray {
+		syscall.CloseOnExec(MonitorFD)
+		syscall.CloseOnExec(ConsoleFD)
+		cmd := exec.Command("sleep", "600")
+		cmd.Stderr, cmd.SysProcAttr = os.Stderr, &syscall.SysProcAttr{Setpgid: true}
+		if cmd.Start() != nil {
+			os.Exit(9)
+		}
+		stray = cmd.Process.Pid
+	}
+	// Go 1.27 may miss a goroutine that enters a blocking read just as a garbage collection stops the program, which then
+	// stands still for up to a minute. Reads of these go through the runtime's poller instead.
+	for _, fd := range []int{MonitorFD, ConsoleFD} {
+		if syscall.SetNonblock(fd, true) != nil {
+			os.Exit(9)
+		}
+	}
+	f := &fakeProc{ctl: ctl, qmp: os.NewFile(MonitorFD, "qmp"), con: os.NewFile(ConsoleFD, "console"),
+		goOn: make(chan struct{}, 64)}
+	f.say(map[string]any{"hello": os.Getpid(), "pgid": syscall.Getpgrp(), "args": os.Args[1:], "stray": stray})
+	cr := bufio.NewReader(ctl)
+	if _, err := cr.ReadString('\n'); err != nil {
+		os.Exit(9)
+	}
+	go f.control(cr)
+	if conf.Recording != "" {
+		f.play(conf.Recording, conf.Run)
+	} else {
+		if !conf.Deaf {
+			go f.typed()
+		}
+		f.serve(conf)
+	}
+	select {}
+}
+
+type fakeProc struct {
+	ctl net.Conn
+	qmp *os.File
+	con *os.File
+	// goOn lets a recording's console go on past a reset.
+	goOn chan struct{}
+	mu   sync.Mutex // the writes to the monitor, which the control's events share with the answers
+}
+
+func (f *fakeProc) say(m map[string]any) {
+	b, _ := json.Marshal(m)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, _ = f.ctl.Write(append(b, '\n'))
+}
+
+func (f *fakeProc) write(w io.Writer, line string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, _ = io.WriteString(w, line)
+}
+
+// control does what the test says: put a line on the monitor or text on the console, write to standard error, exit, or
+// answer a ping, which proves everything said before it has been done.
+func (f *fakeProc) control(r *bufio.Reader) {
+	for {
+		line, err := r.ReadBytes('\n')
+		if err != nil {
+			os.Exit(0)
+		}
+		var m struct {
+			Send    json.RawMessage
+			Console string
+			Stderr  string
+			Die     *int
+			Ping    bool
+			Listen  bool
+			GoOn    bool
+		}
+		if json.Unmarshal(line, &m) != nil {
+			os.Exit(9)
+		}
+		switch {
+		case m.Send != nil:
+			f.write(f.qmp, string(m.Send)+"\r\n")
+		case m.Console != "":
+			f.write(f.con, m.Console)
+		case m.Stderr != "":
+			fmt.Fprint(os.Stderr, m.Stderr)
+		case m.Die != nil:
+			os.Exit(*m.Die)
+		case m.Listen:
+			go f.typed()
+		case m.GoOn:
+			f.goOn <- struct{}{}
+		case m.Ping:
+			f.say(map[string]any{"pong": true})
+		}
+	}
+}
+
+// typed tells the test what was typed at the console.
+func (f *fakeProc) typed() {
+	buf := make([]byte, 4096)
+	for {
+		n, err := f.con.Read(buf)
+		if n > 0 {
+			f.say(map[string]any{"typed": string(buf[:n])})
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+const greeting = `{"QMP": {"version": {"qemu": {"micro": 3, "minor": 1, "major": 11}, "package": ""}, "capabilities": ["oob"]}}`
+
+// serve answers every command with an empty return, after saying it was asked, until it reaches the command it hangs at.
+func (f *fakeProc) serve(conf Conf) {
+	hang, silent := conf.Hang, conf.Silent
+	r := bufio.NewReader(f.qmp)
+	if hang == "greeting" {
+		go func() { _, _ = io.Copy(io.Discard, r) }()
+		return
+	}
+	f.write(f.qmp, greeting+"\r\n")
+	go func() {
+		stuck := false
+		for {
+			line, err := r.ReadBytes('\n')
+			if err != nil {
+				select {}
+			}
+			var c struct {
+				Execute   string
+				ID        int
+				Arguments json.RawMessage
+			}
+			if json.Unmarshal(line, &c) != nil {
+				os.Exit(9)
+			}
+			f.say(map[string]any{"saw": c.Execute, "args": c.Arguments})
+			stuck = stuck || c.Execute == hang
+			if stuck {
+				continue
+			}
+			if c.Execute == "system_reset" && !silent {
+				f.write(f.qmp, `{"timestamp": {"seconds": 1, "microseconds": 2}, "event": "RESET", `+
+					`"data": {"guest": false, "reason": "host-qmp-system-reset"}}`+"\r\n")
+			}
+			if c.Execute == conf.Refuse {
+				f.write(f.qmp, fmt.Sprintf(`{"error": {"class": "GenericError", "desc": "refused"}, "id": %d}`+"\r\n", c.ID))
+				continue
+			}
+			f.write(f.qmp, fmt.Sprintf(`{"return": {}, "id": %d}`+"\r\n", c.ID))
+			var device struct{ ID string }
+			if c.Execute == "device_del" && !conf.Keep && json.Unmarshal(c.Arguments, &device) == nil {
+				f.write(f.qmp, `{"timestamp": {"seconds": 1, "microseconds": 2}, "event": "DEVICE_DELETED", "data": `+
+					fmt.Sprintf(`{"device": %q, "path": "/machine/peripheral/%s"}}`, device.ID, device.ID)+"\r\n")
+			}
+		}
+	}()
+}
+
+// play plays a recording: on the monitor, what QEMU said up to the next thing tyto sent, then that message, required to be
+// the next of the recording's; and on the console, the guest's text and what is typed, each required to be the next. The
+// two streams are played apart, as they are not recorded in an order that holds between them. Only a reset parts the console's
+// text in two: what comes after waits for Proc.GoOn, as a firmware takes longer than the VM does to see the reset. It tells
+// the test which step the monitor waits at and which typing the console last took, by which a command that tyto sent before
+// that typing in the recording, and has not sent now, is seen to be missing.
+func (f *fakeProc) play(path string, run int) {
+	file, err := os.Open(path)
+	if err != nil {
+		os.Exit(9)
+	}
+	rec, err := ReadRecording(file)
+	file.Close()
+	if err != nil {
+		os.Exit(9)
+	}
+	steps := rec.Steps
+	if run > 0 {
+		if steps = rec.Run(run); steps == nil {
+			os.Exit(9)
+		}
+	}
+	r := bufio.NewReader(f.qmp)
+	id := 0
+	// waits tells the test of the next command from step i on that the monitor waits for, before it answers the last.
+	waits := func(i int) {
+		for i < len(steps) && steps[i].To == nil {
+			i++
+		}
+		if i == len(steps) {
+			f.say(map[string]any{"waitsAt": i})
+			return
+		}
+		f.say(map[string]any{"waitsAt": i, "command": string(steps[i].To)})
+	}
+	waits(0)
+	go func() {
+		for i, s := range steps {
+			switch {
+			case s.Console != "":
+				f.write(f.con, s.Console)
+			case bytes.Contains(s.From, []byte(`"event":"RESET"`)):
+				<-f.goOn
+			case s.Typed != "":
+				got := make([]byte, len(s.Typed))
+				if _, err := io.ReadFull(f.con, got); err != nil {
+					select {}
+				}
+				if string(got) != s.Typed {
+					f.say(map[string]any{"mismatch": string(got)})
+					os.Exit(3)
+				}
+				f.say(map[string]any{"typedAt": i})
+			}
+		}
+		select {}
+	}()
+	go func() {
+		for i, s := range steps {
+			switch {
+			case s.From != nil:
+				f.write(f.qmp, withID(s.From, id)+"\r\n")
+			case s.To != nil:
+				line, err := r.ReadBytes('\n')
+				if err != nil {
+					select {}
+				}
+				got, gotID := normalise(line)
+				if !bytes.Equal(got, s.To) {
+					f.say(map[string]any{"mismatch": string(line)})
+					os.Exit(3)
+				}
+				id = gotID
+				waits(i + 1)
+			}
+		}
+		for {
+			if _, err := r.ReadBytes('\n'); err != nil {
+				select {}
+			}
+			f.say(map[string]any{"mismatch": "more than recorded"})
+			os.Exit(3)
+		}
+	}()
+}
+
+// normalise is a message with its id left out, written the one way every message is, and the id.
+func normalise(line []byte) ([]byte, int) {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(line, &m) != nil {
+		return nil, 0
+	}
+	var id int
+	_ = json.Unmarshal(m["id"], &id)
+	delete(m, "id")
+	b, _ := json.Marshal(m)
+	return b, id
+}
+
+// withID is a recorded message as QEMU would have sent it: an answer with the id of the command, an event with a time.
+func withID(msg json.RawMessage, id int) string {
+	var m map[string]json.RawMessage
+	_ = json.Unmarshal(msg, &m)
+	if _, ok := m["event"]; ok {
+		m["timestamp"] = json.RawMessage(`{"seconds": 1, "microseconds": 2}`)
+	}
+	if _, ok := m["return"]; ok {
+		m["id"] = json.RawMessage(fmt.Sprint(id))
+	}
+	if _, ok := m["error"]; ok {
+		m["id"] = json.RawMessage(fmt.Sprint(id))
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
+}

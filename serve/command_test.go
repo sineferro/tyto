@@ -24,6 +24,7 @@ import (
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/cli"
 	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/fixtures"
@@ -31,7 +32,10 @@ import (
 	"github.com/sineferro/tyto/testing/testkit"
 )
 
-func TestMain(m *testing.M) { os.Exit(testkit.Isolated(m.Run)) }
+func TestMain(m *testing.M) {
+	vmtest.Main()
+	os.Exit(testkit.Isolated(m.Run))
+}
 
 // capturedAs is args with the family the capture a line serves records, as tyto's baseline, unless the line names one.
 // A test names another through TYTO_TEST_FAMILY, or none by setting it empty.

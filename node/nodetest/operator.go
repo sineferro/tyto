@@ -73,11 +73,12 @@ func Scheduled(t *testing.T, n Served, after, act, body string) int {
 	return ScheduledAs(t, n, 200, after, act, body)
 }
 
-// ScheduledAs is Scheduled where the API is expected to answer want; the id is 0 for any but 200.
-func ScheduledAs(t *testing.T, n Served, want int, after, act, body string) int {
+// ScheduledAs is Scheduled where the API is expected to answer want, and as because where a refusal's word is given; the id
+// is 0 for any but 200.
+func ScheduledAs(t *testing.T, n Served, want int, after, act, body string, because ...string) int {
 	t.Helper()
 	got := AdminWant(t, n, want, "POST", "/admin/v1/schedule/add",
-		fmt.Sprintf(`{"after":%q,"act":%q,"body":%s}`, after, act, body))
+		fmt.Sprintf(`{"after":%q,"act":%q,"body":%s}`, after, act, body), because...)
 	var added struct {
 		ID int `json:"id"`
 	}

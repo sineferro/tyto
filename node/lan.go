@@ -13,8 +13,8 @@ import (
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/ipmi"
@@ -57,12 +57,12 @@ func (n *Node) ipmiOf(l *life, mo *model, p profile.IPMI, sdr []platform.StoredR
 		return nil, nil
 	}
 	v := &ipmiLife{ladder: mo.ladder(answerer.BMC), delays: delays{clk: clk}, rebooted: make(chan struct{}, 1),
-		console: console{mo.m, mo.pl.Console(string(answerer.BMC), set)}}
+		console: console{mo.m, consoleOf(mo.pl, string(answerer.BMC), set)}}
 	var surface platform.Surface
 	if sl := mo.pl.Sets[string(answerer.BMC)].Capabilities.SurfaceLife; sl != nil && sl.IPMI != nil {
 		surface, v.stated = *sl.IPMI, true
 	}
-	revision := p.Revisions()
+	revision := revisionsOf(p)
 	v.surface = surf.New(clk, surface, func() any {
 		return frozenTable(liveTable{l.ctl.IPMITable(context.Background(), nil), revision}, set.SEL != nil, v.console)
 	}, nil)

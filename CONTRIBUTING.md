@@ -71,7 +71,7 @@ CI judges each check by its exit code. To run what CI runs:
 
 ```
 make check                                   # lint, SPDX headers, tests with and without testhooks, race, scenarios
-make gate GATES='testing/gates/tools.txt testing/gates/replay.txt testing/gates/model.txt testing/gates/telemetry.txt testing/gates/proxy.txt testing/gates/ipmi.txt'
+make gate GATES='testing/gates/tools.txt testing/gates/replay.txt testing/gates/model.txt testing/gates/telemetry.txt testing/gates/proxy.txt testing/gates/ipmi.txt testing/gates/host.txt'
 ```
 
 `make scenarios` runs the test roost's scenarios; [`docs/guides/run-scenarios.md`](docs/guides/run-scenarios.md) says how to run

@@ -43,10 +43,11 @@ type Validity struct {
 }
 
 // Failure is one implementation failure: a panic recovered at a node's boundary, which the node's log names by the
-// same crash marker. It never carries what the panic held, which may be a client's bytes.
+// same crash marker, a socket that could not be listened on again, or a host that was lost. It never carries what the
+// panic held, which may be a client's bytes.
 type Failure struct {
-	Kind   string    `json:"kind"`   // what failed: "panic", or "listen" where a socket could not be listened on again
-	Unit   string    `json:"unit"`   // where: "redfish", "admin", "accept", "restart" or a controller's id
+	Kind   string    `json:"kind"`   // what failed: "panic", "listen" where a socket could not be listened on again, or "host"
+	Unit   string    `json:"unit"`   // where: "redfish", "admin", "accept", "restart", a controller's id, or a host's computer
 	Marker string    `json:"marker"` // the marker of the log line that tells of it
 	At     time.Time `json:"at"`     // on the node clock
 }
@@ -100,6 +101,11 @@ const NoIPMILogin = "no-ipmi-login"
 // IPMIOnly is the divergence of what IPMI alone shows, What, where a platform would show it at a place of its Redfish tree too:
 // the identify state, of a set that names no place for it.
 const IPMIOnly = "ipmi-only"
+
+// HostBoot is the divergence of what the host's last boot was asked for and could not be given, What, as the virtual machine that
+// runs the computer, Where, says it in fixed words: a boot target or boot options with no device there, or variables that were
+// unusable.
+const HostBoot = "host-boot"
 
 // Unvalidated is one controller running on no profile of its own: the key it has, or none, and what it runs on.
 type Unvalidated struct {
@@ -169,7 +175,8 @@ type Clock interface {
 
 // Backend is the node the operator API reads and acts on. A part it leaves nil is a route the API does not hold.
 //
-// An error a part returns is a refusal, 400, unless it wraps ErrConflict (409) or ErrUnavailable (500).
+// An error a part returns is a refusal, 400, unless it wraps ErrConflict (409) or ErrUnavailable (500). Conflict and Invalid
+// give the refusal its reason.
 type Backend struct {
 	Validity       func() Validity
 	Seed           string              // the seed every draw of the node derives from, in hex, which status reports

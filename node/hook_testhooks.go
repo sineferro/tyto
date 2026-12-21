@@ -11,6 +11,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/view/ipmi"
 )
@@ -110,4 +111,36 @@ func timeLivesOn(c clock.Clock) {
 		return
 	}
 	livesOn.Store(&c)
+}
+
+// opening is what openVM calls instead of package vm's Open, which a test sets with openVMWith.
+var opening atomic.Pointer[func(vm.Settings, vm.Config) (vm.Host, error)]
+
+func openVM(s vm.Settings, c vm.Config) (vm.Host, error) {
+	if f := opening.Load(); f != nil {
+		return (*f)(s, c)
+	}
+	v, err := vm.Open(s, c)
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+func openVMWith(f func(vm.Settings, vm.Config) (vm.Host, error)) {
+	if f == nil {
+		opening.Store(nil)
+		return
+	}
+	opening.Store(&f)
+}
+
+// tapping is the tap of each node's VM, which a test sets with TapHosts.
+var tapping atomic.Pointer[func(index int) *vm.Tap]
+
+func hostConfig(c vm.Config, index int) vm.Config {
+	if f := tapping.Load(); f != nil {
+		c.Tap = (*f)(index)
+	}
+	return c
 }

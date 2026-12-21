@@ -79,8 +79,8 @@ func actsAgree(t *testing.T) {
 		d := servedDocument(t)
 		want := d.writes()
 		got := operator.Acts()
-		if len(got) != 48 || len(want) != 48 {
-			t.Fatalf("%d acts, %d writes in the document; want 48 of each", len(got), len(want))
+		if len(got) != 50 || len(want) != 50 {
+			t.Fatalf("%d acts, %d writes in the document; want 50 of each", len(got), len(want))
 		}
 		wide := []string{"clock-advance", "clock-scale", "protocol-faults-add", "desync-arm", "update-expect", "update-refuse",
 			"update-stall", "machine-console", "schedule-add"}
@@ -231,7 +231,8 @@ func checkAgrees(t *testing.T) {
 				{"protocol-faults-add", `{"kind":"latency"}`, false},
 				{"protocol-faults-add", `{"kind":"latency","delay":"1s"}`, true},
 				{"machine-button", `{"computer":""}`, false}, {"machine-button", `{"By":"1s"}`, false},
-				{"machine-button", `{"computer":"nosuch"}`, true}, {"controller-reset", `{"controller":"nosuch"}`, true},
+				{"machine-button", `{"computer":"nosuch"}`, true}, {"machine-button-hold", `{"computer":""}`, false},
+				{"machine-button-hold", `{"computer":"nosuch"}`, true}, {"controller-reset", `{"controller":"nosuch"}`, true},
 				{"pins-set", `{"controller":"nosuch","path":"/r","pointer":"/nothing/here","value":1}`, true},
 				{"pins-set", big, true}, {"pins-set", big + " ", false},
 			} {

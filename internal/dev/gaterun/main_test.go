@@ -337,3 +337,50 @@ func TestServedCaptures(t *testing.T) {
 		})
 	})
 }
+
+// A run on a virtual machine needs the program of QEMU: one that is not named, or is not there, is refused before anything
+// is booted, built or run.
+func TestVM(t *testing.T) {
+	t.Run("the program of the VM", func(t *testing.T) {
+		dir := base(t)
+		plain := filepath.Join(t.TempDir(), "plain")
+		if err := os.WriteFile(plain, []byte("#!/bin/sh\nexit 0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for name, program := range map[string]string{
+			"none named":                "",
+			"a file that is not there":  filepath.Join(t.TempDir(), "qemu-system-nothing"),
+			"a directory":               t.TempDir(),
+			"a file that is not to run": plain,
+		} {
+			t.Run(name+" is a usage error that boots nothing", func(t *testing.T) {
+				code, out, errs := gaterun(t, "-roost", dir, "-vm", program, "holds")
+				if code != 2 || out != "" || !strings.Contains(errs, "gaterun: -vm ") {
+					t.Errorf("exit %d, output %q, errors %q; want exit 2, nothing run, and the flag named", code, out, errs)
+				}
+			})
+		}
+	})
+}
+
+// A run is bounded in time where -timeout says: one that outlasts it ends as a run that could not go on, saying why.
+func TestTimeout(t *testing.T) {
+	dir := base(t)
+	t.Run("a bound below zero is a usage error that runs nothing", func(t *testing.T) {
+		code, out, errs := gaterun(t, "-roost", dir, "-timeout", "-1s", "holds")
+		if code != 2 || out != "" || !strings.Contains(errs, "gaterun: -timeout ") {
+			t.Errorf("exit %d, output %q, errors %q; want exit 2, nothing run, and the flag named", code, out, errs)
+		}
+	})
+	t.Run("a run that outlasts its bound ends with exit 1, saying so", func(t *testing.T) {
+		code, _, errs := gaterun(t, "-roost", dir, "-timeout", "1ns", "holds")
+		if code != 1 || !strings.Contains(errs, "gaterun: the run outlasted -timeout") {
+			t.Errorf("exit %d, errors %q; want exit 1 and the bound named", code, errs)
+		}
+	})
+	t.Run("a run within its bound is as one with none", func(t *testing.T) {
+		if code, _, errs := gaterun(t, "-roost", dir, "-timeout", "10m", "holds"); code != 0 {
+			t.Errorf("exit %d, errors %q; want 0", code, errs)
+		}
+	})
+}

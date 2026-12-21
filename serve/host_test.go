@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package serve
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/sineferro/tyto/machine/vm"
+	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
+)
+
+// vmFile writes text as a settings file in a directory of its own and gives its path.
+func vmFile(t *testing.T, text string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "conf")
+	testkit.Must(t, os.Mkdir(dir, 0o700))
+	path := filepath.Join(dir, "vm.yaml")
+	testkit.Must(t, os.WriteFile(path, []byte(text), 0o600))
+	return path
+}
+
+func TestHostSettings(t *testing.T) {
+	t.Run("a file gives the program, firmware, sizes and directory; relative paths are the file's own", func(t *testing.T) {
+		path := vmFile(t, "qemu: bin/qemu\ncode: fw/code.fd\nvars: fw/vars.fd\nmemory: 512\nprocessors: 3\ndisk: 64\n"+
+			"directory: vms\n")
+		dir := filepath.Dir(path)
+		got, err := hostSettings(path)
+		want := &node.HostVM{Settings: vm.Settings{QEMU: filepath.Join(dir, "bin/qemu"), Code: filepath.Join(dir, "fw/code.fd"),
+			Vars: filepath.Join(dir, "fw/vars.fd"), Memory: 512, Processors: 3, Disk: 64}, Directory: filepath.Join(dir, "vms")}
+		if err != nil || *got != *want {
+			t.Errorf("settings %+v, %v; want %+v", got, err, want)
+		}
+	})
+	t.Run("absolute paths stay, a bare program name is left to the path, and the rest default", func(t *testing.T) {
+		got, err := hostSettings(vmFile(t, "qemu: qemu-system-x86_64\ndirectory: /var/lib/vms\n"))
+		want := &node.HostVM{Settings: vm.Settings{QEMU: "qemu-system-x86_64"}, Directory: "/var/lib/vms"}
+		if err != nil || *got != *want {
+			t.Errorf("settings %+v, %v; want %+v", got, err, want)
+		}
+	})
+	t.Run("a network is read, its directory relative to the file's own", func(t *testing.T) {
+		path := vmFile(t, "qemu: q\ndirectory: d\nnetwork:\n  tftp: serve\n"+
+			"  bootfile: boot.efi\n  http: http://192.0.2.1:8080/boot.efi\n")
+		testkit.Must(t, os.Mkdir(filepath.Join(filepath.Dir(path), "serve"), 0o700))
+		got, err := hostSettings(path)
+		want := &vm.Network{TFTP: filepath.Join(filepath.Dir(path), "serve"), Bootfile: "boot.efi",
+			HTTP: "http://192.0.2.1:8080/boot.efi"}
+		if err != nil || !reflect.DeepEqual(got.Network, want) {
+			t.Errorf("network %+v, %v; want %+v", got.Network, err, want)
+		}
+	})
+	t.Run("an empty network is plain outside access, and none is none", func(t *testing.T) {
+		got, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\nnetwork: {}\n"))
+		if err != nil || !reflect.DeepEqual(got.Network, &vm.Network{}) {
+			t.Errorf("network %+v, %v; want an empty one", got.Network, err)
+		}
+		if got, err = hostSettings(vmFile(t, "qemu: q\ndirectory: d\n")); err != nil || got.Network != nil {
+			t.Errorf("network %+v, %v; want none", got.Network, err)
+		}
+	})
+	t.Run("a path is the file's own directory's, whichever directory the command runs in", func(t *testing.T) {
+		path := vmFile(t, "qemu: q/p\ndirectory: vms\n")
+		t.Chdir(filepath.Dir(filepath.Dir(path)))
+		got, err := hostSettings(filepath.Join("conf", "vm.yaml"))
+		if err != nil || got.Directory != filepath.Join(filepath.Dir(path), "vms") {
+			t.Errorf("settings %+v, %v", got, err)
+		}
+	})
+	for name, text := range map[string]string{
+		"an unknown key":              "qemu: q\ndirectory: d\nspeed: 3\n",
+		"qemu missing":                "directory: d\n",
+		"directory missing":           "qemu: q\n",
+		"code without vars":           "qemu: q\ndirectory: d\ncode: c\n",
+		"vars without code":           "qemu: q\ndirectory: d\nvars: v\n",
+		"a negative memory":           "qemu: q\ndirectory: d\nmemory: -1\n",
+		"a fractional memory":         "qemu: q\ndirectory: d\nmemory: 1.5\n",
+		"memory written with a zero":  "qemu: q\ndirectory: d\nmemory: 010\n",
+		"memory that is a word":       "qemu: q\ndirectory: d\nmemory: lots\n",
+		"a negative disk":             "qemu: q\ndirectory: d\ndisk: -1\n",
+		"a disk that is a word":       "qemu: q\ndirectory: d\ndisk: big\n",
+		"processors out of range":     "qemu: q\ndirectory: d\nprocessors: 99999999999999999999\n",
+		"a key twice":                 "qemu: q\nqemu: r\ndirectory: d\n",
+		"a list in place of the file": "- qemu\n",
+		"two documents":               "qemu: q\ndirectory: d\n---\nqemu: q\n",
+		"an empty file":               "",
+		"an anchor":                   "qemu: &a q\ndirectory: *a\n",
+		"a network that is nothing":   "qemu: q\ndirectory: d\nnetwork:\n",
+		"a network that is a word":    "qemu: q\ndirectory: d\nnetwork: outside\n",
+		"a network that is a list":    "qemu: q\ndirectory: d\nnetwork: [tap0]\n",
+		"a key a network lacks":       "qemu: q\ndirectory: d\nnetwork: {speed: 3}\n",
+		"a tap twice":                 "qemu: q\ndirectory: d\nnetwork: {tap: a, tap: b}\n",
+		"a tap that is a list":        "qemu: q\ndirectory: d\nnetwork: {tap: [a]}\n",
+		"a boot file without tftp":    "qemu: q\ndirectory: d\nnetwork: {bootfile: boot.efi}\n",
+		"a directory not there":       "qemu: q\ndirectory: d\nnetwork: {tftp: absent}\n",
+		"a directory that is a file":  "qemu: q\ndirectory: d\nnetwork: {tftp: vm.yaml}\n",
+		"a boot file of no name":      "qemu: q\ndirectory: d\nnetwork: {tftp: ., bootfile: \"a b\"}\n",
+		"an http address of ftp":      "qemu: q\ndirectory: d\nnetwork: {http: \"ftp://192.0.2.1/x\"}\n",
+		"an http address with login":  "qemu: q\ndirectory: d\nnetwork: {http: \"http://u:p@192.0.2.1/x\"}\n",
+		"an http address of no host":  "qemu: q\ndirectory: d\nnetwork: {http: /x}\n",
+		"a tap beside an address":     "qemu: q\ndirectory: d\nnetwork: {tap: tap0, http: \"http://192.0.2.1/x\"}\n",
+		"a tap beside a directory":    "qemu: q\ndirectory: d\nnetwork: {tap: tap0, tftp: .}\n",
+	} {
+		t.Run(name+" is refused", func(t *testing.T) {
+			if got, err := hostSettings(vmFile(t, text)); err == nil {
+				t.Errorf("settings %+v, want a usage error", got)
+			}
+		})
+	}
+	t.Run("a file that is not there is refused", func(t *testing.T) {
+		if _, err := hostSettings(filepath.Join(t.TempDir(), "absent.yaml")); err == nil {
+			t.Error("a file that is not there was read")
+		}
+	})
+	t.Run("a refusal says what is wrong with the file in its own words, never what the file said", func(t *testing.T) {
+		_, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\nsecret-key: 4412\n"))
+		if err == nil || strings.Contains(err.Error(), "secret-key") || strings.Contains(err.Error(), "4412") {
+			t.Errorf("the refusal is %v", err)
+		}
+	})
+}
+
+// hosted is the settings file of a VM run by the fake program, which the file names relative to itself.
+func hosted(t *testing.T, p *vmtest.Program) string {
+	t.Helper()
+	return vmFile(t, "qemu: "+p.Path+"\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+filepath.Join(p.Root, "vms")+"\n")
+}
+
+// levels is the command line of the levels machine, which has a host, with settings in extra.
+func levels(t *testing.T, extra ...string) []string {
+	t.Helper()
+	t.Setenv("TYTO_TEST_FAMILY", "")
+	t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
+	return modelledFrom(t, machines.Named(t, "levels")).alone(append([]string{"--bundle", "b1"}, extra...)...)
+}
+
+// gone fails the test, once the run has ended, for any process of the program that is still alive.
+func gone(t *testing.T, p *vmtest.Program) {
+	t.Helper()
+	t.Cleanup(func() {
+		for len(p.Procs) > 0 {
+			if proc := <-p.Procs; proc.Alive() {
+				t.Errorf("process %d is still alive", proc.PID)
+			}
+		}
+	})
+}
+
+func TestServeHost(t *testing.T) {
+	t.Run("a node run with --vm runs its host in the program, and ends it with the node", func(t *testing.T) {
+		p := vmtest.NewProgram(t)
+		gone(t, p)
+		launched(t, "", levels(t, "--vm", hosted(t, p))...)
+		if proof := p.Next(); proof.Alive() {
+			t.Error("the proof of the settings left its process")
+		}
+		if host := p.Next(); !host.Alive() {
+			t.Error("the host does not run")
+		}
+	})
+	t.Run("every node of a count has a directory of its own", func(t *testing.T) {
+		p := vmtest.NewProgram(t)
+		gone(t, p)
+		launchedNodes(t, "", 2, levels(t, "--count", "2", "--vm", hosted(t, p))...)
+		for _, d := range []string{"node-1", "node-2"} {
+			if fi, err := os.Stat(filepath.Join(p.Root, "vms", d)); err != nil || !fi.IsDir() {
+				t.Errorf("%s: %v", d, err)
+			}
+		}
+	})
+	t.Run("a signal that comes as the settings are proved ends the node, and the host with it", func(t *testing.T) {
+		p := vmtest.NewProgram(t)
+		gone(t, p)
+		script := filepath.Join(p.Root, "signals")
+		testkit.Must(t, os.WriteFile(script, []byte("#!/bin/sh\nkill -TERM $PPID\nexec "+p.Path+" \"$@\"\n"), 0o700))
+		p.Path = script
+		code, stdout, stderr := ranServe(t, "", levels(t, "--vm", hosted(t, p))...)
+		if code != 0 || !strings.HasPrefix(stdout, "redfish ") {
+			t.Errorf("exit %d, stdout %q, stderr %.300q; want 0 and the addresses", code, stdout, stderr)
+		}
+		if proof := p.Next(); proof.Alive() {
+			t.Error("the proof of the settings left its process")
+		}
+	})
+	t.Run("a start the node refuses after its host runs ends the host", func(t *testing.T) {
+		p := vmtest.NewProgram(t)
+		gone(t, p)
+		dir := machines.Crafted(t, machines.Write("scenarios/far.yaml", scheduled("{after: 721h, act: clock-scale, "+
+			"body: {scale: 2}}")))
+		t.Setenv("TYTO_TEST_FAMILY", "")
+		t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
+		code, stdout, stderr := ranServe(t, "", scenarioLine(dir, "far", "--machine", "levels", "--vm", hosted(t, p))...)
+		if code != 4 || stdout != "" {
+			t.Errorf("exit %d, stdout %q, stderr %.300q; want 4 and nothing printed", code, stdout, stderr)
+		}
+	})
+	t.Run("without --vm nothing of a VM is made", func(t *testing.T) {
+		p := vmtest.NewProgram(t)
+		launched(t, "", levels(t)...)
+		if len(p.Procs) != 0 {
+			t.Error("a process ran")
+		}
+	})
+	for name, c := range map[string]struct {
+		line func(t *testing.T, p *vmtest.Program) []string
+		want string
+	}{
+		"a capture that is replayed, not modelled": {func(t *testing.T, p *vmtest.Program) []string {
+			return append(modelledFrom(t, machines.Named(t, "levels")).line(), "--vm", hosted(t, p))
+		}, "--vm runs the host of a modelled node"},
+		"a program that is not there": {func(t *testing.T, p *vmtest.Program) []string {
+			return levels(t, "--vm", vmFile(t, "qemu: /absent/qemu\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+
+				filepath.Join(p.Root, "vms")+"\n"))
+		}, "the program in qemu is not found"},
+		"firmware that is not there": {func(t *testing.T, p *vmtest.Program) []string {
+			return levels(t, "--vm", vmFile(t, "qemu: "+p.Path+"\ncode: /absent/c\nvars: /absent/v\ndirectory: "+
+				filepath.Join(p.Root, "vms")+"\n"))
+		}, "the firmware files"},
+		"a directory the program cannot use": {func(t *testing.T, p *vmtest.Program) []string {
+			return levels(t, "--vm", vmFile(t, "qemu: "+p.Path+"\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+
+				filepath.Join(p.Code, "inside")+"\n"))
+		}, "the directory cannot be made"},
+		"a file that does not read": {func(t *testing.T, p *vmtest.Program) []string {
+			return levels(t, "--vm", vmFile(t, "speed: 3\n"))
+		}, "--vm: the file holds a key it does not take"},
+	} {
+		t.Run(name+" refuses the start, naming it", func(t *testing.T) {
+			p := vmtest.NewProgram(t)
+			gone(t, p)
+			t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
+			code, stdout, stderr := ranServe(t, "", c.line(t, p)...)
+			if code != 2 || stdout != "" || !strings.Contains(stderr, c.want) {
+				t.Errorf("exit %d, stdout %q, stderr %.300q; want 2 and %q", code, stdout, stderr, c.want)
+			}
+		})
+	}
+	t.Run("a node whose BMC powers no computer that has a host refuses the start", func(t *testing.T) {
+		p := vmtest.NewProgram(t)
+		gone(t, p)
+		dir := machines.Crafted(t, machines.Replace("platforms/levels/hardware.yaml", "regions: [power, boot-progress]",
+			"regions: [power]"))
+		t.Setenv("TYTO_TEST_FAMILY", "")
+		t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
+		line := []string{"--roost", dir, "--platform", "levels", "--bundle", "b1", "--addr", testkit.Loopback(),
+			"--admin-addr", testkit.Loopback(), "--vm", hosted(t, p)}
+		code, stdout, stderr := ranServe(t, "", line...)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, "--vm runs a host") {
+			t.Errorf("exit %d, stdout %q, stderr %.300q; want 2 and the words", code, stdout, stderr)
+		}
+	})
+}
+
+func TestHostRefused(t *testing.T) {
+	t.Run("a tap that cannot be opened is named", func(t *testing.T) {
+		err := hostRefused(errors.Join(node.ErrHost, &vm.TapError{Name: "tytotap9"}))
+		if err == nil || !strings.Contains(err.Error(), `"tytotap9"`) {
+			t.Errorf("the refusal is %v", err)
+		}
+	})
+	t.Run("a variable store that cannot be read is refused as that", func(t *testing.T) {
+		err := hostRefused(errors.Join(node.ErrHost, vm.ErrVariables))
+		if err == nil || !strings.Contains(err.Error(), "cannot be read as a variable store") {
+			t.Errorf("the refusal is %v", err)
+		}
+	})
+	t.Run("a computer whose disks cannot be had is refused", func(t *testing.T) {
+		for want, why := range map[string]error{"more disks than the virtual machine holds": vm.ErrDisks,
+			"storage lists more": node.ErrStorage} {
+			t.Run("a computer whose "+want+" is refused as that", func(t *testing.T) {
+				err := hostRefused(errors.Join(node.ErrHost, why))
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("the refusal is %v", err)
+				}
+			})
+		}
+	})
+}

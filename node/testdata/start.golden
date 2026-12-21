@@ -401,6 +401,135 @@ run-validity: {
   {"controller":"bmc","level":"L1","taken":"1970-01-01T00:00:00Z","age":"492389h6m7s"}
  ]
 }
+== host b1 on []
+state: {
+ "host.boot-progress": {"text":"none","validity":"valid"}
+ "host.power": {"text":"off","validity":"valid"}
+ "node.power": {"text":"standby","validity":"valid"}
+ "q:/redfish/v1/Chassis/1#/SerialNumber": {"text":"SYN-CHS-0001","validity":"valid"}
+ "q:/redfish/v1/Systems/1#/SerialNumber": {"text":"SYN-SYS-0001","validity":"valid"}
+ "q:/redfish/v1/Systems/1/EthernetInterfaces/1#/LinkStatus": {"text":"LinkUp","validity":"valid"}
+ "q:/redfish/v1/Systems/1/EthernetInterfaces/2#/LinkStatus": {"text":"LinkUp","validity":"valid"}
+ "q:/redfish/v1/Systems/1/Storage/1/Drives/1#/SerialNumber": {"text":"SYN-DRV-0001","validity":"valid"}
+ "q:/redfish/v1/Systems/1/Storage/1/Drives/1#/Status/State": {"text":"Enabled","validity":"valid"}
+ "q:/redfish/v1/Systems/1/Storage/1/Drives/2#/SerialNumber": {"text":"SYN-DRV-0002","validity":"valid"}
+ "q:/redfish/v1/Systems/1/Storage/1/Drives/2#/Status/State": {"text":"Enabled","validity":"valid"}
+}
+scheduled: []
+run-validity: {
+ "mode": {"run":"L0"}
+ "unvalidated": [
+  {"controller":"bmc","key":"host","why":"the capture gives no BMC image: family defaults"}
+ ]
+ "pins": []
+ "source": [
+  {"controller":"bmc","name":"served on family","value":"host","from":"roost"}
+  {"controller":"bmc","name":"uncaptured slash form","value":"answers as the captured form","from":"provisional"}
+  {"controller":"bmc","name":"host POST sequence","value":"PrimaryProcessorInitializationStarted, OSBootStarted, boot complete, 1s each","from":"manual"}
+  {"controller":"bmc","name":"host OS response","value":"honours after 2s","from":"manual"}
+  {"controller":"bmc","name":"host power delay","value":"1s","from":"manual"}
+  {"controller":"bmc","name":"controller boot","value":"30s","from":"provisional"}
+  {"controller":"bmc","name":"not-found form","value":"redfish","from":"provisional"}
+  {"controller":"bmc","name":"error envelope","value":"direct","from":"provisional"}
+  {"controller":"bmc","name":"error code","value":"Base.1.20.","from":"provisional"}
+  {"controller":"bmc","name":"message id","value":"Base.1.20.","from":"provisional"}
+  {"controller":"bmc","name":"method not allowed message","value":"GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"session cap","value":"4096","from":"provisional"}
+  {"controller":"bmc","name":"session timeout where none is captured","value":"30m0s","from":"provisional"}
+  {"controller":"bmc","name":"unauthorised form","value":"401 Basic","from":"provisional"}
+  {"controller":"bmc","name":"login refusal form","value":"401 Basic","from":"provisional"}
+  {"controller":"bmc","name":"session table full form","value":"503","from":"provisional"}
+  {"controller":"bmc","name":"malformed body form","value":"400","from":"provisional"}
+  {"controller":"bmc","name":"forbidden form","value":"403","from":"provisional"}
+  {"controller":"bmc","name":"logout form","value":"204","from":"provisional"}
+  {"controller":"bmc","name":"session resource","value":"#Session.v1_9_0.Session \"User Session\"","from":"provisional"}
+  {"controller":"bmc","name":"token form","value":"32 of 16 characters","from":"provisional"}
+  {"controller":"bmc","name":"session collection where none is captured","value":"132 bytes","from":"provisional"}
+  {"controller":"bmc","name":"write applied","value":"204 ","from":"provisional"}
+  {"controller":"bmc","name":"write while not ready","value":"503 ServiceTemporarilyUnavailable","from":"provisional"}
+  {"controller":"bmc","name":"write in lockdown","value":"403 OperationNotAllowed","from":"provisional"}
+  {"controller":"bmc","name":"property not writable","value":"400 PropertyNotWritable","from":"provisional"}
+  {"controller":"bmc","name":"value not in list","value":"400 PropertyValueNotInList","from":"provisional"}
+  {"controller":"bmc","name":"value of another type","value":"400 PropertyValueTypeError","from":"provisional"}
+  {"controller":"bmc","name":"value too long","value":"400 PropertyValueFormatError","from":"provisional"}
+  {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
+  {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
+  {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
+  {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
+  {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
+  {"controller":"bmc","name":"write under a stale tag","value":"412 PreconditionFailed","from":"manual"}
+  {"controller":"bmc","name":"etag form","value":"20 digits","from":"provisional"}
+  {"controller":"bmc","name":"legacy invalid form","value":"reading omitted, state Absent, health Critical","from":"manual"}
+  {"controller":"bmc","name":"sensor-reading invalid form","value":"reading null, resource dropped","from":"manual"}
+  {"controller":"bmc","name":"IPMI authentication capabilities","value":"IPMI 1.5 types none md5; login other-names per-message-auth-off","from":"manual"}
+  {"controller":"bmc","name":"IPMI cipher suites","value":"17, 3 at operator, 8 at user","from":"manual"}
+  {"controller":"bmc","name":"IPMI session cap","value":"20","from":"manual"}
+  {"controller":"bmc","name":"IPMI session timeout","value":"3m0s","from":"manual"}
+  {"controller":"bmc","name":"IPMI status where no cipher suite matches","value":"0x04","from":"manual"}
+  {"controller":"bmc","name":"IPMI status where every session is taken","value":"0x0b","from":"manual"}
+  {"controller":"bmc","name":"IPMI status of a level there is not","value":"0x12","from":"manual"}
+  {"controller":"bmc","name":"IPMI status of an unknown user","value":"0x0e","from":"manual"}
+  {"controller":"bmc","name":"IPMI status of a disabled user","value":"0x02","from":"manual"}
+  {"controller":"bmc","name":"IPMI status of a name too long","value":"0x0d","from":"manual"}
+  {"controller":"bmc","name":"IPMI status of a level not allowed","value":"0x09","from":"manual"}
+  {"controller":"bmc","name":"IPMI status of a wrong password","value":"0x10","from":"manual"}
+  {"controller":"bmc","name":"IPMI code of a command not served","value":"0xd5","from":"manual"}
+  {"controller":"bmc","name":"IPMI code of a level too low","value":"0xd6","from":"manual"}
+  {"controller":"bmc","name":"IPMI code of a wrong length","value":"0xc8","from":"manual"}
+  {"controller":"bmc","name":"IPMI code of an invalid field","value":"0xc9","from":"manual"}
+  {"controller":"bmc","name":"IPMI code of a controller that takes no write now","value":"0xcf","from":"manual"}
+  {"controller":"bmc","name":"IPMI code of a write refused in the present state","value":"0xcd","from":"manual"}
+  {"controller":"bmc","name":"IPMI code of a user id there is not","value":"0xcc","from":"manual"}
+  {"controller":"bmc","name":"IPMI code of a user id without a user","value":"0xca","from":"manual"}
+  {"controller":"bmc","name":"IPMI code of a full event log","value":"0xd0","from":"manual"}
+  {"controller":"bmc","name":"IPMI code of the password a user has","value":"0xce","from":"manual"}
+  {"controller":"bmc","name":"IPMI code of a FRU device that is not there","value":"0xd3","from":"manual"}
+  {"controller":"bmc","name":"IPMI command levels","value":"0x06/0x3d at operator, 0x00/0x01 at callback","from":"manual"}
+  {"controller":"bmc","name":"IPMI users","value":"split","from":"manual"}
+  {"controller":"bmc","name":"IPMI level of role Administrator","value":"administrator","from":"provisional"}
+  {"controller":"bmc","name":"IPMI level of role Auditor","value":"callback","from":"manual"}
+  {"controller":"bmc","name":"IPMI level of role Operator","value":"administrator","from":"manual"}
+  {"controller":"bmc","name":"IPMI level of role ReadOnly","value":"none","from":"manual"}
+  {"controller":"bmc","name":"IPMI unknown users hidden","value":"true","from":"manual"}
+  {"controller":"bmc","name":"IPMI failed logins count to lockout","value":"true","from":"manual"}
+  {"controller":"bmc","name":"IPMI logins held to suite limits","value":"true","from":"manual"}
+  {"controller":"bmc","name":"IPMI bad password threshold served","value":"true","from":"manual"}
+  {"controller":"bmc","name":"IPMI device","value":"id 33, revision 3, manufacturer 658188, product 3342, supports sensors sdrs fru chassis, auxiliary 01 02 03 04","from":"manual"}
+  {"controller":"bmc","name":"IPMI version form","value":"v(?P\u003cmajor\u003e[0-9]+)-(?P\u003cminor\u003e[0-9]+)","from":"manual"}
+  {"controller":"bmc","name":"IPMI warm reset","value":"controller-reset","from":"manual"}
+  {"controller":"bmc","name":"IPMI boot flags expire","value":"true","from":"manual"}
+  {"controller":"bmc","name":"IPMI invalid sensor","value":"raw 0x7f, reading unavailable, not scanned","from":"manual"}
+  {"controller":"bmc","name":"IPMI event log adds dropped","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI event log read whole","value":"false","from":"provisional"}
+  {"controller":"bmc","name":"IPMI serial over LAN notices","value":"true","from":"manual"}
+  {"controller":"bmc","name":"IPMI most bytes per FRU read","value":"24","from":"manual"}
+  {"controller":"bmc","name":"IPMI channel number","value":"8","from":"manual"}
+  {"controller":"bmc","name":"IPMI channel limit","value":"administrator","from":"manual"}
+  {"controller":"bmc","name":"IPMI firmware revision","value":"the manager's FirmwareVersion","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control down","value":"off","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control up","value":"on","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control cycle","value":"dc-cycle","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control hardReset","value":"host-reset","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control diagnostic","value":"nmi","from":"provisional"}
+  {"controller":"bmc","name":"IPMI chassis control soft","value":"shutdown","from":"provisional"}
+  {"controller":"bmc","name":"IPMI boot store","value":"joined","from":"provisional"}
+  {"controller":"bmc","name":"IPMI LAN constants","value":"address, source, mac, mask, header, arpControl, arpInterval, gateway, gatewayMAC, backupGateway, backupGatewayMAC, community, vlan, vlanPriority","from":"provisional"}
+  {"controller":"bmc","name":"IPMI event log","value":"none","from":"provisional"}
+ ]
+ "warnings": []
+ "unknown": 0
+ "exposure": false
+ "uncalibrated": [
+  {"controller":"bmc","values":["session cap","connection cap","socket guard"]}
+ ]
+ "fixtures": [
+  {"controller":"bmc","level":"L1","taken":"1970-01-01T00:00:00Z","age":"492389h6m7s"}
+ ]
+ "divergences": [
+  {"kind":"ipmi-only","what":"the identify state"}
+ ]
+}
 == integrity b1 on []
 state: {
  "accel1.fw.active": {"text":"2.0","validity":"valid"}
@@ -790,6 +919,7 @@ state: {
  "host.boot-progress": {"text":"SystemHardwareInitializationComplete","validity":"valid"}
  "host.power": {"text":"on","validity":"valid"}
  "node.power": {"text":"main","validity":"valid"}
+ "q:/redfish/v1/Systems/1/EthernetInterfaces/Eth0#/LinkStatus": {"text":"LinkUp","validity":"valid"}
 }
 scheduled: []
 run-validity: {
@@ -852,6 +982,7 @@ state: {
  "host.boot-progress": {"text":"SystemHardwareInitializationComplete","validity":"valid"}
  "host.power": {"text":"on","validity":"valid"}
  "node.power": {"text":"main","validity":"valid"}
+ "q:/redfish/v1/Systems/1/EthernetInterfaces/Eth0#/LinkStatus": {"text":"LinkUp","validity":"valid"}
 }
 scheduled: []
 run-validity: {

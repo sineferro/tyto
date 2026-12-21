@@ -31,33 +31,60 @@ func bears(r *http.Request, token string) bool {
 	return subtle.ConstantTimeCompare(a[:], b[:]) == 1
 }
 
-// statusOnly makes every answer of 400 or more a bare status: no Content-Type, no Content-Length and no body,
-// whoever wrote it, so no refusal says anything of the request.
+// statusOnly makes every answer of 400 or more a bare status, whoever wrote it: no Content-Type, no Content-Length and no
+// body, so no refusal says anything of the request. The one exception is the reason a 400 or a 409 gives, which is
+// let through only as JSON of exactly that form.
 func statusOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(&bareWriter{ResponseWriter: w}, r)
+		b := &bareWriter{ResponseWriter: w}
+		next.ServeHTTP(b, r)
+		b.answer(nil)
 	})
 }
 
 type bareWriter struct {
 	http.ResponseWriter
-	refused bool
+	refused int  // the status of a refusal, 0 for none
+	held    bool // a refusal that may give a reason, not yet written: whether it does is its body's to say
 }
 
 func (w *bareWriter) WriteHeader(code int) {
-	if code >= 400 {
-		w.refused = true
-		w.Header().Del("Content-Type")
+	switch {
+	case w.refused != 0:
+	case code < 400:
+		w.ResponseWriter.WriteHeader(code)
+	default:
+		w.refused, w.held = code, true
 		w.Header().Del("Content-Length")
+		if code != http.StatusBadRequest && code != http.StatusConflict ||
+			w.Header().Get("Content-Type") != "application/json" {
+			w.answer(nil)
+		}
 	}
-	w.ResponseWriter.WriteHeader(code)
 }
 
 func (w *bareWriter) Write(b []byte) (int, error) {
-	if w.refused {
-		return len(b), nil
+	if w.refused == 0 {
+		return w.ResponseWriter.Write(b)
 	}
-	return w.ResponseWriter.Write(b)
+	w.answer(b)
+	return len(b), nil
+}
+
+// answer writes the refusal held, with b where that is a reason, and nothing where none is held.
+func (w *bareWriter) answer(b []byte) {
+	if !w.held {
+		return
+	}
+	w.held = false
+	reason := Reason(w.refused, b) != ""
+	if !reason {
+		w.Header().Del("Content-Type")
+	}
+	w.ResponseWriter.WriteHeader(w.refused)
+	if reason {
+		_, _ = w.ResponseWriter.Write(b)
+	}
 }
 
 func (w *bareWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

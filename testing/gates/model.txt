@@ -9,7 +9,7 @@ MODEL T-MODEL-082: client client-boot client-boot-held client-continuous client-
 MODEL T-MODEL-083: bios-settings relevel relevel-fresh
 MODEL T-MODEL-084: gofish gofish-power gofish-boot gofish-media
 MODEL T-MODEL-085: bmclib-power bmclib-boot bmclib-media bmclib-media-protocol bmclib-relay
-MODEL T-MODEL-200: boot-override virtual-media provision-accounts bios-settings
+MODEL T-MODEL-200: boot-override virtual-media network-link provision-accounts bios-settings
 MODEL T-MODEL-213: relay-validity
 MODEL T-MODEL-261: pair-readiness pair-operator pair-reset pair-dating pair-attribution pair-far-answering pair-dark-far
 MODEL T-MODEL-262: relay-not-ready relay-reset-type

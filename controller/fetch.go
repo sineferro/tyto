@@ -5,25 +5,24 @@ package controller
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"net"
-	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/sineferro/tyto/internal/fetch"
 )
 
-// The bounds on a SimpleUpdate: the bytes of its body and of the address it names, the redirects a fetch follows, and
-// the bytes of response head it reads.
+// The bounds on a SimpleUpdate: the bytes of its body and of the address it names, and the bytes of response head a request
+// of the controller's own reads.
 const (
-	maxSimple    = 16 << 10
-	maxImageURI  = 1 << 10
-	maxRedirects = 3
-	maxHead      = 32 << 10
+	maxSimple   = 16 << 10
+	maxImageURI = 1 << 10
+	maxHead     = 32 << 10
 )
 
 // fetchSchemes are the URL schemes of the protocols a fetch reads.
@@ -35,9 +34,9 @@ var errFetch = errors.New("controller: an image that could not be fetched")
 
 // Fetch is what lets a SimpleUpdate name an image for the controller to fetch, over the protocols it lists, which are
 // among HTTP and HTTPS. The fetch asks for the address once and follows at most three redirects, each to a protocol
-// listed. It does not check a certificate, as a BMC does not, takes no proxy from the environment and sends nothing of
-// the client's: no credentials and no body. It hashes the image as it arrives, under the update's bound, and keeps none
-// of it.
+// listed and an address that holds no login, which net/http would otherwise send. It does not check a certificate, as a
+// BMC does not, takes no proxy from the environment and sends nothing of the client's: no credentials and no body. It
+// hashes the image as it arrives, under the update's bound, and keeps none of it.
 type Fetch struct {
 	Protocols []string
 	// Limit is how long a fetch may take, from its dial to the last byte of the image. It is a wall-time deadline on the
@@ -46,59 +45,23 @@ type Fetch struct {
 	dial  func(ctx context.Context, network, addr string) (net.Conn, error) // nil dials as net.Dialer does
 }
 
-func (f *Fetch) reads(scheme string) bool {
-	return slices.ContainsFunc(f.Protocols, func(p string) bool { return fetchSchemes[p] == scheme })
-}
-
 // valid says whether the fetch can be run: it has a limit, and protocols that it reads.
 func (f *Fetch) valid() bool {
 	return f.Limit > 0 && len(f.Protocols) > 0 &&
 		!slices.ContainsFunc(f.Protocols, func(p string) bool { _, ok := fetchSchemes[p]; return !ok })
 }
 
-// transport is what a fetch is made over: a connection of its own, which takes no proxy.
-func (f *Fetch) transport() *http.Transport {
-	return &http.Transport{
-		DialContext:            f.dial,
-		TLSClientConfig:        &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // a BMC does not check the certificate
-		TLSHandshakeTimeout:    f.Limit,
-		DisableKeepAlives:      true,
-		DisableCompression:     true,
-		MaxResponseHeaderBytes: maxHead,
-	}
-}
-
 // get is the digest of the image at u, or errFetch.
 func (f *Fetch) get(ctx context.Context, u *url.URL, max int64) (sum [32]byte, err error) {
-	ctx, cancel := context.WithTimeout(ctx, f.Limit)
-	defer cancel()
-	tr := f.transport()
-	// A dial outlives the request that began it, and so would one a server holds in its handshake, unless it is ended.
-	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) > maxRedirects || !f.reads(req.URL.Scheme) {
-			return errFetch
-		}
-		return nil
-	}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
+	schemes := make([]string, 0, len(f.Protocols))
+	for _, p := range f.Protocols {
+		schemes = append(schemes, fetchSchemes[p])
+	}
+	h := sha256.New()
+	if _, err := (&fetch.Fetch{Schemes: schemes, Max: max, Total: f.Limit, Dial: f.dial}).Get(ctx, u, h); err != nil {
 		return sum, errFetch
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return sum, errFetch
-	}
-	defer resp.Body.Close()
-	// A body framed by nothing but the connection's close cannot be told whole from cut short.
-	unframed := resp.ContentLength < 0 && len(resp.TransferEncoding) == 0
-	if resp.StatusCode != http.StatusOK || resp.ContentLength > max || unframed {
-		return sum, errFetch
-	}
-	// net/http may end a body the deadline cut off as if it were whole, so the deadline is asked after the read as well.
-	if sum, err = hashed(resp.Body, max); err != nil || ctx.Err() != nil || sum == sha256.Sum256(nil) {
-		return [32]byte{}, errFetch
-	}
+	copy(sum[:], h.Sum(nil))
 	return sum, nil
 }
 

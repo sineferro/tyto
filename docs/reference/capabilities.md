@@ -36,6 +36,8 @@ Parameters take these forms:
 - `virtual-media`: takes the insert and eject actions of the slots of `collection`, the system's where not given, for
   the transfer protocols named, an insert naming its protocol unless `protocolOptional`, when its image's scheme names
   it.
+- `network-links`: shows each interface of `collection`, the system's EthernetInterfaces where not given, with the
+  LinkStatus LinkDown while its cable is pulled, and as captured otherwise.
 - `password-keeps-sessions`: leaves an account's sessions in place when its password changes, for a machine
   characterised that way; without it a change ends them.
 - `reset-keeps-sessions`: leaves the Redfish sessions in place across a reset of the exposing controller, for a machine
@@ -188,6 +190,16 @@ eject keeps the image and protocol shown where `ejectKeepsImage` says so.
 - `protocols` (list of text); each one of `CIFS`, `FTP`, `HTTP`, `HTTPS`, `NFS`, `SCP`, `SFTP`, `TFTP`.
 - `protocolOptional` (true or false).
 - `ejectKeepsImage` (true or false).
+
+## `network-links`
+
+`network-links` shows each interface of `collection`, the system's EthernetInterfaces where not given, with the
+LinkStatus LinkDown while its cable is pulled, and as captured otherwise. An interface whose captured body holds no
+LinkStatus, or a null one, is shown as captured.
+
+<!-- keys platform.NetworkLinks -->
+
+- `collection` (text).
 
 ## `password-keeps-sessions`
 
@@ -361,17 +373,17 @@ the tree's `images.yaml`: the versions it sets in the pending slots of the parts
 it is refused with. Where any digest is stated, an image none names is refused as `mismatch`; where none is, it is taken
 and sets no version. A `SimpleUpdate` action is unsupported unless `fetch` is given. With it the controller fetches the
 image the action names over HTTP or HTTPS, with no check of the certificate, no proxy and none of the client's
-credentials, and following at most three redirects to a protocol it takes, and answers when the fetch is done: the image
-is judged as a pushed one is. A fetch that fails for any reason, a body over `maxImage`, one cut off and one framed only
-by the connection's close included, is refused as `fetchFailed`, which says nothing of the cause. A protocol the action
-names that `fetch` does not take, or one the action does not advertise, inline or in its `ActionInfo`, where it
-advertises any, is refused as the family refuses a value outside its list, and an address that is not one the controller
-can read, one with no scheme or whose scheme is not the protocol's included, as one of the wrong form, before anything
-is fetched. A refusal that repeats the address leaves out any login it holds. A form's parameters and a `SimpleUpdate`
-may name `Targets`, the inventory resources an update is for. Where `targets` is given, a target whose resource the
-controller's binding shows the version of no slot of is refused in that form, before a `SimpleUpdate` fetches anything,
-and an update writes only the slots its targets name, refused as `mismatch` where its image sets none of them; an empty
-target names nothing.
+credentials, and following at most three redirects, each to a protocol it takes and an address with no login, and
+answers when the fetch is done: the image is judged as a pushed one is. A fetch that fails for any reason, a body over
+`maxImage`, one cut off and one framed only by the connection's close included, is refused as `fetchFailed`, which says
+nothing of the cause. A protocol the action names that `fetch` does not take, or one the action does not advertise,
+inline or in its `ActionInfo`, where it advertises any, is refused as the family refuses a value outside its list, and
+an address that is not one the controller can read, one with no scheme or whose scheme is not the protocol's included,
+as one of the wrong form, before anything is fetched. A refusal that repeats the address leaves out any login it holds.
+A form's parameters and a `SimpleUpdate` may name `Targets`, the inventory resources an update is for. Where `targets`
+is given, a target whose resource the controller's binding shows the version of no slot of is refused in that form,
+before a `SimpleUpdate` fetches anything, and an update writes only the slots its targets name, refused as `mismatch`
+where its image sets none of them; an empty target names nothing.
 
 <!-- keys platform.FirmwareUpdate -->
 

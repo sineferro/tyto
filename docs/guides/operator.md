@@ -41,8 +41,8 @@ a JSON object.
 
 | Act | Body | Answers | On |
 |---|---|---|---|
-| `clock-advance` | `{"by": "90s"}`, a duration of at most 24 hours | 200, the clock | any node |
-| `clock-scale` | `{"scale": 2}` | 200, the clock | any node |
+| `clock-advance` | `{"by": "90s"}`, a duration of at most 24 hours | 200, the clock | any node but one that [runs a host in a virtual machine](serve.md#run-the-host-in-a-virtual-machine), which answers 409 |
+| `clock-scale` | `{"scale": 2}` | 200, the clock | the same |
 | `pins-set` | `{"controller", "path", "pointer", "value"}`; for a metric, `metricProperty` and `metricId` | 204 | any node |
 | `pins-clear` | the same without `value` | 204 | any node |
 | `protocol-faults-add` | `{"kind": ...}` and the members that kind takes | 200, the fault | any node |
@@ -66,7 +66,8 @@ a JSON object.
 | `controller-reports` | `{"controller": "satellite", "refresh": "stopped"}`; `"running"` resumes | 204 | modelled, a controller that holds metric report entries (409 for one that holds none) |
 | `controller-log` | `{"controller": "bmc", "log": "sel", "entry": "note"}`: appends the entry its `event-log` model names, with no cause | 204 | modelled, a controller that has `event-log` (400 for a log or an entry its model does not state, 409 where the log appends nothing: it is full and stops, or its controller is down) |
 | `controller-apply-fails` | `{"controller": "bmc", "message": "<id>"}`: the next POST with settings staged applies none, leaving them kept or emptied, and the current settings show the message until an apply succeeds; a `machine-host-clear` of `settings-apply-fails` disarms it | 204 | modelled, a controller whose `staged-settings` states an `applyFailure` with that message (400 otherwise) |
-| `machine-button` | `{"computer": "host"}` | 204 | modelled |
+| `machine-button` | `{"computer": "host"}`: turns a computer that is off on; on one that runs, asks its OS to shut down | 204 | modelled |
+| `machine-button-hold` | `{"computer": "host"}`: turns a computer that is off on; one that runs, off at once | 204 | modelled |
 | `machine-ac-cycle` | `{"computer": "host"}` | 204 | modelled |
 | `machine-ac-loss` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-ac-restore` | `{"feed": "feed-a"}` | 204 | modelled |
@@ -80,10 +81,11 @@ a JSON object.
 | `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat | 204 | modelled |
 | `machine-misseat` | `{"component": ...}`: it and what it carries train their links at most at their width seated badly | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"component": ..., "width": 4}`: the lanes its link is set to train at, 0 for down | 204 | modelled, a part that is in (409 for one out) |
+| `machine-cable` | `{"computer": "host", "port": "eth0", "out": true}`: pulls the network cable out of a port, `false` puts it back; it stays out through power-offs, resets, a loss of AC and a move to another level, and a computer has at most 64 out | 204 | modelled, a port the system's `EthernetInterfaces` name by `Id` (400 for another); a controller with `network-links` shows its interface's `LinkStatus` as `LinkDown` meanwhile |
 | `machine-condition` | `{"component": ..., "health": "critical"}`; `"warning"`; `"ok"` ends it | 204 | modelled |
 | `machine-os` | `{"computer": "host", "response": "honours"}`; `"ignores"`; `"delays"` with `"delay": "5s"` | 204 | modelled |
-| `machine-console-write` | `{"computer": "host", "text": "login: "}`: the host writes it to its serial console | 204 | modelled, a host that runs (409 for one that is off, starting or in a reset) |
-| `machine-console` | `{"computer": "host"}`: the host reads what was typed to its serial console, which no later read gives | 200, `{"text": "..."}`, with the bytes as `base64` too where they are not UTF-8 | modelled |
+| `machine-console-write` | `{"computer": "host", "text": "login: "}`: the host writes it to its serial console | 204 | modelled, a host that runs (409 for one that is off, starting or in a reset, and for one that runs in a virtual machine, whose guest has the console) |
+| `machine-console` | `{"computer": "host"}`: the host reads what was typed to its serial console, which no later read gives; empty for a host in a virtual machine, whose guest reads it | 200, `{"text": "..."}`, with the bytes as `base64` too where they are not UTF-8 | modelled |
 | `machine-host-fault` | `{"computer": "host", "fault": ...}`: `post-hang` with `"state"`, a POST state it holds at; `settings-unconsumed`; `override-ignored-once`, whose ignored boot no Redfish resource shows, only the `boot-ignored` item of a snapshot's machine state; `no-bootable-device`, on a host that states `noBoot` | 204 | modelled, a host with a POST |
 | `machine-host-clear` | `{"computer": "host", "fault": ...}`: a host fault, or `settings-apply-fails` | 204 | modelled, a host with a POST; for `settings-apply-fails`, a host whose settings may fail to apply (400 otherwise) |
 | `level` | `{"bundle": "b2"}` | 204 | a modelled node serving a platform tree's own capture |
@@ -145,15 +147,25 @@ $ curl -s -H "$AUTH" -d '{"by": "90s"}' $O/clock/advance
 
 `clock-scale` makes the clock run faster, or slower, than the wall: `{"scale": 2}` doubles it.
 
-### Press a machine's button
+A node that runs its host in a virtual machine refuses both acts with 409, since the guest's RTC runs at the real rate. It
+refuses a schedule entry of `clock-scale` too, and does not start with a schedule that holds one.
 
-The power button toggles the computer. It does not finish at once: the host takes the power delay of its model, and the
-clock has to pass it.
+### Press and hold a machine's button
+
+The power button of a computer that is off turns it on. Pressed on one that runs, it asks the computer's OS to shut down,
+as a graceful shutdown does, and the OS answers as `machine-os` sets it: it honours the press after its time, delays it,
+or ignores it, and a computer whose OS is not yet up ignores it too. A host run by `--vm` is the exception: the press goes to
+the guest in any state of its boot, and the guest answers it or not. A computer with no host, no OS to ask, turns off at
+once. Holding the button, `machine-button-hold`, turns a computer that runs off whatever its OS does, and one that is off
+on, as pressing it does. Neither is ever refused: where the hardware will not carry it out, it is answered 204 and nothing
+happens.
+
+Neither finishes at once: the host takes the power delay of its model, and the clock has to pass it.
 
 ```
 $ power
 "PowerState":"On"
-$ curl -s -o /dev/null -w '%{http_code}\n' -H "$AUTH" -d '{"computer": "host"}' $O/machine/button
+$ curl -s -o /dev/null -w '%{http_code}\n' -H "$AUTH" -d '{"computer": "host"}' $O/machine/button-hold
 204
 $ power
 "PowerState":"PoweringOff"
@@ -178,7 +190,7 @@ Where the platform serves IPMI over LAN, at any of its bundles, a snapshot holds
 password. So after a restore an account that was created, or whose password was changed, while the node ran logs in over
 Redfish but not over IPMI, [until its password is set again](ipmi.md#who-cannot-log-in). A restore ends every IPMI session.
 
-The machine here is off, as the button example left it. Take a snapshot, power it on, then restore:
+The machine here is off, as the hold example left it. Take a snapshot, power it on, then restore:
 
 ```
 $ curl -s -H "$AUTH" $O/snapshot -o snap.json
@@ -207,6 +219,10 @@ applied or was refused. On a clock behind the snapshot that history is dated aft
 set back, and a report entry takes its next refresh at the node's now.
 
 A snapshot holds nothing of a console. A restore drops what was typed and not read, and leaves what the host wrote.
+
+A node that runs its host as a virtual machine (`serve --vm`) holds no process in a snapshot, so it answers `snapshot` with 409
+while the computer is on or changing its power (a power-on or power-off waiting, or a reset), and `restore` with 409 under the same
+condition and for a snapshot that holds the computer so. Take it with the computer off, as the example above does.
 
 On a node that does not model a machine, such as a replay, the machine and controller routes (all but
 `controller/session-timeout`), `snapshot` and `restore` answer 404.
@@ -318,17 +334,18 @@ status, never the body, and `status` counts it as `scheduleFailed` in the run's 
 failed. `schedule-clear` with an id cancels a pending entry, and with `{"all": true}` every pending one; an entry that has
 fired or been cancelled is a 409, and an id the node does not know a 400.
 
-An entry may not be a `clock-advance`, a `schedule-add` or a `schedule-clear`, which would fire inside what fires them. An
-entry that is a `level` makes the move as the same call from outside does: it waits for the requests under way, and the
-operator's other acts and advances go on while it waits. The node fires one entry at a time, so while it waits an
-advance may return before the entries due within it have fired: they fire once the move is done, at the clock as it then
-reads. An entry with a wait of `0s` has been made when its `schedule-add` answers, so a step after it sees what it did; it
-is made as any entry is, one at a time, so the add waits for an entry being made before it, and for its own act (a
-`level` for the requests under way, as the call from outside does). The most is 256 entries pending, each
-`schedule-add` within an act's 4 KiB with the entry's body in it, and a wait of none to 720 hours that falls due within
-the year 9999; the 256 newest finished entries are kept, and `dropped` counts those given up. The schedule is the
-node's, not a life's: a restart after a crash or a move to another level leaves it as it is, a snapshot neither holds
-it nor changes it, and a `restore` leaves it alone. A node that is stopped fires nothing, one closed before it serves included.
+An entry may not be a `clock-advance`, a `schedule-add` or a `schedule-clear`, which would fire inside what fires them,
+nor, on a node that runs a host in a virtual machine, a `clock-scale`. An entry that is a `level` makes the move as the
+same call from outside does: it waits for the requests under way, and the operator's other acts and advances go on while
+it waits. The node fires one entry at a time, so while it waits an advance may return before the entries due within it
+have fired: they fire once the move is done, at the clock as it then reads. An entry with a wait of `0s` has been made
+when its `schedule-add` answers, so a step after it sees what it did; it is made as any entry is, one at a time, so the
+add waits for an entry being made before it, and for its own act (a `level` for the requests under way, as the call from
+outside does). The most is 256 entries pending, each `schedule-add` within an act's 4 KiB with the entry's body in it,
+and a wait of none to 720 hours that falls due within the year 9999; the 256 newest finished entries are kept, and
+`dropped` counts those given up. The schedule is the node's, not a life's: a restart after a crash or a move to another
+level leaves it as it is, a snapshot neither holds it nor changes it, and a `restore` leaves it alone. A node that is
+stopped fires nothing, one closed before it serves included.
 
 ### A fault, for one answer
 
@@ -443,8 +460,11 @@ accounts, boot flags, event log and settings over a reset, a move and a restore.
 
 ### The controller's clock
 
-Each controller of a node has a clock: the machine's, which is the node's, plus an offset of its own. The offset is zero until a
-client sets the clock, which it can only where [IPMI serves the event log](ipmi.md#the-clock-and-ntp).
+Each controller of a node has a clock: the machine's, plus an offset of its own. The machine's is the node's clock plus the
+offset of the RTC of the computer that the node's BMC powers: zero until a guest sets its RTC, when the node runs [a host in a
+virtual machine](serve.md#run-the-host-in-a-virtual-machine). The offset of its own is zero until a client sets the clock,
+which it can only where [IPMI serves the event log](ipmi.md#the-clock-and-ntp). While the controller's NTP is on its clock is
+the node's alone, and when NTP is turned off it goes on from there.
 
 Every time that a controller shows is of its clock: the `Date` header, the dates of log entries and the events that tell of
 them, the `StartTime` and `EndTime` of a Task, the timestamps of metric reports, the `LastStateTime` of a boot's progress,
@@ -509,7 +529,7 @@ comes after it. A `TransferProtocol` it does not list is refused as a value not 
 one with no scheme or whose scheme is not the protocol's included, as one of the wrong form, which repeats the address
 without any login it holds; and a body that is not an object of the right types as malformed, all before anything is
 fetched. A protocol left out is the address's scheme. The fetch checks no certificate, takes no proxy from the environment
-and sends none of the request's credentials. It follows at most three redirects, to a protocol listed, under `maxImage`
+and sends none of the request's credentials. It follows at most three redirects, each to a protocol listed and an address with no login, under `maxImage`
 and the set's `limit` (at most 30 minutes, 2 by default). A fetch that fails for any reason, a 404, an image over
 `maxImage`, one cut short, one framed only by the connection's close, or no image at all included, ends in the set's
 `fetchFailed` form, or in a task that ends in `Update.1.0.TransferFailed`, and says nothing of why. The run is listed as
@@ -679,19 +699,72 @@ any a client wrote.
 
 ## Errors
 
-A refusal is a bare status: no body and no content type, so it never repeats what you sent. The API judges a call in this
-order, and each step reads nothing the one before refused:
+A 400 and a 409 say why in a body, `{"reason": "<word>"}`, with the content type `application/json`. The word is fixed: it
+is never made of what you sent. Every other refusal is a bare status, with no body and no content type. The API judges a
+call in this order, and each step reads nothing the one before refused:
 
 - **401**: The call does not bear the token. The answer carries `WWW-Authenticate: Bearer`. Nothing else is checked first.
 - **404**: The path is not one of the API's, or the node does not hold the route (a machine act or `level` on a replay).
 - **405**: The method is not one the path takes; the answer carries `Allow`.
 - **413**: The body is longer than the route reads: 4 KiB for an act.
 - **400**: The request is refused: the body is not strict JSON of the act's shape (a name twice, an unknown or missing
-  member, an empty string, `null`), a value is refused (`25h` to `clock/advance`), or the machine does not know the name.
-- **409**: The node's state refuses a sound request: the hardware would not carry the act out, the target is outside the
-  machine's wiring, the pin table is full, 256 schedule entries are pending, the bundle `level` names cannot hold the
-  node's state, or the tree's firmware steps do not let it follow the bundle the node is at.
+  member, an empty string, `null`), a value is refused (`25h` to `clock/advance`), or the node does not know the name.
+- **409**: The node's state refuses a sound request.
 - **500**: The node could not answer.
+
+The reasons a client can meet:
+
+| Reason | Status | Meaning |
+|---|---|---|
+| `bad-body` | 400 | The body is not the act's shape, or a value in it is out of range or not a word the act knows |
+| `bad-request` | 400 | Refused, for a cause with no word of its own |
+| `invalid` | 400 | The machine does not know the target of the act, or the argument is malformed |
+| `no-controller` | 400 | The node has no such controller |
+| `no-computer` | 400 | The node has no such computer |
+| `call-not-taken` | 400 | The node has the controller, but it does not take that call: a lockdown of a relayed controller, or a failed apply of one that powers no host |
+| `no-component` | 400 | No controller the refusal or stall may apply to flashes such a component |
+| `no-surface` | 400 | The node has no such surface, or serves it at no level |
+| `no-attested-part` | 400 | No controller attests such a part |
+| `no-effect` | 400 | The controller's set states no such desync effect |
+| `no-log` | 400 | The controller models no such log |
+| `no-log-entry` | 400 | The log states no such entry |
+| `faults-full` | 400 | The node holds all the protocol faults it can |
+| `no-ipmi` | 400 | A fault of IPMI, on a node that serves no IPMI |
+| `no-pin-target` | 400 | The pin names no resource that the controller answers |
+| `no-refusal` | 400 | No controller states the refusal or form named |
+| `unstated-apply` | 400 | The controller's set states no failed apply that shows that message |
+| `no-bundle` | 400 | The platform has no such bundle |
+| `bundle-refused` | 400 | The bundle was refused as a level for the node |
+| `not-snapshot` | 400 | The body is not a snapshot this node could have saved |
+| `no-entry` | 400 | A clear names an id the node does not hold, or a target with no pin |
+| `no-act` | 400 | The schedule takes no such act: it is none, the node does not hold it, or no entry may make it |
+| `too-late` | 400 | The entry would fall due past the last instant the node's clock reaches |
+| `conflict` | 409 | The node's state refuses, for a cause with no word of its own |
+| `guest-console` | 409 | The host runs in a virtual machine, whose guest alone writes its console |
+| `not-running` | 409 | The host is off, starting or in a reset, so nothing writes to its console |
+| `absent` | 409 | The part is out, so it has no link to set and no seat to sit badly in |
+| `host-vm-clock` | 409 | The host runs in a virtual machine, whose clock the node's scale and advance cannot move |
+| `host-on` | 409 | The host that runs in a virtual machine is on or changing its power, so the node takes no snapshot and no restore |
+| `snapshot-host-on` | 409 | The snapshot holds the host on or changing its power, which a virtual machine cannot be restored to |
+| `bundle-not-followed` | 409 | The platform's firmware steps do not take the node to that bundle from here |
+| `bundle-snapshot` | 409 | The bundle cannot hold the node's state |
+| `pins-full` | 409 | The pin table has no room |
+| `no-reports` | 409 | The controller has no reports to stop or run |
+| `not-logged` | 409 | The log appended nothing: it is full and stops, or its controller is down |
+| `no-desync` | 409 | The controller's set does not desync |
+| `desync-full` | 409 | The controller holds all the desyncs it can |
+| `no-updates` | 409 | No controller of the node takes firmware updates |
+| `no-capability` | 409 | The controller named takes no firmware updates, though another of the node's does |
+| `expectations-full` | 409 | The node holds all the expectations it can |
+| `already-expected` | 409 | The node already expects that digest |
+| `arms-full` | 409 | The node holds all the refusals or stalls it can |
+| `no-phases` | 409 | No controller of the node, or not the one named, runs its updates in phases |
+| `surface-absent` | 409 | The controller has no such surface at the node's level |
+| `controller-dark` | 409 | The part that holds the controller's own image is dark |
+| `schedule-full` | 409 | 256 schedule entries are pending |
+| `not-pending` | 409 | The schedule entry has fired, failed or been cancelled, or is firing |
+
+A schedule entry that failed lists its `reason` beside its `status`, and the node's log line for it says it too.
 
 A call that is refused changes nothing. A scenario's operator step may expect one of these by `expect: {status: 409}`; see
 [scenarios.md](scenarios.md).

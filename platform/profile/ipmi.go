@@ -275,29 +275,8 @@ func (d IPMIDevice) String() string {
 	return out
 }
 
-// Device is d as IPMI tells of it.
-func (d IPMIDevice) Device() ipmi.Device {
-	out := ipmi.Device{ID: d.ID, Revision: d.Revision, Manufacturer: d.Manufacturer, Product: d.Product}
-	for _, s := range d.Support {
-		out.Support |= 1 << s
-	}
-	if len(d.Auxiliary) > 0 {
-		out.Auxiliary = (*[4]byte)(d.Auxiliary)
-	}
-	return out
-}
-
 // The groups of a version form.
 const groupMajor, groupMinor = "major", "minor"
-
-// Revisions is Versions with 0.00 for a version that the form finds no numbers in.
-func (i IPMI) Revisions() func(version string) ipmi.Revision {
-	revision := i.Versions()
-	return func(version string) ipmi.Revision {
-		r, _ := revision(version)
-		return r
-	}
-}
 
 // Revision is how IPMI shows a version, and whether the form of the family finds numbers in it.
 type Revision func(version string) (ipmi.Revision, bool)

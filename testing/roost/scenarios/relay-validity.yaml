@@ -62,7 +62,7 @@ steps:
       polls: 1
       expect: {at: {/runValidity/source: {has: {controller: satellite, name: "relay not-ready form", from: manual,
         value: "503"}}}}
-  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - operator: {act: machine-button-hold, body: {computer: "{computer}"}}
   - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 10, every: 1s}
   - wait:
       operatorStatus: true

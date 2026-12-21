@@ -67,6 +67,11 @@ type (
 		Component string `json:"component" minLength:"1"`
 		Width     int    `json:"width" minimum:"0" maximum:"64"`
 	}
+	cableBody struct {
+		Computer string `json:"computer" minLength:"1"`
+		Port     string `json:"port" minLength:"1"`
+		Out      bool   `json:"out"`
+	}
 	conditionBody struct {
 		Component string `json:"component" minLength:"1"`
 		Health    string `json:"health" enum:"ok,warning,critical"`
@@ -167,15 +172,16 @@ func (osBody) Schema(r huma.Registry) *huma.Schema {
 			string(machine.OSIgnores): plain.Ref, string(machine.OSDelays): delays.Ref}}}
 }
 
-// carried is the answer to an act: done, refused as invalid (a 400), or not carried out by the machine (a 409).
-func carried(r machine.Result) error {
+// Carried is the answer to an act: done, refused as invalid (a 400), or not carried out by the machine (a 409) for the
+// constraint it names.
+func Carried(r machine.Result) error {
 	switch r.Outcome {
 	case machine.Applied:
 		return nil
 	case machine.Invalid:
-		return ErrBody
+		return Invalid("invalid")
 	}
-	return ErrConflict
+	return Conflict(r.Constraint)
 }
 
 func post(path string) huma.Operation {
@@ -188,12 +194,15 @@ func act[B any](bl *builder, name string, of func(B) machine.Act) {
 		return
 	}
 	add(bl, post("machine/"+name), maxActBytes, func(_ context.Context, in *named[B]) (*ack, error) {
-		return nil, carried(bl.b.Act(of(in.Body)))
+		return nil, Carried(bl.b.Act(of(in.Body)))
 	})
 }
 
 func (bl *builder) acts() {
 	act(bl, "button", func(b computerBody) machine.Act { return machine.Power{Computer: b.Computer, Op: machine.Button} })
+	act(bl, "button-hold", func(b computerBody) machine.Act {
+		return machine.Power{Computer: b.Computer, Op: machine.ButtonHold}
+	})
 	act(bl, "ac-loss", func(b feedBody) machine.Act { return machine.Feed{Feed: b.Feed} })
 	act(bl, "ac-restore", func(b feedBody) machine.Act { return machine.Feed{Feed: b.Feed, On: true} })
 	act(bl, "ac-cycle", func(b computerBody) machine.Act { return machine.Reset{Target: b.Computer, Class: machine.ACCycle} })
@@ -211,6 +220,9 @@ func (bl *builder) acts() {
 	})
 	act(bl, "misseat", func(b componentBody) machine.Act { return machine.Misseat{Component: b.Component} })
 	act(bl, "link", func(b linkBody) machine.Act { return machine.Link{Component: b.Component, Width: b.Width} })
+	act(bl, "cable", func(b cableBody) machine.Act {
+		return machine.Cable{Computer: b.Computer, Port: b.Port, Out: b.Out}
+	})
 	act(bl, "condition", func(b conditionBody) machine.Act {
 		return machine.Condition{Component: b.Component, Health: b.Health}
 	})
@@ -246,7 +258,7 @@ func (bl *builder) acts() {
 					return nil, ErrBody
 				}
 			}
-			return nil, carried(bl.b.Act(machine.OS{Computer: in.Body.Computer, Response: machine.Response(in.Body.Response),
+			return nil, Carried(bl.b.Act(machine.OS{Computer: in.Body.Computer, Response: machine.Response(in.Body.Response),
 				Delay: d}))
 		})
 	}
@@ -283,7 +295,7 @@ func (bl *builder) acts() {
 	}
 	if bl.b.Snapshot != nil {
 		op := huma.Operation{Method: http.MethodGet, Path: "snapshot", Metadata: map[string]any{"refusals": []int{
-			http.StatusBadRequest}}, Responses: map[string]*huma.Response{"200": {Description: "The node's snapshot",
+			http.StatusConflict}}, Responses: map[string]*huma.Response{"200": {Description: "The node's snapshot",
 			Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{}}}}}}
 		add(bl, op, 0,
 			func(context.Context, *struct{}) (*huma.StreamResponse, error) {

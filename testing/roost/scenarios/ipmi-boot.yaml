@@ -4,6 +4,7 @@ kind: Scenario
 needs: [ipmi, reset, boot-override]
 roles: [system]
 require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}}}
   - {wait: {polls: 1, request: {method: GET, path: "{system}"},
       expect: {at: {"/Boot/BootSourceOverrideTarget@Redfish.AllowableValues": {has: Pxe}}}}}
 steps:

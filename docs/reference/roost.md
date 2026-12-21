@@ -1071,6 +1071,7 @@ ignores.
 | `post` | its POST states in order, each held for its time |
 | `complete` | the state that completes the boot; `SystemHardwareInitializationComplete` where left out. An empty string is refused |
 | `noBoot` | the state a POST that finds nothing to boot ends at, in place of `complete`; none where left out |
+| `consolePort` | the host's serial port that its console is on, the one wired to the controller, `ttyS0` or `ttyS1`; `ttyS0` where left out. An empty string is refused. It changes nothing of a simulated host; a host in a virtual machine has its console on that port |
 | `settings` | the firmware of a part that holds the host's settings, below; none where left out |
 | `shutdownTime` | how long its OS takes to honour a graceful request, over zero and at most a day; 1s where left out |
 | `powerTime` | how long the computer takes to power on or off, over zero and at most a day; 2s where left out |
@@ -2277,7 +2278,7 @@ must answer exactly that status, so a refusal is expected as `expect: {status: 4
 | `ipmi` | a command over IPMI to poll instead, with no `expect` and no `save` of its own |
 | `expect` | what must hold |
 | `polls` | at most this many polls, 1 to 1024 |
-| `every` | how far the clock moves after a failed poll; needed for more than one poll, all of them within a day |
+| `every` | how far the clock moves after a failed poll; on a node whose host is a virtual machine, whose clock is real, the longest the poll waits for the machine to come to rest; needed for more than one poll, all of them within a day |
 
 A scenario is refused when it is not valid on its own, and by the whole-roost check when it names a role no family has,
 a machine the roost does not have, a bundle or switch a machine that would run it lacks, or a tool the roost does not

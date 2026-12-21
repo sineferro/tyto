@@ -20,7 +20,6 @@ import (
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/internal/identity"
 	"github.com/sineferro/tyto/machine"
@@ -28,6 +27,7 @@ import (
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/fixtures"
 	"github.com/sineferro/tyto/testing/machines"
@@ -459,7 +459,7 @@ func TestPostCodeFollowsPost(t *testing.T) {
 			want = append(want, quoted(code.Init[i%len(code.Init)]))
 		}
 		want = append(want, m.Declared(t, path, code.Pointer))
-		pressedFor(t, m, r)
+		heldFor(t, m, r)
 		r.clk.Advance(10 * time.Second)
 		got := []string{shown()}
 		pressedFor(t, m, r)
@@ -516,7 +516,7 @@ func progressing(t *testing.T, m *machines.M, withTime bool) rig {
 			stated["complete"], hosts[computer], hw["hosts"] = "OSRunning", stated, hosts
 		})
 	})
-	return planted(t, m, cfg, map[string]map[string]any{m.System(): {"/BootProgress": shown}})
+	return planted(t, m, cfg, map[string]map[string]any{m.System(): {"/BootProgress": shown, "/PowerState": "On"}})
 }
 
 // progressOf is the system's boot progress as the node serves it: its last state, and when it was reached, "" where
@@ -535,6 +535,13 @@ func pressedFor(t *testing.T, m *machines.M, r *replay) {
 	t.Helper()
 	computer := nodetest.OnlyKey(t, "computers", m.PlatformAt(t, m.Bundles(t)[0]).Hardware.Computers)
 	operated(t, r.n, "button", `{"computer":"`+computer+`"}`)
+}
+
+// heldFor holds the power button of m's computer through r's operator API.
+func heldFor(t *testing.T, m *machines.M, r *replay) {
+	t.Helper()
+	computer := nodetest.OnlyKey(t, "computers", m.PlatformAt(t, m.Bundles(t)[0]).Hardware.Computers)
+	operated(t, r.n, "button-hold", `{"computer":"`+computer+`"}`)
 }
 
 // cycled has off take r's host off and on bring it back, reading the boot progress each second from the power-on, and
@@ -578,7 +585,7 @@ func TestBootProgress(t *testing.T) {
 			if s, at := progressOf(t, m, r); s != quoted("OSRunning") || at != quoted(reachedAt) {
 				t.Errorf("before the cycle the system shows %s at %s, want the captured state and time", s, at)
 			}
-			states, times := cycled(t, m, r, func() { pressedFor(t, m, r) }, func() { pressedFor(t, m, r) })
+			states, times := cycled(t, m, r, func() { heldFor(t, m, r) }, func() { pressedFor(t, m, r) })
 			want, at := wanted(t, m)
 			if !slices.Equal(states, want) {
 				t.Fatalf("the system showed %v, want %v", states, want)
@@ -593,7 +600,7 @@ func TestBootProgress(t *testing.T) {
 	t.Run("a capture that shows no time of the last state gets none, the state moving all the same", func(t *testing.T) {
 		machines.Each(t, []string{machines.Platform}, func(t *testing.T, m *machines.M) {
 			r := modelServed(t, progressing(t, m, false))
-			states, times := cycled(t, m, r, func() { pressedFor(t, m, r) }, func() { pressedFor(t, m, r) })
+			states, times := cycled(t, m, r, func() { heldFor(t, m, r) }, func() { pressedFor(t, m, r) })
 			if want, _ := wanted(t, m); !slices.Equal(states, want) {
 				t.Errorf("the system showed %v, want %v", states, want)
 			}

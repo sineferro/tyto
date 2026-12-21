@@ -29,6 +29,7 @@ type Capabilities struct {
 	StoredSettings    *StoredSettings    `yaml:"stored-settings"`
 	PostCode          *PostCode          `yaml:"post-code"`
 	VirtualMedia      *VirtualMedia      `yaml:"virtual-media"`
+	NetworkLinks      *NetworkLinks      `yaml:"network-links"`
 	// PasswordKeepsSessions leaves an account's sessions in place when its password changes, for a machine
 	// characterised that way; without it a change ends them.
 	PasswordKeepsSessions *PasswordKeepsSessions `yaml:"password-keeps-sessions"`
@@ -400,6 +401,20 @@ func (m *VirtualMedia) check() error {
 	return nil
 }
 
+// NetworkLinks shows each interface of Collection, the system's EthernetInterfaces where not given, with the LinkStatus
+// LinkDown while its cable is pulled, and as captured otherwise. An interface whose captured body holds no LinkStatus, or
+// a null one, is shown as captured.
+type NetworkLinks struct {
+	Collection string `yaml:"collection"`
+}
+
+func (n *NetworkLinks) check() error {
+	if !optional(n.Collection, atPath) {
+		return errors.New("network links from a collection not a path")
+	}
+	return nil
+}
+
 // PasswordKeepsSessions takes no parameters.
 type PasswordKeepsSessions struct{}
 
@@ -723,26 +738,15 @@ var UpdatePhases = []string{"transfer", "verify", "apply", "activate"}
 
 // The bounds on an update service: the image it takes, and the messages a refusal holds.
 const (
-	DefaultMaxImage = 256 << 20
 	MaxImage        = 4 << 30
 	maxTaskMessages = 8
 )
 
-// The bounds on the fetch of a SimpleUpdate: how long it may take where a set says nothing, and at most, and the
-// protocols it may read.
-const (
-	DefaultFetchLimit = 2 * time.Minute
-	MaxFetchLimit     = 30 * time.Minute
-)
+// MaxFetchLimit is how long the fetch of a SimpleUpdate may take at most.
+const MaxFetchLimit = 30 * time.Minute
 
 // FetchProtocols are the transfer protocols a fetch may read.
 var FetchProtocols = []string{"HTTP", "HTTPS"}
-
-// DefaultTaskCollection is where Tasks are created where a set names no other.
-const DefaultTaskCollection = "/redfish/v1/TaskService/Tasks"
-
-// DefaultTaskType is the OData type of a Task where a set names no other.
-const DefaultTaskType = "#Task.v1_4_3.Task"
 
 var (
 	taskType    = regexp.MustCompile(`^#[A-Za-z]+\.v[0-9]+_[0-9]+_[0-9]+\.[A-Za-z]+$`)
@@ -1081,9 +1085,6 @@ type LogModel struct {
 	// append in the order of their names.
 	Entries map[string]LogEntry `yaml:"entries"`
 }
-
-// DefaultLogEntryType is the OData type of an appended entry where a log names none.
-const DefaultLogEntryType = "#LogEntry.v1_15_0.LogEntry"
 
 // LogEntry is one entry a log appends, as its EntryType, Severity, Message, MessageId and MessageArgs, and the Event
 // fields an entry of the SEL carries, where given. It appends at each event On names; with none, only by an operator's

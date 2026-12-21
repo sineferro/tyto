@@ -28,7 +28,10 @@ func Preload(n *Node, entries []Entry) error {
 			Act   string          `json:"act"`
 			Body  json.RawMessage `json:"body"`
 		}{e.After.String(), e.Act, e.Body})
-		if err != nil || n.make("schedule-add", added)/100 != 2 {
+		if err != nil {
+			return ErrPreload
+		}
+		if status, _ := n.make("schedule-add", added); status/100 != 2 {
 			return ErrPreload
 		}
 	}

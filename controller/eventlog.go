@@ -35,6 +35,9 @@ type EventLog struct {
 // ErrLog is a log or an entry the controller's model does not state, or a log the controller cannot grow.
 var ErrLog = errors.New("controller: a log or an entry its model does not state")
 
+// ErrLogEntry is an entry that the model of the log it is for does not state.
+var ErrLogEntry = errors.New("controller: an entry the log does not state")
+
 // ErrNotLogged is an entry a log did not append: it is full and stops, or its controller is down.
 var ErrNotLogged = errors.New("controller: the log appended nothing")
 
@@ -73,7 +76,8 @@ type logbook struct {
 	clock *wallClock
 
 	mu   sync.Mutex
-	seq  uint64 // the last machine event the logs took
+	seq  uint64        // the last machine event the logs took
+	rtc  time.Duration // the offset of the machine clock as of seq
 	logs []*grown
 	sent *sender            // nil where the controller sends no events
 	stop context.CancelFunc // ends what follows the machine for the controller; nil until it follows
@@ -112,7 +116,7 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 		return nil, nil
 	}
 	snap := s.m.View()
-	b := &logbook{m: s.m, clk: s.clk, clock: s.clock, seq: snap.Seq(), unpowered: unpowered(snap)}
+	b := &logbook{m: s.m, clk: s.clk, clock: s.clock, seq: snap.Seq(), rtc: s.clock.offset(snap), unpowered: unpowered(snap)}
 	for _, l := range w.Logs {
 		res, ok := s.src.Captured(l.Entries)
 		if !ok || res.Status/100 != 2 || !redfish.Object(res.Body) {
@@ -187,8 +191,9 @@ func (b *logbook) sync() <-chan struct{} {
 	}
 	if !whole || b.restoring {
 		snap := b.m.View()
-		b.seq, b.unpowered = snap.Seq(), unpowered(snap)
+		b.seq, b.unpowered, b.rtc = snap.Seq(), unpowered(snap), b.clock.at(b.until).machine
 		b.up(b.clk.Now())
+		b.rtc = b.clock.offset(snap)
 		return more
 	}
 	for _, bt := range batches {
@@ -199,6 +204,9 @@ func (b *logbook) sync() <-chan struct{} {
 			}
 			if ev.Key == machine.UnitPower {
 				b.unpowered = !ev.Gone && ev.Value.Text == machine.ACOff
+			}
+			if rtc, set := machine.ClockOffsetIn(ev, b.clock.computer()); set {
+				b.rtc = rtc
 			}
 			for _, g := range b.logs {
 				for _, name := range slices.Sorted(maps.Keys(g.Model.Entries)) {
@@ -316,6 +324,16 @@ func (b *logbook) fireAt(g *grown, event string, at time.Time) {
 	}
 }
 
+// tell is the controller's time at at, with the machine clock as the logs have followed it: what happened ahead of a set of
+// the RTC is dated by the clock as it was, at the instant of the set too. It requires b.mu held.
+func (b *logbook) tell(at time.Time) time.Time {
+	r := b.clock.held()
+	if !at.Before(r.set) {
+		r.machine = b.rtc
+	}
+	return r.tell(at)
+}
+
 // append appends a to g at at on the node's clock, dropping its oldest where it wraps when full, and sends it; it reports
 // false where g stops when full and is. It requires b.mu held.
 func (b *logbook) append(g *grown, a Appended, at time.Time) bool {
@@ -330,7 +348,7 @@ func (b *logbook) append(g *grown, a Appended, at time.Time) bool {
 			g.added = g.added[1:]
 		}
 	}
-	a.ID, a.At = g.next, b.clock.tell(at)
+	a.ID, a.At = g.next, b.tell(at)
 	g.next++
 	if _, ok := g.record(a); ok {
 		g.history.Added = a.At
@@ -343,7 +361,8 @@ func (b *logbook) append(g *grown, a Appended, at time.Time) bool {
 }
 
 // AppendLog appends the entry its model names entry to the log named log, as an operator's act, with no cause: ErrLog
-// where the model states neither, and ErrNotLogged where the log appends nothing.
+// where the model does not state the log, ErrLogEntry where the log does not state the entry, and ErrNotLogged where the log
+// appends nothing.
 func (s *Sim) AppendLog(log, entry string) error {
 	if s.book == nil {
 		return ErrLog
@@ -352,15 +371,17 @@ func (s *Sim) AppendLog(log, entry string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sync()
-	for _, g := range b.logs {
-		if _, ok := g.Model.Entries[entry]; ok && g.Name == log {
-			if b.down() || !b.append(g, Appended{Entry: entry}, s.clk.Now()) {
-				return ErrNotLogged
-			}
-			return nil
-		}
+	g := b.named(log)
+	if g == nil {
+		return ErrLog
 	}
-	return ErrLog
+	if _, ok := g.Model.Entries[entry]; !ok {
+		return ErrLogEntry
+	}
+	if b.down() || !b.append(g, Appended{Entry: entry}, s.clk.Now()) {
+		return ErrNotLogged
+	}
+	return nil
 }
 
 // clear empties the log whose service is at service; its ids go on.
@@ -378,7 +399,7 @@ func (b *logbook) clear(service string) {
 // cleared empties g as a client's clear does, and appends what its model states for one. It requires b.mu held.
 func (b *logbook) cleared(g *grown) {
 	now := b.clk.Now()
-	g.empty(b.clock.tell(now))
+	g.empty(b.tell(now))
 	b.fireAt(g, platform.LogCleared, now)
 }
 
@@ -490,10 +511,13 @@ type logEntry struct {
 	OemSensorType string `json:"OemSensorType,omitempty"`
 }
 
+// defaultLogEntryType is the OData type of an appended entry where a log names none.
+const defaultLogEntryType = "#LogEntry.v1_15_0.LogEntry"
+
 // entry is a as a client reads it, its date in the form of its service's own.
 func (g *grown) entry(a Appended) []byte {
 	m := g.modelOf(a)
-	e := logEntry{ODataID: g.entryPath(a.ID), ODataType: cmp.Or(g.Model.Type, platform.DefaultLogEntryType),
+	e := logEntry{ODataID: g.entryPath(a.ID), ODataType: cmp.Or(g.Model.Type, defaultLogEntryType),
 		ID: strconv.Itoa(a.ID), Name: "Log Entry " + strconv.Itoa(a.ID), Created: g.date(a.At), EntryType: m.EntryType,
 		Severity: m.Severity, Message: m.Message, MessageID: m.MessageID, MessageArgs: m.MessageArgs}
 	if v := m.Event; v != nil {
@@ -655,6 +679,7 @@ func (b *logbook) commit(ks []LogKept) {
 	}
 	snap := b.m.View()
 	b.seq, b.unpowered, b.restoring, b.booting = snap.Seq(), unpowered(snap), false, false
+	b.rtc = b.clock.offset(snap)
 	if b.sent != nil {
 		b.sent.dropped()
 	}

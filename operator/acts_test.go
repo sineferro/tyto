@@ -78,6 +78,7 @@ func TestMachineActs(t *testing.T) {
 		want       machine.Act
 	}{
 		{"/admin/v1/machine/button", `{"computer":"host"}`, machine.Power{Computer: "host", Op: machine.Button}},
+		{"/admin/v1/machine/button-hold", `{"computer":"host"}`, machine.Power{Computer: "host", Op: machine.ButtonHold}},
 		{"/admin/v1/machine/ac-loss", `{"feed":"feed-a"}`, machine.Feed{Feed: "feed-a"}},
 		{"/admin/v1/machine/ac-restore", `{"feed":"feed-a"}`, machine.Feed{Feed: "feed-a", On: true}},
 		{"/admin/v1/machine/ac-cycle", `{"computer":"host"}`, machine.Reset{Target: "host", Class: machine.ACCycle}},
@@ -96,6 +97,10 @@ func TestMachineActs(t *testing.T) {
 		{"/admin/v1/machine/misseat", `{"component":"riser"}`, machine.Misseat{Component: "riser"}},
 		{"/admin/v1/machine/link", `{"component":"gpu3","width":0}`, machine.Link{Component: "gpu3"}},
 		{"/admin/v1/machine/link", `{"component":"gpu3","width":8}`, machine.Link{Component: "gpu3", Width: 8}},
+		{"/admin/v1/machine/cable", `{"computer":"host","port":"eth0","out":true}`,
+			machine.Cable{Computer: "host", Port: "eth0", Out: true}},
+		{"/admin/v1/machine/cable", `{"computer":"host","port":"eth0","out":false}`,
+			machine.Cable{Computer: "host", Port: "eth0"}},
 		{"/admin/v1/machine/condition", `{"component":"gpu3","health":"critical"}`,
 			machine.Condition{Component: "gpu3", Health: machine.HealthCritical}},
 		{"/admin/v1/machine/condition", `{"component":"gpu3","health":"ok"}`,
@@ -143,6 +148,7 @@ func TestMachineActs(t *testing.T) {
 			{"/admin/v1/machine/button", `{"computer":7}`},
 			{"/admin/v1/machine/button", `{"computer":"host"} {}`},
 			{"/admin/v1/machine/button", `["host"]`},
+			{"/admin/v1/machine/button-hold", `{}`},
 			{"/admin/v1/machine/replace", `{"component":"gpu3"}`},
 			{"/admin/v1/machine/firmware", `{"component":"gpu3","firmware":"fw","slot":"pending"}`},
 			{"/admin/v1/machine/hold", `{"signal":"gpu1.temp0","value":""}`},
@@ -153,6 +159,9 @@ func TestMachineActs(t *testing.T) {
 			{"/admin/v1/machine/link", `{"component":"gpu3"}`},
 			{"/admin/v1/machine/link", `{"component":"gpu3","width":-1}`},
 			{"/admin/v1/machine/link", `{"component":"gpu3","width":"8"}`},
+			{"/admin/v1/machine/cable", `{"computer":"host","port":"eth0"}`},
+			{"/admin/v1/machine/cable", `{"computer":"host","port":"","out":true}`},
+			{"/admin/v1/machine/cable", `{"computer":"host","port":"eth0","out":"yes"}`},
 			{"/admin/v1/machine/condition", `{"component":"gpu3","health":"Critical"}`},
 			{"/admin/v1/machine/condition", `{"component":"gpu3"}`},
 			{"/admin/v1/machine/host-fault", `{"computer":"host","fault":"absent"}`},
@@ -201,9 +210,9 @@ func TestConsoleAct(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a refusal of the node is a bare 400", func(t *testing.T) {
-		if _, code, body := read("secret", errRefused); code != 400 || body != "" {
-			t.Errorf("a refused read = %d %q, want a bare 400", code, body)
+	t.Run("a refusal of the node is a 400 that says bad-request", func(t *testing.T) {
+		if _, code, body := read("secret", errRefused); code != 400 || body != `{"reason":"bad-request"}` {
+			t.Errorf("a refused read = %d %q, want 400 and bad-request", code, body)
 		}
 	})
 }

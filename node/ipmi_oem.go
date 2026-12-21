@@ -11,10 +11,10 @@ import (
 	"strings"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 )
 
@@ -108,7 +108,7 @@ func (mo *model) oemField(a profile.OEMField, revision profile.Revision) (f cont
 		return f, "words", errFewWords
 	}
 	if held := mo.start[f.Key]; held != "" {
-		if _, ok := f.Form.Bytes(f.Text(held), revision); !ok {
+		if _, ok := controller.OEMBytes(f.Form, f.Text(held), revision); !ok {
 			return f, "source", controller.ErrOEMValue
 		}
 	}

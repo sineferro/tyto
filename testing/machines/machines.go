@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/ingest/answerer"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/roost/errobj"
@@ -242,14 +242,22 @@ func read(dir string) ([]*M, error) {
 // Of is the machines of the roost at dir, in name order, each with its platform tree's capabilities: read once for each
 // content the roost has had, and each caller gets copies of its own.
 func Of(dir string) ([]*M, error) {
-	ms, err := roosts.of(dir, "")
+	ms, err := roosts.of(dir)
 	for _, m := range ms {
 		m.Roost = dir
 	}
 	return ms, err
 }
 
-var roosts = byContent[[]*M]{read: read}
+var roosts = byContent[[]*M]{read: read, copy: func(ms []*M) []*M {
+	out := make([]*M, len(ms))
+	for i, m := range ms {
+		c := *m
+		c.Machine, c.Capabilities, c.Offers = m.Machine.Clone(), slices.Clone(m.Capabilities), slices.Clone(m.Offers)
+		out[i] = &c
+	}
+	return out
+}}
 
 // Own is tyto's own test roost as a case reads it: a read-only copy of the roost in the repository with the machine made
 // from the DMTF mockup added, which the repository does not hold. A case that changes the roost changes a copy of this

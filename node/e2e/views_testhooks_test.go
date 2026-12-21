@@ -393,6 +393,10 @@ func (cv *crossView) walk(hw platform.Hardware) {
 		cv.act(conditioned, on, "condition", `{"component":"`+p+`","health":"`+machine.HealthCritical+`"}`)
 		cv.act(conditioned, on, "condition", `{"component":"`+p+`","health":"`+machine.HealthOK+`"}`)
 		cv.act(absent, on, "remove", part)
+		if _, linked := hw.Links[p]; linked { // a part that is out has no link to set and no seat to sit badly in
+			adminWant(cv.t, cv.r.n, 409, "POST", "/admin/v1/machine/misseat", part, "absent")
+			adminWant(cv.t, cv.r.n, 409, "POST", "/admin/v1/machine/link", `{"component":"`+p+`","width":1}`, "absent")
+		}
 		cv.act(absent, on, "reseat", part)
 		if c := carried(p); len(c) > 0 {
 			cv.act(contained, c, "remove", part)

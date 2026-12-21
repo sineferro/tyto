@@ -16,9 +16,9 @@ import (
 
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/fixtures"
 	"github.com/sineferro/tyto/testing/machines"
@@ -331,14 +331,12 @@ func TestRelayedControllerID(t *testing.T) {
 			if code, msg := adminSend(t, r.n, "POST", "/admin/v1/controller/reset", body(id)); code != 204 {
 				t.Errorf("reset of %s = %d %s, want 204", id, code, msg)
 			}
-			if code, _ := adminSend(t, r.n, "POST", "/admin/v1/controller/reset", body("satellite")); code != 400 {
-				t.Errorf("reset of satellite = %d, want 400 as for any controller the node does not hold", code)
+			adminWant(t, r.n, 400, "POST", "/admin/v1/controller/reset", body("satellite"), "no-controller")
+			for _, c := range []string{"lockdown", "unlock"} { // only the BMC judges writes
+				adminWant(t, r.n, 400, "POST", "/admin/v1/controller/"+c, body(id), "call-not-taken")
 			}
-			for _, c := range []string{"lockdown", "unlock"} {
-				if code, _ := adminSend(t, r.n, "POST", "/admin/v1/controller/"+c, body(id)); code != 400 {
-					t.Errorf("%s of %s = %d, want 400: only the BMC judges writes", c, id, code)
-				}
-			}
+			adminWant(t, r.n, 400, "POST", "/admin/v1/controller/apply-fails", `{"controller":"`+id+`","message":"A.1.0.Failed"}`,
+				"call-not-taken")
 		})
 		t.Run(id+" is a key of the snapshot, which a node of the same family restores", func(t *testing.T) {
 			r := firstModelled(t, m)

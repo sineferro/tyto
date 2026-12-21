@@ -14,45 +14,46 @@ import (
 	"github.com/sineferro/tyto/operator"
 )
 
-// scheduleCases are the bodies schedule-add reads, and whether it takes them.
+// scheduleCases are the bodies schedule-add reads, whether it takes them, and whether it is the act one names that it does not.
 var scheduleCases = []struct {
 	name, body string
-	ok         bool
+	ok, act    bool
 }{
-	{"an act and its body", `{"after":"5m","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true},
-	{"the longest wait", `{"after":"720h","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true},
-	{"the shortest wait", `{"after":"1ns","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true},
-	{"a body with space in it", `{"after":"1m","act":"machine-ac-loss","body":{ "feed" : "feed-a" }}`, true},
-	{"an act that is a level", `{"after":"1m","act":"level","body":{"bundle":"b2"}}`, true},
-	{"an act that gives a body", `{"after":"1m","act":"clock-scale","body":{"scale":2}}`, true},
+	{"an act and its body", `{"after":"5m","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true, false},
+	{"the longest wait", `{"after":"720h","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true, false},
+	{"the shortest wait", `{"after":"1ns","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true, false},
+	{"a body with space in it", `{"after":"1m","act":"machine-ac-loss","body":{ "feed" : "feed-a" }}`, true, false},
+	{"an act that is a level", `{"after":"1m","act":"level","body":{"bundle":"b2"}}`, true, false},
+	{"an act that gives a body", `{"after":"1m","act":"clock-scale","body":{"scale":2}}`, true, false},
 	{"an act that expects an image", `{"after":"1m","act":"update-expect","body":{"sha256":"` + strings.Repeat("ab", 32) +
-		`","refuse":"x"}}`, true},
-	{"a write to a console", `{"after":"1m","act":"machine-console-write","body":{"computer":"host","text":"x"}}`, true},
-	{"a read of a console", `{"after":"1m","act":"machine-console","body":{"computer":"host"}}`, true},
-	{"a wait past the bound", `{"after":"720h0m0.000000001s","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false},
-	{"a wait of none", `{"after":"0s","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true},
-	{"a negative wait", `{"after":"-1m","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false},
-	{"a wait that is no duration", `{"after":"soon","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false},
-	{"an empty wait", `{"after":"","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false},
-	{"no wait given", `{"act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false},
-	{"no act given", `{"after":"1m","body":{"feed":"feed-a"}}`, false},
-	{"no body given", `{"after":"1m","act":"machine-ac-loss"}`, false},
-	{"an act that is none", `{"after":"1m","act":"no-such-act","body":{}}`, false},
-	{"the restore, which is no act", `{"after":"1m","act":"restore","body":{"format":1}}`, false},
-	{"a read, which is no act", `{"after":"1m","act":"status","body":{}}`, false},
-	{"an advance of the clock", `{"after":"1m","act":"clock-advance","body":{"by":"1m"}}`, false},
-	{"an entry added", `{"after":"1m","act":"schedule-add","body":{"after":"1m","act":"level","body":{"bundle":"b2"}}}`, false},
-	{"an entry cleared", `{"after":"1m","act":"schedule-clear","body":{"all":true}}`, false},
-	{"a body the act refuses", `{"after":"1m","act":"machine-ac-loss","body":{"feed":""}}`, false},
-	{"a body of another act", `{"after":"1m","act":"machine-ac-loss","body":{"computer":"host"}}`, false},
-	{"a body with a member the act lacks", `{"after":"1m","act":"machine-ac-loss","body":{"feed":"feed-a","x":1}}`, false},
-	{"a body that is an empty object", `{"after":"1m","act":"machine-ac-loss","body":{}}`, false},
-	{"a body that is null", `{"after":"1m","act":"machine-ac-loss","body":null}`, false},
-	{"a body that is a list", `{"after":"1m","act":"machine-ac-loss","body":[]}`, false},
-	{"a body that is text", `{"after":"1m","act":"machine-ac-loss","body":"feed-a"}`, false},
-	{"an act that is a number", `{"after":"1m","act":1,"body":{"feed":"feed-a"}}`, false},
-	{"a wait that is a number", `{"after":60,"act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false},
-	{"a body that repeats a member", `{"after":"1m","act":"machine-ac-loss","body":{"feed":"a","feed":"b"}}`, false},
+		`","refuse":"x"}}`, true, false},
+	{"a write to a console", `{"after":"1m","act":"machine-console-write","body":{"computer":"host","text":"x"}}`, true, false},
+	{"a read of a console", `{"after":"1m","act":"machine-console","body":{"computer":"host"}}`, true, false},
+	{"a wait past the bound", `{"after":"720h0m0.000000001s","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
+	{"a wait of none", `{"after":"0s","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true, false},
+	{"a negative wait", `{"after":"-1m","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
+	{"a wait that is no duration", `{"after":"soon","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
+	{"an empty wait", `{"after":"","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
+	{"no wait given", `{"act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
+	{"no act given", `{"after":"1m","body":{"feed":"feed-a"}}`, false, false},
+	{"no body given", `{"after":"1m","act":"machine-ac-loss"}`, false, false},
+	{"an act that is none", `{"after":"1m","act":"no-such-act","body":{}}`, false, true},
+	{"the restore, which is no act", `{"after":"1m","act":"restore","body":{"format":1}}`, false, true},
+	{"a read, which is no act", `{"after":"1m","act":"status","body":{}}`, false, true},
+	{"an advance of the clock", `{"after":"1m","act":"clock-advance","body":{"by":"1m"}}`, false, true},
+	{"an entry added", `{"after":"1m","act":"schedule-add","body":{"after":"1m","act":"level","body":{"bundle":"b2"}}}`,
+		false, true},
+	{"an entry cleared", `{"after":"1m","act":"schedule-clear","body":{"all":true}}`, false, true},
+	{"a body the act refuses", `{"after":"1m","act":"machine-ac-loss","body":{"feed":""}}`, false, false},
+	{"a body of another act", `{"after":"1m","act":"machine-ac-loss","body":{"computer":"host"}}`, false, false},
+	{"a body with a member the act lacks", `{"after":"1m","act":"machine-ac-loss","body":{"feed":"feed-a","x":1}}`, false, false},
+	{"a body that is an empty object", `{"after":"1m","act":"machine-ac-loss","body":{}}`, false, false},
+	{"a body that is null", `{"after":"1m","act":"machine-ac-loss","body":null}`, false, false},
+	{"a body that is a list", `{"after":"1m","act":"machine-ac-loss","body":[]}`, false, false},
+	{"a body that is text", `{"after":"1m","act":"machine-ac-loss","body":"feed-a"}`, false, false},
+	{"an act that is a number", `{"after":"1m","act":1,"body":{"feed":"feed-a"}}`, false, false},
+	{"a wait that is a number", `{"after":60,"act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
+	{"a body that repeats a member", `{"after":"1m","act":"machine-ac-loss","body":{"feed":"a","feed":"b"}}`, false, false},
 }
 
 // planned is a schedule that holds what it is handed, and answers with what a test sets.
@@ -117,7 +118,13 @@ func TestScheduleAdd(t *testing.T) {
 				case c.ok && (w.Code != 200 || len(p.added) != 1):
 					t.Errorf("%s: %d with %d entries added, want 200 and one", c.name, w.Code, len(p.added))
 				case !c.ok:
-					bareAnswer(t, c.name, w, 400)
+					want := "bad-body"
+					if c.act {
+						want = "no-act"
+					}
+					if got := reasonOf(t, c.name, w, 400); got != want {
+						t.Errorf("%s: the reason is %s, want %s", c.name, got, want)
+					}
 					if len(p.added) != 0 {
 						t.Errorf("%s: the node was handed %+v", c.name, p.added)
 					}
@@ -148,7 +155,7 @@ func TestScheduleAdd(t *testing.T) {
 			b := scheduling(&planned{})
 			b.Act = nil
 			h := handler(secret, b)
-			bareAnswer(t, "a machine act", send(h, "POST", "/admin/v1/schedule/add",
+			refusedAs(t, "a machine act", send(h, "POST", "/admin/v1/schedule/add",
 				`{"after":"1m","act":"machine-ac-loss","body":{"feed":"feed-a"}}`), 400)
 			const scale = `{"after":"1m","act":"clock-scale","body":{"scale":2}}`
 			if w := send(h, "POST", "/admin/v1/schedule/add", scale); w.Code != 200 {
@@ -159,7 +166,7 @@ func TestScheduleAdd(t *testing.T) {
 			for err, want := range map[error]int{operator.ErrConflict: 409, operator.ErrUnavailable: 500, errors.New("x"): 400} {
 				w := send(handler(secret, scheduling(&planned{refuse: err})), "POST", "/admin/v1/schedule/add",
 					`{"after":"1m","act":"machine-ac-loss","body":{"feed":"feed-a"}}`)
-				bareAnswer(t, err.Error(), w, want)
+				refusedAs(t, err.Error(), w, want)
 			}
 		})
 		t.Run("a node without a schedule has no such routes", func(t *testing.T) {
@@ -167,7 +174,7 @@ func TestScheduleAdd(t *testing.T) {
 			b.Schedule = nil
 			for _, r := range []struct{ method, path string }{{"GET", "schedule"}, {"POST", "schedule/add"},
 				{"POST", "schedule/clear"}} {
-				bareAnswer(t, r.path, send(handler(secret, b), r.method, "/admin/v1/"+r.path, `{}`), 404)
+				refusedAs(t, r.path, send(handler(secret, b), r.method, "/admin/v1/"+r.path, `{}`), 404)
 			}
 		})
 	})
@@ -191,16 +198,16 @@ func TestScheduleClear(t *testing.T) {
 		t.Run("a body that names neither, both, or neither truly is refused before the node", func(t *testing.T) {
 			for _, body := range []string{`{}`, `{"id":1,"all":true}`, `{"id":0}`, `{"id":-1}`, `{"all":false}`, `{"id":"1"}`} {
 				p := &planned{}
-				bareAnswer(t, body, send(handler(secret, scheduling(p)), "POST", "/admin/v1/schedule/clear", body), 400)
+				refusedAs(t, body, send(handler(secret, scheduling(p)), "POST", "/admin/v1/schedule/clear", body), 400)
 				if len(p.cancels) != 0 || p.all != 0 {
 					t.Errorf("%s reached the node", body)
 				}
 			}
 		})
 		t.Run("an entry that cannot be cleared is a 409, and an unknown one a 400", func(t *testing.T) {
-			bareAnswer(t, "finished", send(handler(secret, scheduling(&planned{refuse: operator.ErrConflict})), "POST",
+			refusedAs(t, "finished", send(handler(secret, scheduling(&planned{refuse: operator.ErrConflict})), "POST",
 				"/admin/v1/schedule/clear", `{"id":1}`), 409)
-			bareAnswer(t, "unknown", send(handler(secret, scheduling(&planned{refuse: errors.New("x")})), "POST",
+			refusedAs(t, "unknown", send(handler(secret, scheduling(&planned{refuse: errors.New("x")})), "POST",
 				"/admin/v1/schedule/clear", `{"id":1}`), 400)
 		})
 	})
@@ -255,25 +262,26 @@ func TestDo(t *testing.T) {
 	t.Run("Do", func(t *testing.T) {
 		t.Run("an act is sent to the handler as a client sends it, and its status is the answer", func(t *testing.T) {
 			h := &answering{code: 204}
-			got, err := operator.Do(h, "tok", "machine-ac-loss", []byte(`{"feed":"feed-a"}`))
+			got, _, err := operator.Do(h, "tok", "machine-ac-loss", []byte(`{"feed":"feed-a"}`))
 			if err != nil || got != 204 || h.method != "POST" || h.path != "/admin/v1/machine/ac-loss" ||
 				h.body != `{"feed":"feed-a"}` || h.auth != "Bearer tok" {
 				t.Errorf("Do = %d, %v; the handler saw %s %s %q %q", got, err, h.method, h.path, h.body, h.auth)
 			}
 			h = &answering{code: 409}
-			if got, err := operator.Do(h, "tok", "machine-ac-loss", []byte(`{}`)); err != nil || got != 409 {
+			if got, _, err := operator.Do(h, "tok", "machine-ac-loss", []byte(`{}`)); err != nil || got != 409 {
 				t.Errorf("a refusing handler: Do = %d, %v, want 409", got, err)
 			}
 		})
 		t.Run("an act the API lacks is an error and sends nothing", func(t *testing.T) {
 			h := &answering{code: 204}
-			if _, err := operator.Do(h, "tok", "restore", []byte(`{}`)); !errors.Is(err, operator.ErrUnknownAct) || h.path != "" {
+			_, _, err := operator.Do(h, "tok", "restore", []byte(`{}`))
+			if !errors.Is(err, operator.ErrUnknownAct) || h.path != "" {
 				t.Errorf("Do restore = %v, handler saw %q", err, h.path)
 			}
 		})
 		t.Run("a handler that writes a body and no head answers 200", func(t *testing.T) {
 			h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("x")) })
-			if got, err := operator.Do(h, "tok", "clock-scale", []byte(`{"scale":2}`)); err != nil || got != 200 {
+			if got, _, err := operator.Do(h, "tok", "clock-scale", []byte(`{"scale":2}`)); err != nil || got != 200 {
 				t.Errorf("Do = %d, %v, want 200", got, err)
 			}
 		})

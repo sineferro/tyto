@@ -1,0 +1,67 @@
+# A machine that runs, as an operator drives it: forced and graceful power, each kind of reset, a boot order that holds across
+# a power-on, and a cable pulled and put back. The power is the same over IPMI as over Redfish. Nothing in it is a thing that
+# only one kind of host can show, so the same text runs on a host of timers and on a virtual machine. A press of the power
+# button waits a moment, by an advance of the clock (on a virtual machine, its length in real time), for a system that has
+# just started to take it.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [ipmi, reset, boot-override, boot-order, network-links]
+roles: [system]
+with: {computer: host, port: "1", other: "2", order: [Boot0002, Boot0001]}
+checks:
+  off: {at: {/PowerState: "Off"}}
+  booted: {at: {/PowerState: "On", /BootProgress/LastState: OSRunning}}
+  restarting: {at: {/BootProgress/LastState: {not: OSRunning}}}
+  lit: {length: 4, at: {0: {mask: "01", equal: "01"}}}
+  dark: {length: 4, at: {0: {mask: "01", equal: "00"}}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: off}}
+  - {wait: {polls: 1, request: {method: GET, path: "{system}/EthernetInterfaces/{port}"},
+      expect: {at: {/LinkStatus: LinkUp}}}}
+steps:
+  - {request: {login: admin, method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: "On"},
+      expect: {outcome: ok}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: booted, polls: 60, every: 3s}
+  - {name: power is on, ipmi: {login: admin, level: operator, netFn: 0x00, command: 0x01, expect: lit}}
+  - {request: {login: admin, method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceOff},
+      expect: {outcome: ok}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: off, polls: 60, every: 2s}
+  - {name: power is off, ipmi: {login: admin, level: operator, netFn: 0x00, command: 0x01, expect: dark}}
+  - {request: {login: admin, method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: "On"},
+      expect: {outcome: ok}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: booted, polls: 60, every: 3s}
+  - operator: {act: clock-advance, body: {by: 4s}}
+  - {request: {login: admin, method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: GracefulShutdown},
+      expect: {outcome: ok}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: off, polls: 60, every: 3s}
+  - wait: {ipmi: {login: admin, level: operator, netFn: 0x00, command: 0x01}, expect: dark, polls: 10, every: 2s}
+  - {request: {login: admin, method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: "On"},
+      expect: {outcome: ok}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: booted, polls: 60, every: 3s}
+  - {request: {login: admin, method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceRestart},
+      expect: {outcome: ok}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: restarting, polls: 60, every: 1s}
+  - wait: {request: {method: GET, path: "{system}"}, expect: booted, polls: 60, every: 3s}
+  - {request: {login: admin, method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: PowerCycle},
+      expect: {outcome: ok}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: restarting, polls: 60, every: 1s}
+  - wait: {request: {method: GET, path: "{system}"}, expect: booted, polls: 60, every: 3s}
+  - operator: {act: clock-advance, body: {by: 4s}}
+  - {request: {login: admin, method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: GracefulRestart},
+      expect: {outcome: ok}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: restarting, polls: 60, every: 1s}
+  - wait: {request: {method: GET, path: "{system}"}, expect: booted, polls: 60, every: 3s}
+  - {name: power is on after the restarts, ipmi: {login: admin, level: operator, netFn: 0x00, command: 0x01, expect: lit}}
+  - {request: {login: admin, method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceOff},
+      expect: {outcome: ok}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: off, polls: 60, every: 2s}
+  - {request: {login: admin, method: PATCH, path: "{system}", body: {Boot: {BootOrder: "{order}"}}, expect: {outcome: ok}}}
+  - {request: {login: admin, method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: "On"},
+      expect: {outcome: ok}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: booted, polls: 60, every: 3s}
+  - {request: {login: admin, method: GET, path: "{system}", expect: {at: {/Boot/BootOrder: "{order}"}}}}
+  - operator: {act: machine-cable, body: {computer: "{computer}", port: "{port}", out: true}}
+  - {request: {login: admin, method: GET, path: "{system}/EthernetInterfaces/{port}", expect: {at: {/LinkStatus: LinkDown}}}}
+  - {request: {login: admin, method: GET, path: "{system}/EthernetInterfaces/{other}", expect: {at: {/LinkStatus: LinkUp}}}}
+  - operator: {act: machine-cable, body: {computer: "{computer}", port: "{port}", out: false}}
+  - {request: {login: admin, method: GET, path: "{system}/EthernetInterfaces/{port}", expect: {at: {/LinkStatus: LinkUp}}}}

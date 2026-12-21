@@ -3,6 +3,7 @@
 package machine
 
 import (
+	"encoding/json"
 	"maps"
 	"path"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/tyto/machine/backend"
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/platform"
 )
@@ -18,7 +20,10 @@ var invalid = Result{Outcome: Invalid}
 
 // apply runs one command: first every transition due by now, then the command, whole.
 func (m *Core) apply(c Command) Result {
-	now := m.clk.Now()
+	if w, ok := c.Act.(GuestWrote); ok {
+		return m.wrote(c, w)
+	}
+	now := m.now()
 	m.drain(now)
 	tx, r := m.run(c, now)
 	if tx == nil {
@@ -45,7 +50,7 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 	case Feed:
 		m.feed(tx, a)
 	case Power:
-		r = m.power(tx, now, a, c.From.Kind == Operator && a.Op == Button)
+		r = m.power(tx, now, a, c.From.Kind == Operator && (a.Op == Button || a.Op == ButtonHold))
 	case Reset:
 		if a.Class == ControllerReset {
 			r = m.realiseOwn(tx, a.Target)
@@ -73,6 +78,10 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 		m.reorder(tx, a)
 	case Media:
 		if !m.attach(tx, a) {
+			return nil, invalid
+		}
+	case Cable:
+		if !m.unplug(tx, a) {
 			return nil, invalid
 		}
 	case Stage:
@@ -108,10 +117,26 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 	case OS:
 		tx.put(Region(a.Computer, OSResponse), osText(a.Response, a.Delay))
 	case ConsoleWrite:
+		if m.backed[a.Computer] != nil {
+			return nil, refused(guestConsole)
+		}
 		if !m.running(a.Computer) {
 			return nil, refused("not-running")
 		}
 		tx.wrote = a
+	case GuestOff:
+		r = m.guestOff(tx, now, a)
+		tx.cause = Command{From: c.From, Act: Power{Computer: a.Computer, Op: Off}}
+	case GuestClock:
+		r = m.guestClock(tx, now, a)
+	case GuestReset:
+		r = m.guestReset(tx, now, a.Computer)
+		tx.cause = Command{From: c.From, Act: Reset{Target: a.Computer, Class: HostReset}}
+	case GuestOrder:
+		r = m.guestOrder(tx, a)
+	case GuestBoot:
+		r = m.guestBoot(tx, now, a)
+		tx.cause = Command{From: c.From, Act: Progress{Computer: a.Computer, State: tx.text(Region(a.Computer, BootProgress))}}
 	}
 	if r.Outcome != "" {
 		return nil, r
@@ -123,7 +148,9 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 // gate checks a command's shape and whether its source may make it; ok says it may.
 func (m *Core) gate(c Command) (r Result, ok bool) {
 	hw := m.hw
-	var computer, own, seats string
+	var computer, own, seats, guest string
+	var start, through uint64
+	var lingers bool
 	var flash []string
 	var pend bool
 	switch a := c.Act.(type) {
@@ -135,7 +162,8 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 		_, known := hw.Computers[a.Computer]
 		_, hosted := m.hosts[a.Computer]
 		graceful := a.Op == Shutdown || a.Op == Restart
-		if !known || !slices.Contains([]PowerOp{On, Off, Button, Shutdown, Restart, NMI}, a.Op) || graceful && !hosted {
+		ops := []PowerOp{On, Off, Button, ButtonHold, Shutdown, Restart, NMI}
+		if !known || !slices.Contains(ops, a.Op) || graceful && !hosted {
 			return invalid, false
 		}
 		computer = a.Computer
@@ -158,6 +186,11 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 			return invalid, false
 		}
 		computer = a.Computer
+	case Cable:
+		_, known := hw.Computers[a.Computer]
+		if !known || a.Port == "" || !savable(Unplugged(a.Computer, a.Port).String()) {
+			return invalid, false
+		}
 	case Stage:
 		_, known := hw.Computers[a.Computer]
 		if !known || len(a.Settings) == 0 {
@@ -270,8 +303,46 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 		if _, known := hw.Computers[a.Computer]; !known || a.Text == "" || !savable(a.Text) {
 			return invalid, false
 		}
+	case GuestOff:
+		if _, known := hw.Computers[a.Computer]; !known {
+			return invalid, false
+		}
+		guest, start, through = a.Computer, a.Start, a.Resets
+	case GuestReset:
+		if _, known := hw.Computers[a.Computer]; !known {
+			return invalid, false
+		}
+		guest, start, through = a.Computer, a.Start, a.Resets
+	case GuestClock:
+		b, known := m.backed[a.Computer]
+		if _, hosted := hw.Computers[a.Computer]; !hosted {
+			return invalid, false
+		}
+		guest, start = a.Computer, a.Start
+		if known { // a reset leaves the RTC as it is, and what was said of it
+			through = b.resets
+		}
+	case GuestBoot:
+		if _, known := hw.Computers[a.Computer]; !known {
+			return invalid, false
+		}
+		guest, start, through = a.Computer, a.Start, a.Resets
+	case GuestOrder:
+		_, known := hw.Computers[a.Computer]
+		if !known || !stagedText(BootEntries, a.Entries) {
+			return invalid, false
+		}
+		guest, start, lingers = a.Computer, a.Start, true
+	case GuestWrote:
+		if _, known := hw.Computers[a.Computer]; !known || a.Text == "" {
+			return invalid, false
+		}
+		guest, start, lingers = a.Computer, a.Start, true
 	default:
 		return invalid, false
+	}
+	if guest != "" {
+		return m.heard(c.From, guest, start, through, lingers)
 	}
 	switch c.From.Kind {
 	case Operator:
@@ -311,6 +382,32 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 	return invalid, false
 }
 
+// heard is whether the machine takes the word of a computer's guest from from: only that computer's own source says it, and
+// only of the start that runs and as of the last reset that the machine ordered of it, for a computer whose host a backend
+// runs. A word that lingers is the console's text, which is told in the order it was written and so is in its place whatever
+// start it is of: it is taken of any start the computer has had.
+func (m *Core) heard(from Source, computer string, start, resets uint64, lingers bool) (Result, bool) {
+	a, backed := m.backed[computer]
+	switch {
+	case !backed || from != Source{Kind: Computer, ID: computer}:
+		return Result{Outcome: Unreachable}, false
+	case start == 0 || start > a.last, !lingers && (start != a.last || resets != a.resets || !a.running):
+		return refused(staleStart), false
+	}
+	return Result{}, true
+}
+
+// wrote is the guest's text reaching its computer's console, which is no step of the machine: no view, event or hook sees it.
+func (m *Core) wrote(c Command, w GuestWrote) Result {
+	if r, ok := m.gate(c); !ok {
+		return r
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.outputs[w.Computer].write(w.Text)
+	return Result{Outcome: Applied}
+}
+
 // feed switches the node's AC. Without AC nothing has power, whatever a part's chart says, and no transition
 // survives; AC coming back is an AC cycle to every part.
 func (m *Core) feed(tx *txn, a Feed) {
@@ -324,10 +421,14 @@ func (m *Core) feed(tx *txn, a Feed) {
 		m.fanOut(tx, "", "ac-loss")
 		for _, k := range m.pl.regions[:len(m.pl.regions)-1] {
 			if _, ok := m.pl.boots[k]; ok {
-				progress(tx, k.Owner(), BootNone, tx.at)
+				m.progress(tx, k.Owner(), BootNone, tx.at)
 			} else {
 				tx.put(k, PowerOff)
 			}
+		}
+		// The loop above takes the power of a computer whose chart does not take the loss too.
+		for id := range m.hw.Computers {
+			m.runners[id].kill(tx, id)
 		}
 	case a.On && node == ACOff:
 		tx.put(UnitPower, Standby)
@@ -359,26 +460,32 @@ func (m *Core) power(tx *txn, now time.Time, a Power, physical bool) Result {
 	key := Region(a.Computer, PowerRegion)
 	switch {
 	case a.Op == NMI:
+		m.runners[a.Computer].nmi(tx, a.Computer)
 		return Result{}
 	case tx.busy(a.Computer):
 		return refuse(physical, "transition")
 	case a.Op == Shutdown || a.Op == Restart:
-		m.ask(tx, now, a)
+		m.runners[a.Computer].press(tx, now, a)
 		return Result{}
 	}
 	op := a.Op
-	if op == Button {
-		op = On
-		if tx.text(key) == PowerOn {
+	if op == Button || op == ButtonHold {
+		switch _, hosted := m.hosts[a.Computer]; {
+		case tx.text(key) != PowerOn:
+			op = On
+		case op == Button && hosted:
+			m.runners[a.Computer].press(tx, now, Power{Computer: a.Computer, Op: Shutdown})
+			return Result{}
+		default:
 			op = Off
 		}
 	}
 	if op == On && tx.text(key) == PowerOn || op == Off && tx.text(key) == PowerOff {
 		return Result{}
 	}
-	ev, d := "power-off", m.delays[a.Computer].Off
+	ev := "power-off"
 	if op == On {
-		ev, d = "power-on", m.delays[a.Computer].On
+		ev = "power-on"
 		if tx.text(UnitPower) == Standby {
 			tx.put(UnitPower, Main)
 		}
@@ -392,17 +499,23 @@ func (m *Core) power(tx *txn, now time.Time, a Power, physical bool) Result {
 	if c := m.constrained(tx, ev); c != "" {
 		return refuse(physical, c)
 	}
-	if d <= 0 {
-		m.end(tx, now, a.Computer, ev)
-		return Result{}
-	}
-	tx.put(key, PoweringOff)
-	tx.quiet(a.Computer)
-	if op == On {
-		tx.put(key, PoweringOn)
-	}
-	tx.sched = append(tx.sched, pending{Due: now.Add(d), Target: a.Computer, Event: ev})
+	m.turn(tx, now, a.Computer, ev)
 	return Result{}
+}
+
+// turn begins the power request ev of a computer, and ends it too where the platform gives it no time.
+func (m *Core) turn(tx *txn, now time.Time, computer, ev string) {
+	d, through := m.delays[computer].Off, PoweringOff
+	if ev == "power-on" {
+		d, through = m.delays[computer].On, PoweringOn
+	}
+	if d <= 0 {
+		m.end(tx, now, computer, ev)
+		return
+	}
+	tx.put(Region(computer, PowerRegion), through)
+	tx.quiet(computer)
+	tx.sched = append(tx.sched, pending{Due: now.Add(d), Target: computer, Event: ev})
 }
 
 // reset resets a computer. While the computer is down for a cycle its parts follow its power. An operator's AC
@@ -434,10 +547,25 @@ func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 	case constraint != "":
 		return refused(constraint)
 	}
+	m.resetting(tx, a)
+	switch d := m.delays[a.Target].Resets[a.Class]; {
+	case !on:
+		m.follow(tx)
+	case d > 0:
+		tx.sched = append(tx.sched, pending{Due: now.Add(d), Target: a.Target, Event: ev})
+	default:
+		m.end(tx, now, a.Target, ev)
+	}
+	return Result{}
+}
+
+// resetting is what a reset does to a computer and its parts as it begins, whoever began it.
+func (m *Core) resetting(tx *txn, a Reset) {
+	ev := string(a.Class)
 	if a.Class == ACCycle {
 		m.undergo(tx, "", append(slices.Clone(lost), "ac-restore", string(ACCycle))...)
 	}
-	if a.Class != HostReset && tx.text(key) != PowerOff {
+	if a.Class != HostReset && tx.text(Region(a.Target, PowerRegion)) != PowerOff {
 		m.effect(tx, a.Target, "power-off")
 		m.fanOut(tx, a.Target, "power-off")
 	}
@@ -448,14 +576,49 @@ func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 		m.interrupt(tx, reached)
 	}
 	m.realise(tx, reached, ev)
-	switch d := m.delays[a.Target].Resets[a.Class]; {
-	case !on:
-		m.follow(tx)
-	case d > 0:
-		tx.sched = append(tx.sched, pending{Due: now.Add(d), Target: a.Target, Event: ev})
-	default:
-		m.end(tx, now, a.Target, ev)
+}
+
+// guestOff is a guest turning itself off: it is off already, so no guard or constraint keeps the computer on. One in a
+// transition is left to what ends it, which resets the host or takes its power.
+func (m *Core) guestOff(tx *txn, now time.Time, a GuestOff) Result {
+	if tx.busy(a.Computer) {
+		return refused("transition")
 	}
+	note := noteLeave
+	if a.Lost {
+		note = noteForget
+	}
+	tx.give(a.Computer, note)
+	m.turn(tx, now, a.Computer, "power-off")
+	return Result{}
+}
+
+// guestReset is a guest resetting itself: the reset has happened, so none of its guards or time apply, and the POST begins
+// at once.
+func (m *Core) guestReset(tx *txn, now time.Time, computer string) Result {
+	if tx.busy(computer) {
+		return refused("transition")
+	}
+	tx.give(computer, noteReboot)
+	if _, armed := tx.get(Faulted(computer, FaultPostHang)); armed { // a pause given to the last boot may stop the new one
+		tx.give(computer, backend.Resume)
+	}
+	m.resetting(tx, Reset{Target: computer, Class: HostReset})
+	m.post(tx, now, computer)
+	return Result{}
+}
+
+// guestOrder is a guest's firmware telling the order it has, which is the machine's order unless one was written since the
+// one the guest was given.
+func (m *Core) guestOrder(tx *txn, a GuestOrder) Result {
+	c := a.Computer
+	if a.Written != m.backed[c].written || m.ordered[c] {
+		return refused("order-written")
+	}
+	var es []string
+	_ = json.Unmarshal([]byte(a.Entries), &es)
+	tx.put(Region(c, BootEntries), entries(es))
+	tx.cause = Command{From: Source{Kind: Computer, ID: c}, Act: BootOrder{Computer: c, Entries: es}}
 	return Result{}
 }
 
@@ -474,16 +637,18 @@ func (m *Core) end(tx *txn, at time.Time, computer, ev string) {
 	key := Region(computer, PowerRegion)
 	switch ev {
 	case "power-off":
+		tx.ending = computer
 		m.effect(tx, computer, ev)
+		tx.ending = ""
 		m.fanOut(tx, computer, ev)
 	case string(HostReset):
-		m.post(tx, at, computer)
+		m.runners[computer].reset(tx, at, computer)
 		return
 	default:
 		m.undergo(tx, computer, "power-on")
 		tx.put(key, PowerOn)
 		m.fanOut(tx, computer, "power-on")
-		m.post(tx, at, computer)
+		m.runners[computer].start(tx, at, computer)
 	}
 	m.follow(tx)
 }
@@ -544,6 +709,9 @@ func (m *Core) effect(tx *txn, part, ev string) {
 	case "ac-loss", "power-off", "standby", "dc-cycle", "ac-cycle":
 		// A part that loses its power ends its apply. No chart takes a controller's this way: it is on standby power.
 		m.interrupt(tx, []string{part})
+		if r, computer := m.runners[part]; computer {
+			r.kill(tx, part)
+		}
 	}
 	switch ev {
 	case "ac-loss", "power-off", "standby":
@@ -553,7 +721,7 @@ func (m *Core) effect(tx *txn, part, ev string) {
 		fallthrough
 	case "host-reset", "dc-cycle", "ac-cycle":
 		if hasBoot {
-			progress(tx, part, BootNone, tx.at)
+			m.progress(tx, part, BootNone, tx.at)
 		}
 		tx.quiet(part)
 		if _, computer := m.hw.Computers[part]; computer {
@@ -564,7 +732,9 @@ func (m *Core) effect(tx *txn, part, ev string) {
 	case "power-on":
 		if hasPower {
 			tx.put(pk, PowerOn)
-			m.post(tx, tx.at, part)
+			if r, computer := m.runners[part]; computer {
+				r.start(tx, tx.at, part)
+			}
 		}
 	}
 }

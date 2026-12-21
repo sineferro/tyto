@@ -37,8 +37,8 @@ type Durable struct {
 	Moved []machine.Key
 	// Logs are the logs the controller grows.
 	Logs []LogKept
-	// ClockAhead is how far the clock of a controller that serves IPMI's event log is ahead of the node's, and Dated are the
-	// dates that the machine holds as the controller's clock had them, none while it has been the node's.
+	// ClockAhead is how far the controller's clock is ahead of the machine's, under NTP what brings that back to the node's,
+	// and Dated are the dates that the machine holds as the controller's clock had them, none while neither has been set.
 	ClockAhead time.Duration
 	Dated      []Dating
 	// Served is the PEM certificate and key the controller's service presents in place of the node's own; nil for
@@ -270,7 +270,8 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	}
 	return Prepared{reports: slices.Clone(d.Reports), store: store, accounts: accounts, next: next, users: users,
 		nextUser: nextUser, lockdown: d.Lockdown, moved: slices.Clone(d.Moved), logs: slices.Clone(d.Logs),
-		clock: reading{d.ClockAhead, slices.Clone(d.Dated)}, served: served, channel: d.Channel, sol: d.SOL, suites: d.Suites,
+		clock:  reading{ahead: d.ClockAhead, dated: slices.Clone(d.Dated)},
+		served: served, channel: d.Channel, sol: d.SOL, suites: d.Suites,
 		boot: d.Boot, left: left, sensors: d.Sensors}, nil
 }
 
@@ -279,7 +280,7 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 func (s *Sim) Commit(p Prepared) {
 	defer s.operate()()
 	if s.ntpOn(p.store, s.m.View()) {
-		p.clock.ahead = 0
+		p.clock.ahead, p.clock.ref = 0, true
 	}
 	s.clock.now.Store(&p.clock)
 	if s.rep != nil {
@@ -398,9 +399,7 @@ func (s *Sim) land(ks []Kept, sv *Served) {
 	}
 	s.put(ks)
 	s.wmu.Unlock()
-	if s.ntpOn(s.storeNow(), s.m.View()) {
-		s.synchronise()
-	}
+	s.ntpClock(s.storeNow(), s.m.View())
 }
 
 // put is keep with wmu held.

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/view/fault"
 )
 
 const clearAt = faultsAt + "/clear"
@@ -69,14 +70,15 @@ func TestFaultsLive(t *testing.T) {
 				t.Errorf("adding %s = %d, want 400", body, code)
 			}
 		}
-		for _, body := range []string{`{"id":` + strconv.Itoa(kept.ID+1) + `}`, `{}`} {
-			if code, _ := adminSend(t, n, "POST", clearAt, body); code != 400 {
-				t.Errorf("clearing %s = %d, want 400", body, code)
-			}
-		}
+		adminWant(t, n, 400, "POST", clearAt, `{"id":`+strconv.Itoa(kept.ID+1)+`}`, "no-entry")
+		adminWant(t, n, 400, "POST", clearAt, `{}`, "bad-body")
 		if l := faultList(t, n); len(l) != 1 || l[0].ID != kept.ID {
 			t.Errorf("listed %+v, want only the fault first added", l)
 		}
+		for len(faultList(t, n)) < fault.MaxFaults {
+			armed(t, n, `{"kind":"reset","path":"/x"}`)
+		}
+		adminWant(t, n, 400, "POST", addAt, `{"kind":"reset","path":"/x"}`, "faults-full")
 		if code, _ := adminGet(t, n, faultsAt, "wrong-token"); code != 401 {
 			t.Errorf("listing with a wrong token = %d, want 401", code)
 		}

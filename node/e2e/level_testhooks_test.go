@@ -15,9 +15,9 @@ import (
 	"github.com/sineferro/tyto/node/nodetest"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -467,7 +467,7 @@ func TestLevelMachine(t *testing.T) {
 	t.Run("a level refused by the steps keeps the machine", func(t *testing.T) {
 		r := modelServed(t, stepsRigAt(t, "b1"))
 		was := r.n.Machine()
-		adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b3"}`)
+		adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b3"}`, "bundle-not-followed")
 		if r.n.Machine() != was {
 			t.Error("the refused act replaced the node's machine")
 		}

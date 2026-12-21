@@ -1,0 +1,33 @@
+# A machine that is off is given a one-time network boot and powered on; the boot spends the request, a graceful shutdown
+# over Redfish turns the machine off as an installer would at its end, and the next power-on boots the machine as installed.
+# Redfish only: the same text runs on a host of timers and on a virtual machine. A press of the power button waits a moment,
+# by an advance of the clock (on a virtual machine, its length in real time), for a system that has just started to take it.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [reset, boot-override]
+roles: [system]
+checks:
+  off: {at: {/PowerState: "Off"}}
+  booted: {at: {/PowerState: "On", /BootProgress/LastState: OSRunning}}
+  spent: {at: {/PowerState: "On", /BootProgress/LastState: OSRunning, /Boot/BootSourceOverrideEnabled: Disabled,
+         /Boot/BootSourceOverrideTarget: None}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: off}}
+steps:
+  - {request: {login: admin, method: PATCH, path: "{system}",
+      body: {Boot: {BootSourceOverrideEnabled: Once, BootSourceOverrideMode: UEFI, BootSourceOverrideTarget: Pxe}},
+      expect: {outcome: ok}}}
+  - {request: {login: admin, method: GET, path: "{system}",
+      expect: {at: {/PowerState: "Off", /Boot/BootSourceOverrideEnabled: Once, /Boot/BootSourceOverrideTarget: Pxe}}}}
+  - {request: {login: admin, method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: "On"},
+      expect: {outcome: ok}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: spent, polls: 60, every: 3s}
+  - operator: {act: clock-advance, body: {by: 4s}}
+  - {request: {login: admin, method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: GracefulShutdown},
+      expect: {outcome: ok}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: off, polls: 60, every: 3s}
+  - {request: {login: admin, method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: "On"},
+      expect: {outcome: ok}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: booted, polls: 60, every: 3s}
+  - {request: {login: admin, method: GET, path: "{system}",
+      expect: {at: {/Boot/BootSourceOverrideEnabled: Disabled, /Boot/BootSourceOverrideTarget: None}}}}

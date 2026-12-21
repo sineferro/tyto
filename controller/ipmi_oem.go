@@ -3,12 +3,16 @@
 package controller
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/machine"
@@ -121,7 +125,7 @@ func (s *Sim) oemHeld(at Place, form profile.OEMForm) (json.RawMessage, error) {
 	if !ok {
 		return nil, ErrOEMPlace
 	}
-	if _, ok = form.Bytes(text, s.revision); !ok {
+	if _, ok = OEMBytes(form, text, s.revision); !ok {
 		return nil, ErrOEMValue
 	}
 	return values[0], nil
@@ -191,8 +195,8 @@ func (s *Sim) oemAnswers(commands []OEMCommand) [][]byte {
 				continue
 			}
 			field := make([]byte, f.Form.Size())
-			if text, ok := f.in(values, snap); ok {
-				if b, ok := f.Form.Bytes(text, s.revision); ok {
+			if text, ok := s.oemText(f, values, snap); ok {
+				if b, ok := OEMBytes(f.Form, text, s.revision); ok {
 					field = b
 				}
 			}
@@ -202,8 +206,8 @@ func (s *Sim) oemAnswers(commands []OEMCommand) [][]byte {
 	return out
 }
 
-// in is what the field's source has, of the values at places and of the machine.
-func (f OEMField) in(values map[Place]json.RawMessage, snap machine.Instant) (string, bool) {
+// oemText is what the source of f has, of the values at places and of the machine.
+func (s *Sim) oemText(f OEMField, values map[Place]json.RawMessage, snap machine.Instant) (string, bool) {
 	switch {
 	case f.Part != "":
 		if goneIn(f.Part, snap) {
@@ -214,7 +218,7 @@ func (f OEMField) in(values map[Place]json.RawMessage, snap machine.Instant) (st
 		return scalar(values[f.Place])
 	}
 	v, ok := snap.Value(f.Key)
-	return f.Text(v.Text), ok && v.Validity == machine.Valid
+	return f.Text(s.ownText(f.Key, v.Text, snap)), ok && v.Validity == machine.Valid
 }
 
 // RunOEM does what a command does: an act as Control does one, refused with ipmi.ErrGuard while the host is in the other state,
@@ -237,11 +241,66 @@ func (i IPMITable) RunOEM(row int, value []byte) error {
 		if _, refused := s.lockedOut(false, s.clk.Now()); refused {
 			return ipmi.ErrBusy
 		}
-		text, ok := c.Form.Value(value)
+		text, ok := oemValue(c.Form, value)
 		if !ok {
 			return ipmi.ErrField
 		}
 		held, _ := s.capturedAt([]Place{c.Set})
 		return s.setAt([]Place{c.Set}, []json.RawMessage{literalAs(held[0], text)}, s.m.View())
 	})
+}
+
+// OEMBytes say a value in the form f, if it can: a text is cut to its field after a whole character and has no zero in it,
+// which would end it, a number is rounded, and revision reads a version.
+func OEMBytes(f profile.OEMForm, value string, revision profile.Revision) ([]byte, bool) {
+	switch {
+	case f.Text != nil:
+		n := min(*f.Text, len(value))
+		for n > 0 && n < len(value) && !utf8.RuneStart(value[n]) {
+			n--
+		}
+		return append([]byte(value[:n]), make([]byte, *f.Text-n)...), !strings.Contains(value, "\x00")
+	case f.Version != nil:
+		r, ok := revision(value)
+		return []byte{r.Major, r.Minor}, ok
+	case f.Integer == nil:
+		if b, ok := f.Words[value]; ok {
+			return []byte{b}, true
+		}
+		return nil, false
+	}
+	n, err := strconv.ParseFloat(value, 64)
+	if n = math.Round(n); err != nil || !(n >= 0 && n < math.Exp2(float64(8**f.Integer))) {
+		return nil, false
+	}
+	out := binary.LittleEndian.AppendUint32(nil, uint32(n))[:*f.Integer]
+	if f.BigEndian {
+		slices.Reverse(out)
+	}
+	return out, true
+}
+
+// oemValue is what bytes of the size of f say, if it is anything. A Version's say nothing.
+func oemValue(f profile.OEMForm, b []byte) (string, bool) {
+	switch {
+	case f.Text != nil:
+		text := strings.TrimRight(string(b), "\x00")
+		return text, utf8.ValidString(text) && !strings.Contains(text, "\x00")
+	case f.Integer != nil:
+		var n uint32
+		for i := range b {
+			at := i
+			if !f.BigEndian {
+				at = len(b) - 1 - i
+			}
+			n = n<<8 | uint32(b[at])
+		}
+		return strconv.FormatUint(uint64(n), 10), true
+	}
+	for word, byWord := range f.Words {
+		if byWord == b[0] {
+			return word, true
+		}
+	}
+	return "", false
 }

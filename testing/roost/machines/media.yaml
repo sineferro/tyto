@@ -47,7 +47,27 @@ resources:
     body:
       Name: System
       PowerState: "On"
+      EthernetInterfaces: {"@odata.id": /redfish/v1/Systems/1/EthernetInterfaces}
       Actions: {"#ComputerSystem.Reset": {target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset}}
+  - path: /redfish/v1/Systems/1/EthernetInterfaces
+    style: bmc
+    allow: GET
+    collection:
+      type: EthernetInterfaceCollection
+      name: Interfaces
+      members: [/redfish/v1/Systems/1/EthernetInterfaces/Eth0, /redfish/v1/Systems/1/EthernetInterfaces/Eth1]
+  - path: /redfish/v1/Systems/1/EthernetInterfaces/Eth0
+    style: bmc
+    allow: GET
+    build: EthernetInterface
+    version: v1_12_4
+    body: {Name: Interface 0, LinkStatus: LinkUp}
+  - path: /redfish/v1/Systems/1/EthernetInterfaces/Eth1
+    style: bmc
+    allow: GET
+    build: EthernetInterface
+    version: v1_12_4
+    body: {Name: Interface 1}
   - path: /redfish/v1/Managers
     style: bmc
     allow: GET

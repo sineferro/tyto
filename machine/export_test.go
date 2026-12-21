@@ -66,6 +66,20 @@ func SetMedia(n int) func() {
 	return func() { maxMedia = m }
 }
 
+// SetCables sets how many cables a computer holds out until the function it returns restores it.
+func SetCables(n int) func() {
+	c := maxCables
+	maxCables = n
+	return func() { maxCables = c }
+}
+
+// SetOrders sets how many orders wait for a backend until the function it returns restores it.
+func SetOrders(n int) func() {
+	o := maxOrders
+	maxOrders = n
+	return func() { maxOrders = o }
+}
+
 // SetConsole sets how many bytes a console keeps each way until the function it returns restores them.
 func SetConsole(output, typed int) func() {
 	o, t := maxOutput, maxTyped

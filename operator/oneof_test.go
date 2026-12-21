@@ -31,7 +31,7 @@ func rowsOf(t *testing.T, path string, ok, refused []string) {
 			}
 			continue
 		}
-		bareAnswer(t, "POST "+path+" "+body, w, 400)
+		refusedAs(t, "POST "+path+" "+body, w, 400)
 		if called != 0 {
 			t.Errorf("POST %s %s reached the node", path, body)
 		}
@@ -272,7 +272,7 @@ func TestAnswers(t *testing.T) {
 				r.path == "/admin/v1/schedule" || r.path == "/admin/v1/attestation/root" {
 				continue // an act answers by its outcome, and a read has no refusal
 			}
-			bareAnswer(t, c.name+" on "+r.path, send(h, r.method, r.path, r.body), c.want)
+			refusedAs(t, c.name+" on "+r.path, send(h, r.method, r.path, r.body), c.want)
 		}
 	}
 }
@@ -285,8 +285,10 @@ func TestMachineOutcomes(t *testing.T) {
 	}{{machine.Applied, 204}, {machine.Invalid, 400}, {machine.Refused, 409}, {machine.Unreachable, 409}} {
 		a := &acting{outcome: c.outcome}
 		w := send(handler(secret, a.backend()), "POST", "/admin/v1/machine/button", `{"computer":"host"}`)
-		if w.Code != c.want || w.Header().Get("Content-Type") != "" {
-			t.Errorf("an act the machine answers %v = %d, want %d and no body", c.outcome, w.Code, c.want)
+		if c.want != 204 {
+			reasonOf(t, "an act the machine answers "+string(c.outcome), w, c.want)
+		} else if w.Code != c.want || w.Body.Len() != 0 {
+			t.Errorf("an act the machine answers %v = %d %q, want %d and no body", c.outcome, w.Code, w.Body, c.want)
 		}
 	}
 }

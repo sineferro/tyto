@@ -34,6 +34,9 @@ var maxSettings, maxSettingBytes = 1 << 12, 1 << 20
 // The most virtual media slots a computer has an image attached to.
 var maxMedia = 16
 
+// The most network cables a computer has pulled out.
+var maxCables = 64
+
 // The most the event stream keeps, whatever the history Config asks for: events, and bytes of keys and texts.
 var maxHistEvents, maxHistBytes = 1 << 18, 16 << 20
 

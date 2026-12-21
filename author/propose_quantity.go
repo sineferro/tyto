@@ -11,8 +11,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
+	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // resources are the capture's answers as the generator reads them.

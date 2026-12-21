@@ -15,7 +15,7 @@ page explains what the pieces are.
   roost, and fails unless every listed case ran, once, and passed. A failed case is listed with the errors its tests
   reported, and a run that failed anything else lists every test and package it failed (`gatecheck -failed`): a test
   with its errors, a package with its build's output, its first panic, or the last of its own output. CI's unit
-  workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `proxy.txt` and `ipmi.txt` with one
+  workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `proxy.txt`, `ipmi.txt` and `host.txt` with one
   `make gate FROM=<file>`, which takes the Go cases from the tagged pass `make test COUNT=1 JSONDIR=<dir>` already made
   (`<dir>/test-hooks.json`) instead of running the tests again, and still runs the scenarios; it needs `python3` and
   the network for the scenarios that run a client tool. `make gate ROOST=<dir> GATES=<file>` runs only the case lines,
@@ -32,6 +32,20 @@ page explains what the pieces are.
 - **The real ipmitool** is optional here. `TestIpmitool` in `testing/clients` runs the one on the path against nodes of the
   test roost, and is skipped where there is none. `TYTO_TEST_IPMITOOL=<path>` names another, and fails the test if that does not
   run, as CI's unit job does with Ubuntu's package.
+- **The test guest**, `testing/guest`, is a small Linux system that boots from a disk image under UEFI and answers one-line
+  commands on its serial console, built from the system's kernel and EFI stub (its package comment names the variables
+  that choose others, and what the build calls). `TestBoot` boots it in the QEMU that `TYTO_TEST_QEMU=<path>` names; it
+  is skipped, as pending, where that is unset, and fails for any other cause where it is set.
+- **The host journeys** boot that guest in a real QEMU, through a node. `make journeys` needs `TYTO_TEST_QEMU` to name the
+  program, fetches the pinned kernel that the guest is built from with `scripts/guest-kernel.sh` into a cache
+  (`KERNELDIR`), runs the host tests of `node/e2e`, then `make scenarios HOST=vm`. The unit tests of the VM package replay
+  recordings of what crossed the program's monitor and console, committed under its `testdata/`, so they run without QEMU.
+  A journey compares its run with the committed recording of its name and fails if they differ; `TYTO_TEST_RECORD=<dir>`
+  writes the run's recordings there, to copy over the committed ones where the change is meant. The cases that run without
+  QEMU are in `testing/gates/host.txt`, judged with the other gates files; the cases only the journeys carry are in
+  `testing/gates/host-vm.txt`, which `make journeys` judges. The `emulation` workflow runs the journeys on every push to
+  `main` and every pull request, on a release of the project's QEMU build that it pins by URL and sha256.
+  [host-vm.md](guides/host-vm.md) is the guide to the host itself.
 - **Fixtures built from a seed**, `testing/fixtures`, turn a vendored DMTF mockup into a raw dump, a capture directory
   or a trace, with every value invented and the identity values planted where a sanitizer must find them. The seed
   fixes the output, so a failure reproduces. Nothing it builds is committed; `testing/testdata/` holds only the public

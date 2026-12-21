@@ -19,6 +19,7 @@ import (
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/scenario"
+	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
 
@@ -88,20 +89,55 @@ func TestEngineOperate(t *testing.T) {
 	e := servedOn(t, worldAt(t, copied(t)), "levels", "b1")
 	ctx := t.Context()
 	t.Run("an act is made through the operator API, and the status it answers is given", func(t *testing.T) {
-		if code, err := e.Operate(ctx, scenario.ClockAdvance, []byte(`{"by":"90s"}`)); err != nil || code != 200 {
+		if code, _, err := e.Operate(ctx, scenario.ClockAdvance, []byte(`{"by":"90s"}`)); err != nil || code != 200 {
 			t.Fatalf("Operate = %d, %v", code, err)
 		}
 		if got := now(t, e); !got.Equal(epoch.Add(90 * time.Second)) {
 			t.Errorf("the clock reads %v", got)
 		}
 	})
-	t.Run("an act the node refuses is its status, not an error", func(t *testing.T) {
-		if code, err := e.Operate(ctx, "machine-button", []byte(`{"computer":"nosuch"}`)); err != nil || code != 400 {
-			t.Errorf("Operate = %d, %v; want 400", code, err)
+	t.Run("a wait's advance of a driven clock is the operator's", func(t *testing.T) {
+		before := now(t, e)
+		if code, _, err := e.Operate(ctx, scenario.WaitAdvance, []byte(`{"by":"5s"}`)); err != nil || code != 200 {
+			t.Fatalf("Operate = %d, %v", code, err)
+		}
+		if got := now(t, e); !got.Equal(before.Add(5 * time.Second)) {
+			t.Errorf("the clock reads %v, want %v", got, before.Add(5*time.Second))
+		}
+	})
+	t.Run("an act the node refuses is its status and its reason, not an error", func(t *testing.T) {
+		code, reason, err := e.Operate(ctx, "machine-button", []byte(`{"computer":"nosuch"}`))
+		if err != nil || code != 400 || reason != "invalid" {
+			t.Errorf("Operate = %d %q, %v; want 400 and its reason", code, reason, err)
+		}
+	})
+	t.Run("a step that fails on its status says the reason, and nothing of a body that gives none", func(t *testing.T) {
+		s, err := worldAt(t, machines.Crafted(t, machines.Write("scenarios/t.yaml", "apiVersion: tyto/v1\nkind: Scenario\n"+
+			"steps:\n  - operator: {act: machine-button, body: {computer: nosuch}}\n"))).r.Scenario("t")
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := func(tg scenario.Target) string {
+			rep, err := scenario.Run(ctx, s, tg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return rep.Failure.Why
+		}
+		if got := said(e.target()); got != "outcome 400 invalid" {
+			t.Errorf("the step failed as %q, want outcome 400 invalid", got)
+		}
+		kept := e.admin
+		defer func() { e.admin = kept }()
+		e.admin = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(`{"reason":"Marked Text"}`))}, nil
+		})}
+		if got := said(e.target()); got != "outcome 400" {
+			t.Errorf("the step failed as %q, want outcome 400 alone", got)
 		}
 	})
 	t.Run("an act the API lacks is no call", func(t *testing.T) {
-		if code, err := e.Operate(ctx, "nosuch", nil); !errors.Is(err, errNoAct) || code != 0 {
+		if code, _, err := e.Operate(ctx, "nosuch", nil); !errors.Is(err, errNoAct) || code != 0 {
 			t.Errorf("Operate = %d, %v", code, err)
 		}
 	})
@@ -214,7 +250,7 @@ func TestEngineCaptured(t *testing.T) {
 		if status, head, ok := d.CapturedHead(systemPath); ok || status != 0 || head != nil {
 			t.Errorf("CapturedHead = %d, %v, %v; want none", status, head, ok)
 		}
-		if _, err := d.Operate(t.Context(), "x", nil); err == nil {
+		if _, _, err := d.Operate(t.Context(), "x", nil); err == nil {
 			t.Error("a data node made an act")
 		}
 	})
@@ -257,7 +293,7 @@ func TestEngineLevel(t *testing.T) {
 	w := worldAt(t, dir)
 	t.Run("the node is moved to the other bundle, at the same clock and the same address", func(t *testing.T) {
 		e := servedOn(t, w, "levels", "b1")
-		if _, err := e.Operate(t.Context(), scenario.ClockAdvance, []byte(`{"by":"90s"}`)); err != nil {
+		if _, _, err := e.Operate(t.Context(), scenario.ClockAdvance, []byte(`{"by":"90s"}`)); err != nil {
 			t.Fatal(err)
 		}
 		was, addr := e.cur, e.cur.n.RedfishAddr().String()
@@ -299,7 +335,8 @@ func TestEngineLevel(t *testing.T) {
 		before := worldAt(t, local)
 		var after *world
 		e := servedLate(t, before, "levels", "b1", func() *world { return after })
-		if code, err := e.Operate(t.Context(), "machine-button", []byte(`{"computer":"host"}`)); err != nil || code != 204 {
+		code, _, err := e.Operate(t.Context(), "machine-button-hold", []byte(`{"computer":"host"}`))
+		if err != nil || code != 204 {
 			t.Fatal(code, err)
 		}
 		hw := filepath.Join(local, "platforms", "levels", "hardware.yaml")
@@ -320,7 +357,8 @@ func TestEngineLevel(t *testing.T) {
 		if e.cur != held || !listening(held.n.RedfishAddr().String()) {
 			t.Error("the refused step replaced the node")
 		}
-		if code, err := e.Operate(t.Context(), "machine-button", []byte(`{"computer":"host"}`)); err != nil || code != 204 {
+		code, _, err = e.Operate(t.Context(), "machine-button-hold", []byte(`{"computer":"host"}`))
+		if err != nil || code != 204 {
 			t.Errorf("the node refused an act after the refused step: %d, %v", code, err)
 		}
 	})

@@ -191,12 +191,16 @@ var clearCases = []struct {
 	{"", 0, false, false},
 }
 
-// refused says w is a refusal of a request that never reached the node: a 400, or a 413 for a body too long, with no
-// Content-Type and no body.
+// refused says w is a refusal of a request that never reached the node: a 400 that says bad-body, or a bare 413 for a body
+// too long.
 func refused(t *testing.T, what string, w *httptest.ResponseRecorder) {
 	t.Helper()
-	if w.Code != 400 && w.Code != 413 || w.Header().Get("Content-Type") != "" || w.Body.Len() != 0 {
-		t.Errorf("%s = %d %q %q, want a bare 400 or 413", what, w.Code, w.Header().Get("Content-Type"), w.Body.String())
+	if w.Code == 413 {
+		refusedAs(t, what, w, 413)
+		return
+	}
+	if got := reasonOf(t, what, w, 400); got != "bad-body" {
+		t.Errorf("%s says %q, want bad-body", what, got)
 	}
 }
 

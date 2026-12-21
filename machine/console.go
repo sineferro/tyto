@@ -2,7 +2,11 @@
 
 package machine
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/sineferro/tyto/machine/backend"
+)
 
 // The most bytes of its output a computer's console keeps, and of what was typed to it that its host has not read.
 var maxOutput, maxTyped = 64 << 10, 4 << 10
@@ -83,10 +87,18 @@ func (m *Core) Output(computer string, after uint64) (b []byte, from uint64, mor
 // Type types b to computer's host at its serial console, and says whether the host took it, and whether the host runs. One
 // that does not takes nothing, and one that does takes b whole, or nothing of it where it has no room for that until what it
 // holds is read. What it has not read is lost when it loses its power or is reset, and at a restore; no snapshot holds it.
+// Where a backend runs the host, took is that the machine has it for the backend: the guest reads it from there, the backend
+// holds only so much that the guest has not read, and what comes past that is lost, as no one here can tell.
 func (m *Core) Type(computer string, b []byte) (took, running bool) {
 	m.submit(func() {
-		m.drain(m.clk.Now())
+		m.drain(m.now())
 		running = m.running(computer)
+		if a := m.backed[computer]; a != nil {
+			if took = running && a.running && len(b) <= maxTyped-a.queue.typing(); took && len(b) > 0 {
+				a.queue.give(backend.Order{Op: backend.Type, Start: a.last, Resets: a.resets, Data: string(b)})
+			}
+			return
+		}
 		if took = running && len(b) <= maxTyped-len(m.typed[computer]); took {
 			m.typed[computer] = append(m.typed[computer], b...)
 		}
@@ -95,10 +107,10 @@ func (m *Core) Type(computer string, b []byte) (took, running bool) {
 }
 
 // Typed is computer's host reading what was typed to it, which it then holds no more; false when the machine has no such
-// computer or has stopped.
+// computer or has stopped. Where a backend runs the host, the guest reads what is typed itself, and there is none to give.
 func (m *Core) Typed(computer string) (b []byte, ok bool) {
 	m.submit(func() {
-		m.drain(m.clk.Now())
+		m.drain(m.now())
 		if _, ok = m.hw.Computers[computer]; ok {
 			b = m.typed[computer]
 			delete(m.typed, computer)

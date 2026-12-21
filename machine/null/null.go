@@ -26,6 +26,9 @@ func (m *Machine) Do(machine.Command) machine.Result { return machine.Result{Out
 // Events has nothing to give, now or later, and has dropped nothing.
 func (m *Machine) Events(uint64) ([]machine.Batch, <-chan struct{}, bool) { return nil, nil, true }
 
+// ClockAt is none: there is no computer.
+func (m *Machine) ClockAt(string, time.Time) time.Duration { return 0 }
+
 type view struct{ now time.Time }
 
 func (s view) Now() time.Time { return s.now }

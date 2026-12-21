@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // TestHeaderForms pins that an answer whose header the response writer could not write as it came is refused at

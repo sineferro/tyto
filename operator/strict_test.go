@@ -71,7 +71,7 @@ func TestStrictDecoding(t *testing.T) {
 				}
 				for what, body := range strictRows(t, ok) {
 					called = 0
-					bareAnswer(t, what+" "+body, send(h, method, r.Path, body), 400)
+					refusedAs(t, what+" "+body, send(h, method, r.Path, body), 400)
 					if called != 0 {
 						t.Errorf("%s reached the node", what)
 					}
@@ -95,7 +95,7 @@ func TestEmptyStrings(t *testing.T) {
 			}
 			var called int
 			body := strings.Replace(ok, `"`+k+`":`+v, `"`+k+`":""`, 1)
-			bareAnswer(t, r.ID+" with "+k+" empty", send(handler(secret, watched(&called)), method, r.Path, body), 400)
+			refusedAs(t, r.ID+" with "+k+" empty", send(handler(secret, watched(&called)), method, r.Path, body), 400)
 			if called != 0 {
 				t.Errorf("%s with %s empty reached the node", r.ID, k)
 			}
@@ -121,7 +121,7 @@ func TestNulls(t *testing.T) {
 			{"/admin/v1/pins/clear", `{"controller":"bmc","path":"/r","metricProperty":"/p","metricId":null}`},
 		} {
 			var called int
-			bareAnswer(t, "POST "+c.path+" "+c.body, send(handler(secret, watched(&called)), "POST", c.path, c.body), 400)
+			refusedAs(t, "POST "+c.path+" "+c.body, send(handler(secret, watched(&called)), "POST", c.path, c.body), 400)
 			if called != 0 {
 				t.Errorf("%s reached the node", c.body)
 			}

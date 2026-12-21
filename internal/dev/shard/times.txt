@@ -150,10 +150,8 @@ github.com/sineferro/tyto/controller/belief . 0.564
 github.com/sineferro/tyto/controller/capability . 6.770
 github.com/sineferro/tyto/controller/controllertest . 0.031
 github.com/sineferro/tyto/controller/e2e . 2.784
-github.com/sineferro/tyto/controller/files . 0.019
 github.com/sineferro/tyto/controller/join . 0.127
 github.com/sineferro/tyto/controller/pins . 0.428
-github.com/sineferro/tyto/ingest/answerer . 0.014
 github.com/sineferro/tyto/ingest/generate . 15.607
 github.com/sineferro/tyto/ingest/importer . 46.686
 github.com/sineferro/tyto/ingest/recorded . 8.554
@@ -491,12 +489,15 @@ github.com/sineferro/tyto/node/e2e TestWritesOverTheWire 0.010
 github.com/sineferro/tyto/node/nodetest . 0.053
 github.com/sineferro/tyto/operator . 4.508
 github.com/sineferro/tyto/platform . 8.849
+github.com/sineferro/tyto/platform/answerer . 0.014
 github.com/sineferro/tyto/platform/profile . 9.160
+github.com/sineferro/tyto/platform/registry . 0.019
 github.com/sineferro/tyto/record . 1.107
 github.com/sineferro/tyto/record/e2e . 26.007
 github.com/sineferro/tyto/roost . 25.320
 github.com/sineferro/tyto/roost/errobj . 0.042
 github.com/sineferro/tyto/sanitize . 3.778
+github.com/sineferro/tyto/sanitize/classed . 0.007
 github.com/sineferro/tyto/sanitize/e2e FuzzCaptureDirInput 0.170
 github.com/sineferro/tyto/sanitize/e2e FuzzDetection 0.110
 github.com/sineferro/tyto/sanitize/e2e FuzzEmbeddedJSON 0.090

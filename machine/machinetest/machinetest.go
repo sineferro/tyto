@@ -29,6 +29,7 @@ type Machine struct {
 	seq      uint64
 	batches  []machine.Batch
 	commands []machine.Command
+	clocks   machine.ClockHistory
 	more     chan struct{}
 	forgot   uint64 // the last sequence number dropped from batches
 	stopped  bool
@@ -88,7 +89,7 @@ func (m *Machine) publish(cause machine.Command, changes []machine.Change) {
 	if len(changes) == 0 || m.stopped {
 		return
 	}
-	state := maps.Clone(m.state)
+	before, state := m.now(), maps.Clone(m.state)
 	b := machine.Batch{Cause: cause, At: m.clk.Now()}
 	for _, c := range changes {
 		m.seq++
@@ -101,6 +102,7 @@ func (m *Machine) publish(cause machine.Command, changes []machine.Change) {
 	}
 	m.state = state
 	m.batches = append(m.batches, b)
+	m.clocks.Take(b, before)
 	close(m.more)
 	m.more = make(chan struct{})
 }
@@ -171,6 +173,13 @@ func (m *Machine) Events(after uint64) ([]machine.Batch, <-chan struct{}, bool) 
 		return out, nil, after >= m.forgot
 	}
 	return out, m.more, after >= m.forgot
+}
+
+// ClockAt outlives Forget.
+func (m *Machine) ClockAt(computer string, at time.Time) time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.clocks.At(computer, at, m.now())
 }
 
 type view struct {

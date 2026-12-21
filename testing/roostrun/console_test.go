@@ -41,7 +41,7 @@ func changed(t *testing.T, changes []machines.Change, steps ...string) map[strin
 }
 
 // serving are the machines of the test roost that serve IPMI over LAN.
-var serving = []string{"counted", "desync", "stored", "surface"}
+var serving = []string{"counted", "desync", "host", "stored", "surface"}
 
 // asOperator are the members of a command in an operator's session, and info those of Get Session Info of that session.
 const (
@@ -224,7 +224,8 @@ func TestIPMISilence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, err := e.Operate(ctx, "protocol-faults-add", []byte(`{"kind":"ipmi-drop","count":1}`)); err != nil || code != 200 {
+	code, _, err := e.Operate(ctx, "protocol-faults-add", []byte(`{"kind":"ipmi-drop","count":1}`))
+	if err != nil || code != 200 {
 		t.Fatalf("the fault was answered %d, %v", code, err)
 	}
 	if _, _, err := s.Command(ctx, 0x06, 0x01, nil); !errors.Is(err, ipmiclient.ErrSilent) {

@@ -154,15 +154,15 @@ func TestRemove(t *testing.T) {
 	}
 }
 
-// Only the sanitizer, the recorder and the fixture writer, which leaves a crawl as the sanitizer would, may take the marker
-// off a directory.
+// Only the sanitizer and the recorder may take the marker off a directory. The fixture writer is the one exception, and not
+// seen here: it removes the marker of a synthetic crawl that it has just made itself, by the file's name.
 func TestImporters(t *testing.T) {
 	out, err := exec.Command("go", "list", "-e", "-json", module+"/...").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
 	const self = module + "/internal/marker/unmark"
-	allowed := []string{self, module + "/sanitize", module + "/record", module + "/testing/fixtures"}
+	allowed := []string{self, module + "/sanitize", module + "/record"}
 	seen := false
 	for dec := json.NewDecoder(bytes.NewReader(out)); ; {
 		var pkg struct {

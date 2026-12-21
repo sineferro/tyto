@@ -109,19 +109,12 @@ func TestUpdateNode(t *testing.T) {
 		machines.Each(t, []string{machines.Platform}, func(t *testing.T, m *machines.M) {
 			r := firstModelled(t, m)
 			body := fmt.Sprintf(`{"sha256":"%x","refuse":"bad-image"}`, sumOf(imageGood))
-			code, _ := adminSend(t, r.n, "POST", "/admin/v1/update/expect", body)
 			if !m.Has("firmware-update") {
-				if code != 409 {
-					t.Errorf("expect of a node that takes no update = %d, want 409", code)
-				}
+				adminWant(t, r.n, 409, "POST", "/admin/v1/update/expect", body, "no-updates")
 				return
 			}
-			if code != 200 {
-				t.Fatalf("expect = %d, want 200", code)
-			}
-			if code, _ := adminSend(t, r.n, "POST", "/admin/v1/update/expect", body); code != 409 {
-				t.Errorf("a second expectation of one digest = %d, want 409", code)
-			}
+			adminWant(t, r.n, 200, "POST", "/admin/v1/update/expect", body)
+			adminWant(t, r.n, 409, "POST", "/admin/v1/update/expect", body, "already-expected")
 			if got := pushImage(t, r, imageGood); got.Status != 400 {
 				t.Errorf("push of an image the operator expects refused = %d, want 400", got.Status)
 			}
@@ -256,22 +249,20 @@ func TestUpdateAcrossLevels(t *testing.T) {
 	})
 	t.Run("an expectation names a refusal a set states, and a node that takes no updates clears none", func(t *testing.T) {
 		r := update(t)
-		expect := func(refuse string) int {
-			code, _ := adminSend(t, r.n, "POST", "/admin/v1/update/expect", fmt.Sprintf(`{"sha256":"%x","refuse":"%s"}`,
-				sumOf(imageNone), refuse))
-			return code
+		expect := func(want int, n int, refuse string, because ...string) {
+			t.Helper()
+			adminWant(t, r.n, want, "POST", "/admin/v1/update/expect", fmt.Sprintf(`{"sha256":"%064x","refuse":"%s"}`, n, refuse),
+				because...)
 		}
-		if code := expect("nowhere"); code != 400 {
-			t.Errorf("an expectation of a refusal no set states = %d, want 400", code)
+		expect(400, 0, "nowhere", "no-refusal")
+		for n := range 64 {
+			expect(200, n, "bad-image")
 		}
-		if code := expect("bad-image"); code != 200 {
-			t.Errorf("an expectation of a stated refusal = %d, want 200", code)
-		}
+		expect(409, 64, "bad-image", "expectations-full")
+		adminWant(t, r.n, 400, "POST", "/admin/v1/update/expect/clear", `{"id":999}`, "no-entry")
 		adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b3"}`)
 		for _, body := range []string{`{"all":true}`, `{"id":1}`} {
-			if code, _ := adminSend(t, r.n, "POST", "/admin/v1/update/expect/clear", body); code != 409 {
-				t.Errorf("a clear %s at a level that takes no updates = %d, want 409", body, code)
-			}
+			adminWant(t, r.n, 409, "POST", "/admin/v1/update/expect/clear", body, "no-updates")
 		}
 	})
 }

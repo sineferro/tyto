@@ -17,7 +17,8 @@ import (
 // names are the names of the schemas of the document, one for each Go type that has one, so that a rename in Go
 // never changes the document. A type missing here fails the build of the API.
 var names = map[reflect.Type]string{
-	reflect.TypeFor[bare]():                    "Refusal",
+	reflect.TypeFor[refusal]():                 "Refusal",
+	reflect.TypeFor[reasonBody]():              "Reason",
 	reflect.TypeFor[statusBody]():              "Status",
 	reflect.TypeFor[Validity]():                "RunValidity",
 	reflect.TypeFor[Mode]():                    "Mode",
@@ -68,6 +69,7 @@ var names = map[reflect.Type]string{
 	reflect.TypeFor[offsetBody]():              "Offset",
 	reflect.TypeFor[linkBody]():                "Link",
 	reflect.TypeFor[conditionBody]():           "Condition",
+	reflect.TypeFor[cableBody]():               "Cable",
 	reflect.TypeFor[hostFaultBody]():           "HostFault",
 	reflect.TypeFor[hostClearBody]():           "HostFaultClear",
 	reflect.TypeFor[controllerBody]():          "Controller",
@@ -131,7 +133,7 @@ func (Mode) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
 }
 
 func (Failure) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
-	s.Properties["kind"].Enum = []any{KindPanic, KindListen}
+	s.Properties["kind"].Enum = []any{KindPanic, KindListen, KindHost}
 	return s
 }
 

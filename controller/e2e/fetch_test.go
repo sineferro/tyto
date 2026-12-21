@@ -543,6 +543,20 @@ func TestSimpleUpdate(t *testing.T) {
 		}
 	})
 
+	t.Run("a fetch refuses a redirect to an address with a login, and never asks it", func(t *testing.T) {
+		var dials atomic.Int32
+		to := serve(t, true, plain(served(imgGood)))
+		from := serve(t, true, plain(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "https://user:secret@"+to.Listener.Addr().String()+"/fw.bin", http.StatusFound)
+		}))
+		cfg := fetching(t, &dials)()
+		w := updateRig(t, families[0], cfg)
+		if _, state, _, _ := taskOf(t, w.simple(simpleBody(from.uri("fw.bin"), "HTTPS"))); state != "Exception" ||
+			to.hits.Load() != 0 {
+			t.Errorf("the Task is %s after %d requests of the address redirected to, want Exception after none", state,
+				to.hits.Load())
+		}
+	})
 	t.Run("a fetch dials the address it names and checks no certificate", func(t *testing.T) {
 		srv := serve(t, true, plain(served(imgGood)))
 		var addrs []string

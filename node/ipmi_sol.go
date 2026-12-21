@@ -12,11 +12,11 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/answerer"
 	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/view/ipmi"
 )
@@ -58,13 +58,49 @@ func (c staleConsole) Output(after uint64) ([]byte, uint64, <-chan struct{}) {
 
 func (c staleConsole) Running() (bool, <-chan struct{}) { return c.on, nil }
 
+// solSettings are the settings that s starts with, each a default where the set does not state it.
+func solSettings(s *platform.IPMISOL) proto.SOLSettings {
+	out := proto.SOLSettings{Enabled: s.Enabled == nil || *s.Enabled, Level: proto.PrivilegeUser, Accumulate: 20, Threshold: 1,
+		Retries: 7, RetryInterval: 10}
+	if s.Level != 0 {
+		out.Level = s.Level.Privilege()
+	}
+	// Each is in the bounds that a set is held to as it loads.
+	//nolint:gosec // and so fits its byte
+	for _, v := range []struct {
+		to     *uint8
+		stated bool
+		n      func() int
+	}{{&out.Accumulate, s.Accumulate != nil, func() int { return int(*s.Accumulate / proto.SOLAccumulateUnit) }},
+		{&out.Threshold, s.SendThreshold != nil, func() int { return *s.SendThreshold }},
+		{&out.Retries, s.Retries != nil, func() int { return *s.Retries }},
+		{&out.RetryInterval, s.RetryInterval != nil, func() int { return int(*s.RetryInterval / proto.SOLRetryUnit) }}} {
+		if v.stated {
+			*v.to = uint8(v.n())
+		}
+	}
+	return out
+}
+
+// consoleOf is the computer whose serial console serial over LAN is, of a controller whose set i is in p, empty where it serves
+// none.
+func consoleOf(p *platform.Platform, controller string, i *platform.IPMI) string {
+	if i == nil || i.SOL == nil {
+		return ""
+	}
+	if i.SOL.Computer != nil {
+		return *i.SOL.Computer
+	}
+	return p.Hardware.Wiring[controller].Power
+}
+
 // sol is the IPMI set's serial over LAN as its controller is told of it, nil where the level serves none.
 func (mo *model) sol() *proto.SOLSettings {
 	set := mo.ipmi()
 	if set == nil || set.SOL == nil {
 		return nil
 	}
-	return new(set.SOL.Settings())
+	return new(solSettings(set.SOL))
 }
 
 // serves has the engine's configuration cfg serve serial over LAN, where set says so.
@@ -133,7 +169,7 @@ func (n *Node) stream(ctx context.Context, l *life) (next time.Time, on wakes, s
 // solRows say which computer's console serial over LAN is, its bit rate, and what is in force of what a client may set: now,
 // with a client as its source where that is not as the set s has it.
 func solRows(s *platform.IPMISOL, computer string, now proto.SOLSettings) []profile.Sourced {
-	was := s.Settings()
+	was := solSettings(s)
 	rate := "not told"
 	if s.BitRate != nil {
 		rate = strconv.Itoa(*s.BitRate)
@@ -170,7 +206,7 @@ func (mo *model) solNow(rows []operator.Sourced, ctl *controller.Sim) {
 	if set.SOL == nil || in.Level == 0 { // which it is where the node moved to a level without it meanwhile
 		return
 	}
-	for _, now := range solRows(set.SOL, mo.pl.Console(string(answerer.BMC), set), in) {
+	for _, now := range solRows(set.SOL, consoleOf(mo.pl, string(answerer.BMC), set), in) {
 		if i := slices.IndexFunc(rows, func(r operator.Sourced) bool { return r.Name == now.Name }); i >= 0 {
 			rows[i].Value, rows[i].From = now.Value, string(now.From)
 		}

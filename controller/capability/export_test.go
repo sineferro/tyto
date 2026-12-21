@@ -16,3 +16,11 @@ func DropBuilder(name string) func() {
 	delete(builders, name)
 	return func() { builders[name] = b }
 }
+
+// The defaults of an update service.
+const (
+	DefaultMaxImage       = defaultMaxImage
+	DefaultFetchLimit     = defaultFetchLimit
+	DefaultTaskCollection = defaultTaskCollection
+	DefaultTaskType       = defaultTaskType
+)

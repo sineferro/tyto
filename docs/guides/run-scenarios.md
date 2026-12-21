@@ -50,7 +50,9 @@ their lines come out in name order. A line is `scenarios: <scenario> <machine> <
 - `pending`: the scenario could not be run yet, as in `pending: client unfetched` when a client tool could not be
   fetched. It is not a pass.
 - `fail`: it names the step, the request and the check by their indexes, and the kind of check that failed, and never a
-  value the node answered. A scenario that waited too long reads `step 1 check 0: wait bound`.
+  value the node answered. A scenario that waited too long reads `step 1 check 0: wait bound`. An `operator` step whose act
+  was not answered as expected gives the status and the API's [reason](operator.md#errors), as in
+  `step 1: outcome 409 guest-console`.
 
 A scenario that passes on no machine fails, and so does a roost with no machines or no scenarios: write the machine
 before the scenario that needs it. `make scenarios` exits 0 when every line is `pass` or `n/a`, and nonzero otherwise,
@@ -114,10 +116,14 @@ These are for a change to tyto; [development.md](../development.md) explains eac
 make test                                 # every test, with the test hooks and without them
 make race                                 # the tests under the race detector
 make scenarios                            # the test roost's scenarios, as above
+make scenarios HOST=vm                    # the journey scenarios, on hosts run as virtual machines (needs TYTO_TEST_QEMU)
+make journeys                             # the host journeys in a real QEMU, then make scenarios HOST=vm
 make gate GATES=testing/gates/tools.txt   # one gates file: its Go cases and the scenarios its case lines name
 make check                                # lint, spdx, test, race and scenarios: what to run before a merge
 ```
 
+`HOST=vm` and `make journeys` need `TYTO_TEST_QEMU` to name a QEMU program and boot a guest built from a pinned kernel;
+[host-vm.md](host-vm.md#test-against-it) says what they run.
 `make check` needs `python3` and, the first time, the network, for the clients its scenarios run. `make help` lists every
 target. Judge each by its exit code.
 

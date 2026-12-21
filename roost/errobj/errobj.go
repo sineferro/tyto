@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sineferro/tyto/controller/files"
+	"github.com/sineferro/tyto/platform/registry"
 	"github.com/sineferro/tyto/roost"
 )
 
@@ -25,7 +25,7 @@ func Of(x *roost.Expanded, e *roost.ErrorObject, path string) ([]byte, error) {
 	if e.Code == "" || e.MessageID == "" {
 		return nil, ErrNoCode
 	}
-	m, ok := files.Lookup(e.MessageID)
+	m, ok := registry.Lookup(e.MessageID)
 	if !ok {
 		return nil, ErrNoMessage
 	}

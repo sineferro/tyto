@@ -50,8 +50,9 @@ const (
 )
 
 var (
-	errFault   = errors.New("fault: not a fault its surface can apply")
-	errFull    = errors.New("fault: the table is full")
+	errFault = errors.New("fault: not a fault its surface can apply")
+	// ErrFull is a fault the table has no room for.
+	ErrFull    = errors.New("fault: the table is full")
 	errNoFault = errors.New("fault: no such fault")
 )
 
@@ -106,7 +107,7 @@ func (t *Table) Add(f Fault) (Listed, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if len(t.set) >= MaxFaults {
-		return Listed{}, errFull
+		return Listed{}, ErrFull
 	}
 	t.next++
 	e := &entry{Listed: Listed{ID: t.next, Fault: f.Clone(), Added: t.clk.Now()}}

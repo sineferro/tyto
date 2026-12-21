@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -89,8 +89,9 @@ func TestScheduleFailed(t *testing.T) {
 		bad := scheduled(t, n, "1m", "protocol-faults-clear", `{"id":999}`)
 		after := scheduled(t, n, "2m", "clock-scale", scaleAct(7))
 		advancedBy(t, n, "5m")
-		if e := slotOf(t, n, bad); e.State != "failed" || e.Status != 400 || e.At == nil || !e.At.Equal(epoch.Add(time.Minute)) {
-			t.Errorf("the entry the node refused is %+v, want failed with its status 400 at its due instant", e)
+		if e := slotOf(t, n, bad); e.State != "failed" || e.Status != 400 || e.Reason != "no-entry" || e.At == nil ||
+			!e.At.Equal(epoch.Add(time.Minute)) {
+			t.Errorf("the entry the node refused is %+v, want failed with its 400 no-entry at its due instant", e)
 		}
 		if e := slotOf(t, n, after); e.State != "fired" || scaleOf(t, n) != 7 {
 			t.Errorf("the entry after the failed one is %s and the scale %v, want it fired and 7", e.State, scaleOf(t, n))
@@ -156,9 +157,9 @@ func TestScheduleClear(t *testing.T) {
 			cleared := scheduled(t, n, "9m", "clock-scale", scaleAct(3))
 			adminWant(t, n, 204, "POST", "/admin/v1/schedule/clear", fmt.Sprintf(`{"id":%d}`, cleared))
 			advancedBy(t, n, "2m")
-			adminWant(t, n, 409, "POST", "/admin/v1/schedule/clear", fmt.Sprintf(`{"id":%d}`, fired))
-			adminWant(t, n, 409, "POST", "/admin/v1/schedule/clear", fmt.Sprintf(`{"id":%d}`, cleared))
-			adminWant(t, n, 400, "POST", "/admin/v1/schedule/clear", `{"id":999}`)
+			adminWant(t, n, 409, "POST", "/admin/v1/schedule/clear", fmt.Sprintf(`{"id":%d}`, fired), "not-pending")
+			adminWant(t, n, 409, "POST", "/admin/v1/schedule/clear", fmt.Sprintf(`{"id":%d}`, cleared), "not-pending")
+			adminWant(t, n, 400, "POST", "/admin/v1/schedule/clear", `{"id":999}`, "no-entry")
 			adminWant(t, n, 204, "POST", "/admin/v1/schedule/clear", `{"all":true}`)
 		})
 	})
@@ -173,7 +174,7 @@ func TestScheduleRefused(t *testing.T) {
 			refused := map[string]string{"clock-advance": `{"by":"1m"}`, "schedule-add": inner,
 				"schedule-clear": `{"all":true}`, "restore": `{"format":1}`, "snapshot": `{}`, "no-such-act": `{}`}
 			for act, body := range refused {
-				scheduledAs(t, r.n, 400, "1m", act, body)
+				scheduledAs(t, r.n, 400, "1m", act, body, "no-act")
 			}
 			if got := len(scheduleOf(t, r.n).Entries); got != 0 {
 				t.Errorf("the schedule holds %d entries after the refusals, want none", got)
@@ -181,14 +182,14 @@ func TestScheduleRefused(t *testing.T) {
 		})
 		t.Run("an entry whose body the act refuses is refused when it is added, not when it falls due", func(t *testing.T) {
 			n := serving(t, rootCfg(t, testkit.Loopback()))
-			scheduledAs(t, n, 400, "1m", "clock-scale", `{"scale":0}`)
-			scheduledAs(t, n, 400, "1m", "clock-scale", `{"scale":2,"x":1}`)
-			scheduledAs(t, n, 400, "1m", "clock-scale", `{}`)
+			scheduledAs(t, n, 400, "1m", "clock-scale", `{"scale":0}`, "bad-body")
+			scheduledAs(t, n, 400, "1m", "clock-scale", `{"scale":2,"x":1}`, "bad-body")
+			scheduledAs(t, n, 400, "1m", "clock-scale", `{}`, "bad-body")
 		})
 		t.Run("a node that replays holds only the acts it has", func(t *testing.T) {
 			n := serving(t, rootCfg(t, testkit.Loopback()))
-			scheduledAs(t, n, 400, "1m", "machine-ac-loss", `{"feed":"feed-a"}`)
-			scheduledAs(t, n, 400, "1m", "level", `{"bundle":"b2"}`)
+			scheduledAs(t, n, 400, "1m", "machine-ac-loss", `{"feed":"feed-a"}`, "no-act")
+			scheduledAs(t, n, 400, "1m", "level", `{"bundle":"b2"}`, "no-act")
 			scheduled(t, n, "1m", "clock-scale", scaleAct(2))
 			scheduled(t, n, "1m", "protocol-faults-add", `{"kind":"reset"}`)
 		})
@@ -246,8 +247,8 @@ func TestScheduleSurvives(t *testing.T) {
 				t.Errorf("the entry that waited across the move is %s and the scale %v, want fired and 6", e.State,
 					scaleOf(t, r.n))
 			}
-			if e := slotOf(t, r.n, bad); e.State != "failed" || e.Status != 400 {
-				t.Errorf("the move to no bundle is %+v, want failed with 400", e)
+			if e := slotOf(t, r.n, bad); e.State != "failed" || e.Status != 400 || e.Reason != "no-bundle" {
+				t.Errorf("the move to no bundle is %+v, want failed with 400 no-bundle", e)
 			}
 			if got := imageOf(t, r); got != "IMG-ALPHA-STD-L2.bin" {
 				t.Errorf("after the failed move the image is %s, want the level it was at, L2", got)

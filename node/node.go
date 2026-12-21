@@ -28,7 +28,6 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/controller/pins"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
@@ -39,8 +38,10 @@ import (
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/machine/null"
+	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
@@ -67,6 +68,10 @@ type Config struct {
 
 	// RoostDigest and RoostRevision name the roost the node was started from, as status reports them; empty for none.
 	RoostDigest, RoostRevision string
+
+	// Host runs the host of the computer the BMC powers as a virtual machine, which only a modelled node whose BMC
+	// powers a computer that has a host can; nil leaves it to the timers, and nothing of a VM is touched.
+	Host *HostVM
 }
 
 var listen = net.Listen
@@ -108,6 +113,7 @@ type Node struct {
 	tree           *recorded.Tree
 	pins           *pins.Pins         // operator state: a restart keeps them
 	ledger         *controller.Ledger // the firmware updates the controllers took, and the images expected
+	vm             vm.Host            // the virtual machine that runs the host, nil for none
 	att            attestation        // what the controllers attest with, and the symptoms the operator armed
 	sched          *schedule          // operator state: a restart keeps it, and a snapshot does not hold it
 	levels         bool               // the node levels itself: modelled, with a tree to move in
@@ -116,17 +122,18 @@ type Node struct {
 	apiOnce        sync.Once
 	api            http.Handler
 
-	mu       sync.Mutex
-	life     *life
-	gates    []*gate // its sockets', while the node serves
-	failures []operator.Failure
-	crashes  int
-	timeout  time.Duration         // the operator's session timeout override; 0 for none
-	model    *model                // nil for a replay
-	opmu     sync.Mutex            // serialises the operator's acts, calls, snapshots and restores, and each restart
-	levelmu  sync.Mutex            // serialises the level moves and restores, which hold opmu only to take the state
-	carried  []operator.Unmodelled // the unmodelled writes of the lives before this one
-	unlisted int                   // and those that found no room
+	mu        sync.Mutex
+	life      *life
+	gates     []*gate // its sockets', while the node serves
+	failures  []operator.Failure
+	crashes   int
+	timeout   time.Duration         // the operator's session timeout override; 0 for none
+	model     *model                // nil for a replay
+	hostDisks int                   // the drives the VM was given
+	opmu      sync.Mutex            // serialises the operator's acts, calls, snapshots and restores, and each restart
+	levelmu   sync.Mutex            // serialises the level moves and restores, which hold opmu only to take the state
+	carried   []operator.Unmodelled // the unmodelled writes of the lives before this one
+	unlisted  int                   // and those that found no room
 	// dropped and ipmiDropped are the entries of each request log that the controllers of the lives before this one gave way.
 	dropped, ipmiDropped int
 	solLost              atomic.Uint64 // the characters that serial over LAN lost
@@ -204,10 +211,21 @@ func New(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := n.bind(clk); err != nil {
+	fail := func(err error) (*Node, error) {
 		if n.model != nil {
 			n.model.m.Stop()
 		}
+		n.closeHost()
+		return nil, err
+	}
+	if err := n.openHost(); err != nil {
+		return fail(err)
+	}
+	if err := n.bind(clk); err != nil {
+		return fail(err)
+	}
+	if err := n.attachHost(); err != nil {
+		n.Close()
 		return nil, err
 	}
 	return n, nil
@@ -343,6 +361,7 @@ func (n *Node) Close() {
 	if mo := n.modelNow(); mo != nil {
 		mo.m.Stop()
 	}
+	n.closeHost()
 }
 
 // compose builds the node's controllers from t, one per answering controller of the capture, each on its profile: the
@@ -444,7 +463,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		sourced = append(sourced, slices.Concat(channelRows(i.Channel), chassisRows(i, &mo.pl.Hardware), sensorRows(sdr),
 			deviceRows)...)
 		if i.SOL != nil {
-			sourced = append(sourced, solRows(i.SOL, mo.pl.Console(string(answerer.BMC), i), i.SOL.Settings())...)
+			sourced = append(sourced, solRows(i.SOL, consoleOf(mo.pl, string(answerer.BMC), i), solSettings(i.SOL))...)
 		}
 	}
 	chassis, err := mo.ipmiChassis(p.IPMI)
@@ -481,7 +500,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		}
 		opts = append(opts, controller.WithReports(reps[answerer.BMC]),
 			controller.WithBootTime(string(answerer.BMC), mo.bootTime(answerer.BMC)), mo.image(answerer.BMC), w,
-			controller.WithACCycle(n.cycle))
+			controller.WithACCycle(n.cycle), controller.WithClockOf(mo.computer))
 		sourced = append(sourced, rows...)
 	}
 	relayed := map[answerer.ID]*relay{}
@@ -491,7 +510,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		r := &relay{n: n, id: id, skew: rl.Skew.V, queries: rl.Queries, view: mo.viewFor(id)}
 		if mo != nil {
 			relayOpts = append(relayOpts, controller.WithBootTime(string(id), mo.bootTime(id)), controller.WithReports(reps[id]),
-				mo.image(id))
+				mo.image(id), controller.WithClockOf(mo.computer))
 			w, rows, err := mo.relayWrites(id, t.Source(id), held[id], p)
 			if err != nil {
 				return nil, https.Limits{}, v, err
@@ -666,12 +685,23 @@ type acted struct {
 
 // Advance answers once the node has taken into account the firmware the advance made active, as an act does.
 func (c acted) Advance(d time.Duration) error {
+	if err := c.n.hostTime(); err != nil {
+		return err
+	}
 	before := c.n.activesNow()
 	err := c.advance(d)
 	if !maps.Equal(before, c.n.activesNow()) {
 		c.n.settle()
 	}
 	return err
+}
+
+// SetScale is refused for a node whose host the guest's RTC runs.
+func (c acted) SetScale(f float64) error {
+	if err := c.n.hostTime(); err != nil {
+		return err
+	}
+	return c.Scaled.SetScale(f)
 }
 
 func (c acted) advance(d time.Duration) error {
@@ -709,6 +739,7 @@ func (c acted) step(d time.Duration) error {
 func (n *Node) Serve(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	defer n.closeHost() // after the machine has stopped, and with no lock held
 	if n.model != nil {
 		defer n.stop()
 	}
@@ -1340,6 +1371,12 @@ func (n *Node) Validity() operator.Validity {
 		}
 		v.Fixtures = mo.fixtures(n.clk.Now())
 		v.Divergences = append(v.Divergences, mo.divergences()...)
+		if n.vm != nil {
+			for _, what := range n.vm.Unmet() {
+				v.Divergences = append(v.Divergences,
+					operator.Divergence{Kind: operator.HostBoot, Where: mo.computer, What: what})
+			}
+		}
 		if set := mo.ipmi(); set != nil {
 			ctl := n.current()
 			channel, _ := ctl.IPMITable(context.Background(), nil).Channel()

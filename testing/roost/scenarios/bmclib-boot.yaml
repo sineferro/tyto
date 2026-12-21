@@ -3,6 +3,7 @@ kind: Scenario
 needs: [reset, boot-override]
 roles: [system]
 require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}}}
   - {wait: {polls: 1, request: {method: GET, path: /redfish/v1/Systems}, expect: {at: {"/Members@odata.count": 1}}}}
 steps:
   - {client: {name: bmclib, auth: basic, args: [boot, set, pxe, efi], expect: {exit: 0}}}

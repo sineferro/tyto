@@ -7,29 +7,41 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"io"
 	"maps"
 	"slices"
 
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/platform/answerer"
 )
 
 var (
-	errController = errors.New("node: no such controller")
-	errSnapshot   = errors.New("node: not a snapshot this node could have saved")
-	errComputer   = errors.New("node: no such computer")
-	errUnstated   = errors.New("node: a failed apply the controller's set does not state")
+	errController = operator.Invalid("no-controller", errors.New("node: no such controller"))
+	errSnapshot   = operator.Invalid("not-snapshot", errors.New("node: not a snapshot this node could have saved"))
+	errComputer   = operator.Invalid("no-computer", errors.New("node: no such computer"))
+	errCall       = operator.Invalid("call-not-taken", errors.New("node: a controller that does not take the call"))
+	errUnstated   = operator.Invalid("unstated-apply", errors.New("node: a failed apply the controller's set does not state"))
 )
+
+// notHeld is err, of a clear that fails only where the node holds nothing under the id or the target it was given, as the
+// operator answers it.
+func notHeld(err error) error {
+	if err == nil {
+		return nil
+	}
+	return operator.Invalid("no-entry", err)
+}
 
 // maxUnmodelled is the most unmodelled writes a node lists, as each of its controllers does.
 const maxUnmodelled = 1024
 
 // act is a physical act on the node's machine, by the operator: never refused, an unsafe one having its consequence. A
-// console write alone is the host's act, refused while the host does not run.
+// console write alone is the host's act, refused while the host does not run, and a cable's port must be one the served
+// system lists.
 // The controllers follow the machine's AC, and an AC cycle is a loss of it and its return in one instant. They are
 // held down across an act that can change it, so that no request lands on either side of the change in the machine
 // and the controllers.
@@ -50,6 +62,9 @@ func (n *Node) cycle(computer string) {
 
 // actHeld is act with the node's operations already held.
 func (n *Node) actHeld(a machine.Act) machine.Result {
+	if c, ok := a.(machine.Cable); ok && !n.model.cabled(c) {
+		return machine.Result{Outcome: machine.Invalid}
+	}
 	c := machine.Command{From: machine.Source{Kind: machine.Operator}, Act: a}
 	cycle, ok := a.(machine.Reset)
 	cycles := ok && cycle.Class == machine.ACCycle
@@ -195,13 +210,13 @@ func (n *Node) call(id string, c operator.Call) error {
 		return errController
 	case c == operator.CallLockdown || c == operator.CallUnlock:
 		if id != string(answerer.BMC) {
-			return errController
+			return errCall
 		}
 		sim.Lockdown(c == operator.CallLockdown)
 		return nil
 	case c == operator.CallReportsStop || c == operator.CallReportsRun:
 		if err := sim.StopReports(c == operator.CallReportsStop); err != nil {
-			return errors.Join(operator.ErrConflict, err)
+			return operator.Conflict("no-reports", err)
 		}
 		return nil
 	}
@@ -222,16 +237,21 @@ func (n *Node) call(id string, c operator.Call) error {
 // leaving them as the set says.
 func (n *Node) applyFails(id, message string) error {
 	defer n.operated()()
-	if id != string(answerer.BMC) || n.model.computer == "" {
+	n.mu.Lock()
+	l := n.life
+	n.mu.Unlock()
+	_, ok := l.controllers()[id]
+	switch {
+	case !ok:
 		return errController
+	case id != string(answerer.BMC) || n.model.computer == "":
+		return errCall
 	}
-	switch n.actHeld(machine.Fault{Target: n.model.computer, Name: machine.FaultApplyFails, Arg: message}).Outcome {
-	case machine.Applied:
-		return nil
-	case machine.Invalid:
+	r := n.actHeld(machine.Fault{Target: n.model.computer, Name: machine.FaultApplyFails, Arg: message})
+	if r.Outcome == machine.Invalid {
 		return errUnstated
 	}
-	return operator.ErrConflict
+	return operator.Carried(r)
 }
 
 // appendLog appends the entry its model names entry to the log named log of the controller id names, as an operator's
@@ -246,8 +266,13 @@ func (n *Node) appendLog(id, log, entry string) error {
 		return errController
 	}
 	err := sim.AppendLog(log, entry)
-	if errors.Is(err, controller.ErrNotLogged) {
-		return errors.Join(operator.ErrConflict, err)
+	switch {
+	case errors.Is(err, controller.ErrNotLogged):
+		return operator.Conflict("not-logged", err)
+	case errors.Is(err, controller.ErrLogEntry):
+		return operator.Invalid("no-log-entry", err)
+	case errors.Is(err, controller.ErrLog):
+		return operator.Invalid("no-log", err)
 	}
 	return err
 }
@@ -315,19 +340,32 @@ type snapshotForm struct {
 	Desync      map[string]jsontext.Value `json:"desync,omitempty"`
 }
 
-func (n *Node) snapshot() (out []byte, err error) {
+func (n *Node) snapshot() ([]byte, error) {
 	n.opmu.Lock()
 	defer n.opmu.Unlock()
-	if out, err = n.save(); err != nil {
+	var state bytes.Buffer
+	out, err := n.save(func(w io.Writer, with func()) error { return n.model.m.Save(io.MultiWriter(w, &state), with) })
+	if err != nil {
 		return nil, errors.Join(operator.ErrUnavailable, err)
+	}
+	if n.vm == nil {
+		return out, nil
+	}
+	// Judged by what it holds, as a restore judges it: the computer itself may have gone on since.
+	img, err := n.model.m.Prepare(&state)
+	if err != nil {
+		return nil, errors.Join(operator.ErrUnavailable, err)
+	}
+	if n.holdsHost(img) {
+		return nil, operator.Conflict("host-on", errHostRuns)
 	}
 	return out, nil
 }
 
-// save is the node's snapshot, taken with the operator's acts held off. The machine and the controllers are saved in the BMC's
-// turn at writes, which no write and no countdown of its own can then land between. That turn never waits for the operator's
-// lock, so that it is safe to wait for here.
-func (n *Node) save() ([]byte, error) {
+// save is the node's snapshot, the machine's part written by of, taken with the operator's acts held off. The machine and the
+// controllers are saved in the BMC's turn at writes, which no write and no countdown of its own can then land between. That
+// turn never waits for the operator's lock, so that it is safe to wait for here.
+func (n *Node) save(of func(io.Writer, func()) error) ([]byte, error) {
 	if err := snapshotFault(); err != nil {
 		return nil, err
 	}
@@ -338,7 +376,7 @@ func (n *Node) save() ([]byte, error) {
 	var m bytes.Buffer
 	desync := map[string]jsontext.Value{}
 	var held error
-	if err := n.model.m.Save(&m, func() {
+	if err := of(&m, func() {
 		for id, b := range n.model.beliefs {
 			d, err := b.Save()
 			held = errors.Join(held, err)
@@ -527,8 +565,17 @@ func (n *Node) restorable(l *life, b []byte) error {
 	if err != nil {
 		return err
 	}
-	_, err = n.model.stage(l, b, bounded(l, dark), false)
-	return err
+	if err = n.hostRuns(); err != nil {
+		return err
+	}
+	st, err := n.model.stage(l, b, bounded(l, dark), false)
+	if err != nil {
+		return err
+	}
+	if n.holdsHost(st.img) {
+		return operator.Conflict("snapshot-host-on", errHostRuns)
+	}
+	return nil
 }
 
 // serves is the state held aside at the node's level, unless l is no longer the life the node serves or the node has
@@ -551,6 +598,9 @@ func (n *Node) serves(l *life) (map[string]darkState, error) {
 func (n *Node) restoreIn(l *life, b []byte) error {
 	dark, err := n.serves(l)
 	if err != nil {
+		return err
+	}
+	if err = n.hostRuns(); err != nil {
 		return err
 	}
 	crashPoint(n.index, "restoring")
@@ -589,7 +639,11 @@ func (mo *model) install(index int, l *life, b []byte, limits map[string]bounds,
 	for _, id := range st.ids {
 		cs[id].Restoring()
 	}
-	if err := mo.m.Install(st.img, func() {
+	land := mo.m.Install
+	if moving {
+		land = mo.m.InstallAtRest // until it has the backends of the machine it replaces
+	}
+	if err := land(st.img, func() {
 		for id, b := range mo.beliefs {
 			b.Load(st.states[id])
 		}
@@ -715,11 +769,14 @@ func (d desyncs) Arm(controller string, a belief.Arm) (int, error) {
 	}
 	b, ok := mo.beliefs[answerer.ID(controller)]
 	if !ok {
-		return 0, operator.ErrConflict
+		return 0, operator.Conflict("no-desync")
 	}
 	id, err := b.Arm(a)
-	if errors.Is(err, belief.ErrFull) {
-		err = errors.Join(operator.ErrConflict, err)
+	switch {
+	case errors.Is(err, belief.ErrFull):
+		err = operator.Conflict("desync-full", err)
+	case errors.Is(err, belief.ErrRule):
+		err = operator.Invalid("no-effect", err)
 	}
 	return id, err
 }
@@ -738,7 +795,7 @@ func (d desyncs) Clear(id int) error {
 			return nil
 		}
 	}
-	return belief.ErrNoID
+	return notHeld(belief.ErrNoID)
 }
 
 func (d desyncs) ClearAll() {
@@ -777,10 +834,11 @@ func (d desyncs) Report() []belief.Report {
 type updates struct{ n *Node }
 
 // errNoRefusal is an expectation of a refusal no controller of the node states.
-var errNoRefusal = errors.New("node: a refusal no controller states")
+var errNoRefusal = operator.Invalid("no-refusal", errors.New("node: a refusal no controller states"))
 
 // errComponent is a refusal armed for a component no controller it may apply to flashes.
-var errComponent = errors.New("node: no such component flashed by a controller that takes updates")
+var errComponent = operator.Invalid("no-component",
+	errors.New("node: no such component flashed by a controller that takes updates"))
 
 func (u updates) Expect(e controller.Expectation) (int, error) {
 	u.n.opmu.Lock()
@@ -788,13 +846,16 @@ func (u updates) Expect(e controller.Expectation) (int, error) {
 	mo := u.n.model
 	switch {
 	case !mo.updates():
-		return 0, operator.ErrConflict
+		return 0, operator.Conflict("no-updates")
 	case e.Refuse != "" && !mo.refuses(e.Refuse):
 		return 0, errNoRefusal
 	}
 	id, err := u.n.ledger.Expect(e)
-	if errors.Is(err, controller.ErrExpectFull) || errors.Is(err, controller.ErrExpectRepeat) {
-		err = errors.Join(operator.ErrConflict, err)
+	switch {
+	case errors.Is(err, controller.ErrExpectFull):
+		err = operator.Conflict("expectations-full", err)
+	case errors.Is(err, controller.ErrExpectRepeat):
+		err = operator.Conflict("already-expected", err)
 	}
 	return id, err
 }
@@ -810,11 +871,11 @@ func (u updates) Refuse(a controller.Arming) (int, error) {
 	set, ok := mo.pl.Sets[a.Controller]
 	switch {
 	case !mo.updates():
-		return 0, operator.ErrConflict
+		return 0, operator.Conflict("no-updates")
 	case a.Controller != "" && !ok:
 		return 0, errController
 	case ok && set.Capabilities.FirmwareUpdate == nil:
-		return 0, operator.ErrConflict
+		return 0, operator.Conflict("no-capability")
 	case a.Component != "" && !mo.flashes(a.Controller, a.Component):
 		return 0, errComponent
 	case !mo.refusesAs(a.Controller, a.Form):
@@ -822,13 +883,13 @@ func (u updates) Refuse(a controller.Arming) (int, error) {
 	}
 	id, err := u.n.ledger.Refuse(a, u.n.clk.Now())
 	if errors.Is(err, controller.ErrArmFull) {
-		err = errors.Join(operator.ErrConflict, err)
+		err = operator.Conflict("arms-full", err)
 	}
 	return id, err
 }
 
 func (u updates) ClearRefuse(id int) error {
-	return u.taking(func() error { return u.n.ledger.ClearRefuse(id) })
+	return u.taking(func() error { return notHeld(u.n.ledger.ClearRefuse(id)) })
 }
 
 func (u updates) ClearRefuses() error {
@@ -845,23 +906,23 @@ func (u updates) Stall(s controller.Stalling) (int, error) {
 	_, ok := mo.pl.Sets[s.Controller]
 	switch {
 	case !mo.phased(""):
-		return 0, operator.ErrConflict
+		return 0, operator.Conflict("no-phases")
 	case s.Controller != "" && !ok:
 		return 0, errController
 	case !mo.phased(s.Controller):
-		return 0, operator.ErrConflict
+		return 0, operator.Conflict("no-phases")
 	case s.Component != "" && !mo.flashes(s.Controller, s.Component):
 		return 0, errComponent
 	}
 	id, err := u.n.ledger.Stall(s, u.n.clk.Now())
 	if errors.Is(err, controller.ErrArmFull) {
-		err = errors.Join(operator.ErrConflict, err)
+		err = operator.Conflict("arms-full", err)
 	}
 	return id, err
 }
 
 func (u updates) ClearStall(id int) error {
-	return u.phasing(func() error { return u.n.ledger.ClearStall(id) })
+	return u.phasing(func() error { return notHeld(u.n.ledger.ClearStall(id)) })
 }
 
 func (u updates) ClearStalls() error {
@@ -873,13 +934,13 @@ func (u updates) phasing(f func() error) error {
 	u.n.opmu.Lock()
 	defer u.n.opmu.Unlock()
 	if !u.n.model.phased("") {
-		return operator.ErrConflict
+		return operator.Conflict("no-phases")
 	}
 	return f()
 }
 
 func (u updates) ClearExpect(id int) error {
-	return u.taking(func() error { return u.n.ledger.ClearExpect(id) })
+	return u.taking(func() error { return notHeld(u.n.ledger.ClearExpect(id)) })
 }
 
 func (u updates) ClearExpects() error {
@@ -891,7 +952,7 @@ func (u updates) taking(f func() error) error {
 	u.n.opmu.Lock()
 	defer u.n.opmu.Unlock()
 	if !u.n.model.updates() {
-		return operator.ErrConflict
+		return operator.Conflict("no-updates")
 	}
 	return f()
 }

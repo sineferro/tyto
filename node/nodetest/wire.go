@@ -23,11 +23,11 @@ import (
 	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/testing/testkit"
 )
 
@@ -213,15 +213,23 @@ func Login(t *testing.T, n Served) (token, location string) {
 	return token, location
 }
 
-// AdminWant sends body to the operator listener with the admin token and stops the test unless it answers want; it
-// returns the answer's body.
-func AdminWant(t *testing.T, n Served, want int, method, path, body string) string {
+// AdminWant sends body to the operator listener with the admin token and stops the test unless it answers want, and as
+// because where a refusal's word is given; it returns the answer's body.
+func AdminWant(t *testing.T, n Served, want int, method, path, body string, because ...string) string {
 	t.Helper()
 	code, got := AdminSend(t, n, method, path, body)
-	if code != want {
-		t.Fatalf("%s %s %s = %d %q, want %d", method, path, body, code, got, want)
+	if code != want || len(because) > 0 && got != Refused(because[0]) {
+		t.Fatalf("%s %s %s = %d %q, want %d %v", method, path, body, code, got, want, because)
 	}
 	return got
+}
+
+// Refused is the body of the operator API's refusal that gives word, or of an answer with none where word is empty.
+func Refused(word string) string {
+	if word == "" {
+		return ""
+	}
+	return `{"reason":"` + word + "\"}\n"
 }
 
 // AdminSend sends body to the operator listener with the admin token. A request that cannot be sent or read is

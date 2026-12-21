@@ -8,14 +8,14 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/internal/marker/unmark"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // fetched are the keys the capture tool's crawl requests, in its order: the root, the seeds, and what the bodies
@@ -90,7 +90,7 @@ func (b *builder) absent(path string) record {
 }
 
 // Crawl writes recs as the capture directory of a crawl that fetched them in order, as the sanitizer leaves one:
-// the marker is made with the directory and taken off as the sanitizer takes it off. out must not exist yet.
+// the marker is made with the directory and taken off once it is whole. out must not exist yet.
 func Crawl(out string, recs []answerer.Record, at time.Time, family, platform string) error {
 	if err := os.Mkdir(out, 0o700); err != nil {
 		return err
@@ -127,7 +127,7 @@ func Crawl(out string, recs []answerer.Record, at time.Time, family, platform st
 	if err := w.Close(c); err != nil {
 		return err
 	}
-	return unmark.Remove(out)
+	return os.Remove(filepath.Join(out, marker.Name))
 }
 
 // ReadCrawl is the records of the crawl a capture directory holds, in its order: each line of the crawl phase that

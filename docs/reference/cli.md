@@ -794,7 +794,7 @@ roost (see tyto roost --help): its families load beside tyto's own, and one with
 when the tree has one: the capture --replay names is then modelled on the tree, served through the platform's
 machine, its bound values moving with the machine's state, and the BMC judges writes as the family does, refusing
 and listing in status each write no model stands behind. The operator API gains the machine's physical acts
-(POST /admin/v1/machine/button, ac-loss, ac-restore, ac-cycle, reseat, replace, firmware, hold and release), how a
+(POST /admin/v1/machine/button, button-hold, ac-loss, ac-restore, ac-cycle, reseat, replace, firmware, hold and release), how a
 computer's OS answers a graceful request (POST /admin/v1/machine/os {"computer", "response": honours, ignores or
 delays, and "delay" with delays}), the controllers' reset, factory-default, lockdown and unlock
 (POST /admin/v1/controller/...), and GET /admin/v1/snapshot
@@ -813,6 +813,27 @@ and may be left out when there is one), on the bundle the scenario gives it, wit
 scenario's steps are not run, but its schedule is: each node is loaded with its entries before it is announced, those due
 at once are made, and the rest fall due on the node clock. A node that refuses an entry ends the start with exit 4. It
 excludes --replay, --platform, --bundle and --family.
+
+--vm names a YAML file that has a modelled node run the host of the computer its BMC powers as a virtual machine, a
+process of QEMU that the node starts at the computer's power-on and ends at its power-off, so that the guest answers the
+OS's part: a press of the power button, a graceful shutdown or restart, an NMI. Its keys are qemu (the program: a path,
+or a name looked up on the path of programs; required), code and vars (the firmware's code and its variables' template,
+both or neither, beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of
+each disk file made, 1024 by default), directory (required) and network, and an unknown key is refused. A relative path
+in it is the file's own directory's. Node i uses directory/node-i, locked while it runs, and the program is run once to
+prove the settings before the node listens; a program, firmware or directory that cannot be used ends the start with
+exit 2, naming which. A client's virtual media insert makes the node fetch the address it gave (bounds in the serve
+guide). The guest's identity (manufacturer, model, serial numbers, UUID) is the capture's as the node serves it. The
+guest has one disk for each drive of the computer's storage that Redfish shows, at most 64: the node makes them in its
+directory as disk0.raw, disk1.raw and so on, sparse, the first time, and keeps one that is there as it is. The guest has
+one network card for each EthernetInterface of the computer's system that Redfish shows with a unicast address of its
+own, at most 8, each with that address (one card with a default address, made apart for each node, where there is none).
+A card leads nowhere unless the mapping network says where the first does: tap (the name of a tap that you made without
+a script; %n stands for the node's number) or else the user network, unrestricted, with tftp (a directory to serve),
+bootfile (the name in it that a network boot fetches) and http (an http or https address that an HTTP boot fetches
+from); network: {} is the user network alone. The snapshot and restore of the operator API answer 409 while the computer
+is on or changing its power. A host that vanishes unbidden turns the computer off and is listed in status's failures.
+The flag needs a modelled node whose computer has a host.
 
 The operator API's token is read from TYTO_ADMIN_TOKEN only, and holds at least 16 bytes. Keep the operator
 listener off any network the tool under test can reach: loopback (the default) or unix:<path>; status reports
@@ -860,4 +881,5 @@ Flags:
       --scenario string         the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family
       --seed string             the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login recorded in one works in the other; drawn afresh for each node where not given; status reports it
       --test-ca[=true|false]    attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root
+      --vm string               YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out); only with a modelled node whose BMC powers a computer that has a host
 ```

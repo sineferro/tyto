@@ -142,10 +142,8 @@ func TestEventsAcrossLives(t *testing.T) {
 			t.Fatalf("the request the relayed controller panicked in = %d, want 503", got.Status)
 		}
 		adminWant(t, r.n, 204, "POST", "/admin/v1/machine/reseat", `{"component":"psu2"}`)
-		if code, _ := adminSend(t, r.n, "POST", "/admin/v1/controller/log",
-			`{"controller":"satellite","log":"sel","entry":"psu-in"}`); code != 409 {
-			t.Errorf("an act on the log of the crashed controller = %d, want 409", code)
-		}
+		adminWant(t, r.n, 409, "POST", "/admin/v1/controller/log", `{"controller":"satellite","log":"sel","entry":"psu-in"}`,
+			"not-logged")
 		adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"satellite"}`)
 		r.clk.Advance(10 * time.Minute)
 		subscribeAt(t, r, subs, revived.URL)

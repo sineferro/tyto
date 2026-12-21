@@ -8,11 +8,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/sineferro/tyto/internal/atrest"
-	"github.com/sineferro/tyto/internal/format/ipmi"
 	"github.com/sineferro/tyto/internal/identity"
 )
 
@@ -111,21 +109,6 @@ func (b *builder) ipmiTexts(pl *plan) (map[string]string, error) {
 	return text, nil
 }
 
-// knownFields refuses a dump the sanitizer would give a notice for: a field whose name it does not know.
-func knownFields(file, text string) error {
-	if slices.Contains(ipmi.Tables, file) {
-		return nil
-	}
-	for line := range strings.SplitSeq(text, "\n") {
-		if name, _, ok := ipmi.Field(line); ok {
-			if _, known := ipmi.Class(name); !known {
-				return fmt.Errorf("fixtures: %s holds the field %q, which the sanitizer does not know", file, name)
-			}
-		}
-	}
-	return nil
-}
-
 // value is v when it is a planted value, else fallback.
 func (pl *plan) value(v, fallback string) string {
 	for _, pv := range pl.values {
@@ -143,9 +126,6 @@ func buildIPMI(b *builder, pl *plan, out string) (Manifest, error) {
 		return nil, err
 	}
 	for _, name := range ipmiFiles {
-		if err := knownFields(name, text[name]); err != nil {
-			return nil, err
-		}
 		b.own = append(b.own, text[name])
 	}
 	dir, err := atrest.Open("", out, "fixtures", b.now)

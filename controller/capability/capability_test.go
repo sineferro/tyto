@@ -37,6 +37,10 @@ const (
 	slotAt    = mediaAt + "/Slot1"
 	insertAt  = slotAt + "/Actions/VirtualMedia.InsertMedia"
 	ejectAt   = slotAt + "/Actions/VirtualMedia.EjectMedia"
+	portsAt   = sysAt + "/EthernetInterfaces"
+	portAt    = portsAt + "/Eth0"
+	bareAt    = portsAt + "/Eth1"
+	nullAt    = portsAt + "/Eth2"
 	partAt    = "/redfish/v1/Chassis/P1"
 	textAt    = "/redfish/v1/Chassis/P2"
 	policyAt  = "/Oem/Example/Policy"
@@ -56,6 +60,7 @@ func capture() neutral {
 		sysAt: `{"Boot":{"BootSourceOverrideEnabled":"Disabled","BootSourceOverrideTarget":"Pxe",` +
 			`"BootSourceOverrideMode":"UEFI","BootOptions":{"@odata.id":"` + sysAt + `/BootOptions"},"BootOrder":["B1","B2"]},` +
 			`"Bios":{"@odata.id":"` + biosAt + `"},"VirtualMedia":{"@odata.id":"` + mediaAt + `"},` +
+			`"EthernetInterfaces":{"@odata.id":"` + portsAt + `"},` +
 			`"Links":{"ManagedBy":[{"@odata.id":"` + mgrAt + `"}]},"Actions":{"#ComputerSystem.Reset":{"target":"` + resetAt +
 			`","ResetType@Redfish.AllowableValues":["On","GracefulRestart"]}}}`,
 		sysAt + "/BootOptions": `{"Members":[{"@odata.id":"` + sysAt + `/BootOptions/1"},` +
@@ -72,6 +77,10 @@ func capture() neutral {
 		mediaAt: `{"Members":[{"@odata.id":"` + slotAt + `"}]}`,
 		slotAt: `{"Id":"Slot1","Actions":{"#VirtualMedia.InsertMedia":{"target":"` + insertAt + `"},` +
 			`"#VirtualMedia.EjectMedia":{"target":"` + ejectAt + `"}}}`,
+		portsAt:   `{"Members":[{"@odata.id":"` + portAt + `"},{"@odata.id":"` + bareAt + `"},{"@odata.id":"` + nullAt + `"}]}`,
+		portAt:    `{"Id":"Eth0","LinkStatus":"LinkUp"}`,
+		bareAt:    `{"Id":"Eth1"}`,
+		nullAt:    `{"Id":"Eth2","LinkStatus":null}`,
 		partAt:    `{"Oem":{"Example":{"Policy":false}}}`,
 		textAt:    `{"Oem":{"Example":{"Policy":"false"}}}`,
 		accountAt: `{"Id":"1","Oem":{"Example":{"Policy":true}}}`,

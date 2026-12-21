@@ -11,6 +11,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/sineferro/tyto/clock"
 	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/operator"
@@ -264,4 +266,60 @@ func FuzzIPMIConfig(f *testing.F) {
 			t.Fatalf("the engine refuses what loaded: %v", err)
 		}
 	})
+}
+
+func TestSOLSettings(t *testing.T) {
+	for keys, want := range map[string]proto.SOLSettings{
+		"{}": {Enabled: true, Level: proto.PrivilegeUser, Accumulate: 20, Threshold: 1, Retries: 7, RetryInterval: 10},
+		"{enabled: false, level: operator, accumulate: 50ms, sendThreshold: 96, retries: 2, retryInterval: 500ms, " +
+			"bitRate: 115200}": {Level: proto.PrivilegeOperator, Accumulate: 10, Threshold: 96, Retries: 2, RetryInterval: 50},
+	} {
+		var s platform.IPMISOL
+		if err := yaml.Unmarshal([]byte(keys), &s); err != nil {
+			t.Fatalf("%s: %v", keys, err)
+		}
+		if got := solSettings(&s); got != want {
+			t.Errorf("%s is read as %+v, want %+v", keys, got, want)
+		}
+	}
+}
+
+func TestConsoleOf(t *testing.T) {
+	p := &platform.Platform{Hardware: platform.Hardware{Computers: map[string]platform.Computer{"host": {}, "other": {}},
+		Wiring: map[string]platform.Wiring{"bmc": {Power: "host"}}}}
+	other := "other"
+	for name, c := range map[string]struct {
+		set  *platform.IPMI
+		want string
+	}{
+		"no set":                   {nil, ""},
+		"a set with no serial":     {&platform.IPMI{}, ""},
+		"the computer it powers":   {&platform.IPMI{SOL: &platform.IPMISOL{}}, "host"},
+		"a computer that it names": {&platform.IPMI{SOL: &platform.IPMISOL{Computer: &other}}, "other"},
+	} {
+		if got := consoleOf(p, "bmc", c.set); got != c.want {
+			t.Errorf("%s: the console is %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+func TestIPMIDevice(t *testing.T) {
+	d := profile.IPMIDevice{ID: 0x21, Revision: 3, Manufacturer: 0x0a0b0c, Product: 0x1234, Auxiliary: []uint8{1, 2, 3, 0xff},
+		Support: []profile.DeviceSupport{profile.SensorDevice, profile.SELDevice, profile.ChassisDevice}}
+	if got := ipmiDevice(d); got.ID != 0x21 || got.Revision != 3 || got.Support != 0x85 || got.Manufacturer != 0x0a0b0c ||
+		got.Product != 0x1234 || *got.Auxiliary != [4]byte{1, 2, 3, 0xff} {
+		t.Errorf("device %+v", got)
+	}
+	if got := ipmiDevice(profile.IPMIDevice{}); got.Auxiliary != nil || got.Support != 0 {
+		t.Errorf("a device that states nothing is %+v", got)
+	}
+}
+
+func TestRevisionsOf(t *testing.T) {
+	form := revisionsOf(profile.IPMI{Version: profile.Value[string]{V: "^v(?P<minor>[0-9]+)[.](?P<major>[0-9]+)$"}})
+	for version, want := range map[string]proto.Revision{"v7.12": {Major: 12, Minor: 7}, "nightly": {}, "": {}} {
+		if got := form(version); got != want {
+			t.Errorf("%q is %+v, want %+v", version, got, want)
+		}
+	}
 }

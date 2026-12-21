@@ -259,10 +259,8 @@ func TestEventLog(t *testing.T) {
 			r := logged(t, machines.Cut(bmcModel, "  event-log:\n", "stated:"))
 			boardOut(t, r)
 			wantEntries(t, r, "1", "2")
-			if code, _ := adminSend(t, r.n, "POST", "/admin/v1/controller/log",
-				`{"controller":"bmc","log":"sel","entry":"note"}`); code != 400 {
-				t.Errorf("an act on a log no model states = %d, want 400", code)
-			}
+			adminWant(t, r.n, 400, "POST", "/admin/v1/controller/log", `{"controller":"bmc","log":"sel","entry":"note"}`,
+				"no-log")
 		})
 	})
 	t.Run("T-EVENT-002", func(t *testing.T) {
@@ -314,10 +312,12 @@ func TestEventLog(t *testing.T) {
 			r := logged(t, stated("full: wrap", "full: stop"))
 			note(t, r)
 			note(t, r)
-			if code, _ := adminSend(t, r.n, "POST", "/admin/v1/controller/log",
-				`{"controller":"bmc","log":"sel","entry":"note"}`); code != 409 {
-				t.Errorf("an act on the full log = %d, want 409, nothing appended", code)
-			}
+			adminWant(t, r.n, 409, "POST", "/admin/v1/controller/log", `{"controller":"bmc","log":"sel","entry":"note"}`,
+				"not-logged")
+			adminWant(t, r.n, 400, "POST", "/admin/v1/controller/log", `{"controller":"bmc","log":"sel","entry":"none"}`,
+				"no-log-entry")
+			adminWant(t, r.n, 400, "POST", "/admin/v1/controller/log", `{"controller":"bmc","log":"none","entry":"note"}`,
+				"no-log")
 			wantEntries(t, r, "1", "2", "3", "4")
 		})
 	})

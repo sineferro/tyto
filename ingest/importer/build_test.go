@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/sanitize"
 	"github.com/sineferro/tyto/testing/fixtures"
 )

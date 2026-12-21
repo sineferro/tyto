@@ -7,13 +7,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sineferro/tyto/controller/files"
 	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/tyto/platform/registry"
 )
 
 // messages are the Base registry's messages, those a controller answers with among them; their wording is the registry's.
 // A query's refusal names nothing of the query, so those carry no argument.
-var messages = files.Base()
+var messages = registry.Base()
 
 // places is how many arguments text has places for.
 func places(text string) int {

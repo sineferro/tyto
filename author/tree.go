@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/answerer"
 )
 
 func (sh *shape) topology() Map {

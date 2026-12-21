@@ -20,7 +20,6 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/capability"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/internal/identity"
@@ -28,6 +27,7 @@ import (
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 )
 
@@ -77,7 +77,9 @@ type model struct {
 	computer string            // the computer the BMC powers; "" for none
 	unset    []profile.Sourced // the regions the node starts at their chart's start, no event or capture having set them
 	host     machine.Host      // the computer the BMC powers, as the machine runs it
+	hosted   bool              // that computer has a host, which a backend may run
 	systems  map[string]string // the computer each system resource stands for, by its path
+	ports    []string          // the ids of the network interfaces its system lists, whose cables may be pulled
 	classes  map[controller.Place]controller.WriteRule
 	rows     []profile.Sourced // where the host's timings, the reports' phase and the host-off readings came from
 	bootRow  profile.Sourced   // where the BMC's boot time came from
@@ -130,6 +132,7 @@ func modelOf(r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int
 	mo := &model{b: d.Binding, pl: pl, computer: pl.Hardware.Wiring[string(answerer.BMC)].Power,
 		host: d.Hosts[pl.Hardware.Wiring[string(answerer.BMC)].Power], systems: d.Systems, classes: writeClasses(),
 		taken: r.Taken(), rows: d.Rows, bootRow: d.Boot, ledger: ledger, bundle: r.Bundle(), att: att}
+	_, mo.hosted = d.Hosts[mo.computer]
 	mo.b.Rows = slices.DeleteFunc(mo.b.Rows, func(r generate.Row) bool { return mo.identifies(t, r) })
 	if key := machine.Region(mo.computer, machine.PowerRegion); mo.computer != "" {
 		mo.hostPower = controller.Rendered(key, d.Values[key].Text)
@@ -145,6 +148,14 @@ func modelOf(r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int
 		for k, v := range capability.BootStart(controller.Opaque(t.Source(answerer.BMC)), mo.system(), mo.computer) {
 			cfg.State[k] = machine.Value{Text: v, Validity: machine.Valid}
 		}
+	}
+	if mo.computer != "" {
+		var collection string
+		if n := pl.Sets[string(answerer.BMC)].Capabilities.NetworkLinks; n != nil {
+			collection = n.Collection
+		}
+		mo.ports = capability.Ports(capability.Context{Source: controller.Opaque(t.Source(answerer.BMC)), System: mo.system(),
+			Computer: mo.computer}, collection)
 	}
 	mo.start = make(map[machine.Key]string, len(cfg.State))
 	for k, v := range cfg.State {
@@ -425,6 +436,11 @@ func (mo *model) identifies(t *recorded.Tree, r generate.Row) bool {
 	}
 	at := placeOf(&set.Identify.At)
 	return controller.Place{Path: r.Path, Pointer: r.Pointer} == controller.Place{Path: t.Kept(at.Path), Pointer: at.Pointer}
+}
+
+// cabled says whether c names a port of the computer the BMC powers, which the system it serves lists.
+func (mo *model) cabled(c machine.Cable) bool {
+	return c.Computer == mo.computer && slices.Contains(mo.ports, c.Port)
 }
 
 // system is the first system resource that stands for the computer the BMC powers; "" for none.

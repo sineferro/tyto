@@ -131,7 +131,8 @@ func capabilityNotes() map[string]string {
 			"is refused as `mismatch`; where none is, it is taken and sets no version. A `SimpleUpdate` action is " +
 			"unsupported unless `fetch` is given. With it the controller fetches the image the action names over HTTP or " +
 			"HTTPS, with no check of the certificate, no proxy and none of the client's credentials, and following at most " +
-			"three redirects to a protocol it takes, and answers when the fetch is done: the image is judged as a pushed one " +
+			"three redirects, each to a protocol it takes and an address with no login, and answers when the fetch is done: " +
+			"the image is judged as a pushed one " +
 			"is. A fetch that fails for any reason, a body over `maxImage`, one cut off and one framed only by the " +
 			"connection's close included, is refused as `fetchFailed`, which says nothing of the cause. A protocol the " +
 			"action names that `fetch` does not take, or one the action does not advertise, inline or in its " +

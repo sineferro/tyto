@@ -26,6 +26,7 @@ type world struct {
 	r        *roost.Roost
 	table    profile.Table
 	machines []*machine
+	vm       *VMHost // where not nil, each node's host is a virtual machine
 }
 
 // machine is one machine of the roost, with its platform tree, what it offers a scenario and the roles of its family. Its
@@ -172,10 +173,10 @@ var _ scenario.Bench = dataNode{}
 
 var errData = errors.New("roostrun: a require reads the capture alone")
 
-func (dataNode) Operate(context.Context, string, []byte) (int, error) { return 0, errData }
-func (dataNode) Status(context.Context) ([]byte, error)               { return nil, errData }
-func (dataNode) BoundTo(string) []string                              { return nil }
-func (dataNode) Level(context.Context, string) error                  { return errData }
+func (dataNode) Operate(context.Context, string, []byte) (int, string, error) { return 0, "", errData }
+func (dataNode) Status(context.Context) ([]byte, error)                       { return nil, errData }
+func (dataNode) BoundTo(string) []string                                      { return nil }
+func (dataNode) Level(context.Context, string) error                          { return errData }
 
 // built are the clients and the roost's tools a scenario runs, each by name. A name the roost or the registry lacks is
 // known before anything is installed, and so is a tool file the roost holds that is not a valid tool.

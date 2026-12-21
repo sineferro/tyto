@@ -64,16 +64,19 @@ type Power struct {
 	Op       PowerOp
 }
 
-// PowerOp is one power request. Shutdown and Restart ask the computer's OS, which may ignore them.
+// PowerOp is one power request. Shutdown and Restart ask the computer's OS, which may ignore them. A press of the power
+// button turns a computer that is off on and, on one that runs, asks its OS as Shutdown does, where the computer has a
+// host; one with none turns off. A hold of it turns the computer on if it is off and otherwise off at once.
 type PowerOp string
 
 const (
-	On       PowerOp = "on"
-	Off      PowerOp = "off"
-	Button   PowerOp = "button"
-	Shutdown PowerOp = "shutdown"
-	Restart  PowerOp = "restart"
-	NMI      PowerOp = "nmi"
+	On         PowerOp = "on"
+	Off        PowerOp = "off"
+	Button     PowerOp = "button"
+	ButtonHold PowerOp = "button-hold"
+	Shutdown   PowerOp = "shutdown"
+	Restart    PowerOp = "restart"
+	NMI        PowerOp = "nmi"
 )
 
 // Reset is a reset of one class to a computer, or to a controller for its own reset.
@@ -196,7 +199,8 @@ const (
 // and the boot entry a one-time next-boot target names. An empty Target clears the request, and an empty Mode
 // the mode; a request that is not Continuous is consumed at boot complete, its mode kept. A Disabled request holds
 // its target and mode, and no boot consumes it. One that Lapses is the end that a controller gives a request of its own accord,
-// which no write asked it for.
+// which no write asked it for. A computer that a backend runs consumes only the request its boot was given, so one written
+// after the boot began waits for the next.
 type Boot struct {
 	Computer, Target, Mode, Next string
 	Continuous, Disabled, Lapses bool
@@ -212,6 +216,14 @@ type BootOrder struct {
 // Media attaches an image to a virtual media slot of a computer; an empty Image detaches it.
 type Media struct{ Computer, Slot, Image string }
 
+// Cable pulls the network cable out of a computer's port, or with Out unset puts it back. It is physical: only the operator
+// makes it, and it holds through the computer's power, resets and AC. Which ports a computer has the machine does not
+// know; whoever carries the act names them.
+type Cable struct {
+	Computer, Port string
+	Out            bool
+}
+
 // Stage queues settings a computer applies at its next POST, or applies them now where Now is set. A setting named
 // BootEntries or BootMode is the boot order or mode the mailbox takes then.
 type Stage struct {
@@ -220,7 +232,7 @@ type Stage struct {
 	Now      bool
 }
 
-// Progress is a computer's boot progress reaching a state, as its host backend reports it. The machine issues it
+// Progress is a computer's boot progress reaching a state, as its host reports it. The machine issues it
 // as the cause of a POST step; Do takes it from no one.
 type Progress struct{ Computer, State string }
 
@@ -241,6 +253,60 @@ func owned(c Command) Command {
 	return c
 }
 
+// GuestOff is the guest of a computer's start turning itself off, as only a computer with a backend does. The computer
+// takes it from its own Source, for the start that runs and of no boot before the last reset that the machine ordered of
+// it: Resets is how many the guest had been through, as the orders to its backend count them. Lost is the guest gone though
+// nothing told it to go: the computer turns off as it does for any guest's off, and a restart asked of its OS is forgotten.
+type GuestOff struct {
+	Computer string
+	Start    uint64
+	Resets   uint64
+	Lost     bool
+}
+
+// GuestReset is the guest of a computer's start resetting itself: the reset is over when the machine is told, and
+// the host's POST begins at once. Resets is as in GuestOff.
+type GuestReset struct {
+	Computer string
+	Start    uint64
+	Resets   uint64
+}
+
+// GuestBoot is the firmware of a computer's start telling where its boot got: it handed over to what it boots (Found), or found
+// nothing to boot. The machine takes it while the boot has states left to walk, and a handover also from the no-boot state,
+// where a person picked what to boot, and no other time. Resets is as in GuestOff. Setup is the firmware opening the setup that
+// the boot request asked for: the request is consumed, and the boot stays where it is until a handover. Ungiven is a boot
+// that could not be given its request, which the machine keeps for the next, and OrderUngiven one that could not be given the
+// order written last, which is given again.
+type GuestBoot struct {
+	Computer string
+	Start    uint64
+	Resets   uint64
+	Found    bool
+	Setup    bool
+	Ungiven  bool
+
+	OrderUngiven bool
+}
+
+// GuestOrder is the guest of a computer's start telling the order of boot entries its firmware has, in Entries as a JSON
+// list, and Written how many orders it had been given when it read it, as the orders to its backend count them. The computer
+// takes it from its own Source for any start it has had, unless an order was written since: the order is then the machine's.
+type GuestOrder struct {
+	Computer string
+	Start    uint64
+	Entries  string
+	Written  uint64
+}
+
+// GuestWrote is the guest of a computer's start writing Text, any bytes, to its serial console. It is no state of the machine
+// and no event, and the computer takes it from its own Source for any start it has had, whether that runs or not.
+type GuestWrote struct {
+	Computer string
+	Start    uint64
+	Text     string
+}
+
 // Tick is the scheduler's 1 s tick, the cause of the batch that samples the signals.
 type Tick struct{}
 
@@ -251,24 +317,30 @@ type OS struct {
 	Delay    time.Duration
 }
 
-func (Feed) act()      {}
-func (Power) act()     {}
-func (Reset) act()     {}
-func (Reseat) act()    {}
-func (Replace) act()   {}
-func (WriteSlot) act() {}
-func (Flash) act()     {}
-func (Fault) act()     {}
-func (SetSignal) act() {}
-func (Freeze) act()    {}
-func (Offset) act()    {}
-func (Link) act()      {}
-func (Misseat) act()   {}
-func (Condition) act() {}
-func (Boot) act()      {}
-func (BootOrder) act() {}
-func (Media) act()     {}
-func (Stage) act()     {}
-func (Progress) act()  {}
-func (Tick) act()      {}
-func (OS) act()        {}
+func (Feed) act()       {}
+func (Power) act()      {}
+func (Reset) act()      {}
+func (Reseat) act()     {}
+func (Replace) act()    {}
+func (WriteSlot) act()  {}
+func (Flash) act()      {}
+func (Fault) act()      {}
+func (SetSignal) act()  {}
+func (Freeze) act()     {}
+func (Offset) act()     {}
+func (Link) act()       {}
+func (Misseat) act()    {}
+func (Condition) act()  {}
+func (Boot) act()       {}
+func (BootOrder) act()  {}
+func (Media) act()      {}
+func (Cable) act()      {}
+func (Stage) act()      {}
+func (Progress) act()   {}
+func (Tick) act()       {}
+func (OS) act()         {}
+func (GuestOff) act()   {}
+func (GuestReset) act() {}
+func (GuestBoot) act()  {}
+func (GuestOrder) act() {}
+func (GuestWrote) act() {}

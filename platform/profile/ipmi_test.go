@@ -240,11 +240,12 @@ func TestIPMIRead(t *testing.T) {
 	if i.Users.V != profile.Split || i.Users.From != profile.Manual {
 		t.Errorf("users %+v", i.Users)
 	}
-	if d := i.Device.V.Device(); d.ID != 0x21 || d.Revision != 3 || d.Support != 0x85 || d.Manufacturer != 0x0a0b0c ||
-		d.Product != 0x1234 || *d.Auxiliary != [4]byte{1, 2, 3, 0xff} {
+	if d := i.Device.V; d.ID != 0x21 || d.Revision != 3 ||
+		!slices.Equal(d.Support, []profile.DeviceSupport{profile.SensorDevice, profile.SELDevice, profile.ChassisDevice}) ||
+		d.Manufacturer != 0x0a0b0c || d.Product != 0x1234 || !slices.Equal(d.Auxiliary, []uint8{1, 2, 3, 0xff}) {
 		t.Errorf("device %+v", d)
 	}
-	if got := i.Revisions()("v7.12"); got != (ipmi.Revision{Major: 12, Minor: 7}) || i.WarmReset.V != profile.ResetsController {
+	if got, _ := i.Versions()("v7.12"); got != (ipmi.Revision{Major: 12, Minor: 7}) || i.WarmReset.V != profile.ResetsController {
 		t.Errorf("v7.12 is %+v, warm reset %v", got, i.WarmReset)
 	}
 	if v := i.InvalidSensor.V; v != (profile.IPMIInvalidSensor{Unavailable: true, Raw: 0x7f}) {
@@ -394,7 +395,7 @@ func TestIPMISourced(t *testing.T) {
 
 func TestIPMIRevisions(t *testing.T) {
 	ipmiOf := loads(t, head).Defaults["fam"].IPMI
-	form, versions := ipmiOf.Revisions(), ipmiOf.Versions()
+	versions := ipmiOf.Versions()
 	for version, want := range map[string]ipmi.Revision{
 		"0.00":                   {},
 		"1.0":                    {Major: 1},
@@ -412,9 +413,6 @@ func TestIPMIRevisions(t *testing.T) {
 		"99999999999999999999.1": {},
 		"1.99999999999999999999": {},
 	} {
-		if got := form(version); got != want {
-			t.Errorf("%q is %+v, want %+v", version, got, want)
-		}
 		if got, found := versions(version); got != want || found != (version == "0.00" || want != ipmi.Revision{}) {
 			t.Errorf("%q is %+v, %v, want %+v, found unless it is none", version, got, found, want)
 		}
@@ -427,7 +425,11 @@ func FuzzIPMIRevision(f *testing.F) {
 	for _, s := range []string{"1.0", "2025.11", "nightly", "128.100", "1.99999999999999999999"} {
 		f.Add(s)
 	}
-	form := loads(f, head).Defaults["fam"].IPMI.Revisions()
+	versions := loads(f, head).Defaults["fam"].IPMI.Versions()
+	form := func(version string) ipmi.Revision {
+		r, _ := versions(version)
+		return r
+	}
 	f.Fuzz(func(t *testing.T, version string) {
 		r := form(version)
 		if r.Major > 0x7f || r.Minor>>4 > 9 || r.Minor&0x0f > 9 {

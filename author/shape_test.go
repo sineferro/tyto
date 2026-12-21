@@ -11,9 +11,9 @@ import (
 
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/answerer"
 	"github.com/sineferro/tyto/ingest/generate"
 	machinesignal "github.com/sineferro/tyto/machine/signal"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 )
 

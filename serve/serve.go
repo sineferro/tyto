@@ -55,6 +55,12 @@ var Flags = []config.Flag{
 	{Name: "scenario", Help: "the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with " +
 		"the machine's own capture; excludes --replay, --platform, --bundle and --family"},
 	{Name: "machine", Help: "the machine the scenario starts; the only one it applies to, by default; only with --scenario"},
+	{Name: "vm", Help: "YAML file that has the node run the host of the computer its BMC powers as a virtual machine: " +
+		"qemu (the program, required), code and vars (the firmware's code and variables template, both or neither; " +
+		"beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk " +
+		"made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, " +
+		"or the unrestricted user network with tftp, bootfile and http; nowhere if left out); only with a modelled node whose " +
+		"BMC powers a computer that has a host"},
 	{Name: "seed", Help: "the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and " +
 		"tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login " +
 		"recorded in one works in the other; drawn afresh for each node where not given; status reports it"},
@@ -128,6 +134,10 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	}
 	cfg.Log = &locked{w: env.Stderr}
 	cfg.Level = admission.LevelOf(r, req)
+	// Before a node runs a host, whose process a signal that ended this one would leave running where the system does not
+	// end a child with its parent.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	nodes, err := node.Bind(res, cfg, many.Replicas, env.Clock)
 	if err != nil {
 		return refusedNode(err)
@@ -158,8 +168,6 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 		}
 		fmt.Fprintf(cfg.Log, "tyto serve: no accounts given: generated the %s %s; %s\n", a.RoleID, a.UserName, where)
 	}
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	for _, n := range nodes {
 		_, err := fmt.Fprintf(env.Stdout, "redfish %s\nadmin %s\n", n.RedfishAddr(), n.AdminAddr())
 		if a := n.IPMIAddr(); err == nil && a != nil {
@@ -202,6 +210,10 @@ func refusedNode(err error) error {
 		return exit.Usagef("--addr, --admin-addr and --ipmi-addr must each name an address")
 	case errors.Is(err, node.ErrTestCA):
 		return exit.Usagef("--test-ca serves a platform that attests its parts: this one attests none")
+	case errors.Is(err, node.ErrNoHost):
+		return exit.Usagef("--vm runs a host: the node is not modelled or its BMC powers no computer that has one")
+	case errors.Is(err, node.ErrHost):
+		return hostRefused(err)
 	case errors.Is(err, node.ErrConfig):
 		return exit.Usagef("the node is missing a setting")
 	}
@@ -305,6 +317,17 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 	}
 	if cfg.Accounts, cfg.Generated, err = accounts(env, eff["accounts"]); err != nil {
 		return fail(err)
+	}
+	if f := eff["vm"]; f.From != "" {
+		if replay != "" && platformName == "" {
+			return fail(exit.Usagef("--vm runs the host of a modelled node: name --platform or --scenario"))
+		}
+		if cfg.Host, err = hostSettings(f.Val); err != nil {
+			return fail(err)
+		}
+		if n := cfg.Host.Network; n != nil && many.Count > 1 && !strings.Contains(n.Tap, "%n") && n.Tap != "" {
+			return fail(exit.Usagef("--vm: a tap is one node's: put %%n in its name, for the node's number, to run several"))
+		}
 	}
 	many.scenario, many.machine, many.table = scenario, machine, table
 	req = admission.Request{Platform: platformName, Bundle: eff["bundle"].Val, Family: eff["family"].Val, Pin: writes == "pin"}

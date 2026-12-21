@@ -12,7 +12,8 @@
 // for those waits too: once the move is made it is refused at its connection, never answered at the old level, and
 // where the move fails it goes on at the old level, its session intact. The operator API stays open while a move waits
 // for its requests, since one of them may wait on node time only the operator moves; it is held off only while the
-// state is taken and handed over. A restore of a snapshot is one step in the same way, through the same door, but the
+// state is taken and handed over, and what falls due on the machine meanwhile happens once, on the machine the node goes
+// on with. A restore of a snapshot is one step in the same way, through the same door, but the
 // life goes on: a request that waited for it is answered on the state restored, or on the old one where it fails.
 //
 // The Redfish socket outlives every life and suits the state of the surface it serves before whoever changed that state

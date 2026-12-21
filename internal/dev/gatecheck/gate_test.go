@@ -319,6 +319,35 @@ func TestParseGates(t *testing.T) {
 				"070..073, 080..082, 091 and 092 in ./view/ipmi, ./node and ./testing/roostrun", got)
 		}
 	})
+	t.Run("the repository's host gates files parse", func(t *testing.T) {
+		host := repoSuites(t, "host.txt")
+		ids := []string{"T-HOST-001", "T-HOST-002", "T-HOST-003", "T-HOST-004", "T-HOST-005", "T-HOST-006", "T-HOST-012",
+			"T-HOST-015", "T-HOST-016", "T-HOST-018", "T-HOST-019", "T-HOST-022", "T-HOST-023", "T-HOST-024", "T-HOST-031",
+			"T-HOST-032", "T-HOST-033", "T-HOST-034", "T-HOST-035", "T-HOST-040", "T-HOST-042", "T-HOST-043", "T-HOST-047",
+			"T-HOST-049", "T-HOST-050", "T-HOST-051", "T-HOST-055", "T-HOST-056", "T-HOST-060", "T-HOST-061", "T-HOST-062",
+			"T-HOST-072", "T-HOST-070", "T-HOST-071"}
+		dirs := []string{"./internal/dev/layers", "./machine", "./machine/vm", "./machine/vm/efivars", "./node", "./serve",
+			"./testing/roostrun"}
+		journeys := []string{"host-provision", "host-run", "client-power", "client-reset-force-on",
+			"client-reset-force-restart", "client-reset-force-restart-power", "client-reset-graceful-restart",
+			"client-reset-graceful-shutdown", "client-reset-power-cycle", "client-boot", "client-boot-held",
+			"client-continuous", "boot-override", "virtual-media", "ipmi-power", "ipmi-boot", "bmclib-power", "bmclib-boot",
+			"bmclib-media", "gofish-power", "gofish-boot", "gofish-media"}
+		want := map[string][]string{"T-HOST-070": journeys, "T-HOST-071": {"host-provision"}}
+		if h := host["HOST"]; len(host) != 1 || !slices.Equal(h.IDs, ids) || !slices.Equal(h.Dirs, dirs) ||
+			!reflect.DeepEqual(h.Cases, want) {
+			t.Errorf("suites %+v, want HOST alone, of %v in %v, with T-HOST-070 carried by the journeys and T-HOST-071 by "+
+				"host-provision", host, ids, dirs)
+		}
+		vm := repoSuites(t, "host-vm.txt")
+		ids = []string{"T-HOST-010", "T-HOST-011", "T-HOST-013", "T-HOST-014", "T-HOST-017", "T-HOST-020", "T-HOST-021",
+			"T-HOST-030", "T-HOST-036", "T-HOST-041", "T-HOST-044", "T-HOST-045", "T-HOST-046", "T-HOST-048", "T-HOST-052",
+			"T-HOST-053", "T-HOST-054", "T-HOST-080", "T-HOST-081", "T-HOST-082"}
+		if h := vm["HOST"]; len(vm) != 1 || !slices.Equal(h.IDs, ids) || !slices.Equal(h.Dirs, []string{"./node/e2e"}) ||
+			len(h.Cases) != 0 {
+			t.Errorf("suites %+v, want HOST alone, of %v in ./node/e2e, with no case lines", vm, ids)
+		}
+	})
 	t.Run("invalid files are refused", func(t *testing.T) {
 		for name, in := range map[string]string{
 			"empty file":            "",

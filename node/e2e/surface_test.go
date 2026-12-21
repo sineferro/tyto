@@ -316,34 +316,33 @@ func TestSurfaceAct(t *testing.T) {
 		const head = `{"controller":"bmc","surface":"redfish","state":`
 		r := modelServed(t, rigs(plainLife))
 		for name, c := range map[string]struct {
-			body string
-			want int
+			body    string
+			want    int
+			because string
 		}{
-			"a state that is none":            {head + `"asleep"}`, 400},
-			"a surface that is none":          {`{"controller":"bmc","surface":"ipmi","state":"stuck"}`, 400},
-			"a controller that is none":       {`{"controller":"nothing","surface":"redfish","state":"stuck"}`, 400},
-			"an end of an up surface":         {head + `"up","for":"1m"}`, 400},
-			"an end of a restarting one":      {head + `"restarting","for":"1m"}`, 400},
-			"an end of none":                  {head + `"stuck","for":"0s"}`, 400},
-			"a negative end":                  {head + `"stuck","for":"-1s"}`, 400},
-			"an end past the longest":         {head + `"stuck","for":"25h"}`, 400},
-			"an end that is no duration":      {head + `"stuck","for":"soon"}`, 400},
-			"a null end":                      {head + `"stuck","for":null}`, 400},
-			"no state":                        {`{"controller":"bmc","surface":"redfish"}`, 400},
-			"a member it does not take":       {head + `"stuck","count":1}`, 400},
-			"the longest end":                 {head + `"stuck","for":"24h"}`, 204},
-			"a restart, which ends by itself": {head + `"restarting"}`, 204},
-			"up":                              {head + `"up"}`, 204},
+			"a state that is none":         {head + `"asleep"}`, 400, "bad-body"},
+			"a surface that is none":       {`{"controller":"bmc","surface":"ipmi","state":"stuck"}`, 400, "no-surface"},
+			"a controller that is none":    {`{"controller":"none","surface":"redfish","state":"stuck"}`, 400, "no-controller"},
+			"an end of an up surface":      {head + `"up","for":"1m"}`, 400, "bad-body"},
+			"an end of a restarting one":   {head + `"restarting","for":"1m"}`, 400, "bad-body"},
+			"an end of none":               {head + `"stuck","for":"0s"}`, 400, "bad-body"},
+			"a negative end":               {head + `"stuck","for":"-1s"}`, 400, "bad-body"},
+			"an end past the longest":      {head + `"stuck","for":"25h"}`, 400, "bad-body"},
+			"an end that is no duration":   {head + `"stuck","for":"soon"}`, 400, "bad-body"},
+			"a null end":                   {head + `"stuck","for":null}`, 400, "bad-body"},
+			"no state":                     {`{"controller":"bmc","surface":"redfish"}`, 400, "bad-body"},
+			"a member it does not take":    {head + `"stuck","count":1}`, 400, "bad-body"},
+			"the longest end":              {head + `"stuck","for":"24h"}`, 204, ""},
+			"a restart, which ends itself": {head + `"restarting"}`, 204, ""},
+			"up":                           {head + `"up"}`, 204, ""},
 		} {
 			t.Run(name, func(t *testing.T) {
-				if code, _ := adminSend(t, r.n, "POST", "/admin/v1/surface/set", c.body); code != c.want {
-					t.Errorf("%s = %d, want %d", c.body, code, c.want)
-				}
+				adminWant(t, r.n, c.want, "POST", "/admin/v1/surface/set", c.body, c.because)
 			})
 		}
 		t.Run("a node whose set states no surface life is in conflict, and a replay has no such act", func(t *testing.T) {
 			plain := modelServed(t, levelsRig(t))
-			adminWant(t, plain.n, 409, "POST", "/admin/v1/surface/set", head+`"stuck"}`)
+			adminWant(t, plain.n, 409, "POST", "/admin/v1/surface/set", head+`"stuck"}`, "surface-absent")
 			rep := replaying(t, sessionStore(t, sessionCapture(300)), withRules(t, nil))
 			adminWant(t, rep.n, 404, "POST", "/admin/v1/surface/set", head+`"stuck"}`)
 		})
@@ -351,7 +350,7 @@ func TestSurfaceAct(t *testing.T) {
 			r := modelServed(t, levelRig(t, "levels", surfacing(levelsL1, plainLife)))
 			wantSet(t, r.n, "stuck", "")
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
-			adminWant(t, r.n, 409, "POST", "/admin/v1/surface/set", head+`"stuck"}`)
+			adminWant(t, r.n, 409, "POST", "/admin/v1/surface/set", head+`"stuck"}`, "surface-absent")
 			if got := adminWant(t, r.n, 200, "GET", "/admin/v1/status", ""); strings.Contains(got, "surfaces") {
 				t.Errorf("status names surfaces at a level whose set states none: %.300s", got)
 			}
@@ -362,7 +361,8 @@ func TestSurfaceAct(t *testing.T) {
 			if got := darkOf(t, r.n); !slices.Equal(got, []string{"far"}) {
 				t.Fatalf("the dark controllers are %v, want far", got)
 			}
-			adminWant(t, r.n, 409, "POST", "/admin/v1/surface/set", `{"controller":"far","surface":"redfish","state":"stuck"}`)
+			adminWant(t, r.n, 409, "POST", "/admin/v1/surface/set", `{"controller":"far","surface":"redfish","state":"stuck"}`,
+				"surface-absent")
 		})
 		t.Run("the act may be scheduled", func(t *testing.T) {
 			r := modelServed(t, rigs(plainLife))

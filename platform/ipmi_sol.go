@@ -43,30 +43,6 @@ func (s *IPMISOL) Rate() uint8 {
 	return uint8(firstBitRate + slices.Index(solBitRates, *s.BitRate)) //nolint:gosec // one of them, or the set is refused
 }
 
-// Settings are the settings it starts with, each a default where the set does not state it.
-func (s *IPMISOL) Settings() ipmi.SOLSettings {
-	out := ipmi.SOLSettings{Enabled: s.Enabled == nil || *s.Enabled, Level: ipmi.PrivilegeUser, Accumulate: 20, Threshold: 1,
-		Retries: 7, RetryInterval: 10}
-	if s.Level != 0 {
-		out.Level = s.Level.Privilege()
-	}
-	// Each is in the bounds that check holds it to.
-	//nolint:gosec // and so fits its byte
-	for _, v := range []struct {
-		to     *uint8
-		stated bool
-		n      func() int
-	}{{&out.Accumulate, s.Accumulate != nil, func() int { return int(*s.Accumulate / ipmi.SOLAccumulateUnit) }},
-		{&out.Threshold, s.SendThreshold != nil, func() int { return *s.SendThreshold }},
-		{&out.Retries, s.Retries != nil, func() int { return *s.Retries }},
-		{&out.RetryInterval, s.RetryInterval != nil, func() int { return int(*s.RetryInterval / ipmi.SOLRetryUnit) }}} {
-		if v.stated {
-			*v.to = uint8(v.n())
-		}
-	}
-	return out
-}
-
 func (s *IPMISOL) check() error {
 	between := func(d *time.Duration, least, most, unit time.Duration) bool {
 		return d == nil || *d >= least && *d <= most && *d%unit == 0
@@ -89,21 +65,11 @@ func (s *IPMISOL) check() error {
 	return nil
 }
 
-// of is the computer whose console it is, for a controller that powers the one named, and whether hardware h has it.
-func (s *IPMISOL) of(h *Hardware, powers string) (string, bool) {
+// on says whether hardware h has the computer whose console it is, for a controller that powers the one named.
+func (s *IPMISOL) on(h *Hardware, powers string) bool {
 	if s.Computer != nil {
 		powers = *s.Computer
 	}
 	_, ok := h.Computers[powers]
-	return powers, ok
-}
-
-// Console is the computer whose serial console serial over LAN is, of a controller whose set i is in p, empty where it serves
-// none.
-func (p *Platform) Console(controller string, i *IPMI) string {
-	if i == nil || i.SOL == nil {
-		return ""
-	}
-	computer, _ := i.SOL.of(&p.Hardware, p.Hardware.Wiring[controller].Power)
-	return computer
+	return ok
 }

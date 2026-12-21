@@ -520,8 +520,11 @@ func checkSet(file string, s *ControllerSet) error {
 // The most POST states a host steps through, and the longest any host or controller timing may be.
 const maxPost, maxTiming = 64, 24 * time.Hour
 
+// The serial ports a host's console can be on.
+var consolePorts = []string{FirstPort, SecondPort}
+
 // checkHosts holds each host's timings to a computer the hardware has, each at most a day and none below zero (a
-// stated delay or boot is over zero: where there is none, it is left out), its
+// stated delay or boot is over zero: where there is none, it is left out), its console to a port it has, its
 // POST to states named once and apart from the one that completes the boot, and each controller's boot alike.
 func checkHosts(h *Hardware) error {
 	malformed := func(what string) error { return fmt.Errorf("platform: hardware.yaml %w: %s", ErrMalformed, what) }
@@ -534,6 +537,9 @@ func checkHosts(h *Hardware) error {
 		}
 		if len(host.Post) > maxPost || !stated(host.ShutdownTime) || !stated(host.PowerTime) {
 			return malformed("a host timing out of bounds")
+		}
+		if host.ConsolePort != "" && !slices.Contains(consolePorts, host.ConsolePort) {
+			return malformed("a console on a serial port the host does not have")
 		}
 		seen := map[string]bool{host.Complete: true}
 		for _, s := range host.Post {

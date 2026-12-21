@@ -11,6 +11,7 @@ import (
 
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -525,6 +526,14 @@ func TestDesyncPassesThrough(t *testing.T) {
 	}
 	if v, ok := w.b.View().Value(hostOrder); !ok || v.Text != `["x"]` {
 		t.Errorf("belief %q, %v; want the truth", v.Text, ok)
+	}
+	if err := w.core.Attach("host", machinetest.NewBackend()); err != nil {
+		t.Fatal(err)
+	}
+	w.core.Do(machine.Command{From: machine.Source{Kind: machine.Computer, ID: "host"},
+		Act: machine.GuestClock{Computer: "host", Start: 1, Offset: time.Hour}})
+	if got := w.b.ClockAt("host", epoch); got != time.Hour {
+		t.Errorf("the RTC is %v ahead, want an hour", got)
 	}
 }
 

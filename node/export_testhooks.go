@@ -10,6 +10,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/vm"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -53,4 +54,20 @@ func (n *Node) Rows() []generate.Row {
 		return slices.Clone(mo.b.Rows)
 	}
 	return nil
+}
+
+// TapHosts has the VM of node i of every node opened afterwards record by the tap f gives it, nil for none; a nil f
+// undoes it.
+func TapHosts(f func(index int) *vm.Tap) {
+	if f == nil {
+		tapping.Store(nil)
+		return
+	}
+	tapping.Store(&f)
+}
+
+// Host is the virtual machine that runs the node's host, nil where none does.
+func (n *Node) Host() *vm.VM {
+	v, _ := n.vm.(*vm.VM)
+	return v
 }

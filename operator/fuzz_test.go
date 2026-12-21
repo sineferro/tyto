@@ -7,14 +7,28 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	"net/http"
+	"net/http/httptest"
+	"regexp"
 	"testing"
 
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/operator"
 )
 
+// reasonForm is the one body a refusal may have: exactly one reason, in the form the API gives them.
+var reasonForm = regexp.MustCompile(`^\{"reason":"[a-z0-9][a-z0-9-]{0,47}"\}\n$`)
+
+// onlyReason says w, an answer of 400 or more, is a bare status, or a 400 or a 409 that gives exactly one reason.
+func onlyReason(w *httptest.ResponseRecorder) bool {
+	if w.Header().Get("Content-Type") == "" && w.Body.Len() == 0 {
+		return w.Code != 400 && w.Code != 409
+	}
+	return (w.Code == 400 || w.Code == 409) && w.Header().Get("Content-Type") == "application/json" &&
+		reasonForm.MatchString(w.Body.String())
+}
+
 // FuzzOperatorBody holds that no body sent to any operation panics the handler, is answered 408 or 422, is refused
-// with anything but a bare status, or is refused after reaching the node, and that a pin the node is handed, written
+// with anything but a reason, or is refused after reaching the node, and that a pin the node is handed, written
 // back as a body, hands the node the same pin. It is seeded from the rows of each table.
 func FuzzOperatorBody(f *testing.F) {
 	var called int
@@ -84,6 +98,9 @@ func FuzzOperatorBody(f *testing.F) {
 		`{"controller":"bmc","surface":"redfish","state":"stuck","for":"25h"}`,
 		`{"controller":"bmc","surface":"redfish","state":"asleep"}`,
 		`{"controller":"bmc","surface":"redfish","state":"stuck","for":null}`)
+	seed("/admin/v1/machine/cable", `{"computer":"host","port":"eth0","out":true}`,
+		`{"computer":"host","port":"eth0","out":false}`, `{"computer":"host","port":"eth0"}`,
+		`{"computer":"host","port":"","out":true}`, `{"computer":"host","port":"eth0","out":1}`)
 	seed("/admin/v1/update/expect/clear", `{"id":3}`, `{"all":true}`, `{}`)
 	seed("/admin/v1/attestation/arm", `{"part":"gpu1","symptom":"mismatch"}`, `{"part":"","symptom":"recovery"}`,
 		`{"part":"gpu1"}`, `{"part":7,"symptom":"x"}`)
@@ -108,7 +125,7 @@ func FuzzOperatorBody(f *testing.F) {
 		switch {
 		case w.Code == 408 || w.Code == 422:
 			t.Fatalf("%s %q answered %d", op, body, w.Code)
-		case w.Code >= 400 && (w.Header().Get("Content-Type") != "" || w.Body.Len() != 0):
+		case w.Code >= 400 && !onlyReason(w):
 			t.Fatalf("%s %q refused with %q", op, body, w.Body.String())
 		case w.Code >= 400 && called != 0:
 			t.Fatalf("%s %q refused %d after reaching the node", op, body, w.Code)
@@ -159,7 +176,7 @@ func sameJSON(a, b []byte) bool {
 }
 
 // FuzzGatePath holds that a request reaches the node only by exactly the method and path of a route, whatever else the
-// target says of it, and that every other answer of 400 or more is a bare status.
+// target says of it, and that every other answer of 400 or more is a bare status or a reason.
 func FuzzGatePath(f *testing.F) {
 	var called int
 	h := handler(secret, watched(&called))
@@ -190,7 +207,7 @@ func FuzzGatePath(f *testing.F) {
 		if w.Code == 200 && !served && !openapi {
 			t.Fatalf("%s %q was served", method, target)
 		}
-		if w.Code >= 400 && (w.Header().Get("Content-Type") != "" || w.Body.Len() != 0) {
+		if w.Code >= 400 && !onlyReason(w) {
 			t.Fatalf("%s %q refused with %q", method, target, w.Body.String())
 		}
 	})

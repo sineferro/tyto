@@ -15,6 +15,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/machines"
 )
 
@@ -407,9 +408,7 @@ func TestUpdateStall(t *testing.T) {
 				r := firstModelled(t, m)
 				for _, c := range [][2]string{{"update/stall", `{"phase":"verify"}`}, {"update/stall/clear", `{"id":1}`},
 					{"update/stall/clear", `{"all":true}`}} {
-					if code, _ := adminSend(t, r.n, "POST", "/admin/v1/"+c[0], c[1]); code != 409 {
-						t.Errorf("%s %s on a node with no phased update = %d, want 409", c[0], c[1], code)
-					}
+					adminWant(t, r.n, 409, "POST", "/admin/v1/"+c[0], c[1], "no-phases")
 				}
 				if rep := updatesOf(t, r); len(rep.Stalls) != 0 {
 					t.Errorf("the updates report %+v armed, want no stall", rep.Stalls)
@@ -418,23 +417,27 @@ func TestUpdateStall(t *testing.T) {
 		})
 		t.Run("a stall not well formed is a bad request, and arms nothing", func(t *testing.T) {
 			r := phasedNode(t, "", "")
-			for name, c := range map[string][2]string{
-				"a phase there is not":           {"update/stall", `{"phase":"later"}`},
-				"no phase":                       {"update/stall", `{}`},
-				"a controller the node lacks":    {"update/stall", `{"phase":"verify","controller":"nowhere"}`},
-				"a component nothing flashes":    {"update/stall", `{"phase":"verify","component":"board"}`},
-				"a count below none":             {"update/stall", `{"phase":"verify","count":-1}`},
-				"a window that is not a window":  {"update/stall", `{"phase":"verify","window":{"after":"soon"}}`},
-				"a clear of an entry not held":   {"update/stall/clear", `{"id":7}`},
-				"a clear with neither id or all": {"update/stall/clear", `{}`},
+			for name, c := range map[string][3]string{
+				"a phase there is not":           {"update/stall", `{"phase":"later"}`, "bad-body"},
+				"no phase":                       {"update/stall", `{}`, "bad-body"},
+				"a controller the node lacks":    {"update/stall", `{"phase":"verify","controller":"nowhere"}`, "no-controller"},
+				"a component nothing flashes":    {"update/stall", `{"phase":"verify","component":"board"}`, "no-component"},
+				"a count below none":             {"update/stall", `{"phase":"verify","count":-1}`, "bad-body"},
+				"a window that is none":          {"update/stall", `{"phase":"verify","window":{"after":"soon"}}`, "bad-body"},
+				"a clear of an entry not held":   {"update/stall/clear", `{"id":7}`, "no-entry"},
+				"a clear with neither id or all": {"update/stall/clear", `{}`, "bad-body"},
 			} {
-				if code, _ := adminSend(t, r.n, "POST", "/admin/v1/"+c[0], c[1]); code != 400 {
-					t.Errorf("%s = %d, want 400", name, code)
+				if code, got := adminSend(t, r.n, "POST", "/admin/v1/"+c[0], c[1]); code != 400 || got != nodetest.Refused(c[2]) {
+					t.Errorf("%s = %d %q, want 400 %s", name, code, got, c[2])
 				}
 			}
 			if got := updatesOf(t, r).Stalls; len(got) != 0 {
 				t.Errorf("a refused stall left %+v armed", got)
 			}
+			for range 64 {
+				armStall(t, r, `{"phase":"verify"}`)
+			}
+			adminWant(t, r.n, 409, "POST", "/admin/v1/update/stall", `{"phase":"verify"}`, "arms-full")
 		})
 		t.Run("a stall is an act the schedule can fire", func(t *testing.T) {
 			r := phasedNode(t, "", "")

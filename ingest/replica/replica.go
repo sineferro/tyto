@@ -20,7 +20,7 @@ import (
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/internal/identity"
-	classed "github.com/sineferro/tyto/internal/rules"
+	"github.com/sineferro/tyto/sanitize/classed"
 )
 
 // redraws bounds the keys one replica tries before its identity is refused as colliding with another's.
@@ -69,7 +69,6 @@ type replica struct {
 // identities are the identity values the capture's bodies hold: those its classed members hold, and the MACs its
 // other text holds.
 func identities(s recorded.Store) found {
-	set := mustSet(classed.New(must(classed.Embedded("base"))))
 	f := found{members: map[string]bool{}, present: map[[2]string]bool{}}
 	seen := map[[2]string]bool{}
 	add := func(o identity.Original) {
@@ -80,15 +79,14 @@ func identities(s recorded.Store) found {
 		}
 	}
 	for _, body := range bodies(s) {
-		_, _ = set.Walk(body, func(h classed.Hit) {
-			o := h.Original
-			if h.Kind != classed.Identify || o.Number || !replicated(o.Class) {
+		classed.Identities(body, func(o identity.Original, names []string) {
+			if o.Number || !replicated(o.Class) {
 				return
 			}
 			add(identity.Original{Class: o.Class, Value: o.Value, Prefix: o.Prefix, Domain: o.Domain, Shaped: o.Shaped,
 				Image: o.Image})
-			if len(h.Names) > 0 {
-				f.members[h.Names[len(h.Names)-1]] = true
+			if len(names) > 0 {
+				f.members[names[len(names)-1]] = true
 			}
 		})
 		ts, ok := texts(body)
@@ -157,20 +155,6 @@ func isScheme(v string) bool {
 }
 
 func notAddress(r rune) bool { return !strings.ContainsRune(".:0123456789abcdefABCDEF", r) }
-
-func must(f classed.File, err error) classed.File {
-	if err != nil {
-		panic(err) // the base file is embedded, so it fails only in a broken build
-	}
-	return f
-}
-
-func mustSet(s *classed.Set, err error) *classed.Set {
-	if err != nil {
-		panic(err) // the base file is embedded, so it fails only in a broken build
-	}
-	return s
-}
 
 func bodies(s recorded.Store) [][]byte {
 	var out [][]byte

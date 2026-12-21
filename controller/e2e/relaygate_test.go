@@ -138,10 +138,6 @@ func TestHostGate(t *testing.T) {
 			t.Fatalf("the controller's tests do not use the scripted machine: %v", deps)
 		}
 		for _, d := range deps {
-			// The answerer holds the record type the fixtures and the roost hand over, and imports nothing above it.
-			if d == module+"ingest/answerer" {
-				continue
-			}
 			for _, layer := range []string{"view", "operator", "node", "host", "ingest"} {
 				if rest, ok := strings.CutPrefix(d, module+layer); ok && (rest == "" || strings.HasPrefix(rest, "/")) {
 					t.Errorf("the controller's tests pull in %s", d)

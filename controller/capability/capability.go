@@ -2,7 +2,7 @@
 
 // Package capability is the behaviour a controller's data cannot say, as generic capabilities a controller set
 // switches on by name and parameterises: reset, boot-override, boot-order, mirrored-boot-order, staged-settings,
-// stored-settings, post-code, virtual-media, firmware-update, password-keeps-sessions, reset-keeps-sessions,
+// stored-settings, post-code, virtual-media, network-links, firmware-update, password-keeps-sessions, reset-keeps-sessions,
 // attestation, event-log, event-service, certificate-replace and machine-acts. A set of them is the controller's behaviour.
 package capability
 
@@ -114,6 +114,7 @@ var builders = map[string]builder{
 	"stored-settings":     {"stored", buildStored},
 	"post-code":           {"post", buildPost},
 	"virtual-media":       {"media", buildMedia},
+	"network-links":       {"links", buildNetworkLinks},
 	"attestation":         {"attest", buildAttest},
 	// desync runs in the controller's view of the machine, not in what it shows or judges.
 	"firmware-update":     {"update", buildUpdate},
@@ -153,7 +154,7 @@ type systemBody struct {
 		BootOptions ref
 		BootOrder   []string
 	}
-	Bios, VirtualMedia ref
+	Bios, VirtualMedia, EthernetInterfaces ref
 }
 
 // New is the set of capabilities caps names, built over ctx. A capability not named does not run, and two that

@@ -87,7 +87,7 @@ func TestFreeze(t *testing.T) {
 			if !moved {
 				t.Errorf("twenty ticks after the freeze ended the sensor still reads %s, want it sampled again", frozen)
 			}
-			adminWant(t, tm.r.n, 400, "POST", "/admin/v1/machine/freeze", `{"signal":"nowhere.temp0"}`)
+			adminWant(t, tm.r.n, 400, "POST", "/admin/v1/machine/freeze", `{"signal":"nowhere.temp0"}`, "invalid")
 		})
 	})
 }

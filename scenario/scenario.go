@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sineferro/tyto/roost"
@@ -65,12 +67,14 @@ func (s Status) String() string {
 	return "none"
 }
 
-// Failure is where a scenario failed and why, in fixed words and indexes. It never holds a byte of an answer, a
-// scenario or a roost: Step is the index of the step, Request that of the request in its session (or of the
-// element, for a step with none; -1 where it has none), Check that of the check in its expect (-1 where none).
+// Failure is where a scenario failed and why, in fixed words, numbers and indexes. Of an answer it holds only what the operator
+// API gave to the act of a step: its status, and its reason, which is a word of the API's own form. It never holds another byte
+// of an answer, nor any of a scenario or a roost: Step is the index of the step, Request that of the request in its session (or
+// of the element, for a step with none; -1 where it has none), Check that of the check in its expect (-1 where none).
 // Why is one of: outcome, status, exit, code, length, headers, equals, not, oneOf, has, same, captured, contains, golden
 // and the name of the golden, excludes, wait bound, bundle refused, bound exceeded, login, transport, timeout,
-// substitution, match, save, act, unavailable.
+// substitution, match, save, act, unavailable, unoffered. After outcome, an operator's step says the status that its act
+// was answered with, and the reason where it gave one.
 type Failure struct {
 	Step, Request, Check int
 	Why                  string
@@ -102,11 +106,13 @@ func (r Report) String() string {
 
 // Bench is what a scenario needs of the machine beyond its Redfish service: the operator's acts, status and clock,
 // what the capture holds, and a move to another level. A real BMC has none of it, and a scenario that needs any is
-// not applicable there. The clock is the node's, driven; the engine never reads or waits on the wall clock.
+// not applicable there. The clock is the node's; the engine itself never reads or waits on the wall clock, and moves the
+// node's clock only by the acts ClockAdvance and WaitAdvance.
 type Bench interface {
-	// Operate makes one act of the operator API, by name, with body, and gives the status it answered. An error is a
-	// failure of the call itself.
-	Operate(ctx context.Context, act string, body []byte) (status int, err error)
+	// Operate makes one act of the operator API, by name, with body, and gives the status it answered, and the reason of a
+	// refusal that gives one in the API's own form, never any other byte of the answer. An error is a failure of the call
+	// itself.
+	Operate(ctx context.Context, act string, body []byte) (status int, reason string, err error)
 	// Status is the operator's status document, at most maxStatus bytes of it.
 	Status(ctx context.Context) ([]byte, error)
 	// Captured is the body the capture holds at path, which may end in a query: the answer the capture holds to exactly
@@ -119,8 +125,14 @@ type Bench interface {
 	Level(ctx context.Context, bundle string) error
 }
 
-// ClockAdvance is the one act the engine makes of its own: a wait's advance of the node's clock.
+// ClockAdvance is the operator's act that advances the node's clock, with the body {"by": duration}.
 const ClockAdvance = "clock-advance"
+
+// WaitAdvance is the one act the engine makes of its own, and no step may name: a wait's advance of the node's clock by
+// its every, after a poll that was not met, with the body of ClockAdvance. A bench whose node's clock is driven makes it as
+// ClockAdvance. One whose clock is real waits instead for the machine to come to rest, for no longer than the every: a
+// node that is at rest when the wait begins is waited on until it next changes.
+const WaitAdvance = "wait-advance"
 
 // Target is where a scenario runs: the Redfish service, the login `admin` stands for, the paths of the family's
 // roles, the machine's name (for the scenario's per-machine overrides), the clients and tools by name and the address they use
@@ -261,6 +273,31 @@ func execute(ctx context.Context, s *roost.Scenario, t Target, steps []roost.Ste
 	return Report{Status: Passed}, nil
 }
 
+// Unoffered judges, before a run, a scenario on a node that does not offer the operator's acts that acts names: one that
+// takes such an act, in an entry of its schedule or in a step, is not applicable, its failure at the first (the schedule's
+// entries before the steps) with why "unoffered" and the act's name. ok is false where it takes none.
+func Unoffered(s *roost.Scenario, acts []string) (rep Report, ok bool) {
+	refused := func(i int, act string) (Report, bool) {
+		if slices.Contains(acts, act) {
+			return Report{Status: NotApplicable, Failure: Failure{Step: i, Request: -1, Check: -1, Why: "unoffered " + act}}, true
+		}
+		return Report{}, false
+	}
+	for i, e := range s.Schedule {
+		if rep, ok := refused(i, e.Act); ok {
+			return rep, true
+		}
+	}
+	for i, st := range s.Steps {
+		if st.Operator != nil {
+			if rep, ok := refused(i, st.Operator.Act); ok {
+				return rep, true
+			}
+		}
+	}
+	return Report{}, false
+}
+
 // held is t with a client that follows no redirect: an answer that redirects is the answer, so a login and a token
 // never go to a service the scenario did not name.
 func held(t Target) Target {
@@ -320,8 +357,11 @@ func (r *play) step(ctx context.Context, st roost.Step) Failure {
 
 func (r *play) operate(ctx context.Context, o *roost.Operator) Failure {
 	n := r.t.Bench
-	if n == nil {
+	switch {
+	case n == nil:
 		return bad("unavailable")
+	case o.Act == WaitAdvance:
+		return bad("act")
 	}
 	body, settled, err := roost.EncodeBody(o.Body.V, r.lookup)
 	switch {
@@ -330,12 +370,12 @@ func (r *play) operate(ctx context.Context, o *roost.Operator) Failure {
 	case !settled:
 		return bad("substitution")
 	}
-	status, err := n.Operate(ctx, o.Act, body)
+	status, reason, err := n.Operate(ctx, o.Act, body)
 	if err != nil {
 		return bad("act")
 	}
 	if o.Expect != nil && status != o.Expect.Status || o.Expect == nil && status/100 != 2 {
-		return bad("outcome")
+		return bad(strings.TrimSpace("outcome " + strconv.Itoa(status) + " " + reason))
 	}
 	return Failure{}
 }
@@ -354,8 +394,8 @@ func (r *play) level(ctx context.Context, b *roost.BundleStep) Failure {
 	return Failure{}
 }
 
-// wait polls until its expect holds, and advances the node's clock by every only after a poll that did not meet it;
-// none after the last. Each poll logs in and out of its own session, since the node's sessions time out on its
+// wait polls until its expect holds, and advances the node's clock by every (WaitAdvance) only after a poll that did not
+// meet it; none after the last. Each poll logs in and out of its own session, since the node's sessions time out on its
 // clock, which the advances move. The wall clock is never read.
 func (r *play) wait(ctx context.Context, w *roost.Wait) Failure {
 	for k := 1; ; k++ {
@@ -376,7 +416,7 @@ func (r *play) wait(ctx context.Context, w *roost.Wait) Failure {
 			return bad("unavailable")
 		}
 		by, _ := json.Marshal(map[string]string{"by": time.Duration(w.Every).String()})
-		if status, err := r.t.Bench.Operate(ctx, ClockAdvance, by); err != nil || status/100 != 2 {
+		if status, _, err := r.t.Bench.Operate(ctx, WaitAdvance, by); err != nil || status/100 != 2 {
 			return bad("unavailable")
 		}
 	}

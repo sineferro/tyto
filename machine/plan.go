@@ -155,7 +155,7 @@ func (m *Core) build() bool {
 		pl.flashes[ctl] = slices.Compact(pl.flashes[ctl])
 	}
 	for id := range hw.Computers {
-		pl.held[Region(id, Resets)] = struct{}{}
+		pl.held[Region(id, Resets)], pl.held[Region(id, ClockOffset)] = struct{}{}, struct{}{}
 		for _, item := range []string{BootTarget, BootMode, BootNext, BootEnabled, BootEntries, BootConsumed,
 			BootConsumedNext, BootIgnored, SettingsEmptied, ApplyFailed} {
 			pl.held[Region(id, item)] = struct{}{}
@@ -309,7 +309,7 @@ func (p *plan) holds(k Key) bool {
 func (m *Core) MayHold(k Key) bool {
 	h := m.hosts[k.Owner()]
 	switch k.Class() {
-	case StagedKey, SettingKey, MediaKey:
+	case StagedKey, SettingKey, MediaKey, CableKey:
 		_, computer := m.hw.Computers[k.Owner()]
 		return computer
 	case SlotKey:
@@ -339,6 +339,12 @@ func (m *Core) setting(k Key) (computer, name string, ok bool) {
 func (m *Core) attachment(k Key) (computer string, ok bool) {
 	_, known := m.hw.Computers[k.Owner()]
 	return k.Owner(), known && k.Class() == MediaKey
+}
+
+// cabled reads a key of a computer's network cable that is out, as the computer.
+func (m *Core) cabled(k Key) (computer string, ok bool) {
+	_, known := m.hw.Computers[k.Owner()]
+	return k.Owner(), known && k.Class() == CableKey
 }
 
 // StateWords are the states a key may hold, nil where it holds any text.
@@ -400,16 +406,22 @@ func (m *Core) mailboxText(k Key, text string) bool {
 // pending transition ends; nil allows none. Every region must be present, and only a quantity may be other than
 // valid. Without AC every power region is off and nothing is pending; on standby every computer is off and idle.
 func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
-	names, size, attached := map[string]map[string]struct{}{}, map[string]int{}, map[string]int{}
+	names, size, attached, pulled := map[string]map[string]struct{}{}, map[string]int{}, map[string]int{}, map[string]int{}
 	for k, v := range vals {
 		c, name, isSetting := m.setting(k)
 		owner, isMedia := m.attachment(k)
-		if !m.pl.holds(k) && !isSetting && !isMedia || !slices.Contains(validities, v.Validity) ||
+		cabler, isCable := m.cabled(k)
+		if !m.pl.holds(k) && !isSetting && !isMedia && !isCable || !slices.Contains(validities, v.Validity) ||
 			v.Validity != Valid && k.Class() != QuantityKey || !m.mailboxText(k, v.Text) {
 			return false
 		}
 		if isMedia {
 			if attached[owner]++; v.Text == "" || attached[owner] > maxMedia {
+				return false
+			}
+		}
+		if isCable {
+			if pulled[cabler]++; v.Text != "" || pulled[cabler] > maxCables {
 				return false
 			}
 		}
@@ -430,6 +442,9 @@ func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
 			!vocabulary(k, v.Text) ||
 			k.Class() == RegionKey && k.Name() == OSResponse && v.Text != osText(respond(Host{}, v.Text)) ||
 			k.Class() == RegionKey && k.Name() == Resets && !countText(v.Text) {
+			return false
+		}
+		if _, ok := clockText(v.Text); k.Class() == RegionKey && k.Name() == ClockOffset && !ok {
 			return false
 		}
 		if class, slot := m.pl.slots[k]; slot && (v.Text == "" || class == fw.None && k.Slot() == Pending) {
@@ -556,7 +571,7 @@ func (m *Core) powerText(owner, text, end string) bool {
 }
 
 // steady says whether the host transitions sched holds fit vals and the power transitions ends: each of a
-// computer with a host backend that is on and between power transitions; one POST step exactly while such a
+// computer with a host that is on and between power transitions; one POST step exactly while such a
 // computer is short of boot complete, at a state of its POST; and at most one graceful request, to a booted OS
 // that does not ignore it.
 func (m *Core) steady(vals map[Key]Value, ends map[string]string, sched []pending) bool {

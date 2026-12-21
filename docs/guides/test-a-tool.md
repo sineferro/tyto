@@ -65,7 +65,7 @@ An operator **act** changes the machine or the node's clock while the tool runs.
 takes only the clock, pins and faults. Time passes on the node's clock, so a test steps it and never sleeps:
 
 ```
-$ curl -s -o /dev/null -w '%{http_code}\n' -H "$AUTH" -d '{"computer": "host"}' $O/machine/button
+$ curl -s -o /dev/null -w '%{http_code}\n' -H "$AUTH" -d '{"computer": "host"}' $O/machine/button-hold
 204
 $ curl -s -H "$AUTH" -d '{"by": "10s"}' $O/clock/advance
 {"now":"...","scale":1}
@@ -74,7 +74,7 @@ $ curl -sk -u admin:example-password-1 $R/redfish/v1/Systems/1 | grep -o '"Power
 ```
 
 The tool sees the host power off, after the delay the model gives. The names in a body (`host`, `feed-a`, `bmc`) are the
-platform tree's, and a name the machine does not have answers 400. [operator.md](operator.md) works the button, the AC
+platform tree's, and a name the machine does not have answers 400. [operator.md](operator.md) works the button and its hold, the AC
 loss and a snapshot through.
 
 To test a tool across a firmware level change, `level` moves a modelled node to another bundle of its platform tree on the

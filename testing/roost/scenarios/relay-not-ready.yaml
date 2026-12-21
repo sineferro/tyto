@@ -10,7 +10,7 @@ steps:
       login: admin
       requests:
         - {method: GET, path: "{behind}", expect: {status: 200}}
-  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - operator: {act: machine-button-hold, body: {computer: "{computer}"}}
   - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 10, every: 1s}
   - session:
       login: admin

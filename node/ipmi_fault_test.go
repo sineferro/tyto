@@ -294,7 +294,7 @@ func TestIPMIFaults(t *testing.T) {
 	})
 	t.Run("the faults of a surface that the node serves at no level are refused", func(t *testing.T) {
 		r := modelServed(t, levelsRig(t))
-		adminWant(t, r.n, 400, "POST", "/admin/v1/protocol/faults/add", `{"kind":"ipmi-drop"}`)
+		adminWant(t, r.n, 400, "POST", "/admin/v1/protocol/faults/add", `{"kind":"ipmi-drop"}`, "no-ipmi")
 		adminWant(t, r.n, 200, "POST", "/admin/v1/protocol/faults/add", `{"kind":"reset"}`)
 		wantApplied(t, r.n, "after both", 0)
 	})

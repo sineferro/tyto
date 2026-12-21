@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -72,7 +73,11 @@ func TestDocumentShape(t *testing.T) {
 			OperationID string `json:"operationId"`
 			Security    []map[string][]string
 			Responses   map[string]struct {
-				Content map[string]any `json:"content"`
+				Content map[string]struct {
+					Schema struct {
+						Ref string `json:"$ref"`
+					}
+				} `json:"content"`
 			}
 			Cap *int64 `json:"x-max-body-bytes"`
 		}
@@ -85,30 +90,33 @@ func TestDocumentShape(t *testing.T) {
 	if err := json.Unmarshal(document(t, fullBackend(new(int))), &doc); err != nil {
 		t.Fatal(err)
 	}
-	t.Run("every operation needs the bearer token and answers its refusals with no body", func(t *testing.T) {
+	t.Run("every operation needs the token; a 400 and a 409 give a reason, others no body", func(t *testing.T) {
 		for path, item := range doc.Paths {
 			for method, op := range item {
 				if len(op.Security) != 1 || op.Responses["401"].Content != nil || op.Responses["default"].Content != nil {
 					t.Errorf("%s %s: security %v, 401 content %v", method, path, op.Security, op.Responses["401"].Content)
 				}
 				for code, r := range op.Responses {
-					if code[0] != '2' && r.Content != nil {
-						t.Errorf("%s %s answers %s with a body", method, path, code)
+					reason := code == "400" || code == "409"
+					got := r.Content["application/json"].Schema.Ref
+					if code[0] != '2' && (reason && got != "#/components/schemas/Reason" || !reason && r.Content != nil) {
+						t.Errorf("%s %s answers %s with the body %v", method, path, code, r.Content)
 					}
 				}
 			}
 		}
 	})
-	t.Run("every 200 is JSON, and a snapshot the node refuses is a 400", func(t *testing.T) {
+	t.Run("every 200 is JSON, and a snapshot the node refuses is a 409", func(t *testing.T) {
 		for path, item := range doc.Paths {
 			for method, op := range item {
-				if r, ok := op.Responses["200"]; ok && r.Content["application/json"] == nil {
+				if r, ok := op.Responses["200"]; ok && len(r.Content) != 1 {
 					t.Errorf("%s %s answers 200 with content %v, want application/json", method, path, r.Content)
 				}
 			}
 		}
-		if _, ok := doc.Paths["/admin/v1/snapshot"]["get"].Responses["400"]; !ok {
-			t.Error("the snapshot lists no 400")
+		codes := slices.Sorted(maps.Keys(doc.Paths["/admin/v1/snapshot"]["get"].Responses))
+		if want := []string{"200", "401", "409", "500"}; !slices.Equal(codes, want) {
+			t.Errorf("the snapshot lists the answers %v, want %v", codes, want)
 		}
 	})
 	t.Run("each body route states the cap its body is read to", func(t *testing.T) {
@@ -154,7 +162,8 @@ func TestDocumentShape(t *testing.T) {
 		if slices.Sort(got); !slices.Equal(got, slices.Sorted(slices.Values(resp))) {
 			t.Errorf("OS responses in the document %v, the table %v", got, resp)
 		}
-		if got := enum("Failure", "kind"); !slices.Equal(got, []string{operator.KindPanic, operator.KindListen}) {
+		failing := []string{operator.KindPanic, operator.KindListen, operator.KindHost}
+		if got := enum("Failure", "kind"); !slices.Equal(got, failing) {
 			t.Errorf("failure kinds %v", got)
 		}
 		if got := enum("Mode", "run"); !slices.Equal(got, []string{operator.RunReplay, operator.RunModelled}) {
@@ -186,7 +195,7 @@ func TestDocumentIsStable(t *testing.T) {
 	t.Run("only the document's own path serves it, behind the token", func(t *testing.T) {
 		for _, p := range []string{"/admin/v1/openapi.yaml", "/admin/v1/openapi-3.0.json", "/admin/v1/docs",
 			"/admin/v1/schemas"} {
-			bareAnswer(t, p, send(handler(secret, fullBackend(new(int))), "GET", p, ""), 404)
+			refusedAs(t, p, send(handler(secret, fullBackend(new(int))), "GET", p, ""), 404)
 		}
 	})
 }

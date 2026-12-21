@@ -1,0 +1,13 @@
+apiVersion: tyto/v1
+kind: ControllerSet
+captures: [{machine: host}]
+capabilities:
+  reset: {acts: {"On": on, ForceOff: off, ForceRestart: host-reset, GracefulShutdown: shutdown, GracefulRestart: restart,
+    Nmi: nmi, PowerCycle: dc-cycle}}
+  boot-override: {modes: [UEFI], enablements: [Disabled, Once, Continuous]}
+  boot-order: {}
+  network-links: {}
+ipmi:
+  channel: {number: 8, limit: administrator}
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}

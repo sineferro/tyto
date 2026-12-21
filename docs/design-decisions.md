@@ -206,8 +206,9 @@ higher-fidelity layer for a real reason, and the test that arms it does not chan
 ## The fidelity ladder
 
 **One set of scenarios across levels of fidelity.** tyto serves a node simulated today, and is built so that a layer
-can later be swapped for an emulated one (controller firmware run under emulation, see the [roadmap](../ROADMAP.md))
-under the same scenarios. A cheap simulated run gives speed and fault injection; an emulated run gives depth; the same
+can be swapped for an emulated one under the same scenarios, as the host already can be (`serve --vm` runs it as a
+virtual machine), and as controller firmware run under emulation will be (see the
+[roadmap](../ROADMAP.md)). A cheap simulated run gives speed and fault injection; an emulated run gives depth; the same
 test reads both.
 
 **So faults and behaviours never hook into the simulated controller.** They are roost data and operator acts. A hook
