@@ -185,6 +185,9 @@ func (l *loader) load(sel Selection) (*Platform, error) {
 			return nil, err
 		}
 	}
+	if err := l.emulatedFRUs(); err != nil {
+		return nil, err
+	}
 	l.cover(selected)
 	return p, nil
 }
@@ -223,6 +226,38 @@ func (l *loader) emulations() error {
 			l.p.Emulation = map[string]*Emulation{}
 		}
 		l.p.Emulation[c] = &e
+	}
+	return nil
+}
+
+// emulatedFRUs holds each EEPROM of the recipe that runs the controller at the selected bundle to the FRU devices that the
+// controller's set of every level the recipe holds for serves over IPMI, as the controller goes on with that recipe at any
+// level the node moves to. A level that has no set file is one that no bundle selects.
+func (l *loader) emulatedFRUs() error {
+	for _, c := range slices.Sorted(maps.Keys(l.p.Emulation)) {
+		e := l.p.Emulation[c]
+		i := e.at(l.p.Bundle.Controllers[c])
+		if i < 0 {
+			continue
+		}
+		for _, level := range l.p.Topology.Controllers[c].Levels {
+			if e.at(level) != i {
+				continue
+			}
+			s, err := l.set(c + "/" + level)
+			if errors.Is(err, ErrMissing) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			for j, x := range e.Recipes[i].I2C {
+				if x.Kind == PartEEPROM && !s.IPMI.ServesFRU(*x.FRU) {
+					return fmt.Errorf("platform: emulation/%s.yaml %w: /recipes/%d/i2c/%d/fru: %s %s", c, ErrReference, i, j,
+						"a FRU device the controller does not serve at level", level)
+				}
+			}
+		}
 	}
 	return nil
 }

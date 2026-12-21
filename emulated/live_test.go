@@ -5,10 +5,13 @@ package emulated
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated/forward"
+	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -51,6 +55,9 @@ func sdkRecipe(t *testing.T) *platform.Recipe {
 const liveSlack = 5 * time.Minute
 
 func TestLive(t *testing.T) {
+	// The steps share the one boot of the first, which is why it is the parent's to close.
+	parent := t
+	var booted *Controller
 	t.Run("T-EMUC-010", func(t *testing.T) {
 		qemu, image := liveSettings(t)
 		rec := sdkRecipe(t)
@@ -64,7 +71,7 @@ func TestLive(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Open: %v\n%s", err, log.String())
 		}
-		t.Cleanup(c.Close)
+		parent.Cleanup(c.Close)
 		if c.Unlisted() {
 			t.Error("the SDK image is not among the recipe's")
 		}
@@ -114,8 +121,105 @@ func TestLive(t *testing.T) {
 		if through.StatusCode != http.StatusOK {
 			t.Errorf("the service root through the splice answered %d", through.StatusCode)
 		}
+		booted = c
+	})
+	t.Run("T-EMUC-060", func(t *testing.T) {
+		if booted == nil {
+			t.Skip("no firmware was booted for it")
+		}
+		sensor, ok := booted.Parts()[0].(*i2c.Sensor)
+		if !ok {
+			t.Fatalf("the SDK recipe's first part is %T, not a sensor", booted.Parts()[0])
+		}
+		sensor.Set(21.5, true) // before the driver looks for the part, which a part that is not there does not answer
+		sh := login(t, booted)
+		sh.run(t, "echo lm75 0x4a > /sys/bus/i2c/devices/i2c-4/new_device; sleep 1")
+		const reading = "cat /sys/bus/i2c/devices/4-004a/hwmon/hwmon*/temp1_input"
+		for _, c := range []struct {
+			celsius float64
+			want    string
+		}{{21.5, "21500"}, {30.5, "30500"}, {-12.5, "-12500"}} {
+			sensor.Set(c.celsius, true)
+			if got := sh.run(t, reading); got != c.want {
+				t.Errorf("the firmware read %q of %v C, want %q", got, c.celsius, c.want)
+			}
+		}
+		sensor.Set(0, false)
+		if got := sh.run(t, reading+" 2>&1; echo rc $?"); strings.HasSuffix(got, "rc 0") {
+			t.Errorf("the firmware read %q of a part that does not answer", got)
+		}
 	})
 }
+
+// shell is the firmware's own serial console, typed at as a person at it does.
+type shell struct {
+	c     *Controller
+	taken string // the end of the console's text that has been taken, which the ring may since have moved up
+	n     int
+}
+
+func (s *shell) text() string {
+	s.c.mu.Lock()
+	r := s.c.cur
+	s.c.mu.Unlock()
+	return string(r.ring.text())
+}
+
+func (s *shell) typed(text string) {
+	s.c.mu.Lock()
+	r := s.c.cur
+	s.c.mu.Unlock()
+	_, _ = r.proc.Console.Write([]byte(text))
+}
+
+// until returns the console's text after what was last taken, once it matches re, and takes it. The console has no event to
+// wait on in a release build, so it is looked at again every so often.
+func (s *shell) until(t *testing.T, re *regexp.Regexp, bound time.Duration) string {
+	t.Helper()
+	deadline := time.Now().Add(bound)
+	for {
+		text, from := s.text(), 0
+		if i := strings.LastIndex(text, s.taken); s.taken != "" && i >= 0 {
+			from = i + len(s.taken)
+		}
+		if loc := re.FindStringIndex(text[from:]); loc != nil {
+			out := text[from : from+loc[1]]
+			s.taken = text[max(0, from+loc[1]-256) : from+loc[1]]
+			return out
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the console never showed %v: %q", re, text[from:])
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// login logs in at the console, which the SDK image's documentation gives the account of, and returns it at a shell.
+func login(t *testing.T, c *Controller) *shell {
+	t.Helper()
+	s := &shell{c: c}
+	s.until(t, regexp.MustCompile(`login: `), liveSlack)
+	s.typed("root\n")
+	s.until(t, regexp.MustCompile(`assword: `), time.Minute)
+	s.typed("0penBmc\n")
+	s.until(t, regexp.MustCompile(`[#$] `), time.Minute)
+	s.run(t, "stty cols 300 -echo")
+	return s
+}
+
+// run has the shell do a command and returns what it wrote.
+func (s *shell) run(t *testing.T, command string) string {
+	t.Helper()
+	s.n++
+	s.typed(fmt.Sprintf("echo __\"B\"%[1]d; %[2]s; echo __\"E\"%[1]d\n", s.n, command))
+	out := s.until(t, regexp.MustCompile(fmt.Sprintf(`__B%[1]d\r?\n(?s:.*?)__E%[1]d`, s.n)), time.Minute)
+	out = ansi.ReplaceAllString(strings.ReplaceAll(out, "\r", ""), "")
+	_, body, _ := strings.Cut(out, fmt.Sprintf("__B%d\n", s.n))
+	body, _, _ = strings.Cut(body, fmt.Sprintf("__E%d", s.n))
+	return strings.TrimSpace(body)
+}
+
+var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]`)
 
 // sdkRecipeOf is sdkRecipe for a program that has no test to fail: nil where the recipe cannot be had.
 func sdkRecipeOf() *platform.Recipe {

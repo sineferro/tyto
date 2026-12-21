@@ -506,7 +506,11 @@ type platform.RecipeEnv
 type platform.RecipeI2C
   address int
   bus string
-  signal string
+  fru *uint8 omitempty
+  kind string
+  registers []platform.RecipeRegister omitempty
+  signal string omitempty
+  size platform.Size omitempty
 
 type platform.RecipeImage
   sha256 string
@@ -534,6 +538,13 @@ type platform.RecipePort
 
 type platform.RecipeReady
   within time.Duration omitempty
+
+type platform.RecipeRegister
+  at int
+  field int omitempty
+  firmware string omitempty
+  of string
+  reads string
 
 type platform.RecipeStorage
   as string

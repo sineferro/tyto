@@ -103,7 +103,11 @@ func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, forwar
 		args = append(args, "-netdev", "user,id="+id+",restrict=on,net="+l.Net+",host="+l.Peer,
 			"-device", l.As+",netdev="+id+",bus="+l.Bus+kv(l.Options))
 	}
-	return append(args,
+	parts, err := partArgs(r, dir)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(args, parts...),
 		"-chardev", "socket,id=qmp,fd="+strconv.Itoa(monitorFD), "-object", "monitor-qmp,id=mon0,chardev=qmp",
 		"-chardev", "socket,id=con,fd="+strconv.Itoa(consoleFD), "-serial", "chardev:con"), nil
 }

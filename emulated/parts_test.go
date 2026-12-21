@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package emulated
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/sineferro/tyto/emulated/i2c"
+	"github.com/sineferro/tyto/platform"
+)
+
+func fru(id uint8) *uint8 { return &id }
+
+// fitted is a recipe with one part of each kind.
+func fitted() *platform.Recipe {
+	r := board()
+	r.I2C = []platform.RecipeI2C{
+		{Bus: "aspeed.i2c.bus.4", Address: 0x4a, Kind: platform.PartSensor, Signal: "inlet"},
+		{Bus: "aspeed.i2c.bus.4", Address: 0x50, Kind: platform.PartEEPROM, Size: 256, FRU: fru(0)},
+		{Bus: "aspeed.i2c.bus.5", Address: 0x20, Kind: platform.PartCPLD, Registers: []platform.RecipeRegister{
+			{At: 0, Reads: platform.ReadsPresence, Of: "gpu1"}}},
+	}
+	return r
+}
+
+func TestPartArguments(t *testing.T) {
+	const dir = "/run/node/bmc"
+	args, err := commandLine(fitted(), dir, macs, "127.0.0.1:8443", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("each part is a device on its bus and a socket of the emulator's in the directory", func(t *testing.T) {
+		pair(t, args, "-chardev", "socket,id=i2c0,path=/run/node/bmc/i2c0.sock,server=on,wait=off")
+		pair(t, args, "-device", "i2c-extern,chardev=i2c0,bus=aspeed.i2c.bus.4,address=0x4a")
+		pair(t, args, "-chardev", "socket,id=i2c1,path=/run/node/bmc/i2c1.sock,server=on,wait=off")
+		pair(t, args, "-device", "i2c-extern,chardev=i2c1,bus=aspeed.i2c.bus.4,address=0x50")
+		pair(t, args, "-chardev", "socket,id=i2c2,path=/run/node/bmc/i2c2.sock,server=on,wait=off")
+		pair(t, args, "-device", "i2c-extern,chardev=i2c2,bus=aspeed.i2c.bus.5,address=0x20")
+	})
+	t.Run("a comma of the directory is doubled", func(t *testing.T) {
+		args, err := commandLine(fitted(), "/run/a,b/bmc", macs, "127.0.0.1:8443", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pair(t, args, "-chardev", "socket,id=i2c0,path=/run/a,,b/bmc/i2c0.sock,server=on,wait=off")
+	})
+	t.Run("a directory whose socket would not fit its address is refused", func(t *testing.T) {
+		_, err := commandLine(fitted(), "/"+strings.Repeat("d", 100), macs, "127.0.0.1:8443", "")
+		if !errors.Is(err, ErrDirectory) {
+			t.Errorf("commandLine = %v, want ErrDirectory", err)
+		}
+		if _, err := commandLine(board(), "/"+strings.Repeat("d", 100), macs, "127.0.0.1:8443", ""); err != nil {
+			t.Errorf("a board with no part was refused for its directory: %v", err)
+		}
+	})
+}
+
+func TestNewParts(t *testing.T) {
+	t.Run("each kind is its type, in the order of the recipe", func(t *testing.T) {
+		parts, err := newParts(fitted())
+		if err != nil || len(parts) != 3 {
+			t.Fatalf("newParts = %v, %v", parts, err)
+		}
+		if _, ok := parts[0].(*i2c.Sensor); !ok {
+			t.Errorf("part 0 is %T", parts[0])
+		}
+		if _, ok := parts[1].(*i2c.EEPROM); !ok {
+			t.Errorf("part 1 is %T", parts[1])
+		}
+		if _, ok := parts[2].(*i2c.CPLD); !ok {
+			t.Errorf("part 2 is %T", parts[2])
+		}
+	})
+	t.Run("every size the file takes is a part", func(t *testing.T) {
+		for _, size := range []platform.Size{128, 256, 4 << 10, 8 << 10, 16 << 10, 32 << 10, 64 << 10} {
+			r := fitted()
+			r.I2C[1].Size = size
+			if _, err := newParts(r); err != nil {
+				t.Errorf("a size of %d: %v", size, err)
+			}
+		}
+	})
+	t.Run("a kind or a size it has no part for is refused", func(t *testing.T) {
+		for name, edit := range map[string]func(*platform.RecipeI2C){
+			"no kind":      func(x *platform.RecipeI2C) { x.Kind = "" },
+			"a size of 64": func(x *platform.RecipeI2C) { x.Kind, x.Size = platform.PartEEPROM, 64 },
+		} {
+			r := fitted()
+			edit(&r.I2C[1])
+			if _, err := newParts(r); !errors.Is(err, ErrSettings) {
+				t.Errorf("%s: newParts = %v, want ErrSettings", name, err)
+			}
+		}
+	})
+}

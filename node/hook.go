@@ -51,3 +51,6 @@ func openVM(s vm.Settings, c vm.Config) (vm.Host, error) {
 
 // hostConfig is the configuration of node index's VM: the node's own, which only a test adds to.
 func hostConfig(c vm.Config, _ int) vm.Config { return c }
+
+// partsFed is the test's hook on the emulated controller's parts having been set to the machine as it was at seq.
+func partsFed(uint64) {}

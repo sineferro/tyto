@@ -3,11 +3,13 @@
 package node
 
 import (
+	"context"
 	"errors"
 	"net"
 	"path"
 	"path/filepath"
 	"strconv"
+	"sync"
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated"
@@ -48,12 +50,21 @@ type emulatedBMC struct {
 	late bool   // its service was logged as not ready and has not answered since; the operator's lock holds it
 	run  uint64 // the number of the run the node started last; the operator's lock holds it
 	// sf is up while the firmware answers and crashed while it does not, so that the node's sockets refuse then.
-	sf *surf.Surface
-	fw forwards
+	sf  *surf.Surface
+	fw  forwards
+	i2c []platform.RecipeI2C
+	// stopFeed ends the goroutine that keeps the controller's parts at what the machine holds, and fed waits for it.
+	stopFeed context.CancelFunc
+	fed      sync.WaitGroup
 }
 
-// begin starts the controller where the machine has AC.
+// begin starts the controller where the machine has AC, and the parts that it finds on its buses.
 func (e *emulatedBMC) begin() {
+	if len(e.i2c) > 0 && e.stopFeed == nil {
+		var ctx context.Context
+		ctx, e.stopFeed = context.WithCancel(context.Background())
+		e.fed.Go(func() { e.feed(ctx) })
+	}
 	if !e.n.acOff() {
 		e.run = e.c.Start()
 	}
@@ -119,6 +130,10 @@ func (e *emulatedBMC) reset(factory bool) error {
 func (e *emulatedBMC) addr() net.Addr { return e.n.redfish.Addr() }
 
 func (e *emulatedBMC) close() {
+	if e.stopFeed != nil {
+		e.stopFeed()
+	}
+	e.fed.Wait()
 	e.c.Close()
 	e.fw.conns.Close()
 	if e.fw.flows != nil {
@@ -145,7 +160,8 @@ func (n *Node) openEmulated(clk clock.Clock) error {
 		return ErrNoRecipe
 	}
 	dir := filepath.Join(e.Directory, "node-"+strconv.Itoa(n.index), "bmc")
-	b := &emulatedBMC{n: n, sf: surf.New(n.clk, platform.Surface{}, nil, nil), fw: forwards{conns: forward.NewTable(maxRelayed)}}
+	b := &emulatedBMC{n: n, sf: surf.New(n.clk, platform.Surface{}, nil, nil), fw: forwards{conns: forward.NewTable(maxRelayed)},
+		i2c: recipe.I2C}
 	_ = b.sf.Set(surf.Crashed, 0) // until the firmware answers
 	cfg := emulated.Config{QEMU: e.QEMU, Directory: dir, Image: e.Image, Recipe: recipe,
 		MACs: bmcMACs(n.tree, n.index, recipe.Network), Addr: "127.0.0.1:0", Clock: clk, Log: n.cfg.Log, Tell: b.word}

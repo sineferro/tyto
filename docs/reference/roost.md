@@ -1829,7 +1829,7 @@ is then the file's only recipe.
 | `lines` | the signal lines the controller drives or reads, by pin |
 | `kcs` | the KCS channel the host interface uses, 1 to 4 |
 | `console` | the controller's serial port that the host's console arrives on, `ttyS0` to `ttyS15`; not the controller's own console, which its boot arguments name |
-| `i2c` | signals of `hardware.yaml` read through a device at an address of a bus |
+| `i2c` | parts that tyto plays on the board's buses: a temperature sensor, an EEPROM or a register file, each at an address of a bus |
 | `ready` | how long a start may take to answer |
 
 <!-- keys platform.RecipeImage -->
@@ -1920,11 +1920,43 @@ share a pin.
 
 <!-- keys platform.RecipeI2C -->
 
+A part is played by tyto, over a socket that the emulator listens at, and is a device that the board's bus has at its address.
+The kind says which of the other keys the part takes; it takes all of its own and none of another's.
+
 | Key | Holds |
 |---|---|
-| `bus` | the bus |
-| `address` | the device's address, 0x08 to 0x77, not shared with another device or read of the bus |
-| `signal` | a signal of `hardware.yaml` |
+| `bus` | the bus, by the emulator's name for it |
+| `address` | the part's address, 0x08 to 0x77, not shared with another device or part of the bus |
+| `kind` | `sensor`, `eeprom` or `cpld`, which every part states |
+| `signal` | of a `sensor`: a signal of `hardware.yaml`, whose reading in degrees Celsius is the part's |
+| `size` | of an `eeprom`: its size in bytes: 128, 256, 4 KiB, 8 KiB, 16 KiB, 32 KiB or 64 KiB, which are the 24C parts that take one address of their bus; up to 256 bytes the part takes one byte of address, above it two |
+| `fru` | of an `eeprom`: the id of the FRU device of the controller's IPMI that it holds, which the controller's set at every level that the recipe holds for must list |
+| `registers` | of a `cpld`: its registers, at least one |
+
+A `sensor` is a part of the LM75 kind: a temperature register of nine bits in halves of a degree, rounded and kept to
+-55 to 125 C, a configuration register and the two limits, which the firmware may write and which keep what it wrote until the
+emulator ends. It does not answer where its signal cannot be read, as when the part that has the signal has no power. A
+pointer past the last register is refused, and so is every byte written after it in that transfer.
+
+An `eeprom` holds the FRU device as the controller's IPMI serves it, in the IPMI FRU form, and blank (0xff) after it. It
+follows the device: when the device's contents change, the part holds the new ones, and what the firmware wrote is lost then, and
+not before. A device longer than the part is left out with a line in the log. A node moved to a level that the recipe does
+not hold for, whose set lists no device of the id, has no part there, with a line in the log, until it is back at a level
+that lists one. A write takes effect at once, round its page, and a read goes on round the whole part.
+
+A `cpld` is a file of 256 registers read through a pointer that moves on at each byte; the firmware cannot write one. A
+read answers from the file as it was at the read's start, so that one read never mixes two states of the machine. A
+register the file does not name reads as 0.
+
+<!-- keys platform.RecipeRegister -->
+
+| Key | Holds |
+|---|---|
+| `at` | the register's place, 0 to 255, which no other register of the part has |
+| `reads` | `presence`: 1 where the component `of` is there and 0 where it is absent or dark; `power`: 1 where the component or computer `of` is on or turning off, with a power region in the hardware's statechart; `version`: the number of the version of the active firmware that `field` names |
+| `of` | the component, or for `power` the component or computer |
+| `firmware` | of `version` alone: a firmware kind that the component lists |
+| `field` | of `version` alone: which of the version's dotted numbers, from 0 to 3, which is 0 where it is left out; the register is 0 where the version has none such or it is over 255 |
 
 <!-- keys platform.RecipeReady -->
 
@@ -1932,7 +1964,7 @@ share a pin.
 |---|---|
 | `within` | how long a start may take before it is told as not ready, above 0 and at most 30m; by default `3m` |
 
-`lines`, `kcs`, `console` and `i2c` are checked against the tree, but a run does not use them yet: they say how the
+`lines`, `kcs` and `console` are checked against the tree, but a run does not use them yet: they say how the
 controller is wired to its machine, which the emulated board is not yet joined to.
 
 A size is a whole number of bytes, written in decimal or as `0x` and hexadecimal digits, or a whole number of `KiB`,
@@ -1968,7 +2000,10 @@ A file is also refused for:
   that `network` does not list;
 - no serving port, or more than one;
 - a line outside the list above, a pin the board has not, a pin of two lines, or a line with no `active`;
-- a signal that `hardware.yaml` lacks, or a link to a controller that the topology lacks.
+- a signal, component, firmware or computer that `hardware.yaml` lacks, or a link to a controller that the topology lacks;
+- a part of no kind or a kind outside the list, a key that the part's kind does not take or lacks, an EEPROM of a size outside
+  the list or of a FRU device that the controller's set at a level that the recipe holds for does not list, a register outside 0 to 255 or in use,
+  and a read outside the list.
 
 Each refusal names the file and the place of the field, and never quotes what the file said.
 
@@ -2003,6 +2038,8 @@ recipes:
       power-good: {pin: gpioG4, active: high}
     kcs: 3
     console: ttyS2
+    i2c:
+      - {bus: aspeed.i2c.bus.4, address: 0x4a, kind: sensor, signal: gpu1.temp}
     ready: {within: 3m}
 ```
 

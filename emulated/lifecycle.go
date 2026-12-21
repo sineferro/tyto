@@ -328,6 +328,7 @@ func (c *Controller) launch(number uint64) {
 		<-r.client.Done()
 		c.lose(r)
 	})
+	c.keepParts(r)
 	if r.client.Execute("cont") != nil {
 		c.lose(r) // a process that does not go is of no use, whatever its monitor said
 		return

@@ -55,8 +55,23 @@ recipes:
     kcs: 3
     console: ttyS2
     i2c:
-      - {bus: aspeed.i2c.bus.4, address: 0x48, signal: gpu1.temp}
+      - {bus: aspeed.i2c.bus.4, address: 0x48, kind: sensor, signal: gpu1.temp}
+      - {bus: aspeed.i2c.bus.4, address: 0x50, kind: eeprom, size: 256, fru: 0}
+      - bus: aspeed.i2c.bus.5
+        address: 0x20
+        kind: cpld
+        registers:
+          - {at: 0, reads: presence, of: gpu1}
+          - {at: 1, reads: power, of: host}
+          - {at: 2, reads: version, of: gpu1, firmware: fw, field: 1}
     ready: {within: 3m}
+`
+
+// emuRegisters is the registers of the rich file's register file.
+const emuRegisters = `        registers:
+          - {at: 0, reads: presence, of: gpu1}
+          - {at: 1, reads: power, of: host}
+          - {at: 2, reads: version, of: gpu1, firmware: fw, field: 1}
 `
 
 // emuSecond is a recipe that the rich file's can be followed by.
@@ -74,11 +89,15 @@ func emuTree(files map[string]string) fstest.MapFS {
 		name = strings.ReplaceAll(name, "rly", "hmc")
 		fsys[name] = &fstest.MapFile{Data: []byte(strings.ReplaceAll(body, "rly", "hmc")), Mode: 0o644}
 	}
+	fsys[bmcSet] = &fstest.MapFile{Data: []byte(strings.ReplaceAll(base[bmcSet]+emuIPMI, "rly", "hmc")), Mode: 0o644}
 	for name, body := range files {
 		fsys[name] = &fstest.MapFile{Data: []byte(body), Mode: 0o644}
 	}
 	return fsys
 }
+
+// emuIPMI is what the BMC's set serves of IPMI: one FRU device, which an EEPROM of the file may hold.
+const emuIPMI = "ipmi:\n  fru: [{id: 0, board: {}}]\n"
 
 // emuFile reads a public recipe from testdata, its firmware level replaced by one the fixture topology lists.
 func emuFile(t testing.TB, name, level, as string) string {
@@ -142,6 +161,54 @@ var emuBroken = []emuRow{
 		"/recipes/0/environment/set/ethaddr", "eth9"},
 	{"a signal the hardware does not have", emuSub("signal: gpu1.temp", "signal: gpu1.nope"), platform.ErrReference,
 		"/recipes/0/i2c/0/signal", "gpu1.nope"},
+
+	{"a part of a kind outside the list", emuSub("kind: sensor", "kind: lm75"), platform.ErrMalformed, "/recipes/0/i2c/0/kind",
+		"lm75"},
+	{"a sensor of no signal", emuSub(", signal: gpu1.temp}", "}"), platform.ErrMalformed, "/recipes/0/i2c/0/signal", ""},
+	{"a sensor with a size", emuSub("kind: sensor,", "kind: sensor, size: 256,"), platform.ErrMalformed,
+		"/recipes/0/i2c/0/size", ""},
+	{"a sensor with a FRU", emuSub("kind: sensor,", "kind: sensor, fru: 0,"), platform.ErrMalformed, "/recipes/0/i2c/0/fru", ""},
+	{"an EEPROM of a size that no 24C part has", emuSub("size: 256, fru", "size: 300, fru"), platform.ErrMalformed,
+		"/recipes/0/i2c/1/size", ""},
+	{"an EEPROM of a size that takes several addresses", emuSub("size: 256, fru", "size: 2048, fru"), platform.ErrMalformed,
+		"/recipes/0/i2c/1/size", ""},
+	{"an EEPROM of no FRU", emuSub(", fru: 0}", "}"), platform.ErrMalformed, "/recipes/0/i2c/1/fru", ""},
+	{"an EEPROM with a signal", emuSub("kind: eeprom,", "kind: eeprom, signal: gpu1.temp,"), platform.ErrMalformed,
+		"/recipes/0/i2c/1/signal", ""},
+	{"an EEPROM of a FRU device the set does not hold", emuSub("fru: 0", "fru: 7"), platform.ErrReference,
+		"/recipes/0/i2c/1/fru", ""},
+	{"a register file of no register", emuSub(emuRegisters, "        registers: []\n"), platform.ErrMalformed,
+		"/recipes/0/i2c/2/registers", ""},
+	{"a register file with a signal", emuSub("kind: cpld\n", "kind: cpld\n        signal: gpu1.temp\n"), platform.ErrMalformed,
+		"/recipes/0/i2c/2/signal", ""},
+	{"two registers at one place", emuSub("{at: 1, reads: power", "{at: 0, reads: power"), platform.ErrMalformed,
+		"/recipes/0/i2c/2/registers/1/at", ""},
+	{"a register below the first", emuSub("{at: 1, reads: power", "{at: -1, reads: power"), platform.ErrMalformed,
+		"/recipes/0/i2c/2/registers/1/at", ""},
+	{"a register past the last", emuSub("{at: 1, reads: power", "{at: 256, reads: power"), platform.ErrMalformed,
+		"/recipes/0/i2c/2/registers/1/at", ""},
+	{"a register that reads nothing of the list", emuSub("reads: presence", "reads: colour"), platform.ErrMalformed,
+		"/recipes/0/i2c/2/registers/0/reads", "colour"},
+	{"a presence of a part the hardware has not", emuSub("reads: presence, of: gpu1", "reads: presence, of: gpu9"),
+		platform.ErrReference, "/recipes/0/i2c/2/registers/0/of", "gpu9"},
+	{"a power of a part with no power region", emuSub("reads: power, of: host", "reads: power, of: baseboard"),
+		platform.ErrReference, "/recipes/0/i2c/2/registers/1/of", ""},
+	{"a version of a part the hardware has not", emuSub("reads: version, of: gpu1", "reads: version, of: gpu9"),
+		platform.ErrReference, "/recipes/0/i2c/2/registers/2/of", "gpu9"},
+	{"a version of firmware the part has not", emuSub("firmware: fw", "firmware: zz"), platform.ErrReference,
+		"/recipes/0/i2c/2/registers/2/firmware", "zz"},
+	{"a version of no firmware", emuSub(", firmware: fw", ""), platform.ErrMalformed,
+		"/recipes/0/i2c/2/registers/2/firmware", ""},
+	{"a presence of firmware", emuSub("reads: presence, of: gpu1", "reads: presence, of: gpu1, firmware: fw"),
+		platform.ErrMalformed, "/recipes/0/i2c/2/registers/0/firmware", ""},
+	{"a power of a field", emuSub("reads: power, of: host", "reads: power, of: host, field: 1"), platform.ErrMalformed,
+		"/recipes/0/i2c/2/registers/1/field", ""},
+	{"a version field below the first", emuSub("field: 1", "field: -1"), platform.ErrMalformed,
+		"/recipes/0/i2c/2/registers/2/field", ""},
+	{"a version field past the third", emuSub("field: 1", "field: 4"), platform.ErrMalformed,
+		"/recipes/0/i2c/2/registers/2/field", ""},
+	{"an EEPROM at the address of a sensor", emuSub("address: 0x50, kind: eeprom", "address: 0x48, kind: eeprom"),
+		platform.ErrMalformed, "/recipes/0/i2c/1/address", ""},
 	{"a level the topology does not list", emuSub(`["STD-1.0.1"]`, `["STD-9.9.9"]`), platform.ErrReference,
 		"/recipes/0/levels/0", "STD-9.9.9"},
 	{"a link to a controller the topology does not list", emuSub("to: hmc", "to: zzz"), platform.ErrReference,
@@ -381,6 +448,13 @@ var emuEdge = []struct {
 	{"a device at the last address", emuSub("address: 0x4c", "address: 0x77")},
 	{"an i2c read at the first address", emuSub("address: 0x48", "address: 0x08")},
 	{"an i2c read at the last address", emuSub("address: 0x48", "address: 0x77")},
+	{"an EEPROM of 128 bytes", emuSub("size: 256", "size: 128")},
+	{"an EEPROM of 64 KiB", emuSub("size: 256", "size: 64KiB")},
+	{"an EEPROM of 4 KiB", emuSub("size: 256", "size: 4096")},
+	{"registers at the first and last place", emuSub("{at: 1, reads: power, of: host}", "{at: 255, reads: power, of: host}")},
+	{"a version field of 3", emuSub("field: 1", "field: 3")},
+	{"a version field left out", emuSub(", field: 1", "")},
+	{"a power of a part with a power region", emuSub("reads: power, of: host", "reads: power, of: gpu1")},
 	{"an address of another bus", emuSub("address: 0x48", "address: 0x4c")},
 	{"a device at no address", emuSub("address: 0x4c, ", "")},
 	{"a storage of 4 GiB", emuStorage("{as: flash, size: 4GiB}")},
@@ -479,7 +553,9 @@ func TestEmulation(t *testing.T) {
 			}
 			if r.Machine.Memory != 512<<20 || r.Machine.Options["fmc-model"] != "mx66l51235f" ||
 				r.Globals["some-device.some-property"] != "on" || r.Devices[0].Address != 0x4c ||
-				r.Links[0].Options["usb_version"] != "2" || r.I2C[0].Signal != "gpu1.temp" || r.Ready.Within != 3*time.Minute {
+				r.Links[0].Options["usb_version"] != "2" || r.I2C[0].Signal != "gpu1.temp" || r.I2C[1].Size != 256 ||
+				*r.I2C[1].FRU != 0 ||
+				r.I2C[2].Registers[2].Firmware != "fw" || r.I2C[2].Registers[2].Field != 1 || r.Ready.Within != 3*time.Minute {
 				t.Errorf("recipe = %+v", r)
 			}
 		})
@@ -495,6 +571,36 @@ func TestEmulation(t *testing.T) {
 		for _, e := range emuEdge {
 			t.Run("accepted: "+e.name, func(t *testing.T) { load(t, emuTree(map[string]string{emuBMC: e.mutate(emuRich)}), b1) })
 		}
+		t.Run("a part of no kind, as an entry of a signal alone was, is told its kind is wanted", func(t *testing.T) {
+			emuRefused(t, emuRow{"", emuSub("kind: sensor, ", ""), platform.ErrMalformed, "/recipes/0/i2c/0/kind", ""},
+				"a part without its kind")
+		})
+		t.Run("an EEPROM of a FRU device is refused where the BMC's set serves no IPMI", func(t *testing.T) {
+			plain := strings.ReplaceAll(base[bmcSet], "rly", "hmc")
+			_, err := platform.Load(emuTree(map[string]string{emuBMC: emuRich, bmcSet: plain}), b1)
+			if !errors.Is(err, platform.ErrReference) || !strings.Contains(err.Error(), " /recipes/0/i2c/1/fru: ") {
+				t.Errorf("Load = %v, want a reference refused at the EEPROM's fru", err)
+			}
+		})
+		t.Run("an EEPROM's FRU is held to the set of every level its recipe holds for", func(t *testing.T) {
+			tree := emuTree(map[string]string{emuBMC: emuNoLevels(emuRich), bmc8Set: standIn()})
+			_, err := platform.Load(tree, b1)
+			if !errors.Is(err, platform.ErrReference) || !strings.Contains(err.Error(), " /recipes/0/i2c/1/fru: ") ||
+				!strings.Contains(err.Error(), "STD-1.0.2") {
+				t.Errorf("Load = %v, want a reference refused at the EEPROM's fru, of the level whose set lacks it", err)
+			}
+			tree[bmc8Set].Data = []byte(standIn() + emuIPMI)
+			if _, err := platform.Load(tree, b1); err != nil {
+				t.Errorf("Load = %v, where the set of each level serves the FRU device", err)
+			}
+		})
+		t.Run("only the recipe that runs at the bundle's level is held to the sets", func(t *testing.T) {
+			other := strings.Replace(emuRich, `["STD-1.0.1"]`, `["STD-1.0.2"]`, 1)
+			other = strings.Replace(other, "fru: 0", "fru: 7", 1)
+			if _, err := platform.Load(emuTree(map[string]string{emuBMC: other}), b1); err != nil {
+				t.Errorf("Load = %v, for a bundle that the recipe does not hold for", err)
+			}
+		})
 		t.Run("a recipe for every level holds for any", func(t *testing.T) {
 			p := load(t, emuTree(map[string]string{emuBMC: emuNoLevels(emuRich)}), b1)
 			if r, ok := p.Emulation["bmc"].For("STD-9.9.9"); !ok || r.Machine.Type != "ast2600-evb" {

@@ -26,4 +26,7 @@ recipes:
       power-good: {name: RUN_POWER_PG, pin: gpioI7, active: high}
       host-ready: {name: host0-ready, pin: gpioP4, active: high}
       post-complete: {name: CPU_BOOT_DONE, pin: gpioR2, active: high}
+    i2c:                                    # parts of its device tree that no multiplexer is behind: bus 9 is its tenth
+      - {bus: aspeed.i2c.bus.9, address: 0x4b, kind: sensor, signal: gpu1.temp}   # a tmp75
+      - {bus: aspeed.i2c.bus.9, address: 0x50, kind: eeprom, size: 8KiB, fru: 0}   # a 24c64
     ready: {within: 3m}

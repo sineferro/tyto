@@ -45,6 +45,11 @@ type IPMI struct {
 	SOL *IPMISOL `yaml:"sol,omitempty"`
 }
 
+// ServesFRU says whether a FRU inventory device of id is among what i serves; a nil i serves none.
+func (i *IPMI) ServesFRU(id uint8) bool {
+	return i != nil && slices.ContainsFunc(i.FRU, func(f IPMIFRU) bool { return f.ID != nil && *f.ID == id })
+}
+
 // The words of IPMIBoot.
 const (
 	BootJoined  = "joined"

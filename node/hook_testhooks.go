@@ -7,6 +7,7 @@ package node
 import (
 	"errors"
 	"net"
+	"sync"
 	"sync/atomic"
 
 	"github.com/sineferro/tyto/clock"
@@ -143,4 +144,31 @@ func hostConfig(c vm.Config, index int) vm.Config {
 		c.Tap = (*f)(index)
 	}
 	return c
+}
+
+// fed is the seq of the machine that partsFed last saw the parts set to, and a channel closed at the next.
+var fed struct {
+	sync.Mutex
+	seq  uint64
+	next chan struct{}
+}
+
+func partsFed(seq uint64) {
+	fed.Lock()
+	defer fed.Unlock()
+	fed.seq = seq
+	if fed.next != nil {
+		close(fed.next)
+	}
+	fed.next = make(chan struct{})
+}
+
+// partsFedNow is the seq the parts were last set to, and a channel closed when they are set again.
+func partsFedNow() (uint64, <-chan struct{}) {
+	fed.Lock()
+	defer fed.Unlock()
+	if fed.next == nil {
+		fed.next = make(chan struct{})
+	}
+	return fed.seq, fed.next
 }

@@ -22,6 +22,7 @@ import (
 	"syscall"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/platform"
 )
@@ -77,6 +78,7 @@ type Config struct {
 type Controller struct {
 	cfg      Config
 	args     []string
+	parts    []i2c.Device
 	lock     *os.File
 	addr     net.Addr
 	packets  net.Addr // nil for no UDP forward
@@ -129,6 +131,10 @@ func Open(cfg Config) (*Controller, error) {
 	if _, err := environment(cfg.Recipe, cfg.MACs); err != nil {
 		return nil, err
 	}
+	parts, err := newParts(cfg.Recipe)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := commandLine(cfg.Recipe, cfg.Directory, cfg.MACs, "127.0.0.1:1", "127.0.0.1:1"); err != nil {
 		return nil, err
 	}
@@ -155,7 +161,7 @@ func Open(cfg Config) (*Controller, error) {
 	case err != nil:
 		return nil, ErrDirectory
 	}
-	c := &Controller{cfg: cfg, lock: lock, addr: addr, packets: packets, wake: make(chan struct{}, 1),
+	c := &Controller{cfg: cfg, parts: parts, lock: lock, addr: addr, packets: packets, wake: make(chan struct{}, 1),
 		tellers: make(chan struct{}, 1), quit: make(chan struct{}), tellerDone: make(chan struct{}), http: client()}
 	if err := c.prepare(); err != nil {
 		lock.Close()

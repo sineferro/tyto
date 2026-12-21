@@ -314,6 +314,12 @@ written, is listed among the run's failures as `controller`. The firmware's cons
 ready in time, or is lost, the console's last text (64 KiB at most) is written to `console.log` in the controller's
 directory, and the log says where. Each start removes the file of the start before.
 
+The parts that the recipe's `i2c` list names are played by the node on the firmware's buses, each over a socket in the
+controller's directory: a temperature sensor follows a signal of the machine, an EEPROM holds a FRU device of the BMC's IPMI,
+and a register file reads the presence, power and firmware versions of the machine's parts. A part answers from what the node
+last gave it and never waits on the node. A part that answers too late is cut off by the emulator and connected again, which
+loses one transfer; the firmware runs on.
+
 `--emulate` runs on Linux only: the emulator always runs in its sandbox (`-sandbox`), which QEMU has on Linux alone, and
 `tyto serve` refuses `--emulate` by name elsewhere. The emulator runs in the controller's directory, with no sound and
 networks that lead nowhere: only the firmware's HTTPS port (443) and its IPMI over LAN port (UDP 623) are forwarded, from

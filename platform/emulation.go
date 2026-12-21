@@ -29,20 +29,24 @@ type Emulation struct {
 
 // For is the recipe that holds for level: the one that lists it, else the one that lists no level.
 func (e *Emulation) For(level string) (*Recipe, bool) {
-	var open *Recipe
-	for i := range e.Recipes {
-		r := &e.Recipes[i]
+	i := e.at(level)
+	if i < 0 {
+		return nil, false
+	}
+	return &e.Recipes[i], true
+}
+
+// at is the place of the recipe that holds for level, or -1.
+func (e *Emulation) at(level string) int {
+	open := -1
+	for i, r := range e.Recipes {
 		if len(r.Levels) == 0 {
-			open = r
-			continue
-		}
-		for _, l := range r.Levels {
-			if l == level {
-				return r, true
-			}
+			open = i
+		} else if slices.Contains(r.Levels, level) {
+			return i
 		}
 	}
-	return open, open != nil
+	return open
 }
 
 // Recipe is how one controller is run at the levels it holds for. Levels left out means every level of the controller.
@@ -150,11 +154,42 @@ type Line struct {
 	Name   string `yaml:"name,omitempty"`
 }
 
-// RecipeI2C is a signal of the hardware model read through a device at an address of a bus.
+// The kinds of part a recipe puts on a bus.
+const (
+	PartSensor = "sensor"
+	PartEEPROM = "eeprom"
+	PartCPLD   = "cpld"
+)
+
+// RecipeI2C is a part that tyto plays on a bus of the board, at an address of it. Its kind says which of the other keys it
+// takes: a sensor of the LM75 kind reads a signal; an EEPROM of the 24C kind, of Size bytes, holds the FRU device of that id
+// in the controller's IPMI; a CPLD is a file of registers, each reading one fact of the machine.
 type RecipeI2C struct {
-	Bus     string `yaml:"bus"`
-	Address int    `yaml:"address"`
-	Signal  string `yaml:"signal"`
+	Bus       string           `yaml:"bus"`
+	Address   int              `yaml:"address"`
+	Kind      string           `yaml:"kind"`
+	Signal    string           `yaml:"signal,omitempty"`
+	Size      Size             `yaml:"size,omitempty"`
+	FRU       *uint8           `yaml:"fru,omitempty"`
+	Registers []RecipeRegister `yaml:"registers,omitempty"`
+}
+
+// The facts a register reads.
+const (
+	ReadsPresence = "presence"
+	ReadsPower    = "power"
+	ReadsVersion  = "version"
+)
+
+// RecipeRegister is a register of a CPLD and what its byte is: 1 where the part Of is there; 1 where the part or computer Of has
+// power and 0 where it has not; or the Field-th number of the version of the Firmware active in the part Of, counted from 0, and
+// 0 where the version has no such number or it is over 255.
+type RecipeRegister struct {
+	At       int    `yaml:"at"`
+	Reads    string `yaml:"reads"`
+	Of       string `yaml:"of"`
+	Firmware string `yaml:"firmware,omitempty"`
+	Field    int    `yaml:"field,omitempty"`
 }
 
 // RecipeReady is how long a start may take to answer before it is told as not ready.
@@ -537,11 +572,84 @@ func (c emuCheck) wiring(at string, r *Recipe) error {
 	}
 	for j, x := range r.I2C {
 		xat := fmt.Sprintf("%s/i2c/%d", at, j)
-		if err := cmp.Or(c.bus(xat+"/bus", x.Bus), address(xat+"/address", x.Bus, x.Address, false)); err != nil {
+		if err := cmp.Or(c.bus(xat+"/bus", x.Bus), address(xat+"/address", x.Bus, x.Address, false), c.part(xat, x)); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// eepromSizes are the sizes of the 24C parts that take one address of their bus.
+var eepromSizes = []Size{128, 256, 4 << 10, 8 << 10, 16 << 10, 32 << 10, 64 << 10}
+
+// part checks a part of an i2c entry: its kind and the keys that kind takes, and no other.
+func (c emuCheck) part(at string, x RecipeI2C) error {
+	has := map[string]bool{"signal": x.Signal != "", "size": x.Size != 0, "fru": x.FRU != nil, "registers": len(x.Registers) > 0}
+	takes := map[string][]string{PartSensor: {"signal"}, PartEEPROM: {"size", "fru"}, PartCPLD: {"registers"}}[x.Kind]
+	switch {
+	case x.Kind == "":
+		return c.bad(at+"/kind", "a part without its kind, which every part of i2c has: sensor, eeprom or cpld")
+	case takes == nil:
+		return c.bad(at+"/kind", "a part that is none of sensor, eeprom and cpld")
+	}
+	for _, key := range []string{"signal", "size", "fru", "registers"} {
+		switch {
+		case slices.Contains(takes, key) && !has[key]:
+			return c.bad(at+"/"+key, "a "+x.Kind+" without it")
+		case !slices.Contains(takes, key) && has[key]:
+			return c.bad(at+"/"+key, "a key that a "+x.Kind+" has not")
+		}
+	}
+	switch x.Kind {
+	case PartSensor:
 		if _, ok := c.hw.Signals[x.Signal]; !ok {
-			return c.ref(xat+"/signal", "a signal the hardware does not have")
+			return c.ref(at+"/signal", "a signal the hardware does not have")
+		}
+	case PartEEPROM:
+		if !slices.Contains(eepromSizes, x.Size) {
+			return c.bad(at+"/size", "a size that no 24C part of one address has")
+		}
+	default:
+		return c.registers(at+"/registers", x.Registers)
+	}
+	return nil
+}
+
+// registers checks the registers of a CPLD: their places, what each reads, and the part it reads of.
+func (c emuCheck) registers(at string, regs []RecipeRegister) error {
+	seen := map[int]bool{}
+	for j, g := range regs {
+		gat := fmt.Sprintf("%s/%d", at, j)
+		if g.At < 0 || g.At > 255 || seen[g.At] {
+			return c.bad(gat+"/at", "a place outside 0 to 255 or in use")
+		}
+		seen[g.At] = true
+		_, part := c.hw.Components[g.Of]
+		_, computer := c.hw.Computers[g.Of]
+		switch g.Reads {
+		case ReadsPresence, ReadsVersion:
+			if !part {
+				return c.ref(gat+"/of", "a part the hardware does not have")
+			}
+		case ReadsPower:
+			if !slices.Contains(c.hw.Statechart[g.Of].Regions, "power") || !part && !computer {
+				return c.ref(gat+"/of", "a part or computer with no power")
+			}
+		default:
+			return c.bad(gat+"/reads", "a read that is none of presence, power and version")
+		}
+		switch {
+		case g.Reads != ReadsVersion && g.Firmware != "":
+			return c.bad(gat+"/firmware", "a key that only a version has")
+		case g.Reads != ReadsVersion && g.Field != 0:
+			return c.bad(gat+"/field", "a key that only a version has")
+		case g.Reads != ReadsVersion:
+		case g.Firmware == "":
+			return c.bad(gat+"/firmware", "a version without the firmware")
+		case !slices.Contains(c.hw.Components[g.Of].Firmware, g.Firmware):
+			return c.ref(gat+"/firmware", "firmware the part does not have")
+		case g.Field < 0 || g.Field > 3:
+			return c.bad(gat+"/field", "a number outside 0 to 3")
 		}
 	}
 	return nil
