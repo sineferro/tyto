@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,7 +57,8 @@ var Flags = []config.Flag{
 		"the machine's own capture; excludes --replay, --platform, --bundle and --family"},
 	{Name: "machine", Help: "the machine the scenario starts; the only one it applies to, by default; only with --scenario"},
 	{Name: "vm", Help: "YAML file that has the node run the host of the computer its BMC powers as a virtual machine: " +
-		"qemu (the program, required), code and vars (the firmware's code and variables template, both or neither; " +
+		"qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), " +
+		"code and vars (the firmware's code and variables template, both or neither; " +
 		"beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk " +
 		"made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, " +
 		"or the unrestricted user network with tftp, bootfile and http; nowhere if left out); only with a modelled node whose " +
@@ -64,6 +66,13 @@ var Flags = []config.Flag{
 		"its privileges, setting its resources and what is obsolete: Linux alone has it"},
 	{Name: "no-sandbox", Default: "false", Type: "bool", Bare: "true", Help: "run the --vm program outside its sandbox: " +
 		"for macOS, the BSDs and a program built without seccomp; only with --vm"},
+	{Name: "emulate", Help: "the controllers to run from their own firmware images in an emulator, as the platform tree's " +
+		"emulation file for each says: bmc only. The node then binds no Redfish listener of its own: --addr is where the " +
+		"firmware's service is forwarded to, an IPv4 address. Needs --image and --vm, whose file gives emulator (the " +
+		"program that runs the image, required) and directory (required); only with a modelled node, and on Linux only, " +
+		"since the emulator always runs in its sandbox"},
+	{Name: "image", Type: "controller=FILE", Help: "the firmware image of the controller --emulate runs, as bmc=FILE; one " +
+		"that the emulation file does not list runs too, with a warning"},
 	{Name: "seed", Help: "the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and " +
 		"tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login " +
 		"recorded in one works in the other; drawn afresh for each node where not given; status reports it"},
@@ -217,6 +226,13 @@ func refusedNode(err error) error {
 		return exit.Usagef("--vm runs a host: the node is not modelled or its BMC powers no computer that has one")
 	case errors.Is(err, node.ErrHost):
 		return hostRefused(err)
+	case errors.Is(err, node.ErrNoEmulation):
+		return exit.Usagef("--emulate runs a modelled node's BMC: the node is not modelled, or its platform has no " +
+			"emulation/bmc.yaml for the BMC")
+	case errors.Is(err, node.ErrNoRecipe):
+		return exit.Usagef("--emulate: no recipe of emulation/bmc.yaml holds for the BMC's level in the bundle")
+	case errors.Is(err, node.ErrEmulated):
+		return emulatedRefused(err)
 	case errors.Is(err, node.ErrConfig):
 		return exit.Usagef("the node is missing a setting")
 	}
@@ -328,7 +344,15 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 	case unsandboxed && eff["vm"].From == "":
 		return fail(exit.Usagef("--no-sandbox runs the host of --vm outside the sandbox: name --vm too"))
 	}
-	if f := eff["vm"]; f.From != "" {
+	switch f := eff["vm"]; {
+	case eff["emulate"].From != "" || eff["image"].From != "":
+		if unsandboxed {
+			return fail(exit.Usagef("--no-sandbox is for the host of --vm: --emulate always runs its emulator in the sandbox"))
+		}
+		if cfg.Host, cfg.Emulate, err = emulation(eff, replay != "" && platformName == "", runtime.GOOS); err != nil {
+			return fail(err)
+		}
+	case f.From != "":
 		if replay != "" && platformName == "" {
 			return fail(exit.Usagef("--vm runs the host of a modelled node: name --platform or --scenario"))
 		}
@@ -336,6 +360,8 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 			return fail(err)
 		}
 		cfg.Host.NoSandbox = unsandboxed
+	}
+	if cfg.Host != nil {
 		if n := cfg.Host.Network; n != nil && many.Count > 1 && !strings.Contains(n.Tap, "%n") && n.Tap != "" {
 			return fail(exit.Usagef("--vm: a tap is one node's: put %%n in its name, for the node's number, to run several"))
 		}
@@ -352,6 +378,40 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 	}
 	req.Capture = &admission.Capture{Dir: replay}
 	return cfg, req, eff["roost"].Val, many, nil
+}
+
+// emulation is the host and the emulated BMC that --emulate, --image and the settings file --vm give, a replay being a
+// start with no platform to model, on the system goos. The host is nil where the file gives no qemu.
+func emulation(eff config.Effective, replay bool, goos string) (*node.HostVM, *node.EmulatedBMC, error) {
+	emu, image, file := eff["emulate"], eff["image"], eff["vm"]
+	switch {
+	case emu.From == "":
+		return nil, nil, exit.Usagef("--image is the firmware image of a controller --emulate runs: name it with --emulate")
+	case goos != "linux":
+		// The emulator is run in a sandbox, which it has on Linux alone; it is never run without one.
+		return nil, nil, exit.Usagef("--emulate runs on Linux only: the emulator's sandbox is Linux's")
+	}
+	for c := range strings.SplitSeq(emu.Val, ",") {
+		if c != "bmc" {
+			return nil, nil, exit.Usagef("--emulate names a controller that cannot be emulated: bmc only")
+		}
+	}
+	name, path, named := strings.Cut(image.Val, "=")
+	switch {
+	case replay:
+		return nil, nil, exit.Usagef("--emulate runs the BMC of a modelled node: name --platform or --scenario")
+	case image.From == "":
+		return nil, nil, exit.Usagef("--emulate bmc needs its firmware image: give --image bmc=FILE")
+	case !named || path == "" || name != "bmc":
+		return nil, nil, exit.Usagef("--image is bmc=FILE, the firmware image of the controller --emulate runs")
+	case file.From == "":
+		return nil, nil, exit.Usagef("--emulate needs --vm, the settings file that gives emulator and directory")
+	}
+	h, e, err := emulatorSettings(file.Val)
+	if e != nil {
+		e.Image = path
+	}
+	return h, e, err
 }
 
 // accountsFrom names each source of the accounts setting as a refusal names it.

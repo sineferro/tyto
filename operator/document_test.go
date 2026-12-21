@@ -162,7 +162,7 @@ func TestDocumentShape(t *testing.T) {
 		if slices.Sort(got); !slices.Equal(got, slices.Sorted(slices.Values(resp))) {
 			t.Errorf("OS responses in the document %v, the table %v", got, resp)
 		}
-		failing := []string{operator.KindPanic, operator.KindListen, operator.KindHost}
+		failing := []string{operator.KindPanic, operator.KindListen, operator.KindHost, operator.KindController}
 		if got := enum("Failure", "kind"); !slices.Equal(got, failing) {
 			t.Errorf("failure kinds %v", got)
 		}

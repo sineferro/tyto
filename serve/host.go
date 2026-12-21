@@ -10,6 +10,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/machine/vm"
@@ -19,6 +20,7 @@ import (
 // hostFile is the settings file --vm names: how the host of the computer the BMC powers is run as a virtual machine.
 type hostFile struct {
 	QEMU       string `yaml:"qemu"`
+	Emulator   string `yaml:"emulator"`
 	Code       string `yaml:"code"`
 	Vars       string `yaml:"vars"`
 	Memory     int    `yaml:"memory"`
@@ -39,48 +41,95 @@ type networkFile struct {
 
 var hostLimits = yamlread.Limits{Bytes: 16 << 10, Files: 1, Total: 16 << 10, Nodes: 256, Width: 32, Depth: 4, KeyWork: 1 << 10}
 
-// hostSettings reads the settings file at path. A relative path in it is the directory of the file's, except a program
-// named without a directory, which the path of programs looks up.
-func hostSettings(path string) (*node.HostVM, error) {
-	bad := func(why string) (*node.HostVM, error) { return nil, exit.Usagef("--vm: %s", why) }
+// settingsFile is the settings file at path read and decoded, and where a path in it points: a relative path in it is the
+// directory of the file's.
+func settingsFile(path string) (f hostFile, at func(string) string, doc *yaml.Node, err error) {
+	bad := func(why string) (hostFile, func(string) string, *yaml.Node, error) {
+		return hostFile{}, nil, nil, exit.Usagef("--vm: %s", why)
+	}
 	data, err := yamlread.ReadFile(path, hostLimits.Bytes)
 	if err != nil {
 		return bad("names no readable file")
 	}
-	doc, err := yamlread.New(hostLimits).Parse(data)
-	if err != nil || doc.Content[0].Kind != yaml.MappingNode {
+	root, err := yamlread.New(hostLimits).Parse(data)
+	if err != nil || root.Content[0].Kind != yaml.MappingNode {
 		return bad("the file is not one YAML mapping")
 	}
-	var f hostFile
-	switch err := yamlread.Numbers(reflect.TypeFor[hostFile](), doc.Content[0], ""); {
+	doc = root.Content[0]
+	switch err := yamlread.Numbers(reflect.TypeFor[hostFile](), doc, ""); {
 	case err != nil:
 		return bad("memory, processors and disk are whole numbers")
-	case yamlread.Decode(doc.Content[0], &f) != nil:
+	case yamlread.Decode(doc, &f) != nil:
 		return bad("the file holds a key it does not take, or a value of the wrong kind")
-	}
-	switch {
-	case f.QEMU == "" || f.Directory == "":
-		return bad("the file must give qemu and directory")
-	case (f.Code == "") != (f.Vars == ""):
-		return bad("code and vars are given both or neither")
-	}
-	if f.Network == nil && keyed(doc.Content[0], "network") {
-		return bad("network is a mapping")
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return bad("names no readable file")
 	}
-	at := func(p string) string {
+	at = func(p string) string {
 		if p == "" || filepath.IsAbs(p) {
 			return p
 		}
 		return filepath.Join(filepath.Dir(abs), p)
 	}
-	if strings.Contains(f.QEMU, "/") {
-		f.QEMU = at(f.QEMU)
+	return f, at, doc, nil
+}
+
+// program is the program p of the file, which the path of programs looks up when it is named without a directory.
+func program(p string, at func(string) string) string {
+	if strings.Contains(p, "/") {
+		return at(p)
 	}
-	h := &node.HostVM{Settings: vm.Settings{QEMU: f.QEMU, Code: at(f.Code), Vars: at(f.Vars), Memory: f.Memory,
+	return p
+}
+
+// hostSettings reads the settings file at path, which has the host run as a virtual machine. A relative path in it is the
+// directory of the file's, except a program named without a directory, which the path of programs looks up.
+func hostSettings(path string) (*node.HostVM, error) {
+	f, at, doc, err := settingsFile(path)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case f.QEMU == "" || f.Directory == "":
+		return nil, exit.Usagef("--vm: the file must give qemu and directory")
+	case f.Emulator != "":
+		return nil, exit.Usagef("--vm: emulator is the program of a controller --emulate runs: name it with --emulate")
+	}
+	return hostOf(f, at, doc)
+}
+
+// emulatorSettings reads the settings file at path of a run that emulates the BMC: it gives emulator and directory, and
+// the host, where it gives qemu too, which otherwise runs no virtual machine.
+func emulatorSettings(path string) (*node.HostVM, *node.EmulatedBMC, error) {
+	f, at, doc, err := settingsFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if f.Emulator == "" || f.Directory == "" {
+		return nil, nil, exit.Usagef("--vm: the file must give emulator and directory")
+	}
+	e := &node.EmulatedBMC{QEMU: program(f.Emulator, at), Directory: at(f.Directory)}
+	if f.QEMU == "" {
+		if f.Code != "" || f.Vars != "" || keyed(doc, "network") {
+			return nil, nil, exit.Usagef("--vm: code, vars and network are the host's, which runs only where qemu is given")
+		}
+		return nil, e, nil
+	}
+	h, err := hostOf(f, at, doc)
+	return h, e, err
+}
+
+// hostOf is the host a settings file f that gives qemu and directory runs.
+func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, error) {
+	bad := func(why string) (*node.HostVM, error) { return nil, exit.Usagef("--vm: %s", why) }
+	if (f.Code == "") != (f.Vars == "") {
+		return bad("code and vars are given both or neither")
+	}
+	if f.Network == nil && keyed(doc, "network") {
+		return bad("network is a mapping")
+	}
+	h := &node.HostVM{Settings: vm.Settings{QEMU: program(f.QEMU, at), Code: at(f.Code), Vars: at(f.Vars), Memory: f.Memory,
 		Processors: f.Processors, Disk: f.Disk}, Directory: at(f.Directory)}
 	if n := f.Network; n != nil {
 		h.Network = &vm.Network{Tap: n.Tap, TFTP: at(n.TFTP), Bootfile: n.Bootfile, HTTP: n.HTTP}
@@ -129,4 +178,27 @@ func hostRefused(err error) error {
 		}
 	}
 	return exit.Usagef("--vm: %s", why)
+}
+
+// emulatedRefused is the exit a node whose BMC could not be run from its image takes, naming the step.
+func emulatedRefused(err error) error {
+	why := "the emulator did not open"
+	for _, s := range []struct {
+		err error
+		why string
+	}{
+		{emulated.ErrNoQEMU, "the program in emulator is not found or cannot be run"},
+		{emulated.ErrDirectory, "the directory cannot be made, or it or a file in it cannot be read or written"},
+		{emulated.ErrInUse, "the directory is in use by another node or process"},
+		{emulated.ErrImage, "the image named by --image cannot be read"},
+		{emulated.ErrImageSize, "the image does not fit the storage of the recipe in the emulation file"},
+		{emulated.ErrStart, "the program did not start as the recipe in the emulation file gives it"},
+		{emulated.ErrSettings, "the recipe in the emulation file, or --addr, which is an IPv4 address, cannot be used"},
+	} {
+		if errors.Is(err, s.err) {
+			why = s.why
+			break
+		}
+	}
+	return exit.Usagef("--emulate: %s", why)
 }

@@ -102,7 +102,7 @@ func (l *loader) load(sel Selection) (*Platform, error) {
 	if l.whole != nil {
 		p.Topology, p.Hardware, p.Divergences, p.States, p.Images = l.whole.Topology, l.whole.Hardware,
 			l.whole.Divergences, l.whole.States, l.whole.Images
-		p.Steps = l.whole.Steps
+		p.Steps, p.Emulation = l.whole.Steps, l.whole.Emulation
 	} else {
 		if err := l.r.decode("topology.yaml", "Topology", &p.Topology, false); err != nil {
 			return nil, err
@@ -135,6 +135,9 @@ func (l *loader) load(sel Selection) (*Platform, error) {
 		}
 	} else {
 		if err := l.hardware(); err != nil {
+			return nil, err
+		}
+		if err := l.emulations(); err != nil {
 			return nil, err
 		}
 		if err := l.r.decode("divergences.yaml", "Divergences", &p.Divergences, true); err != nil {
@@ -199,6 +202,28 @@ func (l *loader) steps() error {
 		return err
 	}
 	l.p.Steps = &s
+	return nil
+}
+
+// emulations reads the emulation file of each controller that has one.
+func (l *loader) emulations() error {
+	for _, c := range slices.Sorted(maps.Keys(l.p.Topology.Controllers)) {
+		name := "emulation/" + c + ".yaml"
+		var e Emulation
+		if err := l.r.decode(name, "Emulation", &e, true); err != nil {
+			return err
+		}
+		if e.Kind == "" {
+			continue
+		}
+		if err := checkEmulation(name, c, &e, &l.p.Topology, &l.p.Hardware); err != nil {
+			return err
+		}
+		if l.p.Emulation == nil {
+			l.p.Emulation = map[string]*Emulation{}
+		}
+		l.p.Emulation[c] = &e
+	}
 	return nil
 }
 

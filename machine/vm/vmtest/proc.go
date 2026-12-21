@@ -22,6 +22,7 @@ type Proc struct {
 	PID, PGID  int
 	Stray      int // the process it left behind, 0 for none
 	Args       []string
+	Dir        string // the directory it was started in
 	conn       net.Conn
 	mu         sync.Mutex
 	saw        []string
@@ -48,12 +49,13 @@ func newProc(t *testing.T, conn net.Conn) (*Proc, bool) {
 		Pgid  int
 		Stray int
 		Args  []string
+		Dir   string
 	}
 	if err != nil || json.Unmarshal(line, &hello) != nil {
 		conn.Close()
 		return nil, false
 	}
-	f.PID, f.PGID, f.Stray, f.Args = hello.Hello, hello.Pgid, hello.Stray, hello.Args
+	f.PID, f.PGID, f.Stray, f.Args, f.Dir = hello.Hello, hello.Pgid, hello.Stray, hello.Args, hello.Dir
 	go f.read(r)
 	return f, true
 }
@@ -244,3 +246,7 @@ func (f *Proc) AwaitN(name string, n int) {
 		}
 	}
 }
+
+// Write has the fake write text to its console. It returns at once; Sync returns once the fake has written it all, which
+// is when whoever reads the console has taken it.
+func (f *Proc) Write(text string) { f.Tell(map[string]any{"console": text}) }

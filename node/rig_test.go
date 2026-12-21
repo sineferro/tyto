@@ -47,6 +47,7 @@ type rig struct {
 	PinWrites bool
 	Level     func(bundle string) (*admission.Resolved, error)
 	Host      *HostVM
+	Emulate   *EmulatedBMC
 	roost     string // the roost the families and the platform tree come from; tyto's test roost for a replay where empty
 }
 
@@ -95,7 +96,7 @@ func sessionStore(t *testing.T, a answers) *importer.Store {
 func (c rig) config() Config {
 	cfg := Config{RedfishAddr: c.RedfishAddr, AdminAddr: c.AdminAddr, IPMIAddr: testkit.Loopback(),
 		AdminToken: c.AdminToken, Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
-		Index: c.Index, view: c.view, Level: c.Level, Host: c.Host}
+		Index: c.Index, view: c.view, Level: c.Level, Host: c.Host, Emulate: c.Emulate}
 	if c.Log != nil {
 		cfg.Log = c.Log
 	}

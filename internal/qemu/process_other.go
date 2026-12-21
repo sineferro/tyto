@@ -2,7 +2,7 @@
 
 //go:build !linux
 
-package vm
+package qemu
 
 import "syscall"
 

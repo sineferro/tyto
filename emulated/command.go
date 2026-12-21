@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package emulated
+
+import (
+	"fmt"
+	"maps"
+	"net"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/sineferro/tyto/internal/qemu"
+	"github.com/sineferro/tyto/platform"
+)
+
+const (
+	sandbox   = "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"
+	monitorFD = 3
+	consoleFD = 4
+)
+
+// storageNames is, for each storage entry of r, its file name in the directory, numbered per kind in file order.
+func storageNames(r *platform.Recipe) []string {
+	count := map[string]int{}
+	var names []string
+	for _, s := range r.Storage {
+		names = append(names, fmt.Sprintf("%s%d.img", s.As, count[s.As]))
+		count[s.As]++
+	}
+	return names
+}
+
+// kv is the options as ",k=v" in the order of their names.
+func kv(opts map[string]platform.Value) string {
+	var b strings.Builder
+	for _, k := range slices.Sorted(maps.Keys(opts)) {
+		b.WriteString("," + k + "=" + string(opts[k]))
+	}
+	return b.String()
+}
+
+func macString(m [6]byte) string {
+	return fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5])
+}
+
+// commandLine is the emulator's arguments for r: its storage files in dir, each port's MAC, and the host:port that the
+// serving port's service is forwarded to. It is a function of its arguments alone.
+func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, forward string) ([]string, error) {
+	host, port, err := net.SplitHostPort(forward)
+	if err != nil || r == nil {
+		return nil, ErrSettings
+	}
+	// No sound card may reach the host's audio: a board's own one is given the backend that discards all.
+	args := []string{"-sandbox", sandbox, "-no-user-config", "-display", "none", "-audio", "none", "-S",
+		"-machine", r.Machine.Type + kv(r.Machine.Options)}
+	if r.Machine.Memory > 0 {
+		args = append(args, "-m", strconv.FormatInt(int64(r.Machine.Memory)>>20, 10))
+	}
+	for _, k := range slices.Sorted(maps.Keys(r.Globals)) {
+		args = append(args, "-global", k+"="+string(r.Globals[k]))
+	}
+	names := storageNames(r)
+	for i, s := range r.Storage {
+		file := "file=" + qemu.Quote(filepath.Join(dir, names[i])) + ",if="
+		if s.As == platform.StorageEMMC {
+			file += "sd"
+		} else {
+			file += "mtd"
+		}
+		args = append(args, "-drive", file+",format=raw,index="+strconv.Itoa(*s.Index))
+	}
+	for _, d := range r.Devices {
+		dev := d.Driver + ",bus=" + d.Bus
+		if d.Address != 0 {
+			dev += fmt.Sprintf(",address=0x%02x", d.Address)
+		}
+		args = append(args, "-device", dev+kv(d.Options))
+	}
+	for k, p := range r.Network {
+		mac, ok := macs[p.Port]
+		if !ok {
+			return nil, ErrSettings
+		}
+		id := "n" + strconv.Itoa(k)
+		net := "user,id=" + id + ",restrict=on"
+		if p.Serves {
+			net += ",hostfwd=tcp:" + host + ":" + port + "-:443"
+		}
+		args = append(args, "-netdev", net, "-net", "nic,netdev="+id+",macaddr="+macString(mac))
+	}
+	for k, l := range r.Links {
+		id := "l" + strconv.Itoa(k)
+		args = append(args, "-netdev", "user,id="+id+",restrict=on,net="+l.Net+",host="+l.Peer,
+			"-device", l.As+",netdev="+id+",bus="+l.Bus+kv(l.Options))
+	}
+	return append(args,
+		"-chardev", "socket,id=qmp,fd="+strconv.Itoa(monitorFD), "-object", "monitor-qmp,id=mon0,chardev=qmp",
+		"-chardev", "socket,id=con,fd="+strconv.Itoa(consoleFD), "-serial", "chardev:con"), nil
+}

@@ -69,6 +69,8 @@ type Platform struct {
 	Images      Images
 	// Steps is the tree's firmware step graph, nil where it has none.
 	Steps *Steps
+	// Emulation is the emulation file of each controller that has one, by controller id; nil where the tree has none.
+	Emulation map[string]*Emulation
 	// Sets is the set each controller runs, by controller id.
 	Sets map[string]*Set
 	// covered holds when the exposing controllers' captures were taken in the selected combination.

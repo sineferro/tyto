@@ -97,6 +97,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 	"github.com/sineferro/tyto/machine/vm/qmp"
@@ -669,7 +670,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		v.mu.Unlock()
 		args = append(args, rtcArgs(at, offset)...)
 	}
-	p, children := newProc(v.set.QEMU, args, &capped{&v.logMu, v.cfg.Log, maxStderr}, start)
+	p, children := newProc(v.set.QEMU, args, qemu.Capped(&v.logMu, v.cfg.Log, maxStderr), start)
 	p.offset = offset
 	p.resets, p.ordered = resets, resets
 	p.nothing, p.asked, p.setup, p.ungiven, p.noOrder = b.Nothing, g.asked, g.setup, g.ungiven, g.noOrder
@@ -679,14 +680,14 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		for _, f := range children {
 			f.Close()
 		}
-		p.hangUp()
+		p.HangUp()
 		return nil, errShut
 	}
 	if host {
 		v.cur = p
 	}
 	v.mu.Unlock()
-	v.goroutine(func() { p.run(children) })
+	v.goroutine(func() { p.Run(children) })
 	fail := func() (*proc, error) {
 		if host {
 			v.lose(p)
@@ -694,7 +695,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		v.end(p)
 		return nil, ErrStart
 	}
-	if <-p.started; p.err != nil {
+	if <-p.Started; p.Err != nil {
 		return fail()
 	}
 	rc, err := p.console.(syscall.Conn).SyscallConn()
@@ -742,12 +743,12 @@ func (v *VM) end(p *proc) {
 	p.ours = true
 	c := p.client
 	v.mu.Unlock()
-	p.kill()
+	p.Kill()
 	if c != nil {
 		c.Close()
 	}
 	v.lastWordsOf(p)
-	p.hangUp()
+	p.HangUp()
 	v.mu.Lock()
 	asked, taken := p.asked, p.taken
 	for _, s := range v.slots {
@@ -768,7 +769,7 @@ func (v *VM) end(p *proc) {
 // when the process goes, and when it stops answering, which leaves the process there to end.
 func (v *VM) watch(p *proc) {
 	<-p.client.Done()
-	p.kill()
+	p.Kill()
 	v.lastWordsOf(p)
 	p.console.Close()
 	v.lose(p)

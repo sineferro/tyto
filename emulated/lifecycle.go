@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package emulated
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/qemu"
+	"github.com/sineferro/tyto/machine/vm/qmp"
+)
+
+const (
+	pollEvery   = time.Second
+	tryBound    = 10 * time.Second // one request of the poll, on the controller's clock
+	consoleFile = "console.log"
+)
+
+type order int
+
+const (
+	start order = iota + 1
+	stop
+	reset
+)
+
+// run is one launch of the emulator. Its fields below the line belong to the controller's lock.
+type run struct {
+	proc    *qemu.Process
+	ring    *ring
+	drained chan struct{} // closed once its console has been read to its end; nil where it is not read
+	client  *qmp.Client
+	ctx     context.Context
+	cancel  context.CancelFunc
+	gs      sync.WaitGroup // its goroutines, which only the controller's loop adds to and waits for
+
+	ours     bool // the controller ended it, or is about to, so its end is no loss
+	lost     bool
+	restarts int
+}
+
+func (c *Controller) order(o order) {
+	c.mu.Lock()
+	if !c.closed {
+		c.orders = append(c.orders, o)
+	}
+	c.mu.Unlock()
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+}
+
+// interrupt makes the run that is under way give up what waits on its monitor, so that an order to end it is not held up by
+// a command that has not been answered.
+func (c *Controller) interrupt() {
+	c.mu.Lock()
+	r := c.cur
+	if r != nil {
+		r.ours = true
+	}
+	c.mu.Unlock()
+	if r != nil && r.proc.Monitor != nil {
+		r.proc.Monitor.Close()
+	}
+}
+
+// loop carries out the orders, one at a time.
+func (c *Controller) loop() {
+	defer c.wg.Done()
+	defer c.end()
+	for {
+		select {
+		case <-c.wake:
+		case <-c.quit:
+			return
+		}
+		for {
+			c.mu.Lock()
+			if len(c.orders) == 0 {
+				c.mu.Unlock()
+				break
+			}
+			o := c.orders[0]
+			c.orders = c.orders[1:]
+			c.mu.Unlock()
+			select {
+			case <-c.quit:
+				return
+			default:
+			}
+			switch o {
+			case start:
+				c.launch()
+			case stop:
+				c.end()
+			case reset:
+				c.reset()
+			}
+		}
+	}
+}
+
+// reset asks the running process to reset; where it cannot be asked, the monitor has broken and the loss is told.
+func (c *Controller) reset() {
+	c.mu.Lock()
+	r := c.cur
+	c.mu.Unlock()
+	if r == nil || r.client == nil {
+		return
+	}
+	_ = r.client.Execute("system_reset")
+}
+
+// end ends the run that is under way, if there is one, as the controller's own doing.
+func (c *Controller) end() {
+	c.mu.Lock()
+	r := c.cur
+	c.cur = nil
+	if r != nil {
+		r.ours = true
+	}
+	c.mu.Unlock()
+	if r != nil {
+		r.finish()
+	}
+}
+
+// finish ends the process of r and what reads it, and returns once it is gone.
+func (r *run) finish() {
+	r.cancel()
+	if r.client != nil {
+		r.client.Close()
+	}
+	r.proc.Kill()
+	r.proc.HangUp()
+}
+
+// lose ends r and tells that it is lost, unless it was ours to end or has been told. The run is taken off the controller at
+// once, so that a start that comes while it is ended is not taken for one that runs; that start waits for it to end.
+func (c *Controller) lose(r *run) {
+	c.mu.Lock()
+	if r.ours || r.lost {
+		c.mu.Unlock()
+		return
+	}
+	r.lost = true
+	if c.cur == r {
+		c.cur = nil
+	}
+	c.mu.Unlock()
+	c.hookLosing()
+	r.cancel()
+	r.proc.Kill()
+	if r.drained != nil {
+		c.hookDraining()
+		<-r.drained // the console ends once the process has gone, with all it wrote taken
+		c.keepConsole(r)
+	}
+	r.finish()
+	c.tell(Word{Kind: Lost})
+}
+
+// keepConsole writes the console's last text of r to the controller's directory and says so in the log. No start after
+// r's has begun by then: a start waits for every goroutine of the run before it.
+func (c *Controller) keepConsole(r *run) {
+	c.files.Lock()
+	defer c.files.Unlock()
+	path := filepath.Join(c.cfg.Directory, consoleFile)
+	if os.WriteFile(path, r.ring.text(), 0o600) != nil {
+		c.logLine("the console's last text could not be written to the controller's directory")
+		return
+	}
+	c.logLine("the console's last text is in " + path)
+}
+
+// freshConsole takes away the console's file of the start before.
+func (c *Controller) freshConsole() error {
+	c.files.Lock()
+	defer c.files.Unlock()
+	if err := os.Remove(filepath.Join(c.cfg.Directory, consoleFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// spawn starts the emulator on the controller's arguments and brings its monitor up. The run is the controller's current one
+// from the moment it exists; the caller ends it where an error comes back.
+func (c *Controller) spawn(console bool) (*run, error) {
+	proc, children := qemu.New(c.cfg.QEMU, c.args, qemu.Capped(&c.logMu, c.cfg.Log, qemu.MaxStderr))
+	proc.Cmd.Dir = c.cfg.Directory
+	r := &run{proc: proc, ring: &ring{}}
+	r.ctx, r.cancel = context.WithCancel(context.Background())
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		for _, f := range children {
+			f.Close()
+		}
+		proc.HangUp()
+		r.cancel()
+		return nil, ErrStart
+	}
+	if console {
+		c.cur, c.last = r, r
+	}
+	c.mu.Unlock()
+	c.goroutine(r, func() { proc.Run(children) })
+	<-proc.Started
+	if proc.Err != nil {
+		return r, ErrStart
+	}
+	if console {
+		r.drained = make(chan struct{})
+		c.goroutine(r, func() {
+			defer close(r.drained)
+			c.drain(proc, r.ring)
+		})
+	}
+	client, err := qmp.New(proc.Monitor, c.cfg.Clock, func(e qmp.Event) { c.event(r, e) })
+	if err != nil {
+		return r, ErrStart
+	}
+	c.mu.Lock()
+	r.client = client
+	c.mu.Unlock()
+	return r, nil
+}
+
+// goroutine runs f on a goroutine of r that Close, and the start after r's, wait for. It is called on the controller's loop,
+// or in Open before the loop runs.
+func (c *Controller) goroutine(r *run, f func()) {
+	c.wg.Add(1)
+	r.gs.Add(1)
+	go func() {
+		defer c.wg.Done()
+		defer r.gs.Done()
+		f()
+	}()
+}
+
+// drain reads the console to its end.
+func (c *Controller) drain(p *qemu.Process, to *ring) {
+	buf := make([]byte, 4096)
+	for {
+		n, err := p.Console.Read(buf)
+		if n > 0 {
+			_, _ = to.Write(buf[:n])
+			c.hookConsole(to)
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// proof launches the emulator once, stopped, to see that it runs and greets, and ends it.
+func (c *Controller) proof() error {
+	r, err := c.spawn(false)
+	if r == nil {
+		return ErrStart
+	}
+	r.finish()
+	if err != nil {
+		return c.classify(r, err)
+	}
+	return nil
+}
+
+// classify is the failure of a launch: a program that could not be run, or one that ran and did not greet.
+func (c *Controller) classify(r *run, err error) error {
+	if r.proc.Err != nil {
+		return ErrNoQEMU
+	}
+	return err
+}
+
+// launch starts a run, if none is, and lets it go. It first waits for the run before to have ended, with its goroutines, so
+// that no two processes share the storage and every word of that run is queued before this one launches.
+func (c *Controller) launch() {
+	c.mu.Lock()
+	running, last := c.cur != nil, c.last
+	c.mu.Unlock()
+	if running {
+		return
+	}
+	if last != nil {
+		c.hookAwaitRun()
+		last.gs.Wait()
+	}
+	switch err := reconcile(c.cfg.Directory, c.cfg.Recipe, c.cfg.MACs); {
+	case errors.Is(err, errUnreadable):
+		c.logLine("the boot environment of the boot flash holds something unreadable, which was left as it was")
+	case err != nil:
+		c.logLine("the boot environment could not be written")
+		c.tell(Word{Kind: Unstarted})
+		return
+	}
+	if c.freshConsole() != nil {
+		c.logLine("the console's file of the start before could not be removed")
+	}
+	r, err := c.spawn(true)
+	if r == nil {
+		return
+	}
+	if err != nil {
+		c.lose(r)
+		return
+	}
+	c.goroutine(r, func() {
+		<-r.client.Done()
+		c.lose(r)
+	})
+	if r.client.Execute("cont") != nil {
+		c.lose(r) // a process that does not go is of no use, whatever its monitor said
+		return
+	}
+	bound := c.cfg.Clock.NewTimer(c.cfg.Recipe.Ready.Within)
+	tick := c.cfg.Clock.NewTimer(pollEvery)
+	c.goroutine(r, func() { c.poll(r, bound, tick) })
+}
+
+func (c *Controller) logLine(s string) {
+	c.logMu.Lock()
+	defer c.logMu.Unlock()
+	_, _ = c.cfg.Log.Write([]byte(s + "\n"))
+}
+
+// event takes an event of the monitor: a reset the firmware made of its own is a restart.
+func (c *Controller) event(r *run, e qmp.Event) {
+	if e.Name != "RESET" {
+		return
+	}
+	var d struct{ Guest bool }
+	if json.Unmarshal(e.Data, &d) != nil || !d.Guest {
+		return
+	}
+	c.mu.Lock()
+	r.restarts++
+	c.mu.Unlock()
+}
+
+// tell queues a word for the teller.
+func (c *Controller) tell(w Word) {
+	c.mu.Lock()
+	c.words = append(c.words, w)
+	c.mu.Unlock()
+	c.hookQueued(w)
+	select {
+	case c.tellers <- struct{}{}:
+	default:
+	}
+}
+
+// teller tells the words one at a time, until Close. Close waits for it, so that no word is told once Close has returned.
+func (c *Controller) teller() {
+	defer close(c.tellerDone)
+	defer c.hookTellerGone()
+	for {
+		select {
+		case <-c.tellers:
+		case <-c.quit:
+			return
+		}
+		for {
+			c.mu.Lock()
+			if c.closed || len(c.words) == 0 {
+				c.mu.Unlock()
+				break
+			}
+			w := c.words[0]
+			c.words = c.words[1:]
+			c.mu.Unlock()
+			c.cfg.Tell(w)
+		}
+	}
+}
+
+// poll asks the service for its root every second, until it answers, which is told as Ready, or the run ends. A bound that
+// passes first is told as NotReady, and the asking goes on.
+func (c *Controller) poll(r *run, bound, tick clock.Timer) {
+	defer func() { bound.Stop(); tick.Stop() }()
+	passed := bound.C()
+	for {
+		select {
+		case <-tick.C():
+			if c.try(r) {
+				c.tell(Word{Kind: Ready})
+				return
+			}
+			tick = c.cfg.Clock.NewTimer(pollEvery)
+		case <-passed:
+			passed = nil
+			c.mu.Lock()
+			w := Word{Kind: NotReady, Restarts: r.restarts}
+			c.mu.Unlock()
+			c.keepConsole(r)
+			c.tell(w)
+		case <-r.ctx.Done():
+			return
+		}
+	}
+}
+
+// try asks once, for as long as tryBound on the controller's clock.
+func (c *Controller) try(r *run) bool {
+	ctx, cancel := context.WithCancel(r.ctx)
+	defer cancel()
+	defer c.cfg.Clock.AfterFunc(tryBound, cancel).Stop()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+c.addr.String()+"/redfish/v1/", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+// client is the poll's: the firmware's own certificate is what answers, and nothing is sent that it could keep. A redirect
+// is not followed, as it could lead anywhere the firmware names, and is no answer of the service.
+func client() *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{DisableKeepAlives: true,
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}}, //nolint:gosec // see above
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}

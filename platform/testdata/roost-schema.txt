@@ -5,6 +5,7 @@
 file bundles/*.yaml kind Bundle reader yaml type platform.Bundle
 file controllers/<controller>/<level>.yaml kind ControllerSet reader yaml type platform.ControllerSet
 file divergences.yaml kind Divergences reader yaml type platform.Divergences
+file emulation/<controller>.yaml kind Emulation reader yaml type platform.Emulation
 file firmware-steps.yaml kind FirmwareSteps reader yaml type platform.Steps
 file hardware.yaml kind Hardware reader yaml type platform.Hardware
 file images.yaml kind Images reader yaml type platform.Images
@@ -146,6 +147,11 @@ type platform.Divergences
   apiVersion string inline
   entries map[string]platform.Divergence
   kind string inline
+
+type platform.Emulation
+  apiVersion string inline
+  kind string inline
+  recipes []platform.Recipe
 
 type platform.EventLog
   logs map[string]platform.LogModel
@@ -382,6 +388,11 @@ type platform.LadderStep
   status int omitempty
   when *platform.SurfaceWhen
 
+type platform.Line
+  active string
+  name string omitempty
+  pin string
+
 type platform.Link
   misseated *int omitempty
   width int
@@ -464,6 +475,71 @@ type platform.Power
 
 type platform.PowerSource
   external bool
+
+type platform.Recipe
+  console string omitempty
+  devices []platform.RecipeDevice omitempty
+  environment *platform.RecipeEnv omitempty
+  globals map[string]platform.Value omitempty
+  i2c []platform.RecipeI2C omitempty
+  images []platform.RecipeImage omitempty
+  kcs int omitempty
+  levels []string omitempty
+  lines map[string]platform.Line omitempty
+  links []platform.RecipeLink omitempty
+  machine platform.RecipeMachine
+  network []platform.RecipePort
+  ready platform.RecipeReady omitempty
+  storage []platform.RecipeStorage
+
+type platform.RecipeDevice
+  address int omitempty
+  bus string
+  driver string
+  options map[string]platform.Value omitempty
+
+type platform.RecipeEnv
+  at platform.Size
+  set platform.EnvSet
+  size platform.Size
+
+type platform.RecipeI2C
+  address int
+  bus string
+  signal string
+
+type platform.RecipeImage
+  sha256 string
+
+type platform.RecipeLink
+  as string
+  bus string
+  net string
+  options map[string]platform.Value omitempty
+  peer string
+  to string
+
+type platform.RecipeMachine
+  memory platform.Size omitempty
+  options map[string]platform.Value omitempty
+  type string
+
+type platform.RecipePiece
+  at platform.Size
+  length platform.Size omitempty
+
+type platform.RecipePort
+  port string
+  serves bool omitempty
+
+type platform.RecipeReady
+  within time.Duration omitempty
+
+type platform.RecipeStorage
+  as string
+  index *int omitempty
+  pieces []platform.RecipePiece omitempty
+  size platform.Size
 
 type platform.Reset
   acts map[string]platform.ResetAct
@@ -734,8 +810,11 @@ type records.Units
   rate uint8 omitempty
   relation uint8 omitempty
 
+custom platform.EnvSet: a mapping of variable names to a text or a mapping of mac to a port
 custom platform.LANValue: a text or a whole number
 custom platform.LitValue: a boolean, or a text of 1 to 64 bytes
+custom platform.Size: a whole number of bytes, or a whole number of KiB, MiB or GiB
+custom platform.Value: a boolean, a whole number, or a text
 custom profile.Form: empty page redfish
 custom profile.Level: administrator callback none oem operator user
 custom time.Time: a date, or a date and a time

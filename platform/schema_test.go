@@ -33,6 +33,7 @@ func schemaRoots() []tagdump.Root {
 		root("states.yaml", "States", "yaml", States{}),
 		root("images.yaml", "Images", "yaml", Images{}),
 		root("controllers/<controller>/<level>.yaml", "ControllerSet", "yaml", ControllerSet{}),
+		root("emulation/<controller>.yaml", "Emulation", "yaml", Emulation{}),
 	}
 }
 
@@ -43,7 +44,10 @@ func schemaLayout() tagdump.Layout {
 			reflect.TypeFor[profile.Level](): "administrator callback none oem operator user",
 			reflect.TypeFor[LitValue]():      "a boolean, or a text of 1 to 64 bytes",
 			reflect.TypeFor[time.Time]():     "a date, or a date and a time",
-			reflect.TypeFor[LANValue]():      "a text or a whole number"},
+			reflect.TypeFor[LANValue]():      "a text or a whole number",
+			reflect.TypeFor[Size]():          "a whole number of bytes, or a whole number of KiB, MiB or GiB",
+			reflect.TypeFor[Value]():         "a boolean, a whole number, or a text",
+			reflect.TypeFor[EnvSet]():        "a mapping of variable names to a text or a mapping of mac to a port"},
 		Words: map[string][]string{
 			"every file apiVersion":          {yamlread.APIVersion},
 			"Topology controllers.*.exposed": exposedWords,
@@ -101,8 +105,8 @@ func TestSchemaKinds(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("the code decodes the kinds %v, the roots hold %v", got, want)
 	}
-	if len(got) != 8 {
-		t.Errorf("%d kinds found, want the 8 of the loader", len(got))
+	if len(got) != 9 {
+		t.Errorf("%d kinds found, want the 9 of the loader", len(got))
 	}
 }
 

@@ -152,11 +152,11 @@ func (v *VM) PID() int {
 		return 0
 	}
 	select {
-	case <-v.cur.started:
+	case <-v.cur.Started:
 	default:
 		return 0
 	}
-	if v.cur.err != nil {
+	if v.cur.Err != nil {
 		return 0
 	}
 	return v.cur.cmd.Process.Pid

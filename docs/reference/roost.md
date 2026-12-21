@@ -23,6 +23,7 @@ platforms/<tree>/divergences.yaml            stated differences from the hardwar
 platforms/<tree>/states.yaml                 the named states a capture of the tree may show (optional)
 platforms/<tree>/firmware-steps.yaml         which bundle a move may take the node to from which (optional)
 platforms/<tree>/images.yaml                 the firmware images an update service is pushed, by digest (optional)
+platforms/<tree>/emulation/<controller>.yaml  how a controller's own firmware image is run on an emulated board (optional)
 platforms/<tree>/controllers/<controller>/<level>.yaml  a controller set: its key, where its templates come from, its
                                              capabilities and its hand-written binding rows
 machines/<machine>.yaml                      a machine: the oracle a test builds its fixture from
@@ -1791,6 +1792,219 @@ Either a `source` or a `value`. A text left out is empty.
 |---|---|
 | `source` | a key of the machine, as a [stated row](#controller-sets-controllerscontrollerlevelyaml) has, such as a part's serial number `q:<part>.serial` or a firmware's version `<part>.<firmware>.active`, but not a presence; or a place, a path and a pointer joined by `#`, whose text the capture holds and Redfish shows |
 | `value` | a text that never changes |
+
+### `emulation/<controller>.yaml`
+
+`kind: Emulation`. Optional, one for each controller the topology lists; a file for another is refused as stray. It says
+how a controller's own firmware image is run on an emulated board: one board, described here in full. Nothing is
+inherited from another platform, from a family or from the tree's other files, so a controller that a different board
+runs is a different file. It is the one place that names the emulator's board, its drives, its devices and its pins.
+
+`roost check` reads this file as it reads every file of the tree, without an emulator. It says whether the file is well
+formed and consistent with the tree. Only a run can tell whether an image boots by it.
+
+The file holds `recipes`, at least one. Each recipe is for the firmware levels it lists, which are levels of the
+controller in `topology.yaml`. A level is in at most one recipe. A recipe that lists no level is for every level, and
+is then the file's only recipe.
+
+<!-- keys platform.Emulation -->
+
+| Key | Holds |
+|---|---|
+| `recipes` | the recipes, one for each set of levels |
+
+<!-- keys platform.Recipe -->
+
+| Key | Holds |
+|---|---|
+| `levels` | the controller's firmware levels it holds for; left out, all of them |
+| `images` | the images it was tried with, each by its SHA-256 (64 lowercase hexadecimal characters, none twice); an image outside the list runs with a warning; may be empty |
+| `machine` | the board: its type, options and memory |
+| `globals` | settings for a device by `<driver>.<property>`, each a value |
+| `devices` | devices added to the board, each on a bus, with an address where it has one |
+| `storage` | the drives, in order; at least one `flash`, and the first entry is a `flash`, the boot flash |
+| `environment` | the boot environment kept in the boot flash |
+| `network` | the board's network ports, given to its network cards in the order listed |
+| `links` | a device that joins this controller to another controller of the topology, and the network behind it |
+| `lines` | the signal lines the controller drives or reads, by pin |
+| `kcs` | the KCS channel the host interface uses, 1 to 4 |
+| `console` | the controller's serial port that the host's console arrives on, `ttyS0` to `ttyS15`; not the controller's own console, which its boot arguments name |
+| `i2c` | signals of `hardware.yaml` read through a device at an address of a bus |
+| `ready` | how long a start may take to answer |
+
+<!-- keys platform.RecipeImage -->
+
+| Key | Holds |
+|---|---|
+| `sha256` | the digest of the image's bytes |
+
+<!-- keys platform.RecipeMachine -->
+
+| Key | Holds |
+|---|---|
+| `type` | the board's type; required |
+| `options` | options of the board, by name |
+| `memory` | its memory, a whole number of MiB, at most 8 GiB; left out, the board's own |
+
+<!-- keys platform.RecipeDevice -->
+
+| Key | Holds |
+|---|---|
+| `driver` | the device's driver |
+| `bus` | the bus it is on |
+| `address` | its address on the bus, 0x08 to 0x77; left out where the device has none |
+| `options` | its options, by name |
+
+<!-- keys platform.RecipeStorage -->
+
+| Key | Holds |
+|---|---|
+| `as` | `flash` or `emmc` |
+| `index` | the emulator's index of the drive on its interface, 0 to 15, none twice for an interface; left out, the next after the drives before it of that interface |
+| `size` | its size, above 0, at most 4 GiB; all the drives together at most 16 GiB |
+| `pieces` | parts of the image copied into it; the rest is blank |
+
+<!-- keys platform.RecipePiece -->
+
+| Key | Holds |
+|---|---|
+| `at` | where in the drive the piece goes, within its size |
+| `length` | how many bytes of the image's start it holds; left out or 0, the whole image |
+
+<!-- keys platform.RecipeEnv -->
+
+| Key | Holds |
+|---|---|
+| `at` | where in the boot flash the environment lies |
+| `size` | its size, 8 bytes to 1 MiB; `at` and `size` lie within the boot flash |
+| `set` | the variables, in order, at least one: a name of 1 to 64 printable characters without `=` or a space, and a value of printable ASCII or `{mac: <port>}`, which is the address of a port of `network` |
+
+The variables are stored as `name=value` and a NUL each, a final NUL, and must fit in `size` less the 4 bytes of the
+checksum. A value never carries a control character.
+
+At each start the region is read. Where it is blank (all `0xFF`, as a flash never written reads, or all `0x00`), the
+file's variables are written alone. Where it holds an environment, the file's variables are put back in it, and the
+firmware's others are kept; one that already holds them as they should be is not written at all. Where it holds anything
+else, such as an environment torn by a write cut short or one of a layout tyto does not read, it is the firmware's own and
+is left as it is, and the node's log says so; the start goes on.
+
+<!-- keys platform.RecipePort -->
+
+| Key | Holds |
+|---|---|
+| `port` | the port's name, none twice |
+| `serves` | the port the controller's Redfish service is reached on; exactly one port has it |
+
+<!-- keys platform.RecipeLink -->
+
+| Key | Holds |
+|---|---|
+| `to` | the controller of the topology it joins |
+| `as` | the device's driver |
+| `bus` | the bus it is on |
+| `options` | its options, by name |
+| `net` | the IPv4 network behind it, a prefix of 8 to 30 bits |
+| `peer` | the other end's address, within `net` |
+
+<!-- keys platform.Line -->
+
+| Key | Holds |
+|---|---|
+| `pin` | the pin: `gpio`, a bank (`A` to `Z`, `AA` to `AC`) and a digit 0 to 7 |
+| `active` | the level that means asserted, `low` or `high`; required |
+| `name` | a note, up to 64 printable characters |
+
+The keys of `lines` are `power-out`, `reset-out`, `nmi-out`, `standby-good`, `power-good`, `host-ready`, `post-complete`,
+`power-button`, `reset-button`, `nmi-button`, `id-button`, `sio-power-good`, `sio-s5` and `sio-on-control`. No two lines
+share a pin.
+
+<!-- keys platform.RecipeI2C -->
+
+| Key | Holds |
+|---|---|
+| `bus` | the bus |
+| `address` | the device's address, 0x08 to 0x77, not shared with another device or read of the bus |
+| `signal` | a signal of `hardware.yaml` |
+
+<!-- keys platform.RecipeReady -->
+
+| Key | Holds |
+|---|---|
+| `within` | how long a start may take before it is told as not ready, above 0 and at most 30m; by default `3m` |
+
+`lines`, `kcs`, `console` and `i2c` are checked against the tree, but a run does not use them yet: they say how the
+controller is wired to its machine, which the emulated board is not yet joined to.
+
+A size is a whole number of bytes, written in decimal or as `0x` and hexadecimal digits, or a whole number of `KiB`,
+`MiB` or `GiB` (`64MiB`). A piece with no `length` is judged by its `at` alone when the file is checked, and against
+the image's size when the storage is built. Pieces of one drive may not overlap.
+
+#### What is refused, and why
+
+tyto builds the emulator's command line, and owns its sandbox, its sockets, its drives and its networks. The names in
+the file that reach the emulator's own syntax are the board's type, the options and globals, a device's or link's driver
+and bus, and `i2c` buses. A name is lowercase letters, digits, `.`, `_` and `-` and starts with a letter or digit. A
+value is a bool (given as `on` or `off`), a whole number or a text of letters, digits and `.`, `:`, `+`, `_` and `-`, at
+most 64 bytes. So a comma, an equals sign, a slash, a space or a control character never reaches the command line.
+
+Anything that opens a file, socket or program of the host is refused: an option or a global's property that names a
+character device, a network device, a drive, a sound backend, a file or path, a script, a descriptor, a socket, a
+forwarding, a kernel, a firmware, a memory backing, an accelerator, a packet dump or a log; a driver that loads a file,
+passes a host device through (VFIO, vhost, USB host or redirection, host input, Xen, TPM, smart card), keeps variables in
+a file, shares a directory, or takes a character device or a list of network devices. A property is also refused by its
+shape, whatever device has it: a numbered `chardev` (`chardev3`), and any that ends in `file` or starts with `pcap`.
+
+The names follow QEMU 11.1.3. A new QEMU is first listed again: `-device help`, then `-device <driver>,help` for each
+driver and each other type a global can reach, and `-machine <type>,help` for each board, each property that takes a
+text, a backend's name or a link read for whether it opens anything of the host, and what does is added to the list.
+
+A file is also refused for:
+
+- an unknown key, at the mapping that holds it;
+- a level that is no level of the controller, or is in two recipes;
+- a size that is no whole number of bytes, KiB, MiB or GiB, or is out of its bound;
+- a piece outside its drive or over another;
+- an environment outside the boot flash, whose variables do not fit, or that sets a variable to the address of a port
+  that `network` does not list;
+- no serving port, or more than one;
+- a line outside the list above, a pin the board has not, a pin of two lines, or a line with no `active`;
+- a signal that `hardware.yaml` lacks, or a link to a controller that the topology lacks.
+
+Each refusal names the file and the place of the field, and never quotes what the file said.
+
+What is not in the file: no path, no image and no emulator program. Those are given when serving, so the same file serves
+on any machine and the image's bytes never enter the roost.
+
+A recipe, with the SDK image's file as its example. Its boot arguments put the controller's own console on `ttyS4`, while
+`console: ttyS2` is the port the host's console would arrive on: two ports, not one named twice.
+
+```yaml
+apiVersion: tyto/v1
+kind: Emulation
+recipes:
+  - levels: ["v11.01"]
+    images: [{sha256: "78edb5c2b18c3fc253a035d324594f0b4df13c9f292867e8f7bbdde9ad3fc72f"}]
+    machine: {type: ast2600-evb}
+    storage:
+      - {as: flash, size: 64MiB, pieces: [{at: 0}]}          # the image fills the boot flash
+    environment:
+      at: 0x140000
+      size: 128KiB
+      set:
+        bootargs: console=ttyS4,115200n8 root=/dev/ram rw
+        loadaddr: "0x83000000"
+        bootcmd: "bootm start && bootm loados && bootm ramdisk && bootm fdt && bootm prep && bootm go"
+        ethaddr: {mac: eth0}
+        eth1addr: {mac: eth1}
+    network: [{port: eth0, serves: true}, {port: eth1}]
+    lines:
+      power-out: {pin: gpioG0, active: low}
+      reset-out: {pin: gpioG1, active: low}
+      power-good: {pin: gpioG4, active: high}
+    kcs: 3
+    console: ttyS2
+    ready: {within: 3m}
+```
 
 ## Machines: `machines/*.yaml`
 

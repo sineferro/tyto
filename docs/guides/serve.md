@@ -295,6 +295,34 @@ An image that could not be given is listed among the run's divergences, as `host
 "a transfer that stalled or took too long", "an image that was too large", "an image that could not be stored or attached" and
 "more images than the VM holds". The address is never in it.
 
+## Run the BMC from its firmware image
+
+By default the node's BMC is the simulated controller. `--emulate bmc --image bmc=FILE --vm SETTINGS` has the node run the
+BMC's own firmware image in QEMU instead, as the platform tree's `emulation/bmc.yaml` says (see
+[the emulation file](../reference/roost.md#emulationcontrolleryaml)): its flash is built from the image the first time, its
+boot environment is kept, and its Redfish service is what the firmware itself serves. The node still models the machine
+behind it, so the operator API reads and acts on the machine as before; AC loss and return take the firmware's power and
+give it back, and the operator's reset of the BMC is a reset of the emulated machine.
+
+The settings file gives `emulator`, the program that runs the image (for example `qemu-system-arm`), and `directory`, where
+node `i` keeps the controller's files, in `node-i/bmc`; it may leave out `qemu`, and then the host runs no virtual machine.
+The platform tree needs an emulation file with a recipe for the BMC's level, and the node needs the emulator program and an
+image that the recipe's storage holds. An image whose SHA-256 the recipe does not list runs, with a warning in the log. A
+firmware that does not answer within the recipe's bound is logged as not ready, and logged again if it answers later; one
+whose process ends, or whose monitor breaks, or that could not be started because its boot environment could not be
+written, is listed among the run's failures as `controller`. The firmware's console is never in the log: when it is not
+ready in time, or is lost, the console's last text (64 KiB at most) is written to `console.log` in the controller's
+directory, and the log says where. Each start removes the file of the start before.
+
+`--emulate` runs on Linux only: the emulator always runs in its sandbox (`-sandbox`), which QEMU has on Linux alone, and
+`tyto serve` refuses `--emulate` by name elsewhere. The emulator runs in the controller's directory, with no sound and
+networks that lead nowhere but the forward of the service.
+
+What it does not yet do: the node binds no Redfish or IPMI listener of its own, so `--addr` is where the firmware's service
+is forwarded to, an IPv4 address, on the loopback where it names no host, and not the node's own address. The node's connection faults and the operator's calls on
+its surfaces are not offered for it, a factory default of the BMC is refused with 409, and the node's clock cannot be scaled
+or advanced, since the firmware runs on wall time.
+
 ## Choose a machine or platform
 
 List the roost's `platforms/` directory: each subdirectory is a tree you can serve. Each holds the `bundles/` that say

@@ -87,4 +87,6 @@ mutant 'the monitor stream of a host is wrapped' machine/vm/hook.go \
   's/\{ return p\.qmp \}/{ return struct{ net.Conn }{p.qmp} }/'
 mutant 'a host panics on its console text' machine/vm/hook.go \
   's/tapConsole\(\*proc, \[\]byte\) \{\}/tapConsole(*proc, []byte) { panic("console") }/'
+mutant 'an emulated controller stops at a hook' emulated/hook.go \
+  's/func \(\*Controller\) hookQueued\(Word\)   \{\}/func (*Controller) hookQueued(Word) { panic("hook") }/'
 exit $survived

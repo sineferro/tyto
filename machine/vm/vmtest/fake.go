@@ -92,7 +92,8 @@ func fakeMain() {
 	}
 	f := &fakeProc{ctl: ctl, qmp: os.NewFile(MonitorFD, "qmp"), con: os.NewFile(ConsoleFD, "console"),
 		goOn: make(chan struct{}, 64)}
-	f.say(map[string]any{"hello": os.Getpid(), "pgid": syscall.Getpgrp(), "args": os.Args[1:], "stray": stray})
+	dir, _ := os.Getwd()
+	f.say(map[string]any{"hello": os.Getpid(), "pgid": syscall.Getpgrp(), "args": os.Args[1:], "stray": stray, "dir": dir})
 	cr := bufio.NewReader(ctl)
 	if _, err := cr.ReadString('\n'); err != nil {
 		os.Exit(9)

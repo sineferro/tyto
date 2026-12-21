@@ -74,23 +74,7 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 	if _, feeds := a.(machine.Feed); !feeds && !cycles {
 		return n.model.m.Do(c)
 	}
-	off := n.acOff()
-	release := n.holdControllers()
-	crashPoint(n.index, "hold")
-	if n.model.cutsAC(a) {
-		n.current().LosePower()
-	}
-	r := n.model.m.Do(c)
-	crashPoint(n.index, "act")
-	// A cycle of a machine that had AC returns it in the same instant, so AC reads the same after but the controllers
-	// lost their power.
-	cycledOn := cycles && r.Outcome == machine.Applied && !off
-	by := ""
-	if n.acOff() != off || cycledOn {
-		by = controller.ByAC
-	}
-	release(by)
-	return r
+	return n.bmc.around(n.model.cutsAC(a), cycles, func() machine.Result { return n.model.m.Do(c) })
 }
 
 // replace is the act c, which replaces part. A BMC whose own image lights again with it boots afresh, as whatever was open
@@ -224,6 +208,9 @@ func (n *Node) call(id string, c operator.Call) error {
 		if _, down := r.current(); down {
 			return r.revive(l.ctx)
 		}
+	}
+	if id == string(answerer.BMC) {
+		return n.bmc.reset(c != operator.CallReset)
 	}
 	if c == operator.CallReset {
 		sim.Reset()

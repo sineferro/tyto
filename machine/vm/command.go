@@ -5,8 +5,9 @@ package vm
 import (
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
+
+	"github.com/sineferro/tyto/internal/qemu"
 )
 
 // The descriptors the child finds its two streams on.
@@ -34,8 +35,7 @@ func accelerators(goos string) string {
 	return "tcg"
 }
 
-// quote doubles the commas of a value of an option, which is how the option's own syntax takes one.
-func quote(s string) string { return strings.ReplaceAll(s, ",", ",,") }
+func quote(s string) string { return qemu.Quote(s) }
 
 // commandLine is the arguments of the program: a PC with its monitor on descriptor 3 and its serial port on 4, no
 // default devices, no display, stopped until told to go, and still there once its guest has shut down, and sandboxed if

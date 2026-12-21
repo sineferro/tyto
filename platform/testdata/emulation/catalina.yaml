@@ -1,0 +1,29 @@
+apiVersion: tyto/v1
+kind: Emulation
+recipes:
+  - levels: ["20250619123021"]
+    images: [{sha256: "98d298c42b9141154b8891822f26d69a46ab94b270becda4a786acec6e0d87b9"}]
+    machine: {type: catalina-bmc}
+    storage:
+      - {as: flash, size: 128MiB, pieces: [{at: 0}]}
+    environment:
+      at: 0xe0000
+      size: 64KiB                         # as U-Boot has it; the firmware's own fw_env.config says 128 KiB
+      set:
+        bootargs: console=ttyS4,57600n8 root=/dev/ram rw vmalloc=768M
+        loadaddr: "0x83000000"
+        bootcmd: >-
+          fdt addr 20100000 && fdt header get fitsize totalsize && cp.b 20100000 ${loadaddr} ${fitsize} &&
+          bootm start && bootm loados && bootm ramdisk && bootm fdt &&
+          fdt set /timer clock-frequency "<1000000000>" &&
+          bootm prep && bootm go
+    network: [{port: eth0, serves: true}]   # the board's one port; U-Boot finds none, so the MAC is the NIC's own
+    links: [{to: hmc, as: usb-net, bus: usb-bus.0, options: {usb_version: 2}, net: 172.31.13.0/24, peer: 172.31.13.251}]
+    lines:
+      power-out: {name: SYS_BMC_PWRBTN_R_N, pin: gpioS2, active: low}   # held until host-ready moves, 8 s at most
+      reset-out: {name: RST_BMC_RSTBTN_OUT_N, pin: gpioP3, active: low}
+      standby-good: {name: STBY_POWER_PG_3V3, pin: gpioM4, active: high}
+      power-good: {name: RUN_POWER_PG, pin: gpioI7, active: high}
+      host-ready: {name: host0-ready, pin: gpioP4, active: high}
+      post-complete: {name: CPU_BOOT_DONE, pin: gpioR2, active: high}
+    ready: {within: 3m}

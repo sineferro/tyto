@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+//go:build testhooks
+
+package emulated
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/sineferro/tyto/emulated/emutest"
+	"github.com/sineferro/tyto/platform"
+)
+
+func TestStorage(t *testing.T) {
+	t.Run("T-EMUC-004", func(t *testing.T) {
+		img := emutest.Image()
+		t.Run("the pieces lie at their offsets and the rest is blank", func(t *testing.T) {
+			r := newRig(t)
+			r.svc.status.Store(503)
+			c := r.open(recipe(time.Minute))
+			r.start(c)
+			want := bytes.Repeat([]byte{0xff}, 32*kib)
+			copy(want[4*kib:], img)
+			copy(want, img[:kib])
+			copy(want[16*kib:], rawEnv(4*kib, "bootcmd=run x", "ethaddr="+macText))
+			if got := readFile(t, filepath.Join(r.dir, "flash0.img")); !bytes.Equal(got, want) {
+				t.Errorf("the boot flash differs from the pieces, the blank and the environment, at %d", firstDiff(got, want))
+			}
+			if got := readFile(t, filepath.Join(r.dir, "flash1.img")); !bytes.Equal(got, bytes.Repeat([]byte{0xff}, 8*kib)) {
+				t.Errorf("the second flash is not blank 0xFF")
+			}
+			emmc := make([]byte, 1<<20)
+			copy(emmc[512:], img[:kib])
+			if got := readFile(t, filepath.Join(r.dir, "emmc0.img")); !bytes.Equal(got, emmc) {
+				t.Errorf("the eMMC differs from its piece on blank 0x00, at %d", firstDiff(got, emmc))
+			}
+		})
+		t.Run("the eMMC file is sparse", func(t *testing.T) {
+			r := newRig(t)
+			r.open(recipe(time.Minute))
+			var st syscall.Stat_t
+			if err := syscall.Stat(filepath.Join(r.dir, "emmc0.img"), &st); err != nil {
+				t.Fatal(err)
+			}
+			if st.Blocks*512 >= st.Size/2 {
+				t.Errorf("%d bytes of a file of %d are allocated", st.Blocks*512, st.Size)
+			}
+		})
+		t.Run("the image file is left as it was", func(t *testing.T) {
+			r := newRig(t)
+			before, err := os.Stat(r.image)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := r.open(recipe(time.Minute))
+			r.start(c)
+			c.Close()
+			after, err := os.Stat(r.image)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unchanged := after.Mode() == before.Mode() && after.ModTime().Equal(before.ModTime())
+			if !bytes.Equal(readFile(t, r.image), img) || !unchanged {
+				t.Errorf("the image changed: mode %v to %v", before.Mode(), after.Mode())
+			}
+		})
+		for _, c := range []struct {
+			name  string
+			shape func(*platform.Recipe)
+		}{
+			{"a piece that ends past its storage", func(r *platform.Recipe) { r.Storage[0].Pieces[0].At = 31 * kib }},
+			{"a piece of a length past the image", func(r *platform.Recipe) { r.Storage[0].Pieces[0].Length = 4 * kib }},
+			{"a piece of the whole image over another", func(r *platform.Recipe) {
+				r.Storage[0].Pieces = append(r.Storage[0].Pieces, platform.RecipePiece{At: 6 * kib, Length: kib})
+			}},
+		} {
+			t.Run(c.name+" is refused, and leaves no storage", func(t *testing.T) {
+				r := newRig(t)
+				rec := recipe(time.Minute)
+				rec.Storage[0].Pieces = rec.Storage[0].Pieces[:1] // the image is three KiB
+				c.shape(rec)
+				if _, err := Open(r.config(rec)); !errors.Is(err, ErrImageSize) {
+					t.Fatalf("Open: %v", err)
+				}
+				noStorage(t, r.dir)
+			})
+		}
+		t.Run("pieces that abut are built", func(t *testing.T) {
+			r := newRig(t)
+			rec := recipe(time.Minute)
+			rec.Storage[1].Pieces = []platform.RecipePiece{{At: 0}, {At: 3 * kib, Length: kib}}
+			r.open(rec)
+			want := slices.Concat(img, img[:kib], bytes.Repeat([]byte{0xff}, 4*kib))
+			if got := readFile(t, filepath.Join(r.dir, "flash1.img")); !bytes.Equal(got, want) {
+				t.Errorf("the second flash differs from the pieces side by side, at %d", firstDiff(got, want))
+			}
+		})
+		t.Run("a piece that fills its storage exactly is built", func(t *testing.T) {
+			r := newRig(t)
+			rec := recipe(time.Minute)
+			rec.Storage[1].Pieces = []platform.RecipePiece{{At: 5 * kib}} // 8 KiB, the image is three
+			r.open(rec)
+			want := append(bytes.Repeat([]byte{0xff}, 5*kib), img...)
+			if got := readFile(t, filepath.Join(r.dir, "flash1.img")); !bytes.Equal(got, want) {
+				t.Errorf("the second flash differs from the blank and the image at its end, at %d", firstDiff(got, want))
+			}
+		})
+		t.Run("a storage file is the controller's alone", func(t *testing.T) {
+			r := newRig(t)
+			r.open(recipe(time.Minute))
+			for _, name := range []string{"flash0.img", "flash1.img", "emmc0.img"} {
+				if st, err := os.Stat(filepath.Join(r.dir, name)); err != nil || st.Mode() != 0o600 {
+					t.Errorf("%s is %v, %v", name, st, err)
+				}
+			}
+		})
+		t.Run("a directory is no image", func(t *testing.T) {
+			r := newRig(t)
+			cfg := r.config(recipe(time.Minute))
+			cfg.Image = t.TempDir()
+			if _, err := Open(cfg); !errors.Is(err, ErrImage) {
+				t.Errorf("Open: %v", err)
+			}
+			noStorage(t, r.dir)
+		})
+		t.Run("a build that fails at its second file leaves neither a part nor a file", func(t *testing.T) {
+			r := newRig(t)
+			planted := filepath.Join(r.dir, "flash1.img.part")
+			if err := os.MkdirAll(filepath.Join(planted, "x"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := build(r.dir, r.image, recipe(time.Minute)); !errors.Is(err, ErrDirectory) {
+				t.Fatalf("build: %v", err)
+			}
+			left, _ := filepath.Glob(filepath.Join(r.dir, "*"))
+			if !slices.Equal(left, []string{planted}) {
+				t.Errorf("the directory holds %q after a failed build", left)
+			}
+		})
+		t.Run("a part that an earlier build left is written over whole", func(t *testing.T) {
+			r := newRig(t)
+			if err := os.MkdirAll(r.dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			stale := bytes.Repeat([]byte{0x42}, 64*kib)
+			if err := os.WriteFile(filepath.Join(r.dir, "flash0.img.part"), stale, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := build(r.dir, r.image, recipe(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if st, err := os.Stat(filepath.Join(r.dir, "flash0.img")); err != nil || st.Size() != 32*kib {
+				t.Errorf("the boot flash is %v, %v, not 32 KiB", st, err)
+			}
+		})
+		t.Run("what a killed build left is swept at Open, and nothing else", func(t *testing.T) {
+			r := newRig(t)
+			if err := os.MkdirAll(r.dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"stale.part", "keep.img"} {
+				if err := os.WriteFile(filepath.Join(r.dir, name), []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.open(recipe(time.Minute))
+			if _, err := os.Stat(filepath.Join(r.dir, "stale.part")); err == nil {
+				t.Error("the stale part is still there")
+			}
+			if _, err := os.Stat(filepath.Join(r.dir, "keep.img")); err != nil {
+				t.Errorf("a file that is no part was removed: %v", err)
+			}
+		})
+		t.Run("a recipe with no environment starts and leaves the flash as built", func(t *testing.T) {
+			r := newRig(t)
+			rec := recipe(time.Minute)
+			rec.Environment = nil
+			c := r.open(rec)
+			r.start(c)
+			got := readFile(t, filepath.Join(r.dir, "flash0.img"))[16*kib : 20*kib]
+			if !bytes.Equal(got, bytes.Repeat([]byte{0xff}, 4*kib)) {
+				t.Error("the flash holds something where the environment would be")
+			}
+		})
+		t.Run("an address of a port that has none is ErrSettings, and leaves no storage", func(t *testing.T) {
+			r := newRig(t)
+			rec := recipe(time.Minute)
+			rec.Environment.Set[1].Value.MAC = "eth9" // the board's cards all have theirs
+			if _, err := Open(r.config(rec)); !errors.Is(err, ErrSettings) {
+				t.Errorf("Open: %v", err)
+			}
+			if _, err := os.Stat(r.dir); err == nil {
+				noStorage(t, r.dir)
+			}
+		})
+		t.Run("an image that cannot be read is ErrImage", func(t *testing.T) {
+			r := newRig(t)
+			cfg := r.config(recipe(time.Minute))
+			cfg.Image = filepath.Join(filepath.Dir(r.image), "nothing")
+			if _, err := Open(cfg); !errors.Is(err, ErrImage) {
+				t.Errorf("Open: %v", err)
+			}
+		})
+	})
+}
+
+// noStorage requires that dir holds no storage file and no part of one.
+func noStorage(t *testing.T, dir string) {
+	t.Helper()
+	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) != 0 {
+		t.Errorf("the directory holds %q", left)
+	}
+}
+
+func firstDiff(a, b []byte) int {
+	for i := range min(len(a), len(b)) {
+		if a[i] != b[i] {
+			return i
+		}
+	}
+	return min(len(a), len(b))
+}
+
+// envRun opens a controller whose boot flash holds pre in the environment's place (as built where it is nil), starts it,
+// and returns what the region holds then, the flash file's modification time before and after, and the log.
+func envRun(t *testing.T, pre []byte) (got []byte, before, after time.Time, log string) {
+	t.Helper()
+	r := newRig(t)
+	r.svc.status.Store(503)
+	c := r.open(recipe(time.Minute))
+	path := filepath.Join(r.dir, "flash0.img")
+	if pre != nil {
+		f, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.WriteAt(pre, 16*kib)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	r.start(c)
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return readFile(t, path)[16*kib : 20*kib], old, st.ModTime(), r.log.String()
+}
+
+const unreadableLine = "the boot environment of the boot flash holds something unreadable, which was left as it was\n"
+
+func TestEnvironmentAtStart(t *testing.T) {
+	t.Run("T-EMUC-005", func(t *testing.T) {
+		own := rawEnv(4*kib, "bootcmd=run x", "ethaddr="+macText)
+		sentinel := bytes.Clone(own)
+		sentinel[4*kib-1] = 0x5a // the padding, which a rewrite would clear
+		reCRC(sentinel)
+		cases := []struct {
+			name string
+			pre  []byte
+			want []byte
+		}{
+			{"the flash holds none: the file's variables are written", nil, own},
+			{"the firmware's own is left as it is, byte for byte", sentinel, sentinel},
+			{"one the firmware wrote anew has the file's variables put back and keeps its others",
+				rawEnv(4*kib, "fwvar=keep", "bootcmd=changed", "ethaddr="+macText),
+				rawEnv(4*kib, "fwvar=keep", "bootcmd=run x", "ethaddr="+macText)},
+			{"one with variables added has them put back and keeps the added",
+				rawEnv(4*kib, "fwvar=keep", "bootcmd=run x"),
+				rawEnv(4*kib, "fwvar=keep", "bootcmd=run x", "ethaddr="+macText)},
+			{"a zeroed region holds none: the file's variables are written", make([]byte, 4*kib), own},
+		}
+		for _, c := range cases {
+			t.Run(c.name, func(t *testing.T) {
+				got, _, _, log := envRun(t, c.pre)
+				if !bytes.Equal(got, c.want) {
+					t.Errorf("the region differs from what it should hold, at %d", firstDiff(got, c.want))
+				}
+				if contains(log, unreadableLine) {
+					t.Errorf("the log %q says the region is unreadable", log)
+				}
+			})
+		}
+		torn := bytes.Clone(own)
+		torn[100] ^= 0x01 // a CRC that no longer holds
+		for name, pre := range map[string][]byte{"a torn one": torn, "one of another layout": bytes.Repeat([]byte{0x41}, 4*kib)} {
+			t.Run(name+" is left as it is, and the log says so", func(t *testing.T) {
+				got, _, _, log := envRun(t, pre)
+				if !bytes.Equal(got, pre) {
+					t.Errorf("the region was written, at %d", firstDiff(got, pre))
+				}
+				if !contains(log, unreadableLine) {
+					t.Errorf("the log %q does not say the region is unreadable", log)
+				}
+			})
+		}
+		t.Run("the file's own is not written at all", func(t *testing.T) {
+			_, before, after, _ := envRun(t, sentinel)
+			if !after.Equal(before) {
+				t.Errorf("the flash file was modified: %v", after)
+			}
+		})
+	})
+}
+
+func TestDirectory(t *testing.T) {
+	t.Run("T-EMUC-006", func(t *testing.T) {
+		t.Run("two controllers on two directories have each their own storage", func(t *testing.T) {
+			a, b := newRig(t), newRig(t)
+			ca, cb := a.open(recipe(time.Minute)), b.open(recipe(time.Minute))
+			if a.dir == b.dir {
+				t.Fatal("the rigs share a directory")
+			}
+			f, err := os.OpenFile(filepath.Join(a.dir, "flash1.img"), os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.WriteAt([]byte{0x42}, 7)
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if readFile(t, filepath.Join(b.dir, "flash1.img"))[7] != 0xff {
+				t.Error("a write to one controller's flash is in the other's")
+			}
+			fa, fb := a.start(ca), b.start(cb)
+			if !hasArg(fa.Args, "file="+filepath.Join(a.dir, "flash0.img")+",if=mtd,format=raw,index=0") ||
+				!hasArg(fb.Args, "file="+filepath.Join(b.dir, "flash0.img")+",if=mtd,format=raw,index=0") {
+				t.Error("a process was not given its own controller's flash")
+			}
+		})
+		t.Run("a second open of a directory in use is ErrInUse", func(t *testing.T) {
+			r := newRig(t)
+			r.open(recipe(time.Minute))
+			second := make(chan error, 1)
+			cfg := r.config(recipe(time.Minute))
+			clk := emutest.NewSpy(epoch) // the lock waits a little on the clock it is given before it gives up
+			cfg.Clock = clk
+			go func() { _, err := Open(cfg); second <- err }()
+			if err := clk.BlockUntil(1, failsafe); err != nil {
+				t.Fatal(err)
+			}
+			clk.Advance(time.Hour)
+			if err := <-second; !errors.Is(err, ErrInUse) {
+				t.Errorf("Open: %v", err)
+			}
+		})
+		t.Run("a second open after Close finds its own flash and does not rebuild it", func(t *testing.T) {
+			r := newRig(t)
+			c := r.open(recipe(time.Minute))
+			path := filepath.Join(r.dir, "flash0.img")
+			f, err := os.OpenFile(path, os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.WriteAt([]byte{0x42}, 100*1) // the firmware wrote a byte of the flash
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Close()
+			r.openWith(r.config(recipe(time.Minute)))
+			if got := readFile(t, path); got[100] != 0x42 {
+				t.Errorf("the flash was rebuilt: byte 100 is %#x", got[100])
+			}
+		})
+	})
+}
+
+func hasArg(args []string, want string) bool {
+	for _, a := range args {
+		if a == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestUnlisted(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		images []string
+		want   bool
+	}{
+		{"the image is listed", []string{sum(emutest.Image())}, false},
+		{"another is", []string{sum([]byte("other"))}, true},
+		{"none is listed", nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			rec := recipe(time.Minute)
+			for _, s := range c.images {
+				rec.Images = append(rec.Images, platformImage(s))
+			}
+			if got := r.open(rec).Unlisted(); got != c.want {
+				t.Errorf("Unlisted = %v", got)
+			}
+		})
+	}
+}

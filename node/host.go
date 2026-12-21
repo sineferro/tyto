@@ -120,11 +120,14 @@ func (n *Node) rtc() (time.Time, time.Duration) {
 	return at, 0
 }
 
-// hostTime refuses, for a node with a VM, the act that scales or advances the node's clock, which the guest's RTC cannot
-// follow, and an entry of the schedule that would make the scale.
+// hostTime refuses, for a node with a VM or an emulated BMC, the act that scales or advances the node's clock, which the
+// guest's RTC and the firmware's own clock cannot follow, and an entry of the schedule that would make the scale.
 func (n *Node) hostTime() error {
-	if n.vm != nil {
+	switch {
+	case n.vm != nil:
 		return operator.Conflict("host-vm-clock", errHostTime)
+	case n.cfg.Emulate != nil:
+		return operator.Conflict("bmc-emulator-clock", errBMCTime)
 	}
 	return nil
 }

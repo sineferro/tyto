@@ -133,7 +133,7 @@ func (Mode) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
 }
 
 func (Failure) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
-	s.Properties["kind"].Enum = []any{KindPanic, KindListen, KindHost}
+	s.Properties["kind"].Enum = []any{KindPanic, KindListen, KindHost, KindController}
 	return s
 }
 

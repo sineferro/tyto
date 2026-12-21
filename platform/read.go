@@ -184,6 +184,11 @@ func decodeNode(name, kind string, doc *yaml.Node, data []byte, v any) error {
 		return fmt.Errorf("platform: %s %w: a value written empty where leaving it out is the default", name, ErrMalformed)
 	}
 	if err := yamlread.DecodeText(data, v); err != nil {
+		if kind == "Emulation" {
+			if at, why := emulationFault(doc); at != "" {
+				return fmt.Errorf("platform: %s %w: %s: %w", name, ErrMalformed, at, why)
+			}
+		}
 		if stated := below(doc, "ipmi"); kind == "ControllerSet" && stated != nil && errors.Is(err, yamlread.ErrType) {
 			if at, why := misplaced(reflect.TypeFor[IPMI](), stated, "/ipmi"); at != "" {
 				return fmt.Errorf("platform: %s %w: %s: %w", name, ErrMalformed, at, why)
@@ -193,6 +198,9 @@ func decodeNode(name, kind string, doc *yaml.Node, data []byte, v any) error {
 	}
 	if set, ok := v.(*ControllerSet); ok {
 		set.IPMI.thresholdsStated(doc)
+	}
+	if e, ok := v.(*Emulation); ok {
+		e.defaultReady(doc)
 	}
 	return nil
 }
