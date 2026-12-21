@@ -433,7 +433,7 @@ func TestUnkeyed(t *testing.T) {
 			want := "role: satmgr\npointer: \"/FirmwareVersion\"\npattern: \"(?P<version>[A-Za-z0-9][A-Za-z0-9._-]{0,63})\"\n"
 			fs := of(fragments(t, proposals(t, dir)), author.Unkeyed)
 			if len(fs) != 1 || fs[0].yaml != want || !slices.Equal(fs[0].judgements,
-				[]string{"the pattern takes the whole name as the level: cut it shorter where the name holds more"}) {
+				[]string{"the pattern takes the whole name as the version: cut it shorter where the name holds more"}) {
 				t.Errorf("proposed %+v, want %q with the judgement that the pattern takes the whole name", fs, want)
 			}
 			closes(t, dir, author.Unkeyed)
@@ -453,10 +453,11 @@ func TestUnkeyed(t *testing.T) {
 				}
 				writeFile(t, dir, family, data[:i]+data[j:k])
 			}
-			dir := probed(t, "relay")
+			dotted := machines.Replace("machines/relay.yaml", "Version: RLY-ALPHA-STD-L1.img", "Version: RLY-ALPHA-STD-1.1.img")
+			dir := probed(t, "relay", dotted)
 			keyless(t, dir)
 			closes(t, dir, author.Unkeyed, author.ImageKey)
-			dir = probed(t, "relay", machines.Replace("machines/relay.yaml", "      Model: SYN-SYS-1\n", ""))
+			dir = probed(t, "relay", dotted, machines.Replace("machines/relay.yaml", "      Model: SYN-SYS-1\n", ""))
 			keyless(t, dir)
 			fs := of(fragments(t, proposals(t, dir)), author.Unkeyed)
 			want := []string{"the family's key names no model and board, which the controller's rule needs beside it: " +
@@ -646,7 +647,7 @@ func TestRelayPattern(t *testing.T) {
 			return sep + `*(?:[A-Za-z0-9._-]+` + sep + `+){` + strconv.Itoa(k) + `}` + word + `(?:` + sep + `.*)?`
 		}
 		wordOf := func(k int) string {
-			return "the pattern cuts word " + strconv.Itoa(k+1) + " of the name as the level: check it is the controller's " +
+			return "the pattern cuts word " + strconv.Itoa(k+1) + " of the name as the version: check it is the firmware's " +
 				"version"
 		}
 		for _, c := range []struct {
@@ -658,7 +659,7 @@ func TestRelayPattern(t *testing.T) {
 		}{
 			{"a rule whose version group does not take the level", rule, strings.Replace(rule, "L[0-9]", "X[0-9]", 1),
 				[]string{"SAT-L1"}, "^SAT-" + word + "$", "L1",
-				"the family's pattern is kept, its version widened to any word: narrow it to the levels the controller gives"},
+				"the family's pattern is kept, its version widened to any word: narrow it to the versions the member gives"},
 			{"a rule beside a name of words", rule, strings.Replace(rule, "L[0-9]", "X[0-9]", 1),
 				[]string{"SAT 1.4.2 (build 7)"}, nth(1), "1.4.2", wordOf(1)},
 			{"no rule, and a name of words", rule, "", []string{"SAT 1.4.2 (build 7)"}, nth(1), "1.4.2", wordOf(1)},
@@ -698,9 +699,9 @@ func TestRelayPattern(t *testing.T) {
 			})
 		}
 		const (
-			noWord   = "no word of the name the member gives reads as a level: write the pattern by hand"
+			noWord   = "no word of the name the member gives reads as a version: write the pattern by hand"
 			unitsOwn = "a word of the name the member gives may be a unit's own, as a serial is, and is not proposed as the " +
-				"level: write the pattern by hand"
+				"version: write the pattern by hand"
 			differs = "the names the member gives differ between the captures in a word no dotted version explains, so " +
 				"none is proposed: write the pattern by hand"
 		)

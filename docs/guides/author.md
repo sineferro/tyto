@@ -51,9 +51,13 @@ What is written, always as new files:
   shows the host on and past its POST. Where it does not, as with the host off, a boot progress of `None` or a POST
   stage, or none at all, the join answers `always`, a stand-in listed as `relay-readiness`;
 - the hardware: the computer, a signal for each measure the capture shows that holds its reading, and the wiring and
-  statechart a run needs. The boot completes at the last state the capture shows only where the host is on and past its
-  POST: a host that is off shows the state it was left at, and one mid-POST a stage, so neither gives one, and the tree
-  then models no boot progress;
+  statechart a run needs. A reading in exponent form is held as its plain decimal, where serving that gives the form the
+  capture has and it has no more than 9 digits before the point and 6 after. One past those digits, such as `1.5e-254`, is
+  held as it is captured, by a signal that never moves and that no other may read. One that serving does not give back as
+  captured, such as a quoted one or `12.5e-9`, gives no signal, as a reading that is no number does, and a proposal judges
+  its measure in words of its shape. The boot completes at the last state the capture shows only where the host is on and
+  past its POST: a host that is off shows the state it was left at, and one mid-POST a stage, so neither gives one, and
+  the tree then models no boot progress;
 - a bundle, and one controller set for each controller at the level the capture shows, naming the capture and binding
   the places that show the host's power, the BMC image and the measures. A relayed controller that answered is at the
   level the family's `key.relays` rule reads from the capture; where the rule is missing or does not read it, no tree can
@@ -95,7 +99,7 @@ A line is the capture, a class, the file that would say it, a count, and where. 
 | `error-form` | its failures have an envelope, code or message id the family does not state |
 | `quantity` | a measure the capture shows that no stated row of the tree binds |
 | `state`, `level` | a state or level the capture records that the set's entry for it does not tag |
-| `fingerprint` | answers the family's fingerprint marks name no controller of |
+| `fingerprint` | answers the family's fingerprint marks name no controller of, but for the known ones below |
 | `image-key` | the BMC's firmware inventory names its image, and the family has no image key rule |
 | `unkeyed` | the family's key cannot read the BMC's image (`/key/image`) or the level of a relayed controller that answered (`/key/relays/<id>`), so `roost scaffold` refuses the capture; the proposal says what keeps the key from reading it, and where the family has no rule for a relay, proposes one over the member the relay answered with its level (the judgements are listed below) |
 | `page-size` | a collection the capture shows in pages is of a type the family states no page size of |
@@ -113,6 +117,21 @@ exit of a policy refusal, as a capture that carries the `UNSANITIZED` marker, or
 does, and as a roost whose sets cannot be read does. At most 4096 gaps of a class are listed
 for a capture, so that many measures leave room for the rest; a line `<capture> more - <n> -` counts those left out.
 
+Some answers no mark can name: a BMC's web server may tag the Redfish service's own documents as it tags files. Those at
+`/redfish/v1/$metadata` and `/redfish/v1/odata`, and at or under `/redfish/v1/JsonSchemas`, `/redfish/v1/Schemas` and
+`/redfish/v1/Registries`, are known, not open. A line counts them, `--json` gives the count as the capture's `known`
+member, `--propose` says nothing of them, and with nothing else listed `gaps` exits 0:
+
+```
+unit1	known	-	3	/fingerprint/controllers
+```
+
+One of them whose `ETag` has the digits the marks give a relayed controller, but whose other headers do not agree, may
+be the relay's answer, and stays a `fingerprint` gap. The count of digits, in a weak tag or one of several too, is all
+that keeps it open: a file the BMC serves may have the same charset or `Pragma` as a relay's answers, so those marks are
+not read here, and an answer of a relay that has no `etag` mark, or that came without its tag, is counted as known. An
+unnamed answer at any other path, that relay's too, is always a gap.
+
 An `unkeyed` proposal says one of these:
 
 - `the capture holds no answer at the member the key reads`: the member is missing, or is a body strict JSON refuses;
@@ -121,21 +140,21 @@ An `unkeyed` proposal says one of these:
 - `the key's pattern does not cut the name the member gives: write one that does`, for the image. For a relay, a
   pattern is proposed in place of the family's, fitted to the names the member gives in every capture of the family:
   the family's own with its version widened to any word, `the family's pattern is kept, its version widened to any
-  word: narrow it to the levels the controller gives`; else the whole name; else a word of the name with a digit, a
-  dotted one first, `the pattern cuts word <n> of the name as the level: check it is the controller's version`. A
+  word: narrow it to the versions the member gives`; else the whole name; else a word of the name with a digit, a
+  dotted one first, `the pattern cuts word <n> of the name as the version: check it is the firmware's version`. A
   pattern is proposed only where it cuts every name to a level, a token a set can be named by that is not shaped as a
   unit's own, as a serial or a date stamp is, and to one level for them all, as captures of separate units on one
   firmware share it, unless the names differ in a version: in one place, holding a dotted word in each that is no
   unit's own, as `HMC 1.2.3` and `HMC 1.4.0` do. Then each capture's level is cut from its version. Where the names
   differ in a word shaped as a unit's own, even beside a version, none is proposed: `a word of the name the member
-  gives may be a unit's own, as a serial is, and is not proposed as the level: write the pattern by hand`. Where they
+  gives may be a unit's own, as a serial is, and is not proposed as the version: write the pattern by hand`. Where they
   differ in a word with a digit that no version explains, as a build number beside a shared version, `the names the
   member gives differ between the captures in a word no dotted version explains, so none is proposed: write the
   pattern by hand`. Where no pattern cuts the names, `no word of the name the member gives reads as
-  a level: write the pattern by hand`, and where the member gives no text, `no member the controller answered gives one
+  a version: write the pattern by hand`, and where the member gives no text, `no member the controller answered gives one
   text: write the pattern by hand`. A judgement holds no YAML and replaces nothing, so it is printed `# at:`;
 - for a relay the family has no rule for, a rule over its manager's `FirmwareVersion` or an inventory member's
-  `Version`, the first whose names a pattern is fitted to as above, with `the pattern takes the whole name as the level:
+  `Version`, the first whose names a pattern is fitted to as above, with `the pattern takes the whole name as the version:
   cut it shorter where the name holds more` where it takes the whole name; where it answered neither, `no member the
   controller answered names its level: write its rule by hand`; and where the family's
   key has no model and board and none is proposed, `the family's key names no model and board, which the controller's
@@ -188,14 +207,15 @@ A measure is a gap where no row of the sets of the bundle that starts the captur
 the rows over the capture: a row of a pattern binds every place it matches.
 
 A pointer is a location in the file or the capture, never a value. Without `--capture`, every capture of the roost is
-listed. `--json` prints one object, `{"captures": [{"capture": ..., "gaps": [...], "more": n}]}`, where `more` counts the
-gaps past the bound that are not listed, and a capture that cannot be read has no gaps and a `refused` member that says
-why. The bound is on each class, each keeping its first gaps, so a capture of many unbound measures still lists its other
-classes. A measure is listed for each tree that names the capture and does not bind it.
+listed. `--json` prints one object, `{"captures": [{"capture": ..., "gaps": [...], "more": n, "known": n}]}`, where
+`more` counts the gaps past the bound that are not listed and `known` the known answers, each left out at 0, and a
+capture that cannot be read has no gaps and a `refused` member that says why. The bound is on each class, each keeping
+its first gaps, so a capture of many unbound measures still lists its other classes. A measure is listed for each tree
+that names the capture and does not bind it.
 
-`gaps` exits 0 when there is nothing to list, 1 when it lists gaps or a capture refused. A roost that holds no captures prints the line `the roost
-holds no captures to compare` (`--json` adds an `empty` member with the same words) and exits 0: that is no error, and it is
-no claim that anything is covered.
+`gaps` exits 0 when there is no gap to list, 1 when it lists gaps or a capture refused. A roost that holds no captures
+prints the line `the roost holds no captures to compare` (`--json` adds an `empty` member with the same words) and exits
+0: that is no error, and it is no claim that anything is covered.
 
 ### Proposals
 
@@ -210,18 +230,100 @@ value: Base.1.5.0.
 from: capture
 ```
 
-Each fragment goes in its `file` at its `at` (a JSON Pointer; a list's entries are appended to the list there),
-replaces what is at its `replaces`, or is a new file where it says `create`. Put it in by hand, then run `gaps` and
-`roost check`. A `# judgement:` line is a call for you to make: a counter's rate, what a state is, which of several
-members names the image. A `# needs capability:` line names what a roost cannot state yet; where nothing can be, the
-fragment holds no YAML. A key the file states already is never proposed again, so change one that differs by hand.
-What is printed of the capture as it holds it is this, and no more: resource paths, as the sanitized capture names
-them, in rows, signal names, roles and broken bodies' declarations, a broken body's query with them (a role whose path
-may name a part by an id of the unit's own is judged, not printed, and `roost scaffold` writes the same paths); a
-gauge's reading, a number; a relayed controller's level, a version token; collection type names; header names; and the
-member names of the unauthorised answer's body. Names and forms are at most 64 characters. Every other text is a form
-tyto knows the shape of, as a registry's code or message id, a type, a severity, a content type, or is left blank, and
-a number in an answer's body is 0. A capture read as the `dmtf` baseline gets a new family named for the capture,
+Each fragment goes in its `file` at its `at` (a JSON Pointer; a list's entries are appended to the list there), replaces
+what is at its `replaces`, or is a new file where it says `create`. Put it in by hand, then run `gaps` and `roost
+check`. A `# judgement:` line is a call for you to make: a counter's rate, what a state is, which of several members
+names the image. A `# needs capability:` line names what a roost cannot state yet; where nothing can be, the fragment
+holds no YAML. A value the family states `from: capture` or `manual`, or a key a file states that is no value, is never
+proposed again, so change one that differs by hand. A value it states `provisional` or `emulated` is proposed again, as
+each is read over every capture of the family, as below: where the captures show the value stated, its `from` alone is
+replaced, with `capture` or, for a page size no full page shows, `manual`; where they show another, the value is
+replaced whole. Where the capture's image entry states the value, that is where it is proposed. An answer whose captured
+headers have no form tyto knows, as a redacted one, keeps the value the family states of those headers, and is still
+replaced whole `from: capture`, since no capture can show a redacted header; the judgement names each header kept.
+
+An `error-form` proposal is read over every capture of the family that the value stands for (those whose image entry
+does not state it, for a value of the defaults), not only the capture it is proposed for, so it is the same whichever
+capture `--capture` names. Each capture is read as it verifies with its own waivers, the one proposed for too where the
+run is given `--waivers`; a capture that cannot be read so is left out, and the judgement counts it. Its evidence is
+each error body the controller gave: its failures in the Redfish form and its answers to the unknown path and to no
+credentials. A code or message id prefix is proposed only where every body follows the same one; otherwise the judgement
+names each prefix and how many bodies follow it. A message id of another registry than its body's code, as a lead
+message a service adds, is left out of the message id prefix and counted. The envelope is judged where any body carries
+more than one message, which no envelope the family writes holds, and waits on `error-envelope`; a code or message id of
+no registry agrees with no other, so a body of one shows no envelope. At most 64 message ids of a body are read.
+
+The unauthorised answer (`answer-form` and `header-order` at `/defaults/sessions/unauthorized`) is read the same way, over
+every capture of the family that takes the default. An answer whose body is broken has no form: it is left out, and the
+judgement counts it. A body tyto gives no form (no JSON object, over 4 KiB) is a form of its own, never an empty
+body's. Where they all show one form, it is proposed. Where they differ, the default is the form shown by the most
+images, not the most captures, and each image whose captures show another form is stated apart, its answer whole, in
+the family's entry for the image or in a new entry appended to `images`. Of forms shown by as many images, the one form
+that sends no header twice is the default; otherwise the default is judged and nothing is proposed. An image whose own
+captures differ is judged and takes the default. Where the captures differ and the family's key reads no image, or one
+of them shows no image the key reads, nothing is proposed until it does: `propose the image key first`. A header the
+sanitizer redacted in some captures takes the form the others show where they all show the same one and each redaction
+stands for a value of its length, and is otherwise left blank; the judgement counts the captures. A `header-order`
+proposal keeps the value the family states for each header, and states an image whose captures show another order as
+the family's answer in that order, with the `from` the family states it with. A value an image's entry states is
+proposed over that image's captures alone. Of captures that show one form, a header whose value is taken from them (not
+a length, nor one a `header-order` proposal keeps as the family states it) and that they differ in is proposed from none
+of them, and the judgement counts the captures and the values. An answer's first 64 headers are read, and the rest
+judged.
+
+The not-found answer (`answer-form` at `/defaults/errors/notFound`) is read the same way, its form and, where that is
+not the controller's own, its head told apart together: an image whose captures show another is stated apart by what
+differs, its form, its head or both. A controller's own head is stated only where another would stand otherwise: the
+defaults' over an image's, or a head the family guesses for the form. A head an image's entry states `from: capture` or
+`manual` stands, and is judged. An answer of no form a family states is judged.
+
+The form of the tags (`etag-form`) is read the same way, by what each capture shows evidence of. Its tags are a digest of
+their bodies where most of those with a body to test them by are one, or where more than one tag of 8 digits or more is:
+that is no chance, and a body the sanitizer rewrote is not the one its tag was made of. They are `seeded` only where
+bodies were tested and no tag is a digest, and not `upper` only where one holds a lower-case letter. A capture that shows
+nothing of one of these is read as the others of its count of digits that agree with it in the rest show it, and is left
+out, and counted, where those differ. The tags of the captures of one form are counted together, and the judgement gives
+how many are no digest; where no capture shows whether they are one, they are proposed `seeded`, and judged. A capture
+with no tag of hex digits is left out, and counted. An image whose tags differ from the default's only in being
+a digest of the path and body, or not, is judged, as a family states neither. A relayed controller's answers and tags
+are proposed only where every capture shows one form: a family states others by the BMC's image, which need not be what
+they differ by. An image the family has no entry for is given one entry a run: where two proposals state it apart, the
+second is judged, `apply that, then propose again`.
+
+A `page-size` is read the same way, off each page of the type, the first or a later one, whose body links to the next:
+the size is the members the link's `$skip` steps past the page's own start. It is proposed `from: capture` where some page
+shows exactly that many members, and else `from: manual`, with the judgement `no page is seen full, so the size is yours
+to own`, as of a log whose pages came back empty. An absolute link is read by its path. The size is judged, with counts,
+and not proposed, where a link gives no `$skip` in the collection's own path (a token, as `$skiptoken`), asks by `$top`
+for another count, or steps by none or by more than 65536; where a page shows more members than its link steps by; and
+where the pages step differently.
+
+A `fingerprint` judgement counts the open answers the marks name no controller of by the shape of their `ETag`, the most common
+first: quoted hex of a count of digits the marks state, where the rest of the head does not agree, or that they do not,
+hex with no quotes, hex in parts, a weak tag, another text, none, or more than one. It never prints a tag.
+
+An `image-key` is read over every capture of the family too, off one member each of them names its BMC image by, whose
+version holds dotted numbers in every capture: the first inventory member, by path, that each capture shows is the BMC's,
+related to a manager, or else alone of the dotted version the one manager gives, as a version two parts share tells
+neither as the BMC's; else the BMC's one manager that gives a dotted `FirmwareVersion`; and where there is none, the first other inventory member, judged as one that `nothing shows is the
+BMC's, check that it is`. An inventory member whose id holds its version is passed over, as it is another at the next
+image, and so is a member whose path may name it by an id of the unit's own, unless a role of the family names it. Where
+the manager or a member that nothing shows is the BMC's is read, the judgement counts what rules the inventory members
+out. Its pattern is fitted to the names they all give, as a relay's is, with the same judgements, or cuts the one dotted
+version of a word that holds a stamp of the build beside it, as `4.1.2-20250210`, where the names do not differ. Where no
+such member is there, or no pattern fits, the rule is judged with those counts. With it goes the key of each set that
+lists a capture of the family, whichever capture is named, since `roost check` refuses a set with no key once the family
+has one: its `version` is what the rule cuts from the capture, and where the captures a set lists give several versions
+it is judged, since a set is keyed by one.
+
+What is printed of the capture as it holds it is this, and no more: resource paths, as the sanitized capture names them,
+in rows, signal names, roles and broken bodies' declarations, a broken body's query with them (a role whose path may
+name a part by an id of the unit's own is judged, not printed, and `roost scaffold` writes the same paths); a gauge's
+reading and a page size, numbers; a relayed controller's level and the version its image key cuts, version tokens;
+collection type names; header names; and the member names of the unauthorised answer's body. Names and forms are at most
+64 characters. Every other text is a form tyto knows the shape of, as a registry's code or message id (its version
+dotted, `1.4.0`, or as a schema's, `v1_4_0`), a type, a severity, a content type, or is left blank, and a number in an
+answer's body is 0. A capture read as the `dmtf` baseline gets a new family named for the capture,
 `families/<capture>.yaml` on `baseline: dmtf`, with the `tyto capture tag --family` that reads the capture as it. A
 capture's name is the roost's own, so no captured value names the family. Every gap is proposed for or judged, so
 `--propose` exits 1 when there is a gap and 0 when there is none. The gaps past the bound on a class are counted on a

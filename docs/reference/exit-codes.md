@@ -129,7 +129,7 @@ A command's `--help` lists the same codes.
 
 | Code | Meaning |
 | ---- | ------- |
-| 0 | the roost says all the capture shows |
+| 0 | the roost says all the capture shows, but for known answers |
 | 1 | gaps were listed, or a capture that cannot be read was, among every capture |
 | 2 | usage error: a bad flag, or a directory, capture, denylist or waivers file that is not there or cannot be used |
 | 4 | a capture or the roost is refused |

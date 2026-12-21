@@ -334,6 +334,60 @@ func atPrecision(t *testing.T, held, captured string) string {
 	return strconv.FormatFloat(math.Floor(v*scale+0.5)/scale, 'f', len(frac), 64)
 }
 
+// A signal fixed in exponent form holds a reading past what any other can: it is served as captured, its report entry
+// too, over ticks, a snapshot and a restore; held, it is written in the captured form; and it takes no offset.
+func TestFixedReading(t *testing.T) {
+	t.Parallel()
+	t.Run("T-MODEL-463", func(t *testing.T) {
+		const inlet, hardware, made = "/redfish/v1/Chassis/1/Sensors/Inlet", "platforms/relay/hardware.yaml",
+			"machines/relay.yaml"
+		const report = "/redfish/v1/TelemetryService/MetricReports/Board_0"
+		for lit, held := range map[string]struct{ at, shown string }{"1.50e-254": {"0.000035", "3.50e-005"},
+			"-9.25E+300": {"2.5e400", "2.50E+400"}, "1e-400": {"7.00E-400", "7e-400"}} {
+			t.Run(lit, func(t *testing.T) {
+				t.Parallel()
+				cfg := func() rig {
+					return levelRig(t, "relay", machines.Replace(hardware, "noise(24.5, 0.5)", lit),
+						machines.Replace(made, "Reading: 24.5, ReadingUnits", "Reading: "+lit+", ReadingUnits"),
+						machines.Replace(made, `MetricValue: "24.500000"`, `MetricValue: "`+lit+`"`))
+				}
+				r := modelServed(t, cfg())
+				shows := func(r *replay, when, want string) {
+					t.Helper()
+					if got := servedLiteral(t, r, inlet, "/Reading"); got != want {
+						t.Errorf("%s the sensor reads %s, want %s", when, got, want)
+					}
+					if got := servedLiteral(t, r, report, "/MetricValues/1/MetricValue"); got != `"`+want+`"` {
+						t.Errorf("%s the report entry reads %s, want %s", when, got, want)
+					}
+				}
+				shows(r, "at the start", lit)
+				r.clk.Advance(2 * time.Minute)
+				shows(r, "after two minutes", lit)
+				for _, by := range []string{"1", "1e3"} {
+					if code, _ := adminSend(t, r.n, "POST", "/admin/v1/machine/offset",
+						fmt.Sprintf(`{"signal":"chassis.inlet0","by":%q}`, by)); code != 400 {
+						t.Errorf("an offset by %s = %d, want 400", by, code)
+					}
+				}
+				snap := snapshotOf(t, r.n)
+				operated(t, r.n, "hold", holding("chassis.inlet0", held.at))
+				r.clk.Advance(2 * time.Minute)
+				shows(r, "held", held.shown)
+				fresh := modelServed(t, cfg())
+				for when, r := range map[string]*replay{"restored over a hold": r, "restored on another node": fresh} {
+					if code, body := adminSend(t, r.n, "POST", "/admin/v1/restore", snap); code != 204 {
+						t.Fatalf("%s: restore = %d %s", when, code, body)
+					}
+					shows(r, when, lit)
+					r.clk.Advance(2 * time.Minute)
+					shows(r, when+", after two minutes", lit)
+				}
+			})
+		}
+	})
+}
+
 func TestModelPins(t *testing.T) {
 	t.Parallel()
 	bmc := string(answerer.BMC)

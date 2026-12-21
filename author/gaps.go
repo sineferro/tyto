@@ -61,11 +61,14 @@ type Gap struct {
 }
 
 // Gaps is what one capture shows that the roost does not say, in a fixed order. More counts the gaps left out past the bound
-// on a class. Refused, where the capture cannot be read, says why in the words of its refusal, which quote nothing of it.
+// on a class. Known counts the answers no mark names a controller of at the Redfish service's own documents, which are no
+// gap: no family could name theirs. Refused, where the capture cannot be read, says why in the words of its refusal, which
+// quote nothing of it.
 type Gaps struct {
 	Capture string `json:"capture"`
 	Gaps    []Gap  `json:"gaps"`
 	More    int    `json:"more,omitempty"`
+	Known   int    `json:"known,omitempty"`
 	Refused string `json:"refused,omitempty"`
 }
 
@@ -190,7 +193,7 @@ func listed(o *opened) Gaps {
 	l.family(o)
 	l.platform(o, o.sets)
 	l.defects(o.rep.Undeclared, o.sets)
-	g := Gaps{Capture: o.name}
+	g := Gaps{Capture: o.name, Known: l.known}
 	g.Gaps, g.More = rationed(l.gaps, maxGaps)
 	return g
 }
@@ -215,7 +218,10 @@ func compareGaps(a, b Gap) int {
 }
 
 // lister collects gaps, naming nothing but where each is.
-type lister struct{ gaps []Gap }
+type lister struct {
+	gaps  []Gap
+	known int // as Gaps counts them
+}
 
 func (l *lister) add(class, file, pointer string, n int) {
 	if n > 0 {
@@ -633,12 +639,15 @@ func (l *lister) family(o *opened) {
 			}
 		}
 	}
-	l.add(Fingerprint, file, "/fingerprint/controllers", o.rep.Unknown)
+	open, known := o.unnamed()
+	l.add(Fingerprint, file, "/fingerprint/controllers", len(open))
+	l.known = known
 	for _, m := range o.unread() {
 		l.add(Unkeyed, file, m.at, 1)
 	}
 	if o.table.Rules[s.Family()].Key.Image.Pattern == "" {
-		l.add(ImageKey, file, "/key/image", len(imageMembers(s)))
+		members, _ := imageMembers(s)
+		l.add(ImageKey, file, "/key/image", len(members))
 	}
 	pages := map[string]int{}
 	for _, r := range s.Resources() {
@@ -660,8 +669,8 @@ var (
 )
 
 // imageMembers are the BMC's firmware inventory members that could name its image, by path: those related to a manager
-// where any is, else every one that gives a version.
-func imageMembers(s *importer.Store) []string {
+// where any is, as it says, else every one that gives a version.
+func imageMembers(s *importer.Store) ([]string, bool) {
 	var all, related []string
 	for _, r := range s.Resources() {
 		if r.Defect != "" || ownerOf(r) != string(answerer.BMC) || !inventoryPath.MatchString(r.Path) {
@@ -676,9 +685,9 @@ func imageMembers(s *importer.Store) []string {
 		}
 	}
 	if len(related) > 0 {
-		return related
+		return related, true
 	}
-	return all
+	return all, false
 }
 
 // links are the @odata.id of each entry of the array member name of m.
@@ -743,7 +752,8 @@ func sameOrder(stated [][]string, captured []wire.Header) bool {
 	return true
 }
 
-// Text is the gaps as lines, one each, of its class, file, pointer and count, and a line for those left out.
+// Text is the gaps as lines, one each, of its class, file, pointer and count, and a line each for those left out
+// and for the known answers.
 func (g Gaps) Text() string {
 	var b strings.Builder
 	for _, x := range g.Gaps {
@@ -751,6 +761,9 @@ func (g Gaps) Text() string {
 	}
 	if g.More > 0 {
 		fmt.Fprintf(&b, "%s\tmore\t-\t%d\t-\n", g.Capture, g.More)
+	}
+	if g.Known > 0 {
+		fmt.Fprintf(&b, "%s\tknown\t-\t%d\t/fingerprint/controllers\n", g.Capture, g.Known)
 	}
 	if g.Refused != "" {
 		fmt.Fprintf(&b, "%s\t%s\t-\t1\t%s\n", g.Capture, Refused, g.Refused)

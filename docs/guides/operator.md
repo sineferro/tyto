@@ -73,7 +73,7 @@ a JSON object.
 | `machine-reseat` | `{"component": ...}`: with what it carries | 204 | modelled |
 | `machine-replace` | `{"component": ..., "serial": ...}`: a new part, seated well, with no fault of the old one's | 204 | modelled |
 | `machine-firmware` | `{"component", "firmware", "slot", "version"}` | 204 | modelled |
-| `machine-hold` | `{"signal": ..., "value": ...}` | 204 | modelled |
+| `machine-hold` | `{"signal": ..., "value": "36.25"}`: a plain number, or for a signal the hardware file fixes in exponent form one such as `"2.5e-9"` too | 204 | modelled |
 | `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
 | `machine-freeze` | `{"signal": ...}`: holds it at its last reading | 204 | modelled |
 | `machine-offset` | `{"signal": ..., "by": "-4.5"}`: adds to each reading the model gives it | 204 | modelled |
@@ -107,7 +107,7 @@ A link shows the width set, capped by the faults standing on its part: none whil
 while it sits badly; a reseat sets the width back to the link's own. An offset set under a hold or a freeze shows once a
 `machine-release` ends the hold; a second release ends the offset. An offset the signal's range cannot take, such as one
 that could drive it past the largest number it can be written as, is refused 400, and so is one written with a leading
-zero or as `-0`.
+zero or as `-0`, and any of a signal that the hardware file fixes in exponent form.
 
 A computer has a serial console: the bytes its host writes to it, and the bytes typed to the host. With no host behind
 it, you are the host. The console keeps the last 64 KiB written, through the host's power, its resets, a loss of AC and a

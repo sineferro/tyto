@@ -111,13 +111,12 @@ $ echo $?
 1
 ```
 
-`gaps` exits 1 when it lists gaps, and 0 when it has none to list; neither is a failure. Each line is a place a file
-could say more: the capture shows errors and refusals whose form the family leaves to its baseline, so they are gaps
-until you state them, and two counters the capture shows have no signal a scaffold can hold a reading in, so no row of
-the set binds them. The set scaffold wrote lists the capture, and the machine beside it, so `gaps` holds the set's
-bindings to the capture. [author.md](author.md)
-lists the classes. Closing gaps and replacing stand-ins with what you know of the machine is the hand-written part of
-the loop.
+`gaps` exits 1 when it lists gaps, and 0 when it has none to list but answers it counts as `known`; neither is a
+failure. Each line here is a place a file could say more: the capture shows errors and refusals whose form the family
+leaves to its baseline, so they are gaps until you state them, and two counters the capture shows have no signal a
+scaffold can hold a reading in, so no row of the set binds them. The set scaffold wrote lists the capture, and the
+machine beside it, so `gaps` holds the set's bindings to the capture. [author.md](author.md) lists the classes. Closing
+gaps and replacing stand-ins with what you know of the machine is the hand-written part of the loop.
 
 ## 7. Check the roost
 

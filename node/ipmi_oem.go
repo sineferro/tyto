@@ -91,6 +91,9 @@ func (mo *model) oemField(a profile.OEMField, revision profile.Revision) (f cont
 		if !mo.m.MayHold(f.Key) {
 			return f, "source", errNoSource
 		}
+		if f.Form.Integer != nil && mo.fixed(f.Key) {
+			return f, "source", errFixed
+		}
 		known = machine.StateWords(f.Key)
 	}
 	for _, word := range slices.Sorted(maps.Keys(f.Form.Words)) {

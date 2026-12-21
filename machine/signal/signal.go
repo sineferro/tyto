@@ -18,15 +18,20 @@ import (
 // ErrDefinition is the error Compile returns; it never quotes the definition it refused.
 var ErrDefinition = errors.New("signal: a definition is not one the graph can evaluate")
 
+// ErrExponent is the ErrDefinition of a number in exponent form where none can be.
+var ErrExponent = fmt.Errorf("%w: a number in exponent form is a whole definition, within its bounds, that no signal reads",
+	ErrDefinition)
+
 // A definition is one expression:
 //
-//	def    = expr | "counter" "(" expr ")"
+//	def    = expr | "counter" "(" expr ")" | fixed
 //	expr   = number | name | call | on
 //	call   = ("sum" | "noise") "(" expr { "," expr } ")"
 //	on     = "on" "(" region "," expr "," expr ")"
 //	number = ["-"] 1-9 digits ["." 1-6 digits]
 //	name   = a signal id
 //	region = a region's key, such as host.power
+//	fixed  = ["-"] digit but 0 ["." 1-16 digits] ("e" | "E") ["+" | "-"] 1-3 digits
 //
 // sum adds its arguments. noise(x, a) is x plus a draw in [-a, a], in steps of the finest decimal x or a is
 // written with; a is a number, and a signal has at most one draw a tick. on is its first value while the region
@@ -38,6 +43,11 @@ var ErrDefinition = errors.New("signal: a definition is not one the graph can ev
 // to 2^63-1, as wide as the byte and energy counts a part keeps; any other stays in the range of a number. It is a
 // whole definition, never a term of one, so nothing noises it; and since a count may reach the top of its range, a sum
 // over one is refused, and a signal reading a count wider than a number reads nothing.
+//
+// fixed is a value past what millionths hold, such as a very small error rate: the signal reads the definition's text as
+// it is written, at every tick. The text is never worked out as a value, so no signal may read it and nothing offsets
+// it. Its mantissa has the 17 digits that tell any two float64 apart, its exponent is at most MaxExponent from zero, and
+// a zero exponent has no minus, as nothing writes one.
 const (
 	maxDefinition = 256
 	maxDepth      = 8
@@ -47,6 +57,29 @@ const (
 )
 
 var name = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*$`)
+
+// MaxExponent is the furthest from zero the exponent of a signal fixed in exponent form can be: past what a float64 holds,
+// and short enough to write out as a plain decimal.
+const MaxExponent = 400
+
+var (
+	exponent    = regexp.MustCompile(`^-?[1-9](?:\.[0-9]{1,16})?[eE]([+-]?[0-9]{1,3})$`)
+	exponential = regexp.MustCompile(`^-?[0-9]+(?:\.[0-9]+)?[eE]`) // a number with an exponent, whatever its bounds
+)
+
+// Fixed is the text a signal defined as def always reads, and whether def is one fixed in exponent form.
+func Fixed(def string) (string, bool) {
+	text := strings.Trim(def, " \t")
+	m := exponent.FindStringSubmatch(text)
+	if m == nil {
+		return "", false
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil || n < -MaxExponent || n > MaxExponent || n == 0 && m[1][0] == '-' {
+		return "", false
+	}
+	return text, true
+}
 
 // Graph is one node's signals, compiled. It is never changed once compiled.
 type Graph struct {
@@ -63,6 +96,7 @@ type sig struct {
 	at      []int // the places of inputs in order
 	scale   int
 	counter bool
+	fixed   string // the text of a signal fixed in exponent form, which has no value
 }
 
 type node struct {
@@ -75,8 +109,8 @@ type node struct {
 }
 
 // Compile compiles each signal's definition, keyed by signal id. It refuses an id that is not a plain dotted
-// name, a definition that is not one, a name of no signal, a cycle, and a value that could leave the range a
-// number can be written in.
+// name, a definition that is not one, a name of no signal, a cycle, a signal reading one fixed in exponent form, and a
+// value that could leave the range a number can be written in.
 func Compile(defs map[string]string) (*Graph, error) {
 	g := &Graph{sigs: make(map[string]*sig, len(defs))}
 	regions := map[string]struct{}{}
@@ -89,7 +123,7 @@ func Compile(defs map[string]string) (*Graph, error) {
 		if err != nil {
 			return nil, err
 		}
-		g.sigs[id] = &sig{expr: e, inputs: slices.Sorted(maps.Keys(p.refs)), counter: e.fn == "counter"}
+		g.sigs[id] = &sig{expr: e, inputs: slices.Sorted(maps.Keys(p.refs)), counter: e.fn == "counter", fixed: p.fixed}
 		maps.Copy(regions, p.regions)
 	}
 	g.regions = slices.Sorted(maps.Keys(regions))
@@ -106,6 +140,9 @@ func Compile(defs map[string]string) (*Graph, error) {
 		s := g.sigs[id]
 		g.ordered = append(g.ordered, s)
 		for _, in := range s.inputs {
+			if g.sigs[in].fixed != "" {
+				return nil, ErrExponent
+			}
 			s.at = append(s.at, place[in])
 		}
 		s.expr.resolve(place)
@@ -218,10 +255,11 @@ func (n *node) reads(region string) bool {
 // zero where it read nothing. live, held, offset, last and the texts it returns are by place in Order. A signal held
 // reads its held text, a number as Number reads one, and every signal reading it reads that value. A signal not held,
 // and no counter, with an offset, a number as Shifts takes one, reads the model's value and the offset, written in the
-// finer of their decimals. A signal is left out, with no text, when it is not live, reads one left out, is a counter that
-// last read what it cannot hold, or would be written, rounded to its decimals, past the range a number can be written
-// in, which only a held value, or offsets on the signals it reads, can drive it to. No definition is long enough for a
-// sum of values within that range to overflow.
+// finer of their decimals. One fixed in exponent form reads its text, or held, its held text. A
+// signal is left out, with no text, when it is not live, reads one left out, is a counter that last read what it cannot
+// hold, or would be written, rounded to its decimals, past the range a number can be written in, which only a held value,
+// or offsets on the signals it reads, can drive it to. No definition is long enough for a sum of values within that range
+// to overflow.
 func (g *Graph) Sample(seed uint64, tick int64, live []bool, on func(region string) bool, held, offset map[int]string,
 	last []string) []string {
 	vals := make([]int64, len(g.order))
@@ -230,6 +268,12 @@ func (g *Graph) Sample(seed uint64, tick int64, live []bool, on func(region stri
 	for i, id := range g.order {
 		s := g.ordered[i]
 		if !live[i] || slices.ContainsFunc(s.at, func(in int) bool { return out[in] == "" || wide[in] }) {
+			continue
+		}
+		if s.fixed != "" {
+			if out[i] = s.fixed; held[i] != "" {
+				out[i] = held[i]
+			}
 			continue
 		}
 		if text, ok := held[i]; ok && s.counter && s.scale == 0 {
@@ -363,7 +407,8 @@ func (n *node) decimals(g *Graph) int {
 }
 
 // Takes says whether id can be held at text: a number, or for a count of a whole rate, a whole number to 2^63-1. A
-// count is never held at digits led by a zero, which no count is written with.
+// count is never held at digits led by a zero, which no count is written with. Only a signal fixed in exponent form is held
+// at a number in that form, as one that others read would leave them nothing to read.
 func (g *Graph) Takes(id, text string) bool {
 	s, ok := g.sigs[id]
 	if ok && s.counter && zeroLed(text) {
@@ -374,17 +419,20 @@ func (g *Graph) Takes(id, text string) bool {
 			return true
 		}
 	}
+	if f, exp := Fixed(text); ok && s.fixed != "" && exp {
+		return f == text
+	}
 	_, err := literal(text)
 	return err == nil
 }
 
 // Shifts says whether id can be offset by text: a number with no zero leading its whole digits and no sign on a zero, of
-// a signal that is no counter, that cannot drive the signal past the range a number can be written in. Offsets on the
-// signals it reads may still drive a reader past it.
+// a signal that is no counter and not fixed in exponent form, that cannot drive the signal past the range a number can be
+// written in. Offsets on the signals it reads may still drive a reader past it.
 func (g *Graph) Shifts(id, text string) bool {
 	s, ok := g.sigs[id]
 	n, err := literal(text)
-	return ok && !s.counter && err == nil && !zeroLed(text) && (n.val != 0 || text[0] != '-') &&
+	return ok && !s.counter && s.fixed == "" && err == nil && !zeroLed(text) && (n.val != 0 || text[0] != '-') &&
 		g.bounds[id]+abs(n.val) <= maxValue
 }
 
@@ -489,6 +537,7 @@ type parser struct {
 	refs    map[string]struct{}
 	regions map[string]struct{}
 	noises  int
+	fixed   string
 }
 
 func refuse(why string) error { return fmt.Errorf("%w: %s", ErrDefinition, why) }
@@ -498,6 +547,10 @@ func (p *parser) parse() (*node, error) {
 		return nil, refuse("a definition too long")
 	}
 	p.refs, p.regions = map[string]struct{}{}, map[string]struct{}{}
+	if text, ok := Fixed(p.src); ok {
+		p.fixed = text
+		return &node{}, nil
+	}
 	n, err := p.expr(0)
 	if err != nil {
 		return nil, err
@@ -520,6 +573,9 @@ func (p *parser) expr(depth int) (*node, error) {
 		return nil, refuse("an expression missing")
 	}
 	if c := p.src[p.pos]; c == '-' || c >= '0' && c <= '9' {
+		if exponential.MatchString(p.src[p.pos:]) {
+			return nil, ErrExponent
+		}
 		return p.number()
 	}
 	word, err := p.name()

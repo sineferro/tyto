@@ -107,6 +107,33 @@ func TestFitted(t *testing.T) {
 	}
 }
 
+// The BMC's image may be named with a stamp of its build beside its version: where the captures agree on the name, the one
+// dotted version in a word of it is cut, as no build is told from another by that.
+func TestFittedImage(t *testing.T) {
+	t.Run("T-ROOST-142", func(t *testing.T) {
+		for _, c := range []struct {
+			names []string
+			want  string
+			why   string
+		}{
+			{[]string{"4.1.2-20250210"}, dottedWord(0), ""},
+			{[]string{"BMC fw-4.1.2-20250210", "BMC fw-4.1.2-20250210"}, dottedWord(1), ""},
+			{[]string{"4.1.2"}, versionPattern, ""},
+			{[]string{"4.1.2-20250210", "4.1.2-20250310"}, "", unitsOwn},
+			{[]string{"4.1.2-20250210", "4.2.0-20250310"}, "", unitsOwn},
+			{[]string{"1.0-4.1.2-20250210"}, "", unitsOwn},
+			{[]string{"20250210.1-SN0001"}, "", unitsOwn},
+			{[]string{"FW SN0001"}, "", unitsOwn},
+			{[]string{"no version"}, "", noWord},
+		} {
+			got, why := fittedImage(profile.Source{Role: "image", Pointer: "/p"}, c.names)
+			if got != c.want || why == "" || c.want == "" && why != c.why {
+				t.Errorf("%q: %q, %q; want %q, %q", c.names, got, why, c.want, c.why)
+			}
+		}
+	})
+}
+
 // A pattern fitted to names is one the family's key takes, and cuts each name to a level a set can be named by.
 func FuzzFitted(f *testing.F) {
 	for _, c := range widenedCases {
@@ -118,33 +145,36 @@ func FuzzFitted(f *testing.F) {
 		}
 		f.Add(c.rule, c.names[0], c.names[len(c.names)-1])
 	}
+	f.Add("", "fw-4.1.2-20250210 a", "fw-4.1.2-20250210 b")
 	f.Fuzz(func(t *testing.T, pattern, a, b string) {
 		if w, ok := widened(pattern); ok && (!strings.Contains(w, levelWord) || len(w) > len(pattern)+len(levelWord)) {
 			t.Fatalf("widened(%q) = %q", pattern, w)
 		}
-		src := profile.Source{Role: "r", Pointer: "/p", Pattern: pattern}
-		got, why := fitted(src, []string{a, b})
-		if why == "" {
-			t.Fatal("fitted gave no judgement")
-		}
-		if got == "" {
-			return
-		}
-		src.Pattern = got
-		rule, err := profile.ImageSource{Source: src}.Ready()
-		if err != nil {
-			t.Fatalf("fitted gave %q, which the key refuses: %v", got, err)
-		}
-		var levels []string
-		for _, n := range []string{a, b} {
-			_, _, v, ok := rule.Cut(n)
-			if !ok || v == "" || unitsWord(v) {
-				t.Fatalf("fitted gave %q, which cuts %q to %q", got, n, v)
+		for _, fit := range []func(profile.Source, []string) (string, string){fitted, fittedImage} {
+			src := profile.Source{Role: "r", Pointer: "/p", Pattern: pattern}
+			got, why := fit(src, []string{a, b})
+			if why == "" {
+				t.Fatal("fitted gave no judgement")
 			}
-			levels = append(levels, v)
-		}
-		if levels[0] != levels[1] && (!strings.Contains(levels[0], ".") || !strings.Contains(levels[1], ".")) {
-			t.Fatalf("fitted gave %q, which cuts %q and %q to %q and %q, not two versions", got, a, b, levels[0], levels[1])
+			if got == "" {
+				continue
+			}
+			src.Pattern = got
+			rule, err := profile.ImageSource{Source: src}.Ready()
+			if err != nil {
+				t.Fatalf("fitted gave %q, which the key refuses: %v", got, err)
+			}
+			var levels []string
+			for _, n := range []string{a, b} {
+				_, _, v, ok := rule.Cut(n)
+				if !ok || v == "" || unitsWord(v) {
+					t.Fatalf("fitted gave %q, which cuts %q to %q", got, n, v)
+				}
+				levels = append(levels, v)
+			}
+			if levels[0] != levels[1] && (!strings.Contains(levels[0], ".") || !strings.Contains(levels[1], ".")) {
+				t.Fatalf("fitted gave %q, which cuts %q and %q to %q and %q, not two versions", got, a, b, levels[0], levels[1])
+			}
 		}
 	})
 }

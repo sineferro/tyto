@@ -1333,23 +1333,69 @@ func TestIPMIBootLockdown(t *testing.T) {
 	l.setsFlags("flags", s, onceUEFI, toPXE)
 }
 
+// An override that the capture shows armed is the machine's from its start: both surfaces show it, and a boot takes it.
+func TestBootCapturedArmed(t *testing.T) {
+	t.Parallel()
+	armed := func(enabled string) []machines.Change {
+		return []machines.Change{machines.Replace("machines/boot.yaml", "BootSourceOverrideEnabled: Disabled",
+			"BootSourceOverrideEnabled: "+enabled), machines.Replace("machines/boot.yaml", "BootSourceOverrideTarget: None",
+			"BootSourceOverrideTarget: Pxe")}
+	}
+	without := []machines.Change{machines.Cut("machines/boot.yaml", "        BootOptions:", "        BootNext:"),
+		machines.Replace(bootSet, "  boot-order: {}\n", ""), unmirrored}
+	for name, c := range map[string]struct {
+		enabled, after string
+		flags          byte
+		more           []machines.Change
+	}{
+		"once":                                 {"Once", "Disabled None UEFI", onceUEFI, nil},
+		"continuous":                           {"Continuous", "Continuous Pxe UEFI", always | 0x20, nil},
+		"continuous, without options or order": {"Continuous", "Continuous Pxe UEFI", always | 0x20, without},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := booting(t, "{}", "", append(armed(c.enabled), c.more...)...)
+			l := lanOf(t, r)
+			wantOverride(t, r, "as captured", c.enabled+" Pxe UEFI")
+			l.wantFlags("as captured", l.operates(), c.flags, toPXE)
+			powered(t, r, "ForceRestart")
+			advanced(t, r.n, "5m")
+			if got := consumed(t, r); got != "Pxe" {
+				t.Errorf("the boot took %q, want Pxe", got)
+			}
+			wantOverride(t, r, "after a boot", c.after)
+			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snapshotOf(t, r.n))
+			wantOverride(t, r, "restored after the boot", c.after)
+		})
+	}
+	t.Run("a target shown disabled arms nothing", func(t *testing.T) {
+		r := booting(t, "{}", "", armed("Disabled")...)
+		wantOverride(t, r, "as captured", "Disabled Pxe UEFI")
+		powered(t, r, "ForceRestart")
+		advanced(t, r.n, "5m")
+		if got := consumed(t, r); got != "" {
+			t.Errorf("the boot took %q, want nothing", got)
+		}
+	})
+}
+
 // unmirrored has the set mirror no boot order, which needs one that the capture has.
 var unmirrored = machines.Cut(bootSet, "  mirrored-boot-order:", "  password-keeps-sessions:")
+
+// overrideless has the capture show neither an override nor boot options.
+var overrideless = machines.Cut("machines/boot.yaml", "        BootSourceOverrideEnabled:", "        BootNext:")
 
 // Without an override that the controller writes each parameter is one that it does not support, and the status says so.
 func TestIPMIBootNone(t *testing.T) {
 	t.Parallel()
 	const noOverride = "  boot-override: {modes: [UEFI, Legacy], enablements: [Disabled, Once]}\n"
 	for name, change := range map[string]machines.Change{
-		"a set without the capability":       machines.Replace(bootSet, noOverride, ""),
-		"a capture without options or order": machines.Replace(bootSet, "  boot-order: {}\n", ""),
+		"a set without the capability":  machines.Replace(bootSet, noOverride, ""),
+		"a capture without an override": machines.Replace(bootSet, "  boot-order: {}\n", ""),
 	} {
 		t.Run(name, func(t *testing.T) {
 			changes := []machines.Change{change, machines.Replace(bootSet, "stated:\n", "ipmi: {}\nstated:\n")}
 			if strings.HasPrefix(name, "a capture") {
-				changes = append(changes, machines.Replace("machines/boot.yaml",
-					"        BootOptions: {\"@odata.id\": /redfish/v1/Systems/1/BootOptions}\n", ""),
-					unmirrored)
+				changes = append(changes, overrideless, unmirrored)
 			}
 			r := modelServed(t, levelRig(t, "boot", changes...))
 			l := lanOf(t, r)
@@ -1369,10 +1415,8 @@ func TestIPMIBootNone(t *testing.T) {
 // A store that the capture gives nothing to put in is refused, where it is checked and where it is served.
 func TestIPMIBootRefused(t *testing.T) {
 	t.Parallel()
-	cfg := levelRig(t, "boot", append(bootingWith(splitForIPMI, ""), machines.Replace("machines/boot.yaml",
-		"        BootOptions: {\"@odata.id\": /redfish/v1/Systems/1/BootOptions}\n", ""),
-		machines.Replace(bootSet, "  boot-order: {}\n", ""),
-		unmirrored)...)
+	cfg := levelRig(t, "boot", append(bootingWith(splitForIPMI, ""), overrideless,
+		machines.Replace(bootSet, "  boot-order: {}\n", ""), unmirrored)...)
 	_, served := cfg.New(t, clock.NewDriven(epoch))
 	for what, err := range map[string]error{"checked": cfg.Check(t), "served": served} {
 		var ref *admission.Refusal

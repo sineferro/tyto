@@ -92,6 +92,15 @@ func Marked(v string) bool {
 	return false
 }
 
+// Redacted is the length the redaction v stands for, where v is exactly one, as Marked says.
+func Redacted(v string) (int, bool) {
+	if !Marked(v) {
+		return 0, false
+	}
+	n, _ := strconv.Atoi(v[len(markerPrefix) : len(v)-1])
+	return n, true
+}
+
 // Holds says whether v holds a redaction anywhere in it.
 func Holds(v string) bool {
 	for {

@@ -120,6 +120,15 @@ func TestMarked(t *testing.T) {
 	}
 }
 
+func TestRedacted(t *testing.T) {
+	for v, want := range map[string]int{"<redacted:0>": 0, "<redacted:123>": 123, "<redacted:007>": -1, "x": -1} {
+		n, ok := Redacted(v)
+		if ok != (want >= 0) || ok && n != want {
+			t.Errorf("Redacted(%q) = %d, %v, want %d", v, n, ok, want)
+		}
+	}
+}
+
 func TestRedaction(t *testing.T) {
 	for n, want := range map[int]string{0: "<redacted:0>", 7: "<redacted:7>", 1 << 20: "<redacted:1048576>"} {
 		got := Redaction(n)

@@ -140,6 +140,12 @@ func modelOf(r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int
 	if cfg.State, untouched, err = machine.Start(cfg, mo.computer); err != nil {
 		return nil, modelRefused(stepStart, err)
 	}
+	// Past the settling, whose own boot would take it.
+	if pl.Sets[string(answerer.BMC)].Capabilities.BootOverride != nil {
+		for k, v := range capability.BootStart(controller.Opaque(t.Source(answerer.BMC)), mo.system(), mo.computer) {
+			cfg.State[k] = machine.Value{Text: v, Validity: machine.Valid}
+		}
+	}
 	mo.start = make(map[machine.Key]string, len(cfg.State))
 	for k, v := range cfg.State {
 		mo.start[k] = v.Text
@@ -421,16 +427,21 @@ func (mo *model) identifies(t *recorded.Tree, r generate.Row) bool {
 	return controller.Place{Path: r.Path, Pointer: r.Pointer} == controller.Place{Path: t.Kept(at.Path), Pointer: at.Pointer}
 }
 
+// system is the first system resource that stands for the computer the BMC powers; "" for none.
+func (mo *model) system() string {
+	for _, path := range slices.Sorted(maps.Keys(mo.systems)) {
+		if mo.systems[path] == mo.computer {
+			return path
+		}
+	}
+	return ""
+}
+
 // writes are the BMC's write path over own, its capture holding paths: the family's forms, its systems' resets, and the classes
 // and code of the capabilities its set names, or fail-closed classes where it names none.
 func (mo *model) writes(own controller.Recorded, paths []string, p profile.Profile) (controller.Option, []profile.Sourced,
 	error) {
-	sys := ""
-	for _, path := range slices.Sorted(maps.Keys(mo.systems)) {
-		if sys == "" && mo.systems[path] == mo.computer {
-			sys = path
-		}
-	}
+	sys := mo.system()
 	w := controller.Writes{Properties: maps.Clone(mo.classes), Systems: mo.systems,
 		Forms: p.Writes, Manager: capability.ManagerOf(own, sys)}
 	var post []string

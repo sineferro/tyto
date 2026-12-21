@@ -19,6 +19,7 @@ import (
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/machine"
+	machinesignal "github.com/sineferro/tyto/machine/signal"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/roost"
@@ -330,8 +331,8 @@ func shapeOf(o *opened, req Request) (*shape, error) {
 	return sh, nil
 }
 
-// signalsOf are the measures the capture shows as a signal each, holding the reading as captured: the numbers a signal can
-// be, in the order of the table, up to the bound.
+// signalsOf are the measures the capture shows as a signal each, at the value signalValue gives the reading, in the order
+// of the table, up to the bound.
 func signalsOf(rs []generate.Resource, aliases profile.Aliases) []signal {
 	var out []signal
 	seen := map[string]bool{}
@@ -340,7 +341,11 @@ func signalsOf(rs []generate.Resource, aliases profile.Aliases) []signal {
 		owners[r.Path] = r.Controller
 	}
 	for _, q := range generate.Aliases(rs, aliases).Quantities {
-		if q.Kind != generate.Gauge && q.Kind != generate.Discrete || !number.MatchString(q.Value) || len(out) == signalBound() {
+		if q.Kind != generate.Gauge && q.Kind != generate.Discrete || len(out) == signalBound() {
+			continue
+		}
+		value, _ := readingOf(rs, q)
+		if value == "" {
 			continue
 		}
 		id, ok := signalName(q.ID(), func(id string) bool { return seen[id] })
@@ -349,9 +354,56 @@ func signalsOf(rs []generate.Resource, aliases profile.Aliases) []signal {
 		}
 		seen[id] = true
 		path, _, _ := strings.Cut(q.ID(), "#")
-		out = append(out, signal{id: id, place: q.ID(), value: q.Value, controller: owners[path]})
+		out = append(out, signal{id: id, place: q.ID(), value: value, controller: owners[path]})
 	}
 	return out
+}
+
+// What keeps a reading from a signal, by its shape.
+const (
+	notNumber    = "the reading is no number: say what it shows"
+	nullReading  = "the reading is null, so the capture shows no value: give the signal one"
+	tooWide      = "the reading has more digits than a signal can hold: give the signal a value by hand"
+	pastExponent = "the reading's exponent form is past what a signal holds and gives back as captured: " +
+		"give the signal a value by hand"
+)
+
+// signalValue is the value of a signal that holds the reading text, or why none does: a number a signal can be as it
+// stands, and one in exponent form as the plain decimal that is written back as the capture has it, or where that is past a
+// plain signal, as the signal fixed at it. A quoted literal is written back in no exponent form.
+func signalValue(text string, quoted bool) (string, string) {
+	if number.MatchString(text) {
+		return text, ""
+	}
+	switch {
+	case text == "null" && !quoted:
+		return "", nullReading
+	case !platform.Decimal.MatchString(text):
+		return "", notNumber
+	case !strings.ContainsAny(text, "eE"):
+		return "", tooWide
+	}
+	if v, ok := controller.Plain(text); ok && !quoted {
+		if number.MatchString(v) {
+			return v, ""
+		}
+		if fixed, ok := machinesignal.Fixed(text); ok {
+			return fixed, ""
+		}
+	}
+	return "", pastExponent
+}
+
+// readingOf is signalValue of the measure q, as the body of its resource holds it.
+func readingOf(rs []generate.Resource, q generate.Quantity) (string, string) {
+	quoted := false
+	if !number.MatchString(q.Value) {
+		path, pointer, _ := strings.Cut(q.ID(), "#")
+		if i := slices.IndexFunc(rs, func(r generate.Resource) bool { return r.Path == path }); i >= 0 {
+			_, quoted = textAt(rs[i].Body, pointer)
+		}
+	}
+	return signalValue(q.Value, quoted)
 }
 
 // signalName is the id of the signal that holds the measure at place: a chassis signal named from the place's path and

@@ -18,11 +18,11 @@ import (
 
 // oemSim is a controller that stores every property of one resource, and whose one OEM command sets a place there.
 func oemSim(pointer string, form profile.OEMForm) (*Sim, error) {
-	const body = `{"Name":"a","On":false,"Count":7,"None":null,"List":[{"Of":"x","Beside":"y"},{"Of":"z"}]}`
+	const body = `{"Name":"a","On":false,"Count":7,"Tiny":1.5e-254,"None":null,"List":[{"Of":"x","Beside":"y"},{"Of":"z"}]}`
 	src := tree{boundsPath: {Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}}, Body: []byte(body)}}
 	clk := clock.NewDriven(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
 	rules := map[Place]WriteRule{}
-	for _, name := range []string{"/Name", "/On", "/Count", "/None", "/List"} {
+	for _, name := range []string{"/Name", "/On", "/Count", "/Tiny", "/None", "/List"} {
 		rules[Place{boundsPath, name}] = WriteRule{Class: WriteStored}
 	}
 	at := Place{boundsPath, pointer}
@@ -47,6 +47,7 @@ func TestOEMWriteKinds(t *testing.T) {
 	}{
 		{"a text", "/Name", text, "b\"\x00", nil, nil, "/Name", `"b\""`},
 		{"a number", "/Count", number, "\x01\x02", nil, nil, "/Count", "513"},
+		{"a number in exponent form too small for an integer", "/Tiny", number, "\x01\x02", nil, nil, "/Tiny", "513"},
 		{"a boolean by its words", "/On", words("true", "false"), "\x01", nil, nil, "/On", "true"},
 		{"a text by its words", "/Name", words("a", "true"), "\x02", nil, nil, "/Name", `"true"`},
 		{"one of a list, beside the rest", "/List/0/Of", text, "new", nil, nil, "/List",

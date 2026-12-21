@@ -58,9 +58,10 @@ func TestHeld(t *testing.T) {
 	})
 }
 
-// A signal is held at a number a definition can write; a count of a whole rate, also at a whole number to 2^63-1.
+// A signal is held at a number a definition can write; a count of a whole rate, also at a whole number to 2^63-1; and one
+// fixed in exponent form, which nothing reads, also at a number in that form.
 func TestTakes(t *testing.T) {
-	g := compiled(t, map[string]string{"a.x": "3", "a.c": "counter(1)", "a.f": "counter(0.5)"})
+	g := compiled(t, map[string]string{"a.x": "3", "a.c": "counter(1)", "a.f": "counter(0.5)", "a.e": "1.5e-254"})
 	numbers := []string{"36.25", "-3", "0.123456", "999999999.999999", "0"}
 	for _, c := range []struct {
 		id         string
@@ -70,7 +71,8 @@ func TestTakes(t *testing.T) {
 		{"a.c", append(numbers, "1234567890", "9223372036854775807"),
 			[]string{"9223372036854775808", "+1", "1e3", "", "007", "-07", "00.5"}},
 		{"a.f", numbers, []string{"1234567890", "9223372036854775807", "007"}},
-		{"a.x", []string{"007"}, nil},
+		{"a.x", []string{"007"}, []string{"1.5e-254"}},
+		{"a.e", append(numbers, "1.5e-254", "-2.50E+07"), []string{"", "12e3", " 1.5e-254", "1.5e-254 ", "1e401", "0e0"}},
 	} {
 		for _, s := range c.takes {
 			if !g.Takes(c.id, s) {
@@ -146,7 +148,8 @@ func TestOffset(t *testing.T) {
 
 // Shifts takes a number written as it is written back, of a signal that is no counter, that cannot leave the range.
 func TestShifts(t *testing.T) {
-	g := compiled(t, map[string]string{"a.x": "noise(40, 2)", "a.c": "counter(1)", "a.big": "999999990"})
+	g := compiled(t, map[string]string{"a.x": "noise(40, 2)", "a.c": "counter(1)", "a.big": "999999990",
+		"a.e": "1.5e-254"})
 	for _, c := range []struct {
 		id         string
 		takes, not []string
@@ -156,6 +159,7 @@ func TestShifts(t *testing.T) {
 				"x"}},
 		{"a.big", []string{"9.999999", "-9"}, []string{"10"}},
 		{"a.c", nil, []string{"1", "0"}},
+		{"a.e", nil, []string{"1", "0", "1e3", "1.5e-254"}},
 		{"a.none", nil, []string{"1"}},
 	} {
 		for _, s := range c.takes {

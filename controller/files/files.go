@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Package files holds the DMTF data vendored beside it, with its licence: the Base message registry, which Lookup and
-// Base read by message id. The registry is embedded, so a lookup never touches the file system.
+// Package files holds the DMTF data vendored beside it, with its licence: the Base message registry, which Base
+// holds by message id and Lookup reads one of. The registry is embedded, so a lookup never touches the file system.
 package files
 
 import (
@@ -19,29 +19,17 @@ type Message struct {
 	Severity   string
 }
 
-// Base returns the named Base registry messages. It panics on a name the registry lacks, for the registry is embedded.
-func Base(ids ...string) map[string]Message {
+// Base returns the Base registry's messages by id. It panics on a registry that does not parse, for it is embedded.
+func Base() map[string]Message {
 	var reg struct{ Messages map[string]Message }
 	if err := json.Unmarshal(base, &reg); err != nil {
 		panic("files: the embedded Base registry does not parse")
 	}
-	out := make(map[string]Message, len(ids))
-	for _, id := range ids {
-		m, ok := reg.Messages[id]
-		if !ok {
-			panic("files: the Base registry has no message " + id)
-		}
-		out[id] = m
-	}
-	return out
+	return reg.Messages
 }
 
 // Lookup is the named Base registry message, and whether the registry has it.
 func Lookup(id string) (Message, bool) {
-	var reg struct{ Messages map[string]Message }
-	if err := json.Unmarshal(base, &reg); err != nil {
-		panic("files: the embedded Base registry does not parse")
-	}
-	m, ok := reg.Messages[id]
+	m, ok := Base()[id]
 	return m, ok
 }

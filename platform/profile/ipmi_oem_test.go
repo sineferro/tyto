@@ -237,6 +237,7 @@ func TestOEMForm(t *testing.T) {
 			"16909060"},
 		{"over four bytes", number(4), "4294967296", nil, ""},
 		{"a fraction, to the nearest", number(1), "40.6", []byte{41}, ""},
+		{"a number too small for a whole one", number(2), "1.5e-254", []byte{0, 0}, ""},
 		{"below zero", number(1), "-1", nil, ""},
 		{"no number", number(1), "On", nil, ""},
 		{"not a number", number(4), "NaN", nil, ""},

@@ -96,8 +96,8 @@ const (
 	differs = "the names the member gives differ between the captures in a word no dotted version explains, so none " +
 		"is proposed: write the pattern by hand"
 	unitsOwn = "a word of the name the member gives may be a unit's own, as a serial is, and is not proposed as the " +
-		"level: write the pattern by hand"
-	noWord = "no word of the name the member gives reads as a level: write the pattern by hand"
+		"version: write the pattern by hand"
+	noWord = "no word of the name the member gives reads as a version: write the pattern by hand"
 )
 
 // The words a level is cut from: a name's runs of the characters a token holds, parted by any other.
@@ -175,24 +175,55 @@ func fitted(src profile.Source, names []string) (string, string) {
 		return true
 	}
 	if w, ok := widened(src.Pattern); ok && holds(w) {
-		return w, "the family's pattern is kept, its version widened to any word: narrow it to the levels the controller gives"
+		return w, "the family's pattern is kept, its version widened to any word: narrow it to the versions the member gives"
 	}
 	if cut {
 		for _, k := range wordOrder(names) {
 			if p := dottedWord(k); holds(p) {
-				return p, fmt.Sprintf("the pattern cuts the dotted version in word %d of the name as the level: check it "+
-					"is the controller's version", k+1)
+				return p, dottedSaid(k)
 			}
 		}
 	}
 	if holds(versionPattern) {
-		return versionPattern, "the pattern takes the whole name as the level: cut it shorter where the name holds more"
+		return versionPattern, "the pattern takes the whole name as the version: cut it shorter where the name holds more"
 	}
 	for _, k := range wordOrder(names) {
 		if p := nthWord(k); holds(p) {
-			return p, fmt.Sprintf("the pattern cuts word %d of the name as the level: check it is the controller's version",
+			return p, fmt.Sprintf("the pattern cuts word %d of the name as the version: check it is the firmware's version",
 				k+1)
 		}
+	}
+	return "", why
+}
+
+// dottedSaid is the judgement on the pattern that cuts the dotted version in word k of a name.
+func dottedSaid(k int) string {
+	return fmt.Sprintf("the pattern cuts the dotted version in word %d of the name as the version: check it is the "+
+		"firmware's version", k+1)
+}
+
+// fittedImage is fitted for the BMC's image, whose name may hold a stamp of its build beside its version: where that
+// alone keeps a pattern from names that do not differ, the one dotted version in a word of them is cut. Of names that
+// differ it would read two builds as one.
+func fittedImage(src profile.Source, names []string) (string, string) {
+	pattern, why := fitted(src, names)
+	if pattern != "" || why != unitsOwn {
+		return pattern, why
+	}
+	if versions, _, differ := differing(names); versions != nil || differ != "" {
+		return "", why
+	}
+	for _, k := range wordOrder(names) {
+		src.Pattern = dottedWord(k)
+		rule, err := profile.ImageSource{Source: src}.Ready()
+		if err != nil || slices.ContainsFunc(names, func(n string) bool {
+			_, _, version, _ := rule.Cut(n)
+			word := nameWord.FindAllString(n, k+1)[k]
+			return version == "" || unitsWord(version) || len(dottedRun.FindAllString(word, 2)) != 1
+		}) {
+			continue
+		}
+		return src.Pattern, dottedSaid(k)
 	}
 	return "", why
 }

@@ -4,8 +4,11 @@ package e2e_test
 
 import (
 	"bytes"
+	"crypto/tls"
 	"errors"
+	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -213,6 +216,48 @@ func restated(t *testing.T, dir, old, new string) string {
 	return dir
 }
 
+// putYAML puts the YAML text at pointer of file in the roost at dir, in place of what is there.
+func putYAML(t *testing.T, dir, file, pointer, text string) {
+	t.Helper()
+	var doc, v yaml.Node
+	if err := yaml.Unmarshal(readFile(t, dir, file), &doc); err != nil || len(doc.Content) == 0 {
+		t.Fatalf("%s does not read: %v", file, err)
+	}
+	if err := yaml.Unmarshal([]byte(text), &v); err != nil || len(v.Content) == 0 {
+		t.Fatalf("%q is no YAML: %v", text, err)
+	}
+	authortest.Put(t, doc.Content[0], pointer, v.Content[0], true)
+	out, err := authortest.Marshal(&doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, file, string(out))
+}
+
+// restatedIn replaces old with new in the file of the roost at dir.
+func restatedIn(t *testing.T, dir, file, old, new string) {
+	t.Helper()
+	text := string(readFile(t, dir, file))
+	if strings.Count(text, old) == 0 {
+		t.Fatalf("%s does not hold %q", file, old)
+	}
+	writeFile(t, dir, file, strings.Replace(text, old, new, 1))
+}
+
+// erring are the changes that give the levels machine a failure in the Redfish form, its code and message id under the
+// prefixes given.
+func erring(code, id string) []machines.Change {
+	return []machines.Change{
+		machines.Replace("machines/levels.yaml", "errors:\n", "errors:\n  error:\n    contentType: application/json\n"+
+			"    headers: [[Content-Type, \"${type}\"], [Content-Length, \"${length}\"], [Date, \"${date}\"]]\n"),
+		machines.Replace("machines/levels.yaml", "answers:\n", "errorCodes: {code: "+code+", messageId: "+id+
+			", message: The request failed.}\nfailures:\n  - {path: /redfish/v1/Systems/Self/LogServices, status: 500, "+
+			"form: error, error: {code: GeneralError, messageId: InternalError}}\nanswers:\n"),
+		machines.Replace("machines/levels.yaml", "      PowerState: \"On\"\n",
+			"      PowerState: \"On\"\n      LogServices: {\"@odata.id\": /redfish/v1/Systems/Self/LogServices}\n"),
+	}
+}
+
 // stating is the roost at dir with these lines in the plain family's defaults.
 func stating(t *testing.T, dir, lines string) string {
 	return restated(t, dir, "defaults:\n", "defaults:\n"+lines)
@@ -220,9 +265,12 @@ func stating(t *testing.T, dir, lines string) string {
 
 // inventoried is the plain machine with a BMC and a BIOS inventory member whose bodies are bmc and bios, and the
 // models a key reads.
-func inventoried(bmc, bios string) []machines.Change {
+func inventoried(bmc, bios string) []machines.Change { return inventoriedAs("BMC", bmc, bios) }
+
+// inventoriedAs is inventoried with the BMC's member of the id given.
+func inventoriedAs(id, bmc, bios string) []machines.Change {
 	return []machines.Change{machines.Replace("machines/plain.yaml",
-		"  - path: /redfish/v1/SessionService\n", `  - path: /redfish/v1/UpdateService/FirmwareInventory/BMC
+		"  - path: /redfish/v1/SessionService\n", `  - path: /redfish/v1/UpdateService/FirmwareInventory/`+id+`
     style: bmc
     allow: GET
     build: SoftwareInventory
@@ -237,12 +285,38 @@ func inventoried(bmc, bios string) []machines.Change {
   - path: /redfish/v1/SessionService
 `), machines.Replace("machines/plain.yaml", "SessionService: {\"@odata.id\": /redfish/v1/SessionService}",
 		"SessionService: {\"@odata.id\": /redfish/v1/SessionService}\n      UpdateService: {\"@odata.id\": "+
-			"/redfish/v1/UpdateService/FirmwareInventory/BMC}"),
+			"/redfish/v1/UpdateService/FirmwareInventory/"+id+"}"),
 		machines.Replace("machines/plain.yaml", "body: {Name: Chassis,", "body: {Name: Chassis, Model: C1,"),
 		machines.Replace("machines/plain.yaml", "      Name: System\n", "      Name: System\n      Model: S1\n")}
 }
 
 const related = `RelatedItem: [{"@odata.id": /redfish/v1/Managers/1}]`
+
+// paged is the change that gives the plain machine's systems in pages of one.
+var paged = machines.Replace("machines/plain.yaml", `  - path: /redfish/v1/Systems
+    style: bmc
+    allow: GET
+    collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/1]}`,
+	`  - path: /redfish/v1/Systems
+    style: bmc
+    allow: GET
+    body: {"@odata.type": "#ComputerSystemCollection.ComputerSystemCollection", Name: Systems, "Members@odata.count": 2,
+      Members: [{"@odata.id": /redfish/v1/Systems/1}], "Members@odata.nextLink": "/redfish/v1/Systems?$skip=1"}`)
+
+// managed is the change that gives the plain machine's manager the firmware version given.
+func managed(version string) machines.Change {
+	return machines.Replace("machines/plain.yaml", `FirmwareVersion: "1.0"`, `FirmwareVersion: "`+version+`"`)
+}
+
+// unfilled is the change, after paged, that gives its page no members, and stepping the one that gives its next link the
+// query given.
+var unfilled = machines.Replace("machines/plain.yaml",
+	`Members: [{"@odata.id": /redfish/v1/Systems/1}], "Members@odata.nextLink"`,
+	`Members: [], "Members@odata.nextLink"`)
+
+func stepping(query string) machines.Change {
+	return machines.Replace("machines/plain.yaml", `"/redfish/v1/Systems?$skip=1"`, `"/redfish/v1/Systems?`+query+`"`)
+}
 
 func TestPropose(t *testing.T) {
 	t.Run("T-ROOST-047", func(t *testing.T) {
@@ -698,11 +772,29 @@ func TestPropose(t *testing.T) {
 			}
 		})
 		t.Run("answers the stated marks name no controller of are judged, and nothing proposed", func(t *testing.T) {
-			// The marks are of a controller other than the BMC, whose marks a proposal could otherwise add.
-			dir := restated(t, probed(t, "plain"), "roles:", "fingerprint:\n  controllers:\n    far: {etag: 12}\nroles:")
-			got := of(fragments(t, proposals(t, dir)), author.Fingerprint)
-			if len(got) != 1 || got[0].yaml != "" || len(got[0].judgements) != 1 {
-				t.Errorf("proposals %+v, want a judgement alone", got)
+			// The marks are of controllers other than the BMC, whose marks a proposal could otherwise add.
+			for marks, want := range map[string]string{
+				"far: {etag: 12}": " quoted hex of 16 digits, which no marks state",
+				"far: {etag: 16, charset: true}\n    odd: {etag: 12, charset: false}": " quoted hex of 16 digits, as the " +
+					"marks state, whose other headers do not agree",
+			} {
+				// The second page is one the machine refuses, which is no answer to name a controller of.
+				dir := restated(t, probed(t, "plain", paged), "roles:", "fingerprint:\n  controllers:\n    "+marks+"\nroles:")
+				got := of(fragments(t, proposals(t, dir)), author.Fingerprint)
+				if len(got) != 1 || got[0].yaml != "" || len(got[0].judgements) != 1 ||
+					!strings.Contains(got[0].judgements[0], want) {
+					t.Errorf("%s: proposals %+v, want a judgement alone, by the shape of their tags", marks, got)
+					continue
+				}
+				counted := 0
+				for _, n := range regexp.MustCompile(`(?:: |, )([0-9]+) `).FindAllStringSubmatch(got[0].judgements[0], -1) {
+					c, _ := strconv.Atoi(n[1])
+					counted += c
+				}
+				if counted != got[0].count {
+					t.Errorf("%s: %d answers counted by shape, of a gap of %d: %s", marks, counted, got[0].count,
+						got[0].judgements[0])
+				}
 			}
 		})
 		t.Run("a family whose marks name every answer's controller has no gap", func(t *testing.T) {
@@ -737,35 +829,28 @@ func TestPropose(t *testing.T) {
 			}
 		})
 		t.Run("the key of each set that names the capture is proposed with the rule", func(t *testing.T) {
-			dir := scaffoldProbed(t, "plain", inventoried("{Name: BMC Firmware, Version: IMG-L4, "+related+"}",
+			dir := scaffoldProbed(t, "plain", inventoried("{Name: BMC Firmware, Version: IMG-4.1, "+related+"}",
 				"{Name: BIOS, Version: B2}")...)
 			fs := of(fragments(t, proposals(t, dir)), author.ImageKey)
 			if got := yamlOf(fs, author.ImageKey, "/key/model"); got != "role: system\npointer: \"/Model\"\n" {
 				t.Errorf("model %q, want it read through the role the family gives its system", got)
 			}
 			i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == "/key" })
-			if i < 0 || fs[i].yaml != "image:\n  version: \"\"\n" || len(fs[i].judgements) != 1 {
-				t.Errorf("proposals %+v, want the set's key with its version left to be written", fs)
+			if i < 0 || fs[i].yaml != "image:\n  version: IMG-4.1\n" || len(fs[i].judgements) != 0 {
+				t.Errorf("proposals %+v, want the set's key with the version the rule cuts from the capture", fs)
 			}
-			applied(t, dir, proposals(t, dir))
-			settled(t, dir, "platforms/scaf/controllers/bmc/L1.yaml", "/key/image/version", "IMG-L4")
-			if code, said := check(t, dir); code != 0 {
-				t.Fatalf("roost check exited %d with the proposals in and the version written: %s", code, said)
-			}
-			if got := gapsOf(t, dir, author.ImageKey); len(got) != 0 {
-				t.Errorf("gaps %v left", got)
-			}
+			closes(t, dir, author.ImageKey, author.Unkeyed)
 		})
-		t.Run("members that could each name the image, by names that are no token, are judged, and no rule proposed",
+		t.Run("members that could each name the image by no version, beside no manager that names one, are judged",
 			func(t *testing.T) {
-				dir := probed(t, "plain", inventoried("{Name: BMC Firmware, Version: IMG L4, "+related+", Oem: "+
+				dir := probed(t, "plain", append(inventoried("{Name: BMC Firmware, Version: IMG L4, "+related+", Oem: "+
 					"{\"@odata.id\": /redfish/v1/UpdateService/FirmwareInventory/BIOS}}",
-					"{Name: BIOS, Version: B 2, "+related+"}")...)
+					"{Name: BIOS, Version: B 2, "+related+"}"), managed("one"))...)
 				fs := of(fragments(t, proposals(t, dir)), author.ImageKey)
-				i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == "/key/image" })
-				if len(fs) != 1 || i != 0 || fs[0].yaml != "" || len(fs[0].judgements) != 2 ||
-					!strings.HasPrefix(fs[0].judgements[0], "2 inventory members") {
-					t.Errorf("proposals %+v, want the rule judged twice, and nothing proposed", fs)
+				if len(fs) != 1 || fs[0].at != "/key/image" || fs[0].yaml != "" || len(fs[0].judgements) != 1 ||
+					!strings.Contains(fs[0].judgements[0], "2 inventory members") ||
+					!strings.Contains(fs[0].judgements[0], "2 give no dotted version") {
+					t.Errorf("proposals %+v, want the rule judged with what the members show, and nothing proposed", fs)
 				}
 			})
 		t.Run("a member whose body is broken is not read for the image", func(t *testing.T) {
@@ -786,15 +871,6 @@ func TestPropose(t *testing.T) {
 	})
 
 	t.Run("T-ROOST-055", func(t *testing.T) {
-		paged := machines.Replace("machines/plain.yaml", `  - path: /redfish/v1/Systems
-    style: bmc
-    allow: GET
-    collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/1]}`,
-			`  - path: /redfish/v1/Systems
-    style: bmc
-    allow: GET
-    body: {"@odata.type": "#ComputerSystemCollection.ComputerSystemCollection", Name: Systems, "Members@odata.count": 2,
-      Members: [{"@odata.id": /redfish/v1/Systems/1}], "Members@odata.nextLink": "/redfish/v1/Systems?$skip=1"}`)
 		t.Run("a collection captured in pages is listed, and its page size proposed", func(t *testing.T) {
 			dir := probed(t, "plain", paged)
 			want := "/defaults/queries/perPage/ComputerSystemCollection"
@@ -805,11 +881,8 @@ func TestPropose(t *testing.T) {
 				t.Errorf("proposed %q, want the members of its page", got)
 			}
 		})
-		t.Run("a page that shows no members is judged, and proposed no size", func(t *testing.T) {
-			empty := machines.Replace("machines/plain.yaml",
-				`Members: [{"@odata.id": /redfish/v1/Systems/1}], "Members@odata.nextLink"`,
-				`Members: [], "Members@odata.nextLink"`)
-			fs := of(fragments(t, proposals(t, probed(t, "plain", paged, empty))), author.PageSize)
+		t.Run("a page whose link gives no step is judged, and proposed no size", func(t *testing.T) {
+			fs := of(fragments(t, proposals(t, probed(t, "plain", paged, stepping("$skiptoken=1")))), author.PageSize)
 			if len(fs) != 1 || fs[0].yaml != "" || len(fs[0].judgements) != 1 {
 				t.Errorf("proposals %+v, want the size judged with no value", fs)
 			}
@@ -915,7 +988,7 @@ func TestPropose(t *testing.T) {
 			const at = "/defaults/sessions/unauthorized"
 			fs := of(fragments(t, proposals(t, dir)), author.AnswerForm)
 			i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == at })
-			if i < 0 || fs[i].yaml != "" || len(fs[i].judgements) != 1 ||
+			if i < 0 || fs[i].yaml != "" || len(fs[i].judgements) != 2 ||
 				!strings.Contains(fs[i].judgements[0], "duplicate-name") {
 				t.Errorf("proposals %+v, want the answer judged for its broken body", fs)
 			}
@@ -923,15 +996,73 @@ func TestPropose(t *testing.T) {
 	})
 
 	t.Run("T-ROOST-056", func(t *testing.T) {
-		t.Run("a key the family states, but not from a capture or by hand, is judged and never proposed again",
+		codeOf := func(t *testing.T, dir string) []fragment {
+			return slices.DeleteFunc(of(fragments(t, proposals(t, dir)), author.ErrorForm), func(f fragment) bool {
+				return !strings.HasPrefix(f.at, "/defaults/errors/code")
+			})
+		}
+		t.Run("a value stated provisional that the captures show is proposed from the capture, its value kept",
 			func(t *testing.T) {
 				dir := stating(t, probed(t, "plain"), "  errors:\n    code: {value: Base.1.4.0., from: provisional}\n")
-				got := of(fragments(t, proposals(t, dir)), author.ErrorForm)
-				i := slices.IndexFunc(got, func(f fragment) bool { return f.at == "/defaults/errors/code" })
-				if i < 0 || got[i].yaml != "" || len(got[i].judgements) != 1 {
-					t.Errorf("proposals %+v, want the stated code judged and not proposed", got)
+				got := codeOf(t, dir)
+				if len(got) != 1 || got[0].mode != "replaces" || got[0].at != "/defaults/errors/code/from" ||
+					got[0].yaml != "capture\n" || len(got[0].judgements) != 1 {
+					t.Errorf("proposals %+v, want the stated code's from replaced with capture", got)
 				}
 			})
+		t.Run("a value stated emulated that the captures do not show is replaced whole", func(t *testing.T) {
+			dir := stating(t, probed(t, "plain"), "  errors:\n    code: {value: Base.1.9.0., from: emulated}\n")
+			got := codeOf(t, dir)
+			if len(got) != 1 || got[0].mode != "replaces" || got[0].at != "/defaults/errors/code" ||
+				got[0].yaml != "value: Base.1.4.0.\nfrom: capture\n" || len(got[0].judgements) != 1 {
+				t.Errorf("proposals %+v, want the stated code replaced with the captured one", got)
+			}
+		})
+		t.Run("a value stated from a capture or by hand is never proposed again, even where the captures differ",
+			func(t *testing.T) {
+				for _, from := range []string{"capture", "manual"} {
+					dir := stating(t, probed(t, "plain"), "  errors:\n    code: {value: Base.1.9.0., from: "+from+"}\n")
+					if got := codeOf(t, dir); len(got) != 0 {
+						t.Errorf("from %s: proposals %+v, want none", from, got)
+					}
+				}
+			})
+		t.Run("a value the capture's image entry states provisional is proposed where it is stated", func(t *testing.T) {
+			dir := probed(t, "levels", erring("Base.1.1.", "Base.1.1.")...)
+			restatedIn(t, dir, "families/levels.yaml", "      errors:\n        members: {ManagerCollection: {value: empty, "+
+				"from: manual}}\n", "      errors:\n        code: {value: Base.1.1., from: provisional}\n"+
+				"        members: {ManagerCollection: {value: empty, from: manual}}\n")
+			got := slices.DeleteFunc(of(fragments(t, proposals(t, dir)), author.ErrorForm), func(f fragment) bool {
+				return f.yaml == ""
+			})
+			if len(got) != 1 || got[0].mode != "replaces" || got[0].at != "/images/0/profile/errors/code/from" ||
+				got[0].yaml != "capture\n" {
+				t.Errorf("proposals %+v, want the image entry's code from the capture", got)
+			}
+		})
+		t.Run("a stated answer keeps what it states of a header the capture shows no form of, and is replaced whole",
+			func(t *testing.T) {
+				const at = "/defaults/sessions/unauthorized"
+				dir := probed(t, "plain")
+				shown := yamlOf(fragments(t, proposals(t, dir)), author.AnswerForm, at)
+				if !strings.Contains(shown, "[Date, \"\"]") {
+					t.Fatalf("the unauthorised answer proposed:\n%s\nleaves no date blank, so the test shows nothing", shown)
+				}
+				stated := strings.Replace(strings.Replace(shown, "[Date, \"\"]", "[Date, lab]", 1), "from: capture",
+					"from: provisional", 1)
+				putYAML(t, dir, "families/plain.yaml", at, stated)
+				got := of(fragments(t, proposals(t, dir)), author.AnswerForm)
+				i := slices.IndexFunc(got, func(f fragment) bool { return strings.HasPrefix(f.at, at) })
+				if i < 0 || got[i].at != at || got[i].mode != "replaces" || !strings.Contains(got[i].yaml, "[Date, lab]") ||
+					!strings.HasSuffix(got[i].yaml, "from: capture\n") || !slices.ContainsFunc(got[i].judgements,
+					func(j string) bool { return strings.HasSuffix(j, "kept as the family states them: Date") }) {
+					t.Errorf("proposals %+v, want the answer replaced whole, its date kept as stated", got)
+				}
+			})
+		t.Run("what is proposed again closes the gaps", func(t *testing.T) {
+			closes(t, stating(t, scaffoldProbed(t, "plain"), "  errors:\n    code: {value: Base.1.4.0., from: provisional}\n"+
+				"    messageId: {value: Base.1.9., from: emulated}\n"), author.ErrorForm)
+		})
 	})
 
 	t.Run("T-ROOST-057", func(t *testing.T) {
@@ -1004,7 +1135,6 @@ func TestPropose(t *testing.T) {
 			byHand(t, dir)
 			tagged(t, dir, fragments(t, text)[0].then)
 			applied(t, dir, proposals(t, dir))
-			settled(t, dir, "platforms/scaf/controllers/bmc/L1.yaml", "/key/image/version", "1.45.455b66-rev4")
 			if code, said := check(t, dir); code != 0 {
 				t.Fatalf("roost check exited %d: %s", code, said)
 			}
@@ -1012,8 +1142,8 @@ func TestPropose(t *testing.T) {
 				t.Errorf("gaps %v left", got)
 			}
 		})
-		t.Run("proposed again before the tag, a set's key the characteriser wrote is proposed nothing", func(t *testing.T) {
-			changes := append(inventoried("{Name: BMC Firmware, Version: IMG-L4, "+related+"}", "{Name: BIOS, Version: B2}"),
+		t.Run("proposed again before the tag, a set's key that is in is proposed nothing", func(t *testing.T) {
+			changes := append(inventoried("{Name: BMC Firmware, Version: IMG-4.1, "+related+"}", "{Name: BIOS, Version: B2}"),
 				machines.Replace("machines/plain.yaml", "\nfamily: plain\n", "\nfamily: dmtf\n"))
 			dir := scaffoldProbed(t, "plain", changes...)
 			const set = "platforms/scaf/controllers/bmc/L1.yaml"
@@ -1022,7 +1152,6 @@ func TestPropose(t *testing.T) {
 				t.Fatal("no set key is proposed of the baseline capture, so the test shows nothing")
 			}
 			applied(t, dir, text)
-			settled(t, dir, set, "/key/image/version", "IMG-L4")
 			if fs := fragments(t, proposals(t, dir)); slices.ContainsFunc(fs, func(f fragment) bool {
 				return f.file == set && f.at == "/key"
 			}) {
@@ -1094,7 +1223,7 @@ func TestPropose(t *testing.T) {
     allow: GET
     build: SoftwareInventory
     version: v1_15_0
-    body: {Name: BMC Firmware, Version: `+marker+`, RelatedItem: [{"@odata.id": /redfish/v1/Managers/1}]}
+    body: {Name: BMC Firmware, Version: "4.1.2 `+marker+`", RelatedItem: [{"@odata.id": /redfish/v1/Managers/1}]}
   - path: /redfish/v1/SessionService
 `), machines.Replace("machines/plain.yaml", "SessionService: {\"@odata.id\": /redfish/v1/SessionService}",
 				"SessionService: {\"@odata.id\": /redfish/v1/SessionService}\n      UpdateService: {\"@odata.id\": "+
@@ -1749,5 +1878,1066 @@ func TestLargeTree(t *testing.T) {
 		if size := len(readFile(t, dir, "platforms/scaf/controllers/bmc/L1.yaml")); size <= 384<<10 {
 			t.Errorf("the set is %d bytes, no more than a hand-written file may be: the test proves nothing", size)
 		}
+	})
+}
+
+// A registry's version written as a schema's is proposed as a form, and the family takes it.
+func TestSchemaVersioned(t *testing.T) {
+	t.Run("T-ROOST-125", func(t *testing.T) {
+		schema := machines.Replace("machines/plain.yaml", "{code: Base.1.4.0.,", "{code: Base.v1_4_0.,")
+		fs := fragments(t, proposals(t, probed(t, "plain", schema)))
+		if got := yamlOf(fs, author.ErrorForm, "/defaults/errors/code"); got != "value: Base.v1_4_0.\nfrom: capture\n" {
+			t.Errorf("code proposed %q, want the prefix in the schema's form", got)
+		}
+		if got := yamlOf(fs, author.AnswerForm, "/defaults/sessions/unauthorized"); !strings.Contains(got,
+			`\"code\":\"Base.v1_4_0.GeneralError\"`) {
+			t.Errorf("the unauthorised answer proposed:\n%s\nwant its code kept", got)
+		}
+		closes(t, scaffoldProbed(t, "plain", schema), author.ErrorForm, author.AnswerForm)
+	})
+}
+
+// A prefix and an envelope are read over the error bodies of every capture of the family, the unauthorised answer's
+// among them, and proposed only where all of them agree.
+func TestFamilyErrors(t *testing.T) {
+	t.Run("T-ROOST-126", func(t *testing.T) {
+		// beside is dir with the capture other of the plain machine made with the changes.
+		beside := func(t *testing.T, dir string, changes ...machines.Change) string {
+			authortest.Probed(t, dir, machines.Crafted(t, changes...), "plain", "other")
+			return dir
+		}
+		at := func(t *testing.T, dir, capture, pointer string) []fragment {
+			all, err := author.Propose(author.Request{Roost: dir, Capture: capture})
+			if err != nil {
+				t.Fatalf("Propose = %v", err)
+			}
+			return slices.DeleteFunc(of(fragments(t, all[0].Text()), author.ErrorForm), func(f fragment) bool {
+				return !strings.HasPrefix(f.at, pointer)
+			})
+		}
+		other := machines.Replace("machines/plain.yaml", "{code: Base.1.4.0.,", "{code: Base.1.5.0.,")
+		t.Run("a prefix the captures of the family differ in is judged with what each shows, and none proposed",
+			func(t *testing.T) {
+				dir := beside(t, probed(t, "plain"), other)
+				got := at(t, dir, "cap", "/defaults/errors/code")
+				if len(got) != 1 || got[0].yaml != "" || len(got[0].judgements) != 1 ||
+					!strings.Contains(got[0].judgements[0], "Base.1.4.0. in 2, Base.1.5.0. in 2") {
+					t.Errorf("proposals %+v, want the code judged, its prefixes counted", got)
+				}
+				if ids := at(t, dir, "cap", "/defaults/errors/messageId"); len(ids) != 1 ||
+					ids[0].yaml != "value: Base.1.4.\nfrom: capture\n" {
+					t.Errorf("proposals %+v, want the message id the captures agree on", ids)
+				}
+			})
+		t.Run("a provisional prefix every capture shows is proposed from the capture, the same whichever is named",
+			func(t *testing.T) {
+				dir := stating(t, beside(t, probed(t, "plain"), machines.Replace("machines/plain.yaml",
+					"/redfish/v1/Systems/1/LogServices, status: 500", "/redfish/v1/Systems/1/LogServices, status: 503")),
+					"  errors:\n    code: {value: Base.1.4.0., from: provisional}\n")
+				for _, name := range []string{"cap", "other"} {
+					got := at(t, dir, name, "/defaults/errors/code")
+					if len(got) != 1 || got[0].at != "/defaults/errors/code/from" || got[0].yaml != "capture\n" {
+						t.Errorf("%s: proposals %+v, want the code's from replaced", name, got)
+					}
+				}
+			})
+		t.Run("a message of another registry than the code's is left out of the prefix, and counted", func(t *testing.T) {
+			dir := probed(t, "plain", machines.Replace("machines/plain.yaml",
+				"status: 500, form: error, error: {code: GeneralError, messageId: InternalError}}",
+				`status: 500, form: error, body: '{"error":{"code":"Base.1.4.0.GeneralError","message":"x",`+
+					`"@Message.ExtendedInfo":[{"MessageId":"Lead.1.0.Note"},{"MessageId":"Base.1.4.InternalError"}]}}'}`))
+			ids := at(t, dir, "cap", "/defaults/errors/messageId")
+			if len(ids) != 1 || ids[0].yaml != "value: Base.1.4.\nfrom: capture\n" || len(ids[0].judgements) != 1 ||
+				!strings.HasPrefix(ids[0].judgements[0], "1 message ids of another registry") {
+				t.Errorf("proposals %+v, want the code's registry's prefix, the other id counted", ids)
+			}
+			env := at(t, dir, "cap", "/defaults/errors/envelope")
+			if len(env) != 1 || env[0].yaml != "" || !slices.Equal(env[0].needs, []string{"error-envelope"}) ||
+				len(env[0].judgements) != 1 || !strings.HasPrefix(env[0].judgements[0], "1 of 2 error bodies carry more") {
+				t.Errorf("proposals %+v, want the envelope judged, the bodies of several messages counted", env)
+			}
+		})
+	})
+}
+
+// The heads of the levels machine's empty error form that its unauthorised answer takes: its own, one that sends a
+// header twice, and one in another order.
+const (
+	ownHead   = ""
+	twiceHead = `[Content-Length, "${length}"], [OData-Version, "4.0"], [OData-Version, "4.0"], [Date, "${date}"]`
+	otherHead = `[Date, "${date}"], [Content-Length, "${length}"]`
+)
+
+// answering adds to the roost at dir the capture name of the levels machine answering a request with no credentials in
+// its empty error form with the head given, running the image of the version given.
+func answering(t *testing.T, dir, name, version, head string) {
+	answeringWith(t, dir, name, version, head, "")
+}
+
+// answeringWith is answering with the body given, none where it is empty.
+func answeringWith(t *testing.T, dir, name, version, head, body string) {
+	t.Helper()
+	answer := "{status: 401, form: empty}"
+	if body != "" {
+		answer = "{status: 401, form: empty, body: '" + body + "'}"
+	}
+	changes := []machines.Change{machines.Replace("machines/levels.yaml", "answers:\n",
+		"answers:\n  unauthorized: "+answer+"\n")}
+	if version != "L1" {
+		changes = append(changes, machines.Replace("machines/levels.yaml", "Version: IMG-ALPHA-STD-L1.bin",
+			"Version: IMG-ALPHA-STD-"+version+".bin"))
+	}
+	if head != ownHead {
+		changes = append(changes, machines.Replace("machines/levels.yaml",
+			`empty: {headers: [[Content-Length, "${length}"], [Date, "${date}"]]}`, `empty: {headers: [`+head+`]}`))
+	}
+	authortest.Probed(t, dir, machines.Crafted(t, changes...), "levels", name)
+}
+
+// answeringAll is a new roost holding a capture answering for each of the names, each "name version head".
+func answeringAll(t *testing.T, captures ...[3]string) string {
+	t.Helper()
+	dir := authortest.Empty(t)
+	for _, c := range captures {
+		answering(t, dir, c[0], c[1], c[2])
+	}
+	return dir
+}
+
+// named is what Propose prints of the class for the capture name of the roost at dir.
+func named(t *testing.T, dir, name, class string) []fragment {
+	t.Helper()
+	all, err := author.Propose(author.Request{Roost: dir, Capture: name})
+	if err != nil {
+		t.Fatalf("Propose = %v", err)
+	}
+	return of(fragments(t, all[0].Text()), class)
+}
+
+// The unauthorised answer is proposed over every capture of the family: the form most images show is the default, and
+// each image that shows another is stated apart, whole.
+func TestFamilyAnswer(t *testing.T) {
+	t.Run("T-ROOST-127", func(t *testing.T) {
+		const at = "/defaults/sessions/unauthorized"
+		t.Run("the default is the form most images show, not most captures, and the other image is stated apart",
+			func(t *testing.T) {
+				dir := answeringAll(t, [3]string{"cap", "L1", ownHead}, [3]string{"l2", "L2", ownHead},
+					[3]string{"t1", "L3", twiceHead}, [3]string{"t2", "L3", twiceHead}, [3]string{"t3", "L3", twiceHead})
+				fs := named(t, dir, "cap", author.AnswerForm)
+				if got := yamlOf(fs, author.AnswerForm, at); got != "value:\n  status: 401\n  headers:\n"+
+					"    - [Content-Length, \"0\"]\n    - [Date, \"\"]\nfrom: capture\n" {
+					t.Errorf("default proposed %q, want the form two images show", got)
+				}
+				image := yamlOf(fs, author.AnswerForm, "/images")
+				if !strings.Contains(image, "version: L3\n") || strings.Count(image, "[OData-Version, \"4.0\"]") != 2 ||
+					!strings.Contains(image, "from: capture\n") || strings.Contains(image, "version: L2") {
+					t.Errorf("image entry proposed %q, want the third image's answer whole, alone", image)
+				}
+				for _, name := range []string{"t2", "l2"} {
+					other := named(t, dir, name, author.AnswerForm)
+					if yamlOf(other, author.AnswerForm, at) != yamlOf(fs, author.AnswerForm, at) ||
+						yamlOf(other, author.AnswerForm, "/images") != image {
+						t.Errorf("proposed for %s %+v, want what is proposed for cap", name, other)
+					}
+				}
+				all, err := author.Propose(author.Request{Roost: dir})
+				if err != nil || len(all) != 5 || all[0].Text() != proposals(t, dir) {
+					t.Fatalf("Propose over every capture = %v, want cap's proposals first, as named alone", err)
+				}
+				for _, p := range all[1:] {
+					if got := of(fragments(t, p.Text()), author.AnswerForm); slices.ContainsFunc(got,
+						func(f fragment) bool { return f.yaml != "" }) {
+						t.Errorf("%s proposed %+v again in the run", p.Capture, got)
+					}
+				}
+				applied(t, dir, proposals(t, dir))
+				if code, said := check(t, dir); code != 0 {
+					t.Fatalf("roost check exited %d with the proposals in: %s", code, said)
+				}
+				left, err := author.Find(author.Request{Roost: dir})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, g := range left {
+					if slices.ContainsFunc(g.Gaps, func(x author.Gap) bool {
+						return x.Class == author.AnswerForm || x.Class == author.HeaderOrder
+					}) {
+						t.Errorf("%s: gaps %+v left with the proposals in", g.Capture, g.Gaps)
+					}
+				}
+			})
+		t.Run("of two images tied, the form that sends no header twice is the default", func(t *testing.T) {
+			dir := answeringAll(t, [3]string{"cap", "L1", ownHead}, [3]string{"t", "L3", twiceHead})
+			fs := named(t, dir, "t", author.AnswerForm)
+			if got := yamlOf(fs, author.AnswerForm, at); strings.Contains(got, "OData-Version") || got == "" {
+				t.Errorf("default proposed %q, want the form that repeats no header", got)
+			}
+			if image := yamlOf(fs, author.AnswerForm, "/images"); !strings.Contains(image, "version: L3\n") {
+				t.Errorf("image entry proposed %q, want the image that repeats one", image)
+			}
+		})
+		t.Run("of two images tied otherwise, the default is judged and nothing proposed", func(t *testing.T) {
+			dir := answeringAll(t, [3]string{"cap", "L1", ownHead}, [3]string{"o", "L3", otherHead})
+			fs := named(t, dir, "cap", author.AnswerForm)
+			i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == at })
+			if i < 0 || fs[i].yaml != "" || len(fs[i].judgements) != 1 ||
+				!strings.HasPrefix(fs[i].judgements[0], "2 forms of the answer are each shown by 1 images") ||
+				yamlOf(fs, author.AnswerForm, "/images") != "" {
+				t.Errorf("proposals %+v, want the default judged and no image proposed", fs)
+			}
+		})
+		t.Run("captures of one image that differ are judged, and that image is left to the default", func(t *testing.T) {
+			dir := answeringAll(t, [3]string{"cap", "L1", ownHead}, [3]string{"x", "L1", twiceHead},
+				[3]string{"l2", "L2", ownHead})
+			fs := named(t, dir, "cap", author.AnswerForm)
+			i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == at })
+			if i < 0 || fs[i].yaml == "" || !slices.ContainsFunc(fs[i].judgements, func(j string) bool {
+				return strings.HasPrefix(j, "the captures of 1 images show more than one form each")
+			}) || yamlOf(fs, author.AnswerForm, "/images") != "" {
+				t.Errorf("proposals %+v, want the default of the other image, the image that differs judged", fs)
+			}
+		})
+		t.Run("captures that differ under a family whose key reads no image are judged: the key comes first",
+			func(t *testing.T) {
+				dir := probed(t, "plain")
+				authortest.Probed(t, dir, machines.Crafted(t, machines.Replace("machines/plain.yaml",
+					`[Content-Length, "${length}"], [OData-Version, "4.0"], [Date, "${date}"]]`+"\n  empty:",
+					`[Content-Length, "${length}"], [Date, "${date}"]]`+"\n  empty:")), "plain", "o")
+				fs := of(fragments(t, proposals(t, dir)), author.AnswerForm)
+				i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == at })
+				if i < 0 || fs[i].yaml != "" || len(fs[i].judgements) != 1 ||
+					!strings.HasSuffix(fs[i].judgements[0], "propose the image key first") {
+					t.Errorf("proposals %+v, want the answer judged until the key reads the image", fs)
+				}
+			})
+		t.Run("headers stated in another order are proposed in the order most images show, the other image apart",
+			func(t *testing.T) {
+				dir := answeringAll(t, [3]string{"cap", "L1", ownHead}, [3]string{"l2", "L2", ownHead},
+					[3]string{"t", "L3", twiceHead})
+				restatedIn(t, dir, "families/levels.yaml", "defaults:\n", "defaults:\n  sessions:\n    unauthorized: "+
+					"{value: {status: 401, headers: [[Date, lab], [Content-Length, \"0\"]]}, from: manual}\n")
+				for _, name := range []string{"cap", "t"} {
+					fs := named(t, dir, name, author.HeaderOrder)
+					if got := yamlOf(fs, author.HeaderOrder, at+"/value/headers"); got !=
+						"- [Content-Length, \"0\"]\n- [Date, lab]\n" {
+						t.Errorf("%s: default headers proposed %q, want the order two images show, as stated", name, got)
+					}
+					image := yamlOf(fs, author.HeaderOrder, "/images")
+					if !strings.Contains(image, "version: L3\n") || !strings.Contains(image, "- [Content-Length, \"0\"]\n"+
+						"            - [OData-Version, \"4.0\"]\n            - [OData-Version, \"4.0\"]\n"+
+						"            - [Date, lab]\n") || !strings.HasSuffix(image, "from: manual\n") {
+						t.Errorf("%s: image entry proposed %q, want the stated answer in the third image's order", name, image)
+					}
+				}
+			})
+		t.Run("captures of one order that differ in a header the family does not state leave it blank, whichever is named",
+			func(t *testing.T) {
+				dir := answeringAll(t,
+					[3]string{"cap", "L1", `[Content-Length, "${length}"], [Cache-Control, no-cache], [Date, "${date}"]`},
+					[3]string{"c2", "L2", `[Content-Length, "${length}"], [Cache-Control, no-store], [Date, "${date}"]`})
+				restatedIn(t, dir, "families/levels.yaml", "defaults:\n", "defaults:\n  sessions:\n    unauthorized: "+
+					"{value: {status: 401, headers: [[Date, lab], [Content-Length, \"0\"]]}, from: manual}\n")
+				for _, name := range []string{"cap", "c2"} {
+					fs := named(t, dir, name, author.HeaderOrder)
+					i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == at+"/value/headers" })
+					if i < 0 || fs[i].yaml != "- [Content-Length, \"0\"]\n- [Cache-Control, \"\"]\n- [Date, lab]\n" ||
+						!slices.Contains(fs[i].judgements, "Cache-Control differs over the 2 captures that show the form, "+
+							"in 2 values, so none of them is proposed") {
+						t.Errorf("%s: proposals %+v, want the header they differ in blank, and judged", name, fs)
+					}
+				}
+			})
+		t.Run("a provisional answer is replaced by the form most images show, the other image apart, and closes every gap",
+			func(t *testing.T) {
+				dir := answeringAll(t, [3]string{"cap", "L1", ownHead}, [3]string{"l2", "L2", ownHead},
+					[3]string{"t", "L3", twiceHead})
+				restatedIn(t, dir, "families/levels.yaml", "defaults:\n", "defaults:\n  sessions:\n    unauthorized: "+
+					"{value: {status: 401, headers: [[Content-Length, \"0\"], [Date, lab]]}, from: provisional}\n")
+				fs := named(t, dir, "cap", author.AnswerForm)
+				i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == at })
+				if i < 0 || fs[i].mode != "replaces" || fs[i].yaml != "value:\n  status: 401\n  headers:\n"+
+					"    - [Content-Length, \"0\"]\n    - [Date, lab]\nfrom: capture\n" ||
+					!strings.Contains(yamlOf(fs, author.AnswerForm, "/images"), "version: L3\n") {
+					t.Fatalf("proposals %+v, want the default replaced, its date kept, and the third image apart", fs)
+				}
+				for _, name := range []string{"l2", "t"} {
+					if got := named(t, dir, name, author.AnswerForm); yamlOf(got, author.AnswerForm, at) != fs[i].yaml ||
+						yamlOf(got, author.AnswerForm, "/images") != yamlOf(fs, author.AnswerForm, "/images") {
+						t.Errorf("proposed for %s %+v, want what is proposed for cap", name, got)
+					}
+				}
+				applied(t, dir, proposals(t, dir))
+				if code, said := check(t, dir); code != 0 {
+					t.Fatalf("roost check exited %d with the proposals in: %s", code, said)
+				}
+				left, err := author.Find(author.Request{Roost: dir})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, g := range left {
+					if slices.ContainsFunc(g.Gaps, func(x author.Gap) bool {
+						return x.Class == author.AnswerForm || x.Class == author.HeaderOrder
+					}) {
+						t.Errorf("%s: gaps %+v left with the proposals in", g.Capture, g.Gaps)
+					}
+				}
+			})
+	})
+}
+
+// What is read over the family is read the same whichever capture is named: an answer with a broken body or none to form,
+// and a capture with no image, are judged, never taken for another.
+func TestFamilyReads(t *testing.T) {
+	t.Run("T-ROOST-131", func(t *testing.T) {
+		const at = "/defaults/sessions/unauthorized"
+		t.Run("a broken answer of one capture is judged by count, and the others proposed the same whichever is named",
+			func(t *testing.T) {
+				dir := answeringAll(t, [3]string{"cap", "L1", ownHead}, [3]string{"l2", "L2", ownHead})
+				answeringWith(t, dir, "b", "L3", ownHead, `{"a":1,"a":1}`)
+				want := ""
+				for _, name := range []string{"cap", "b"} {
+					fs := named(t, dir, name, author.AnswerForm)
+					i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == at })
+					if i < 0 || fs[i].yaml == "" || !slices.ContainsFunc(fs[i].judgements, func(j string) bool {
+						return strings.HasPrefix(j, "1 captures of the family answer with a broken body (duplicate-name)")
+					}) || yamlOf(fs, author.AnswerForm, "/images") != "" || want != "" && fs[i].yaml != want {
+						t.Errorf("%s: proposals %+v, want the form the others show, the broken one counted", name, fs)
+					}
+					want = fs[i].yaml
+				}
+			})
+		t.Run("captures that differ, one of them of no image the key reads, are judged: the key comes first",
+			func(t *testing.T) {
+				dir := answeringAll(t, [3]string{"cap", "L1", ownHead}, [3]string{"x", "X1", twiceHead})
+				fs := named(t, dir, "cap", author.AnswerForm)
+				i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == at })
+				if i < 0 || fs[i].yaml != "" || len(fs[i].judgements) != 1 ||
+					!strings.HasSuffix(fs[i].judgements[0], "propose the image key first") {
+					t.Errorf("proposals %+v, want the answer judged until the key reads every image", fs)
+				}
+			})
+		t.Run("a body with no form is a form apart from an empty one", func(t *testing.T) {
+			dir := answeringAll(t, [3]string{"cap", "L1", ownHead})
+			answeringWith(t, dir, "h", "L2", ownHead, "<html>no</html>")
+			fs := named(t, dir, "cap", author.AnswerForm)
+			i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == at })
+			if i < 0 || fs[i].yaml != "" || len(fs[i].judgements) != 1 ||
+				!strings.HasPrefix(fs[i].judgements[0], "2 forms of the answer are each shown by 1 images") {
+				t.Errorf("proposals %+v, want two forms, tied", fs)
+			}
+		})
+		t.Run("a header whose value is not read of the captures is not judged where they differ in it", func(t *testing.T) {
+			cached := func(v string) string {
+				return `[Content-Length, "${length}"], [Cache-Control, ` + v + `], [Date, "${date}"]`
+			}
+			dir := answeringAll(t, [3]string{"cap", "L1", cached("no-cache")})
+			answeringWith(t, dir, "j", "L2", cached("no-store"), `{"a":1}`)
+			restatedIn(t, dir, "families/levels.yaml", "defaults:\n", "defaults:\n  sessions:\n    unauthorized: "+
+				"{value: {status: 401, headers: [[Date, lab], [Cache-Control, private], [Content-Length, \"0\"]]}, "+
+				"from: manual}\n")
+			fs := named(t, dir, "cap", author.HeaderOrder)
+			i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == at+"/value/headers" })
+			if i < 0 || fs[i].yaml != "- [Content-Length, \"0\"]\n- [Cache-Control, private]\n- [Date, lab]\n" ||
+				slices.ContainsFunc(fs[i].judgements,
+					func(j string) bool { return strings.Contains(j, " differs over ") }) {
+				t.Errorf("proposals %+v, want the stated values in the captures' order, none judged as differing", fs)
+			}
+		})
+		t.Run("captures read as the baseline are each read alone", func(t *testing.T) {
+			dmtf := machines.Replace("machines/plain.yaml", "\nfamily: plain\n", "\nfamily: dmtf\n")
+			dir := probed(t, "plain", dmtf)
+			authortest.Probed(t, dir, machines.Crafted(t, dmtf, machines.Replace("machines/plain.yaml",
+				"{code: Base.1.4.0.,", "{code: Base.1.5.0.,")), "plain", "other")
+			if got := yamlOf(fragments(t, proposals(t, dir)), author.ErrorForm, "/defaults/errors/code"); got !=
+				"value: Base.1.4.0.\nfrom: capture\n" {
+				t.Errorf("code proposed %q, want the capture's own", got)
+			}
+		})
+	})
+}
+
+// A page size is read off the next links of every capture of the family, and is the captures' where one of them shows a
+// full page, else the characteriser's to own.
+func TestFamilyPages(t *testing.T) {
+	t.Run("T-ROOST-133", func(t *testing.T) {
+		const at = "/defaults/queries/perPage/ComputerSystemCollection"
+		// beside is the roost at dir with the capture other of the plain machine made with the changes.
+		beside := func(t *testing.T, dir string, changes ...machines.Change) string {
+			authortest.Probed(t, dir, machines.Crafted(t, changes...), "plain", "other")
+			return dir
+		}
+		stated := func(t *testing.T, dir, value string) string {
+			return stating(t, dir, "  queries:\n    perPage: {ComputerSystemCollection: "+value+"}\n")
+		}
+		// one is the page size proposed for the capture name, alone.
+		one := func(t *testing.T, dir, name string) fragment {
+			t.Helper()
+			fs := named(t, dir, name, author.PageSize)
+			if len(fs) != 1 {
+				t.Fatalf("%s: proposals %+v, want one page size", name, fs)
+			}
+			return fs[0]
+		}
+		t.Run("pages seen with no members are proposed the step of their links, as yours to own", func(t *testing.T) {
+			dir := scaffoldProbed(t, "plain", paged, unfilled, stepping("$skip=50"))
+			f := one(t, dir, "cap")
+			if f.at != at || f.yaml != "value: 50\nfrom: manual\n" || len(f.judgements) != 1 ||
+				!strings.Contains(f.judgements[0], "no page is seen full") {
+				t.Errorf("proposal %+v, want the links' step, from manual, judged", f)
+			}
+			closes(t, dir, author.PageSize)
+		})
+		t.Run("a full page of any capture of the family makes the step the captures', whichever is named", func(t *testing.T) {
+			dir := beside(t, probed(t, "plain", paged, unfilled), paged)
+			for _, name := range []string{"cap", "other"} {
+				if f := one(t, dir, name); f.yaml != "value: 1\nfrom: capture\n" {
+					t.Errorf("%s: proposal %+v, want the size from the capture", name, f)
+				}
+			}
+		})
+		t.Run("a guess is proposed again by what shows it: a full page, or the step alone", func(t *testing.T) {
+			for _, c := range []struct {
+				name, value, mode, at, yaml string
+				changes                     []machines.Change
+			}{
+				{"shown by a full page", "{value: 1, from: provisional}", "replaces", at + "/from", "capture\n", nil},
+				{"shown by the step alone", "{value: 1, from: emulated}", "replaces", at + "/from", "manual\n",
+					[]machines.Change{unfilled}},
+				{"not shown", "{value: 2, from: provisional}", "replaces", at, "value: 1\nfrom: capture\n", nil},
+			} {
+				dir := stated(t, probed(t, "plain", append([]machines.Change{paged}, c.changes...)...), c.value)
+				if f := one(t, dir, "cap"); f.mode != c.mode || f.at != c.at || f.yaml != c.yaml {
+					t.Errorf("%s: proposal %+v, want %q at %s", c.name, f, c.yaml, c.at)
+				}
+			}
+		})
+		t.Run("a capture that cannot be read is left out, and counted", func(t *testing.T) {
+			dir := beside(t, probed(t, "plain", paged), paged, stepping("$skip=50"))
+			if err := os.Remove(filepath.Join(dir, "captures/sanitized/other.sanitize-report.json")); err != nil {
+				t.Fatal(err)
+			}
+			if f := one(t, dir, "cap"); f.yaml != "value: 1\nfrom: capture\n" || len(f.judgements) != 1 ||
+				!strings.HasPrefix(f.judgements[0], "1 captures of the roost do not verify alone") {
+				t.Errorf("proposal %+v, want the size of the capture that reads, the other counted", f)
+			}
+		})
+		t.Run("a capture whose image states a size of its own is not read for the default's", func(t *testing.T) {
+			pages := func(step, version string) []machines.Change {
+				return []machines.Change{machines.Replace("machines/levels.yaml",
+					"collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/Self]}",
+					`body: {"@odata.type": "#ComputerSystemCollection.ComputerSystemCollection", Name: Systems, `+
+						`Members: [{"@odata.id": /redfish/v1/Systems/Self}], `+
+						`"Members@odata.nextLink": "/redfish/v1/Systems?$skip=`+step+`"}`),
+					machines.Replace("machines/levels.yaml", "Version: IMG-ALPHA-STD-L1.bin", "Version: IMG-ALPHA-STD-"+
+						version+".bin")}
+			}
+			dir := probed(t, "levels", pages("1", "L3")...)
+			authortest.Probed(t, dir, machines.Crafted(t, pages("50", "L1")...), "levels", "own")
+			restatedIn(t, dir, "families/levels.yaml", "    profile:\n      errors:\n", "    profile:\n      queries:\n"+
+				"        perPage: {ComputerSystemCollection: {value: 50, from: manual}}\n      errors:\n")
+			if f := one(t, dir, "cap"); f.yaml != "value: 1\nfrom: capture\n" {
+				t.Errorf("proposal %+v, want the size the other image's captures show", f)
+			}
+		})
+		t.Run("captures whose links step differently are judged with each step, and proposed none", func(t *testing.T) {
+			dir := beside(t, probed(t, "plain", paged), paged, unfilled, stepping("$skip=50"))
+			for _, name := range []string{"cap", "other"} {
+				if f := one(t, dir, name); f.yaml != "" || len(f.judgements) != 1 ||
+					!strings.Contains(f.judgements[0], "by 1 in 1, 50 in 1") {
+					t.Errorf("%s: proposal %+v, want both steps judged", name, f)
+				}
+			}
+		})
+	})
+}
+
+// The image key is read off one member every capture of the family names its image by: an inventory member whose id and
+// text keep to a version, else the BMC's one manager. Each set is keyed by the version the rule cuts.
+func TestFamilyImageKey(t *testing.T) {
+	t.Run("T-ROOST-134", func(t *testing.T) {
+		const bios = "{Name: BIOS, Version: B2}"
+		firmware := func(version string) string { return "{Name: BMC Firmware, Version: " + version + ", " + related + "}" }
+		// beside scaffolds the capture two of the plain machine made with the changes into a tree of its own.
+		beside := func(t *testing.T, dir string, changes ...machines.Change) string {
+			authortest.Probed(t, dir, machines.Crafted(t, changes...), "plain", "two")
+			if _, err := author.Scaffold(t.Context(),
+				author.Request{Roost: dir, Capture: "two", Platform: "second"}); err != nil {
+				t.Fatalf("Scaffold = %v", err)
+			}
+			return dir
+		}
+		const set, second = "platforms/scaf/controllers/bmc/L1.yaml", "platforms/second/controllers/bmc/L1.yaml"
+		keyOf := func(fs []fragment, file string) string {
+			return yamlOf(slices.DeleteFunc(slices.Clone(fs), func(f fragment) bool { return f.file != file }),
+				author.ImageKey, "/key")
+		}
+		// allIn applies what is proposed over every capture, and holds that roost check takes the roost and no gap of the
+		// key is left.
+		allIn := func(t *testing.T, dir string) {
+			t.Helper()
+			all, err := author.Propose(author.Request{Roost: dir})
+			if err != nil {
+				t.Fatalf("Propose = %v", err)
+			}
+			for _, p := range all {
+				applied(t, dir, p.Text())
+			}
+			if code, said := check(t, dir); code != 0 {
+				t.Fatalf("roost check exited %d with the proposals in: %s", code, said)
+			}
+			left, err := author.Find(author.Request{Roost: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, g := range left {
+				if slices.ContainsFunc(g.Gaps, func(x author.Gap) bool {
+					return x.Class == author.ImageKey || x.Class == author.Unkeyed
+				}) {
+					t.Errorf("%s: gaps %+v left", g.Capture, g.Gaps)
+				}
+			}
+		}
+		t.Run("a member whose id holds its version leaves the key to the BMC's manager", func(t *testing.T) {
+			dir := scaffoldProbed(t, "plain", append(inventoriedAs("BMC-4.1.2", firmware("4.1.2"), bios), managed("4.1.2"))...)
+			fs := of(fragments(t, proposals(t, dir)), author.ImageKey)
+			i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == "/key/image" })
+			if i < 0 || !strings.HasPrefix(fs[i].yaml, "role: manager\npointer: \"/FirmwareVersion\"\npattern: ") ||
+				!slices.ContainsFunc(fs[i].judgements, func(j string) bool {
+					return strings.Contains(j, "1 hold its version in their id")
+				}) {
+				t.Errorf("proposals %+v, want the key on the manager's version, judged for why", fs)
+			}
+			if got := keyOf(fs, set); got != "image:\n  version: \"4.1.2\"\n" {
+				t.Errorf("set key %q, want the version cut from the manager's", got)
+			}
+			closes(t, dir, author.ImageKey, author.Unkeyed)
+		})
+		t.Run("a member nothing shows is the BMC's leaves the key to the manager, so two images of it stay two",
+			func(t *testing.T) {
+				imaged := func(version string) []machines.Change {
+					return append(inventoriedAs("BMC-"+version, "{Name: BMC Firmware, Version: "+version+", "+
+						`RelatedItem: [{"@odata.id": /redfish/v1/UpdateService/FirmwareInventory/BIOS}]}`,
+						"{Name: BIOS, Version: 2.0.1}"), managed(version))
+				}
+				dir := beside(t, scaffoldProbed(t, "plain", imaged("4.1.2")...), imaged("4.2.0")...)
+				allIn(t, dir)
+				for file, version := range map[string]string{set: "4.1.2", second: "4.2.0"} {
+					if got := string(readFile(t, dir, file)); !strings.Contains(got, "version: \""+version+"\"") &&
+						!strings.Contains(got, "version: "+version) {
+						t.Errorf("%s is not keyed by its BMC's version %s:\n%s", file, version, got)
+					}
+				}
+			})
+		t.Run("the proposals of one capture key every set that lists a capture of the family, and no other's",
+			func(t *testing.T) {
+				dir := beside(t, scaffoldProbed(t, "plain", inventoried(firmware("4.1.2"), bios)...),
+					inventoried(firmware("4.2.0"), bios)...)
+				authortest.Probed(t, dir, "", "levels", "other")
+				if _, err := author.Scaffold(t.Context(),
+					author.Request{Roost: dir, Capture: "other", Platform: "third"}); err != nil {
+					t.Fatalf("Scaffold = %v", err)
+				}
+				text := proposals(t, dir)
+				if strings.Contains(text, "platforms/third/") {
+					t.Errorf("a set of another family is proposed for:\n%s", text)
+				}
+				applied(t, dir, text)
+				if code, said := check(t, dir); code != 0 {
+					t.Fatalf("roost check exited %d with one capture's proposals in: %s", code, said)
+				}
+				fs := slices.Concat(named(t, dir, "two", author.ImageKey), named(t, dir, "two", author.Unkeyed))
+				if len(fs) != 0 {
+					t.Errorf("the other capture is left %+v", fs)
+				}
+			})
+		t.Run("a run over every capture keys each set once, and says once what is judged of it", func(t *testing.T) {
+			dir := beside(t, scaffoldProbed(t, "plain", inventoried(firmware("4.1.2"), bios)...),
+				inventoried(firmware("4.2.0"), bios)...)
+			all, err := author.Propose(author.Request{Roost: dir})
+			if err != nil {
+				t.Fatalf("Propose = %v", err)
+			}
+			seen := map[string]int{}
+			for _, p := range all {
+				for _, f := range of(fragments(t, p.Text()), author.ImageKey) {
+					seen[f.file+" "+strconv.FormatBool(f.yaml != "")]++
+				}
+			}
+			if seen[set+" true"] != 1 || seen[second+" true"] != 1 || seen[set+" false"] != 0 || seen[second+" false"] != 1 {
+				t.Errorf("fragments by file and whether they hold a value: %v, want each set keyed once, and the second "+
+					"capture told of its own alone", seen)
+			}
+		})
+		t.Run("a member that gives no dotted version leaves the key to the BMC's manager", func(t *testing.T) {
+			dir := probed(t, "plain", append(inventoried(firmware("IMG-L4"), bios), managed("4.1.2"))...)
+			fs := of(fragments(t, proposals(t, dir)), author.ImageKey)
+			if got := yamlOf(fs, author.ImageKey, "/key/image"); !strings.HasPrefix(got, "role: manager\n") {
+				t.Errorf("proposals %+v, want the key on the manager's version", fs)
+			}
+		})
+		t.Run("the pattern is fitted to the names every capture gives, and each set keyed by its own capture's",
+			func(t *testing.T) {
+				dir := beside(t, scaffoldProbed(t, "plain", inventoried(firmware("BMC v4.1.2 rel"), bios)...),
+					inventoried(firmware("BMC v4.2.0 rel"), bios)...)
+				want := yamlOf(named(t, dir, "cap", author.ImageKey), author.ImageKey, "/key/image")
+				if !strings.HasPrefix(want, "role: image\npointer: \"/Version\"\npattern: ") {
+					t.Fatalf("key proposed %q, want it on the inventory member", want)
+				}
+				for name, key := range map[string][2]string{"cap": {set, "4.1.2"}, "two": {second, "4.2.0"}} {
+					fs := named(t, dir, name, author.ImageKey)
+					if got := yamlOf(fs, author.ImageKey, "/key/image"); got != want {
+						t.Errorf("%s: key proposed %q, want %q as for cap", name, got, want)
+					}
+					if got := keyOf(fs, key[0]); got != "image:\n  version: \""+key[1]+"\"\n" {
+						t.Errorf("%s: set key %q, want version %s", name, got, key[1])
+					}
+				}
+				allIn(t, dir)
+			})
+		t.Run("no more of the image's name is printed than the version the rule cuts", func(t *testing.T) {
+			dir := scaffoldProbed(t, "plain", inventoried(firmware("\"4.1.2 "+markers[0]+"\""), bios)...)
+			held := false
+			if err := filepath.WalkDir(filepath.Join(dir, "captures/sanitized/cap"),
+				func(p string, d fs.DirEntry, err error) error {
+					if err != nil || d.IsDir() {
+						return err
+					}
+					data, err := os.ReadFile(p)
+					held = held || bytes.Contains(data, []byte("4.1.2 "+markers[0]))
+					return err
+				}); err != nil || !held {
+				t.Fatalf("the capture holds no marked name: %v, so the test shows nothing", err)
+			}
+			text := proposals(t, dir)
+			if got := keyOf(fragments(t, text), set); got != "image:\n  version: \"4.1.2\"\n" ||
+				strings.Contains(text, markers[0]) {
+				t.Errorf("set key %q, the marker printed %v; want the version alone", got, strings.Contains(text, markers[0]))
+			}
+		})
+		t.Run("a member one capture of the family lacks is passed over for one they all give", func(t *testing.T) {
+			dir := beside(t, scaffoldProbed(t, "plain", append(inventoriedAs("BMC", firmware("9.9.1"), bios),
+				managed("4.1.2"))...), append(inventoriedAs("Second", firmware("9.9.1"), bios), managed("4.2.0"))...)
+			for _, name := range []string{"cap", "two"} {
+				fs := named(t, dir, name, author.ImageKey)
+				if got := yamlOf(fs, author.ImageKey, "/key/image"); !strings.HasPrefix(got, "role: manager\n") {
+					t.Errorf("%s: proposals %+v, want the key on the manager's version", name, fs)
+				}
+			}
+			allIn(t, dir)
+		})
+		t.Run("a key's model and board are read only where every capture of the family gives them at one path",
+			func(t *testing.T) {
+				dir := scaffoldProbed(t, "plain", inventoried(firmware("4.1.2"), bios)...)
+				other := inventoried(firmware("4.2.0"), bios)
+				beside(t, dir, other[:len(other)-1]...)
+				for _, name := range []string{"cap", "two"} {
+					fs := named(t, dir, name, author.ImageKey)
+					if i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == "/key/image" }); i < 0 ||
+						fs[i].yaml != "" || len(fs[i].judgements) != 1 ||
+						!strings.Contains(fs[i].judgements[0], "no one system and chassis model") {
+						t.Errorf("%s: proposals %+v, want the key judged for the model one capture lacks", name, fs)
+					}
+				}
+			})
+		t.Run("an inventory member is read where it alone has the manager's version, else the manager", func(t *testing.T) {
+			for version, want := range map[string]string{"4.1.2 rel": "/FirmwareVersion", "B2": "/Version"} {
+				dir := probed(t, "plain", append(inventoried("{Name: BMC Firmware, Version: 4.1.2, "+
+					`RelatedItem: [{"@odata.id": /redfish/v1/UpdateService/FirmwareInventory/BIOS}]}`,
+					"{Name: BIOS, Version: "+version+"}"), managed("4.1.2"))...)
+				fs := of(fragments(t, proposals(t, dir)), author.ImageKey)
+				i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == "/key/image" })
+				if i < 0 || !strings.Contains(fs[i].yaml, `pointer: "`+want+`"`) {
+					t.Errorf("BIOS at %s: proposals %+v, want the key on %s", version, fs, want)
+				}
+			}
+		})
+		t.Run("a set whose captures run images of two versions is judged, and its key left to write", func(t *testing.T) {
+			dir := scaffoldProbed(t, "plain", inventoried(firmware("4.1.2"), bios)...)
+			authortest.Probed(t, dir, machines.Crafted(t, inventoried(firmware("4.2.0"), bios)...), "plain", "two")
+			restatedIn(t, dir, set, "captures:\n", "captures:\n  - sanitized: two\n")
+			for _, name := range []string{"cap", "two"} {
+				fs := named(t, dir, name, author.ImageKey)
+				i := slices.IndexFunc(fs, func(f fragment) bool { return f.file == set })
+				if i < 0 || fs[i].yaml != "" || len(fs[i].judgements) != 1 ||
+					!strings.Contains(fs[i].judgements[0], "2 versions") {
+					t.Errorf("%s: proposals %+v, want the set's key judged for its two images", name, fs)
+				}
+			}
+		})
+	})
+}
+
+// A reading the capture writes in exponent form is a signal at its plain decimal where serve writes that back as the
+// capture has it, else a signal fixed as the capture has it, by scaffold and proposal alike; any other is left to the
+// characteriser, each shape in its own words.
+func TestExponentReadings(t *testing.T) {
+	const at, id = "/redfish/v1/Chassis/1/Sensors/Inlet#/Reading", "chassis.chassis-1-sensors-inlet-reading"
+	const set, hardware = "platforms/scaf/controllers/bmc/L1.yaml", "platforms/scaf/hardware.yaml"
+	reading := func(lit string) machines.Change {
+		return machines.Replace("machines/relay.yaml", "Reading: 24.5, ReadingUnits", "Reading: "+lit+", ReadingUnits")
+	}
+	// captured scaffolds the relay machine whose inlet the capture holds as lit, byte for byte.
+	captured := func(t *testing.T, lit string) string {
+		t.Helper()
+		dir := scaffoldProbed(t, "relay", reading(lit))
+		held := false
+		files, err := filepath.Glob(filepath.Join(dir, "captures/sanitized/cap/bodies/*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			data, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held = held || regexp.MustCompile(`"Reading": ?`+regexp.QuoteMeta(lit)+`[,}]`).Match(data)
+		}
+		if !held {
+			t.Fatalf("the capture does not hold the reading as %s", lit)
+		}
+		return dir
+	}
+	// holds checks that the scaffold of the capture at lit holds it in a signal from from, and a proposal gives that signal.
+	holds := func(t *testing.T, lit, from string) {
+		t.Run("a scaffold holds the reading in a signal, and serve answers it as captured", func(t *testing.T) {
+			dir := captured(t, lit)
+			if hw := string(readFile(t, dir, hardware)); !strings.Contains(hw, "  "+id+":\n    from: \""+from+"\"\n") {
+				t.Fatalf("the scaffold holds no signal from %s:\n%s", from, hw)
+			}
+			addr, _ := serveAs(t, dir, "scaf")
+			client := &http.Client{Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} //nolint:gosec // a test node
+			defer client.CloseIdleConnections()
+			req, err := http.NewRequest(http.MethodGet, "https://"+addr+"/redfish/v1/Chassis/1/Sensors/Inlet", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.SetBasicAuth("admin", "admin-pw-1")
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil || !regexp.MustCompile(`"Reading": ?`+regexp.QuoteMeta(lit)+`[,}]`).Match(body) {
+				t.Errorf("GET of the inlet answered %d %s, %v; want the reading as captured", resp.StatusCode, body, err)
+			}
+			if code, said := check(t, dir); code != 0 {
+				t.Errorf("roost check exited %d: %s", code, said)
+			}
+			var stdout, stderr bytes.Buffer
+			if code := command.Main([]string{"roost", "compare", dir}, &stdout, &stderr); code != 0 ||
+				stdout.String() != "scaf/bmc/L1: same\n" {
+				t.Errorf("roost compare exited %d and printed %q, %q: want the set the same as its capture", code,
+					stdout.String(), stderr.String())
+			}
+		})
+		t.Run("a proposal gives the signal the scaffold does, and closes the gap", func(t *testing.T) {
+			dir := captured(t, lit)
+			for file, cut := range map[string]string{
+				set:      "  - at: \"" + at + "\"\n    source: \"q:" + id + "\"\n",
+				hardware: "  " + id + ":\n    from: \"" + from + "\"\n",
+			} {
+				was := string(readFile(t, dir, file))
+				if !strings.Contains(was, cut) {
+					t.Fatalf("%s does not hold %q", file, cut)
+				}
+				writeFile(t, dir, file, strings.Replace(was, cut, "", 1))
+			}
+			fs := of(fragments(t, proposals(t, dir)), author.Quantity)
+			if got := yamlOf(fs, author.Quantity, "/signals/"+id); got != "from: \""+from+"\"\n" {
+				t.Errorf("signal %q, want one from %s", got, from)
+			}
+			closes(t, dir, author.Quantity)
+		})
+	}
+	t.Run("T-ROOST-143", func(t *testing.T) {
+		holds(t, "1.50e-254", "1.50e-254")
+		t.Run("a check says why it refuses a definition, and does not quote it", func(t *testing.T) {
+			const plain = "a definition is not one the graph can evaluate"
+			const rule = "a number in exponent form is a whole definition"
+			for from, exponent := range map[string]bool{"sum(" + id + ", 1)": true, "sum(1,": false} {
+				dir := captured(t, "1.50e-254")
+				restatedIn(t, dir, hardware, "signals:\n", "signals:\n  chassis.read:\n    from: \""+from+"\"\n")
+				if code, said := check(t, dir); code == 0 || strings.Contains(said, "sum(") || !strings.Contains(said, plain) ||
+					strings.Contains(said, rule) != exponent {
+					t.Errorf("%s: roost check exited %d: %s; want what is wrong with it, unquoted", from, code, said)
+				}
+			}
+		})
+	})
+	t.Run("T-ROOST-137", func(t *testing.T) {
+		holds(t, "2.450e+01", "24.5")
+		t.Run("a reading no signal gives back is bound by neither, and judged by its shape", func(t *testing.T) {
+			said := map[string]string{}
+			for _, lit := range []string{"12.5e-09", "24.1234567"} {
+				dir := captured(t, lit)
+				if hw := string(readFile(t, dir, hardware)); strings.Contains(hw, id+":") {
+					t.Errorf("%s: the scaffold holds a signal for it:\n%s", lit, hw)
+				}
+				fs := of(fragments(t, proposals(t, dir)), author.Quantity)
+				i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == "/signals/"+id })
+				if i < 0 || fs[i].yaml != "" || len(fs[i].judgements) != 1 || strings.Contains(fs[i].judgements[0], lit) ||
+					said[fs[i].judgements[0]] != "" {
+					t.Errorf("%s: proposals %+v, want the signal judged in words of its own", lit, fs)
+					continue
+				}
+				said[fs[i].judgements[0]] = lit
+			}
+		})
+	})
+}
+
+// unstated is the levels family of the roost at dir with no default for its not-found answer and its tags.
+func unstated(t *testing.T, dir string) string {
+	t.Helper()
+	restatedIn(t, dir, "families/levels.yaml", "  bodies:\n    etag: {value: {digits: 16}, from: manual}\n", "")
+	restatedIn(t, dir, "families/levels.yaml", "    notFound: {value: page, from: manual}\n", "")
+	return dir
+}
+
+// levelled adds to the roost at dir the capture name of the levels machine made with the changes, at the version given.
+func levelled(t *testing.T, dir, name, version string, changes ...machines.Change) {
+	t.Helper()
+	if version != "L1" {
+		changes = append(changes, machines.Replace("machines/levels.yaml", "Version: IMG-ALPHA-STD-L1.bin",
+			"Version: IMG-ALPHA-STD-"+version+".bin"))
+	}
+	authortest.Probed(t, dir, machines.Crafted(t, changes...), "levels", name)
+}
+
+// missingPage makes the levels machine answer a path it lacks with a page, and tags12 tag its bodies with 12 digits.
+var (
+	missingPage = machines.Replace("machines/levels.yaml", "answers:\n  missing: [{under: \"\", form: empty}]\n",
+		"  page:\n    contentType: text/html\n    headers: [[Content-Type, \"${type}\"], [Content-Length, \"${length}\"], "+
+			"[Date, \"${date}\"]]\n    body: \"<html>none</html>\\n\"\nanswers:\n  missing: [{under: \"\", form: page}]\n")
+	tags12 = machines.Replace("machines/levels.yaml", "etag: {digits: 16, quoted: true}",
+		"etag: {digits: 12, upper: true, quoted: true}")
+)
+
+// closesIn applies what is proposed over every capture of the roost at dir, as often as it takes and no more than rounds,
+// each time to a roost that checks, until no gap of the classes is left.
+func closesIn(t *testing.T, dir string, rounds int, classes ...string) {
+	t.Helper()
+	for range rounds {
+		all, err := author.Propose(author.Request{Roost: dir})
+		if err != nil {
+			t.Fatalf("Propose = %v", err)
+		}
+		for _, p := range all {
+			applied(t, dir, p.Text())
+		}
+		if code, said := check(t, dir); code != 0 {
+			t.Fatalf("roost check exited %d with the proposals in: %s", code, said)
+		}
+	}
+	left, err := author.Find(author.Request{Roost: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range left {
+		if slices.ContainsFunc(g.Gaps, func(x author.Gap) bool { return slices.Contains(classes, x.Class) }) {
+			t.Errorf("%s: gaps %+v left after %d rounds of proposals", g.Capture, g.Gaps, rounds)
+		}
+	}
+}
+
+// The not-found answer is proposed over every capture of the family, as the unauthorised one is: the form and head most
+// images show at the default, and each image that shows another apart.
+func TestFamilyNotFound(t *testing.T) {
+	t.Run("T-ROOST-139", func(t *testing.T) {
+		const at, heads = "/defaults/errors/notFound", "/defaults/errors/heads/"
+		const emptyHead = "value:\n  - [Content-Length, \"0\"]\n  - [Date, \"\"]\nfrom: capture\n"
+		t.Run("the form most images show is the default, and the other image apart, with its head, whichever is named",
+			func(t *testing.T) {
+				dir := authortest.Empty(t)
+				levelled(t, dir, "cap", "L1")
+				levelled(t, dir, "l3", "L3")
+				for _, name := range []string{"p1", "p2", "p3"} {
+					levelled(t, dir, name, "L4", missingPage)
+				}
+				unstated(t, dir)
+				for _, name := range []string{"cap", "p1"} {
+					fs := named(t, dir, name, author.AnswerForm)
+					if got := yamlOf(fs, author.AnswerForm, at); got != "value: empty\nfrom: capture\n" {
+						t.Errorf("%s: default proposed %q, want the form two images show", name, got)
+					}
+					if got := yamlOf(fs, author.AnswerForm, heads+"empty"); got != emptyHead {
+						t.Errorf("%s: default head proposed %q, want %q", name, got, emptyHead)
+					}
+					if got := yamlOf(fs, author.AnswerForm, "/images"); got != "- line: ALPHA\n  channel: STD\n  version: L4\n"+
+						"  profile:\n    errors:\n      notFound:\n        value: page\n        from: capture\n      heads:\n"+
+						"        page:\n          value:\n            - [Content-Type, text/html]\n"+
+						"            - [Content-Length, \"0\"]\n            - [Date, \"\"]\n          from: capture\n" {
+						t.Errorf("%s: image entry proposed %q, want the fourth image's form and head", name, got)
+					}
+				}
+				all, err := author.Propose(author.Request{Roost: dir})
+				if err != nil {
+					t.Fatal(err)
+				}
+				entries := 0
+				for _, p := range all {
+					for _, f := range of(fragments(t, p.Text()), author.AnswerForm) {
+						if f.at == "/images" && f.yaml != "" {
+							entries++
+						}
+						if f.yaml == "" && (len(f.judgements) == 0 || !strings.HasPrefix(f.judgements[len(f.judgements)-1],
+							"another capture of the run proposes it") && f.at != "/defaults/sessions/unauthorized") {
+							t.Errorf("%s: proposal %+v, want it judged as another capture's", p.Capture, f)
+						}
+					}
+				}
+				if entries != 1 {
+					t.Errorf("a run over every capture proposes %d entries of the image, want 1", entries)
+				}
+				closesIn(t, dir, 1, author.AnswerForm)
+			})
+		t.Run("an image the family has an entry for is stated in it, place by place", func(t *testing.T) {
+			dir := authortest.Empty(t)
+			levelled(t, dir, "cap", "L1", missingPage)
+			levelled(t, dir, "l3", "L3")
+			levelled(t, dir, "l4", "L4")
+			fs := named(t, unstated(t, dir), "cap", author.AnswerForm)
+			for place, want := range map[string]string{at: "value: empty\n", heads + "empty": emptyHead,
+				"/images/0/profile/errors/notFound":   "value: page\n",
+				"/images/0/profile/errors/heads/page": "value:\n  - [Content-Type, text/html]\n", "/images": ""} {
+				if got := yamlOf(fs, author.AnswerForm, place); !strings.HasPrefix(got, want) || want == "" && got != "" {
+					t.Errorf("at %s proposed %q, want %q", place, got, want)
+				}
+			}
+			for _, f := range fs {
+				if strings.HasPrefix(f.at, "/images/") && (len(f.judgements) == 1) != strings.HasSuffix(f.at, "/heads/page") {
+					t.Errorf("proposal %+v, want the head's date judged with the head alone", f)
+				}
+			}
+			closesIn(t, dir, 1, author.AnswerForm)
+		})
+		t.Run("an image of the default's form whose head is its controller's own has that head stated over the default's",
+			func(t *testing.T) {
+				dir := authortest.Empty(t)
+				levelled(t, dir, "cap", "L3")
+				levelled(t, dir, "l4", "L4")
+				levelled(t, dir, "own", "L5", machines.Replace("machines/levels.yaml",
+					`empty: {headers: [[Content-Length, "${length}"], [Date, "${date}"]]}`,
+					`empty: {headers: [[Content-Length, "${length}"], [OData-Version, "4.0"], [Date, "${date}"]]}`))
+				fs := named(t, unstated(t, dir), "cap", author.AnswerForm)
+				if got := yamlOf(fs, author.AnswerForm, "/images"); !strings.Contains(got, "version: L5\n") ||
+					strings.Contains(got, "notFound") || !strings.Contains(got, "        empty:\n          value:\n"+
+					"            - [Content-Length, \"0\"]\n            - [OData-Version, \"4.0\"]\n") {
+					t.Errorf("image entry proposed %q, want the fifth image's head alone", got)
+				}
+			})
+		t.Run("a guess is proposed again as the captures show it", func(t *testing.T) {
+			for guess, want := range map[string][2]string{"empty": {at + "/from", "capture\n"},
+				"page": {at, "value: empty\nfrom: capture\n"}} {
+				dir := stating(t, probed(t, "plain"), "  errors:\n    notFound: {value: "+guess+", from: provisional}\n")
+				if got := yamlOf(fragments(t, proposals(t, dir)), author.AnswerForm, want[0]); got != want[1] {
+					t.Errorf("a guess of %s: proposed %q at %s, want %q", guess, got, want[0], want[1])
+				}
+			}
+		})
+		t.Run("captures that differ under a key that reads no image are judged", func(t *testing.T) {
+			dir := authortest.Empty(t)
+			levelled(t, dir, "cap", "L3")
+			levelled(t, dir, "x", "X1", missingPage)
+			fs := named(t, unstated(t, dir), "cap", author.AnswerForm)
+			i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == at })
+			if i < 0 || fs[i].yaml != "" || len(fs[i].judgements) != 1 ||
+				!strings.HasSuffix(fs[i].judgements[0], "propose the image key first") ||
+				yamlOf(fs, author.AnswerForm, heads+"empty") != "" {
+				t.Errorf("proposals %+v, want the answer judged, and no head", fs)
+			}
+		})
+	})
+}
+
+// The form of the tags is proposed over every capture of the family: the one most images show at the default, its
+// judgements counted over the captures that show it, and each image that shows another apart.
+func TestFamilyTags(t *testing.T) {
+	t.Run("T-ROOST-140", func(t *testing.T) {
+		const at = "/defaults/bodies/etag"
+		t.Run("the form most images show is the default, and the other image apart, whichever is named", func(t *testing.T) {
+			dir := authortest.Empty(t)
+			levelled(t, dir, "cap", "L1")
+			levelled(t, dir, "l3", "L3")
+			for _, name := range []string{"t1", "t2", "t3"} {
+				levelled(t, dir, name, "L4", tags12)
+			}
+			unstated(t, dir)
+			for _, name := range []string{"cap", "t1"} {
+				fs := named(t, dir, name, author.ETagForm)
+				if got := yamlOf(fs, author.ETagForm, at); got != "value:\n  digits: 16\nfrom: capture\n" {
+					t.Errorf("%s: default proposed %q, want the form two images show", name, got)
+				}
+				if got := yamlOf(fs, author.ETagForm, "/images"); got != "- line: ALPHA\n  channel: STD\n  version: L4\n"+
+					"  profile:\n    bodies:\n      etag:\n        value:\n          digits: 12\n          upper: true\n"+
+					"        from: capture\n" {
+					t.Errorf("%s: image entry proposed %q, want the fourth image's form", name, got)
+				}
+			}
+			closesIn(t, dir, 1, author.ETagForm)
+		})
+		t.Run("the judgement counts the tags of every capture that shows the form", func(t *testing.T) {
+			seeded := machines.Replace("machines/levels.yaml", "etag: {digits: 16, quoted: true}",
+				"etag: {digits: 16, quoted: true, seeded: true}")
+			of := regexp.MustCompile(`^of ([0-9]+) tags of 16 digits, 0 are`)
+			tags := func(names ...string) int {
+				dir := authortest.Empty(t)
+				for _, name := range names {
+					levelled(t, dir, name, "L3", seeded)
+				}
+				fs := named(t, unstated(t, dir), names[0], author.ETagForm)
+				if len(fs) != 1 || len(fs[0].judgements) != 1 || of.FindStringSubmatch(fs[0].judgements[0]) == nil {
+					t.Fatalf("proposals %+v, want the drawn form, its tags counted", fs)
+				}
+				n, _ := strconv.Atoi(of.FindStringSubmatch(fs[0].judgements[0])[1])
+				return n
+			}
+			if one, two := tags("cap"), tags("cap", "two"); one == 0 || two != 2*one {
+				t.Errorf("%d tags counted of one capture, %d of two that answer alike; want twice as many", one, two)
+			}
+		})
+		t.Run("a capture whose tags are no hex is left out, and counted", func(t *testing.T) {
+			dir := authortest.Empty(t)
+			levelled(t, dir, "cap", "L3")
+			levelled(t, dir, "odd", "L4", machines.Replace("machines/levels.yaml", `[ETag, "${etag}"]`,
+				`[ETag, "\"v-1\""]`))
+			fs := named(t, unstated(t, dir), "cap", author.ETagForm)
+			if len(fs) != 1 || fs[0].yaml != "value:\n  digits: 16\nfrom: capture\n" || len(fs[0].judgements) != 1 ||
+				!strings.HasPrefix(fs[0].judgements[0], "1 captures of the family show no tag of hex digits") {
+				t.Errorf("proposals %+v, want the form of the other, the capture counted", fs)
+			}
+		})
+		t.Run("a guess is proposed again as the captures show it", func(t *testing.T) {
+			for guess, want := range map[string][2]string{"16": {at + "/from", "capture\n"},
+				"12": {at, "value:\n  digits: 16\nfrom: capture\n"}} {
+				dir := stating(t, probed(t, "plain"), "  bodies:\n    etag: {value: {digits: "+guess+"}, from: emulated}\n")
+				if got := yamlOf(fragments(t, proposals(t, dir)), author.ETagForm, want[0]); got != want[1] {
+					t.Errorf("a guess of %s digits: proposed %q at %s, want %q", guess, got, want[0], want[1])
+				}
+			}
+		})
+		t.Run("an image with no entry that shows another form of two answers is given one entry at a time",
+			func(t *testing.T) {
+				dir := authortest.Empty(t)
+				levelled(t, dir, "cap", "L1")
+				levelled(t, dir, "l3", "L3")
+				levelled(t, dir, "both", "L4", missingPage, tags12)
+				unstated(t, dir)
+				all := fragments(t, proposals(t, dir))
+				fs := of(all, author.ETagForm)
+				i := slices.IndexFunc(fs, func(f fragment) bool { return f.at == at })
+				if yamlOf(all, author.AnswerForm, "/images") == "" || i < 0 || slices.ContainsFunc(fs, func(f fragment) bool {
+					return f.yaml != ""
+				}) || !slices.ContainsFunc(fs, func(f fragment) bool {
+					return slices.ContainsFunc(f.judgements, func(j string) bool {
+						return strings.HasPrefix(j, "the run proposes another entry of the image")
+					})
+				}) {
+					t.Errorf("proposals %+v, want the tags judged until the image's entry is in", all)
+				}
+				closesIn(t, dir, 2, author.AnswerForm, author.ETagForm)
+			})
 	})
 }

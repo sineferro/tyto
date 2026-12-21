@@ -196,6 +196,29 @@ func TestRenderEntryForms(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a signal fixed in exponent form is written as it is where the entry shows no decimals", func(t *testing.T) {
+		values := maps.Clone(entryValues)
+		values["e0"] = valid("1.50e-254")
+		for _, c := range []struct {
+			captured string
+			number   profile.Number
+			want     string
+		}{
+			{`""`, profile.AsCaptured, `"1.50e-254"`},
+			{`"N/A"`, profile.AsCaptured, `"1.50e-254"`},
+			{`null`, profile.AsCaptured, `"1.50e-254"`},
+			{`"44.500000"`, profile.Shortest, `"1.50e-254"`},
+			{`"44.500000"`, profile.AsCaptured, `"0.000000"`},
+			{`"N/A"`, profile.IntString, `"0"`},
+		} {
+			body := strings.Replace(entryKinds(), `"44.500000"`, c.captured, 1)
+			b := profile.Bodies{Numbers: map[profile.Surface]profile.Value[profile.Number]{profile.Report: {V: c.number}}}
+			got := string(get(entrySim(t, b, body, values, nil), report).Body)
+			if !strings.Contains(got, `"MetricId":"M0","MetricValue":`+c.want+`,`) {
+				t.Errorf("captured %s in form %v: %s, want the first entry %s", c.captured, c.number, got, c.want)
+			}
+		}
+	})
 	t.Run("an entry captured with no number in it takes its family's number form, shortest by default", func(t *testing.T) {
 		body := strings.Replace(entryKinds(), `"44.500000"`, `"nan"`, 1)
 		for _, c := range []struct {

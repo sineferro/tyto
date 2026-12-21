@@ -73,12 +73,35 @@ func (b *building) optionsOf() (*bootOptions, error) {
 type boot struct {
 	system, computer   string
 	override, ordered  bool
-	live               bool      // the capture shows boot options or an order
+	live               bool      // the capture shows an override, boot options or an order
 	captured           [2]string // the override's target and mode as captured
 	names              bool      // the capture names a next boot
 	noneAfterOnce      bool      // a spent override shows no target
 	opts               *bootOptions
 	modes, enablements []string
+}
+
+// BootStart is the boot request that the system of src shows armed, which computer's machine starts with; none where it
+// shows none.
+func BootStart(src controller.Recorded, system, computer string) map[machine.Key]string {
+	var sys systemBody
+	if !body(src, system, &sys) || sys.Boot.Target == "" {
+		return nil
+	}
+	enabled, err := controller.MachineWord(machine.Region(computer, machine.BootEnabled), sys.Boot.Enabled)
+	if err != nil || enabled == machine.Disabled {
+		return nil
+	}
+	out := map[machine.Key]string{machine.Region(computer, machine.BootEnabled): enabled,
+		machine.Region(computer, machine.BootTarget): sys.Boot.Target}
+	if sys.Boot.Mode != "" {
+		out[machine.Region(computer, machine.BootMode)] = sys.Boot.Mode
+	}
+	var next string
+	if json.Unmarshal(sys.Boot.BootNext, &next) == nil && next != "" {
+		out[machine.Region(computer, machine.BootNext)] = next
+	}
+	return out
 }
 
 func buildBoot(s *Set, b *building, caps platform.Capabilities) error {
@@ -93,7 +116,7 @@ func buildBoot(s *Set, b *building, caps platform.Capabilities) error {
 	bt := &boot{system: b.ctx.System, computer: b.ctx.Computer, override: caps.BootOverride != nil,
 		ordered: caps.BootOrder != nil && sys.Boot.BootOrder != nil, captured: [2]string{sys.Boot.Target, sys.Boot.Mode},
 		opts: opts, modes: defaultModes, enablements: defaultEnablements, noneAfterOnce: true}
-	bt.live = opts.refs != nil || bt.ordered
+	bt.live = sys.Boot.Enabled != "" || opts.refs != nil || bt.ordered
 	var next string
 	bt.names = json.Unmarshal(sys.Boot.BootNext, &next) == nil && next != ""
 	if o := caps.BootOverride; o != nil {
@@ -146,7 +169,10 @@ func (bt *boot) properties(out map[controller.Place]controller.WriteRule) {
 		}
 	}
 	if bt.override {
-		bound(enabledAt, targetAt, modeAt, nextAt)
+		bound(enabledAt, targetAt, modeAt)
+		if bt.opts.refs != nil || bt.ordered {
+			bound(nextAt)
+		}
 	}
 	if bt.ordered {
 		bound(orderAt)

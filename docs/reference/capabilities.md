@@ -79,8 +79,8 @@ them](roost.md#ipmi-1). A boot takes a `Once` override as it completes. `BootSou
 lists allowable targets and `None` is not one of them, the target stays the one the boot took, so that a client's write
 of what it reads is one the system lists; a write of `Once` alone then arms that target again. A factory default leaves
 the target of an override as such a boot does. A `Continuous` override stays as it is, and one that a client disabled
-keeps its target. The captured `BootNext` is null as soon as a client writes any of the override, unless that gives
-another.
+keeps its target. An override that the capture shows armed stands from the start, and the first boot takes it. The
+captured `BootNext` is null as soon as a client writes any of the override, unless that gives another.
 
 <!-- keys platform.BootOverride -->
 

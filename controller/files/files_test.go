@@ -16,29 +16,16 @@ func TestBase(t *testing.T) {
 		}
 	})
 	t.Run("a named message carries its text, resolution and severity", func(t *testing.T) {
-		m := Base("PropertyMissing")["PropertyMissing"]
+		m := Base()["PropertyMissing"]
 		if m.Text != "The property '%1' is a required property and must be included in the request." ||
 			m.Resolution == "" || m.Severity != "Warning" {
 			t.Fatalf("message %+v", m)
 		}
 	})
-	t.Run("only the named messages come back", func(t *testing.T) {
-		if got := Base("Success"); len(got) != 1 {
-			t.Fatalf("got %d messages, want 1", len(got))
-		}
-	})
-	t.Run("a message the registry lacks panics", func(t *testing.T) {
-		defer func() {
-			if recover() == nil {
-				t.Fatal("no panic")
-			}
-		}()
-		Base("NoSuchMessage")
-	})
 }
 
 func TestLookup(t *testing.T) {
-	if m, ok := Lookup("PropertyMissing"); !ok || m != Base("PropertyMissing")["PropertyMissing"] {
+	if m, ok := Lookup("PropertyMissing"); !ok || m != Base()["PropertyMissing"] {
 		t.Errorf("Lookup = %+v, %v; want the message Base gives", m, ok)
 	}
 	if m, ok := Lookup("NoSuchMessage"); ok || m != (Message{}) {
