@@ -33,6 +33,12 @@ jobs:
           echo "$QEMU_SHA256  $RUNNER_TEMP/qemu.tar.xz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/qemu"
           tar -xJf "$RUNNER_TEMP/qemu.tar.xz" -C "$RUNNER_TEMP/qemu" --strip-components=1
+          # The release links to the libraries of the system that built it, which the runner does not all have.
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends libglib2.0-0t64 libpixman-1-0 libslirp0 libseccomp2 \
+            libusbredirparser1t64
+          # A library still missing fails here, with the loader's own words, not as a guest that never started.
+          "$RUNNER_TEMP/qemu/bin/qemu-system-x86_64" -version
           echo "TYTO_TEST_QEMU=$RUNNER_TEMP/qemu/bin/qemu-system-x86_64" >> "$GITHUB_ENV"
       # Where the runner offers the host's virtualisation, the guest runs on it; without, it runs emulated.
       - name: allow KVM
