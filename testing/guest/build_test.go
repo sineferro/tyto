@@ -388,3 +388,35 @@ func TestProgramNamesNoCommit(t *testing.T) {
 		}
 	}
 }
+
+func TestProgramIsBuiltByTheModulesToolchain(t *testing.T) {
+	t.Run("the toolchain is the one the module names, whatever go is installed", func(t *testing.T) {
+		gomod, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := toolchainOf(gomod)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(t.TempDir(), "init")
+		if err := compile(&tools{ctx: t.Context(), log: t.Output()}, out); err != nil {
+			t.Fatal(err)
+		}
+		info, err := buildinfo.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.GoVersion != want {
+			t.Errorf("the guest's program is built by %s, want %s: another build of Go makes another guest", info.GoVersion, want)
+		}
+	})
+	t.Run("a module that names no toolchain is refused", func(t *testing.T) {
+		if got, err := toolchainOf([]byte("module m\n\ngo 1.27\n")); !errors.Is(err, ErrMissing) {
+			t.Errorf("toolchainOf: %q, %v", got, err)
+		}
+		if got, err := toolchainOf([]byte("module m\n\ngo 1.27\n\ntoolchain go1.27.4\n")); err != nil || got != "go1.27.4" {
+			t.Errorf("toolchainOf: %q, %v", got, err)
+		}
+	})
+}

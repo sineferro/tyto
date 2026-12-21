@@ -171,11 +171,21 @@ func compile(t *tools, out string) error {
 	if err != nil {
 		return fmt.Errorf("%w: go", ErrMissing)
 	}
+	gomod, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "go.mod"))
+	if err != nil {
+		return fmt.Errorf("%w: the module's go.mod", ErrMissing)
+	}
+	toolchain, err := toolchainOf(gomod)
+	if err != nil {
+		return err
+	}
 	// Not stamped with the commit, or every commit would make another guest and leave what was recorded of one stale.
 	cmd := exec.CommandContext(t.ctx, path, "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w -buildid=", "-o", out,
 		programPackage)
 	cmd.Dir = filepath.Dir(file)
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
+	// The module's own toolchain, fetched where the go installed is another, which may be the same release built otherwise:
+	// its program would differ in its bytes, and so make another guest than the recordings were made of.
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64", "GOTOOLCHAIN="+toolchain)
 	cmd.Stdout, cmd.Stderr = t.log, t.log
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%w: go build", ErrBuild)
@@ -382,4 +392,14 @@ func install(cache, digest string, produce func(out string) error) (string, erro
 		return "", err
 	}
 	return final, nil
+}
+
+// toolchainOf is the toolchain a go.mod names.
+func toolchainOf(gomod []byte) (string, error) {
+	for l := range strings.Lines(string(gomod)) {
+		if f := strings.Fields(l); len(f) == 2 && f[0] == "toolchain" {
+			return f[1], nil
+		}
+	}
+	return "", fmt.Errorf("%w: the module's toolchain", ErrMissing)
 }

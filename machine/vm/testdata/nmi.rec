@@ -1,4 +1,4 @@
-{"guest":"8fb3f468ba508d481e4f8a0941fe7d4a299af78c635f8f7da754643b1d89a910","qemu":"11.1.3"}
+{"guest":"fea495ea9ad4c35ffcc1bce56a08745b58f3e181304e3f232360aeb956df20b2","qemu":"11.1.3"}
 {"from":{"QMP":{"version":{"qemu":{"micro":3,"minor":1,"major":11},"package":""},"capabilities":["oob"]}}}
 {"to":{"execute":"qmp_capabilities"}}
 {"from":{"return":{}}}
@@ -10,7 +10,7 @@
 {"from":{"data":{"offset":0,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
 {"from":{"data":{"name":"nic0","path":"/machine/peripheral/nic0/virtio-backend"},"event":"NIC_RX_FILTER_CHANGED"}}
 {"from":{"data":{"name":"nic1","path":"/machine/peripheral/nic1/virtio-backend"},"event":"NIC_RX_FILTER_CHANGED"}}
-{"console":"@@guest ready 0927d4c1-f601-46db-8f3a-08d7784429f3\n"}
+{"console":"@@guest ready bcff5deb-bae2-4e5d-af21-20d1ae1a6832\n"}
 {"typed":"nmi\n"}
 {"console":"@@guest link eth0 down\n"}
 {"console":"@@guest link eth0 up\n"}

@@ -41,7 +41,10 @@ page explains what the pieces are.
   (`KERNELDIR`), runs the host tests of `node/e2e`, then `make scenarios HOST=vm`. The unit tests of the VM package replay
   recordings of what crossed the program's monitor and console, committed under its `testdata/`, so they run without QEMU.
   A journey compares its run with the committed recording of its name and fails if they differ; `TYTO_TEST_RECORD=<dir>`
-  writes the run's recordings there, to copy over the committed ones where the change is meant. The cases that run without
+  writes the run's recordings there, to copy over the committed ones where the change is meant. A recording names the
+  guest by a digest of its bytes, so the guest's program is built by the toolchain `go.mod` names, which Go fetches where
+  the one installed is another, or another build of the same release: a move of that toolchain makes the recordings
+  again. The cases that run without
   QEMU are in `testing/gates/host.txt`, judged with the other gates files; the cases only the journeys carry are in
   `testing/gates/host-vm.txt`, which `make journeys` judges. The `emulation` workflow runs the journeys on every push to
   `main` and every pull request, on a release of the project's QEMU build that it pins by URL and sha256.
