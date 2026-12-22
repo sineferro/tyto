@@ -41,6 +41,7 @@ var (
 	ErrSettings  = errors.New("emulated: the settings are unusable")
 	ErrForward   = errors.New("emulated: the emulator could not set up a forward")
 	ErrDefaults  = errors.New("emulated: the image's default boot environment cannot be read")
+	ErrVersion   = errors.New("emulated: a part's flash cannot be built to hold the version the machine has")
 )
 
 // Kind is what a word says.
@@ -54,6 +55,8 @@ const (
 	Unstarted                    // a start was not made: the boot environment could not be written
 	PowerOut                     // the firmware asserted its power line: the press has begun
 	PowerOutHeld                 // it still holds the line a hold limit after it began, with the controller's own clock
+	PowerRaised                  // it asserted a power line that is a level: the computer is to have power
+	PowerDropped                 // it released that line: the computer is to have none
 	ResetOut                     // it asserted its reset line
 	NMIOut                       // it asserted its NMI line
 	Unbuilt                      // the storage could not be built again from the image
@@ -79,6 +82,9 @@ type Config struct {
 	TraceI2C   bool               // has the emulator write its unanswered I2C starts to TraceFile; it must list the event
 	Forwards   []int              // further TCP services of the serving port, each forwarded from a socket; 443 not among them
 	Clock      clock.Clock
+	// Version is the version that a flash which holds a part's firmware is built to hold: the one active in that firmware
+	// of the part. It is asked only while such a flash is built.
+	Version func(component, firmware string) string
 	// Time is what the firmware's clock is to read now, and TimeSet is given a time the firmware set it to. Both are called
 	// from goroutines that Close waits for, and while a clock chip holds the emulator up, so neither waits on the monitor.
 	// With Time nil, or a recipe with no clock and no clock chip, the firmware is given no date.
@@ -142,6 +148,8 @@ type Controller struct {
 	over       *run   // the run that is to be started over
 	defaultsAt int64  // where the boot flash holds its boot loader's built-in variables, where the recipe names them
 	sum        string // the image's hash at Open, which a reset to factory builds from only if it is still
+
+	read map[int][sha256.Size]byte // the digest of each held flash, by its place in the storage, as last read; ReadHeld's
 
 	launched   uint64         // the starts the loop has taken, which number the runs; the loop's alone
 	wg         sync.WaitGroup // every goroutine but the teller
@@ -244,9 +252,14 @@ func (c *Controller) prepare() error {
 			return ErrSettings
 		}
 	}
-	if err := build(c.cfg.Directory, c.cfg.Image, c.cfg.Recipe); err != nil {
+	version := c.cfg.Version
+	if version == nil {
+		version = func(string, string) string { return "" }
+	}
+	if err := build(c.cfg.Directory, c.cfg.Image, c.cfg.Recipe, version); err != nil {
 		return err
 	}
+	c.noteHeld()
 	if c.sum, err = imageSum(c.cfg.Image); err != nil {
 		return err
 	}

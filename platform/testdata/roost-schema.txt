@@ -391,6 +391,7 @@ type platform.LadderStep
 type platform.Line
   active string
   delay platform.LineDelay omitempty
+  mode string omitempty
   name string omitempty
   pin string
 
@@ -521,14 +522,23 @@ type platform.RecipeEnv
   set platform.EnvSet
   size platform.Size
 
+type platform.RecipeHolds
+  component string
+  firmware string
+  format string
+
 type platform.RecipeI2C
   address int
   bus string
   chip string omitempty
   fru *uint8 omitempty
   kind string
+  mux *platform.RecipeMux omitempty
+  of string omitempty
   registers []platform.RecipeRegister omitempty
+  shunt int omitempty
   signal string omitempty
+  signals map[string]string omitempty
   size platform.Size omitempty
 
 type platform.RecipeImage
@@ -547,6 +557,10 @@ type platform.RecipeMachine
   memory platform.Size omitempty
   options map[string]platform.Value omitempty
   type string
+
+type platform.RecipeMux
+  address int
+  channel *int
 
 type platform.RecipePiece
   at platform.Size
@@ -573,6 +587,7 @@ type platform.RecipeSSIF
 
 type platform.RecipeStorage
   as string
+  holds *platform.RecipeHolds omitempty
   index *int omitempty
   pieces []platform.RecipePiece omitempty
   size platform.Size

@@ -219,8 +219,9 @@ func (m *M) On(t testing.TB, bundle string) []string {
 	return starts[i].On
 }
 
-// Starts are the starts the roost at dir, tyto's own test roost where dir is empty, declares, as a check of it reads them,
-// and the roost refused where it is. A roost is checked once for each content it has had.
+// Starts are the starts the roost at dir, tyto's own test roost where dir is empty, declares, as a check of it starts
+// them, the captures its sets list beside their primary last, and the roost refused where it is. A roost is checked once
+// for each content it has had.
 func Starts(dir string) ([]roost.Launch, error) {
 	if dir == "" {
 		var err error
@@ -249,7 +250,7 @@ func startsOf(dir string) ([]roost.Launch, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ch.Starts(), nil
+	return append(ch.Starts(), ch.Entries()...), nil
 }
 
 // PlatformAt is the platform tree the machine names, loaded at bundle.

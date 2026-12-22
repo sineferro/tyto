@@ -234,6 +234,21 @@ func (m *Core) Do(c Command) Result {
 	return r
 }
 
+// Takes says whether the machine would apply c now. It applies what is already due, and nothing of c.
+func (m *Core) Takes(c Command) bool {
+	var ok bool
+	c = owned(c)
+	m.submit(func() {
+		now := m.now()
+		m.drain(now)
+		if tx, _ := m.run(c, now); tx != nil {
+			ok = true
+			m.release(tx)
+		}
+	})
+	return ok
+}
+
 // A Hook runs beside the machine for one controller, on its writer: it is asked before the machine takes a command of
 // the controller's, told of every command and transition the machine took, and shown each step once readers see it. It
 // never calls the machine, and applies a command only through what Took gives it, finitely many: a cascade of landings

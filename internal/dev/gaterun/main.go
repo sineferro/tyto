@@ -32,7 +32,8 @@
 // password and roles), and roost, files laid over a copy of the roost, such as the emulation file of a platform. It runs
 // only on tyto's own test roost, whose copy is filtered as every test's is; any other is refused. The digest the JSON
 // count line reports is the roost's own; the text header adds " image sha256:HEX overlay DIGEST", the image's sha256 and
-// the content digest of the copy with the files over it. The scenarios of a machine's bundle share one booted node, one
+// the content digest of the copy with the files over it, which is refused
+// where a roost check refuses it. The scenarios of a machine's bundle share one booted node, one
 // at a time, on a real clock, each from the host's power as the node was made; an advance waits its whole length.
 //
 // With -timeout, a run, the guest's build with it, that lasts longer ends there, as a run that could not go on.

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -301,5 +302,87 @@ func TestEmulatedClockChip(t *testing.T) {
 		operated(t, e.n, "ac-restore", feedA)
 		e.run(t)
 		shows("after an AC loss", e.n.clk.Now().Add(by))
+	})
+}
+
+// pmbusRig is the counted machine with an emulation file for its BMC that puts a PMBus part of the card's on a multiplexer
+// of bus 1, a signal of the card's for each reading.
+func pmbusRig(t *testing.T) (*emuNode, i2c.Device) {
+	t.Helper()
+	signals := ""
+	for _, r := range []string{"vin", "vout", "iout", "pin", "temp"} {
+		signals += "  card1." + r + "0: {from: \"noise(12.0, 0.0)\"}\n"
+	}
+	p := vmtest.NewProgram(t)
+	img := filepath.Join(t.TempDir(), "image")
+	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
+	sum := sha256.Sum256(emutest.Image())
+	file := emutest.Recipe(hex.EncodeToString(sum[:])) + "    i2c:\n" +
+		"      - {bus: aspeed.i2c.bus.1, mux: {address: 0x70, channel: 0}, address: 0x22, kind: pmbus,\n" +
+		"         chip: mp5990, of: card1,\n" +
+		"         signals: {vin: card1.vin0, vout: card1.vout0, iout: card1.iout0, pin: card1.pin0, temp: card1.temp0}}\n"
+	cfg := levelRig(t, "counted",
+		machines.Replace("platforms/counted/hardware.yaml", "signals:\n", "signals:\n"+strings.Replace(signals,
+			"  card1.temp0: {from: \"noise(12.0, 0.0)\"}\n", "", 1)),
+		machines.Write(countedEmulation, file))
+	cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
+	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
+	e, _ := emuUp(t, cfg, p)
+	return e, e.n.bmc.(*emulatedBMC).c.Parts()[0]
+}
+
+// word reads a register of two bytes, and false where the part refused its address or the command.
+func word(d i2c.Device, cmd byte) (uint16, bool) {
+	ok := d.Start(false) && d.Write(cmd) && d.Start(true)
+	var v uint16
+	if ok {
+		v = uint16(d.Read())
+		v |= uint16(d.Read()) << 8
+	}
+	if s, stops := d.(interface{ Stop() }); stops {
+		s.Stop()
+	}
+	return v, ok
+}
+
+func TestEmulatedPowerParts(t *testing.T) {
+	t.Run("T-EMUC-121", func(t *testing.T) {
+		e, part := pmbusRig(t)
+		shows := func(what string, cmd byte, want uint16) {
+			t.Helper()
+			settles(t, what, func() bool { v, ok := word(part, cmd); return ok && v == want })
+		}
+		set := func(q, v string) {
+			e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.SetSignal{Quantity: q, Text: v}})
+		}
+		// 32 counts a volt, 16 an ampere, 1 a watt and a degree.
+		set("card1.vin0", "12.5")
+		set("card1.vout0", "11")
+		set("card1.iout0", "3")
+		set("card1.pin0", "37")
+		set("card1.temp0", "55")
+		for cmd, want := range map[byte]uint16{0x88: 400, 0x8b: 352, 0x8c: 48, 0x97: 37, 0x8d: 55} {
+			shows("the reading of "+strconv.Itoa(int(cmd)), cmd, want)
+		}
+		shows("a status with power on", 0x79, 0)
+		set("card1.temp0", "170")
+		settles(t, "a temperature past the default limits", func() bool { v, ok := word(part, 0x79); return ok && v == 4 })
+		hostOff(t, e)
+		settles(t, "OFF and POWER_GOOD# of a card with no power", func() bool {
+			v, ok := word(part, 0x79)
+			return ok && v&(1<<11|1<<6) == 1<<11|1<<6
+		})
+		if _, ok := word(part, 0x88); ok {
+			t.Error("a reading of a part with no power was answered")
+		}
+		e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Fault{Target: "card1", Name: machine.FaultAbsent}})
+		settles(t, "a part that refuses its address once its card is gone", func() bool { _, ok := word(part, 0x79); return !ok })
+		e.n.Machine().Do(machine.Command{From: byOperator(),
+			Act: machine.Fault{Target: "card1", Name: machine.FaultAbsent, Clear: true}})
+		settles(t, "the part back with its card", func() bool { _, ok := word(part, 0x79); return ok })
+		if powerOf(platform.RecipeI2C{Of: "card1"}, fakeView{machine.Faulted("card1", machine.FaultDark): {
+			Validity: machine.Valid}}).Present {
+			t.Error("the part of a dark card is there")
+		}
 	})
 }

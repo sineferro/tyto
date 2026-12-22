@@ -65,7 +65,8 @@ func (e *emulatedBMC) pressed(a machine.Act) {
 
 // line is the machine's part in an order the firmware gave on a line, from the BMC and on the machine as it is now: the act it
 // ordered, nil for none. A press of its power line acts at its start; where it started the computer, a hold of the line is no
-// forced off. The machine may refuse an order, and no order is given again. It requires opmu held.
+// forced off. The machine may refuse an order, and only that of a level line refused for a transition is given again. It
+// requires opmu held.
 func (e *emulatedBMC) line(w emulated.Word) machine.Act {
 	n := e.n
 	mo := n.modelNow()
@@ -77,7 +78,10 @@ func (e *emulatedBMC) line(w emulated.Word) machine.Act {
 	switch w.Kind {
 	case emulated.PowerOut:
 		e.started = power.Text == machine.PowerOff
-		a = machine.Power{Computer: mo.computer, Op: machine.Button}
+		a = e.powering(mo, power.Text, machine.Button)
+	case emulated.PowerRaised, emulated.PowerDropped:
+		e.level = w.Kind == emulated.PowerRaised
+		return e.follow(mo, power.Text)
 	case emulated.PowerOutHeld:
 		if !e.started && (power.Text == machine.PowerOn || power.Text == machine.PoweringOn) {
 			a = machine.Power{Computer: mo.computer, Op: machine.ButtonHold}
@@ -88,7 +92,68 @@ func (e *emulatedBMC) line(w emulated.Word) machine.Act {
 		a = machine.Power{Computer: mo.computer, Op: machine.NMI}
 	}
 	if a != nil {
-		mo.m.Do(machine.Command{From: machine.Source{Kind: machine.Controller, ID: string(answerer.BMC)}, Act: a})
+		mo.m.Do(byBMC(a))
 	}
 	return a
+}
+
+func byBMC(a machine.Act) machine.Command {
+	return machine.Command{From: machine.Source{Kind: machine.Controller, ID: string(answerer.BMC)}, Act: a}
+}
+
+// follow orders what the level of the firmware's power line says of the computer, whose power is power, and returns the act.
+// Where the computer is in a transition the machine takes nothing, and the order is owed until it takes one of the line as it
+// stands then. It requires opmu held.
+func (e *emulatedBMC) follow(mo *model, power string) machine.Act {
+	var a machine.Act = machine.Power{Computer: mo.computer, Op: machine.Off}
+	if e.level {
+		a = e.powering(mo, power, machine.On)
+	}
+	e.owed.Store(true) // before the order, so that the feed that sees the transition's end sees it owed
+	if r := mo.m.Do(byBMC(a)); r.Constraint != machine.InTransition {
+		e.owed.Store(false)
+	}
+	return a
+}
+
+// settle gives an owed order of the level line again, which the machine takes once its transition has ended.
+func (e *emulatedBMC) settle() {
+	if !e.owed.Load() {
+		return
+	}
+	e.n.opmu.Lock()
+	defer e.n.opmu.Unlock()
+	mo := e.n.modelNow()
+	if !e.owed.Load() || mo == nil {
+		return
+	}
+	power, _ := mo.m.View().Value(machine.Region(mo.computer, machine.PowerRegion))
+	e.follow(mo, power.Text)
+}
+
+// powering is the order op that powers the computer on. Where it finds the computer off and the machine would take it, what
+// the computer's flashes hold is told first, so that the POST that follows sees it.
+func (e *emulatedBMC) powering(mo *model, power string, op machine.PowerOp) machine.Act {
+	a := machine.Power{Computer: mo.computer, Op: op}
+	if power == machine.PowerOff && mo.m.Takes(byBMC(a)) {
+		e.takeImages(mo)
+	}
+	return a
+}
+
+// takeImages tells the machine what the flashes that hold the firmware of parts of the computer hold, as the computer takes
+// its images at its power on. A flash that cannot be read changes nothing. It requires opmu held.
+func (e *emulatedBMC) takeImages(mo *model) {
+	for _, h := range e.c.ReadHeld(func(part string) bool { return mo.m.PartOf(mo.computer, part) }) {
+		if h.Err != nil {
+			if !e.unread {
+				e.unread = true
+				e.n.log("a flash that holds a part's firmware could not be read at the host's power on: " +
+					"the machine keeps what it had")
+			}
+			continue
+		}
+		mo.m.Do(byBMC(machine.Found{Component: h.Component, Firmware: h.Firmware, Version: h.Version, Valid: h.Valid,
+			Rewritten: h.Rewritten}))
+	}
 }

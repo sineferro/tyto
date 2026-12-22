@@ -545,6 +545,20 @@ func TestEmulate(t *testing.T) {
 			noCopy(t, tmp)
 		})
 	}
+	t.Run("a machine over the roost that no set names is refused as a roost check refuses it", func(t *testing.T) {
+		tmp := t.TempDir()
+		t.Setenv("TMPDIR", tmp)
+		loose, err := os.ReadFile(filepath.Join(testRoost, "machines", "host-on.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		args, _, _, _ := emulatedArgs(t, settings, map[string]string{"machines/loose.yaml": string(loose)})
+		code, out, errs := gaterun(t, append(args, "-roost", testRoost, "connection-faults")...)
+		if code != 2 || out != "" || !strings.Contains(errs, "machines/loose.yaml "+roost.ErrUnreferenced.Error()) {
+			t.Errorf("exit %d with output %q and %q", code, out, errs)
+		}
+		noCopy(t, tmp)
+	})
 	t.Run("a directory of settings with no settings.yaml is refused", func(t *testing.T) {
 		args, _, _, setup := emulatedArgs(t, settings, nil)
 		if err := os.Remove(filepath.Join(setup, "settings.yaml")); err != nil {
@@ -645,6 +659,44 @@ func TestRepoEmulation(t *testing.T) {
 	if !ok || len(recipe.Images) != 1 || !strings.Contains(string(sdk), recipe.Images[0].SHA256) {
 		t.Errorf("the recipe is not the SDK image's: %+v", recipe)
 	}
+}
+
+// The repository's test roost has a host that is on, which the requires of the IPMI scenarios that run on an emulated BMC
+// take, and differs from the roost's host in nothing else.
+func TestRepoEmulationHostOn(t *testing.T) {
+	setup := filepath.Join("..", "..", "..", "testing", "emulation")
+	t.Run("the IPMI requires hold on it and not on the host that is off", func(t *testing.T) {
+		tmp := t.TempDir()
+		t.Setenv("TMPDIR", tmp)
+		args, _, _, _ := emulatedArgs(t, settings, nil)
+		args[len(args)-1] = setup
+		_, out, errs := gaterun(t, append(args, "-roost", testRoost, "ipmi-power", "ipmi-boot")...)
+		for _, name := range []string{"ipmi-power", "ipmi-boot"} {
+			// The image is not the SDK's, so a node that a require let through cannot be made.
+			if !strings.Contains(out, "scenarios: "+name+" host-on fail: run could not be made (node: other)\n") ||
+				!strings.Contains(out, "scenarios: "+name+" host n/a: require (equals)\n") {
+				t.Errorf("output\n%s%s", out, errs)
+			}
+		}
+	})
+	t.Run("it is the host with its computer on", func(t *testing.T) {
+		read := func(path string) string {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, body, _ := strings.Cut(string(data), "\napiVersion:")
+			return body
+		}
+		want := read(filepath.Join(testRoost, "machines", "host.yaml"))
+		for off, on := range map[string]string{`PowerState: "Off"`: `PowerState: "On"`,
+			"BootProgress: {LastState: None}": "BootProgress: {LastState: OSRunning}"} {
+			want = strings.Replace(want, off, on, 1)
+		}
+		if got := read(filepath.Join(testRoost, "machines", "host-on.yaml")); got != want || got == "" {
+			t.Error("host-on.yaml and host.yaml differ in more than the power state and the boot progress")
+		}
+	})
 }
 
 // The copy of an emulated run is named by its process, and a copy whose process has ended is removed at the next run.

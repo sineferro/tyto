@@ -330,8 +330,8 @@ login, and answers only what its firmware serves without one. Its flash and its 
 
 The parts that the recipe's `i2c` list names are played by the node on the firmware's buses, each over a socket in the
 controller's directory: a temperature sensor follows a signal of the machine, an EEPROM holds a FRU device of the BMC's IPMI,
-a register file reads the presence, power and firmware versions of the machine's parts, and a clock chip tells the
-controller's time. A part answers from what the node last gave it, the clock from the node's time, and never waits on the
+a register file reads the presence, power and firmware versions of the machine's parts, a clock chip tells the
+controller's time, and a PMBus power part reads the signals of a component. A part answers from what the node last gave it, the clock from the node's time, and never waits on the
 emulator. A part that answers too late is cut off by the emulator and connected again, which
 loses one transfer; the firmware runs on.
 

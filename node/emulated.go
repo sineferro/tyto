@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated"
@@ -57,6 +58,10 @@ type emulatedBMC struct {
 	run  uint64 // the number of the run the node started last, 0 once it stopped it; the operator's lock holds it
 	// started is whether the press of the firmware's power line under way found the computer off; the operator's lock holds it.
 	started bool
+	// level is what the firmware's level power line last said, under the operator's lock; owed says that the machine has yet to
+	// take it, having been in a transition.
+	level bool
+	owed  atomic.Bool
 	// sf is up while the firmware answers and crashed while it does not, so that the node's sockets refuse then.
 	sf    *surf.Surface
 	fw    forwards
@@ -70,6 +75,7 @@ type emulatedBMC struct {
 	fed      sync.WaitGroup
 	console  bool          // the recipe joins a port of the firmware to the host's console
 	moved    chan struct{} // gets a value as the machine is replaced, for the console that follows it
+	unread   bool          // a part's flash could not be read, which was logged; the operator's lock holds it
 	// ask is the in-band request of the controller, which a test replaces.
 	ask func(context.Context, emulated.Request) (emulated.Reply, error)
 }
@@ -138,6 +144,7 @@ func (e *emulatedBMC) cut() {
 // held back for it.
 func (e *emulatedBMC) drop() {
 	e.asks.drop()
+	e.owed.Store(false) // a firmware that was reset or stopped holds no line
 	e.fw.conns.Reset()
 	e.fw.delayed.stop()
 	if e.fw.flows != nil {
@@ -249,7 +256,8 @@ func (n *Node) openController(id answerer.ID, e *EmulatedBMC, recipe *platform.R
 		console: recipe.Console != "", moved: make(chan struct{}, 1), user: e.User, password: e.Password}
 	_ = b.sf.Set(surf.Crashed, 0) // until the firmware answers
 	cfg := emulated.Config{QEMU: e.QEMU, NoSandbox: e.NoSandbox, Directory: dir, Image: e.Image, Recipe: recipe,
-		Links: n.linkPeers(recipe, clk), Forwards: linked, Clock: clk, Log: n.cfg.Log, Time: b.date, Tell: b.word}
+		Links: n.linkPeers(recipe, clk), Forwards: linked, Clock: clk, Log: n.cfg.Log, Time: b.date, Tell: b.word,
+		Version: n.activeVersion}
 	if id == answerer.BMC {
 		// Only the BMC's firmware sets the controller's clock that the node shows; another's setting stays its own.
 		cfg.MACs, cfg.TimeSet, cfg.Typed = bmcMACs(n.tree, n.index, recipe.Network), b.dateSet, b.typed
@@ -308,7 +316,8 @@ func (e *emulatedBMC) word(w emulated.Word) {
 		e.cut()
 		n.log("%s: the storage of the emulator of the %s could not be built again from the image",
 			n.failedAs(operator.KindController, string(e.id)), e.name())
-	case emulated.PowerOut, emulated.PowerOutHeld, emulated.ResetOut, emulated.NMIOut:
+	case emulated.PowerOut, emulated.PowerOutHeld, emulated.PowerRaised, emulated.PowerDropped, emulated.ResetOut,
+		emulated.NMIOut:
 		lineTaken(w, e.line(w))
 	case emulated.NotReady:
 		e.late = true
@@ -324,6 +333,12 @@ func (e *emulatedBMC) word(w emulated.Word) {
 			n.log("the service of the %s answered, after it was logged as not ready", e.name())
 		}
 	}
+}
+
+// activeVersion is the version active in a firmware of a part of the machine.
+func (n *Node) activeVersion(component, firmware string) string {
+	v, _ := n.model.m.View().Value(machine.Slot(component, firmware, machine.Active))
+	return v.Text
 }
 
 // bmcMACs are the addresses of the recipe's ports: those of the interfaces of the first manager of the capture as the node

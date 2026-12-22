@@ -9,19 +9,23 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"math"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -51,9 +55,15 @@ type liveBMC struct {
 // t's to close, so that the steps of a parent test share it.
 func bootFirmware(t *testing.T, qemu, image, recipe string, before ...func(*Node)) *liveBMC {
 	t.Helper()
+	return bootMachine(t, "host", qemu, image, recipe, before...)
+}
+
+// bootMachine is bootFirmware on the test roost's machine of the name given, whose platform has that name.
+func bootMachine(t *testing.T, machineName, qemu, image, recipe string, before ...func(*Node)) *liveBMC {
+	t.Helper()
 	file, err := os.ReadFile(recipe)
 	testkit.Must(t, err)
-	cfg := levelRig(t, "host", machines.Write("platforms/host/emulation/bmc.yaml", withoutParts(string(file))))
+	cfg := levelRig(t, machineName, liveChanges(machineName, withoutParts(string(file)))...)
 	cfg.Emulate = &EmulatedBMC{QEMU: qemu, Directory: filepath.Join(t.TempDir(), "emu"), Image: image}
 	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
 	n, err := cfg.New(t, clock.Real())
@@ -91,23 +101,70 @@ func (f *liveBMC) ready(t *testing.T, what string) {
 var forLevels = regexp.MustCompile(`(?m)^  - levels: \[[^\]]*\]\n    images:`)
 
 // withoutParts is the emulation file for every level, without its parts of the I2C buses, whose signals the host platform does
-// not have, but for a clock chip, which has none, and without its links to controllers the platform does not have.
+// not have, but for a clock chip, which has none, and the PMBus parts, whose components liveChanges gives the platform; and
+// without its links to controllers the platform does not have.
 func withoutParts(file string) string {
 	file = forLevels.ReplaceAllString(file, "  - images:")
-	var out []string
-	parts, clock := false, strings.Contains(file, "kind: clock")
-	for _, line := range strings.Split(file, "\n") {
-		switch {
-		case strings.HasPrefix(line, "    i2c:"), strings.HasPrefix(line, "    links:"):
-			parts = true
-		case parts && !strings.HasPrefix(line, "     "):
-			parts = false
+	var out, entry []string
+	keep := func() {
+		joined := strings.Join(entry, "\n")
+		if strings.Contains(joined, "kind: clock") || strings.Contains(joined, "kind: pmbus") {
+			out = append(out, entry...)
 		}
-		if !parts || clock && (strings.HasPrefix(line, "    i2c:") || strings.Contains(line, "kind: clock")) {
+		entry = nil
+	}
+	list := "" // the list left out, or the i2c one under way
+	for _, line := range strings.Split(file, "\n") {
+		if list != "" && !strings.HasPrefix(line, "     ") {
+			keep()
+			list = ""
+		}
+		switch {
+		case strings.HasPrefix(line, "    i2c:"):
+			list = "i2c"
+			out = append(out, line)
+		case strings.HasPrefix(line, "    links:"):
+			list = "links"
+		case list == "i2c":
+			if strings.HasPrefix(line, "      - ") || strings.HasPrefix(line, "      #") {
+				keep()
+			}
+			entry = append(entry, line)
+		case list == "":
 			out = append(out, line)
 		}
 	}
+	keep()
 	return strings.Join(out, "\n")
+}
+
+// livePower are the components that are the power parts of the second board. Each has a second component, its input side,
+// with no power region: a part measures its input volts and its temperature with its load off.
+var livePower = []string{"efuse0", "hsc0", "hsc1", "hsc2", "hsc3"}
+
+// liveChanges are the changes of the test roost that run the emulation file on the platform named, with the power parts the
+// file names as components of it, powered while the host is, each with a signal for each reading.
+func liveChanges(machineName, file string) []machines.Change {
+	changes := []machines.Change{machines.Write("platforms/"+machineName+"/emulation/bmc.yaml", file)}
+	if !strings.Contains(file, "kind: pmbus") {
+		return changes
+	}
+	var parts, signals, charts strings.Builder
+	for _, of := range livePower {
+		parts.WriteString("  " + of + ": {kind: hsc}\n")
+		charts.WriteString("  " + of + ": {parent: host, regions: [power], parentEvents: {ac-loss: propagate, " +
+			"ac-restore: propagate, standby: propagate, power-on: propagate, power-off: propagate, dc-cycle: propagate, " +
+			"ac-cycle: propagate, host-reset: propagate}}\n")
+		parts.WriteString("  " + of + "-input: {kind: hsc}\n")
+		for _, r := range []string{"-input.vin", ".vout", ".iout", ".pin", "-input.temp"} {
+			signals.WriteString("  " + of + r + ": {from: \"noise(12.0, 0.0)\"}\n")
+		}
+	}
+	hw := "platforms/" + machineName + "/hardware.yaml"
+	return append(changes,
+		machines.Replace(hw, "power:\n  sources",
+			"components:\n"+parts.String()+"signals:\n"+signals.String()+"power:\n  sources"),
+		machines.Replace(hw, "statechart:\n", "statechart:\n"+charts.String()))
 }
 
 // redfish is a request of the firmware's service, with the account its documentation gives: the code and the body, 0 and nil
@@ -189,6 +246,40 @@ func liveSettings(t *testing.T, image string) (qemu, img string) {
 		t.Skipf("%s and %s are not both set: they name the ARM system emulator and the firmware image", liveQEMU, image)
 	}
 	return os.Getenv(liveQEMU), os.Getenv(image)
+}
+
+// sensed is one sensor of the firmware's.
+type sensed struct {
+	path, health string
+	reading      float64
+}
+
+// sensors are the sensors of every chassis of the firmware's that have a reading.
+func (f *liveBMC) sensors() []sensed {
+	members := func(path string) (out []string) {
+		_, body := f.redfish("GET", path, "")
+		list, _ := body["Members"].([]any)
+		for _, m := range list {
+			if link, ok := m.(map[string]any); ok {
+				if id, ok := link["@odata.id"].(string); ok {
+					out = append(out, id)
+				}
+			}
+		}
+		return out
+	}
+	var out []sensed
+	for _, chassis := range members("/redfish/v1/Chassis") {
+		for _, path := range members(chassis + "/Sensors") {
+			_, body := f.redfish("GET", path, "")
+			status, _ := body["Status"].(map[string]any)
+			health, _ := status["Health"].(string)
+			if v, ok := body["Reading"].(float64); ok {
+				out = append(out, sensed{path: path, health: health, reading: v})
+			}
+		}
+	}
+	return out
 }
 
 // logged is how many entries of the firmware's event log have text in their message.
@@ -477,6 +568,50 @@ func TestEmulatedLive(t *testing.T) {
 		f.inband(t, 0, 0x02, []byte{5}, 0) // Chassis Control: soft shutdown
 		until(t, f.e, "the host off", powerIs(machine.PowerOff))
 	})
+	t.Run("T-EMUC-122", func(t *testing.T) {
+		f := second(t)
+		f.reset(t, "On")
+		f.follows(t, "On", "On")
+		t.Cleanup(func() {
+			f.reset(t, "ForceOff")
+			f.off(t, "ForceOff")
+		})
+		// Each part's temperature, at a value of its own that no other sensor reads, is what the firmware shows.
+		for i, of := range livePower {
+			m(f).Do(machine.Command{From: byOperator(),
+				Act: machine.SetSignal{Quantity: of + "-input.temp", Text: strconv.Itoa(61 + 4*i)}})
+		}
+		for i, of := range livePower {
+			want := float64(61 + 4*i)
+			f.await(t, "a sensor of the firmware's at the temperature of "+of, liveSettle, func() bool {
+				return slices.ContainsFunc(f.sensors(), func(s sensed) bool { return math.Abs(s.reading-want) <= 0.5 })
+			})
+		}
+		// Between the part's warning and fault limits: the firmware shows it as a warning, where the reading before was none.
+		// The first part is the one whose temperature limits its chip starts at: 110 and 125 C.
+		const past = 115.0
+		at := func(v float64) (sensed, bool) {
+			for _, s := range f.sensors() {
+				if math.Abs(s.reading-v) <= 0.5 {
+					return s, true
+				}
+			}
+			return sensed{}, false
+		}
+		if s, ok := at(61); !ok || s.health != "OK" {
+			t.Fatalf("the sensor of %s reads %+v before its warning limit", livePower[0], s)
+		}
+		before := f.logged("")
+		m(f).Do(machine.Command{From: byOperator(),
+			Act: machine.SetSignal{Quantity: livePower[0] + "-input.temp", Text: strconv.Itoa(int(past))}})
+		var held sensed
+		f.await(t, "a warning of the temperature past the part's warning limit", liveSettle, func() bool {
+			s, ok := at(past)
+			held = s
+			return ok && s.health == "Warning"
+		})
+		t.Logf("the sensor %s reads health %q, and the event log gained %d entries", held.path, held.health, f.logged("")-before)
+	})
 	t.Run("T-EMUC-058", func(t *testing.T) {
 		f := second(t)
 		c := f.e.n.bmc.(*emulatedBMC).c
@@ -502,4 +637,62 @@ func TestEmulatedLive(t *testing.T) {
 			return failed
 		})
 	})
+}
+
+// The live steps cannot run here, but the tree they boot can be read: it must load, keeping the power parts and powering them.
+func TestLiveRig(t *testing.T) {
+	file, err := os.ReadFile(filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"))
+	testkit.Must(t, err)
+	kept := withoutParts(string(file))
+	count := func(s string) int { return strings.Count(kept, s) }
+	if count("kind: pmbus") != 5 || count("kind: clock") != 1 || strings.Contains(kept, "kind: sensor") ||
+		strings.Contains(kept, "links:") {
+		t.Fatalf("the file kept:\n%s", kept)
+	}
+	sdk, err := os.ReadFile(filepath.Join("..", "emulated", "testdata", "sdk.yaml"))
+	testkit.Must(t, err)
+	c := levelRig(t, "host", liveChanges("host", withoutParts(string(sdk)))...)
+	c.Log = &guardedBuffer{}
+	_, err = c.New(t, clock.Real())
+	testkit.Must(t, err)
+
+	c = levelRig(t, "host", liveChanges("host", kept)...)
+	c.Log = &guardedBuffer{}
+	clk := clock.NewDriven(epoch)
+	n, err := c.New(t, clk)
+	testkit.Must(t, err)
+	on := machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.On}}
+	if got := n.Machine().Do(on); got.Outcome != machine.Applied {
+		t.Fatalf("the host was not turned on: %+v", got)
+	}
+	clk.Advance(time.Minute)
+	recipe := n.modelNow().pl.Emulation["bmc"].Recipes[0]
+	view, parts := n.Machine().View(), 0
+	for _, x := range recipe.I2C {
+		if x.Kind != platform.PartPMBus {
+			continue
+		}
+		parts++
+		if got := powerOf(x, view); !got.Present || !got.On || got.Valid != [i2c.Readings]bool{true, true, true, true, true} {
+			t.Errorf("%s shows %+v: its readings would all be refused", x.Of, got)
+		}
+	}
+	if parts != 5 {
+		t.Errorf("%d power parts, want 5", parts)
+	}
+	off := machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.Off}}
+	if got := n.Machine().Do(off); got.Outcome != machine.Applied {
+		t.Fatalf("the host was not turned off: %+v", got)
+	}
+	clk.Advance(time.Minute)
+	view = n.Machine().View()
+	for _, x := range recipe.I2C {
+		if x.Kind != platform.PartPMBus {
+			continue
+		}
+		got := powerOf(x, view)
+		if !got.Present || got.On || got.Valid != [i2c.Readings]bool{i2c.VIN: true, i2c.TEMP: true} {
+			t.Errorf("%s with its load off shows %+v: want its input volts and temperature alone", x.Of, got)
+		}
+	}
 }

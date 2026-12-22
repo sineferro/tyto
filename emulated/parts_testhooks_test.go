@@ -135,13 +135,35 @@ func TestParts(t *testing.T) {
 	})
 	t.Run("T-EMUC-062", func(t *testing.T) {
 		r := newRig(t)
-		c, sensor := r.withSensor()
-		ln := r.listen(0)
+		rec := recipe(30 * time.Minute)
+		rec.I2C = []platform.RecipeI2C{{Bus: "aspeed.i2c.bus.4", Address: 0x4a, Kind: platform.PartSensor, Signal: "inlet"},
+			{Bus: "aspeed.i2c.bus.1", Address: 0x22, Kind: platform.PartPMBus, Chip: "mp5990",
+				Mux: &platform.RecipeMux{Address: 0x70, Channel: new(0)}}}
+		c := r.open(rec)
+		sensor := c.Parts()[0].(*i2c.Sensor)
+		sensor.Set(21.5, true)
+		power := c.Parts()[1].(*i2c.PMBus)
+		power.Set(i2c.PMBusState{Present: true, On: true, Value: [i2c.Readings]float64{i2c.VIN: 12},
+			Valid: [i2c.Readings]bool{i2c.VIN: true}})
+		ln, second := r.listen(0), r.listen(1)
 		r.prog.Configure(r.prog.Path, vmtest.Conf{Hang: "system_reset"})
 		f := r.start(c)
-		conn := accept(t, ln)
+		conn, pconn := accept(t, ln), accept(t, second)
 		c.Reset()
 		f.Await("system_reset") // the order is in flight, and no answer to it will come
+		volts := func() (got [2]byte) {
+			for _, step := range [][2]byte{{'W', 0}, {'w', 0x88}, {'R', 0}} {
+				if a := ask(t, pconn, step[0], step[1]); a != 0 {
+					t.Fatalf("%c answered %02x", step[0], a)
+				}
+			}
+			got = [2]byte{ask(t, pconn, 'r', 0), ask(t, pconn, 'r', 0)}
+			ask(t, pconn, 'p', 0)
+			return got
+		}
+		if got := volts(); got != [2]byte{0x80, 0x01} {
+			t.Errorf("read %x of the input volts while the monitor was held up", got)
+		}
 		if got := readsTemperature(t, conn); got != [2]byte{0x15, 0x80} {
 			t.Errorf("read %x while the monitor was held up", got)
 		}

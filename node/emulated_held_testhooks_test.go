@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+//go:build testhooks
+
+package node
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/emulated/emutest"
+	"github.com/sineferro/tyto/emulated/ffs"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
+)
+
+const heldBytes = 16 * kib
+
+// levelled is the lines' file with the power line a level.
+func levelled(file string) string {
+	return strings.Replace(file, "gpioG0, active: low}", "gpioG0, active: low, mode: level}", 1)
+}
+
+// heldRig is linesRig on the machine whose BMC flashes a BIOS of a stated version, with a flash of the host's in its
+// emulation file, which edit may change, and the place of that flash.
+func heldRig(t *testing.T, edit func(string) string, changes ...machines.Change) (*emuNode, *vmtest.Proc, string) {
+	t.Helper()
+	p := vmtest.NewProgram(t)
+	img := filepath.Join(t.TempDir(), "image")
+	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
+	sum := sha256.Sum256(emutest.Image())
+	const second = "      - {as: flash, index: 2, size: 8KiB}\n"
+	file := strings.Replace(emutest.Recipe(hex.EncodeToString(sum[:])), second, second+
+		"      - {as: flash, index: 3, size: 16KiB, holds: {component: bios, firmware: fw, format: ffs}}\n", 1) + linesFile
+	if edit != nil {
+		file = edit(file)
+	}
+	cfg := levelRig(t, "stepped", append(changes, machines.Write("platforms/stepped/emulation/bmc.yaml", file))...)
+	cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
+	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
+	e, f := emuUp(t, cfg, p)
+	e.clk.AwaitArms(t, 20*time.Millisecond, 1)
+	return e, f, filepath.Join(e.n.bmc.(*emulatedBMC).c.Directory(), "flash2.img")
+}
+
+func TestEmulatedHeldFlash(t *testing.T) {
+	slot := machine.Slot("bios", "fw", machine.Active)
+	press := machine.Power{Computer: "host", Op: machine.Button}
+	active := func(e *emuNode) machine.Value {
+		v, _ := e.n.Machine().View().Value(slot)
+		return v
+	}
+	// found is the places in the history of what was found and of the presses that the controller made.
+	found := func(e *emuNode) (at, presses []int) {
+		batches, _, _ := e.n.Machine().Events(0)
+		for i, b := range batches {
+			if _, ok := b.Cause.Act.(machine.Found); ok {
+				at = append(at, i)
+			}
+			if b.Cause.From.Kind == machine.Controller && b.Cause.Act == press {
+				presses = append(presses, i)
+			}
+		}
+		return at, presses
+	}
+	// pass moves the clock on by d and returns once the lines are being read again, so that no run of steps outruns a
+	// command of the emulator's monitor.
+	pass := func(t *testing.T, e *emuNode, d time.Duration) {
+		t.Helper()
+		n := e.clk.Armed(20 * time.Millisecond)
+		e.clk.Advance(d)
+		e.clk.AwaitArms(t, 20*time.Millisecond, n+1)
+	}
+	// seconds lets the machine's own delays pass.
+	seconds := func(t *testing.T, e *emuNode) {
+		t.Helper()
+		for range 5 {
+			pass(t, e, step)
+		}
+	}
+	// set sets the firmware's power line, and returns once it has been read: the first poll may end one begun before.
+	set := func(t *testing.T, e *emuNode, f *vmtest.Proc, level bool) {
+		t.Helper()
+		f.SetPin(pinPowerOut, level)
+		for range 2 {
+			pass(t, e, 20*time.Millisecond)
+		}
+	}
+	off := func(t *testing.T, e *emuNode) {
+		t.Helper()
+		seconds(t, e) // a host that is coming on takes no off until it is on
+		e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.Off}})
+		seconds(t, e)
+		until(t, e, "the host off", powerIs(machine.PowerOff))
+	}
+	// pressed has the firmware assert its power line and release it, and returns once the node has taken the press.
+	pressed := func(t *testing.T, e *emuNode, f *vmtest.Proc, words *lineLog) {
+		t.Helper()
+		before := words.count(emulated.PowerOut)
+		set(t, e, f, false)
+		words.awaitPast(t, emulated.PowerOut, before)
+		set(t, e, f, true)
+	}
+	write := func(t *testing.T, path, version string) {
+		t.Helper()
+		b := bytes.Repeat([]byte{0xff}, heldBytes)
+		testkit.Must(t, os.WriteFile(path, b, 0o600))
+		if version == "" {
+			return
+		}
+		fl, err := os.OpenFile(path, os.O_WRONLY, 0)
+		testkit.Must(t, err)
+		defer fl.Close()
+		testkit.Must(t, ffs.Write(fl, heldBytes, version))
+	}
+	t.Run("T-EMUC-107", func(t *testing.T) {
+		t.Run("another version is the machine's before the press that takes it", func(t *testing.T) {
+			e, f, path := heldRig(t, nil)
+			words := logLines(t)
+			off(t, e)
+			write(t, path, "9.9.9")
+			pressed(t, e, f, words)
+			if got := active(e); got != (machine.Value{Text: "9.9.9", Validity: machine.Valid}) {
+				t.Fatalf("the active BIOS = %+v", got)
+			}
+			if at, presses := found(e); len(at) != 1 || len(presses) != 1 || at[0] > presses[0] {
+				t.Errorf("found at %v, pressed at %v, want the finding first", at, presses)
+			}
+		})
+		t.Run("the version the machine has publishes nothing, and an image that is not valid fails it", func(t *testing.T) {
+			e, f, path := heldRig(t, nil)
+			words := logLines(t)
+			was := active(e)
+			held, err := os.Open(path)
+			testkit.Must(t, err)
+			defer held.Close()
+			if v, err := ffs.Read(held, heldBytes); err != nil || v != was.Text || was.Text == "" {
+				t.Fatalf("the flash was built to hold %q, %v, want the machine's %q", v, err, was.Text)
+			}
+			off(t, e)
+			pressed(t, e, f, words)
+			if at, presses := found(e); len(at) != 0 || len(presses) != 1 {
+				t.Errorf("found at %v, pressed at %v, want a press and no finding", at, presses)
+			}
+			write(t, path, "")
+			off(t, e)
+			pressed(t, e, f, words)
+			if got := active(e); got != (machine.Value{Text: was.Text, Validity: machine.Failed}) {
+				t.Errorf("the active BIOS = %+v, want it failed", got)
+			}
+		})
+		t.Run("nothing is read of a computer that is on", func(t *testing.T) {
+			e, f, path := heldRig(t, nil)
+			words := logLines(t)
+			off(t, e)
+			pressed(t, e, f, words)
+			seconds(t, e)
+			until(t, e, "the host on", powerIs(machine.PowerOn))
+			was := active(e)
+			write(t, path, "9.9.9")
+			pressed(t, e, f, words)
+			if got := active(e); got != was {
+				t.Errorf("the active BIOS = %+v after a press of a computer that was on", got)
+			}
+		})
+		t.Run("a flash that is gone keeps the fact, and is logged once", func(t *testing.T) {
+			e, f, path := heldRig(t, nil)
+			words := logLines(t)
+			was := active(e)
+			testkit.Must(t, os.Remove(path))
+			for range 2 {
+				off(t, e)
+				pressed(t, e, f, words)
+			}
+			if got := active(e); got != was {
+				t.Errorf("the active BIOS = %+v, want %+v kept", got, was)
+			}
+			log := e.n.cfg.Log.(*guardedBuffer).String()
+			if n := strings.Count(log, "could not be read at the host's power on"); n != 1 {
+				t.Errorf("logged %d times", n)
+			}
+			if _, presses := found(e); len(presses) != 2 {
+				t.Errorf("pressed %d times, want both presses carried out", len(presses))
+			}
+		})
+		t.Run("a flash with other bytes and the version it had is told as written", func(t *testing.T) {
+			e, f, path := heldRig(t, nil)
+			words, took := logLines(t), countTaken(e)
+			was := active(e).Text
+			off(t, e)
+			fl, err := os.OpenFile(path, os.O_WRONLY, 0)
+			testkit.Must(t, err)
+			defer fl.Close()
+			_, err = fl.WriteAt(make([]byte, 4*kib), 8*kib) // a block that no partition has
+			testkit.Must(t, err)
+			pressed(t, e, f, words)
+			again := machine.Found{Component: "bios", Firmware: "fw", Version: was, Valid: true, Rewritten: true}
+			if n := took.of(again); n != 1 {
+				t.Errorf("the machine took %+v %d times, want once", again, n)
+			}
+		})
+		t.Run("a press that the machine refuses finds nothing", func(t *testing.T) {
+			e, f, path := heldRig(t, nil, unpowerable...)
+			words := logLines(t)
+			off(t, e)
+			e.n.Machine().Do(machine.Command{From: byOperator(),
+				Act: machine.Condition{Component: "psu1", Health: machine.HealthCritical}})
+			was := active(e)
+			write(t, path, "9.9.9")
+			pressed(t, e, f, words)
+			if at, presses := found(e); len(at) != 0 || len(presses) != 0 || active(e) != was {
+				t.Errorf("found at %v, pressed at %v, the active BIOS %+v, want nothing", at, presses, active(e))
+			}
+		})
+		t.Run("the flash of a part of another computer is not read", func(t *testing.T) {
+			second := func(file string) string {
+				const first = "holds: {component: bios, firmware: fw, format: ffs}}\n"
+				return strings.Replace(file, first, first+
+					"      - {as: flash, index: 4, size: 16KiB, holds: {component: bmc, firmware: image, format: ffs}}\n", 1)
+			}
+			e, f, path := heldRig(t, second, elsewhere...)
+			words := logLines(t)
+			other := filepath.Join(filepath.Dir(path), "flash3.img")
+			slot := machine.Slot("bmc", "image", machine.Active)
+			was, _ := e.n.Machine().View().Value(slot)
+			off(t, e)
+			write(t, path, "9.9.9")
+			write(t, other, "8.8.8")
+			pressed(t, e, f, words)
+			if got, _ := e.n.Machine().View().Value(slot); got != was || active(e).Text != "9.9.9" {
+				t.Errorf("the other computer's part = %+v (was %+v), the BIOS %+v", got, was, active(e))
+			}
+		})
+		t.Run("a power line that is a level turns the computer on, found first, and off as it falls", func(t *testing.T) {
+			e, f, path := heldRig(t, levelled)
+			words := logLines(t)
+			off(t, e)
+			write(t, path, "9.9.9")
+			set(t, e, f, false)
+			words.await(t, emulated.PowerRaised)
+			if got := active(e); got.Text != "9.9.9" {
+				t.Errorf("the active BIOS = %+v", got)
+			}
+			on := machine.Power{Computer: "host", Op: machine.On}
+			if at, _ := found(e); len(at) != 1 || ordersOf(e, on) != 1 {
+				t.Errorf("found at %v, %d orders to power on", at, ordersOf(e, on))
+			}
+			seconds(t, e) // longer than a press is held before it forces the computer off
+			until(t, e, "the host on", powerIs(machine.PowerOn))
+			set(t, e, f, true)
+			words.await(t, emulated.PowerDropped)
+			seconds(t, e)
+			until(t, e, "the host off", powerIs(machine.PowerOff))
+			if n := ordersOf(e, machine.Power{Computer: "host", Op: machine.Off}); n != 1 {
+				t.Errorf("%d orders to power off", n)
+			}
+		})
+		// through lets the transition under way end: a computer of no stated power time takes two steps.
+		through := func(t *testing.T, e *emuNode) {
+			t.Helper()
+			for range 2 {
+				pass(t, e, step)
+			}
+		}
+		// ended is through, awaiting the order that the end brings; the round trip to the writer has its timer armed.
+		ended := func(t *testing.T, e *emuNode, then string) {
+			t.Helper()
+			through(t, e)
+			until(t, e, then, powerIs(then))
+			e.n.modelNow().m.Takes(machine.Command{From: byOperator(), Act: press})
+		}
+		// raised has the level line raised and the computer on its way on.
+		raised := func(t *testing.T, e *emuNode, f *vmtest.Proc, words *lineLog) {
+			t.Helper()
+			off(t, e)
+			set(t, e, f, false)
+			words.await(t, emulated.PowerRaised)
+			until(t, e, "the host powering on", powerIs(machine.PoweringOn))
+		}
+		t.Run("a level line that falls while the computer powers on is followed as the power on ends", func(t *testing.T) {
+			e, f, _ := heldRig(t, levelled)
+			words := logLines(t)
+			raised(t, e, f, words)
+			set(t, e, f, true)
+			words.await(t, emulated.PowerDropped)
+			ended(t, e, machine.PoweringOff)
+			ended(t, e, machine.PowerOff)
+		})
+		t.Run("a level line raised while the computer powers off is followed at its end, flash read first", func(t *testing.T) {
+			e, f, path := heldRig(t, levelled)
+			words := logLines(t)
+			raised(t, e, f, words)
+			ended(t, e, machine.PowerOn)
+			set(t, e, f, true)
+			words.await(t, emulated.PowerDropped)
+			until(t, e, "the host powering off", powerIs(machine.PoweringOff))
+			set(t, e, f, false)
+			words.awaitPast(t, emulated.PowerRaised, 1)
+			write(t, path, "9.9.9")
+			ended(t, e, machine.PoweringOn)
+			if got := active(e); got.Text != "9.9.9" {
+				t.Errorf("the active BIOS = %+v as the computer powers on", got)
+			}
+			ended(t, e, machine.PowerOn)
+		})
+		t.Run("a reset of the firmware drops the order that its line was owed", func(t *testing.T) {
+			e, f, _ := heldRig(t, levelled)
+			words, took := logLines(t), countTaken(e)
+			raised(t, e, f, words)
+			set(t, e, f, true)
+			words.await(t, emulated.PowerDropped)
+			adminWant(t, e.n, 204, "POST", "/admin/v1/controller/reset", bmcBody)
+			through(t, e)
+			until(t, e, "the host on", powerIs(machine.PowerOn))
+			// Two pushes of the feed's, each after a batch of the test's, so that one began after the power on had ended.
+			for _, health := range []string{machine.HealthWarning, machine.HealthCritical} {
+				fedAfter(t, e, machine.Condition{Component: "board", Health: health})
+			}
+			if n := took.of(machine.Power{Computer: "host", Op: machine.Off}); n != 0 {
+				t.Errorf("%d orders to power off were taken, want none", n)
+			}
+		})
+	})
+}
+
+// unpowerable is the stepped machine with a supply that the host's power-on needs healthy.
+var unpowerable = []machines.Change{
+	machines.Replace("platforms/stepped/hardware.yaml", "  board: {kind: board, firmware: [fw]}\n",
+		"  board: {kind: board, firmware: [fw]}\n  psu1: {kind: psu}\n"),
+	machines.Replace("platforms/stepped/hardware.yaml", "  graph: {feed-a: []}\n", "  graph: {feed-a: [psu1]}\n"+
+		"  constraints:\n    psu-min: {when: \"has(psu1)\", require: \"count(psu, healthy) >= 1\", for: power-on}\n"),
+	machines.Replace("platforms/stepped/hardware.yaml", "statechart:\n",
+		"statechart:\n  psu1: {regions: [power], parentEvents: {ac-loss: propagate, ac-restore: power-on}}\n"),
+}
+
+// elsewhere is the stepped machine with a second computer, which the BMC's own flash is a part of.
+var elsewhere = []machines.Change{
+	machines.Replace("platforms/stepped/hardware.yaml", "  host: {}\n", "  host: {}\n  other: {}\n"),
+	machines.Replace("platforms/stepped/hardware.yaml", "statechart:\n",
+		"statechart:\n  other: {regions: [power], parentEvents: {ac-loss: propagate, ac-restore: propagate}}\n"+
+			"  bmc: {parent: other, regions: [firmware-activation], "+
+			"parentEvents: {ac-restore: propagate, ac-cycle: propagate}}\n"),
+}

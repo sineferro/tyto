@@ -96,13 +96,17 @@ func (c *Controller) fresh() error {
 		return ErrDirectory
 	}
 	defer os.RemoveAll(dir)
-	if err := build(dir, c.cfg.Image, c.cfg.Recipe); err != nil {
+	// A part's flash is the part's own: it is not built again.
+	if err := build(dir, c.cfg.Image, c.cfg.Recipe, nil); err != nil {
 		return err
 	}
 	if err := reconcile(dir, c.cfg.Recipe, c.cfg.MACs, c.defaultsAt); err != nil && !errors.Is(err, errUnreadable) {
 		return err
 	}
-	for _, n := range storageNames(c.cfg.Recipe) {
+	for i, n := range storageNames(c.cfg.Recipe) {
+		if c.cfg.Recipe.Storage[i].Holds != nil {
+			continue
+		}
 		if err := os.Rename(filepath.Join(dir, n), filepath.Join(c.cfg.Directory, n)); err != nil {
 			return ErrDirectory
 		}

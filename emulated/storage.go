@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/sineferro/tyto/emulated/ffs"
 	"github.com/sineferro/tyto/emulated/ubootenv"
 	"github.com/sineferro/tyto/platform"
 )
@@ -23,8 +24,8 @@ const blank = 0xff
 
 // build makes the storage files that are not there yet, from the image, and none of them half: each is written beside under
 // another name, and every one is put in place only once all are written. A file that is there is the controller's own state
-// and is never touched.
-func build(dir, image string, r *platform.Recipe) error {
+// and is never touched. A flash that holds a part's firmware is built to hold version of it, and left out where version is nil.
+func build(dir, image string, r *platform.Recipe, version func(component, firmware string) string) error {
 	img, err := os.Open(image)
 	if err != nil {
 		return ErrImage
@@ -37,6 +38,9 @@ func build(dir, image string, r *platform.Recipe) error {
 	names := storageNames(r)
 	var todo []int
 	for i, n := range names {
+		if r.Storage[i].Holds != nil && version == nil {
+			continue
+		}
 		if _, err := os.Lstat(filepath.Join(dir, n)); errors.Is(err, fs.ErrNotExist) {
 			todo = append(todo, i)
 		} else if err != nil {
@@ -46,6 +50,9 @@ func build(dir, image string, r *platform.Recipe) error {
 	for _, i := range todo {
 		if !fits(r.Storage[i], st.Size()) {
 			return ErrImageSize
+		}
+		if h := r.Storage[i].Holds; h != nil && !ffs.Holds(version(h.Component, h.Firmware)) {
+			return ErrVersion
 		}
 	}
 	var made []string
@@ -58,7 +65,14 @@ func build(dir, image string, r *platform.Recipe) error {
 	for _, i := range todo {
 		part := filepath.Join(dir, names[i]+partSuffix)
 		made = append(made, part)
-		if err := fill(part, r.Storage[i], img, st.Size()); err != nil {
+		held := ""
+		if h := r.Storage[i].Holds; h != nil {
+			if err := forgetKept(filepath.Join(dir, names[i])); err != nil {
+				return fail(err)
+			}
+			held = version(h.Component, h.Firmware)
+		}
+		if err := fill(part, r.Storage[i], img, st.Size(), held); err != nil {
 			return fail(ErrDirectory)
 		}
 	}
@@ -101,8 +115,9 @@ func pieceLength(p platform.RecipePiece, image int64) int64 {
 	return image - int64(p.From)
 }
 
-// fill writes one storage file: blank, then each piece of the image at its place.
-func fill(path string, s platform.RecipeStorage, img *os.File, imageSize int64) (err error) {
+// fill writes one storage file: blank, then each piece of the image at its place, or for a part's flash an image that
+// holds version.
+func fill(path string, s platform.RecipeStorage, img *os.File, imageSize int64, version string) (err error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -121,6 +136,9 @@ func fill(path string, s platform.RecipeStorage, img *os.File, imageSize int64) 
 			break
 		}
 		_, err = io.Copy(io.NewOffsetWriter(f, int64(p.At)), io.NewSectionReader(img, int64(p.From), pieceLength(p, imageSize)))
+	}
+	if err == nil && s.Holds != nil {
+		err = ffs.Write(f, int64(s.Size), version)
 	}
 	return err
 }

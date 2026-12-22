@@ -42,11 +42,26 @@ func newParts(r *platform.Recipe, now func() time.Time, set func(time.Time)) ([]
 			out = append(out, i2c.NewCPLD())
 		case platform.PartClock:
 			out = append(out, i2c.NewClock(now, set))
+		case platform.PartPMBus:
+			p, ok := i2c.NewPMBus(x.Chip, x.Shunt, byte(x.Address)) //nolint:gosec // 7 bits
+			if !ok {
+				return nil, ErrSettings
+			}
+			out = append(out, p)
 		default:
 			return nil, ErrSettings
 		}
 	}
 	return out, nil
+}
+
+// busPath is the bus part x is on, by the name the emulator has it: the channel of its multiplexer where it is behind one,
+// which holds where the board gives the multiplexer no name of its own.
+func busPath(x platform.RecipeI2C) string {
+	if x.Mux == nil || x.Mux.Channel == nil {
+		return x.Bus
+	}
+	return fmt.Sprintf("%s/pca954x[%x]/i2c.%d", x.Bus, x.Mux.Address, *x.Mux.Channel)
 }
 
 // socketPath is where the emulator listens for part i.
@@ -63,7 +78,7 @@ func partArgs(r *platform.Recipe, dir string) ([]string, error) {
 		}
 		id := "i2c" + strconv.Itoa(i)
 		args = append(args, "-chardev", "socket,id="+id+",path="+qemu.Quote(path)+",server=on,wait=off",
-			"-device", fmt.Sprintf("i2c-extern,chardev=%s,bus=%s,address=0x%02x", id, x.Bus, x.Address))
+			"-device", fmt.Sprintf("i2c-extern,chardev=%s,bus=%s,address=0x%02x", id, busPath(x), x.Address))
 	}
 	if r.SSIF != nil {
 		path := filepath.Join(dir, ssifSocket)

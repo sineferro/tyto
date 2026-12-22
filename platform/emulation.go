@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math"
 	"net/netip"
+	"path"
 	"reflect"
 	"regexp"
 	"slices"
@@ -117,7 +118,22 @@ type RecipeStorage struct {
 	Index  *int          `yaml:"index,omitempty"`
 	Size   Size          `yaml:"size"`
 	Pieces []RecipePiece `yaml:"pieces,omitempty"`
+	Holds  *RecipeHolds  `yaml:"holds,omitempty"`
 }
+
+// RecipeHolds says that a flash is a part's own, and holds its firmware as an image of the Format: the host's flash, which
+// the controller writes and the part reads. It is built to hold the version active in the machine, and is never built again.
+type RecipeHolds struct {
+	Component string `yaml:"component"`
+	Firmware  string `yaml:"firmware"`
+	Format    string `yaml:"format"`
+}
+
+// ffsBlock is the block of the image that is built: a held flash takes at least three of them, and whole ones.
+const ffsBlock = 4 << 10
+
+// FormatFFS is the one format of a held flash: an image partitioned by an FFS table.
+const FormatFFS = "ffs"
 
 // RecipePiece is a part of the image: Length bytes from From (all that follows From where 0), copied to At.
 type RecipePiece struct {
@@ -179,13 +195,19 @@ type RecipeLink struct {
 }
 
 // Line is a signal line of the controller, by the pin it is on, which level is its active one, an optional note, and how long
-// it waits to change: after the line set before it in the same change, or after the change where it is the first.
+// it waits to change: after the line set before it in the same change, or after the change where it is the first. Mode is
+// for the power line alone: left out, the firmware's assertion is a press of a button, and LineLevel has the line a level
+// that the computer's power follows.
 type Line struct {
 	Pin    string    `yaml:"pin"`
 	Active string    `yaml:"active"`
 	Name   string    `yaml:"name,omitempty"`
 	Delay  LineDelay `yaml:"delay,omitempty"`
+	Mode   string    `yaml:"mode,omitempty"`
 }
+
+// LineLevel is the one mode a line may state.
+const LineLevel = "level"
 
 // LineDelay is how long a line waits before it is asserted, and before it is released.
 type LineDelay struct {
@@ -213,12 +235,14 @@ const (
 	PartEEPROM = "eeprom"
 	PartCPLD   = "cpld"
 	PartClock  = "clock"
+	PartPMBus  = "pmbus"
 )
 
 // RecipeI2C is a part that tyto plays on a bus of the board, at an address of it. Its kind says which of the other keys it
 // takes: a sensor of the LM75 kind reads a signal; an EEPROM of the 24C kind, of Size bytes, holds the FRU device of that id
 // in the controller's IPMI; a CPLD is a file of registers, each reading one fact of the machine; a clock is the real-time
-// clock chip Chip, which tells the controller's time.
+// clock chip Chip, which tells the controller's time; a pmbus is the power part Chip of the component Of, which reads the
+// signals of Signals. Mux puts any of them behind a multiplexer of the bus.
 type RecipeI2C struct {
 	Bus       string           `yaml:"bus"`
 	Address   int              `yaml:"address"`
@@ -228,6 +252,18 @@ type RecipeI2C struct {
 	FRU       *uint8           `yaml:"fru,omitempty"`
 	Registers []RecipeRegister `yaml:"registers,omitempty"`
 	Chip      string           `yaml:"chip,omitempty"`
+	Of        string           `yaml:"of,omitempty"`
+	// Signals names the signal each reading of a PMBus part takes, keyed vin, vout, iout, pin and temp.
+	Signals map[string]string `yaml:"signals,omitempty"`
+	Shunt   int               `yaml:"shunt,omitempty"`
+	Mux     *RecipeMux        `yaml:"mux,omitempty"`
+}
+
+// RecipeMux is a multiplexer of the board's between a part and its bus: the address of the multiplexer on the bus, and the
+// channel the part is on.
+type RecipeMux struct {
+	Address int  `yaml:"address"`
+	Channel *int `yaml:"channel"`
 }
 
 // RecipeSSIF is where the firmware takes IPMI over SMBus as a target: the board's bus it is on, and its address there.
@@ -639,41 +675,66 @@ func (c emuCheck) machine(at string, r *Recipe) error {
 	return c.options(at+"/globals", r.Globals, true)
 }
 
-// wiring checks the devices and the i2c reads, which share the addresses of the buses.
+// wiring checks the devices and the i2c reads, which share the addresses of the buses. A part behind a multiplexer shares
+// them with the others of its channel and with what is on the bus itself, which is on the wire whichever channel is selected;
+// the multiplexer's own address is the bus's and every channel's.
 func (c emuCheck) wiring(at string, r *Recipe) error {
 	type slot struct {
-		bus  string
-		addr int
+		bus          string
+		mux, channel int
+		addr         int
 	}
 	taken := map[slot]bool{}
-	address := func(at, bus string, addr int, optional bool) error {
+	// muxes and behind are the addresses of each bus that a multiplexer has, and a part on a channel of one.
+	muxes, behind := map[slot]bool{}, map[slot]bool{}
+	for _, x := range r.I2C {
+		if x.Mux != nil {
+			muxes[slot{bus: x.Bus, addr: x.Mux.Address}] = true
+			behind[slot{bus: x.Bus, addr: x.Address}] = true
+		}
+	}
+	address := func(at string, s slot, optional bool) error {
 		switch {
-		case addr == 0 && optional:
+		case s.addr == 0 && optional:
 			return nil
-		case addr < 0x08 || addr > 0x77:
+		case s.addr < 0x08 || s.addr > 0x77:
 			return c.bad(at, "an address outside 0x08 to 0x77")
-		case taken[slot{bus, addr}]:
+		case taken[s] || muxes[slot{bus: s.bus, addr: s.addr}] || s.mux == 0 && behind[s]:
 			return c.bad(at, "an address of its bus in use")
 		}
-		taken[slot{bus, addr}] = true
+		taken[s] = true
 		return nil
 	}
 	for j, d := range r.Devices {
 		dat := fmt.Sprintf("%s/devices/%d", at, j)
 		if err := cmp.Or(c.driver(dat+"/driver", d.Driver), c.bus(dat+"/bus", d.Bus),
-			address(dat+"/address", d.Bus, d.Address, true), c.options(dat+"/options", d.Options, false)); err != nil {
+			address(dat+"/address", slot{bus: d.Bus, addr: d.Address}, true),
+			c.options(dat+"/options", d.Options, false)); err != nil {
 			return err
 		}
 	}
 	for j, x := range r.I2C {
 		xat := fmt.Sprintf("%s/i2c/%d", at, j)
-		if err := cmp.Or(c.bus(xat+"/bus", x.Bus), address(xat+"/address", x.Bus, x.Address, false), c.part(xat, x)); err != nil {
+		if err := c.bus(xat+"/bus", x.Bus); err != nil {
+			return err
+		}
+		s := slot{bus: x.Bus, addr: x.Address}
+		if m := x.Mux; m != nil {
+			switch {
+			case m.Address < 0x70 || m.Address > 0x77:
+				return c.bad(xat+"/mux/address", "a multiplexer's address outside 0x70 to 0x77")
+			case m.Channel == nil || *m.Channel < 0 || *m.Channel > 7:
+				return c.bad(xat+"/mux/channel", "a channel outside 0 to 7")
+			}
+			s.mux, s.channel = m.Address, *m.Channel
+		}
+		if err := cmp.Or(address(xat+"/address", s, false), c.part(xat, x)); err != nil {
 			return err
 		}
 	}
 	if r.SSIF != nil {
 		bus, addr := r.SSIF.Bus, r.SSIF.Address
-		if err := cmp.Or(c.bus(at+"/ssif/bus", bus), address(at+"/ssif/address", bus, addr, false)); err != nil {
+		if err := cmp.Or(c.bus(at+"/ssif/bus", bus), address(at+"/ssif/address", slot{bus: bus, addr: addr}, false)); err != nil {
 			return err
 		}
 	}
@@ -683,22 +744,36 @@ func (c emuCheck) wiring(at string, r *Recipe) error {
 // eepromSizes are the sizes of the 24C parts that take one address of their bus.
 var eepromSizes = []Size{128, 256, 4 << 10, 8 << 10, 16 << 10, 32 << 10, 64 << 10}
 
+// pmbusChips are the power parts that tyto plays; an ltc4287 takes the board's shunt, which scales what it reads.
+var pmbusChips = []string{"mp5990", "xdp710", "ltc4287"}
+
+// pmbusReadings are the signals each of those parts reads.
+var pmbusReadings = []string{"vin", "vout", "iout", "pin", "temp"}
+
+const (
+	shuntChip = "ltc4287"
+	maxShunt  = 10000 // micro-ohms
+)
+
 // clockChips are the register maps of a clock chip that tyto plays.
 var clockChips = []string{"nct3018y"}
 
 // part checks a part of an i2c entry: its kind and the keys that kind takes, and no other.
 func (c emuCheck) part(at string, x RecipeI2C) error {
 	has := map[string]bool{"signal": x.Signal != "", "size": x.Size != 0, "fru": x.FRU != nil, "registers": len(x.Registers) > 0,
-		"chip": x.Chip != ""}
+		"chip": x.Chip != "", "of": x.Of != "", "signals": x.Signals != nil, "shunt": x.Shunt != 0}
 	takes := map[string][]string{PartSensor: {"signal"}, PartEEPROM: {"size", "fru"}, PartCPLD: {"registers"},
-		PartClock: {"chip"}}[x.Kind]
+		PartClock: {"chip"}, PartPMBus: {"chip", "of", "signals"}}[x.Kind]
+	if x.Kind == PartPMBus && x.Chip == shuntChip {
+		takes = append(takes, "shunt")
+	}
 	switch {
 	case x.Kind == "":
-		return c.bad(at+"/kind", "a part without its kind, which every part of i2c has: sensor, eeprom, cpld or clock")
+		return c.bad(at+"/kind", "a part without its kind, which every part of i2c has: sensor, eeprom, cpld, clock or pmbus")
 	case takes == nil:
-		return c.bad(at+"/kind", "a part that is none of sensor, eeprom, cpld and clock")
+		return c.bad(at+"/kind", "a part that is none of sensor, eeprom, cpld, clock and pmbus")
 	}
-	for _, key := range []string{"signal", "size", "fru", "registers", "chip"} {
+	for _, key := range []string{"signal", "size", "fru", "registers", "chip", "of", "signals", "shunt"} {
 		switch {
 		case slices.Contains(takes, key) && !has[key]:
 			return c.bad(at+"/"+key, "a "+x.Kind+" without it")
@@ -721,6 +796,34 @@ func (c emuCheck) part(at string, x RecipeI2C) error {
 		}
 	case PartCPLD:
 		return c.registers(at+"/registers", x.Registers)
+	case PartPMBus:
+		return c.power(at, x)
+	}
+	return nil
+}
+
+// power checks a PMBus part: its chip, the component it is, which has power of its own, its signals and its shunt.
+func (c emuCheck) power(at string, x RecipeI2C) error {
+	if !slices.Contains(pmbusChips, x.Chip) {
+		return c.bad(at+"/chip", "a power part that is none tyto knows")
+	}
+	if _, ok := c.hw.Components[x.Of]; !ok || !slices.Contains(c.hw.Statechart[x.Of].Regions, "power") {
+		return c.ref(at+"/of", "a part the hardware does not have, or one with no power")
+	}
+	if x.Chip == shuntChip && (x.Shunt < 1 || x.Shunt > maxShunt) {
+		return c.bad(at+"/shunt", "a shunt outside 1 to 10000 micro-ohms")
+	}
+	for _, r := range pmbusReadings {
+		signal, ok := x.Signals[r]
+		if !ok {
+			return c.bad(at+"/signals/"+r, "a reading without its signal")
+		}
+		if _, known := c.hw.Signals[signal]; !known {
+			return c.ref(at+"/signals/"+r, "a signal the hardware does not have")
+		}
+	}
+	if len(x.Signals) != len(pmbusReadings) {
+		return c.bad(at+"/signals", "a reading the part has not")
 	}
 	return nil
 }
@@ -776,6 +879,7 @@ func (c emuCheck) storage(at string, r *Recipe) error {
 	var total Size
 	// An eMMC is the third card of the board's SD controllers, as the emulator numbers them.
 	taken, next := map[drive]bool{}, map[string]int{StorageEMMC: 2}
+	held := map[RecipeHolds]bool{}
 	for j, s := range r.Storage {
 		sat := fmt.Sprintf("%s/storage/%d", at, j)
 		if s.As != StorageFlash && s.As != StorageEMMC {
@@ -797,10 +901,49 @@ func (c emuCheck) storage(at string, r *Recipe) error {
 		if err := c.pieces(sat, s); err != nil {
 			return err
 		}
+		if s.Holds != nil {
+			if err := c.heldFlash(sat, j, s, held); err != nil {
+				return err
+			}
+		}
 	}
 	if total > maxStorageTotal {
 		return c.bad(at+"/storage", "storage beyond the bound in all")
 	}
+	return nil
+}
+
+// heldFlash checks a flash that is a part's own: which drive may be one, and the part's firmware it holds, which no two
+// drives hold.
+func (c emuCheck) heldFlash(at string, j int, s RecipeStorage, held map[RecipeHolds]bool) error {
+	h := *s.Holds
+	part, known := c.hw.Components[h.Component]
+	switch {
+	case s.As != StorageFlash:
+		return c.bad(at+"/holds", "a part's image on a storage that is no flash")
+	case j == 0:
+		return c.bad(at+"/holds", "a part's image on the boot flash, which is the controller's")
+	case s.Index == nil:
+		return c.bad(at+"/index", "a part's flash without the index of the board's drive it is")
+	case len(s.Pieces) > 0:
+		return c.bad(at+"/pieces", "pieces of the image in a part's flash")
+	case !known:
+		return c.ref(at+"/holds/component", "a part the hardware does not have")
+	case !slices.ContainsFunc(c.hw.Wiring[c.controller].Flash, func(p string) bool {
+		ok, _ := path.Match(p, h.Component)
+		return ok
+	}):
+		return c.ref(at+"/holds/component", "a part the controller does not flash")
+	case !slices.Contains(part.Firmware, h.Firmware):
+		return c.ref(at+"/holds/firmware", "firmware the part does not have")
+	case h.Format != FormatFFS:
+		return c.bad(at+"/holds/format", "a format that is none tyto writes")
+	case held[h]:
+		return c.bad(at+"/holds", "a firmware of a part that another flash holds")
+	case s.Size < 3*ffsBlock || s.Size%ffsBlock != 0:
+		return c.bad(at+"/size", "a size that no image of the format fits")
+	}
+	held[h] = true
 	return nil
 }
 
@@ -964,6 +1107,8 @@ func (c emuCheck) lines(at string, r *Recipe) error {
 			return c.bad(lat+"/name", "a note that is not up to 64 printable characters")
 		case pins[l.Pin]:
 			return c.bad(lat+"/pin", "a pin of another line")
+		case l.Mode != "" && (k != "power-out" || l.Mode != LineLevel):
+			return c.bad(lat+"/mode", "a mode that is not level on the power line")
 		case (l.Delay != LineDelay{}) && undelayed[k]:
 			return c.bad(lat+"/delay", "a delay on an output or a button")
 		case l.Delay.Assert < 0 || l.Delay.Assert > maxLineDelay || l.Delay.Deassert < 0 || l.Delay.Deassert > maxLineDelay:

@@ -2,6 +2,11 @@ apiVersion: tyto/v1
 kind: Scenario
 needs: [reset, boot-override]
 roles: [system]
+# The mode after a set that names none: bmclib asks for Legacy, and where a platform takes UEFI alone it tries again
+# with no mode, which leaves the mode as it was. A persistent override is taken only where the platform offers Continuous.
+with: {mode: Legacy, kept: false, status: 400, enabled: Once}
+machines:
+  host-on: {with: {mode: UEFI, kept: true, status: 0, enabled: Continuous}}
 require:
   - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}}}
   - {wait: {polls: 1, request: {method: GET, path: /redfish/v1/Systems}, expect: {at: {"/Members@odata.count": 1}}}}
@@ -17,11 +22,12 @@ steps:
       login: admin
       requests:
         - {method: GET, path: "{system}", expect: {at: {/Boot/BootSourceOverrideEnabled: Once,
-             /Boot/BootSourceOverrideTarget: Hdd, /Boot/BootSourceOverrideMode: Legacy}}}
-  - {client: {name: bmclib, auth: basic, args: [boot, set, disk, persistent], expect: {exit: nonzero, status: 400}}}
+             /Boot/BootSourceOverrideTarget: Hdd, /Boot/BootSourceOverrideMode: "{mode}"}}}
+  - {client: {name: bmclib, auth: basic, args: [boot, set, disk, persistent], expect: {at: {/ok: "{kept}", /status: "{status}"}}}}
   - {client: {name: bmclib, auth: basic, args: [boot, set, bogus], expect: {exit: nonzero}}}
   - {client: {name: bmclib, auth: basic, args: [boot, set, floppy], expect: {exit: nonzero, status: 400}}}
   - session:
       login: admin
       requests:
-        - {method: GET, path: "{system}", expect: {at: {/Boot/BootSourceOverrideTarget: Hdd}}}
+        - {method: GET, path: "{system}", expect: {at: {/Boot/BootSourceOverrideEnabled: "{enabled}",
+             /Boot/BootSourceOverrideTarget: Hdd}}}

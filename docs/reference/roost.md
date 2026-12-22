@@ -1830,7 +1830,7 @@ is then the file's only recipe.
 | `kcs` | the KCS channel the host interface uses, 1 to 4 |
 | `ssif` | the SMBus interface the host uses in place of a KCS channel, with the keys below. Not with `kcs` |
 | `console` | the controller's serial port that the host's console arrives on, `ttyS0` to `ttyS15`; not the controller's own console, which its boot arguments name |
-| `i2c` | parts that tyto plays on the board's buses: a temperature sensor, an EEPROM, a register file or a clock, each at an address of a bus |
+| `i2c` | parts that tyto plays on the board's buses: a temperature sensor, an EEPROM, a register file, a clock or a power part, each at an address of a bus |
 | `ready` | how long a start may take to answer |
 | `clock` | where the controller keeps its date; left out, and with no `clock` part in `i2c`, the firmware is given no date |
 | `usb` | the firmware's virtual USB hub, whose ports a host's virtual machine joins; left out, the controller has no USB toward the host |
@@ -1882,6 +1882,28 @@ interfaces. The emulator must have the devices that export a hub.
 | `index` | the emulator's index of the drive on its interface, 0 to 15, none twice for an interface; left out, the next after the drives before it of that interface |
 | `size` | its size, above 0, at most 4 GiB; all the drives together at most 16 GiB |
 | `pieces` | parts of the image copied into it; the rest is blank |
+| `holds` | that the drive is a part's own flash, with the keys below, such as the host's BIOS flash; left out, it is the controller's |
+
+<!-- keys platform.RecipeHolds -->
+
+| Key | Holds |
+|---|---|
+| `component` | a part of `hardware.yaml` that the controller's wiring flashes |
+| `firmware` | one of the part's firmware kinds; no two drives hold the same one |
+| `format` | the layout of the image on it: `ffs`, the one there is |
+
+A drive with `holds` is a `flash`, not the boot flash, states its `index`, has no `pieces`, and is at least 12 KiB in whole
+blocks of 4 KiB. It is built to hold the version that the machine has active in that firmware of the part, which a capture or
+bundle must give as 1 to 128 printable characters, or the node does not start. It is the part's from then on: a reset to
+factory settings leaves it as it is.
+
+The part takes its image from it when the computer is powered on. When the firmware asserts its power line for a computer
+that is off, and the machine would start it, tyto reads the version on the flash and makes it the active one before the
+computer starts. A flash whose bytes are not those it had when last read empties the settings staged for the host, as erasing
+the chip would, even where the version on it is the same; a digest of them is kept beside the flash, so that a write made
+while tyto was not running counts. A flash that holds no image the part would run (erased, or written in part) leaves
+the version as it was, marked as failed. A flash with check bytes has a single wrong bit of a group put right. The firmware's
+own tasks and inventory change nothing of the machine.
 
 <!-- keys platform.RecipePiece -->
 
@@ -1975,6 +1997,7 @@ controller that names one of them is refused there.
 | `active` | the level that means asserted, `low` or `high`; required |
 | `name` | a note, up to 64 printable characters |
 | `delay` | how long the line waits to change, by its edge; none for an output or a button |
+| `mode` | `level`, on `power-out` alone: the line is a level that the computer's power follows. Left out, its assertion is a press of a button |
 
 <!-- keys platform.LineDelay -->
 
@@ -1995,13 +2018,17 @@ The kind says which of the other keys the part takes; it takes all of its own an
 | Key | Holds |
 |---|---|
 | `bus` | the bus, by the emulator's name for it |
-| `address` | the part's address, 0x08 to 0x77, not shared with another device or part of the bus |
-| `kind` | `sensor`, `eeprom`, `cpld` or `clock`, which every part states |
+| `address` | the part's address, 0x08 to 0x77, not shared with another device or part of the bus; a part behind a multiplexer shares it only with the parts of other channels |
+| `kind` | `sensor`, `eeprom`, `cpld`, `clock` or `pmbus`, which every part states |
 | `signal` | of a `sensor`: a signal of `hardware.yaml`, whose reading in degrees Celsius is the part's |
 | `size` | of an `eeprom`: its size in bytes: 128, 256, 4 KiB, 8 KiB, 16 KiB, 32 KiB or 64 KiB, which are the 24C parts that take one address of their bus; up to 256 bytes the part takes one byte of address, above it two |
 | `fru` | of an `eeprom`: the id of the FRU device of the controller's IPMI that it holds, which the controller's set at every level that the recipe holds for must list |
 | `registers` | of a `cpld`: its registers, at least one |
-| `chip` | of a `clock`: the chip it is, `nct3018y` |
+| `chip` | of a `clock`: the chip it is, `nct3018y`; of a `pmbus`: `mp5990`, `xdp710` or `ltc4287` |
+| `of` | of a `pmbus`: the component of `hardware.yaml` the part is, which has power of its own |
+| `signals` | of a `pmbus`: a signal of `hardware.yaml` for each of `vin` and `vout` (volts), `iout` (amperes), `pin` (watts) and `temp` (degrees Celsius), all of them and no other |
+| `shunt` | of an `ltc4287`: the shunt it measures its current across, 1 to 10000 micro-ohms, as the board's device tree states it |
+| `mux` | the multiplexer of the board's the part is behind, where it is behind one |
 
 A `sensor` is a part of the LM75 kind: a temperature register of nine bits in halves of a degree, rounded and kept to
 -55 to 125 C, a configuration register and the two limits, which the firmware may write and which keep what it wrote until the
@@ -2027,6 +2054,33 @@ each taken with the rest of the controller's date, or refused where that is no d
 write it. The bits of the time registers that the chip ignores are ignored. Its status register always says that the battery
 holds the time, its alarms, control and clock-out keep what is written and do nothing, and its part register reads 0. A recipe
 with a `clock` part has no `clock` key: the two are refused together.
+
+<!-- keys platform.RecipeMux -->
+
+`mux` puts a part of any kind on a channel of a multiplexer of its bus, such as a PCA9548. The emulator names the channel
+only where the board gives the multiplexer no name of its own. The multiplexer's address is taken on the bus and on every
+channel of it; a part behind it may not take the address of a device or part on the bus itself, which answers on every channel;
+and two channels may each have a part at one address.
+
+| Key | Holds |
+|---|---|
+| `address` | the multiplexer's address on the bus, 0x70 to 0x77 |
+| `channel` | the channel, 0 to 7 |
+
+A `pmbus` is a power part, an efuse or a hot-swap controller, answering PMBus as its Linux driver reads it: its identity, its
+readings in the chip's own format (each rounded half away from zero and held to the register's range), limits and
+OPERATION, which the firmware writes and which last until the emulator ends and do nothing else, and status registers. It has
+the limit registers its chip's data sheet lists. A reading past a warning or fault limit sets its status bit, which stays
+until the firmware clears it and is set again while the reading stands past it. A reading that only reaches a limit is past it
+for the input-voltage limits and the output under-voltage warning of an `xdp710` and the temperature limits of an `ltc4287`,
+and not for any other; a limit nothing has set is crossed by no reading. The temperature warning and fault limits of an
+`mp5990` start at 110 and 125 C, and those of the others where no temperature of a board reaches them. An `xdp710` keeps its
+output over-voltage and input power warning limits and sets no status bit for them. A command the part has
+not is refused and said in `STATUS_CML`; a reading whose signal cannot be read is refused. The part refuses its address while
+`of` is absent or dark, and its status word says it is off while `of` has no power. A signal of `of` itself cannot then be
+read, so what the part measures with its load off, such as its input voltage, names a signal of a component that keeps its
+power. Each offers packet error checking: a write with a wrong code takes nothing and is said in `STATUS_CML`, a write without
+one is taken, and a read gives the code after its data.
 
 <!-- keys platform.RecipeRegister -->
 
@@ -2083,7 +2137,7 @@ bound is a second, past which a firmware's watchdog for its power good would alr
 
 | Line | What it does |
 |---|---|
-| `power-out` | the firmware's power button. A press acts where it begins: on a computer that is off it turns it on, and on one that is on it asks its OS to stop. Held 4 seconds, with the computer on or powering on and the press not the one that turned it on, it turns the computer off at once. Releasing it earlier does nothing more |
+| `power-out` | the firmware's power line. With `mode: level`, asserted it orders the computer on and released it orders it off at once, however long it is held; a released line at the firmware's start orders nothing. A change while the computer is in a power transition is followed as the transition ends, unless the firmware is reset or stopped first. Left out, it is the power button. A press acts where it begins: on a computer that is off it turns it on, and on one that is on it asks its OS to stop. Held 4 seconds, with the computer on or powering on and the press not the one that turned it on, it turns the computer off at once. Releasing it earlier does nothing more |
 | `reset-out` | asserted, resets the computer |
 | `nmi-out` | asserted, sends the computer an NMI |
 | `standby-good` | asserted while the firmware runs |

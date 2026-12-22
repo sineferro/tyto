@@ -352,6 +352,35 @@ func TestPulses(t *testing.T) {
 			r.tick()
 			r.noWord()
 		})
+		t.Run("a power line that is a level is told as it rises and as it falls, and no hold", func(t *testing.T) {
+			r := newRig(t)
+			rec := withLines("power-out")
+			l := rec.Lines["power-out"]
+			l.Mode = platform.LineLevel
+			rec.Lines["power-out"] = l
+			c := r.open(rec)
+			f, _ := r.started(c)
+			r.armed()
+			f.SetPin("gpioG0", false)
+			r.tick()
+			if w := r.word(); w.Kind != PowerRaised || w.Run != 1 {
+				t.Fatalf("told %+v, want the level raised", w.Word)
+			}
+			r.tick()
+			if n := r.clk.Armed(holdLimit); n != 0 {
+				t.Errorf("%d holds are timed of a level", n)
+			}
+			r.clk.Advance(2 * holdLimit)
+			r.tick()
+			r.noWord()
+			f.SetPin("gpioG0", true)
+			r.tick()
+			if w := r.word(); w.Kind != PowerDropped || w.Run != 1 {
+				t.Fatalf("told %+v, want the level dropped", w.Word)
+			}
+			r.tick()
+			r.noWord()
+		})
 		t.Run("the reset line and the NMI line are each told once per assertion", func(t *testing.T) {
 			r := newRig(t)
 			_, f := line(r)

@@ -31,6 +31,7 @@ func (e *emulatedBMC) feed(ctx context.Context) {
 			}
 		}
 		if len(batches) > 0 || !whole {
+			e.settle()
 			e.push(ctx, mo, fed)
 		}
 		if more == nil {
@@ -77,9 +78,29 @@ func (e *emulatedBMC) push(ctx context.Context, mo *model, fed []image) {
 				regs[g.At] = registerOf(g, view)
 			}
 			part.Set(regs)
+		case *i2c.PMBus:
+			part.Set(powerOf(x, view))
 		}
 	}
 	partsFed(view.Seq())
+}
+
+// powerReadings are the keys of a PMBus part's signals, as the readings of the part are.
+var powerReadings = [i2c.Readings]string{i2c.VIN: "vin", i2c.VOUT: "vout", i2c.IOUT: "iout", i2c.PIN: "pin", i2c.TEMP: "temp"}
+
+// powerOf is what a PMBus part shows of the component it is: present and powered as the registers of a CPLD read it, and each
+// reading its signal.
+func powerOf(x platform.RecipeI2C, view machine.Instant) i2c.PMBusState {
+	s := i2c.PMBusState{
+		Present: registerOf(platform.RecipeRegister{Reads: platform.ReadsPresence, Of: x.Of}, view) == 1,
+		On:      registerOf(platform.RecipeRegister{Reads: platform.ReadsPower, Of: x.Of}, view) == 1,
+	}
+	for r, key := range powerReadings {
+		v, ok := view.Value(machine.Quantity(x.Signals[key]))
+		n, err := strconv.ParseFloat(v.Text, 64)
+		s.Value[r], s.Valid[r] = n, ok && v.Validity == machine.Valid && err == nil
+	}
+	return s
 }
 
 // pushFRU gives an EEPROM the FRU device it holds where it changed. The controller goes on with its recipe at a level whose set

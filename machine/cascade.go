@@ -16,6 +16,9 @@ import (
 	"github.com/sineferro/tyto/platform"
 )
 
+// InTransition is the constraint that refuses a power request of a computer whose own is still under way.
+const InTransition = "transition"
+
 var invalid = Result{Outcome: Invalid}
 
 // apply runs one command: first every transition due by now, then the command, whole.
@@ -72,6 +75,8 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 			break
 		}
 		tx.put(Slot(a.Component, a.Firmware, slot), a.Version)
+	case Found:
+		m.found(tx, a)
 	case Boot:
 		if a.Ask != 0 && !m.answered(tx, a) {
 			return nil, refused(staleAsk)
@@ -160,6 +165,7 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 	var computer, own, seats, guest string
 	var start, through uint64
 	var lingers bool
+	var found string
 	var flash []string
 	var pend bool
 	switch a := c.Act.(type) {
@@ -247,6 +253,13 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 			flash = append(flash, im.Component)
 		}
 		pend = true
+	case Found:
+		part, known := hw.Components[a.Component]
+		if !known || !slices.Contains(part.Firmware, a.Firmware) || a.Valid == (a.Version == "") || !savable(a.Version) ||
+			c.From.Kind != Controller {
+			return invalid, false
+		}
+		found = a.Component
 	case Fault:
 		switch h, hosted := m.hosts[a.Target]; {
 		case a.Name == FaultPostHang:
@@ -371,13 +384,17 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 		case m.head.text(UnitPower) == ACOff:
 			// A controller with no AC is dark: nothing it was asked before the loss may land after it.
 			return Result{Outcome: Refused, Constraint: ACOff}, false
+		case found != "":
+			if !flashes(w, found) {
+				return Result{Outcome: Unreachable}, false
+			}
 		case own != "":
 			if c.From.ID != own {
 				return Result{Outcome: Unreachable}, false
 			}
 		case flash != nil:
 			for _, part := range flash {
-				if !slices.ContainsFunc(w.Flash, func(p string) bool { ok, _ := path.Match(p, part); return ok }) {
+				if !flashes(w, part) {
 					return Result{Outcome: Unreachable}, false
 				}
 			}
@@ -392,6 +409,16 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 		return Result{Outcome: Unreachable}, false
 	}
 	return invalid, false
+}
+
+// PartOf says whether part is one of the computer's: seated below it, or flashed for it alone.
+func (m *Core) PartOf(computer, part string) bool {
+	return slices.Contains(m.reach(computer, ""), part)
+}
+
+// flashes says whether a controller's wiring lets it write the part's firmware.
+func flashes(w platform.Wiring, part string) bool {
+	return slices.ContainsFunc(w.Flash, func(p string) bool { ok, _ := path.Match(p, part); return ok })
 }
 
 // heard is whether the machine takes the word of a computer's guest from from: only that computer's own source says it, and
@@ -475,7 +502,7 @@ func (m *Core) power(tx *txn, now time.Time, a Power, physical bool) Result {
 		m.runners[a.Computer].nmi(tx, a.Computer)
 		return Result{}
 	case tx.busy(a.Computer):
-		return refuse(physical, "transition")
+		return refuse(physical, InTransition)
 	case a.Op == Shutdown || a.Op == Restart:
 		m.runners[a.Computer].press(tx, now, a)
 		return Result{}
@@ -540,7 +567,7 @@ func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 		return p.Target == a.Target && slices.Contains(requestWords, p.Event)
 	}); i >= 0 {
 		if !physical {
-			return refused("transition")
+			return refused(InTransition)
 		}
 		on = slices.Contains(resets, ResetClass(tx.sched[i].Event))
 		tx.sched = slices.Delete(tx.sched, i, i+1)
@@ -594,7 +621,7 @@ func (m *Core) resetting(tx *txn, a Reset) {
 // transition is left to what ends it, which resets the host or takes its power.
 func (m *Core) guestOff(tx *txn, now time.Time, a GuestOff) Result {
 	if tx.busy(a.Computer) {
-		return refused("transition")
+		return refused(InTransition)
 	}
 	note := noteLeave
 	if a.Lost {
@@ -609,7 +636,7 @@ func (m *Core) guestOff(tx *txn, now time.Time, a GuestOff) Result {
 // at once.
 func (m *Core) guestReset(tx *txn, now time.Time, computer string) Result {
 	if tx.busy(computer) {
-		return refused("transition")
+		return refused(InTransition)
 	}
 	tx.give(computer, noteReboot)
 	if _, armed := tx.get(Faulted(computer, FaultPostHang)); armed { // a pause given to the last boot may stop the new one
@@ -1048,19 +1075,44 @@ func (m *Core) realise(tx *txn, parts []string, ev string) {
 func (m *Core) activate(tx *txn, part, firmware, version string) {
 	k := Slot(part, firmware, Active)
 	if was, ok := tx.get(k); !ok || was.Text != version {
-		for _, c := range slices.Sorted(maps.Keys(m.hosts)) {
-			h := m.hosts[c]
-			staged := tx.keys(StagedKey, c)
-			if h.SettingsPart != part || h.SettingsFirmware != firmware || h.KeepSettings || len(staged) == 0 {
-				continue
-			}
-			for _, s := range staged {
-				tx.drop(s)
-			}
-			tx.put(Region(c, SettingsEmptied), part)
-		}
+		m.emptySettings(tx, part, firmware)
 	}
 	tx.put(k, version)
+}
+
+// emptySettings drops the settings staged for each host whose settings the part's firmware holds and does not keep, as
+// its image changes, and records that it did.
+func (m *Core) emptySettings(tx *txn, part, firmware string) {
+	for _, c := range slices.Sorted(maps.Keys(m.hosts)) {
+		h := m.hosts[c]
+		staged := tx.keys(StagedKey, c)
+		if h.SettingsPart != part || h.SettingsFirmware != firmware || h.KeepSettings || len(staged) == 0 {
+			continue
+		}
+		for _, s := range staged {
+			tx.drop(s)
+		}
+		tx.put(Region(c, SettingsEmptied), part)
+	}
+}
+
+// found takes what a part's reader found in its flash. An image that is what the slot holds, on a flash not written again,
+// changes nothing.
+func (m *Core) found(tx *txn, a Found) {
+	k := Slot(a.Component, a.Firmware, Active)
+	was, ok := tx.get(k)
+	if a.Rewritten {
+		m.emptySettings(tx, a.Component, a.Firmware)
+	}
+	switch {
+	case a.Valid:
+		if !ok || was.Text != a.Version || was.Validity != Valid {
+			m.activate(tx, a.Component, a.Firmware, a.Version)
+		}
+	case !ok || was.Validity != Failed:
+		m.emptySettings(tx, a.Component, a.Firmware)
+		tx.set(k, cell{v: Value{Text: was.Text, Validity: Failed}})
+	}
 }
 
 func (m *Core) below(out []string, part string) []string {

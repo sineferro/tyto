@@ -22,6 +22,8 @@ func fitted() *platform.Recipe {
 		{Bus: "aspeed.i2c.bus.5", Address: 0x20, Kind: platform.PartCPLD, Registers: []platform.RecipeRegister{
 			{At: 0, Reads: platform.ReadsPresence, Of: "gpu1"}}},
 		{Bus: "aspeed.i2c.bus.6", Address: 0x6f, Kind: platform.PartClock, Chip: "nct3018y"},
+		{Bus: "aspeed.i2c.bus.1", Address: 0x42, Kind: platform.PartPMBus, Chip: "ltc4287", Shunt: 100,
+			Mux: &platform.RecipeMux{Address: 0x70, Channel: new(4)}},
 	}
 	return r
 }
@@ -39,6 +41,9 @@ func TestPartArguments(t *testing.T) {
 		pair(t, args, "-device", "i2c-extern,chardev=i2c1,bus=aspeed.i2c.bus.4,address=0x50")
 		pair(t, args, "-chardev", "socket,id=i2c2,path=/run/node/bmc/i2c2.sock,server=on,wait=off")
 		pair(t, args, "-device", "i2c-extern,chardev=i2c2,bus=aspeed.i2c.bus.5,address=0x20")
+	})
+	t.Run("a part behind a multiplexer is on the bus the emulator names by the multiplexer and channel", func(t *testing.T) {
+		pair(t, args, "-device", "i2c-extern,chardev=i2c4,bus=aspeed.i2c.bus.1/pca954x[70]/i2c.4,address=0x42")
 	})
 	t.Run("a comma of the directory is doubled", func(t *testing.T) {
 		args, err := commandLine(fitted(), "/run/a,b/bmc", macs, "127.0.0.1:8443", "", true, nil, nil)
@@ -61,7 +66,7 @@ func TestPartArguments(t *testing.T) {
 func TestNewParts(t *testing.T) {
 	t.Run("each kind is its type, in the order of the recipe", func(t *testing.T) {
 		parts, err := newParts(fitted(), nil, nil)
-		if err != nil || len(parts) != 4 {
+		if err != nil || len(parts) != 5 {
 			t.Fatalf("newParts = %v, %v", parts, err)
 		}
 		if _, ok := parts[0].(*i2c.Sensor); !ok {
@@ -76,6 +81,18 @@ func TestNewParts(t *testing.T) {
 		if _, ok := parts[3].(*i2c.Clock); !ok {
 			t.Errorf("part 3 is %T", parts[3])
 		}
+		p, ok := parts[4].(*i2c.PMBus)
+		if !ok {
+			t.Fatalf("part 4 is %T", parts[4])
+		}
+		// The packet error code of a read covers the address, so it tells which the part was made with.
+		p.Set(i2c.PMBusState{Present: true})
+		if !p.Start(false) || !p.Write(0x19) || !p.Start(true) {
+			t.Fatal("CAPABILITY was refused")
+		}
+		if got, code := p.Read(), p.Read(); got != 0xd0 || code != 0x38 {
+			t.Errorf("CAPABILITY of the part at 0x42 reads %#02x, %#02x", got, code)
+		}
 	})
 	t.Run("every size the file takes is a part", func(t *testing.T) {
 		for _, size := range []platform.Size{128, 256, 4 << 10, 8 << 10, 16 << 10, 32 << 10, 64 << 10} {
@@ -88,8 +105,9 @@ func TestNewParts(t *testing.T) {
 	})
 	t.Run("a kind or a size it has no part for is refused", func(t *testing.T) {
 		for name, edit := range map[string]func(*platform.RecipeI2C){
-			"no kind":      func(x *platform.RecipeI2C) { x.Kind = "" },
-			"a size of 64": func(x *platform.RecipeI2C) { x.Kind, x.Size = platform.PartEEPROM, 64 },
+			"no kind":                  func(x *platform.RecipeI2C) { x.Kind = "" },
+			"a chip it has no map for": func(x *platform.RecipeI2C) { x.Kind, x.Chip = platform.PartPMBus, "lm25066" },
+			"a size of 64":             func(x *platform.RecipeI2C) { x.Kind, x.Size = platform.PartEEPROM, 64 },
 		} {
 			r := fitted()
 			edit(&r.I2C[1])

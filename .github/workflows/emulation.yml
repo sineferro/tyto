@@ -63,14 +63,14 @@ jobs:
     name: ${{ matrix.journey }}
     runs-on: ubuntu-26.04
     # A journey's legs, each bounded in the Makefile: two live test packages of LIVETIMEOUT (90m) each, and for sdk the
-    # scenarios' EMUTIMEOUT (30m) besides; then 15m for QEMU, the image and the guest's kernel.
+    # scenarios' EMUTIMEOUT (75m) besides; then 15m for QEMU, the image and the guest's kernel.
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - journey: sdk
-            timeout: 225
+            timeout: 270
             url: https://github.com/AspeedTech-BMC/openbmc/releases/download/v11.01/ast2600-default-image.tar.gz
             packing: tar
             download_sha256: 3c5b4d4ccf27b0d208a073f98426db54cd751b96143180cd15df1a83978f832c

@@ -9,6 +9,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/machine/vm/qmp"
+	"github.com/sineferro/tyto/platform"
 )
 
 const (
@@ -285,6 +286,14 @@ func (w *wire) edge(key string, asserted bool) {
 		return
 	}
 	w.was[key] = asserted
+	if key == "power-out" && w.c.cfg.Recipe.Lines[key].Mode == platform.LineLevel {
+		kind := PowerDropped
+		if asserted {
+			kind = PowerRaised
+		}
+		w.c.tell(Word{Kind: kind, Run: w.r.number})
+		return
+	}
 	switch {
 	case !asserted && key == "power-out":
 		w.stopHold()

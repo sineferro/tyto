@@ -83,16 +83,17 @@ GUESTKERNEL  = kernel=$$(scripts/guest-kernel.sh '$(KERNELDIR)') && \
 # How long the journey scenarios may take on a host's virtual machine, the guest's build with them.
 VMTIMEOUT   ?= 20m
 # The scenarios that run on a node whose BMC is the SDK image in an emulator, as well as on the simulated controller: those
-# whose text states nothing that only the simulation does, which are power and resets through the service's own Redfish, and
-# connection faults. They share one boot, so each starts with the host brought to its captured power state, and the order
-# they run in still matters for what the firmware holds besides. Left off, each for its reason:
+# whose text states nothing that only the simulation does, which are power and resets through the service's own Redfish, power
+# and boot flags over IPMI, and connection faults. Those of a machine share one boot, so each starts with the host brought to
+# its captured power state, and the order they run in still matters for what the firmware holds besides. Those that require a
+# host that is on run on host-on. Left off, each for its reason:
 #   bios-enumerations: judges staged settings against the enumeration the capture holds
 #   bios-settings: judges staged settings and post codes the simulated controller keeps
 #   bios-unenumerated: judges the gap list the simulated controller keeps
-#   bmclib-boot: starts with the host on, and the test roost's host starts off
+#   bmclib-boot: not yet tried on a firmware
 #   bmclib-media-protocol: needs virtual media, which the host platform does not offer
 #   bmclib-media: needs virtual media, which the host platform does not offer
-#   bmclib-power: starts with the host on
+#   bmclib-power: not yet tried on a firmware
 #   bmclib-relay: needs a relay
 #   boot-override: compares the override with the capture's boot targets
 #   boot-target-kept: judges where the simulated machine keeps a boot's target
@@ -106,17 +107,17 @@ VMTIMEOUT   ?= 20m
 #   client-controller-reset: resets the controller through the simulated one's call
 #   client-inventory-links: judges inventory links against the capture
 #   client-inventory: writes firmware into the machine and reads the capture's inventory
-#   client-nmi: starts with the host on and advances the clock
+#   client-nmi: advances the clock by minutes
 #   client-odata: judges OData annotations against the capture
 #   client-os: advances the clock by minutes over the host's OS
-#   client-power: starts with the host on
+#   client-power: advances the clock by an hour
 #   client-read: judges a body against the capture
 #   client-reset-force-on: needs ForceOn, which the capture of the host does not allow
-#   client-reset-force-restart-power: starts with the host running its OS
-#   client-reset-force-restart: starts with the host running its OS
-#   client-reset-graceful-restart: starts with the host running its OS
-#   client-reset-graceful-shutdown: starts with the host running its OS, and the host starts off
-#   client-reset-power-cycle: starts with the host running its OS
+#   client-reset-force-restart-power: advances the clock by minutes
+#   client-reset-force-restart: not yet tried on a firmware
+#   client-reset-graceful-restart: not yet tried on a firmware
+#   client-reset-graceful-shutdown: not yet tried on a firmware
+#   client-reset-power-cycle: not yet tried on a firmware
 #   client-service: judges the service root against the capture
 #   client-telemetry: needs sensors and advances the clock
 #   client: judges the service root against the capture
@@ -138,11 +139,9 @@ VMTIMEOUT   ?= 20m
 #   gofish: judges bodies against the capture
 #   host-provision: needs the host's virtual machine
 #   host-run: needs the host's virtual machine and IPMI over LAN
-#   ipmi-account: needs an accounts collection, which the capture of the host does not serve
-#   ipmi-boot: starts with the host on
-#   ipmi-event-log: needs an event log, which the host platform does not have
-#   ipmi-power: starts with the host on
-#   ipmi-sensor: needs sensors, which the host platform does not have
+#   ipmi-account: requires an accounts collection in the roost's data, and neither host's nor host-on's holds one
+#   ipmi-event-log: needs the event log Events and the part card1 to remove, and the host platform has no event log or parts
+#   ipmi-sensor: needs the sensor CardTemp in the roost's data and its signal card1.temp0, and the host platform has no sensors
 #   level-act: levels the simulated controller
 #   level-steps: levels the simulated controller
 #   network-link: levels the simulated controller and advances the clock
@@ -185,10 +184,11 @@ VMTIMEOUT   ?= 20m
 #   tool-json: tries the runner's own tools, not the controller
 #   tool-text: tries the runner's own tools, not the controller
 #   virtual-media: needs virtual media, which the host platform does not offer
-EMULATED     = connection-faults gofish-power
-# How long those scenarios may take: a boot of up to 10m, then for each of the two up to 6m to bring the machine and the
-# firmware to its start and 3m for its steps. A firmware lost between them fails the run without waiting it out twice.
-EMUTIMEOUT  ?= 30m
+EMULATED     = connection-faults gofish-power ipmi-power ipmi-boot
+# How long those scenarios may take: a boot of up to 10m for each of host and host-on, then for each of the six runs on
+# them up to 6m to bring the machine and the firmware to its start and 3m for its steps. A firmware lost between two fails
+# the machine's others without waiting it out again.
+EMUTIMEOUT  ?= 75m
 # The gate cases that only the live tests of the emulated controller carry, and how long the tests of one package may take.
 # The longest, the node's on the SDK image, start or restart its firmware some eight times, up to 10m each, and take some
 # minutes besides. That is not the sum of every wait's own bound: a run whose updates and boots all come near theirs ends
@@ -338,7 +338,8 @@ gate:
 ## executable), booted from the test guest built from the kernel that scripts/guest-kernel.sh fetches into KERNELDIR, the
 ## run bounded by VMTIMEOUT; any other HOST is refused. EMULATE=bmc runs only the EMULATED scenarios, the BMC of each node
 ## the firmware image TYTO_TEST_BMC_IMAGE names, run by the ARM program TYTO_TEST_QEMU_ARM names (exit 2 where either is
-## missing), with the settings of testing/emulation, one boot for all of them, bounded by EMUTIMEOUT; not with HOST
+## missing), with the settings of testing/emulation, one boot for each machine of the emulated roost, bounded by EMUTIMEOUT;
+## not with HOST
 scenarios: export ROOST := $(or $(ROOST),testing/roost)
 scenarios:
 	@case '$(HOST)' in ''|vm) ;; *) echo 'scenarios: HOST is vm, or none'; exit 2;; esac

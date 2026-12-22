@@ -370,6 +370,12 @@ func vocabulary(k Key, word string) bool {
 	return w == nil || slices.Contains(w, word)
 }
 
+// unreadable says whether k is an active image that was found not valid, the one state that is not a signal's and may be
+// other than valid.
+func unreadable(k Key, v Validity) bool {
+	return v == Failed && k.Class() == SlotKey && k.Slot() == Active
+}
+
 // mailboxText says whether text is one the mailbox can hold at k: a computer's boot order a list of entries, none
 // empty, its hang a state of its POST short of boot complete, a failed apply armed or shown one its host states, the
 // settings emptied by the part that holds them, and its other faults no text.
@@ -412,7 +418,7 @@ func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
 		owner, isMedia := m.attachment(k)
 		cabler, isCable := m.cabled(k)
 		if !m.pl.holds(k) && !isSetting && !isMedia && !isCable || !slices.Contains(validities, v.Validity) ||
-			v.Validity != Valid && k.Class() != QuantityKey || !m.mailboxText(k, v.Text) {
+			v.Validity != Valid && k.Class() != QuantityKey && !unreadable(k, v.Validity) || !m.mailboxText(k, v.Text) {
 			return false
 		}
 		if isMedia {
