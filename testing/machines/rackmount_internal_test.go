@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -188,4 +189,30 @@ func TestWrittenChangesNothingOutside(t *testing.T) {
 	}
 	t.Cleanup(func() { removeTree(made) })
 	modes(map[string]fs.FileMode{above: 0o750, out: 0o750, made: 0o500})
+}
+
+// The copy outlives no process that made it. The child's standard error is read to its end, so the parent looks only
+// once whatever removes the copy has let go of it.
+func TestOwnIsRemovedWithItsProcess(t *testing.T) {
+	t.Parallel()
+	const child = "TEST_MACHINES_OWN"
+	if os.Getenv(child) != "" {
+		if _, err := os.Stdout.WriteString(Own(t) + "\n"); err != nil {
+			t.Fatal(err)
+		}
+		os.Exit(0) // as a binary whose tests run no cleanup after them
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), child+"=1", "TMPDIR="+t.TempDir())
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	dir := strings.TrimSpace(string(out))
+	if err != nil || !strings.HasPrefix(filepath.Base(dir), roostPrefix) {
+		t.Fatalf("the child: %v, %q %q", err, out, stderr.String())
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Cleanup(func() { removeTree(dir) })
+		t.Errorf("the copy stands after its process ended: %v", err)
+	}
 }

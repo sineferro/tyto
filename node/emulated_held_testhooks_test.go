@@ -322,6 +322,64 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			}
 			ended(t, e, machine.PowerOn)
 		})
+		t.Run("a restore drops the order that the line was owed", func(t *testing.T) {
+			e, f, _ := heldRig(t, levelled)
+			words := logLines(t)
+			raised(t, e, f, words)
+			took := countTaken(e) // the line's first reading orders the host off at the start
+			snap, err := e.n.snapshot()
+			testkit.Must(t, err)
+			set(t, e, f, true)
+			words.await(t, emulated.PowerDropped)
+			testkit.Must(t, e.n.restore(snap))
+			through(t, e)
+			until(t, e, "the host on", powerIs(machine.PowerOn))
+			// Two pushes of the feed's, each after a batch of the test's, so that one began after the power on had ended.
+			for _, health := range []string{machine.HealthWarning, machine.HealthCritical} {
+				fedAfter(t, e, machine.Condition{Component: "board", Health: health})
+			}
+			if n := took.of(machine.Power{Computer: "host", Op: machine.Off}); n != 0 {
+				t.Errorf("%d orders to power off were taken, want none", n)
+			}
+		})
+		t.Run("a restore takes what the flash holds then as read, until it is written again", func(t *testing.T) {
+			e, f, path := heldRig(t, nil)
+			words, took := logLines(t), countTaken(e)
+			off(t, e)
+			was := active(e)
+			snap, err := e.n.snapshot()
+			testkit.Must(t, err)
+			before, err := os.ReadFile(path)
+			testkit.Must(t, err)
+			write(t, path, "9.9.9")
+			testkit.Must(t, e.n.restore(snap))
+			takes := func(want machine.Value) {
+				t.Helper()
+				pressed(t, e, f, words)
+				if got := active(e); got != want {
+					t.Errorf("the active BIOS = %+v at the power on, want %+v", got, want)
+				}
+				off(t, e)
+			}
+			takes(was)
+			takes(was) // and at the next one
+			// A read that fails says nothing of the flash, and leaves it as taken.
+			testkit.Must(t, os.Rename(path, path+".gone"))
+			takes(was)
+			testkit.Must(t, os.Rename(path+".gone", path))
+			takes(was)
+			// What was there before the restore is other bytes than it read, so a write.
+			testkit.Must(t, os.WriteFile(path, before, 0o600))
+			takes(was)
+			again := machine.Found{Component: "bios", Firmware: "fw", Version: was.Text, Valid: true, Rewritten: true}
+			if n := took.of(again); n != 1 {
+				t.Errorf("the machine took %+v %d times, want once", again, n)
+			}
+			write(t, path, "8.8.8")
+			takes(machine.Value{Text: "8.8.8", Validity: machine.Valid})
+			write(t, path, "9.9.9") // the bytes that the restore discarded, written anew
+			takes(machine.Value{Text: "9.9.9", Validity: machine.Valid})
+		})
 		t.Run("a reset of the firmware drops the order that its line was owed", func(t *testing.T) {
 			e, f, _ := heldRig(t, levelled)
 			words := logLines(t)

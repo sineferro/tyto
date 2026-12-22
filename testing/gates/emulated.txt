@@ -5,5 +5,5 @@
 # Ranges are PREFIX-a..b. Read by internal/dev/gatecheck.
 # T-EMUC-016 is one scenario text for both controllers: this file carries it on the simulated one, and its emulated half is
 # make scenarios EMULATE=bmc, which make emulation runs and judges by exit code.
-EMUC ./emulated ./emulated/i2c ./node ./platform: T-EMUC-001..006, T-EMUC-011, T-EMUC-012, T-EMUC-014, T-EMUC-015, T-EMUC-017, T-EMUC-020, T-EMUC-023, T-EMUC-025, T-EMUC-026, T-EMUC-028, T-EMUC-029, T-EMUC-051, T-EMUC-054, T-EMUC-056, T-EMUC-057, T-EMUC-061..063
+EMUC ./emulated ./emulated/endpoint ./emulated/i2c ./node ./platform: T-EMUC-001..006, T-EMUC-011, T-EMUC-012, T-EMUC-014, T-EMUC-015, T-EMUC-017, T-EMUC-020, T-EMUC-023, T-EMUC-025, T-EMUC-026, T-EMUC-028, T-EMUC-029, T-EMUC-051, T-EMUC-054, T-EMUC-056, T-EMUC-057, T-EMUC-061..063, T-EMUC-143
 EMUC T-EMUC-016: connection-faults

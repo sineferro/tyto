@@ -237,6 +237,8 @@ const (
 	PartClock  = "clock"
 	PartPMBus  = "pmbus"
 	PartPLDM   = "pldm"
+	// PartCPLDConfig also answers three addresses up, where a write resets it.
+	PartCPLDConfig = "cpld-config"
 )
 
 // RecipeI2C is a part that tyto plays on a bus of the board, at an address of it. Its kind says which of the other keys it
@@ -244,7 +246,9 @@ const (
 // in the controller's IPMI; a CPLD is a file of registers, each reading one fact of the machine; a clock is the real-time
 // clock chip Chip, which tells the controller's time; a pmbus is the power part Chip of the component Of, which reads the
 // signals of Signals; a pldm part is a firmware device over MCTP, which writes to the controller at Controller and updates
-// Firmware of the part Of, which the controller must flash. Mux puts any of them behind a multiplexer of the bus.
+// Firmware of the part Of, which the controller must flash; a CPLD's configuration port is that of the chip Chip, whose
+// design is the Firmware of the part Of. A register file with an Of answers only while that part's configuration port holds
+// a design. Mux puts any of them behind a multiplexer of the bus.
 type RecipeI2C struct {
 	Bus       string           `yaml:"bus"`
 	Address   int              `yaml:"address"`
@@ -702,6 +706,9 @@ func (c emuCheck) wiring(at string, r *Recipe) error {
 		if x.Mux != nil {
 			muxes[slot{bus: x.Bus, addr: x.Mux.Address}] = true
 			behind[slot{bus: x.Bus, addr: x.Address}] = true
+			if x.Kind == PartCPLDConfig {
+				behind[slot{bus: x.Bus, addr: x.Address + 3}] = true
+			}
 		}
 	}
 	// written is the addresses that a firmware device writes to, which no part of its bus can be at.
@@ -727,6 +734,7 @@ func (c emuCheck) wiring(at string, r *Recipe) error {
 			return err
 		}
 	}
+	configured := map[string]bool{}
 	for j, x := range r.I2C {
 		xat := fmt.Sprintf("%s/i2c/%d", at, j)
 		if err := c.bus(xat+"/bus", x.Bus); err != nil {
@@ -745,12 +753,27 @@ func (c emuCheck) wiring(at string, r *Recipe) error {
 		if err := cmp.Or(address(xat+"/address", s, false), c.part(xat, x)); err != nil {
 			return err
 		}
-		if x.Kind == PartPLDM {
+		switch x.Kind {
+		case PartPLDM:
 			to := slot{bus: x.Bus, addr: x.Controller}
 			if x.Controller < 0x08 || x.Controller > 0x77 || taken[to] || muxes[to] || behind[to] {
 				return c.bad(xat+"/controller", "an address outside 0x08 to 0x77, or that of a part of the bus")
 			}
 			written[to] = true
+		case PartCPLDConfig:
+			s.addr += 3
+			if err := address(xat+"/address", s, false); err != nil {
+				return err
+			}
+			if configured[x.Of] {
+				return c.bad(xat+"/of", "a part with a configuration port already")
+			}
+			configured[x.Of] = true
+		}
+	}
+	for j, x := range r.I2C {
+		if x.Kind == PartCPLD && x.Of != "" && !configured[x.Of] {
+			return c.ref(fmt.Sprintf("%s/i2c/%d/of", at, j), "a part with no configuration port in the recipe")
 		}
 	}
 	if r.SSIF != nil {
@@ -776,6 +799,9 @@ const (
 	maxShunt  = 10000 // micro-ohms
 )
 
+// cpldChips are the parts whose configuration port tyto plays.
+var cpldChips = []string{"lcmxo2-4000hc", "lcmxo3lf-4300c"}
+
 // clockChips are the register maps of a clock chip that tyto plays.
 var clockChips = []string{"nct3018y"}
 
@@ -787,23 +813,24 @@ func (c emuCheck) part(at string, x RecipeI2C) error {
 		"component": x.Component != 0}
 	takes := map[string][]string{PartSensor: {"signal"}, PartEEPROM: {"size", "fru"}, PartCPLD: {"registers"},
 		PartClock: {"chip"}, PartPMBus: {"chip", "of", "signals"},
-		PartPLDM: {"controller", "of", "firmware", "iana", "uuid", "component"}}[x.Kind]
+		PartPLDM: {"controller", "of", "firmware", "iana", "uuid", "component"}, PartCPLDConfig: {"chip", "of", "firmware"},
+	}[x.Kind]
 	if x.Kind == PartPMBus && x.Chip == shuntChip {
 		takes = append(takes, "shunt")
 	}
 	switch {
 	case x.Kind == "":
-		return c.bad(at+"/kind",
-			"a part without its kind, which every part of i2c has: sensor, eeprom, cpld, clock, pmbus or pldm")
+		return c.bad(at+"/kind", "a part without its kind, which every part of i2c has: "+
+			"sensor, eeprom, cpld, cpld-config, clock, pmbus or pldm")
 	case takes == nil:
-		return c.bad(at+"/kind", "a part that is none of sensor, eeprom, cpld, clock, pmbus and pldm")
+		return c.bad(at+"/kind", "a part that is none of sensor, eeprom, cpld, cpld-config, clock, pmbus and pldm")
 	}
 	for _, key := range []string{"signal", "size", "fru", "registers", "chip", "of", "signals", "shunt", "controller", "firmware",
 		"iana", "uuid", "component"} {
 		switch {
 		case slices.Contains(takes, key) && !has[key]:
 			return c.bad(at+"/"+key, "a "+x.Kind+" without it")
-		case !slices.Contains(takes, key) && has[key]:
+		case !slices.Contains(takes, key) && has[key] && (key != "of" || x.Kind != PartCPLD):
 			return c.bad(at+"/"+key, "a key that a "+x.Kind+" has not")
 		}
 	}
@@ -819,6 +846,16 @@ func (c emuCheck) part(at string, x RecipeI2C) error {
 	case PartClock:
 		if !slices.Contains(clockChips, x.Chip) {
 			return c.bad(at+"/chip", "a clock chip that is none tyto knows")
+		}
+	case PartCPLDConfig:
+		part, ok := c.hw.Components[x.Of]
+		switch {
+		case !slices.Contains(cpldChips, x.Chip):
+			return c.bad(at+"/chip", "a CPLD that is none tyto knows")
+		case !ok:
+			return c.ref(at+"/of", "a part the hardware does not have")
+		case !slices.Contains(part.Firmware, x.Firmware):
+			return c.ref(at+"/firmware", "firmware the part does not have")
 		}
 	case PartCPLD:
 		return c.registers(at+"/registers", x.Registers)

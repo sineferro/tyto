@@ -65,7 +65,7 @@ func TestPartArguments(t *testing.T) {
 
 func TestNewParts(t *testing.T) {
 	t.Run("each kind is its type, in the order of the recipe", func(t *testing.T) {
-		parts, err := newParts(fitted(), nil, nil, nil)
+		parts, err := newParts(fitted(), nil, nil, nil, nil)
 		if err != nil || len(parts) != 5 {
 			t.Fatalf("newParts = %v, %v", parts, err)
 		}
@@ -98,7 +98,7 @@ func TestNewParts(t *testing.T) {
 		for _, size := range []platform.Size{128, 256, 4 << 10, 8 << 10, 16 << 10, 32 << 10, 64 << 10} {
 			r := fitted()
 			r.I2C[1].Size = size
-			if _, err := newParts(r, nil, nil, nil); err != nil {
+			if _, err := newParts(r, nil, nil, nil, nil); err != nil {
 				t.Errorf("a size of %d: %v", size, err)
 			}
 		}
@@ -111,7 +111,7 @@ func TestNewParts(t *testing.T) {
 		} {
 			r := fitted()
 			edit(&r.I2C[1])
-			if _, err := newParts(r, nil, nil, nil); !errors.Is(err, ErrSettings) {
+			if _, err := newParts(r, nil, nil, nil, nil); !errors.Is(err, ErrSettings) {
 				t.Errorf("%s: newParts = %v, want ErrSettings", name, err)
 			}
 		}

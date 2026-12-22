@@ -306,6 +306,8 @@ An image that could not be given is listed among the run's divergences, as `host
 
 ## Run the BMC from its firmware image
 
+[emulate.md](emulate.md) is the walk-through; this is the reference.
+
 By default the node's BMC is the simulated controller. `--emulate bmc --image bmc=FILE --vm SETTINGS` has the node run the
 BMC's own firmware image in QEMU instead, as the platform tree's `emulation/bmc.yaml` says (see
 [the emulation file](../reference/roost.md#emulationcontrolleryaml)): its flash is built from the image the first time, its

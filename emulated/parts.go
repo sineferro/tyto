@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,8 +29,10 @@ const (
 )
 
 // newParts are the parts of r, each as its kind says, in the order of the recipe. A clock chip tells what now says and gives
-// set what the firmware writes to it. A firmware device says to log what it drops.
-func newParts(r *platform.Recipe, now func() time.Time, set func(time.Time), log func(string)) ([]i2c.Device, error) {
+// set what the firmware writes to it. A firmware device says to log what it drops; a configuration port calls reconfigured
+// each time its CPLD configures itself.
+func newParts(r *platform.Recipe, now func() time.Time, set func(time.Time), log func(string),
+	reconfigured func()) ([]i2c.Device, error) {
 	var out []i2c.Device
 	for _, x := range r.I2C {
 		switch x.Kind {
@@ -59,8 +62,20 @@ func newParts(r *platform.Recipe, now func() time.Time, set func(time.Time), log
 			address, to := uint8(x.Address), uint8(x.Controller) //nolint:gosec // 0x08 to 0x77, as the file is checked
 			out = append(out, endpoint.New(endpoint.Config{Address: address, Controller: to, IANA: x.IANA, UUID: [16]byte(uuid),
 				Component: x.Component, Log: log}))
+		case platform.PartCPLDConfig:
+			c, ok := i2c.NewCPLDConfig(x.Chip, reconfigured)
+			if !ok {
+				return nil, ErrSettings
+			}
+			out = append(out, c)
 		default:
 			return nil, ErrSettings
+		}
+	}
+	// The reset addresses follow the recipe's parts, whose places the node knows them by.
+	for i := range r.I2C {
+		if c, ok := out[i].(*i2c.CPLDConfig); ok {
+			out = append(out, c.Reset())
 		}
 	}
 	return out, nil
@@ -75,6 +90,19 @@ func busPath(x platform.RecipeI2C) string {
 	return fmt.Sprintf("%s/pca954x[%x]/i2c.%d", x.Bus, x.Mux.Address, *x.Mux.Channel)
 }
 
+// wired is where each of the parts of r sits: those of the recipe, then the reset address of each configuration port, in
+// the order newParts gives them.
+func wired(r *platform.Recipe) []platform.RecipeI2C {
+	out := slices.Clone(r.I2C)
+	for _, x := range r.I2C {
+		if x.Kind == platform.PartCPLDConfig {
+			x.Address += 3
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
 // socketPath is where the emulator listens for part i.
 func socketPath(dir string, i int) string { return filepath.Join(dir, "i2c"+strconv.Itoa(i)+".sock") }
 
@@ -87,7 +115,7 @@ func controllerPath(dir string, i int) string {
 // that is played over it, and for a firmware device a second of both, by which it writes to the controller.
 func partArgs(r *platform.Recipe, dir string) ([]string, error) {
 	var args []string
-	for i, x := range r.I2C {
+	for i, x := range wired(r) {
 		path := socketPath(dir, i)
 		if len(path) > maxSocket {
 			return nil, ErrDirectory
@@ -116,7 +144,11 @@ func partArgs(r *platform.Recipe, dir string) ([]string, error) {
 	return args, nil
 }
 
-// Parts are the controller's parts, in the order of its recipe's i2c list. What they answer is what was last set on them: they
+// Reconfigured receives after the firmware has had a CPLD configure itself again.
+func (c *Controller) Reconfigured() <-chan struct{} { return c.reconfigured }
+
+// Parts are the controller's parts, in the order of its recipe's i2c list, then the reset address of each configuration
+// port, in the order of their ports. What they answer is what was last set on them: they
 // are safe to set from any goroutine, and never wait on the controller.
 func (c *Controller) Parts() []i2c.Device { return c.parts }
 

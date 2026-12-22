@@ -5,7 +5,10 @@ package endpoint
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"hash/crc32"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -362,8 +365,55 @@ func TestBrokenInput(t *testing.T) {
 	})
 }
 
+// TestRecorded plays the BMC's side of an update that a BMC's own firmware daemons ran against this device. The exchange
+// carries no times, and nothing the device said in it came of a timer, so the replay's time stands still.
 func TestRecorded(t *testing.T) {
 	t.Run("T-EMUC-143", func(t *testing.T) {
-		t.Skip("PENDING: no exchange of a live run is recorded yet")
+		file, err := os.ReadFile(filepath.Join("testdata", "pldm-update.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := newUpdater(t)
+		// The device and the part as they were for that exchange; a host reset is what realises the part's image.
+		u.e = New(Config{Address: devAddr, Controller: bmcAddr, IANA: 32473, Component: 1,
+			UUID: [16]byte{0x6f, 0x9c, 0x2b, 0x7e, 0x1a, 0x4d, 0x4c, 0x3b, 0x9f, 0x2e, 0x5d, 0x8a, 0x1b, 0x0c, 0x7e, 0x43},
+			Log:  func(s string) { u.logs = append(u.logs, s) }})
+		u.part.state = State{Active: "3.0", Methods: 1 << 3}
+		u.e.Bind(u.part)
+
+		var said [][]byte // by the device, and not yet matched
+		answers := 0
+		for i, line := range strings.Split(strings.TrimSuffix(string(file), "\n"), "\n") {
+			if strings.HasPrefix(line, "#") {
+				continue
+			}
+			way, text, _ := strings.Cut(line, " ")
+			frame, err := hex.DecodeString(text)
+			if err != nil || len(frame) == 0 || way != ">" && way != "<" {
+				t.Fatalf("line %d is no frame", i+1)
+			}
+			if way == ">" {
+				if len(said) != 0 {
+					t.Fatalf("before line %d the device said %d frames more than were recorded: %x", i+1, len(said), said[0])
+				}
+				if !u.write(frame) {
+					t.Fatalf("line %d: the frame was refused", i+1)
+				}
+				u.pump()
+				said = u.e.take()
+				continue
+			}
+			if len(said) == 0 {
+				t.Fatalf("line %d: the device said nothing, want %x", i+1, frame)
+			}
+			if !bytes.Equal(said[0], frame) {
+				t.Fatalf("line %d: the device said\n%x\nwant\n%x", i+1, said[0], frame)
+			}
+			said, answers = said[1:], answers+1
+		}
+		u.e.flush()
+		if len(said) != 0 || answers == 0 || len(u.logs) != 0 || !slices.Equal(u.part.flashed, []string{"3.1"}) {
+			t.Errorf("%d frames left over, %d matched, logged %q, flashed %q", len(said), answers, u.logs, u.part.flashed)
+		}
 	})
 }

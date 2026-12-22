@@ -475,6 +475,22 @@ func (m *Core) feed(tx *txn, a Feed) {
 		m.fanOut(tx, "", "ac-restore")
 		m.follow(tx)
 		m.realise(tx, m.pl.parts, string(ACCycle))
+		m.supply(tx, m.pl.parts)
+	}
+}
+
+// supply counts that each of parts which is there got its own power back.
+func (m *Core) supply(tx *txn, parts []string) {
+	for _, p := range parts {
+		k := Region(p, Supplies)
+		if _, held := m.pl.held[k]; !held {
+			continue
+		}
+		if _, out := tx.get(Faulted(p, FaultAbsent)); out || tx.text(UnitPower) == ACOff {
+			continue
+		}
+		n, _ := strconv.ParseUint(tx.text(k), 10, 64)
+		tx.put(k, strconv.FormatUint(n+1, 10))
 	}
 }
 
@@ -603,6 +619,7 @@ func (m *Core) resetting(tx *txn, a Reset) {
 	ev := string(a.Class)
 	if a.Class == ACCycle {
 		m.undergo(tx, "", append(slices.Clone(lost), "ac-restore", string(ACCycle))...)
+		m.supply(tx, m.pl.parts)
 	}
 	if a.Class != HostReset && tx.text(Region(a.Target, PowerRegion)) != PowerOff {
 		m.effect(tx, a.Target, "power-off")
@@ -799,6 +816,9 @@ func (m *Core) reseat(tx *txn, part string) {
 	}
 	m.interrupt(tx, seated)
 	m.realise(tx, seated, string(ACCycle))
+	if in {
+		m.supply(tx, seated)
+	}
 	outcome := platform.ReseatClears
 	if o := m.hw.Faults.PoweredReseat; o != "" && in && m.powered(tx, part) {
 		outcome = o
@@ -840,7 +860,10 @@ func (m *Core) replace(tx *txn, a Replace) {
 // pull takes a part out, and with it every part it carries that is not out already, marked out by it; or puts it back.
 func (m *Core) pull(tx *txn, part string, back bool) {
 	if back {
-		m.putBack(tx, part)
+		_, out := tx.get(Faulted(part, FaultAbsent))
+		if seated, in := m.putBack(tx, part); out && in {
+			m.supply(tx, seated)
+		}
 		return
 	}
 	for _, p := range m.seated(nil, part) {

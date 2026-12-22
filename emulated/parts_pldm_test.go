@@ -39,7 +39,7 @@ func TestFirmwareDevicePart(t *testing.T) {
 			}
 		})
 		t.Run("the part is the firmware device", func(t *testing.T) {
-			parts, err := newParts(pldmBoard(), nil, nil, nil)
+			parts, err := newParts(pldmBoard(), nil, nil, nil, nil)
 			if err != nil || len(parts) != 1 {
 				t.Fatalf("newParts = %v, %v", parts, err)
 			}

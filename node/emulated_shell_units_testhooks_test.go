@@ -211,7 +211,8 @@ func TestKeptShell(t *testing.T) {
 func FuzzShellReadings(f *testing.F) {
 	const of = "xyz.openbmc_project.Software.Activation.Activations."
 	for _, seed := range []string{"/a/networks/1/endpoints/9 ay 2 0 1\n", "/xyz/openbmc_project/software/a;reboot\n",
-		"/xyz/openbmc_project/software/12ab_3\n", "s \"" + of + "Active\"\n", "ay -1", ""} {
+		"/xyz/openbmc_project/software/12ab_3\n", "s \"" + of + "Active\"\n", "ay -1", "",
+		"t 14 | s \"0x40\" | s \"a.b.CPLD\" | t 40981\n"} {
 		f.Add([]byte(seed))
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {
@@ -223,6 +224,11 @@ func FuzzShellReadings(f *testing.F) {
 			}
 		}
 		endpointOfType(b, 1)
+		for _, u := range updatersAt(b, 14, 0x40) {
+			if u.compatible == "" || len(u.compatible) > 255 || u.iana == 0 {
+				t.Errorf("updatersAt(%q) gave %+v", b, u)
+			}
+		}
 		if a := activationOf(b); a != "" && !strings.HasSuffix(strings.TrimSuffix(string(b), "\n"), "."+a+"\"") {
 			t.Errorf("activationOf(%q) = %q", b, a)
 		}
@@ -253,6 +259,27 @@ func TestBMCShellReadings(t *testing.T) {
 		want := []string{"/xyz/openbmc_project/software/12ab_3", "/xyz/openbmc_project/software/d"}
 		if got := softwarePaths([]byte(tree)); !slices.Equal(got, want) {
 			t.Errorf("softwarePaths = %q", got)
+		}
+	})
+	t.Run("the updater records of the part at a bus and address", func(t *testing.T) {
+		for listing, want := range map[string][]updater{
+			"t 14 | s \"0x40\" | s \"a.b.CPLD\" | t 40981\n":                                 {{"a.b.CPLD", 40981}},
+			"s \"14\" | t 64 | s \"a.b.CPLD\" | u 40981\n":                                   {{"a.b.CPLD", 40981}},
+			"t 14 | s \"0x40\" | s \"a.b.CPLD\" | t 1\nt 14 | t 64 | s \"a.b.CPLD\" | t 1\n": {{"a.b.CPLD", 1}},
+			"t 14 | t 64 | s \"a\" | t 1\nt 14 | t 64 | s \"b\" | t 1\n":                     {{"a", 1}, {"b", 1}},
+			"t 14 | t 64 | s \"a\" | t 1\nt 14 | t 64 | s \"a\" | t 2\n":                     {{"a", 1}, {"a", 2}},
+			"t 13 | t 64 | s \"a\" | t 1\n":                                                  nil, // another bus
+			"t 14 | t 65 | s \"a\" | t 1\n":                                                  nil, // another address
+			"t 14 | t 64 | s \"\" | t 1\n":                                                   nil,
+			"t 14 | t 64 | s \"a\" | t 0\n":                                                  nil,
+			"t 14 | t 64 | s \"a\" | t 4294967296\n":                                         nil,
+			"t 14 | t 64 | t 7 | t 1\n":                                                      nil,
+			"t 14 | t 64 | s \"a\"\n":                                                        nil,
+			"":                                                                               nil,
+		} {
+			if got := updatersAt([]byte(listing), 14, 0x40); !slices.Equal(got, want) {
+				t.Errorf("updatersAt(%q) = %+v, want %+v", listing, got, want)
+			}
 		}
 	})
 	t.Run("an activation", func(t *testing.T) {

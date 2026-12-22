@@ -56,7 +56,7 @@ func emulating(t *testing.T, listed bool) emuSetup {
 // line is the command line that serves the levels machine's platform at b1 in the setup's roost, with extra after it.
 func (e emuSetup) line(extra ...string) []string {
 	return append([]string{"--roost", e.roost, "--platform", "levels", "--bundle", "b1", "--addr", testkit.Loopback(),
-		"--admin-addr", testkit.Loopback()}, extra...)
+		"--admin-addr", testkit.Loopback(), "--ipmi-addr", testkit.Loopback()}, extra...)
 }
 
 // emulates is the settings that have the BMC run from the setup's image, in the setup's settings file.
@@ -146,7 +146,7 @@ func TestServeEmulate(t *testing.T) {
 		}{
 			"a platform with no emulation file for the BMC": {func(e emuSetup) []string {
 				return append([]string{"--roost", e.noFile, "--platform", "levels", "--bundle", "b1", "--addr",
-					testkit.Loopback(), "--admin-addr", testkit.Loopback()}, e.emulates()...)
+					testkit.Loopback(), "--admin-addr", testkit.Loopback(), "--ipmi-addr", testkit.Loopback()}, e.emulates()...)
 			}, "emulation/bmc.yaml"},
 			"no image for the BMC": {func(e emuSetup) []string {
 				return e.line("--emulate", "bmc", "--vm", e.settings)
@@ -183,7 +183,7 @@ func TestServeEmulate(t *testing.T) {
 			}, "code, vars and network"},
 			"a level that no recipe holds for": {func(e emuSetup) []string {
 				return append([]string{"--roost", e.roost, "--platform", "levels", "--bundle", "b2", "--addr", testkit.Loopback(),
-					"--admin-addr", testkit.Loopback()}, e.emulates()...)
+					"--admin-addr", testkit.Loopback(), "--ipmi-addr", testkit.Loopback()}, e.emulates()...)
 			}, "recipe"},
 		} {
 			t.Run(name+" refuses the start, naming it", func(t *testing.T) {

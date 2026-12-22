@@ -44,7 +44,8 @@ var maxHistEvents, maxHistBytes = 1 << 18, 16 << 20
 // quantity; no region starts in a transitional power state, and a region it lacks starts at its chart's
 // default; a signal it lacks starts not sampled. Delays are each computer's power and reset times, zero when
 // the profile gives none. Hosts are the computers run by timers and canned progress; any other has no POST and no
-// OS. History is how many batches the event stream keeps.
+// OS. History is how many batches the event stream keeps. Supplied are the components whose own power coming back is
+// counted, at their Supplies region.
 type Config struct {
 	SKU      string
 	Hardware *platform.Hardware
@@ -54,6 +55,7 @@ type Config struct {
 	Delays   map[string]Delays
 	Hosts    map[string]Host
 	History  int
+	Supplied []string
 }
 
 // Delays are one computer's power-on and power-off transition times, and how long each reset class takes.

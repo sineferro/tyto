@@ -184,11 +184,41 @@ const roostPrefix = "tyto-test-roost-"
 
 // testRoost is the test roost with the rackmount machine in it, made once for the process in a directory of its own
 // under the temp directory, and made read-only so that no case changes what the next one reads. Each process makes its
-// own and removes those of processes that have ended.
+// own, which is removed once it has ended, and removes those that ended processes still left.
 var testRoost = sync.OnceValues(func() (string, error) {
 	prune(os.TempDir())
-	return made(os.TempDir(), own(), filepath.Join(own(), "..", "testdata", "dmtf", RackmountName))
+	dir, err := made(os.TempDir(), own(), filepath.Join(own(), "..", "testdata", "dmtf", RackmountName))
+	if err != nil {
+		return "", err
+	}
+	if err := reap(dir); err != nil {
+		return "", errors.Join(err, removeTree(dir))
+	}
+	return dir, nil
 })
+
+// reaper is held open for the life of the process: its closing is what starts the removal.
+var reaper io.Closer
+
+// reap has dir removed once this process has ended, however it ends, since not every test binary that reads it has a
+// TestMain to do so. The reaper has the process's standard error, so that whoever reads that to its end waits for the
+// removal, and a session of its own, so that an interrupt of the run does not end it first.
+func reap(dir string) error {
+	//nolint:gosec // a fixed script, its one argument a directory this process made
+	cmd := exec.Command("/bin/sh", "-c", `read -r _; chmod -R u+w "$1"; rm -rf "$1"`, "sh", dir)
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	cmd.Stderr = os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	held, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	reaper = held
+	return nil
+}
 
 // made is a new directory under parent holding the files of the roost at roostDir that git does not ignore and the
 // machine made of the mockup, every file and directory in it read-only. Ignored files are left out, since tyto treats
@@ -284,11 +314,12 @@ func prune(parent string) {
 
 // removeTree removes a read-only tree testRoost made.
 func removeTree(dir string) error {
+	//nolint:gosec // a directory testRoost made
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() {
 			err = os.Chmod(p, 0o700) //nolint:gosec // its owner must write it to remove what it holds
 		}
 		return err
 	})
-	return os.RemoveAll(dir)
+	return os.RemoveAll(dir) //nolint:gosec // as above
 }

@@ -36,7 +36,8 @@ why it is built that way. Then pick what you want to do:
 5. **Test a tool against `tyto serve`**: [test a tool](docs/guides/test-a-tool.md), which uses
    [serve a node](docs/guides/serve.md) and [the operator API](docs/guides/operator.md). For a tool that talks IPMI, read
    [use IPMI over LAN](docs/guides/ipmi.md). For one that needs a computer that boots, read
-   [run the host in a virtual machine](docs/guides/host-vm.md).
+   [run the host in a virtual machine](docs/guides/host-vm.md). To have the BMC run its own firmware image, read
+   [run a BMC from its firmware image](docs/guides/emulate.md).
 
 Testing a specific tool: [record a client](docs/guides/record.md) to see what it asks for.
 

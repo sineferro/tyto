@@ -43,8 +43,9 @@ type Part interface {
 	State() State
 	// Allowed reports whether the machine takes an update to the version.
 	Allowed(version string) bool
-	// Flash has the machine write the version into the part, and reports whether it took it.
-	Flash(version string) bool
+	// Flash has the machine write the version into the part, and reports whether it took it. It writes nothing where wanted,
+	// asked once no restore can come between, says the update was given up.
+	Flash(version string, wanted func() bool) bool
 }
 
 // Config is what the device is: its addresses on the bus and what it tells of itself.
@@ -66,6 +67,8 @@ type Endpoint struct {
 	kick   chan struct{}
 	silent atomic.Bool // only Changed writes it
 	cut    atomic.Bool // the power has gone, and Run has not begun since
+	// discards counts the updates the node had given up.
+	discards atomic.Uint32
 
 	// The target's, which one connection at a time drives.
 	in       []byte
@@ -104,6 +107,8 @@ type memory struct {
 	bad          int
 	delayUntil   time.Time
 
+	discarded uint32 // of discards, those done
+
 	asked    *asking
 	instance uint8
 	tag      uint8
@@ -136,6 +141,29 @@ func (e *Endpoint) Changed() {
 // PowerLost tells the device that its power has gone: it takes nothing until Run begins again, which it does as New left the
 // device. It never waits.
 func (e *Endpoint) PowerLost() { e.cut.Store(true) }
+
+// Discard gives up an update under way, as a restore of the machine's state has to: what it would yet write belongs to the
+// state left behind. It never waits.
+func (e *Endpoint) Discard() {
+	e.discards.Add(1)
+	select {
+	case e.kick <- struct{}{}:
+	default:
+	}
+}
+
+// discard does what Discard asked for, before anything else is taken.
+func (e *Endpoint) discard() {
+	n := e.discards.Load()
+	if n == e.discarded {
+		return
+	}
+	e.discarded = n
+	if e.state != idle {
+		e.leave(idle)
+		e.applied, e.reason, e.done = false, 0, nil
+	}
+}
 
 // powerUp forgets what the power's loss took. It is called where no other Run and no connection of one is left.
 func (e *Endpoint) powerUp() {
@@ -287,6 +315,7 @@ func (e *Endpoint) next() time.Time {
 
 // receive takes one frame of the controller's.
 func (e *Endpoint) receive(b []byte, now time.Time) {
+	e.discard()
 	f, err := mctp.DecodeFrame(e.cfg.Address, b)
 	if err != nil {
 		e.drop(err)

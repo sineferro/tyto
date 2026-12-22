@@ -18,6 +18,7 @@ func FuzzEmulation(f *testing.F) {
 	f.Add(emuFile(f, "sdk.yaml", "v11.01", "STD-1.0.1"))
 	f.Add(emuFile(f, "catalina.yaml", "20250619123021", "STD-1.0.2"))
 	f.Add(emuFile(f, "romulus.yaml", "20250128071340", "STD-1.0.1"))
+	f.Add(emuFile(f, "catalina-cpld.yaml", "20251217025154", "STD-1.0.2"))
 	for _, r := range append(emuBroken, emuHostile...) {
 		f.Add(r.mutate(emuRich))
 	}

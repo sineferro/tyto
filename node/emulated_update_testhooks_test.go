@@ -17,9 +17,11 @@ import (
 )
 
 const (
-	fitAt    = 0x160000 // where the SDK image's kernel FIT starts
-	oldModel = "AST2600 EVB\x00"
-	newModel = "AST2600 NEW\x00"
+	fitAt     = 0x160000  // where the SDK image's kernel FIT starts
+	rwfsAt    = 0x2e00000 // where the SDK image's read-write file system starts, which its running firmware writes
+	eraseSize = 0x10000   // the size of a block of the SDK image's flash, which is erased whole
+	oldModel  = "AST2600 EVB\x00"
+	newModel  = "AST2600 NEW\x00"
 )
 
 // relabelled is image with the board model of its kernel's device tree changed, and that tree's digest in the FIT with it, so

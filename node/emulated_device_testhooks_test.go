@@ -19,6 +19,7 @@ import (
 	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/emulated/mctp"
+	"github.com/sineferro/tyto/emulated/pldm"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -43,7 +44,7 @@ func TestEmulatedDevicePart(t *testing.T) {
 				}
 				go func() {
 					defer close(done)
-					took <- d.Flash("3.2") // b2 states 3.1, so what is left of this flash shows
+					took <- d.Flash("3.2", stillWanted) // b2 states 3.1, so what is left of this flash shows
 				}()
 				nodetest.Parked(t, done, "node.devicePart.Flash")
 			})
@@ -52,6 +53,23 @@ func TestEmulatedDevicePart(t *testing.T) {
 			<-done
 			if took, got := <-took, d.State(); !took || got.Active != "3.2" {
 				t.Errorf("the flash taken %t leaves %+v", took, got)
+			}
+		})
+		t.Run("a restore gives up the update under way", func(t *testing.T) {
+			e, _, d, got := deviceNode(t)
+			if eid := controlled(t, d, got, mctp.CmdSetEID, 0, 9); eid[1] != 9 {
+				t.Fatalf("the endpoint ID was not set: %x", eid)
+			}
+			// 4096 bytes at a time, one component, one request outstanding, the set's version "v".
+			begin := []byte{0, 0x10, 0, 0, 1, 0, 1, 0, 0, pldm.StringASCII, 1, 'v'}
+			if r := asked(t, d, got, pldm.CmdRequestUpdate, begin); r[0] != pldm.Success {
+				t.Fatalf("RequestUpdate = %x", r)
+			}
+			snap, err := e.n.snapshot()
+			testkit.Must(t, err)
+			testkit.Must(t, e.n.restore(snap))
+			if r := asked(t, d, got, pldm.CmdGetStatus, nil); r[0] != pldm.Success || r[1] != 0 {
+				t.Errorf("GetStatus after the restore = %x, want the state idle", r)
 			}
 		})
 		for _, row := range []struct {
@@ -150,10 +168,31 @@ func controllerBus(t *testing.T, path string) <-chan []byte {
 	return got
 }
 
+// asked writes the device a request of firmware update and gives its answer from the completion code on.
+func asked(t *testing.T, d i2c.Device, got <-chan []byte, cmd byte, data []byte) []byte {
+	t.Helper()
+	h := pldm.Header{Instance: cmd & 0x1f, Request: true, Type: pldm.TypeUpdate, Command: cmd}
+	out := exchanged(t, d, got, mctp.Message{SrcEID: 8, DestEID: 9, TagOwner: true, Type: mctp.TypePLDM,
+		Body: append(h.Append(nil), data...)})
+	_, answer, err := pldm.Decode(out.Body)
+	testkit.Must(t, err)
+	return answer
+}
+
 // controlled writes the device a control request and gives its answer's data.
 func controlled(t *testing.T, d i2c.Device, got <-chan []byte, cmd byte, data ...byte) []byte {
 	t.Helper()
-	m := mctp.Message{SrcEID: 8, TagOwner: true, Type: mctp.TypeControl, Body: append([]byte{0x81, cmd}, data...)}
+	out := exchanged(t, d, got, mctp.Message{SrcEID: 8, TagOwner: true, Type: mctp.TypeControl,
+		Body: append([]byte{0x81, cmd}, data...)})
+	if len(out.Body) < 4 || out.Body[2] != mctp.Success {
+		t.Fatalf("the answer %x", out.Body)
+	}
+	return out.Body[3:]
+}
+
+// exchanged writes the device a message of one packet and gives the one it answers with.
+func exchanged(t *testing.T, d i2c.Device, got <-chan []byte, m mctp.Message) mctp.Message {
+	t.Helper()
 	packets, err := m.Packets()
 	testkit.Must(t, err)
 	frame, err := mctp.Frame{Dest: 0x1d, Src: 0x10, Packet: packets[0]}.Append(nil)
@@ -176,12 +215,12 @@ func controlled(t *testing.T, d i2c.Device, got <-chan []byte, cmd byte, data ..
 		testkit.Must(t, err)
 		var re mctp.Reassembler
 		out, done, err := re.Add(f, time.Time{})
-		if err != nil || !done || len(out.Body) < 4 || out.Body[2] != mctp.Success {
+		if err != nil || !done {
 			t.Fatalf("the answer %x: %v", b, err)
 		}
-		return out.Body[3:]
+		return out
 	case <-time.After(failsafe):
 		t.Fatal("the device did not answer")
-		return nil
+		return mctp.Message{}
 	}
 }

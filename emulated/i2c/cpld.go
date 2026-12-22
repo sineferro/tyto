@@ -12,6 +12,7 @@ type CPLD struct {
 	snap    [256]byte // the file as it was at the start of the read under way, which the read answers from throughout
 	ptr     byte
 	pointed bool
+	silent  bool
 }
 
 // NewCPLD is a register file of zeros.
@@ -24,6 +25,13 @@ func (c *CPLD) Set(regs [256]byte) {
 	c.regs = regs
 }
 
+// SetSilent has the part refuse its address, as one does whose CPLD holds no design.
+func (c *CPLD) SetSilent(silent bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.silent = silent
+}
+
 // Start follows Device.
 func (c *CPLD) Start(read bool) bool {
 	c.mu.Lock()
@@ -32,7 +40,7 @@ func (c *CPLD) Start(read bool) bool {
 	if read {
 		c.snap = c.regs
 	}
-	return true
+	return !c.silent
 }
 
 // Write follows Device: the pointer is the only byte it takes.

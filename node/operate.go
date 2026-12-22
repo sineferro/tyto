@@ -644,7 +644,12 @@ func (n *Node) restoreIn(l *life, b []byte) error {
 		return err
 	}
 	crashPoint(n.index, "restoring")
-	dark, err = n.model.install(n.index, l, b, bounded(l, dark), false)
+	install := func() (map[string]darkState, error) { return n.model.install(n.index, l, b, bounded(l, dark), false) }
+	if e, ok := n.bmc.(*emulatedBMC); ok {
+		dark, err = e.restore(n.model, install)
+	} else {
+		dark, err = install()
+	}
 	if err != nil {
 		return err
 	}

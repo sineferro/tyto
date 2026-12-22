@@ -1,0 +1,178 @@
+# Run a BMC from its firmware image
+
+By default a modelled node's BMC is tyto's simulated controller. `--emulate` has the node run the BMC's own firmware image
+in QEMU instead. The firmware is then the BMC: its Redfish tree, its accounts, its sessions and its IPMI are its own. tyto
+plays the board around it, the power lines, the parts on its buses and the host's side of the host interface, from a machine
+that it models as it does for the simulated controller.
+
+This guide walks you from an image to a served node. [serve.md](serve.md#run-the-bmc-from-its-firmware-image) is the
+reference for how the node behaves and [the emulation file](../reference/roost.md#emulationcontrolleryaml) for every key.
+What is described here is tried under QEMU with public OpenBMC images. tyto makes no claim that an image runs, or a board
+answers, as it would on real hardware.
+
+## What you need
+
+- A firmware image, a public OpenBMC build for a board that QEMU has, such as `ast2600-evb`, `romulus-bmc`,
+  `catalina-bmc` or `gb200nvl-bmc`. tyto ships none and never fetches one.
+- QEMU for Arm, `bin/qemu-system-arm` of the project's
+  [QEMU build](https://github.com/sineferro/qemu-build/releases), release `11.1.3-sineferro-2` or later, whose patch queue
+  adds what emulating a BMC needs that upstream QEMU lacks. `.github/workflows/emulation.yml` shows the release CI pins
+  and the libraries it needs. Stock QEMU is not enough for most boards.
+- A roost with a platform tree for the machine, and in it an [emulation file](#the-emulation-file) for the controller.
+- On Linux, a QEMU built with seccomp, or `--no-sandbox` ([the sandbox](#the-sandbox)).
+- About 1 GB of memory and a couple of processors for each emulated controller, beside the host's own.
+
+With `11.1.3-sineferro-2`, which uses the system's libslirp, IPMI over LAN to an emulated BMC gets no answer, and a client
+that drops a connection to the BMC can stall the firmware. Use a later release where there is one.
+
+## Ask the image what it wants
+
+`tyto fw probe` boots an image with no machine behind it and reports what it looked for:
+
+```
+tyto fw probe --emulator /opt/qemu/bin/qemu-system-arm --machine ast2600-evb --image image-bmc --out probe-out
+```
+
+The report says how far the boot got (`loader`, `kernel`, `init`, `login`, `redfish`) and when, the restarts, the units
+that failed to start, the GPIO lines the console says were not found, the pins of the main GPIO controller the firmware
+drove, and, where the emulator traces them with its `log` backend, the I2C addresses nothing answered. After the report it
+prints an emulation file as far as the run tells. `--out` keeps both, as `report.txt` and `emulation.yaml`, with the
+console in `console.log`.
+
+The exit code is 0 when the service root answered and 1 when it did not. A slow or loaded machine needs a longer `--within`
+than the default 5 minutes. To probe again with a change, give your file with `--emulation`. The
+[command line reference](../reference/cli.md#tyto-fw-probe) lists the flags.
+
+## The emulation file
+
+`platforms/<tree>/emulation/bmc.yaml` says how one board runs a firmware. Start from the file the probe printed and add what
+only you know about the board, then check the roost with `tyto roost check`.
+
+| Key | What you say there |
+|---|---|
+| `machine` | QEMU's machine type, and its options and memory where the board's own will not do |
+| `storage` | the flash and eMMC drives, and which parts of the image go where |
+| `environment` | variables kept in the boot environment, such as the MAC of each port |
+| `network` | the network ports, one of which serves Redfish |
+| `lines` | the pins the firmware drives or reads: power, reset, NMI, power good, the buttons and more |
+| `kcs` or `ssif` | the interface the host talks IPMI to the firmware over |
+| `console` | the BMC's serial port that the host's console arrives on |
+| `i2c` | the parts tyto plays on the board's buses |
+| `clock` | where the firmware keeps its date, for a board without a clock chip in `i2c` |
+| `links` | the network that joins the BMC to a second controller, an HMC |
+| `usb` | the hub through which the firmware gives the host USB devices, such as virtual media |
+| `ready` | how long a start may take before it is told as not ready, 3 minutes by default |
+
+Each part of `i2c` is at an address of a bus, and its `kind` says what tyto plays there:
+
+| `kind` | The part |
+|---|---|
+| `sensor` | a temperature sensor, which follows a signal of the machine |
+| `eeprom` | an EEPROM that holds a FRU device of the BMC's IPMI |
+| `cpld` | a CPLD's registers: presence, power and firmware versions of the machine's parts |
+| `cpld-config` | the port through which the firmware programs a CPLD |
+| `clock` | a real-time clock chip, which tells the controller's time |
+| `pmbus` | a PMBus power part, which reads signals of a component |
+| `pldm` | a PLDM firmware device reached by MCTP over I2C |
+
+The reference says which chips each kind can be and which other keys it takes.
+
+## Serve the node
+
+The settings file that `--vm` names takes `emulator`, the program that runs the image, and `directory`, where the node keeps
+the controller's files. Add `qemu` to have the host run as a virtual machine as well
+([host-vm.md](host-vm.md)); without it the host is simulated.
+
+As an example, take the public OpenBMC image for `ast2600-evb` that CI pins in `.github/workflows/emulation.yml`. The test
+roost's `host` platform has no emulation file of its own, so copy the roost and add the one written for that image:
+
+```
+cp -r testing/roost myroost
+mkdir myroost/platforms/host/emulation
+cp testing/emulation/roost/platforms/host/emulation/bmc.yaml myroost/platforms/host/emulation/
+tyto roost check myroost
+```
+
+That file is for that one image: it names the image's power lines by editing its boot command. Then:
+
+```
+$ cat vm.yaml
+emulator: /opt/qemu/bin/qemu-system-arm
+directory: vms
+$ export TYTO_ADMIN_TOKEN=a-token-of-16-bytes-or-more
+$ tyto serve --roost myroost --platform host --emulate bmc --image bmc=image-bmc --vm vm.yaml \
+    --addr 127.0.0.1:8443 --ipmi-addr 127.0.0.1:8623
+```
+
+The firmware takes its own time to boot, minutes rather than seconds on a machine without spare processors. Until it
+answers, the node refuses connections; after that, `curl -k https://127.0.0.1:8443/redfish/v1` gets the firmware's own
+service root. You log in with the image's own accounts, not with `--accounts`. A public image comes with a documented
+default password, so keep the listeners on loopback unless you mean otherwise.
+
+The first start builds the flash from the image in `vms/node-1/bmc` and later starts use it as it is, with whatever the
+firmware has written there. To start again from an image, stop the node and remove that directory.
+
+A recipe may list the images it was tried with by their SHA-256. Another image runs, with a warning in the log.
+
+### A second controller
+
+`--emulate hmc` runs the controller behind the BMC from its own image, with its own `emulation/hmc.yaml`, and
+`--emulate bmc,hmc --image bmc=FILE,hmc=FILE` runs both. The BMC reaches the HMC through a `links` entry of `bmc.yaml`.
+With only the HMC emulated, the simulated BMC logs in to it with `hmc-user` and `hmc-password` of the settings file.
+
+## What the machine owns and what the firmware does
+
+The machine is the truth about the hardware: what is powered, what is present, what each part reads and which firmware it
+runs. The operator API reads and acts on it as on any modelled node: AC loss and return, the buttons, the host. The firmware
+sees the machine only through its wires, and what it believes may lag or differ.
+
+The firmware's surfaces are forwarded byte for byte. tyto reads no request and rewrites no answer.
+
+## Flash the parts
+
+The firmware may flash what its board lets it reach. tyto plays the part, and what the part then holds becomes a fact of
+the machine:
+
+- **The host's flash**, a `storage` entry with `holds`. When the firmware asserts its power line for a computer that is off,
+  tyto reads the version on the flash and makes it the machine's active one before the computer starts. A flash that holds
+  no image the part would run leaves the version marked as failed.
+- **A PLDM device**, `kind: pldm`. The device takes an image of at most 64 MiB, counts and hashes it, keeps none of it, and
+  the version it was told becomes the part's. The firmware must also have an MCTP node on the bus and be told of the
+  endpoint, which the file alone does not do.
+- **A CPLD**, `kind: cpld-config`. The design is opaque to tyto: it keeps the usercode and whether it was written whole. It
+  takes force when the part configures itself again, such as after AC returns, not after a power cycle of the computer.
+
+Which firmware kinds a part has is declared in the tree's `hardware.yaml`, and the versions a node starts with come from its
+capture or bundle. A BMC's update of its own flash is the firmware's
+own affair: the node reads none of it and the machine's versions do not change by it.
+
+## What is refused
+
+Whatever needs a request read or an answer rewritten is refused with 409 and the reason `bmc-emulated-request`: faults that
+set a status or a code, truncate or expire answers, or match a method or path, as well as pins and desync. Faults on the
+connection or datagram itself still work: `reset`, `hang`, `latency`, `ipmi-latency` and `ipmi-drop`.
+
+Operator calls that belong to the simulated controller are refused with the reason `bmc-emulated-simulated`, and snapshot
+and restore are among them. tyto cannot save and put back an emulated node's state, the flash of its parts included. The
+node's clock cannot be scaled or advanced, since the firmware runs on wall time.
+[serve.md](serve.md#what-an-emulated-bmc-serves) has the full list.
+
+## The sandbox
+
+The firmware is not trusted. It runs in QEMU's seccomp sandbox, with no route out, and only its HTTPS and IPMI over LAN ports
+are forwarded, beside those a link names. Only Linux has the sandbox: on macOS and the BSDs, or with a QEMU built without
+seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing filters the program's system calls.
+
+## Limits
+
+- A link carries all the firmware's connections to its peer over one stream, so it serves one connection at a time:
+  connections open at once mix their bytes.
+- A snapshot holds no part's flash, and an emulated node takes no snapshot at all. What the firmware and the parts have
+  written stays in the node's directory only.
+- tyto does what the firmware's lines say. An image whose state manager has no hard-off service can answer a Redfish
+  `ForceOff` with success and move no line, and the host stays on. Shut it down through its OS, or hold the machine's power
+  button with `machine-button-hold` ([operator.md](operator.md#press-and-hold-a-machines-button)).
+- Only a host virtual machine has an OS to talk to the firmware in-band, to use its console port or to join its USB
+  devices. With a simulated host, tyto only plays the BIOS, which asks the firmware for the boot options.
+- An image may need what tyto and QEMU do not play: a root of trust that must answer, an encrypted image, or a part that
+  QEMU does not model. The probe's report is where to look first.

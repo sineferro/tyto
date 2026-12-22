@@ -58,12 +58,12 @@ func (d devicePart) Allowed(version string) bool {
 }
 
 // Flash has the machine write the version into the part, as the part's firmware rule says.
-func (d devicePart) Flash(version string) bool {
+func (d devicePart) Flash(version string, wanted func() bool) bool {
 	// Held so that a level move or a restore cannot take the state between the machine's being read and written.
 	d.n.opmu.Lock()
 	defer d.n.opmu.Unlock()
 	mo := d.n.modelNow()
-	if mo == nil {
+	if mo == nil || !wanted() {
 		return false
 	}
 	rule := fw.Rule(&mo.pl.Hardware, d.x.Of, d.x.Firmware)

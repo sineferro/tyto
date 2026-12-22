@@ -150,6 +150,12 @@ func newCore(cfg Config) (*Core, error) {
 	for id := range m.hw.Computers {
 		m.outputs[id] = &output{more: make(chan struct{})}
 	}
+	for _, id := range cfg.Supplied {
+		if _, known := m.hw.Components[id]; !known {
+			return nil, ErrConfig
+		}
+		m.pl.held[Region(id, Supplies)] = struct{}{}
+	}
 	for k := range m.pl.held {
 		if !savable(string(k)) {
 			return nil, ErrConfig

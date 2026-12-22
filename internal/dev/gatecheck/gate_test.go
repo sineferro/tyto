@@ -358,8 +358,8 @@ func TestParseGates(t *testing.T) {
 			return out
 		}
 		unit := repoSuites(t, "emulated.txt")
-		want := ids("T-EMUC", 1, 2, 3, 4, 5, 6, 11, 12, 14, 15, 17, 20, 23, 25, 26, 28, 29, 51, 54, 56, 57, 61, 62, 63, 16)
-		dirs := []string{"./emulated", "./emulated/i2c", "./node", "./platform"}
+		want := ids("T-EMUC", 1, 2, 3, 4, 5, 6, 11, 12, 14, 15, 17, 20, 23, 25, 26, 28, 29, 51, 54, 56, 57, 61, 62, 63, 143, 16)
+		dirs := []string{"./emulated", "./emulated/endpoint", "./emulated/i2c", "./node", "./platform"}
 		cases := map[string][]string{"T-EMUC-016": {"connection-faults"}}
 		if e := unit["EMUC"]; len(unit) != 1 || !slices.Equal(e.IDs, want) || !slices.Equal(e.Dirs, dirs) ||
 			!reflect.DeepEqual(e.Cases, cases) {

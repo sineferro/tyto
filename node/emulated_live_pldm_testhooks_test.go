@@ -95,16 +95,27 @@ func partReset(t *testing.T, n *Node) {
 	}
 }
 
-// pldmPackage is a firmware update package of format revision 1 with one component image for the devices of the
-// descriptors: the IANA enterprise number and the UUID.
-func pldmPackage(iana uint32, uuid [16]byte, component uint16, version string, image []byte) []byte {
+// pldmDescriptor is a descriptor of a package's device record: its kind and its data.
+type pldmDescriptor struct {
+	kind uint16
+	data []byte
+}
+
+// vendorDescriptor is the kind of a descriptor that a vendor defines, whose data begins with its title.
+const vendorDescriptor uint16 = 0xffff
+
+// pldmPackage is a firmware update package of format revision 1 whose own version is named, with one device record, of the
+// descriptors, and one component image.
+func pldmPackage(named string, device []pldmDescriptor, component uint16, version string, image []byte) []byte {
 	le := binary.LittleEndian
 	text := func(b []byte, s string) []byte { return append(append(b, pldm.StringASCII, byte(len(s))), s...) }
-	descriptors := le.AppendUint16(le.AppendUint16(nil, pldm.DescriptorIANA), 4)
-	descriptors = le.AppendUint32(descriptors, iana)
-	descriptors = append(le.AppendUint16(le.AppendUint16(descriptors, pldm.DescriptorUUID), 16), uuid[:]...)
+	var descriptors []byte
+	for _, d := range device {
+		descriptors = le.AppendUint16(le.AppendUint16(descriptors, d.kind), uint16(len(d.data)))
+		descriptors = append(descriptors, d.data...)
+	}
 
-	record := []byte{2}                 // descriptors
+	record := []byte{byte(len(device))}
 	record = le.AppendUint32(record, 0) // update options
 	record = append(record, pldm.StringASCII, byte(len(version)))
 	record = le.AppendUint16(record, 0)            // package data
@@ -116,7 +127,7 @@ func pldmPackage(iana uint32, uuid [16]byte, component uint16, version string, i
 	head := []byte{0xf0, 0x18, 0x87, 0x8c, 0xcb, 0x7d, 0x49, 0x43, 0x98, 0x00, 0xa0, 0x2f, 0x05, 0x9a, 0xca, 0x02, 1}
 	sizeAt := len(head)
 	head = append(append(head, 0, 0), make([]byte, 13)...)
-	head = text(le.AppendUint16(head, 8), "tyto")
+	head = text(le.AppendUint16(head, 8), named)
 	head = append(append(head, 1), record...)
 
 	head = le.AppendUint16(head, 1) // component images
@@ -134,10 +145,15 @@ func pldmPackage(iana uint32, uuid [16]byte, component uint16, version string, i
 	return append(head, image...)
 }
 
+// byIdentity are the descriptors of a device without a PCI identity: its IANA enterprise number and its UUID.
+func byIdentity(iana uint32, uuid [16]byte) []pldmDescriptor {
+	return []pldmDescriptor{{pldm.DescriptorIANA, binary.LittleEndian.AppendUint32(nil, iana)}, {pldm.DescriptorUUID, uuid[:]}}
+}
+
 func TestPLDMJourneyParts(t *testing.T) {
 	t.Run("the package places its image after a header whose sizes and checksum hold", func(t *testing.T) {
 		image := []byte("the image")
-		b := pldmPackage(32473, [16]byte{1, 2, 3}, 7, "3.1", image)
+		b := pldmPackage("tyto", byIdentity(32473, [16]byte{1, 2, 3}), 7, "3.1", image)
 		le := binary.LittleEndian
 		size := int(le.Uint16(b[17:]))
 		if size+len(image) != len(b) || !bytes.Equal(b[size:], image) {
@@ -166,7 +182,7 @@ func TestPLDMJourneyParts(t *testing.T) {
 			t.Fatal("the node's recipe has no device of the part")
 		}
 		d := devicePart{n: r.n, id: answerer.BMC, x: platform.RecipeI2C{Of: "bios", Firmware: "fw"}}
-		if !d.Allowed(journeyVersion) || !d.Flash(journeyVersion) {
+		if !d.Allowed(journeyVersion) || !d.Flash(journeyVersion, stillWanted) {
 			t.Fatal("the version is not taken")
 		}
 		if got := d.State(); got.Pending != journeyVersion || got.Active == journeyVersion {
@@ -295,7 +311,8 @@ func TestEmulatedLivePLDM(t *testing.T) {
 			content[i] = byte(i % 251)
 		}
 		run("the package", "mkdir -p /tmp/images && cat > /tmp/images/tyto.pldm",
-			pldmPackage(x.I2C[at].IANA, uuidOf(t, x.I2C[at].UUID), x.I2C[at].Component, journeyVersion, content))
+			pldmPackage("tyto", byIdentity(x.I2C[at].IANA, uuidOf(t, x.I2C[at].UUID)), x.I2C[at].Component, journeyVersion,
+				content))
 
 		var update string
 		f.await(t, "the daemon's object of the package", liveSettle*3, func() bool {

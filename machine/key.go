@@ -56,6 +56,9 @@ const (
 	// Resets is the region holding a count that moves with every reset of a computer and every time its power goes, and
 	// with nothing else. There is none before the first.
 	Resets = "resets"
+	// Supplies is the region holding a count that moves each time a component the machine was told to count gets its own power
+	// back: AC restored or cycled, a reseat, or being put back. There is none before the first.
+	Supplies = "supplies"
 	// OSResponse is the region holding how a computer's OS answers a graceful request, where the operator set it.
 	OSResponse = "os-response"
 	Active     = "active"
@@ -133,7 +136,7 @@ var (
 	Healths = []string{HealthOK, HealthWarning, HealthCritical}
 	// regionWords are the words a region of a chart or of a computer's own state may be.
 	regionWords = []string{PowerRegion, BootProgress, BootProgressSince, OSResponse, activation, LinkSet, LinkWidth,
-		HealthRegion, KeptHealth, Resets, ClockOffset}
+		HealthRegion, KeptHealth, Resets, Supplies, ClockOffset}
 	// itemWords are the words of a computer's mailbox.
 	itemWords = []string{BootTarget, BootMode, BootNext, BootEnabled, BootEntries, BootConsumed, BootConsumedNext,
 		BootIgnored, SettingsEmptied, ApplyFailed}

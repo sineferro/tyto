@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,19 +34,38 @@ const manager = "/redfish/v1/Managers/bmc"
 func (f *liveBMC) emulatedOf() *emulated.Controller { return f.e.n.bmc.(*emulatedBMC).c }
 
 // date is how far the firmware's DateTime is from the wall clock.
-func (f *liveBMC) date() (time.Duration, bool) {
+func (f *liveBMC) date() (offset, bool) {
+	before := time.Now()
 	_, body := f.redfish("GET", manager, "")
+	after := time.Now()
 	s, _ := body["DateTime"].(string)
 	at, err := time.Parse(time.RFC3339, s)
-	return time.Until(at), err == nil
+	return offsetOf(at, before, after), err == nil
 }
+
+// offset is how far the firmware's clock is ahead of the wall clock, as one read bounds it: the firmware stamped its
+// answer somewhere between the request and the answer, and its stamp may drop up to a second.
+type offset struct{ lo, hi time.Duration }
+
+func offsetOf(at, before, after time.Time) offset {
+	return offset{lo: at.Sub(after), hi: at.Add(time.Second).Sub(before)}
+}
+
+// within says whether the offset can be want, give or take slack.
+func (o offset) within(want, slack time.Duration) bool {
+	return o.lo-slack <= want && want <= o.hi+slack
+}
+
+// moved bounds how far the firmware's clock moved against the wall clock from o to later.
+func (o offset) moved(later offset) offset { return offset{lo: later.lo - o.hi, hi: later.hi - o.lo} }
 
 // dated fails the test unless the firmware's date is what tyto set it to, within 2 s.
 func (f *liveBMC) dated(t *testing.T, after string) {
 	t.Helper()
 	got, ok := f.date()
-	if !ok || (got-ahead).Abs() > 2*time.Second {
-		t.Errorf("after %s the firmware's date is %v from the wall clock (read %v), want %v", after, got, ok, ahead)
+	if !ok || !got.within(ahead, 2*time.Second) {
+		t.Errorf("after %s the firmware's date is %v to %v from the wall clock (read %v), want %v", after, got.lo, got.hi, ok,
+			ahead)
 	}
 }
 
@@ -121,6 +141,22 @@ func environmentHeld(t *testing.T, flash string, rec *platform.Recipe) {
 	}
 }
 
+// midWriting says whether flash is in the middle of taking image: a block that image fills is erased, in the part of the
+// flash that only an update writes. The running firmware writes its file system and its boot environment there itself, so a
+// change of the flash is no sign of an update.
+func midWriting(flash, image []byte, env *platform.RecipeEnv) bool {
+	erased := func(b []byte) bool { return !slices.ContainsFunc(b, func(c byte) bool { return c != 0xff }) }
+	for at := 0; at+eraseSize <= min(rwfsAt, len(flash), len(image)); at += eraseSize {
+		if from, to := int(env.At), int(env.At+env.Size); at < to && from < at+eraseSize {
+			continue
+		}
+		if erased(flash[at:at+eraseSize]) && !erased(image[at:at+eraseSize]) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestEmulatedLiveClockAndFlash(t *testing.T) {
 	// The steps share one boot and one flash, each taking it as the one before left it.
 	parent := t
@@ -170,8 +206,9 @@ func TestEmulatedLiveClockAndFlash(t *testing.T) {
 		first, ok := f.date()
 		time.Sleep(time.Minute) // the two clocks are what is compared
 		second, again := f.date()
-		if !ok || !again || (second-first).Abs() > time.Second {
-			t.Errorf("over 60 s the firmware's clock moved %v against the machine's (read %v, %v)", second-first, ok, again)
+		if moved := first.moved(second); !ok || !again || !moved.within(0, time.Second) {
+			t.Errorf("over 60 s the firmware's clock moved %v to %v against the machine's (read %v, %v)", moved.lo, moved.hi,
+				ok, again)
 		}
 	})
 	t.Run("T-EMUC-040", func(t *testing.T) {
@@ -192,23 +229,22 @@ func TestEmulatedLiveClockAndFlash(t *testing.T) {
 	})
 	t.Run("T-EMUC-042", func(t *testing.T) {
 		f := boot(t)
-		before, err := os.ReadFile(flash)
-		testkit.Must(t, err)
 		f.push(t, updateOf(t, image))
 		f.await(t, "the flash to be written", 2*liveBoot, func() bool {
 			now, err := os.ReadFile(flash)
-			return err == nil && !bytes.Equal(now, before)
+			return err == nil && midWriting(now, image, rec.Environment)
 		})
 		operated(t, f.e.n, "ac-loss", feedA)
 		cut, err := os.ReadFile(flash)
 		testkit.Must(t, err)
-		if bytes.Equal(cut, before) || bytes.Equal(cut[:len(image)], image) {
+		if !midWriting(cut, image, rec.Environment) {
 			t.Fatal("the writing was not cut in its middle")
 		}
 		log := f.e.n.cfg.Log.(*guardedBuffer)
+		from := len(log.String())
 		operated(t, f.e.n, "ac-restore", feedA)
 		f.await(t, "the start given up as not ready", rec.Ready.Within+liveBoot,
-			func() bool { return strings.Contains(log.String(), "is not ready") })
+			func() bool { return strings.Contains(log.String()[from:], "is not ready") })
 		if f.up() {
 			t.Error("a flash cut in its writing boots")
 		}
@@ -221,4 +257,67 @@ func TestEmulatedLiveClockAndFlash(t *testing.T) {
 		f.await(t, "the firmware's service", liveBoot, f.up)
 		environmentHeld(t, flash, rec)
 	})
+}
+
+// A read's latency is no movement of the firmware's clock: only one that no latency explains fails.
+func TestLiveClockOffset(t *testing.T) {
+	at := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	read := func(fw time.Time, sent time.Duration, took time.Duration) offset {
+		before := at.Add(sent)
+		return offsetOf(fw, before, before.Add(took))
+	}
+	for _, c := range []struct {
+		name         string
+		first, again offset
+		steady       bool
+	}{
+		{"quick reads", read(at, 0, 10*time.Millisecond), read(at.Add(time.Minute), time.Minute, 10*time.Millisecond), true},
+		{"a slow second read", read(at, 0, 10*time.Millisecond), read(at.Add(time.Minute), time.Minute, 3*time.Second), true},
+		{"a whole second dropped", read(at, 0, 0), read(at.Add(time.Minute-time.Second), time.Minute, 0), true},
+		{"three seconds lost", read(at, 0, 10*time.Millisecond),
+			read(at.Add(time.Minute-3*time.Second), time.Minute, 10*time.Millisecond), false},
+		{"three seconds gained", read(at, 0, 10*time.Millisecond),
+			read(at.Add(time.Minute+3*time.Second), time.Minute, 10*time.Millisecond), false},
+	} {
+		if got := c.first.moved(c.again).within(0, time.Second); got != c.steady {
+			t.Errorf("%s: steady %v, want %v", c.name, got, c.steady)
+		}
+	}
+	if !read(at.Add(ahead), 0, 2*time.Second).within(ahead, 2*time.Second) {
+		t.Error("a slow read of the date set refused")
+	}
+	if read(at.Add(ahead+5*time.Second), 0, 10*time.Millisecond).within(ahead, 2*time.Second) {
+		t.Error("a date 5 s off taken")
+	}
+}
+
+// A flash is in the middle of taking an image only while a block that the image fills, and that only an update writes, is
+// erased: the running firmware's own writes to its file system and its boot environment are no update.
+func TestMidWriting(t *testing.T) {
+	env := &platform.RecipeEnv{At: 0x140000, Size: 0x20000}
+	image := bytes.Repeat([]byte{0x5a}, 0x4000000)
+	erase := func(b []byte, at, n int) []byte { copy(b[at:at+n], bytes.Repeat([]byte{0xff}, n)); return b }
+	for _, c := range []struct {
+		name  string
+		flash []byte
+		mid   bool
+	}{
+		{"the image whole", bytes.Clone(image), false},
+		{"another image whole", bytes.Repeat([]byte{0xa5}, len(image)), false},
+		{"its file system written", erase(bytes.Clone(image), rwfsAt, 4*eraseSize), false},
+		{"its environment erased", erase(bytes.Clone(image), int(env.At), int(env.Size)), false},
+		{"its boot loader erased", erase(bytes.Clone(image), 0, eraseSize), true},
+		{"written up to its last image block", erase(bytes.Clone(image), rwfsAt-eraseSize, eraseSize), true},
+	} {
+		if got := midWriting(c.flash, image, env); got != c.mid {
+			t.Errorf("%s: in the middle of the writing %v, want %v", c.name, got, c.mid)
+		}
+	}
+	if !midWriting(erase(bytes.Clone(image), 0, len(image)), image, env) {
+		t.Error("a flash erased whole taken for a written one")
+	}
+	gap := erase(bytes.Clone(image), fitAt, eraseSize)
+	if midWriting(erase(bytes.Clone(gap), fitAt, eraseSize), gap, env) {
+		t.Error("a block the image leaves erased taken for one still to write")
+	}
 }

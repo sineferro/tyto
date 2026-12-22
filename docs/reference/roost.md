@@ -1795,6 +1795,8 @@ Either a `source` or a `value`. A text left out is empty.
 
 ### `emulation/<controller>.yaml`
 
+[The emulation guide](../guides/emulate.md) walks through writing one.
+
 `kind: Emulation`. Optional, one for each controller the topology lists; a file for another is refused as stray. It says
 how a controller's own firmware image is run on an emulated board: one board, described here in full. Nothing is
 inherited from another platform, from a family or from the tree's other files, so a controller that a different board
@@ -2019,18 +2021,18 @@ The kind says which of the other keys the part takes; it takes all of its own an
 |---|---|
 | `bus` | the bus, by the emulator's name for it |
 | `address` | the part's address, 0x08 to 0x77, not shared with another device or part of the bus; a part behind a multiplexer shares it only with the parts of other channels |
-| `kind` | `sensor`, `eeprom`, `cpld`, `clock`, `pmbus` or `pldm`, which every part states |
+| `kind` | `sensor`, `eeprom`, `cpld`, `cpld-config`, `clock`, `pmbus` or `pldm`, which every part states |
 | `signal` | of a `sensor`: a signal of `hardware.yaml`, whose reading in degrees Celsius is the part's |
 | `size` | of an `eeprom`: its size in bytes: 128, 256, 4 KiB, 8 KiB, 16 KiB, 32 KiB or 64 KiB, which are the 24C parts that take one address of their bus; up to 256 bytes the part takes one byte of address, above it two |
 | `fru` | of an `eeprom`: the id of the FRU device of the controller's IPMI that it holds, which the controller's set at every level that the recipe holds for must list |
 | `registers` | of a `cpld`: its registers, at least one |
-| `chip` | of a `clock`: the chip it is, `nct3018y`; of a `pmbus`: `mp5990`, `xdp710` or `ltc4287` |
-| `of` | of a `pmbus`: the component of `hardware.yaml` the part is, which has power of its own; of a `pldm`: the component it updates, which the controller must flash |
+| `chip` | of a `clock`: the chip it is, `nct3018y`; of a `pmbus`: `mp5990`, `xdp710` or `ltc4287`; of a `cpld-config`: `lcmxo2-4000hc` or `lcmxo3lf-4300c` |
+| `of` | of a `pmbus`: the component of `hardware.yaml` the part is, which has power of its own; of a `pldm`: the component it updates, which the controller must flash; of a `cpld-config`: the component whose design it holds, which no other `cpld-config` names; of a `cpld`, optional: a component with a `cpld-config` |
 | `signals` | of a `pmbus`: a signal of `hardware.yaml` for each of `vin` and `vout` (volts), `iout` (amperes), `pin` (watts) and `temp` (degrees Celsius), all of them and no other |
 | `shunt` | of an `ltc4287`: the shunt it measures its current across, 1 to 10000 micro-ohms, as the board's device tree states it |
 | `mux` | the multiplexer of the board's the part is behind, where it is behind one |
 | `controller` | of a `pldm`: the address of the controller's own endpoint, which the device writes to on the bus itself, behind a multiplexer or not, 0x08 to 0x77, held by no part of the bus or its channels |
-| `firmware` | of a `pldm`: the firmware of `of` that it updates |
+| `firmware` | of a `pldm`: the firmware of `of` that it updates; of a `cpld-config`: the firmware kind of `of` that is the design |
 | `iana` | of a `pldm`: the IANA enterprise number it tells of itself, not 0 |
 | `uuid` | of a `pldm`: its UUID, 36 characters of lowercase hexadecimal in groups |
 | `component` | of a `pldm`: the identifier of its one firmware component, not 0 |
@@ -2049,6 +2051,23 @@ that lists one. A write takes effect at once, round its page, and a read goes on
 A `cpld` is a file of 256 registers read through a pointer that moves on at each byte; the firmware cannot write one. A
 read answers from the file as it was at the read's start, so that one read never mixes two states of the machine. A
 register the file does not name reads as 0.
+
+A `cpld-config` is the configuration port of a MachXO2 or MachXO3 class CPLD, which a programmer writes over I2C. It also
+answers three addresses above its own, where any write resets the port, so its address is at most 0x74. The design is opaque:
+only its 32-bit usercode and whether it is whole are known. At the start the usercode is the machine's active version of `of`,
+read as 1 to 8 hexadecimal digits (0 where it is none, with a line in the log). What is written to flash takes force when the
+part configures itself again: when its own supply returns (AC restored or cycled, `of` reseated or put back), when told to
+refresh, or on leaving offline programming. A power cycle of a computer alone is none of these. The machine then has
+that usercode, as 8 hexadecimal digits, as the active version of `firmware`, or, where the flash was erased and not finished
+(DONE not programmed, or no page written), the firmware marked failed and the version as it was. An update cut by a loss of AC
+leaves it so. A blank part's port still answers, so that another attempt recovers it, and a `cpld` with the same `of` does not
+answer meanwhile. Nothing else follows that the model does not say.
+
+The port takes the sysCONFIG commands to identify, enable, erase, program, read back and finish. Busy is counted in polls of
+the busy flag or of the status, not in time: an erase answers busy twice, DONE once, a page not at all. Bytes past what a
+command takes are ignored. A read takes one page of 16 bytes. The user
+flash, the feature row and the security commands are accepted and kept without effect. Not modelled: the SRAM, the design
+stopping during offline programming and multi-page reads. The port does not answer where `of` is absent or dark.
 
 A `clock` is a real-time clock chip, `nct3018y`, for a board whose firmware keeps its date in one. It tells the controller's
 clock, the node's time and the controller's offset from it, in the years 2000 to 2099, with a weekday counted from 0 on Sunday.

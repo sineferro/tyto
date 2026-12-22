@@ -3,6 +3,7 @@
 package machine_test
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/sineferro/tyto/machine"
@@ -127,5 +128,54 @@ func TestFound(t *testing.T) {
 		if got := m.Do(found("2.0", true)); got.Outcome != machine.Refused {
 			t.Errorf("Found from a controller with no AC = %+v", got)
 		}
+	})
+	t.Run("T-EMUC-169", func(t *testing.T) {
+		m := build(t, rigOpts{hw: flashRules(platform.FirmwareRule{}), state: flashState(), supplied: []string{"gpu1"}})
+		supplied := machine.Region("gpu1", machine.Supplies)
+		wantNo(t, m, supplied)
+		absent := func(clear bool) machine.Command {
+			return cmd(operator, machine.Fault{Target: "gpu1", Name: machine.FaultAbsent, Clear: clear})
+		}
+		for _, step := range []struct {
+			name string
+			do   machine.Command
+			want string // "" where there is no count yet
+		}{
+			{"clearing a part that was never out", absent(true), ""},
+			{"the feed lost", cutAC(), ""},
+			{"a reseat with no AC", cmd(operator, machine.Reseat{Component: "gpu1"}), ""},
+			{"the feed restored", restoreAC(), "1"},
+			{"an AC cycle", cmd(operator, machine.Reset{Target: "host", Class: machine.ACCycle}), "2"},
+			{"a reseat", cmd(operator, machine.Reseat{Component: "gpu1"}), "3"},
+			{"the part pulled", absent(false), "3"},
+			{"an AC cycle without it", cmd(operator, machine.Reset{Target: "host", Class: machine.ACCycle}), "3"},
+			{"the part put back", absent(true), "4"},
+			{"the host off", cmd(operator, machine.Power{Computer: "host", Op: machine.Off}), "4"},
+			{"the host on", cmd(operator, machine.Power{Computer: "host", Op: machine.On}), "4"},
+			{"a DC cycle", cmd(operator, machine.Reset{Target: "host", Class: machine.DCCycle}), "4"},
+		} {
+			mustDo(t, m, step.do, machine.Applied)
+			wantNo(t, m, machine.Region("bios", machine.Supplies)) // a part the machine was not told to count
+			v, held := m.View().Value(supplied)
+			if v.Text != step.want || held != (step.want != "") {
+				t.Errorf("after %s the count is %q, held %v, want %q", step.name, v.Text, held, step.want)
+			}
+		}
+		snap := saved(t, m)
+		mustDo(t, m, cmd(operator, machine.Reset{Target: "host", Class: machine.ACCycle}), machine.Applied)
+		if err := m.Restore(bytes.NewReader(snap)); err != nil {
+			t.Fatalf("the machine takes back no snapshot holding the count: %v", err)
+		}
+		wantValue(t, m, supplied, "4", "after a restore")
+		for _, count := range []string{"four", "0"} {
+			state := flashState()
+			state[supplied] = valid(count)
+			tryNew(t, "a count of "+count, machine.Config{SKU: "rig", Hardware: flashRules(platform.FirmwareRule{}),
+				State: state, Supplied: []string{"gpu1"}}, false)
+		}
+		state := flashState()
+		state[supplied] = valid("7")
+		tryNew(t, "a count of 7", machine.Config{SKU: "rig", Hardware: flashRules(platform.FirmwareRule{}),
+			State: state, Supplied: []string{"gpu1"}}, true)
 	})
 }

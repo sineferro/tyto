@@ -107,16 +107,18 @@ type Config struct {
 
 // Controller is an emulated controller.
 type Controller struct {
-	cfg      Config
-	args     []string
-	parts    []i2c.Device
-	lock     *os.File
-	addr     *net.UnixAddr         // the socket the serving port's HTTPS service is forwarded from
-	forwards map[int]*net.UnixAddr // the sockets of Config.Forwards, by port
-	repick   bool                  // the UDP forward's port was left to Open, which may choose another
-	unlisted bool
-	http     *http.Client
-	logMu    sync.Mutex // the writes to Config.Log
+	cfg   Config
+	args  []string
+	parts []i2c.Device
+	// reconfigured holds that a CPLD configured itself again, until the node looks.
+	reconfigured chan struct{}
+	lock         *os.File
+	addr         *net.UnixAddr         // the socket the serving port's HTTPS service is forwarded from
+	forwards     map[int]*net.UnixAddr // the sockets of Config.Forwards, by port
+	repick       bool                  // the UDP forward's port was left to Open, which may choose another
+	unlisted     bool
+	http         *http.Client
+	logMu        sync.Mutex // the writes to Config.Log
 
 	uart     *uartText          // what waits for the firmware's host-console port
 	turn     chan struct{}      // held by the request that is on the in-band interface
@@ -149,7 +151,8 @@ type Controller struct {
 	defaultsAt int64  // where the boot flash holds its boot loader's built-in variables, where the recipe names them
 	sum        string // the image's hash at Open, which a reset to factory builds from only if it is still
 
-	read map[int][sha256.Size]byte // the digest of each held flash, by its place in the storage, as last read; ReadHeld's
+	read      map[int][sha256.Size]byte // the digest of each held flash, by its place in the storage, as last read; ReadHeld's
+	discarded map[int][sha256.Size]byte // of each held flash, what DiscardHeld found there; ReadHeld's too
 
 	launched   uint64         // the starts the loop has taken, which number the runs; the loop's alone
 	wg         sync.WaitGroup // every goroutine but the teller
@@ -184,7 +187,13 @@ func Open(cfg Config) (*Controller, error) {
 		return nil, err
 	}
 	var c *Controller
-	parts, err := newParts(cfg.Recipe, cfg.Time, cfg.TimeSet, func(s string) { c.logLine(s) })
+	reconfigured := make(chan struct{}, 1)
+	parts, err := newParts(cfg.Recipe, cfg.Time, cfg.TimeSet, func(s string) { c.logLine(s) }, func() {
+		select {
+		case reconfigured <- struct{}{}:
+		default:
+		}
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +226,8 @@ func Open(cfg Config) (*Controller, error) {
 		return nil, ErrDirectory
 	}
 	_, port, _ := net.SplitHostPort(cfg.PacketAddr)
-	c = &Controller{cfg: cfg, parts: parts, lock: lock, addr: addr, forwards: forwards, packets: packets, repick: port == "0",
+	c = &Controller{cfg: cfg, parts: parts, reconfigured: reconfigured, lock: lock,
+		addr: addr, forwards: forwards, packets: packets, repick: port == "0",
 		wake: make(chan struct{}, 1), inputs: map[string]bool{}, shown: map[string]*press{}, nudge: make(chan struct{}, 1),
 		tellers: make(chan struct{}, 1), quit: make(chan struct{}), tellerDone: make(chan struct{}),
 		turn: make(chan struct{}, 1), uart: &uartText{wake: make(chan struct{}, 1)}, streams: map[int]context.CancelFunc{}}

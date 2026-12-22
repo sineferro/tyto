@@ -447,7 +447,7 @@ func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
 		if k.Class() == RegionKey && slices.Contains([]string{BootEnabled, HealthRegion, KeptHealth}, k.Name()) &&
 			!vocabulary(k, v.Text) ||
 			k.Class() == RegionKey && k.Name() == OSResponse && v.Text != osText(respond(Host{}, v.Text)) ||
-			k.Class() == RegionKey && k.Name() == Resets && !countText(v.Text) {
+			k.Class() == RegionKey && (k.Name() == Resets || k.Name() == Supplies) && !countText(v.Text) {
 			return false
 		}
 		if _, ok := clockText(v.Text); k.Class() == RegionKey && k.Name() == ClockOffset && !ok {

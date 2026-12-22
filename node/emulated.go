@@ -67,10 +67,13 @@ type emulatedBMC struct {
 	level bool
 	owed  atomic.Bool
 	// sf is up while the firmware answers and crashed while it does not, so that the node's sockets refuse then.
-	sf    *surf.Surface
-	fw    forwards
-	asks  asker // the connections to the firmware's service of a controller the BMC relays to
-	i2c   []platform.RecipeI2C
+	sf   *surf.Surface
+	fw   forwards
+	asks asker // the connections to the firmware's service of a controller the BMC relays to
+	i2c  []platform.RecipeI2C
+	// given is what each of the i2c parts was last given. A configuration port's is under cpld, the rest the feed's alone.
+	given []image
+	cpld  sync.Mutex
 	lines map[string]platform.Line
 	// user and password are the account the BMC logs in to it with, where it is relayed to: none where user is empty.
 	user, password string
@@ -278,7 +281,9 @@ func (n *Node) openController(id answerer.ID, e *EmulatedBMC, recipe *platform.R
 	clk clock.Clock) (*emulatedBMC, error) {
 	dir := filepath.Join(e.Directory, "node-"+strconv.Itoa(n.index), string(id))
 	b := &emulatedBMC{n: n, id: id, clk: clk, sf: surf.New(n.clk, platform.Surface{}, nil, nil),
-		fw: forwards{conns: forward.NewTable(maxRelayed)}, asks: newAsker(), i2c: recipe.I2C, lines: recipe.Lines,
+		fw: forwards{conns: forward.NewTable(maxRelayed)}, asks: newAsker(), i2c: recipe.I2C,
+		given:   make([]image, len(recipe.I2C)),
+		lines:   recipe.Lines,
 		console: recipe.Console != "", moved: make(chan struct{}, 1), user: e.User, password: e.Password}
 	_ = b.sf.Set(surf.Crashed, 0) // until the firmware answers
 	cfg := emulated.Config{QEMU: e.QEMU, NoSandbox: e.NoSandbox, Directory: dir, Image: e.Image, Recipe: recipe,

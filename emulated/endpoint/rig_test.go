@@ -28,12 +28,16 @@ type fakePart struct {
 	noFlash bool
 	flashed []string
 	onFlash func(p *fakePart, version string)
+	before  func() // runs as a flash begins, as a restore that comes first does
 }
 
 func (p *fakePart) State() State        { return p.state }
 func (p *fakePart) Allowed(string) bool { return !p.refuse }
-func (p *fakePart) Flash(v string) bool {
-	if p.noFlash {
+func (p *fakePart) Flash(v string, wanted func() bool) bool {
+	if p.before != nil {
+		p.before()
+	}
+	if p.noFlash || !wanted() {
 		return false
 	}
 	p.flashed = append(p.flashed, v)
