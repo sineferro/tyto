@@ -55,11 +55,17 @@ func linesRig(t *testing.T, platform, machine string, changes ...machines.Change
 // linesRigWith is linesRig with more keys at the end of the recipe.
 func linesRigWith(t *testing.T, platform, machine, extra string, changes ...machines.Change) (*emuNode, *vmtest.Proc) {
 	t.Helper()
+	return linesRigOf(t, platform, machine, linesFile+extra, changes...)
+}
+
+// linesRigOf is linesRig whose recipe ends with tail, which names the lines.
+func linesRigOf(t *testing.T, platform, machine, tail string, changes ...machines.Change) (*emuNode, *vmtest.Proc) {
+	t.Helper()
 	p := vmtest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 	sum := sha256.Sum256(emutest.Image())
-	file := emutest.Recipe(hex.EncodeToString(sum[:])) + linesFile + extra
+	file := emutest.Recipe(hex.EncodeToString(sum[:])) + tail
 	cfg := levelRig(t, machine, append(changes, machines.Write("platforms/"+platform+"/emulation/bmc.yaml", file))...)
 	cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
 	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}

@@ -128,7 +128,7 @@ func (b *kcsBMC) set(f func()) {
 // errored puts the channel in its error state, as a firmware that aborted on its own does, before the next request.
 func (b *kcsBMC) errored() {
 	b.set(func() { b.state = bmcError })
-	b.f.LPCReply("3", bmcError<<kcsStateOf, nil)
+	b.f.LPCReply("3", false, bmcError<<kcsStateOf, nil)
 	b.f.Sync()
 }
 
@@ -146,13 +146,8 @@ func (b *kcsBMC) written() []byte {
 	return slices.Clone(b.codes)
 }
 
-func (b *kcsBMC) say(cd bool, odr uint32) {
-	str := b.state << kcsStateOf
-	if cd {
-		str |= kcsCD
-	}
-	b.f.LPCReply("3", str, &odr)
-}
+// say takes the byte the host wrote and gives odr in the firmware's state.
+func (b *kcsBMC) say(odr uint32) { b.f.LPCReply("3", true, b.state<<kcsStateOf, &odr) }
 
 func (b *kcsBMC) react(w vmtest.LPCWrite) {
 	b.mu.Lock()
@@ -168,7 +163,7 @@ func (b *kcsBMC) react(w vmtest.LPCWrite) {
 	}
 	if b.writes == b.strayAt {
 		b.strayAt, b.state = 0, bmcError
-		b.f.LPCReply("3", b.state<<kcsStateOf, nil)
+		b.f.LPCReply("3", true, b.state<<kcsStateOf, nil)
 		return
 	}
 	b.apply(w)
@@ -187,14 +182,14 @@ func (b *kcsBMC) catchUp() {
 // give has the firmware, in its read state, give a byte: at once, or, where *held, only at catchUp.
 func (b *kcsBMC) give(held *bool, odr uint32) {
 	if !*held {
-		b.say(false, odr)
+		b.say(odr)
 		return
 	}
 	*held, b.giving = false, true
-	b.f.LPCReply("3", b.state<<kcsStateOf, nil)
+	b.f.LPCReply("3", true, b.state<<kcsStateOf, nil)
 	b.late = func() {
 		b.giving = false
-		b.say(false, odr)
+		b.f.LPCReply("3", false, b.state<<kcsStateOf, &odr)
 	}
 	b.stall <- struct{}{}
 }
@@ -209,36 +204,36 @@ func (b *kcsBMC) apply(w vmtest.LPCWrite) {
 	switch {
 	case w.Command && w.Byte == kcsGetStatusAbort:
 		b.state, b.buf, b.ending, b.out, b.sent = bmcError, nil, false, nil, 0
-		b.say(true, 0)
+		b.say(0)
 	case w.Command && w.Byte == kcsWriteStart:
 		b.state, b.buf, b.ending = bmcWrite, nil, false
 		if b.astray {
 			b.state = bmcIdle
 		}
-		b.say(true, 0)
+		b.say(0)
 	case w.Command && w.Byte == kcsWriteEnd:
 		b.ending = true
-		b.say(true, 0)
+		b.say(0)
 	case b.state == bmcError && !w.Command && w.Byte == 0:
 		b.state = bmcRead
 		b.give(&b.lateStatus, 0x01) // the status of an abort
 	case b.state == bmcError && !w.Command && w.Byte == kcsRead:
 		b.state = bmcIdle
-		b.say(false, 0)
+		b.say(0)
 	case b.state == bmcWrite && !w.Command && !b.ending:
 		b.buf = append(b.buf, w.Byte)
-		b.say(false, 0)
+		b.say(0)
 	case b.state == bmcWrite && !w.Command && b.ending:
 		b.buf = append(b.buf, w.Byte)
 		b.out, b.sent, b.state = b.handle(b.buf), 0, bmcRead
 		b.give(&b.lateAnswer, uint32(b.out[0]))
 	case b.state == bmcRead && !w.Command && w.Byte == kcsRead:
 		if b.sent++; b.sent < len(b.out) {
-			b.say(false, uint32(b.out[b.sent]))
+			b.say(uint32(b.out[b.sent]))
 			return
 		}
 		b.state, b.out = bmcIdle, nil
-		b.say(false, 0)
+		b.say(0)
 	}
 }
 
@@ -271,6 +266,7 @@ func (r *rig) held(done <-chan struct{}, bmc *kcsBMC, late time.Duration) {
 	if bmc != nil {
 		stall = bmc.stall
 	}
+	told := func() { stalled, after = true, r.clk.Armed(kcsPoll) }
 	for {
 		n, sig := r.clk.Seen(kcsPoll)
 		if n > handled {
@@ -278,15 +274,28 @@ func (r *rig) held(done <-chan struct{}, bmc *kcsBMC, late time.Duration) {
 			// armed before may be of an earlier wait, which a long advance let poll on its own.
 			handled = n
 			r.settled()
+			// A host that polls again before every look would keep a stall from being seen while the clock runs on.
+			select {
+			case <-stall:
+				told()
+			default:
+			}
 			switch {
 			case stalled && n > after && bmc.dead && rested:
 				r.clk.Advance(kcsStep + time.Millisecond)
 				rested = false
-			case stalled && n > after && !bmc.dead:
-				// The advance wakes the host's poll before the wait's bound: the firmware takes the byte only once the host
-				// has read the status again and armed its next poll, by when the bound has had its effect.
+			case stalled && n > after && !bmc.dead && late < kcsStep:
+				// The wait's bound is not reached: the firmware gives its byte once the host has polled again.
 				r.clk.Advance(late)
 				r.polledAgain(done, n)
+				bmc.catchUp()
+				stalled = false
+			case stalled && n > after && !bmc.dead:
+				// The polls the advance wakes re-arm inside it, before the bound falls due, so a poll is no sign that the
+				// host has seen the bound: a new wait is. A byte the firmware gives so late races the abort's writes.
+				began := r.clk.Armed(kcsStep)
+				r.clk.Advance(late)
+				r.waitBegun(done, began)
 				bmc.catchUp()
 				stalled = false
 			default:
@@ -299,10 +308,28 @@ func (r *rig) held(done <-chan struct{}, bmc *kcsBMC, late time.Duration) {
 		case <-done:
 			return
 		case <-stall:
-			stalled, after = true, r.clk.Armed(kcsPoll)
+			told()
 		case <-sig:
 		case <-time.After(failsafe):
 			r.t.Fatal("the request never ended")
+		}
+	}
+}
+
+// waitBegun returns once the host has begun a wait for a step past the n-th, or its request is done.
+func (r *rig) waitBegun(done <-chan struct{}, n int) {
+	r.t.Helper()
+	for {
+		have, sig := r.clk.Seen(kcsStep)
+		if have > n {
+			return
+		}
+		select {
+		case <-done:
+			return
+		case <-sig:
+		case <-time.After(failsafe):
+			r.t.Fatal("the host never began a new wait")
 		}
 	}
 }
@@ -365,6 +392,38 @@ func TestKCS(t *testing.T) {
 		got := r.ask(c, Request{NetFn: 6, Cmd: 0x7f, Data: []byte{1, 2, 3}}, nil)
 		if got.err != nil || got.reply.Code != 0xc1 || len(got.reply.Data) != 0 {
 			t.Errorf("a command the firmware does not know: %+v", got)
+		}
+	})
+	t.Run("the firmware's own steps leave the host's command/data bit", func(t *testing.T) {
+		r := newRig(t)
+		c := r.open(withKCS())
+		f := r.running(c)
+		c.mu.Lock()
+		h := &kcsHost{c: c, r: c.cur, chn: "3"}
+		c.mu.Unlock()
+		h.seen = h.r.client.Seen(resetName)
+		if err := h.put("str", kcsCD); err != nil {
+			t.Fatal(err)
+		}
+		// A byte the firmware gives late lands between the host's choice of the command register and its abort.
+		odr := uint32(0x55)
+		f.LPCReply("3", false, bmcRead<<kcsStateOf, &odr)
+		f.Sync()
+		if err := h.put("idr", kcsGetStatusAbort); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case w := <-f.LPC():
+			if !w.Command || w.Byte != kcsGetStatusAbort {
+				t.Errorf("the firmware took %+v, not the abort as a command", w)
+			}
+		case <-time.After(failsafe):
+			t.Fatal("the firmware never saw the abort")
+		}
+		f.LPCReply("3", true, bmcError<<kcsStateOf, nil)
+		f.Sync()
+		if s, err := h.get("str"); err != nil || s != bmcError<<kcsStateOf|kcsCD|kcsOBF {
+			t.Errorf("the status after the firmware took the abort: %#x, %v", s, err)
 		}
 	})
 	t.Run("T-EMUC-051", func(t *testing.T) {

@@ -110,6 +110,35 @@ func TestRestartOnAWipedEnvironment(t *testing.T) {
 			t.Errorf("told %+v, want not ready of run %d after one restart", w.Word, run)
 		}
 	})
+	t.Run("a level power line is not told as first read after a start over", func(t *testing.T) {
+		r := newRig(t)
+		rec, lines := recipe(time.Minute), withLines("power-out")
+		l := lines.Lines["power-out"]
+		l.Mode = platform.LineLevel
+		rec.Lines = map[string]platform.Line{"power-out": l}
+		c := r.open(rec)
+		c.Start()
+		f := r.prog.Next()
+		f.Await("cont")
+		r.armed()
+		r.tick()
+		if w := r.word(); w.Kind != PowerDropped {
+			t.Fatalf("told %+v at power, want the level dropped", w.Word)
+		}
+		r.overwrite(16*kib, erased)
+		n := r.clk.Armed(linesEvery)
+		f.FirmwareReset()
+		again := r.prog.Next()
+		again.Await("cont")
+		r.clk.AwaitArms(t, linesEvery, n+1)
+		r.tick()
+		r.noWord()
+		again.SetPin("gpioG0", false)
+		r.tick()
+		if w := r.word(); w.Kind != PowerRaised {
+			t.Errorf("told %+v after the start over, want only the move", w.Word)
+		}
+	})
 	t.Run("one start over a run: a firmware that wipes it again boots as it is, said once", func(t *testing.T) {
 		d := newDated(t, clocked(time.Minute))
 		f := d.ready()

@@ -360,9 +360,11 @@ type LPCWrite struct {
 // LPC is the host's writes to the KCS registers, in order, for the test that plays the firmware's side of the channel.
 func (f *Proc) LPC() <-chan LPCWrite { return f.lpc }
 
-// LPCReply is the firmware's side of a KCS channel acting at once on what it took: its status register becomes str, with the
-// output-full bit that a byte of odr sets where one is given, in one step. With no odr the bit stays as it was: only the host's
-// read of the data register clears it.
-func (f *Proc) LPCReply(channel string, str uint32, odr *uint32) {
-	f.Tell(map[string]any{"lpc": map[string]any{"channel": channel, "str": str, "odr": odr}})
+// LPCReply is the firmware's side of a KCS channel acting on it in one step: it takes the byte the host wrote, where take
+// says so, by its read of the data register, which clears the input-full bit; the state bits of its status register become
+// those of str; and a byte of odr, where one is given, is written to the data register, which sets the output-full bit. It
+// changes no other bit: the command/data bit is the host's, and only the host's read of the data register clears the
+// output-full bit.
+func (f *Proc) LPCReply(channel string, take bool, str uint32, odr *uint32) {
+	f.Tell(map[string]any{"lpc": map[string]any{"channel": channel, "take": take, "str": str, "odr": odr}})
 }

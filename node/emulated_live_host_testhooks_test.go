@@ -7,10 +7,15 @@ package node
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/sineferro/tyto/emulated/ffs"
 	"github.com/sineferro/tyto/machine"
@@ -79,6 +84,75 @@ func (f *liveBMC) inventoried(version string) bool {
 	return false
 }
 
+// hostUpdater is the service that holds the host's firmware images.
+const hostUpdater = "org.open_power.Software.Host.Updater"
+
+// placed gives the firmware the update file by its other route, its image manager's upload directory over its shell, and
+// asks for its activation, which the manager does not do by itself.
+func (f *liveBMC) placed(t *testing.T, update []byte) {
+	t.Helper()
+	kept := &keptShell{user: shellUser, password: shellPassword, dial: func(ctx context.Context) (net.Conn, error) {
+		return f.emulatedOf().Dial(ctx, 22)
+	}}
+	defer kept.close()
+	try := func(command string) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		return kept.run(ctx, command, nil)
+	}
+	var had []string
+	f.await(t, "the host updater's objects at the BMC's shell", liveSettle*3, func() bool {
+		out, err := try("busctl --list tree " + hostUpdater)
+		had = softwarePaths(out)
+		return err == nil
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), liveBoot) // a whole flash goes through the emulated processor's cipher
+	defer cancel()
+	testkit.Must(t, shellUpload(ctx, kept.run, uploadPart, uploadPlaced, update))
+	var added string
+	f.await(t, "the placed image ready to activate", liveSettle*3, func() bool {
+		out, err := try("busctl --list tree " + hostUpdater)
+		if err != nil {
+			return false
+		}
+		for _, p := range softwarePaths(out) {
+			if slices.Contains(had, p) {
+				continue
+			}
+			value, err := try("busctl get-property " + hostUpdater + " " + p +
+				" xyz.openbmc_project.Software.Activation Activation")
+			if err == nil && activationOf(value) == "Ready" {
+				added = p
+			}
+		}
+		return added != ""
+	})
+	_, err := try("busctl set-property " + hostUpdater + " " + added +
+		" xyz.openbmc_project.Software.Activation RequestedActivation s " +
+		"xyz.openbmc_project.Software.Activation.RequestedActivations.Active")
+	testkit.Must(t, err)
+}
+
+// give hands the firmware a host image of version: by the Redfish push, or, where the firmware refuses its size, through its
+// upload directory.
+func (f *liveBMC) give(t *testing.T, version string) {
+	t.Helper()
+	update := hostUpdate(t, version)
+	code, err := f.offer(t, update)
+	switch {
+	case err != nil:
+		t.Fatalf("the push of %s: %v", version, err)
+	case code == http.StatusRequestEntityTooLarge:
+		t.Logf("%s: the push of %d bytes was refused for its size (%d); placing it in the upload directory", version,
+			len(update), code)
+		f.placed(t, update)
+	case code >= 300:
+		t.Fatalf("the firmware answered %d to the update", code)
+	default:
+		t.Logf("%s: taken by the Redfish push (%d)", version, code)
+	}
+}
+
 func TestEmulatedLiveHostFlash(t *testing.T) {
 	// The steps share one boot and one flash, each taking it as the one before left it.
 	parent := t
@@ -103,10 +177,10 @@ func TestEmulatedLiveHostFlash(t *testing.T) {
 		}
 		f.off(t, what)
 	}
-	// update pushes a host image of version and waits until the flash holds it.
+	// update gives the firmware a host image of version and waits until the flash holds it.
 	update := func(t *testing.T, f *liveBMC, version string) {
 		t.Helper()
-		f.push(t, hostUpdate(t, version))
+		f.give(t, version)
 		f.await(t, "the host's flash to hold "+version, 2*liveBoot, func() bool {
 			got, valid := flashed(flash)
 			return valid && got == version
@@ -122,7 +196,7 @@ func TestEmulatedLiveHostFlash(t *testing.T) {
 		t.Run("T-EMUC-101", func(t *testing.T) {
 			qemu, image := liveSettings(t, liveRomulus)
 			recipe := filepath.Join("..", "platform", "testdata", "emulation", "romulus.yaml")
-			fw = bootMachine(parent, "stepped", qemu, image, recipe)
+			fw = bootMachine(parent, "stepped", qemu, image, recipe, nil)
 			flash = filepath.Join(fw.emulatedOf().Directory(), "flash1.img")
 			fw.await(t, "the host's firmware in the inventory", liveSettle, func() bool { return fw.inventoried(biosVersion) })
 		})
@@ -137,7 +211,7 @@ func TestEmulatedLiveHostFlash(t *testing.T) {
 			off(t, f, "the first update")
 			before, err := os.ReadFile(flash)
 			testkit.Must(t, err)
-			f.push(t, hostUpdate(t, "5.0"))
+			f.give(t, "5.0")
 			f.await(t, "the host's flash to be written", 2*liveBoot, func() bool {
 				now, err := os.ReadFile(flash)
 				return err == nil && !bytes.Equal(now, before)

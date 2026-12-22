@@ -183,7 +183,8 @@ func Open(cfg Config) (*Controller, error) {
 	if _, err := environment(cfg.Recipe, cfg.MACs); err != nil {
 		return nil, err
 	}
-	parts, err := newParts(cfg.Recipe, cfg.Time, cfg.TimeSet)
+	var c *Controller
+	parts, err := newParts(cfg.Recipe, cfg.Time, cfg.TimeSet, func(s string) { c.logLine(s) })
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +217,7 @@ func Open(cfg Config) (*Controller, error) {
 		return nil, ErrDirectory
 	}
 	_, port, _ := net.SplitHostPort(cfg.PacketAddr)
-	c := &Controller{cfg: cfg, parts: parts, lock: lock, addr: addr, forwards: forwards, packets: packets, repick: port == "0",
+	c = &Controller{cfg: cfg, parts: parts, lock: lock, addr: addr, forwards: forwards, packets: packets, repick: port == "0",
 		wake: make(chan struct{}, 1), inputs: map[string]bool{}, shown: map[string]*press{}, nudge: make(chan struct{}, 1),
 		tellers: make(chan struct{}, 1), quit: make(chan struct{}), tellerDone: make(chan struct{}),
 		turn: make(chan struct{}, 1), uart: &uartText{wake: make(chan struct{}, 1)}, streams: map[int]context.CancelFunc{}}

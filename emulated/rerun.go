@@ -54,7 +54,7 @@ func (c *Controller) restart() {
 	c.mu.Unlock()
 	if took {
 		r.finish()
-		c.launch(r.number, restarts, true)
+		c.launch(r.number, restarts, true, false)
 	}
 }
 
@@ -81,7 +81,7 @@ func (c *Controller) rebuild(number uint64) {
 		return
 	}
 	if running {
-		c.launch(number, 0, false)
+		c.launch(number, 0, false, false)
 	}
 }
 

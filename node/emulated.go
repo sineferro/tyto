@@ -5,6 +5,7 @@ package node
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"path"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/emulated/forward"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/machine"
@@ -35,6 +37,8 @@ type EmulatedBMC struct {
 	NoSandbox bool   // runs the emulator outside its seccomp sandbox
 	// User and Password are the account the BMC logs in to a controller behind it with; none where User is empty.
 	User, Password string
+	forwards       []int     // further TCP services of the firmware to forward, which only a journey at its shell asks for
+	record         io.Writer // given the firmware's console as it is read, which only a live test asks for
 }
 
 var (
@@ -111,12 +115,14 @@ func (e *emulatedBMC) around(_, cycles bool, act func() machine.Result) machine.
 		if !off {
 			e.c.Stop()
 			e.cut()
+			e.unpower()
 		}
 		e.run = e.c.Start()
 	case !on && !off:
 		e.c.Stop()
 		e.run = 0 // a word of the stopped run that was on its way is of no run the node has
 		e.cut()
+		e.unpower()
 	}
 	return r
 }
@@ -132,6 +138,15 @@ func (e *emulatedBMC) answers(up bool) {
 	}
 	_ = e.sf.Set(want, 0)
 	e.n.suit(e.sf)
+}
+
+// unpower tells each part that keeps its own state that its power went with the node's.
+func (e *emulatedBMC) unpower() {
+	for _, p := range e.c.Parts() {
+		if d, ok := p.(*endpoint.Endpoint); ok {
+			d.PowerLost()
+		}
+	}
 }
 
 // cut is the end of what the firmware held: its connections and flows are over, and it answers no more.
@@ -227,6 +242,17 @@ func linkPorts(recipes map[answerer.ID]*platform.Recipe, id answerer.ID) []int {
 	return out
 }
 
+// forwardPorts are the ports linked and those more asks for, each once.
+func forwardPorts(linked, more []int) []int {
+	out := slices.Clone(linked)
+	for _, p := range more {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // recipeFor is the recipe of the emulation file of the controller id for its level.
 func (n *Node) recipeFor(id answerer.ID) (*platform.Recipe, error) {
 	if n.model == nil {
@@ -256,8 +282,8 @@ func (n *Node) openController(id answerer.ID, e *EmulatedBMC, recipe *platform.R
 		console: recipe.Console != "", moved: make(chan struct{}, 1), user: e.User, password: e.Password}
 	_ = b.sf.Set(surf.Crashed, 0) // until the firmware answers
 	cfg := emulated.Config{QEMU: e.QEMU, NoSandbox: e.NoSandbox, Directory: dir, Image: e.Image, Recipe: recipe,
-		Links: n.linkPeers(recipe, clk), Forwards: linked, Clock: clk, Log: n.cfg.Log, Time: b.date, Tell: b.word,
-		Version: n.activeVersion}
+		Links: n.linkPeers(recipe, clk), Forwards: forwardPorts(linked, e.forwards), Clock: clk, Log: n.cfg.Log, Time: b.date,
+		Console: e.record, Tell: b.word, Version: n.activeVersion}
 	if id == answerer.BMC {
 		// Only the BMC's firmware sets the controller's clock that the node shows; another's setting stays its own.
 		cfg.MACs, cfg.TimeSet, cfg.Typed = bmcMACs(n.tree, n.index, recipe.Network), b.dateSet, b.typed
@@ -280,6 +306,11 @@ func (n *Node) openController(id answerer.ID, e *EmulatedBMC, recipe *platform.R
 	}
 	if c.Unlisted() {
 		n.log("the image of the %s is not listed in its emulation file: it runs as the recipe says, untried with it", b.name())
+	}
+	for i, p := range c.Parts() {
+		if d, ok := p.(*endpoint.Endpoint); ok {
+			d.Bind(devicePart{n: n, id: id, x: recipe.I2C[i]})
+		}
 	}
 	b.c, b.ask = c, c.Ask
 	return b, nil

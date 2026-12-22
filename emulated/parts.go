@@ -4,13 +4,16 @@ package emulated
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/platform"
@@ -25,8 +28,8 @@ const (
 )
 
 // newParts are the parts of r, each as its kind says, in the order of the recipe. A clock chip tells what now says and gives
-// set what the firmware writes to it.
-func newParts(r *platform.Recipe, now func() time.Time, set func(time.Time)) ([]i2c.Device, error) {
+// set what the firmware writes to it. A firmware device says to log what it drops.
+func newParts(r *platform.Recipe, now func() time.Time, set func(time.Time), log func(string)) ([]i2c.Device, error) {
 	var out []i2c.Device
 	for _, x := range r.I2C {
 		switch x.Kind {
@@ -48,6 +51,14 @@ func newParts(r *platform.Recipe, now func() time.Time, set func(time.Time)) ([]
 				return nil, ErrSettings
 			}
 			out = append(out, p)
+		case platform.PartPLDM:
+			uuid, err := hex.DecodeString(strings.ReplaceAll(x.UUID, "-", ""))
+			if err != nil || len(uuid) != 16 {
+				return nil, ErrSettings
+			}
+			address, to := uint8(x.Address), uint8(x.Controller) //nolint:gosec // 0x08 to 0x77, as the file is checked
+			out = append(out, endpoint.New(endpoint.Config{Address: address, Controller: to, IANA: x.IANA, UUID: [16]byte(uuid),
+				Component: x.Component, Log: log}))
 		default:
 			return nil, ErrSettings
 		}
@@ -67,8 +78,13 @@ func busPath(x platform.RecipeI2C) string {
 // socketPath is where the emulator listens for part i.
 func socketPath(dir string, i int) string { return filepath.Join(dir, "i2c"+strconv.Itoa(i)+".sock") }
 
+// controllerPath is where the emulator listens for what part i writes as a controller of its bus.
+func controllerPath(dir string, i int) string {
+	return filepath.Join(dir, "i2c"+strconv.Itoa(i)+"c.sock")
+}
+
 // partArgs are the emulator's arguments for the parts of r: for each, a socket it listens at in dir and a device on its bus
-// that is played over it.
+// that is played over it, and for a firmware device a second of both, by which it writes to the controller.
 func partArgs(r *platform.Recipe, dir string) ([]string, error) {
 	var args []string
 	for i, x := range r.I2C {
@@ -79,6 +95,15 @@ func partArgs(r *platform.Recipe, dir string) ([]string, error) {
 		id := "i2c" + strconv.Itoa(i)
 		args = append(args, "-chardev", "socket,id="+id+",path="+qemu.Quote(path)+",server=on,wait=off",
 			"-device", fmt.Sprintf("i2c-extern,chardev=%s,bus=%s,address=0x%02x", id, busPath(x), x.Address))
+		if x.Kind != platform.PartPLDM {
+			continue
+		}
+		path = controllerPath(dir, i)
+		if len(path) > maxSocket {
+			return nil, ErrDirectory
+		}
+		args = append(args, "-chardev", "socket,id="+id+"c,path="+qemu.Quote(path)+",server=on,wait=off",
+			"-device", "i2c-extern-controller,chardev="+id+"c,bus="+x.Bus)
 	}
 	if r.SSIF != nil {
 		path := filepath.Join(dir, ssifSocket)
@@ -99,6 +124,9 @@ func (c *Controller) Parts() []i2c.Device { return c.parts }
 func (c *Controller) keepParts(r *run) {
 	for i := range c.parts {
 		c.goroutine(r, func() { c.keep(r, i) })
+		if d, ok := c.parts[i].(*endpoint.Endpoint); ok {
+			c.goroutine(r, func() { c.speak(r, d, i) })
+		}
 	}
 }
 
@@ -121,4 +149,14 @@ func (c *Controller) keep(r *run, i int) {
 			pause.Stop()
 		}
 	}
+}
+
+// speak runs the firmware device that part i is until r ends, writing what it says over its controller socket.
+func (c *Controller) speak(r *run, d *endpoint.Endpoint, i int) {
+	w := &endpoint.Wire{Clock: c.cfg.Clock, To: uint8(c.cfg.Recipe.I2C[i].Controller), //nolint:gosec // as checked
+		Dial: func(ctx context.Context) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, "unix", controllerPath(c.cfg.Directory, i))
+		}}
+	defer w.Close()
+	d.Run(r.ctx, c.cfg.Clock, w.Send)
 }

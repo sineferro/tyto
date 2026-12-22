@@ -132,7 +132,7 @@ func (c *Controller) loop() {
 			switch o {
 			case start:
 				c.launched++
-				c.launch(c.launched, 0, false)
+				c.launch(c.launched, 0, false, true)
 			case again:
 				c.restart()
 			case factory:
@@ -395,8 +395,9 @@ func (c *Controller) classify(r *run, err error) error {
 }
 
 // launch starts a run, if none is, and lets it go. It first waits for the run before to have ended, with its goroutines, so
-// that no two processes share the storage and every word of that run is queued before this one launches.
-func (c *Controller) launch(number uint64, restarts int, over bool) {
+// that no two processes share the storage and every word of that run is queued before this one launches. powered says that
+// this is a start of the controller's power, not a start over or one of storage built again.
+func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	c.mu.Lock()
 	running, last := c.cur != nil, c.last
 	c.mu.Unlock()
@@ -441,7 +442,7 @@ func (c *Controller) launch(number uint64, restarts int, over bool) {
 	})
 	c.keepParts(r)
 	c.keepUART(r)
-	w := c.newWire(r)
+	w := c.newWire(r, powered)
 	if w != nil && w.rest() != nil {
 		c.lose(r)
 		return

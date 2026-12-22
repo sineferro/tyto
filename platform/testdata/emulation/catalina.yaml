@@ -31,7 +31,7 @@ recipes:
       - {bus: aspeed.i2c.bus.9, address: 0x4b, kind: sensor, signal: gpu1.temp}   # a tmp75
       - {bus: aspeed.i2c.bus.9, address: 0x50, kind: eeprom, size: 8KiB, fru: 0}   # a 24c64
       - {bus: aspeed.i2c.bus.6, address: 0x6f, kind: clock, chip: nct3018y}   # QEMU's board has one too; this is found first
-      # its power parts, behind the multiplexer of bus 1: an efuse and four hot-swap controllers. A part measures its input
+      # its power parts, behind the multiplexer of bus 1: an efuse and two hot-swap controllers. A part measures its input
       # volts and temperature with its load off, so those signals are of a component that keeps its power.
       - bus: aspeed.i2c.bus.1
         mux: {address: 0x70, channel: 0}
@@ -40,20 +40,6 @@ recipes:
         chip: mp5990
         of: efuse0
         signals: {vin: efuse0-input.vin, vout: efuse0.vout, iout: efuse0.iout, pin: efuse0.pin, temp: efuse0-input.temp}
-      - bus: aspeed.i2c.bus.1
-        mux: {address: 0x70, channel: 4}
-        address: 0x13
-        kind: pmbus
-        chip: xdp710
-        of: hsc0
-        signals: {vin: hsc0-input.vin, vout: hsc0.vout, iout: hsc0.iout, pin: hsc0.pin, temp: hsc0-input.temp}
-      - bus: aspeed.i2c.bus.1
-        mux: {address: 0x70, channel: 4}
-        address: 0x1c
-        kind: pmbus
-        chip: xdp710
-        of: hsc1
-        signals: {vin: hsc1-input.vin, vout: hsc1.vout, iout: hsc1.iout, pin: hsc1.pin, temp: hsc1-input.temp}
       - bus: aspeed.i2c.bus.1
         mux: {address: 0x70, channel: 4}
         address: 0x42

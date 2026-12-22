@@ -102,6 +102,16 @@ func TestEmulatedHeldFlash(t *testing.T) {
 		seconds(t, e)
 		until(t, e, "the host off", powerIs(machine.PowerOff))
 	}
+	// started has the poll read the released level line of a controller that was just powered, and returns once the
+	// computer that ran is off for it.
+	started := func(t *testing.T, e *emuNode, words *lineLog) {
+		t.Helper()
+		pass(t, e, 20*time.Millisecond)
+		words.await(t, emulated.PowerDropped)
+		until(t, e, "the host powering off", powerIs(machine.PoweringOff))
+		seconds(t, e)
+		until(t, e, "the host off", powerIs(machine.PowerOff))
+	}
 	// pressed has the firmware assert its power line and release it, and returns once the node has taken the press.
 	pressed := func(t *testing.T, e *emuNode, f *vmtest.Proc, words *lineLog) {
 		t.Helper()
@@ -243,7 +253,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 		t.Run("a power line that is a level turns the computer on, found first, and off as it falls", func(t *testing.T) {
 			e, f, path := heldRig(t, levelled)
 			words := logLines(t)
-			off(t, e)
+			started(t, e, words)
 			write(t, path, "9.9.9")
 			set(t, e, f, false)
 			words.await(t, emulated.PowerRaised)
@@ -257,11 +267,11 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			seconds(t, e) // longer than a press is held before it forces the computer off
 			until(t, e, "the host on", powerIs(machine.PowerOn))
 			set(t, e, f, true)
-			words.await(t, emulated.PowerDropped)
+			words.awaitPast(t, emulated.PowerDropped, 1)
 			seconds(t, e)
 			until(t, e, "the host off", powerIs(machine.PowerOff))
-			if n := ordersOf(e, machine.Power{Computer: "host", Op: machine.Off}); n != 1 {
-				t.Errorf("%d orders to power off", n)
+			if n := ordersOf(e, machine.Power{Computer: "host", Op: machine.Off}); n != 2 {
+				t.Errorf("%d orders to power off, want the start's and the fall's", n)
 			}
 		})
 		// through lets the transition under way end: a computer of no stated power time takes two steps.
@@ -281,7 +291,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 		// raised has the level line raised and the computer on its way on.
 		raised := func(t *testing.T, e *emuNode, f *vmtest.Proc, words *lineLog) {
 			t.Helper()
-			off(t, e)
+			started(t, e, words)
 			set(t, e, f, false)
 			words.await(t, emulated.PowerRaised)
 			until(t, e, "the host powering on", powerIs(machine.PoweringOn))
@@ -291,7 +301,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			words := logLines(t)
 			raised(t, e, f, words)
 			set(t, e, f, true)
-			words.await(t, emulated.PowerDropped)
+			words.awaitPast(t, emulated.PowerDropped, 1)
 			ended(t, e, machine.PoweringOff)
 			ended(t, e, machine.PowerOff)
 		})
@@ -301,7 +311,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			raised(t, e, f, words)
 			ended(t, e, machine.PowerOn)
 			set(t, e, f, true)
-			words.await(t, emulated.PowerDropped)
+			words.awaitPast(t, emulated.PowerDropped, 1)
 			until(t, e, "the host powering off", powerIs(machine.PoweringOff))
 			set(t, e, f, false)
 			words.awaitPast(t, emulated.PowerRaised, 1)
@@ -314,10 +324,11 @@ func TestEmulatedHeldFlash(t *testing.T) {
 		})
 		t.Run("a reset of the firmware drops the order that its line was owed", func(t *testing.T) {
 			e, f, _ := heldRig(t, levelled)
-			words, took := logLines(t), countTaken(e)
+			words := logLines(t)
 			raised(t, e, f, words)
+			took := countTaken(e)
 			set(t, e, f, true)
-			words.await(t, emulated.PowerDropped)
+			words.awaitPast(t, emulated.PowerDropped, 1)
 			adminWant(t, e.n, 204, "POST", "/admin/v1/controller/reset", bmcBody)
 			through(t, e)
 			until(t, e, "the host on", powerIs(machine.PowerOn))
@@ -328,6 +339,89 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			if n := took.of(machine.Power{Computer: "host", Op: machine.Off}); n != 0 {
 				t.Errorf("%d orders to power off were taken, want none", n)
 			}
+		})
+		// running has the computer of a level line on while the line stands released, as a firmware that is up may leave it.
+		running := func(t *testing.T, e *emuNode, words *lineLog) {
+			t.Helper()
+			started(t, e, words)
+			e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.On}})
+			seconds(t, e)
+			until(t, e, "the host on", powerIs(machine.PowerOn))
+		}
+		// unordered has the lines of f read and requires that the released power line told and ordered nothing more. The NMI
+		// line is read after the power line, so its word is taken after any that the power line told.
+		unordered := func(t *testing.T, e *emuNode, f *vmtest.Proc, words *lineLog) {
+			t.Helper()
+			f.SetPin(pinNMIOut, true)
+			for range 2 {
+				pass(t, e, 20*time.Millisecond)
+			}
+			words.await(t, emulated.NMIOut)
+			off := machine.Power{Computer: "host", Op: machine.Off}
+			if drops, offs := words.count(emulated.PowerDropped), ordersOf(e, off); drops != 1 || offs != 1 {
+				t.Errorf("%d drops were told and %d orders to power off given, want only the start's", drops, offs)
+			}
+			until(t, e, "the host on", powerIs(machine.PowerOn))
+		}
+		t.Run("a level line is followed as it stands only when first read after the controller is powered", func(t *testing.T) {
+			t.Run("released, a computer that runs is powered off", func(t *testing.T) {
+				e, _, _ := heldRig(t, levelled)
+				started(t, e, logLines(t))
+			})
+			t.Run("asserted, a computer that is off is powered on", func(t *testing.T) {
+				e, f := linesRigOf(t, "host", "host", levelled(linesFile))
+				words := logLines(t)
+				f.SetPin(pinPowerOut, false)
+				poll(t, e)
+				words.await(t, emulated.PowerRaised)
+				until(t, e, "the host powering on", powerIs(machine.PoweringOn))
+			})
+			t.Run("released after an AC restore, the order is given again", func(t *testing.T) {
+				e, _, _ := heldRig(t, levelled)
+				words, took := logLines(t), countTaken(e)
+				started(t, e, words)
+				operated(t, e.n, "ac-loss", feedA)
+				n := e.clk.Armed(20 * time.Millisecond)
+				operated(t, e.n, "ac-restore", feedA)
+				e.run(t)
+				e.clk.AwaitArms(t, 20*time.Millisecond, n+1)
+				pass(t, e, 20*time.Millisecond)
+				words.awaitPast(t, emulated.PowerDropped, 1)
+				if got := took.of(machine.Power{Computer: "host", Op: machine.Off}); got != 2 {
+					t.Errorf("%d orders to power off were taken, want the start's and the restore's", got)
+				}
+			})
+			t.Run("released after a reset, a computer that runs is left on", func(t *testing.T) {
+				e, f, _ := heldRig(t, levelled)
+				words := logLines(t)
+				running(t, e, words)
+				f.Sync()
+				adminWant(t, e.n, 204, "POST", "/admin/v1/controller/reset", bmcBody)
+				f.AwaitN("qom-set", strings.Count(linesFile, "pin:")) // the lines are at rest again
+				unordered(t, e, f, words)
+			})
+			t.Run("released after a factory default, a computer that runs is left on", func(t *testing.T) {
+				e, _, _ := heldRig(t, levelled)
+				words := logLines(t)
+				running(t, e, words)
+				n := e.clk.Armed(20 * time.Millisecond)
+				adminWant(t, e.n, 204, "POST", "/admin/v1/controller/factory-default", bmcBody)
+				f := e.run(t)
+				e.clk.AwaitArms(t, 20*time.Millisecond, n+1)
+				unordered(t, e, f, words)
+			})
+			t.Run("a press line orders nothing of a computer that runs", func(t *testing.T) {
+				e, f, _ := heldRig(t, nil)
+				words, took := logLines(t), countTaken(e)
+				poll(t, e)
+				f.SetPin(pinNMIOut, true) // told after whatever the first read told
+				poll(t, e)
+				words.await(t, emulated.NMIOut)
+				off := machine.Power{Computer: "host", Op: machine.Off}
+				if n := words.count(emulated.PowerDropped); n != 0 || took.of(off) != 0 {
+					t.Errorf("%d drops were told and %d orders to power off taken, want none", n, took.of(off))
+				}
+			})
 		})
 	})
 }

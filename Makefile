@@ -377,7 +377,7 @@ journeys:
 ## journeys of the SDK image (TYTO_TEST_BMC_IMAGE) and the scenarios, JOURNEY=catalina those of the second board's image
 ## (TYTO_TEST_CATALINA_IMAGE), JOURNEY=two those of two controllers; without it, all, which needs both images. A journey
 ## judges the suite of its name, and one the gates file has none of is refused. The live tests are those named TestLive* or
-## TestEmulatedLive*, and each skips without its image
+## TestEmulatedLive*, and each skips without its image; TYTO_TEST_RECORD=<dir> keeps each one's console there
 emulation:
 	@case '$(JOURNEY)' in ''|sdk|catalina|two) ;; *) echo 'emulation: JOURNEY is sdk, catalina, two, or none'; exit 2;; esac
 	@test -f "$$TYTO_TEST_QEMU_ARM" -a -x "$$TYTO_TEST_QEMU_ARM" || \

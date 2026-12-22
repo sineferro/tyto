@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
@@ -80,6 +81,8 @@ func (e *emulatedBMC) push(ctx context.Context, mo *model, fed []image) {
 			part.Set(regs)
 		case *i2c.PMBus:
 			part.Set(powerOf(x, view))
+		case *endpoint.Endpoint:
+			part.Changed()
 		}
 	}
 	partsFed(view.Seq())

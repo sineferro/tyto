@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -75,7 +76,7 @@ func liveNode(t *testing.T, qemu string, files, images map[string]string) *emuNo
 		if images[id] == "" {
 			return nil
 		}
-		e := &EmulatedBMC{QEMU: qemu, Directory: dir, Image: images[id]}
+		e := &EmulatedBMC{QEMU: qemu, Directory: dir, Image: images[id], record: emutest.Record(t, id)}
 		if id == string(hmcID) {
 			e.User, e.Password, _ = strings.Cut(os.Getenv(liveHMCAccount), ":")
 		}

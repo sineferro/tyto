@@ -319,6 +319,10 @@ func TestCommandLine(t *testing.T) {
 				_, err := commandLine(board(), dir, macs, dir+"/https.sock", "", true, nil, []int{0})
 				return err
 			},
+			"a further forward past the last port": func() error {
+				_, err := commandLine(board(), dir, macs, dir+"/https.sock", "", true, nil, []int{65536})
+				return err
+			},
 			"a further forward given twice": func() error {
 				_, err := commandLine(board(), dir, macs, dir+"/https.sock", "", true, nil, []int{80, 8080, 80})
 				return err

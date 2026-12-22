@@ -531,7 +531,11 @@ type platform.RecipeI2C
   address int
   bus string
   chip string omitempty
+  component uint16 omitempty
+  controller int omitempty
+  firmware string omitempty
   fru *uint8 omitempty
+  iana uint32 omitempty
   kind string
   mux *platform.RecipeMux omitempty
   of string omitempty
@@ -540,6 +544,7 @@ type platform.RecipeI2C
   signal string omitempty
   signals map[string]string omitempty
   size platform.Size omitempty
+  uuid string omitempty
 
 type platform.RecipeImage
   sha256 string

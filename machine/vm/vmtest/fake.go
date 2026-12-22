@@ -53,14 +53,16 @@ const gpioPath = "/machine/soc/gpio"
 // lpcPath is the object whose properties are the KCS registers of the emulated SoC, idrN, odrN and strN of each channel, which
 // the fake keeps as the device does for the host's side: a write of idrN sets the input-full bit of strN, a write of strN
 // changes only its command/data bit, and a read of odrN clears the output-full bit. The firmware's side is the test's, by
-// Proc.LPCReply.
+// Proc.LPCReply, which acts as the firmware's own reads and writes of the registers do: its read of idrN clears the input-full
+// bit, its write of odrN sets the output-full bit, and its write of strN changes only the state bits.
 const lpcPath = "/machine/soc/lpc"
 
 // The bits of a KCS status register that the fake knows.
 const (
-	lpcOBF = 1 << 0
-	lpcIBF = 1 << 1
-	lpcCD  = 1 << 3
+	lpcOBF   = 1 << 0
+	lpcIBF   = 1 << 1
+	lpcCD    = 1 << 3
+	lpcState = 3 << 6
 )
 
 // Main plays the fake program if this process is the test binary linked under its name, and never returns then;
@@ -254,7 +256,8 @@ func (f *fakeProc) control(r *bufio.Reader) {
 			Ask            string
 			LPC            *struct {
 				Channel string
-				Str     *uint32
+				Take    bool
+				Str     uint32
 				Odr     *uint32
 			}
 		}
@@ -318,8 +321,10 @@ func (f *fakeProc) control(r *bufio.Reader) {
 			f.say(map[string]any{"pin": m.Ask, "level": level})
 		case m.LPC != nil:
 			f.gm.Lock()
-			if m.LPC.Str != nil {
-				f.lpc["str"+m.LPC.Channel] = *m.LPC.Str | f.lpc["str"+m.LPC.Channel]&lpcOBF
+			str := "str" + m.LPC.Channel
+			f.lpc[str] = f.lpc[str]&^lpcState | m.LPC.Str&lpcState
+			if m.LPC.Take {
+				f.lpc[str] &^= lpcIBF
 			}
 			if m.LPC.Odr != nil {
 				f.lpc["odr"+m.LPC.Channel] = *m.LPC.Odr

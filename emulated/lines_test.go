@@ -361,6 +361,10 @@ func TestPulses(t *testing.T) {
 			c := r.open(rec)
 			f, _ := r.started(c)
 			r.armed()
+			r.tick()
+			if w := r.word(); w.Kind != PowerDropped || w.Run != 1 {
+				t.Fatalf("told %+v at the first read, want the level dropped", w.Word)
+			}
 			f.SetPin("gpioG0", false)
 			r.tick()
 			if w := r.word(); w.Kind != PowerRaised || w.Run != 1 {
@@ -380,6 +384,17 @@ func TestPulses(t *testing.T) {
 			}
 			r.tick()
 			r.noWord()
+			f.Sync()
+			f.FirmwareReset()
+			f.AwaitN("qom-set", 1)
+			f.Sync()
+			r.tick()
+			r.noWord()
+			f.SetPin("gpioG0", false)
+			r.tick()
+			if w := r.word(); w.Kind != PowerRaised {
+				t.Fatalf("told %+v after a reset, want only the move", w.Word)
+			}
 		})
 		t.Run("the reset line and the NMI line are each told once per assertion", func(t *testing.T) {
 			r := newRig(t)

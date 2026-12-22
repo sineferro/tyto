@@ -6,7 +6,8 @@ package node
 
 import (
 	"bytes"
-	"io"
+	"context"
+	"crypto/tls"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -50,21 +51,31 @@ func (f *liveBMC) dated(t *testing.T, after string) {
 
 func (f *liveBMC) up() bool { code, _ := f.redfish("GET", system, ""); return code == 200 }
 
-// push gives the update file to the firmware through the node's own address.
-func (f *liveBMC) push(t *testing.T, update []byte) {
+// offer pushes the update file to the firmware's service and returns the status it answered.
+func (f *liveBMC) offer(t *testing.T, update []byte) (int, error) {
 	t.Helper()
-	req, err := http.NewRequest("POST", "https://"+f.e.n.RedfishAddr().String()+"/redfish/v1/UpdateService/update",
-		bytes.NewReader(update))
+	ctx, cancel := context.WithTimeout(t.Context(), liveBoot) // a whole flash is uploaded
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", f.base+"/redfish/v1/UpdateService/update", bytes.NewReader(update))
 	testkit.Must(t, err)
 	req.SetBasicAuth("root", "0penBmc")
 	req.Header.Set("Content-Type", "application/octet-stream")
-	slow := &http.Client{Timeout: liveBoot, Transport: f.client.Transport} // a whole flash is uploaded
-	resp, err := slow.Do(req)
+	transport := f.client.Transport.(*http.Transport)
+	raw, err := transport.DialContext(ctx, "", "")
 	testkit.Must(t, err)
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode >= 300 {
-		t.Fatalf("the firmware answered %d to the update: %d bytes", resp.StatusCode, len(body))
+	conn := tls.Client(raw, transport.TLSClientConfig)
+	deadline, _ := ctx.Deadline()
+	testkit.Must(t, conn.SetDeadline(deadline))
+	return exchange(conn, req)
+}
+
+// push gives the update file to the firmware, which is to take it.
+func (f *liveBMC) push(t *testing.T, update []byte) {
+	t.Helper()
+	code, err := f.offer(t, update)
+	testkit.Must(t, err)
+	if code >= 300 {
+		t.Fatalf("the firmware answered %d to the update", code)
 	}
 }
 
@@ -132,14 +143,15 @@ func TestEmulatedLiveClockAndFlash(t *testing.T) {
 		recipe := filepath.Join("..", "emulated", "testdata", "sdk.yaml")
 		rec = recipeOf(t, recipe)
 		var dir string
-		f := bootFirmware(parent, qemu, path, recipe, func(n *Node) {
+		days := dayLines(time.Now().Add(ahead))
+		started := latchOn(days...)
+		f := bootMachine(parent, "host", qemu, path, recipe, started, func(n *Node) {
 			n.current().SetTime(n.clk.Now().Add(ahead))
 			dir = n.bmc.(*emulatedBMC).c.Directory()
 		})
 		fw, flash = f, filepath.Join(dir, "flash0.img")
-		want := "setting system clock to " + time.Now().Add(ahead).UTC().Format("2006-01-02")
-		if !strings.Contains(f.emulatedOf().ConsoleText(), want) {
-			t.Errorf("the kernel did not start with the date: no %q on the console", want)
+		if !started.seen() {
+			t.Errorf("the kernel did not start with the date: no %q on the console", days[0])
 		}
 		f.dated(t, "the start")
 	})

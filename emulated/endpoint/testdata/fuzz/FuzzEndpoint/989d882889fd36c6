@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("20\x0f\b!\x01\x00\b\xc8\x00\x81\x9e\x9e")

@@ -37,20 +37,21 @@ type wire struct {
 	r       *run
 	keys    []string        // the lines the recipe names, in the order the file gives them
 	rested  uint64          // the resets read when the last rest began
+	powered bool            // no reset has followed the launch that gave the controller its power
 	level   map[string]bool // for each input and button, whether it was last set asserted
-	was     map[string]bool // for each output, whether it was last read asserted
+	was     map[string]bool // for each output read since the last rest, whether it was last read asserted
 	hold    clock.Timer     // the power line's, while it is held and could yet turn the computer off
 	step    clock.Timer     // the delay of the line next to change, while it runs
 	stepFor string          // that line
 	refused map[string]bool
 }
 
-// newWire is the wire of r, nil where the recipe names no line.
-func (c *Controller) newWire(r *run) *wire {
+// newWire is the wire of r, nil where the recipe names no line; powered says that r's launch gave the controller its power.
+func (c *Controller) newWire(r *run, powered bool) *wire {
 	if len(c.cfg.Recipe.Lines) == 0 {
 		return nil
 	}
-	return &wire{c: c, r: r, keys: c.cfg.Recipe.LineKeys(), level: map[string]bool{},
+	return &wire{c: c, r: r, powered: powered, keys: c.cfg.Recipe.LineKeys(), level: map[string]bool{},
 		was: map[string]bool{}, refused: map[string]bool{}}
 }
 
@@ -282,11 +283,15 @@ func (w *wire) poll() error {
 }
 
 func (w *wire) edge(key string, asserted bool) {
-	if asserted == w.was[key] {
+	// Without its controller's power a computer of a level line cannot run, so the line is then told as first read too. A
+	// reset leaves a running computer running: only a move of the firmware's orders anything after it.
+	level := key == "power-out" && w.c.cfg.Recipe.Lines[key].Mode == platform.LineLevel
+	was, read := w.was[key]
+	w.was[key] = asserted
+	if asserted == was && (read || !level || !w.powered) {
 		return
 	}
-	w.was[key] = asserted
-	if key == "power-out" && w.c.cfg.Recipe.Lines[key].Mode == platform.LineLevel {
+	if level {
 		kind := PowerDropped
 		if asserted {
 			kind = PowerRaised
@@ -338,8 +343,11 @@ func (c *Controller) watch(r *run, w *wire) {
 		w.stopStep()
 	}()
 	for {
-		if r.client.Seen(resetName) > w.rested && w.rest() != nil {
-			return
+		if r.client.Seen(resetName) > w.rested {
+			w.powered = false
+			if w.rest() != nil {
+				return
+			}
 		}
 		if tick == nil { // armed once the poll before it is done, so that the clock's next tick is not before it
 			tick = c.cfg.Clock.NewTimer(linesEvery)

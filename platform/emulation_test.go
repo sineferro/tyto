@@ -626,7 +626,7 @@ func TestEmulation(t *testing.T) {
 				return x.Bus == "aspeed.i2c.bus.6" && x.Address == 0x6f && x.Kind == platform.PartClock && x.Chip == "nct3018y"
 			}
 			if !ok || r.Machine.Type != "catalina-bmc" || len(r.Links) != 1 || r.Links[0].To != "hmc" ||
-				r.Lines["power-out"].Pin != "gpioS2" || r.Clock != nil || !slices.ContainsFunc(r.I2C, chip) || muxed(r) != 5 {
+				r.Lines["power-out"].Pin != "gpioS2" || r.Clock != nil || !slices.ContainsFunc(r.I2C, chip) || muxed(r) != 3 {
 				t.Fatalf("For(STD-1.0.2) = %+v, %v, want the catalina recipe", r, ok)
 			}
 		})
@@ -839,7 +839,7 @@ func muxed(r *platform.Recipe) (n int) {
 func emuPowered() string {
 	hw := base["hardware.yaml"]
 	var parts, signals, charts strings.Builder
-	for _, of := range []string{"efuse0", "hsc0", "hsc1", "hsc2", "hsc3"} {
+	for _, of := range []string{"efuse0", "hsc2", "hsc3"} {
 		parts.WriteString("  " + of + ": {kind: hsc}\n")
 		parts.WriteString("  " + of + "-input: {kind: hsc}\n")
 		charts.WriteString("  " + of + ": {parent: host, regions: [power], parentEvents: {ac-loss: propagate}}\n")

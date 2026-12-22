@@ -2019,16 +2019,21 @@ The kind says which of the other keys the part takes; it takes all of its own an
 |---|---|
 | `bus` | the bus, by the emulator's name for it |
 | `address` | the part's address, 0x08 to 0x77, not shared with another device or part of the bus; a part behind a multiplexer shares it only with the parts of other channels |
-| `kind` | `sensor`, `eeprom`, `cpld`, `clock` or `pmbus`, which every part states |
+| `kind` | `sensor`, `eeprom`, `cpld`, `clock`, `pmbus` or `pldm`, which every part states |
 | `signal` | of a `sensor`: a signal of `hardware.yaml`, whose reading in degrees Celsius is the part's |
 | `size` | of an `eeprom`: its size in bytes: 128, 256, 4 KiB, 8 KiB, 16 KiB, 32 KiB or 64 KiB, which are the 24C parts that take one address of their bus; up to 256 bytes the part takes one byte of address, above it two |
 | `fru` | of an `eeprom`: the id of the FRU device of the controller's IPMI that it holds, which the controller's set at every level that the recipe holds for must list |
 | `registers` | of a `cpld`: its registers, at least one |
 | `chip` | of a `clock`: the chip it is, `nct3018y`; of a `pmbus`: `mp5990`, `xdp710` or `ltc4287` |
-| `of` | of a `pmbus`: the component of `hardware.yaml` the part is, which has power of its own |
+| `of` | of a `pmbus`: the component of `hardware.yaml` the part is, which has power of its own; of a `pldm`: the component it updates, which the controller must flash |
 | `signals` | of a `pmbus`: a signal of `hardware.yaml` for each of `vin` and `vout` (volts), `iout` (amperes), `pin` (watts) and `temp` (degrees Celsius), all of them and no other |
 | `shunt` | of an `ltc4287`: the shunt it measures its current across, 1 to 10000 micro-ohms, as the board's device tree states it |
 | `mux` | the multiplexer of the board's the part is behind, where it is behind one |
+| `controller` | of a `pldm`: the address of the controller's own endpoint, which the device writes to on the bus itself, behind a multiplexer or not, 0x08 to 0x77, held by no part of the bus or its channels |
+| `firmware` | of a `pldm`: the firmware of `of` that it updates |
+| `iana` | of a `pldm`: the IANA enterprise number it tells of itself, not 0 |
+| `uuid` | of a `pldm`: its UUID, 36 characters of lowercase hexadecimal in groups |
+| `component` | of a `pldm`: the identifier of its one firmware component, not 0 |
 
 A `sensor` is a part of the LM75 kind: a temperature register of nine bits in halves of a degree, rounded and kept to
 -55 to 125 C, a configuration register and the two limits, which the firmware may write and which keep what it wrote until the
@@ -2081,6 +2086,14 @@ not is refused and said in `STATUS_CML`; a reading whose signal cannot be read i
 read, so what the part measures with its load off, such as its input voltage, names a signal of a component that keeps its
 power. Each offers packet error checking: a write with a wrong code takes nothing and is said in `STATUS_CML`, a write without
 one is taken, and a read gives the code after its data.
+
+A `pldm` is a PLDM firmware device over MCTP on I2C, with one component. It takes the controller's writes at `address`
+and writes its own frames to `controller`. It pulls an image of at most 64 MiB, counts and hashes it, and keeps none of
+it; the version it was told is written into the machine by the part's firmware rule, as a flash of the controller's.
+A restart of the BMC leaves the device its endpoint ID and its update; a loss of AC makes it a new one.
+The firmware must have an MCTP node on that bus and must be told of the endpoint; neither is done by this file alone.
+For the public image with a PLDM daemon, the live test does both at the BMC's shell over SSH and updates the device
+through that daemon's own path (a package in `/tmp/images`, activated over D-Bus), not through the firmware's Redfish.
 
 <!-- keys platform.RecipeRegister -->
 
@@ -2137,7 +2150,7 @@ bound is a second, past which a firmware's watchdog for its power good would alr
 
 | Line | What it does |
 |---|---|
-| `power-out` | the firmware's power line. With `mode: level`, asserted it orders the computer on and released it orders it off at once, however long it is held; a released line at the firmware's start orders nothing. A change while the computer is in a power transition is followed as the transition ends, unless the firmware is reset or stopped first. Left out, it is the power button. A press acts where it begins: on a computer that is off it turns it on, and on one that is on it asks its OS to stop. Held 4 seconds, with the computer on or powering on and the press not the one that turned it on, it turns the computer off at once. Releasing it earlier does nothing more |
+| `power-out` | the firmware's power line. With `mode: level`, asserted it orders the computer on and released it orders it off at once, however long it is held; the line also orders as it stands when it is first read after the controller is powered, at the node's start and as AC is restored, so a line that is released then orders a computer that is on off. After a reset of the firmware, a factory default or a start over, only a change of the line orders, and a computer that runs is left running. A change while the computer is in a power transition is followed as the transition ends, unless the firmware is reset or stopped first. Left out, it is the power button. A press acts where it begins: on a computer that is off it turns it on, and on one that is on it asks its OS to stop. Held 4 seconds, with the computer on or powering on and the press not the one that turned it on, it turns the computer off at once. Releasing it earlier does nothing more |
 | `reset-out` | asserted, resets the computer |
 | `nmi-out` | asserted, sends the computer an NMI |
 | `standby-good` | asserted while the firmware runs |

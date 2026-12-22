@@ -27,6 +27,7 @@ func FuzzEmulation(f *testing.F) {
 		"{hub: \"/machine/a[0]\", ports: 1}"} {
 		f.Add(emuSub("    kcs: 3\n", "    usb: "+usb+"\n    kcs: 3\n")(emuRich))
 	}
+	f.Add(emuSub("    clock: {", emuPLDM+"    clock: {")(emuRich))
 	f.Add("apiVersion: tyto/v1\nkind: Emulation\nrecipes: []\n")
 	f.Add("apiVersion: tyto/v1\nkind: Emulation\n")
 	f.Fuzz(func(t *testing.T, doc string) {

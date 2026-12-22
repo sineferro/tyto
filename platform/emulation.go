@@ -236,13 +236,15 @@ const (
 	PartCPLD   = "cpld"
 	PartClock  = "clock"
 	PartPMBus  = "pmbus"
+	PartPLDM   = "pldm"
 )
 
 // RecipeI2C is a part that tyto plays on a bus of the board, at an address of it. Its kind says which of the other keys it
 // takes: a sensor of the LM75 kind reads a signal; an EEPROM of the 24C kind, of Size bytes, holds the FRU device of that id
 // in the controller's IPMI; a CPLD is a file of registers, each reading one fact of the machine; a clock is the real-time
 // clock chip Chip, which tells the controller's time; a pmbus is the power part Chip of the component Of, which reads the
-// signals of Signals. Mux puts any of them behind a multiplexer of the bus.
+// signals of Signals; a pldm part is a firmware device over MCTP, which writes to the controller at Controller and updates
+// Firmware of the part Of, which the controller must flash. Mux puts any of them behind a multiplexer of the bus.
 type RecipeI2C struct {
 	Bus       string           `yaml:"bus"`
 	Address   int              `yaml:"address"`
@@ -257,6 +259,14 @@ type RecipeI2C struct {
 	Signals map[string]string `yaml:"signals,omitempty"`
 	Shunt   int               `yaml:"shunt,omitempty"`
 	Mux     *RecipeMux        `yaml:"mux,omitempty"`
+
+	// The keys of a PLDM firmware device: the address of the controller it writes to, the firmware of Of it updates, and the
+	// enterprise number, UUID and component identifier it tells of itself.
+	Controller int    `yaml:"controller,omitempty"`
+	Firmware   string `yaml:"firmware,omitempty"`
+	IANA       uint32 `yaml:"iana,omitempty"`
+	UUID       string `yaml:"uuid,omitempty"`
+	Component  uint16 `yaml:"component,omitempty"`
 }
 
 // RecipeMux is a multiplexer of the board's between a part and its bus: the address of the multiplexer on the bus, and the
@@ -436,6 +446,7 @@ var (
 	console     = regexp.MustCompile(`^ttyS([0-9]|1[0-5])$`)
 	// A path of the emulator's object tree, which no part of steps up; it names a device of the board and opens nothing.
 	hubPath = regexp.MustCompile(`^/machine(/[A-Za-z0-9_:+-][A-Za-z0-9._:+-]*)+$`)
+	uuid    = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 	pointer = strings.NewReplacer("~", "~0", "/", "~1")
 )
 
@@ -693,13 +704,16 @@ func (c emuCheck) wiring(at string, r *Recipe) error {
 			behind[slot{bus: x.Bus, addr: x.Address}] = true
 		}
 	}
+	// written is the addresses that a firmware device writes to, which no part of its bus can be at.
+	written := map[slot]bool{}
 	address := func(at string, s slot, optional bool) error {
 		switch {
 		case s.addr == 0 && optional:
 			return nil
 		case s.addr < 0x08 || s.addr > 0x77:
 			return c.bad(at, "an address outside 0x08 to 0x77")
-		case taken[s] || muxes[slot{bus: s.bus, addr: s.addr}] || s.mux == 0 && behind[s]:
+		case taken[s] || muxes[slot{bus: s.bus, addr: s.addr}] || s.mux == 0 && behind[s] ||
+			written[slot{bus: s.bus, addr: s.addr}]:
 			return c.bad(at, "an address of its bus in use")
 		}
 		taken[s] = true
@@ -731,6 +745,13 @@ func (c emuCheck) wiring(at string, r *Recipe) error {
 		if err := cmp.Or(address(xat+"/address", s, false), c.part(xat, x)); err != nil {
 			return err
 		}
+		if x.Kind == PartPLDM {
+			to := slot{bus: x.Bus, addr: x.Controller}
+			if x.Controller < 0x08 || x.Controller > 0x77 || taken[to] || muxes[to] || behind[to] {
+				return c.bad(xat+"/controller", "an address outside 0x08 to 0x77, or that of a part of the bus")
+			}
+			written[to] = true
+		}
 	}
 	if r.SSIF != nil {
 		bus, addr := r.SSIF.Bus, r.SSIF.Address
@@ -761,19 +782,24 @@ var clockChips = []string{"nct3018y"}
 // part checks a part of an i2c entry: its kind and the keys that kind takes, and no other.
 func (c emuCheck) part(at string, x RecipeI2C) error {
 	has := map[string]bool{"signal": x.Signal != "", "size": x.Size != 0, "fru": x.FRU != nil, "registers": len(x.Registers) > 0,
-		"chip": x.Chip != "", "of": x.Of != "", "signals": x.Signals != nil, "shunt": x.Shunt != 0}
+		"chip": x.Chip != "", "of": x.Of != "", "signals": x.Signals != nil, "shunt": x.Shunt != 0,
+		"controller": x.Controller != 0, "firmware": x.Firmware != "", "iana": x.IANA != 0, "uuid": x.UUID != "",
+		"component": x.Component != 0}
 	takes := map[string][]string{PartSensor: {"signal"}, PartEEPROM: {"size", "fru"}, PartCPLD: {"registers"},
-		PartClock: {"chip"}, PartPMBus: {"chip", "of", "signals"}}[x.Kind]
+		PartClock: {"chip"}, PartPMBus: {"chip", "of", "signals"},
+		PartPLDM: {"controller", "of", "firmware", "iana", "uuid", "component"}}[x.Kind]
 	if x.Kind == PartPMBus && x.Chip == shuntChip {
 		takes = append(takes, "shunt")
 	}
 	switch {
 	case x.Kind == "":
-		return c.bad(at+"/kind", "a part without its kind, which every part of i2c has: sensor, eeprom, cpld, clock or pmbus")
+		return c.bad(at+"/kind",
+			"a part without its kind, which every part of i2c has: sensor, eeprom, cpld, clock, pmbus or pldm")
 	case takes == nil:
-		return c.bad(at+"/kind", "a part that is none of sensor, eeprom, cpld, clock and pmbus")
+		return c.bad(at+"/kind", "a part that is none of sensor, eeprom, cpld, clock, pmbus and pldm")
 	}
-	for _, key := range []string{"signal", "size", "fru", "registers", "chip", "of", "signals", "shunt"} {
+	for _, key := range []string{"signal", "size", "fru", "registers", "chip", "of", "signals", "shunt", "controller", "firmware",
+		"iana", "uuid", "component"} {
 		switch {
 		case slices.Contains(takes, key) && !has[key]:
 			return c.bad(at+"/"+key, "a "+x.Kind+" without it")
@@ -798,6 +824,8 @@ func (c emuCheck) part(at string, x RecipeI2C) error {
 		return c.registers(at+"/registers", x.Registers)
 	case PartPMBus:
 		return c.power(at, x)
+	case PartPLDM:
+		return c.firmwareDevice(at, x)
 	}
 	return nil
 }
@@ -824,6 +852,23 @@ func (c emuCheck) power(at string, x RecipeI2C) error {
 	}
 	if len(x.Signals) != len(pmbusReadings) {
 		return c.bad(at+"/signals", "a reading the part has not")
+	}
+	return nil
+}
+
+// firmwareDevice checks the part that a PLDM firmware device updates: it has that firmware, and the controller, which hands
+// the images on, flashes it.
+func (c emuCheck) firmwareDevice(at string, x RecipeI2C) error {
+	part, ok := c.hw.Components[x.Of]
+	switch {
+	case !ok:
+		return c.ref(at+"/of", "a part the hardware does not have")
+	case !slices.Contains(part.Firmware, x.Firmware):
+		return c.ref(at+"/firmware", "firmware the part does not have")
+	case !slices.ContainsFunc(c.hw.Wiring[c.controller].Flash, func(p string) bool { ok, _ := path.Match(p, x.Of); return ok }):
+		return c.ref(at+"/of", "a part the controller does not flash")
+	case !uuid.MatchString(x.UUID):
+		return c.bad(at+"/uuid", "a UUID that is not 36 characters of lowercase hexadecimal in groups")
 	}
 	return nil
 }

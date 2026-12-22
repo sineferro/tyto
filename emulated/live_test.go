@@ -18,6 +18,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/forward"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/platform"
@@ -74,7 +75,7 @@ func TestLive(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "bmc")
 		console := func() string { b, _ := os.ReadFile(filepath.Join(dir, "console.log")); return string(b) }
 		c, err := Open(Config{QEMU: qemu, Directory: dir, Image: image, Recipe: rec,
-			MACs: map[string][6]byte{"eth0": macOne}, Clock: clock.Real(), Log: &log,
+			MACs: map[string][6]byte{"eth0": macOne}, Clock: clock.Real(), Log: &log, Console: emutest.Record(parent, "bmc"),
 			Tell: func(w Word) { words <- w }, Typed: func(b []byte) { _, _ = fromFirmware.Write(b) }})
 		if err != nil {
 			t.Fatalf("Open: %v\n%s", err, log.String())

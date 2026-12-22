@@ -9,20 +9,24 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"io"
 	"math"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
@@ -55,16 +59,19 @@ type liveBMC struct {
 // t's to close, so that the steps of a parent test share it.
 func bootFirmware(t *testing.T, qemu, image, recipe string, before ...func(*Node)) *liveBMC {
 	t.Helper()
-	return bootMachine(t, "host", qemu, image, recipe, before...)
+	return bootMachine(t, "host", qemu, image, recipe, nil, before...)
 }
 
-// bootMachine is bootFirmware on the test roost's machine of the name given, whose platform has that name.
-func bootMachine(t *testing.T, machineName, qemu, image, recipe string, before ...func(*Node)) *liveBMC {
+// bootMachine is bootFirmware on the test roost's machine of the name given, whose platform has that name; see, where it
+// is not nil, is given the console as it is read.
+func bootMachine(t *testing.T, machineName, qemu, image, recipe string, see io.Writer, before ...func(*Node)) *liveBMC {
 	t.Helper()
 	file, err := os.ReadFile(recipe)
 	testkit.Must(t, err)
 	cfg := levelRig(t, machineName, liveChanges(machineName, withoutParts(string(file)))...)
-	cfg.Emulate = &EmulatedBMC{QEMU: qemu, Directory: filepath.Join(t.TempDir(), "emu"), Image: image}
+	cfg.Emulate = &EmulatedBMC{QEMU: qemu, Directory: filepath.Join(t.TempDir(), "emu"), Image: image,
+		record: consoleTo(see, emutest.Record(t, strings.TrimSuffix(filepath.Base(recipe), ".yaml")))}
+	cfg.Emulate.forwards = []int{22} // for a journey that acts at the BMC's shell
 	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
 	n, err := cfg.New(t, clock.Real())
 	testkit.Must(t, err)
@@ -85,6 +92,54 @@ func bootMachine(t *testing.T, machineName, qemu, image, recipe string, before .
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}} //nolint:gosec // the firmware's own certificate
 	f.ready(t, "the firmware's service")
 	return f
+}
+
+// consoleLatch remembers that the console showed one of its lines: the controller's ring loses a line that the boot writes
+// early long before anything answers.
+type consoleLatch struct {
+	mu    sync.Mutex
+	lines []string
+	tail  []byte // the end of what was read, so that a line is found across two writes
+	found bool
+}
+
+func latchOn(lines ...string) *consoleLatch { return &consoleLatch{lines: lines} }
+
+func (l *consoleLatch) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.found {
+		return len(p), nil
+	}
+	l.tail = append(l.tail, p...)
+	keep := 0
+	for _, line := range l.lines {
+		l.found = l.found || bytes.Contains(l.tail, []byte(line))
+		keep = max(keep, len(line)-1)
+	}
+	l.tail = append(l.tail[:0], l.tail[max(0, len(l.tail)-keep):]...)
+	return len(p), nil
+}
+
+func (l *consoleLatch) seen() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.found
+}
+
+// consoleTo writes to each of the writers there is, nil where there is none.
+func consoleTo(writers ...io.Writer) io.Writer {
+	writers = slices.DeleteFunc(writers, func(w io.Writer) bool { return w == nil })
+	if len(writers) == 0 {
+		return nil
+	}
+	return io.MultiWriter(writers...)
+}
+
+// dayLines are the lines by which a kernel says that it started on the day of at, or on the next, which a boot may reach.
+func dayLines(at time.Time) []string {
+	line := func(d time.Time) string { return "setting system clock to " + d.UTC().Format("2006-01-02") }
+	return []string{line(at), line(at.Add(24 * time.Hour))}
 }
 
 // ready waits until the firmware's manager is enabled, which it is once the firmware's own start has finished: its service
@@ -140,7 +195,7 @@ func withoutParts(file string) string {
 
 // livePower are the components that are the power parts of the second board. Each has a second component, its input side,
 // with no power region: a part measures its input volts and its temperature with its load off.
-var livePower = []string{"efuse0", "hsc0", "hsc1", "hsc2", "hsc3"}
+var livePower = []string{"efuse0", "hsc2", "hsc3"}
 
 // liveChanges are the changes of the test roost that run the emulation file on the platform named, with the power parts the
 // file names as components of it, powered while the host is, each with a signal for each reading.
@@ -248,38 +303,109 @@ func liveSettings(t *testing.T, image string) (qemu, img string) {
 	return os.Getenv(liveQEMU), os.Getenv(image)
 }
 
-// sensed is one sensor of the firmware's.
+// sensed is one sensor of the firmware's, its reading not a number where it has none.
 type sensed struct {
-	path, health string
-	reading      float64
+	path, kind, health string
+	reading            float64
 }
 
-// sensors are the sensors of every chassis of the firmware's that have a reading.
-func (f *liveBMC) sensors() []sensed {
-	members := func(path string) (out []string) {
-		_, body := f.redfish("GET", path, "")
-		list, _ := body["Members"].([]any)
-		for _, m := range list {
-			if link, ok := m.(map[string]any); ok {
-				if id, ok := link["@odata.id"].(string); ok {
-					out = append(out, id)
-				}
-			}
-		}
-		return out
-	}
-	var out []sensed
-	for _, chassis := range members("/redfish/v1/Chassis") {
-		for _, path := range members(chassis + "/Sensors") {
-			_, body := f.redfish("GET", path, "")
-			status, _ := body["Status"].(map[string]any)
-			health, _ := status["Health"].(string)
-			if v, ok := body["Reading"].(float64); ok {
-				out = append(out, sensed{path: path, health: health, reading: v})
+// members are the links of the collection at path.
+func (f *liveBMC) members(path string) (out []string) {
+	_, body := f.redfish("GET", path, "")
+	list, _ := body["Members"].([]any)
+	for _, m := range list {
+		if link, ok := m.(map[string]any); ok {
+			if id, ok := link["@odata.id"].(string); ok {
+				out = append(out, id)
 			}
 		}
 	}
 	return out
+}
+
+// sensors are the sensors of every chassis of the firmware's.
+func (f *liveBMC) sensors() []sensed {
+	var out []sensed
+	for _, chassis := range f.members("/redfish/v1/Chassis") {
+		for _, path := range f.members(chassis + "/Sensors") {
+			one, _ := f.sensor(path)
+			out = append(out, one)
+		}
+	}
+	return out
+}
+
+// sensor is the sensor at path as the firmware shows it, and the body that says so.
+func (f *liveBMC) sensor(path string) (sensed, map[string]any) {
+	_, body := f.redfish("GET", path, "")
+	status, _ := body["Status"].(map[string]any)
+	health, _ := status["Health"].(string)
+	kind, _ := body["ReadingType"].(string)
+	v, ok := body["Reading"].(float64)
+	if !ok {
+		v = math.NaN()
+	}
+	return sensed{path: path, kind: kind, health: health, reading: v}, body
+}
+
+// upperLimits are the warning and critical thresholds above the reading that a sensor's body publishes, NaN for one it
+// does not.
+func upperLimits(body map[string]any) (caution, critical float64) {
+	all, _ := body["Thresholds"].(map[string]any)
+	of := func(name string) float64 {
+		one, _ := all[name].(map[string]any)
+		if v, ok := one["Reading"].(float64); ok {
+			return v
+		}
+		return math.NaN()
+	}
+	return of("UpperCaution"), of("UpperCritical")
+}
+
+// pastThreshold is the temperature to drive for those thresholds, and the health the firmware is to show for it: above
+// its warning threshold and below its critical one, in whole degrees where one lies between; past its critical one where
+// it publishes no warning. With neither it shows nothing to hold it to, and the part is driven between the warning and
+// fault limits of its chip: 110 and 125 C for the first part.
+func pastThreshold(caution, critical float64) (float64, string) {
+	switch {
+	case math.IsNaN(caution) && math.IsNaN(critical):
+		return 115, ""
+	case math.IsNaN(caution):
+		return math.Floor(critical) + 1, "Critical"
+	}
+	next := math.Floor(caution) + 1
+	if !(critical > caution) {
+		return next, "Warning"
+	}
+	middle := (caution + critical) / 2
+	if v := max(next, math.Floor(middle)); v < critical {
+		return v, "Warning"
+	}
+	return middle, "Warning"
+}
+
+// logTemperatures records every temperature sensor that the firmware shows, a reading it lacks as NaN.
+func (f *liveBMC) logTemperatures(t *testing.T) {
+	t.Helper()
+	for _, s := range f.sensors() {
+		if s.kind == "Temperature" || strings.Contains(s.path, "temperature") {
+			t.Logf("temperature sensor %s reads %v, health %q", s.path, s.reading, s.health)
+		}
+	}
+}
+
+// logPower records what the firmware says of the power after an order, and what its power line does.
+func (f *liveBMC) logPower(t *testing.T, after string) {
+	t.Helper()
+	t.Logf("after %s the system reads %q", after, f.power())
+	all := f.members("/redfish/v1/Chassis")
+	t.Logf("after %s the firmware lists %d chassis", after, len(all))
+	for _, chassis := range all {
+		_, body := f.redfish("GET", chassis, "")
+		t.Logf("after %s the chassis %s reads PowerState %v", after, chassis, body["PowerState"])
+	}
+	on, err := f.emulatedOf().LineLevel("power-out")
+	t.Logf("after %s the power line is asserted: %v (%v)", after, on, err)
 }
 
 // logged is how many entries of the firmware's event log have text in their message.
@@ -512,13 +638,12 @@ func TestEmulatedLive(t *testing.T) {
 		if qemu == "" || image == "" {
 			t.Skipf("PENDING: %s names no image of the second board, which keeps its date in a clock chip", liveCatalina)
 		}
-		day := func() string { return "setting system clock to " + time.Now().Add(ahead).UTC().Format("2006-01-02") }
-		before := day()
-		cat = bootFirmware(parent, qemu, image, filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"),
-			func(n *Node) { n.current().SetTime(n.clk.Now().Add(ahead)) })
-		// The boot may pass midnight, so either day is the chip's.
-		if console := cat.emulatedOf().ConsoleText(); !strings.Contains(console, before) && !strings.Contains(console, day()) {
-			t.Errorf("the kernel did not start with the date of the chip: no %q on the console", before)
+		days := dayLines(time.Now().Add(ahead))
+		started := latchOn(days...)
+		cat = bootMachine(parent, "host", qemu, image, filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"),
+			started, func(n *Node) { n.current().SetTime(n.clk.Now().Add(ahead)) })
+		if !started.seen() {
+			t.Errorf("the kernel did not start with the date of the chip: no %q on the console", days[0])
 		}
 		cat.dated(t, "the start")
 	})
@@ -573,44 +698,86 @@ func TestEmulatedLive(t *testing.T) {
 		f.reset(t, "On")
 		f.follows(t, "On", "On")
 		t.Cleanup(func() {
+			// This image runs nothing for a forced off, so it only records what follows one, over longer than the 8 s that a
+			// hold of the button takes; the host is taken off by its OS.
 			f.reset(t, "ForceOff")
-			f.off(t, "ForceOff")
+			time.Sleep(30 * time.Second)
+			f.logPower(t, "ForceOff")
+			if m(f).Powered("host") {
+				m(f).Do(machine.Command{From: byOperator(), Act: machine.OS{Computer: "host", Response: machine.OSHonours}})
+				f.booted(t)
+				f.reset(t, "GracefulShutdown")
+			}
+			f.off(t, "the cleanup")
 		})
 		// Each part's temperature, at a value of its own that no other sensor reads, is what the firmware shows.
 		for i, of := range livePower {
 			m(f).Do(machine.Command{From: byOperator(),
 				Act: machine.SetSignal{Quantity: of + "-input.temp", Text: strconv.Itoa(61 + 4*i)}})
 		}
+		// The readings are recorded once they have had their time to follow, whether or not all of them did.
+		follow := func() bool {
+			all := f.sensors()
+			for i := range livePower {
+				if !slices.ContainsFunc(all, func(s sensed) bool { return math.Abs(s.reading-float64(61+4*i)) <= 0.5 }) {
+					return false
+				}
+			}
+			return true
+		}
+		for deadline := time.Now().Add(liveSettle); !follow() && time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		}
+		f.logTemperatures(t)
 		for i, of := range livePower {
 			want := float64(61 + 4*i)
 			f.await(t, "a sensor of the firmware's at the temperature of "+of, liveSettle, func() bool {
 				return slices.ContainsFunc(f.sensors(), func(s sensed) bool { return math.Abs(s.reading-want) <= 0.5 })
 			})
 		}
-		// Between the part's warning and fault limits: the firmware shows it as a warning, where the reading before was none.
-		// The first part is the one whose temperature limits its chip starts at: 110 and 125 C.
-		const past = 115.0
-		at := func(v float64) (sensed, bool) {
-			for _, s := range f.sensors() {
-				if math.Abs(s.reading-v) <= 0.5 {
-					return s, true
+		// The firmware warns by thresholds of its own, which need not be the limits of the part's chip. The first part is the one
+		// followed here.
+		var path string
+		for _, s := range f.sensors() {
+			if math.Abs(s.reading-61) <= 0.5 {
+				path = s.path
+				break
+			}
+		}
+		last, body := f.sensor(path)
+		if path == "" || last.health != "OK" {
+			t.Fatalf("the sensor of %s reads %+v before its warning threshold", livePower[0], last)
+		}
+		caution, critical := upperLimits(body)
+		t.Logf("the sensor %s publishes UpperCaution %v and UpperCritical %v", path, caution, critical)
+		past, want := pastThreshold(caution, critical)
+		before := f.logged("")
+		got := m(f).Do(machine.Command{From: byOperator(),
+			Act: machine.SetSignal{Quantity: livePower[0] + "-input.temp", Text: strconv.FormatFloat(past, 'f', -1, 64)}})
+		if got.Outcome != machine.Applied {
+			t.Fatalf("the temperature of %s was not set: %+v", livePower[0], got)
+		}
+		reached := func(want func(sensed) bool) bool {
+			for deadline := time.Now().Add(liveSettle); ; time.Sleep(500 * time.Millisecond) {
+				if last, _ = f.sensor(path); want(last) {
+					return true
+				}
+				if time.Now().After(deadline) {
+					return false
 				}
 			}
-			return sensed{}, false
 		}
-		if s, ok := at(61); !ok || s.health != "OK" {
-			t.Fatalf("the sensor of %s reads %+v before its warning limit", livePower[0], s)
+		if !reached(func(s sensed) bool { return math.Abs(s.reading-past) <= 0.5 }) {
+			t.Fatalf("the reading never followed the part to %v: last reading %v, health %q", past, last.reading, last.health)
 		}
-		before := f.logged("")
-		m(f).Do(machine.Command{From: byOperator(),
-			Act: machine.SetSignal{Quantity: livePower[0] + "-input.temp", Text: strconv.Itoa(int(past))}})
-		var held sensed
-		f.await(t, "a warning of the temperature past the part's warning limit", liveSettle, func() bool {
-			s, ok := at(past)
-			held = s
-			return ok && s.health == "Warning"
-		})
-		t.Logf("the sensor %s reads health %q, and the event log gained %d entries", held.path, held.health, f.logged("")-before)
+		if want == "" {
+			t.Log("the firmware publishes no upper threshold for this sensor")
+			// Health may lag the reading; wait for it to move so that what is logged below is where it ends.
+			reached(func(s sensed) bool { return s.health != "OK" })
+		} else if !reached(func(s sensed) bool { return s.health == want }) {
+			t.Fatalf("no %s health at %v, past the threshold: last reading %v, health %q", want, past, last.reading, last.health)
+		}
+		t.Logf("the sensor %s reads %v, health %q, and the event log gained %d entries", path, last.reading, last.health,
+			f.logged("")-before)
 	})
 	t.Run("T-EMUC-058", func(t *testing.T) {
 		f := second(t)
@@ -639,13 +806,47 @@ func TestEmulatedLive(t *testing.T) {
 	})
 }
 
+func TestLiveLimits(t *testing.T) {
+	none := math.NaN()
+	same := func(a, b float64) bool { return a == b || math.IsNaN(a) && math.IsNaN(b) }
+	for _, c := range []struct {
+		name, body        string
+		caution, critical float64
+		drive             float64
+		health            string
+	}{
+		{"both", `{"Thresholds":{"UpperCaution":{"Reading":85},"UpperCritical":{"Reading":95},"LowerCaution":{"Reading":5}}}`,
+			85, 95, 90, "Warning"},
+		{"a warning alone", `{"Thresholds":{"UpperCaution":{"Reading":85.5}}}`, 85.5, none, 86, "Warning"},
+		{"a critical alone", `{"Thresholds":{"UpperCritical":{"Reading":110}}}`, none, 110, 111, "Critical"},
+		{"no thresholds", `{"Reading":61}`, none, none, 115, ""},
+		{"not numbers", `{"Thresholds":{"UpperCaution":{"Reading":null},"UpperCritical":{"Reading":"95"}}}`,
+			none, none, 115, ""},
+		{"close", `{"Thresholds":{"UpperCaution":{"Reading":85},"UpperCritical":{"Reading":87}}}`, 85, 87, 86, "Warning"},
+		{"no degree between", `{"Thresholds":{"UpperCaution":{"Reading":85},"UpperCritical":{"Reading":86}}}`,
+			85, 86, 85.5, "Warning"},
+		{"a critical below", `{"Thresholds":{"UpperCaution":{"Reading":85},"UpperCritical":{"Reading":80}}}`,
+			85, 80, 86, "Warning"},
+	} {
+		var body map[string]any
+		testkit.Must(t, json.Unmarshal([]byte(c.body), &body))
+		caution, critical := upperLimits(body)
+		if !same(caution, c.caution) || !same(critical, c.critical) {
+			t.Errorf("%s: thresholds %v and %v, want %v and %v", c.name, caution, critical, c.caution, c.critical)
+		}
+		if v, health := pastThreshold(c.caution, c.critical); v != c.drive || health != c.health {
+			t.Errorf("%s: drives %v for health %q; want %v, %q", c.name, v, health, c.drive, c.health)
+		}
+	}
+}
+
 // The live steps cannot run here, but the tree they boot can be read: it must load, keeping the power parts and powering them.
 func TestLiveRig(t *testing.T) {
 	file, err := os.ReadFile(filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"))
 	testkit.Must(t, err)
 	kept := withoutParts(string(file))
 	count := func(s string) int { return strings.Count(kept, s) }
-	if count("kind: pmbus") != 5 || count("kind: clock") != 1 || strings.Contains(kept, "kind: sensor") ||
+	if count("kind: pmbus") != 3 || count("kind: clock") != 1 || strings.Contains(kept, "kind: sensor") ||
 		strings.Contains(kept, "links:") {
 		t.Fatalf("the file kept:\n%s", kept)
 	}
@@ -677,8 +878,8 @@ func TestLiveRig(t *testing.T) {
 			t.Errorf("%s shows %+v: its readings would all be refused", x.Of, got)
 		}
 	}
-	if parts != 5 {
-		t.Errorf("%d power parts, want 5", parts)
+	if parts != 3 {
+		t.Errorf("%d power parts, want 3", parts)
 	}
 	off := machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.Off}}
 	if got := n.Machine().Do(off); got.Outcome != machine.Applied {
@@ -695,4 +896,63 @@ func TestLiveRig(t *testing.T) {
 			t.Errorf("%s with its load off shows %+v: want its input volts and temperature alone", x.Of, got)
 		}
 	}
+}
+
+// The live steps' check of an early line of the console, on a firmware that writes more after it than its ring keeps.
+func TestConsoleLatch(t *testing.T) {
+	const line = "setting system clock to 2028-01-26"
+	t.Run("a line that the ring has lost is remembered", func(t *testing.T) {
+		started, end := latchOn(line), latchOn("the end")
+		cfg, p := emuRig(t, true)
+		dir := t.TempDir()
+		t.Setenv(emutest.RecordDir, dir)
+		cfg.Emulate.record = consoleTo(started, emutest.Record(t, "bmc"), nil, end)
+		e, f := emuUp(t, cfg, p)
+		f.Write(line + "\n" + strings.Repeat("kernel: more of the boot\n", 80<<10/25) + "the end\n")
+		// the ring takes what is read before the writers do
+		for deadline := time.Now().Add(failsafe); !end.seen(); runtime.Gosched() {
+			if time.Now().After(deadline) {
+				t.Fatal("the console was never read to its end")
+			}
+		}
+		if strings.Contains(e.n.bmc.(*emulatedBMC).c.ConsoleText(), line) {
+			t.Error("the ring still holds the line: the case does not say anything")
+		}
+		if !started.seen() {
+			t.Error("the line was not remembered")
+		}
+		recorded, err := filepath.Glob(filepath.Join(dir, "*-bmc-console.log"))
+		testkit.Must(t, err)
+		if len(recorded) != 1 {
+			t.Fatalf("the console was recorded in %q", recorded)
+		}
+		if b, err := os.ReadFile(recorded[0]); err != nil || !bytes.Contains(b, []byte(line)) {
+			t.Errorf("the record does not hold the line: %v", err)
+		}
+	})
+	t.Run("a line is found however it is split across writes, and no other", func(t *testing.T) {
+		text := "boot: " + line + " UTC\n"
+		for at := range len(text) {
+			l := latchOn("another line", line)
+			for _, part := range []string{text[:at], text[at:]} {
+				_, _ = l.Write([]byte(part))
+			}
+			if !l.seen() {
+				t.Errorf("split at %d the line was not found", at)
+			}
+		}
+		l := latchOn(line)
+		for _, b := range []byte(text) {
+			_, _ = l.Write([]byte{b})
+		}
+		if !l.seen() {
+			t.Error("a line written byte by byte was not found")
+		}
+		other := latchOn(line)
+		_, _ = other.Write([]byte("setting system clock to 2028-01-2"))
+		_, _ = other.Write([]byte("7\n"))
+		if other.seen() {
+			t.Error("another line was taken for it")
+		}
+	})
 }

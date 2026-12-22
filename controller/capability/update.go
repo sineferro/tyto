@@ -89,7 +89,7 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 	if st := ctx.Steps; st != nil {
 		u.Blocked = st.Refusal
 		u.Follows = func(snap machine.Instant, writes []machine.WriteSlot) bool {
-			active, after := held(hw, snap, writes)
+			active, after := Held(hw, snap, writes)
 			return fw.Allowed(hw, st, ctx.Bundles, ctx.Bundle, active, after)
 		}
 	}
@@ -97,10 +97,10 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 	return nil
 }
 
-// held are the versions the slots of the hardware hold, and those they hold once everything staged is realised and
+// Held are the versions the slots of the hardware hold, and those they hold once everything staged is realised and
 // writes with it: an image being applied or pending in place of the active one, and the versions the writes give over
 // them.
-func held(hw *platform.Hardware, snap machine.Instant, writes []machine.WriteSlot) (active, after map[fw.Slot]string) {
+func Held(hw *platform.Hardware, snap machine.Instant, writes []machine.WriteSlot) (active, after map[fw.Slot]string) {
 	active, after = map[fw.Slot]string{}, map[fw.Slot]string{}
 	for id, c := range hw.Components {
 		for _, f := range c.Firmware {
