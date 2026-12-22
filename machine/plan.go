@@ -572,26 +572,40 @@ func (m *Core) powerText(owner, text, end string) bool {
 
 // steady says whether the host transitions sched holds fit vals and the power transitions ends: each of a
 // computer with a host that is on and between power transitions; one POST step exactly while such a
-// computer is short of boot complete, at a state of its POST; and at most one graceful request, to a booted OS
-// that does not ignore it.
+// computer is short of boot complete, at a state of its POST; at most one graceful request, to a booted OS
+// that does not ignore it; and at most one hold for a BIOS, of a host not yet started, which has no other.
 func (m *Core) steady(vals map[Key]Value, ends map[string]string, sched []pending) bool {
 	seen := map[pending]bool{}
+	held := map[string]bool{}
+	for _, p := range sched {
+		if p.Event == evAsk {
+			held[p.Target] = true
+		}
+	}
 	for _, p := range sched {
 		h, hosted := m.hosts[p.Target]
 		_, busy := ends[p.Target]
-		if !hosted || busy || vals[Region(p.Target, PowerRegion)].Text != PowerOn {
+		if !hosted || busy || vals[Region(p.Target, PowerRegion)].Text != PowerOn || held[p.Target] && p.Event != evAsk {
 			return false
 		}
-		boot := vals[Region(p.Target, BootProgress)].Text
+		boot, hasBoot := vals[Region(p.Target, BootProgress)]
 		class := pending{Target: p.Target, Event: evShutdown}
-		if p.Event == evProgress {
-			class.Event = evProgress
-			if !slices.ContainsFunc(h.Post, func(s Step) bool { return s.State == boot }) {
+		r, _ := respond(h, vals[Region(p.Target, OSResponse)].Text)
+		switch p.Event {
+		case evAsk:
+			class.Event = evAsk
+			if hasBoot && boot.Text != BootNone {
 				return false
 			}
-		} else if r, _ := respond(h, vals[Region(p.Target, OSResponse)].Text); r == OSIgnores ||
-			len(h.Post) > 0 && boot != h.Complete {
-			return false
+		case evProgress:
+			class.Event = evProgress
+			if !slices.ContainsFunc(h.Post, func(s Step) bool { return s.State == boot.Text }) {
+				return false
+			}
+		default:
+			if r == OSIgnores || len(h.Post) > 0 && boot.Text != h.Complete {
+				return false
+			}
 		}
 		if seen[class] {
 			return false
@@ -602,7 +616,8 @@ func (m *Core) steady(vals map[Key]Value, ends map[string]string, sched []pendin
 		_, busy := ends[id]
 		boot := vals[Region(id, BootProgress)].Text
 		hung, isHung := vals[Faulted(id, FaultPostHang)]
-		walking := len(h.Post) > 0 && !busy && vals[Region(id, PowerRegion)].Text == PowerOn && boot != h.Complete &&
+		walking := len(h.Post) > 0 && !busy && !held[id] && vals[Region(id, PowerRegion)].Text == PowerOn &&
+			boot != h.Complete &&
 			(!isHung || hung.Text != boot) && (h.NoBoot == "" || boot != h.NoBoot)
 		if walking != seen[pending{Target: id, Event: evProgress}] {
 			return false

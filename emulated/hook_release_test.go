@@ -5,6 +5,8 @@
 package emulated
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,7 +18,8 @@ import (
 	"github.com/sineferro/tyto/platform"
 )
 
-// A release build has no hooks: a controller runs, is lost and closes as it would with none set.
+// A release build has no hooks: a controller refuses a request before its run, runs, is lost and closes as it would with
+// none set.
 func TestReleaseRunsWithoutHooks(t *testing.T) {
 	p := vmtest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
@@ -26,14 +29,17 @@ func TestReleaseRunsWithoutHooks(t *testing.T) {
 	words := make(chan Word, 4)
 	rec := &platform.Recipe{Machine: platform.RecipeMachine{Type: "ast2600-evb"},
 		Storage: []platform.RecipeStorage{{As: "flash", Index: indexed(0), Size: 32 << 10, Pieces: []platform.RecipePiece{{}}}},
-		Network: []platform.RecipePort{{Port: "eth0", Serves: true}}, Ready: platform.RecipeReady{Within: time.Hour}}
+		Network: []platform.RecipePort{{Port: "eth0", Serves: true}}, KCS: 1, Ready: platform.RecipeReady{Within: time.Hour}}
 	c, err := Open(Config{QEMU: p.Path, Directory: filepath.Join(p.Root, "bmc"), Image: img, Recipe: rec,
-		MACs: map[string][6]byte{"eth0": macOne}, Addr: "127.0.0.1:0", Clock: clock.NewDriven(time.Unix(0, 0)),
+		MACs: map[string][6]byte{"eth0": macOne}, Clock: clock.NewDriven(time.Unix(0, 0)),
 		Tell: func(w Word) { words <- w }})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	t.Cleanup(c.Close)
+	if _, err := c.Ask(context.Background(), Request{NetFn: 6, Cmd: 1}); !errors.Is(err, ErrNotRunning) {
+		t.Errorf("a request before the run: %v", err)
+	}
 	p.Next() // the proof of the command line
 	c.Start()
 	f := p.Next()

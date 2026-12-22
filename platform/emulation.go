@@ -61,7 +61,9 @@ type Recipe struct {
 	Network     []RecipePort     `yaml:"network"`
 	Links       []RecipeLink     `yaml:"links,omitempty"`
 	Lines       map[string]Line  `yaml:"lines,omitempty"`
+	LineOrder   []string         `yaml:"-"` // the keys of Lines in the order the file gives them
 	KCS         int              `yaml:"kcs,omitempty"`
+	SSIF        *RecipeSSIF      `yaml:"ssif,omitempty"`
 	Console     string           `yaml:"console,omitempty"`
 	I2C         []RecipeI2C      `yaml:"i2c,omitempty"`
 	Ready       RecipeReady      `yaml:"ready,omitempty"`
@@ -154,11 +156,33 @@ type RecipeLink struct {
 	Peer    string           `yaml:"peer"`
 }
 
-// Line is a signal line of the controller, by the pin it is on, which level is its active one, and an optional note.
+// Line is a signal line of the controller, by the pin it is on, which level is its active one, an optional note, and how long
+// it waits to change: after the line set before it in the same change, or after the change where it is the first.
 type Line struct {
-	Pin    string `yaml:"pin"`
-	Active string `yaml:"active"`
-	Name   string `yaml:"name,omitempty"`
+	Pin    string    `yaml:"pin"`
+	Active string    `yaml:"active"`
+	Name   string    `yaml:"name,omitempty"`
+	Delay  LineDelay `yaml:"delay,omitempty"`
+}
+
+// LineDelay is how long a line waits before it is asserted, and before it is released.
+type LineDelay struct {
+	Assert   time.Duration `yaml:"assert,omitempty"`
+	Deassert time.Duration `yaml:"deassert,omitempty"`
+}
+
+// LineKeys is the keys of Lines in the order the file gives them; those it does not give, as in a recipe a program built, follow
+// in the order of their names.
+func (r *Recipe) LineKeys() []string {
+	keys := slices.Sorted(maps.Keys(r.Lines))
+	at := func(k string) int {
+		if i := slices.Index(r.LineOrder, k); i >= 0 {
+			return i
+		}
+		return len(r.LineOrder)
+	}
+	slices.SortStableFunc(keys, func(a, b string) int { return cmp.Compare(at(a), at(b)) })
+	return keys
 }
 
 // The kinds of part a recipe puts on a bus.
@@ -179,6 +203,12 @@ type RecipeI2C struct {
 	Size      Size             `yaml:"size,omitempty"`
 	FRU       *uint8           `yaml:"fru,omitempty"`
 	Registers []RecipeRegister `yaml:"registers,omitempty"`
+}
+
+// RecipeSSIF is where the firmware takes IPMI over SMBus as a target: the board's bus it is on, and its address there.
+type RecipeSSIF struct {
+	Bus     string `yaml:"bus"`
+	Address int    `yaml:"address"`
 }
 
 // The facts a register reads.
@@ -312,6 +342,9 @@ const (
 	defaultReady    = 3 * time.Minute
 	macText         = "aa:bb:cc:dd:ee:ff"
 	whyOpens        = "opens a file, socket or program of the host"
+	// maxLineDelay bounds a line's delay: a board's gap between its power lines falls well inside a firmware's power-good
+	// watchdog, which is about a second.
+	maxLineDelay = time.Second
 )
 
 var (
@@ -331,6 +364,7 @@ var (
 
 	lineKeys = strings.Fields(`power-out reset-out nmi-out standby-good power-good host-ready post-complete power-button
 		reset-button nmi-button id-button sio-power-good sio-s5 sio-on-control`)
+	undelayed = nameSet(`power-out reset-out nmi-out power-button reset-button nmi-button id-button`)
 
 	passName    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
 	passValue   = regexp.MustCompile(`^[A-Za-z0-9._:+-]{1,64}$`)
@@ -364,6 +398,20 @@ func opensHost(name string, drivers bool) bool {
 
 func printable(s string) bool {
 	return !slices.ContainsFunc([]byte(s), func(b byte) bool { return b < 0x20 || b > 0x7e })
+}
+
+// lineOrder notes the order the file gives each recipe's lines in.
+func (e *Emulation) lineOrder(doc *yaml.Node) {
+	recipes := below(doc, "recipes")
+	for i := range e.Recipes {
+		lines := below(recipes.Content[i], "lines")
+		if lines == nil {
+			continue
+		}
+		for j := 0; j < len(lines.Content); j += 2 {
+			e.Recipes[i].LineOrder = append(e.Recipes[i].LineOrder, lines.Content[j].Value)
+		}
+	}
 }
 
 // defaultReady is the readiness bound of each recipe that does not state one; a bound stated as nothing is left to refuse.
@@ -584,6 +632,12 @@ func (c emuCheck) wiring(at string, r *Recipe) error {
 	for j, x := range r.I2C {
 		xat := fmt.Sprintf("%s/i2c/%d", at, j)
 		if err := cmp.Or(c.bus(xat+"/bus", x.Bus), address(xat+"/address", x.Bus, x.Address, false), c.part(xat, x)); err != nil {
+			return err
+		}
+	}
+	if r.SSIF != nil {
+		bus, addr := r.SSIF.Bus, r.SSIF.Address
+		if err := cmp.Or(c.bus(at+"/ssif/bus", bus), address(at+"/ssif/address", bus, addr, false)); err != nil {
 			return err
 		}
 	}
@@ -836,6 +890,10 @@ func (c emuCheck) lines(at string, r *Recipe) error {
 			return c.bad(lat+"/name", "a note that is not up to 64 printable characters")
 		case pins[l.Pin]:
 			return c.bad(lat+"/pin", "a pin of another line")
+		case (l.Delay != LineDelay{}) && undelayed[k]:
+			return c.bad(lat+"/delay", "a delay on an output or a button")
+		case l.Delay.Assert < 0 || l.Delay.Assert > maxLineDelay || l.Delay.Deassert < 0 || l.Delay.Deassert > maxLineDelay:
+			return c.bad(lat+"/delay", "a delay that is not from 0 to 1 second")
 		}
 		pins[l.Pin] = true
 	}
@@ -858,6 +916,8 @@ func (c emuCheck) scalars(at string, r *Recipe) error {
 	switch {
 	case r.KCS != 0 && (r.KCS < 1 || r.KCS > 4):
 		return c.bad(at+"/kcs", "a channel outside 1 to 4")
+	case r.KCS != 0 && r.SSIF != nil:
+		return c.bad(at+"/ssif", "an interface beside the KCS channel, which the host has one of")
 	case r.Console != "" && !console.MatchString(r.Console):
 		return c.bad(at+"/console", "a console that is no serial port of ttyS0 to ttyS15")
 	case r.Ready.Within <= 0 || r.Ready.Within > maxReady:

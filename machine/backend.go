@@ -152,9 +152,10 @@ func (m *Core) Attach(computer string, b backend.Backend) error {
 
 // TakeBackends has m go on with the backends of from, a machine it replaces, and ends m's rest: SaveAtRest left from at
 // rest, and InstallAtRest m with what it saved. The order queues move with what waits in them, each computer's last start
-// and whether it runs, a restart asked for, and whether a boot order waits for its next boot. from has none afterwards and
-// gives no more orders; a backend of a computer m has no host for is killed, and any other is given a start or a kill where its
-// computer's power and its start disagree.
+// and whether it runs, a restart asked for, and whether a boot order waits for its next boot. So do the BIOS and the numbers
+// of their holds: a hold that goes on in m takes the answer to it, and no answer of before takes a later one. from has none
+// afterwards and gives no more orders; a backend of a computer m has no host for is killed, and any other is given a start or a
+// kill where its computer's power and its start disagree.
 //
 // It runs on m's writer and, within that, on from's, which never waits for m. A transition goes
 // on in m, from its install, with what was left of it at the save; what falls due on m before it has the backends is applied
@@ -164,7 +165,11 @@ func (m *Core) TakeBackends(from *Core) {
 	m.submit(func() {
 		var taken map[string]*attachment
 		var ordered map[string]bool
+		var bioses map[string]BIOS
+		var asks, asked map[string]uint64
 		detach := func() {
+			bioses, from.bios = from.bios, map[string]BIOS{}
+			asks, asked = maps.Clone(from.asks), maps.Clone(from.asked)
 			taken, from.backed = from.backed, map[string]*attachment{}
 			ordered, from.ordered = from.ordered, map[string]bool{}
 			for c := range taken {
@@ -174,6 +179,17 @@ func (m *Core) TakeBackends(from *Core) {
 		if !from.submit(detach) {
 			<-from.done
 			detach()
+		}
+		for c, b := range bioses {
+			if _, hosted := m.hosts[c]; hosted {
+				m.bios[c] = b
+			}
+		}
+		for c, n := range asks {
+			m.asks[c] = max(m.asks[c], n)
+			if slices.ContainsFunc(m.sched, func(p pending) bool { return p.Target == c && p.Event == evAsk }) {
+				m.asked[c] = asked[c]
+			}
 		}
 		for _, c := range slices.Sorted(maps.Keys(taken)) {
 			a := taken[c]
@@ -403,6 +419,7 @@ func (m *Core) number(tx *txn) {
 
 // dispatch gives the backends the orders of this step.
 func (m *Core) dispatch() {
+	m.tellBIOS()
 	for _, o := range m.given {
 		m.backed[o.computer].queue.give(o.Order)
 	}

@@ -7,6 +7,7 @@
 package emulated
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -36,6 +37,7 @@ var (
 	ErrImage     = errors.New("emulated: the image cannot be read")
 	ErrImageSize = errors.New("emulated: the image does not fit the storage")
 	ErrSettings  = errors.New("emulated: the settings are unusable")
+	ErrForward   = errors.New("emulated: the emulator could not set up a forward")
 )
 
 // Kind is what a word says.
@@ -69,13 +71,15 @@ type Config struct {
 	Image      string             // the firmware image
 	Recipe     *platform.Recipe   // how it is run
 	MACs       map[string][6]byte // by port of the recipe's network
-	Addr       string             // host:port the serving port's service (443) is forwarded from; port 0 picks one at Open
-	PacketAddr string             // the same for the UDP service (623); empty for none
+	PacketAddr string             // host:port the serving port's UDP service (623) is forwarded from; empty for none
 	Clock      clock.Clock
 	Log        io.Writer // the emulator's own messages and the controller's lines; never an error
 	// Tell is given the controller's words, one at a time, from a goroutine of the controller's own that Close waits for:
 	// it must not wait on whoever calls Close.
 	Tell func(Word)
+	// Typed is given the text the firmware writes to its host-console port, in the order it wrote it, from a goroutine of the
+	// firmware's run that Close waits for; it must not wait on whoever calls Close. nil drops the text.
+	Typed func([]byte)
 	seams
 }
 
@@ -85,11 +89,17 @@ type Controller struct {
 	args     []string
 	parts    []i2c.Device
 	lock     *os.File
-	addr     net.Addr
-	packets  net.Addr // nil for no UDP forward
+	addr     *net.UnixAddr // the socket the serving port's HTTPS service is forwarded from
+	repick   bool          // the UDP forward's port was left to Open, which may choose another
 	unlisted bool
 	http     *http.Client
 	logMu    sync.Mutex // the writes to Config.Log
+
+	uart     *uartText          // what waits for the firmware's host-console port
+	turn     chan struct{}      // held by the request that is on the in-band interface
+	ssif     *ssifLink          // the connection to the bus; the holder of turn's
+	quitCtx  context.Context    // ends with Close
+	quitStop context.CancelFunc //
 
 	files sync.Mutex // the console's file
 
@@ -102,7 +112,8 @@ type Controller struct {
 	cur     *run       // the process that runs or is being launched
 	last    *run       // the run launched last, which may have ended
 	orders  []order
-	starts  uint64 // the starts ordered
+	starts  uint64       // the starts ordered
+	packets *net.UDPAddr // nil for no UDP forward
 	words   []Word
 	closed  bool
 	wake    chan struct{} // an order is waiting
@@ -145,16 +156,13 @@ func Open(cfg Config) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := commandLine(cfg.Recipe, cfg.Directory, cfg.MACs, "127.0.0.1:1", "127.0.0.1:1", !cfg.NoSandbox); err != nil {
+	addr := &net.UnixAddr{Name: filepath.Join(cfg.Directory, httpsSocket), Net: "unix"}
+	if _, err := commandLine(cfg.Recipe, cfg.Directory, cfg.MACs, addr.Name, "127.0.0.1:1", !cfg.NoSandbox); err != nil {
 		return nil, err
 	}
-	addr, err := resolve("tcp", cfg.Addr)
-	if err != nil {
-		return nil, err
-	}
-	var packets net.Addr
+	var packets *net.UDPAddr
 	if cfg.PacketAddr != "" {
-		if packets, err = resolve("udp", cfg.PacketAddr); err != nil {
+		if packets, err = resolve(cfg.PacketAddr); err != nil {
 			return nil, err
 		}
 	}
@@ -171,9 +179,13 @@ func Open(cfg Config) (*Controller, error) {
 	case err != nil:
 		return nil, ErrDirectory
 	}
-	c := &Controller{cfg: cfg, parts: parts, lock: lock, addr: addr, packets: packets, wake: make(chan struct{}, 1),
-		inputs: map[string]bool{}, shown: map[string]*press{}, nudge: make(chan struct{}, 1),
-		tellers: make(chan struct{}, 1), quit: make(chan struct{}), tellerDone: make(chan struct{}), http: client()}
+	_, port, _ := net.SplitHostPort(cfg.PacketAddr)
+	c := &Controller{cfg: cfg, parts: parts, lock: lock, addr: addr, packets: packets, repick: port == "0",
+		wake: make(chan struct{}, 1), inputs: map[string]bool{}, shown: map[string]*press{}, nudge: make(chan struct{}, 1),
+		tellers: make(chan struct{}, 1), quit: make(chan struct{}), tellerDone: make(chan struct{}),
+		turn: make(chan struct{}, 1), uart: &uartText{wake: make(chan struct{}, 1)}}
+	c.http = client(c.Dial)
+	c.quitCtx, c.quitStop = context.WithCancel(context.Background())
 	if err := c.prepare(); err != nil {
 		lock.Close()
 		return nil, err
@@ -195,8 +207,7 @@ func (c *Controller) prepare() error {
 	if c.unlisted, err = unlisted(c.cfg.Image, c.cfg.Recipe.Images); err != nil {
 		return err
 	}
-	c.args, err = commandLine(c.cfg.Recipe, c.cfg.Directory, c.cfg.MACs, c.addr.String(), c.packetsText(), !c.cfg.NoSandbox)
-	if err != nil {
+	if err = c.command(); err != nil {
 		return err
 	}
 	return c.proof()
@@ -217,34 +228,21 @@ func unlisted(path string, images []platform.RecipeImage) (bool, error) {
 	return len(images) > 0 && !slices.ContainsFunc(images, func(i platform.RecipeImage) bool { return i.SHA256 == sum }), nil
 }
 
-// bound is the address that binding addr once gives, which a port 0 leaves to the kernel.
-func bound(network, addr string) (string, error) {
-	if network == "udp" {
-		pc, err := net.ListenPacket(network, addr)
-		if err != nil {
-			return "", err
-		}
-		defer pc.Close()
-		return pc.LocalAddr().String(), nil
+// command makes the controller's command line, with the UDP forward it has now.
+func (c *Controller) command() error {
+	packets := ""
+	if a := c.PacketAddr(); a != nil {
+		packets = a.String()
 	}
-	l, err := net.Listen(network, addr)
-	if err != nil {
-		return "", err
+	args, err := commandLine(c.cfg.Recipe, c.cfg.Directory, c.cfg.MACs, c.addr.Name, packets, !c.cfg.NoSandbox)
+	if err == nil {
+		c.args = args
 	}
-	defer l.Close()
-	return l.Addr().String(), nil
+	return err
 }
 
-// packetsText is the UDP forward as the command line takes it, empty for none.
-func (c *Controller) packetsText() string {
-	if c.packets == nil {
-		return ""
-	}
-	return c.packets.String()
-}
-
-// resolve is addr with its port chosen, where it is 0, by binding it once: the port then holds for every start.
-func resolve(network, addr string) (net.Addr, error) {
+// resolve is the UDP address addr, its port chosen, where it is 0, by binding it once.
+func resolve(addr string) (*net.UDPAddr, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, ErrSettings
@@ -252,20 +250,19 @@ func resolve(network, addr string) (net.Addr, error) {
 	if host == "" {
 		host = "127.0.0.1"
 	}
-	if port == "0" {
-		if addr, err = bound(network, net.JoinHostPort(host, port)); err != nil {
-			return nil, ErrSettings
-		}
-	} else {
-		addr = net.JoinHostPort(host, port)
-	}
-	if a, err := net.ResolveTCPAddr("tcp", addr); err != nil || a.IP.To4() == nil {
+	a, err := net.ResolveUDPAddr("udp", net.JoinHostPort(host, port))
+	if err != nil || a.IP.To4() == nil {
 		return nil, ErrSettings // the forward's syntax takes an IPv4 address alone
 	}
-	if network == "udp" {
-		return net.ResolveUDPAddr("udp", addr)
+	if a.Port != 0 {
+		return a, nil
 	}
-	return net.ResolveTCPAddr("tcp", addr)
+	pc, err := net.ListenUDP("udp", a)
+	if err != nil {
+		return nil, ErrSettings
+	}
+	defer pc.Close()
+	return pc.LocalAddr().(*net.UDPAddr), nil
 }
 
 // Start launches the emulator unless one runs. It returns at once, with the number of the run it launches, which that
@@ -281,12 +278,20 @@ func (c *Controller) Stop() {
 // Reset is the operator's reset of the running emulator. It returns at once.
 func (c *Controller) Reset() { c.order(reset) }
 
-// Addr is where the firmware's HTTPS service is forwarded from: a loopback address that only the node's relay and the
-// controller's own readiness poll reach.
+// Addr is where the firmware's HTTPS service is forwarded from: a socket that only the node's relay and the controller's
+// own readiness poll reach, which no other program can take from under the emulator as it could a loopback port.
 func (c *Controller) Addr() net.Addr { return c.addr }
 
-// PacketAddr is the same for the firmware's UDP service, nil where none is forwarded.
-func (c *Controller) PacketAddr() net.Addr { return c.packets }
+// PacketAddr is the loopback address the firmware's UDP service is forwarded from now, nil where none is. A launch that
+// finds its port taken moves it.
+func (c *Controller) PacketAddr() net.Addr {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.packets == nil {
+		return nil
+	}
+	return c.packets
+}
 
 // Unlisted says the image is none that the recipe lists.
 func (c *Controller) Unlisted() bool { return c.unlisted }
@@ -301,6 +306,7 @@ func (c *Controller) Close() {
 	if first {
 		c.interrupt()
 		close(c.quit)
+		c.quitStop()
 	}
 	c.hookClosing()
 	c.wg.Wait()

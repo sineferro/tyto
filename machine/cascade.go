@@ -73,9 +73,15 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 		}
 		tx.put(Slot(a.Component, a.Firmware, slot), a.Version)
 	case Boot:
+		if a.Ask != 0 && !m.answered(tx, a) {
+			return nil, refused(staleAsk)
+		}
 		m.boot(tx, a)
 		if a.Order != nil {
 			m.reorder(tx, BootOrder{Computer: a.Computer, Entries: a.Order})
+		}
+		if a.Ask != 0 {
+			m.runners[a.Computer].start(tx, now, a.Computer)
 		}
 	case BootOrder:
 		m.reorder(tx, a)
@@ -174,6 +180,9 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 		_, known := hw.Computers[a.Computer]
 		if !known || !savable(a.Target) || !savable(a.Mode) || !savable(a.Next) || slices.Contains(a.Order, "") ||
 			!savable(entries(a.Order)) {
+			return invalid, false
+		}
+		if a.Ask != 0 && c.From.Kind != Controller {
 			return invalid, false
 		}
 		computer = a.Computer
@@ -645,13 +654,15 @@ func (m *Core) end(tx *txn, at time.Time, computer, ev string) {
 		tx.ending = ""
 		m.fanOut(tx, computer, ev)
 	case string(HostReset):
-		m.runners[computer].reset(tx, at, computer)
+		if _, held := tx.holding(computer); !held { // the BIOS has not let the host start, which a reset leaves so
+			m.runners[computer].reset(tx, at, computer)
+		}
 		return
 	default:
 		m.undergo(tx, computer, "power-on")
 		tx.put(key, PowerOn)
 		m.fanOut(tx, computer, "power-on")
-		m.runners[computer].start(tx, at, computer)
+		m.starts(tx, at, computer)
 	}
 	m.follow(tx)
 }
@@ -726,7 +737,11 @@ func (m *Core) effect(tx *txn, part, ev string) {
 		if hasBoot {
 			m.progress(tx, part, BootNone, tx.at)
 		}
+		hold, held := tx.holding(part)
 		tx.quiet(part)
+		if held && ev == "host-reset" { // a reset is no loss of power: the host still waits for its BIOS
+			tx.sched = append(tx.sched, hold)
+		}
 		if _, computer := m.hw.Computers[part]; computer {
 			n, _ := strconv.ParseUint(tx.text(Region(part, Resets)), 10, 64)
 			tx.put(Region(part, Resets), strconv.FormatUint(n+1, 10))
@@ -735,8 +750,8 @@ func (m *Core) effect(tx *txn, part, ev string) {
 	case "power-on":
 		if hasPower {
 			tx.put(pk, PowerOn)
-			if r, computer := m.runners[part]; computer {
-				r.start(tx, tx.at, part)
+			if _, computer := m.runners[part]; computer {
+				m.starts(tx, tx.at, part)
 			}
 		}
 	}

@@ -78,6 +78,10 @@ type Core struct {
 	ordered map[string]bool        // the computers whose boot order was written since their last boot was given one
 	hooks   map[string]Hook        // by controller
 	given   []hostOrder            // the orders of this step, which the backends get once readers see it
+	bios    map[string]BIOS        // by computer, those whose start waits for a BIOS
+	asks    map[string]uint64      // by computer, how many holds for a BIOS it has had
+	asked   map[string]uint64      // by computer, the number of the hold that waits
+	toAsk   []askOf                // the holds of this step, which the BIOS get once readers see it
 	again   []string               // the computers a restart powers on, once the commit that ended their power-off is done
 	depth   int                    // how deep in a cascade of hooks' landings the writer is
 
@@ -137,8 +141,8 @@ func newCore(cfg Config) (*Core, error) {
 	m := &Core{clk: cfg.Clock, id: cfg.SKU, hw: cfg.Hardware, delays: delays, hosts: hosts, maxHist: cfg.History,
 		seed: cfg.Seed, outputs: map[string]*output{}, hostRuns: map[string]*hostRun{},
 		runners: map[string]hostRunner{}, backed: map[string]*attachment{}, ordered: map[string]bool{},
-		typed: map[string][]byte{},
-		jobs:  make(chan *job), quit: make(chan struct{}), done: make(chan struct{}), more: make(chan struct{}),
+		typed: map[string][]byte{}, bios: map[string]BIOS{}, asks: map[string]uint64{}, asked: map[string]uint64{},
+		jobs: make(chan *job), quit: make(chan struct{}), done: make(chan struct{}), more: make(chan struct{}),
 		restMore: make(chan struct{})}
 	if !m.build() || !savable(cfg.SKU) {
 		return nil, ErrConfig
@@ -429,6 +433,9 @@ func (m *Core) drain(now time.Time) {
 			cause = Command{From: guest, Act: Progress{Computer: p.Target, State: m.step(tx, p.Due, p.Target)}}
 		case evShutdown, evRestart:
 			cause = m.runners[p.Target].due(tx, p.Due, p.Target, p.Event)
+		case evAsk: // the BIOS's own act: it boots with no request
+			m.unasked(tx, p.Due, p.Target)
+			cause = Command{From: guest, Act: Boot{Computer: p.Target}}
 		case evApplyDone:
 			m.applied(tx, p.Target)
 			cause.Act = Flash{Images: []FlashImage{{Component: p.Target}}}
@@ -463,6 +470,7 @@ func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
 	m.reschedule(tx.sched)
 	m.console(tx)
 	m.number(tx)
+	m.holds(tx)
 	if len(m.hooks) > 0 {
 		apply := func(c Command) Result {
 			c = owned(c)
@@ -659,12 +667,14 @@ type txn struct {
 	place []int // by place in order, the key's slot, or -1 for one outside them
 	sched []pending
 
-	wrote   ConsoleWrite // what a host writes to its console
-	unread  []string     // the computers whose hosts lose what was typed to them
-	orders  []hostOrder  // what the backends of computers are told, once it commits
-	ordered []string     // the computers whose boot order it writes, other than by their guests' word
-	ending  string       // the computer whose power-off request ends in it, while it does
-	cause   Command      // what the batch is caused by in place of the command that made it, when that has one
+	wrote    ConsoleWrite // what a host writes to its console
+	unread   []string     // the computers whose hosts lose what was typed to them
+	orders   []hostOrder  // what the backends of computers are told, once it commits
+	ordered  []string     // the computers whose boot order it writes, other than by their guests' word
+	ending   string       // the computer whose power-off request ends in it, while it does
+	asking   []string     // the computers whose start it holds for a BIOS
+	answered []string     // the computers whose hold it ends
+	cause    Command      // what the batch is caused by in place of the command that made it, when that has one
 }
 
 type cell struct {

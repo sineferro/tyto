@@ -58,6 +58,14 @@ func TestLive(t *testing.T) {
 	// The steps share the one boot of the first, which is why it is the parent's to close.
 	parent := t
 	var booted *Controller
+	var loggedIn *shell
+	shellOf := func(t *testing.T) *shell { // the one login of the steps, which a second would wait for in vain
+		if loggedIn == nil {
+			loggedIn = login(t, booted)
+		}
+		return loggedIn
+	}
+	var fromFirmware lockedBuffer // what the firmware writes to the port that joins the host's console
 	t.Run("T-EMUC-010", func(t *testing.T) {
 		qemu, image := liveSettings(t)
 		rec := sdkRecipe(t)
@@ -66,8 +74,8 @@ func TestLive(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "bmc")
 		console := func() string { b, _ := os.ReadFile(filepath.Join(dir, "console.log")); return string(b) }
 		c, err := Open(Config{QEMU: qemu, Directory: dir, Image: image, Recipe: rec,
-			MACs: map[string][6]byte{"eth0": macOne}, Addr: "127.0.0.1:0", Clock: clock.Real(), Log: &log,
-			Tell: func(w Word) { words <- w }})
+			MACs: map[string][6]byte{"eth0": macOne}, Clock: clock.Real(), Log: &log,
+			Tell: func(w Word) { words <- w }, Typed: func(b []byte) { _, _ = fromFirmware.Write(b) }})
 		if err != nil {
 			t.Fatalf("Open: %v\n%s", err, log.String())
 		}
@@ -84,9 +92,15 @@ func TestLive(t *testing.T) {
 		case <-time.After(rec.Ready.Within + liveSlack):
 			t.Fatalf("no word told\nlog:\n%s", log.String())
 		}
+		direct := &http.Client{Timeout: time.Minute, Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", c.Addr().String())
+			},
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} //nolint:gosec // the firmware's own certificate
 		client := &http.Client{Timeout: time.Minute, Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} //nolint:gosec // the firmware's own certificate
-		resp, err := client.Get("https://" + c.Addr().String() + "/redfish/v1/")
+		resp, err := direct.Get("https://127.0.0.1/redfish/v1/")
 		if err != nil {
 			t.Fatalf("the service root: %v", err)
 		}
@@ -109,7 +123,7 @@ func TestLive(t *testing.T) {
 				}
 				go forward.Splice(ctx, clock.Real(), conn, func(ctx context.Context) (net.Conn, error) {
 					var d net.Dialer
-					return d.DialContext(ctx, "tcp", c.Addr().String())
+					return d.DialContext(ctx, "unix", c.Addr().String())
 				}, time.Minute)
 			}
 		}()
@@ -123,6 +137,35 @@ func TestLive(t *testing.T) {
 		}
 		booted = c
 	})
+	t.Run("T-EMUC-053", func(t *testing.T) {
+		if booted == nil {
+			t.Skip("no firmware was booted for it")
+		}
+		// The firmware's own console is where its side is read and written, and the controller's Console and Typed are the
+		// host's: no machine is between them, which the node's own tests cover.
+		sh := shellOf(t)
+		// The firmware's console server owns the port and keeps what arrives on it in its log, which is where the firmware's
+		// side of the host's text is read.
+		for _, text := range []string{"one\n", "two \n", "three\n"} {
+			booted.Console([]byte(text))
+		}
+		const read = "tr -d '\\r' < /var/log/obmc-console.log"
+		waited := time.Now().Add(time.Minute)
+		for !strings.Contains(sh.run(t, read), "one\ntwo \nthree") && time.Now().Before(waited) {
+			time.Sleep(time.Second)
+		}
+		if got := sh.run(t, read); !strings.Contains(got, "one\ntwo \nthree") {
+			t.Errorf("the firmware kept %q of the host's text", got)
+		}
+		sh.run(t, "printf 'login: \\nroot\\n' > /dev/ttyS2")
+		waited = time.Now().Add(time.Minute)
+		for !strings.Contains(fromFirmware.String(), "login: \nroot\n") && time.Now().Before(waited) {
+			time.Sleep(100 * time.Millisecond)
+		}
+		if got := fromFirmware.String(); got != "login: \nroot\n" {
+			t.Errorf("the host got %q from the firmware", got)
+		}
+	})
 	t.Run("T-EMUC-060", func(t *testing.T) {
 		if booted == nil {
 			t.Skip("no firmware was booted for it")
@@ -132,7 +175,7 @@ func TestLive(t *testing.T) {
 			t.Fatalf("the SDK recipe's first part is %T, not a sensor", booted.Parts()[0])
 		}
 		sensor.Set(21.5, true) // before the driver looks for the part, which a part that is not there does not answer
-		sh := login(t, booted)
+		sh := shellOf(t)
 		sh.run(t, "echo lm75 0x4a > /sys/bus/i2c/devices/i2c-4/new_device; sleep 1")
 		const reading = "cat /sys/bus/i2c/devices/4-004a/hwmon/hwmon*/temp1_input"
 		for _, c := range []struct {

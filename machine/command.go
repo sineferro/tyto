@@ -204,7 +204,10 @@ const (
 type Boot struct {
 	Computer, Target, Mode, Next string
 	Continuous, Disabled, Lapses bool
-	Order                        []string // the boot order written with the request; nil leaves it
+	// Ask is the hold of the computer's start for its BIOS that the request answers, from its controller: the request is
+	// taken, an empty one meaning none, and the host starts. An answer to a hold that is over is refused.
+	Ask   uint64
+	Order []string // the boot order written with the request; nil leaves it
 }
 
 // BootOrder is the boot entry order a computer's firmware reads.

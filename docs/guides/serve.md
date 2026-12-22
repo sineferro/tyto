@@ -329,12 +329,18 @@ and a register file reads the presence, power and firmware versions of the machi
 last gave it and never waits on the node. A part that answers too late is cut off by the emulator and connected again, which
 loses one transfer; the firmware runs on.
 
+The recipe's `lines` join the firmware's pins to the machine: its power, reset and NMI outputs act on the computer, and its
+inputs follow the computer's power. The inputs that change together are set one at a time, in the order the recipe lists
+them and with the delays it states for each edge, as a board's lines follow its power good: a firmware may miss an edge
+that comes too close behind another (see [the lines](../reference/roost.md#emulationcontrolleryaml)).
+
 The emulator runs in QEMU's seccomp sandbox (`-sandbox`), which QEMU has on Linux alone: elsewhere `tyto serve` refuses
 `--emulate` and names `--no-sandbox`, which runs the emulator outside the sandbox, as it runs the host's program, and so
 with no filter on the firmware's system calls. Where the emulator does not start in the sandbox, as one built without
 seccomp does not, the refusal names the flag too, unless it was given. The emulator runs in the controller's directory, with
 no sound and networks that lead nowhere: only the firmware's HTTPS port (443) and its IPMI over LAN port (UDP 623) are
-forwarded, from loopback ports of the node's own, and the firmware's other ports are closed.
+forwarded, the first from a socket in the controller's directory, the second from a loopback port of the node's own, and the
+firmware's other ports are closed.
 
 ### What an emulated BMC serves
 
@@ -355,13 +361,19 @@ firmware carry out the datagram and loses its answer; an `ipmi-latency` holds th
 and a datagram held back when the firmware ends, or is reset, is dropped and keeps its count.
 
 Since the node reads no datagram, it gives each answer of the firmware to the oldest datagram of that client not yet
-answered. A datagram the firmware never answers, such as a request before its IPMI service is up, is forgotten once the
+answered, and what the firmware sends while none waits, such as the console of serial over LAN, to the client as well. A
+datagram the firmware never answers, such as a request before its IPMI service is up, is forgotten once the
 client's flow has had no answer for a second; until then, an `ipmi-drop` after it lets its own datagram's answer through and
 loses the next one's.
 
-The loopback ports that the firmware's services are forwarded from are chosen once, when the node opens the controller, and
-kept for every start. While the emulator restarts, another process on the machine could take one of them, and the firmware
-would then not be reached.
+The HTTPS service is forwarded from a socket, `https.sock` in the controller's directory, which no other process can take. A
+directory whose path leaves no room for the socket's name in a socket's address (about a hundred bytes) is refused when the node
+opens the controller, as it is for the console's and the parts' sockets. The socket is left in the directory when the node
+ends, and the next start's emulator binds it afresh. Many connections at once may find the emulator's socket full for a moment;
+the node then dials again, for up to two seconds. The IPMI service needs a UDP port, which is chosen when the node opens the
+controller. Where another process has taken it by the time the emulator starts, the emulator is launched again on a fresh
+port, three launches in all; then the BMC is lost, the log says that its forward could not be set up, and the next start
+begins on yet another port.
 
 Everything that needs a request read or an answer rewritten is refused with 409 and the reason `bmc-emulated-request`: the
 faults `status`, `tls`, `truncate`, `expire` and `stale-etag`, `ipmi-code`, `ipmi-truncate` and `ipmi-expire`, any fault with a
@@ -373,6 +385,37 @@ the update expectations, refusals and stalls, the attestation symptoms, the snap
 BMC is refused with `bmc-factory-default`, and the node's clock cannot be scaled or advanced, since the firmware runs on wall
 time. The acts on the machine, AC, buttons, the host, are the node's own and work as before, and the operator's reset of the
 BMC is a reset of the emulated machine, which ends the connections the firmware held.
+
+### The host of an emulated BMC
+
+A recipe's `kcs` or `ssif` gives the host's virtual machine an IPMI interface to the firmware, and its `console` joins a serial
+port of the firmware to the host's console. The interface of the host follows the firmware: a KCS port for a `kcs` channel, an
+SMBus device for an `ssif`. A request of the host is passed to the firmware one at a time, in the order they come, and its answer
+comes back; one the firmware does not answer in time is answered with a completion code that says so, and the next goes on as
+normal. Over KCS the node plays a Linux host's driver: it waits up to 5 seconds for the firmware to take or give each byte, and a
+wait that runs out, or a channel in a state the step does not expect, is followed by an abort and the request sent again, until
+the third such failure, the aborts' own included. What bounds a request is its caller: a request of the host's guest is answered
+within 3.5 seconds, before the emulator answers the guest with a timeout of its own at 4, so a wait of 5 never runs out for it,
+though a channel astray is still recovered from; the BIOS's ask has its 10 seconds, room for one recovery; the clear has its 15,
+room for two; and no request takes more than 30 seconds. A request cut short leaves the channel to the next one's start, which
+aborts what is left of it. Over SMBus a request that gets no answer is sent again after a pause of some seconds, a few times,
+before the host is told it failed. A firmware that refuses to be read over SMBus, as one on the register set that takes writes
+alone does, is refused by name once, in the log, and each request of the host is then answered with an error.
+
+When the host's power comes on, the node plays its BIOS. It asks the firmware for the system's boot options, takes the answer as the
+host's boot request (a request that is not valid, or names no device, is none), and clears a request for one boot alone in the
+firmware once the machine has it. The host's start waits for the answer, for at most 10 seconds: POST does not begin and the
+host's virtual machine does not launch before. A firmware that answers late, refuses, or restarts leaves the host to start after
+the wait with no boot request, whatever one an earlier start left, and the node logs it once for the start. The clear has a
+bound of its own, 15 seconds, so an answer that comes late in the wait is cleared all the same, and a clear the firmware refuses
+is logged. A move to another level, and a snapshot and its restore, during the wait leave it going on for what remains of it.
+After a restore the BIOS asks again, and the answer to an ask from before it is dropped and logged. Only a
+start by power coming on is held, and only on a node that emulates its BMC; a simulated controller's start is never held, and
+neither is a reset of the host by itself.
+
+What the host writes to its serial console is typed at the firmware's port, and what the firmware writes to the port reaches the
+host as typed text, from the moment the node serves. Each direction holds a bounded amount, and the text that comes past it
+is lost.
 
 ## Choose a machine or platform
 

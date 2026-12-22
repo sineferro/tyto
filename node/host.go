@@ -57,7 +57,7 @@ func (n *Node) openHost() error {
 	v, err := openVM(h.Settings, hostConfig(vm.Config{Directory: filepath.Join(h.Directory, "node-"+strconv.Itoa(n.index)),
 		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: id, Disks: disks,
 		Cards: hostCards(n.tree, n.model.system(), n.index), Network: h.network(n.index),
-		Options: options, Order: order, RTC: n.rtc, Redirects: n.redirects(),
+		Options: options, Order: order, RTC: n.rtc, Redirects: n.redirects(), IPMI: n.hostIPMI(),
 		SecondPort: n.model.pl.Hardware.Hosts[n.model.computer].ConsolePort == platform.SecondPort}, n.index))
 	if err != nil {
 		return errors.Join(ErrHost, err)

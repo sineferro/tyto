@@ -26,6 +26,11 @@
 // is attached to a computer in any state, and is given a start at once where the computer is powered; TakeBackends hands
 // the backends of a machine to the one that replaces it, with the orders that wait for them and a restart asked for.
 //
+// A computer's host may wait for its BIOS: where AttachBIOS gave it one, the host's start at each power-on is held, for at most
+// BIOSWait, and the BIOS is asked, off the writer, for the computer's boot request. Its controller answers with a Boot that
+// carries the ask, which sets the request and starts the host, an empty one setting none; a hold that ends unanswered starts it
+// with no request, and an answer after that, or of an earlier hold, is refused. Powering off ends a hold; a reset leaves it.
+//
 // A backend's guest has the serial console: its text is the computer's output, which no reader or operator can write to, and
 // what is typed reaches it as orders, held to a bound and dropped at a reset or kill. Its firmware's handover to a boot
 // entry ends the POST: the timers walk the states to the last before boot complete and wait there, the handover passes the

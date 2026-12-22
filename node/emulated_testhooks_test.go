@@ -270,7 +270,7 @@ func TestEmulatedStart(t *testing.T) {
 }
 
 func TestEmulatedSurface(t *testing.T) {
-	t.Run("the node listens on its own addresses, and the firmware's forward is a loopback port", func(t *testing.T) {
+	t.Run("the node listens on its own addresses; the forward is a socket, and the UDP one a loopback port", func(t *testing.T) {
 		cfg, p := emuRig(t, true)
 		e := emuServed(t, cfg, p)
 		a, ok := e.n.RedfishAddr().(*net.TCPAddr)
@@ -282,8 +282,9 @@ func TestEmulatedSurface(t *testing.T) {
 			t.Fatalf("the IPMI address is %v", e.n.IPMIAddr())
 		}
 		c := e.n.bmc.(*emulatedBMC).c
-		if f := c.Addr().(*net.TCPAddr); f.IP.String() != "127.0.0.1" || f.Port == a.Port {
-			t.Errorf("the forward is %v, beside the node's own %v", f, a)
+		bmc := filepath.Join(cfg.Emulate.Directory, "node-1", "bmc")
+		if f, ok := c.Addr().(*net.UnixAddr); !ok || filepath.Dir(f.Name) != bmc {
+			t.Errorf("the forward is %v", c.Addr())
 		}
 		if f := c.PacketAddr().(*net.UDPAddr); f.IP.String() != "127.0.0.1" || f.Port == u.Port {
 			t.Errorf("the UDP forward is %v, beside the node's own %v", f, u)
@@ -467,7 +468,7 @@ func TestEmulatedWords(t *testing.T) {
 			if strings.Contains(cfg.Log.String(), "answered") {
 				t.Fatalf("the log %q has the service answer before it did", cfg.Log.String())
 			}
-			ln, err := net.Listen("tcp", e.n.bmc.(*emulatedBMC).c.Addr().String())
+			ln, err := net.Listen("unix", e.n.bmc.(*emulatedBMC).c.Addr().String())
 			testkit.Must(t, err)
 			hit := make(chan struct{}, 1)
 			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {

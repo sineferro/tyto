@@ -196,6 +196,8 @@ A flood over one surface takes nothing from the log of the other.
   it is stated by its areas 2040 in each of them and 255 in each of its records, with no area starting past byte 2040. These
   are the bounds of IPMI itself. Each read of a device whose texts are places reads each of their Redfish resources once: 22 texts
   in a body of 100 KB cost about 1.6 ms a read.
+- The delay of an emulation file's line, for each edge: 1 second (`platform.maxLineDelay`), within which a firmware's
+  watchdog for its power good waits for the board.
 
 A family's pattern, as the `version` of its `ipmi`, is at most 1 KiB (`profile.maxPattern`). Its OEM commands are at most 128
 rows (`profile.maxOEMRows`), each of which may tell of 255 bytes of a request (`profile.maxOEMData`) and answer 247

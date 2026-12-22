@@ -443,7 +443,7 @@ func TestUpdateStall(t *testing.T) {
 			r := phasedNode(t, "", "")
 			adminWant(t, r.n, 200, "POST", "/admin/v1/schedule/add",
 				`{"after":"1m","act":"update-stall","body":{"phase":"verify"}}`)
-			r.clk.Advance(time.Minute)
+			advancedBy(t, r.n, "1m")
 			pushImage(t, r, imageGood)
 			stalledRun(t, r, controller.PhaseVerify)
 		})

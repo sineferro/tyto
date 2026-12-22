@@ -44,24 +44,30 @@ func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]
 			return nil, ErrIdentities
 		}
 	}
-	var nodes []*Node
-	for i := 1; i <= reps.Count; i++ {
+	// Every replica's addresses are settled before any is bound, so a range past the last port fails the same way
+	// whatever holds the first.
+	cfgs := make([]Config, reps.Count)
+	for i := range cfgs {
 		c := cfg
-		c.Index = i
+		c.Index = i + 1
 		var err error
-		if c.RedfishAddr, err = nth(cfg.RedfishAddr, i); err == nil {
-			c.AdminAddr, err = nth(cfg.AdminAddr, i)
+		if c.RedfishAddr, err = nth(cfg.RedfishAddr, c.Index); err == nil {
+			c.AdminAddr, err = nth(cfg.AdminAddr, c.Index)
 		}
 		if err == nil && (servesIPMI(r) || cfg.Emulate != nil && cfg.IPMIAddr != "") {
-			c.IPMIAddr, err = nth(cfg.IPMIAddr, i)
+			c.IPMIAddr, err = nth(cfg.IPMIAddr, c.Index)
 		}
-		if err == nil && views != nil {
-			c.view = views[i-1]
+		if err != nil {
+			return nil, err
 		}
-		var n *Node
-		if err == nil {
-			n, err = New(r, c, clk)
+		if views != nil {
+			c.view = views[i]
 		}
+		cfgs[i] = c
+	}
+	var nodes []*Node
+	for _, c := range cfgs {
+		n, err := New(r, c, clk)
 		if err != nil {
 			for _, n := range nodes {
 				n.Close()

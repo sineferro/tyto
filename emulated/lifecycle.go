@@ -3,15 +3,20 @@
 package emulated
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/sineferro/tyto/clock"
@@ -23,6 +28,16 @@ const (
 	pollEvery   = time.Second
 	tryBound    = 10 * time.Second // one request of the poll, on the controller's clock
 	consoleFile = "console.log"
+	httpsSocket = "https.sock"
+	// forwardTries is how many launches a start makes, each on a fresh UDP port, while the emulator says that it could not
+	// forward the one it was given.
+	forwardTries = 3
+	// refusedForward is what the emulator writes, and nothing else does, when the UDP forward's port cannot be bound.
+	refusedForward = "Could not set up host forwarding rule 'udp:"
+	// The emulator listens at the HTTPS forward's socket with a backlog of one, and refuses a dial that finds it full at once
+	// where a TCP listener's client would wait; such a dial is made again every backlogStep, backlogTries times at most.
+	backlogStep  = 5 * time.Millisecond
+	backlogTries = 400
 )
 
 type order int
@@ -36,6 +51,7 @@ const (
 // run is one launch of the emulator. Its fields below the line belong to the controller's lock.
 type run struct {
 	proc    *qemu.Process
+	refused *refusal
 	ring    *ring
 	drained chan struct{} // closed once its console has been read to its end; nil where it is not read
 	client  *qmp.Client
@@ -47,6 +63,7 @@ type run struct {
 	ours     bool // the controller ended it, or is about to, so its end is no loss
 	lost     bool
 	restarts int
+	noSSIF   bool // the firmware refused to be read over SMBus; the holder of the in-band turn's
 }
 
 // order queues o, and gives the number of starts ordered so far.
@@ -204,9 +221,10 @@ func (c *Controller) freshConsole() error {
 // spawn starts the emulator on the controller's arguments and brings its monitor up. The run is the controller's current one
 // from the moment it exists; the caller ends it where an error comes back.
 func (c *Controller) spawn(console bool, number uint64) (*run, error) {
-	proc, children := qemu.New(c.cfg.QEMU, c.args, qemu.Capped(&c.logMu, c.cfg.Log, qemu.MaxStderr))
+	refused := &refusal{}
+	proc, children := qemu.New(c.cfg.QEMU, c.args, io.MultiWriter(refused, qemu.Capped(&c.logMu, c.cfg.Log, qemu.MaxStderr)))
 	proc.Cmd.Dir = c.cfg.Directory
-	r := &run{proc: proc, ring: &ring{}, number: number}
+	r := &run{proc: proc, refused: refused, ring: &ring{}, number: number}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	c.mu.Lock()
 	if c.closed {
@@ -244,6 +262,72 @@ func (c *Controller) spawn(console bool, number uint64) (*run, error) {
 	return r, nil
 }
 
+// forwarded is spawn, made again on a fresh UDP port where the emulator could not forward the one it was given, which
+// another program may have taken since it was chosen. A run that failed so has ended, unseen; after forwardTries launches,
+// or one on a port that the settings fixed, the error is ErrForward and the run is nil. The port is moved after the last
+// launch too, so that the next start does not begin on it.
+func (c *Controller) forwarded(console bool, number uint64) (*run, error) {
+	var refused []int
+	for tries := 1; ; tries++ {
+		r, err := c.spawn(console, number)
+		if err == nil || r == nil || c.PacketAddr() == nil {
+			return r, err
+		}
+		r.proc.Kill() // what it wrote is all taken once it has gone
+		if !r.refused.said() {
+			return r, err
+		}
+		c.mu.Lock()
+		if c.cur == r {
+			c.cur = nil
+		}
+		refused = append(refused, c.packets.Port)
+		c.mu.Unlock()
+		r.finish()
+		r.gs.Wait() // as a launch waits for the run before it
+		if !c.repick || c.movePackets(refused) != nil || tries == forwardTries {
+			return nil, ErrForward
+		}
+	}
+}
+
+// movePackets moves the UDP forward to a fresh port, none of those refused.
+func (c *Controller) movePackets(refused []int) error {
+	old := c.PacketAddr().(*net.UDPAddr)
+	for range forwardTries {
+		a, err := resolve(net.JoinHostPort(old.IP.String(), "0"))
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(refused, a.Port) {
+			c.mu.Lock()
+			c.packets = a
+			c.mu.Unlock()
+			return c.command()
+		}
+	}
+	return ErrForward
+}
+
+// refusal notes whether the emulator's standard error said that the UDP forward could not be set up; the words may come
+// split across writes.
+type refusal struct {
+	tail []byte
+	seen bool
+}
+
+func (f *refusal) Write(b []byte) (int, error) {
+	if !f.seen {
+		f.tail = append(f.tail, b...)
+		f.seen = bytes.Contains(f.tail, []byte(refusedForward))
+		f.tail = f.tail[max(0, len(f.tail)-len(refusedForward)+1):]
+	}
+	return len(b), nil
+}
+
+// said is read once the process has been waited for.
+func (f *refusal) said() bool { return f.seen }
+
 // goroutine runs f on a goroutine of r that Close, and the start after r's, wait for. It is called on the controller's loop,
 // or in Open before the loop runs.
 func (c *Controller) goroutine(r *run, f func()) {
@@ -273,7 +357,10 @@ func (c *Controller) drain(p *qemu.Process, to *ring) {
 
 // proof launches the emulator once, stopped, to see that it runs and greets, and ends it.
 func (c *Controller) proof() error {
-	r, err := c.spawn(false, 0)
+	r, err := c.forwarded(false, 0)
+	if errors.Is(err, ErrForward) {
+		return err
+	}
 	if r == nil {
 		return ErrStart
 	}
@@ -316,7 +403,12 @@ func (c *Controller) launch(number uint64) {
 	if c.freshConsole() != nil {
 		c.logLine("the console's file of the start before could not be removed")
 	}
-	r, err := c.spawn(true, number)
+	r, err := c.forwarded(true, number)
+	if errors.Is(err, ErrForward) {
+		c.logLine("the emulator could not set up the forward of the UDP service, on any port it was given")
+		c.tell(Word{Kind: Lost, Run: number})
+		return
+	}
 	if r == nil {
 		return
 	}
@@ -329,6 +421,7 @@ func (c *Controller) launch(number uint64) {
 		c.lose(r)
 	})
 	c.keepParts(r)
+	c.keepUART(r)
 	w := c.newWire(r)
 	if w != nil && w.rest() != nil {
 		c.lose(r)
@@ -434,7 +527,8 @@ func (c *Controller) try(r *run) bool {
 	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
 	defer c.cfg.Clock.AfterFunc(tryBound, cancel).Stop()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+c.addr.String()+"/redfish/v1/", nil)
+	// The host is an address so that, as a client that reached the firmware by its address would, the poll names no server.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://127.0.0.1/redfish/v1/", nil)
 	if err != nil {
 		return false
 	}
@@ -448,10 +542,34 @@ func (c *Controller) try(r *run) bool {
 
 // client is the poll's: the firmware's own certificate is what answers, and nothing is sent that it could keep. A redirect
 // is not followed, as it could lead anywhere the firmware names, and is no answer of the service.
-func client() *http.Client {
+func client(dial func(context.Context) (net.Conn, error)) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{DisableKeepAlives: true,
+			DialContext:     func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) },
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}}, //nolint:gosec // see above
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// Dial connects to the firmware's HTTPS service, at the socket Addr names.
+func (c *Controller) Dial(ctx context.Context) (net.Conn, error) {
+	return dialBacklog(ctx, c.cfg.Clock, c.addr.Name)
+}
+
+// dialBacklog connects to the socket at path, again on clk while its backlog is full.
+func dialBacklog(ctx context.Context, clk clock.Clock, path string) (net.Conn, error) {
+	var d net.Dialer
+	for tries := 0; ; tries++ {
+		conn, err := d.DialContext(ctx, "unix", path)
+		if !errors.Is(err, syscall.EAGAIN) || tries == backlogTries {
+			return conn, err
+		}
+		t := clk.NewTimer(backlogStep)
+		select {
+		case <-t.C():
+		case <-ctx.Done():
+			t.Stop()
+			return nil, err
+		}
 	}
 }

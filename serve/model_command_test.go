@@ -193,6 +193,12 @@ func TestRefusedNode(t *testing.T) {
 			}
 		}
 	})
+	t.Run("an emulator that could not forward the IPMI service is told so", func(t *testing.T) {
+		err := refusedNode(errors.Join(node.ErrEmulated, emulated.ErrForward), true)
+		if exit.Code(err) != 2 || !strings.Contains(err.Error(), "could not forward the IPMI service") {
+			t.Errorf("the exit is %v (%d)", err, exit.Code(err))
+		}
+	})
 	t.Run("a node that cannot bind keeps its usage exits", func(t *testing.T) {
 		if err := refusedNode(node.ErrListen, true); exit.Code(err) != 2 || !strings.Contains(err.Error(), "--addr") {
 			t.Errorf("the exit of a node that cannot listen is %v (%d), want a usage error naming --addr", err, exit.Code(err))

@@ -32,7 +32,7 @@ type firmware struct {
 func playFirmware(t *testing.T, e *emuNode) *firmware {
 	t.Helper()
 	c := e.n.bmc.(*emulatedBMC).c
-	ln, err := net.Listen("tcp", c.Addr().String())
+	ln, err := net.Listen("unix", c.Addr().String())
 	testkit.Must(t, err)
 	pc, err := net.ListenUDP("udp", c.PacketAddr().(*net.UDPAddr))
 	testkit.Must(t, err)
@@ -233,6 +233,24 @@ func TestEmulatedForward(t *testing.T) {
 			e.answers()
 			if got := echoed(t, e.dial(t), "a"); got != "a" {
 				t.Errorf("echo once the run started answered %q", got)
+			}
+		})
+	t.Run("a start that finds the UDP port taken moves the forward, and the datagrams after it reach the firmware there",
+		func(t *testing.T) {
+			e, _ := socketed(t)
+			c := e.n.bmc.(*emulatedBMC).c
+			old := c.PacketAddr().String()
+			e.p.Configure(e.p.Path, vmtest.Conf{Dies: 1,
+				Die: "qemu-system-arm: -netdev user,id=n0: Could not set up host forwarding rule 'udp:" + old + "-:623'\n"})
+			operated(t, e.n, "ac-cycle", hostBody)
+			e.run(t)
+			if now := c.PacketAddr().String(); now == old {
+				t.Fatalf("the forward stayed at %s", now)
+			}
+			playFirmware(t, e)
+			e.answers()
+			if got := answeredOn(t, e.dialPackets(t), "p"); got != "re:p" {
+				t.Errorf("the datagram's answer is %q", got)
 			}
 		})
 	t.Run("an answer told while AC is lost raises nothing", func(t *testing.T) {

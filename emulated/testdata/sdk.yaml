@@ -28,16 +28,20 @@ recipes:
           55 54 54 4f 4e 0 52 45 53 45 54 5f 42 55 54 54 4f 4e 0 4e 4d 49 5f 42 55 54 54 4f 4e 0
         ethaddr: {mac: eth0}
     network: [{port: eth0, serves: true}]
-    lines:                                # pins G0 to H3, which this image leaves free
+    # Pins G0 to H3, which this image leaves free. They share one bank, whose interrupt the image's kernel acks for the
+    # whole bank at once, so an edge close behind another can be lost: the lines that change together go out in this
+    # order, 20 ms apart. S5 leads both ways, as on a board: the image's power control takes power good going first, with
+    # the computer on, as power lost. No public figure gives a board's gap; the image waits a second for SIO power good.
+    lines:
       power-out: {pin: gpioG0, active: low}
       reset-out: {pin: gpioG1, active: low}
       nmi-out: {pin: gpioG2, active: high}
       id-button: {pin: gpioG3, active: low}
-      power-good: {pin: gpioG4, active: high}
-      sio-power-good: {pin: gpioG5, active: high}
-      sio-s5: {pin: gpioG6, active: low}
-      sio-on-control: {pin: gpioG7, active: low}
-      post-complete: {pin: gpioH0, active: low}
+      sio-s5: {pin: gpioG6, active: low, delay: {assert: 20ms, deassert: 20ms}}
+      sio-on-control: {pin: gpioG7, active: low, delay: {assert: 20ms, deassert: 20ms}}
+      power-good: {pin: gpioG4, active: high, delay: {assert: 20ms, deassert: 20ms}}
+      sio-power-good: {pin: gpioG5, active: high, delay: {assert: 20ms, deassert: 20ms}}
+      post-complete: {pin: gpioH0, active: low, delay: {assert: 20ms, deassert: 20ms}}
       power-button: {pin: gpioH1, active: low}
       reset-button: {pin: gpioH2, active: low}
       nmi-button: {pin: gpioH3, active: low}

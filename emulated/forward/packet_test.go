@@ -42,7 +42,7 @@ func newFirmware(t *testing.T) *firmware {
 	return f
 }
 
-func (f *firmware) addr() *net.UDPAddr { return f.pc.LocalAddr().(*net.UDPAddr) }
+func (f *firmware) at() *net.UDPAddr { return f.pc.LocalAddr().(*net.UDPAddr) }
 
 func recv(t *testing.T, ch <-chan []byte) []byte {
 	t.Helper()
@@ -66,7 +66,7 @@ var (
 func TestFlows(t *testing.T) {
 	t.Run("an answer goes back to the client that asked and to no other", func(t *testing.T) {
 		fw := newFirmware(t)
-		f := NewFlows(clock.Real(), fw.addr(), 8, time.Minute, 1024)
+		f := NewFlows(clock.Real(), fw.at, 8, time.Minute, 1024)
 		defer f.Close()
 		r1, r2 := make(chan []byte, 4), make(chan []byte, 4)
 		if !f.Forward(one, []byte("a"), func(b []byte) { r1 <- append([]byte(nil), b...) }) ||
@@ -82,7 +82,7 @@ func TestFlows(t *testing.T) {
 	})
 	t.Run("each answer leaves as the oldest datagram not yet answered says, and a lost one is not given", func(t *testing.T) {
 		fw := newFirmware(t)
-		f := NewFlows(clock.Real(), fw.addr(), 8, time.Minute, 1024)
+		f := NewFlows(clock.Real(), fw.at, 8, time.Minute, 1024)
 		defer f.Close()
 		got := make(chan []byte, 4)
 		f.Forward(one, []byte("a"), nil)
@@ -96,9 +96,41 @@ func TestFlows(t *testing.T) {
 		default:
 		}
 	})
+	t.Run("what the firmware sends unasked goes back to the client of the flow", func(t *testing.T) {
+		fw := newFirmware(t)
+		f := NewFlows(clock.Real(), fw.at, 8, time.Minute, 1024)
+		defer f.Close()
+		first, last, other := make(chan []byte, 4), make(chan []byte, 4), make(chan []byte, 4)
+		f.Forward(two, []byte("z"), func(b []byte) { other <- append([]byte(nil), b...) })
+		recv(t, other)
+		f.Forward(one, []byte("a"), func(b []byte) { first <- append([]byte(nil), b...) })
+		recv(t, first)
+		f.Forward(one, []byte("b"), func(b []byte) { last <- append([]byte(nil), b...) })
+		recv(t, last)
+		f.mu.Lock()
+		client := f.flows[one].conn.LocalAddr().(*net.UDPAddr)
+		f.mu.Unlock()
+		for _, text := range []string{"console 1", "console 2"} {
+			if _, err := fw.pc.WriteToUDP([]byte(text), client); err != nil {
+				t.Fatal(err)
+			}
+			if b := recv(t, last); string(b) != text {
+				t.Errorf("the client was given %q for %q", b, text)
+			}
+		}
+		// A datagram whose answer is lost loses that answer alone.
+		f.Forward(one, []byte("c"), nil)
+		f.Forward(one, []byte("d"), func(b []byte) { last <- append([]byte(nil), b...) })
+		if b := recv(t, last); string(b) != "re:d" {
+			t.Errorf("after a lost answer the client was given %q", b)
+		}
+		if len(first) != 0 || len(other) != 0 {
+			t.Error("what came unasked went another way too")
+		}
+	})
 	t.Run("a datagram past the size is not carried", func(t *testing.T) {
 		fw := newFirmware(t)
-		f := NewFlows(clock.Real(), fw.addr(), 8, time.Minute, 4)
+		f := NewFlows(clock.Real(), fw.at, 8, time.Minute, 4)
 		defer f.Close()
 		if f.Forward(one, []byte("12345"), func([]byte) {}) {
 			t.Error("a datagram of five bytes was carried at size four")
@@ -115,7 +147,7 @@ func TestFlows(t *testing.T) {
 	})
 	t.Run("an answer past the size is not given", func(t *testing.T) {
 		fw := newFirmware(t)
-		f := NewFlows(clock.Real(), fw.addr(), 8, time.Minute, 4)
+		f := NewFlows(clock.Real(), fw.at, 8, time.Minute, 4)
 		defer f.Close()
 		big, small := make(chan []byte, 1), make(chan []byte, 1)
 		f.Forward(one, []byte("1234"), func(b []byte) { big <- append([]byte(nil), b...) })
@@ -131,7 +163,7 @@ func TestFlows(t *testing.T) {
 	})
 	t.Run("a flow remembers at most so many datagrams unanswered", func(t *testing.T) {
 		fw := newFirmware(t)
-		f := NewFlows(clock.NewDriven(epoch), fw.addr(), 8, time.Minute, 1024)
+		f := NewFlows(clock.NewDriven(epoch), fw.at, 8, time.Minute, 1024)
 		defer f.Close()
 		for range maxWaiting + 8 {
 			f.Forward(one, []byte(unheard), nil)
@@ -145,7 +177,7 @@ func TestFlows(t *testing.T) {
 	t.Run("what waited unanswered a second takes no later answer, and what waited less does", func(t *testing.T) {
 		fw := newFirmware(t)
 		clk := clock.NewDriven(epoch)
-		f := NewFlows(clk, fw.addr(), 8, time.Hour, 1024)
+		f := NewFlows(clk, fw.at, 8, time.Hour, 1024)
 		defer f.Close()
 		stale, got := make(chan []byte, 4), make(chan []byte, 4)
 		f.Forward(one, []byte(unheard), func(b []byte) { stale <- append([]byte(nil), b...) })
@@ -167,7 +199,7 @@ func TestFlows(t *testing.T) {
 	t.Run("a flow that has been quiet for the idle time ends, and one that has not goes on", func(t *testing.T) {
 		fw := newFirmware(t)
 		clk := clock.NewDriven(epoch)
-		f := NewFlows(clk, fw.addr(), 8, time.Minute, 1024)
+		f := NewFlows(clk, fw.at, 8, time.Minute, 1024)
 		defer f.Close()
 		got := make(chan []byte, 8)
 		f.Forward(one, []byte("a"), func(b []byte) { got <- b })
@@ -193,7 +225,7 @@ func TestFlows(t *testing.T) {
 	t.Run("a full table lets the flow quiet longest give way", func(t *testing.T) {
 		fw := newFirmware(t)
 		clk := clock.NewDriven(epoch)
-		f := NewFlows(clk, fw.addr(), 2, time.Hour, 1024)
+		f := NewFlows(clk, fw.at, 2, time.Hour, 1024)
 		defer f.Close()
 		got := make(chan []byte, 8)
 		reply := func(b []byte) { got <- b }
@@ -215,7 +247,7 @@ func TestFlows(t *testing.T) {
 	})
 	t.Run("a drop ends every flow, and Close carries no more and leaves no goroutine", func(t *testing.T) {
 		fw := newFirmware(t)
-		f := NewFlows(clock.Real(), fw.addr(), 8, time.Minute, 1024)
+		f := NewFlows(clock.Real(), fw.at, 8, time.Minute, 1024)
 		f.Forward(one, []byte("a"), func([]byte) {})
 		f.Drop()
 		if f.Len() != 0 {
@@ -227,6 +259,20 @@ func TestFlows(t *testing.T) {
 		f.Close()
 		if f.Forward(one, []byte("a"), func([]byte) {}) || f.Len() != 0 {
 			t.Error("a datagram was carried after Close")
+		}
+	})
+	t.Run("a flow opened after the firmware's address moved goes to where it is now", func(t *testing.T) {
+		before, after := newFirmware(t), newFirmware(t)
+		at := before.at()
+		f := NewFlows(clock.Real(), func() *net.UDPAddr { return at }, 8, time.Minute, 1024)
+		defer f.Close()
+		f.Forward(one, []byte("a"), func([]byte) {})
+		recv(t, before.got)
+		f.Drop()
+		at = after.at()
+		f.Forward(one, []byte("b"), func([]byte) {})
+		if string(recv(t, after.got)) != "b" {
+			t.Error("the flow went elsewhere")
 		}
 	})
 }

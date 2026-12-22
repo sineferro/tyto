@@ -16,7 +16,7 @@ import (
 // carried nothing for the idle time, and where the table is full the one that has been quiet longest gives way.
 type Flows struct {
 	clk  clock.Clock
-	to   *net.UDPAddr
+	to   func() *net.UDPAddr
 	max  int
 	idle time.Duration
 	size int // the longest datagram carried
@@ -31,6 +31,7 @@ type Flows struct {
 type flow struct {
 	conn    *net.UDPConn
 	waiting []func([]byte) // the way back of each datagram sent and not yet answered, oldest first; nil for one lost
+	back    func([]byte)   // the way back of the last datagram that had one, for what the firmware sends unasked
 	heard   time.Time      // when the firmware last answered, or a datagram came to a flow that waited for none
 	last    time.Time
 }
@@ -44,15 +45,17 @@ const (
 	unanswered = time.Second
 )
 
-// NewFlows is a table of at most max flows to the firmware at to, each ending after idle on clk, carrying datagrams of at
-// most size bytes.
-func NewFlows(clk clock.Clock, to *net.UDPAddr, max int, idle time.Duration, size int) *Flows {
+// NewFlows is a table of at most max flows to the firmware at the address to gives as each opens, each ending after idle on
+// clk, carrying datagrams of at most size bytes.
+func NewFlows(clk clock.Clock, to func() *net.UDPAddr, max int, idle time.Duration, size int) *Flows {
 	return &Flows{clk: clk, to: to, max: max, idle: idle, size: size, flows: map[netip.AddrPort]*flow{}}
 }
 
 // Forward sends b to the firmware on from's flow, which it opens where there is none. Each answer the firmware gives on the
 // flow is given to the reply of the oldest datagram not yet answered, so that it leaves as that datagram says; a nil reply
 // is a datagram whose answer is lost. What has waited with no answer on the flow for a second is taken as never answered.
+// What the firmware sends while none waits, as the console of serial over LAN, is given to the flow's last reply that was
+// not nil.
 // It says whether b was carried; a datagram longer than the table's size, or one that came after Close, is not.
 func (f *Flows) Forward(from netip.AddrPort, b []byte, reply func([]byte)) bool {
 	if len(b) > f.size {
@@ -83,6 +86,9 @@ func (f *Flows) Forward(from netip.AddrPort, b []byte, reply func([]byte)) bool 
 		fl.waiting = fl.waiting[1:]
 	}
 	fl.waiting = append(fl.waiting, reply)
+	if reply != nil {
+		fl.back = reply
+	}
 	conn := fl.conn
 	f.mu.Unlock()
 	_, err := conn.Write(b)
@@ -91,7 +97,7 @@ func (f *Flows) Forward(from netip.AddrPort, b []byte, reply func([]byte)) bool 
 
 // open makes the flow of from. It requires f.mu held.
 func (f *Flows) open(from netip.AddrPort) (*flow, error) {
-	conn, err := net.DialUDP("udp", nil, f.to)
+	conn, err := net.DialUDP("udp", nil, f.to())
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +134,7 @@ func (f *Flows) end(from netip.AddrPort) {
 	}
 }
 
-// read gives the firmware's answers on fl to the client, until the flow ends.
+// read gives what the firmware sends on fl to the client, until the flow ends.
 func (f *Flows) read(from netip.AddrPort, fl *flow) {
 	defer f.wg.Done()
 	buf := make([]byte, f.size+1)
@@ -143,7 +149,7 @@ func (f *Flows) read(from netip.AddrPort, fl *flow) {
 			return
 		}
 		f.mu.Lock()
-		var reply func([]byte)
+		reply := fl.back
 		if len(fl.waiting) > 0 {
 			reply, fl.waiting = fl.waiting[0], fl.waiting[1:]
 		}

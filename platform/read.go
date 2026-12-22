@@ -201,6 +201,7 @@ func decodeNode(name, kind string, doc *yaml.Node, data []byte, v any) error {
 	}
 	if e, ok := v.(*Emulation); ok {
 		e.defaultReady(doc)
+		e.lineOrder(doc)
 	}
 	return nil
 }

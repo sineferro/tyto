@@ -1828,6 +1828,7 @@ is then the file's only recipe.
 | `links` | a device that joins this controller to another controller of the topology, and the network behind it |
 | `lines` | the signal lines the controller drives or reads, by pin |
 | `kcs` | the KCS channel the host interface uses, 1 to 4 |
+| `ssif` | the SMBus interface the host uses in place of a KCS channel, with the keys below. Not with `kcs` |
 | `console` | the controller's serial port that the host's console arrives on, `ttyS0` to `ttyS15`; not the controller's own console, which its boot arguments name |
 | `i2c` | parts that tyto plays on the board's buses: a temperature sensor, an EEPROM or a register file, each at an address of a bus |
 | `ready` | how long a start may take to answer |
@@ -1912,6 +1913,13 @@ is left as it is, and the node's log says so; the start goes on.
 | `port` | the port's name, none twice |
 | `serves` | the port the controller's Redfish service is reached on; exactly one port has it |
 
+<!-- keys platform.RecipeSSIF -->
+
+| Key | Holds |
+|---|---|
+| `bus` | the board's bus that the firmware is a target on |
+| `address` | the address it answers at, 0x08 to 0x77, not one of a device or part of that bus |
+
 <!-- keys platform.RecipeLink -->
 
 | Key | Holds |
@@ -1930,6 +1938,14 @@ is left as it is, and the node's log says so; the start goes on.
 | `pin` | the pin: `gpio`, a bank (`A` to `Z`, `AA` to `AC`) and a digit 0 to 7 |
 | `active` | the level that means asserted, `low` or `high`; required |
 | `name` | a note, up to 64 printable characters |
+| `delay` | how long the line waits to change, by its edge; none for an output or a button |
+
+<!-- keys platform.LineDelay -->
+
+| Key | Holds |
+|---|---|
+| `assert` | the wait before it is asserted, a duration with its unit, `0s` to `1s` (`20ms`), not a bare number; none if left out |
+| `deassert` | the wait before it is released, as `assert` |
 
 The keys of `lines` are `power-out`, `reset-out`, `nmi-out`, `standby-good`, `power-good`, `host-ready`, `post-complete`,
 `power-button`, `reset-button`, `nmi-button`, `id-button`, `sio-power-good`, `sio-s5` and `sio-on-control`. No two lines
@@ -1981,13 +1997,28 @@ register the file does not name reads as 0.
 |---|---|
 | `within` | how long a start may take before it is told as not ready, above 0 and at most 30m; by default `3m` |
 
-`kcs` and `console` are checked against the tree, but a run does not use them yet: they say how the host's channels are wired,
-which the emulated board is not yet joined to.
+`kcs`, `ssif` and `console` say how the host's channels are wired, and a run joins the board to them. The host has one
+interface to the firmware for IPMI, and its kind follows the firmware: a `kcs` channel gives the host's VM an ISA KCS port, an
+`ssif` gives it an SMBus device at that address, and a recipe with neither gives it none. Over it the host's requests reach the
+firmware one at a time, and the firmware's answers go back. The node uses the same interface for the BIOS's ask (see [the
+serve guide](../guides/serve.md#the-host-of-an-emulated-bmc)). The board's UART for `console` is joined to the host's console in
+both directions: what the host writes to its serial console is typed at that port, and what the firmware writes to it is typed
+at the host. A recipe whose `console` is the UART that the firmware's own console is on is refused when the node opens.
 
 The `lines` join the firmware's pins to the node's machine, for the computer the BMC powers. A line the file does not name is
 never touched. Every line named is set before the firmware runs and again at each reset of the board, whoever made it: the
 outputs to their inactive level, the inputs to what the machine holds then, the buttons released. A line is set again only
 where its level changes.
+
+The inputs that change together, as they do when the computer turns on or off, are set one at a time in the order the file
+lists them, each once the emulator has answered the set before it. An input with a `delay` for its edge waits that long on
+the node's clock first, from the input set before it or from the change where it is the first, and the inputs after it wait
+with it; a change that comes meanwhile waits too, but an operator's press of a button is shown at once. Where a line before
+it is set when its wait ends, as one of a change that came meanwhile, it waits its delay again from that line. An input with
+no delay is set right behind the one before it, and an input whose level has gone back by the end of its wait is not set. A
+reset of the firmware ends a wait, as every line is put at rest. A board's lines follow its power good by some milliseconds,
+and a firmware may miss an edge that comes close behind another of its bank: the delays say how far apart they come. The
+bound is a second, past which a firmware's watchdog for its power good would already have given up on the board.
 
 | Line | What it does |
 |---|---|
@@ -2040,6 +2071,7 @@ A file is also refused for:
   that `network` does not list;
 - no serving port, or more than one;
 - a line outside the list above, a pin the board has not, a pin of two lines, or a line with no `active`;
+- a delay outside 0 to 1 second, or a delay on an output or a button;
 - a signal, component, firmware or computer that `hardware.yaml` lacks, or a link to a controller that the topology lacks;
 - a part of no kind or a kind outside the list, a key that the part's kind does not take or lacks, an EEPROM of a size outside
   the list or of a FRU device that the controller's set at a level that the recipe holds for does not list, a register outside 0 to 255 or in use,
@@ -2076,6 +2108,7 @@ recipes:
       power-out: {pin: gpioG0, active: low}
       reset-out: {pin: gpioG1, active: low}
       power-good: {pin: gpioG4, active: high}
+      sio-power-good: {pin: gpioG5, active: high, delay: {assert: 20ms, deassert: 20ms}}   # 20 ms behind the line before it
     kcs: 3
     console: ttyS2
     i2c:

@@ -26,12 +26,14 @@ func (e *emulatedBMC) pushLines(mo *model, view machine.Instant) {
 		return
 	}
 	power, _ := view.Value(machine.Region(mo.computer, machine.PowerRegion))
+	levels := map[string]bool{}
 	for key, states := range lineStates {
-		e.c.Set(key, power.Validity == machine.Valid && slices.Contains(states, power.Text))
+		levels[key] = power.Validity == machine.Valid && slices.Contains(states, power.Text)
 	}
 	boot, hasBoot := view.Value(machine.Region(mo.computer, machine.BootProgress))
-	e.c.Set("post-complete", power.Validity == machine.Valid && power.Text == machine.PowerOn &&
-		(!hasBoot || boot.Text == mo.host.Complete))
+	levels["post-complete"] = power.Validity == machine.Valid && power.Text == machine.PowerOn &&
+		(!hasBoot || boot.Text == mo.host.Complete)
+	e.c.Set(levels)
 }
 
 // pressed shows the operator's act on the firmware's button lines, as a hand on the front panel does, whatever the machine

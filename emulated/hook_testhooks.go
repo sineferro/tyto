@@ -25,6 +25,7 @@ type seams struct {
 	onDraining    func()       // a loss has ended its process and waits for the console's end
 	onAwaitRun    func()       // a start waits for the run before it, and for that run's goroutines, to end
 	onHeld        func()       // the lines' goroutine has taken the power line's hold reaching its limit
+	onTurn        func()       // a request of the host waits for its turn at the interface
 }
 
 func (c *Controller) hookQueued(w Word) {
@@ -77,6 +78,12 @@ func (c *Controller) hookAwaitRun() {
 
 func (c *Controller) hookHeld() {
 	if f := c.cfg.onHeld; f != nil {
+		f()
+	}
+}
+
+func (c *Controller) hookTurn() {
+	if f := c.cfg.onTurn; f != nil {
 		f()
 	}
 }

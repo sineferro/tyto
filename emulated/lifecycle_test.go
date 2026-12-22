@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -91,6 +93,26 @@ func (r *rig) keptConsole(text string) {
 	}
 }
 
+// spinUntil returns once done, which no event of the rig tells of, holds.
+func spinUntil(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(failsafe); !done(); runtime.Gosched() {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s never came", what)
+		}
+	}
+}
+
+// awaitRestarts returns once c has counted n restarts of its run, by when the events before the last have been handled.
+func awaitRestarts(t *testing.T, c *Controller, n int) {
+	t.Helper()
+	spinUntil(t, fmt.Sprintf("restart %d", n), func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.cur.restarts == n
+	})
+}
+
 func TestReadiness(t *testing.T) {
 	const within = 10 * time.Second
 	t.Run("T-EMUC-011", func(t *testing.T) {
@@ -109,7 +131,7 @@ func TestReadiness(t *testing.T) {
 		})
 		t.Run("a firmware that stops at its boot loader, and a service not there, are told as not ready", func(t *testing.T) {
 			r := newRig(t)
-			r.svc.Close()
+			r.mute = true
 			c := r.open(recipe(within))
 			f := r.start(c)
 			f.Write("U-Boot 2019.04\nast# ")
@@ -128,23 +150,28 @@ func TestReadiness(t *testing.T) {
 			for range 3 {
 				f.GuestReset()
 			}
-			f.Sync()
+			awaitRestarts(t, c, 3)
 			r.settle()
 			w := r.atBound(within, true)
 			if w.Kind != NotReady || w.Restarts != 3 {
 				t.Errorf("told %+v", w.Word)
 			}
 		})
-		t.Run("a reset that was asked for is no restart", func(t *testing.T) {
+		t.Run("a reset that was asked for is no restart, and one of the firmware's own after it is", func(t *testing.T) {
 			r := newRig(t)
 			c := r.open(recipe(within))
 			f := r.start(c)
 			c.Reset()
-			f.Await("system_reset")
-			f.Sync()
+			spinUntil(t, "the asked reset's event", func() bool {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				return c.cur.client.Seen(resetName) == 1
+			})
+			f.GuestReset()
+			awaitRestarts(t, c, 1)
 			r.settle()
 			w := r.atBound(within, true)
-			if w.Kind != NotReady || w.Restarts != 0 {
+			if w.Kind != NotReady || w.Restarts != 1 {
 				t.Errorf("told %+v", w.Word)
 			}
 		})
@@ -233,14 +260,13 @@ func TestReadiness(t *testing.T) {
 		})
 		t.Run("a service that never answers a request is given up on at its bound, and asked again", func(t *testing.T) {
 			r := newRig(t)
-			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			r.mute = true
+			c := r.open(recipe(30 * time.Minute))
+			ln, err := net.Listen("unix", c.Addr().String()) // which takes connections and never accepts one
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { ln.Close() })
-			cfg := r.config(recipe(30 * time.Minute))
-			cfg.Addr = ln.Addr().String()
-			c := r.openWith(cfg)
 			r.start(c)
 			r.settle()
 			asked := r.clk.Armed(tryBound)
@@ -768,20 +794,11 @@ func TestTeller(t *testing.T) {
 	})
 }
 
-func TestForwardIsIPv4(t *testing.T) {
-	r := newRig(t)
-	cfg := r.config(recipe(time.Minute))
-	cfg.Addr = "[::1]:8443" // a port of its own, so that no listen is needed to resolve it
-	if _, err := Open(cfg); !errors.Is(err, ErrSettings) {
-		t.Errorf("Open with an IPv6 forward: %v", err)
-	}
-}
-
 func TestPacketForward(t *testing.T) {
 	t.Run("a UDP forward is a loopback port of its own, given to the command line", func(t *testing.T) {
 		r := newRig(t)
 		cfg := r.config(recipe(time.Minute))
-		cfg.Addr, cfg.PacketAddr = "127.0.0.1:0", "127.0.0.1:0"
+		cfg.PacketAddr = "127.0.0.1:0"
 		c := r.openWith(cfg)
 		udp, ok := c.PacketAddr().(*net.UDPAddr)
 		if !ok || udp.Port == 0 {
@@ -803,6 +820,155 @@ func TestPacketForward(t *testing.T) {
 		cfg.PacketAddr = "[::1]:8623"
 		if _, err := Open(cfg); !errors.Is(err, ErrSettings) {
 			t.Errorf("Open with an IPv6 UDP forward: %v", err)
+		}
+	})
+}
+
+// refusedRule is what the emulator writes when it cannot bind a forward's port.
+const refusedRule = "qemu-system-arm: -netdev user,id=n0: Could not set up host forwarding rule 'udp:127.0.0.1:1-:623'\n"
+
+// udpForward is the port of the UDP forward in args, or 0 for none.
+func udpForward(t *testing.T, args []string) int {
+	t.Helper()
+	for _, a := range args {
+		_, rest, ok := strings.Cut(a, "hostfwd=udp:")
+		if !ok {
+			continue
+		}
+		hostPort, _, _ := strings.Cut(rest, "-")
+		_, port, err := net.SplitHostPort(hostPort)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	return 0
+}
+
+// diedPorts are the UDP ports of the starts that died, in order.
+func (r *rig) diedPorts() []int {
+	var ports []int
+	for _, args := range r.prog.Died(r.prog.Path) {
+		ports = append(ports, udpForward(r.t, args))
+	}
+	return ports
+}
+
+func TestTakenPacketPort(t *testing.T) {
+	withPackets := func(r *rig) Config {
+		cfg := r.config(recipe(time.Minute))
+		cfg.PacketAddr = "127.0.0.1:0"
+		return cfg
+	}
+	t.Run("a launch whose UDP port was taken is made again on another, and that one serves", func(t *testing.T) {
+		r := newRig(t)
+		c := r.openWith(withPackets(r))
+		r.prog.Configure(r.prog.Path, vmtest.Conf{Die: refusedRule, Dies: 1})
+		before := c.PacketAddr().(*net.UDPAddr).Port
+		f := r.start(c)
+		after := c.PacketAddr().(*net.UDPAddr).Port
+		if died := r.diedPorts(); !slices.Equal(died, []int{before}) || after == before || udpForward(t, f.Args) != after {
+			t.Fatalf("the starts that died had %v, the one that runs %d, the forward is %d", died, udpForward(t, f.Args), after)
+		}
+		r.svc.status.Store(http.StatusOK)
+		if w := r.tickUntilTold(); w.Kind != Ready {
+			t.Errorf("told %+v", w.Word)
+		}
+		r.quiet(c)
+	})
+	t.Run("a start refused on every port is lost after three launches, each on another port, and the next start serves on "+
+		"a port none of them had", func(t *testing.T) {
+		r := newRig(t)
+		c := r.openWith(withPackets(r))
+		r.prog.Configure(r.prog.Path, vmtest.Conf{Die: refusedRule})
+		c.Start()
+		if w := r.word(); w.Kind != Lost {
+			t.Fatalf("told %+v", w.Word)
+		}
+		died := r.diedPorts()
+		if len(died) != 3 || died[0] == died[1] || died[1] == died[2] || died[0] == died[2] {
+			t.Errorf("the starts that died had %v", died)
+		}
+		if !strings.Contains(r.log.String(), "could not set up the forward of the UDP service") {
+			t.Errorf("the log %q does not say why", r.log.String())
+		}
+		r.prog.Configure(r.prog.Path, vmtest.Conf{})
+		f := r.start(c)
+		if port := udpForward(t, f.Args); slices.Contains(died, port) || c.PacketAddr().(*net.UDPAddr).Port != port {
+			t.Fatalf("the next start has %d, the forward is %v, the starts that died had %v", port, c.PacketAddr(), died)
+		}
+		r.svc.status.Store(http.StatusOK)
+		if w := r.tickUntilTold(); w.Kind != Ready {
+			t.Errorf("told %+v", w.Word)
+		}
+		r.quiet(c)
+	})
+	t.Run("an Open whose proof is refused on every port fails with ErrForward after three", func(t *testing.T) {
+		r := newRig(t)
+		r.prog.Configure(r.prog.Path, vmtest.Conf{Die: refusedRule})
+		if _, err := Open(withPackets(r)); !errors.Is(err, ErrForward) {
+			t.Errorf("Open: %v", err)
+		}
+		if died := r.diedPorts(); len(died) != 3 {
+			t.Errorf("the starts that died had %v", died)
+		}
+	})
+	t.Run("a launch that fails for another reason, or on a port the settings fixed, is not made again", func(t *testing.T) {
+		r := newRig(t)
+		r.prog.Configure(r.prog.Path, vmtest.Conf{Die: "qemu-system-arm: something else\n"})
+		if _, err := Open(withPackets(r)); !errors.Is(err, ErrStart) {
+			t.Errorf("Open on another failure: %v", err)
+		}
+		r.prog.Configure(r.prog.Path, vmtest.Conf{Die: refusedRule})
+		cfg := withPackets(r)
+		cfg.PacketAddr = "127.0.0.1:8623"
+		if _, err := Open(cfg); !errors.Is(err, ErrForward) {
+			t.Errorf("Open on a fixed port: %v", err)
+		}
+		if died := r.diedPorts(); len(died) != 2 || died[1] != 8623 {
+			t.Errorf("the starts that died had %v", died)
+		}
+	})
+	t.Run("the emulator's word is heard whole or split across writes, and no other text is taken for it", func(t *testing.T) {
+		for text, want := range map[string]bool{refusedRule: true, "Could not set up host forwarding rule 'unix:/x-:443'": false,
+			"Invalid host forwarding rule 'udp:127.0.0.1:1-:623' (Bad host port)\n": false} {
+			for at := range len(text) {
+				f := &refusal{}
+				_, _ = f.Write([]byte(text[:at]))
+				_, _ = f.Write([]byte(text[at:]))
+				if f.said() != want {
+					t.Fatalf("%q split at %d: said = %t", text, at, f.said())
+				}
+			}
+		}
+	})
+}
+
+func TestForwardSocket(t *testing.T) {
+	t.Run("the HTTPS forward is a socket in the directory, given to the command line", func(t *testing.T) {
+		r := newRig(t)
+		c := r.open(recipe(time.Minute))
+		want := filepath.Join(r.dir, "https.sock")
+		if a, ok := c.Addr().(*net.UnixAddr); !ok || a.Name != want {
+			t.Fatalf("the forward is %v", c.Addr())
+		}
+		if !slices.Contains(c.args, "user,id=n0,restrict=on,hostfwd=unix:"+want+"-:443") {
+			t.Errorf("no argument forwards from %s: %q", want, c.args)
+		}
+	})
+	t.Run("a directory too long for the socket is refused before anything is made", func(t *testing.T) {
+		r := newRig(t)
+		cfg := r.config(recipe(time.Minute))
+		cfg.Directory = filepath.Join(r.prog.Root, strings.Repeat("d", maxSocket))
+		if _, err := Open(cfg); !errors.Is(err, ErrDirectory) {
+			t.Errorf("Open: %v", err)
+		}
+		if _, err := os.Stat(cfg.Directory); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the directory was made: %v", err)
 		}
 	})
 }

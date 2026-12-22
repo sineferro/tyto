@@ -45,14 +45,16 @@ func macString(m [6]byte) string {
 	return fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5])
 }
 
-// commandLine is the emulator's arguments for r: its storage files in dir, each port's MAC, and the host:port that the
-// serving port's HTTPS service is forwarded from, and its UDP service where packets is not empty. It is a function of its
-// arguments alone. The emulator runs in its seccomp sandbox where sandboxed.
-func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, forward, packets string,
+// commandLine is the emulator's arguments for r: its storage files in dir, each port's MAC, the socket that the serving
+// port's HTTPS service is forwarded from, and the host:port of its UDP service where packets is not empty. It is a function of
+// its arguments alone. The emulator runs in its seccomp sandbox where sandboxed.
+func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, https, packets string,
 	sandboxed bool) ([]string, error) {
-	host, port, err := net.SplitHostPort(forward)
-	if err != nil || r == nil {
+	if r == nil {
 		return nil, ErrSettings
+	}
+	if len(https) > maxSocket {
+		return nil, ErrDirectory
 	}
 	phost, pport, err := net.SplitHostPort(packets)
 	if packets != "" && err != nil {
@@ -95,7 +97,7 @@ func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, forwar
 		id := "n" + strconv.Itoa(k)
 		net := "user,id=" + id + ",restrict=on"
 		if p.Serves {
-			net += ",hostfwd=tcp:" + host + ":" + port + "-:443"
+			net += ",hostfwd=unix:" + qemu.Quote(https) + "-:443"
 			if packets != "" {
 				net += ",hostfwd=udp:" + phost + ":" + pport + "-:623"
 			}
@@ -115,7 +117,8 @@ func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, forwar
 	if err != nil {
 		return nil, err
 	}
-	return append(append(append(args, parts...), usb...),
+	args = append(append(append(args, parts...), usb...),
 		"-chardev", "socket,id=qmp,fd="+strconv.Itoa(monitorFD), "-object", "monitor-qmp,id=mon0,chardev=qmp",
-		"-chardev", "socket,id=con,fd="+strconv.Itoa(consoleFD), "-serial", "chardev:con"), nil
+		"-chardev", "socket,id=con,fd="+strconv.Itoa(consoleFD), "-serial", "chardev:con")
+	return uartArgs(r, dir, args)
 }

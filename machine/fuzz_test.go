@@ -144,6 +144,12 @@ func FuzzRestoreHost(f *testing.F) {
 	blob := saved(f, m)
 	f.Add(blob)
 	f.Add(mutate(f, blob, func(v map[string]any) { entry(v, hostBoot)["text"] = complete }))
+	held := build(f, o)
+	if err := held.AttachBIOS("host", asker{make(chan uint64, 1)}); err != nil {
+		f.Fatal(err)
+	}
+	mustDo(f, held, hostOn, machine.Applied)
+	f.Add(saved(f, held))
 	booted := build(f, rigOpts{hosts: none(machine.OSHonours)})
 	mustDo(f, booted, shutdown, machine.Applied)
 	f.Add(saved(f, booted))

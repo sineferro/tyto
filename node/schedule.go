@@ -254,6 +254,15 @@ func (s *schedule) claim() *entry {
 }
 
 func (s *schedule) finish(e *entry, status int, reason string) {
+	// Logged before the failure is published, so that whoever reads it finds the line; and outside the lock, as the log
+	// may block.
+	if status/100 != 2 {
+		said := reason
+		if said != "" {
+			said = " " + said
+		}
+		s.n.log("schedule entry %d: the act %s answered %d%s", e.ID, e.Act, status, said)
+	}
 	s.mu.Lock()
 	e.running = false
 	at := e.at
@@ -262,16 +271,9 @@ func (s *schedule) finish(e *entry, status int, reason string) {
 		e.State = operator.StateFailed
 		s.failed++
 	}
-	id, act, failed := e.ID, e.Act, e.State == operator.StateFailed
 	s.trim()
 	s.idle.Broadcast()
 	s.mu.Unlock()
-	if failed {
-		if reason != "" {
-			reason = " " + reason
-		}
-		s.n.log("schedule entry %d: the act %s answered %d%s", id, act, status, reason)
-	}
 	crashPoint(s.n.index, "scheduled")
 }
 

@@ -158,6 +158,8 @@ type Config struct {
 	Cards []Card
 	// Network is where the first card leads; nil leaves each card on a network that leads nowhere.
 	Network *Network
+	// IPMI gives the guest an interface to a controller of its own; nil gives it none.
+	IPMI *IPMI
 	// SecondPort puts the console on the second of the guest's two serial ports, the first leading nowhere; without it the
 	// guest has the console's port alone.
 	SecondPort bool
@@ -285,6 +287,9 @@ func open(s Settings, c Config, goos string) (*VM, error) {
 	}
 	if len(c.Disks) > MaxDisks {
 		return nil, ErrDisks
+	}
+	if !c.IPMI.valid(c.Directory) {
+		return nil, ErrSettings
 	}
 	for _, f := range []string{s.Code, s.Vars} {
 		if !opens(f, os.O_RDONLY) {
@@ -662,7 +667,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		// The program numbers the ports in the order they are given.
 		args = append([]string{"-serial", "null"}, args...)
 	}
-	args = append(args, identityArgs(v.cfg.Identity)...)
+	args = append(append(args, identityArgs(v.cfg.Identity)...), ipmiArgs(v.cfg.IPMI, v.cfg.Directory)...)
 	var offset time.Duration
 	if v.cfg.RTC != nil {
 		var at time.Time
@@ -737,6 +742,9 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	}
 	if host {
 		v.goroutine(func() { v.watch(p) })
+		if v.cfg.IPMI != nil {
+			v.bridge(p)
+		}
 	}
 	return p, nil
 }

@@ -390,8 +390,13 @@ type platform.LadderStep
 
 type platform.Line
   active string
+  delay platform.LineDelay omitempty
   name string omitempty
   pin string
+
+type platform.LineDelay
+  assert time.Duration omitempty
+  deassert time.Duration omitempty
 
 type platform.Link
   misseated *int omitempty
@@ -490,6 +495,7 @@ type platform.Recipe
   machine platform.RecipeMachine
   network []platform.RecipePort
   ready platform.RecipeReady omitempty
+  ssif *platform.RecipeSSIF omitempty
   storage []platform.RecipeStorage
   usb *platform.RecipeUSB omitempty
 
@@ -546,6 +552,10 @@ type platform.RecipeRegister
   firmware string omitempty
   of string
   reads string
+
+type platform.RecipeSSIF
+  address int
+  bus string
 
 type platform.RecipeStorage
   as string

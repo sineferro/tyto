@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -32,9 +33,10 @@ const (
 	liveImage    = "TYTO_TEST_BMC_IMAGE"
 	liveCatalina = "TYTO_TEST_CATALINA_IMAGE"
 
-	liveSlack  = 5 * time.Minute // for a boot
-	liveSettle = time.Minute     // for the firmware's state to follow the machine's, whose own delays are a few seconds
-	system     = "/redfish/v1/Systems/system"
+	liveBoot    = 10 * time.Minute // a boot or restart of the SDK's image took one to over six minutes on a quiet host
+	liveSettle  = time.Minute      // for the firmware's state to follow the machine's, whose own delays are a few seconds
+	system      = "/redfish/v1/Systems/system"
+	liveManager = "/redfish/v1/Managers/bmc"
 )
 
 // liveBMC is a node that runs a real image of a BMC in front of the host platform's machine, with the firmware's own Redfish
@@ -45,7 +47,7 @@ type liveBMC struct {
 	base   string
 }
 
-// bootFirmware boots image under the emulation file recipe and returns once the firmware answers. The node is the test
+// bootFirmware boots image under the emulation file recipe and returns once the firmware is ready. The node is the test
 // t's to close, so that the steps of a parent test share it.
 func bootFirmware(t *testing.T, qemu, image, recipe string) *liveBMC {
 	t.Helper()
@@ -60,11 +62,27 @@ func bootFirmware(t *testing.T, qemu, image, recipe string) *liveBMC {
 	done := make(chan error, 1)
 	go func() { done <- n.Serve(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	f := &liveBMC{e: &emuNode{n: n}, base: "https://" + n.bmc.(*emulatedBMC).c.Addr().String(),
+	fw := n.bmc.(*emulatedBMC).c.Addr()
+	f := &liveBMC{e: &emuNode{n: n}, base: "https://127.0.0.1",
 		client: &http.Client{Timeout: time.Minute, Transport: &http.Transport{DisableKeepAlives: true,
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, fw.Network(), fw.String())
+			},
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}} //nolint:gosec // the firmware's own certificate
-	f.await(t, "the firmware's service", liveSlack, func() bool { code, _ := f.redfish("GET", system, ""); return code == 200 })
+	f.ready(t, "the firmware's service")
 	return f
+}
+
+// ready waits until the firmware's manager is enabled, which it is once the firmware's own start has finished: its service
+// answers before then, when its power control may not yet take a power change.
+func (f *liveBMC) ready(t *testing.T, what string) {
+	t.Helper()
+	f.await(t, what, liveBoot, func() bool {
+		_, body := f.redfish("GET", liveManager, "")
+		status, _ := body["Status"].(map[string]any)
+		return status["State"] == "Enabled"
+	})
 }
 
 var forLevels = regexp.MustCompile(`(?m)^  - levels: \[[^\]]*\]\n    images:`)
@@ -149,6 +167,18 @@ func (f *liveBMC) follows(t *testing.T, what, state string) {
 	f.await(t, "the firmware's power state "+state+" after "+what, liveSettle, func() bool { return f.power() == state })
 }
 
+// off returns once the host is off and the firmware has finished taking it off. Its system reads Off from the start of a
+// forced off, and until the host's power good falls it drops a power change; it lets its power line go only then.
+func (f *liveBMC) off(t *testing.T, what string) {
+	t.Helper()
+	f.follows(t, what, "Off")
+	until(t, f.e, "the host off", powerIs(machine.PowerOff))
+	f.await(t, "the firmware's power line released after "+what, liveSettle, func() bool {
+		on, err := f.e.n.bmc.(*emulatedBMC).c.LineLevel("power-out")
+		return err == nil && !on
+	})
+}
+
 // liveSettings is the emulator and the image, or a skip that says which is missing.
 func liveSettings(t *testing.T, image string) (qemu, img string) {
 	t.Helper()
@@ -194,10 +224,23 @@ func (f *liveBMC) wentOff(seq uint64) bool {
 
 func (f *liveBMC) orders(act machine.Act) int { return ordersOf(f.e, act) }
 
+// inband is a request of the firmware over the interface that its recipe gives the host, which must answer with completion code
+// 0 and the data's length at least min.
+func (f *liveBMC) inband(t *testing.T, netFn, cmd uint8, data []byte, min int) []byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	r, err := f.e.n.bmc.(*emulatedBMC).c.Ask(ctx, emulated.Request{NetFn: netFn, Cmd: cmd, Data: data})
+	if err != nil || r.Code != 0 || len(r.Data) < min {
+		t.Fatalf("request %#x of netfn %#x: code %#x, %d bytes, %v", cmd, netFn, r.Code, len(r.Data), err)
+	}
+	return r.Data
+}
+
 func TestEmulatedLive(t *testing.T) {
 	// The steps share the one boot of the first, which is why it is the parent's to close.
 	parent := t
-	var fw *liveBMC
+	var fw, cat *liveBMC
 	boot := func(t *testing.T) *liveBMC {
 		if fw == nil {
 			t.Skip("no firmware was booted for it")
@@ -231,19 +274,17 @@ func TestEmulatedLive(t *testing.T) {
 		f.reset(t, "Nmi")
 		seq := m(f).View().Seq()
 		f.reset(t, "PowerCycle")
-		f.await(t, "the machine off for the power cycle", liveSlack, func() bool { return f.wentOff(seq) })
+		f.await(t, "the machine off for the power cycle", liveSettle, func() bool { return f.wentOff(seq) })
 		f.follows(t, "PowerCycle", "On")
 		until(t, f.e, "the host on", powerIs(machine.PowerOn))
 		f.booted(t)
 		f.reset(t, "GracefulShutdown")
-		f.follows(t, "GracefulShutdown", "Off")
-		until(t, f.e, "the host off", powerIs(machine.PowerOff))
+		f.off(t, "GracefulShutdown")
 		f.reset(t, "On")
 		f.follows(t, "On again", "On")
 		m(f).Do(machine.Command{From: byOperator(), Act: machine.OS{Computer: "host", Response: machine.OSIgnores}})
 		f.reset(t, "ForceOff")
-		f.follows(t, "ForceOff", "Off")
-		until(t, f.e, "the host off", powerIs(machine.PowerOff))
+		f.off(t, "ForceOff")
 	})
 	t.Run("T-EMUC-022", func(t *testing.T) {
 		f := boot(t)
@@ -253,12 +294,12 @@ func TestEmulatedLive(t *testing.T) {
 		f.booted(t)
 		seq, presses := m(f).View().Seq(), f.orders(press)
 		resets := f.orders(machine.Reset{Target: "host", Class: machine.HostReset})
-		code, _ := f.redfish("POST", "/redfish/v1/Managers/bmc/Actions/Manager.Reset", `{"ResetType":"GracefulRestart"}`)
+		code, _ := f.redfish("POST", liveManager+"/Actions/Manager.Reset", `{"ResetType":"GracefulRestart"}`)
 		if code >= 300 {
 			t.Fatalf("the firmware answered %d to the manager's reset", code)
 		}
 		f.await(t, "the firmware gone", liveSettle, func() bool { code, _ := f.redfish("GET", system, ""); return code != 200 })
-		f.await(t, "the firmware back", liveSlack, func() bool { code, _ := f.redfish("GET", system, ""); return code == 200 })
+		f.ready(t, "the firmware back")
 		f.follows(t, "the firmware's restart", "On")
 		if got := m(f).View().Seq(); got != seq || f.orders(press) != presses ||
 			f.orders(machine.Reset{Target: "host", Class: machine.HostReset}) != resets || !m(f).Powered("host") {
@@ -306,11 +347,70 @@ func TestEmulatedLive(t *testing.T) {
 		f.booted(t)
 		once("the reset button")
 		adminWant(t, f.e.n, 204, "POST", "/admin/v1/machine/button", hostBody)
-		until(t, f.e, "the host off", powerIs(machine.PowerOff))
-		f.follows(t, "the button", "Off")
+		f.off(t, "the button")
 		f.await(t, "the firmware's log of the second press", liveSettle,
 			func() bool { return f.logged("Power Button Pressed") > presses })
 		once("the second press")
+	})
+	t.Run("T-EMUC-050", func(t *testing.T) {
+		f := boot(t)
+		for i := range 100 {
+			f.inband(t, 6, 0x01, nil, 11)                                          // Get Device ID
+			f.inband(t, 0, 0x01, nil, 3)                                           // Get Chassis Status
+			if got := f.inband(t, 0, 0x09, []byte{5, 0, 0}, 7); got[1]&0x7f != 5 { // Get System Boot Options
+				t.Fatalf("round %d: the boot options answered parameter %d", i, got[1])
+			}
+		}
+		for _, on := range []bool{false, true} {
+			if on {
+				f.reset(t, "On")
+			}
+			f.await(t, "the chassis status to agree with the machine", liveSettle, func() bool {
+				return f.inband(t, 0, 0x01, nil, 3)[0]&1 == 1 == m(f).Powered("host") && m(f).Powered("host") == on
+			})
+		}
+	})
+	t.Run("T-EMUC-052", func(t *testing.T) {
+		f := boot(t)
+		f.await(t, "the host booted", liveSettle, func() bool { return machine.BootComplete(m(f).View(), "host", "OSRunning") })
+		f.reset(t, "ForceOff")
+		f.off(t, "ForceOff")
+		code, _ := f.redfish("PATCH", system, `{"Boot":{"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"Pxe"}}`)
+		if code >= 300 {
+			t.Fatalf("the firmware answered %d to the override", code)
+		}
+		target := func() string { x, _ := m(f).View().Value(machine.Region("host", machine.BootTarget)); return x.Text }
+		taken := func() int {
+			batches, _, _ := m(f).Events(0)
+			n := 0
+			for _, b := range batches {
+				for _, e := range b.Events {
+					if e.Key == machine.Region("host", machine.BootTarget) && e.Value.Text == "Pxe" {
+						n++
+					}
+				}
+			}
+			return n
+		}
+		overrideNow := func() string {
+			_, body := f.redfish("GET", system, "")
+			boot, _ := body["Boot"].(map[string]any)
+			s, _ := boot["BootSourceOverrideEnabled"].(string)
+			return s
+		}
+		f.reset(t, "On")
+		f.follows(t, "On", "On")
+		f.await(t, "the host to take the request", liveSettle, func() bool { return taken() >= 1 })
+		f.await(t, "the firmware to forget it", liveSettle, func() bool { return overrideNow() == "Disabled" })
+		f.booted(t)
+		f.reset(t, "ForceOff")
+		f.off(t, "ForceOff")
+		f.reset(t, "On")
+		f.follows(t, "On again", "On")
+		f.booted(t)
+		if n, got := taken(), target(); n != 1 || got != "" {
+			t.Errorf("the request was taken %d times, and the host holds %q after the second start", n, got)
+		}
 	})
 	t.Run("T-EMUC-027", func(t *testing.T) {
 		qemu, image := os.Getenv(liveQEMU), os.Getenv(liveCatalina)
@@ -318,7 +418,7 @@ func TestEmulatedLive(t *testing.T) {
 			t.Skipf("PENDING: %s names no image of the second board, which holds the button until its host ready answers",
 				liveCatalina)
 		}
-		cat := bootFirmware(t, qemu, image, filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"))
+		cat = bootFirmware(parent, qemu, image, filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"))
 		cat.follows(t, "the start", "Off")
 		m(cat).Do(machine.Command{From: byOperator(), Act: machine.OS{Computer: "host", Response: machine.OSHonours}})
 		cat.reset(t, "On")
@@ -335,5 +435,50 @@ func TestEmulatedLive(t *testing.T) {
 		if n := cat.orders(machine.Power{Computer: "host", Op: machine.ButtonHold}); n != 0 {
 			t.Errorf("the press the firmware held for the host ready line was taken for a hold %d times", n)
 		}
+	})
+	second := func(t *testing.T) *liveBMC {
+		if cat == nil {
+			t.Skipf("PENDING: %s names no image of the second board, whose host talks to its firmware over SMBus", liveCatalina)
+		}
+		return cat
+	}
+	t.Run("T-EMUC-055", func(t *testing.T) {
+		f := second(t)
+		for range 100 {
+			f.inband(t, 6, 0x01, nil, 11)            // Get Device ID
+			f.inband(t, 6, 0x08, nil, 16)            // Get Device GUID
+			f.inband(t, 0, 0x09, []byte{5, 0, 0}, 7) // Get System Boot Options
+		}
+		m(f).Do(machine.Command{From: byOperator(), Act: machine.OS{Computer: "host", Response: machine.OSHonours}})
+		f.reset(t, "On")
+		f.follows(t, "On", "On")
+		f.booted(t)
+		f.inband(t, 0, 0x02, []byte{5}, 0) // Chassis Control: soft shutdown
+		until(t, f.e, "the host off", powerIs(machine.PowerOff))
+	})
+	t.Run("T-EMUC-058", func(t *testing.T) {
+		f := second(t)
+		c := f.e.n.bmc.(*emulatedBMC).c
+		ask := func() (emulated.Reply, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			return c.Ask(ctx, emulated.Request{NetFn: 6, Cmd: 0x01})
+		}
+		if r, err := ask(); err != nil || r.Code != 0 {
+			t.Fatalf("before the reset: %+v, %v", r, err)
+		}
+		code, _ := f.redfish("POST", liveManager+"/Actions/Manager.Reset", `{"ResetType":"GracefulRestart"}`)
+		if code >= 300 {
+			t.Fatalf("the firmware answered %d to the manager's reset", code)
+		}
+		failed := false
+		f.await(t, "an answer again, with no restart of the node's own", liveBoot, func() bool {
+			r, err := ask()
+			if err != nil || r.Code != 0 {
+				failed = true
+				return false
+			}
+			return failed
+		})
 	})
 }

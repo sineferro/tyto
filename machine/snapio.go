@@ -172,6 +172,7 @@ func (m *Core) install(img *Image, rest bool) {
 		}
 	}
 	m.reschedule(sched)
+	m.reask()
 	m.align()
 }
 
@@ -225,7 +226,9 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 			flashes[d.Target] = true
 		case !computer:
 			return nil, ErrSnapshot
-		case d.Event == evProgress || d.Event == evShutdown || d.Event == evRestart:
+		case d.Event == evAsk && rem > BIOSWait:
+			return nil, ErrSnapshot
+		case d.Event == evProgress || d.Event == evShutdown || d.Event == evRestart || d.Event == evAsk:
 			host = append(host, d)
 		case twice || !slices.Contains(requestWords, d.Event):
 			return nil, ErrSnapshot

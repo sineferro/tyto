@@ -5,8 +5,6 @@ package emulated
 import (
 	"encoding/json"
 	"errors"
-	"maps"
-	"slices"
 	"time"
 
 	"github.com/sineferro/tyto/clock"
@@ -28,16 +26,21 @@ const (
 // outputs are the lines the firmware drives, and the word that tells of each one's assertion.
 var outputs = map[string]Kind{"power-out": PowerOut, "reset-out": ResetOut, "nmi-out": NMIOut}
 
+// buttons are the lines an operator's press is shown on, which no change of the machine holds back.
+var buttons = map[string]bool{"power-button": true, "reset-button": true, "nmi-button": true}
+
 // wire is the lines of one run. Its rest is made before the firmware runs and then by the run's own goroutine, which alone
 // holds a command of the monitor for them.
 type wire struct {
 	c       *Controller
 	r       *run
-	keys    []string        // the lines the recipe names, in order of their names
+	keys    []string        // the lines the recipe names, in the order the file gives them
 	rested  uint64          // the resets read when the last rest began
 	level   map[string]bool // for each input and button, whether it was last set asserted
 	was     map[string]bool // for each output, whether it was last read asserted
 	hold    clock.Timer     // the power line's, while it is held and could yet turn the computer off
+	step    clock.Timer     // the delay of the line next to change, while it runs
+	stepFor string          // that line
 	refused map[string]bool
 }
 
@@ -46,16 +49,20 @@ func (c *Controller) newWire(r *run) *wire {
 	if len(c.cfg.Recipe.Lines) == 0 {
 		return nil
 	}
-	return &wire{c: c, r: r, keys: slices.Sorted(maps.Keys(c.cfg.Recipe.Lines)), level: map[string]bool{},
+	return &wire{c: c, r: r, keys: c.cfg.Recipe.LineKeys(), level: map[string]bool{},
 		was: map[string]bool{}, refused: map[string]bool{}}
 }
 
-// Set says whether the input of the firmware that the line key names is asserted. It never waits for the emulator, and is
-// applied to the line the file gives, where it names one, once the run's goroutine gets to it.
-func (c *Controller) Set(key string, asserted bool) {
+// Set says, for each input of the firmware that levels names by its line's key, whether it is asserted. It never waits for the
+// emulator. The inputs that change are one change: once the run's goroutine gets to it, they are applied to the lines the file
+// gives, one after another in the file's order.
+func (c *Controller) Set(levels map[string]bool) {
 	c.lm.Lock()
-	changed := c.inputs[key] != asserted
-	c.inputs[key] = asserted
+	changed := false
+	for key, asserted := range levels {
+		changed = changed || c.inputs[key] != asserted
+		c.inputs[key] = asserted
+	}
 	c.lm.Unlock()
 	if changed {
 		c.nudgeLines()
@@ -101,14 +108,14 @@ func (c *Controller) nudgeLines() {
 
 // want is whether the line key is asserted as it is to be set: a button while a press is shown, an input as it was last set.
 func (w *wire) want(key string) bool {
-	switch key {
-	case "standby-good":
+	switch {
+	case key == "standby-good":
 		return true
-	case "power-button", "reset-button", "nmi-button":
+	case buttons[key]:
 		w.c.lm.Lock()
 		defer w.c.lm.Unlock()
 		return w.c.shown[key] != nil
-	case "id-button":
+	case key == "id-button":
 		return false
 	}
 	w.c.lm.Lock()
@@ -147,6 +154,7 @@ func (w *wire) rest() error {
 	}
 	clear(w.c.shown)
 	w.c.lm.Unlock()
+	w.stopStep()
 	clear(w.level)
 	clear(w.was)
 	for _, key := range w.keys {
@@ -162,20 +170,45 @@ func (w *wire) rest() error {
 	return nil
 }
 
-// apply sets each input and button whose level is not the one it was last set to.
-func (w *wire) apply() error {
+// apply sets each input and button whose level is not the one it was last set to, one after another in the file's order. An
+// input with a delay for its edge is not set yet, save served, whose delay has run with no line set before it since: its
+// delay starts, and the inputs after it wait with it. No input is set while a delay runs; a button is set at once.
+func (w *wire) apply(served string) error {
+	put := false
 	for _, key := range w.keys {
-		if _, out := outputs[key]; out {
+		if _, out := outputs[key]; out || w.step != nil && !buttons[key] {
 			continue
 		}
-		if asserted := w.want(key); asserted != w.level[key] {
-			w.level[key] = asserted
-			if err := w.put(key, asserted); err != nil {
-				return err
-			}
+		asserted := w.want(key)
+		if asserted == w.level[key] {
+			continue
+		}
+		if d := w.delay(key, asserted); d > 0 && (key != served || put) {
+			w.step, w.stepFor = w.c.cfg.Clock.NewTimer(d), key
+			continue
+		}
+		put = true
+		w.level[key] = asserted
+		if err := w.put(key, asserted); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func (w *wire) delay(key string, asserted bool) time.Duration {
+	d := w.c.cfg.Recipe.Lines[key].Delay
+	if asserted {
+		return d.Assert
+	}
+	return d.Deassert
+}
+
+func (w *wire) stopStep() {
+	if w.step != nil {
+		w.step.Stop()
+		w.step = nil
+	}
 }
 
 // reading is what a read of an output gave: a level to go by, none because the emulator would not say, or a level that a
@@ -270,6 +303,7 @@ func (c *Controller) watch(r *run, w *wire) {
 			tick.Stop()
 		}
 		w.stopHold()
+		w.stopStep()
 	}()
 	for {
 		if r.client.Seen(resetName) > w.rested && w.rest() != nil {
@@ -278,21 +312,27 @@ func (c *Controller) watch(r *run, w *wire) {
 		if tick == nil { // armed once the poll before it is done, so that the clock's next tick is not before it
 			tick = c.cfg.Clock.NewTimer(linesEvery)
 		}
-		var hold <-chan time.Time
+		var hold, step <-chan time.Time
 		if w.hold != nil {
 			hold = w.hold.C()
+		}
+		if w.step != nil {
+			step = w.step.C()
 		}
 		var err error
 		select {
 		case <-r.ctx.Done():
 			return
 		case <-c.nudge:
-			err = w.apply()
+			err = w.apply("")
 		case <-tick.C():
 			tick = nil
-			if err = w.apply(); err == nil {
+			if err = w.apply(""); err == nil {
 				err = w.poll()
 			}
+		case <-step:
+			w.step = nil
+			err = w.apply(w.stepFor)
 		case <-hold:
 			err = w.held()
 			c.hookHeld()

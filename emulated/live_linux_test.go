@@ -37,7 +37,7 @@ func orphanMain() {
 	}
 	wrote := make(chan struct{})
 	cfg := Config{QEMU: conf.QEMU, Directory: conf.Directory, Image: conf.Image, Recipe: rec,
-		MACs: map[string][6]byte{"eth0": macOne}, Addr: "127.0.0.1:0", Clock: clock.Real(), Log: os.Stderr, Tell: func(Word) {}}
+		MACs: map[string][6]byte{"eth0": macOne}, Clock: clock.Real(), Log: os.Stderr, Tell: func(Word) {}}
 	cfg.onConsole = func([]byte) {
 		select {
 		case <-wrote:

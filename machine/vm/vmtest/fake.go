@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -35,6 +36,7 @@ type Conf struct {
 	Run       int    // which process of the recording to play, from 1; 0 for all that it holds as one
 	Hang      string // the command it stops answering at, or "greeting" for no greeting at all
 	Die       string // what it writes to its standard error before it exits at once
+	Dies      int    // how many starts die so, of those that died so before them; 0 for every one
 	Silent    bool   // it tells of no reset that it was asked for, as the test does by Proc.Event if any is to be told
 	Deaf      bool   // it reads nothing of what is typed at its console until Proc.Listen
 	Stray     bool   // it leaves a process in a group of its own, which holds its standard error and outlives it
@@ -46,6 +48,19 @@ type Conf struct {
 // gpioPath is the object whose properties are the pins that the fake keeps levels of, as the emulated SoC's GPIO device has.
 const gpioPath = "/machine/soc/gpio"
 
+// lpcPath is the object whose properties are the KCS registers of the emulated SoC, idrN, odrN and strN of each channel, which
+// the fake keeps as the device does for the host's side: a write of idrN sets the input-full bit of strN, a write of strN
+// changes only its command/data bit, and a read of odrN clears the output-full bit. The firmware's side is the test's, by
+// Proc.LPCReply.
+const lpcPath = "/machine/soc/lpc"
+
+// The bits of a KCS status register that the fake knows.
+const (
+	lpcOBF = 1 << 0
+	lpcIBF = 1 << 1
+	lpcCD  = 1 << 3
+)
+
 // Main plays the fake program if this process is the test binary linked under its name, and never returns then;
 // otherwise it returns. Call it first in a TestMain.
 func Main() {
@@ -53,6 +68,32 @@ func Main() {
 	if filepath.Base(os.Args[0]) == "fake" {
 		fakeMain()
 	}
+}
+
+// dies says whether this start is to die: every one where n is 0, else while fewer than n have. A start that dies notes its
+// arguments in the file beside the program, a line each.
+func dies(n int) bool {
+	path := os.Args[0] + ".died"
+	b, err := os.ReadFile(path) //nolint:gosec // the file beside the program
+	if err != nil && !os.IsNotExist(err) {
+		os.Exit(9)
+	}
+	if n > 0 && bytes.Count(b, []byte("\n")) >= n {
+		return false
+	}
+	line, err := json.Marshal(os.Args[1:])
+	if err != nil {
+		os.Exit(9)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // as above
+	if err == nil {
+		_, err = f.Write(append(line, '\n'))
+		err = errors.Join(err, f.Close())
+	}
+	if err != nil {
+		os.Exit(9)
+	}
+	return true
 }
 
 func writeConf(path string, c Conf) error {
@@ -72,7 +113,7 @@ func fakeMain() {
 	if err != nil {
 		os.Exit(9)
 	}
-	if conf.Die != "" {
+	if conf.Die != "" && dies(conf.Dies) {
 		fmt.Fprint(os.Stderr, conf.Die)
 		os.Exit(1)
 	}
@@ -99,7 +140,8 @@ func fakeMain() {
 		}
 	}
 	f := &fakeProc{ctl: ctl, qmp: os.NewFile(MonitorFD, "qmp"), con: os.NewFile(ConsoleFD, "console"),
-		goOn: make(chan struct{}, 64), pins: map[string]bool{}}
+		goOn: make(chan struct{}, 64), release: make(chan struct{}, 1), pins: map[string]bool{},
+		lpc: map[string]uint32{}}
 	dir, _ := os.Getwd()
 	f.say(map[string]any{"hello": os.Getpid(), "pgid": syscall.Getpgrp(), "args": os.Args[1:], "stray": stray, "dir": dir})
 	cr := bufio.NewReader(ctl)
@@ -126,24 +168,28 @@ type fakeProc struct {
 	goOn chan struct{}
 	mu   sync.Mutex // the writes to the monitor, which the control's events share with the answers
 
-	gm      sync.Mutex      // the pins
-	pins    map[string]bool // the level of each pin, false where none was set
-	glitch  bool            // the next read of a pin is preceded by a reset of the firmware's own
-	resetAt string          // the pin whose next set is followed, before its answer, by a reset of the firmware's own
+	gm      sync.Mutex        // the pins
+	pins    map[string]bool   // the level of each pin, false where none was set
+	lpc     map[string]uint32 // the KCS registers, 0 where none was set
+	glitch  bool              // the next read of a pin is preceded by a reset of the firmware's own
+	resetAt string            // the pin or KCS register whose next set is followed, before its answer, by the firmware's reset
+	holdAt  string            // the pin whose next set is answered only once the test releases it
+	release chan struct{}
 }
 
-// drop is what a reset does to the pins: each reads 0 until it is driven again.
-func (f *fakeProc) drop() {
+// drop is what a reset does to the pins: each reads 0 until it is driven again. The event that tells of the reset, if any,
+// is written under the same lock, as QEMU does both at once: a read between them would answer the reset's level untold.
+func (f *fakeProc) drop(event string) {
 	f.gm.Lock()
 	defer f.gm.Unlock()
 	clear(f.pins)
+	clear(f.lpc)
+	if event != "" {
+		f.write(f.qmp, `{"timestamp": {"seconds": 1, "microseconds": 2}, "event": "RESET", "data": `+event+"}\r\n")
+	}
 }
 
-func (f *fakeProc) guestReset() {
-	f.drop()
-	f.write(f.qmp, `{"timestamp": {"seconds": 1, "microseconds": 2}, "event": "RESET", `+
-		`"data": {"guest": true, "reason": "guest-reset"}}`+"\r\n")
-}
+func (f *fakeProc) guestReset() { f.drop(`{"guest": true, "reason": "guest-reset"}`) }
 
 func (f *fakeProc) say(m map[string]any) {
 	b, _ := json.Marshal(m)
@@ -179,7 +225,14 @@ func (f *fakeProc) control(r *bufio.Reader) {
 			Reset   bool
 			Glitch  bool
 			ResetAt string
+			HoldAt  string
+			Release bool
 			Ask     string
+			LPC     *struct {
+				Channel string
+				Str     *uint32
+				Odr     *uint32
+			}
 		}
 		if json.Unmarshal(line, &m) != nil {
 			os.Exit(9)
@@ -211,11 +264,27 @@ func (f *fakeProc) control(r *bufio.Reader) {
 			f.gm.Lock()
 			f.resetAt = m.ResetAt
 			f.gm.Unlock()
+		case m.HoldAt != "":
+			f.gm.Lock()
+			f.holdAt = m.HoldAt
+			f.gm.Unlock()
+		case m.Release:
+			f.release <- struct{}{}
 		case m.Ask != "":
 			f.gm.Lock()
 			level := f.pins[m.Ask]
 			f.gm.Unlock()
 			f.say(map[string]any{"pin": m.Ask, "level": level})
+		case m.LPC != nil:
+			f.gm.Lock()
+			if m.LPC.Str != nil {
+				f.lpc["str"+m.LPC.Channel] = *m.LPC.Str | f.lpc["str"+m.LPC.Channel]&lpcOBF
+			}
+			if m.LPC.Odr != nil {
+				f.lpc["odr"+m.LPC.Channel] = *m.LPC.Odr
+				f.lpc["str"+m.LPC.Channel] |= lpcOBF
+			}
+			f.gm.Unlock()
 		case m.Ping:
 			f.say(map[string]any{"pong": true})
 		}
@@ -263,19 +332,19 @@ func (f *fakeProc) serve(conf Conf) {
 				os.Exit(9)
 			}
 			onPin := (c.Execute == "qom-get" || c.Execute == "qom-set") && strings.Contains(string(c.Arguments), gpioPath+`"`)
-			if !onPin {
+			onLPC := (c.Execute == "qom-get" || c.Execute == "qom-set") && strings.Contains(string(c.Arguments), lpcPath+`"`)
+			if !onPin && !onLPC {
 				f.say(map[string]any{"saw": c.Execute, "args": c.Arguments})
 			}
 			stuck = stuck || c.Execute == hang
 			if stuck {
 				continue
 			}
-			if c.Execute == "system_reset" {
-				f.drop()
-			}
-			if c.Execute == "system_reset" && !silent {
-				f.write(f.qmp, `{"timestamp": {"seconds": 1, "microseconds": 2}, "event": "RESET", `+
-					`"data": {"guest": false, "reason": "host-qmp-system-reset"}}`+"\r\n")
+			switch {
+			case c.Execute == "system_reset" && silent:
+				f.drop("")
+			case c.Execute == "system_reset":
+				f.drop(`{"guest": false, "reason": "host-qmp-system-reset"}`)
 			}
 			if c.Execute == conf.Refuse {
 				f.write(f.qmp, fmt.Sprintf(`{"error": {"class": "GenericError", "desc": "refused"}, "id": %d}`+"\r\n", c.ID))
@@ -283,6 +352,10 @@ func (f *fakeProc) serve(conf Conf) {
 			}
 			if onPin {
 				f.pin(c.Execute, c.ID, c.Arguments, conf.RefusePin)
+				continue
+			}
+			if onLPC {
+				f.lpcRegister(c.Execute, c.ID, c.Arguments)
 				continue
 			}
 			f.write(f.qmp, fmt.Sprintf(`{"return": {}, "id": %d}`+"\r\n", c.ID))
@@ -312,15 +385,21 @@ func (f *fakeProc) pin(command string, id int, args json.RawMessage, refuse stri
 	if command == "qom-set" {
 		f.gm.Lock()
 		f.pins[a.Property] = a.Value
-		reset := a.Property == f.resetAt
+		reset, hold := a.Property == f.resetAt, a.Property == f.holdAt
 		if reset {
 			f.resetAt = ""
+		}
+		if hold {
+			f.holdAt = ""
 		}
 		f.gm.Unlock()
 		if reset {
 			f.guestReset()
 		}
 		f.say(said) // after the level is held, so that whoever waits on being told of it finds it
+		if hold {
+			<-f.release
+		}
 		f.write(f.qmp, fmt.Sprintf(`{"return": {}, "id": %d}`+"\r\n", id))
 		return
 	}
@@ -336,6 +415,52 @@ func (f *fakeProc) pin(command string, id int, args json.RawMessage, refuse stri
 	level := f.pins[a.Property]
 	f.gm.Unlock()
 	f.write(f.qmp, fmt.Sprintf(`{"return": %t, "id": %d}`+"\r\n", level, id))
+}
+
+// lpcRegister answers a read or a write of a KCS register as the emulated LPC device does for the host's side, and tells the
+// test of each byte the host writes to a data or command register, with the command/data bit it had.
+func (f *fakeProc) lpcRegister(command string, id int, args json.RawMessage) {
+	var a struct {
+		Property string
+		Value    uint32
+	}
+	if json.Unmarshal(args, &a) != nil || len(a.Property) != 4 {
+		f.write(f.qmp, fmt.Sprintf(`{"error": {"class": "GenericError", "desc": "refused"}, "id": %d}`+"\r\n", id))
+		return
+	}
+	name, channel := a.Property[:3], a.Property[3:]
+	f.gm.Lock()
+	if command == "qom-set" && a.Property == f.resetAt {
+		f.resetAt = ""
+		f.gm.Unlock()
+		f.guestReset()
+		f.gm.Lock()
+	}
+	if command == "qom-set" {
+		switch name {
+		case "idr":
+			f.lpc[a.Property] = a.Value
+			f.lpc["str"+channel] |= lpcIBF
+			cd := f.lpc["str"+channel]&lpcCD != 0
+			f.gm.Unlock()
+			f.say(map[string]any{"lpc": channel, "val": a.Value, "cd": cd})
+			f.write(f.qmp, fmt.Sprintf(`{"return": {}, "id": %d}`+"\r\n", id))
+			return
+		case "str":
+			f.lpc[a.Property] = f.lpc[a.Property]&^lpcCD | a.Value&lpcCD
+		default:
+			f.lpc[a.Property] = a.Value
+		}
+		f.gm.Unlock()
+		f.write(f.qmp, fmt.Sprintf(`{"return": {}, "id": %d}`+"\r\n", id))
+		return
+	}
+	if name == "odr" {
+		f.lpc["str"+channel] &^= lpcOBF
+	}
+	v := f.lpc[a.Property]
+	f.gm.Unlock()
+	f.write(f.qmp, fmt.Sprintf(`{"return": %d, "id": %d}`+"\r\n", v, id))
 }
 
 // play plays a recording: on the monitor, what QEMU said up to the next thing tyto sent, then that message, required to be

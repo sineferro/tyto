@@ -8,6 +8,7 @@ import (
 	"net"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/sineferro/tyto/emulated/i2c"
@@ -19,8 +20,8 @@ const (
 	// redialEvery is how long a part waits before it connects again, whatever made it let go: the emulator's socket is not yet
 	// there, or it cut the connection off. It is the bound on how often a part meets an emulator that accepts and closes.
 	redialEvery = 100 * time.Millisecond
-	// maxSocket is the longest path a unix socket has, with its end.
-	maxSocket = 107
+	// maxSocket is the longest path a unix socket has on this system, its end not counted.
+	maxSocket = len(syscall.RawSockaddrUnix{}.Path) - 1
 )
 
 // newParts are the parts of r, each as its kind says, in the order of the recipe.
@@ -60,6 +61,14 @@ func partArgs(r *platform.Recipe, dir string) ([]string, error) {
 		id := "i2c" + strconv.Itoa(i)
 		args = append(args, "-chardev", "socket,id="+id+",path="+qemu.Quote(path)+",server=on,wait=off",
 			"-device", fmt.Sprintf("i2c-extern,chardev=%s,bus=%s,address=0x%02x", id, x.Bus, x.Address))
+	}
+	if r.SSIF != nil {
+		path := filepath.Join(dir, ssifSocket)
+		if len(path) > maxSocket {
+			return nil, ErrDirectory
+		}
+		args = append(args, "-chardev", "socket,id=ssif,path="+qemu.Quote(path)+",server=on,wait=off",
+			"-device", "i2c-extern-controller,chardev=ssif,bus="+r.SSIF.Bus)
 	}
 	return args, nil
 }

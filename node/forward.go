@@ -51,10 +51,7 @@ func (e *emulatedBMC) carry(ctx context.Context, c net.Conn) {
 		forward.Abort(c)
 		return
 	}
-	forward.Splice(ctx, n.clk, c, func(ctx context.Context) (net.Conn, error) {
-		var d net.Dialer
-		return d.DialContext(ctx, "tcp", e.c.Addr().String())
-	}, halfOpen)
+	forward.Splice(ctx, n.clk, c, e.c.Dial, halfOpen)
 }
 
 // hold keeps c open for the fault id, reading what the client sends and dropping it, until the client goes, the firmware's

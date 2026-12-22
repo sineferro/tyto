@@ -5,6 +5,7 @@
 package emulated
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -47,6 +48,31 @@ func allLines() *platform.Recipe {
 	return withLines(keys...)
 }
 
+// inOrder is a recipe that names the lines keys in that order, each with its delay in delays.
+func inOrder(delays map[string]platform.LineDelay, keys ...string) *platform.Recipe {
+	rec := withLines(keys...)
+	rec.LineOrder = keys
+	for k, d := range delays {
+		l := rec.Lines[k]
+		l.Delay = d
+		rec.Lines[k] = l
+	}
+	return rec
+}
+
+// setPins is the pins the fake was set, in order, since the last Sync.
+func setPins(f *vmtest.Proc) []string {
+	var pins []string
+	for _, s := range f.SyncFull() {
+		name, args, _ := strings.Cut(s, " ")
+		var a struct{ Property string }
+		if name == "qom-set" && json.Unmarshal([]byte(args), &a) == nil {
+			pins = append(pins, a.Property)
+		}
+	}
+	return pins
+}
+
 // started starts c and returns its process with the commands it was given up to the one that let it run, which is the last.
 func (r *rig) started(c *Controller) (*vmtest.Proc, []string) {
 	r.t.Helper()
@@ -72,9 +98,7 @@ func TestLinesAtRest(t *testing.T) {
 		t.Run("every line is set before the firmware runs, the outputs inactive", func(t *testing.T) {
 			r := newRig(t)
 			c := r.open(allLines())
-			c.Set("power-good", true)
-			c.Set("sio-s5", true)
-			c.Set("id-button", true) // never shown whatever it is set to
+			c.Set(map[string]bool{"power-good": true, "sio-s5": true, "id-button": true}) // the ID button is never shown
 			f, saw := r.started(c)
 			if want := len(lineFile) + 2; len(saw) != want || saw[0] != "qmp_capabilities" || saw[len(saw)-1] != "cont" ||
 				slices.ContainsFunc(saw[1:len(saw)-1], func(s string) bool { return s != "qom-set" }) {
@@ -91,7 +115,7 @@ func TestLinesAtRest(t *testing.T) {
 		t.Run("each reset puts them at rest again, the firmware's own and tyto's", func(t *testing.T) {
 			r := newRig(t)
 			c := r.open(allLines())
-			c.Set("power-good", true)
+			c.Set(map[string]bool{"power-good": true})
 			f, _ := r.started(c)
 			r.armed()
 			for name, reset := range map[string]func(){"firmware's": f.FirmwareReset, "tyto's": c.Reset} {
@@ -125,11 +149,10 @@ func TestLinesAtRest(t *testing.T) {
 		t.Run("a line the file does not name is never touched", func(t *testing.T) {
 			r := newRig(t)
 			c := r.open(withLines("power-out", "power-good"))
-			c.Set("sio-s5", true)
+			c.Set(map[string]bool{"sio-s5": true})
 			c.Press("reset-button", Tap)
 			f, saw := r.started(c)
-			c.Set("post-complete", true)
-			c.Set("power-good", true)
+			c.Set(map[string]bool{"post-complete": true, "power-good": true})
 			f.AwaitPin(lineFile["power-good"].Pin, true)
 			if len(saw) != 4 || f.Pin("gpioG5") || f.Pin("gpioH0") || f.Pin("gpioH2") {
 				t.Errorf("the firmware was asked %v and its unnamed pins read %t %t %t", saw, f.Pin("gpioG5"), f.Pin("gpioH0"),
@@ -167,8 +190,7 @@ func TestLinesPoll(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				r := newRig(t)
 				c := r.open(allLines())
-				c.Set("power-good", held)
-				c.Set("sio-s5", !held)
+				c.Set(map[string]bool{"power-good": held, "sio-s5": !held})
 				f, _ := r.started(c)
 				r.armed()
 				f.Sync()
@@ -367,7 +389,7 @@ func TestButtons(t *testing.T) {
 				t.Error("a button line is asserted at the start for a press made before it")
 			}
 			r.clk.Advance(Tap)
-			c.Set("power-good", true)
+			c.Set(map[string]bool{"power-good": true})
 			f.AwaitPin("gpioG4", true)
 			shownPress := func(s string) bool { return strings.Contains(s, "gpioH") && strings.Contains(s, "false") }
 			if saw := f.SyncFull(); slices.ContainsFunc(saw, shownPress) {
@@ -399,11 +421,151 @@ func TestButtons(t *testing.T) {
 				t.Error("a press across a reset is still shown")
 			}
 			r.clk.Advance(Held)
-			c.Set("power-good", true)
-			f.AwaitPin("gpioG4", true)
+			c.Set(map[string]bool{"power-good": true})
+			f.Await("qom-set") // the fake holds the level before it records the set
+			if !f.Pin("gpioG4") {
+				t.Error("after the reset the input set was not held")
+			}
 			if saw := f.Sync(); len(slices.DeleteFunc(slices.Clone(saw), func(s string) bool { return s != "qom-set" })) != 1 {
 				t.Errorf("after the reset the firmware was asked %v, want only the input set", saw)
 			}
 		})
+	})
+}
+
+func TestLineChanges(t *testing.T) {
+	const d = 50 * time.Millisecond // apart from the poll's period, whose timers the rig counts
+	all := func(on bool, keys ...string) map[string]bool {
+		m := map[string]bool{}
+		for _, k := range keys {
+			m[k] = on
+		}
+		return m
+	}
+	t.Run("the lines of one change are set one at a time in the file's order, not by their names", func(t *testing.T) {
+		order := []string{"sio-s5", "power-good", "sio-on-control", "post-complete"}
+		r := newRig(t)
+		c := r.open(inOrder(nil, order...))
+		f, _ := r.started(c)
+		r.armed()
+		f.Sync()
+		c.Set(all(true, order...))
+		f.AwaitN("qom-set", len(order))
+		want := []string{"gpioG5", "gpioG4", "gpioH4", "gpioH0"}
+		if got := setPins(f); !slices.Equal(got, want) {
+			t.Errorf("the pins were set in the order %v, want %v", got, want)
+		}
+	})
+	t.Run("a line waits its edge's delay on the clock, the lines after it too, and not the other edge's", func(t *testing.T) {
+		keys := []string{"power-good", "sio-on-control", "post-complete"}
+		r := newRig(t)
+		c := r.open(inOrder(map[string]platform.LineDelay{"sio-on-control": {Assert: d, Deassert: 2 * d}}, keys...))
+		f, _ := r.started(c)
+		r.armed()
+		c.Set(all(true, keys...))
+		f.AwaitPin("gpioG4", true)
+		r.clk.AwaitArms(t, d, 1)
+		r.clk.Advance(d - time.Millisecond)
+		if !f.Pin("gpioH4") || !f.Pin("gpioH0") {
+			t.Fatal("a line was set before the delay of the line it follows had run")
+		}
+		r.clk.Advance(time.Millisecond)
+		f.AwaitPin("gpioH4", false)
+		f.AwaitPin("gpioH0", false)
+		c.Set(all(false, keys...))
+		f.AwaitPin("gpioG4", false)
+		r.clk.AwaitArms(t, 2*d, 1)
+		r.clk.Advance(2*d - time.Millisecond)
+		if f.Pin("gpioH4") || f.Pin("gpioH0") {
+			t.Fatal("a line was released before the release delay of the line it follows had run")
+		}
+		r.clk.Advance(time.Millisecond)
+		f.AwaitPin("gpioH4", true)
+		f.AwaitPin("gpioH0", true)
+		if n := r.clk.Armed(d); n != 1 {
+			t.Errorf("%d delays of the assertion were started, want one", n)
+		}
+	})
+	t.Run("a line changing alone waits its delay, a change waits with it, and a line gone back is not set", func(t *testing.T) {
+		r := newRig(t)
+		c := r.open(inOrder(map[string]platform.LineDelay{"sio-on-control": {Assert: d}}, "power-good", "sio-on-control"))
+		f, _ := r.started(c)
+		r.armed()
+		c.Set(map[string]bool{"sio-on-control": true})
+		r.clk.AwaitArms(t, d, 1)
+		c.Set(map[string]bool{"sio-on-control": false})
+		c.Set(map[string]bool{"power-good": true})
+		f.Sync()
+		r.clk.Advance(d)
+		f.Await("qom-set")
+		r.tick()
+		if got := setPins(f); !slices.Equal(got, []string{"gpioG4"}) {
+			t.Errorf("the pins %v were set, want power good's alone", got)
+		}
+		c.Set(map[string]bool{"sio-on-control": true})
+		r.clk.AwaitArms(t, d, 2)
+		r.clk.Advance(d)
+		f.AwaitPin("gpioH4", false)
+	})
+	t.Run("a line set as a delay ends has the delayed line wait its delay again from it", func(t *testing.T) {
+		r := newRig(t)
+		c := r.open(inOrder(map[string]platform.LineDelay{"sio-on-control": {Assert: d}}, "power-good", "sio-on-control"))
+		f, _ := r.started(c)
+		r.armed()
+		c.Set(map[string]bool{"sio-on-control": true})
+		r.clk.AwaitArms(t, d, 1)
+		c.Set(map[string]bool{"power-good": true})
+		r.clk.Advance(d)
+		f.AwaitPin("gpioG4", true)
+		r.clk.AwaitArms(t, d, 2)
+		r.clk.Advance(d - time.Millisecond)
+		if !f.Pin("gpioH4") {
+			t.Fatal("the delayed line was set before its delay had run from the line set before it")
+		}
+		r.clk.Advance(time.Millisecond)
+		f.AwaitPin("gpioH4", false)
+	})
+	t.Run("a reset of the firmware ends a delay's wait", func(t *testing.T) {
+		keys := []string{"power-good", "sio-on-control"}
+		r := newRig(t)
+		c := r.open(inOrder(map[string]platform.LineDelay{"sio-on-control": {Assert: d}}, keys...))
+		f, _ := r.started(c)
+		r.armed()
+		c.Set(map[string]bool{"sio-on-control": true})
+		r.clk.AwaitArms(t, d, 1)
+		f.Sync()
+		f.FirmwareReset()
+		f.AwaitN("qom-set", len(keys))
+		c.Set(map[string]bool{"power-good": true})
+		f.AwaitPin("gpioG4", true)
+	})
+	t.Run("a press of a button is shown while a delay runs", func(t *testing.T) {
+		r := newRig(t)
+		c := r.open(inOrder(map[string]platform.LineDelay{"sio-on-control": {Assert: d}}, "sio-on-control", "power-button"))
+		f, _ := r.started(c)
+		r.armed()
+		c.Set(map[string]bool{"sio-on-control": true})
+		r.clk.AwaitArms(t, d, 1)
+		c.Press("power-button", Tap)
+		f.AwaitPin("gpioH1", false)
+		if !f.Pin("gpioH4") {
+			t.Error("the delayed line was set with the press")
+		}
+	})
+	t.Run("a line is set only once the set of the line before it is answered", func(t *testing.T) {
+		r := newRig(t)
+		c := r.open(inOrder(map[string]platform.LineDelay{"sio-on-control": {Assert: d}}, "power-good", "sio-on-control"))
+		f, _ := r.started(c)
+		r.armed()
+		f.HoldSet("gpioG4")
+		c.Set(all(true, "power-good", "sio-on-control"))
+		f.Await("qom-set")
+		if n := r.clk.Armed(d); n != 0 {
+			t.Fatal("the next line's delay started before the set before it was answered")
+		}
+		f.Release()
+		r.clk.AwaitArms(t, d, 1)
+		r.clk.Advance(d)
+		f.AwaitPin("gpioH4", false)
 	})
 }

@@ -53,6 +53,7 @@ recipes:
     lines:
       power-out: {pin: gpioG0, active: low, name: SOME_NOTE}
       reset-out: {pin: gpioG1, active: high}
+      power-good: {pin: gpioG4, active: high, delay: {assert: 20ms, deassert: 1s}}
     kcs: 3
     console: ttyS2
     i2c:
@@ -131,6 +132,13 @@ type emuRow struct {
 	leak   string // what of the file must not come back in the error
 }
 
+// delayedButton is the rich file with the button key on a free pin, stating a delay.
+func delayedButton(key string) emuRow {
+	line := "      " + key + ": {pin: gpioH1, active: low, delay: {deassert: 1ms}}\n"
+	return emuRow{"a delay on the " + key, emuSub("    kcs: 3\n", line+"    kcs: 3\n"), platform.ErrMalformed,
+		"/recipes/0/lines/" + key + "/delay", ""}
+}
+
 // emuBroken is the rich file broken in one field each.
 var emuBroken = []emuRow{
 	{"an unknown key", emuSub("    kcs: 3\n", "    kcs: 3\n    colour: red\n"), platform.ErrMalformed, "/recipes/0", "colour"},
@@ -158,6 +166,15 @@ var emuBroken = []emuRow{
 		"/recipes/0/lines/reset-out/active", ""},
 	{"a line that is none of the closed list", emuSub("reset-out:", "reset-oot:"), platform.ErrMalformed,
 		"/recipes/0/lines", "reset-oot"},
+	{"a delay over a second", emuSub("deassert: 1s", "deassert: 1001ms"), platform.ErrMalformed,
+		"/recipes/0/lines/power-good/delay", ""},
+	{"a delay below nothing", emuSub("assert: 20ms", "assert: -1ms"), platform.ErrMalformed,
+		"/recipes/0/lines/power-good/delay", ""},
+	{"a delay on an output", emuSub("{pin: gpioG1, active: high}", "{pin: gpioG1, active: high, delay: {assert: 1ms}}"),
+		platform.ErrMalformed, "/recipes/0/lines/reset-out/delay", ""},
+	delayedButton("power-button"), delayedButton("reset-button"), delayedButton("nmi-button"), delayedButton("id-button"),
+	{"a delay that is a bare number", emuSub("assert: 20ms", "assert: 20"), platform.ErrMalformed,
+		"/recipes/0/lines/delay/assert", ""},
 	{"an address of a port network does not list", emuSub("{mac: eth0}", "{mac: eth9}"), platform.ErrReference,
 		"/recipes/0/environment/set/ethaddr", "eth9"},
 	{"a signal the hardware does not have", emuSub("signal: gpu1.temp", "signal: gpu1.nope"), platform.ErrReference,
@@ -230,6 +247,18 @@ var emuBroken = []emuRow{
 	{"a KCS channel past four", emuSub("kcs: 3", "kcs: 5"), platform.ErrMalformed, "/recipes/0/kcs", ""},
 	{"a console that is no port", emuSub("console: ttyS2", "console: ttyS16"), platform.ErrMalformed,
 		"/recipes/0/console", "ttyS16"},
+	{"an SSIF beside the KCS channel", emuSub("    kcs: 3\n", "    kcs: 3\n    ssif: {bus: aspeed.i2c.bus.11, address: 0x10}\n"),
+		platform.ErrMalformed, "/recipes/0/ssif", ""},
+	{"an SSIF on a bus outside the form", emuSub("    kcs: 3\n", "    ssif: {bus: \"No Bus\", address: 0x10}\n"),
+		platform.ErrMalformed, "/recipes/0/ssif/bus", ""},
+	{"an SSIF below the addresses", emuSub("    kcs: 3\n", "    ssif: {bus: aspeed.i2c.bus.11, address: 0x04}\n"),
+		platform.ErrMalformed, "/recipes/0/ssif/address", ""},
+	{"an SSIF with no address", emuSub("    kcs: 3\n", "    ssif: {bus: aspeed.i2c.bus.11}\n"), platform.ErrMalformed,
+		"/recipes/0/ssif/address", ""},
+	{"an SSIF at the address of a part", emuSub("    kcs: 3\n", "    ssif: {bus: aspeed.i2c.bus.4, address: 0x48}\n"),
+		platform.ErrMalformed, "/recipes/0/ssif/address", ""},
+	{"an SSIF with a key it has not", emuSub("    kcs: 3\n", "    ssif: {bus: aspeed.i2c.bus.11, address: 0x10, pec: true}\n"),
+		platform.ErrMalformed, "/recipes/0/ssif", "pec"},
 }
 
 // emuHostile is what reaches the emulator's own syntax and opens something of the host, one row for each class.
@@ -479,6 +508,8 @@ var emuEdge = []struct {
 	{"a link network of 30 bits", emuSub("net: 172.31.13.0/24, peer: 172.31.13.251", "net: 172.31.13.0/30, peer: 172.31.13.1")},
 	{"a note of 64 bytes", emuSub("name: SOME_NOTE", "name: "+emuRepeat("N", 64))},
 	{"a KCS channel of 4", emuSub("kcs: 3", "kcs: 4")},
+	{"an SSIF in place of the KCS channel", emuSub("    kcs: 3\n", "    ssif: {bus: aspeed.i2c.bus.11, address: 0x10}\n")},
+	{"an SSIF at the top address", emuSub("    kcs: 3\n", "    ssif: {bus: aspeed.i2c.bus.11, address: 0x77}\n")},
 	{"a readiness bound of 30 minutes", emuSub("within: 3m", "within: 30m")},
 }
 
@@ -558,6 +589,12 @@ func TestEmulation(t *testing.T) {
 				*r.I2C[1].FRU != 0 ||
 				r.I2C[2].Registers[2].Firmware != "fw" || r.I2C[2].Registers[2].Field != 1 || r.Ready.Within != 3*time.Minute {
 				t.Errorf("recipe = %+v", r)
+			}
+			if d := r.Lines["power-good"].Delay; d.Assert != 20*time.Millisecond || d.Deassert != time.Second {
+				t.Errorf("the power good delay = %+v", d)
+			}
+			if got, want := r.LineKeys(), []string{"power-out", "reset-out", "power-good"}; !slices.Equal(got, want) {
+				t.Errorf("the lines are in the order %v, want the file's, %v", got, want)
 			}
 		})
 		t.Run("a readiness bound left out is three minutes", func(t *testing.T) {

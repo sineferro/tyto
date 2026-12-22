@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -47,11 +48,17 @@ const (
 // ran, once the lines are at rest.
 func linesRig(t *testing.T, platform, machine string, changes ...machines.Change) (*emuNode, *vmtest.Proc) {
 	t.Helper()
+	return linesRigWith(t, platform, machine, "", changes...)
+}
+
+// linesRigWith is linesRig with more keys at the end of the recipe.
+func linesRigWith(t *testing.T, platform, machine, extra string, changes ...machines.Change) (*emuNode, *vmtest.Proc) {
+	t.Helper()
 	p := vmtest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 	sum := sha256.Sum256(emutest.Image())
-	file := emutest.Recipe(hex.EncodeToString(sum[:])) + linesFile
+	file := emutest.Recipe(hex.EncodeToString(sum[:])) + linesFile + extra
 	cfg := levelRig(t, machine, append(changes, machines.Write("platforms/"+platform+"/emulation/bmc.yaml", file))...)
 	cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
 	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
@@ -128,19 +135,24 @@ func logLines(t *testing.T) *lineLog {
 }
 
 // await is the first word of kind k that the node took, once it has.
-func (l *lineLog) await(t *testing.T, k emulated.Kind) takenLine {
+func (l *lineLog) await(t *testing.T, k emulated.Kind) takenLine { return l.awaitPast(t, k, 0) }
+
+// awaitPast is the first word of kind k that the node took after the first n of them, once it has.
+func (l *lineLog) awaitPast(t *testing.T, k emulated.Kind, n int) takenLine {
 	t.Helper()
 	failed := time.After(failsafe)
 	for {
 		l.mu.Lock()
-		i, more := slices.IndexFunc(l.taken, func(x takenLine) bool { return x.Kind == k }), l.more
-		var x takenLine
-		if i >= 0 {
-			x = l.taken[i]
+		var of []takenLine
+		for _, x := range l.taken {
+			if x.Kind == k {
+				of = append(of, x)
+			}
 		}
+		more := l.more
 		l.mu.Unlock()
-		if i >= 0 {
-			return x
+		if len(of) > n {
+			return of[n]
 		}
 		select {
 		case <-more:
@@ -181,7 +193,7 @@ func (*tookOf) Shown()                                                          
 
 func (h *tookOf) Took(c machine.Command, _ time.Time, _ []machine.Key, _ machine.Instant,
 	_ func(machine.Command) machine.Result) {
-	if c.From.Kind == machine.Controller {
+	if c.From.Kind == machine.Controller && reflect.TypeOf(c.Act).Comparable() { // the BIOS's answer holds a slice
 		h.mu.Lock()
 		h.n[c.Act]++
 		h.mu.Unlock()
@@ -212,13 +224,18 @@ func poll(t *testing.T, e *emuNode) {
 	e.clk.AwaitArms(t, 20*time.Millisecond, n+1)
 }
 
-// pollUntilHeld polls the lines until the controller has armed the timer of a press held to its limit: a poll that began
-// before the pin was set, or one a nudge brought on, may not have seen the press.
-func pollUntilHeld(t *testing.T, e *emuNode) {
+// pressUntilHeld presses the power button and polls the lines until the controller has armed the timer of a press held to
+// its limit: a poll that began before the pin was set, or one a nudge brought on, may not have seen the press. It returns once
+// the node has taken this press, which words logs: a clock moved on before then would time the hold from a press the machine
+// has not had.
+func pressUntilHeld(t *testing.T, e *emuNode, f *vmtest.Proc, words *lineLog) {
 	t.Helper()
+	before := words.count(emulated.PowerOut)
+	f.SetPin(pinPowerOut, false)
 	for range 50 {
 		poll(t, e)
 		if e.clk.Armed(4*time.Second) > 0 {
+			words.awaitPast(t, emulated.PowerOut, before)
 			return
 		}
 	}
@@ -325,8 +342,7 @@ func TestEmulatedLines(t *testing.T) {
 			t.Run("a press that starts the computer is never a forced off, however long it is held", func(t *testing.T) {
 				e, f := linesRig(t, "host", "host")
 				words := logLines(t)
-				f.SetPin(pinPowerOut, false)
-				pollUntilHeld(t, e)
+				pressUntilHeld(t, e, f, words)
 				until(t, e, "the host powering on", powerIs(machine.PoweringOn))
 				for range 5 {
 					e.clk.Advance(step)
@@ -344,14 +360,14 @@ func TestEmulatedLines(t *testing.T) {
 			})
 			t.Run("a press of a computer that runs is a hold past the limit, which turns it off at once", func(t *testing.T) {
 				e, f := linesRig(t, "host", "host")
+				words := logLines(t)
 				adminWant(t, e.n, 204, "POST", "/admin/v1/machine/button", hostBody)
 				e.clk.Advance(step)
 				until(t, e, "the host on", powerIs(machine.PowerOn))
 				e.n.Machine().Do(machine.Command{From: byOperator(),
 					Act: machine.OS{Computer: "host", Response: machine.OSIgnores}})
 				f.AwaitPin(pinPowerGood, true)
-				f.SetPin(pinPowerOut, false)
-				pollUntilHeld(t, e)
+				pressUntilHeld(t, e, f, words)
 				if powerIs(machine.PowerOn)(e.n.Machine().View()) != true {
 					t.Fatal("the press at its start turned the computer off")
 				}
@@ -367,12 +383,12 @@ func TestEmulatedLines(t *testing.T) {
 			})
 			t.Run("a press released before the limit is no forced off", func(t *testing.T) {
 				e, f := linesRig(t, "host", "host")
+				words := logLines(t)
 				adminWant(t, e.n, 204, "POST", "/admin/v1/machine/button", hostBody)
 				e.clk.Advance(step)
 				until(t, e, "the host on", powerIs(machine.PowerOn))
 				f.AwaitPin(pinPowerGood, true)
-				f.SetPin(pinPowerOut, false)
-				pollUntilHeld(t, e)
+				pressUntilHeld(t, e, f, words)
 				e.clk.Advance(3 * step)
 				f.SetPin(pinPowerOut, true)
 				poll(t, e)
@@ -462,6 +478,7 @@ func TestEmulatedLines(t *testing.T) {
 		t.Run("T-EMUC-028", func(t *testing.T) {
 			t.Run("rails that never come are served as the machine has them, and no order is repeated", func(t *testing.T) {
 				e, f := linesRig(t, "counted", "counted", railsGone...)
+				words := logLines(t)
 				e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.Off}})
 				for range 5 {
 					e.clk.Advance(step)
@@ -469,8 +486,7 @@ func TestEmulatedLines(t *testing.T) {
 				f.AwaitPin(pinS5, false)
 				e.n.Machine().Do(machine.Command{From: byOperator(),
 					Act: machine.Condition{Component: "psu1", Health: machine.HealthCritical}})
-				f.SetPin(pinPowerOut, false)
-				pollUntilHeld(t, e)
+				pressUntilHeld(t, e, f, words)
 				for range 6 {
 					e.clk.Advance(step)
 				}

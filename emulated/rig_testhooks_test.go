@@ -10,6 +10,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"hash/crc32"
+	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -45,9 +48,12 @@ type service struct {
 func newService(t *testing.T) *service {
 	s := &service{hits: make(chan struct{}, 1<<16)}
 	s.status.Store(http.StatusServiceUnavailable)
-	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/redfish/v1/" || r.Method != http.MethodGet {
 			t.Errorf("the service was asked %s %s", r.Method, r.URL.Path)
+		}
+		if r.TLS.ServerName != "" {
+			t.Errorf("the service was asked as %q", r.TLS.ServerName)
 		}
 		select {
 		case s.hits <- struct{}{}:
@@ -58,8 +64,24 @@ func newService(t *testing.T) *service {
 		}
 		w.WriteHeader(int(s.status.Load()))
 	}))
+	s.Config.ErrorLog = log.New(io.Discard, "", 0) // a poll the controller gives up on is no fault of the service
 	t.Cleanup(s.Close)
 	return s
+}
+
+// at starts the service on the controller's forward, once.
+func (s *service) at(t *testing.T, c *Controller) {
+	t.Helper()
+	if s.URL != "" {
+		return
+	}
+	ln, err := net.Listen("unix", c.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Listener.Close()
+	s.Listener = ln
+	s.StartTLS()
 }
 
 // hit waits until the service has been asked once more than it was.
@@ -88,6 +110,8 @@ type rig struct {
 	image string
 	log   lockedBuffer
 	words chan told
+	kcs   *kcsBMC // the firmware's side of the KCS channel, where a test plays it
+	mute  bool    // no service is played at the forward, where the test plays its own
 
 	mu      sync.Mutex
 	queued  []Word        // every word the controller queued, in order
@@ -129,7 +153,7 @@ func recipe(within time.Duration) *platform.Recipe {
 
 func (r *rig) config(rec *platform.Recipe) Config {
 	cfg := Config{QEMU: r.prog.Path, Directory: r.dir, Image: r.image, Recipe: rec, MACs: map[string][6]byte{"eth0": macOne},
-		Addr: r.svc.Listener.Addr().String(), Clock: r.clk, Log: &r.log, Tell: func(w Word) {
+		Clock: r.clk, Log: &r.log, Tell: func(w Word) {
 			r.words <- told{w, r.clk.Now()}
 		}}
 	cfg.onQueued = func(w Word) { r.note(func() { r.queued = append(r.queued, w) }) }
@@ -189,6 +213,9 @@ func (r *rig) openWith(cfg Config) *Controller {
 		r.t.Fatalf("Open: %v", err)
 	}
 	r.t.Cleanup(c.Close)
+	if !r.mute {
+		r.svc.at(r.t, c)
+	}
 	if proof := r.prog.Next(); proof.Alive() {
 		r.t.Fatal("the proof of the command line left its process")
 	}
@@ -202,6 +229,15 @@ func (r *rig) start(c *Controller) *vmtest.Proc {
 	f := r.prog.Next()
 	f.Await("cont")
 	f.Sync()
+	return f
+}
+
+// running is start, returned once the run has armed its poll, which it does once the monitor has answered its order to run:
+// an advance of the clock before then could time the answer out and end the run.
+func (r *rig) running(c *Controller) *vmtest.Proc {
+	r.t.Helper()
+	f := r.start(c)
+	r.clk.AwaitArms(r.t, pollEvery, 1)
 	return f
 }
 

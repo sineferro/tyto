@@ -60,14 +60,26 @@ type emulatedBMC struct {
 	// stopFeed ends the goroutine that keeps the controller's parts at what the machine holds, and fed waits for it.
 	stopFeed context.CancelFunc
 	fed      sync.WaitGroup
+	console  bool          // the recipe joins a port of the firmware to the host's console
+	moved    chan struct{} // gets a value as the machine is replaced, for the console that follows it
+	// ask is the in-band request of the controller, which a test replaces.
+	ask func(context.Context, emulated.Request) (emulated.Reply, error)
 }
 
 // begin starts the controller where the machine has AC, and the parts that it finds on its buses.
 func (e *emulatedBMC) begin() {
-	if (len(e.i2c) > 0 || len(e.lines) > 0) && e.stopFeed == nil {
+	if e.stopFeed == nil {
 		var ctx context.Context
 		ctx, e.stopFeed = context.WithCancel(context.Background())
-		e.fed.Go(func() { e.feed(ctx) })
+		if len(e.i2c) > 0 || len(e.lines) > 0 {
+			e.fed.Go(func() { e.feed(ctx) })
+		}
+		if e.console {
+			e.fed.Go(func() { e.followConsole(ctx) })
+		}
+		if mo := e.n.modelNow(); mo != nil && mo.hosted && e.n.hostIPMI() != nil { // else the host has no one to wait for
+			_ = mo.m.AttachBIOS(mo.computer, e)
+		}
 	}
 	if !e.n.acOff() {
 		e.run = e.c.Start()
@@ -153,23 +165,20 @@ func (n *Node) openEmulated(clk clock.Clock) error {
 	if e == nil {
 		return nil
 	}
-	if n.model == nil {
+	if n.model == nil || n.model.pl.Emulation[string(answerer.BMC)] == nil {
 		return ErrNoEmulation
 	}
-	file := n.model.pl.Emulation[string(answerer.BMC)]
-	if file == nil {
-		return ErrNoEmulation
-	}
-	recipe, ok := file.For(n.model.pl.Bundle.Controllers[string(answerer.BMC)])
+	recipe, ok := n.recipeOf()
 	if !ok {
 		return ErrNoRecipe
 	}
 	dir := filepath.Join(e.Directory, "node-"+strconv.Itoa(n.index), "bmc")
 	b := &emulatedBMC{n: n, sf: surf.New(n.clk, platform.Surface{}, nil, nil), fw: forwards{conns: forward.NewTable(maxRelayed)},
-		i2c: recipe.I2C, lines: recipe.Lines}
+		i2c: recipe.I2C, lines: recipe.Lines, console: recipe.Console != "", moved: make(chan struct{}, 1)}
 	_ = b.sf.Set(surf.Crashed, 0) // until the firmware answers
 	cfg := emulated.Config{QEMU: e.QEMU, NoSandbox: e.NoSandbox, Directory: dir, Image: e.Image, Recipe: recipe,
-		MACs: bmcMACs(n.tree, n.index, recipe.Network), Addr: "127.0.0.1:0", Clock: clk, Log: n.cfg.Log, Tell: b.word}
+		MACs: bmcMACs(n.tree, n.index, recipe.Network), Clock: clk, Log: n.cfg.Log,
+		Tell: b.word, Typed: b.typed}
 	if n.cfg.IPMIAddr != "" {
 		cfg.PacketAddr = "127.0.0.1:0"
 	}
@@ -177,13 +186,14 @@ func (n *Node) openEmulated(clk clock.Clock) error {
 	if err != nil {
 		return errors.Join(ErrEmulated, err)
 	}
-	if pa, ok := c.PacketAddr().(*net.UDPAddr); ok {
-		b.fw.flows = forward.NewFlows(n.clk, pa, maxFlows, flowIdle, ipmi.MaxDatagram)
+	if c.PacketAddr() != nil {
+		to := func() *net.UDPAddr { a, _ := c.PacketAddr().(*net.UDPAddr); return a }
+		b.fw.flows = forward.NewFlows(n.clk, to, maxFlows, flowIdle, ipmi.MaxDatagram)
 	}
 	if c.Unlisted() {
 		n.log("the image of the BMC is not listed in its emulation file: it runs as the recipe says, untried with it")
 	}
-	b.c, n.bmc = c, b
+	b.c, n.bmc, b.ask = c, b, c.Ask
 	return nil
 }
 

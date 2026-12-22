@@ -197,6 +197,7 @@ func emulatedRefused(err error, sandboxed bool) error {
 		{emulated.ErrStart, "the program did not start as the recipe in the emulation file gives it" +
 			unsandboxedHint(sandboxed)},
 		{emulated.ErrSettings, "the recipe in the emulation file cannot be used"},
+		{emulated.ErrForward, "the program could not forward the IPMI service from a loopback port, on any port it was given"},
 	} {
 		if errors.Is(err, s.err) {
 			why = s.why
