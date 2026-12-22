@@ -4,15 +4,6 @@
 
 package emulated
 
-import (
-	"encoding/json"
-	"errors"
-
-	"github.com/sineferro/tyto/machine/vm/qmp"
-)
-
-var errNoRun = errors.New("emulated: no emulator runs")
-
 // seams are what a test of the package may set in a Config: each is called, where set, at the step its name gives, so that
 // a test waits on that step and not on time.
 type seams struct {
@@ -90,26 +81,6 @@ func (c *Controller) hookTurn() {
 	if f := c.cfg.onTurn; f != nil {
 		f()
 	}
-}
-
-// LineLevel is whether the line key reads asserted on the emulator that runs now, so that a test can wait on a line.
-func (c *Controller) LineLevel(key string) (bool, error) {
-	c.mu.Lock()
-	var client *qmp.Client
-	if c.cur != nil {
-		client = c.cur.client
-	}
-	c.mu.Unlock()
-	if client == nil {
-		return false, errNoRun
-	}
-	l := c.cfg.Recipe.Lines[key]
-	v, _, err := client.Query("qom-get", map[string]any{"path": gpioPath, "property": l.Pin}, "")
-	var level bool
-	if err == nil {
-		err = json.Unmarshal(v, &level)
-	}
-	return level == (l.Active == "high"), err
 }
 
 func (c *Controller) hookReset() {

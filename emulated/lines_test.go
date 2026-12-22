@@ -378,7 +378,7 @@ func TestPulses(t *testing.T) {
 }
 
 func TestButtons(t *testing.T) {
-	t.Run("T-EMUC-025", func(t *testing.T) {
+	t.Run("a press while the controller is down", func(t *testing.T) {
 		t.Run("a press while the firmware does not run is never shown, and the line is at rest when it runs", func(t *testing.T) {
 			r := newRig(t)
 			c := r.open(allLines())

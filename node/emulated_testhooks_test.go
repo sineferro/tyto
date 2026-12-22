@@ -28,6 +28,7 @@ import (
 	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/testing/fixtures"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -621,4 +622,43 @@ func TestEmulatedReplicas(t *testing.T) {
 			}
 		})
 	})
+}
+
+// A runner that brings the computer to a state is told where the machine would not take it.
+func TestPowerRefused(t *testing.T) {
+	refused := func(t *testing.T, n *Node) {
+		t.Helper()
+		if err := n.Power(true); !errors.Is(err, ErrPower) {
+			t.Errorf("Power = %v, want %v", err, ErrPower)
+		}
+	}
+	t.Run("a machine with no AC", func(t *testing.T) {
+		cfg, p := emuRig(t, true)
+		e, f := emuUp(t, cfg, p)
+		operated(t, e.n, "ac-loss", feedA)
+		gone(t, f)
+		refused(t, e.n)
+	})
+	t.Run("a node whose BMC powers no computer", func(t *testing.T) {
+		n := replayMachine(t, pairOf(t), fixtures.CrawlDir).n
+		refused(t, n)
+		if n.Powered() {
+			t.Error("a computer that is not there is powered")
+		}
+	})
+}
+
+// A runner that shares one emulated node between scenarios clears what each left with these two acts.
+func TestEmulatedClears(t *testing.T) {
+	cfg, p := emuRig(t, true)
+	e, _ := emuUp(t, cfg, p)
+	adminWant(t, e.n, 200, "POST", "/admin/v1/schedule/add", `{"after":"1h","act":"machine-button","body":{"computer":"host"}}`)
+	adminWant(t, e.n, 200, "POST", "/admin/v1/protocol/faults/add", `{"kind":"reset"}`)
+	adminWant(t, e.n, 204, "POST", "/admin/v1/protocol/faults/clear", `{"all":true}`)
+	adminWant(t, e.n, 204, "POST", "/admin/v1/schedule/clear", `{"all":true}`)
+	adminWant(t, e.n, 409, "POST", "/admin/v1/schedule/clear", `{"id":1}`)
+	if code, body := nodetest.AdminSend(t, e.n, "GET", "/admin/v1/protocol/faults", ""); code != 200 ||
+		strings.TrimSpace(string(body)) != "[]" {
+		t.Errorf("the faults after the clear = %d %s, want none", code, body)
+	}
 }

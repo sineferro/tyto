@@ -321,7 +321,7 @@ func TestEnvironmentAtStart(t *testing.T) {
 }
 
 func TestDirectory(t *testing.T) {
-	t.Run("T-EMUC-006", func(t *testing.T) {
+	t.Run("a directory keeps its flash for the next start", func(t *testing.T) {
 		t.Run("two controllers on two directories have each their own storage", func(t *testing.T) {
 			a, b := newRig(t), newRig(t)
 			ca, cb := a.open(recipe(time.Minute)), b.open(recipe(time.Minute))

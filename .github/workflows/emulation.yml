@@ -1,6 +1,9 @@
 name: emulation
 # The host journeys: a guest of tyto's own booted in a virtual machine of the project's QEMU, judged against the cases of
 # testing/gates/host-vm.txt, and the journey scenarios on it.
+# The emulated controller: a job for each journey that has cases, each booting its own public firmware image, judged against
+# its suite of testing/gates/emulated-live.txt, and in the SDK image's the scenarios on an emulated BMC. An image is fetched by
+# the URL pinned below, checked by its sha256 and cached by it.
 # Nothing else waits on this run. A run that fails keeps what the journeys recorded, which a developer copies over the
 # committed recordings when the change is meant. The QEMU is a release of the project's QEMU build, pinned below by its
 # archive and the archive's sha256; the archive holds one directory, with bin/ and share/ in it.
@@ -56,3 +59,84 @@ jobs:
           name: recordings
           path: ${{ runner.temp }}/recordings/
           retention-days: 14
+  controller:
+    name: ${{ matrix.journey }}
+    runs-on: ubuntu-26.04
+    # A journey's legs, each bounded in the Makefile: two live test packages of LIVETIMEOUT (90m) each, and for sdk the
+    # scenarios' EMUTIMEOUT (30m) besides; then 15m for QEMU, the image and the guest's kernel.
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - journey: sdk
+            timeout: 225
+            url: https://github.com/AspeedTech-BMC/openbmc/releases/download/v11.01/ast2600-default-image.tar.gz
+            packing: tar
+            download_sha256: 3c5b4d4ccf27b0d208a073f98426db54cd751b96143180cd15df1a83978f832c
+            image_sha256: 78edb5c2b18c3fc253a035d324594f0b4df13c9f292867e8f7bbdde9ad3fc72f
+            variable: TYTO_TEST_BMC_IMAGE
+          - journey: catalina
+            timeout: 195
+            url: >-
+              https://github.com/legoater/qemu-aspeed-boot/raw/a866feb5ef81245b4827a214584bf6bcc72939f6/images/catalina-bmc/obmc-phosphor-image-catalina-20250619123021.static.mtd.xz
+            packing: xz
+            download_sha256: ""
+            image_sha256: 98d298c42b9141154b8891822f26d69a46ab94b270becda4a786acec6e0d87b9
+            variable: TYTO_TEST_CATALINA_IMAGE
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: QEMU
+        env:
+          QEMU_RELEASE: https://github.com/sineferro/qemu-build/releases/download/11.1.3-sineferro-2
+          QEMU_ARCHIVE: qemu-build-11.1.3-63907bbf7b93-linux-x86_64.tar.xz
+          QEMU_SHA256: 8ab1f2861d56c73acc7b53f4e2508d574e4f44bb29b6b3cf99ace54d98d0d46d
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/qemu.tar.xz" "$QEMU_RELEASE/$QEMU_ARCHIVE"
+          echo "$QEMU_SHA256  $RUNNER_TEMP/qemu.tar.xz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/qemu"
+          tar -xJf "$RUNNER_TEMP/qemu.tar.xz" -C "$RUNNER_TEMP/qemu" --strip-components=1
+          # The release links to the libraries of the system that built it, which the runner does not all have.
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends libglib2.0-0t64 libpixman-1-0 libslirp0 libseccomp2 \
+            libusbredirparser1t64
+          # A library still missing fails here, with the loader's own words, not as a guest that never started.
+          "$RUNNER_TEMP/qemu/bin/qemu-system-arm" -version
+          echo "TYTO_TEST_QEMU_ARM=$RUNNER_TEMP/qemu/bin/qemu-system-arm" >> "$GITHUB_ENV"
+          echo "TYTO_TEST_QEMU=$RUNNER_TEMP/qemu/bin/qemu-system-x86_64" >> "$GITHUB_ENV"
+      # The host VM beside the SDK image runs on the host's virtualisation where the runner offers it.
+      - name: allow KVM
+        if: matrix.journey == 'sdk'
+        run: |
+          if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/download
+          key: emulation-image-${{ matrix.download_sha256 || matrix.image_sha256 }}
+      - name: image
+        env:
+          IMAGE_URL: ${{ matrix.url }}
+          PACKING: ${{ matrix.packing }}
+          DOWNLOAD_SHA256: ${{ matrix.download_sha256 }}
+          IMAGE_SHA256: ${{ matrix.image_sha256 }}
+          VARIABLE: ${{ matrix.variable }}
+        run: |
+          set -euo pipefail
+          got="$RUNNER_TEMP/download/image"
+          image="$RUNNER_TEMP/image"
+          mkdir -p "$RUNNER_TEMP/download"
+          [ -f "$got" ] || curl -fsSL --retry 3 -o "$got" "$IMAGE_URL"
+          if [ -n "$DOWNLOAD_SHA256" ]; then echo "$DOWNLOAD_SHA256  $got" | sha256sum -c -; fi
+          case "$PACKING" in
+            tar) tar -xzOf "$got" ast2600-default-image/image-bmc > "$image" ;;
+            xz) xz -dc "$got" > "$image" ;;
+          esac
+          if [ -n "$IMAGE_SHA256" ]; then echo "$IMAGE_SHA256  $image" | sha256sum -c -; fi
+          echo "$VARIABLE=$image" >> "$GITHUB_ENV"
+      - name: journey
+        env:
+          JOURNEY: ${{ matrix.journey }}
+        run: make emulation

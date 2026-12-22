@@ -15,7 +15,7 @@ func TestEmulateSandbox(t *testing.T) {
 	file := vmFile(t, "emulator: qemu-system-arm\ndirectory: emu\n")
 	eff := config.Effective{"emulate": {Val: "bmc", From: "flag"}, "image": {Val: "bmc=image", From: "flag"},
 		"vm": {Val: file, From: "flag"}}
-	t.Run("T-EMUC-003", func(t *testing.T) {
+	t.Run("a system with no sandbox needs --no-sandbox", func(t *testing.T) {
 		for _, goos := range []string{"darwin", "freebsd"} {
 			_, _, err := emulation(eff, false, goos, false)
 			if exit.Code(err) != 2 || !strings.Contains(err.Error(), "--no-sandbox") {

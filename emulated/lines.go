@@ -69,6 +69,29 @@ func (c *Controller) Set(levels map[string]bool) {
 	}
 }
 
+var errNoRun = errors.New("emulated: no emulator runs")
+
+// LineLevel is whether the line key reads asserted on the emulator that runs now, by a query of its own, not the last
+// poll's reading.
+func (c *Controller) LineLevel(key string) (bool, error) {
+	c.mu.Lock()
+	var client *qmp.Client
+	if c.cur != nil {
+		client = c.cur.client
+	}
+	c.mu.Unlock()
+	if client == nil {
+		return false, errNoRun
+	}
+	l := c.cfg.Recipe.Lines[key]
+	v, _, err := client.Query("qom-get", map[string]any{"path": gpioPath, "property": l.Pin}, "")
+	var level bool
+	if err == nil {
+		err = json.Unmarshal(v, &level)
+	}
+	return level == (l.Active == "high"), err
+}
+
 // press is a press that is shown on a line.
 type press struct{ timer clock.Timer }
 

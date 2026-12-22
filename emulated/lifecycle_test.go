@@ -422,7 +422,7 @@ func TestConsoleFile(t *testing.T) {
 }
 
 func TestLoss(t *testing.T) {
-	t.Run("T-EMUC-017", func(t *testing.T) {
+	t.Run("an emulator whose monitor goes silent is lost", func(t *testing.T) {
 		t.Run("a monitor that hangs during a reset holds no caller, and is lost after its bound", func(t *testing.T) {
 			r := newRig(t)
 			c := r.open(recipe(30 * time.Minute))

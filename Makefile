@@ -82,6 +82,119 @@ GUESTKERNEL  = kernel=$$(scripts/guest-kernel.sh '$(KERNELDIR)') && \
 	while IFS= read -r line; do export "$$line"; done <<< "$$kernel" &&
 # How long the journey scenarios may take on a host's virtual machine, the guest's build with them.
 VMTIMEOUT   ?= 20m
+# The scenarios that run on a node whose BMC is the SDK image in an emulator, as well as on the simulated controller: those
+# whose text states nothing that only the simulation does, which are power and resets through the service's own Redfish, and
+# connection faults. They share one boot, so each starts with the host brought to its captured power state, and the order
+# they run in still matters for what the firmware holds besides. Left off, each for its reason:
+#   bios-enumerations: judges staged settings against the enumeration the capture holds
+#   bios-settings: judges staged settings and post codes the simulated controller keeps
+#   bios-unenumerated: judges the gap list the simulated controller keeps
+#   bmclib-boot: starts with the host on, and the test roost's host starts off
+#   bmclib-media-protocol: needs virtual media, which the host platform does not offer
+#   bmclib-media: needs virtual media, which the host platform does not offer
+#   bmclib-power: starts with the host on
+#   bmclib-relay: needs a relay
+#   boot-override: compares the override with the capture's boot targets
+#   boot-target-kept: judges where the simulated machine keeps a boot's target
+#   checks-long: tries the runner's own checks, not the controller
+#   checks-short: tries the runner's own checks, not the controller
+#   client-ac-loss: advances the clock by minutes past an AC loss
+#   client-ac-scheduled: advances the clock by minutes, and schedules
+#   client-boot-held: compares the boot override with the capture's
+#   client-boot: compares the boot override with the capture's
+#   client-continuous: compares the boot override with the capture's
+#   client-controller-reset: resets the controller through the simulated one's call
+#   client-inventory-links: judges inventory links against the capture
+#   client-inventory: writes firmware into the machine and reads the capture's inventory
+#   client-nmi: starts with the host on and advances the clock
+#   client-odata: judges OData annotations against the capture
+#   client-os: advances the clock by minutes over the host's OS
+#   client-power: starts with the host on
+#   client-read: judges a body against the capture
+#   client-reset-force-on: needs ForceOn, which the capture of the host does not allow
+#   client-reset-force-restart-power: starts with the host running its OS
+#   client-reset-force-restart: starts with the host running its OS
+#   client-reset-graceful-restart: starts with the host running its OS
+#   client-reset-graceful-shutdown: starts with the host running its OS, and the host starts off
+#   client-reset-power-cycle: starts with the host running its OS
+#   client-service: judges the service root against the capture
+#   client-telemetry: needs sensors and advances the clock
+#   client: judges the service root against the capture
+#   controller-calls: calls the simulated controller's factory default and lockdown
+#   controller-unknown: calls the simulated controller's factory default and lockdown
+#   desync-boot-order: arms a desync on the simulated controller
+#   desync-power-on: arms a desync on the simulated controller
+#   downgrade-blocked: needs firmware updates the simulated controller takes
+#   event-absent: judges the simulated controller's event log
+#   fault-absent: needs a riser, and advances the clock
+#   fault-condition: needs a riser, and resets the simulated controller
+#   fault-freeze: freezes a reading the simulated controller shows
+#   fault-hold: holds a reading the simulated controller shows
+#   fault-link: judges link widths the simulated controller shows
+#   fault-misseat: needs a riser
+#   fault-range: offsets a reading the simulated controller shows
+#   gofish-boot: compares the boot override with the capture's
+#   gofish-media: needs virtual media, which the host platform does not offer
+#   gofish: judges bodies against the capture
+#   host-provision: needs the host's virtual machine
+#   host-run: needs the host's virtual machine and IPMI over LAN
+#   ipmi-account: needs an accounts collection, which the capture of the host does not serve
+#   ipmi-boot: starts with the host on
+#   ipmi-event-log: needs an event log, which the host platform does not have
+#   ipmi-power: starts with the host on
+#   ipmi-sensor: needs sensors, which the host platform does not have
+#   level-act: levels the simulated controller
+#   level-steps: levels the simulated controller
+#   network-link: levels the simulated controller and advances the clock
+#   operator-acts: scales the clock and pins the simulated controller's session timeout
+#   own-account-deleted: judges account rules the family states, not the firmware's
+#   pair-attribution: needs a pair of controllers
+#   pair-dark-far: needs a pair of controllers
+#   pair-dating: needs a pair of controllers
+#   pair-far-answering: needs a pair of controllers
+#   pair-operator: needs a pair of controllers
+#   pair-readiness: needs a pair of controllers
+#   pair-reset: needs a pair of controllers
+#   pin-targets: pins values on the simulated controller
+#   provision-accounts: judges accounts against the family's rules and advances the clock
+#   query-head: judges a head against the capture
+#   relay-acts: needs a relay
+#   relay-controller-calls: needs a relay
+#   relay-controller-reset: needs a relay
+#   relay-held-pin: needs a relay
+#   relay-not-ready: needs a relay
+#   relay-pins: needs a relay
+#   relay-pin-targets: needs a relay
+#   relay-report-pins: needs a relay
+#   relay-reset-type: needs a relay
+#   relay-status-fault: needs a relay
+#   relay-validity: needs a relay
+#   relevel-fresh: levels the simulated controller
+#   relevel: writes firmware the simulated controller levels to
+#   self-level: writes firmware the simulated controller levels to
+#   sessions-kept: resets the simulated controller and expects its sessions kept
+#   standin-bios-registry: judges the stand-in settings registry of the simulated controller
+#   standin-host-off: needs a pair of controllers
+#   standin-report-phase: needs a metric report
+#   standin-stored-settings: needs stored settings
+#   status-fault: faults a status by method and path, which an emulated node refuses
+#   stored-etag: needs stored settings
+#   surface-crash: crashes the simulated controller's surface
+#   surface-load: hangs the simulated controller's surface, and advances the clock
+#   tool-golden: compares a golden of the capture
+#   tool-json: tries the runner's own tools, not the controller
+#   tool-text: tries the runner's own tools, not the controller
+#   virtual-media: needs virtual media, which the host platform does not offer
+EMULATED     = connection-faults gofish-power
+# How long those scenarios may take: a boot of up to 10m, then for each of the two up to 6m to bring the machine and the
+# firmware to its start and 3m for its steps. A firmware lost between them fails the run without waiting it out twice.
+EMUTIMEOUT  ?= 30m
+# The gate cases that only the live tests of the emulated controller carry, and how long the tests of one package may take.
+# The longest, the node's on the SDK image, start or restart its firmware some eight times, up to 10m each, and take some
+# minutes besides. That is not the sum of every wait's own bound: a run whose updates and boots all come near theirs ends
+# here.
+LIVEGATES    = testing/gates/emulated-live.txt
+LIVETIMEOUT ?= 90m
 # The scenario runner: the scenarios of a roost, each on the machines that have what it needs.
 GATERUN      = $(GO) run -ldflags '$(LDFLAGS)' ./internal/dev/gaterun
 # The unix systems make cross builds and vets for, and the tag sets it vets: both, or testhooks alone, as CI's build
@@ -94,7 +207,7 @@ CROSSVET    ?= both
 test test-release: export GOGC ?= 400
 
 .PHONY: all build check test test-release test-fast test-full test-v reaper race fuzz fmt lint cross spdx gate \
-	scenarios journeys times public-documents clean help
+	scenarios journeys emulation times public-documents clean help
 
 all: build
 
@@ -223,17 +336,26 @@ gate:
 ## it prints say pass, fail or n/a for each scenario and machine. HOST=vm runs only the journey scenarios, each node
 ## running its computer's host as a virtual machine of the program TYTO_TEST_QEMU names (exit 2 where it is not an
 ## executable), booted from the test guest built from the kernel that scripts/guest-kernel.sh fetches into KERNELDIR, the
-## run bounded by VMTIMEOUT; any other HOST is refused
+## run bounded by VMTIMEOUT; any other HOST is refused. EMULATE=bmc runs only the EMULATED scenarios, the BMC of each node
+## the firmware image TYTO_TEST_BMC_IMAGE names, run by the ARM program TYTO_TEST_QEMU_ARM names (exit 2 where either is
+## missing), with the settings of testing/emulation, one boot for all of them, bounded by EMUTIMEOUT; not with HOST
 scenarios: export ROOST := $(or $(ROOST),testing/roost)
 scenarios:
 	@case '$(HOST)' in ''|vm) ;; *) echo 'scenarios: HOST is vm, or none'; exit 2;; esac
 	@if [ '$(HOST)' = vm ]; then test -f "$$TYTO_TEST_QEMU" -a -x "$$TYTO_TEST_QEMU" || \
 		{ echo 'scenarios: HOST=vm needs TYTO_TEST_QEMU to name the QEMU program'; exit 2; }; fi
+	@case '$(EMULATE)' in ''|bmc) ;; *) echo 'scenarios: EMULATE is bmc, or none'; exit 2;; esac
+	@if [ '$(EMULATE)' = bmc ]; then test -z '$(HOST)' || { echo 'scenarios: EMULATE=bmc runs with no HOST'; exit 2; }; \
+		test -f "$$TYTO_TEST_QEMU_ARM" -a -x "$$TYTO_TEST_QEMU_ARM" -a -f "$$TYTO_TEST_BMC_IMAGE" || \
+		{ echo 'scenarios: EMULATE=bmc needs TYTO_TEST_QEMU_ARM to name the QEMU program and TYTO_TEST_BMC_IMAGE the image'; \
+		exit 2; }; fi
 	@ls "$$ROOST"/machines/*.yaml >/dev/null 2>&1 || { echo 'scenarios: the roost ROOST names holds no machines'; exit 2; }
 	@ls "$$ROOST"/scenarios/*.yaml >/dev/null 2>&1 || { echo 'scenarios: the roost ROOST names holds no scenarios'; exit 2; }
 	$(UNREAD) $(GO) run . roost check --roost-revision '$(call ROOST_REVISION,$(ROOST))' "$$ROOST"
 	$(if $(HOST),$(GUESTKERNEL)) $(GATERUN) -roost-revision '$(call ROOST_REVISION,$(ROOST))' \
-		-roost "$$(cd "$$ROOST" && pwd)" $(if $(HOST),-vm "$$TYTO_TEST_QEMU" -timeout $(VMTIMEOUT) $(JOURNEYS))
+		-roost "$$(cd "$$ROOST" && pwd)" $(if $(HOST),-vm "$$TYTO_TEST_QEMU" -timeout $(VMTIMEOUT) $(JOURNEYS)) \
+		$(if $(EMULATE),-emulate "$$TYTO_TEST_QEMU_ARM" -image "$$TYTO_TEST_BMC_IMAGE" -emulation testing/emulation \
+		-timeout $(EMUTIMEOUT) $(EMULATED))
 
 ## journeys: the host journeys, which boot a guest in the virtual machine of the program TYTO_TEST_QEMU names (exit 2 where
 ## it is not an executable), judged against testing/gates/host-vm.txt, then the journey scenarios on that host. The guest
@@ -248,6 +370,32 @@ journeys:
 	$(GATECHECK) testing/gates/host-vm.txt < "$$tmp/run.json" || rc=1; \
 	test $$rc -eq 0 || exit $$rc; \
 	$(MAKE) scenarios HOST=vm
+
+## emulation: the live tests of the emulated controller, which boot firmware in the ARM program TYTO_TEST_QEMU_ARM names,
+## one package at a time, judged against testing/gates/emulated-live.txt, then the EMULATED scenarios. JOURNEY=sdk runs the
+## journeys of the SDK image (TYTO_TEST_BMC_IMAGE) and the scenarios, JOURNEY=catalina those of the second board's image
+## (TYTO_TEST_CATALINA_IMAGE), JOURNEY=two those of two controllers; without it, all, which needs both images. A journey
+## judges the suite of its name, and one the gates file has none of is refused. The live tests are those named TestLive* or
+## TestEmulatedLive*, and each skips without its image
+emulation:
+	@case '$(JOURNEY)' in ''|sdk|catalina|two) ;; *) echo 'emulation: JOURNEY is sdk, catalina, two, or none'; exit 2;; esac
+	@test -f "$$TYTO_TEST_QEMU_ARM" -a -x "$$TYTO_TEST_QEMU_ARM" || \
+		{ echo 'emulation: TYTO_TEST_QEMU_ARM must name the QEMU program'; exit 2; }
+	@case '$(JOURNEY)' in ''|sdk) test -f "$$TYTO_TEST_BMC_IMAGE" || \
+		{ echo 'emulation: TYTO_TEST_BMC_IMAGE must name the SDK image'; exit 2; };; esac
+	@case '$(JOURNEY)' in ''|catalina) test -f "$$TYTO_TEST_CATALINA_IMAGE" || \
+		{ echo 'emulation: TYTO_TEST_CATALINA_IMAGE must name the image of the second board'; exit 2; };; esac
+	@suite=$$(echo '$(JOURNEY)' | tr a-z A-Z); test -z "$$suite" || grep -q "^$$suite " $(LIVEGATES) || \
+		{ echo 'emulation: $(LIVEGATES) names no case of the journey $(JOURNEY)'; exit 2; }
+	@tmp=$$(mktemp -d '$(or $(TMPDIR),/tmp)/emulation.XXXXXX') || exit 1; trap 'rm -rf -- "$$tmp"' EXIT; rc=0; \
+	suite=$$(echo '$(JOURNEY)' | tr a-z A-Z); \
+	pkgs=$$($(GATECHECK) -packages $(LIVEGATES)) || exit 2; \
+	$(if $(filter catalina two,$(JOURNEY)),unset TYTO_TEST_BMC_IMAGE;,$(GUESTKERNEL)) \
+	{ $(GO) test -tags testhooks -count=1 -p 1 -timeout $(LIVETIMEOUT) -json -run '^Test(Emulated)?Live' $$pkgs \
+		> "$$tmp/run.json" || { rc=1; $(GATECHECK) -failed < "$$tmp/run.json" || :; }; } || exit 2; \
+	$(GATECHECK) $${suite:+-suite $$suite} $(LIVEGATES) < "$$tmp/run.json" || rc=1; \
+	exit $$rc
+	$(if $(filter catalina two,$(JOURNEY)),,$(MAKE) scenarios EMULATE=bmc)
 
 ## times: rewrite the recorded test times that balance the shards and parts of test and race, from a run of every test;
 ## FROM=<file> takes them from a run already made instead, the test-hooks.json of a CI unit run's test-timings artifact

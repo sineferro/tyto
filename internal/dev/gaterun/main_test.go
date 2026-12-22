@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,9 +13,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/roostrun"
@@ -383,4 +387,302 @@ func TestTimeout(t *testing.T) {
 			t.Errorf("exit %d, errors %q; want 0", code, errs)
 		}
 	})
+}
+
+// emulatedArgs are the flags of a run whose nodes emulate their BMC: a program and an image that are there, and a
+// directory of settings holding the file settings and the overlay files over the roost.
+func emulatedArgs(t *testing.T, settings string, overlay map[string]string) (args []string, qemu, image, setup string) {
+	t.Helper()
+	tmp := t.TempDir()
+	qemu, image, setup = filepath.Join(tmp, "qemu"), filepath.Join(tmp, "image"), filepath.Join(tmp, "setup")
+	write := func(path, body string, mode os.FileMode) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(qemu, "#!/bin/sh\nexit 1\n", 0o700)
+	write(image, "not a firmware", 0o600)
+	write(filepath.Join(setup, "settings.yaml"), settings, 0o600)
+	if err := os.MkdirAll(filepath.Join(setup, "roost"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range overlay {
+		write(filepath.Join(setup, "roost", filepath.FromSlash(name)), body, 0o600)
+	}
+	return []string{"-emulate", qemu, "-image", image, "-emulation", setup}, qemu, image, setup
+}
+
+const settings = "user: root\npassword: firmware-password\nroles: {system: /redfish/v1/Systems/1}\n"
+
+// testRoost is the repository's test roost, the one roost an emulated run takes.
+var testRoost = filepath.Join("..", "..", "..", "testing", "roost")
+
+func TestEmulate(t *testing.T) {
+	recipe := map[string]string{"platforms/host/emulation/bmc.yaml": emutest.Recipe(strings.Repeat("0", 64))}
+	t.Run("the settings' overlay gives the platform its emulation file, and the roost stays as it was", func(t *testing.T) {
+		was := digest(t, testRoost)
+		args, _, _, _ := emulatedArgs(t, settings, recipe)
+		code, out, errs := gaterun(t, append(args, "-roost", testRoost, "connection-faults")...)
+		if code != 2 || !strings.Contains(out, "scenarios: connection-faults host fail: run could not be made (node: other)\n") ||
+			!strings.Contains(out, "scenarios: connection-faults levels n/a: no emulation\n") {
+			t.Errorf("exit %d, output\n%s%s", code, out, errs)
+		}
+		if digest(t, testRoost) != was {
+			t.Error("the run changed the roost")
+		}
+		image := fmt.Sprintf("%x", sha256.Sum256([]byte("not a firmware")))
+		head, _, _ := strings.Cut(out, "\n")
+		overlay := regexp.MustCompile(`^scenarios: roost (sha256:[0-9a-f]{64}) image sha256:` + image +
+			` overlay (sha256:[0-9a-f]{64})$`).FindStringSubmatch(head)
+		if overlay == nil || overlay[1] != was || overlay[2] == was {
+			t.Errorf("the header %q names not the roost, the image and the copy the run served", head)
+		}
+	})
+	t.Run("without an emulation file the machine is n/a", func(t *testing.T) {
+		args, _, _, _ := emulatedArgs(t, settings, nil)
+		code, out, errs := gaterun(t, append(args, "-roost", testRoost, "connection-faults")...)
+		if code != 2 || !strings.Contains(out, "scenarios: connection-faults host n/a: no emulation\n") {
+			t.Errorf("exit %d, output\n%s%s", code, out, errs)
+		}
+	})
+	t.Run("a roost other than the test roost is refused, and nothing is copied", func(t *testing.T) {
+		tmp := t.TempDir()
+		t.Setenv("TMPDIR", tmp)
+		args, _, _, _ := emulatedArgs(t, settings, recipe)
+		code, out, errs := gaterun(t, append(args, "-roost", base(t), "holds")...)
+		if code != 2 || out != "" || !strings.Contains(errs, "only on tyto's test roost") {
+			t.Errorf("exit %d with output %q and %q", code, out, errs)
+		}
+		if copies, _ := filepath.Glob(filepath.Join(tmp, copyPrefix+"*")); len(copies) != 0 {
+			t.Errorf("the refused run left %v", copies)
+		}
+	})
+	good := func() (string, []string, string, string, string) {
+		args, qemu, image, setup := emulatedArgs(t, settings, nil)
+		return base(t), args, qemu, image, setup
+	}
+	for name, c := range map[string]struct {
+		args func() []string
+		says string
+	}{
+		"the emulator alone": {func() []string {
+			dir, _, qemu, _, _ := good()
+			return []string{"-roost", dir, "-emulate", qemu}
+		}, "are given together"},
+		"an image and settings with no emulator": {func() []string {
+			dir, _, _, image, setup := good()
+			return []string{"-roost", dir, "-image", image, "-emulation", setup}
+		}, "are given together"},
+		"an image that is a directory": {func() []string {
+			dir, args, _, image, _ := good()
+			return append([]string{"-roost", dir}, append(args, "-image", filepath.Dir(image))...)
+		}, "-image names the firmware image"},
+		"no image": {func() []string {
+			dir, _, qemu, _, setup := good()
+			return []string{"-roost", dir, "-emulate", qemu, "-emulation", setup}
+		}, "are given together"},
+		"no settings": {func() []string {
+			dir, _, qemu, image, _ := good()
+			return []string{"-roost", dir, "-emulate", qemu, "-image", image}
+		}, "are given together"},
+		"an image with no emulator": {func() []string {
+			dir, _, _, image, _ := good()
+			return []string{"-roost", dir, "-image", image}
+		}, "are given together"},
+		"settings with no emulator": {func() []string {
+			dir, _, _, _, setup := good()
+			return []string{"-roost", dir, "-emulation", setup}
+		}, "are given together"},
+		"with a host in a VM": {func() []string {
+			dir, args, qemu, _, _ := good()
+			return append([]string{"-roost", dir, "-vm", qemu}, args...)
+		}, "are given together"},
+		"a program that cannot be run": {func() []string {
+			dir, args, _, image, _ := good()
+			return append([]string{"-roost", dir}, append(args, "-emulate", image)...)
+		}, "-emulate names the program"},
+		"an image that is not there": {func() []string {
+			dir, args, _, image, _ := good()
+			return append([]string{"-roost", dir}, append(args, "-image", image+".absent")...)
+		}, "-image names the firmware image"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, out, errs := gaterun(t, append(c.args(), "holds")...)
+			if code != 2 || out != "" || !strings.Contains(errs, c.says) {
+				t.Errorf("exit %d with output %q and %q", code, out, errs)
+			}
+		})
+	}
+	for name, c := range map[string]struct {
+		settings string
+		overlay  map[string]string
+	}{
+		"more than their bound":               {settings + "#" + strings.Repeat("x", 4<<10), nil},
+		"an alias":                            {"user: &u root\npassword: *u\nroles: {system: /s}\n", nil},
+		"no user":                             {"password: p\nroles: {system: /s}\n", nil},
+		"no password":                         {"user: u\nroles: {system: /s}\n", nil},
+		"no system role":                      {"user: u\npassword: p\nroles: {manager: /m}\n", nil},
+		"an unknown field":                    {settings + "extra: 1\n", nil},
+		"not YAML":                            {"{", nil},
+		"an overlay over a file of the roost": {settings, map[string]string{"roost.yaml": "x"}},
+	} {
+		t.Run("settings with "+name+" are refused", func(t *testing.T) {
+			tmp := t.TempDir()
+			t.Setenv("TMPDIR", tmp)
+			args, _, _, _ := emulatedArgs(t, c.settings, c.overlay)
+			code, out, errs := gaterun(t, append(args, "-roost", testRoost, "connection-faults")...)
+			want := errSettings.Error()
+			if c.overlay != nil {
+				want = "could not be copied"
+			}
+			if code != 2 || out != "" || !strings.Contains(errs, want) {
+				t.Errorf("exit %d with output %q and %q", code, out, errs)
+			}
+			noCopy(t, tmp)
+		})
+	}
+	t.Run("a directory of settings with no settings.yaml is refused", func(t *testing.T) {
+		args, _, _, setup := emulatedArgs(t, settings, nil)
+		if err := os.Remove(filepath.Join(setup, "settings.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		code, out, errs := gaterun(t, append(args, "-roost", testRoost, "connection-faults")...)
+		if code != 2 || out != "" || !strings.Contains(errs, errSettings.Error()) {
+			t.Errorf("exit %d with output %q and %q", code, out, errs)
+		}
+	})
+	t.Run("an image that cannot be read is refused, and nothing is left", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads any file")
+		}
+		tmp := t.TempDir()
+		t.Setenv("TMPDIR", tmp)
+		args, _, image, _ := emulatedArgs(t, settings, nil)
+		if err := os.Chmod(image, 0); err != nil {
+			t.Fatal(err)
+		}
+		code, out, errs := gaterun(t, append(args, "-roost", testRoost, "connection-faults")...)
+		if code != 2 || out != "" || !strings.Contains(errs, "cannot be read") {
+			t.Errorf("exit %d with output %q and %q", code, out, errs)
+		}
+		noCopy(t, tmp)
+	})
+	t.Run("the emulator is given the image, sandboxed where it can be", func(t *testing.T) {
+		// Short, for the controller's directory is under it and holds the names of sockets.
+		tmp, err := os.MkdirTemp("", "gr-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+		t.Setenv("TMPDIR", tmp)
+		file := map[string]string{"platforms/host/emulation/bmc.yaml": emutest.Recipe(
+			fmt.Sprintf("%x", sha256.Sum256(emutest.Image())))}
+		args, qemu, image, _ := emulatedArgs(t, settings, file)
+		if err := os.WriteFile(image, emutest.Image(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(qemu, []byte("#!/bin/sh\necho \"$@\" >>\"$0.ran\"\nexit 1\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, _, errs := gaterun(t, append(args, "-roost", testRoost, "connection-faults")...)
+		got, err := os.ReadFile(qemu + ".ran")
+		if err != nil {
+			t.Fatalf("the program of -emulate was not run: %v\n%s", err, errs)
+		}
+		if runtime.GOOS == "linux" && !strings.Contains(string(got), "-sandbox") {
+			t.Errorf("the emulator ran with %s", got)
+		}
+		noCopy(t, tmp)
+	})
+}
+
+// noCopy requires that no copy of a roost is left under dir.
+func noCopy(t *testing.T, dir string) {
+	t.Helper()
+	if left, _ := filepath.Glob(filepath.Join(dir, copyPrefix+"*")); len(left) != 0 {
+		t.Errorf("the run left %v", left)
+	}
+}
+
+// The settings of the repository's emulated scenarios give the SDK image's recipe to a platform of the test roost.
+func TestRepoEmulation(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	served, err := machines.Prepare(testRoost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	composed, emu, err := emulationOf(t.TempDir(), served, filepath.Join(root, "testing", "emulation"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(composed)
+	r, err := roost.Open(composed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	o, err := r.Machine("host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs, err := admission.Resolve(r, admission.For(roost.Launch{Tree: o.Platform, Bundle: "b1", Machine: "host"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := rs.Platform().Emulation["bmc"]
+	if file == nil || emu.User == "" || emu.Roles["system"] == "" {
+		t.Fatalf("the platform has the file %v, and the settings are %+v", file, emu)
+	}
+	sdk, err := os.ReadFile(filepath.Join(root, "emulated", "testdata", "sdk.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe, ok := file.For("L1")
+	if !ok || len(recipe.Images) != 1 || !strings.Contains(string(sdk), recipe.Images[0].SHA256) {
+		t.Errorf("the recipe is not the SDK image's: %+v", recipe)
+	}
+}
+
+// The copy of an emulated run is named by its process, and a copy whose process has ended is removed at the next run.
+func TestEmulationCopy(t *testing.T) {
+	parent := t.TempDir()
+	served, err := machines.Prepare(testRoost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := exec.Command("true")
+	if err := ended.Run(); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(parent, fmt.Sprintf("%s%d-x", copyPrefix, ended.Process.Pid))
+	live := filepath.Join(parent, fmt.Sprintf("%s%d-y", copyPrefix, os.Getpid()))
+	other := filepath.Join(parent, fmt.Sprintf("unrelated-%d", ended.Process.Pid))
+	// A process this one may not signal, such as another user's, has not ended.
+	others := filepath.Join(parent, copyPrefix+"1-z")
+	for _, d := range []string{stale, live, other, others} {
+		if err := os.MkdirAll(filepath.Join(d, "machines"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _, setup := func() (a, b, c string) { _, a, b, c = emulatedArgs(t, settings, nil); return }()
+	composed, emu, err := emulationOf(parent, served, setup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("%s%d-", copyPrefix, os.Getpid()); filepath.Dir(composed) != parent ||
+		!strings.HasPrefix(filepath.Base(composed), want) {
+		t.Errorf("the copy is %s, want one under %s named %s...", composed, parent, want)
+	}
+	if emu.User != "root" || emu.Password != "firmware-password" || emu.Roles["system"] != "/redfish/v1/Systems/1" {
+		t.Errorf("the settings were read as %+v", emu)
+	}
+	for d, want := range map[string]bool{stale: false, live: true, other: true, others: true} {
+		if _, err := os.Stat(d); (err == nil) != want {
+			t.Errorf("%s stands = %v, want %v", filepath.Base(d), err == nil, want)
+		}
+	}
 }

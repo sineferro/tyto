@@ -46,7 +46,8 @@ jobs:
       - name: gate cases, from the tagged pass
         run: >-
           make gate GATES='testing/gates/tools.txt testing/gates/replay.txt testing/gates/model.txt
-          testing/gates/telemetry.txt testing/gates/proxy.txt testing/gates/ipmi.txt testing/gates/host.txt'
+          testing/gates/telemetry.txt testing/gates/proxy.txt testing/gates/ipmi.txt testing/gates/host.txt
+          testing/gates/emulated.txt'
           FROM=timings/test-hooks.json
       # Every test's events, kept so that test times can be studied across runs: from a pull request too, where a slower
       # suite first shows, and when the run fails.

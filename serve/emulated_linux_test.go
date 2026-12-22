@@ -90,7 +90,7 @@ func refused(t *testing.T, args ...string) (code int, stderr string) {
 }
 
 func TestServeEmulate(t *testing.T) {
-	t.Run("T-EMUC-003", func(t *testing.T) {
+	t.Run("what --emulate serves and refuses", func(t *testing.T) {
 		t.Run("a node serves its BMC from the image, in the directory of its node, and runs no host in a VM", func(t *testing.T) {
 			e := emulating(t, true)
 			redfish, _, stderr := launched(t, "", e.line(e.emulates()...)...)

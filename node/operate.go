@@ -27,6 +27,46 @@ var (
 	errUnstated   = operator.Invalid("unstated-apply", errors.New("node: a failed apply the controller's set does not state"))
 )
 
+// ErrPower is a power act the machine did not take, or a node whose BMC powers no computer.
+var ErrPower = errors.New("node: the machine did not take the power act")
+
+// Powered says whether the computer the node's BMC powers is on, or has a transition pending; false for a node with none.
+func (n *Node) Powered() bool {
+	mo := n.modelNow()
+	return mo != nil && mo.computer != "" && mo.m.Powered(mo.computer)
+}
+
+// Power turns the computer the node's BMC powers on or off through its machine, as an operator's act does: the firmware of
+// an emulated BMC sees it only as the machine's lines show it.
+func (n *Node) Power(on bool) error {
+	mo := n.modelNow()
+	if mo == nil || mo.computer == "" {
+		return ErrPower
+	}
+	op := machine.Off
+	if on {
+		op = machine.On
+	}
+	if n.act(machine.Power{Computer: mo.computer, Op: op}).Outcome != machine.Applied {
+		return ErrPower
+	}
+	return nil
+}
+
+// HoldsPower says whether the firmware of an emulated BMC holds its power line, as it does until a forced off is done; false
+// for any other node, and where the emulator does not say.
+func (n *Node) HoldsPower() bool {
+	e, ok := n.bmc.(*emulatedBMC)
+	if !ok {
+		return false
+	}
+	if _, ok := e.lines["power-out"]; !ok {
+		return false
+	}
+	on, err := e.c.LineLevel("power-out")
+	return err == nil && on
+}
+
 // notHeld is err, of a clear that fails only where the node holds nothing under the id or the target it was given, as the
 // operator answers it.
 func notHeld(err error) error {

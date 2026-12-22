@@ -1,0 +1,7 @@
+# What the scenarios need of the public SDK image that they run on as an emulated BMC: the account its documentation gives,
+# and the paths its own Redfish service has where the test roost's machine has others.
+user: root
+password: 0penBmc
+roles:
+  system: /redfish/v1/Systems/system
+  manager: /redfish/v1/Managers/bmc

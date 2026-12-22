@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/machine"
@@ -344,8 +345,27 @@ func TestEmulatedLines(t *testing.T) {
 			}
 		}
 	})
+	t.Run("the node says whether the firmware holds its power line", func(t *testing.T) {
+		e, f := linesRig(t, "host", "host")
+		if e.n.HoldsPower() {
+			t.Error("a line at rest reads as held")
+		}
+		f.SetPin("gpioG0", false) // active low
+		if !e.n.HoldsPower() {
+			t.Error("an asserted line does not read as held")
+		}
+		f.SetPin("gpioG0", true)
+		if e.n.HoldsPower() {
+			t.Error("a released line reads as held")
+		}
+		plain, err := levelRig(t, "host").New(t, clock.Real())
+		testkit.Must(t, err)
+		if plain.HoldsPower() {
+			t.Error("a node with no emulated controller holds a line")
+		}
+	})
 	t.Run("the firmware's power line", func(t *testing.T) {
-		t.Run("T-EMUC-023", func(t *testing.T) {
+		t.Run("by how it is held", func(t *testing.T) {
 			t.Run("a press that starts the computer is never a forced off, however long it is held", func(t *testing.T) {
 				e, f := linesRig(t, "host", "host")
 				words := logLines(t)

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"reflect"
@@ -346,6 +347,37 @@ func TestParseGates(t *testing.T) {
 		if h := vm["HOST"]; len(vm) != 1 || !slices.Equal(h.IDs, ids) || !slices.Equal(h.Dirs, []string{"./node/e2e"}) ||
 			len(h.Cases) != 0 {
 			t.Errorf("suites %+v, want HOST alone, of %v in ./node/e2e, with no case lines", vm, ids)
+		}
+	})
+	t.Run("the repository's emulated controller gates files parse", func(t *testing.T) {
+		ids := func(prefix string, ns ...int) []string {
+			var out []string
+			for _, n := range ns {
+				out = append(out, fmt.Sprintf("%s-%03d", prefix, n))
+			}
+			return out
+		}
+		unit := repoSuites(t, "emulated.txt")
+		want := ids("T-EMUC", 1, 2, 3, 4, 5, 6, 11, 12, 14, 15, 17, 20, 23, 25, 26, 28, 29, 51, 54, 56, 57, 61, 62, 63, 16)
+		dirs := []string{"./emulated", "./emulated/i2c", "./node", "./platform"}
+		cases := map[string][]string{"T-EMUC-016": {"connection-faults"}}
+		if e := unit["EMUC"]; len(unit) != 1 || !slices.Equal(e.IDs, want) || !slices.Equal(e.Dirs, dirs) ||
+			!reflect.DeepEqual(e.Cases, cases) {
+			t.Errorf("suites %+v, want EMUC alone, of %v in %v, with %v", unit, want, dirs, cases)
+		}
+		live := repoSuites(t, "emulated-live.txt")
+		for name, s := range map[string]struct {
+			ids, dirs []string
+		}{
+			"SDK":      {ids("T-EMUC", 10, 13, 21, 22, 24, 50, 52, 53, 60), []string{"./emulated", "./node"}},
+			"CATALINA": {ids("T-EMUC", 27, 55, 58), []string{"./node"}},
+		} {
+			if got := live[name]; !slices.Equal(got.IDs, s.ids) || !slices.Equal(got.Dirs, s.dirs) || len(got.Cases) != 0 {
+				t.Errorf("suite %s is %+v, want %v in %v, with no case lines", name, got, s.ids, s.dirs)
+			}
+		}
+		if len(live) != 2 {
+			t.Errorf("%d suites of live cases, want one for each journey that has a case", len(live))
 		}
 	})
 	t.Run("invalid files are refused", func(t *testing.T) {
