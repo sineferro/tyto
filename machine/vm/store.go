@@ -85,19 +85,20 @@ const varAttrs uint32 = 7 // of the variables of the boot namespace: they persis
 // store is the VM's variables and what both sides of it know. Its lock comes before the VM's and after a process's read of its
 // console: nothing waits for the machine or takes the VM's lock around a file.
 type store struct {
-	mu      sync.Mutex
-	path    string
-	disks   int
-	cards   []Card
-	http    string            // the address that an HTTP boot's entry holds, "" for none
-	dev     map[string]device // of the options of the machine that have one
-	shown   []string          // the order that the machine shows before one is known
-	known   string            // the order of the options last told or given, a JSON list; "" before there is one
-	written uint64            // how many orders have been put in the store
-	owed    bool              // the last of them names media whose image is not in, and is to be put in again once it is
-	taken   bool              // the firmware was seen to take the request that the store was given last
-	unmet   []string
-	media   []mediaDev // the images that the guest has or will have, by port
+	mu        sync.Mutex
+	path      string
+	disks     int
+	cards     []Card
+	http      string            // the address that an HTTP boot's entry holds, "" for none
+	dev       map[string]device // of the options of the machine that have one
+	shown     []string          // the order that the machine shows before one is known
+	known     string            // the order of the options last told or given, a JSON list; "" before there is one
+	written   uint64            // how many orders have been put in the store
+	owed      bool              // the last of them names media whose image is not in, and is to be put in again once it is
+	taken     bool              // the firmware was seen to take the request that the store was given last
+	unmet     []string
+	media     []mediaDev // the images that the guest has or will have, by port
+	redirects int        // how many exported ports the guest joins
 }
 
 // mediaDev is an image of the guest: its port, and whether it is an optical disk.
@@ -106,8 +107,8 @@ type mediaDev struct {
 	cd   bool
 }
 
-func newStore(path string, options []BootOption, order []string, disks int, cards []Card, http string) *store {
-	s := &store{path: path, disks: disks, cards: cards, http: http, dev: map[string]device{}, shown: order}
+func newStore(path string, options []BootOption, order []string, disks int, cards []Card, http string, redirects int) *store {
+	s := &store{path: path, disks: disks, cards: cards, http: http, dev: map[string]device{}, shown: order, redirects: redirects}
 	room := map[Device]int{DeviceDisk: disks, DeviceNetwork: len(cards), DeviceHTTP: len(cards), DeviceCD: MaxMedia,
 		DeviceUSB: MaxMedia}
 	seen := map[string]bool{}
@@ -438,7 +439,7 @@ func shellLast(st *efivars.Store, known []uint16) {
 
 // lacking is what a boot is given where the store cannot be used, of what one in order would have taken.
 func (s *store) lacking(b backend.Boot) given {
-	_, ok := s.target(b.Target, b.Next)
+	_, ok := s.target(nil, b.Target, b.Next)
 	return given{ungiven: ok || b.Target == setupTarget, noOrder: b.Written != s.written}
 }
 
@@ -459,7 +460,7 @@ func (s *store) ask(st *efivars.Store, b backend.Boot, m *mark) (g given, noTarg
 		}
 		return given{asked: true, setup: true}, false
 	}
-	d, ok := s.target(b.Target, b.Next)
+	d, ok := s.target(st, b.Target, b.Next)
 	if !ok {
 		return g, true
 	}

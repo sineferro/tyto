@@ -224,10 +224,11 @@ func New(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 		n.bmc.close()
 		return nil, err
 	}
-	if err := n.openHost(); err != nil {
+	// The controller first: the host's machine joins the sockets that its emulator listens at.
+	if err := n.openEmulated(clk); err != nil {
 		return fail(err)
 	}
-	if err := n.openEmulated(clk); err != nil {
+	if err := n.openHost(); err != nil {
 		return fail(err)
 	}
 	if err := n.bind(clk); err != nil {

@@ -65,6 +65,13 @@ type Recipe struct {
 	Console     string           `yaml:"console,omitempty"`
 	I2C         []RecipeI2C      `yaml:"i2c,omitempty"`
 	Ready       RecipeReady      `yaml:"ready,omitempty"`
+	USB         *RecipeUSB       `yaml:"usb,omitempty"`
+}
+
+// RecipeUSB is the firmware's virtual USB hub, by its QOM path, and how many ports of it are exported toward the host.
+type RecipeUSB struct {
+	Hub   string `yaml:"hub"`
+	Ports int    `yaml:"ports"`
 }
 
 // RecipeImage is an image a recipe was tried with, by the SHA-256 of its bytes.
@@ -300,6 +307,8 @@ const (
 	maxEnvironment  = 1 << 20
 	maxIndex        = 15
 	maxReady        = 30 * time.Minute
+	maxUSBPorts     = 7 // the ports of the firmware's virtual hub
+	maxHub          = 128
 	defaultReady    = 3 * time.Minute
 	macText         = "aa:bb:cc:dd:ee:ff"
 	whyOpens        = "opens a file, socket or program of the host"
@@ -328,7 +337,9 @@ var (
 	imageDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	pin         = regexp.MustCompile(`^gpio([A-Z]|A[A-C])[0-7]$`)
 	console     = regexp.MustCompile(`^ttyS([0-9]|1[0-5])$`)
-	pointer     = strings.NewReplacer("~", "~0", "/", "~1")
+	// A path of the emulator's object tree, which no part of steps up; it names a device of the board and opens nothing.
+	hubPath = regexp.MustCompile(`^/machine(/[A-Za-z0-9_:+-][A-Za-z0-9._:+-]*)+$`)
+	pointer = strings.NewReplacer("~", "~0", "/", "~1")
 )
 
 func nameSet(s string) map[string]bool {
@@ -456,7 +467,7 @@ func checkEmulation(file, controller string, e *Emulation, t *Topology, h *Hardw
 			return err
 		}
 		for _, check := range []func(string, *Recipe) error{c.images, c.machine, c.wiring, c.storage, c.network, c.environment,
-			c.links, c.lines, c.scalars} {
+			c.links, c.lines, c.usb, c.scalars} {
 			if err := check(at, r); err != nil {
 				return err
 			}
@@ -827,6 +838,18 @@ func (c emuCheck) lines(at string, r *Recipe) error {
 			return c.bad(lat+"/pin", "a pin of another line")
 		}
 		pins[l.Pin] = true
+	}
+	return nil
+}
+
+func (c emuCheck) usb(at string, r *Recipe) error {
+	switch u := r.USB; {
+	case u == nil:
+		return nil
+	case len(u.Hub) > maxHub || !hubPath.MatchString(u.Hub):
+		return c.bad(at+"/usb/hub", "a hub that is no path below /machine of up to 128 bytes")
+	case u.Ports < 1 || u.Ports > maxUSBPorts:
+		return c.bad(at+"/usb/ports", "a number of ports outside 1 to 7")
 	}
 	return nil
 }

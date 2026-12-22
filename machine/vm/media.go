@@ -292,7 +292,7 @@ func isISO(path string) bool {
 // device that b asks for is there.
 func (v *VM) awaited(b backend.Boot) <-chan struct{} {
 	v.st.mu.Lock()
-	_, there := v.st.target(b.Target, b.Next)
+	_, there := v.st.target(nil, b.Target, b.Next)
 	v.st.mu.Unlock()
 	if there {
 		return nil

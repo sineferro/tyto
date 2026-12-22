@@ -491,6 +491,7 @@ type platform.Recipe
   network []platform.RecipePort
   ready platform.RecipeReady omitempty
   storage []platform.RecipeStorage
+  usb *platform.RecipeUSB omitempty
 
 type platform.RecipeDevice
   address int omitempty
@@ -551,6 +552,10 @@ type platform.RecipeStorage
   index *int omitempty
   pieces []platform.RecipePiece omitempty
   size platform.Size
+
+type platform.RecipeUSB
+  hub string
+  ports int
 
 type platform.Reset
   acts map[string]platform.ResetAct

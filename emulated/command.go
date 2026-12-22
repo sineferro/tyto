@@ -111,7 +111,11 @@ func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, forwar
 	if err != nil {
 		return nil, err
 	}
-	return append(append(args, parts...),
+	usb, err := usbArgs(r, dir)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(append(args, parts...), usb...),
 		"-chardev", "socket,id=qmp,fd="+strconv.Itoa(monitorFD), "-object", "monitor-qmp,id=mon0,chardev=qmp",
 		"-chardev", "socket,id=con,fd="+strconv.Itoa(consoleFD), "-serial", "chardev:con"), nil
 }

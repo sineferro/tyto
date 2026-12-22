@@ -1831,6 +1831,23 @@ is then the file's only recipe.
 | `console` | the controller's serial port that the host's console arrives on, `ttyS0` to `ttyS15`; not the controller's own console, which its boot arguments name |
 | `i2c` | parts that tyto plays on the board's buses: a temperature sensor, an EEPROM or a register file, each at an address of a bus |
 | `ready` | how long a start may take to answer |
+| `usb` | the firmware's virtual USB hub, whose ports a host's virtual machine joins; left out, the controller has no USB toward the host |
+
+<!-- keys platform.RecipeUSB -->
+
+The firmware makes its virtual media and its host interface as USB devices on its board's virtual hub. tyto exports the
+hub's ports, each on a socket in the controller's directory that the emulator listens at, and the `--vm` virtual machine of
+the computer's host joins them, on a USB controller of their own, each port at a fixed place, where the host's boot entries
+find a drive the firmware put there as any USB drive: a boot to a CD or a USB disk takes it when the VM has no image of that
+kind. The host's first launch, which only proves its settings, joins none. A controller that restarts or
+loses AC takes its devices from the host, and they come back with it. With a simulated host nothing joins the ports, and the
+firmware sees no host. tyto reads none of the traffic and adds no media of its own: media is inserted by the firmware's own
+interfaces. The emulator must have the devices that export a hub.
+
+| Key | Holds |
+|---|---|
+| `hub` | the hub's path in the emulator's object tree, below `/machine` (as `/machine/soc/vhub`): parts of letters, digits, `.`, `_`, `:`, `+` and `-`, none starting with a `.`, at most 128 bytes |
+| `ports` | how many ports are exported, 1 to 7 |
 
 <!-- keys platform.RecipeImage -->
 
@@ -1996,9 +2013,10 @@ the image's size when the storage is built. Pieces of one drive may not overlap.
 
 tyto builds the emulator's command line, and owns its sandbox, its sockets, its drives and its networks. The names in
 the file that reach the emulator's own syntax are the board's type, the options and globals, a device's or link's driver
-and bus, and `i2c` buses. A name is lowercase letters, digits, `.`, `_` and `-` and starts with a letter or digit. A
-value is a bool (given as `on` or `off`), a whole number or a text of letters, digits and `.`, `:`, `+`, `_` and `-`, at
-most 64 bytes. So a comma, an equals sign, a slash, a space or a control character never reaches the command line.
+and bus, `i2c` buses and the path of `usb`'s hub. A name is lowercase letters, digits, `.`, `_` and `-` and starts with a
+letter or digit. A value is a bool (given as `on` or `off`), a whole number or a text of letters, digits and `.`, `:`,
+`+`, `_` and `-`, at most 64 bytes. So a comma, an equals sign, a space or a control character never reaches the command
+line, and a slash only in the hub's path, whose form is its own.
 
 Anything that opens a file, socket or program of the host is refused: an option or a global's property that names a
 character device, a network device, a drive, a sound backend, a file or path, a script, a descriptor, a socket, a
@@ -2014,6 +2032,7 @@ text, a backend's name or a link read for whether it opens anything of the host,
 A file is also refused for:
 
 - an unknown key, at the mapping that holds it;
+- a `usb` hub path outside its form, or ports outside 1 to 7;
 - a level that is no level of the controller, or is in two recipes;
 - a size that is no whole number of bytes, KiB, MiB or GiB, or is out of its bound;
 - a piece outside its drive or over another;

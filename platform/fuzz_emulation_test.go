@@ -4,6 +4,7 @@ package platform_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/sineferro/tyto/platform"
@@ -18,6 +19,12 @@ func FuzzEmulation(f *testing.F) {
 	f.Add(emuFile(f, "catalina.yaml", "20250619123021", "STD-1.0.2"))
 	for _, r := range append(emuBroken, emuHostile...) {
 		f.Add(r.mutate(emuRich))
+	}
+	for _, usb := range []string{"{hub: /machine/soc/vhub, ports: 7}", "{hub: /machine/soc/vhub, ports: 8}",
+		"{hub: \"/machine/a,b\", ports: 1}", "{hub: /machine/soc/../vhub, ports: 1}", "{hub: /machine//vhub, ports: 1}",
+		"{hub: /machine/vhub/, ports: 1}", "{hub: /machine/.vhub, ports: 1}", "{hub: \"/machine/a\\tb\", ports: 1}",
+		"{hub: \"/machine/a[0]\", ports: 1}"} {
+		f.Add(emuSub("    kcs: 3\n", "    usb: "+usb+"\n    kcs: 3\n")(emuRich))
 	}
 	f.Add("apiVersion: tyto/v1\nkind: Emulation\nrecipes: []\n")
 	f.Add("apiVersion: tyto/v1\nkind: Emulation\n")
@@ -84,6 +91,9 @@ func checkRecipe(t *testing.T, i int, r *platform.Recipe) {
 			}
 		}
 	}
+	if u := r.USB; u != nil && (u.Ports < 1 || u.Ports > 7 || !hubShaped(u.Hub)) {
+		t.Fatalf("recipe %d has usb %+v", i, *u)
+	}
 	env := r.Environment
 	if env == nil {
 		return
@@ -105,4 +115,21 @@ func checkRecipe(t *testing.T, i int, r *platform.Recipe) {
 	if used > env.Size-4 {
 		t.Fatalf("recipe %d environment holds %d bytes of variables in %d", i, used, env.Size)
 	}
+}
+
+// hubShaped says whether a hub's path is one under /machine of at most 128 bytes whose every part is printable ASCII, is
+// not empty, starts with no dot, and holds no comma, equals sign, space or bracket.
+func hubShaped(hub string) bool {
+	rest, ok := strings.CutPrefix(hub, "/machine/")
+	if !ok || len(hub) > 128 {
+		return false
+	}
+	for part := range strings.SplitSeq(rest, "/") {
+		if part == "" || part[0] == '.' || strings.ContainsFunc(part, func(r rune) bool {
+			return r <= ' ' || r > '~' || strings.ContainsRune(",=[](){}<>", r)
+		}) {
+			return false
+		}
+	}
+	return true
 }

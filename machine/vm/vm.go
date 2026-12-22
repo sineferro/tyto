@@ -161,6 +161,9 @@ type Config struct {
 	// SecondPort puts the console on the second of the guest's two serial ports, the first leading nowhere; without it the
 	// guest has the console's port alone.
 	SecondPort bool
+	// Redirects are the sockets of the USB ports that another program exports, each joined at its own port of a controller
+	// of their own, the first at port 1.
+	Redirects []string
 	// Options are the boot options the computer shows, in the order it lists them, and the device of the VM each stands for. The
 	// order of their entries in the guest's variables is read back as an order of these.
 	Options []BootOption
@@ -307,7 +310,7 @@ func open(s Settings, c Config, goos string) (*VM, error) {
 		v.endBase()
 		return nil, err
 	}
-	v.st = newStore(v.vars, c.Options, c.Order, len(v.disks), v.cards, httpOf(c.Network))
+	v.st = newStore(v.vars, c.Options, c.Order, len(v.disks), v.cards, httpOf(c.Network), len(c.Redirects))
 	p, err := v.spawn(proofStart, 0, backend.Boot{})
 	if err != nil {
 		v.endBase()
@@ -653,6 +656,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		args = append(commandLine(runtime.GOOS, v.set.Code, v.vars, v.disks, v.set.Memory, v.set.Processors,
 			!v.set.NoSandbox),
 			networkArgs(v.cards, v.cfg.Network)...)
+		args = append(args, redirectArgs(v.cfg.Redirects, host)...)
 	}
 	if v.cfg.SecondPort {
 		// The program numbers the ports in the order they are given.

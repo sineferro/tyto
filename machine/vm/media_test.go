@@ -966,13 +966,14 @@ func TestMediaBootTargets(t *testing.T) {
 			target string
 			want   device
 		}{{"Cd", device{DeviceCD, 0}}, {"UsbCd", device{DeviceCD, 0}}, {"Usb", device{DeviceUSB, 0}}} {
-			if got, ok := have.target(c.target, ""); !ok || got != c.want {
+			if got, ok := have.target(nil, c.target, ""); !ok || got != c.want {
 				t.Errorf("%s is %+v, %v, want %+v", c.target, got, ok, c.want)
 			}
 		}
 		for _, none := range []*store{{}, {media: []mediaDev{{port: 1}}}, {media: []mediaDev{{port: 1, cd: true}}}} {
 			for target, kind := range map[string]Device{"Cd": DeviceCD, "Usb": DeviceUSB} {
-				if got, ok := none.target(target, ""); ok != (len(none.media) == 1 && none.media[0].cd == (kind == DeviceCD)) {
+				want := len(none.media) == 1 && none.media[0].cd == (kind == DeviceCD)
+				if got, ok := none.target(nil, target, ""); ok != want {
 					t.Errorf("%s over %+v is %+v, %v", target, none.media, got, ok)
 				}
 			}
