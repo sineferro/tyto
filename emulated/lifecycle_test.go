@@ -880,6 +880,18 @@ func TestTakenPacketPort(t *testing.T) {
 		}
 		r.quiet(c)
 	})
+	t.Run("a launch made again keeps the trace it was asked to run with", func(t *testing.T) {
+		r := newRig(t)
+		cfg := withPackets(r)
+		cfg.TraceI2C = true
+		c := r.openWith(cfg)
+		r.prog.Configure(r.prog.Path, vmtest.Conf{Die: refusedRule, Dies: 1})
+		f := r.start(c)
+		if !slices.Contains(f.Args, UnansweredEvent+",file="+TraceFile) {
+			t.Errorf("args %q", f.Args)
+		}
+		r.quiet(c)
+	})
 	t.Run("a start refused on every port is lost after three launches, each on another port, and the next start serves on "+
 		"a port none of them had", func(t *testing.T) {
 		r := newRig(t)

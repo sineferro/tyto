@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package probe
+
+import (
+	"bytes"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	maxItems = 64
+	maxName  = 64
+	// maxLine is the most bytes kept of a line of the console; what follows it is passed over.
+	maxLine = 1024
+)
+
+// Stage is how far a boot got.
+type Stage int
+
+// The stages, in the order a boot passes them.
+const (
+	StageNone    Stage = iota
+	StageQEMU          // the emulator did not start
+	StageLoader        // U-Boot's banner
+	StageKernel        // Linux's first lines
+	StageInit          // systemd or init
+	StageLogin         // a login prompt
+	StageRedfish       // the service root answered
+)
+
+var stageNames = [...]string{"none", "qemu", "loader", "kernel", "init", "login", "redfish"}
+
+func (s Stage) String() string { return stageNames[s] }
+
+// Reached is a stage and when, from the start of the firmware, it was first seen.
+type Reached struct {
+	Stage Stage
+	At    time.Duration
+}
+
+// Each matches a line's text so far, and what matches a part of a line also matches all of it, so that how the console's
+// bytes are cut changes nothing.
+var markers = []struct {
+	stage Stage
+	re    *regexp.Regexp
+}{
+	{StageLoader, regexp.MustCompile(`U-Boot (SPL )?20[0-9][0-9]\.[0-9][0-9]`)},
+	{StageKernel, regexp.MustCompile(`Booting Linux on physical CPU|Linux version [0-9]`)},
+	{StageInit, regexp.MustCompile(`systemd\[1\]: |Welcome to |Run /(sbin/)?init as init process`)},
+	{StageLogin, regexp.MustCompile(`^([A-Za-z0-9._-]+ )?login: `)},
+}
+
+var (
+	escapes = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]?`)
+	failed  = regexp.MustCompile(`(?:^ *|\[ *FAILED *\] |systemd\[1\]: )Failed to start (.+)$`)
+	// As the power service and libgpiod's tools say it.
+	missing = []*regexp.Regexp{
+		regexp.MustCompile(`Failed to find the (\S+) line\b`),
+		regexp.MustCompile(`cannot find line '([^']*)'`),
+	}
+)
+
+// printable is b without escape sequences and what is not printable ASCII.
+func printable(b []byte) string {
+	b = escapes.ReplaceAll(b, nil)
+	out := make([]byte, 0, len(b))
+	for _, c := range b {
+		switch {
+		case c == '\t':
+			out = append(out, ' ')
+		case c >= 0x20 && c <= 0x7e:
+			out = append(out, c)
+		}
+	}
+	return string(out)
+}
+
+func cut(s string) string { return s[:min(len(s), maxName)] }
+
+// parser reads a console in pieces of any size, in bounded memory.
+type parser struct {
+	line                    []byte
+	at                      [StageRedfish + 1]time.Duration
+	seen                    [StageRedfish + 1]bool
+	failed, missing         []string
+	moreFailed, moreMissing bool
+	// base is the stage at the end of the last whole line, boot the console's markers seen since the last restart, and
+	// inLine those the line so far holds.
+	base         Stage
+	boot, inLine [StageRedfish + 1]bool
+}
+
+func (p *parser) feed(at time.Duration, b []byte) {
+	for {
+		i := bytes.IndexAny(b, "\r\n")
+		if i < 0 && len(p.line) == maxLine {
+			return
+		}
+		piece := b
+		if i >= 0 {
+			piece = b[:i]
+		}
+		p.line = append(p.line, piece[:min(len(piece), maxLine-len(p.line))]...)
+		var text string
+		if i >= 0 || p.looking() {
+			text = printable(p.line)
+			for _, m := range markers {
+				if !p.inLine[m.stage] && (i >= 0 || !p.boot[m.stage]) && m.re.MatchString(text) {
+					p.inLine[m.stage] = true
+					p.mark(m.stage, at)
+				}
+			}
+		}
+		if i < 0 {
+			return
+		}
+		p.names(text)
+		p.base, p.boot = p.next()
+		p.inLine = [StageRedfish + 1]bool{}
+		p.line, b = p.line[:0], b[i+1:]
+	}
+}
+
+// looking says that a marker unseen since the last restart is still to be looked for in the line so far.
+func (p *parser) looking() bool {
+	for _, m := range markers {
+		if !p.boot[m.stage] && !p.inLine[m.stage] {
+			return true
+		}
+	}
+	return false
+}
+
+// next is the stage and the markers of the boot once the line so far is taken. A loader or a kernel earlier than the stage
+// reached is a restart; the lines of init go on after a login prompt, and are none.
+func (p *parser) next() (Stage, [StageRedfish + 1]bool) {
+	first := StageNone
+	for s := StageLoader; s <= StageLogin; s++ {
+		if p.inLine[s] {
+			first = s
+			break
+		}
+	}
+	if first == StageNone {
+		return p.base, p.boot
+	}
+	base, boot := p.base, p.boot
+	if first <= StageKernel && first < base {
+		base, boot = StageNone, [StageRedfish + 1]bool{}
+	}
+	for s := first; s <= StageLogin; s++ {
+		if p.inLine[s] {
+			boot[s], base = true, max(base, s)
+		}
+	}
+	return base, boot
+}
+
+// end is the stage the console was at when it was last read: the furthest since the last restart.
+func (p *parser) end() Stage {
+	s, _ := p.next()
+	return s
+}
+
+func (p *parser) mark(s Stage, at time.Duration) {
+	if !p.seen[s] {
+		p.seen[s], p.at[s] = true, at
+	}
+}
+
+// answered takes the service root's answer, the furthest a boot gets.
+func (p *parser) answered(at time.Duration) {
+	p.mark(StageRedfish, at)
+	p.base = max(p.base, StageRedfish)
+}
+
+// names takes what a whole line names.
+func (p *parser) names(text string) {
+	if m := failed.FindStringSubmatch(text); m != nil {
+		add(&p.failed, &p.moreFailed, strings.TrimRight(m[1], ". "))
+	}
+	for _, re := range missing {
+		if m := re.FindStringSubmatch(text); m != nil {
+			add(&p.missing, &p.moreMissing, m[1])
+		}
+	}
+}
+
+func add(list *[]string, more *bool, name string) {
+	switch name = cut(strings.TrimSpace(name)); {
+	case name == "" || slices.Contains(*list, name):
+	case len(*list) == maxItems:
+		*more = true
+	default:
+		*list = append(*list, name)
+	}
+}
+
+func (p *parser) reached() []Reached {
+	var out []Reached
+	for s, seen := range p.seen {
+		if seen {
+			out = append(out, Reached{Stage(s), p.at[s]})
+		}
+	}
+	return out
+}

@@ -76,6 +76,7 @@ type Config struct {
 	Recipe     *platform.Recipe   // how it is run
 	MACs       map[string][6]byte // by port of the recipe's network
 	PacketAddr string             // host:port the serving port's UDP service (623) is forwarded from; empty for none
+	TraceI2C   bool               // has the emulator write its unanswered I2C starts to TraceFile; it must list the event
 	Clock      clock.Clock
 	// Time is what the firmware's clock is to read now, and TimeSet is given a time the firmware set it to. Both are called
 	// from goroutines that Close waits for, and while a clock chip holds the emulator up, so neither waits on the monitor.
@@ -83,6 +84,7 @@ type Config struct {
 	Time    func() time.Time
 	TimeSet func(time.Time)
 	Log     io.Writer // the emulator's own messages and the controller's lines; never an error
+	Console io.Writer // given the console's text as it is read, which it must not hold up; nil for none
 	// Tell is given the controller's words, one at a time, from a goroutine of the controller's own that Close waits for:
 	// it must not wait on whoever calls Close.
 	Tell func(Word)
@@ -262,10 +264,15 @@ func (c *Controller) command() error {
 		packets = a.String()
 	}
 	args, err := commandLine(c.cfg.Recipe, c.cfg.Directory, c.cfg.MACs, c.addr.Name, packets, !c.cfg.NoSandbox)
-	if err == nil {
-		c.args = args
+	if err != nil {
+		return err
 	}
-	return err
+	if c.cfg.TraceI2C {
+		// A name in the directory the emulator runs in, which needs no quoting as the directory's own would.
+		args = append(args, "-trace", UnansweredEvent+",file="+TraceFile)
+	}
+	c.args = args
+	return nil
 }
 
 // resolve is the UDP address addr, its port chosen, where it is 0, by binding it once.

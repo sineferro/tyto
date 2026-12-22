@@ -430,6 +430,37 @@ What the host writes to its serial console is typed at the firmware's port, and 
 host as typed text, from the moment the node serves. Each direction holds a bounded amount, and the text that comes past it
 is lost.
 
+### Probe an image first
+
+Before an image has an emulation file, `tyto fw probe --machine TYPE --image FILE` boots it with no machine behind it and
+says what it wanted: how far the boot got, both the furthest stage and the stage at the end, the restarts, the units that
+failed to start, the GPIO lines the console says were not found, the pins of the SoC's main GPIO controller the firmware
+drove, and, from an emulator that traces them, the I2C addresses nothing answered. Pins of other controllers, such as a
+second GPIO controller or serial GPIO, are not read. Where the monitor stops answering, or no read of every pin
+completed, the report says the pins are not known.
+It then prints an emulation file as far as the run tells, which `tyto roost check` reads once it is in the platform tree.
+Lines and parts are left to you, since only you know the board.
+
+The addresses are listed where the emulator has the `i2c_start_unanswered` trace event (`qemu-system-arm -trace help`
+lists it): by bus, with each address, whether the start was to send or to receive, and how often it was seen. Stock QEMU
+has no such event, and the report then says that the list is not available. The list needs an emulator built with the
+`log` trace backend: with `simple` the file is binary and reads as no addresses and lines not understood, and with
+`syslog` the report says the trace could not be read. Once the trace is longer than is read of it, the probe turns the
+event off and the report says the list was cut.
+
+```
+tyto fw probe --machine ast2600-evb --image obmc.static.mtd --out probe-out
+```
+
+Without `--emulation` the image is put whole at the start of one flash of its size, and the board has one network port,
+the first the machine wires. An image laid out or wired otherwise needs a file that says so, given with `--emulation`; run
+the probe again with each change. The exit code is 0 when the service root answered and 1 when it did not, when the run
+was interrupted, or when a file of `--out` could not be written at the end, with the report printed in each case. Where
+the emulator ended or did not start, its own last messages go to standard error and follow the report in `report.txt`. A
+printed file from a run whose service root did not answer says so above its ready bound, which is then the one the run
+used. The run's own directory, made under `--out` or else the temporary directory, holds a unix socket, so that path
+must be short. See [the command line](../reference/cli.md#tyto-fw-probe).
+
 ## Choose a machine or platform
 
 List the roost's `platforms/` directory: each subdirectory is a tree you can serve. Each holds the `bundles/` that say

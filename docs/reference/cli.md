@@ -9,7 +9,7 @@ and its exit codes in [exit-codes.md](exit-codes.md).
 ## `tyto`
 
 ```text
-usage: tyto capture [flags], tyto capture sanitize|verify|tag [flags], tyto record [flags], tyto record sanitize|verify|summarize|ipmi [flags], tyto serve [flags], tyto roost init|check|scaffold|gaps|compare [flags], or tyto --version
+usage: tyto capture [flags], tyto capture sanitize|verify|tag [flags], tyto record [flags], tyto record sanitize|verify|summarize|ipmi [flags], tyto serve [flags], tyto roost init|check|scaffold|gaps|compare [flags], tyto fw probe [flags], or tyto --version
 
 Usage:
   tyto [flags]
@@ -18,6 +18,7 @@ Usage:
 Available Commands:
   capture     Record a BMC's Redfish service and sanitize the capture
   completion  Generate the autocompletion script for bash, zsh or fish
+  fw          Work with a controller's firmware image
   help        Help about any command
   record      Record a Redfish client's traffic to a BMC
   roost       Make, check or compare a roost
@@ -259,6 +260,67 @@ Usage:
 
 Flags:
   -h, --help[=true|false]   help for zsh
+```
+
+## `tyto fw`
+
+```text
+Work with a controller's firmware image.
+
+Exit codes:
+  0   done
+  2   usage error: a bad flag or argument
+
+Usage:
+  tyto fw [flags]
+  tyto fw [command]
+
+Available Commands:
+  probe       Boot a firmware image and report what it wanted
+
+Flags:
+  -h, --help[=true|false]   help for fw
+
+Use "tyto fw [command] --help" for more information about a command.
+```
+
+## `tyto fw probe`
+
+```text
+Boot a controller's firmware image in an emulator, with no machine behind it, and report what it wanted.
+
+The image is run as a node runs an emulated controller: in the emulator's sandbox unless --no-sandbox, with no route out,
+its console drained and, where the emulation file names lines, every one at rest. It is stopped 60s after its service
+root first answers, or at --within. The report says how far the boot got (loader, kernel, init, login, redfish) and
+when, the furthest stage and the stage at the end, the restarts, the units that failed to start and the GPIO lines the
+console says were not found, the pins of the main GPIO controller the firmware drove, and the I2C addresses nothing
+answered, where the emulator traces them with its log backend. Of the console it quotes those names alone.
+
+The report is printed, followed by an emulation file as far as the run tells; --out keeps both, as report.txt and
+emulation.yaml, with the console in console.log (its first 4 MiB). Where the emulator ended or did not start, its own
+last messages go to standard error and follow the report in report.txt. Nothing in --out is overwritten, and a run
+directory that an ended probe left in --out is removed. An interrupt stops the run, and the report is still printed. The
+run directory, under --out or else the temporary directory, holds a unix socket, so that path must be short.
+
+Exit codes:
+  0   done: the image's service root answered
+  1   the service root did not answer, the emulator did not start, the run was interrupted, or a file of --out could not be written at the end; the report is printed
+  2   usage error: a bad flag or file, or a directory that cannot be used
+  5   internal error
+
+Usage:
+  tyto fw probe [flags]
+
+Flags:
+      --emulation FILE            an emulation file whose recipe lays the image out and wires the board; without it the image is whole at 0 of one flash of its size, with one network port
+      --emulator QEMU             the emulator program (default qemu-system-arm)
+  -h, --help[=true|false]         help for probe
+      --image FILE                the firmware image; required
+      --machine TYPE              the emulator's machine type for the image's board; required
+      --memory SIZE               the machine's memory, as 512MiB; the machine's own by default
+      --no-sandbox[=true|false]   run the emulator outside its sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a program built without seccomp
+      --out DIR                   where the report, the emulation file and the console are left
+      --within duration           stop the firmware this long after its start, at most 30m (default 5m0s)
 ```
 
 ## `tyto record`

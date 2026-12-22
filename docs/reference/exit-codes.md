@@ -48,6 +48,22 @@ A command's `--help` lists the same codes.
 | 2 | usage error: a bad flag, input or path, or a filesystem the operator must fix |
 | 5 | internal error |
 
+## `tyto fw`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | done |
+| 2 | usage error: a bad flag or argument |
+
+## `tyto fw probe`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | done: the image's service root answered |
+| 1 | the service root did not answer, the emulator did not start, the run was interrupted, or a file of --out could not be written at the end; the report is printed |
+| 2 | usage error: a bad flag or file, or a directory that cannot be used |
+| 5 | internal error |
+
 ## `tyto record`
 
 | Code | Meaning |

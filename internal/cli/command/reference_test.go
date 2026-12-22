@@ -43,6 +43,8 @@ var documentedCommands = []documented{
 	{"tyto capture sanitize", sanitizeExits, sanitize.Flags},
 	{"tyto capture tag", tagExits, capture.TagFlags},
 	{"tyto capture verify", verifyExits, sanitize.VerifyFlags},
+	{"tyto fw", fwExits, nil},
+	{"tyto fw probe", probeExits, probeFlags},
 	{"tyto record", recordExits, record.Flags},
 	{"tyto record ipmi", recordShimExits, record.ShimFlags},
 	{"tyto record sanitize", recordSanitizeExits, sanitize.PairedFlags},

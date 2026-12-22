@@ -105,6 +105,19 @@ refused, naming it, except those that begin `TYTO_TEST_`, which belong to the te
 | `max-input` | flag | `4294967296` | the most bytes a capture directory's files and bodies may total; raises 4 GiB |
 | `max-body` | flag | `67108864` | the most bytes of one body of a capture directory; raises 64 MiB, up to 1 GiB |
 
+## `tyto fw probe`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `machine` | flag |  | the emulator's machine type for the image's board; required |
+| `image` | flag |  | the firmware image; required |
+| `emulation` | flag |  | an emulation file whose recipe lays the image out and wires the board; without it the image is whole at 0 of one flash of its size, with one network port |
+| `memory` | flag |  | the machine's memory, as 512MiB; the machine's own by default |
+| `within` | flag | `5m` | stop the firmware this long after its start, at most 30m |
+| `emulator` | flag | `qemu-system-arm` | the emulator program |
+| `no-sandbox` | flag | `false` | run the emulator outside its sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a program built without seccomp |
+| `out` | flag |  | where the report, the emulation file and the console are left |
+
 ## `tyto record`
 
 | Setting | Given by | Default | Meaning |

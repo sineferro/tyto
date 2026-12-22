@@ -419,6 +419,20 @@ A restore is whole or changes nothing.
   console does not hold up. What the bound took before it was sent, and what no retry got through, is counted as
   `solCharactersLost`. It takes no goroutine and no timer of its own.
 
+## Probing an image
+
+`tyto fw probe` holds what the emulator and the firmware make to these bounds:
+
+- The emulator's list of its trace events: 1 MiB (`emulated.maxEvents`), within 30 seconds (`probe.traceWait`). Without the
+  event for unanswered I2C starts in it, the report says that there is no list of addresses.
+- The trace of those starts: 16 MiB (`probe.traceBytes`) and 262144 lines (`probe.traceLines`) are read, and the report says
+  when there was more. 64 distinct addresses are kept (`probe.maxItems`). The emulator writes the trace in the run's own
+  directory, which is removed with the run. The probe looks at the trace's size every 100 ms (`probe.pinsEvery`), and
+  once it is past 16 MiB turns the event off over the monitor, so that the file stops growing; a monitor that refuses
+  stops the run.
+- The console: a line is read up to 1 KiB (`probe.maxLine`), and the bytes of a line past that are passed over unread.
+- The pins: every 100 ms (`probe.pinsEvery`), each read under the monitor's 10 s timeout.
+
 ## A host's virtual machine
 
 Where `serve --vm` runs a computer's host, the program's monitor and console are held to these bounds:

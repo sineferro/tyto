@@ -359,6 +359,9 @@ func (c *Controller) drain(p *qemu.Process, to *ring) {
 		n, err := p.Console.Read(buf)
 		if n > 0 {
 			_, _ = to.Write(buf[:n])
+			if c.cfg.Console != nil {
+				_, _ = c.cfg.Console.Write(buf[:n])
+			}
 			c.hookConsole(to)
 		}
 		if err != nil {

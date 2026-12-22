@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/sineferro/tyto/internal/qemu"
 )
@@ -42,7 +43,8 @@ type Conf struct {
 	Stray     bool   // it leaves a process in a group of its own, which holds its standard error and outlives it
 	Keep      bool   // it tells of no device that it was asked to delete, as the test does by Proc.Event if any is to be told
 	Refuse    string // the command it answers with an error
-	RefusePin string // the pin of the GPIO device that qom-get and qom-set of it answer with an error
+	RefusePin string // the pin of the GPIO device that qom-get and qom-set of it answer with an error; "*" for every pin
+	Events    string // the trace events it lists when asked for them, in place of running, one to a line
 }
 
 // gpioPath is the object whose properties are the pins that the fake keeps levels of, as the emulated SoC's GPIO device has.
@@ -117,6 +119,9 @@ func fakeMain() {
 		fmt.Fprint(os.Stderr, conf.Die)
 		os.Exit(1)
 	}
+	if n := len(os.Args); n > 2 && os.Args[n-2] == "-trace" && os.Args[n-1] == "help" {
+		listEvents(conf)
+	}
 	ctl, err := net.Dial("tcp", conf.Ctl)
 	if err != nil {
 		os.Exit(9)
@@ -158,6 +163,18 @@ func fakeMain() {
 		f.serve(conf)
 	}
 	select {}
+}
+
+// listEvents prints the events and ends, as the program does, once it has kept its arguments beside itself for the test.
+// One that hangs at "trace" never ends.
+func listEvents(conf Conf) {
+	args, _ := json.Marshal(os.Args[1:])
+	_ = os.WriteFile(os.Args[0]+".help", args, 0o600) //nolint:gosec // the file beside the program
+	fmt.Print(conf.Events)
+	if conf.Hang == "trace" {
+		time.Sleep(time.Hour)
+	}
+	os.Exit(0)
 }
 
 type fakeProc struct {
@@ -422,7 +439,7 @@ func (f *fakeProc) pin(command string, id int, args json.RawMessage, refuse stri
 		Value    bool
 	}
 	said := map[string]any{"saw": command, "args": args}
-	if json.Unmarshal(args, &a) != nil || a.Property == refuse {
+	if json.Unmarshal(args, &a) != nil || a.Property == refuse || refuse == "*" {
 		f.say(said)
 		f.write(f.qmp, fmt.Sprintf(`{"error": {"class": "GenericError", "desc": "refused"}, "id": %d}`+"\r\n", id))
 		return

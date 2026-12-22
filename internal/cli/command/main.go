@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Command tyto runs the tools, capture and record, serves simulated nodes, and makes and checks roosts.
+// Command tyto runs the tools, capture and record, serves simulated nodes, makes and checks roosts, and probes firmware.
 package command
 
 import (
@@ -19,7 +19,7 @@ import (
 
 const usage = "usage: tyto capture [flags], tyto capture sanitize|verify|tag [flags], tyto record [flags], " +
 	"tyto record sanitize|verify|summarize|ipmi [flags], tyto serve [flags], " +
-	"tyto roost init|check|scaffold|gaps|compare [flags], or tyto --version"
+	"tyto roost init|check|scaffold|gaps|compare [flags], tyto fw probe [flags], or tyto --version"
 
 var errUsage = &exit.Error{Kind: exit.Usage}
 
@@ -86,7 +86,7 @@ func newRoot(environ []string) *cobra.Command {
 	root.SetHelpCommand(helpCommand(root))
 	root.SetFlagErrorFunc(func(*cobra.Command, error) error { return errUsage })
 	root.AddCommand(captureCommand(environ), recordCommand(environ), serveCommand(environ), roostCommand(environ),
-		completionCommand())
+		fwCommand(environ), completionCommand())
 	return root
 }
 
