@@ -113,6 +113,13 @@ func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, https,
 	if err != nil {
 		return nil, err
 	}
+	if r.Clock != nil {
+		path := portPath(dir)
+		if len(path) > maxSocket {
+			return nil, ErrDirectory
+		}
+		args = append(args, "-gdb", "unix:"+qemu.Quote(path)+",server=on,wait=off")
+	}
 	usb, err := usbArgs(r, dir)
 	if err != nil {
 		return nil, err

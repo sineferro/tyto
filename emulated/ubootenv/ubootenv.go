@@ -29,9 +29,14 @@ func Read(b []byte) (Vars, bool) {
 	if len(b) < 5 || binary.LittleEndian.Uint32(b) != crc32.ChecksumIEEE(b[4:]) {
 		return nil, false
 	}
+	return entries(b[4:], false)
+}
+
+// entries reads variables to the empty entry that ends them. One without a name and an equals sign is skipped, or refuses the
+// whole where strict.
+func entries(rest []byte, strict bool) (Vars, bool) {
 	var out Vars
 	at := map[string]int{} // the place of each name in out
-	rest := b[4:]
 	for {
 		end := bytes.IndexByte(rest, 0)
 		if end < 0 {
@@ -40,7 +45,11 @@ func Read(b []byte) (Vars, bool) {
 		if end == 0 {
 			return out, true
 		}
-		if name, value, ok := strings.Cut(string(rest[:end]), "="); ok {
+		name, value, ok := strings.Cut(string(rest[:end]), "=")
+		switch {
+		case strict && (!ok || name == ""):
+			return nil, false
+		case ok:
 			if i, seen := at[name]; seen {
 				out[i].Value = value
 			} else {
@@ -50,6 +59,13 @@ func Read(b []byte) (Vars, bool) {
 		}
 		rest = rest[end+1:]
 	}
+}
+
+// List returns the variables of a list as a boot loader holds its built-in ones: each name=value and a zero byte, an empty
+// entry to end them, with no CRC. It is ok only where the list ends within b, holds a variable and every entry names one.
+func List(b []byte) (Vars, bool) {
+	out, ok := entries(b, true)
+	return out, ok && len(out) > 0
 }
 
 // set puts v in its place in vs, which it may append to.

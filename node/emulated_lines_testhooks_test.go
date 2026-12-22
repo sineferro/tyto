@@ -96,6 +96,13 @@ func powerIs(state string) func(machine.Instant) bool {
 	}
 }
 
+func bootIs(state string) func(machine.Instant) bool {
+	return func(v machine.Instant) bool {
+		x, _ := v.Value(machine.Region("host", machine.BootProgress))
+		return x.Text == state
+	}
+}
+
 // ordersOf counts what the controller told the machine to do, by the act.
 func ordersOf(e *emuNode, act machine.Act) int {
 	batches, _, _ := e.n.Machine().Events(0)
@@ -387,6 +394,13 @@ func TestEmulatedLines(t *testing.T) {
 				adminWant(t, e.n, 204, "POST", "/admin/v1/machine/button", hostBody)
 				e.clk.Advance(step)
 				until(t, e, "the host on", powerIs(machine.PowerOn))
+				// the press is to reach a booted host whose OS would not turn it off, so that only a hold could
+				e.n.Machine().Do(machine.Command{From: byOperator(),
+					Act: machine.OS{Computer: "host", Response: machine.OSIgnores}})
+				for range 2 {
+					e.clk.Advance(step)
+				}
+				until(t, e, "the host booted", bootIs("OSRunning"))
 				f.AwaitPin(pinPowerGood, true)
 				pressUntilHeld(t, e, f, words)
 				e.clk.Advance(3 * step)

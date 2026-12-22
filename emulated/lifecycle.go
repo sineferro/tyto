@@ -46,6 +46,8 @@ const (
 	start order = iota + 1
 	stop
 	reset
+	again   // the run that asked is started over
+	factory // the storage is built again
 )
 
 // run is one launch of the emulator. Its fields below the line belong to the controller's lock.
@@ -55,6 +57,7 @@ type run struct {
 	ring    *ring
 	drained chan struct{} // closed once its console has been read to its end; nil where it is not read
 	client  *qmp.Client
+	reset   chan struct{} // sent to at each reset, for the run's keeper
 	ctx     context.Context
 	cancel  context.CancelFunc
 	gs      sync.WaitGroup // its goroutines, which only the controller's loop adds to and waits for
@@ -64,6 +67,7 @@ type run struct {
 	lost     bool
 	restarts int
 	noSSIF   bool // the firmware refused to be read over SMBus; the holder of the in-band turn's
+	over     bool // it is a start over, after which a firmware that wipes its environment again boots as it is
 }
 
 // order queues o, and gives the number of starts ordered so far.
@@ -71,7 +75,7 @@ func (c *Controller) order(o order) uint64 {
 	c.mu.Lock()
 	if !c.closed {
 		c.orders = append(c.orders, o)
-		if o == start {
+		if o == start || o == factory {
 			c.starts++
 		}
 	}
@@ -93,6 +97,9 @@ func (c *Controller) interrupt() {
 		r.ours = true
 	}
 	c.mu.Unlock()
+	if r != nil {
+		r.cancel()
+	}
 	if r != nil && r.proc.Monitor != nil {
 		r.proc.Monitor.Close()
 	}
@@ -125,7 +132,12 @@ func (c *Controller) loop() {
 			switch o {
 			case start:
 				c.launched++
-				c.launch(c.launched)
+				c.launch(c.launched, 0, false)
+			case again:
+				c.restart()
+			case factory:
+				c.launched++
+				c.rebuild(c.launched)
 			case stop:
 				c.end()
 			case reset:
@@ -224,7 +236,7 @@ func (c *Controller) spawn(console bool, number uint64) (*run, error) {
 	refused := &refusal{}
 	proc, children := qemu.New(c.cfg.QEMU, c.args, io.MultiWriter(refused, qemu.Capped(&c.logMu, c.cfg.Log, qemu.MaxStderr)))
 	proc.Cmd.Dir = c.cfg.Directory
-	r := &run{proc: proc, refused: refused, ring: &ring{}, number: number}
+	r := &run{proc: proc, refused: refused, ring: &ring{}, number: number, reset: make(chan struct{}, 1)}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	c.mu.Lock()
 	if c.closed {
@@ -381,7 +393,7 @@ func (c *Controller) classify(r *run, err error) error {
 
 // launch starts a run, if none is, and lets it go. It first waits for the run before to have ended, with its goroutines, so
 // that no two processes share the storage and every word of that run is queued before this one launches.
-func (c *Controller) launch(number uint64) {
+func (c *Controller) launch(number uint64, restarts int, over bool) {
 	c.mu.Lock()
 	running, last := c.cur != nil, c.last
 	c.mu.Unlock()
@@ -392,7 +404,7 @@ func (c *Controller) launch(number uint64) {
 		c.hookAwaitRun()
 		last.gs.Wait()
 	}
-	switch err := reconcile(c.cfg.Directory, c.cfg.Recipe, c.cfg.MACs); {
+	switch err := reconcile(c.cfg.Directory, c.cfg.Recipe, c.cfg.MACs, c.defaultsAt); {
 	case errors.Is(err, errUnreadable):
 		c.logLine("the boot environment of the boot flash holds something unreadable, which was left as it was")
 	case err != nil:
@@ -412,6 +424,10 @@ func (c *Controller) launch(number uint64) {
 	if r == nil {
 		return
 	}
+	c.mu.Lock()
+	r.restarts += restarts
+	r.over = over
+	c.mu.Unlock()
 	if err != nil {
 		c.lose(r)
 		return
@@ -427,12 +443,19 @@ func (c *Controller) launch(number uint64) {
 		c.lose(r)
 		return
 	}
+	k := &keeper{c: c, r: r}
+	if c.keepsDate() {
+		k.write() // before the firmware runs: detaching lets it, and so does the order after
+	}
 	if r.client.Execute("cont") != nil {
 		c.lose(r) // a process that does not go is of no use, whatever its monitor said
 		return
 	}
 	if w != nil {
 		c.goroutine(r, func() { c.watch(r, w) })
+	}
+	if c.keepsDate() || c.cfg.Recipe.Environment != nil {
+		c.goroutine(r, func() { c.tend(k) })
 	}
 	bound := c.cfg.Clock.NewTimer(c.cfg.Recipe.Ready.Within)
 	tick := c.cfg.Clock.NewTimer(pollEvery)
@@ -452,12 +475,16 @@ func (c *Controller) event(r *run, e qmp.Event) {
 	}
 	c.nudgeLines()
 	var d struct{ Guest bool }
-	if json.Unmarshal(e.Data, &d) != nil || !d.Guest {
-		return
+	if json.Unmarshal(e.Data, &d) == nil && d.Guest {
+		c.mu.Lock()
+		r.restarts++
+		c.mu.Unlock()
 	}
-	c.mu.Lock()
-	r.restarts++
-	c.mu.Unlock()
+	select {
+	case r.reset <- struct{}{}: // after the count, which a start over carries
+	default:
+	}
+	c.hookReset()
 }
 
 // tell queues a word for the teller.

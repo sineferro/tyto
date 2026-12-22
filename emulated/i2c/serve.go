@@ -21,6 +21,9 @@ type Device interface {
 	Read() byte
 }
 
+// stopper is a part that acts on what a transfer left once it stops.
+type stopper interface{ Stop() }
+
 // The requests of the emulator: two bytes, the first the step of the transfer and the second the byte written, or 0.
 const (
 	startWrite = 'W'
@@ -62,6 +65,9 @@ func Serve(conn io.ReadWriter, d Device) error {
 		case nak:
 			continue
 		case stop:
+			if s, ok := d.(stopper); ok {
+				s.Stop()
+			}
 			open = false
 			continue
 		default:

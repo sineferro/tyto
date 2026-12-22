@@ -30,4 +30,5 @@ recipes:
     i2c:                                    # parts of its device tree that no multiplexer is behind: bus 9 is its tenth
       - {bus: aspeed.i2c.bus.9, address: 0x4b, kind: sensor, signal: gpu1.temp}   # a tmp75
       - {bus: aspeed.i2c.bus.9, address: 0x50, kind: eeprom, size: 8KiB, fru: 0}   # a 24c64
+      - {bus: aspeed.i2c.bus.6, address: 0x6f, kind: clock, chip: nct3018y}   # QEMU's board has one too; this is found first
     ready: {within: 3m}

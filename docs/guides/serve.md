@@ -325,8 +325,9 @@ directory, and the log says where. Each start removes the file of the start befo
 
 The parts that the recipe's `i2c` list names are played by the node on the firmware's buses, each over a socket in the
 controller's directory: a temperature sensor follows a signal of the machine, an EEPROM holds a FRU device of the BMC's IPMI,
-and a register file reads the presence, power and firmware versions of the machine's parts. A part answers from what the node
-last gave it and never waits on the node. A part that answers too late is cut off by the emulator and connected again, which
+a register file reads the presence, power and firmware versions of the machine's parts, and a clock chip tells the
+controller's time. A part answers from what the node last gave it, the clock from the node's time, and never waits on the
+emulator. A part that answers too late is cut off by the emulator and connected again, which
 loses one transfer; the firmware runs on.
 
 The recipe's `lines` join the firmware's pins to the machine: its power, reset and NMI outputs act on the computer, and its
@@ -380,11 +381,23 @@ faults `status`, `tls`, `truncate`, `expire` and `stale-etag`, `ipmi-code`, `ipm
 `method`, `path`, `netFn` or `command`, a `hang` with `bytes`, pins and desync. The calls on the simulated controller are
 refused with the reason `bmc-emulated-simulated`: the session timeout, `controller-lockdown`, `controller-unlock`,
 `controller-reports`, `controller-log`, `controller-apply-fails`, a call on any controller but the BMC's reset, `surface-set`,
-the update expectations, refusals and stalls, the attestation symptoms, the snapshot and the restore, and the request logs
-`requests`, `redfish-requests` and `ipmi-requests`, which only the simulated controller keeps. A factory default of the
-BMC is refused with `bmc-factory-default`, and the node's clock cannot be scaled or advanced, since the firmware runs on wall
-time. The acts on the machine, AC, buttons, the host, are the node's own and work as before, and the operator's reset of the
-BMC is a reset of the emulated machine, which ends the connections the firmware held.
+the update expectations, refusals and stalls, the attestation symptoms, a level move, the snapshot and the restore, and the
+request logs `requests`, `redfish-requests` and `ipmi-requests`, which only the simulated controller keeps. The node's clock
+cannot be scaled or advanced, since the firmware runs on wall time.
+
+An update is the firmware's own: it writes its flash and restarts, and the node reads none of its tasks or versions, so the
+machine's versions and level do not change by it. Where an update leaves the boot environment without the file's variables,
+the emulator is stopped, ended and started again on the same flash with them put back, once a start: a firmware that loses
+them again boots as it is, and the log says so. An AC loss writes nothing: the flash holds what the firmware had written. A
+factory default of the BMC builds its storage again beside the old, from the image only if its hash is still the one the node
+was started with, and starts it where it ran.
+
+A recipe with a `clock`, or a `clock` part on a bus, has the firmware given the controller's time, the one its answers are
+dated by, and a time the firmware sets is the controller's from then on, NTP turned off as a client turns it off to set the
+clock; without either the firmware is given no date. With a `clock`, the firmware's clock is read every 5 s, and not at a
+reset, whose registers the emulator has cleared by then: a set in the 5 s before a reset or an AC loss can be lost. The acts
+on the machine, AC, buttons, the host, are the node's own and work as before, and the operator's reset of the BMC is a reset
+of the emulated machine, which ends the connections the firmware held.
 
 ### The host of an emulated BMC
 

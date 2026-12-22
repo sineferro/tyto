@@ -55,6 +55,9 @@ func refuseSimulated(b *operator.Backend) {
 		b.IPMILog = func() ([]operator.IPMILogged, error) { return nil, errEmulatedSimulated }
 	}
 	b.Restore = func([]byte) error { return errEmulatedSimulated }
+	if b.Level != nil {
+		b.Level = func(string) error { return errEmulatedSimulated }
+	}
 	if call := b.Controller; call != nil {
 		b.Controller = func(id string, c operator.Call) error {
 			if id != string(answerer.BMC) || c != operator.CallReset && c != operator.CallFactoryDefault {

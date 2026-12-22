@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -573,6 +574,29 @@ func (c readCounted) Read(b []byte) (int, error) {
 }
 
 // writeSignal closes writing when the client first writes to it.
+// closeAfterRead is a connection whose close waits until something was read from it.
+type closeAfterRead struct {
+	net.Conn
+	read chan struct{}
+	once sync.Once
+}
+
+func (c *closeAfterRead) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 {
+		c.once.Do(func() { close(c.read) })
+	}
+	return n, err
+}
+
+func (c *closeAfterRead) Close() error {
+	select {
+	case <-c.read:
+	case <-time.After(failsafe):
+	}
+	return c.Conn.Close()
+}
+
 type writeSignal struct {
 	net.Conn
 	writing chan struct{}
@@ -787,6 +811,29 @@ func TestClient(t *testing.T) {
 			t.Fatalf("the peer read %v after the timeout, want the connection closed", err)
 		}
 		conn.Close()
+	})
+
+	t.Run("an answer read once the timeout has passed is not taken, nor its connection kept", func(t *testing.T) {
+		p, clk, c := rig(t)
+		c.Timeout = 30 * time.Second
+		dial := c.Dial
+		// A TLS connection tells the peer of its close before it closes, and the peer may answer in between.
+		c.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := dial(ctx, network, addr)
+			return &closeAfterRead{Conn: conn, read: make(chan struct{})}, err
+		}
+		done := inBackground(t.Context(), c, getOf("/redfish/v1/"))
+		conn, br := p.next(t, done)
+		receive(t, br)
+		armed(t, clk)
+		clk.Advance(30 * time.Second)
+		peerSends(t, conn, plainOK)
+		if o := await(t, done); !errors.Is(o.err, ErrTimeout) {
+			t.Fatalf("Do = %+v, %v; want ErrTimeout", o.resp, o.err)
+		}
+		if o, _, _ := answered(t, p, c, getOf("/redfish/v1/Systems"), plainOK); o.err != nil || o.ex.Reused || o.ex.Resent {
+			t.Fatalf("Do = %+v, %v; want the next request sent once, over a new connection", o.ex, o.err)
+		}
 	})
 
 	t.Run("the timeout covers writing the request", func(t *testing.T) {

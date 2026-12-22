@@ -482,6 +482,7 @@ type platform.PowerSource
   external bool
 
 type platform.Recipe
+  clock *platform.RecipeClock omitempty
   console string omitempty
   devices []platform.RecipeDevice omitempty
   environment *platform.RecipeEnv omitempty
@@ -499,6 +500,14 @@ type platform.Recipe
   storage []platform.RecipeStorage
   usb *platform.RecipeUSB omitempty
 
+type platform.RecipeClock
+  at uint32
+  rtc string
+
+type platform.RecipeDefaults
+  at platform.Size
+  size platform.Size
+
 type platform.RecipeDevice
   address int omitempty
   bus string
@@ -507,12 +516,15 @@ type platform.RecipeDevice
 
 type platform.RecipeEnv
   at platform.Size
+  defaults *platform.RecipeDefaults omitempty
+  replace bool omitempty
   set platform.EnvSet
   size platform.Size
 
 type platform.RecipeI2C
   address int
   bus string
+  chip string omitempty
   fru *uint8 omitempty
   kind string
   registers []platform.RecipeRegister omitempty
@@ -537,6 +549,7 @@ type platform.RecipeMachine
 
 type platform.RecipePiece
   at platform.Size
+  from platform.Size omitempty
   length platform.Size omitempty
 
 type platform.RecipePort

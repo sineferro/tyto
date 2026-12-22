@@ -38,10 +38,12 @@ recipes:
     storage:
       - {as: flash, size: 64MiB, pieces: [{at: 1MiB, length: 1MiB}, {at: 0, length: 64KiB}]}
       - {as: flash, index: 2, size: 1MiB}
-      - {as: emmc, size: 16MiB, pieces: [{at: 0}]}
+      - {as: emmc, size: 16MiB, pieces: [{at: 0, from: 64KiB}]}
     environment:
       at: 0x140000
       size: 128KiB
+      replace: true
+      defaults: {at: 0x100000, size: 8KiB}
       set:
         bootcmd: run boot
         ethaddr: {mac: eth0}
@@ -66,6 +68,7 @@ recipes:
           - {at: 0, reads: presence, of: gpu1}
           - {at: 1, reads: power, of: host}
           - {at: 2, reads: version, of: gpu1, firmware: fw, field: 1}
+    clock: {rtc: aspeed, at: 0x1e781000}
     ready: {within: 3m}
 `
 
@@ -141,6 +144,34 @@ func delayedButton(key string) emuRow {
 
 // emuBroken is the rich file broken in one field each.
 var emuBroken = []emuRow{
+	{"a clock of a layout outside the list", emuSub("rtc: aspeed", "rtc: ds1338"), platform.ErrMalformed, "/recipes/0/clock/rtc",
+		"ds1338"},
+	{"a clock of no layout", emuSub("rtc: aspeed, ", ""), platform.ErrMalformed, "/recipes/0/clock/rtc", ""},
+	{"a clock of no address", emuSub(", at: 0x1e781000}", "}"), platform.ErrMalformed, "/recipes/0/clock/at", ""},
+	{"a clock at an address of no whole word", emuSub("at: 0x1e781000", "at: 0x1e781002"), platform.ErrMalformed,
+		"/recipes/0/clock/at", ""},
+	{"a clock whose registers pass the address space", emuSub("at: 0x1e781000", "at: 0xfffffff0"), platform.ErrMalformed,
+		"/recipes/0/clock/at", ""},
+	{"a clock past 32 bits", emuSub("at: 0x1e781000", "at: 0x100000000"), platform.ErrMalformed, "/recipes/0/clock/at", ""},
+	{"a piece from below nothing", emuSub("from: 64KiB", "from: -1"), platform.ErrMalformed,
+		"/recipes/0/storage/2/pieces/0/from", ""},
+	{"a piece from past any image", emuSub("from: 64KiB", "from: 5GiB"), platform.ErrMalformed,
+		"/recipes/0/storage/2/pieces/0/from", ""},
+	{"a piece whose offset and length pass any image", emuSub("{at: 1MiB, length: 1MiB}",
+		"{at: 1MiB, from: 4GiB, length: 1MiB}"), platform.ErrMalformed, "/recipes/0/storage/0/pieces/0/from", ""},
+	{"a piece of no length from where the largest image ends", emuSub("from: 64KiB", "from: 4GiB"), platform.ErrMalformed,
+		"/recipes/0/storage/2/pieces/0/from", ""},
+	{"a piece that ends a KiB past the largest image", emuSub("{at: 1MiB, length: 1MiB}",
+		"{at: 1MiB, from: 4193281KiB, length: 1MiB}"), platform.ErrMalformed, "/recipes/0/storage/0/pieces/0/from", ""},
+	{"a replace that is no bool", emuSub("replace: true", "replace: 7"), platform.ErrMalformed,
+		"/recipes/0/environment/replace", ""},
+	{"defaults of no size", emuSub(", size: 8KiB}", "}"), platform.ErrMalformed, "/recipes/0/environment/defaults/size", ""},
+	{"defaults over the bound", emuSub("size: 8KiB}", "size: 1025KiB}"), platform.ErrMalformed,
+		"/recipes/0/environment/defaults/size", ""},
+	{"defaults below nothing", emuSub("{at: 0x100000,", "{at: -1,"), platform.ErrMalformed,
+		"/recipes/0/environment/defaults/at", ""},
+	{"defaults past any image", emuSub("{at: 0x100000,", "{at: 4GiB,"), platform.ErrMalformed,
+		"/recipes/0/environment/defaults/at", ""},
 	{"an unknown key", emuSub("    kcs: 3\n", "    kcs: 3\n    colour: red\n"), platform.ErrMalformed, "/recipes/0", "colour"},
 	{"a piece that starts past the end", emuSub("{at: 1MiB, length: 1MiB}", "{at: 64MiB, length: 1MiB}"),
 		platform.ErrMalformed, "/recipes/0/storage/0/pieces/0", ""},
@@ -182,6 +213,15 @@ var emuBroken = []emuRow{
 
 	{"a part of a kind outside the list", emuSub("kind: sensor", "kind: lm75"), platform.ErrMalformed, "/recipes/0/i2c/0/kind",
 		"lm75"},
+	{"a clock chip outside the list", emuChip(emuSub("chip: nct3018y", "chip: ds1338")), platform.ErrMalformed,
+		"/recipes/0/i2c/0/chip", "ds1338"},
+	{"a clock chip of no chip", emuChip(emuSub(", chip: nct3018y", "")), platform.ErrMalformed, "/recipes/0/i2c/0/chip", ""},
+	{"a clock chip with a signal", emuChip(emuSub("kind: clock,", "kind: clock, signal: gpu1.temp,")), platform.ErrMalformed,
+		"/recipes/0/i2c/0/signal", ""},
+	{"a sensor with a chip", emuSub("kind: sensor,", "kind: sensor, chip: nct3018y,"), platform.ErrMalformed,
+		"/recipes/0/i2c/0/chip", ""},
+	{"a clock chip beside the clock of the registers", emuSub("kind: sensor, signal: gpu1.temp}",
+		"kind: clock, chip: nct3018y}"), platform.ErrMalformed, "/recipes/0/clock", ""},
 	{"a sensor of no signal", emuSub(", signal: gpu1.temp}", "}"), platform.ErrMalformed, "/recipes/0/i2c/0/signal", ""},
 	{"a sensor with a size", emuSub("kind: sensor,", "kind: sensor, size: 256,"), platform.ErrMalformed,
 		"/recipes/0/i2c/0/size", ""},
@@ -463,11 +503,25 @@ var emuMore = []emuRow{
 		"/recipes/0/environment/set", ""},
 }
 
+// emuChip is a file whose clock is a chip on a bus, in the place of its sensor and of the clock of the registers, with mutate
+// applied.
+func emuChip(mutate func(string) string) func(string) string {
+	return func(s string) string {
+		s = emuSub("kind: sensor, signal: gpu1.temp}", "kind: clock, chip: nct3018y}")(s)
+		return mutate(emuSub("    clock: {rtc: aspeed, at: 0x1e781000}\n", "")(s))
+	}
+}
+
 // emuEdge are the edges that the rows above step over: each file must be accepted.
 var emuEdge = []struct {
 	name   string
 	mutate func(string) string
 }{
+	{"a clock chip and no clock of the registers", emuChip(func(s string) string { return s })},
+	{"a clock in the last words of the address space", emuSub("at: 0x1e781000", "at: 0xffffffec")},
+	{"defaults of 1 MiB", emuSub("size: 8KiB}", "size: 1MiB}")},
+	{"a piece whose offset and length end where the largest image does", emuSub("{at: 1MiB, length: 1MiB}",
+		"{at: 1MiB, from: 4095MiB, length: 1MiB}")},
 	{"a recipe for every level, alone", emuNoLevels},
 	{"a value of 64 bytes", emuSub("fmc-model: mx66l51235f", "fmc-model: "+emuRepeat("a", 64))},
 	{"a name of 128 bytes", emuSub("{fmc-model: mx66l51235f}", "{"+emuRepeat("a", 128)+": x}")},
@@ -552,7 +606,8 @@ func TestEmulation(t *testing.T) {
 		t.Run("the SDK image's file is accepted and holds for its level", func(t *testing.T) {
 			p := load(t, emuTree(map[string]string{emuBMC: emuFile(t, "sdk.yaml", "v11.01", "STD-1.0.1")}), b1)
 			r, ok := p.Emulation["bmc"].For("STD-1.0.1")
-			if !ok || r.Machine.Type != "ast2600-evb" || len(r.Lines) != 12 || r.Console != "ttyS2" || r.KCS != 3 {
+			if !ok || r.Machine.Type != "ast2600-evb" || len(r.Lines) != 12 || r.Console != "ttyS2" || r.KCS != 3 ||
+				r.Clock == nil || r.Clock.At != 0x1e781000 {
 				t.Fatalf("For(STD-1.0.1) = %+v, %v, want the SDK recipe", r, ok)
 			}
 			if _, ok := p.Emulation["bmc"].For("STD-1.0.2"); ok {
@@ -562,8 +617,11 @@ func TestEmulation(t *testing.T) {
 		t.Run("the catalina file is accepted and holds for its level", func(t *testing.T) {
 			p := load(t, emuTree(map[string]string{emuBMC: emuFile(t, "catalina.yaml", "20250619123021", "STD-1.0.2")}), b1)
 			r, ok := p.Emulation["bmc"].For("STD-1.0.2")
+			chip := func(x platform.RecipeI2C) bool {
+				return x.Bus == "aspeed.i2c.bus.6" && x.Address == 0x6f && x.Kind == platform.PartClock && x.Chip == "nct3018y"
+			}
 			if !ok || r.Machine.Type != "catalina-bmc" || len(r.Links) != 1 || r.Links[0].To != "hmc" ||
-				r.Lines["power-out"].Pin != "gpioS2" {
+				r.Lines["power-out"].Pin != "gpioS2" || r.Clock != nil || !slices.ContainsFunc(r.I2C, chip) {
 				t.Fatalf("For(STD-1.0.2) = %+v, %v, want the catalina recipe", r, ok)
 			}
 		})
@@ -582,6 +640,10 @@ func TestEmulation(t *testing.T) {
 			if e == nil || e.At != 0x140000 || e.Size != 128<<10 || len(e.Set) != 2 || e.Set[0].Name != "bootcmd" ||
 				e.Set[1].Value.MAC != "eth0" {
 				t.Errorf("Environment = %+v", e)
+			}
+			if c := r.Clock; c == nil || c.RTC != "aspeed" || c.At != 0x1e781000 || s[2].Pieces[0].From != 64<<10 || !e.Replace ||
+				e.Defaults == nil || e.Defaults.At != 0x100000 || e.Defaults.Size != 8<<10 {
+				t.Errorf("clock %+v, piece %+v, environment %+v", c, s[2].Pieces[0], e)
 			}
 			if r.Machine.Memory != 512<<20 || r.Machine.Options["fmc-model"] != "mx66l51235f" ||
 				r.Globals["some-device.some-property"] != "on" || r.Devices[0].Address != 0x4c ||

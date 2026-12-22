@@ -17,3 +17,7 @@ func (*Controller) hookDraining()     {}
 func (*Controller) hookAwaitRun()     {}
 func (*Controller) hookHeld()         {}
 func (*Controller) hookTurn()         {}
+func (*Controller) hookReset()        {}
+func (*Controller) hookRebuilt()      {}
+func (*Controller) hookConfirm()      {}
+func (*Controller) hookTimeSet()      {}

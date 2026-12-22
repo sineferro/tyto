@@ -1830,8 +1830,9 @@ is then the file's only recipe.
 | `kcs` | the KCS channel the host interface uses, 1 to 4 |
 | `ssif` | the SMBus interface the host uses in place of a KCS channel, with the keys below. Not with `kcs` |
 | `console` | the controller's serial port that the host's console arrives on, `ttyS0` to `ttyS15`; not the controller's own console, which its boot arguments name |
-| `i2c` | parts that tyto plays on the board's buses: a temperature sensor, an EEPROM or a register file, each at an address of a bus |
+| `i2c` | parts that tyto plays on the board's buses: a temperature sensor, an EEPROM, a register file or a clock, each at an address of a bus |
 | `ready` | how long a start may take to answer |
+| `clock` | where the controller keeps its date; left out, and with no `clock` part in `i2c`, the firmware is given no date |
 | `usb` | the firmware's virtual USB hub, whose ports a host's virtual machine joins; left out, the controller has no USB toward the host |
 
 <!-- keys platform.RecipeUSB -->
@@ -1887,7 +1888,8 @@ interfaces. The emulator must have the devices that export a hub.
 | Key | Holds |
 |---|---|
 | `at` | where in the drive the piece goes, within its size |
-| `length` | how many bytes of the image's start it holds; left out or 0, the whole image |
+| `from` | where in the image the piece's bytes start; left out, at its start |
+| `length` | how many bytes from `from` it holds; left out or 0, all the image holds from there |
 
 <!-- keys platform.RecipeEnv -->
 
@@ -1896,6 +1898,8 @@ interfaces. The emulator must have the devices that export a hub.
 | `at` | where in the boot flash the environment lies |
 | `size` | its size, 8 bytes to 1 MiB; `at` and `size` lie within the boot flash |
 | `set` | the variables, in order, at least one: a name of 1 to 64 printable characters without `=` or a space, and a value of printable ASCII or `{mac: <port>}`, which is the address of a port of `network` |
+| `replace` | `true` has a region that holds no readable environment written over; by default it is left as it is |
+| `defaults` | where the image holds its boot loader's built-in variables, taken under the file's where a region is written from nothing; within one piece of the boot flash |
 
 The variables are stored as `name=value` and a NUL each, a final NUL, and must fit in `size` less the 4 bytes of the
 checksum. A value never carries a control character.
@@ -1904,7 +1908,27 @@ At each start the region is read. Where it is blank (all `0xFF`, as a flash neve
 file's variables are written alone. Where it holds an environment, the file's variables are put back in it, and the
 firmware's others are kept; one that already holds them as they should be is not written at all. Where it holds anything
 else, such as an environment torn by a write cut short or one of a layout tyto does not read, it is the firmware's own and
-is left as it is, and the node's log says so; the start goes on.
+is left as it is, and the node's log says so; the start goes on. With `replace: true` such a region is written as a blank
+one is.
+
+At each reset of the board the region is looked at again: where it no longer holds the file's variables, as after an update
+that wrote the whole flash, the emulator is ended and started again on the same flash with them put back. That is done once a
+start: a firmware that loses them again boots as it is, and the node's log says so.
+
+A region written from nothing takes `set` alone, and so drops the variables that are built into the boot loader, unless
+`defaults` names where the image holds them. They are read from the boot flash, where the piece that holds them puts them,
+so that after an update the boot loader now in the flash gives them; a list that cannot be read there leaves the region as
+it is.
+
+<!-- keys platform.RecipeDefaults -->
+
+| Key | Holds |
+|---|---|
+| `at` | where in the image the list starts |
+| `size` | how many bytes it lies within, 1 byte to 1 MiB |
+
+The list is each variable as `name=value` and a NUL, ended by an empty one, with no checksum. A list that does not end
+within `size`, or has an entry with no name or no `=`, refuses the start.
 
 <!-- keys platform.RecipePort -->
 
@@ -1960,11 +1984,12 @@ The kind says which of the other keys the part takes; it takes all of its own an
 |---|---|
 | `bus` | the bus, by the emulator's name for it |
 | `address` | the part's address, 0x08 to 0x77, not shared with another device or part of the bus |
-| `kind` | `sensor`, `eeprom` or `cpld`, which every part states |
+| `kind` | `sensor`, `eeprom`, `cpld` or `clock`, which every part states |
 | `signal` | of a `sensor`: a signal of `hardware.yaml`, whose reading in degrees Celsius is the part's |
 | `size` | of an `eeprom`: its size in bytes: 128, 256, 4 KiB, 8 KiB, 16 KiB, 32 KiB or 64 KiB, which are the 24C parts that take one address of their bus; up to 256 bytes the part takes one byte of address, above it two |
 | `fru` | of an `eeprom`: the id of the FRU device of the controller's IPMI that it holds, which the controller's set at every level that the recipe holds for must list |
 | `registers` | of a `cpld`: its registers, at least one |
+| `chip` | of a `clock`: the chip it is, `nct3018y` |
 
 A `sensor` is a part of the LM75 kind: a temperature register of nine bits in halves of a degree, rounded and kept to
 -55 to 125 C, a configuration register and the two limits, which the firmware may write and which keep what it wrote until the
@@ -1981,6 +2006,16 @@ A `cpld` is a file of 256 registers read through a pointer that moves on at each
 read answers from the file as it was at the read's start, so that one read never mixes two states of the machine. A
 register the file does not name reads as 0.
 
+A `clock` is a real-time clock chip, `nct3018y`, for a board whose firmware keeps its date in one. It tells the controller's
+clock, the node's time and the controller's offset from it, in the years 2000 to 2099, with a weekday counted from 0 on Sunday.
+A write that stops with the time registers holding a valid time makes it the controller's offset, kept through a reset and a
+loss of power; a write that leaves no valid time, or is cut off, changes nothing, and the registers read the controller's clock
+again. The registers hold what is written for one write only: a firmware that writes the day and the month in two writes has
+each taken with the rest of the controller's date, or refused where that is no date, so a date is set as one block, as drivers
+write it. The bits of the time registers that the chip ignores are ignored. Its status register always says that the battery
+holds the time, its alarms, control and clock-out keep what is written and do nothing, and its part register reads 0. A recipe
+with a `clock` part has no `clock` key: the two are refused together.
+
 <!-- keys platform.RecipeRegister -->
 
 | Key | Holds |
@@ -1996,6 +2031,20 @@ register the file does not name reads as 0.
 | Key | Holds |
 |---|---|
 | `within` | how long a start may take before it is told as not ready, above 0 and at most 30m; by default `3m` |
+
+<!-- keys platform.RecipeClock -->
+
+| Key | Holds |
+|---|---|
+| `rtc` | the layout of the real-time clock's registers: `aspeed`, the only one |
+| `at` | the physical address they start at, a whole word, with 20 bytes of the 32-bit space from it |
+
+With a `clock` the firmware is given the node's time on the computer's RTC, with the controller's own offset from it, before
+it runs and at each reset, written through the emulator's debug port, a socket in the controller's directory. The registers
+are read every 5 seconds; a difference of 2 seconds or more that a second read confirms is a set by the firmware, and is kept
+as the controller's offset across resets and AC loss. A set made less than 5 seconds before an AC loss can be lost. Where the
+debug port does not answer, the log says so and the run goes on without a date. A file without `clock` gives no date: a board
+whose clock is a chip on I2C keeps whatever that says.
 
 `kcs`, `ssif` and `console` say how the host's channels are wired, and a run joins the board to them. The host has one
 interface to the firmware for IPMI, and its kind follows the firmware: a `kcs` channel gives the host's VM an ISA KCS port, an

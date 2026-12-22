@@ -369,13 +369,6 @@ func TestEmulatedPower(t *testing.T) {
 		adminWant(t, e.n, 204, "POST", "/admin/v1/controller/reset", bmcBody)
 		f.Await("system_reset")
 	})
-	t.Run("a factory default of the BMC is refused as a conflict, and leaves it running", func(t *testing.T) {
-		cfg, p := emuRig(t, true)
-		e, f := emuUp(t, cfg, p)
-		adminWant(t, e.n, 409, "POST", "/admin/v1/controller/factory-default", bmcBody)
-		adminWant(t, e.n, 204, "POST", "/admin/v1/controller/reset", bmcBody)
-		f.Await("system_reset")
-	})
 }
 
 func TestEmulatedWords(t *testing.T) {

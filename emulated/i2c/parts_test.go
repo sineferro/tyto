@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // frames is a script as the emulator sends it: W and R are the starts, wXX a byte written (in hexadecimal), r a byte read,
@@ -336,6 +337,10 @@ func FuzzServe(f *testing.F) {
 			f.Add(frames(f, s.script))
 		}
 	}
+	for _, script := range []string{"W w00 R r r r r r r r r r r p", "W w06 w04 w31 w12 w30 p", "W w07 w31 w05 w27 p",
+		"W w07 w30 w02 w27 p", "W w00 w85 p"} {
+		f.Add(frames(f, script))
+	}
 	f.Add([]byte{'x', 0})
 	f.Add([]byte{'W'})
 	f.Fuzz(func(t *testing.T, in []byte) {
@@ -344,7 +349,8 @@ func FuzzServe(f *testing.F) {
 		e.Set(image)
 		s := NewSensor()
 		s.Set(21.5, true)
-		for _, d := range []Device{s, e, NewCPLD(), NewSensor()} {
+		chip := NewClock(func() time.Time { return chipStart }, func(time.Time) {})
+		for _, d := range []Device{s, e, NewCPLD(), NewSensor(), chip} {
 			out, err := play(t, d, in)
 			want := 0
 			for i := 0; i+1 < len(in); i += 2 {

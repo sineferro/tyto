@@ -184,6 +184,26 @@ func TestCommandLine(t *testing.T) {
 			t.Errorf("a port the SoC has not: %v", err)
 		}
 	})
+	t.Run("a recipe with a clock has a debug port in the directory, and no other has one", func(t *testing.T) {
+		if slices.Contains(args, "-gdb") {
+			t.Errorf("a debug port is given for a recipe without a clock: %q", args)
+		}
+		r := board()
+		r.Clock = &platform.RecipeClock{RTC: "aspeed", At: 0x1e781000}
+		got, err := commandLine(r, "/run/no,de/bmc", macs, "/run/https.sock", "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pair(t, got, "-gdb", "unix:/run/no,,de/bmc/gdb.sock,server=on,wait=off")
+		fits := "/" + strings.Repeat("d", maxSocket-len("/")-len("/gdb.sock"))
+		if _, err := commandLine(r, fits, macs, "/run/https.sock", "", true); err != nil {
+			t.Errorf("a socket's name as long as a socket has: %v", err)
+		}
+		long := "/" + strings.Repeat("d", 100)
+		if _, err := commandLine(r, long, macs, "/run/https.sock", "", true); !errors.Is(err, ErrDirectory) {
+			t.Errorf("a socket's name longer than a socket has: %v", err)
+		}
+	})
 	t.Run("no path of the host is given but the storage files and the forward's socket", func(t *testing.T) {
 		files := regexp.MustCompile(regexp.QuoteMeta(dir) + `/((flash|emmc)[0-9]\.img|https\.sock)`)
 		cidr := regexp.MustCompile(`net=[0-9.]+/[0-9]+`)

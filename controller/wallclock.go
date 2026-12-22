@@ -231,10 +231,11 @@ func (s *Sim) turnClock(turn func(now time.Time, machine time.Duration) (ahead t
 	if s.rep != nil {
 		s.rep.catchUp()
 	}
-	b := s.book
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.sync()
+	if b := s.book; b != nil {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.sync()
+	}
 	view := s.m.View()
 	ahead, ref := turn(view.Now(), s.clock.offset(view))
 	s.clock.turn(ahead, ref, view, s.datedKeys())
@@ -257,6 +258,19 @@ func behind(a, b time.Duration) time.Duration {
 	default:
 		return d
 	}
+}
+
+// SetTime sets the controller's clock to at, as its own firmware set it. NTP is turned off where it is on, as a client turns
+// it off to set the clock, so that the set is kept; where no PATCH could store it off, it stays on and has the clock.
+func (s *Sim) SetTime(at time.Time) {
+	if s.ntpOn(s.storeNow(), s.m.View()) {
+		off := []Kept{{Place: s.ntpAt, Value: json.RawMessage("false")}}
+		if _, err := s.restorable(off); err != nil {
+			return
+		}
+		s.keep(off)
+	}
+	s.setClock(at.Sub)
 }
 
 // synchronise has the clock be the reference, as NTP has it, and unsynchronise has it go on from there on the machine clock.

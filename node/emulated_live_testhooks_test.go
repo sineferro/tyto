@@ -49,7 +49,7 @@ type liveBMC struct {
 
 // bootFirmware boots image under the emulation file recipe and returns once the firmware is ready. The node is the test
 // t's to close, so that the steps of a parent test share it.
-func bootFirmware(t *testing.T, qemu, image, recipe string) *liveBMC {
+func bootFirmware(t *testing.T, qemu, image, recipe string, before ...func(*Node)) *liveBMC {
 	t.Helper()
 	file, err := os.ReadFile(recipe)
 	testkit.Must(t, err)
@@ -58,6 +58,9 @@ func bootFirmware(t *testing.T, qemu, image, recipe string) *liveBMC {
 	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
 	n, err := cfg.New(t, clock.Real())
 	testkit.Must(t, err)
+	for _, f := range before {
+		f(n)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- n.Serve(ctx) }()
@@ -88,11 +91,11 @@ func (f *liveBMC) ready(t *testing.T, what string) {
 var forLevels = regexp.MustCompile(`(?m)^  - levels: \[[^\]]*\]\n    images:`)
 
 // withoutParts is the emulation file for every level, without its parts of the I2C buses, whose signals the host platform does
-// not have, and its links to controllers the platform does not have.
+// not have, but for a clock chip, which has none, and without its links to controllers the platform does not have.
 func withoutParts(file string) string {
 	file = forLevels.ReplaceAllString(file, "  - images:")
 	var out []string
-	parts := false
+	parts, clock := false, strings.Contains(file, "kind: clock")
 	for _, line := range strings.Split(file, "\n") {
 		switch {
 		case strings.HasPrefix(line, "    i2c:"), strings.HasPrefix(line, "    links:"):
@@ -100,7 +103,7 @@ func withoutParts(file string) string {
 		case parts && !strings.HasPrefix(line, "     "):
 			parts = false
 		}
-		if !parts {
+		if !parts || clock && (strings.HasPrefix(line, "    i2c:") || strings.Contains(line, "kind: clock")) {
 			out = append(out, line)
 		}
 	}
@@ -412,13 +415,31 @@ func TestEmulatedLive(t *testing.T) {
 			t.Errorf("the request was taken %d times, and the host holds %q after the second start", n, got)
 		}
 	})
+	// The second board's steps share one boot, started on a date that is not the wall's.
+	t.Run("T-EMUC-036", func(t *testing.T) {
+		qemu, image := os.Getenv(liveQEMU), os.Getenv(liveCatalina)
+		if qemu == "" || image == "" {
+			t.Skipf("PENDING: %s names no image of the second board, which keeps its date in a clock chip", liveCatalina)
+		}
+		day := func() string { return "setting system clock to " + time.Now().Add(ahead).UTC().Format("2006-01-02") }
+		before := day()
+		cat = bootFirmware(parent, qemu, image, filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"),
+			func(n *Node) { n.current().SetTime(n.clk.Now().Add(ahead)) })
+		// The boot may pass midnight, so either day is the chip's.
+		if console := cat.emulatedOf().ConsoleText(); !strings.Contains(console, before) && !strings.Contains(console, day()) {
+			t.Errorf("the kernel did not start with the date of the chip: no %q on the console", before)
+		}
+		cat.dated(t, "the start")
+	})
 	t.Run("T-EMUC-027", func(t *testing.T) {
 		qemu, image := os.Getenv(liveQEMU), os.Getenv(liveCatalina)
 		if qemu == "" || image == "" {
 			t.Skipf("PENDING: %s names no image of the second board, which holds the button until its host ready answers",
 				liveCatalina)
 		}
-		cat = bootFirmware(parent, qemu, image, filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"))
+		if cat == nil {
+			cat = bootFirmware(parent, qemu, image, filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"))
+		}
 		cat.follows(t, "the start", "Off")
 		m(cat).Do(machine.Command{From: byOperator(), Act: machine.OS{Computer: "host", Response: machine.OSHonours}})
 		cat.reset(t, "On")

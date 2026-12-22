@@ -160,19 +160,24 @@ func TestStorage(t *testing.T) {
 				t.Errorf("the boot flash is %v, %v, not 32 KiB", st, err)
 			}
 		})
-		t.Run("what a killed build left is swept at Open, and nothing else", func(t *testing.T) {
+		t.Run("what a killed build or reset to factory left is swept at Open, and nothing else", func(t *testing.T) {
 			r := newRig(t)
 			if err := os.MkdirAll(r.dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			for _, name := range []string{"stale.part", "keep.img"} {
+			if err := os.MkdirAll(filepath.Join(r.dir, "factory1.part"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"stale.part", "keep.img", "factory1.part/flash0.img"} {
 				if err := os.WriteFile(filepath.Join(r.dir, name), []byte("x"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
 			r.open(recipe(time.Minute))
-			if _, err := os.Stat(filepath.Join(r.dir, "stale.part")); err == nil {
-				t.Error("the stale part is still there")
+			for _, name := range []string{"stale.part", "factory1.part"} {
+				if _, err := os.Stat(filepath.Join(r.dir, name)); err == nil {
+					t.Errorf("%s is still there", name)
+				}
 			}
 			if _, err := os.Stat(filepath.Join(r.dir, "keep.img")); err != nil {
 				t.Errorf("a file that is no part was removed: %v", err)

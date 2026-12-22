@@ -102,6 +102,37 @@ func ended(t *testing.T, conn net.Conn) {
 }
 
 func TestParts(t *testing.T) {
+	t.Run("T-EMUC-035", func(t *testing.T) {
+		// The clock chip is given the controller's time and tells it what the firmware set, with the monitor held up.
+		r := newRig(t)
+		rec := recipe(30 * time.Minute)
+		rec.I2C = []platform.RecipeI2C{{Bus: "aspeed.i2c.bus.6", Address: 0x6f, Kind: platform.PartClock, Chip: "nct3018y"}}
+		cfg := r.config(rec)
+		sets := make(chan time.Time, 4)
+		cfg.Time = func() time.Time { return time.Date(2031, 5, 6, 7, 8, 9, 0, time.UTC) }
+		cfg.TimeSet = func(at time.Time) { sets <- at }
+		c := r.openWith(cfg)
+		ln := r.listen(0)
+		r.prog.Configure(r.prog.Path, vmtest.Conf{Hang: "system_reset"})
+		f := r.start(c)
+		conn := accept(t, ln)
+		c.Reset()
+		f.Await("system_reset")
+		for _, step := range []struct{ op, data, want byte }{{'W', 0, 0}, {'w', 2, 0}, {'R', 0, 0}, {'r', 0, 0x08}, {'p', 0, 0},
+			{'W', 0, 0}, {'w', 2, 0}, {'w', 0x30, 0}, {'p', 0, 0}, {'W', 0, 0}} {
+			if got := ask(t, conn, step.op, step.data); got != step.want {
+				t.Fatalf("%c %02x answered %02x, want %02x", step.op, step.data, got, step.want)
+			}
+		}
+		select {
+		case at := <-sets:
+			if want := time.Date(2031, 5, 6, 7, 30, 9, 0, time.UTC); !at.Equal(want) {
+				t.Errorf("set to %v, want %v", at, want)
+			}
+		default:
+			t.Error("no set had been given when the start after the write was answered")
+		}
+	})
 	t.Run("T-EMUC-062", func(t *testing.T) {
 		r := newRig(t)
 		c, sensor := r.withSensor()

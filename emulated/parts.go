@@ -24,8 +24,9 @@ const (
 	maxSocket = len(syscall.RawSockaddrUnix{}.Path) - 1
 )
 
-// newParts are the parts of r, each as its kind says, in the order of the recipe.
-func newParts(r *platform.Recipe) ([]i2c.Device, error) {
+// newParts are the parts of r, each as its kind says, in the order of the recipe. A clock chip tells what now says and gives
+// set what the firmware writes to it.
+func newParts(r *platform.Recipe, now func() time.Time, set func(time.Time)) ([]i2c.Device, error) {
 	var out []i2c.Device
 	for _, x := range r.I2C {
 		switch x.Kind {
@@ -39,6 +40,8 @@ func newParts(r *platform.Recipe) ([]i2c.Device, error) {
 			out = append(out, e)
 		case platform.PartCPLD:
 			out = append(out, i2c.NewCPLD())
+		case platform.PartClock:
+			out = append(out, i2c.NewClock(now, set))
 		default:
 			return nil, ErrSettings
 		}

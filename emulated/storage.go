@@ -80,7 +80,7 @@ func fits(s platform.RecipeStorage, image int64) bool {
 	var spans []span
 	for _, p := range s.Pieces {
 		n := pieceLength(p, image)
-		if int64(p.At)+n > int64(s.Size) || n > image {
+		if int64(p.At)+n > int64(s.Size) || n <= 0 || int64(p.From)+n > image {
 			return false
 		}
 		spans = append(spans, span{int64(p.At), int64(p.At) + n})
@@ -98,7 +98,7 @@ func pieceLength(p platform.RecipePiece, image int64) int64 {
 	if p.Length > 0 {
 		return int64(p.Length)
 	}
-	return image
+	return image - int64(p.From)
 }
 
 // fill writes one storage file: blank, then each piece of the image at its place.
@@ -120,7 +120,7 @@ func fill(path string, s platform.RecipeStorage, img *os.File, imageSize int64) 
 		if err != nil {
 			break
 		}
-		_, err = io.Copy(io.NewOffsetWriter(f, int64(p.At)), io.NewSectionReader(img, 0, pieceLength(p, imageSize)))
+		_, err = io.Copy(io.NewOffsetWriter(f, int64(p.At)), io.NewSectionReader(img, int64(p.From), pieceLength(p, imageSize)))
 	}
 	return err
 }
@@ -132,7 +132,7 @@ func sweep(dir string) error {
 		return err
 	}
 	for _, p := range parts {
-		if err := os.Remove(p); err != nil {
+		if err := os.RemoveAll(p); err != nil {
 			return err
 		}
 	}
@@ -163,38 +163,107 @@ func environment(r *platform.Recipe, macs map[string][6]byte) ([]ubootenv.Var, e
 // layout this does not read, which is the firmware's own and is left as it is.
 var errUnreadable = errors.New("emulated: the boot environment is unreadable")
 
-// reconcile puts the recipe's variables in the boot environment of the boot flash: alone where the region is blank, put back
-// among the firmware's own where it holds an environment, and not at all where they are as they should be. A region that
-// holds anything else is not written: errUnreadable.
-func reconcile(dir string, r *platform.Recipe, macs map[string][6]byte) error {
-	if r.Environment == nil {
-		return nil
+// readDefaults is the image's built-in variables where r names them, none where it does not, and where the boot flash holds
+// them through its pieces.
+func readDefaults(image string, r *platform.Recipe) (ubootenv.Vars, int64, error) {
+	if r.Environment == nil || r.Environment.Defaults == nil {
+		return nil, 0, nil
 	}
+	d := r.Environment.Defaults
+	f, err := os.Open(image)
+	if err != nil {
+		return nil, 0, ErrImage
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return nil, 0, ErrImage
+	}
+	if int64(d.At)+int64(d.Size) > st.Size() {
+		return nil, 0, ErrImageSize
+	}
+	b := make([]byte, int(d.Size))
+	if _, err := f.ReadAt(b, int64(d.At)); err != nil {
+		return nil, 0, ErrImage
+	}
+	vars, ok := ubootenv.List(b)
+	if !ok {
+		return nil, 0, ErrDefaults
+	}
+	for _, p := range r.Storage[0].Pieces {
+		if d.At >= p.From && int64(d.At)+int64(d.Size) <= int64(p.From)+pieceLength(p, st.Size()) {
+			return vars, int64(p.At) + int64(d.At-p.From), nil
+		}
+	}
+	return nil, 0, ErrDefaults
+}
+
+// flashDefaults is the built-in variables of the boot loader that the flash holds now, which an update may have replaced:
+// at, where the image's lay. A list that cannot be read there is a boot loader this does not know, and its region is left.
+func flashDefaults(flash *os.File, r *platform.Recipe, at int64) (ubootenv.Vars, error) {
+	d := r.Environment.Defaults
+	if d == nil {
+		return nil, nil
+	}
+	b := make([]byte, int(d.Size))
+	if _, err := flash.ReadAt(b, at); err != nil {
+		return nil, ErrDirectory
+	}
+	vars, ok := ubootenv.List(b)
+	if !ok {
+		return nil, errUnreadable
+	}
+	return vars, nil
+}
+
+// pending is what the boot environment's region of flash is to be written with, nil where it is as it should be. The
+// recipe's variables are put over the flash's defaults, which lie at defaultsAt, where the region is blank, or unreadable and
+// to be replaced, and back among the firmware's own where it holds an environment. A region that holds anything else is
+// left: errUnreadable.
+func pending(flash *os.File, r *platform.Recipe, macs map[string][6]byte, defaultsAt int64) ([]byte, error) {
 	want, err := environment(r, macs)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	region := make([]byte, int(r.Environment.Size))
+	if _, err := flash.ReadAt(region, int64(r.Environment.At)); err != nil {
+		return nil, ErrDirectory
+	}
+	var out ubootenv.Vars
+	switch have, ok := ubootenv.Read(region); {
+	case ok:
+		if out = ubootenv.Merge(have, want); slices.Equal(out, have) {
+			return nil, nil
+		}
+	case !blankRegion(region) && !r.Environment.Replace:
+		return nil, errUnreadable
+	default:
+		defaults, err := flashDefaults(flash, r, defaultsAt)
+		if err != nil {
+			return nil, err
+		}
+		out = ubootenv.Merge(defaults, want)
+	}
+	b, err := ubootenv.Write(out, len(region))
+	if err != nil {
+		return nil, ErrSettings
+	}
+	return b, nil
+}
+
+// reconcile writes what is pending of the boot environment of the boot flash.
+func reconcile(dir string, r *platform.Recipe, macs map[string][6]byte, defaultsAt int64) error {
+	if r.Environment == nil {
+		return nil
 	}
 	f, err := os.OpenFile(filepath.Join(dir, storageNames(r)[0]), os.O_RDWR, 0)
 	if err != nil {
 		return ErrDirectory
 	}
 	defer f.Close()
-	region := make([]byte, int(r.Environment.Size))
-	if _, err := f.ReadAt(region, int64(r.Environment.At)); err != nil {
-		return ErrDirectory
-	}
-	out := ubootenv.Vars(want)
-	switch have, ok := ubootenv.Read(region); {
-	case ok:
-		if out = ubootenv.Merge(have, want); slices.Equal(out, have) {
-			return nil
-		}
-	case !blankRegion(region):
-		return errUnreadable
-	}
-	b, err := ubootenv.Write(out, len(region))
-	if err != nil {
-		return ErrSettings
+	b, err := pending(f, r, macs, defaultsAt)
+	if err != nil || b == nil {
+		return err
 	}
 	if _, err := f.WriteAt(b, int64(r.Environment.At)); err != nil {
 		return ErrDirectory

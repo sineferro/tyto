@@ -47,6 +47,7 @@ recipes:
       nmi-button: {pin: gpioH3, active: low}
     kcs: 3
     console: ttyS2
+    clock: {rtc: aspeed, at: 0x1e781000}
     i2c:                                  # the part the live test finds with the image's own lm75 driver
       - {bus: aspeed.i2c.bus.4, address: 0x4a, kind: sensor, signal: inlet-temp}
     ready: {within: 3m}

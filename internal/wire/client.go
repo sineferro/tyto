@@ -424,12 +424,14 @@ func (c *Client) Do(ctx context.Context, r *Request, sink func(*Response, io.Rea
 	}
 	var ex Exchange
 	resp, keep, err := c.exchange(ctx, r.Method, msg, r.Once, rearm(r.Timeout), rearm(c.Timeout), sink, &ex)
+	// An answer read once ctx ended is not taken: TLS tells the peer of the close before it closes, and the peer may
+	// answer in between. One read whole first is taken, though ctx ends before Do returns.
+	if cause := context.Cause(ctx); cause != nil {
+		keep, err = false, cause
+	}
 	ex.Timing.Total = c.Clock.Now().Sub(start)
 	if !keep {
 		_ = c.Close()
-	}
-	if cause := context.Cause(ctx); err != nil && cause != nil {
-		err = cause
 	}
 	return resp, ex, err
 }

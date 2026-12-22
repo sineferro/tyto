@@ -21,6 +21,7 @@ func fitted() *platform.Recipe {
 		{Bus: "aspeed.i2c.bus.4", Address: 0x50, Kind: platform.PartEEPROM, Size: 256, FRU: fru(0)},
 		{Bus: "aspeed.i2c.bus.5", Address: 0x20, Kind: platform.PartCPLD, Registers: []platform.RecipeRegister{
 			{At: 0, Reads: platform.ReadsPresence, Of: "gpu1"}}},
+		{Bus: "aspeed.i2c.bus.6", Address: 0x6f, Kind: platform.PartClock, Chip: "nct3018y"},
 	}
 	return r
 }
@@ -59,8 +60,8 @@ func TestPartArguments(t *testing.T) {
 
 func TestNewParts(t *testing.T) {
 	t.Run("each kind is its type, in the order of the recipe", func(t *testing.T) {
-		parts, err := newParts(fitted())
-		if err != nil || len(parts) != 3 {
+		parts, err := newParts(fitted(), nil, nil)
+		if err != nil || len(parts) != 4 {
 			t.Fatalf("newParts = %v, %v", parts, err)
 		}
 		if _, ok := parts[0].(*i2c.Sensor); !ok {
@@ -72,12 +73,15 @@ func TestNewParts(t *testing.T) {
 		if _, ok := parts[2].(*i2c.CPLD); !ok {
 			t.Errorf("part 2 is %T", parts[2])
 		}
+		if _, ok := parts[3].(*i2c.Clock); !ok {
+			t.Errorf("part 3 is %T", parts[3])
+		}
 	})
 	t.Run("every size the file takes is a part", func(t *testing.T) {
 		for _, size := range []platform.Size{128, 256, 4 << 10, 8 << 10, 16 << 10, 32 << 10, 64 << 10} {
 			r := fitted()
 			r.I2C[1].Size = size
-			if _, err := newParts(r); err != nil {
+			if _, err := newParts(r, nil, nil); err != nil {
 				t.Errorf("a size of %d: %v", size, err)
 			}
 		}
@@ -89,7 +93,7 @@ func TestNewParts(t *testing.T) {
 		} {
 			r := fitted()
 			edit(&r.I2C[1])
-			if _, err := newParts(r); !errors.Is(err, ErrSettings) {
+			if _, err := newParts(r, nil, nil); !errors.Is(err, ErrSettings) {
 				t.Errorf("%s: newParts = %v, want ErrSettings", name, err)
 			}
 		}

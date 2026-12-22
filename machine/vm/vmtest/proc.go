@@ -183,6 +183,30 @@ func (f *Proc) Die() {
 	<-f.Gone
 }
 
+// Monitor has the fake answer each command of its human monitor with output from now on.
+func (f *Proc) Monitor(output string) {
+	f.Tell(map[string]any{"monitor": output})
+	f.Heard()
+}
+
+// HoldMonitor has the fake keep its answer to each command of its human monitor from now on, until ReleaseMonitor.
+func (f *Proc) HoldMonitor() {
+	f.Tell(map[string]any{"holdMonitor": true})
+	f.Heard()
+}
+
+// ReleaseMonitor has it give the answers it keeps, and the next at once.
+func (f *Proc) ReleaseMonitor() {
+	f.Tell(map[string]any{"releaseMonitor": true})
+	f.Heard()
+}
+
+// Status has the fake answer query-status with the run state given from now on.
+func (f *Proc) Status(state string) {
+	f.Tell(map[string]any{"status": state})
+	f.Heard()
+}
+
 // Listen has a deaf fake read what is typed at its console from now on.
 func (f *Proc) Listen() { f.Tell(map[string]any{"listen": true}) }
 

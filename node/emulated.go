@@ -40,7 +40,6 @@ var (
 	// ErrEmulated is a controller that did not open; the error wraps package emulated's, which names the step.
 	ErrEmulated = errors.New("node: the emulated controller did not open")
 
-	errFactory = errors.New("node: the emulated controller's firmware is not yet reset to its factory state")
 	errBMCTime = errors.New("node: the emulated controller runs on wall time, which no scale or advance of the node's moves")
 )
 
@@ -137,7 +136,13 @@ func (e *emulatedBMC) drop() {
 
 func (e *emulatedBMC) reset(factory bool) error {
 	if factory {
-		return operator.Conflict("bmc-factory-default", errFactory)
+		e.late = false
+		run := e.c.Factory()
+		if e.run != 0 {
+			e.run = run
+		}
+		e.cut()
+		return nil
 	}
 	e.c.Reset()
 	e.drop()
@@ -178,7 +183,7 @@ func (n *Node) openEmulated(clk clock.Clock) error {
 	_ = b.sf.Set(surf.Crashed, 0) // until the firmware answers
 	cfg := emulated.Config{QEMU: e.QEMU, NoSandbox: e.NoSandbox, Directory: dir, Image: e.Image, Recipe: recipe,
 		MACs: bmcMACs(n.tree, n.index, recipe.Network), Clock: clk, Log: n.cfg.Log,
-		Tell: b.word, Typed: b.typed}
+		Time: b.date, TimeSet: b.dateSet, Tell: b.word, Typed: b.typed}
 	if n.cfg.IPMIAddr != "" {
 		cfg.PacketAddr = "127.0.0.1:0"
 	}
@@ -214,6 +219,11 @@ func (e *emulatedBMC) word(w emulated.Word) {
 		e.late = false
 		e.cut()
 		n.log("%s: the emulator of the BMC was not started: the boot environment of its flash could not be written",
+			n.failedAs(operator.KindController, string(answerer.BMC)))
+	case emulated.Unbuilt:
+		e.late = false
+		e.cut()
+		n.log("%s: the storage of the emulator of the BMC could not be built again from the image",
 			n.failedAs(operator.KindController, string(answerer.BMC)))
 	case emulated.PowerOut, emulated.PowerOutHeld, emulated.ResetOut, emulated.NMIOut:
 		lineTaken(w, e.line(w))

@@ -175,6 +175,9 @@ type fakeProc struct {
 	resetAt string            // the pin or KCS register whose next set is followed, before its answer, by the firmware's reset
 	holdAt  string            // the pin whose next set is answered only once the test releases it
 	release chan struct{}
+	monitor string        // what a command of the human monitor answers
+	hold    chan struct{} // where not nil, a command of the human monitor is answered once it is closed
+	status  string        // the run state query-status answers, where set
 }
 
 // drop is what a reset does to the pins: each reads 0 until it is driven again. The event that tells of the reset, if any,
@@ -213,22 +216,26 @@ func (f *fakeProc) control(r *bufio.Reader) {
 			os.Exit(0)
 		}
 		var m struct {
-			Send    json.RawMessage
-			Console string
-			Stderr  string
-			Die     *int
-			Ping    bool
-			Listen  bool
-			GoOn    bool
-			Pin     string
-			Level   *bool
-			Reset   bool
-			Glitch  bool
-			ResetAt string
-			HoldAt  string
-			Release bool
-			Ask     string
-			LPC     *struct {
+			Monitor        *string
+			HoldMonitor    bool
+			ReleaseMonitor bool
+			Status         string
+			Send           json.RawMessage
+			Console        string
+			Stderr         string
+			Die            *int
+			Ping           bool
+			Listen         bool
+			GoOn           bool
+			Pin            string
+			Level          *bool
+			Reset          bool
+			Glitch         bool
+			ResetAt        string
+			HoldAt         string
+			Release        bool
+			Ask            string
+			LPC            *struct {
 				Channel string
 				Str     *uint32
 				Odr     *uint32
@@ -238,6 +245,23 @@ func (f *fakeProc) control(r *bufio.Reader) {
 			os.Exit(9)
 		}
 		switch {
+		case m.Monitor != nil:
+			f.gm.Lock()
+			f.monitor = *m.Monitor
+			f.gm.Unlock()
+		case m.HoldMonitor:
+			f.gm.Lock()
+			f.hold = make(chan struct{})
+			f.gm.Unlock()
+		case m.ReleaseMonitor:
+			f.gm.Lock()
+			close(f.hold)
+			f.hold = nil
+			f.gm.Unlock()
+		case m.Status != "":
+			f.gm.Lock()
+			f.status = m.Status
+			f.gm.Unlock()
 		case m.Send != nil:
 			f.write(f.qmp, string(m.Send)+"\r\n")
 		case m.Console != "":
@@ -330,6 +354,27 @@ func (f *fakeProc) serve(conf Conf) {
 			}
 			if json.Unmarshal(line, &c) != nil {
 				os.Exit(9)
+			}
+			if c.Execute == "human-monitor-command" {
+				f.gm.Lock()
+				text, _ := json.Marshal(f.monitor) // taken before the test is told of the command, which may then change it
+				hold := f.hold
+				f.gm.Unlock()
+				f.say(map[string]any{"saw": c.Execute, "args": c.Arguments})
+				if hold != nil {
+					<-hold
+				}
+				f.write(f.qmp, fmt.Sprintf(`{"return": %s, "id": %d}`+"\r\n", text, c.ID))
+				continue
+			}
+			f.gm.Lock()
+			status := f.status
+			f.gm.Unlock()
+			if c.Execute == "query-status" && status != "" {
+				f.say(map[string]any{"saw": c.Execute, "args": c.Arguments})
+				f.write(f.qmp, fmt.Sprintf(`{"return": {"running": %t, "status": %q}, "id": %d}`+"\r\n",
+					status == "running", status, c.ID))
+				continue
 			}
 			onPin := (c.Execute == "qom-get" || c.Execute == "qom-set") && strings.Contains(string(c.Arguments), gpioPath+`"`)
 			onLPC := (c.Execute == "qom-get" || c.Execute == "qom-set") && strings.Contains(string(c.Arguments), lpcPath+`"`)

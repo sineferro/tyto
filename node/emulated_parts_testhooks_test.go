@@ -176,7 +176,7 @@ func TestEmulatedParts(t *testing.T) {
 	t.Run("across a level move the parts follow the machine the node runs at the new level", func(t *testing.T) {
 		e, c := partsRig(t, "4KiB", countedApart()...)
 		sensor := c.Parts()[0]
-		adminWant(t, e.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+		testkit.Must(t, e.n.level("b2"))
 		e.n.Machine().Do(machine.Command{From: byOperator(), Act: warmth("66")})
 		settles(t, "66 C at the new level", func() bool { return string(readOf(sensor, []byte{0}, 2)) == "\x42\x00" })
 	})
@@ -188,7 +188,7 @@ func TestEmulatedParts(t *testing.T) {
 			eeprom := c.Parts()[1]
 			log := e.n.cfg.Log.(*guardedBuffer)
 			settles(t, "the FRU device", func() bool { return readOf(eeprom, []byte{0, 0}, 1) != nil })
-			adminWant(t, e.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+			testkit.Must(t, e.n.level("b2"))
 			awaitLog(t, log, "not served at this level")
 			fedAfter(t, e, warmth("44"))
 			fedAfter(t, e, warmth("45"))
@@ -198,7 +198,7 @@ func TestEmulatedParts(t *testing.T) {
 			if n := strings.Count(log.String(), "not served at this level"); n != 1 {
 				t.Errorf("the log says %d times that the device is not served, want once", n)
 			}
-			adminWant(t, e.n, 204, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
+			testkit.Must(t, e.n.level("b1"))
 			settles(t, "the FRU device back at the first level", func() bool { return readOf(eeprom, []byte{0, 0}, 1) != nil })
 		})
 }
@@ -251,4 +251,55 @@ func TestRegisterOf(t *testing.T) {
 			t.Errorf("%s: read %d, want %d", c.name, got, c.want)
 		}
 	}
+}
+
+func TestEmulatedClockChip(t *testing.T) {
+	t.Run("T-EMUC-035", func(t *testing.T) {
+		p := vmtest.NewProgram(t)
+		img := filepath.Join(t.TempDir(), "image")
+		testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
+		sum := sha256.Sum256(emutest.Image())
+		file := emutest.Recipe(hex.EncodeToString(sum[:])) +
+			"    i2c:\n      - {bus: aspeed.i2c.bus.6, address: 0x6f, kind: clock, chip: nct3018y}\n"
+		cfg := levelRig(t, "counted", machines.Write(countedEmulation, file))
+		cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
+		cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
+		e, f := emuUp(t, cfg, p)
+		chip := e.n.bmc.(*emulatedBMC).c.Parts()[0]
+		// shows is the chip's seconds, minutes, hours, day, month and year against what they are to be.
+		shows := func(when string, want time.Time) {
+			t.Helper()
+			got := readOf(chip, []byte{0}, 10)
+			want = want.UTC()
+			b := func(n int) byte { return byte(n/10<<4 | n%10) }
+			time := []byte{b(want.Second()), 0, b(want.Minute()), 0, b(want.Hour()), 0, byte(want.Weekday()), b(want.Day()),
+				b(int(want.Month())), b(want.Year() % 100)}
+			if string(got) != string(time) {
+				t.Errorf("%s the chip reads %x, want %x", when, got, time)
+			}
+		}
+		shows("at the start", e.n.clk.Now())
+		set := e.n.clk.Now().Add(40*24*time.Hour + time.Hour).UTC().Truncate(time.Second)
+		bcd := func(n int) byte { return byte(n/10<<4 | n%10) }
+		for _, w := range [][]byte{{0, bcd(set.Second())}, {2, bcd(set.Minute())}, {4, bcd(set.Hour())},
+			{6, byte(set.Weekday()), bcd(set.Day()), bcd(int(set.Month())), bcd(set.Year() % 100)}} {
+			chip.Start(false)
+			for _, x := range w {
+				chip.Write(x)
+			}
+			chip.(*i2c.Clock).Stop()
+		}
+		by := set.Sub(e.n.clk.Now()).Round(time.Second)
+		if got := e.n.bmc.(*emulatedBMC).date(); !got.Equal(set) {
+			t.Fatalf("the controller's time is %v, want %v", got, set)
+		}
+		e.clk.Advance(time.Minute)
+		shows("a minute after the set", e.n.clk.Now().Add(by))
+		operated(t, e.n, "ac-loss", feedA)
+		gone(t, f)
+		e.clk.Advance(time.Minute)
+		operated(t, e.n, "ac-restore", feedA)
+		e.run(t)
+		shows("after an AC loss", e.n.clk.Now().Add(by))
+	})
 }

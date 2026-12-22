@@ -21,9 +21,11 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated/i2c"
+	"github.com/sineferro/tyto/emulated/ubootenv"
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/platform"
 )
@@ -38,6 +40,7 @@ var (
 	ErrImageSize = errors.New("emulated: the image does not fit the storage")
 	ErrSettings  = errors.New("emulated: the settings are unusable")
 	ErrForward   = errors.New("emulated: the emulator could not set up a forward")
+	ErrDefaults  = errors.New("emulated: the image's default boot environment cannot be read")
 )
 
 // Kind is what a word says.
@@ -53,6 +56,7 @@ const (
 	PowerOutHeld                 // it still holds the line a hold limit after it began, with the controller's own clock
 	ResetOut                     // it asserted its reset line
 	NMIOut                       // it asserted its NMI line
+	Unbuilt                      // the storage could not be built again from the image
 )
 
 // Word is what a controller tells: its kind, the run it is of, by the number Start gave, and the restarts the firmware made
@@ -73,7 +77,12 @@ type Config struct {
 	MACs       map[string][6]byte // by port of the recipe's network
 	PacketAddr string             // host:port the serving port's UDP service (623) is forwarded from; empty for none
 	Clock      clock.Clock
-	Log        io.Writer // the emulator's own messages and the controller's lines; never an error
+	// Time is what the firmware's clock is to read now, and TimeSet is given a time the firmware set it to. Both are called
+	// from goroutines that Close waits for, and while a clock chip holds the emulator up, so neither waits on the monitor.
+	// With Time nil, or a recipe with no clock and no clock chip, the firmware is given no date.
+	Time    func() time.Time
+	TimeSet func(time.Time)
+	Log     io.Writer // the emulator's own messages and the controller's lines; never an error
 	// Tell is given the controller's words, one at a time, from a goroutine of the controller's own that Close waits for:
 	// it must not wait on whoever calls Close.
 	Tell func(Word)
@@ -120,6 +129,10 @@ type Controller struct {
 	tellers chan struct{} // a word is waiting
 	quit    chan struct{} // closed by Close
 
+	over       *run   // the run that is to be started over
+	defaultsAt int64  // where the boot flash holds its boot loader's built-in variables, where the recipe names them
+	sum        string // the image's hash at Open, which a reset to factory builds from only if it is still
+
 	launched   uint64         // the starts the loop has taken, which number the runs; the loop's alone
 	wg         sync.WaitGroup // every goroutine but the teller
 	tellerDone chan struct{}
@@ -152,7 +165,7 @@ func Open(cfg Config) (*Controller, error) {
 	if _, err := environment(cfg.Recipe, cfg.MACs); err != nil {
 		return nil, err
 	}
-	parts, err := newParts(cfg.Recipe)
+	parts, err := newParts(cfg.Recipe, cfg.Time, cfg.TimeSet)
 	if err != nil {
 		return nil, err
 	}
@@ -200,32 +213,46 @@ func (c *Controller) prepare() error {
 	if err := sweep(c.cfg.Directory); err != nil {
 		return ErrDirectory
 	}
+	defaults, at, err := readDefaults(c.cfg.Image, c.cfg.Recipe)
+	if err != nil {
+		return err
+	}
+	c.defaultsAt = at
+	if r := c.cfg.Recipe.Environment; r != nil {
+		want, err := environment(c.cfg.Recipe, c.cfg.MACs)
+		if err != nil {
+			return err
+		}
+		if _, err := ubootenv.Write(ubootenv.Merge(defaults, want), int(r.Size)); err != nil {
+			return ErrSettings
+		}
+	}
 	if err := build(c.cfg.Directory, c.cfg.Image, c.cfg.Recipe); err != nil {
 		return err
 	}
-	var err error
-	if c.unlisted, err = unlisted(c.cfg.Image, c.cfg.Recipe.Images); err != nil {
+	if c.sum, err = imageSum(c.cfg.Image); err != nil {
 		return err
 	}
+	c.unlisted = len(c.cfg.Recipe.Images) > 0 &&
+		!slices.ContainsFunc(c.cfg.Recipe.Images, func(i platform.RecipeImage) bool { return i.SHA256 == c.sum })
 	if err = c.command(); err != nil {
 		return err
 	}
 	return c.proof()
 }
 
-// unlisted hashes the image, streamed, and says whether images lists none like it.
-func unlisted(path string, images []platform.RecipeImage) (bool, error) {
+// imageSum hashes the image, streamed.
+func imageSum(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return false, ErrImage
+		return "", ErrImage
 	}
 	defer f.Close()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return false, ErrImage
+		return "", ErrImage
 	}
-	sum := hex.EncodeToString(h.Sum(nil))
-	return len(images) > 0 && !slices.ContainsFunc(images, func(i platform.RecipeImage) bool { return i.SHA256 == sum }), nil
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // command makes the controller's command line, with the UDP forward it has now.

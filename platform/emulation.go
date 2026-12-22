@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/netip"
 	"reflect"
 	"regexp"
@@ -66,6 +67,7 @@ type Recipe struct {
 	SSIF        *RecipeSSIF      `yaml:"ssif,omitempty"`
 	Console     string           `yaml:"console,omitempty"`
 	I2C         []RecipeI2C      `yaml:"i2c,omitempty"`
+	Clock       *RecipeClock     `yaml:"clock,omitempty"`
 	Ready       RecipeReady      `yaml:"ready,omitempty"`
 	USB         *RecipeUSB       `yaml:"usb,omitempty"`
 }
@@ -74,6 +76,12 @@ type Recipe struct {
 type RecipeUSB struct {
 	Hub   string `yaml:"hub"`
 	Ports int    `yaml:"ports"`
+}
+
+// RecipeClock is where the controller keeps its date: the layout of its real-time clock's registers, and their address.
+type RecipeClock struct {
+	RTC string `yaml:"rtc"`
+	At  uint32 `yaml:"at"`
 }
 
 // RecipeImage is an image a recipe was tried with, by the SHA-256 of its bytes.
@@ -111,17 +119,29 @@ type RecipeStorage struct {
 	Pieces []RecipePiece `yaml:"pieces,omitempty"`
 }
 
-// RecipePiece is a part of the image: from its start, Length bytes (the whole image where 0), copied to At.
+// RecipePiece is a part of the image: Length bytes from From (all that follows From where 0), copied to At.
 type RecipePiece struct {
 	At     Size `yaml:"at"`
+	From   Size `yaml:"from,omitempty"`
 	Length Size `yaml:"length,omitempty"`
 }
 
 // RecipeEnv is the boot environment kept in the boot flash: where, how large, and the variables the file sets, in order.
+// Replace has a region that holds no readable environment written over, and Defaults are what the variables are set over
+// where the region is written from nothing.
 type RecipeEnv struct {
-	At   Size   `yaml:"at"`
-	Size Size   `yaml:"size"`
-	Set  EnvSet `yaml:"set"`
+	At       Size            `yaml:"at"`
+	Size     Size            `yaml:"size"`
+	Replace  bool            `yaml:"replace,omitempty"`
+	Defaults *RecipeDefaults `yaml:"defaults,omitempty"`
+	Set      EnvSet          `yaml:"set"`
+}
+
+// RecipeDefaults is where the image holds its boot loader's built-in variables: each name=value and a zero byte, an empty one
+// to end them.
+type RecipeDefaults struct {
+	At   Size `yaml:"at"`
+	Size Size `yaml:"size"`
 }
 
 // EnvSet is the variables of an environment, in the order the file gives them.
@@ -190,11 +210,13 @@ const (
 	PartSensor = "sensor"
 	PartEEPROM = "eeprom"
 	PartCPLD   = "cpld"
+	PartClock  = "clock"
 )
 
 // RecipeI2C is a part that tyto plays on a bus of the board, at an address of it. Its kind says which of the other keys it
 // takes: a sensor of the LM75 kind reads a signal; an EEPROM of the 24C kind, of Size bytes, holds the FRU device of that id
-// in the controller's IPMI; a CPLD is a file of registers, each reading one fact of the machine.
+// in the controller's IPMI; a CPLD is a file of registers, each reading one fact of the machine; a clock is the real-time
+// clock chip Chip, which tells the controller's time.
 type RecipeI2C struct {
 	Bus       string           `yaml:"bus"`
 	Address   int              `yaml:"address"`
@@ -203,6 +225,7 @@ type RecipeI2C struct {
 	Size      Size             `yaml:"size,omitempty"`
 	FRU       *uint8           `yaml:"fru,omitempty"`
 	Registers []RecipeRegister `yaml:"registers,omitempty"`
+	Chip      string           `yaml:"chip,omitempty"`
 }
 
 // RecipeSSIF is where the firmware takes IPMI over SMBus as a target: the board's bus it is on, and its address there.
@@ -515,7 +538,7 @@ func checkEmulation(file, controller string, e *Emulation, t *Topology, h *Hardw
 			return err
 		}
 		for _, check := range []func(string, *Recipe) error{c.images, c.machine, c.wiring, c.storage, c.network, c.environment,
-			c.links, c.lines, c.usb, c.scalars} {
+			c.links, c.lines, c.usb, c.scalars, c.clock} {
 			if err := check(at, r); err != nil {
 				return err
 			}
@@ -647,17 +670,22 @@ func (c emuCheck) wiring(at string, r *Recipe) error {
 // eepromSizes are the sizes of the 24C parts that take one address of their bus.
 var eepromSizes = []Size{128, 256, 4 << 10, 8 << 10, 16 << 10, 32 << 10, 64 << 10}
 
+// clockChips are the register maps of a clock chip that tyto plays.
+var clockChips = []string{"nct3018y"}
+
 // part checks a part of an i2c entry: its kind and the keys that kind takes, and no other.
 func (c emuCheck) part(at string, x RecipeI2C) error {
-	has := map[string]bool{"signal": x.Signal != "", "size": x.Size != 0, "fru": x.FRU != nil, "registers": len(x.Registers) > 0}
-	takes := map[string][]string{PartSensor: {"signal"}, PartEEPROM: {"size", "fru"}, PartCPLD: {"registers"}}[x.Kind]
+	has := map[string]bool{"signal": x.Signal != "", "size": x.Size != 0, "fru": x.FRU != nil, "registers": len(x.Registers) > 0,
+		"chip": x.Chip != ""}
+	takes := map[string][]string{PartSensor: {"signal"}, PartEEPROM: {"size", "fru"}, PartCPLD: {"registers"},
+		PartClock: {"chip"}}[x.Kind]
 	switch {
 	case x.Kind == "":
-		return c.bad(at+"/kind", "a part without its kind, which every part of i2c has: sensor, eeprom or cpld")
+		return c.bad(at+"/kind", "a part without its kind, which every part of i2c has: sensor, eeprom, cpld or clock")
 	case takes == nil:
-		return c.bad(at+"/kind", "a part that is none of sensor, eeprom and cpld")
+		return c.bad(at+"/kind", "a part that is none of sensor, eeprom, cpld and clock")
 	}
-	for _, key := range []string{"signal", "size", "fru", "registers"} {
+	for _, key := range []string{"signal", "size", "fru", "registers", "chip"} {
 		switch {
 		case slices.Contains(takes, key) && !has[key]:
 			return c.bad(at+"/"+key, "a "+x.Kind+" without it")
@@ -674,7 +702,11 @@ func (c emuCheck) part(at string, x RecipeI2C) error {
 		if !slices.Contains(eepromSizes, x.Size) {
 			return c.bad(at+"/size", "a size that no 24C part of one address has")
 		}
-	default:
+	case PartClock:
+		if !slices.Contains(clockChips, x.Chip) {
+			return c.bad(at+"/chip", "a clock chip that is none tyto knows")
+		}
+	case PartCPLD:
 		return c.registers(at+"/registers", x.Registers)
 	}
 	return nil
@@ -774,6 +806,8 @@ func (c emuCheck) pieces(at string, s RecipeStorage) error {
 			return c.bad(pat, "a piece that starts outside its storage")
 		case p.Length < 0 || p.Length > s.Size-p.At:
 			return c.bad(pat, "a piece that ends outside its storage")
+		case p.From < 0 || p.From > maxStorage-max(p.Length, 1):
+			return c.bad(pat+"/from", "an offset outside any image the storage could take")
 		}
 		spans = append(spans, span{p.At, p.At + max(p.Length, 1), j})
 	}
@@ -825,6 +859,14 @@ func (c emuCheck) environment(at string, r *Recipe) error {
 		return c.bad(eat, "an environment outside the boot flash")
 	case len(e.Set) == 0:
 		return c.bad(eat+"/set", "no variable")
+	}
+	if d := e.Defaults; d != nil {
+		switch {
+		case d.Size < 1 || d.Size > maxEnvironment:
+			return c.bad(eat+"/defaults/size", "a size outside 1 byte to 1 MiB")
+		case d.At < 0 || d.At > maxStorage-d.Size:
+			return c.bad(eat+"/defaults/at", "an offset outside any image")
+		}
 	}
 	ports := map[string]bool{}
 	for _, p := range r.Network {
@@ -908,6 +950,26 @@ func (c emuCheck) usb(at string, r *Recipe) error {
 		return c.bad(at+"/usb/hub", "a hub that is no path below /machine of up to 128 bytes")
 	case u.Ports < 1 || u.Ports > maxUSBPorts:
 		return c.bad(at+"/usb/ports", "a number of ports outside 1 to 7")
+	}
+	return nil
+}
+
+// clockLayouts are the register layouts of a real-time clock that tyto writes, and clockSpan what one takes from its address.
+var clockLayouts = []string{"aspeed"}
+
+const clockSpan = 20
+
+func (c emuCheck) clock(at string, r *Recipe) error {
+	k := r.Clock
+	switch {
+	case k == nil:
+		return nil
+	case slices.ContainsFunc(r.I2C, func(x RecipeI2C) bool { return x.Kind == PartClock }):
+		return c.bad(at+"/clock", "a clock of the registers beside a clock chip, which would give the firmware two")
+	case !slices.Contains(clockLayouts, k.RTC):
+		return c.bad(at+"/clock/rtc", "a layout of registers that is none tyto knows")
+	case k.At == 0 || k.At%4 != 0 || k.At > math.MaxUint32-clockSpan+1:
+		return c.bad(at+"/clock/at", "an address that is no whole word with the registers after it")
 	}
 	return nil
 }

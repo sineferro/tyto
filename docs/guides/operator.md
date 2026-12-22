@@ -756,9 +756,8 @@ The reasons a client can meet:
 | `absent` | 409 | The part is out, so it has no link to set and no seat to sit badly in |
 | `host-vm-clock` | 409 | The host runs in a virtual machine, whose clock the node's scale and advance cannot move |
 | `bmc-emulator-clock` | 409 | The BMC runs from its firmware image in an emulator, on wall time, which the node's scale and advance cannot move |
-| `bmc-factory-default` | 409 | The emulated BMC's firmware is not yet reset to its factory state |
 | `bmc-emulated-request` | 409 | The BMC runs from its firmware image in an emulator, whose requests and answers the node never reads or rewrites: a fault that needs them, a pin or a desync |
-| `bmc-emulated-simulated` | 409 | The call is on the simulated controller, and the node's BMC is an emulated one |
+| `bmc-emulated-simulated` | 409 | The call is on the simulated controller, or moves its level, and the node's BMC is an emulated one |
 | `host-on` | 409 | The host that runs in a virtual machine is on or changing its power, so the node takes no snapshot and no restore |
 | `snapshot-host-on` | 409 | The snapshot holds the host on or changing its power, which a virtual machine cannot be restored to |
 | `bundle-not-followed` | 409 | The platform's firmware steps do not take the node to that bundle from here |
