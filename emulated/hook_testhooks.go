@@ -21,6 +21,7 @@ type seams struct {
 	onRebuilt     func()       // a reset to factory is over: the storage built, and the emulator started where it ran
 	onConfirm     func()       // a read of the clock differs, and the wait for the read that confirms it is armed
 	onTimeSet     func()       // a set by the firmware has been handed to TimeSet
+	onPollWait    func()       // the readiness poll has armed the wait for its next try
 }
 
 func (c *Controller) hookQueued(w Word) {
@@ -136,6 +137,23 @@ func (c *Controller) OnTimeSet(f func()) {
 func (c *Controller) hookTimeSet() {
 	c.mu.Lock()
 	f := c.cfg.onTimeSet
+	c.mu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
+// OnPollWait sets what is called each time the readiness poll has armed the wait for its next try, for a test in another
+// package, which cannot tell that wait's timer from others as long.
+func (c *Controller) OnPollWait(f func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cfg.onPollWait = f
+}
+
+func (c *Controller) hookPollWait() {
+	c.mu.Lock()
+	f := c.cfg.onPollWait
 	c.mu.Unlock()
 	if f != nil {
 		f()

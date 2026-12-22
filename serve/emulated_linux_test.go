@@ -161,7 +161,7 @@ func TestServeEmulate(t *testing.T) {
 				return e.line("--emulate", "bmc", "--image", e.image, "--vm", e.settings)
 			}, "--image"},
 			"a controller that cannot be emulated": {func(e emuSetup) []string {
-				return e.line("--emulate", "hmc", "--image", "hmc="+e.image, "--vm", e.settings)
+				return e.line("--emulate", "nic", "--image", "nic="+e.image, "--vm", e.settings)
 			}, "--emulate"},
 			"a replay": {func(e emuSetup) []string {
 				return modelledFrom(t, machines.Named(t, "levels")).line(e.emulates()...)

@@ -8,7 +8,9 @@ import (
 	"net"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/sineferro/tyto/clock"
@@ -30,6 +32,8 @@ type EmulatedBMC struct {
 	Directory string
 	Image     string // the firmware image
 	NoSandbox bool   // runs the emulator outside its seccomp sandbox
+	// User and Password are the account the BMC logs in to a controller behind it with; none where User is empty.
+	User, Password string
 }
 
 var (
@@ -46,6 +50,8 @@ var (
 // emulatedBMC is the emulated controller as the node drives it.
 type emulatedBMC struct {
 	n    *Node
+	id   answerer.ID // the controller it is: the BMC, or one behind it
+	clk  clock.Clock // the base clock, as the firmware runs on wall time
 	c    *emulated.Controller
 	late bool   // its service was logged as not ready and has not answered since; the operator's lock holds it
 	run  uint64 // the number of the run the node started last, 0 once it stopped it; the operator's lock holds it
@@ -54,8 +60,11 @@ type emulatedBMC struct {
 	// sf is up while the firmware answers and crashed while it does not, so that the node's sockets refuse then.
 	sf    *surf.Surface
 	fw    forwards
+	asks  asker // the connections to the firmware's service of a controller the BMC relays to
 	i2c   []platform.RecipeI2C
 	lines map[string]platform.Line
+	// user and password are the account the BMC logs in to it with, where it is relayed to: none where user is empty.
+	user, password string
 	// stopFeed ends the goroutine that keeps the controller's parts at what the machine holds, and fed waits for it.
 	stopFeed context.CancelFunc
 	fed      sync.WaitGroup
@@ -76,7 +85,8 @@ func (e *emulatedBMC) begin() {
 		if e.console {
 			e.fed.Go(func() { e.followConsole(ctx) })
 		}
-		if mo := e.n.modelNow(); mo != nil && mo.hosted && e.n.hostIPMI() != nil { // else the host has no one to wait for
+		// Only the BMC is wired to the host; else the host has no one to wait for.
+		if mo := e.n.modelNow(); e.id == answerer.BMC && mo != nil && mo.hosted && e.n.hostIPMI() != nil {
 			_ = mo.m.AttachBIOS(mo.computer, e)
 		}
 	}
@@ -127,6 +137,7 @@ func (e *emulatedBMC) cut() {
 // drop ends the connections and flows that the firmware's process held, which a reset of it ends too, and drops the datagrams
 // held back for it.
 func (e *emulatedBMC) drop() {
+	e.asks.drop()
 	e.fw.conns.Reset()
 	e.fw.delayed.stop()
 	if e.fw.flows != nil {
@@ -157,49 +168,121 @@ func (e *emulatedBMC) close() {
 	}
 	e.fed.Wait()
 	e.c.Close()
+	e.asks.close()
 	e.fw.conns.Close()
 	if e.fw.flows != nil {
 		e.fw.flows.Close()
 	}
 }
 
-// openEmulated opens the emulated controller of a node whose settings ask for one, before any listener is bound, and takes
-// it as the node's BMC. The controller runs on the base clock, as its firmware does on wall time.
+// openEmulated opens the emulated controllers of a node whose settings ask for them, before any listener is bound, and
+// takes the BMC's as the node's BMC. A controller runs on the base clock, as its firmware does on wall time.
 func (n *Node) openEmulated(clk clock.Clock) error {
-	e := n.cfg.Emulate
-	if e == nil {
-		return nil
+	asked := map[answerer.ID]*EmulatedBMC{answerer.BMC: n.cfg.Emulate, hmcID: n.cfg.EmulateHMC}
+	recipes := map[answerer.ID]*platform.Recipe{}
+	for _, id := range []answerer.ID{answerer.BMC, hmcID} {
+		if asked[id] == nil {
+			continue
+		}
+		r, err := n.recipeFor(id)
+		if err != nil {
+			return &EmulationError{string(id), err}
+		}
+		recipes[id] = r
 	}
-	if n.model == nil || n.model.pl.Emulation[string(answerer.BMC)] == nil {
-		return ErrNoEmulation
+	for _, id := range []answerer.ID{answerer.BMC, hmcID} {
+		if recipes[id] == nil {
+			continue
+		}
+		c, err := n.openController(id, asked[id], recipes[id], linkPorts(recipes, id), clk)
+		if err != nil {
+			return &EmulationError{string(id), err}
+		}
+		if id == answerer.BMC {
+			n.bmc = c
+		} else {
+			n.hmc = c
+		}
 	}
-	recipe, ok := n.recipeOf()
+	return nil
+}
+
+// linkPorts are the ports other than 443 that the links of the recipes name toward the controller id.
+func linkPorts(recipes map[answerer.ID]*platform.Recipe, id answerer.ID) []int {
+	var out []int
+	for _, r := range recipes {
+		for _, l := range r.Links {
+			if answerer.ID(l.To) == id && l.Port != 443 && !slices.Contains(out, l.Port) {
+				out = append(out, l.Port)
+			}
+		}
+	}
+	return out
+}
+
+// recipeFor is the recipe of the emulation file of the controller id for its level.
+func (n *Node) recipeFor(id answerer.ID) (*platform.Recipe, error) {
+	if n.model == nil {
+		return nil, ErrNoEmulation
+	}
+	if _, listed := n.model.pl.Topology.Controllers[string(id)]; !listed {
+		return nil, ErrNoController
+	}
+	file := n.model.pl.Emulation[string(id)]
+	if file == nil {
+		return nil, ErrNoEmulation
+	}
+	recipe, ok := file.For(n.model.pl.Bundle.Controllers[string(id)])
 	if !ok {
-		return ErrNoRecipe
+		return nil, ErrNoRecipe
 	}
-	dir := filepath.Join(e.Directory, "node-"+strconv.Itoa(n.index), "bmc")
-	b := &emulatedBMC{n: n, sf: surf.New(n.clk, platform.Surface{}, nil, nil), fw: forwards{conns: forward.NewTable(maxRelayed)},
-		i2c: recipe.I2C, lines: recipe.Lines, console: recipe.Console != "", moved: make(chan struct{}, 1)}
+	return recipe, nil
+}
+
+// openController opens the emulator of the controller id as its recipe and the settings e say, with a forward of each of
+// the firmware's TCP ports linked.
+func (n *Node) openController(id answerer.ID, e *EmulatedBMC, recipe *platform.Recipe, linked []int,
+	clk clock.Clock) (*emulatedBMC, error) {
+	dir := filepath.Join(e.Directory, "node-"+strconv.Itoa(n.index), string(id))
+	b := &emulatedBMC{n: n, id: id, clk: clk, sf: surf.New(n.clk, platform.Surface{}, nil, nil),
+		fw: forwards{conns: forward.NewTable(maxRelayed)}, asks: newAsker(), i2c: recipe.I2C, lines: recipe.Lines,
+		console: recipe.Console != "", moved: make(chan struct{}, 1), user: e.User, password: e.Password}
 	_ = b.sf.Set(surf.Crashed, 0) // until the firmware answers
 	cfg := emulated.Config{QEMU: e.QEMU, NoSandbox: e.NoSandbox, Directory: dir, Image: e.Image, Recipe: recipe,
-		MACs: bmcMACs(n.tree, n.index, recipe.Network), Clock: clk, Log: n.cfg.Log,
-		Time: b.date, TimeSet: b.dateSet, Tell: b.word, Typed: b.typed}
-	if n.cfg.IPMIAddr != "" {
-		cfg.PacketAddr = "127.0.0.1:0"
+		Links: n.linkPeers(recipe, clk), Forwards: linked, Clock: clk, Log: n.cfg.Log, Time: b.date, Tell: b.word}
+	if id == answerer.BMC {
+		// Only the BMC's firmware sets the controller's clock that the node shows; another's setting stays its own.
+		cfg.MACs, cfg.TimeSet, cfg.Typed = bmcMACs(n.tree, n.index, recipe.Network), b.dateSet, b.typed
+		if n.cfg.IPMIAddr != "" {
+			cfg.PacketAddr = "127.0.0.1:0"
+		}
+	} else {
+		cfg.MACs = map[string][6]byte{}
+		for i, p := range recipe.Network {
+			cfg.MACs[p.Port] = localMAC(0xb1, n.index, i)
+		}
 	}
 	c, err := emulated.Open(cfg)
 	if err != nil {
-		return errors.Join(ErrEmulated, err)
+		return nil, errors.Join(ErrEmulated, err)
 	}
 	if c.PacketAddr() != nil {
 		to := func() *net.UDPAddr { a, _ := c.PacketAddr().(*net.UDPAddr); return a }
 		b.fw.flows = forward.NewFlows(n.clk, to, maxFlows, flowIdle, ipmi.MaxDatagram)
 	}
 	if c.Unlisted() {
-		n.log("the image of the BMC is not listed in its emulation file: it runs as the recipe says, untried with it")
+		n.log("the image of the %s is not listed in its emulation file: it runs as the recipe says, untried with it", b.name())
 	}
-	b.c, n.bmc, b.ask = c, b, c.Ask
-	return nil
+	b.c, b.ask = c, c.Ask
+	return b, nil
+}
+
+// name is the controller as the log names it.
+func (e *emulatedBMC) name() string { return strings.ToUpper(string(e.id)) }
+
+// localMAC is a locally administered address made of the node's number and the port's place, of a kind of controller.
+func localMAC(kind byte, index, port int) [6]byte {
+	return [6]byte{0x02, 0, 0, kind, byte(index), byte(port)} //nolint:gosec // at most 64 nodes and few ports
 }
 
 // word is the emulated controller's word to the node, on the operator's lock as the host's is. A controller that was lost,
@@ -213,24 +296,24 @@ func (e *emulatedBMC) word(w emulated.Word) {
 	case emulated.Lost:
 		e.late = false
 		e.cut()
-		n.log("%s: the emulator of the BMC was lost: its process ended or its monitor broke though nothing told it to",
-			n.failedAs(operator.KindController, string(answerer.BMC)))
+		n.log("%s: the emulator of the %s was lost: its process ended or its monitor broke though nothing told it to",
+			n.failedAs(operator.KindController, string(e.id)), e.name())
 	case emulated.Unstarted:
 		e.late = false
 		e.cut()
-		n.log("%s: the emulator of the BMC was not started: the boot environment of its flash could not be written",
-			n.failedAs(operator.KindController, string(answerer.BMC)))
+		n.log("%s: the emulator of the %s was not started: the boot environment of its flash could not be written",
+			n.failedAs(operator.KindController, string(e.id)), e.name())
 	case emulated.Unbuilt:
 		e.late = false
 		e.cut()
-		n.log("%s: the storage of the emulator of the BMC could not be built again from the image",
-			n.failedAs(operator.KindController, string(answerer.BMC)))
+		n.log("%s: the storage of the emulator of the %s could not be built again from the image",
+			n.failedAs(operator.KindController, string(e.id)), e.name())
 	case emulated.PowerOut, emulated.PowerOutHeld, emulated.ResetOut, emulated.NMIOut:
 		lineTaken(w, e.line(w))
 	case emulated.NotReady:
 		e.late = true
-		n.log("the service of the BMC is not ready: it did not answer within the recipe's bound, after %d restarts of the "+
-			"firmware", w.Restarts)
+		n.log("the service of the %s is not ready: it did not answer within the recipe's bound, after %d restarts of the "+
+			"firmware", e.name(), w.Restarts)
 	case emulated.Ready:
 		// A run that was ended may have answered before its end and been told after it: its answer is not the firmware's now.
 		if w.Run == e.run && !e.n.acOff() {
@@ -238,7 +321,7 @@ func (e *emulatedBMC) word(w emulated.Word) {
 		}
 		if e.late {
 			e.late = false
-			n.log("the service of the BMC answered, after it was logged as not ready")
+			n.log("the service of the %s answered, after it was logged as not ready", e.name())
 		}
 	}
 }
@@ -265,7 +348,7 @@ func bmcMACs(t *recorded.Tree, index int, ports []platform.RecipePort) map[strin
 	for i, p := range ports {
 		mac, ok := have[p.Port]
 		if !ok {
-			mac = [6]byte{0x02, 0, 0, 0xb0, byte(index), byte(i)} //nolint:gosec // at most 64 nodes and few ports
+			mac = localMAC(0xb0, index, i)
 		}
 		out[p.Port] = mac
 	}

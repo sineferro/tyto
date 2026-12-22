@@ -153,6 +153,48 @@ func TestEmulatedClock(t *testing.T) {
 	})
 }
 
+func TestEmulatedHMCClock(t *testing.T) {
+	t.Run("T-EMUC-034", func(t *testing.T) {
+		t.Run("the HMC's firmware is given the node's date, and a set by it does not move that", func(t *testing.T) {
+			const ready = "    ready: {within: 3m}\n"
+			cfg, p := hmcRig(t, false, machines.Replace("platforms/relay/emulation/hmc.yaml", ready,
+				ready+"    clock: {rtc: aspeed, at: 0x1e781000}\n"))
+			dir := filepath.Join(cfg.EmulateHMC.Directory, "node-1", "hmc")
+			testkit.Must(t, os.MkdirAll(dir, 0o700))
+			port := emutest.NewPort(t, filepath.Join(dir, "gdb.sock"))
+			e, procs := hmcUp(t, cfg, p, 1)
+			f := procs["hmc"]
+			wroteNext(t, port, epoch, "the start")
+			const ahead, by = time.Hour, 30 * 24 * time.Hour
+			e.n.current().SetTime(e.clk.Now().Add(ahead))
+			// What the firmware holds a month on, for a read that must not be made.
+			e.clk.AwaitArms(t, 5*time.Second, 1)
+			f.Sync()
+			a, b := rtcWords(e.clk.Now().Add(5*time.Second + ahead + by))
+			f.Monitor(fmt.Sprintf("000000001e781000: 0x%08x 0x%08x\r\n", a, b))
+			confirming := make(chan struct{}, 1)
+			e.n.hmc.c.OnConfirm(func() { confirming <- struct{}{} })
+			armed := e.clk.Armed(5 * time.Second)
+			e.clk.Advance(5 * time.Second)
+			for {
+				n, next := e.clk.Seen(5 * time.Second)
+				if n > armed {
+					break
+				}
+				select {
+				case <-next:
+				case <-confirming:
+					t.Fatal("the HMC's clock is taken as a set of the node's")
+				case <-time.After(failsafe):
+					t.Fatal("the HMC's clock was not looked at")
+				}
+			}
+			f.FirmwareReset()
+			wroteNext(t, port, e.clk.Now().Add(ahead), "a reset")
+		})
+	})
+}
+
 func TestEmulatedFlash(t *testing.T) {
 	flash := func(cfg rig) string { return filepath.Join(emuDir(cfg, 1), "flash0.img") }
 	// scribbled writes over the boot environment and some of the rest, as an update does, and gives what the file then holds.

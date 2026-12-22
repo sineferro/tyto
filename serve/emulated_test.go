@@ -17,23 +17,23 @@ func TestEmulateSandbox(t *testing.T) {
 		"vm": {Val: file, From: "flag"}}
 	t.Run("a system with no sandbox needs --no-sandbox", func(t *testing.T) {
 		for _, goos := range []string{"darwin", "freebsd"} {
-			_, _, err := emulation(eff, false, goos, false)
+			_, _, _, err := emulation(eff, false, goos, false)
 			if exit.Code(err) != 2 || !strings.Contains(err.Error(), "--no-sandbox") {
 				t.Errorf("on %s: %v", goos, err)
 			}
-			if _, emu, err := emulation(eff, false, goos, true); err != nil || emu == nil || !emu.NoSandbox {
+			if _, emu, _, err := emulation(eff, false, goos, true); err != nil || emu == nil || !emu.NoSandbox {
 				t.Errorf("on %s without the sandbox: %v, %v", goos, emu, err)
 			}
 		}
-		if _, emu, err := emulation(eff, false, "linux", false); err != nil || emu == nil || emu.NoSandbox {
+		if _, emu, _, err := emulation(eff, false, "linux", false); err != nil || emu == nil || emu.NoSandbox {
 			t.Errorf("on linux: %v, %v", emu, err)
 		}
-		if _, emu, err := emulation(eff, false, "linux", true); err != nil || emu == nil || !emu.NoSandbox {
+		if _, emu, _, err := emulation(eff, false, "linux", true); err != nil || emu == nil || !emu.NoSandbox {
 			t.Errorf("on linux without the sandbox: %v, %v", emu, err)
 		}
 	})
 	t.Run("a refusal of the emulator other than its start does not name the flag", func(t *testing.T) {
-		if err := emulatedRefused(emulated.ErrImage, true); strings.Contains(err.Error(), "--no-sandbox") {
+		if err := emulatedRefused("bmc", emulated.ErrImage, true); strings.Contains(err.Error(), "--no-sandbox") {
 			t.Errorf("the refusal names the flag: %v", err)
 		}
 	})

@@ -76,6 +76,9 @@ type Config struct {
 	// Emulate runs the BMC's own firmware image in an emulator, which only a modelled node whose platform has an emulation
 	// file for its BMC can; nil leaves the BMC to the simulated controller.
 	Emulate *EmulatedBMC
+
+	// EmulateHMC does the same for the controller the topology names hmc, which the BMC relays to.
+	EmulateHMC *EmulatedBMC
 }
 
 var listen = net.Listen
@@ -119,6 +122,7 @@ type Node struct {
 	ledger         *controller.Ledger // the firmware updates the controllers took, and the images expected
 	vm             vm.Host            // the virtual machine that runs the host, nil for none
 	bmc            bmc                // how the node drives the controller that answers as its BMC
+	hmc            *emulatedBMC       // the emulated controller behind it, nil for none
 	att            attestation        // what the controllers attest with, and the symptoms the operator armed
 	sched          *schedule          // operator state: a restart keeps it, and a snapshot does not hold it
 	levels         bool               // the node levels itself: modelled, with a tree to move in
@@ -221,6 +225,7 @@ func New(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 			n.model.m.Stop()
 		}
 		n.closeHost()
+		n.closeHMC()
 		n.bmc.close()
 		return nil, err
 	}
@@ -386,6 +391,7 @@ func (n *Node) Close() {
 		mo.m.Stop()
 	}
 	n.closeHost()
+	n.closeHMC()
 	n.bmc.close()
 }
 
@@ -562,6 +568,9 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		if r.rc, err = build(); err != nil {
 			return nil, https.Limits{}, v, err
 		}
+		if n != nil && n.hmc != nil && n.hmc.id == id {
+			r.load = nil // the firmware bears its own load
+		}
 		if mo != nil {
 			r.rebuild = build
 			l.relays[id] = r
@@ -570,6 +579,9 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 	}
 	opts = append(opts, controller.WithRelays(func(path string) controller.Relayer {
 		if r, ok := relayed[t.Owner(path)]; ok {
+			if n != nil && n.hmc != nil && n.hmc.id == r.id {
+				return emulatedRelay{r, n.hmc}
+			}
 			return r
 		}
 		return nil
@@ -693,7 +705,9 @@ func (n *Node) backend() operator.Backend {
 			b.Level = n.level
 		}
 		if n.cfg.Emulate != nil {
-			refuseSimulated(&b)
+			refuseSimulated(&b, n.emulatedOf)
+		} else if n.cfg.EmulateHMC != nil {
+			refuseSimulatedHMC(&b)
 		}
 	}
 	return b
@@ -770,6 +784,7 @@ func (n *Node) Serve(ctx context.Context) error {
 	defer cancel()
 	defer n.closeHost() // after the machine has stopped, and with no lock held
 	defer n.bmc.close()
+	defer n.closeHMC()
 	if n.model != nil {
 		defer n.stop()
 	}
@@ -780,6 +795,9 @@ func (n *Node) Serve(ctx context.Context) error {
 	n.mu.Unlock()
 	n.opmu.Lock()
 	n.bmc.begin()
+	if n.hmc != nil {
+		n.hmc.begin()
+	}
 	n.opmu.Unlock()
 	n.suitNow() // the port of a level that serves no IPMI refuses from the start
 	crashPoint(n.index, "sockets-made")

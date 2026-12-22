@@ -31,15 +31,17 @@ const monitorBound = 10 * time.Second
 // settle gets a controller's start to the point where its poll of the service is armed.
 func (r *rig) settle() { r.clk.AwaitArms(r.t, time.Second, 1) }
 
-// atBound runs the clock to just short of the bound, by which the poll has asked and armed its next, and then to the bound.
-// Nothing may have been told before it.
+// atBound runs the clock to the poll's first ask, which it waits for to be done, then to just short of the bound, and then to
+// the bound. Nothing may have been told before it. The first ask is a step of its own: a request's bound armed while one
+// advance steps on falls due in that same advance where the bound is far, and cancels the request before the service sees it.
 func (r *rig) atBound(within time.Duration, served bool) told {
 	r.t.Helper()
-	r.clk.Advance(within - time.Second)
+	r.clk.Advance(pollEvery)
 	if served {
 		r.svc.hit(r.t)
 	}
-	r.clk.AwaitArms(r.t, time.Second, 2)
+	r.clk.AwaitArms(r.t, pollEvery, 2)
+	r.clk.Advance(within - pollEvery - time.Second)
 	r.noWord()
 	r.clk.Advance(time.Second)
 	return r.word()

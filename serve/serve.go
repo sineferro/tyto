@@ -61,20 +61,24 @@ var Flags = []config.Flag{
 		"code and vars (the firmware's code and variables template, both or neither; " +
 		"beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk " +
 		"made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, " +
-		"or the unrestricted user network with tftp, bootfile and http; nowhere if left out); only with a modelled node whose " +
+		"or the unrestricted user network with tftp, bootfile and http; nowhere if left out), and hmc-user and hmc-password " +
+		"(the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, " +
+		"never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware " +
+		"serves without one); only with a modelled node whose " +
 		"BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising " +
 		"its privileges, setting its resources and what is obsolete: Linux alone has it"},
 	{Name: "no-sandbox", Default: "false", Type: "bool", Bare: "true", Help: "run the --vm program and the --emulate " +
 		"emulator outside their sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a " +
 		"program built without seccomp; only with --vm or --emulate"},
 	{Name: "emulate", Help: "the controllers to run from their own firmware images in an emulator, as the platform tree's " +
-		"emulation file for each says: bmc only. The node still listens on --addr and --ipmi-addr and hands what comes, " +
-		"unread, to the firmware's own services, so that only faults of a connection or a datagram apply, and the " +
-		"operator's calls on the simulated controller are refused. Needs --image and --vm, whose file gives emulator (the " +
-		"program that runs the image, required) and directory (required); only with a modelled node. The emulator runs in " +
-		"its seccomp sandbox, which Linux alone has: elsewhere give --no-sandbox"},
-	{Name: "image", Type: "controller=FILE", Help: "the firmware image of the controller --emulate runs, as bmc=FILE; one " +
-		"that the emulation file does not list runs too, with a warning"},
+		"emulation file for each says: bmc, hmc, or both as bmc,hmc. The node still listens on --addr and --ipmi-addr and " +
+		"hands what comes, unread, to an emulated bmc's own services, so that only faults of a connection or a datagram apply, " +
+		"and the operator's calls on the simulated controller are refused. An emulated hmc answers what the bmc relays to it. " +
+		"Needs --image and --vm, whose file gives emulator (the program that runs the image, required) and directory " +
+		"(required); only with a modelled node. The emulator runs in its seccomp sandbox, which Linux alone has: elsewhere " +
+		"give --no-sandbox"},
+	{Name: "image", Type: "controller=FILE", Help: "the firmware image of each controller --emulate runs, as bmc=FILE or " +
+		"bmc=FILE,hmc=FILE; one that the emulation file does not list runs too, with a warning"},
 	{Name: "seed", Help: "the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and " +
 		"tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login " +
 		"recorded in one works in the other; drawn afresh for each node where not given; status reports it"},
@@ -121,7 +125,8 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	if err != nil {
 		return err
 	}
-	sandboxed := (cfg.Host == nil || !cfg.Host.NoSandbox) && (cfg.Emulate == nil || !cfg.Emulate.NoSandbox)
+	sandboxed := (cfg.Host == nil || !cfg.Host.NoSandbox) && (cfg.Emulate == nil || !cfg.Emulate.NoSandbox) &&
+		(cfg.EmulateHMC == nil || !cfg.EmulateHMC.NoSandbox)
 	var r *roost.Roost
 	if dir != "" {
 		if r, err = roost.Open(dir); err != nil {
@@ -230,13 +235,16 @@ func refusedNode(err error, sandboxed bool) error {
 		return exit.Usagef("--vm runs a host: the node is not modelled or its BMC powers no computer that has one")
 	case errors.Is(err, node.ErrHost):
 		return hostRefused(err, sandboxed)
+	case errors.Is(err, node.ErrNoController):
+		return exit.Usagef("--emulate %s: the platform's topology lists no such controller", controllerOf(err))
 	case errors.Is(err, node.ErrNoEmulation):
-		return exit.Usagef("--emulate runs a modelled node's BMC: the node is not modelled, or its platform has no " +
-			"emulation/bmc.yaml for the BMC")
+		return exit.Usagef("--emulate runs a controller of a modelled node: the node is not modelled, or its platform has no "+
+			"emulation/%s.yaml", controllerOf(err))
 	case errors.Is(err, node.ErrNoRecipe):
-		return exit.Usagef("--emulate: no recipe of emulation/bmc.yaml holds for the BMC's level in the bundle")
+		return exit.Usagef("--emulate: no recipe of emulation/%[1]s.yaml holds for the level of the %[1]s in the bundle",
+			controllerOf(err))
 	case errors.Is(err, node.ErrEmulated):
-		return emulatedRefused(err, sandboxed)
+		return emulatedRefused(controllerOf(err), err, sandboxed)
 	case errors.Is(err, node.ErrConfig):
 		return exit.Usagef("the node is missing a setting")
 	}
@@ -245,6 +253,14 @@ func refusedNode(err error, sandboxed bool) error {
 		return &exit.Error{Kind: ref.Kind.Exit(), Err: &refusedStart{ref: ref, text: describe(ref, "")}}
 	}
 	return err
+}
+
+// controllerOf is the id of the controller that err says cannot be emulated.
+func controllerOf(err error) string {
+	if e, ok := errors.AsType[*node.EmulationError](err); ok {
+		return e.Controller
+	}
+	return "bmc"
 }
 
 // locked serialises the writes of nodes that share one writer.
@@ -352,7 +368,7 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 	switch f := eff["vm"]; {
 	case eff["emulate"].From != "" || eff["image"].From != "":
 		modelled := replay == "" || platformName != ""
-		if cfg.Host, cfg.Emulate, err = emulation(eff, !modelled, runtime.GOOS, unsandboxed); err != nil {
+		if cfg.Host, cfg.Emulate, cfg.EmulateHMC, err = emulation(eff, !modelled, runtime.GOOS, unsandboxed); err != nil {
 			return fail(err)
 		}
 		if cfg.Host != nil {
@@ -386,38 +402,87 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 	return cfg, req, eff["roost"].Val, many, nil
 }
 
-// emulation is the host and the emulated BMC that --emulate, --image and the settings file --vm give, a replay being a
-// start with no platform to model, on the system goos, whose emulator runs outside its sandbox where unsandboxed. The host is
-// nil where the file gives no qemu.
-func emulation(eff config.Effective, replay bool, goos string, unsandboxed bool) (*node.HostVM, *node.EmulatedBMC, error) {
+// emulation is the host and the emulated controllers that --emulate, --image and the settings file --vm give, a replay being
+// a start with no platform to model, on the system goos, whose emulator runs outside its sandbox where unsandboxed. The host
+// is nil where the file gives no qemu, and each controller where --emulate does not name it.
+func emulation(eff config.Effective, replay bool, goos string, unsandboxed bool) (h *node.HostVM, bmc, hmc *node.EmulatedBMC,
+	err error) {
 	emu, image, file := eff["emulate"], eff["image"], eff["vm"]
+	bad := func(format string, a ...any) (*node.HostVM, *node.EmulatedBMC, *node.EmulatedBMC, error) {
+		return nil, nil, nil, exit.Usagef(format, a...)
+	}
 	switch {
 	case emu.From == "":
-		return nil, nil, exit.Usagef("--image is the firmware image of a controller --emulate runs: name it with --emulate")
+		return bad("--image is the firmware image of a controller --emulate runs: name it with --emulate")
 	case goos != "linux" && !unsandboxed:
-		return nil, nil, exit.Usagef("--emulate runs its emulator in a sandbox that only Linux has: give --no-sandbox")
+		return bad("--emulate runs its emulator in a sandbox that only Linux has: give --no-sandbox")
 	}
+	images := map[string]string{}
 	for c := range strings.SplitSeq(emu.Val, ",") {
-		if c != "bmc" {
-			return nil, nil, exit.Usagef("--emulate names a controller that cannot be emulated: bmc only")
+		if c != "bmc" && c != "hmc" {
+			return bad("--emulate names a controller that cannot be emulated: bmc and hmc only")
 		}
+		if _, twice := images[c]; twice {
+			return bad("--emulate names a controller twice")
+		}
+		images[c] = ""
 	}
-	name, path, named := strings.Cut(image.Val, "=")
 	switch {
 	case replay:
-		return nil, nil, exit.Usagef("--emulate runs the BMC of a modelled node: name --platform or --scenario")
+		return bad("--emulate runs a controller of a modelled node: name --platform or --scenario")
 	case image.From == "":
-		return nil, nil, exit.Usagef("--emulate bmc needs its firmware image: give --image bmc=FILE")
-	case !named || path == "" || name != "bmc":
-		return nil, nil, exit.Usagef("--image is bmc=FILE, the firmware image of the controller --emulate runs")
-	case file.From == "":
-		return nil, nil, exit.Usagef("--emulate needs --vm, the settings file that gives emulator and directory")
+		return bad("--emulate needs the firmware image of each controller it names: give --image bmc=FILE or hmc=FILE")
+	}
+	for _, part := range imageList(image.Val) {
+		name, path, named := strings.Cut(part, "=")
+		if was, wanted := images[name]; !named || path == "" || !wanted || was != "" {
+			return bad("--image is controller=FILE, once for each controller --emulate runs, as bmc=FILE,hmc=FILE")
+		}
+		images[name] = path
+	}
+	for c, path := range images {
+		if path == "" {
+			return bad("--emulate %s needs its firmware image: give --image %s=FILE", c, c)
+		}
+	}
+	if file.From == "" {
+		return bad("--emulate needs --vm, the settings file that gives emulator and directory")
 	}
 	h, e, err := emulatorSettings(file.Val)
-	if e != nil {
-		e.Image, e.NoSandbox = path, unsandboxed
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	return h, e, err
+	e.NoSandbox = unsandboxed
+	if _, hmc := images["hmc"]; !hmc && e.User != "" {
+		return bad(noHMCAccount)
+	}
+	of := func(c string) *node.EmulatedBMC {
+		path, ok := images[c]
+		if !ok {
+			return nil
+		}
+		one := *e
+		one.Image = path
+		if c != "hmc" {
+			one.User, one.Password = "", ""
+		}
+		return &one
+	}
+	return h, of("bmc"), of("hmc"), nil
+}
+
+// imageList splits the images of --image at each comma that begins another controller's, so that a comma in a file's name
+// stays in it.
+func imageList(v string) []string {
+	var out []string
+	for part := range strings.SplitSeq(v, ",") {
+		if len(out) > 0 && !strings.HasPrefix(part, "bmc=") && !strings.HasPrefix(part, "hmc=") {
+			out[len(out)-1] += "," + part
+			continue
+		}
+		out = append(out, part)
+	}
+	return out
 }
 
 // accountsFrom names each source of the accounts setting as a refusal names it.

@@ -192,3 +192,21 @@ func onLineTaken(f func(emulated.Word, machine.Act)) {
 	}
 	takingLines.Store(&f)
 }
+
+// askingLinks is what linkAsked calls. A test sets it, and nil undoes it.
+var askingLinks atomic.Pointer[func(string)]
+
+func linkAsked(path string) {
+	if f := askingLinks.Load(); f != nil {
+		(*f)(path)
+	}
+}
+
+// splicingLinks is what linkSpliced calls. A test sets it, and nil undoes it.
+var splicingLinks atomic.Pointer[func(int)]
+
+func linkSpliced(port int) {
+	if f := splicingLinks.Load(); f != nil {
+		(*f)(port)
+	}
+}

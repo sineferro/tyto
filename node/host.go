@@ -134,7 +134,7 @@ func (n *Node) hostTime() error {
 	switch {
 	case n.vm != nil:
 		return operator.Conflict("host-vm-clock", errHostTime)
-	case n.cfg.Emulate != nil:
+	case n.cfg.Emulate != nil || n.cfg.EmulateHMC != nil:
 		return operator.Conflict("bmc-emulator-clock", errBMCTime)
 	}
 	return nil

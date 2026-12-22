@@ -46,14 +46,14 @@ func pair(t *testing.T, args []string, flag, value string) {
 
 func TestCommandLine(t *testing.T) {
 	const dir = "/run/node/bmc"
-	args, err := commandLine(board(), dir, macs, dir+"/https.sock", "", true)
+	args, err := commandLine(board(), dir, macs, dir+"/https.sock", "", true, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Run("the emulator is sandboxed and given no defaults it needs not", func(t *testing.T) {
 		pair(t, args, "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny")
 		pair(t, args, "-display", "none")
-		bare, err := commandLine(board(), dir, macs, dir+"/https.sock", "", false)
+		bare, err := commandLine(board(), dir, macs, dir+"/https.sock", "", false, nil, nil)
 		if err != nil || slices.Contains(bare, "-sandbox") || len(bare) != len(args)-2 {
 			t.Errorf("unsandboxed: %q, %v", bare, err)
 		}
@@ -75,7 +75,7 @@ func TestCommandLine(t *testing.T) {
 		bare := board()
 		bare.Machine = platform.RecipeMachine{Type: "ast2600-evb"}
 		bare.Globals, bare.Devices = nil, nil
-		got, err := commandLine(bare, dir, macs, dir+"/https.sock", "", true)
+		got, err := commandLine(bare, dir, macs, dir+"/https.sock", "", true, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -92,7 +92,7 @@ func TestCommandLine(t *testing.T) {
 		pair(t, args, "-drive", "file="+dir+"/emmc0.img,if=sd,format=raw,index=2")
 	})
 	t.Run("T-EMUC-014", func(t *testing.T) {
-		both, err := commandLine(board(), dir, macs, dir+"/https.sock", "127.0.0.1:8623", true)
+		both, err := commandLine(board(), dir, macs, dir+"/https.sock", "127.0.0.1:8623", true, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,6 +101,13 @@ func TestCommandLine(t *testing.T) {
 			pair(t, both, "-netdev",
 				"user,id=n0,restrict=on,hostfwd=unix:/run/node/bmc/https.sock-:443,hostfwd=udp:127.0.0.1:8623-:623")
 			pair(t, args, "-netdev", "user,id=n1,restrict=on")
+			more, err := commandLine(board(), dir, macs, dir+"/https.sock", "", true, nil, []int{8080, 80})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pair(t, more, "-netdev", "user,id=n0,restrict=on,hostfwd=unix:/run/node/bmc/https.sock-:443,"+
+				"hostfwd=unix:/run/node/bmc/80.sock-:80,hostfwd=unix:/run/node/bmc/8080.sock-:8080")
+			pair(t, more, "-netdev", "user,id=n1,restrict=on")
 			pair(t, args, "-net", "nic,netdev=n0,macaddr=02:00:00:aa:bb:cc")
 			pair(t, args, "-net", "nic,netdev=n1,macaddr=02:00:00:aa:bb:dd")
 			pair(t, args, "-netdev", "user,id=l0,restrict=on,net=172.31.13.0/24,host=172.31.13.251")
@@ -142,7 +149,7 @@ func TestCommandLine(t *testing.T) {
 		r := board()
 		r.SSIF = &platform.RecipeSSIF{Bus: "aspeed.i2c.bus.11", Address: 0x10}
 		r.Console = "ttyS2" // the board's own console is UART5, so that UART3 is the one before it
-		got, err := commandLine(r, dir, macs, dir+"/https.sock", "", true)
+		got, err := commandLine(r, dir, macs, dir+"/https.sock", "", true, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +170,7 @@ func TestCommandLine(t *testing.T) {
 		for console, want := range map[string]int{"ttyS0": 1, "ttyS3": 4, "ttyS4": 4, "ttyS5": 5, "ttyS12": 12} {
 			r := board()
 			r.Console = console
-			got, err := commandLine(r, dir, macs, dir+"/https.sock", "", true)
+			got, err := commandLine(r, dir, macs, dir+"/https.sock", "", true, nil, nil)
 			if console == "ttyS4" {
 				if !errors.Is(err, ErrSettings) { // UART5, the board's own console
 					t.Errorf("%s is the board's console and is given: %v", console, err)
@@ -180,7 +187,7 @@ func TestCommandLine(t *testing.T) {
 		}
 		r := board()
 		r.Console = "ttyS13"
-		if _, err := commandLine(r, dir, macs, dir+"/https.sock", "", true); !errors.Is(err, ErrSettings) {
+		if _, err := commandLine(r, dir, macs, dir+"/https.sock", "", true, nil, nil); !errors.Is(err, ErrSettings) {
 			t.Errorf("a port the SoC has not: %v", err)
 		}
 	})
@@ -190,17 +197,17 @@ func TestCommandLine(t *testing.T) {
 		}
 		r := board()
 		r.Clock = &platform.RecipeClock{RTC: "aspeed", At: 0x1e781000}
-		got, err := commandLine(r, "/run/no,de/bmc", macs, "/run/https.sock", "", true)
+		got, err := commandLine(r, "/run/no,de/bmc", macs, "/run/https.sock", "", true, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		pair(t, got, "-gdb", "unix:/run/no,,de/bmc/gdb.sock,server=on,wait=off")
 		fits := "/" + strings.Repeat("d", maxSocket-len("/")-len("/gdb.sock"))
-		if _, err := commandLine(r, fits, macs, "/run/https.sock", "", true); err != nil {
+		if _, err := commandLine(r, fits, macs, "/run/https.sock", "", true, nil, nil); err != nil {
 			t.Errorf("a socket's name as long as a socket has: %v", err)
 		}
 		long := "/" + strings.Repeat("d", 100)
-		if _, err := commandLine(r, long, macs, "/run/https.sock", "", true); !errors.Is(err, ErrDirectory) {
+		if _, err := commandLine(r, long, macs, "/run/https.sock", "", true, nil, nil); !errors.Is(err, ErrDirectory) {
 			t.Errorf("a socket's name longer than a socket has: %v", err)
 		}
 	})
@@ -221,7 +228,7 @@ func TestCommandLine(t *testing.T) {
 		r.Devices = []platform.RecipeDevice{{Driver: "tmp105", Bus: "bus.0",
 			Options: map[string]platform.Value{"y": "2", "x": "1"}}}
 		for range 32 {
-			got, err := commandLine(r, dir, macs, dir+"/https.sock", "", true)
+			got, err := commandLine(r, dir, macs, dir+"/https.sock", "", true, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -251,7 +258,7 @@ func TestCommandLine(t *testing.T) {
 		second := r.Links[0]
 		second.Net, second.Peer, second.Options = "172.31.14.0/24", "172.31.14.251", nil
 		r.Links = append(r.Links, second)
-		got, err := commandLine(r, dir, macs, dir+"/https.sock", "", true)
+		got, err := commandLine(r, dir, macs, dir+"/https.sock", "", true, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -265,7 +272,7 @@ func TestCommandLine(t *testing.T) {
 		pair(t, got, "-device", "usb-net,netdev=l1,bus=usb-bus.0")
 	})
 	t.Run("a comma in the directory is doubled, as the drive's and the forward's syntax take one", func(t *testing.T) {
-		got, err := commandLine(board(), "/run/no,de/bmc", macs, "/run/no,de/bmc/https.sock", "", true)
+		got, err := commandLine(board(), "/run/no,de/bmc", macs, "/run/no,de/bmc/https.sock", "", true, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -274,25 +281,46 @@ func TestCommandLine(t *testing.T) {
 	})
 	t.Run("a forward's socket too long for a socket's address is refused, and one that just fits is given", func(t *testing.T) {
 		fits := "/" + strings.Repeat("s", maxSocket-1)
-		if _, err := commandLine(board(), dir, macs, fits, "", true); err != nil {
+		if _, err := commandLine(board(), dir, macs, fits, "", true, nil, nil); err != nil {
 			t.Errorf("a socket of %d bytes: %v", len(fits), err)
 		}
-		if _, err := commandLine(board(), dir, macs, fits+"s", "", true); !errors.Is(err, ErrDirectory) {
+		if _, err := commandLine(board(), dir, macs, fits+"s", "", true, nil, nil); !errors.Is(err, ErrDirectory) {
 			t.Errorf("a socket of %d bytes: %v", len(fits)+1, err)
+		}
+		long := "/" + strings.Repeat("s", maxSocket-len("/")-len("/10080.sock"))
+		if _, err := commandLine(board(), long, macs, dir+"/https.sock", "", true, nil, []int{10080}); err != nil {
+			t.Errorf("a further forward's socket of %d bytes: %v", maxSocket, err)
+		}
+		_, err := commandLine(board(), long+"s", macs, dir+"/https.sock", "", true, nil, []int{10080})
+		if !errors.Is(err, ErrDirectory) {
+			t.Errorf("a further forward's socket of %d bytes: %v", maxSocket+1, err)
 		}
 	})
 	t.Run("settings that cannot make a command line are refused", func(t *testing.T) {
 		for name, call := range map[string]func() error{
 			"a port without an address": func() error {
-				_, err := commandLine(board(), dir, map[string][6]byte{"eth0": macs["eth0"]}, dir+"/https.sock", "", true)
+				one := map[string][6]byte{"eth0": macs["eth0"]}
+				_, err := commandLine(board(), dir, one, dir+"/https.sock", "", true, nil, nil)
 				return err
 			},
 			"no recipe": func() error {
-				_, err := commandLine(nil, dir, macs, dir+"/https.sock", "", true)
+				_, err := commandLine(nil, dir, macs, dir+"/https.sock", "", true, nil, nil)
 				return err
 			},
 			"a UDP forward with no port": func() error {
-				_, err := commandLine(board(), dir, macs, dir+"/https.sock", "127.0.0.1", true)
+				_, err := commandLine(board(), dir, macs, dir+"/https.sock", "127.0.0.1", true, nil, nil)
+				return err
+			},
+			"a further forward of 443": func() error {
+				_, err := commandLine(board(), dir, macs, dir+"/https.sock", "", true, nil, []int{443})
+				return err
+			},
+			"a further forward of no port": func() error {
+				_, err := commandLine(board(), dir, macs, dir+"/https.sock", "", true, nil, []int{0})
+				return err
+			},
+			"a further forward given twice": func() error {
+				_, err := commandLine(board(), dir, macs, dir+"/https.sock", "", true, nil, []int{80, 8080, 80})
 				return err
 			},
 		} {

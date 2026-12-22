@@ -27,6 +27,9 @@ type hostFile struct {
 	Processors int    `yaml:"processors"`
 	Disk       int    `yaml:"disk"`
 	Directory  string `yaml:"directory"`
+	// HMCUser and HMCPassword are the account the BMC logs in to an emulated HMC with.
+	HMCUser     string `yaml:"hmc-user"`
+	HMCPassword string `yaml:"hmc-password"`
 	// Network is where the first card leads: left out, nowhere; present, outside, or to a tap, or served by TFTP.
 	Network *networkFile `yaml:"network"`
 }
@@ -95,9 +98,14 @@ func hostSettings(path string) (*node.HostVM, error) {
 		return nil, exit.Usagef("--vm: the file must give qemu and directory")
 	case f.Emulator != "":
 		return nil, exit.Usagef("--vm: emulator is the program of a controller --emulate runs: name it with --emulate")
+	case f.HMCUser != "" || f.HMCPassword != "":
+		return nil, exit.Usagef(noHMCAccount)
 	}
 	return hostOf(f, at, doc)
 }
+
+// noHMCAccount refuses an account of the HMC where no HMC is emulated.
+const noHMCAccount = "--vm: hmc-user and hmc-password are the account of an hmc --emulate runs: name it with --emulate"
 
 // emulatorSettings reads the settings file at path of a run that emulates the BMC: it gives emulator and directory, and
 // the host, where it gives qemu too, which otherwise runs no virtual machine.
@@ -106,10 +114,13 @@ func emulatorSettings(path string) (*node.HostVM, *node.EmulatedBMC, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if f.Emulator == "" || f.Directory == "" {
+	switch {
+	case f.Emulator == "" || f.Directory == "":
 		return nil, nil, exit.Usagef("--vm: the file must give emulator and directory")
+	case (f.HMCUser == "") != (f.HMCPassword == ""):
+		return nil, nil, exit.Usagef("--vm: hmc-user and hmc-password are one account: give both or neither")
 	}
-	e := &node.EmulatedBMC{QEMU: program(f.Emulator, at), Directory: at(f.Directory)}
+	e := &node.EmulatedBMC{QEMU: program(f.Emulator, at), Directory: at(f.Directory), User: f.HMCUser, Password: f.HMCPassword}
 	if f.QEMU == "" {
 		if f.Code != "" || f.Vars != "" || keyed(doc, "network") {
 			return nil, nil, exit.Usagef("--vm: code, vars and network are the host's, which runs only where qemu is given")
@@ -181,9 +192,9 @@ func hostRefused(err error, sandboxed bool) error {
 	return exit.Usagef("--vm: %s", why)
 }
 
-// emulatedRefused is the exit a node whose BMC could not be run from its image takes, naming the step, and the flag that
-// turns the sandbox off where it was on.
-func emulatedRefused(err error, sandboxed bool) error {
+// emulatedRefused is the exit a node whose controller id could not be run from its image takes, naming the controller and the
+// step, and the flag that turns the sandbox off where it was on.
+func emulatedRefused(id string, err error, sandboxed bool) error {
 	why := "the emulator did not open"
 	for _, s := range []struct {
 		err error
@@ -204,7 +215,7 @@ func emulatedRefused(err error, sandboxed bool) error {
 			break
 		}
 	}
-	return exit.Usagef("--emulate: %s", why)
+	return exit.Usagef("--emulate %s: %s", id, why)
 }
 
 // unsandboxedHint tells of --no-sandbox, after why a program did not start, where it ran in the sandbox.

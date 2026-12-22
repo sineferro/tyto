@@ -1954,6 +1954,18 @@ within `size`, or has an entry with no name or no `=`, refuses the start.
 | `options` | its options, by name |
 | `net` | the IPv4 network behind it, a prefix of 8 to 30 bits |
 | `peer` | the other end's address, within `net` |
+| `port` | the port of `peer` that the link reaches, 1 to 65535; left out, 80 |
+
+The firmware reaches `port` of `peer` and nothing else behind the link. A linked controller that is simulated answers there
+in plain HTTP as its own tree: one the BMC relays to with no login, as it answers the BMC, and the BMC as it answers any
+client, so that the firmware logs in to it as to a BMC; one that is emulated gets the bytes untouched at that port of its own
+firmware, which its emulator forwards too, and only while that firmware answers: otherwise the stream is closed. An
+answer that the firmware does not take within 10 seconds closes the stream. The emulator carries every connection of the
+firmware to that port over one stream, with nothing to tell them apart: a link serves one connection at a time, and
+connections open at once mix their bytes.
+
+Only the BMC is wired to the host, so only `bmc.yaml` has `lines`, `kcs`, `console` and `i2c`: the file of another
+controller that names one of them is refused there.
 
 <!-- keys platform.Line -->
 

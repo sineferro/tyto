@@ -21,3 +21,4 @@ func (*Controller) hookReset()        {}
 func (*Controller) hookRebuilt()      {}
 func (*Controller) hookConfirm()      {}
 func (*Controller) hookTimeSet()      {}
+func (*Controller) hookPollWait()     {}

@@ -40,15 +40,16 @@ type rig struct {
 	Log         *guardedBuffer
 	view        recorded.Store
 
-	Capture   *importer.Store
-	Profiles  profile.Table
-	Platform  string // the platform tree to model the capture on; none replays
-	Bundle    string
-	PinWrites bool
-	Level     func(bundle string) (*admission.Resolved, error)
-	Host      *HostVM
-	Emulate   *EmulatedBMC
-	roost     string // the roost the families and the platform tree come from; tyto's test roost for a replay where empty
+	Capture    *importer.Store
+	Profiles   profile.Table
+	Platform   string // the platform tree to model the capture on; none replays
+	Bundle     string
+	PinWrites  bool
+	Level      func(bundle string) (*admission.Resolved, error)
+	Host       *HostVM
+	Emulate    *EmulatedBMC
+	EmulateHMC *EmulatedBMC
+	roost      string // the roost the families and the platform tree come from; tyto's test roost for a replay where empty
 }
 
 // origin is where a capture a test imported came from.
@@ -96,7 +97,8 @@ func sessionStore(t *testing.T, a answers) *importer.Store {
 func (c rig) config() Config {
 	cfg := Config{RedfishAddr: c.RedfishAddr, AdminAddr: c.AdminAddr, IPMIAddr: testkit.Loopback(),
 		AdminToken: c.AdminToken, Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
-		Index: c.Index, view: c.view, Level: c.Level, Host: c.Host, Emulate: c.Emulate}
+		Index: c.Index, view: c.view, Level: c.Level, Host: c.Host, Emulate: c.Emulate,
+		EmulateHMC: c.EmulateHMC}
 	if c.Log != nil {
 		cfg.Log = c.Log
 	}

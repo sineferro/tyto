@@ -174,6 +174,8 @@ type RecipeLink struct {
 	Options map[string]Value `yaml:"options,omitempty"`
 	Net     string           `yaml:"net"`
 	Peer    string           `yaml:"peer"`
+	// Port is the port of the peer that the link reaches, 80 where left out.
+	Port int `yaml:"port,omitempty"`
 }
 
 // Line is a signal line of the controller, by the pin it is on, which level is its active one, an optional note, and how long
@@ -363,6 +365,8 @@ const (
 	maxUSBPorts     = 7 // the ports of the firmware's virtual hub
 	maxHub          = 128
 	defaultReady    = 3 * time.Minute
+	defaultLinkPort = 80
+	bmcController   = "bmc"
 	macText         = "aa:bb:cc:dd:ee:ff"
 	whyOpens        = "opens a file, socket or program of the host"
 	// maxLineDelay bounds a line's delay: a board's gap between its power lines falls well inside a firmware's power-good
@@ -437,12 +441,20 @@ func (e *Emulation) lineOrder(doc *yaml.Node) {
 	}
 }
 
-// defaultReady is the readiness bound of each recipe that does not state one; a bound stated as nothing is left to refuse.
+// defaultReady is the readiness bound of each recipe that does not state one, and the port of each of its links that does
+// not; a bound or a port stated as nothing is left to refuse.
 func (e *Emulation) defaultReady(doc *yaml.Node) {
 	recipes := below(doc, "recipes")
 	for i := range e.Recipes {
 		if below(recipes.Content[i], "ready", "within") == nil {
 			e.Recipes[i].Ready.Within = defaultReady
+		}
+		if links := below(recipes.Content[i], "links"); links != nil {
+			for j := range e.Recipes[i].Links {
+				if below(links.Content[j], "port") == nil {
+					e.Recipes[i].Links[j].Port = defaultLinkPort
+				}
+			}
 		}
 	}
 }
@@ -512,6 +524,7 @@ func fieldTypes(t reflect.Type, into map[string]reflect.Type) {
 // emuCheck holds one file to its rules, in the controller of the topology it is for.
 type emuCheck struct {
 	file        string
+	controller  string
 	controllers map[string]Controller
 	levels      []string
 	hw          *Hardware
@@ -527,7 +540,7 @@ func (c emuCheck) ref(at, why string) error {
 
 // checkEmulation holds a controller's emulation file to its rules.
 func checkEmulation(file, controller string, e *Emulation, t *Topology, h *Hardware) error {
-	c := emuCheck{file: file, controllers: t.Controllers, levels: t.Controllers[controller].Levels, hw: h}
+	c := emuCheck{file: file, controller: controller, controllers: t.Controllers, levels: t.Controllers[controller].Levels, hw: h}
 	if len(e.Recipes) == 0 {
 		return c.bad("/recipes", "no recipe")
 	}
@@ -538,7 +551,7 @@ func checkEmulation(file, controller string, e *Emulation, t *Topology, h *Hardw
 			return err
 		}
 		for _, check := range []func(string, *Recipe) error{c.images, c.machine, c.wiring, c.storage, c.network, c.environment,
-			c.links, c.lines, c.usb, c.scalars, c.clock} {
+			c.links, c.hostSide, c.lines, c.usb, c.scalars, c.clock} {
 			if err := check(at, r); err != nil {
 				return err
 			}
@@ -912,6 +925,25 @@ func (c emuCheck) links(at string, r *Recipe) error {
 			return c.bad(lat+"/net", "a network that is no IPv4 prefix of 8 to 30 bits")
 		case perr != nil || !net.Contains(peer):
 			return c.bad(lat+"/peer", "a peer outside the network")
+		case l.Port < 1 || l.Port > 65535:
+			return c.bad(lat+"/port", "a port outside 1 to 65535")
+		}
+	}
+	return nil
+}
+
+// hostSide refuses, for a controller other than the BMC, what only the BMC has toward the host.
+func (c emuCheck) hostSide(at string, r *Recipe) error {
+	if c.controller == bmcController {
+		return nil
+	}
+	for _, k := range []struct {
+		name string
+		has  bool
+	}{{"lines", len(r.Lines) > 0}, {"kcs", r.KCS != 0}, {"console", r.Console != ""}, {"i2c", len(r.I2C) > 0},
+		{"ssif", r.SSIF != nil}, {"usb", r.USB != nil}} {
+		if k.has {
+			return c.bad(at+"/"+k.name, "a key that only the BMC's file has: it alone is wired to the host")
 		}
 	}
 	return nil

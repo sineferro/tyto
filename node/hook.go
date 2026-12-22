@@ -60,3 +60,9 @@ func partsFed(uint64) {}
 // lineTaken is the test's hook on the node having taken the emulated controller's word of a line, and the act it ordered of
 // the machine for it, nil for none.
 func lineTaken(emulated.Word, machine.Act) {}
+
+// linkAsked is the test's hook on a simulated controller having been asked for path over a link.
+func linkAsked(string) {}
+
+// linkSpliced is the test's hook on a link's stream having reached port of the emulated controller at its other end.
+func linkSpliced(int) {}

@@ -35,7 +35,7 @@ func TestCommandLineUSB(t *testing.T) {
 	t.Run("T-EMUC-070", func(t *testing.T) {
 		for _, ports := range []int{1, 7} {
 			t.Run(strconv.Itoa(ports)+" ports", func(t *testing.T) {
-				args, err := commandLine(usbBoard(ports), dir, macs, "127.0.0.1:8443", "", true)
+				args, err := commandLine(usbBoard(ports), dir, macs, "127.0.0.1:8443", "", true, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -56,7 +56,7 @@ func TestCommandLineUSB(t *testing.T) {
 			})
 		}
 		t.Run("a recipe without usb has none of it", func(t *testing.T) {
-			args, err := commandLine(board(), dir, macs, "127.0.0.1:8443", "", true)
+			args, err := commandLine(board(), dir, macs, "127.0.0.1:8443", "", true, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -68,10 +68,11 @@ func TestCommandLineUSB(t *testing.T) {
 		})
 		t.Run("a socket path past what a unix socket takes is refused", func(t *testing.T) {
 			long := "/" + strings.Repeat("d", maxSocket-len("/usb1.sock"))
-			if _, err := commandLine(usbBoard(1), long, macs, "127.0.0.1:8443", "", true); !errors.Is(err, ErrDirectory) {
+			_, err := commandLine(usbBoard(1), long, macs, "127.0.0.1:8443", "", true, nil, nil)
+			if !errors.Is(err, ErrDirectory) {
 				t.Errorf("commandLine = %v, want ErrDirectory", err)
 			}
-			if _, err := commandLine(usbBoard(1), long[:len(long)-1], macs, "127.0.0.1:8443", "", true); err != nil {
+			if _, err := commandLine(usbBoard(1), long[:len(long)-1], macs, "127.0.0.1:8443", "", true, nil, nil); err != nil {
 				t.Errorf("commandLine at the bound = %v", err)
 			}
 		})

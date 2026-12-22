@@ -25,6 +25,9 @@ var (
 	// errEmulatedSimulated is a call on the simulated controller, which an emulated one has none of.
 	errEmulatedSimulated = operator.Conflict("bmc-emulated-simulated",
 		errors.New("node: the call is the simulated controller's, and the node's BMC is an emulated one"))
+	// errHMCEmulated is a call on the simulated HMC of a node whose HMC alone is emulated.
+	errHMCEmulated = operator.Conflict("hmc-emulated-simulated",
+		errors.New("node: the call is the simulated controller's, and the node's HMC is an emulated one"))
 )
 
 // connectionLevel says whether f needs no request: a Redfish connection reset, held before any request or delayed, or an IPMI
@@ -42,7 +45,7 @@ func connectionLevel(f fault.Fault) bool {
 
 // refuseSimulated takes from b every call that reaches the simulated controller or its views, and the pins and deviations that
 // rewrite what the firmware serves, and has each refused by name; what is the machine's, or the node's own, it leaves.
-func refuseSimulated(b *operator.Backend) {
+func refuseSimulated(b *operator.Backend, emulatedOf func(answerer.ID) *emulatedBMC) {
 	b.SessionTimeout = func(time.Duration) error { return errEmulatedSimulated }
 	b.Pin = func(pins.Pin) error { return errEmulatedRequest }
 	b.Unpin = func(pins.Target) error { return errEmulatedRequest }
@@ -60,7 +63,7 @@ func refuseSimulated(b *operator.Backend) {
 	}
 	if call := b.Controller; call != nil {
 		b.Controller = func(id string, c operator.Call) error {
-			if id != string(answerer.BMC) || c != operator.CallReset && c != operator.CallFactoryDefault {
+			if emulatedOf(answerer.ID(id)) == nil || c != operator.CallReset && c != operator.CallFactoryDefault {
 				return errEmulatedSimulated
 			}
 			return call(id, c)
@@ -70,6 +73,42 @@ func refuseSimulated(b *operator.Backend) {
 	b.Updates = refusedUpdates{b.Updates}
 	b.Surfaces = refusedSurfaces{b.Surfaces}
 	b.Attestation = refusedAttestation{b.Attestation}
+}
+
+// refuseSimulatedHMC has b refuse by name the calls that would take or land a state of the simulated HMC, which an emulated
+// one has none of, and the pins, deviations and failures armed on it, which its firmware never meets.
+func refuseSimulatedHMC(b *operator.Backend) {
+	hmc := string(hmcID)
+	b.Snapshot = func() ([]byte, error) { return nil, errHMCEmulated }
+	b.Restore = func([]byte) error { return errHMCEmulated }
+	if pin, unpin, fails := b.Pin, b.Unpin, b.ApplyFails; pin != nil && unpin != nil && fails != nil {
+		b.Pin = func(p pins.Pin) error { return unlessHMC(p.Controller, func() error { return pin(p) }) }
+		b.Unpin = func(t pins.Target) error { return unlessHMC(t.Controller, func() error { return unpin(t) }) }
+		b.ApplyFails = func(id, m string) error { return unlessHMC(id, func() error { return fails(id, m) }) }
+	}
+	if b.Desync != nil {
+		b.Desync = hmcDesyncs{b.Desync, hmc}
+	}
+}
+
+// unlessHMC is do's error, or the refusal where id is the emulated HMC.
+func unlessHMC(id string, do func() error) error {
+	if id == string(hmcID) {
+		return errHMCEmulated
+	}
+	return do()
+}
+
+type hmcDesyncs struct {
+	operator.Desyncs
+	hmc string
+}
+
+func (d hmcDesyncs) Arm(id string, a belief.Arm) (int, error) {
+	if id == d.hmc {
+		return 0, errHMCEmulated
+	}
+	return d.Desyncs.Arm(id, a)
 }
 
 type refusedDesyncs struct{ operator.Desyncs }

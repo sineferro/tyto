@@ -18,7 +18,7 @@ recipes:
           fdt set /timer clock-frequency "<1000000000>" &&
           bootm prep && bootm go
     network: [{port: eth0, serves: true}]   # the board's one port; U-Boot finds none, so the MAC is the NIC's own
-    links: [{to: hmc, as: usb-net, bus: usb-bus.0, options: {usb_version: 2}, net: 172.31.13.0/24, peer: 172.31.13.251}]
+    links: [{to: hmc, as: usb-net, bus: usb-bus.0, options: {usb_version: 2}, net: 172.31.13.0/24, peer: 172.31.13.251, port: 80}]
     lines:
       power-out: {name: SYS_BMC_PWRBTN_R_N, pin: gpioS2, active: low}   # held until host-ready moves, 8 s at most
       reset-out: {name: RST_BMC_RSTBTN_OUT_N, pin: gpioP3, active: low}

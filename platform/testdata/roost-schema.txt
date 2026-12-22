@@ -540,6 +540,7 @@ type platform.RecipeLink
   net string
   options map[string]platform.Value omitempty
   peer string
+  port int omitempty
   to string
 
 type platform.RecipeMachine

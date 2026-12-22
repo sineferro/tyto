@@ -77,6 +77,7 @@ type Config struct {
 	MACs       map[string][6]byte // by port of the recipe's network
 	PacketAddr string             // host:port the serving port's UDP service (623) is forwarded from; empty for none
 	TraceI2C   bool               // has the emulator write its unanswered I2C starts to TraceFile; it must list the event
+	Forwards   []int              // further TCP services of the serving port, each forwarded from a socket; 443 not among them
 	Clock      clock.Clock
 	// Time is what the firmware's clock is to read now, and TimeSet is given a time the firmware set it to. Both are called
 	// from goroutines that Close waits for, and while a clock chip holds the emulator up, so neither waits on the monitor.
@@ -91,6 +92,10 @@ type Config struct {
 	// Typed is given the text the firmware writes to its host-console port, in the order it wrote it, from a goroutine of the
 	// firmware's run that Close waits for; it must not wait on whoever calls Close. nil drops the text.
 	Typed func([]byte)
+	// Links serve the recipe's links, by their place in it; a link with none reaches nothing. Each is given a stream of the
+	// emulator's, which carries every connection of the firmware to the link's peer, and must read it to its end: the
+	// emulator stops while nothing does. Its context ends with the run of the emulator, or a reset of the firmware.
+	Links []func(context.Context, net.Conn)
 	seams
 }
 
@@ -100,8 +105,9 @@ type Controller struct {
 	args     []string
 	parts    []i2c.Device
 	lock     *os.File
-	addr     *net.UnixAddr // the socket the serving port's HTTPS service is forwarded from
-	repick   bool          // the UDP forward's port was left to Open, which may choose another
+	addr     *net.UnixAddr         // the socket the serving port's HTTPS service is forwarded from
+	forwards map[int]*net.UnixAddr // the sockets of Config.Forwards, by port
+	repick   bool                  // the UDP forward's port was left to Open, which may choose another
 	unlisted bool
 	http     *http.Client
 	logMu    sync.Mutex // the writes to Config.Log
@@ -113,6 +119,7 @@ type Controller struct {
 	quitStop context.CancelFunc //
 
 	files sync.Mutex // the console's file
+	links []net.Listener
 
 	lm     sync.Mutex        // the inputs and the presses shown; apart from mu, so that setting them waits for nothing
 	inputs map[string]bool   // for each line key, whether the machine asserts it
@@ -127,9 +134,10 @@ type Controller struct {
 	packets *net.UDPAddr // nil for no UDP forward
 	words   []Word
 	closed  bool
-	wake    chan struct{} // an order is waiting
-	tellers chan struct{} // a word is waiting
-	quit    chan struct{} // closed by Close
+	streams map[int]context.CancelFunc // of the links' streams, by link
+	wake    chan struct{}              // an order is waiting
+	tellers chan struct{}              // a word is waiting
+	quit    chan struct{}              // closed by Close
 
 	over       *run   // the run that is to be started over
 	defaultsAt int64  // where the boot flash holds its boot loader's built-in variables, where the recipe names them
@@ -172,7 +180,12 @@ func Open(cfg Config) (*Controller, error) {
 		return nil, err
 	}
 	addr := &net.UnixAddr{Name: filepath.Join(cfg.Directory, httpsSocket), Net: "unix"}
-	if _, err := commandLine(cfg.Recipe, cfg.Directory, cfg.MACs, addr.Name, "127.0.0.1:1", !cfg.NoSandbox); err != nil {
+	forwards := map[int]*net.UnixAddr{}
+	for _, port := range cfg.Forwards {
+		forwards[port] = &net.UnixAddr{Name: forwardSocket(cfg.Directory, port), Net: "unix"}
+	}
+	if _, err := commandLine(cfg.Recipe, cfg.Directory, cfg.MACs, addr.Name, "127.0.0.1:1", !cfg.NoSandbox, cfg.Links,
+		cfg.Forwards); err != nil {
 		return nil, err
 	}
 	var packets *net.UDPAddr
@@ -195,13 +208,15 @@ func Open(cfg Config) (*Controller, error) {
 		return nil, ErrDirectory
 	}
 	_, port, _ := net.SplitHostPort(cfg.PacketAddr)
-	c := &Controller{cfg: cfg, parts: parts, lock: lock, addr: addr, packets: packets, repick: port == "0",
+	c := &Controller{cfg: cfg, parts: parts, lock: lock, addr: addr, forwards: forwards, packets: packets, repick: port == "0",
 		wake: make(chan struct{}, 1), inputs: map[string]bool{}, shown: map[string]*press{}, nudge: make(chan struct{}, 1),
 		tellers: make(chan struct{}, 1), quit: make(chan struct{}), tellerDone: make(chan struct{}),
-		turn: make(chan struct{}, 1), uart: &uartText{wake: make(chan struct{}, 1)}}
-	c.http = client(c.Dial)
+		turn: make(chan struct{}, 1), uart: &uartText{wake: make(chan struct{}, 1)}, streams: map[int]context.CancelFunc{}}
+	c.http = client(func(ctx context.Context) (net.Conn, error) { return c.Dial(ctx, 443) })
 	c.quitCtx, c.quitStop = context.WithCancel(context.Background())
 	if err := c.prepare(); err != nil {
+		c.closeLinks()
+		c.wg.Wait()
 		lock.Close()
 		return nil, err
 	}
@@ -240,6 +255,9 @@ func (c *Controller) prepare() error {
 	if err = c.command(); err != nil {
 		return err
 	}
+	if err := c.listenLinks(); err != nil {
+		return err
+	}
 	return c.proof()
 }
 
@@ -263,7 +281,8 @@ func (c *Controller) command() error {
 	if a := c.PacketAddr(); a != nil {
 		packets = a.String()
 	}
-	args, err := commandLine(c.cfg.Recipe, c.cfg.Directory, c.cfg.MACs, c.addr.Name, packets, !c.cfg.NoSandbox)
+	args, err := commandLine(c.cfg.Recipe, c.cfg.Directory, c.cfg.MACs, c.addr.Name, packets, !c.cfg.NoSandbox, c.cfg.Links,
+		c.cfg.Forwards)
 	if err != nil {
 		return err
 	}
@@ -327,6 +346,30 @@ func (c *Controller) PacketAddr() net.Addr {
 	return c.packets
 }
 
+// Forwarded is the socket the firmware's TCP service at port is forwarded from, nil where it is not.
+func (c *Controller) Forwarded(port int) net.Addr {
+	if port == 443 {
+		return c.addr
+	}
+	if a, ok := c.forwards[port]; ok {
+		return a
+	}
+	return nil
+}
+
+// errNoForward is a dial of a port of the firmware's that the emulator does not forward.
+var errNoForward = errors.New("emulated: the emulator forwards no such port")
+
+// Dial connects to the firmware's TCP service at port through its forward's socket, again while the socket's backlog is
+// full. Every connection of the node's to a forward is made here.
+func (c *Controller) Dial(ctx context.Context, port int) (net.Conn, error) {
+	at, ok := c.Forwarded(port).(*net.UnixAddr)
+	if !ok {
+		return nil, errNoForward
+	}
+	return dialBacklog(ctx, c.cfg.Clock, at.Name)
+}
+
 // Unlisted says the image is none that the recipe lists.
 func (c *Controller) Unlisted() bool { return c.unlisted }
 
@@ -341,6 +384,7 @@ func (c *Controller) Close() {
 		c.interrupt()
 		close(c.quit)
 		c.quitStop()
+		c.closeLinks()
 	}
 	c.hookClosing()
 	c.wg.Wait()

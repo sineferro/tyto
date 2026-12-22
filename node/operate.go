@@ -118,7 +118,7 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 		}
 		return r
 	}
-	return n.bmc.around(n.model.cutsAC(a), cycles, func() machine.Result { return n.model.m.Do(c) })
+	return n.around(n.model.cutsAC(a), cycles, func() machine.Result { return n.model.m.Do(c) })
 }
 
 // replace is the act c, which replaces part. A BMC whose own image lights again with it boots afresh, as whatever was open
@@ -232,6 +232,12 @@ func (n *Node) call(id string, c operator.Call) error {
 	n.mu.Lock()
 	l := n.life
 	n.mu.Unlock()
+	if e := n.hmc; e != nil && id == string(e.id) {
+		if c != operator.CallReset && c != operator.CallFactoryDefault {
+			return errHMCEmulated
+		}
+		return e.reset(c == operator.CallFactoryDefault)
+	}
 	sim, ok := l.controllers()[id]
 	switch {
 	case !ok:
@@ -293,8 +299,11 @@ func (n *Node) appendLog(id, log, entry string) error {
 	l := n.life
 	n.mu.Unlock()
 	sim, ok := l.controllers()[id]
-	if !ok {
+	switch {
+	case !ok:
 		return errController
+	case n.hmc != nil && id == string(n.hmc.id):
+		return errHMCEmulated
 	}
 	err := sim.AppendLog(log, entry)
 	switch {

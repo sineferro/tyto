@@ -94,6 +94,8 @@ type emuNode struct {
 	p    *vmtest.Program
 	clk  *emutest.Spy
 	stop func()
+	// polls gets a value as the readiness poll of an emulated HMC waits for its next try, where hmcUp served the node.
+	polls chan struct{}
 }
 
 // emuServed serves the node of cfg on a clock of its own, once its emulator's proof has run and gone. A node that opened

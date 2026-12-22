@@ -323,6 +323,11 @@ written, is listed among the run's failures as `controller`. The firmware's cons
 ready in time, or is lost, the console's last text (64 KiB at most) is written to `console.log` in the controller's
 directory, and the log says where. Each start removes the file of the start before.
 
+`--emulate hmc` runs the controller behind the BMC from its own image in the same way, in `node-i/hmc`, and a simulated BMC relays to
+it what its clients ask of it. The settings file's `hmc-user` and `hmc-password` give the account the BMC logs in to it with, by
+Basic authentication on each request it relays; the client's own login never reaches it. Without them, it is asked with no
+login, and answers only what its firmware serves without one. Its flash and its reset to factory are as the BMC's.
+
 The parts that the recipe's `i2c` list names are played by the node on the firmware's buses, each over a socket in the
 controller's directory: a temperature sensor follows a signal of the machine, an EEPROM holds a FRU device of the BMC's IPMI,
 a register file reads the presence, power and firmware versions of the machine's parts, and a clock chip tells the
@@ -339,9 +344,9 @@ The emulator runs in QEMU's seccomp sandbox (`-sandbox`), which QEMU has on Linu
 `--emulate` and names `--no-sandbox`, which runs the emulator outside the sandbox, as it runs the host's program, and so
 with no filter on the firmware's system calls. Where the emulator does not start in the sandbox, as one built without
 seccomp does not, the refusal names the flag too, unless it was given. The emulator runs in the controller's directory, with
-no sound and networks that lead nowhere: only the firmware's HTTPS port (443) and its IPMI over LAN port (UDP 623) are
-forwarded, the first from a socket in the controller's directory, the second from a loopback port of the node's own, and the
-firmware's other ports are closed.
+no sound and networks that lead nowhere: only the firmware's HTTPS port (443), its IPMI over LAN port (UDP 623) and the
+ports that a link of another emulated controller names toward it are forwarded, the TCP ones from sockets in the
+controller's directory, the UDP one from a loopback port of the node's own, and the firmware's other ports are closed.
 
 ### What an emulated BMC serves
 

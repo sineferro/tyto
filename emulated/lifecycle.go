@@ -477,6 +477,7 @@ func (c *Controller) event(r *run, e qmp.Event) {
 		return
 	}
 	c.nudgeLines()
+	c.cutLinks(r)
 	var d struct{ Guest bool }
 	if json.Unmarshal(e.Data, &d) == nil && d.Guest {
 		c.mu.Lock()
@@ -531,6 +532,7 @@ func (c *Controller) teller() {
 func (c *Controller) poll(r *run, bound, tick clock.Timer) {
 	defer func() { bound.Stop(); tick.Stop() }()
 	passed := bound.C()
+	c.hookPollWait()
 	for {
 		select {
 		case <-tick.C():
@@ -539,6 +541,7 @@ func (c *Controller) poll(r *run, bound, tick clock.Timer) {
 				return
 			}
 			tick = c.cfg.Clock.NewTimer(pollEvery)
+			c.hookPollWait()
 		case <-passed:
 			passed = nil
 			c.mu.Lock()
@@ -579,11 +582,6 @@ func client(dial func(context.Context) (net.Conn, error)) *http.Client {
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}}, //nolint:gosec // see above
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-}
-
-// Dial connects to the firmware's HTTPS service, at the socket Addr names.
-func (c *Controller) Dial(ctx context.Context) (net.Conn, error) {
-	return dialBacklog(ctx, c.cfg.Clock, c.addr.Name)
 }
 
 // dialBacklog connects to the socket at path, again on clk while its backlog is full.
