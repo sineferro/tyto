@@ -72,7 +72,7 @@ func TestEchoedSecrets(t *testing.T) {
 
 	t.Run("in a refused login's answer", func(t *testing.T) {
 		body := `{"error":{"message":"the password ` + password + ` is wrong"}}`
-		b := serveTree(t, at("/redfish/v1/", rootLinking()), answer("POST", coll, 0, http.StatusBadRequest,
+		b := serveTree(t, at("/redfish/v1/", rootLinking()), answer("POST", coll, 0, http.StatusUnauthorized,
 			[]wire.Header{{Name: "Content-Type", Value: "application/json"},
 				{Name: "Content-Length", Value: strconv.Itoa(len(body))}}, body))
 		r, _ := newRun(t, b)

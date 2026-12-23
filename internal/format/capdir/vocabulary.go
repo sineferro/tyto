@@ -103,7 +103,9 @@ const (
 	StopSignal        Stop = "signal"
 	StopWriteError    Stop = "write-error" // the output could not be written
 	StopMaxLinks      Stop = "max-links"
-	StopMaxLog        Stop = "max-log" // requests.jsonl reached its line bound
+	StopMaxLog        Stop = "max-log"    // requests.jsonl reached its line bound
+	StopMaxBodies     Stop = "max-bodies" // the capture's bodies reached their bound in total
+	StopMaxLine       Stop = "max-line"   // an answer's head would take its line past the line bound
 	StopUnreachable   Stop = "unreachable"
 	StopPin           Stop = "pin" // the leaf certificate was refused: not the one pinned, or not trusted
 	StopAuth          Stop = "auth"
@@ -127,14 +129,14 @@ const (
 // login ends Internal, not as write-error says.
 var stopExit = map[Stop]exit.Kind{
 	StopComplete: exit.OK, StopMaxRequests: ExitPartial, StopMaxRuntime: ExitPartial, StopSignal: ExitPartial,
-	StopWriteError: ExitPartial, StopMaxLinks: ExitPartial, StopMaxLog: ExitPartial, StopUnreachable: exit.Unreachable,
-	StopPin: exit.Unreachable, StopAuth: ExitAuth, StopPolicy: exit.Policy, StopUnhealthy: ExitPartial,
-	StopUnhealthyTime: ExitPartial,
+	StopWriteError: ExitPartial, StopMaxLinks: ExitPartial, StopMaxLog: ExitPartial, StopMaxBodies: ExitPartial,
+	StopMaxLine: ExitPartial, StopUnreachable: exit.Unreachable, StopPin: exit.Unreachable, StopAuth: ExitAuth,
+	StopPolicy: exit.Policy, StopUnhealthy: ExitPartial, StopUnhealthyTime: ExitPartial,
 }
 
 // stopOrder lists the stops as the format lists them.
 var stopOrder = []Stop{StopComplete, StopMaxRequests, StopMaxRuntime, StopSignal, StopWriteError, StopMaxLinks, StopMaxLog,
-	StopUnreachable, StopPin, StopAuth, StopPolicy, StopUnhealthy, StopUnhealthyTime}
+	StopMaxBodies, StopMaxLine, StopUnreachable, StopPin, StopAuth, StopPolicy, StopUnhealthy, StopUnhealthyTime}
 
 // Stops lists every stop a run gives.
 func Stops() []Stop { return slices.Clone(stopOrder) }

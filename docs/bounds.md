@@ -62,7 +62,7 @@ fixed (see `tyto capture --help`).
   earlier run killed after the root's line is never deleted: it stays on the BMC until the BMC ends it. A session
   collection, a Systems collection or a system past the bound is read as one that did not answer 200.
 - Bodies in all: 2 GiB (`capdir.MaxBodies`), the earlier runs' included when resumed. Past it, the stop is
-  `write-error`, exit 10.
+  `max-bodies`, exit 10, and the capture cannot be resumed.
 
 ### Links
 
@@ -90,7 +90,8 @@ fixed (see `tyto capture --help`).
 
 ### What the run writes
 
-- One line of `requests.jsonl`: 1 MiB (`capdir.MaxLine`). Past it, the stop is `write-error`, exit 10.
+- One line of `requests.jsonl`: 1 MiB (`capdir.MaxLine`). Past it, the stop is `max-line`, exit 10, and the capture
+  cannot be resumed.
 - `requests.jsonl` in all: 256 MiB (`capdir.MaxLines`). Past it, the stop is `max-log`, exit 10.
 - The journal: 64 KiB (`capdir.MaxJournal`).
   - It holds at most 4 undeleted sessions (`capdir.MaxSessions`), counting the rest in `sessionsDropped`.

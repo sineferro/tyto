@@ -13,6 +13,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/sineferro/tyto/clock"
@@ -397,7 +398,8 @@ type Client struct {
 // the exchange early: ErrBodyOver, the body cut short, or sink's own. The connection is kept only
 // when the body was read to its end, nothing the peer sent after it is waiting, and the peer keeps
 // it open. A reused connection that fails before any byte of the answer arrives is replaced once and
-// r sent again on the new one, unless r.Once; nothing else is sent twice. Cancelling ctx, or the timeout
+// r sent again on the new one, unless r.Once; nothing else is sent twice. r.Once goes on a new connection
+// when the peer has closed the kept one since its last answer. Cancelling ctx, or the timeout
 // passing (c.Timeout, or r.Timeout from the write on when set), closes the connection and ends the exchange.
 func (c *Client) Do(ctx context.Context, r *Request, sink func(*Response, io.Reader) error) (*Response, Exchange, error) {
 	if err := ctx.Err(); err != nil {
@@ -438,6 +440,9 @@ func (c *Client) Do(ctx context.Context, r *Request, sink func(*Response, io.Rea
 
 func (c *Client) exchange(ctx context.Context, method string, msg []byte, once bool, writing, redialling func(),
 	sink func(*Response, io.Reader) error, ex *Exchange) (*Response, bool, error) {
+	if once && c.conn != nil && !c.alive() {
+		_ = c.Close()
+	}
 	in, err := c.send(ctx, method, msg, writing, ex)
 	if err != nil && !once && ex.Reused && !ex.Answered && ctx.Err() == nil {
 		_ = c.Close()
@@ -511,6 +516,32 @@ func (c *Client) open(ctx context.Context, ex *Exchange) error {
 	}
 	c.conn, c.br = conn, bufio.NewReader(conn)
 	return nil
+}
+
+// alive is whether the kept connection is open as far as a look that does not wait can tell. A request
+// that may not be sent again would be lost unanswered on a connection the peer closed while it sat idle,
+// which leaves an end of stream, a reset or a TLS alert waiting; nothing else arrives unasked either. A
+// connection with no socket to look at counts as open.
+func (c *Client) alive() bool {
+	raw := c.conn
+	if tc, ok := raw.(*tls.Conn); ok {
+		raw = tc.NetConn()
+	}
+	sc, ok := raw.(syscall.Conn)
+	if !ok {
+		return true
+	}
+	rc, err := sc.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var peek error
+	if err := rc.Control(func(fd uintptr) {
+		_, _, peek = syscall.Recvfrom(int(fd), make([]byte, 1), syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
+	}); err != nil {
+		return false
+	}
+	return errors.Is(peek, syscall.EAGAIN)
 }
 
 // Close closes the open connection, if any.

@@ -51,6 +51,7 @@ type call struct {
 	keep                 bool          // the run reads the body, so it is kept in memory as well
 	links                bool          // the crawl reads links from the body, so it is kept when it can give some
 	probe                bool          // sent once, through the probe transport
+	once                 bool          // never sent again on a new connection: a resend may make a second session
 	timeout              time.Duration // in place of --timeout, when above zero
 	alive                bool          // a re-login answers it, so it is not sent again after one
 	unpaced              bool          // the recovery wait before it stands in for its pacing
@@ -110,7 +111,7 @@ func (s *state) do(ctx context.Context, c call) (reply, *stop) {
 	}
 	method, target := hook(c.method, c.target)
 	req := &wire.Request{Method: method, Target: target, Proto: "HTTP/1.1", Headers: headerHook(method, target, s.headers(c)),
-		Timeout: c.timeout}
+		Timeout: c.timeout, Once: c.once}
 	if c.body != nil {
 		req.Body = bytes.NewReader(c.body)
 	}
@@ -188,7 +189,7 @@ func (s *state) do(ctx context.Context, c call) (reply, *stop) {
 		killHook("body", seq)
 	}
 	if werr != nil {
-		s.writeFailed()
+		s.refusedWrite(werr)
 	}
 	var refused *exit.Error
 	if errors.As(err, &refused) && refused.Kind == exit.Policy {
@@ -233,7 +234,7 @@ func (s *state) do(ctx context.Context, c call) (reply, *stop) {
 				}
 				switch {
 				case werr != nil:
-					s.writeFailed()
+					s.refusedWrite(werr)
 				case file != nil:
 					file.Coding = coding
 					killHook("body", seq)
@@ -345,11 +346,7 @@ func (s *state) record(c call, seq int, req *wire.Request, rep reply, ex wire.Ex
 		}
 	}
 	if err := s.w.Add(r); err != nil {
-		if errors.Is(err, capdir.ErrFull) {
-			s.writeErr = stopped(capdir.StopMaxLog)
-		} else {
-			s.writeFailed()
-		}
+		s.refusedWrite(err)
 		return
 	}
 	s.lastLine, s.pending = seq, true
@@ -492,6 +489,21 @@ func (s *state) writeFailed() {
 		kind = capdir.StopWriteError.Exit()
 	}
 	s.writeErr = &stop{capdir.StopWriteError, kind}
+}
+
+// refusedWrite holds err, a line or a body the output refused, as the run's stop. A bound of the format, which a
+// resume would meet again, ends the capture saying which; any other failure is the output's.
+func (s *state) refusedWrite(err error) {
+	switch {
+	case errors.Is(err, capdir.ErrFull):
+		s.writeErr = stopped(capdir.StopMaxLog)
+	case errors.Is(err, capdir.ErrBodies):
+		s.writeErr = stopped(capdir.StopMaxBodies)
+	case errors.Is(err, capdir.ErrLong), errors.Is(err, capdir.ErrHeader):
+		s.writeErr = stopped(capdir.StopMaxLine)
+	default:
+		s.writeFailed()
+	}
 }
 
 func millis(d time.Duration) int { return int(d / time.Millisecond) }

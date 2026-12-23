@@ -1181,7 +1181,7 @@ func TestSessions(t *testing.T) {
 			"no Location": {addRules(answer("POST", coll, 0, 201, []wire.Header{
 				{Name: "X-Auth-Token", Value: "stub-session-token-x"}, {Name: "Content-Length", Value: "2"}}, "{}")),
 				password, "failed"},
-			"an answer that is not 2xx": {addRules(answer("POST", coll, 0, 400, []wire.Header{
+			"a 403 naming a session": {addRules(answer("POST", coll, 0, 403, []wire.Header{
 				{Name: "X-Auth-Token", Value: "stub-session-token-x"}, {Name: "Location", Value: session1},
 				{Name: "Content-Length", Value: "2"}}, "{}")), password, "none"},
 		} {

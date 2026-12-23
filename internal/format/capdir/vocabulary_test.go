@@ -31,7 +31,8 @@ func TestVocabularies(t *testing.T) {
 		"stop": {{string(capdir.StopComplete), "complete"}, {string(capdir.StopMaxRequests), "max-requests"},
 			{string(capdir.StopMaxRuntime), "max-runtime"}, {string(capdir.StopSignal), "signal"},
 			{string(capdir.StopWriteError), "write-error"}, {string(capdir.StopMaxLinks), "max-links"},
-			{string(capdir.StopMaxLog), "max-log"}, {string(capdir.StopUnreachable), "unreachable"},
+			{string(capdir.StopMaxLog), "max-log"}, {string(capdir.StopMaxBodies), "max-bodies"},
+			{string(capdir.StopMaxLine), "max-line"}, {string(capdir.StopUnreachable), "unreachable"},
 			{string(capdir.StopPin), "pin"}, {string(capdir.StopAuth), "auth"}, {string(capdir.StopPolicy), "policy"},
 			{string(capdir.StopUnhealthy), "unhealthy"}, {string(capdir.StopUnhealthyTime), "unhealthy-time"}},
 		"probe": {{string(capdir.ProbeSelectID), "select-id"}, {string(capdir.ProbeTopSkip), "top-skip"},
@@ -66,7 +67,8 @@ func TestStopExit(t *testing.T) {
 	}{
 		{capdir.StopComplete, exit.OK},
 		{capdir.StopMaxRequests, 10}, {capdir.StopMaxRuntime, 10}, {capdir.StopSignal, 10}, {capdir.StopWriteError, 10},
-		{capdir.StopMaxLinks, 10}, {capdir.StopMaxLog, 10}, {capdir.StopUnhealthy, 10}, {capdir.StopUnhealthyTime, 10},
+		{capdir.StopMaxLinks, 10}, {capdir.StopMaxLog, 10}, {capdir.StopMaxBodies, 10}, {capdir.StopMaxLine, 10},
+		{capdir.StopUnhealthy, 10}, {capdir.StopUnhealthyTime, 10},
 		{capdir.StopUnreachable, exit.Unreachable}, {capdir.StopPin, exit.Unreachable},
 		{capdir.StopAuth, 11}, {capdir.StopPolicy, exit.Policy},
 		{"killed", exit.Internal}, {"", exit.Internal}, {"no-such-stop", exit.Internal},
@@ -75,8 +77,8 @@ func TestStopExit(t *testing.T) {
 			t.Errorf("stop %q exits %d, want %d", c.stop, got, c.want)
 		}
 	}
-	if got := len(capdir.Stops()); got != 13 {
-		t.Errorf("%d stops, want the 13 the table above gives", got)
+	if got := len(capdir.Stops()); got != 15 {
+		t.Errorf("%d stops, want the 15 the table above gives", got)
 	}
 	if capdir.ExitPartial != exit.Tool(10) || capdir.ExitAuth != exit.Tool(11) || capdir.ExitLogout != exit.Tool(12) {
 		t.Errorf("tool exits %d, %d, %d, want 10, 11, 12", capdir.ExitPartial, capdir.ExitAuth, capdir.ExitLogout)

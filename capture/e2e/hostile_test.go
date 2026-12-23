@@ -480,24 +480,54 @@ func TestConnectionReplaced(t *testing.T) {
 		}
 	})
 
-	t.Run("the login reset on the reused connection is sent again, body and all, and the run completes", func(t *testing.T) {
-		b := serve(t, addRules(fault("POST", coll, 1, stubbmc.FaultReset)))
-		r, _ := newRun(t, b)
-		clean(t, complete(t, r))
-		var logins []stubbmc.Entry
-		for _, e := range b.Log() {
-			if e.Method == "POST" {
-				logins = append(logins, e)
+	t.Run("the login reset on the reused connection is not sent again: a second POST could make a second session",
+		func(t *testing.T) {
+			b := serve(t, addRules(fault("POST", coll, 1, stubbmc.FaultReset)))
+			r, _ := newRun(t, b)
+			res := complete(t, r)
+			ended(t, res, r.Out.Path, 3, "unreachable")
+			onlyRequests(t, b, get("/redfish/v1/"), post(coll))
+			if logout := captured(t, r.Out.Path).Logout; logout != "failed" || res.sum.Logout == nil {
+				t.Errorf("logout %q, %v; want failed, the session the login written whole may have made reported", logout,
+					res.sum.Logout)
 			}
-		}
-		if len(logins) != 2 || logins[0].BodySHA256 != logins[1].BodySHA256 || logins[0].BodyLen == 0 {
-			t.Fatalf("logins %+v, want two with the same body", logins)
-		}
-		noneLive(t, b)
-		if l := lineFor(t, readOut(t, r.Out), "POST", coll); !l.Resent || l.Reused {
-			t.Errorf("login line %+v; want it marked resent", l)
-		}
-	})
+		})
+
+	t.Run("a kept connection the BMC closed unannounced after the root: the login goes once, on a new one",
+		func(t *testing.T) {
+			root := `{"@odata.id":"/redfish/v1/"}`
+			b := serve(t, addRules(stubbmc.Rule{Match: stubbmc.Match{Method: "GET", Path: "/redfish/v1/", Ordinal: 1},
+				Raw: &stubbmc.Raw{End: stubbmc.RawClose, Bytes: []byte("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" +
+					"Content-Length: " + strconv.Itoa(len(root)) + "\r\n\r\n" + root)}}))
+			r, d := newRun(t, b)
+			first := true
+			r.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := d.dial(ctx, network, addr)
+				if err == nil && first {
+					first = false
+					return closeSeen{conn}, nil
+				}
+				return conn, err
+			}
+			res := complete(t, r)
+			clean(t, res)
+			if logout := captured(t, r.Out.Path).Logout; logout != "ok" || res.sum.Logout != nil {
+				t.Errorf("logout %q, %v; want ok, no session left", logout, res.sum.Logout)
+			}
+			var rootConn, logins []int
+			for _, e := range b.Log() {
+				switch {
+				case e.Method == "GET" && e.Target == "/redfish/v1/":
+					rootConn = append(rootConn, e.ConnID)
+				case e.Method == "POST" && e.Target == coll:
+					logins = append(logins, e.ConnID)
+				}
+			}
+			if len(rootConn) == 0 || len(logins) != 1 || logins[0] == rootConn[0] {
+				t.Fatalf("the root reached connections %v and the login %v; want one login, on a new connection",
+					rootConn, logins)
+			}
+		})
 
 	t.Run("a request that hangs on a reused connection is sent once", inBubble(func(t *testing.T) {
 		b := serve(t, addRules(fault("GET", "/redfish/v1/odata", 0, stubbmc.FaultHang)))
@@ -510,6 +540,21 @@ func TestConnectionReplaced(t *testing.T) {
 			t.Fatalf("odata sent %d times, want once", n)
 		}
 	}))
+}
+
+// closeSeen is a connection whose socket is looked at only once the BMC's close of it has reached the run, as when the
+// BMC closed it a while before.
+type closeSeen struct{ net.Conn }
+
+func (c closeSeen) SyscallConn() (syscall.RawConn, error) {
+	rc, err := c.Conn.(syscall.Conn).SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	return rc, rc.Read(func(fd uintptr) bool {
+		_, _, err := syscall.Recvfrom(int(fd), make([]byte, 1), syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
+		return !errors.Is(err, syscall.EAGAIN)
+	})
 }
 
 func TestRunBranches(t *testing.T) {
@@ -549,7 +594,7 @@ func TestRunBranches(t *testing.T) {
 
 	t.Run("a re-login whose login is refused ends the run, the old session deleted", func(t *testing.T) {
 		b := serve(t, addRules(answer("GET", "/redfish/v1/Systems", 1, 401, unauthorised, ""),
-			answer("POST", coll, 2, 400, unauthorised, "")))
+			answer("POST", coll, 2, 403, unauthorised, "")))
 		r, _ := newRun(t, b)
 		ended(t, complete(t, r), r.Out.Path, 11, "auth")
 		onlyRequests(t, b, get("/redfish/v1/"), post(coll), get(coll), get("/redfish/v1/Systems"), post(coll),
@@ -661,8 +706,8 @@ func TestRunBranches(t *testing.T) {
 	}))
 }
 
-// answerDNS answers one query over c, framed as over TCP: a for an A query, and no answer for any other.
-func answerDNS(c net.Conn, a netip.Addr) {
+// answerDNS answers one query over c, framed as over TCP: as for an A query, and no answer for any other.
+func answerDNS(c net.Conn, as ...netip.Addr) {
 	defer c.Close()
 	var size [2]byte
 	if _, err := io.ReadFull(c, size[:]); err != nil {
@@ -679,10 +724,12 @@ func answerDNS(c net.Conn, a netip.Addr) {
 	end += 5
 	resp := append([]byte{q[0], q[1], 0x81, 0x80, 0, 1, 0, 0, 0, 0, 0, 0}, q[12:end]...)
 	if binary.BigEndian.Uint16(q[end-4:]) == 1 {
-		resp[7] = 1
-		ip := a.As4()
-		resp = append(resp, 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4)
-		resp = append(resp, ip[:]...)
+		resp[7] = byte(len(as))
+		for _, a := range as {
+			ip := a.As4()
+			resp = append(resp, 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4)
+			resp = append(resp, ip[:]...)
+		}
 	}
 	binary.BigEndian.PutUint16(size[:], uint16(len(resp)))
 	_, _ = c.Write(append(size[:], resp...))
@@ -778,6 +825,41 @@ func TestLookup(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("an address that never connects leaves the exchange time to dial the next", inBubble(func(t *testing.T) {
+		b := serve(t, nil)
+		r, _ := newRun(t, b)
+		_, port, err := net.SplitHostPort(b.Addr())
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Target.Host = net.JoinHostPort("bmc.test", port)
+		r.Limits.Timeout = failsafe / 2
+		r.Resolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+			near, far := net.Pipe()
+			go answerDNS(far, netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2"))
+			return near, nil
+		}}
+		var mu sync.Mutex
+		var dialled []string
+		r.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			mu.Lock()
+			dialled = append(dialled, addr)
+			first := dialled[0] == addr
+			mu.Unlock()
+			if first {
+				<-ctx.Done() // as a firewall that drops what it is sent
+				return nil, ctx.Err()
+			}
+			return b.dial(ctx, network, b.Addr())
+		}
+		clean(t, complete(t, r))
+		mu.Lock()
+		defer mu.Unlock()
+		if len(dialled) != 2 {
+			t.Errorf("dialled %v, want the silent address once, then the other for the run", dialled)
+		}
+	}))
 
 	t.Run("a name that does not resolve: exit 3, nothing dialled", func(t *testing.T) {
 		b := serve(t, nil)

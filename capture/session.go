@@ -75,11 +75,12 @@ func readable(id string) bool {
 // login creates the session and makes it the run's. A login that never went out ends the run as
 // whatever kept it, and one with no answer leaves the target unreachable. A session the head names,
 // whole or cut short, is taken whatever ended the exchange, so the logout deletes it; a 2xx answer
-// with none the run can take, one that cannot be read, or none before a signal, may have left one,
-// which is reported.
+// with none the run can take, one that cannot be read, none before a signal, or none at all to a
+// login written whole, may have left one, which is reported.
 func (s *state) login(ctx context.Context) *stop {
 	body, _ := json.Marshal(map[string]string{"UserName": s.r.Auth.User, "Password": s.r.Auth.Password}) // strings always encode
-	rep, st := s.do(ctx, call{phase: capdir.PhaseSession, method: "POST", target: s.collection, body: body})
+	rep, st := s.do(ctx, call{phase: capdir.PhaseSession, method: "POST", target: s.collection, body: body,
+		once: true})
 	refused := stopped(capdir.StopAuth)
 	head := cmp.Or(rep.resp, rep.partial)
 	switch {
@@ -87,12 +88,16 @@ func (s *state) login(ctx context.Context) *stop {
 		return cmp.Or(st, stopped(capdir.StopUnreachable))
 	case head == nil && st != nil:
 		return s.left(st, "no answer came before the run stopped")
+	case !rep.answered && rep.written:
+		return s.left(stopped(capdir.StopUnreachable), "no answer came")
 	case !rep.answered:
 		return stopped(capdir.StopUnreachable)
 	case head == nil:
 		return s.left(refused, "its answer could not be read")
-	case head.Status < 200 || head.Status > 299:
+	case head.Status == http.StatusUnauthorized || head.Status == http.StatusForbidden:
 		return cmp.Or(st, refused)
+	case head.Status < 200 || head.Status > 299:
+		return cmp.Or(st, stopped(capdir.StopUnreachable)) // a busy or failing BMC, which a resume can wait out
 	}
 	token, _ := wire.Get(rep.fields, "X-Auth-Token") // never a trailer's
 	location, _ := wire.Get(rep.fields, "Location")
