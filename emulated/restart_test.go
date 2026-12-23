@@ -504,3 +504,31 @@ func TestReplaceAndDefaults(t *testing.T) {
 		}
 	})
 }
+
+func TestRestartedWord(t *testing.T) {
+	t.Run("a reset of the firmware's own is told with its run, and one that was asked for is not", func(t *testing.T) {
+		r := newRig(t)
+		cfg := r.config(recipe(time.Hour))
+		words, resets := make(chan Word, 8), make(chan struct{}, 8)
+		cfg.Tell = func(w Word) { words <- w }
+		cfg.onReset = func() { resets <- struct{}{} }
+		c := r.openWith(cfg)
+		f := r.running(c)
+		c.Reset()
+		await(t, resets, "the reset that was asked for")
+		f.FirmwareReset()
+		await(t, resets, "the firmware's own")
+		select {
+		case w := <-words:
+			if w != (Word{Kind: Restarted, Run: 1}) {
+				t.Errorf("told %+v", w)
+			}
+		case <-time.After(failsafe):
+			t.Fatal("the firmware's reset was not told")
+		}
+		c.Close()
+		if len(words) != 0 {
+			t.Errorf("told %+v as well", <-words)
+		}
+	})
+}

@@ -154,9 +154,15 @@ func recipe(within time.Duration) *platform.Recipe {
 func (r *rig) config(rec *platform.Recipe) Config {
 	cfg := Config{QEMU: r.prog.Path, Directory: r.dir, Image: r.image, Recipe: rec, MACs: map[string][6]byte{"eth0": macOne},
 		Clock: r.clk, Log: &r.log, Tell: func(w Word) {
-			r.words <- told{w, r.clk.Now()}
+			if w.Kind != Restarted { // every reset of the firmware's tells one, which the test of that word takes itself
+				r.words <- told{w, r.clk.Now()}
+			}
 		}}
-	cfg.onQueued = func(w Word) { r.note(func() { r.queued = append(r.queued, w) }) }
+	cfg.onQueued = func(w Word) {
+		if w.Kind != Restarted {
+			r.note(func() { r.queued = append(r.queued, w) })
+		}
+	}
 	cfg.onConsole = func(b []byte) { r.note(func() { r.console = b }) }
 	return cfg
 }

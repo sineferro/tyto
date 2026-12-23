@@ -190,9 +190,11 @@ From these:
   assertion is a press of a power button. With the pins and levels of your board:
 
   ```yaml
-  lines:
-    power-out: {pin: gpioA0, active: high, mode: level}  # chassis control
-    power-good: {pin: gpioA1, active: high}
+  recipes:
+    - # the recipe's other keys
+      lines:
+        power-out: {pin: gpioA0, active: high, mode: level}  # chassis control
+        power-good: {pin: gpioA1, active: high}
   ```
 - **The KCS channel**, `kcs`. Take the channel the report says answered, with a code of `0x00`. A channel that
   took no byte is not served by the firmware. Where none answered, the console log shows which channels the kernel set up;

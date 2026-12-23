@@ -59,8 +59,8 @@ type emulatedBMC struct {
 	id   answerer.ID // the controller it is: the BMC, or one behind it
 	clk  clock.Clock // the base clock, as the firmware runs on wall time
 	c    *emulated.Controller
-	late bool   // its service was logged as not ready and has not answered since; the operator's lock holds it
-	run  uint64 // the number of the run the node started last, 0 once it stopped it; the operator's lock holds it
+	late emulated.Kind // the miss its service was logged with, unanswered since, or 0; the operator's lock holds it
+	run  uint64        // the number of the run the node started last, 0 once it stopped it; the operator's lock holds it
 	// started is whether the press of the firmware's power line under way found the computer off; the operator's lock holds it.
 	started bool
 	// level is what the firmware's level power line last said, under the operator's lock; owed says that the machine has yet to
@@ -186,9 +186,20 @@ func (e *emulatedBMC) drop() {
 	}
 }
 
+// realise tells the machine that the controller resets, which makes the images that wait for it active.
+func (e *emulatedBMC) realise() {
+	mo := e.n.modelNow()
+	if mo == nil {
+		return
+	}
+	mo.m.Do(machine.Command{From: machine.Source{Kind: machine.Controller, ID: string(e.id)},
+		Act: machine.Reset{Target: string(e.id), Class: machine.ControllerReset, Spares: true}})
+}
+
 func (e *emulatedBMC) reset(factory bool) error {
+	e.realise() // before the firmware starts again and asks its parts what they run
 	if factory {
-		e.late = false
+		e.late = 0
 		run := e.c.Factory()
 		if e.run != 0 {
 			e.run = run
@@ -359,31 +370,36 @@ func (e *emulatedBMC) word(w emulated.Word) {
 	case emulated.Lost:
 		// A run that was lost before the node started another is told after: the loss is logged, but the new run is not cut.
 		if w.Run == e.run {
-			e.late = false
+			e.late = 0
 			e.cut()
 		}
 		n.log("%s: the emulator of the %s was lost: its process ended or its monitor broke though nothing told it to",
 			n.failedAs(operator.KindController, string(e.id)), e.name())
 	case emulated.Unstarted:
-		e.late = false
+		e.late = 0
 		e.cut()
 		n.log("%s: the emulator of the %s was not started: the boot environment of its flash could not be written",
 			n.failedAs(operator.KindController, string(e.id)), e.name())
 	case emulated.Unbuilt:
-		e.late = false
+		e.late = 0
 		e.cut()
 		n.log("%s: the storage of the emulator of the %s could not be built again from the image",
 			n.failedAs(operator.KindController, string(e.id)), e.name())
+	case emulated.Restarted:
+		if w.Run == e.run {
+			e.realise()
+		}
+		restartTaken()
 	case emulated.PowerOut, emulated.PowerOutHeld, emulated.PowerRaised, emulated.PowerDropped, emulated.ResetOut,
 		emulated.NMIOut:
 		lineTaken(w, e.line(w))
 	case emulated.NotReady:
-		e.late = true
+		e.late = w.Kind
 		n.log("the service of the %s is not ready: it did not answer within the recipe's bound, after %d restarts of the "+
 			"firmware", e.name(), w.Restarts)
 	case emulated.Silent:
 		if w.Run == e.run {
-			e.late = true
+			e.late = w.Kind
 			n.log("the service of the %s answered before its firmware restarted and has not answered again within the recipe's "+
 				"bound of %v", e.name(), e.within)
 		}
@@ -392,10 +408,14 @@ func (e *emulatedBMC) word(w emulated.Word) {
 		if w.Run == e.run && !e.n.acOff() {
 			e.answers(true)
 		}
-		if e.late {
-			e.late = false
+		switch e.late {
+		case emulated.NotReady:
 			n.log("the service of the %s answered, after it was logged as not ready", e.name())
+		case emulated.Silent:
+			n.log("the service of the %s answered again, after it was logged as not answering since its firmware restarted",
+				e.name())
 		}
+		e.late = 0
 	}
 }
 

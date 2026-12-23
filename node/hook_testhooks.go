@@ -227,3 +227,20 @@ func linkSpliced(port int) {
 		(*f)(port)
 	}
 }
+
+// takenRestarts is what restartTaken calls. A test sets it with onRestartTaken, and nil undoes it.
+var takenRestarts atomic.Pointer[func()]
+
+func restartTaken() {
+	if f := takenRestarts.Load(); f != nil {
+		(*f)()
+	}
+}
+
+func onRestartTaken(f func()) {
+	if f == nil {
+		takenRestarts.Store(nil)
+		return
+	}
+	takenRestarts.Store(&f)
+}

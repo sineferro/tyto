@@ -69,3 +69,6 @@ func linkAsked(string) {}
 
 // linkSpliced is the test's hook on a link's stream having reached port of the emulated controller at its other end.
 func linkSpliced(int) {}
+
+// restartTaken is the test's hook on the machine having been told of a reset the emulated firmware made of its own.
+func restartTaken() {}

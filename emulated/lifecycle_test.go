@@ -1093,19 +1093,37 @@ func TestSilentAfterReboot(t *testing.T) {
 		})
 		t.Run("a restart before the first answer is told as not ready alone", func(t *testing.T) {
 			r := newRig(t)
-			c := r.open(recipe(within))
+			cfg := r.config(recipe(within))
+			resets, left := make(chan struct{}, 1), -1
+			var c *Controller
+			cfg.onReset = func() { resets <- struct{}{} }
+			queued := cfg.onQueued
+			cfg.onQueued = func(w Word) {
+				if w.Kind == Ready { // on the poll's goroutine, before it waits again
+					c.mu.Lock()
+					n := len(c.cur.rebooted)
+					c.mu.Unlock()
+					r.note(func() { left = n })
+				}
+				queued(w)
+			}
+			c = r.openWith(cfg)
 			f := r.start(c)
 			f.GuestReset()
-			awaitRestarts(t, c, 1)
+			<-resets
 			r.settle()
 			if w := r.atBound(within, true); w.Kind != NotReady {
 				t.Fatalf("told %+v", w.Word)
 			}
 			r.svc.status.Store(200)
-			if w := r.tickUntilTold(); w.Kind != Ready {
+			if w := r.tickUntilTold(); w.Kind != Ready || w.Restarts != 1 {
 				t.Fatalf("told %+v", w.Word)
 			}
-			r.awaitIdle()
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if left != 0 {
+				t.Errorf("the answer left %d resets to be watched for", left)
+			}
 		})
 	})
 }

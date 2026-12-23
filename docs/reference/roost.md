@@ -2117,7 +2117,8 @@ one is taken, and a read gives the code after its data.
 A `pldm` is a PLDM firmware device over MCTP on I2C, with one component. It takes the controller's writes at `address`
 and writes its own frames to `controller`. It pulls an image of at most 64 MiB, counts and hashes it, and keeps none of
 it; the version it was told is written into the machine by the part's firmware rule, as a flash of the controller's.
-A restart of the BMC leaves the device its endpoint ID and its update; a loss of AC makes it a new one.
+A restart of the BMC leaves the device its endpoint ID and its update, an apply under way included, and makes an image that
+waits for a `controller-reset` active; a loss of AC makes it a new one.
 The firmware must have an MCTP node on that bus and must be told of the endpoint; neither is done by this file alone.
 For the public image with a PLDM daemon, the live test does both at the BMC's shell over SSH and updates the device
 through that daemon's own path (a package in `/tmp/images`, activated over D-Bus), not through the firmware's Redfish.

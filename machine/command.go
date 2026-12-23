@@ -83,6 +83,8 @@ const (
 type Reset struct {
 	Target string
 	Class  ResetClass
+	// Spares has a controller's own reset leave the applies of its parts under way, where the parts carry them out themselves.
+	Spares bool `json:",omitempty"`
 }
 
 // ResetClass is a kind of reset; each firmware kind is realised by one.

@@ -79,7 +79,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	words := make(chan emulated.Word, 4)
 	s := &sink{to: cfg.Console, left: consoleCap, clk: cfg.Clock}
 	var log bytes.Buffer
-	c, err := emulated.Open(emulated.Config{QEMU: cfg.QEMU, NoSandbox: cfg.NoSandbox, Directory: dir, Image: cfg.Image,
+	c, err := open(emulated.Config{QEMU: cfg.QEMU, NoSandbox: cfg.NoSandbox, Directory: dir, Image: cfg.Image,
 		Recipe: &run, MACs: macs, TraceI2C: traced, Clock: cfg.Clock, Log: &log, Console: s,
 		Tell: func(w emulated.Word) {
 			if w.Kind != emulated.Ready && w.Kind != emulated.Lost && w.Kind != emulated.Unstarted {
@@ -113,14 +113,14 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		w.path = filepath.Join(dir, emulated.TraceFile)
 	}
 	var lost bool
-	var answered int // the restarts there were when the service first answered
+	var answered int // the restarts there were when the service first answered, or -1 where it never did
 	report.Stopped, lost, answered = follow(ctx, cfg, c, s, p, w, words)
 	report.Watched, report.WatchedUnknown = watched(c, report.Named)
 	if w.stop(c) != nil {
 		report.Inband = Inband{Not: "the trace could not be turned off"}
 	} else {
 		report.Inband = askInband(ctx, cfg, c, s, &run, lost)
-		report.Inband.Restarted = c.Restarts() > answered
+		report.Inband.Restarted = answered >= 0 && c.Restarts() > answered
 	}
 	end := cfg.Clock.Now()
 	stopRun(c)
@@ -151,7 +151,7 @@ func sandboxStopped(said []byte) bool {
 }
 
 // follow reads the pins and watches the trace until the run is to stop, and says why, whether the emulator ended, and how
-// many restarts there were when the service answered.
+// many restarts there were when the service answered, or -1 where it did not.
 func follow(ctx context.Context, cfg Config, c *emulated.Controller, s *sink, p *pins, w *traceWatch,
 	words <-chan emulated.Word) (why string, lost bool, answered int) {
 	bound := cfg.Clock.NewTimer(cfg.Within)
@@ -159,6 +159,7 @@ func follow(ctx context.Context, cfg Config, c *emulated.Controller, s *sink, p 
 	tick := cfg.Clock.NewTimer(pinsEvery)
 	defer func() { tick.Stop() }()
 	var after <-chan time.Time
+	answered = -1
 	for {
 		select {
 		case <-ctx.Done():
@@ -171,7 +172,7 @@ func follow(ctx context.Context, cfg Config, c *emulated.Controller, s *sink, p 
 			switch word.Kind {
 			case emulated.Ready:
 				s.answered()
-				answered = c.Restarts()
+				answered = word.Restarts
 				t := cfg.Clock.NewTimer(linger)
 				defer t.Stop()
 				after = t.C()
@@ -232,7 +233,10 @@ func emulationOf(r platform.Recipe) platform.Emulation {
 		Recipes: []platform.Recipe{r}}
 }
 
-var stopRun = (*emulated.Controller).Close
+var (
+	open    = emulated.Open
+	stopRun = (*emulated.Controller).Close
+)
 
 // sink takes the console as it is read: it parses it and keeps its first bytes.
 type sink struct {

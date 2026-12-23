@@ -56,6 +56,40 @@ func playChannels(t *testing.T, b *bench, plays map[int]channelPlay) func() []in
 	}
 }
 
+// handedOver gives the controller the probe opens, once it has.
+func handedOver(t *testing.T) <-chan *emulated.Controller {
+	t.Helper()
+	got := make(chan *emulated.Controller, 1)
+	was := open
+	t.Cleanup(func() { open = was })
+	open = func(cfg emulated.Config) (*emulated.Controller, error) {
+		c, err := was(cfg)
+		got <- c
+		return c, err
+	}
+	return got
+}
+
+// restarted has the firmware restart and returns once the controller has counted n restarts.
+func (b *bench) restarted(c *emulated.Controller, n int) {
+	b.t.Helper()
+	b.proc.GuestReset()
+	b.proc.Sync()
+	counted(b.t, c, n)
+}
+
+// counted returns once the controller has counted n restarts, which it takes from the monitor apart from the test. It may
+// be called off the test's goroutine.
+func counted(t *testing.T, c *emulated.Controller, n int) {
+	t.Helper()
+	for deadline := time.Now().Add(vmtest.Failsafe); c.Restarts() != n; runtime.Gosched() {
+		if time.Now().After(deadline) {
+			t.Errorf("restarts %d, want %d", c.Restarts(), n)
+			return
+		}
+	}
+}
+
 // answered runs the probe until its service has answered and its linger has passed.
 func (b *bench) answered() *Report {
 	b.t.Helper()
@@ -193,69 +227,63 @@ func TestInband(t *testing.T) {
 			"a restart before the answer": {before: true},
 			"no restart":                  {},
 		} {
-			b := newBench(t)
-			var ran *emulated.Controller
-			restart := func() {
-				b.proc.GuestReset()
-				b.proc.Sync()
-			}
-			counted := func(c *emulated.Controller) { // the monitor's events are taken apart from the test
-				for deadline := time.Now().Add(vmtest.Failsafe); c.Restarts() == 0; runtime.Gosched() {
-					if time.Now().After(deadline) {
-						t.Errorf("%s: the restart was not counted", name)
-						return
+			t.Run(name, func(t *testing.T) {
+				b := newBench(t)
+				opened := handedOver(t)
+				var ran *emulated.Controller
+				playChannels(t, b, nil)
+				played := askOver
+				askOver = func(c *emulated.Controller, ctx context.Context, kcs int, patience time.Duration,
+					rq emulated.Request) (emulated.Reply, error) {
+					ran = c
+					if tc.during && kcs == 2 {
+						b.restarted(c, 1)
 					}
+					if tc.after && kcs == 1 {
+						counted(t, c, 1)
+					}
+					return played(c, ctx, kcs, patience, rq)
 				}
-			}
-			playChannels(t, b, nil)
-			played := askOver
-			askOver = func(c *emulated.Controller, ctx context.Context, kcs int, patience time.Duration,
-				rq emulated.Request) (emulated.Reply, error) {
-				ran = c
-				if tc.during && kcs == 2 {
-					restart()
-					counted(c)
+				b.noPins()
+				b.start()
+				if tc.before {
+					b.restarted(<-opened, 1)
 				}
-				if tc.after && kcs == 1 {
-					counted(c)
+				b.status.Store(http.StatusOK)
+				b.sweep()
+				b.clk.AwaitArms(t, time.Second, 1)
+				b.clk.Advance(2 * time.Second)
+				b.clk.AwaitArms(t, linger, 1)
+				if tc.after {
+					b.proc.GuestReset()
+					b.proc.Sync()
 				}
-				return played(c, ctx, kcs, patience, rq)
-			}
-			b.noPins()
-			b.start()
-			if tc.before {
-				restart()
-			}
-			b.status.Store(http.StatusOK)
-			b.sweep()
-			b.clk.AwaitArms(t, time.Second, 1)
-			b.clk.Advance(2 * time.Second)
-			b.clk.AwaitArms(t, linger, 1)
-			if tc.after {
-				restart()
-			}
-			b.clk.Advance(linger)
-			r := b.wait()
-			if ran == nil {
-				t.Fatalf("%s: nothing was asked", name)
-			}
-			out := text(r)
-			if got, want := strings.Contains(out, inbandRestarted), tc.during || tc.after; got != want {
-				t.Errorf("%s: restarts %d, told %t, want %t:\n%s", name, r.Restarts, got, want, out)
-			}
-			if !strings.Contains(out, "  kcs 1: ") {
-				t.Errorf("%s: what each channel did is gone:\n%s", name, out)
-			}
+				b.clk.Advance(linger)
+				r := b.wait()
+				if ran == nil {
+					t.Fatal("nothing was asked")
+				}
+				out := text(r)
+				if got, want := strings.Contains(out, inbandRestarted), tc.during || tc.after; got != want {
+					t.Errorf("restarts %d, told %t, want %t:\n%s", r.Restarts, got, want, out)
+				}
+				if !strings.Contains(out, "  kcs 1: ") {
+					t.Errorf("what each channel did is gone:\n%s", out)
+				}
+			})
 		}
 	})
 	t.Run("nothing is asked of a firmware whose service never answered", func(t *testing.T) {
 		b := newBench(t)
 		asked := playChannels(t, b, nil)
+		opened := handedOver(t)
 		b.cfg.Within = short
 		b.start()
-		out := text(b.expire())
-		if !strings.HasSuffix(out, "in-band interfaces: not asked: the service did not answer\n") {
-			t.Errorf("the report:\n%s", out)
+		b.restarted(<-opened, 1)
+		r := b.expire()
+		out := text(r)
+		if !strings.HasSuffix(out, "in-band interfaces: not asked: the service did not answer\n") || r.Inband.Restarted {
+			t.Errorf("restarted %t, the report:\n%s", r.Inband.Restarted, out)
 		}
 		if got := asked(); len(got) != 0 {
 			t.Errorf("asked %v", got)

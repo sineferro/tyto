@@ -487,6 +487,7 @@ func (c *Controller) event(r *run, e qmp.Event) {
 		c.mu.Lock()
 		r.restarts++
 		c.mu.Unlock()
+		c.tell(Word{Kind: Restarted, Run: r.number})
 	}
 	select {
 	case r.reset <- struct{}{}: // after the count, which a start over carries
@@ -568,7 +569,10 @@ func (c *Controller) await(r *run, bound, tick clock.Timer, miss Kind) bool {
 			}
 			if c.try(r) {
 				if miss == NotReady || missed {
-					c.tell(Word{Kind: Ready, Run: r.number})
+					c.mu.Lock()
+					w := Word{Kind: Ready, Run: r.number, Restarts: r.restarts}
+					c.mu.Unlock()
+					c.tell(w)
 				}
 				return true
 			}

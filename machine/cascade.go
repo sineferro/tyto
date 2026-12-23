@@ -64,7 +64,7 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 		r = m.power(tx, now, a, c.From.Kind == Operator && (a.Op == Button || a.Op == ButtonHold))
 	case Reset:
 		if a.Class == ControllerReset {
-			r = m.realiseOwn(tx, a.Target)
+			r = m.realiseOwn(tx, a)
 		} else {
 			r = m.reset(tx, now, a, c.From.Kind == Operator && a.Class == ACCycle)
 			if r.Outcome == Refused && c.From.Kind == Operator && a.Class == HostReset {
@@ -1084,7 +1084,8 @@ func (m *Core) hold(tx *txn, a SetSignal) {
 
 // realiseOwn is a controller's own reset, which realises the images of its class in what it flashes. Whatever
 // else a controller's restart does is the controller's.
-func (m *Core) realiseOwn(tx *txn, controller string) Result {
+func (m *Core) realiseOwn(tx *txn, a Reset) Result {
+	controller := a.Target
 	if tx.text(UnitPower) == ACOff {
 		return refused("ac-off")
 	}
@@ -1092,7 +1093,9 @@ func (m *Core) realiseOwn(tx *txn, controller string) Result {
 	for _, part := range m.pl.flashes[controller] {
 		m.undergo(tx, part, string(ControllerReset))
 	}
-	m.interrupt(tx, m.pl.flashes[controller])
+	if !a.Spares {
+		m.interrupt(tx, m.pl.flashes[controller])
+	}
 	m.realise(tx, m.pl.flashes[controller], string(ControllerReset))
 	return Result{}
 }

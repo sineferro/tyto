@@ -527,7 +527,7 @@ func TestEmulatedWords(t *testing.T) {
 					answered = true
 				case <-armed:
 				case <-time.After(failsafe):
-					t.Fatal("the service was not asked")
+					t.Fatal("the service did not answer, and no ask was armed")
 				}
 			}
 			awaitLog(t, cfg.Log, "answered, after it was logged as not ready")
@@ -563,28 +563,26 @@ func TestEmulatedSilent(t *testing.T) {
 			testkit.Must(t, err)
 			var status atomic.Int32
 			status.Store(http.StatusOK)
+			hit := make(chan struct{}, 1) // an answer
 			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(int(status.Load()))
+				code := int(status.Load())
+				w.WriteHeader(code)
+				if code != http.StatusOK {
+					return
+				}
+				select {
+				case hit <- struct{}{}:
+				default:
+				}
 			}))
 			srv.Listener = ln
 			srv.StartTLS()
 			defer srv.Close()
 			e.clk.AwaitArms(t, emuReady, 1)
-			_, armed := e.clk.Seen(time.Second)
-			for deadline := time.Now().Add(failsafe); b.sf.Status().State != surf.Up; {
-				e.clk.Advance(time.Second)
-				select {
-				case <-armed:
-					_, armed = e.clk.Seen(time.Second)
-				case <-time.After(10 * time.Millisecond):
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("the service was never up")
-				}
-			}
+			askedUntil(t, e, hit, func() bool { return b.sf.Status().State == surf.Up })
 			b.word(emulated.Word{Kind: emulated.Silent, Run: b.run + 1})
-			if strings.Contains(cfg.Log.String(), "has not answered again") {
-				t.Fatalf("the log %q has the silence of a run that is not the node's", cfg.Log.String())
+			if log := cfg.Log.String(); strings.Contains(log, "has not answered again") || strings.Contains(log, "console.log") {
+				t.Fatalf("the log %q has a silence before the firmware restarted, or of a run that is not the node's", log)
 			}
 			status.Store(http.StatusServiceUnavailable)
 			f.GuestReset()
@@ -599,8 +597,37 @@ func TestEmulatedSilent(t *testing.T) {
 			if got := e.n.Validity().Failures; len(got) != 0 || b.sf.Status().State != surf.Up {
 				t.Errorf("the node did more than log: failures %+v, surface %v", got, b.sf.Status().State)
 			}
+			status.Store(http.StatusOK)
+			const again = "the service of the BMC answered again, after it was logged as not answering since its firmware " +
+				"restarted"
+			askedUntil(t, e, hit, func() bool { return strings.Contains(cfg.Log.String(), again) })
+			if log := cfg.Log.String(); strings.Contains(log, "after it was logged as not ready") {
+				t.Errorf("the log %q words the answer as one after a not ready", log)
+			}
 		})
 	})
+}
+
+// askedUntil moves the clock on by the poll's period, each time once the service answered or the poll armed its next ask,
+// until the service answered, and then returns once done holds.
+func askedUntil(t *testing.T, e *emuNode, hit <-chan struct{}, done func() bool) {
+	t.Helper()
+	for {
+		_, armed := e.clk.Seen(time.Second)
+		e.clk.Advance(time.Second)
+		select {
+		case <-hit:
+			for deadline := time.Now().Add(failsafe); !done(); runtime.Gosched() {
+				if time.Now().After(deadline) {
+					t.Fatal("the service answered, and what follows never came")
+				}
+			}
+			return
+		case <-armed:
+		case <-time.After(failsafe):
+			t.Fatal("the service did not answer, and no ask was armed")
+		}
+	}
 }
 
 // envOf is the variables of the boot flash in dir, as the controller left them.
