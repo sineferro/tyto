@@ -53,9 +53,10 @@ tyto fw probe --emulator /opt/qemu/bin/qemu-system-arm --machine ast2600-evb --i
 ```
 
 The report says how far the boot got (`loader`, `kernel`, `init`, `login`, `redfish`) and when, the restarts, the units
-that failed to start, the GPIO lines the console says were not found, the pins of the main GPIO controller the firmware
-drove, and, where the emulator traces them with its `log` backend, the I2C addresses nothing answered. After the report it
-prints an emulation file as far as the run tells. `--out` keeps both, as `report.txt` and `emulation.yaml`, with the
+that failed to start, the GPIO lines the console says were not found, the lines the image's device trees name, the inputs
+the firmware watches, the pins of the main GPIO controller the firmware drove, where the emulator traces them with its
+`log` backend the I2C addresses nothing answered, and how each in-band interface answered. After the report it prints an
+emulation file as far as the run tells. `--out` keeps both, as `report.txt` and `emulation.yaml`, with the
 console in `console.log`.
 
 The exit code is 0 when the service root answered and 1 when it did not. A slow or loaded machine needs a longer `--within`
@@ -102,15 +103,39 @@ The KCS channel, the serial port of the host's console and the power lines are f
 from the probe's report and from the firmware's console log, `console.log` in the probe's `--out`, along with what the
 board's documents and device tree say.
 
-The probe's report names the pins the firmware drove.
-<!-- probe items: input lines, change counts, in-band answer, I2C drivers -->
+The report has these parts for it:
 
-- **The power lines.** A pin the firmware drove is not thereby a power line: it may be a status light, or a level set once at
-  boot. Wired as `power-out`, a pin that toggles all the time presses the machine's power button again and again. Take the
-  names of the pins from the board, and check each line by asking the firmware to turn the host on and off and seeing that
-  the machine follows.
-- **The KCS channel**, `kcs`. The console log shows which channels the kernel set up, and there may be more than one. Try one
-  at a time: turn the host on with `machine-button`, and a BIOS ask that gets no answer is logged by the node as
+- **The lines the device trees name.** The probe reads every device tree in the image and lists the lines each GPIO
+  controller names, under the controller and its kind: the main GPIO controller (by pin, such as `gpioP0`), another GPIO
+  controller, a serial GPIO controller, an I2C GPIO expander or another controller. The names are the board's own, such as
+  a power button or a power-good line, and are the best start for `lines`. Lines of a serial GPIO controller or an I2C
+  expander cannot be wired.
+- **The inputs the firmware watches.** The pins of the main controller that are inputs with their edge interrupts on,
+  each with its name where the device tree gives one. The firmware waits on these, so a power-good line or a button is
+  among them where it is on the main controller. An input the firmware only reads now and then is not told apart from an
+  untouched pin.
+- **The pins the firmware drove**, each as `rest 0, last 1, changes seen 37`: its level at rest, its last level and how
+  often it was seen to change, with its name. The pins are read every so often, so a count is a least. A pin that changes
+  all the time is a heartbeat or a status light, not a power line; a pin set once at boot is a level, such as a select
+  line. A power output changes when the firmware turns the host on or off, and seldom otherwise.
+- **The I2C addresses nothing answered**, each with the kernel driver the console says took it: one of a fixed list of
+  names, such as `at24` for an EEPROM or `pmbus` for a power part, `another driver`, or `no driver on the console` for one
+  a program asked for, as a scan of the bus does. The driver says which `i2c` part to play there.
+- **The in-band interfaces.** Once the service answered, each KCS channel from 1 to 4 and the SSIF the emulation file
+  names is asked for the device id once, each waited for up to a minute within `--within`. Each says `answered` with the
+  completion code and the time taken, `took no byte of the request` (nothing in the firmware serves that channel), `took
+  the request, no answer`, or `not wired` (the emulator has no such channel, or the file names no SSIF).
+
+From these:
+
+- **The power lines.** A pin the firmware drove is not thereby a power line. Wired as `power-out`, a pin that toggles all
+  the time presses the machine's power button again and again: leave out any pin with many changes. Match the names the
+  device trees give with the inputs the firmware watches and the pins it drove, and check each line by asking the firmware
+  to turn the host on and off and seeing that the machine follows. Where the board's power-good lines are listed under a
+  serial GPIO controller, see the limits below.
+- **The KCS channel**, `kcs`. Take the channel the report says answered, with a code of `0x00`. A channel that
+  took no byte is not served by the firmware. Where none answered, the console log shows which channels the kernel set up;
+  try one at a time, turning the host on with `machine-button`, and a BIOS ask that gets no answer is logged by the node as
   `the firmware did not answer in time`. A slow or loaded machine can give the same with the right channel.
 - **The console's port**, `console`. The console log shows the port that the firmware's console server takes for the host.
   It is used only with a [host virtual machine](host-vm.md).
@@ -217,4 +242,6 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
   QEMU does not model. The probe's report is where to look first.
 - A vendor's firmware can differ from the public builds in ways that none of them shows.
 - An I2C GPIO expander whose pins are power lines is not modelled yet, and nor are power lines for more than one computer.
+- Power-good and other lines on a serial GPIO controller (SGPIO) cannot be driven: the emulator does not model one, so an
+  image that waits on them for the host's power never sees it come. The probe's report says when lines sit on one.
 - An image whose own Redfish offers no reset target for its system cannot have the host's power driven through Redfish.

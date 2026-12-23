@@ -131,7 +131,8 @@ func decrypt(block cipher.Block, b []byte) ([]byte, error) {
 	cipher.NewCBCDecrypter(block, b[:aes.BlockSize]).CryptBlocks(plain, b[aes.BlockSize:])
 	last := len(plain) - 1
 	pad := int(plain[last])
-	if pad >= aes.BlockSize || pad >= last {
+	// A whole block of padding is taken too, as some firmware pads a payload that already fills its last block.
+	if pad > aes.BlockSize || pad >= last {
 		return nil, malformed("confidentiality pad length")
 	}
 	for i, c := range plain[last-pad : last] {

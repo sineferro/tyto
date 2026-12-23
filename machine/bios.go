@@ -19,7 +19,8 @@ const staleAsk = "stale-ask"
 
 // BIOS is what plays a computer's BIOS for a host that starts: it asks the computer's controller for the boot request, and
 // answers the machine with a Boot act that carries Ask, from the controller. Ask is called once for each start of the computer
-// that holds, on a goroutine of its own, and the machine never waits for it; the answer comes any time in the wait or not at all.
+// that holds, a reset's included, its guest's own too, on a goroutine of its own, and the machine never waits for it; the
+// answer comes any time in the wait or not at all.
 type BIOS interface {
 	Ask(computer string, ask uint64)
 }
@@ -30,8 +31,8 @@ type askOf struct {
 	ask      uint64
 }
 
-// AttachBIOS has the host of computer held at each power-on for b, in place of starting at once. The computer must be one of
-// the machine's hosts and have none yet, or AttachBIOS is ErrConfig.
+// AttachBIOS has the host of computer held at each power-on and each host reset, its guest's own too, for b, in place of
+// starting at once. The computer must be one of the machine's hosts and have none yet, or AttachBIOS is ErrConfig.
 func (m *Core) AttachBIOS(computer string, b BIOS) error {
 	err := ErrConfig
 	if !m.submit(func() {
@@ -49,12 +50,36 @@ func (m *Core) AttachBIOS(computer string, b BIOS) error {
 
 // starts is a computer's power coming on: its host starts, after the wait for its BIOS where it has one.
 func (m *Core) starts(tx *txn, at time.Time, computer string) {
-	if m.bios[computer] == nil {
+	if !m.holdFor(tx, at, computer) {
 		m.runners[computer].start(tx, at, computer)
-		return
+	}
+}
+
+// restarts is a host reset of a computer ending: its POST begins again, after the wait for its BIOS where it has one, as a
+// BIOS reads its controller's boot request at every POST.
+func (m *Core) restarts(tx *txn, at time.Time, computer string) {
+	if !m.holdFor(tx, at, computer) {
+		m.runners[computer].reset(tx, at, computer)
+	}
+}
+
+// holdFor has a computer's start wait for its BIOS, and says whether it has one.
+func (m *Core) holdFor(tx *txn, at time.Time, computer string) bool {
+	if m.bios[computer] == nil {
+		return false
 	}
 	tx.sched = append(tx.sched, pending{Due: at.Add(BIOSWait), Target: computer, Event: evAsk})
 	tx.asking = append(tx.asking, computer)
+	return true
+}
+
+// letStart starts the host whose hold ended: a guest that runs still, as one does through a reset's hold, is reset.
+func (m *Core) letStart(tx *txn, at time.Time, computer string) {
+	if a, backed := m.backed[computer]; backed && a.running {
+		m.runners[computer].reset(tx, at, computer)
+		return
+	}
+	m.runners[computer].start(tx, at, computer)
 }
 
 // holding says whether a computer's start waits for its BIOS, and for how long.
@@ -82,7 +107,7 @@ func (m *Core) answered(tx *txn, a Boot) bool {
 func (m *Core) unasked(tx *txn, at time.Time, computer string) {
 	m.boot(tx, Boot{Computer: computer})
 	tx.answered = append(tx.answered, computer)
-	m.runners[computer].start(tx, at, computer)
+	m.letStart(tx, at, computer)
 }
 
 // holds numbers the holds that tx began, and takes those it ended, as the commit of it.

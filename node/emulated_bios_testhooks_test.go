@@ -111,9 +111,9 @@ func requestAt(e *emuNode) (target, enabled, progress string) {
 func TestBIOSAsk(t *testing.T) {
 	once := []byte{0x80, 1 << 2, 0, 0, 0}   // valid, for one boot, PXE
 	always := []byte{0xc0, 2 << 2, 0, 0, 0} // valid, persistent, hard disk
-	t.Run("a request for one boot is taken by the machine and cleared in the firmware", func(t *testing.T) {
+	t.Run("a request for one boot is taken, and cleared in the firmware to no device in its mode", func(t *testing.T) {
 		for _, served := range []bool{false, true} {
-			fw := &bmcFirmware{flags: once, acked: served}
+			fw := &bmcFirmware{flags: []byte{0xa0, 1 << 2, 0, 0, 0}, acked: served}
 			e, _ := biosRig(t, fw)
 			powerHost(e)
 			<-fw.asked
@@ -124,7 +124,7 @@ func TestBIOSAsk(t *testing.T) {
 			if target, enabled, _ := requestAt(e); target != "Pxe" || enabled != machine.Once {
 				t.Errorf("the request is %s, %s", target, enabled)
 			}
-			wantSet := [][]byte{{5, 0, 1 << 2, 0, 0, 0}}
+			wantSet := [][]byte{{5, 0x20, 0, 0, 0, 0}}
 			if served { // the BIOS's bit alone, cleared: handled by the BIOS
 				wantSet = append(wantSet, []byte{4, 0x01, 0x00})
 			}
@@ -171,7 +171,7 @@ func TestBIOSAsk(t *testing.T) {
 		e.clk.Advance(2 * step) // the hold's own bound passes while the clear is under way
 		close(gate)
 		<-fw.sets
-		if got := fw.sent(cmdSetBootOptions); !slices.EqualFunc(got, [][]byte{{5, 0, 1 << 2, 0, 0, 0}}, slices.Equal) {
+		if got := fw.sent(cmdSetBootOptions); !slices.EqualFunc(got, [][]byte{{5, 0, 0, 0, 0, 0}}, slices.Equal) {
 			t.Errorf("the firmware was set %v", got)
 		}
 	})

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -63,6 +64,28 @@ var (
 	}
 )
 
+// Client is a part on an I2C bus that the console says a driver of the kernel took: the bus's number, the address and the
+// driver, as one of drivers or otherDriver.
+type Client struct {
+	Bus, Addr int
+	Driver    string
+}
+
+const (
+	maxClients  = 256
+	otherDriver = "another driver"
+)
+
+// drivers are the kernel's drivers of the parts a controller's buses carry that a report names; any other is otherDriver,
+// so that no other word of the console reaches it.
+var drivers = []string{"adm1275", "at24", "ee1004", "emc2305", "ina2xx", "ina3221", "ipmb-dev", "ir35221", "isl68137",
+	"lm25066", "lm75", "ltc2978", "ltc4286", "max31785", "max31790", "max34440", "mp2975", "nct7802", "pca953x", "pca954x",
+	"pmbus", "ssif-bmc", "tmp421", "tps53679", "ucd9000", "xdpe12284"}
+
+// bound is the kernel's own prefix of a message of a device, its driver's name and the device's: an I2C part's is its
+// bus's number and its address in four digits.
+var bound = regexp.MustCompile(`(?:^|\] )([A-Za-z0-9_.-]+) ([0-9]{1,3})-00([0-7][0-9a-f]): `)
+
 // printable is b without escape sequences and what is not printable ASCII.
 func printable(b []byte) string {
 	b = escapes.ReplaceAll(b, nil)
@@ -87,6 +110,8 @@ type parser struct {
 	seen                    [StageRedfish + 1]bool
 	failed, missing         []string
 	moreFailed, moreMissing bool
+	clients                 []Client
+	moreClients             bool
 	// base is the stage at the end of the last whole line, boot the console's markers seen since the last restart, and
 	// inLine those the line so far holds.
 	base         Stage
@@ -182,10 +207,29 @@ func (p *parser) names(text string) {
 	if m := failed.FindStringSubmatch(text); m != nil {
 		add(&p.failed, &p.moreFailed, strings.TrimRight(m[1], ". "))
 	}
+	if m := bound.FindStringSubmatch(text); m != nil && m[1] != "i2c" {
+		p.client(m[1], m[2], m[3])
+	}
 	for _, re := range missing {
 		if m := re.FindStringSubmatch(text); m != nil {
 			add(&p.missing, &p.moreMissing, m[1])
 		}
+	}
+}
+
+func (p *parser) client(driver, bus, addr string) {
+	n, _ := strconv.Atoi(bus)
+	a, _ := strconv.ParseUint(addr, 16, 8)
+	c := Client{Bus: n, Addr: int(a), Driver: otherDriver}
+	if slices.Contains(drivers, driver) {
+		c.Driver = driver
+	}
+	switch {
+	case slices.ContainsFunc(p.clients, func(x Client) bool { return x.Bus == c.Bus && x.Addr == c.Addr }):
+	case len(p.clients) == maxClients:
+		p.moreClients = true
+	default:
+		p.clients = append(p.clients, c)
 	}
 }
 

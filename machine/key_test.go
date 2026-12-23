@@ -35,6 +35,8 @@ func rebuilt(k machine.Key) machine.Key {
 	switch k.Class() {
 	case machine.QuantityKey:
 		return machine.Quantity(k.Name())
+	case machine.InputKey:
+		return machine.Input(k.Name())
 	case machine.FaultKey:
 		return machine.Faulted(k.Owner(), k.Name())
 	case machine.RegionKey:
@@ -78,6 +80,7 @@ func TestParseKey(t *testing.T) {
 			owner, name, slot string
 		}{
 			{"q:gpu1.temp0", machine.QuantityKey, "", "gpu1.temp0", ""},
+			{"i:psu1.load0", machine.InputKey, "", "psu1.load0", ""},
 			{"f:psu1.out.hold", machine.FaultKey, "psu1.out", "hold", ""},
 			{"f:host.absent", machine.FaultKey, "host", "absent", ""},
 			{"node.power", machine.RegionKey, "node", "power", ""},
@@ -109,6 +112,7 @@ func TestParseKey(t *testing.T) {
 			"an empty owner":              ".power",
 			"an empty owner of a slot":    ".fw.active",
 			"a bare quantity":             "q:",
+			"a bare input":                "i:",
 			"a bare fault":                "f:",
 			"a prefix of no class":        "x:host.power",
 			"a trailing dot":              "host.power.",
@@ -152,8 +156,8 @@ func FuzzParseKey(f *testing.F) {
 	for _, k := range every("host", "name") {
 		f.Add(k.String())
 	}
-	for _, s := range []string{"", "q:", "f:", "node.power", "a.b.c.d", "x.setting.", ".", "..", "q:\xff", "f:a.b.hold",
-		"f:a.b.offset", "f:.offset", "f:a.b.misseat", "a.health-kept.x", "a.cable.", "a.cable.b.c"} {
+	for _, s := range []string{"", "q:", "f:", "i:", "i:a.b", "node.power", "a.b.c.d", "x.setting.", ".", "..", "q:\xff",
+		"f:a.b.hold", "f:a.b.offset", "f:.offset", "f:a.b.misseat", "a.health-kept.x", "a.cable.", "a.cable.b.c"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {

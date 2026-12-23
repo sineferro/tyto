@@ -37,12 +37,15 @@ func (n *Node) Powered() bool {
 	return mo != nil && mo.computer != "" && mo.m.Powered(mo.computer)
 }
 
-// computerPower is the power of each computer of the node's machine, by name, for the operator.
+// computerPower is the power of each computer of the node's machine, by name, for the operator: what the machine shows, as
+// its state read does, which a machine a level move has stopped still shows.
 func (n *Node) computerPower() []operator.ComputerPower {
 	mo := n.modelNow()
+	in := mo.m.View()
 	var rows []operator.ComputerPower
 	for _, c := range slices.Sorted(maps.Keys(mo.pl.Hardware.Computers)) {
-		rows = append(rows, operator.ComputerPower{Computer: c, Powered: mo.m.Powered(c)})
+		v, _ := in.Value(machine.Region(c, machine.PowerRegion))
+		rows = append(rows, operator.ComputerPower{Computer: c, Power: v.Text})
 	}
 	return rows
 }

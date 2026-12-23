@@ -907,6 +907,9 @@ func (s *Sim) unavailable(status int, now time.Time) Answer {
 	return Answer{Status: status, Header: s.dated(s.errorHead(), now), Body: errorBody(s.errs, "GeneralError")}
 }
 
+// Clock is the time on the controller's clock.
+func (s *Sim) Clock() time.Time { return s.clock.tell(s.clk.Now()) }
+
 // Expire ends the session r's token names, as its idle timeout would, when a token alone is what r presents.
 func (s *Sim) Expire(r *Request) {
 	c := presented(r.Header)

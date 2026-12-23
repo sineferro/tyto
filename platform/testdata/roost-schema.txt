@@ -608,6 +608,7 @@ type platform.ResetKeepsSessions
 
 type platform.Signal
   from string
+  input bool omitempty
 
 type platform.StagedSettings
   applyFailure *platform.ApplyFailure omitempty

@@ -86,7 +86,7 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 			m.reorder(tx, BootOrder{Computer: a.Computer, Entries: a.Order})
 		}
 		if a.Ask != 0 {
-			m.runners[a.Computer].start(tx, now, a.Computer)
+			m.letStart(tx, now, a.Computer)
 		}
 	case BootOrder:
 		m.reorder(tx, a)
@@ -122,6 +122,8 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 		tx.put(Held(a.Quantity), tx.text(Quantity(a.Quantity)))
 	case Offset:
 		tx.put(Biased(a.Quantity), a.By)
+	case SetInput:
+		tx.put(Input(a.Quantity), a.Text)
 	case Link:
 		tx.put(Region(a.Component, LinkSet), strconv.Itoa(a.Width))
 	case Misseat:
@@ -303,6 +305,10 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 		}
 	case Offset:
 		if !m.graph.Shifts(a.Quantity, a.By) {
+			return invalid, false
+		}
+	case SetInput:
+		if _, input := m.pl.held[Input(a.Quantity)]; !input || !m.graph.Takes(a.Quantity, a.Text) {
 			return invalid, false
 		}
 	case Link:
@@ -650,17 +656,26 @@ func (m *Core) guestOff(tx *txn, now time.Time, a GuestOff) Result {
 }
 
 // guestReset is a guest resetting itself: the reset has happened, so none of its guards or time apply, and the POST begins
-// at once.
+// at once, or once its BIOS has asked, which the end of the hold resets the guest for. One in a hold is the hold's.
 func (m *Core) guestReset(tx *txn, now time.Time, computer string) Result {
 	if tx.busy(computer) {
 		return refused(InTransition)
 	}
-	tx.give(computer, noteReboot)
+	if _, held := tx.holding(computer); held {
+		return Result{}
+	}
+	if m.bios[computer] != nil {
+		tx.give(computer, noteForget)
+	} else {
+		tx.give(computer, noteReboot)
+	}
 	if _, armed := tx.get(Faulted(computer, FaultPostHang)); armed { // a pause given to the last boot may stop the new one
 		tx.give(computer, backend.Resume)
 	}
 	m.resetting(tx, Reset{Target: computer, Class: HostReset})
-	m.post(tx, now, computer)
+	if !m.holdFor(tx, now, computer) {
+		m.post(tx, now, computer)
+	}
 	return Result{}
 }
 
@@ -699,7 +714,7 @@ func (m *Core) end(tx *txn, at time.Time, computer, ev string) {
 		m.fanOut(tx, computer, ev)
 	case string(HostReset):
 		if _, held := tx.holding(computer); !held { // the BIOS has not let the host start, which a reset leaves so
-			m.runners[computer].reset(tx, at, computer)
+			m.restarts(tx, at, computer)
 		}
 		return
 	default:

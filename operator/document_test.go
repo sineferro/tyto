@@ -31,7 +31,7 @@ func document(t *testing.T, b operator.Backend) []byte {
 func replayBackend() operator.Backend {
 	b := fullBackend(new(int))
 	b.Act, b.Console, b.Controller, b.Snapshot, b.Restore, b.Level, b.Attestation = nil, nil, nil, nil, nil, nil, nil
-	b.Power = nil
+	b.Power, b.Machine, b.Changes, b.Clocks = nil, nil, nil, nil
 	b.IPMILog = nil
 	return b
 }
@@ -59,7 +59,8 @@ func TestDocumentGolden(t *testing.T) {
 	t.Run("T-REPLAY-218", golden("testdata/openapi-replay.json", replayBackend()))
 	t.Run("the document holds nothing a node that lacks a part cannot do", func(t *testing.T) {
 		full, replay := string(document(t, fullBackend(new(int)))), string(document(t, replayBackend()))
-		for _, id := range []string{"machine-button", "machine-power", "controller-reset", "level", "snapshot", "restore"} {
+		for _, id := range []string{"machine-button", "machine-power", "machine", "machine-changes", "controller-clocks",
+			"controller-reset", "level", "snapshot", "restore"} {
 			if !strings.Contains(full, `"operationId":"`+id+`"`) || strings.Contains(replay, `"operationId":"`+id+`"`) {
 				t.Errorf("%s is in the full document and not the replay one: want both", id)
 			}

@@ -343,7 +343,7 @@ func (i IPMITable) logWrite(f func(b *logbook) error) error {
 }
 
 // Clock is the time on the controller's clock.
-func (i IPMITable) Clock() time.Time { return i.s.clock.tell(i.s.clk.Now()) }
+func (i IPMITable) Clock() time.Time { return i.s.Clock() }
 
 // SetClock sets the controller's clock, which Redfish shows and the logs are dated on. What is dated already stays so. It is
 // refused with ipmi.ErrState while NTP is on, and then with ipmi.ErrField where t is zero, for no time.

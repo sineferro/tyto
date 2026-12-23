@@ -205,11 +205,12 @@ func FuzzRestoreHost(f *testing.F) {
 // FuzzRestoreTicking holds, for any bytes, that a machine with signals refuses them with one of its errors, or
 // restores them, ticks on, and saves a state that restores again.
 func FuzzRestoreTicking(f *testing.F) {
-	m, clk := sigRig(f, rigOpts{})
+	m, clk := inputRig(f)
 	clk.Advance(3 * time.Second)
 	mustDo(f, m, gpuGone, machine.Applied)
 	mustDo(f, m, cmd(operator, machine.SetSignal{Quantity: "psu1.out", Text: "12.5"}), machine.Applied)
 	mustDo(f, m, cmd(operator, machine.Offset{Quantity: "gpu1.temp", By: "-0.25"}), machine.Applied)
+	mustDo(f, m, gives("310.5"), machine.Applied)
 	blob := saved(f, m)
 	f.Add(blob)
 	f.Add(mutate(f, blob, func(v map[string]any) { entry(v, gpuBias)["text"] = "999999999.999999" }))
@@ -217,12 +218,15 @@ func FuzzRestoreTicking(f *testing.F) {
 	f.Add(mutate(f, blob, func(v map[string]any) {
 		entry(v, machine.Held("psu1.out"))["text"] = "999999999.999999"
 	}))
+	f.Add(mutate(f, blob, func(v map[string]any) { entry(v, gpuLoadInput)["text"] = "999999999.999999" }))
+	f.Add(mutate(f, blob, func(v map[string]any) { entry(v, gpuLoadInput)["text"] = "1e3" }))
+	f.Add(mutate(f, blob, func(v map[string]any) { stateOf(v)["i:psu1.out"] = entry(v, gpuLoadInput) }))
 	f.Add(mutate(f, blob, func(v map[string]any) { delete(stateOf(v), psuOut.String()) }))
 	f.Add(mutate(f, blob, func(v map[string]any) { delete(stateOf(v), gpuAbsent.String()) }))
 	f.Add(mutate(f, blob, func(v map[string]any) { entry(v, gpuTemp)["validity"] = "valid" }))
 	f.Add(mutate(f, blob, func(v map[string]any) { entry(v, psuOut)["text"] = canary }))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		m, clk := sigRig(t, rigOpts{})
+		m, clk := inputRig(t)
 		if err := m.Restore(bytes.NewReader(data)); err != nil {
 			if !slices.ContainsFunc(sentinels, func(e error) bool { return errors.Is(err, e) }) {
 				t.Fatalf("Restore refused with %v, wrapping none of its errors", err)
@@ -233,7 +237,7 @@ func FuzzRestoreTicking(f *testing.F) {
 		m.Do(gpuBack)
 		m.Do(hostOff)
 		clk.Advance(2 * time.Second)
-		again, _ := sigRig(t, rigOpts{clk: clock.NewDriven(clk.Now())})
+		again, _ := inputRigAt(t, clk.Now())
 		if err := again.Restore(bytes.NewReader(saved(t, m))); err != nil {
 			t.Fatalf("the state the machine ticked on to does not restore: %v", err)
 		}

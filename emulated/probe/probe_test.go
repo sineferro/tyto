@@ -192,10 +192,10 @@ func (b *bench) expire() *Report {
 }
 
 // noPins has the machine refuse every pin and the probe find that out, so that a later sweep asks the monitor nothing and
-// the clock may move far.
+// the clock may move far. It refuses every write of a register too, so that the in-band interfaces it asks end at once.
 func (b *bench) noPins() {
 	b.t.Helper()
-	b.prog.Configure(b.prog.Path, vmtest.Conf{RefusePin: "*"})
+	b.prog.Configure(b.prog.Path, vmtest.Conf{RefusePin: "*", Refuse: "qom-set"})
 }
 
 func (b *bench) wait() *Report {
@@ -432,15 +432,16 @@ func TestPins(t *testing.T) {
 			b.proc.SetPin("gpioAC7", false)
 			b.sweep()
 			r := b.finish()
-			want := []Pin{{"gpioB2", false, true}, {"gpioD0", true, false}, {"gpioD1", true, false}, {"gpioD2", true, false},
-				{"gpioZ7", false, true}, {"gpioAA0", false, true}, {"gpioAB0", false, true}, {"gpioAC7", false, false}}
+			want := []Pin{{"gpioB2", false, true, 1}, {"gpioD0", true, false, 1}, {"gpioD1", true, false, 1},
+				{"gpioD2", true, false, 1}, {"gpioZ7", false, true, 1}, {"gpioAA0", false, true, 1}, {"gpioAB0", false, true, 1},
+				{"gpioAC7", false, false, 2}}
 			if r.PinsUnknown != "" {
 				t.Errorf("not known: %s", r.PinsUnknown)
 			}
 			if !slices.Equal(r.Pins, want) {
 				t.Errorf("pins %v, want %v", r.Pins, want)
 			}
-			if out := text(r); !strings.Contains(out, "gpioB2: rest 0, last 1") {
+			if out := text(r); !strings.Contains(out, "gpioB2: rest 0, last 1, changes seen 1\n") {
 				t.Errorf("the report:\n%s", out)
 			}
 		})
@@ -499,7 +500,7 @@ func TestPins(t *testing.T) {
 			b.sweep()
 			b.proc.SetPin("gpioB0", true)
 			b.sweep()
-			if r := b.finish(); !slices.Equal(r.Pins, []Pin{{"gpioB0", false, true}}) {
+			if r := b.finish(); !slices.Equal(r.Pins, []Pin{{"gpioB0", false, true, 1}}) {
 				t.Errorf("pins %v", r.Pins)
 			}
 		})
@@ -521,7 +522,8 @@ func TestPins(t *testing.T) {
 				b.proc.SetPin(fmt.Sprintf("gpio%c%d", 'A'+i/8, i%8), true)
 			}
 			b.sweep()
-			if out := text(b.finish()); !strings.Contains(out, "gpioH7: rest 0, last 1\n  and more, not listed\n") {
+			if out := text(b.finish()); !strings.Contains(out,
+				"gpioH7: rest 0, last 1, changes seen 1\n  and more, not listed\n") {
 				t.Errorf("the report:\n%s", out)
 			}
 		})
@@ -620,12 +622,14 @@ func TestPins(t *testing.T) {
 			if !r.NAKsKnown || !slices.Equal(r.NAKs, want) || r.Unparsed != 1 || r.MoreNAKs || r.TraceCut {
 				t.Errorf("known %t, %v, unparsed %d", r.NAKsKnown, r.NAKs, r.Unparsed)
 			}
-			list := "  i2c.11:\n    0x0b receive, times: 1\n  i2c.4:\n    0x0b send, times: 1\n    0x4a send, times: 2\n"
+			none := ", no driver on the console\n"
+			list := "  i2c.11:\n    0x0b receive, times: 1" + none + "  i2c.4:\n    0x0b send, times: 1" + none +
+				"    0x4a send, times: 2" + none
 			if out := text(r); !strings.Contains(out, "not answered:\n"+list) || !strings.Contains(out, "not understood: 1\n") ||
 				strings.Contains(out, "secret") {
 				t.Errorf("the report:\n%s", out)
 			}
-			if file := string(r.File()); !strings.Contains(file, "#   i2c.4:\n#     0x0b send, times: 1\n") {
+			if file := string(r.File()); !strings.Contains(file, "#   i2c.4:\n#     0x0b send, times: 1"+none) {
 				t.Errorf("the file:\n%s", file)
 			}
 			loads(t, "boot", r.File())
@@ -711,6 +715,39 @@ func TestPins(t *testing.T) {
 			if out := text(r); !strings.Contains(out, "and more, not listed") ||
 				!strings.Contains(out, "the trace was longer than is read") {
 				t.Errorf("the report:\n%s", out[max(0, len(out)-300):])
+			}
+		})
+	})
+	t.Run("T-EMUC-180", func(t *testing.T) {
+		t.Run("a pin that toggles has each change between whole sweeps counted", func(t *testing.T) {
+			b := newBench(t)
+			b.start()
+			b.sweep()
+			for i := range 5 {
+				b.proc.SetPin("gpioP7", i%2 == 0)
+				b.sweep()
+			}
+			b.proc.SetPin("gpioZ0", true)
+			b.sweep()
+			b.sweep()
+			r := b.finish()
+			want := []Pin{{"gpioP7", false, true, 5}, {"gpioZ0", false, true, 1}}
+			if !slices.Equal(r.Pins, want) || !strings.Contains(text(r), "gpioP7: rest 0, last 1, changes seen 5\n") {
+				t.Errorf("pins %v:\n%s", r.Pins, text(r))
+			}
+		})
+		t.Run("a level a reset put back to rest is not a change of the firmware's", func(t *testing.T) {
+			b := newBench(t)
+			b.start()
+			b.sweep()
+			b.proc.SetPin("gpioZ0", true)
+			b.sweep()
+			b.proc.Glitch()
+			b.sweep()
+			b.proc.SetPin("gpioZ0", true)
+			b.sweep()
+			if r := b.finish(); !slices.Equal(r.Pins, []Pin{{"gpioZ0", false, true, 1}}) {
+				t.Errorf("pins %v", r.Pins)
 			}
 		})
 	})
@@ -816,7 +853,8 @@ func TestPrintedFile(t *testing.T) {
 			}
 			note := "# The service root did not answer within the 10m0s this run had: the bound below is that, and may be " +
 				"too short.\n"
-			if file := string(r.File()); !strings.Contains(file, "#   gpioB2: rest 0, last 1") || !strings.Contains(file, note) {
+			if file := string(r.File()); !strings.Contains(file, "#   gpioB2: rest 0, last 1, changes seen 1") ||
+				!strings.Contains(file, note) {
 				t.Errorf("the file:\n%s", r.File())
 			}
 		})
@@ -958,5 +996,129 @@ func TestNotStarted(t *testing.T) {
 				}
 			})
 		}
+	})
+}
+
+func TestDriversAtAddresses(t *testing.T) {
+	traced := vmtest.Conf{Events: emulated.UnansweredEvent + "\n"}
+	t.Run("T-EMUC-182", func(t *testing.T) {
+		t.Run("an unanswered address has the driver the console bound there, by the bus's number", func(t *testing.T) {
+			b := newBench(t)
+			b.prog.Configure(b.prog.Path, traced)
+			b.start()
+			b.write("[    3.2] pca953x 0-0041: failed writing register\r\n[    3.3] vendorchip 1-0022: probe failed\r\n")
+			b.trace(line("aspeed.i2c.bus.0", 0x41, 0) + line("aspeed.i2c.bus.10", 0x41, 0) + line("aspeed.i2c.bus.1", 0x22, 1) +
+				line("aspeed.i2c.bus.0", 0x50, 1))
+			r := b.finish()
+			out, file := text(r), string(r.File())
+			for _, want := range []string{
+				"  aspeed.i2c.bus.0:\n    0x41 send, times: 1, driver pca953x\n" +
+					"    0x50 receive, times: 1, no driver on the console\n",
+				"  aspeed.i2c.bus.1:\n    0x22 receive, times: 1, driver another driver\n",
+				"  aspeed.i2c.bus.10:\n    0x41 send, times: 1, no driver on the console\n"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("the report lacks %q:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, "vendorchip") || !strings.Contains(file, "#     0x41 send, times: 1, driver pca953x\n") {
+				t.Errorf("the report:\n%s\nthe file:\n%s", out, file)
+			}
+		})
+		t.Run("a bus whose name ends in no number is joined to no driver", func(t *testing.T) {
+			b := newBench(t)
+			b.prog.Configure(b.prog.Path, traced)
+			b.start()
+			b.write("pca953x 0-0041: x\r\n")
+			b.trace(line("mux.0x", 0x41, 0) + line("i2c-0", 0x41, 0))
+			if out := text(b.finish()); strings.Contains(out, "driver") {
+				t.Errorf("the report:\n%s", out)
+			}
+		})
+	})
+}
+
+func TestNamedLines(t *testing.T) {
+	t.Run("T-EMUC-184", func(t *testing.T) {
+		t.Run("the report lists the lines the image's device tree names, and names the main pins", func(t *testing.T) {
+			b := newBench(t)
+			b.boardImage()
+			b.start()
+			b.sweep()
+			b.proc.SetPin("gpioN7", true)
+			b.proc.SetPin("gpioA1", true)
+			b.sweep()
+			r := b.finish()
+			out, file := text(r), string(r.File())
+			for _, want := range []string{"  gpioA1: rest 0, last 1, changes seen 1\n",
+				"  gpioN7: rest 0, last 1, changes seen 1, named HEARTBEAT_N\n",
+				"gpio lines the image's device tree names:\n  /ahb/apb/gpio@1e780800, gpio controller:\n    2 SECOND_0\n" +
+					"  /ahb/apb/gpio@1e780000, gpio controller, the main one:\n    gpioB0 BATTERY\n    gpioN7 HEARTBEAT_N\n" +
+					"  /ahb/apb/sgpiom@1e780500, serial gpio controller, which the emulator does not have:\n    1 PWRGD_CPU0\n"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("the report lacks %q:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, "secret") ||
+				!strings.Contains(file, "#   gpioN7: rest 0, last 1, changes seen 1, named HEARTBEAT_N\n") {
+				t.Errorf("the report:\n%s\nthe file:\n%s", out, file)
+			}
+		})
+		t.Run("an image with no device tree says none", func(t *testing.T) {
+			b := newBench(t)
+			b.start()
+			if out := text(b.finish()); !strings.Contains(out, "gpio lines the image's device tree names: none\n") {
+				t.Errorf("the report:\n%s", out)
+			}
+		})
+	})
+}
+
+// boardImage has the bench's image hold the device tree of board.
+func (b *bench) boardImage() {
+	b.t.Helper()
+	image := emutest.Image()
+	copy(image[len(image)/2:], build(board))
+	if err := os.WriteFile(b.cfg.Image, image, 0o600); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+func TestWatchedInputs(t *testing.T) {
+	t.Run("T-EMUC-185", func(t *testing.T) {
+		word := func(at, v uint32) (string, string) {
+			return fmt.Sprintf("xp /1wx %#x", at), fmt.Sprintf("%016x: %#08x\r\n", at, v)
+		}
+		t.Run("the inputs with their interrupt on are listed, by their names", func(t *testing.T) {
+			b := newBench(t)
+			b.boardImage()
+			b.start()
+			b.proc.Monitor("0000000000000000: 0x00000000\r\n")
+			for _, w := range [][2]uint32{{0x1e780004, 0x100}, {0x1e780008, 0x300}, {0x1e7800e8, 0x8000}, {0x1e7801ec, 1}} {
+				b.proc.MonitorFor(word(w[0], w[1]))
+			}
+			r := b.finish()
+			want := watches + ":\n  gpioB1\n  gpioN7, named HEARTBEAT_N\n"
+			if !slices.Equal(r.Watched, []string{"gpioB1", "gpioN7"}) || !strings.Contains(text(r), want) {
+				t.Errorf("watched %q:\n%s", r.Watched, text(r))
+			}
+		})
+		t.Run("an answer of the monitor that is no word leaves them not known", func(t *testing.T) {
+			b := newBench(t)
+			b.boardImage()
+			b.start()
+			b.proc.Monitor("Cannot access memory\r\n")
+			if r := b.finish(); len(r.Watched) != 0 ||
+				!strings.Contains(text(r), watches+": not known: the monitor did not read the controller's registers\n") {
+				t.Errorf("watched %q:\n%s", r.Watched, text(r))
+			}
+		})
+		t.Run("an image with no main controller does not have them asked", func(t *testing.T) {
+			b := newBench(t)
+			b.start()
+			r := b.finish()
+			if !strings.Contains(text(r), watches+": not known: the image's device tree names no main gpio controller\n") {
+				t.Errorf("the report:\n%s", text(r))
+			}
+		})
 	})
 }

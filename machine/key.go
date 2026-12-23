@@ -14,6 +14,7 @@ import (
 // of a key's text, and the constructors below are the only writers. The text is the key's spelling on disk:
 //
 //	q:<id>                                a signal quantity
+//	i:<id>                                the value a signal was given from outside the machine, held once it was
 //	f:<target>.<fault>                    a fault on a target, held while it is set
 //	<owner>.<region or item>              a region of the node, a computer or a component, or an item of a computer's mailbox
 //	<computer>.staged.<name>              a setting staged for the next POST
@@ -42,6 +43,7 @@ const (
 	SettingKey
 	MediaKey
 	CableKey
+	InputKey
 )
 
 // Words of the key grammar: Unit, the owner of the whole unit's own state, which keys spell "node"; the regions and
@@ -170,6 +172,9 @@ func decode(s string) (p parts, ok bool) {
 	if id, is := strings.CutPrefix(s, "q:"); is {
 		return parts{class: QuantityKey, name: id}, id != ""
 	}
+	if id, is := strings.CutPrefix(s, "i:"); is {
+		return parts{class: InputKey, name: id}, id != ""
+	}
 	if rest, is := strings.CutPrefix(s, "f:"); is {
 		i := strings.LastIndexByte(rest, '.')
 		if i < 0 {
@@ -219,11 +224,11 @@ func (k Key) parts() parts {
 // Class is what the key names, zero for text that is no key.
 func (k Key) Class() KeyClass { return k.parts().class }
 
-// Owner is the node, computer or component a key belongs to, and the target of a fault; a quantity has none.
+// Owner is the node, computer or component a key belongs to, and the target of a fault; a quantity and an input have none.
 func (k Key) Owner() string { return k.parts().owner }
 
 // Name is the region or item of a region key, the firmware kind of a slot, the name of a setting, the slot of a
-// media attachment, the port of a cable, the fault of a fault key and the id of a quantity.
+// media attachment, the port of a cable, the fault of a fault key and the id of a quantity or an input.
 func (k Key) Name() string { return k.parts().name }
 
 // Slot is the slot, Active or Pending, of a slot key.
@@ -237,6 +242,9 @@ func Slot(component, firmware, slot string) Key { return Key(component + "." + f
 
 // Quantity is the key of one signal quantity.
 func Quantity(id string) Key { return Key("q:" + id) }
+
+// Input is the key of the value a signal was given from outside the machine.
+func Input(id string) Key { return Key("i:" + id) }
 
 // Attached is the key of the image attached to one virtual media slot of a computer.
 func Attached(computer, slot string) Key { return Key(computer + "." + mediaWord + "." + slot) }

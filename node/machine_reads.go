@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package node
+
+import (
+	"maps"
+	"slices"
+
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/platform/answerer"
+)
+
+// living is the node's machine and the number of the life it is of.
+func (n *Node) living() (*machine.Core, int) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.model.m, n.life.number
+}
+
+// machineState is the machine's state, for the operator.
+func (n *Node) machineState() operator.MachineState {
+	m, life := n.living()
+	in, held := m.State()
+	s := operator.MachineState{Now: in.Now(), Life: life, Seq: in.Seq()}
+	for _, c := range held {
+		s.State = append(s.State, valueOf(c))
+	}
+	return s
+}
+
+// machineChanges is what changed in the machine after the event after, for the operator.
+func (n *Node) machineChanges(after uint64) operator.MachineChanges {
+	m, life := n.living()
+	in := m.View()
+	batches, _, whole := m.Events(after)
+	out := operator.MachineChanges{Now: in.Now(), Life: life, Seq: after, Whole: whole && after <= in.Seq()}
+	for _, b := range batches {
+		for _, e := range b.Events {
+			if e.Seq <= after {
+				continue
+			}
+			if len(out.Changes) == operator.MaxChanges {
+				return out
+			}
+			out.Seq = e.Seq
+			out.Changes = append(out.Changes,
+				operator.MachineChange{Seq: e.Seq, At: b.At, MachineValue: valueOf(e.Change), Gone: e.Gone})
+		}
+	}
+	return out
+}
+
+func valueOf(c machine.Change) operator.MachineValue {
+	v := operator.MachineValue{Key: c.Key.String()}
+	switch {
+	case c.Gone:
+	case c.Value.Validity == machine.Valid:
+		v.Value = &c.Value.Text
+	default:
+		v.Validity = string(c.Value.Validity)
+	}
+	return v
+}
+
+// controllerClocks is the time on the clock of each controller the node simulates, by name, for the operator.
+func (n *Node) controllerClocks() []operator.ControllerClock {
+	n.mu.Lock()
+	l := n.life
+	n.mu.Unlock()
+	sims := l.controllers()
+	var rows []operator.ControllerClock
+	for _, id := range slices.Sorted(maps.Keys(sims)) {
+		if n.emulatedOf(answerer.ID(id)) == nil {
+			rows = append(rows, operator.ControllerClock{Controller: id, Now: sims[id].Clock()})
+		}
+	}
+	return rows
+}

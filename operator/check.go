@@ -173,6 +173,9 @@ type unscheduled struct{}
 func (unscheduled) Add(time.Duration, string, []byte) (int, time.Time, error) {
 	return 1, time.Time{}, nil
 }
+func (unscheduled) AddAt(time.Time, string, []byte) (int, time.Time, error) {
+	return 1, time.Time{}, nil
+}
 func (unscheduled) Cancel(int) error { return nil }
 func (unscheduled) CancelAll()       {}
 func (unscheduled) List() Scheduled  { return Scheduled{} }

@@ -22,8 +22,8 @@ const (
 	StateCancelled = "cancelled"
 )
 
-// maxAfter is the longest an entry may wait.
-const maxAfter = 30 * 24 * time.Hour
+// MaxAfter is the longest an entry may wait.
+const MaxAfter = 30 * 24 * time.Hour
 
 // Entry is one entry of a node's schedule: an act of the operator API, given ahead of time with when it falls due.
 // Times are on the node clock; Status and At are none until the entry has fired.
@@ -46,18 +46,22 @@ type Scheduled struct {
 	Dropped int       `json:"dropped"`
 }
 
-// Schedule is a node's schedule, as the operator adds to it, clears it and reads it. Add answers ErrConflict where the
-// node holds no more, and Cancel for an entry that is no longer pending; any other error is a request refused.
+// Schedule is a node's schedule, as the operator adds to it, clears it and reads it. Add holds an act for a wait and
+// AddAt for an instant of the node clock, at once where that has gone by, and refused where it is over MaxAfter ahead.
+// Each answers ErrConflict where the node holds no more, and Cancel for an entry that is no longer pending; any other
+// error is a request refused.
 type Schedule interface {
 	Add(after time.Duration, act string, body []byte) (id int, due time.Time, err error)
+	AddAt(at time.Time, act string, body []byte) (id int, due time.Time, err error)
 	Cancel(id int) error
 	CancelAll()
 	List() Scheduled
 }
 
-// scheduleBody is an entry as the operator adds it.
+// scheduleBody is an entry as the operator adds it, with one of After and At.
 type scheduleBody struct {
-	After string         `json:"after" minLength:"1"`
+	After *string        `json:"after,omitempty" minLength:"1"`
+	At    *time.Time     `json:"at,omitempty"`
 	Act   string         `json:"act" minLength:"1"`
 	Body  jsontext.Value `json:"body"`
 }
@@ -85,25 +89,33 @@ var theVocabulary func() *vocabulary
 
 func init() { theVocabulary = vocab }
 
-// entry is what b asks for, once the node it is added to could carry it out: a wait within bounds, an act that this
+// entry is how b's act is added, once the node could carry it out: a wait within bounds or an instant, an act that this
 // API holds and an entry may name, and a body the act takes. The advance of the clock and the changes to the schedule
 // are the acts an entry may not name, as one would fire inside what fires it.
-func (bl *builder) entry(b scheduleBody) (time.Duration, error) {
-	after, err := time.ParseDuration(b.After)
-	if err != nil || after < 0 || after > maxAfter {
-		return 0, ErrBody
+func (bl *builder) entry(b scheduleBody) (add func(Schedule) (int, time.Time, error), err error) {
+	switch {
+	case (b.After == nil) == (b.At == nil):
+		return nil, ErrBody
+	case b.At != nil:
+		add = func(s Schedule) (int, time.Time, error) { return s.AddAt(*b.At, b.Act, b.Body) }
+	default:
+		after, err := time.ParseDuration(*b.After)
+		if err != nil || after < 0 || after > MaxAfter {
+			return nil, ErrBody
+		}
+		add = func(s Schedule) (int, time.Time, error) { return s.Add(after, b.Act, b.Body) }
 	}
 	v := theVocabulary()
 	a, ok := v.find(b.Act)
 	r, held := bl.table[a.Path]
 	if !ok || !held || r.method != a.Method || b.Act == "clock-advance" || b.Act == "schedule-add" ||
 		b.Act == "schedule-clear" {
-		return 0, Invalid("no-act")
+		return nil, Invalid("no-act")
 	}
 	if served(v.handler, a, b.Body) != nil {
-		return 0, ErrBody
+		return nil, ErrBody
 	}
-	return after, nil
+	return add, nil
 }
 
 func (bl *builder) schedule() {
@@ -120,11 +132,11 @@ func (bl *builder) schedule() {
 	})
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "schedule/add"}, maxActBytes,
 		func(_ context.Context, in *named[scheduleBody]) (*reply[scheduleAdded], error) {
-			after, err := bl.entry(in.Body)
+			add, err := bl.entry(in.Body)
 			if err != nil {
 				return nil, err
 			}
-			id, due, err := s.Add(after, in.Body.Act, in.Body.Body)
+			id, due, err := add(s)
 			if err != nil {
 				return nil, err
 			}

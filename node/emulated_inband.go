@@ -171,13 +171,14 @@ func (e *emulatedBMC) answer(computer string, ask uint64, b machine.Boot) bool {
 		Act: b}).Outcome == machine.Applied
 }
 
-// clear has the firmware drop the request that the BIOS took: the flags no longer valid, and, where the firmware serves them,
-// the boot information marked as handled. Flags the firmware keeps are logged; an acknowledge it refuses is of no consequence.
+// clear has the firmware drop the request that the BIOS took: the flags no longer valid and of no device, as the machine keeps no
+// target of a request spent, and, where the firmware serves them, the boot information marked as handled. Flags the firmware
+// keeps are logged; an acknowledge it refuses is of no consequence.
 func (e *emulatedBMC) clear(parent context.Context, f ipmi.BootFlags) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	defer e.n.clk.AfterFunc(clearWait, cancel).Stop()
-	f.Valid = false
+	f.Valid, f.Device = false, 0
 	b := f.Bytes()
 	set := emulated.Request{NetFn: ipmi.NetFnChassis, Cmd: cmdSetBootOptions, Data: append([]byte{ipmi.BootFlagsOption}, b[:]...)}
 	if r, err := e.ask(ctx, set); err != nil || r.Code != 0 {

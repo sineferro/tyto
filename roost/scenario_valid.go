@@ -85,7 +85,7 @@ func (s *Scenario) valid() error {
 			return err
 		}
 		// A require is judged against the capture, with nothing sent: one read of a path, once.
-		if st.Wait == nil || st.Wait.Request == nil || st.Wait.Polls > 1 {
+		if st.Wait == nil || st.Wait.Request == nil || st.Wait.Polls > 1 || st.Wait.Retry != 0 {
 			return bad("a require that is not one read of a path, judged once")
 		}
 		if e := st.Wait.Expect; e != nil && (len(e.Headers) > 0 || e.Captured != nil && e.Captured.Head) {
@@ -100,6 +100,9 @@ func (s *Scenario) valid() error {
 				return placed(i, err)
 			}
 			return err
+		}
+		if st.Wait != nil && st.Wait.Retry > 0 && (i == 0 || s.Steps[i-1].Wait != nil) {
+			return bad("a wait that retries with no step before it, or a wait before it")
 		}
 	}
 	return nil
@@ -768,6 +771,8 @@ func (c *checker) wait(w *Wait) error {
 	case polls < 1 || polls > maxPolls || every < 0 || every > maxSpan || polls > 1 && every == 0 ||
 		every > maxSpan/time.Duration(polls):
 		return bad("a wait of polls outside 1 to 1024, an interval outside 24 hours, or no interval, or over 24 hours in all")
+	case w.Retry < 0 || w.Retry > maxRetries || every*time.Duration(polls) > maxSpan/time.Duration(w.Retry+1):
+		return bad("a wait that retries outside 0 to 16 times, or over 24 hours in all")
 	}
 	if i := w.IPMI; i != nil {
 		if i.Expect != nil || len(i.Save) > 0 {

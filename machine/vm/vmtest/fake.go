@@ -148,7 +148,7 @@ func fakeMain() {
 	}
 	f := &fakeProc{ctl: ctl, qmp: os.NewFile(MonitorFD, "qmp"), con: os.NewFile(ConsoleFD, "console"),
 		goOn: make(chan struct{}, 64), release: make(chan struct{}, 1), pins: map[string]bool{},
-		lpc: map[string]uint32{}}
+		lpc: map[string]uint32{}, monitors: map[string]string{}}
 	dir, _ := os.Getwd()
 	f.say(map[string]any{"hello": os.Getpid(), "pgid": syscall.Getpgrp(), "args": os.Args[1:], "stray": stray, "dir": dir})
 	cr := bufio.NewReader(ctl)
@@ -187,16 +187,17 @@ type fakeProc struct {
 	goOn chan struct{}
 	mu   sync.Mutex // the writes to the monitor, which the control's events share with the answers
 
-	gm      sync.Mutex        // the pins
-	pins    map[string]bool   // the level of each pin, false where none was set
-	lpc     map[string]uint32 // the KCS registers, 0 where none was set
-	glitch  bool              // the next read of a pin is preceded by a reset of the firmware's own
-	resetAt string            // the pin or KCS register whose next set is followed, before its answer, by the firmware's reset
-	holdAt  string            // the pin whose next set is answered only once the test releases it
-	release chan struct{}
-	monitor string        // what a command of the human monitor answers
-	hold    chan struct{} // where not nil, a command of the human monitor is answered once it is closed
-	status  string        // the run state query-status answers, where set
+	gm       sync.Mutex        // the pins
+	pins     map[string]bool   // the level of each pin, false where none was set
+	lpc      map[string]uint32 // the KCS registers, 0 where none was set
+	glitch   bool              // the next read of a pin is preceded by a reset of the firmware's own
+	resetAt  string            // the pin or KCS register whose next set is followed, before its answer, by the firmware's reset
+	holdAt   string            // the pin whose next set is answered only once the test releases it
+	release  chan struct{}
+	monitor  string            // what a command of the human monitor answers
+	monitors map[string]string // what a command line of it answers instead, by the line
+	hold     chan struct{}     // where not nil, a command of the human monitor is answered once it is closed
+	status   string            // the run state query-status answers, where set
 }
 
 // drop is what a reset does to the pins: each reads 0 until it is driven again. The event that tells of the reset, if any,
@@ -236,6 +237,7 @@ func (f *fakeProc) control(r *bufio.Reader) {
 		}
 		var m struct {
 			Monitor        *string
+			MonitorFor     string
 			HoldMonitor    bool
 			ReleaseMonitor bool
 			Status         string
@@ -265,6 +267,10 @@ func (f *fakeProc) control(r *bufio.Reader) {
 			os.Exit(9)
 		}
 		switch {
+		case m.Monitor != nil && m.MonitorFor != "":
+			f.gm.Lock()
+			f.monitors[m.MonitorFor] = *m.Monitor
+			f.gm.Unlock()
 		case m.Monitor != nil:
 			f.gm.Lock()
 			f.monitor = *m.Monitor
@@ -379,7 +385,15 @@ func (f *fakeProc) serve(conf Conf) {
 			}
 			if c.Execute == "human-monitor-command" {
 				f.gm.Lock()
-				text, _ := json.Marshal(f.monitor) // taken before the test is told of the command, which may then change it
+				var line struct {
+					CommandLine string `json:"command-line"`
+				}
+				_ = json.Unmarshal(c.Arguments, &line)
+				answer, ok := f.monitors[line.CommandLine]
+				if !ok {
+					answer = f.monitor
+				}
+				text, _ := json.Marshal(answer) // taken before the test is told of the command, which may then change it
 				hold := f.hold
 				f.gm.Unlock()
 				f.say(map[string]any{"saw": c.Execute, "args": c.Arguments})

@@ -172,6 +172,10 @@ type Freeze struct{ Quantity string }
 // past the range a number can be written in.
 type Offset struct{ Quantity, By string }
 
+// SetInput gives an input signal the value something outside the machine has it at, decimal text, to read from the next
+// tick until it is given another. It is no fault, and a hold, a freeze or an offset stands over it.
+type SetInput struct{ Quantity, Text string }
+
 // Link sets the width, in lanes, a component's link trains at, as a layer driving its bus would; 0 is a link down. It
 // holds until a reseat trains the link at its width again. What the link shows is the width set, capped by the faults
 // standing on the part: none while it is out, its width seated badly while it sits badly.
@@ -331,6 +335,7 @@ func (Fault) act()      {}
 func (SetSignal) act()  {}
 func (Freeze) act()     {}
 func (Offset) act()     {}
+func (SetInput) act()   {}
 func (Link) act()       {}
 func (Misseat) act()    {}
 func (Condition) act()  {}

@@ -130,6 +130,24 @@ func TestBIOSHold(t *testing.T) {
 		clk.Advance(time.Hour)
 		refusedBy(t, m, answer(ask, machine.Boot{}), "stale-ask")
 	})
+	t.Run("a reset of a host that started holds the start again, for an ask of its own", func(t *testing.T) {
+		m, clk, a := withBIOS(t)
+		mustDo(t, m, hostOn, machine.Applied)
+		first := a.next(t)
+		mustDo(t, m, answer(first, machine.Boot{}), machine.Applied)
+		clk.Advance(time.Hour)
+		mustDo(t, m, hostCycle(bmc, machine.HostReset), machine.Applied)
+		ask := a.next(t)
+		clk.Advance(machine.BIOSWait - time.Second)
+		if v := read(m.View(), hostBoot); v[hostBoot] != valid(machine.BootNone) {
+			t.Fatalf("a reset started the host before its BIOS answered: %+v", v)
+		}
+		refusedBy(t, m, answer(first, machine.Boot{Target: "Pxe"}), "stale-ask")
+		mustDo(t, m, answer(ask, machine.Boot{Target: "Pxe", Mode: "UEFI"}), machine.Applied)
+		if v := read(m.View(), hostBoot, bootTarget); v[hostBoot] != valid(cpuInit) || v[bootTarget] != valid("Pxe") {
+			t.Errorf("after the answer to the reset's ask %+v", v)
+		}
+	})
 	t.Run("the end of the wait is the BIOS's boot with none, not a second power-on", func(t *testing.T) {
 		m, clk, a := withBIOS(t)
 		mustDo(t, m, hostOn, machine.Applied)
@@ -161,6 +179,19 @@ func TestBIOSHold(t *testing.T) {
 		mustDo(t, m, answer(ask, machine.Boot{Target: "Pxe", Mode: "UEFI"}), machine.Applied)
 		wantOrders(t, b, backend.Order{Op: backend.Start, Start: 1, Boot: backend.Boot{Target: "Pxe"}})
 	})
+	t.Run("a reset of the VM that runs waits for the BIOS, and the VM is reset with the answer", func(t *testing.T) {
+		m, clk, a := withBIOS(t)
+		b := machinetest.NewBackend()
+		attachTo(t, m, "host", b)
+		mustDo(t, m, hostOn, machine.Applied)
+		mustDo(t, m, answer(a.next(t), machine.Boot{}), machine.Applied)
+		mustDo(t, m, hostCycle(bmc, machine.HostReset), machine.Applied)
+		ask := a.next(t)
+		clk.Advance(machine.BIOSWait - time.Second)
+		mustDo(t, m, answer(ask, machine.Boot{Target: "Pxe", Mode: "UEFI"}), machine.Applied)
+		wantOrders(t, b, anOrder(backend.Start, 1),
+			backend.Order{Op: backend.Reset, Start: 1, Resets: 1, Boot: backend.Boot{Target: "Pxe"}})
+	})
 	t.Run("the VM is launched at the end of the wait with none", func(t *testing.T) {
 		m, clk, a := withBIOS(t)
 		b := machinetest.NewBackend()
@@ -172,6 +203,68 @@ func TestBIOSHold(t *testing.T) {
 		clk.Advance(time.Second)
 		wantOrders(t, b, anOrder(backend.Start, 1))
 	})
+	t.Run("a guest's own reset in a reset's hold is the hold's: no POST starts, and the VM is reset once", func(t *testing.T) {
+		m, clk, a, b := backedBIOS(t, machine.Boot{})
+		mustDo(t, m, hostCycle(bmc, machine.HostReset), machine.Applied)
+		ask := a.next(t)
+		mustDo(t, m, resetItself(1), machine.Applied)
+		clk.Advance(machine.BIOSWait - time.Second)
+		if v := read(m.View(), hostBoot); v[hostBoot] != valid(machine.BootNone) {
+			t.Fatalf("the guest's reset started the host that waits: %+v", v)
+		}
+		mustDo(t, m, answer(ask, machine.Boot{Target: "Pxe", Mode: "UEFI"}), machine.Applied)
+		wantOff(t, m, clk, b, anOrder(backend.Start, 1), pxeReset)
+	})
+	t.Run("a guest's own reboot waits for the BIOS, and the VM is reset with the answer", func(t *testing.T) {
+		m, clk, a, b := backedBIOS(t, machine.Boot{})
+		mustDo(t, m, resetItself(1), machine.Applied)
+		ask := a.next(t)
+		refusedBy(t, m, handed(1), "boot-settled")
+		clk.Advance(machine.BIOSWait - time.Second)
+		if v := read(m.View(), hostBoot); v[hostBoot] != valid(machine.BootNone) {
+			t.Fatalf("the reboot started the host before its BIOS answered: %+v", v)
+		}
+		mustDo(t, m, answer(ask, machine.Boot{Target: "Pxe", Mode: "UEFI"}), machine.Applied)
+		if v := read(m.View(), hostBoot, bootTarget); v[hostBoot] != valid(cpuInit) || v[bootTarget] != valid("Pxe") {
+			t.Errorf("after the answer to the reboot's ask %+v", v)
+		}
+		wantOff(t, m, clk, b, anOrder(backend.Start, 1), pxeReset)
+	})
+	t.Run("a guest's own reboot unanswered starts the host once, at the end of the wait, with no request", func(t *testing.T) {
+		m, clk, a, b := backedBIOS(t, machine.Boot{Target: "Hdd", Continuous: true})
+		mustDo(t, m, resetItself(1), machine.Applied)
+		ask := a.next(t)
+		clk.Advance(machine.BIOSWait)
+		if v := read(m.View(), hostBoot); v[hostBoot] != valid(cpuInit) {
+			t.Fatalf("at the end of the wait %+v", v)
+		}
+		refusedBy(t, m, answer(ask, machine.Boot{Target: "Pxe"}), "stale-ask")
+		hdd := backend.Order{Op: backend.Start, Start: 1, Boot: backend.Boot{Target: "Hdd"}}
+		wantOff(t, m, clk, b, hdd, resetOrder(backend.Reset, 1, 1))
+	})
+}
+
+// backedBIOS is withBIOS with a backend that runs the host, which is on and booted, its first hold answered with first.
+func backedBIOS(t *testing.T, first machine.Boot) (*machine.Core, *clock.Driven, asker, *machinetest.Backend) {
+	t.Helper()
+	m, clk, a := withBIOS(t)
+	b := machinetest.NewBackend()
+	attachTo(t, m, "host", b)
+	mustDo(t, m, hostOn, machine.Applied)
+	mustDo(t, m, answer(a.next(t), first), machine.Applied)
+	clk.Advance(time.Hour)
+	return m, clk, a, b
+}
+
+// pxeReset is the reset of the host's first start that gives its boot the PXE request an answer holds.
+var pxeReset = backend.Order{Op: backend.Reset, Start: 1, Resets: 1, Boot: backend.Boot{Target: "Pxe"}}
+
+// wantOff turns the host off and fails unless its backend got start, then reset and nothing else before the kill.
+func wantOff(t *testing.T, m *machine.Core, clk *clock.Driven, b *machinetest.Backend, start, reset backend.Order) {
+	t.Helper()
+	mustDo(t, m, hostOff, machine.Applied)
+	clk.Advance(time.Hour)
+	wantOrders(t, b, start, reset, resetOrder(backend.Kill, 1, 1))
 }
 
 // heldOpts is the rig of withBIOS on clk, for a machine that replaces one.

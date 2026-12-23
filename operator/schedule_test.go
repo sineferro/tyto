@@ -34,6 +34,15 @@ var scheduleCases = []struct {
 	{"a negative wait", `{"after":"-1m","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
 	{"a wait that is no duration", `{"after":"soon","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
 	{"an empty wait", `{"after":"","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
+	{"an instant", `{"at":"2026-01-02T03:04:05.5Z","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true, false},
+	{"an instant with an offset", `{"at":"2026-01-02T03:04:05-05:00","act":"machine-ac-loss","body":{"feed":"feed-a"}}`,
+		true, false},
+	{"a wait and an instant", `{"after":"1m","at":"2026-01-02T03:04:05Z","act":"machine-ac-loss","body":{"feed":"feed-a"}}`,
+		false, false},
+	{"an instant with no zone", `{"at":"2026-01-02T03:04:05","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
+	{"an instant that is a wait", `{"at":"5m","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
+	{"an instant that is a number", `{"at":1767322800,"act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
+	{"an act at an instant that is none", `{"at":"2026-01-02T03:04:05Z","act":"no-such-act","body":{}}`, false, true},
 	{"no wait given", `{"act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
 	{"no act given", `{"after":"1m","body":{"feed":"feed-a"}}`, false, false},
 	{"no body given", `{"after":"1m","act":"machine-ac-loss"}`, false, false},
@@ -74,6 +83,7 @@ func (p *planned) note() {
 
 type plan struct {
 	after time.Duration
+	at    time.Time
 	act   string
 	body  string
 }
@@ -83,8 +93,17 @@ func (p *planned) Add(after time.Duration, act string, body []byte) (int, time.T
 	if p.refuse != nil {
 		return 0, time.Time{}, p.refuse
 	}
-	p.added = append(p.added, plan{after, act, string(body)})
+	p.added = append(p.added, plan{after: after, act: act, body: string(body)})
 	return len(p.added), noon.Add(after), nil
+}
+
+func (p *planned) AddAt(at time.Time, act string, body []byte) (int, time.Time, error) {
+	p.note()
+	if p.refuse != nil {
+		return 0, time.Time{}, p.refuse
+	}
+	p.added = append(p.added, plan{at: at, act: act, body: string(body)})
+	return len(p.added), at, nil
 }
 
 func (p *planned) Cancel(id int) error {
@@ -149,6 +168,21 @@ func TestScheduleAdd(t *testing.T) {
 			}
 			if err := json.Unmarshal(w.Body.Bytes(), &back); err != nil || back.ID != 1 || !back.Due.Equal(noon.Add(got.after)) {
 				t.Errorf("the answer %s (%v), want entry 1 due %v", w.Body, err, noon.Add(got.after))
+			}
+		})
+		t.Run("the node is handed the instant as sent, and its answer says when the entry is due", func(t *testing.T) {
+			p := &planned{}
+			w := send(handler(secret, scheduling(p)), "POST", "/admin/v1/schedule/add",
+				`{"at":"2026-01-02T03:04:05.25-05:00","act":"machine-ac-loss","body":{"feed":"feed-a"}}`)
+			want := time.Date(2026, 1, 2, 8, 4, 5, 250e6, time.UTC)
+			if w.Code != 200 || len(p.added) != 1 || !p.added[0].at.Equal(want) || p.added[0].act != "machine-ac-loss" {
+				t.Fatalf("add = %d, handed %+v; want 200 and the instant %v", w.Code, p.added, want)
+			}
+			var back struct {
+				Due time.Time `json:"due"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &back); err != nil || !back.Due.Equal(want) {
+				t.Errorf("the answer %s (%v), want it due %v", w.Body, err, want)
 			}
 		})
 		t.Run("a node that holds no such act refuses it", func(t *testing.T) {

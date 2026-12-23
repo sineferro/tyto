@@ -112,6 +112,11 @@ var names = map[reflect.Type]string{
 	reflect.TypeFor[scheduleBody]():            "AddSchedule",
 	reflect.TypeFor[scheduleAdded]():           "ScheduleAdded",
 	reflect.TypeFor[ComputerPower]():           "ComputerPower",
+	reflect.TypeFor[MachineState]():            "MachineState",
+	reflect.TypeFor[MachineValue]():            "MachineValue",
+	reflect.TypeFor[MachineChanges]():          "MachineChanges",
+	reflect.TypeFor[MachineChange]():           "MachineChange",
+	reflect.TypeFor[ControllerClock]():         "ControllerClock",
 }
 
 func namer(t reflect.Type, _ string) string {

@@ -39,6 +39,9 @@ func normal(b []byte) []byte {
 	masked(b, 2, 0xff, 0xff)
 	masked(b, 3, 0x60, 0)
 	if b[3] == 0x06 {
+		if len(b) > 8 && b[8] == 0x40 { // a pong's enterprise, which a reader takes in any form
+			copy(b[4:8], []byte{0, 0, 0x11, 0xbe})
+		}
 		masked(b, 10, 0xff, 0)
 		for i := 22; i < 28; i++ {
 			masked(b, i, 0xff, 0)
@@ -70,6 +73,10 @@ func FuzzDecode(f *testing.F) {
 		}
 	}
 	f.Add(fromHex("0600ff06 be110000 80 2a 00 00"))
+	f.Add(fromHex("0600ff06 be110000 40 2a 00 10  000011be 00000000 81 00 000000000000"))
+	e := login(f, 3)
+	f.Add(forged(e, Packet{SessionID: e.ConsoleID, Sequence: 1, Encrypted: true, Authenticated: true,
+		Payload: encrypted(e, iv1, wholePadded(sample))}))
 	f.Add(fromHex("0600ff07 02 00000000 00000000 000102030405060708090a0b0c0d0e0f 01 00"))
 	f.Add(fromHex("0600ff07 06 02 a2b30100 0100 00000000 00000000 0100 00"))
 	f.Add(fromHex("0600ff07 06 00 00000000 00000000 ffff 00"))
@@ -115,7 +122,9 @@ func FuzzDecode(f *testing.F) {
 				iv = [16]byte(p.Payload)
 			}
 			again, err := c.Seal(Packet{Type: p.Type, SessionID: p.SessionID, Sequence: p.Sequence, Payload: payload}, iv)
-			if err != nil || !bytes.Equal(again, normal(b)) {
+			// A whole block of padding is sealed again as none.
+			padded := p.Encrypted && len(payload)%16 == 15 && len(normal(b)) == len(again)+16
+			if err != nil || !padded && !bytes.Equal(again, normal(b)) {
 				t.Fatalf("%x is sealed again as %x, %v", b, again, err)
 			}
 			wantRefusal(t, second(c.Open(p, &w)), ErrSequence)
@@ -176,6 +185,17 @@ func FuzzSealOpen(f *testing.F) {
 		if want := forged(logins[id], same); !bytes.Equal(b, want) {
 			t.Fatalf("sealed %x, want %x", b, want)
 		}
+		if same.Encrypted && len(payload)%16 == 15 {
+			same.Payload = encrypted(logins[id], iv, wholePadded(payload))
+			padded := forged(logins[id], same)
+			d, err := Decode(padded, len(padded))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if back, err := c.Open(d.(Packet), new(Window)); err != nil || !bytes.Equal(back, payload) {
+				t.Fatalf("opened with a whole block of padding %x, %v, want %x", back, err, payload)
+			}
+		}
 		d, err := Decode(b, len(b))
 		if err != nil {
 			t.Fatal(err)
@@ -191,6 +211,11 @@ func FuzzSealOpen(f *testing.F) {
 			t.Fatal("the payload changed")
 		}
 	})
+}
+
+// wholePadded is payload, which with its pad length fills its last block, padded with a whole block more.
+func wholePadded(payload []byte) []byte {
+	return append(slices.Clone(payload), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 16)
 }
 
 // normalSetup is a session setup message with everything that a reader ignores as a writer leaves it.

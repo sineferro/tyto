@@ -118,7 +118,8 @@ func decodeASF(b []byte) (Datagram, error) {
 	if len(b) < header || len(b)-header != int(b[7]) {
 		return nil, malformed("ASF length")
 	}
-	if binary.BigEndian.Uint32(b) != ASFEnterprise {
+	// Some firmware writes another enterprise number in a pong's header, which says nothing a console needs.
+	if b[4] != asfPong && binary.BigEndian.Uint32(b) != ASFEnterprise {
 		return nil, malformed("ASF enterprise")
 	}
 	tag, data := b[5], b[header:]

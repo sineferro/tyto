@@ -196,6 +196,12 @@ func (f *Proc) Monitor(output string) {
 	f.Heard()
 }
 
+// MonitorFor has the fake answer the command line of its human monitor with output from now on, whatever Monitor says.
+func (f *Proc) MonitorFor(command, output string) {
+	f.Tell(map[string]any{"monitor": output, "monitorFor": command})
+	f.Heard()
+}
+
 // HoldMonitor has the fake keep its answer to each command of its human monitor from now on, until ReleaseMonitor.
 func (f *Proc) HoldMonitor() {
 	f.Tell(map[string]any{"holdMonitor": true})

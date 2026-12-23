@@ -169,6 +169,7 @@ func FuzzConsole(f *testing.F) {
 		f.Add([]byte(all.String()), 7)
 	}
 	f.Add([]byte("Failed to start x.\nFailed to find the y line\ngpioget: cannot find line 'z'\n"), 1)
+	f.Add([]byte("[ 3.0] pca953x 0-0041: x\nvendorchip 12-0011: y\ni2c 3-0020: z\n"), 3)
 	f.Fuzz(func(t *testing.T, text []byte, chunk int) {
 		var whole, parts parser
 		whole.feed(sec, text)
@@ -177,7 +178,8 @@ func FuzzConsole(f *testing.F) {
 			parts.feed(sec, b[:min(n, len(b))])
 		}
 		if !slices.Equal(whole.failed, parts.failed) || !slices.Equal(whole.missing, parts.missing) ||
-			!slices.Equal(whole.reached(), parts.reached()) || whole.end() != parts.end() {
+			!slices.Equal(whole.reached(), parts.reached()) || whole.end() != parts.end() ||
+			!slices.Equal(whole.clients, parts.clients) {
 			t.Fatalf("the chunking changes what is read")
 		}
 		for _, name := range slices.Concat(whole.failed, whole.missing) {
@@ -186,8 +188,55 @@ func FuzzConsole(f *testing.F) {
 				t.Fatalf("a name of %d bytes outside the bounds", len(name))
 			}
 		}
-		if len(whole.failed) > maxItems || len(whole.missing) > maxItems || len(whole.line) > maxLine {
+		for _, c := range whole.clients {
+			if !slices.Contains(drivers, c.Driver) && c.Driver != otherDriver || c.Addr > 0x7f {
+				t.Fatalf("a part outside the vocabulary or the bus's addresses")
+			}
+		}
+		if len(whole.failed) > maxItems || len(whole.missing) > maxItems || len(whole.line) > maxLine ||
+			len(whole.clients) > maxClients {
 			t.Fatal("past the caps")
 		}
+	})
+}
+
+func TestConsoleDrivers(t *testing.T) {
+	t.Run("T-EMUC-181", func(t *testing.T) {
+		for _, c := range []struct {
+			name, text string
+			want       []Client
+		}{
+			{"a driver's message of its part", "at24 4-0050: supply vcc not found, using dummy regulator\r\n",
+				[]Client{{4, 0x50, "at24"}}},
+			{"after the kernel's time stamp", "[    3.250000] pca953x 0-0041: failed writing register\r\n",
+				[]Client{{0, 0x41, "pca953x"}}},
+			{"a driver outside the list is named by a fixed word", "[    4.0] vendorchip 12-0011: probe failed\r\n",
+				[]Client{{12, 0x11, otherDriver}}},
+			{"the bus's own word is no driver", "[    2.0] i2c 3-0020: Fixed dependency cycle(s)\r\n", nil},
+			{"a message of the bus itself", "i2c i2c-4: new_device: Instantiated device 24c02 at 0x50\r\n", nil},
+			{"the first driver of a part is kept", "lm75 8-0048: hwmon0\r\ntmp421 8-0048: x\r\n",
+				[]Client{{8, 0x48, "lm75"}}},
+			{"an address past the bus's seven bits", "at24 4-0090: x\r\nat24 4-00f0: x\r\n", nil},
+			{"a name in a longer word", "xat24 4-0050: x\r\n", []Client{{4, 0x50, otherDriver}}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				var p parser
+				p.feed(sec, []byte(c.text))
+				if !slices.Equal(p.clients, c.want) {
+					t.Errorf("clients %v, want %v", p.clients, c.want)
+				}
+			})
+		}
+		t.Run("at most 256 parts, and said", func(t *testing.T) {
+			var p parser
+			for bus := range 3 {
+				for addr := 0x08; addr < 0x08+100; addr++ {
+					p.feed(sec, []byte(fmt.Sprintf("at24 %d-%04x: x\r\n", bus, addr)))
+				}
+			}
+			if len(p.clients) != maxClients || !p.moreClients {
+				t.Errorf("%d parts, more %t", len(p.clients), p.moreClients)
+			}
+		})
 	})
 }

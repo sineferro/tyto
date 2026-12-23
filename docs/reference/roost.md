@@ -970,6 +970,13 @@ can be held, at a number or at one in this form, which no other signal can, and 
 `integer` of an OEM answer, may have it as its source, as its raw value would be 0 or the last one. `roost check`
 refuses a file that breaks these rules, and the operator's act is refused 400.
 
+A signal may take its value from outside the machine, as what a power shelf puts out is decided by every load on its bus:
+`shelf.output: {from: 2500, input: true}`. It reads its `from`, a plain number of at most 9 digits before the point and 6
+after it, until the operator gives it a value with [`machine-input`](../guides/operator.md#give-a-signal-a-value-from-outside),
+and then that value, written in the finer of the decimals of the two, so that nothing given is rounded away. Other signals
+read it by its id, as in `sum(shelf.output, 50)`, each written in its own decimals. The machine holds the value at
+`i:<signal>` once one is given. `roost check` refuses an `input` whose `from` is any other expression.
+
 A signal is written with as many decimals as the finest number in its expression, or in a signal it reads, at most 6;
 a counter, with its rate's, or those of the value it last read where they are finer. The value is rounded half away
 from zero to them, and one whose digits written are all zero has no sign: never `-0`.
@@ -979,6 +986,7 @@ from zero to them, and one whose digits written are all zero has no sign: never 
 | Key | Holds |
 |---|---|
 | `from` | the expression |
+| `input` | true: the signal's value comes from outside the machine. `from` is then a plain number, not one in exponent form, which the signal reads until it is given a value; by default `false` |
 
 A row of the counter table resets its counters when a counter's part goes through an event it names: an event as the
 part's chart takes it (`power-off`, or `perst` where a chart turns a reset into one), or, for a part with no chart, as
@@ -2476,7 +2484,7 @@ refuses it otherwise.
 ## Scenarios: `scenarios/*.yaml`
 
 `kind: Scenario`. A scenario is plain data: a list of steps run against each machine that has what it needs. It has no
-branch, no expression and no loop but `each`. A placeholder is a whole name in braces: `{root}`, `{item}`, `{<role>}`
+branch, no expression and no loop but `each` and a wait's `retry`. A placeholder is a whole name in braces: `{root}`, `{item}`, `{<role>}`
 for each of `roles`, `{<name>}` for each of `with`, and `{$<name>}` for what a step saved earlier. Nothing is evaluated.
 
 <!-- keys roost.Scenario -->
@@ -2750,6 +2758,11 @@ must answer exactly that status, so a refusal is expected as `expect: {status: 4
 | `expect` | what must hold |
 | `polls` | at most this many polls, 1 to 1024 |
 | `every` | how far the clock moves after a failed poll; on a node whose host is a virtual machine, whose clock is real, the longest the poll waits for the machine to come to rest; needed for more than one poll, all of them within a day |
+| `retry` | how many times, 0 to 16, the step before the wait is made again where the polls run out, the polls then begun again; 0 without it. Not in a `require`, and not after a wait; all the rounds within a day |
+
+`retry` is a client's answer to a controller that takes a request and drops it, as one may drop a power change while a
+forced off is still under way: the step is made again and judged again as it was the first time, and the wait fails
+with `wait bound` only once the last round's polls have run out.
 
 A scenario is refused when it is not valid on its own, and by the whole-roost check when it names a role no family has,
 a machine the roost does not have, a bundle or switch a machine that would run it lacks, or a tool the roost does not

@@ -201,6 +201,9 @@ func TestEncryption(t *testing.T) {
 	}
 	wantOpened(t, c, packetOf(block(14, 1, 1)('A')), new(Window), bytes.Repeat([]byte("A"), 14))
 	wantOpened(t, c, packetOf(block(1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 14)('A')), new(Window), []byte("A"))
+	// A payload that fills a block with its pad length, padded with a whole block more, as some firmware sends it.
+	wantOpened(t, c, packetOf(block(15, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 16)('A')), new(Window),
+		bytes.Repeat([]byte("A"), 15))
 
 	for _, bad := range []struct {
 		name    string
@@ -215,10 +218,11 @@ func TestEncryption(t *testing.T) {
 		}},
 		{"a block of padding more than needed", block(1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
 			16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 30)},
-		{"a byte of padding more than a block holds",
-			block(15, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 16)},
+		{"a byte of padding more than a whole block", block(14, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 17)},
+		{"a whole block of padding with a wrong byte",
+			block(15, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 15, 16)},
 		{"a pad length over the block", block(15, 0xff)},
-		{"a pad length of the whole block", block(15, 16)},
+		{"a pad length of the whole block with no padding", block(15, 16)},
 		{"padding that starts from zero", block(14, 0, 1)},
 		{"a wrong first byte of padding", block(13, 2, 2, 2)},
 		{"a wrong last byte of padding", block(13, 1, 1, 2)},

@@ -14,10 +14,12 @@ import (
 
 const pinsEvery = 100 * time.Millisecond
 
-// Pin is a pin the firmware drove: its level as first read, before the firmware had time to drive it, and as last read.
+// Pin is a pin the firmware drove: its level as first read, before the firmware had time to drive it, and as last read, and
+// how often it was read changed from one whole sweep to the next, which a pin that toggles faster than the sweeps understates.
 type Pin struct {
 	Name       string
 	Rest, Last bool
+	Changes    int
 }
 
 // outputs are the line keys the firmware drives; every other line of a file is one tyto sets.
@@ -95,8 +97,11 @@ func (p *pins) sweep(c *emulated.Controller) {
 		if x.gone {
 			continue
 		}
-		if !x.read {
+		switch {
+		case !x.read:
 			x.read, x.Rest = true, level[i]
+		case x.Last != level[i]:
+			x.Changes++
 		}
 		x.Last = level[i]
 		x.changed = x.changed || x.Last != x.Rest

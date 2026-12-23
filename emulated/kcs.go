@@ -55,6 +55,9 @@ type kcsHost struct {
 	r    *run
 	chn  string
 	seen uint64 // the firmware's restarts the monitor had told of when the message began
+	// patience is how long the start of the answer is waited for, and took whether the firmware took a byte of the message.
+	patience time.Duration
+	took     bool
 }
 
 func (h *kcsHost) reg(name string) string { return name + h.chn }
@@ -91,9 +94,13 @@ func (h *kcsHost) put(name string, v uint32) error {
 
 // wait reads the status register until ok holds of it, for as long as kcsStep on the controller's clock.
 func (h *kcsHost) wait(ctx context.Context, ok func(uint32) bool) (uint32, error) {
+	return h.waitWithin(ctx, kcsStep, ok)
+}
+
+func (h *kcsHost) waitWithin(ctx context.Context, d time.Duration, ok func(uint32) bool) (uint32, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	defer h.c.cfg.Clock.AfterFunc(kcsStep, cancel).Stop()
+	defer h.c.cfg.Clock.AfterFunc(d, cancel).Stop()
 	for {
 		if ctx.Err() != nil {
 			return 0, h.c.stalled(h.r)
@@ -138,6 +145,7 @@ func (h *kcsHost) taken(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	h.took = true
 	if stateOf(s) != kcsWriteSt {
 		return errState
 	}
@@ -152,7 +160,7 @@ func (h *kcsHost) taken(ctx context.Context) error {
 // start of the message, until kcsErrors are spent; once ctx ends, every wait fails at once and nothing more is written. A
 // message that fails leaves the channel to the next one's start.
 func (c *Controller) kcs(ctx context.Context, r *run, body []byte) ([]byte, error) {
-	h := &kcsHost{c: c, r: r, chn: strconv.Itoa(c.cfg.Recipe.KCS), seen: r.client.Seen(resetName)}
+	h := &kcsHost{c: c, r: r, chn: strconv.Itoa(c.cfg.Recipe.KCS), seen: r.client.Seen(resetName), patience: kcsStep}
 	raw, err := h.exchange(ctx, body)
 	for errs := 1; err != nil && errs <= kcsErrors && recoverable(err); errs++ {
 		if err = h.abortSteps(ctx); err == nil {
@@ -210,8 +218,12 @@ func (h *kcsHost) exchange(ctx context.Context, body []byte) ([]byte, error) {
 func (h *kcsHost) answer(ctx context.Context) ([]byte, error) {
 	var out []byte
 	long := false
+	within := h.patience
 	for {
-		s, err := h.wait(ctx, func(s uint32) bool { return inputTaken(s) && (stateOf(s) != kcsReadSt || s&kcsOBF != 0) })
+		s, err := h.waitWithin(ctx, within, func(s uint32) bool {
+			return inputTaken(s) && (stateOf(s) != kcsReadSt || s&kcsOBF != 0)
+		})
+		within = kcsStep
 		if err != nil {
 			return nil, err
 		}

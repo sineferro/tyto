@@ -47,8 +47,9 @@ func (m *Core) guestBoot(tx *txn, now time.Time, a GuestBoot) Result {
 	i := slices.IndexFunc(h.Post, func(s Step) bool { return s.State == at })
 	_, none := tx.get(Faulted(c, FaultNoBoot))
 	picked := a.Found && !none && at == h.NoBoot
+	_, waiting := tx.holding(c) // the firmware of a guest that reset itself hands over before its BIOS has asked
 	if len(h.Post) == 0 || at == h.Complete || i < 0 && at != BootNone && !picked || tx.text(Region(c, PowerRegion)) != PowerOn ||
-		tx.busy(c) || m.backed[c].held != "" {
+		tx.busy(c) || m.backed[c].held != "" || waiting {
 		return refused(settled)
 	}
 	if a.Ungiven {

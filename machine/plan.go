@@ -462,6 +462,9 @@ func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
 		if id, offset := m.pl.offsets[k]; offset && !m.graph.Shifts(id, v.Text) {
 			return false
 		}
+		if k.Class() == InputKey && !m.graph.Takes(k.Name(), v.Text) {
+			return false
+		}
 		if k.Class() == FaultKey && k.Name() == FaultAbsent && v.Text != "" && !m.carriedBy(k.Owner(), v.Text) {
 			return false
 		}

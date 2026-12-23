@@ -216,6 +216,7 @@ func (bl *builder) acts() {
 		return machine.WriteSlot{Component: b.Component, Firmware: b.Firmware, Slot: b.Slot, Version: b.Version}
 	})
 	act(bl, "hold", func(b holdBody) machine.Act { return machine.SetSignal{Quantity: b.Signal, Text: b.Value} })
+	act(bl, "input", func(b holdBody) machine.Act { return machine.SetInput{Quantity: b.Signal, Text: b.Value} })
 	act(bl, "release", func(b signalBody) machine.Act { return machine.SetSignal{Quantity: b.Signal} })
 	act(bl, "freeze", func(b signalBody) machine.Act { return machine.Freeze{Quantity: b.Signal} })
 	act(bl, "offset", func(b offsetBody) machine.Act { return machine.Offset{Quantity: b.Signal, By: b.By} })

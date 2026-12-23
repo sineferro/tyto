@@ -29,7 +29,10 @@ Reads are `GET` and take no body:
 | `redfish-requests` | those of them that came over Redfish alone |
 | `ipmi-requests` | those that came over IPMI alone, on a node whose platform serves it at any of its bundles: times, channel, session, level, network function, command, completion code, the length of its data, never the data, and any fault; the time of a request that an `ipmi-latency` fault delayed is the end of its wait, not when it came, or when it was dropped; a request that a fault left neither carried out nor answered has no code; a login and a ping are no requests |
 | `clock` | `{"now": ..., "scale": 1}` |
-| `machine/power` | each computer of the machine, by name: `[{"computer": "host", "powered": true}]`; a computer is powered where it is on, or has a power or reset transition pending (a modelled node only) |
+| `machine/power` | each computer of the machine, by name, and its power as `machine` shows its `<computer>.power`: `[{"computer": "host", "power": "powering-on"}]`, one of `on`, `off`, `powering-on` and `powering-off` (a modelled node only) |
+| `machine` | the state of the machine, by key: `{"now", "life", "seq", "state": [{"key": "host.power", "value": "on"}, ...]}` ([below](#follow-the-machine); a modelled node only) |
+| `machine/changes?after=7` | what changed in it after an event, at most 4096 changes (the same) |
+| `controller/clocks` | what each simulated controller's own clock shows: `[{"controller": "bmc", "now": ...}]`; the node's is `clock` (a modelled node only) |
 | `protocol/faults` | the faults in force |
 | `schedule` | the node's schedule: `{"now", "entries": [...], "dropped"}` (below) |
 | `attestation/root` | `{"root": "<PEM>"}`, the test CA's root certificate (a node served with `--test-ca` only) |
@@ -47,7 +50,7 @@ a JSON object.
 | Act | Body | Answers | On |
 |---|---|---|---|
 | `clock-advance` | `{"by": "90s"}`, a duration of at most 24 hours | 200, the clock | any node but one that [runs a host in a virtual machine](serve.md#run-the-host-in-a-virtual-machine), which answers 409 |
-| `clock-scale` | `{"scale": 2}` | 200, the clock | the same |
+| `clock-scale` | `{"scale": 2}`, from 0.001 to 1000, or 0 to pause | 200, the clock | the same |
 | `pins-set` | `{"controller", "path", "pointer", "value"}`; for a metric, `metricProperty` and `metricId` | 204 | any node |
 | `pins-clear` | the same without `value` | 204 | any node |
 | `protocol-faults-add` | `{"kind": ...}` and the members that kind takes | 200, the fault | any node |
@@ -82,6 +85,7 @@ a JSON object.
 | `machine-replace` | `{"component": ..., "serial": ...}`: a new part, seated well, with no fault of the old one's | 204 | modelled |
 | `machine-firmware` | `{"component", "firmware", "slot", "version"}` | 204 | modelled |
 | `machine-hold` | `{"signal": ..., "value": "36.25"}`: a plain number, or for a signal the hardware file fixes in exponent form one such as `"2.5e-9"` too | 204 | modelled |
+| `machine-input` | `{"signal": ..., "value": "3100.5"}`: the value a signal with `input` takes from outside the machine, a plain number | 204 | modelled, a signal the hardware file gives `input` (400 for another) |
 | `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
 | `machine-freeze` | `{"signal": ...}`: holds it at its last reading | 204 | modelled |
 | `machine-offset` | `{"signal": ..., "by": "-4.5"}`: adds to each reading the model gives it | 204 | modelled |
@@ -96,7 +100,7 @@ a JSON object.
 | `machine-host-fault` | `{"computer": "host", "fault": ...}`: `post-hang` with `"state"`, a POST state it holds at; `settings-unconsumed`; `override-ignored-once`, whose ignored boot no Redfish resource shows, only the `boot-ignored` item of a snapshot's machine state; `no-bootable-device`, on a host that states `noBoot` | 204 | modelled, a host with a POST |
 | `machine-host-clear` | `{"computer": "host", "fault": ...}`: a host fault, or `settings-apply-fails` | 204 | modelled, a host with a POST; for `settings-apply-fails`, a host whose settings may fail to apply (400 otherwise) |
 | `level` | `{"bundle": "b2"}` | 204 | a modelled node serving a platform tree's own capture |
-| `schedule-add` | `{"after": "5m", "act": ..., "body": {...}}` | 200, `{"id": 1, "due": ...}` | any node |
+| `schedule-add` | `{"after": "5m", "act": ..., "body": {...}}`, or `"at"`, an instant, in place of `after` | 200, `{"id": 1, "due": ...}` | any node |
 | `schedule-clear` | `{"id": 1}` or `{"all": true}` | 204 | any node |
 
 `level` is not a machine act: it moves the node to another bundle of its platform tree. A node serving a capture of its own
@@ -152,7 +156,9 @@ $ curl -s -H "$AUTH" -d '{"by": "90s"}' $O/clock/advance
 {"now":"2026-12-08T15:00:45.61057431-05:00","scale":1}
 ```
 
-`clock-scale` makes the clock run faster, or slower, than the wall: `{"scale": 2}` doubles it.
+`clock-scale` makes the clock run faster, or slower, than the wall: `{"scale": 2}` doubles it. At
+`{"scale": 0}` it stands still: requests are answered, nothing falls due, and only a `clock-advance` moves it, until another
+`clock-scale` sets it going.
 
 A node that runs its host in a virtual machine refuses both acts with 409, since the guest's RTC runs at the real rate. It
 refuses a schedule entry of `clock-scale` too, and does not start with a schedule that holds one.
@@ -320,6 +326,42 @@ be answered across it.
 A snapshot taken while the AC is lost restores with the controllers dark; one taken with AC restores them up, with no
 boot.
 
+### Follow the machine
+
+`machine` answers everything the node's machine holds, by the keys a snapshot names it by: a region of a part (`host.power`),
+a signal (`q:card1.temp0`), the value a signal was given from outside (`i:shelf.output`), a fault (`f:card1.absent`). A value
+that cannot be read has a `validity` in place of its `value`, as `unpowered`. It is what the machine is, whatever a controller
+shows of it.
+
+To follow it, read `machine` once, then ask for the changes after its `seq`, and again after the `seq` that each answer gives:
+
+```
+$ curl -s -H "$AUTH" "$O/machine/changes?after=41"
+{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"whole":true,"changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
+```
+
+A key that the machine no longer holds has `"gone": true`. The keys and their values are the machine's own and may change with
+a release of tyto. Read `machine` again where `whole` is false, as the node no longer has every change since then, and where
+`life` is not the one you read it in: events are numbered within a life, which a move to another level or a restart after a
+crash ends.
+
+### Give a signal a value from outside
+
+Some values are not the node's to decide: what a power shelf puts out follows from every load on its bus. The hardware file
+gives such a signal [`input`](../reference/roost.md#hardwareyaml), and whoever knows the value sets it:
+
+```
+$ curl -s -H "$AUTH" -d '{"signal": "shelf.output", "value": "3100.5"}' $O/machine/input
+```
+
+The signal, and what reads it, show the value from the next tick, with no decimal you gave rounded away. This is no fault, and none is
+listed: a fault stands over it. A hold or a freeze of the signal wins until its release, which shows the value given last,
+and an offset is added to it. The value is the outside world's, so it outlasts a loss of AC, a power cycle, a controller's
+reset, a move to another level, and a reseat or a replacement of the part; while the part is out or without power the signal
+cannot be read, as any other. No act takes the value back: give the signal the number its `from` has. A snapshot holds the
+value, and a restore gives the one saved, or none where none was. `machine` lists it at `i:<signal>`, once one was given.
+Scheduled, the act changes the value at an instant to come.
+
 ### Schedule an act
 
 A schedule holds acts ahead of time. `schedule-add` takes the wait, the name of an act and the body that act takes, and the
@@ -329,6 +371,11 @@ node makes the act when the wait has run on its clock, as if you had called it t
 $ curl -s -H "$AUTH" -d '{"after": "5m", "act": "machine-ac-loss", "body": {"feed": "feed-a"}}' $O/schedule/add
 {"id":1,"due":"2026-03-04T12:05:00Z"}
 ```
+
+To name the instant and not the wait, give `at` in place of `after`: a date and time with its offset from UTC, as `clock` gives
+the node's own, on the node clock. So several nodes can be given one act for one moment, however long it takes to reach them all.
+An instant that has gone by is due as the add is made, as a wait of `0s` is, and the answer's `due` shows it; one over 720 hours
+ahead is a 400, `too-late`.
 
 The wait counts from the call, on the node clock: wall time unless you advance or rescale the clock, and then the schedule
 follows it. A `clock-advance` past an entry's due instant is made in steps, so the act sees the clock at that instant, not at the

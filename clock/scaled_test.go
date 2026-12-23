@@ -94,6 +94,38 @@ func TestNode(t *testing.T) {
 			t.Fatal("did not fire when the remaining 30 node seconds ran at scale 10")
 		}
 	})
+	t.Run("at scale 0 node time stands, an advance still steps it, and a timer waits for either", func(t *testing.T) {
+		n, base := nodeOn(t)
+		before := n.NewTimer(10 * time.Second)
+		advance(t, base, 4*time.Second)
+		testkit.Must(t, n.SetScale(0))
+		during, stopped := n.NewTimer(20*time.Second), n.NewTimer(time.Second)
+		advance(t, base, time.Hour)
+		wantNow(t, n, epoch.Add(4*time.Second))
+		if _, ok := fired(before.C()); ok {
+			t.Fatal("a timer armed before the pause fired in it")
+		}
+		if !stopped.Stop() {
+			t.Error("a timer armed in the pause could not be stopped")
+		}
+		testkit.Must(t, n.Advance(6*time.Second))
+		wantNow(t, n, epoch.Add(10*time.Second))
+		if got, ok := fired(before.C()); !ok || !got.Equal(epoch.Add(10*time.Second)) {
+			t.Fatalf("an advance to the timer's due time in the pause: fired %v at %v", ok, got)
+		}
+		testkit.Must(t, n.SetScale(2))
+		advance(t, base, 6999*time.Millisecond)
+		if _, ok := fired(during.C()); ok {
+			t.Fatal("a timer armed in the pause fired with 2 node milliseconds to run")
+		}
+		advance(t, base, time.Millisecond)
+		if _, ok := fired(during.C()); !ok {
+			t.Fatal("a timer armed in the pause did not fire once its time had run")
+		}
+		if _, ok := fired(stopped.C()); ok {
+			t.Error("the stopped timer fired")
+		}
+	})
 	t.Run("an AfterFunc runs once, inside the advance that reaches it, unless stopped", func(t *testing.T) {
 		n, _ := nodeOn(t)
 		var ran, stoppedRan int
@@ -139,7 +171,7 @@ func TestNode(t *testing.T) {
 	t.Run("a scale or advance that is not a forward finite step is refused and changes nothing", func(t *testing.T) {
 		n, base := nodeOn(t)
 		testkit.Must(t, n.SetScale(4))
-		for _, s := range []float64{0, -1, math.NaN(), math.Inf(1), minScale * 0.9, maxScale * 1.1} {
+		for _, s := range []float64{-1, math.NaN(), math.Inf(1), minScale * 0.9, maxScale * 1.1} {
 			if err := n.SetScale(s); err == nil {
 				t.Errorf("SetScale(%v) succeeded", s)
 			}

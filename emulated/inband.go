@@ -63,11 +63,22 @@ type Reply struct {
 // monitor's own bound: the monitor has no way to withdraw a command short of being closed, which would end the run. It never
 // holds a lock of the controller's while it waits for the firmware, and never quotes what either side wrote.
 func (c *Controller) Ask(ctx context.Context, rq Request) (Reply, error) {
+	if c.cfg.Recipe.KCS == 0 && c.cfg.Recipe.SSIF == nil {
+		return Reply{Code: CodeUnavailable}, ErrNoInband
+	}
+	return c.ask(ctx, rq, messageBound, func(ctx context.Context, r *run, body []byte) ([]byte, error) {
+		if c.cfg.Recipe.KCS != 0 {
+			return c.kcs(ctx, r, body)
+		}
+		return c.ssifExchange(ctx, r, body)
+	})
+}
+
+// ask takes the in-band turn and sends rq by via, within bound on the controller's clock, as Ask has it.
+func (c *Controller) ask(ctx context.Context, rq Request, bound time.Duration,
+	via func(context.Context, *run, []byte) ([]byte, error)) (Reply, error) {
 	failed := func(code uint8, err error) (Reply, error) { return Reply{Code: code}, err }
-	switch {
-	case c.cfg.Recipe.KCS == 0 && c.cfg.Recipe.SSIF == nil:
-		return failed(CodeUnavailable, ErrNoInband)
-	case len(rq.Data) > MaxMessage-2:
+	if len(rq.Data) > MaxMessage-2 {
 		return failed(CodeFailed, ErrBadAnswer)
 	}
 	c.hookTurn()
@@ -90,15 +101,8 @@ func (c *Controller) Ask(ctx context.Context, rq Request) (Reply, error) {
 	defer stop()
 	defer context.AfterFunc(r.ctx, stop)()
 	defer context.AfterFunc(c.quitCtx, stop)()
-	defer c.cfg.Clock.AfterFunc(messageBound, stop).Stop()
-	body := append([]byte{rq.NetFn<<2 | rq.LUN&3, rq.Cmd}, rq.Data...)
-	var raw []byte
-	var err error
-	if c.cfg.Recipe.KCS != 0 {
-		raw, err = c.kcs(ctx, r, body)
-	} else {
-		raw, err = c.ssifExchange(ctx, r, body)
-	}
+	defer c.cfg.Clock.AfterFunc(bound, stop).Stop()
+	raw, err := via(ctx, r, append([]byte{rq.NetFn<<2 | rq.LUN&3, rq.Cmd}, rq.Data...))
 	if err == nil && (len(raw) < 3 || raw[0]>>2 != rq.NetFn+1 || raw[1] != rq.Cmd) {
 		err = ErrBadAnswer
 	}

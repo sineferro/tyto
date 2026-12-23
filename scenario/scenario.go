@@ -259,7 +259,14 @@ func execute(ctx context.Context, s *roost.Scenario, t Target, steps []roost.Ste
 	defer cancel()
 	defer r.hangUp(run)
 	for i, st := range steps {
-		if f := r.step(run, st); f.Why != "" {
+		f := r.step(run, st)
+		// A step that retries follows one that is no wait, which the roost holds to.
+		for k := 0; st.Wait != nil && f.Why == "wait bound" && k < st.Wait.Retry; k++ {
+			if f = r.step(run, steps[i-1]); f.Why == "" {
+				f = r.step(run, st)
+			}
+		}
+		if f.Why != "" {
 			if err := ctx.Err(); err != nil {
 				return Report{}, err
 			}

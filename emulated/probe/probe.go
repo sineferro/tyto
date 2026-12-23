@@ -88,6 +88,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 			}
 		}})
 	report := &Report{recipe: *rec}
+	report.Named, report.MoreNamed = imageLines(cfg.Image)
 	switch {
 	case errors.Is(err, emulated.ErrNoQEMU):
 		return report.unstarted("the emulator program is not found or cannot be run", cfg, &log)
@@ -110,12 +111,15 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	}
 	var lost bool
 	report.Stopped, lost = follow(ctx, cfg, c, s, p, w, words)
+	report.Watched, report.WatchedUnknown = watched(c, report.Named)
+	report.Inband = askInband(ctx, cfg, c, s, &run, lost)
 	c.Close()
 	report.Interrupted = ctx.Err() != nil
 	report.Reached, report.End = s.p.reached(), s.p.end()
 	report.Restarts = c.Restarts()
 	report.Failed, report.MoreFailed = s.p.failed, s.p.moreFailed
 	report.Missing, report.MoreMissing = s.p.missing, s.p.moreMissing
+	report.Clients = s.p.clients
 	report.Pins, report.MorePins, report.PinsUnknown = p.driven()
 	if traced {
 		report.addresses(w.path)

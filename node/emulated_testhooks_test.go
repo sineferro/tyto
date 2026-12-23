@@ -305,27 +305,28 @@ func TestEmulatedSurface(t *testing.T) {
 }
 
 // wantPower says what the machine's power read answers for n's computer, on at the start, as a held button turns it off
-// and on. The computer counts as powered while the change is under way, so wait steps
-// the clock past it.
+// and on: the words of the machine's own host.power, a change under way read inside it, before wait steps the clock past it.
 func wantPower(t *testing.T, n *Node, wait func()) {
 	t.Helper()
-	read := func(powered bool) {
+	read := func(power string) {
 		t.Helper()
-		want := fmt.Sprintf(`[{"computer":"host","powered":%t}]`, powered) + "\n"
+		want := fmt.Sprintf(`[{"computer":"host","power":%q}]`, power) + "\n"
 		if got := adminOf(t, n, "GET", "/admin/v1/machine/power"); got != want {
 			t.Errorf("the machine's power reads %q, want %q", got, want)
 		}
+		if _, held := machineHolds(t, n); held["host.power"] != power {
+			t.Errorf("the machine's host.power is %q beside a power read of %q", held["host.power"], power)
+		}
 	}
-	press := func() {
-		t.Helper()
-		operated(t, n, "button-hold", hostBody)
-		wait()
-	}
-	read(true)
-	press()
-	read(false)
-	press()
-	read(true)
+	read(machine.PowerOn)
+	operated(t, n, "button-hold", hostBody)
+	read(machine.PoweringOff)
+	wait()
+	read(machine.PowerOff)
+	operated(t, n, "button-hold", hostBody)
+	read(machine.PoweringOn)
+	wait()
+	read(machine.PowerOn)
 }
 
 func TestEmulatedPower(t *testing.T) {
@@ -334,6 +335,12 @@ func TestEmulatedPower(t *testing.T) {
 		e, _ := emuUp(t, cfg, p)
 		adminWant(t, e.n, 409, "GET", "/admin/v1/snapshot", "")
 		wantPower(t, e.n, func() { e.clk.Advance(10 * time.Minute) })
+		if _, held := machineHolds(t, e.n); held["host.power"] != "on" {
+			t.Errorf("the state's host.power is %q, want on", held["host.power"])
+		}
+		if got := adminOf(t, e.n, "GET", "/admin/v1/controller/clocks"); got != "[]\n" {
+			t.Errorf("the clocks are %s, want none for a controller whose firmware keeps its own", got)
+		}
 	})
 	t.Run("a simulated controller's node answers the same", func(t *testing.T) {
 		n := servedMachine(t, machines.Named(t, "levels"), bundleStep{Bundle: "b1"}, epoch).r.n

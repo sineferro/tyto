@@ -293,9 +293,15 @@ The image is run as a node runs an emulated controller: in the emulator's sandbo
 its console drained and, where the emulation file names lines, every one at rest but standby-good, which is held
 asserted. It is stopped 60s after its service root first answers, or at --within. The report says how far the boot got
 (loader, kernel, init, login, redfish) and when, the furthest stage and the stage at the end, the restarts, the units that
-failed to start and the GPIO lines the console says were not found, the pins of the main GPIO controller the firmware
-drove, and the I2C addresses nothing answered, where the emulator traces them with its log backend. Of the console it
-quotes those names alone.
+failed to start and the GPIO lines the console says were not found, the lines the image's own device trees name, by
+controller (a serial GPIO controller or an I2C expander is one tyto cannot wire), the inputs of the main GPIO controller
+the firmware watches for edges (a power-good line, where it is there), the pins of the main GPIO controller the firmware
+drove and how often each was seen to change (a pin that toggles is no power line), and the I2C addresses nothing
+answered, where the emulator traces them with its log backend, each with the kernel driver the console says took it: one
+of a fixed list of names, "another driver", or "no driver on the console" for one a program asked for, as a scan of the
+bus does. Of the console it quotes those names alone. Once the service answered, each KCS channel and the SSIF the
+emulation file names is then asked for the device id, each waited for up to a minute within --within, and the report
+says per channel how it did.
 
 The report is printed, followed by an emulation file as far as the run tells; --out keeps both, as report.txt and
 emulation.yaml, with the console in console.log (its first 4 MiB). Where the emulator ended or did not start, its own

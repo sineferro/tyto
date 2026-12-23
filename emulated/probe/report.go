@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -24,14 +26,20 @@ type Report struct {
 	Restarts                int       // resets the firmware made of itself
 	Failed, Missing         []string  // units that failed to start, and GPIO lines not found
 	MoreFailed, MoreMissing bool
+	Named                   []Controller // the controllers of lines the image's device trees name lines of
+	MoreNamed               bool
+	Watched                 []string // the main controller's pins the firmware has as inputs that interrupt
+	WatchedUnknown          string   // why those are not known
 	Pins                    []Pin
 	MorePins                bool
 	PinsUnknown             string // why the pins are not known; empty where a sweep was whole
 	NAKs                    []Address
-	NAKsKnown               bool // whether the emulator could say which addresses nothing answered
+	NAKsKnown               bool     // whether the emulator could say which addresses nothing answered
+	Clients                 []Client // the parts the console says a driver took, which name the driver at an address
 	MoreNAKs, TraceCut      bool
 	Unparsed                int    // lines of the trace that were not understood
 	Emulator                []byte // the emulator's own last words, as capped, where it ended or did not start
+	Inband                  Inband
 
 	recipe  platform.Recipe
 	noTrace string // why there is no list of addresses, where it is not the emulator's lack of a trace
@@ -52,7 +60,7 @@ func (r *Report) unstarted(why string, cfg Config, log *bytes.Buffer) (*Report, 
 	r.lastWords(cfg, log)
 	r.Reached, r.End = []Reached{{Stage: StageQEMU}}, StageQEMU
 	r.Stopped = why
-	r.PinsUnknown = "the emulator did not start"
+	r.PinsUnknown, r.WatchedUnknown = "the emulator did not start", "the emulator did not start"
 	r.noTrace = "not available: the emulator did not start"
 	return r, nil
 }
@@ -114,7 +122,47 @@ func list(w io.Writer, what string, names []string, more bool) {
 
 func (r *Report) pinLines() (out []string) {
 	for _, p := range r.Pins {
-		out = append(out, fmt.Sprintf("%s: rest %d, last %d", p.Name, level(p.Rest), level(p.Last)))
+		line := fmt.Sprintf("%s: rest %d, last %d, changes seen %d", p.Name, level(p.Rest), level(p.Last), p.Changes)
+		if n := r.nameOf(p.Name); n != "" {
+			line += ", named " + n
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// nameOf is the device tree's name of the main controller's pin.
+func (r *Report) nameOf(pin string) string {
+	for _, c := range r.Named {
+		for _, n := range c.Names {
+			if c.Kind == KindMain && n.Pin == pin {
+				return n.Name
+			}
+		}
+	}
+	return ""
+}
+
+func (r *Report) watchedLines() (out []string) {
+	for _, p := range r.Watched {
+		if n := r.nameOf(p); n != "" {
+			p += ", named " + n
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// namedLines is the named lines under the controller of each, by pin on the main one and by offset on the others.
+func (r *Report) namedLines() (out []string) {
+	for _, c := range r.Named {
+		out = append(out, c.Node+", "+c.Kind+":")
+		for _, n := range c.Names {
+			out = append(out, fmt.Sprintf("  %s %s", cmp.Or(n.Pin, strconv.Itoa(n.Index)), n.Name))
+		}
+		if c.More {
+			out = append(out, "  and more, not listed")
+		}
 	}
 	return out
 }
@@ -131,9 +179,30 @@ func (r *Report) addressLines() (out []string) {
 		if a.Recv {
 			way = "receive"
 		}
-		out = append(out, fmt.Sprintf("  0x%02x %s, times: %d", a.Addr, way, a.Count))
+		line := fmt.Sprintf("  0x%02x %s, times: %d", a.Addr, way, a.Count)
+		if d := r.driverAt(a); d != "" {
+			line += ", " + d
+		}
+		out = append(out, line)
 	}
 	return out
+}
+
+// driverAt is the driver the console bound at the address, where the emulator's name of its bus ends in the kernel's number
+// of it. An address of such a bus that no driver took is one a program asked for, as one that scans a bus does.
+func (r *Report) driverAt(a Address) string {
+	i := strings.LastIndexByte(a.Bus, '.')
+	n := a.Bus[i+1:]
+	bus, err := strconv.Atoi(n)
+	if i < 0 || err != nil || strings.TrimLeft(n, "0123456789") != "" {
+		return ""
+	}
+	for _, c := range r.Clients {
+		if c.Bus == bus && c.Addr == a.Addr {
+			return "driver " + c.Driver
+		}
+	}
+	return noDriver
 }
 
 func (r *Report) traceNotes() (out []string) {
@@ -152,6 +221,8 @@ func (r *Report) noAddresses() string { return cmp.Or(r.noTrace, unavailable) }
 const (
 	drove       = "pins of the main gpio controller the firmware drove"
 	askedFor    = "i2c addresses asked for and not answered"
+	noDriver    = "no driver on the console"
+	watches     = "inputs of the main gpio controller the firmware watches for edges"
 	unavailable = "not available: this emulator has no trace of them"
 )
 
@@ -169,6 +240,12 @@ func (r *Report) Write(w io.Writer) {
 		r.Restarts)
 	list(w, "units that failed to start", r.Failed, r.MoreFailed)
 	list(w, "gpio lines not found", r.Missing, r.MoreMissing)
+	list(w, "gpio lines the image's device tree names", r.namedLines(), r.MoreNamed)
+	if r.WatchedUnknown != "" {
+		fmt.Fprintf(w, "%s: not known: %s\n", watches, r.WatchedUnknown)
+	} else {
+		list(w, watches, r.watchedLines(), false)
+	}
 	if r.PinsUnknown != "" {
 		fmt.Fprintf(w, "%s: not known: %s\n", drove, r.PinsUnknown)
 	} else {
@@ -176,12 +253,13 @@ func (r *Report) Write(w io.Writer) {
 	}
 	if !r.NAKsKnown {
 		fmt.Fprintf(w, "%s: %s\n", askedFor, r.noAddresses())
-		return
+	} else {
+		list(w, askedFor, r.addressLines(), r.MoreNAKs)
+		for _, n := range r.traceNotes() {
+			fmt.Fprintf(w, "  %s\n", n)
+		}
 	}
-	list(w, askedFor, r.addressLines(), r.MoreNAKs)
-	for _, n := range r.traceNotes() {
-		fmt.Fprintf(w, "  %s\n", n)
-	}
+	r.Inband.write(w)
 }
 
 // File is an emulation file as far as the run tells: what the image was run with, and as comments what it drove and asked

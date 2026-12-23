@@ -15,7 +15,9 @@ steps:
   - {client: {name: gofish, auth: basic, args: [reset, "{system}", ForceOff], expect: {exit: 0}}}
   - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 60, every: 1s}
   - {client: {name: gofish, auth: session, args: [reset, "{system}", "On"], expect: {exit: 0}}}
-  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}, polls: 60, every: 1s}
+  # A BMC may read Off from the start of a forced off and drop a power change until the computer's power is gone: the On
+  # is sent again, as a client sends it.
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}, polls: 30, every: 1s, retry: 3}
   - {client: {name: gofish, auth: basic, args: [reset, "{system}", FullPowerCycle], expect: {exit: nonzero}}}
   - session:
       login: admin

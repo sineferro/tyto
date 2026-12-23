@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package probe
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/platform"
+)
+
+// channelPlay is what the firmware does with a request over one interface: how long it takes on the clock, and how it ends.
+type channelPlay struct {
+	takes time.Duration
+	reply emulated.Reply
+	err   error
+	hang  bool // it waits for the request's end
+}
+
+// playChannels has the probe's requests answered as plays says, keyed by the KCS channel and 0 for SSIF, and returns the
+// channels asked, in order.
+func playChannels(t *testing.T, b *bench, plays map[int]channelPlay) func() []int {
+	t.Helper()
+	var mu sync.Mutex
+	var asked []int
+	was := askOver
+	t.Cleanup(func() { askOver = was })
+	askOver = func(_ *emulated.Controller, ctx context.Context, kcs int, patience time.Duration,
+		rq emulated.Request) (emulated.Reply, error) {
+		mu.Lock()
+		asked = append(asked, kcs)
+		mu.Unlock()
+		if rq.NetFn != 6 || rq.Cmd != 1 || patience < 30*time.Second {
+			t.Errorf("asked %+v with patience %v", rq, patience)
+		}
+		p := plays[kcs]
+		b.clk.Advance(p.takes)
+		if p.hang {
+			<-ctx.Done()
+		}
+		return p.reply, p.err
+	}
+	return func() []int {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(asked)
+	}
+}
+
+// answered runs the probe until its service has answered and its linger has passed.
+func (b *bench) answered() *Report {
+	b.t.Helper()
+	b.status.Store(http.StatusOK)
+	b.noPins()
+	b.start()
+	b.sweep()
+	b.clk.AwaitArms(b.t, time.Second, 1)
+	b.clk.Advance(2 * time.Second)
+	b.clk.AwaitArms(b.t, linger, 1)
+	b.clk.Advance(linger)
+	return b.wait()
+}
+
+func TestInband(t *testing.T) {
+	t.Run("each KCS channel is asked once the service answered, and the report says how each did", func(t *testing.T) {
+		b := newBench(t)
+		asked := playChannels(t, b, map[int]channelPlay{
+			1: {takes: 5 * time.Second, reply: emulated.Reply{Code: emulated.CodeTimeout}, err: emulated.ErrUntaken},
+			2: {takes: 3 * time.Second, reply: emulated.Reply{Code: 0, Data: []byte("SECRETBYTES")}},
+			3: {takes: 65 * time.Second, reply: emulated.Reply{Code: emulated.CodeTimeout}, err: emulated.ErrStalled},
+			4: {reply: emulated.Reply{Code: emulated.CodeUnavailable}, err: emulated.ErrNoKCS},
+		})
+		r := b.answered()
+		out := text(r)
+		want := "in-band interfaces, asked for the device id once the service answered:\n" +
+			"  kcs 1: took no byte of the request, in 5.0s\n" +
+			"  kcs 2: answered in 3.0s, completion code 0x00\n" +
+			"  kcs 3: took the request, no answer within 65.0s\n" +
+			"  kcs 4: not wired: the emulator has no such channel\n" +
+			"  ssif: not wired: the emulation file names none\n"
+		if !strings.HasSuffix(out, want) || strings.Contains(out, "SECRET") {
+			t.Errorf("the report:\n%s", out)
+		}
+		if got := asked(); !slices.Equal(got, []int{1, 2, 3, 4}) {
+			t.Errorf("asked %v", got)
+		}
+	})
+	t.Run("the SSIF an emulation file names is asked after the channels, and a code that is not 0 is told", func(t *testing.T) {
+		b := newBench(t)
+		e, err := platform.ParseEmulation([]byte(withSSIF))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.cfg.Recipe = &e.Recipes[0]
+		asked := playChannels(t, b, map[int]channelPlay{
+			0: {takes: time.Second, reply: emulated.Reply{Code: 0xc1}},
+			1: {reply: emulated.Reply{Code: emulated.CodeFailed}, err: emulated.ErrBadAnswer},
+			2: {reply: emulated.Reply{Code: emulated.CodeUnavailable}, err: emulated.ErrRestarted},
+			3: {reply: emulated.Reply{Code: emulated.CodeUnavailable}, err: emulated.ErrNotRunning},
+			4: {reply: emulated.Reply{Code: emulated.CodeUnavailable}, err: emulated.ErrNoSSIF},
+		})
+		out := text(b.answered())
+		for _, line := range []string{"  kcs 1: an answer that breaks the interface's rules\n",
+			"  kcs 2: the firmware restarted before it answered\n", "  kcs 3: no firmware ran to take it\n",
+			"  kcs 4: refused\n", "  ssif: answered in 1.0s, completion code 0xc1\n"} {
+			if !strings.Contains(out, line) {
+				t.Errorf("no %q in the report:\n%s", line, out)
+			}
+		}
+		if got := asked(); !slices.Equal(got, []int{1, 2, 3, 4, 0}) {
+			t.Errorf("asked %v", got)
+		}
+	})
+	t.Run("the run's bound ends the asking, and what was left is not asked", func(t *testing.T) {
+		b := newBench(t)
+		asked := playChannels(t, b, map[int]channelPlay{
+			1: {takes: within, hang: true, reply: emulated.Reply{Code: emulated.CodeTimeout}, err: emulated.ErrStalled},
+		})
+		out := text(b.answered())
+		if !strings.Contains(out, "  kcs 1: not asked to its end: the bound passed\n  kcs 2: not asked: the bound passed\n") {
+			t.Errorf("the report:\n%s", out)
+		}
+		if got := asked(); !slices.Equal(got, []int{1}) {
+			t.Errorf("asked %v", got)
+		}
+	})
+	t.Run("nothing is asked of a firmware whose service never answered", func(t *testing.T) {
+		b := newBench(t)
+		asked := playChannels(t, b, nil)
+		b.cfg.Within = short
+		b.start()
+		out := text(b.expire())
+		if !strings.HasSuffix(out, "in-band interfaces: not asked: the service did not answer\n") {
+			t.Errorf("the report:\n%s", out)
+		}
+		if got := asked(); len(got) != 0 {
+			t.Errorf("asked %v", got)
+		}
+	})
+	t.Run("an interrupt after the service answered asks nothing", func(t *testing.T) {
+		b := newBench(t)
+		asked := playChannels(t, b, nil)
+		b.status.Store(http.StatusOK)
+		b.start()
+		b.clk.AwaitArms(t, time.Second, 1)
+		b.clk.Advance(time.Second)
+		b.clk.AwaitArms(t, linger, 1)
+		out := text(b.finish())
+		if !strings.HasSuffix(out, "in-band interfaces: not asked: the run was interrupted\n") {
+			t.Errorf("the report:\n%s", out)
+		}
+		if got := asked(); len(got) != 0 {
+			t.Errorf("asked %v", got)
+		}
+	})
+}
+
+const withSSIF = `apiVersion: tyto/v1
+kind: Emulation
+recipes:
+  - machine: {type: ast2600-evb}
+    storage:
+      - {as: flash, size: 32KiB, pieces: [{at: 0}]}
+    network:
+      - {port: eth0, serves: true}
+    ssif: {bus: aspeed.i2c.bus.11, address: 0x10}
+`

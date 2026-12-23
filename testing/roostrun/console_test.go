@@ -237,6 +237,81 @@ func TestIPMISilence(t *testing.T) {
 	}
 }
 
+// A firmware may answer a ping at once, ahead of a command it is still working on, whatever enterprise its pong names: a
+// console of an emulated node sends it no ping, and waits for the answer.
+func TestIPMIPongFirst(t *testing.T) {
+	t.Parallel()
+	for _, other := range []bool{false, true} {
+		w := worldAt(t, machines.Crafted(t))
+		e := servedOn(t, w, "surface", "b1")
+		w.emu = emulation()
+		tg := e.target()
+		e.lan.at = pongingFirst(t, e.cur.n.IPMIAddr(), other)
+		login := operatorOn(tg)
+		login.Login = scenario.Login{User: adminUser, Password: adminPass}
+		s, err := tg.IPMI.Open(t.Context(), login)
+		if err != nil {
+			t.Errorf("other enterprise %v: a login = %v", other, err)
+			continue
+		}
+		if code, data, err := s.Command(t.Context(), 0x06, 0x3d, []byte{0}); err != nil || code != 0 || len(data) < 3 {
+			t.Errorf("other enterprise %v: Get Session Info = %#02x % x, %v; want its answer", other, code, data, err)
+		}
+	}
+}
+
+// pongingFirst is the address of a relay to the node at node that answers each ping itself, before the node has answered
+// what came ahead of it, with the enterprise number of ASF in its header, or another where other.
+func pongingFirst(t *testing.T, node net.Addr, other bool) net.Addr {
+	t.Helper()
+	front, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := net.Dial("udp", node.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { front.Close(); back.Close() })
+	peer := make(chan net.Addr, 1)
+	go func() {
+		b := make([]byte, 1<<16)
+		for {
+			k, from, err := front.ReadFrom(b)
+			if err != nil {
+				return
+			}
+			select {
+			case peer <- from:
+			default:
+			}
+			if d, err := ipmi.Decode(b[:k], k); err == nil {
+				if p, ok := d.(ipmi.Ping); ok {
+					pong, _ := ipmi.Encode(ipmi.Pong{Tag: p.Tag, Enterprise: ipmi.ASFEnterprise, Entities: ipmi.EntitiesIPMI})
+					if other {
+						slices.Reverse(pong[4:8])
+					}
+					_, _ = front.WriteTo(pong, from)
+					continue
+				}
+			}
+			_, _ = back.Write(b[:k])
+		}
+	}()
+	go func() {
+		b := make([]byte, 1<<16)
+		to := <-peer
+		for {
+			k, err := back.Read(b)
+			if err != nil {
+				return
+			}
+			_, _ = front.WriteTo(b[:k], to)
+		}
+	}()
+	return front.LocalAddr()
+}
+
 // A login that a cancelled run gives up as its level is set leaves no session on the node.
 func TestIPMICancelled(t *testing.T) {
 	t.Parallel()

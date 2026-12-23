@@ -43,7 +43,7 @@ func NewScaled(base Clock) *Scaled {
 	return &Scaled{base: base, scale: 1, from: now, baseFrom: now, pending: map[*scaledTimer]struct{}{}}
 }
 
-// The scales a node clock accepts.
+// The scales a node clock accepts, beside 0, at which it stands.
 const (
 	minScale = 1e-3
 	maxScale = 1e3
@@ -95,10 +95,11 @@ func (n *Scaled) Scale() float64 {
 	return n.scale
 }
 
-// SetScale sets how many node seconds pass per base second from now on, leaving the time it reads as it is. It
-// returns an error, and changes nothing, for a scale that is not from 0.001 to 1000, which a NaN is not.
+// SetScale sets how many node seconds pass per base second from now on, leaving the time it reads as it is. At 0 node
+// time stands, and only an Advance moves it. It returns an error, and changes nothing, for any other scale that is not
+// from 0.001 to 1000, which a NaN is not.
 func (n *Scaled) SetScale(f float64) error {
-	if !(f >= minScale && f <= maxScale) {
+	if f != 0 && !(f >= minScale && f <= maxScale) {
 		return errScale
 	}
 	n.mu.Lock()
@@ -179,7 +180,8 @@ func (n *Scaled) rearm() []*scaledTimer {
 	return due
 }
 
-// wait has the base clock wake t when node time should have reached its due time. It requires n.mu held.
+// wait has the base clock wake t when node time should have reached its due time, or at the end
+// of what a Duration holds while node time stands. It requires n.mu held.
 func (n *Scaled) wait(t *scaledTimer, now time.Time) {
 	d := saturated(math.Ceil(float64(t.due.Sub(now)) / n.scale))
 	t.wait = n.base.AfterFunc(max(d, 1), func() { n.woken(t) })

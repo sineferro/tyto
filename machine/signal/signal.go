@@ -250,17 +250,18 @@ func (n *node) reads(region string) bool {
 	return n.fn == "on" && n.ref == region || slices.ContainsFunc(n.args, func(a *node) bool { return a.reads(region) })
 }
 
-// Sample evaluates, in order, every signal live says may be sampled, at one tick of one seed, as decimal text, with
-// on saying which regions are on, and last the texts the signals last read, which a counter counts on from, or from
-// zero where it read nothing. live, held, offset, last and the texts it returns are by place in Order. A signal held
-// reads its held text, a number as Number reads one, and every signal reading it reads that value. A signal not held,
-// and no counter, with an offset, a number as Shifts takes one, reads the model's value and the offset, written in the
-// finer of their decimals. One fixed in exponent form reads its text, or held, its held text. A
-// signal is left out, with no text, when it is not live, reads one left out, is a counter that last read what it cannot
-// hold, or would be written, rounded to its decimals, past the range a number can be written in, which only a held value,
-// or offsets on the signals it reads, can drive it to. No definition is long enough for a sum of values within that range
-// to overflow.
-func (g *Graph) Sample(seed uint64, tick int64, live []bool, on func(region string) bool, held, offset map[int]string,
+// Sample evaluates, in order, every signal live says may be sampled, at one tick of one seed, as decimal text, with on
+// saying which regions are on, and last the texts the signals last read, which a counter counts on from, or from zero
+// where it read nothing. live, held, given, offset, last and the texts it returns are by place in Order. A signal held
+// reads its held text, a number as Number reads one, and every signal reading it reads that value. A signal of a plain
+// number may be given another, which it reads in place of its own, written in the finer of their decimals. A signal not
+// held, and no counter, with an offset, a number as Shifts takes one, reads the model's value and the offset, written in
+// the finer of their decimals. One fixed in exponent form reads its text, or held, its held text. A signal is left out,
+// with no text, when it is not live, reads one left out, is a counter that last read what it cannot hold, or would be
+// written, rounded to its decimals, past the range a number can be written in, which only a held or given value, or
+// offsets on the signals it reads, can drive it to. No definition is long enough for a sum of values within that range to
+// overflow.
+func (g *Graph) Sample(seed uint64, tick int64, live []bool, on func(region string) bool, held, given, offset map[int]string,
 	last []string) []string {
 	vals := make([]int64, len(g.order))
 	out := make([]string, len(g.order))
@@ -313,6 +314,11 @@ func (g *Graph) Sample(seed uint64, tick int64, live []bool, on func(region stri
 			was, scale = max(n.val, 0), max(scale, n.scale)
 		}
 		v := s.expr.eval(evaluation{vals, seed, id, tick, on, was, scale})
+		if text, ok := given[i]; ok {
+			if n, err := literal(text); err == nil {
+				v, scale = n.val, max(scale, n.scale)
+			}
+		}
 		if text, ok := offset[i]; ok && !s.counter {
 			if n, err := literal(text); err == nil {
 				v, scale = v+n.val, max(scale, n.scale)

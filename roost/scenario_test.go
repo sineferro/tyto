@@ -105,6 +105,7 @@ steps:
   - wait: {polls: 1024, every: 1s, request: {method: GET, path: "{manager}"}, expect: {outcome: ok}}
   - bundle: {bundle: b2}
   - bundle: {bundle: "{level}"}
+  - wait: {polls: 2, every: 1s, retry: 16, request: {method: GET, path: "{manager}"}, expect: {outcome: ok}}
 `
 
 // isObject says whether v is an object of exactly these members, in this order.
@@ -119,7 +120,7 @@ func TestScenarioReads(t *testing.T) {
 		t.Fatalf("ReadScenario = %v", err)
 	}
 	if !slices.Equal(s.Needs, []string{"reset", "virtual-media", "relay"}) || !slices.Equal(s.Roles, []string{"manager"}) ||
-		len(s.Steps) != 11 || len(s.Require) != 1 || s.Start == nil || s.Start.Bundle != "b1" {
+		len(s.Steps) != 12 || len(s.Require) != 1 || s.Start == nil || s.Start.Bundle != "b1" {
 		t.Errorf("the header read as %+v", s)
 	}
 	if p := s.With["order"]; !p.IsList || !slices.Equal(p.List, []string{"a", "b"}) {
@@ -202,8 +203,11 @@ func TestScenarioReads(t *testing.T) {
 		!isObject(o.Body.V, "computer", "response", "delay") {
 		t.Errorf("an act read as %+v", o)
 	}
-	if w := s.Steps[7].Wait; !w.OperatorStatus || w.Polls != 2 || w.Every != roost.Duration(12*time.Hour) {
+	if w := s.Steps[7].Wait; !w.OperatorStatus || w.Polls != 2 || w.Every != roost.Duration(12*time.Hour) || w.Retry != 0 {
 		t.Errorf("a wait read as %+v", w)
+	}
+	if w := s.Steps[11].Wait; w.Retry != 16 {
+		t.Errorf("a wait that makes the step before it again read as %+v", w)
 	}
 	if b := s.Steps[9].Bundle; b.Bundle != "b2" {
 		t.Errorf("a bundle step read as %+v", b)
@@ -669,6 +673,18 @@ var scRefusals = []scRow{
 	{"a wait on a request that saves",
 		scWait("{polls: 1, request: {method: GET, path: /redfish/v1, save: [{name: a, at: /a}]}, " +
 			"expect: {outcome: ok}}"), bad + "a wait's request that is not a plain read"},
+	{"a wait that retries 17 times", scSteps("  - bundle: {bundle: b}\n  - wait: {polls: 1, retry: 17, request: " + scRead +
+		", expect: {outcome: ok}}\n"), bad + retried},
+	{"a wait that retries a negative number of times", scSteps("  - bundle: {bundle: b}\n  - wait: {polls: 1, retry: -1, " +
+		"request: " + scRead + ", expect: {outcome: ok}}\n"), bad + retried},
+	{"a wait that retries over 24 hours in all", scSteps("  - bundle: {bundle: b}\n  - wait: {polls: 2, every: 6h, retry: 2, " +
+		"request: " + scRead + ", expect: {outcome: ok}}\n"), bad + retried},
+	{"a wait that retries as the first step", scWait("{polls: 1, retry: 1, request: " + scRead + ", expect: {outcome: ok}}"),
+		bad + retriedAfter},
+	{"a wait that retries a wait", scSteps("  - wait: {polls: 1, request: " + scRead + ", expect: {outcome: ok}}\n" +
+		"  - wait: {polls: 1, retry: 1, request: " + scRead + ", expect: {outcome: ok}}\n"), bad + retriedAfter},
+	{"a require that retries", scHead + "require:\n  - wait: {polls: 1, retry: 1, request: " + scRead +
+		", expect: {outcome: ok}}\nsteps:\n  - bundle: {bundle: HUNTER2}\n", requireBad},
 	{"a wait on a request that matches", scWait("{polls: 1, request: {method: GET, path: /redfish/v1, match: true}, " +
 		"expect: {outcome: ok}}"), bad + "a wait's request that is not a plain read"},
 	{"a bundle that is no id", scSteps("  - bundle: {bundle: HUNTER2 x}\n"), bad + "a bundle that is no id"},
@@ -706,7 +722,9 @@ var scRefusals = []scRow{
 const (
 	capture = "a capture check of neither bytes, JSON nor head, or of both bytes and JSON, or an except of bytes, " +
 		"or of an operator status, or a head of an answer that has none"
-	wait = "a wait of polls outside 1 to 1024, an interval outside 24 hours, or no interval, or over 24 hours in all"
+	wait         = "a wait of polls outside 1 to 1024, an interval outside 24 hours, or no interval, or over 24 hours in all"
+	retried      = "a wait that retries outside 0 to 16 times, or over 24 hours in all"
+	retriedAfter = "a wait that retries with no step before it, or a wait before it"
 )
 
 func TestScenarioRefusals(t *testing.T) {

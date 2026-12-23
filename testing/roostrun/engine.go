@@ -212,7 +212,7 @@ func (e *engine) target() scenario.Target {
 		t.Clients, t.Tools, t.ClientAddr = e.tools, e.own, addr
 	}
 	if at := e.cur.n.IPMIAddr(); at != nil {
-		e.lan = &console{at: at, clk: clock.Real()}
+		e.lan = &console{at: at, clk: clock.Real(), fenced: e.w.emu == nil}
 		t.IPMI = e.lan
 	}
 	return t

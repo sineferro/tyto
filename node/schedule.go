@@ -24,10 +24,11 @@ var (
 	errNoEntry = errors.New("node: no such schedule entry")
 	errTooLate = operator.Invalid("too-late",
 		errors.New("node: a schedule entry due past the last instant the node clock reaches"))
+	errTooFar = operator.Invalid("too-late", errors.New("node: a schedule entry due further ahead than one may wait"))
 )
 
-// schedule is the operator's acts that a node holds ahead of time, each due a wait after it was added, on the node
-// clock. It belongs to the node, not to a life: a restart or a move to another level leaves it as it is, and a
+// schedule is the operator's acts that a node holds ahead of time, each due a wait after it was added or at an instant,
+// on the node clock. It belongs to the node, not to a life: a restart or a move to another level leaves it as it is, and a
 // snapshot neither holds it nor changes it.
 //
 // An entry makes its act through the node's own operator API, so it is validated, serialised and answered as the same
@@ -68,7 +69,21 @@ func newSchedule(n *Node) *schedule {
 // that what the operator asked for is done when the add answers; the schedule makes it as it makes any entry, one at a
 // time, so the add waits for an entry being made before it, as for its own act.
 func (s *schedule) Add(after time.Duration, act string, body []byte) (int, time.Time, error) {
-	e, err := s.add(after, act, body)
+	return s.add(func(time.Time) time.Duration { return after }, act, body)
+}
+
+// AddAt is Add for the wait until at, none where at has gone by: its entry is then due now.
+func (s *schedule) AddAt(at time.Time, act string, body []byte) (int, time.Time, error) {
+	if at.Sub(s.n.clk.Now()) > operator.MaxAfter {
+		return 0, time.Time{}, errTooFar
+	}
+	return s.add(func(now time.Time) time.Duration { return max(at.Sub(now), 0) }, act, body)
+}
+
+func (s *schedule) add(wait func(now time.Time) time.Duration, act string, body []byte) (int, time.Time, error) {
+	now := s.n.clk.Now()
+	after := wait(now)
+	e, err := s.hold(now, after, act, body)
 	if err != nil {
 		return 0, time.Time{}, err
 	}
@@ -78,10 +93,10 @@ func (s *schedule) Add(after time.Duration, act string, body []byte) (int, time.
 	return e.ID, e.Due, nil
 }
 
-func (s *schedule) add(after time.Duration, act string, body []byte) (*entry, error) {
+func (s *schedule) hold(now time.Time, after time.Duration, act string, body []byte) (*entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	due := s.n.clk.Now().Add(after)
+	due := now.Add(after)
 	switch {
 	case act == "clock-scale" && s.n.hostTime() != nil:
 		return nil, s.n.hostTime()
