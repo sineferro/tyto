@@ -25,7 +25,7 @@ import (
 func usbRig(t *testing.T) (rig, *vmtest.Program) {
 	t.Helper()
 	return emuRig(t, true, machines.Replace(emuFile, "    ready: {within: 3m}\n",
-		"    ready: {within: 3m}\n    usb: {hub: /machine/soc/vhub, ports: 2}\n"))
+		"    ready: {within: 3m}\n    usb: {hub: /machine/soc/vhub, driver: soc.vhub-hub, ports: 2}\n"))
 }
 
 // listened are the sockets that the emulator of node index listens at for its exported ports.

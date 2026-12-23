@@ -23,9 +23,9 @@ type HeldImage struct {
 	Err                 error // set where the flash could not be read, which says nothing of its image
 }
 
-// ReadHeld reads the flashes that hold the firmware of the parts that of names, as each part would take its image from
-// them now, leaving out one that holds what DiscardHeld found there. It reads a bounded part of each, and nothing guards it
-// against the firmware writing: a flash written in part is what the part would read.
+// ReadHeld reads the flashes that hold the firmware of the parts whose component of accepts, as each part would take its
+// image from them now, leaving out one that holds what DiscardHeld found there. It reads a bounded part of each, and
+// nothing guards it against the firmware writing: a flash written in part is what the part would read.
 func (c *Controller) ReadHeld(of func(component string) bool) []HeldImage {
 	var out []HeldImage
 	names := storageNames(c.cfg.Recipe)

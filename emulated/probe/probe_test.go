@@ -430,13 +430,18 @@ func TestRun(t *testing.T) {
 		})
 		t.Run("a run directory that an ended process left is removed, and no other", func(t *testing.T) {
 			b := newBench(t)
+			// The directory's name is never read as a pattern.
+			b.cfg.Dir = filepath.Join(b.prog.Root, "o[")
+			if err := os.Mkdir(b.cfg.Dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
 			ended := exec.Command("true")
 			if err := ended.Run(); err != nil {
 				t.Fatal(err)
 			}
 			stale := filepath.Join(b.cfg.Dir, fmt.Sprintf("probe-run-%d-x", ended.Process.Pid))
 			live := filepath.Join(b.cfg.Dir, fmt.Sprintf("probe-run-%d-y", os.Getpid()))
-			other := filepath.Join(b.cfg.Dir, fmt.Sprintf("other-%d", ended.Process.Pid))
+			other := filepath.Join(b.cfg.Dir, fmt.Sprintf("%d-other", ended.Process.Pid))
 			// Signalling pid 1 is refused to all but root: a live process that cannot be asked is left alone.
 			theirs := filepath.Join(b.cfg.Dir, "probe-run-1-z")
 			// A probe of another pid namespace sharing the directory: its pid is of no process here, and it holds its lock.

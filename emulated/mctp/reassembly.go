@@ -179,11 +179,3 @@ func (r *Reassembler) begin(k key, f Frame, now time.Time) (Message, bool, error
 }
 
 func (r *Reassembler) drop(at int) { r.open = slices.Delete(r.open, at, at+1) }
-
-// held is the messages under way and the bytes they hold.
-func (r *Reassembler) held() (n, size int) {
-	for _, a := range r.open {
-		size += len(a.data)
-	}
-	return len(r.open), size
-}

@@ -4,6 +4,7 @@ package emulated
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -103,13 +104,46 @@ func (c *Controller) fresh() error {
 	if err := reconcile(dir, c.cfg.Recipe, c.cfg.MACs, c.defaultsAt); err != nil && !errors.Is(err, errUnreadable) {
 		return err
 	}
+	var names []string
 	for i, n := range storageNames(c.cfg.Recipe) {
-		if c.cfg.Recipe.Storage[i].Holds != nil {
-			continue
+		if c.cfg.Recipe.Storage[i].Holds == nil {
+			names = append(names, n)
 		}
-		if err := os.Rename(filepath.Join(dir, n), filepath.Join(c.cfg.Directory, n)); err != nil {
-			return ErrDirectory
+	}
+	if err := swap(dir, c.cfg.Directory, names); err != nil {
+		return ErrDirectory
+	}
+	return nil
+}
+
+// swap puts the files of names in from in their places in to. The old files are moved aside into from first, and on a
+// failure every one is put back, so that the storage is never part new and part old; only a failure of a rename back,
+// in the same directory as the one that worked, leaves it mixed.
+func swap(from, to string, names []string) error {
+	var aside, placed []string
+	undo := func(err error) error {
+		for _, n := range placed {
+			err = errors.Join(err, os.Rename(filepath.Join(to, n), filepath.Join(from, n)))
 		}
+		for _, n := range aside {
+			err = errors.Join(err, os.Rename(filepath.Join(from, n+".old"), filepath.Join(to, n)))
+		}
+		return err
+	}
+	for _, n := range names {
+		err := os.Rename(filepath.Join(to, n), filepath.Join(from, n+".old"))
+		switch {
+		case err == nil:
+			aside = append(aside, n)
+		case !errors.Is(err, fs.ErrNotExist):
+			return undo(err)
+		}
+	}
+	for _, n := range names {
+		if err := os.Rename(filepath.Join(from, n), filepath.Join(to, n)); err != nil {
+			return undo(err)
+		}
+		placed = append(placed, n)
 	}
 	return nil
 }

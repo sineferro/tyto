@@ -978,7 +978,7 @@ func TestForwardSocket(t *testing.T) {
 		r := newRig(t)
 		cfg := r.config(recipe(time.Minute))
 		cfg.Directory = filepath.Join(r.prog.Root, strings.Repeat("d", maxSocket))
-		if _, err := Open(cfg); !errors.Is(err, ErrDirectory) {
+		if _, err := Open(cfg); !errors.Is(err, ErrSocketPath) {
 			t.Errorf("Open: %v", err)
 		}
 		if _, err := os.Stat(cfg.Directory); !errors.Is(err, fs.ErrNotExist) {

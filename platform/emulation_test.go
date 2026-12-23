@@ -754,10 +754,11 @@ func TestEmulation(t *testing.T) {
 		with := func(usb string) func(string) string { return emuSub("    kcs: 3\n", "    usb: "+usb+"\n    kcs: 3\n") }
 		for _, ports := range []int{1, 7} {
 			t.Run(strconv.Itoa(ports)+" ports", func(t *testing.T) {
-				doc := with("{hub: /machine/soc/vhub, ports: " + strconv.Itoa(ports) + "}")(emuRich)
+				doc := with("{hub: /machine/soc/vhub, driver: soc.vhub-hub, ports: " + strconv.Itoa(ports) + "}")(emuRich)
 				p := load(t, emuTree(map[string]string{emuBMC: doc}), b1)
 				r, _ := p.Emulation["bmc"].For("STD-1.0.1")
-				if r.USB == nil || *r.USB != (platform.RecipeUSB{Hub: "/machine/soc/vhub", Ports: ports}) {
+				want := platform.RecipeUSB{Hub: "/machine/soc/vhub", Driver: "soc.vhub-hub", Ports: ports}
+				if r.USB == nil || *r.USB != want {
 					t.Errorf("USB = %+v", r.USB)
 				}
 			})
@@ -769,11 +770,16 @@ func TestEmulation(t *testing.T) {
 				emuRefused(t, r, "")
 			})
 		}
-		refused("no port", "{hub: /machine/soc/vhub, ports: 0}", "/recipes/0/usb/ports", "")
-		refused("ports left out", "{hub: /machine/soc/vhub}", "/recipes/0/usb/ports", "")
-		refused("eight ports", "{hub: /machine/soc/vhub, ports: 8}", "/recipes/0/usb/ports", "")
-		refused("ports below none", "{hub: /machine/soc/vhub, ports: -1}", "/recipes/0/usb/ports", "")
-		refused("no hub", "{ports: 1}", "/recipes/0/usb/hub", "")
+		refused("no port", "{hub: /machine/soc/vhub, driver: soc.vhub-hub, ports: 0}", "/recipes/0/usb/ports", "")
+		refused("ports left out", "{hub: /machine/soc/vhub, driver: soc.vhub-hub}", "/recipes/0/usb/ports", "")
+		refused("eight ports", "{hub: /machine/soc/vhub, driver: soc.vhub-hub, ports: 8}", "/recipes/0/usb/ports", "")
+		refused("ports below none", "{hub: /machine/soc/vhub, driver: soc.vhub-hub, ports: -1}", "/recipes/0/usb/ports", "")
+		refused("no hub", "{driver: soc.vhub-hub, ports: 1}", "/recipes/0/usb/hub", "")
+		refused("no driver", "{hub: /machine/soc/vhub, ports: 1}", "/recipes/0/usb/driver", "")
+		refused("a driver outside a name's form", `{hub: /machine/soc/vhub, driver: "a,b", ports: 1}`,
+			"/recipes/0/usb/driver", "")
+		refused("a driver that opens the host", "{hub: /machine/soc/vhub, driver: usb-host, ports: 1}",
+			"/recipes/0/usb/driver", "")
 		for name, hub := range map[string]string{
 			"a comma":                  `"/machine/soc/vhub,id=x"`,
 			"an equals sign":           `"/machine/soc/a=b"`,
@@ -785,10 +791,10 @@ func TestEmulation(t *testing.T) {
 			"a part that steps up":     "/machine/../objects/x",
 			"over 128 bytes":           "/machine/" + emuRepeat("a", 120),
 		} {
-			refused(name, "{hub: "+hub+", ports: 1}", "/recipes/0/usb/hub", "")
+			refused(name, "{hub: "+hub+", driver: soc.vhub-hub, ports: 1}", "/recipes/0/usb/hub", "")
 		}
 		t.Run("128 bytes is the longest", func(t *testing.T) {
-			doc := with("{hub: /machine/" + emuRepeat("a", 119) + ", ports: 1}")(emuRich)
+			doc := with("{hub: /machine/" + emuRepeat("a", 119) + ", driver: soc.vhub-hub, ports: 1}")(emuRich)
 			load(t, emuTree(map[string]string{emuBMC: doc}), b1)
 		})
 	})

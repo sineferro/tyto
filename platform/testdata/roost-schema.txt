@@ -598,6 +598,7 @@ type platform.RecipeStorage
   size platform.Size
 
 type platform.RecipeUSB
+  driver string
   hub string
   ports int
 

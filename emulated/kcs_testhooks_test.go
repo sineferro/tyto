@@ -477,7 +477,7 @@ func TestKCS(t *testing.T) {
 			r := newRig(t)
 			c := r.open(withKCS())
 			f := r.running(c)
-			long := append([]byte{7 << 2, 0x7e, 0}, bytes.Repeat([]byte{7}, MaxMessage-2)...) // an answer's own head
+			long := append([]byte{7 << 2, 0x7e, 0}, bytes.Repeat([]byte{7}, maxMessage-2)...) // an answer's own head
 			var asked atomic.Int32
 			bmc := r.playKCS(f, func(req []byte) []byte {
 				if req[1] == 0x7e {
@@ -858,13 +858,13 @@ func TestAsk(t *testing.T) {
 			took.Add(1)
 			return answerTo(req)
 		})
-		over := Request{NetFn: 6, Cmd: 0x7f, Data: make([]byte, MaxMessage-1)}
+		over := Request{NetFn: 6, Cmd: 0x7f, Data: make([]byte, maxMessage-1)}
 		if got := r.ask(c, over, nil); !errors.Is(got.err, ErrBadAnswer) || got.reply.Code != CodeFailed {
-			t.Errorf("a request of %d bytes: %+v", MaxMessage+1, got)
+			t.Errorf("a request of %d bytes: %+v", maxMessage+1, got)
 		}
-		fits := Request{NetFn: 6, Cmd: 0x7f, Data: make([]byte, MaxMessage-2)}
+		fits := Request{NetFn: 6, Cmd: 0x7f, Data: make([]byte, maxMessage-2)}
 		if got := r.ask(c, fits, nil); got.err != nil || got.reply.Code != 0xc1 {
-			t.Errorf("a request of %d bytes: %+v", MaxMessage, got)
+			t.Errorf("a request of %d bytes: %+v", maxMessage, got)
 		}
 		if n := took.Load(); n != 1 {
 			t.Errorf("the firmware took %d requests, not the one that fits", n)

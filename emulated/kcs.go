@@ -45,7 +45,7 @@ const (
 	kcsIdle     = 0
 	kcsReadSt   = 1
 	kcsWriteSt  = 2
-	kcsMaxReply = MaxMessage
+	kcsMaxReply = maxMessage
 )
 
 // kcsHost is the host's side of one KCS channel of the emulated board, played over the monitor on the registers of its LPC

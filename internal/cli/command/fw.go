@@ -188,11 +188,14 @@ func probeExit(r *probe.Report) error {
 // probeFailed is a probe that could not be run as the command's exit.
 func probeFailed(err error) error {
 	for _, known := range []error{emulated.ErrImage, emulated.ErrImageSize, emulated.ErrWriteBound, emulated.ErrSettings,
-		emulated.ErrDirectory, emulated.ErrInUse, emulated.ErrDefaults, emulated.ErrVersion} {
+		emulated.ErrDirectory, emulated.ErrStorage, emulated.ErrInUse, emulated.ErrDefaults, emulated.ErrVersion} {
 		if errors.Is(err, known) {
-			if errors.Is(err, emulated.ErrDirectory) {
+			switch {
+			case errors.Is(err, emulated.ErrSocketPath):
 				err = fmt.Errorf("%w: the run's directory, under --out or else the temporary directory, holds a unix socket, "+
 					"so give a short path", err)
+			case errors.Is(err, emulated.ErrStorage):
+				err = fmt.Errorf("%w: is the disk under --out or else the temporary directory full?", err)
 			}
 			return &exit.Error{Kind: exit.Usage, Err: err}
 		}

@@ -118,7 +118,7 @@ func partArgs(r *platform.Recipe, dir string) ([]string, error) {
 	for i, x := range wired(r) {
 		path := socketPath(dir, i)
 		if len(path) > maxSocket {
-			return nil, ErrDirectory
+			return nil, ErrSocketPath
 		}
 		id := "i2c" + strconv.Itoa(i)
 		args = append(args, "-chardev", "socket,id="+id+",path="+qemu.Quote(path)+",server=on,wait=off",
@@ -128,7 +128,7 @@ func partArgs(r *platform.Recipe, dir string) ([]string, error) {
 		}
 		path = controllerPath(dir, i)
 		if len(path) > maxSocket {
-			return nil, ErrDirectory
+			return nil, ErrSocketPath
 		}
 		args = append(args, "-chardev", "socket,id="+id+"c,path="+qemu.Quote(path)+",server=on,wait=off",
 			"-device", "i2c-extern-controller,chardev="+id+"c,bus="+x.Bus)
@@ -136,7 +136,7 @@ func partArgs(r *platform.Recipe, dir string) ([]string, error) {
 	if r.SSIF != nil {
 		path := filepath.Join(dir, ssifSocket)
 		if len(path) > maxSocket {
-			return nil, ErrDirectory
+			return nil, ErrSocketPath
 		}
 		args = append(args, "-chardev", "socket,id=ssif,path="+qemu.Quote(path)+",server=on,wait=off",
 			"-device", "i2c-extern-controller,chardev=ssif,bus="+r.SSIF.Bus)

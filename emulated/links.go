@@ -40,7 +40,7 @@ func served(serve []func(context.Context, net.Conn), k int) bool {
 func linkArgs(l platform.RecipeLink, dir string, k int) (chardev []string, netdev string, err error) {
 	path := linkSocket(dir, k)
 	if len(path) > maxSocket {
-		return nil, "", ErrDirectory
+		return nil, "", ErrSocketPath
 	}
 	id := "link" + strconv.Itoa(k)
 	return []string{"-chardev", "socket,id=" + id + ",path=" + qemu.Quote(path) + ",reconnect-ms=" + redialMillis},

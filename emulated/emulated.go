@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -35,6 +36,8 @@ var (
 	ErrNoQEMU     = errors.New("emulated: the emulator cannot be run")
 	ErrStart      = errors.New("emulated: the emulator did not start")
 	ErrDirectory  = errors.New("emulated: the directory cannot be used")
+	ErrSocketPath = fmt.Errorf("%w: a socket's path in it would be too long", ErrDirectory)
+	ErrStorage    = errors.New("emulated: the storage files cannot be written")
 	ErrInUse      = errors.New("emulated: the directory is in use")
 	ErrImage      = errors.New("emulated: the image cannot be read")
 	ErrImageSize  = errors.New("emulated: the image does not fit the storage")
@@ -237,6 +240,7 @@ func Open(cfg Config) (*Controller, error) {
 	c.http = client(func(ctx context.Context) (net.Conn, error) { return c.Dial(ctx, 443) })
 	c.quitCtx, c.quitStop = context.WithCancel(context.Background())
 	if err := c.prepare(); err != nil {
+		c.quitStop()
 		c.closeLinks()
 		c.wg.Wait()
 		lock.Close()
@@ -374,8 +378,8 @@ func (c *Controller) PacketAddr() net.Addr {
 	return c.packets
 }
 
-// Forwarded is the socket the firmware's TCP service at port is forwarded from, nil where it is not.
-func (c *Controller) Forwarded(port int) net.Addr {
+// forwardOf is the socket the firmware's TCP service at port is forwarded from, nil where it is not.
+func (c *Controller) forwardOf(port int) net.Addr {
 	if port == 443 {
 		return c.addr
 	}
@@ -391,7 +395,7 @@ var errNoForward = errors.New("emulated: the emulator forwards no such port")
 // Dial connects to the firmware's TCP service at port through its forward's socket, again while the socket's backlog is
 // full. Every connection of the node's to a forward is made here.
 func (c *Controller) Dial(ctx context.Context, port int) (net.Conn, error) {
-	at, ok := c.Forwarded(port).(*net.UnixAddr)
+	at, ok := c.forwardOf(port).(*net.UnixAddr)
 	if !ok {
 		return nil, errNoForward
 	}

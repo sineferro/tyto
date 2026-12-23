@@ -66,7 +66,7 @@ func TestEmulationHMCFile(t *testing.T) {
 			"/recipes/0/console": "    console: ttyS2\n",
 			"/recipes/0/i2c":     "    i2c: [{bus: aspeed.i2c.bus.4, address: 0x48, kind: sensor, signal: gpu1.temp}]\n",
 			"/recipes/0/ssif":    "    ssif: {bus: aspeed.i2c.bus.11, address: 0x10}\n",
-			"/recipes/0/usb":     "    usb: {hub: /machine/soc/vhub, ports: 1}\n",
+			"/recipes/0/usb":     "    usb: {hub: /machine/soc/vhub, driver: soc.vhub-hub, ports: 1}\n",
 		} {
 			_, err := platform.Load(emuTree(map[string]string{emuHMC: emuSideless(t) + add}), b1)
 			if !errors.Is(err, platform.ErrMalformed) || !strings.Contains(err.Error(), at+":") {

@@ -535,3 +535,9 @@ func TestRunArmedAsTheClockMoves(t *testing.T) {
 		<-stopped
 	}
 }
+
+func (e *Endpoint) dropped(class error) int {
+	e.dmu.Lock()
+	defer e.dmu.Unlock()
+	return e.drops[class]
+}

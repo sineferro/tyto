@@ -33,7 +33,6 @@ const (
 	UnsupportedCommand uint8 = 0x05
 	InvalidType        uint8 = 0x20
 
-	InvalidHandle       uint8 = 0x80 // of GetPLDMVersion
 	InvalidOperation    uint8 = 0x81 // of GetPLDMVersion
 	InvalidTypeQuery    uint8 = 0x83 // of GetPLDMVersion and GetPLDMCommands
 	InvalidVersionQuery uint8 = 0x84 // of GetPLDMCommands

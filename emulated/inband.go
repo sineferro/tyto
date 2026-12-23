@@ -34,8 +34,8 @@ var (
 )
 
 const (
-	// MaxMessage is the most bytes of a request or an answer, which the emulator's own IPMI interface holds to.
-	MaxMessage = 300
+	// maxMessage is the most bytes of a request or an answer, which the emulator's own IPMI interface holds to.
+	maxMessage = 300
 )
 
 // messageBound is how long a request may take on the controller's clock, whatever its interface does with the time: a firmware
@@ -78,7 +78,7 @@ func (c *Controller) Ask(ctx context.Context, rq Request) (Reply, error) {
 func (c *Controller) ask(ctx context.Context, rq Request, bound time.Duration,
 	via func(context.Context, *run, []byte) ([]byte, error)) (Reply, error) {
 	failed := func(code uint8, err error) (Reply, error) { return Reply{Code: code}, err }
-	if len(rq.Data) > MaxMessage-2 {
+	if len(rq.Data) > maxMessage-2 {
 		return failed(CodeFailed, ErrBadAnswer)
 	}
 	c.hookTurn()

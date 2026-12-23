@@ -2,7 +2,11 @@
 
 package mctp
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/sineferro/tyto/emulated/i2c"
+)
 
 // MaxFrame is the most bytes of a block write after the destination's address byte: the command, the count, 255 counted bytes
 // and the check byte.
@@ -52,21 +56,6 @@ type Frame struct {
 	Packet    Packet
 }
 
-// pec is the SMBus check over b, going on from c: CRC 8 with the polynomial x^8+x^2+x+1, most significant bit first.
-func pec(c byte, b []byte) byte {
-	for _, x := range b {
-		c ^= x
-		for range 8 {
-			if c&0x80 != 0 {
-				c = c<<1 ^ 0x07
-			} else {
-				c <<= 1
-			}
-		}
-	}
-	return c
-}
-
 // DecodeFrame is the frame written to dest, whose bytes after the address are b. Its payload aliases b.
 func DecodeFrame(dest uint8, b []byte) (Frame, error) {
 	switch {
@@ -76,7 +65,7 @@ func DecodeFrame(dest uint8, b []byte) (Frame, error) {
 		return Frame{}, ErrCommand
 	case int(b[1]) != len(b)-framing:
 		return Frame{}, ErrCount
-	case pec(pec(0, []byte{dest << 1}), b[:len(b)-1]) != b[len(b)-1]:
+	case i2c.PEC(i2c.PEC(0, []byte{dest << 1}), b[:len(b)-1]) != b[len(b)-1]:
 		return Frame{}, ErrPEC
 	case b[2]&1 == 0:
 		return Frame{}, ErrSource
@@ -108,5 +97,5 @@ func (f Frame) Append(dst []byte) ([]byte, error) {
 	at := len(dst)
 	dst = append(dst, command, byte(n), f.Src<<1|1, version, p.DestEID, p.SrcEID, flags) //nolint:gosec // at most 255
 	dst = append(dst, p.Payload...)
-	return append(dst, pec(pec(0, []byte{f.Dest << 1}), dst[at:])), nil
+	return append(dst, i2c.PEC(i2c.PEC(0, []byte{f.Dest << 1}), dst[at:])), nil
 }

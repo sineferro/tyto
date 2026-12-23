@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/sineferro/tyto/emulated/ffs"
 	"github.com/sineferro/tyto/emulated/ubootenv"
@@ -90,10 +91,7 @@ func buildWithin(dir, image string, r *platform.Recipe, version func(component, 
 			held = version(h.Component, h.Firmware)
 		}
 		if err := fill(part, r.Storage[i], img, st.Size(), held, &left); err != nil {
-			if errors.Is(err, ErrWriteBound) {
-				return fail(ErrWriteBound)
-			}
-			return fail(ErrDirectory)
+			return fail(err)
 		}
 	}
 	for n, i := range todo {
@@ -136,8 +134,20 @@ func pieceLength(p platform.RecipePiece, image int64) int64 {
 }
 
 // fill writes one storage file: blank, then each piece of the image at its place, or for a part's flash an image that
-// holds version. What it writes of an eMMC's pieces is taken off left.
-func fill(path string, s platform.RecipeStorage, img *os.File, imageSize int64, version string,
+// holds version. What it writes of an eMMC's pieces is taken off left. It fails with ErrImage where the image cannot be
+// read, ErrWriteBound, ErrSettings for a part's flash that no image fits, and ErrStorage where the file cannot be written.
+func fill(path string, s platform.RecipeStorage, img *os.File, imageSize int64, version string, left *platform.Size) error {
+	err := write(path, s, img, imageSize, version, left)
+	switch {
+	case err == nil, errors.Is(err, ErrImage), errors.Is(err, ErrWriteBound):
+		return err
+	case errors.Is(err, ffs.ErrSize):
+		return ErrSettings
+	}
+	return ErrStorage
+}
+
+func write(path string, s platform.RecipeStorage, img *os.File, imageSize int64, version string,
 	left *platform.Size) (err error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -162,12 +172,23 @@ func fill(path string, s platform.RecipeStorage, img *os.File, imageSize int64, 
 			to = holes{f, left}
 		}
 		_, err = io.CopyBuffer(io.NewOffsetWriter(to, int64(p.At)),
-			io.NewSectionReader(img, int64(p.From), pieceLength(p, imageSize)), buf)
+			imageReader{io.NewSectionReader(img, int64(p.From), pieceLength(p, imageSize))}, buf)
 	}
 	if err == nil && s.Holds != nil {
 		err = ffs.Write(f, int64(s.Size), version)
 	}
 	return err
+}
+
+// imageReader tells the image's own read errors from the storage file's write errors.
+type imageReader struct{ r io.Reader }
+
+func (r imageReader) Read(b []byte) (int, error) {
+	n, err := r.r.Read(b)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return n, ErrImage
+	}
+	return n, err
 }
 
 var zeros [64 << 10]byte
@@ -199,12 +220,15 @@ func (h holes) WriteAt(b []byte, at int64) (int, error) {
 
 // sweep removes what a run that was killed while it built left.
 func sweep(dir string) error {
-	parts, err := filepath.Glob(filepath.Join(dir, "*"+partSuffix))
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
-	for _, p := range parts {
-		if err := os.RemoveAll(p); err != nil {
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), partSuffix) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
 			return err
 		}
 	}

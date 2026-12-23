@@ -60,7 +60,7 @@ var (
 	}
 
 	baseParams = Parameters{Capabilities: 0x00000102, Component: Component{Classification: ClassFirmware, Identifier: 0x1234,
-		Active: ASCII("1.0"), ActivationMethods: ActivateACCycle, Capabilities: 4}, ActiveSet: ASCII("s1")}
+		Active: ASCII("1.0"), ActivationMethods: 1 << 5, Capabilities: 4}, ActiveSet: ASCII("s1")}
 
 	parameterCases = []struct {
 		name string

@@ -338,3 +338,11 @@ func FuzzReassembly(f *testing.F) {
 		}
 	})
 }
+
+// held is the messages under way and the bytes they hold.
+func (r *Reassembler) held() (n, size int) {
+	for _, a := range r.open {
+		size += len(a.data)
+	}
+	return len(r.open), size
+}

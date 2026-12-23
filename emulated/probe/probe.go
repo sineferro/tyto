@@ -316,9 +316,14 @@ func (w *traceWatch) stop(c *emulated.Controller) error {
 // prune removes the run directories under parent that a process which has ended left. The controller's lock on its
 // directory is asked too: a probe in another pid namespace that shares parent has a pid that names no process here.
 func prune(parent string) {
-	found, _ := filepath.Glob(filepath.Join(parent, runPrefix+"*"))
-	for _, dir := range found {
-		pid, _, _ := strings.Cut(strings.TrimPrefix(filepath.Base(dir), runPrefix), "-")
+	entries, _ := os.ReadDir(parent)
+	for _, e := range entries {
+		rest, ok := strings.CutPrefix(e.Name(), runPrefix)
+		if !ok {
+			continue
+		}
+		dir := filepath.Join(parent, e.Name())
+		pid, _, _ := strings.Cut(rest, "-")
 		if n, err := strconv.Atoi(pid); err == nil && n > 0 && errors.Is(syscall.Kill(n, 0), syscall.ESRCH) && !locked(dir) {
 			_ = os.RemoveAll(dir)
 		}

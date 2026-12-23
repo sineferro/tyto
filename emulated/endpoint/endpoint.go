@@ -236,12 +236,6 @@ func (e *Endpoint) dropEach(err error) {
 	}
 }
 
-func (e *Endpoint) dropped(class error) int {
-	e.dmu.Lock()
-	defer e.dmu.Unlock()
-	return e.drops[class]
-}
-
 // flush logs each class of drop that has not been logged.
 func (e *Endpoint) flush() {
 	e.dmu.Lock()

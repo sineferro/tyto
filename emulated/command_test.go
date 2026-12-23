@@ -3,7 +3,9 @@
 package emulated
 
 import (
+	"context"
 	"errors"
+	"net"
 	"regexp"
 	"slices"
 	"strings"
@@ -190,6 +192,14 @@ func TestCommandLine(t *testing.T) {
 		if _, err := commandLine(r, dir, macs, dir+"/https.sock", "", true, nil, nil); !errors.Is(err, ErrSettings) {
 			t.Errorf("a port the SoC has not: %v", err)
 		}
+		r.Console = "ttyS3"
+		long := "/" + strings.Repeat("d", maxSocket-len("//console.sock"))
+		if _, err := commandLine(r, long, macs, dir+"/https.sock", "", true, nil, nil); err != nil {
+			t.Errorf("a console port's socket that fits: %v", err)
+		}
+		if _, err := commandLine(r, long+"d", macs, dir+"/https.sock", "", true, nil, nil); !errors.Is(err, ErrSocketPath) {
+			t.Errorf("a console port's socket past what a socket takes: %v", err)
+		}
 	})
 	t.Run("a recipe with a clock has a debug port in the directory, and no other has one", func(t *testing.T) {
 		if slices.Contains(args, "-gdb") {
@@ -207,7 +217,7 @@ func TestCommandLine(t *testing.T) {
 			t.Errorf("a socket's name as long as a socket has: %v", err)
 		}
 		long := "/" + strings.Repeat("d", 100)
-		if _, err := commandLine(r, long, macs, "/run/https.sock", "", true, nil, nil); !errors.Is(err, ErrDirectory) {
+		if _, err := commandLine(r, long, macs, "/run/https.sock", "", true, nil, nil); !errors.Is(err, ErrSocketPath) {
 			t.Errorf("a socket's name longer than a socket has: %v", err)
 		}
 	})
@@ -284,7 +294,7 @@ func TestCommandLine(t *testing.T) {
 		if _, err := commandLine(board(), dir, macs, fits, "", true, nil, nil); err != nil {
 			t.Errorf("a socket of %d bytes: %v", len(fits), err)
 		}
-		if _, err := commandLine(board(), dir, macs, fits+"s", "", true, nil, nil); !errors.Is(err, ErrDirectory) {
+		if _, err := commandLine(board(), dir, macs, fits+"s", "", true, nil, nil); !errors.Is(err, ErrSocketPath) {
 			t.Errorf("a socket of %d bytes: %v", len(fits)+1, err)
 		}
 		long := "/" + strings.Repeat("s", maxSocket-len("/")-len("/10080.sock"))
@@ -292,8 +302,17 @@ func TestCommandLine(t *testing.T) {
 			t.Errorf("a further forward's socket of %d bytes: %v", maxSocket, err)
 		}
 		_, err := commandLine(board(), long+"s", macs, dir+"/https.sock", "", true, nil, []int{10080})
-		if !errors.Is(err, ErrDirectory) {
+		if !errors.Is(err, ErrSocketPath) {
 			t.Errorf("a further forward's socket of %d bytes: %v", maxSocket+1, err)
+		}
+		link := "/" + strings.Repeat("l", maxSocket-len("//link0.sock"))
+		serve := []func(context.Context, net.Conn){func(context.Context, net.Conn) {}}
+		if _, err := commandLine(board(), link, macs, dir+"/https.sock", "", true, serve, nil); err != nil {
+			t.Errorf("a link's socket of %d bytes: %v", maxSocket, err)
+		}
+		_, err = commandLine(board(), link+"l", macs, dir+"/https.sock", "", true, serve, nil)
+		if !errors.Is(err, ErrSocketPath) {
+			t.Errorf("a link's socket of %d bytes: %v", maxSocket+1, err)
 		}
 	})
 	t.Run("settings that cannot make a command line are refused", func(t *testing.T) {

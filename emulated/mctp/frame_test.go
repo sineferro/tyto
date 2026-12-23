@@ -7,6 +7,8 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+
+	"github.com/sineferro/tyto/emulated/i2c"
 )
 
 // The controller at 0x10 writes a Get Endpoint ID request to 0x1d; the last byte is the check over 0x3a and all before it.
@@ -21,7 +23,7 @@ var headerBitsFrame = []byte{0x0f, 0x06, 0x21, 0xf1, 0x1d, 0x08, 0x25, 0x77, 0}
 // sealed is frame with its check byte made right for a write to dest.
 func sealed(dest uint8, frame []byte) []byte {
 	out := bytes.Clone(frame)
-	out[len(out)-1] = pec(pec(0, []byte{dest << 1}), out[:len(out)-1])
+	out[len(out)-1] = i2c.PEC(i2c.PEC(0, []byte{dest << 1}), out[:len(out)-1])
 	return out
 }
 
@@ -42,12 +44,6 @@ func long(n int) []byte {
 
 func TestFrame(t *testing.T) {
 	t.Run("frames", func(t *testing.T) {
-		t.Run("check byte", func(t *testing.T) {
-			// The published check value of this CRC over the nine digits.
-			if got := pec(0, []byte("123456789")); got != 0xf4 {
-				t.Fatalf("pec = %#x, want 0xf4", got)
-			}
-		})
 		t.Run("decode", func(t *testing.T) {
 			got, err := DecodeFrame(0x1d, getEIDFrame)
 			want := Frame{Dest: 0x1d, Src: 0x10, Packet: Packet{DestEID: 0, SrcEID: 8, SOM: true, EOM: true,

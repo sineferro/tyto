@@ -1860,6 +1860,7 @@ interfaces. The emulator must have the devices that export a hub.
 | Key | Holds |
 |---|---|
 | `hub` | the hub's path in the emulator's object tree, below `/machine` (as `/machine/soc/vhub`): parts of letters, digits, `.`, `_`, `:`, `+` and `-`, none starting with a `.`, at most 128 bytes |
+| `driver` | the emulator's device type that joins the hub to the controller its ports are exported on, the hub's own; a name, as a device's `driver` is, and refused as one is |
 | `ports` | how many ports are exported, 1 to 7 |
 
 <!-- keys platform.RecipeImage -->
@@ -2202,7 +2203,7 @@ the blocks that are not all zeros. Pieces of one drive may not overlap.
 
 tyto builds the emulator's command line, and owns its sandbox, its sockets, its drives and its networks. The names in
 the file that reach the emulator's own syntax are the board's type, the options and globals, a device's or link's driver
-and bus, `i2c` buses and the path of `usb`'s hub. A name is lowercase letters, digits, `.`, `_` and `-` and starts with a
+and bus, `i2c` buses, and the path and driver of `usb`'s hub. A name is lowercase letters, digits, `.`, `_` and `-` and starts with a
 letter or digit. A value is a bool (given as `on` or `off`), a whole number or a text of letters, digits and `.`, `:`,
 `+`, `_` and `-`, at most 64 bytes. So a comma, an equals sign, a space or a control character never reaches the command
 line, and a slash only in the hub's path, whose form is its own.
@@ -2221,7 +2222,8 @@ text, a backend's name or a link read for whether it opens anything of the host,
 A file is also refused for:
 
 - an unknown key, at the mapping that holds it;
-- a `usb` hub path outside its form, or ports outside 1 to 7;
+- a `usb` hub path outside its form, a hub driver that is missing or refused as a device's driver is, or ports outside 1
+  to 7;
 - a level that is no level of the controller, or is in two recipes;
 - a size that is no whole number of bytes, KiB, MiB or GiB, or is out of its bound;
 - a piece outside its drive or over another;

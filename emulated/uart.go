@@ -59,8 +59,11 @@ func uartArgs(r *platform.Recipe, dir string, args []string) ([]string, error) {
 	}
 	at, ok := uartSerial(r)
 	path := filepath.Join(dir, uartSocket)
-	if !ok || len(path) > maxSocket {
+	switch {
+	case !ok:
 		return nil, ErrSettings
+	case len(path) > maxSocket:
+		return nil, ErrSocketPath
 	}
 	for range at - 1 {
 		args = append(args, "-serial", "none")

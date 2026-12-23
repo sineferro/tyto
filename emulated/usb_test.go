@@ -15,7 +15,7 @@ import (
 // usbBoard is board with ports of its virtual hub exported.
 func usbBoard(ports int) *platform.Recipe {
 	r := board()
-	r.USB = &platform.RecipeUSB{Hub: "/machine/soc/vhub", Ports: ports}
+	r.USB = &platform.RecipeUSB{Hub: "/machine/soc/vhub", Driver: "soc.vhub-hub", Ports: ports}
 	return r
 }
 
@@ -40,7 +40,7 @@ func TestCommandLineUSB(t *testing.T) {
 					t.Fatal(err)
 				}
 				pair(t, args, "-device", "usb-export-hc,id=usbhc")
-				pair(t, args, "-device", "aspeed.vhub-hub,vhub=/machine/soc/vhub,bus=usbhc.0,port=1")
+				pair(t, args, "-device", "soc.vhub-hub,vhub=/machine/soc/vhub,bus=usbhc.0,port=1")
 				var socks, exports []string
 				for i := 1; i <= ports; i++ {
 					n := strconv.Itoa(i)
@@ -69,8 +69,8 @@ func TestCommandLineUSB(t *testing.T) {
 		t.Run("a socket path past what a unix socket takes is refused", func(t *testing.T) {
 			long := "/" + strings.Repeat("d", maxSocket-len("/usb1.sock"))
 			_, err := commandLine(usbBoard(1), long, macs, "127.0.0.1:8443", "", true, nil, nil)
-			if !errors.Is(err, ErrDirectory) {
-				t.Errorf("commandLine = %v, want ErrDirectory", err)
+			if !errors.Is(err, ErrSocketPath) {
+				t.Errorf("commandLine = %v, want ErrSocketPath", err)
 			}
 			if _, err := commandLine(usbBoard(1), long[:len(long)-1], macs, "127.0.0.1:8443", "", true, nil, nil); err != nil {
 				t.Errorf("commandLine at the bound = %v", err)

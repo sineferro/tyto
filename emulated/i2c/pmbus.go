@@ -447,7 +447,7 @@ func (p *PMBus) answer() []byte {
 	}
 	message := append([]byte{p.address << 1, c.code}, p.data[:p.n]...)
 	message = append(append(message, p.address<<1|1), out...)
-	return append(out, packetCode(message...))
+	return append(out, PEC(0, message))
 }
 
 // value is what the command c holds, as a read of it gives it.
@@ -522,7 +522,7 @@ func (p *PMBus) take(c *pmbusCommand) {
 	n := p.n
 	if p.coded() && n == p.writes()+1 {
 		n--
-		if p.data[n] != packetCode(append([]byte{p.address << 1, c.code}, p.data[:n]...)...) {
+		if p.data[n] != PEC(PEC(0, []byte{p.address << 1, c.code}), p.data[:n]) {
 			p.status[statusCML] |= bitPECFailed
 			return
 		}
@@ -559,9 +559,9 @@ func (p *PMBus) clearSummed(w byte) {
 	}
 }
 
-// packetCode is the SMBus packet error code of the bytes of a transfer, its addresses among them: CRC-8, polynomial 0x07.
-func packetCode(b ...byte) byte {
-	var c byte
+// PEC is the SMBus packet error code over the bytes of a transfer, its addresses among them, going on from c, which is 0
+// at a transfer's start: CRC-8 with the polynomial x^8+x^2+x+1, most significant bit first.
+func PEC(c byte, b []byte) byte {
 	for _, x := range b {
 		c ^= x
 		for range 8 {

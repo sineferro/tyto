@@ -44,7 +44,7 @@ func mediaRecipe(t *testing.T) string {
 	if !ok || !ok2 {
 		t.Fatal("the SDK image's file has no parts before its ready bound")
 	}
-	return head + "    usb: {hub: /machine/soc/vhub, ports: 3}\n    ready:" + ready
+	return head + "    usb: {hub: /machine/soc/vhub, driver: aspeed.vhub-hub, ports: 3}\n    ready:" + ready
 }
 
 // nbdMedia is one insertion of an image by the firmware's own interface: the web socket it takes, on which the client is

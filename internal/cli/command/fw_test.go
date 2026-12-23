@@ -252,13 +252,27 @@ func TestProbeCommand(t *testing.T) {
 		})
 		t.Run("what the caller gave is a usage error, and anything else internal", func(t *testing.T) {
 			for _, err := range []error{emulated.ErrImage, emulated.ErrImageSize, emulated.ErrWriteBound, emulated.ErrSettings,
-				emulated.ErrDirectory, emulated.ErrInUse, emulated.ErrDefaults, emulated.ErrVersion} {
+				emulated.ErrDirectory, emulated.ErrSocketPath, emulated.ErrStorage, emulated.ErrInUse, emulated.ErrDefaults,
+				emulated.ErrVersion} {
 				if code := exit.Code(probeFailed(err)); code != 2 {
 					t.Errorf("%v: exit %d", err, code)
 				}
 			}
 			if code := exit.Code(probeFailed(errors.New("x"))); code != 5 {
 				t.Errorf("exit %d", code)
+			}
+		})
+		t.Run("a short path is asked for only where a socket's path was too long, and a full disk is named", func(t *testing.T) {
+			hints := map[error]string{emulated.ErrSocketPath: "short path", emulated.ErrStorage: "temporary directory full?"}
+			for err, want := range hints {
+				if got := probeFailed(err).Error(); !strings.Contains(got, want) {
+					t.Errorf("%v: %q", err, got)
+				}
+			}
+			for _, err := range []error{emulated.ErrDirectory, emulated.ErrStorage} {
+				if got := probeFailed(err).Error(); strings.Contains(got, "short path") {
+					t.Errorf("%v: %q", err, got)
+				}
 			}
 		})
 		t.Run("off Linux a sandboxed run is refused with the flag that allows it", func(t *testing.T) {

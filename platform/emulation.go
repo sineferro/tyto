@@ -73,10 +73,12 @@ type Recipe struct {
 	USB         *RecipeUSB       `yaml:"usb,omitempty"`
 }
 
-// RecipeUSB is the firmware's virtual USB hub, by its QOM path, and how many ports of it are exported toward the host.
+// RecipeUSB is the firmware's virtual USB hub, by its QOM path, the emulator's device that joins the hub to the controller
+// it is exported on, and how many ports of it are exported toward the host.
 type RecipeUSB struct {
-	Hub   string `yaml:"hub"`
-	Ports int    `yaml:"ports"`
+	Hub    string `yaml:"hub"`
+	Driver string `yaml:"driver"`
+	Ports  int    `yaml:"ports"`
 }
 
 // RecipeClock is where the controller keeps its date: the layout of its real-time clock's registers, and their address.
@@ -1221,7 +1223,7 @@ func (c emuCheck) usb(at string, r *Recipe) error {
 	case u.Ports < 1 || u.Ports > maxUSBPorts:
 		return c.bad(at+"/usb/ports", "a number of ports outside 1 to 7")
 	}
-	return nil
+	return c.driver(at+"/usb/driver", r.USB.Driver)
 }
 
 // clockLayouts are the register layouts of a real-time clock that tyto writes, and clockSpan what one takes from its address.

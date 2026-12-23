@@ -34,7 +34,7 @@ func TestFirmwareDevicePart(t *testing.T) {
 			// the target's path fits to the byte, the controller's is one longer
 			dir := "/" + strings.Repeat("d", maxSocket-len("//i2c0.sock"))
 			_, err := commandLine(pldmBoard(), dir, macs, "127.0.0.1:8443", "", true, nil, nil)
-			if !errors.Is(err, ErrDirectory) {
+			if !errors.Is(err, ErrSocketPath) {
 				t.Errorf("commandLine = %v", err)
 			}
 		})

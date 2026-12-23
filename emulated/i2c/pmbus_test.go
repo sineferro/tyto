@@ -38,7 +38,7 @@ var (
 	readLength = map[byte]int{0x01: 2, 0x57: 3, 0x99: 5, 0x03: 0}
 	// The driver core writes one byte to STATUS_WORD too, so that its code lands where the high byte would.
 	summaries = map[string][]byte{"STATUS_BYTE": {0x78, 0x04, 0xed}, "a byte of STATUS_WORD": {0x79, 0x04, 0xf8},
-		"STATUS_WORD": {0x79, 0x04, 0x00, packetCode(partAddress<<1, 0x79, 0x04, 0x00)}}
+		"STATUS_WORD": {0x79, 0x04, 0x00, PEC(0, []byte{partAddress << 1, 0x79, 0x04, 0x00})}}
 	wrongSummaries = [][]byte{{0x78, 0x04, 0xec}, {0x79, 0x04, 0x00, 0x00}}
 )
 
@@ -666,7 +666,7 @@ func TestPMBusTransfers(t *testing.T) {
 		})
 		t.Run("a read gives the packet error code after its data", func(t *testing.T) {
 			// The bytes of CRC-8 over the write address, command, read address and data of a part at partAddress.
-			if got := packetCode([]byte("123456789")...); got != 0xf4 {
+			if got := PEC(0, []byte("123456789")); got != 0xf4 {
 				t.Errorf("CRC-8 of the check string is %#02x", got)
 			}
 			for _, c := range pmbusChips {

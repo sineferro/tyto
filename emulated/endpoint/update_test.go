@@ -593,3 +593,11 @@ func TestAgent(t *testing.T) {
 		})
 	})
 }
+
+// received is how many bytes of the image the device has taken, and their SHA-256.
+func (e *Endpoint) received() (uint32, []byte) {
+	if e.digest == nil {
+		return 0, nil
+	}
+	return e.offset, e.digest.Sum(nil)
+}

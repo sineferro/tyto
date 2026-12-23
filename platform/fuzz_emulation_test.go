@@ -22,11 +22,13 @@ func FuzzEmulation(f *testing.F) {
 	for _, r := range append(emuBroken, emuHostile...) {
 		f.Add(r.mutate(emuRich))
 	}
-	for _, usb := range []string{"{hub: /machine/soc/vhub, ports: 7}", "{hub: /machine/soc/vhub, ports: 8}",
-		"{hub: \"/machine/a,b\", ports: 1}", "{hub: /machine/soc/../vhub, ports: 1}", "{hub: /machine//vhub, ports: 1}",
-		"{hub: /machine/vhub/, ports: 1}", "{hub: /machine/.vhub, ports: 1}", "{hub: \"/machine/a\\tb\", ports: 1}",
-		"{hub: \"/machine/a[0]\", ports: 1}"} {
-		f.Add(emuSub("    kcs: 3\n", "    usb: "+usb+"\n    kcs: 3\n")(emuRich))
+	for _, usb := range []string{"hub: /machine/soc/vhub, driver: soc.vhub-hub, ports: 7", "hub: /machine/soc/vhub, ports: 7",
+		"hub: /machine/soc/vhub, driver: soc.vhub-hub, ports: 8", "hub: \"/machine/a,b\", driver: soc.vhub-hub, ports: 1",
+		"hub: /machine/soc/../vhub, driver: soc.vhub-hub, ports: 1", "hub: /machine//vhub, driver: soc.vhub-hub, ports: 1",
+		"hub: /machine/vhub/, driver: soc.vhub-hub, ports: 1", "hub: /machine/.vhub, driver: soc.vhub-hub, ports: 1",
+		"hub: \"/machine/a\\tb\", driver: soc.vhub-hub, ports: 1", "hub: \"/machine/a[0]\", driver: soc.vhub-hub, ports: 1",
+		"hub: /machine/soc/vhub, driver: \"a,b\", ports: 1"} {
+		f.Add(emuSub("    kcs: 3\n", "    usb: {"+usb+"}\n    kcs: 3\n")(emuRich))
 	}
 	f.Add(emuStorage(emuFirst, "{as: emmc, size: 64GiB, pieces: [{at: 0, length: 8GiB}]}")(emuRich))
 	f.Add(emuStorage(emuFirst, "{as: emmc, size: 65GiB, pieces: [{at: 0, from: 64GiB}]}")(emuRich))

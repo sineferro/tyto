@@ -56,7 +56,7 @@ func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, https,
 		return nil, ErrSettings
 	}
 	if len(https) > maxSocket {
-		return nil, ErrDirectory
+		return nil, ErrSocketPath
 	}
 	phost, pport, err := net.SplitHostPort(packets)
 	if packets != "" && err != nil {
@@ -98,7 +98,7 @@ func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, https,
 		case guest < 1 || guest > 65535 || guest == 443 || i > 0 && sorted[i-1] == guest:
 			return nil, ErrSettings
 		case len(path) > maxSocket:
-			return nil, ErrDirectory
+			return nil, ErrSocketPath
 		}
 		moreFwd += ",hostfwd=unix:" + qemu.Quote(path) + "-:" + strconv.Itoa(guest)
 	}
@@ -137,7 +137,7 @@ func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, https,
 	if r.Clock != nil {
 		path := portPath(dir)
 		if len(path) > maxSocket {
-			return nil, ErrDirectory
+			return nil, ErrSocketPath
 		}
 		args = append(args, "-gdb", "unix:"+qemu.Quote(path)+",server=on,wait=off")
 	}

@@ -355,14 +355,6 @@ func (e *Endpoint) data(code uint8, data []byte, now time.Time) {
 	}
 }
 
-// received is how many bytes of the image the device has taken, and their SHA-256.
-func (e *Endpoint) received() (uint32, []byte) {
-	if e.digest == nil {
-		return 0, nil
-	}
-	return e.offset, e.digest.Sum(nil)
-}
-
 // write hands the version to the machine, on the way into APPLY.
 func (e *Endpoint) write(now time.Time) {
 	wanted := func() bool { return !e.cut.Load() && e.discards.Load() == e.discarded }

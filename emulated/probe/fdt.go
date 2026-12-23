@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -247,13 +248,13 @@ func controllerOf(n fdtNode, path string) (Controller, bool) {
 			c.Names = append(c.Names, LineName{Index: i, Name: name})
 		}
 	}
-	vendor, model, _ := strings.Cut(n.compatible, ",")
-	switch {
-	case vendor == "aspeed" && strings.HasSuffix(model, "-sgpiom"):
-		c.Kind = KindSerial
-	case vendor == "aspeed" && strings.HasSuffix(model, "-gpio"):
-		c.Kind, c.soc = KindGPIO, true
-		c.banked = slices.Contains([]string{"ast2400-gpio", "ast2500-gpio", "ast2600-gpio"}, model)
+	if k := slices.IndexFunc(compatibles, func(k compatible) bool {
+		ok, _ := filepath.Match(k.pattern, n.compatible)
+		return ok
+	}); k >= 0 {
+		c.Kind, c.soc, c.banked = compatibles[k].kind, compatibles[k].soc, compatibles[k].banked
+	}
+	if c.soc {
 		_, unit, _ := strings.Cut(n.name, "@")
 		for _, d := range unit {
 			v := strings.IndexRune("0123456789abcdef", d)
@@ -263,8 +264,6 @@ func controllerOf(n fdtNode, path string) (Controller, bool) {
 			}
 			c.addr = c.addr<<4 | uint64(v)
 		}
-	case strings.HasPrefix(model, "pca95") || strings.HasPrefix(model, "pca96") || strings.HasPrefix(model, "tca95"):
-		c.Kind = KindExpander
 	}
 	return c, len(c.Names) > 0
 }

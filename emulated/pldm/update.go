@@ -29,10 +29,8 @@ const (
 	InvalidState              uint8 = 0x84
 	IncompleteUpdate          uint8 = 0x85
 	CancelPending             uint8 = 0x87
-	CommandNotExpected        uint8 = 0x88
 	RetryData                 uint8 = 0x89
 	UnableToInitiate          uint8 = 0x8a
-	ActivationNotRequired     uint8 = 0x8b
 	SelfContainedNotPermitted uint8 = 0x8c
 )
 
@@ -49,8 +47,6 @@ const (
 
 	// ClassFirmware is the classification of a firmware component.
 	ClassFirmware uint16 = 0x000a
-	// ActivateACCycle is the activation method of an AC power cycle; the others are the bits below it.
-	ActivateACCycle uint16 = 1 << 5
 
 	// maxVersion is the most bytes of a component's version.
 	maxVersion = 64

@@ -22,11 +22,11 @@ func usbArgs(r *platform.Recipe, dir string) ([]string, error) {
 		return nil, nil
 	}
 	args := []string{"-device", "usb-export-hc,id=usbhc",
-		"-device", "aspeed.vhub-hub,vhub=" + qemu.Quote(r.USB.Hub) + ",bus=usbhc.0,port=1"}
+		"-device", r.USB.Driver + ",vhub=" + qemu.Quote(r.USB.Hub) + ",bus=usbhc.0,port=1"}
 	for port := 1; port <= r.USB.Ports; port++ {
 		path := usbSocket(dir, port)
 		if len(path) > maxSocket {
-			return nil, ErrDirectory
+			return nil, ErrSocketPath
 		}
 		id := "usb" + strconv.Itoa(port)
 		args = append(args, "-chardev", "socket,id="+id+",path="+qemu.Quote(path)+",server=on,wait=off",

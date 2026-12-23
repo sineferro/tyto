@@ -54,8 +54,8 @@ func TestPartArguments(t *testing.T) {
 	})
 	t.Run("a directory whose socket would not fit its address is refused", func(t *testing.T) {
 		_, err := commandLine(fitted(), "/"+strings.Repeat("d", 100), macs, "127.0.0.1:8443", "", true, nil, nil)
-		if !errors.Is(err, ErrDirectory) {
-			t.Errorf("commandLine = %v, want ErrDirectory", err)
+		if !errors.Is(err, ErrSocketPath) {
+			t.Errorf("commandLine = %v, want ErrSocketPath", err)
 		}
 		if _, err := commandLine(board(), "/"+strings.Repeat("d", 100), macs, "127.0.0.1:8443", "", true, nil, nil); err != nil {
 			t.Errorf("a board with no part was refused for its directory: %v", err)

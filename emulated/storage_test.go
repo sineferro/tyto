@@ -267,7 +267,7 @@ func TestStorage(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(planted, "x"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := build(r.dir, r.image, recipe(time.Minute), nil); !errors.Is(err, ErrDirectory) {
+			if err := build(r.dir, r.image, recipe(time.Minute), nil); !errors.Is(err, ErrStorage) {
 				t.Fatalf("build: %v", err)
 			}
 			left, _ := filepath.Glob(filepath.Join(r.dir, "*"))
@@ -292,26 +292,27 @@ func TestStorage(t *testing.T) {
 			}
 		})
 		t.Run("what a killed build or reset to factory left is swept at Open, and nothing else", func(t *testing.T) {
-			r := newRig(t)
-			if err := os.MkdirAll(r.dir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.MkdirAll(filepath.Join(r.dir, "factory1.part"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			for _, name := range []string{"stale.part", "keep.img", "factory1.part/flash0.img"} {
-				if err := os.WriteFile(filepath.Join(r.dir, name), []byte("x"), 0o600); err != nil {
+			// A directory's name is never read as a pattern: one that would be a pattern, or a malformed one, is swept too.
+			for _, base := range []string{"bmc", "run[1]", "run[1"} {
+				r := newRig(t)
+				r.dir = filepath.Join(filepath.Dir(r.dir), base)
+				if err := os.MkdirAll(filepath.Join(r.dir, "factory1.part"), 0o700); err != nil {
 					t.Fatal(err)
 				}
-			}
-			r.open(recipe(time.Minute))
-			for _, name := range []string{"stale.part", "factory1.part"} {
-				if _, err := os.Stat(filepath.Join(r.dir, name)); err == nil {
-					t.Errorf("%s is still there", name)
+				for _, name := range []string{"stale.part", "keep.img", "factory1.part/flash0.img"} {
+					if err := os.WriteFile(filepath.Join(r.dir, name), []byte("x"), 0o600); err != nil {
+						t.Fatal(err)
+					}
 				}
-			}
-			if _, err := os.Stat(filepath.Join(r.dir, "keep.img")); err != nil {
-				t.Errorf("a file that is no part was removed: %v", err)
+				r.open(recipe(time.Minute))
+				for _, name := range []string{"stale.part", "factory1.part"} {
+					if _, err := os.Stat(filepath.Join(r.dir, name)); err == nil {
+						t.Errorf("%s: %s is still there", base, name)
+					}
+				}
+				if _, err := os.Stat(filepath.Join(r.dir, "keep.img")); err != nil {
+					t.Errorf("%s: a file that is no part was removed: %v", base, err)
+				}
 			}
 		})
 		t.Run("a recipe with no environment starts and leaves the flash as built", func(t *testing.T) {
@@ -580,4 +581,39 @@ func TestUnlisted(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFill(t *testing.T) {
+	flash := platform.RecipeStorage{As: platform.StorageFlash, Size: 16 * kib, Pieces: []platform.RecipePiece{{At: 0}}}
+	open := func(t *testing.T, flag int) *os.File {
+		t.Helper()
+		f, err := os.OpenFile(sparse(t, kib, nil), flag, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close() })
+		return f
+	}
+	t.Run("an image that cannot be read is ErrImage", func(t *testing.T) {
+		left := platform.MaxWritten
+		err := fill(filepath.Join(t.TempDir(), "flash0.img"), flash, open(t, os.O_WRONLY), kib, "", &left)
+		if !errors.Is(err, ErrImage) {
+			t.Errorf("fill: %v", err)
+		}
+	})
+	t.Run("a file that cannot be made is ErrStorage, and no directory's error", func(t *testing.T) {
+		left := platform.MaxWritten
+		err := fill(filepath.Join(t.TempDir(), "none", "flash0.img"), flash, open(t, os.O_RDONLY), kib, "", &left)
+		if !errors.Is(err, ErrStorage) || errors.Is(err, ErrDirectory) {
+			t.Errorf("fill: %v", err)
+		}
+	})
+	t.Run("a part's flash of a size no image fits is ErrSettings", func(t *testing.T) {
+		left := platform.MaxWritten
+		held := platform.RecipeStorage{As: platform.StorageFlash, Size: 16*kib + 1, Holds: &platform.RecipeHolds{}}
+		err := fill(filepath.Join(t.TempDir(), "flash0.img"), held, open(t, os.O_RDONLY), kib, "1.0", &left)
+		if !errors.Is(err, ErrSettings) {
+			t.Errorf("fill: %v", err)
+		}
+	})
 }

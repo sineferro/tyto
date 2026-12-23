@@ -149,7 +149,8 @@ func (c *Controller) loop() {
 	}
 }
 
-// reset asks the running process to reset; where it cannot be asked, the monitor has broken and the loss is told.
+// reset asks the running process to reset. A failed ask is dropped: it means the monitor has broken, and the run's own
+// monitor goroutine tells that loss.
 func (c *Controller) reset() {
 	c.mu.Lock()
 	r := c.cur

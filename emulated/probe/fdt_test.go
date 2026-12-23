@@ -215,3 +215,11 @@ func FuzzDeviceTree(f *testing.F) {
 		}
 	})
 }
+
+func TestCompatibles(t *testing.T) {
+	for _, s := range []string{"vendor,secret-thing", "pca9555", ""} {
+		if got, _ := controllerOf(fdtNode{name: "gpio@1e780000", compatible: s}, "/gpio"); got.Kind != KindOther || got.soc {
+			t.Errorf("a compatible string that matches no entry, %q: %+v", s, got)
+		}
+	}
+}
