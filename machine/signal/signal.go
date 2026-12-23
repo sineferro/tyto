@@ -434,12 +434,23 @@ func (g *Graph) Takes(id, text string) bool {
 
 // Shifts says whether id can be offset by text: a number with no zero leading its whole digits and no sign on a zero, of
 // a signal that is no counter and not fixed in exponent form, that cannot drive the signal past the range a number can be
-// written in. Offsets on the signals it reads may still drive a reader past it.
-func (g *Graph) Shifts(id, text string) bool {
+// written in, from the value given it where given is not empty, as Sample reads it, and else from its own. Offsets on the
+// signals it reads may still drive a reader past it.
+func (g *Graph) Shifts(id, text, given string) bool {
 	s, ok := g.sigs[id]
 	n, err := literal(text)
-	return ok && !s.counter && s.fixed == "" && err == nil && !zeroLed(text) && (n.val != 0 || text[0] != '-') &&
-		g.bounds[id]+abs(n.val) <= maxValue
+	if !ok || s.counter || s.fixed != "" || err != nil || zeroLed(text) || n.val == 0 && text[0] == '-' {
+		return false
+	}
+	from := g.bounds[id]
+	if given != "" {
+		v, err := literal(given)
+		if err != nil {
+			return false
+		}
+		from = abs(v.val)
+	}
+	return from+abs(n.val) <= maxValue
 }
 
 // zeroLed says whether text's whole digits are led by a zero that is not their only one.

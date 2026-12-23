@@ -691,12 +691,12 @@ func TestScenarioRetry(t *testing.T) {
 			t.Fatalf("posted %d times and polled %d, want 2 and 4", *posted, len(b.reads()))
 		}
 	})
-	t.Run("a step made again is judged as it was the first time", func(t *testing.T) {
+	t.Run("a step made again is judged as it was the first time, and its failure is its own", func(t *testing.T) {
 		b, n := newSCBMC(t), newSCNode()
 		dropping(b, 3, http.StatusConflict)
 		tg := b.target()
 		tg.Bench = n
-		scFailed(t, scGo(t, scn(t, "", retried(2)), tg), 1, 0, 0, "status")
+		scFailed(t, scGo(t, scn(t, "", retried(2)), tg), 0, 0, 0, "status")
 	})
 }
 

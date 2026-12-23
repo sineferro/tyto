@@ -91,14 +91,19 @@ func TestMachineReads(t *testing.T) {
 				n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Condition{Component: "bmc", Health: health}})
 			}
 		}
-		if got := adminRead[operator.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", was.Seq)); got.Whole {
-			t.Errorf("the changes after %d are whole, the first of them %d", was.Seq, got.Changes[0].Seq)
+		got := adminRead[operator.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", was.Seq))
+		if got.Whole || got.Life != was.Life || len(got.Changes) == 0 || got.Changes[0].Seq <= was.Seq+1 ||
+			got.Seq != got.Changes[len(got.Changes)-1].Seq {
+			t.Errorf("the changes after %d are %d to %d of life %d, whole %t; want the kept ones of life %d, not whole",
+				was.Seq, len(got.Changes), got.Seq, got.Life, got.Whole, was.Life)
 		}
 	})
 	t.Run("changes past what the machine has are not whole", func(t *testing.T) {
 		n := servedMachine(t, machines.Named(t, "levels"), bundleStep{Bundle: "b1"}, epoch).r.n
-		if got := adminRead[operator.MachineChanges](t, n, "machine/changes?after=99999"); got.Whole || len(got.Changes) != 0 {
-			t.Errorf("the changes are %+v, want none and not whole", got)
+		was, _ := machineHolds(t, n)
+		got := adminRead[operator.MachineChanges](t, n, "machine/changes?after=99999")
+		if got.Whole || len(got.Changes) != 0 || got.Life != was.Life || got.Seq != 99999 {
+			t.Errorf("the changes are %+v, want none, not whole, of life %d, at 99999", got, was.Life)
 		}
 	})
 	t.Run("a move to another level is another life", func(t *testing.T) {

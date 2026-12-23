@@ -183,14 +183,23 @@ func TestShifts(t *testing.T) {
 		{"a.none", nil, []string{"1"}},
 	} {
 		for _, s := range c.takes {
-			if !g.Shifts(c.id, s) {
+			if !g.Shifts(c.id, s, "") {
 				t.Errorf("Shifts(%s, %q) = false, want taken", c.id, s)
 			}
 		}
 		for _, s := range c.not {
-			if g.Shifts(c.id, s) {
+			if g.Shifts(c.id, s, "") {
 				t.Errorf("Shifts(%s, %q) = true, want refused", c.id, s)
 			}
+		}
+	}
+	// A signal given a value is read from it in place of its own, and so is offset from it.
+	for _, c := range []struct {
+		id, by, given string
+		ok            bool
+	}{{"a.big", "10", "1", true}, {"a.x", "1", "999999999", false}, {"a.x", "-1", "-999999999", false}} {
+		if g.Shifts(c.id, c.by, c.given) != c.ok {
+			t.Errorf("Shifts(%s, %q) given %s = %t, want %t", c.id, c.by, c.given, !c.ok, c.ok)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,7 +26,10 @@ func TestLiveProbe(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !r.Answered() || !slices.Contains(r.Missing, "POWER_OUT") {
+		// This image's console names no line its power service lacks. The service ends at once, before systemd takes it as
+		// started or after, which the load decides: its unit failed to start, or was started again.
+		power := func(u string) bool { return strings.Contains(u, "Power Control") }
+		if !r.Answered() || !slices.ContainsFunc(slices.Concat(r.Failed, r.StartedAgain), power) {
 			t.Errorf("the report:\n%s", text(r))
 		}
 	})

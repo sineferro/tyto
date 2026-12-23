@@ -62,14 +62,23 @@ type ssifHost struct {
 	c    *Controller
 	r    *run
 	addr byte
+	took bool // the firmware took a byte of the request, past its address
+}
+
+func (c *Controller) newSSIFHost(r *run) *ssifHost {
+	return &ssifHost{c: c, r: r, addr: byte(c.cfg.Recipe.SSIF.Address)} //nolint:gosec // 0x08 to 0x77, as the file is checked
 }
 
 // ssifExchange sends body over the bus and returns the answer, sending it again after a pause where the firmware gave none.
 func (c *Controller) ssifExchange(ctx context.Context, r *run, body []byte) ([]byte, error) {
+	return c.newSSIFHost(r).exchange(ctx, body)
+}
+
+func (h *ssifHost) exchange(ctx context.Context, body []byte) ([]byte, error) {
+	c, r := h.c, h.r
 	if r.noSSIF && r.client.Seen(resetName) == r.noSSIFIn {
 		return nil, ErrNoSSIF
 	}
-	h := &ssifHost{c: c, r: r, addr: byte(c.cfg.Recipe.SSIF.Address)} //nolint:gosec // 0x08 to 0x77, as the file is checked
 	// sent says the firmware has the request whole, and is to be asked for its answer, not sent it again.
 	sent := false
 	tries, polls := 1, 1
@@ -177,6 +186,7 @@ func (h *ssifHost) tryWrite(ctx context.Context, p ssif.Part) (bool, error) {
 	ok, err := h.put(ctx, 'W', h.addr)
 	for i := 0; ok && err == nil && i < len(steps); i++ {
 		ok, err = h.put(ctx, 'w', steps[i])
+		h.took = h.took || ok && err == nil
 	}
 	if err != nil {
 		return false, err

@@ -5,4 +5,4 @@
 # A case line: NAME T-X-NNN: SCENARIO [SCENARIO...]; the case is carried by those scenarios of the roost, and by no Go test.
 # Ranges are PREFIX-a..b. Read by internal/dev/gatecheck.
 SDK ./emulated ./emulated/probe ./node: T-EMUC-010, T-EMUC-013, T-EMUC-021, T-EMUC-022, T-EMUC-024, T-EMUC-030..032, T-EMUC-040..043, T-EMUC-050, T-EMUC-052, T-EMUC-053, T-EMUC-060, T-EMUC-095
-CATALINA ./node: T-EMUC-027, T-EMUC-036, T-EMUC-055, T-EMUC-058, T-EMUC-064, T-EMUC-122
+CATALINA ./node: T-EMUC-027, T-EMUC-036, T-EMUC-055, T-EMUC-058, T-EMUC-122

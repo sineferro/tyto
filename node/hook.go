@@ -61,6 +61,9 @@ func partsFed(uint64) {}
 // the machine for it, nil for none.
 func lineTaken(emulated.Word, machine.Act) {}
 
+// powerRead is the test's hook on the node having read the computer's power for an order of a line, before it orders.
+func powerRead() {}
+
 // linkAsked is the test's hook on a simulated controller having been asked for path over a link.
 func linkAsked(string) {}
 

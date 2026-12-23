@@ -244,16 +244,30 @@ func (f *liveBMC) redfish(method, path, body string) (int, map[string]any) {
 // await polls want until it holds, for as long as bound; the firmware tells of nothing that a test could wait on.
 func (f *liveBMC) await(t *testing.T, what string, bound time.Duration, want func() bool) {
 	t.Helper()
+	if !waited(bound, want) {
+		f.fail(t, what+" never came")
+	}
+}
+
+// waited reports whether want held within the bound.
+func waited(bound time.Duration, want func() bool) bool {
 	for deadline := time.Now().Add(bound); !want(); time.Sleep(500 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			batches, _, _ := f.e.n.Machine().Events(0)
-			for _, b := range batches {
-				t.Logf("machine: %s %T %+v", b.Cause.From.Kind, b.Cause.Act, b.Cause.Act)
-			}
-			t.Logf("node log: %s", f.e.n.cfg.Log.(*guardedBuffer).String())
-			t.Fatalf("%s never came", what)
+			return false
 		}
 	}
+	return true
+}
+
+// fail ends the test with what the machine did and the node logged.
+func (f *liveBMC) fail(t *testing.T, msg string) {
+	t.Helper()
+	batches, _, _ := f.e.n.Machine().Events(0)
+	for _, b := range batches {
+		t.Logf("machine: %s %T %+v", b.Cause.From.Kind, b.Cause.Act, b.Cause.Act)
+	}
+	t.Logf("node log: %s", f.e.n.cfg.Log.(*guardedBuffer).String())
+	t.Fatal(msg)
 }
 
 // power is the PowerState the firmware gives its system.
@@ -279,7 +293,21 @@ func (f *liveBMC) reset(t *testing.T, kind string) {
 
 func (f *liveBMC) follows(t *testing.T, what, state string) {
 	t.Helper()
-	f.await(t, "the firmware's power state "+state+" after "+what, liveSettle, func() bool { return f.power() == state })
+	var got string
+	if !waited(liveSettle, func() bool { got = f.power(); return got == state }) {
+		f.fail(t, "the firmware's power state "+state+" after "+what+" never came: it read "+powerName(got))
+	}
+}
+
+// powerName is a PowerState the firmware gave, named in fixed words: a failure quotes no byte of the firmware's.
+func powerName(s string) string {
+	switch s {
+	case "On", "Off", "PoweringOn", "PoweringOff", "Paused":
+		return s
+	case "":
+		return "no power state"
+	}
+	return "a power state of no known name"
 }
 
 // off returns once the host is off and the firmware has finished taking it off. Its system reads Off from the start of a
@@ -656,11 +684,19 @@ func TestEmulatedLive(t *testing.T) {
 		if cat == nil {
 			cat = bootFirmware(parent, qemu, image, filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"))
 		}
-		cat.follows(t, "the start", "Off")
 		m(cat).Do(machine.Command{From: byOperator(), Act: machine.OS{Computer: "host", Response: machine.OSHonours}})
-		cat.reset(t, "On")
-		cat.follows(t, "On", "On")
+		// The image's restore policy starts the host once the firmware is ready, with the same held press as a reset On: a
+		// host the firmware started itself is not started again.
+		var state string
+		if !waited(liveSettle, func() bool { state = cat.power(); return state == "Off" || state == "On" }) {
+			cat.fail(t, "the firmware's power state after the start never came: it read "+powerName(state))
+		}
+		if state == "Off" {
+			cat.reset(t, "On")
+			cat.follows(t, "On", "On")
+		}
 		until(t, cat.e, "the host on", powerIs(machine.PowerOn))
+		cat.booted(t)
 		resets := cat.orders(machine.Reset{Target: "host", Class: machine.HostReset})
 		cat.reset(t, "ForceRestart")
 		cat.await(t, "the machine's reset", liveSettle, func() bool {

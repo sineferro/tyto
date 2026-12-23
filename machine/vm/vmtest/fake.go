@@ -72,6 +72,13 @@ func Main() {
 	if filepath.Base(os.Args[0]) == "fake" {
 		fakeMain()
 	}
+	_ = os.Setenv("GORACE", quickExit(os.Getenv("GORACE")))
+}
+
+// quickExit is the race detector's options with its sleep at exit taken out. The fake and the reaper are this test binary,
+// so under the detector each of their processes would otherwise wait a second to end, and every test that runs one with it.
+func quickExit(options string) string {
+	return strings.TrimSpace(options + " atexit_sleep_ms=0")
 }
 
 // dies says whether this start is to die: every one where n is 0, else while fewer than n have. A start that dies notes its

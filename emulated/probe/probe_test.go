@@ -266,14 +266,26 @@ func TestRun(t *testing.T) {
 			var all strings.Builder
 			for i := range maxItems + 1 {
 				fmt.Fprintf(&all, "Failed to start u%d.\r\nFailed to find the l%d line\r\n", i, i)
+				fmt.Fprintf(&all, "[  OK  ] Started s%d.\r\n         Starting s%d...\r\n", i, i)
 			}
 			b.write(all.String())
 			out := text(b.finish())
 			for _, want := range []string{"units that failed to start:\n  u0\n", "  u63\n  and more, not listed\n",
+				startedAgain + ":\n  s0\n", "  s63\n  and more, not listed\n",
 				"gpio lines not found:\n  l0\n", "  l63\n  and more, not listed\n"} {
 				if !strings.Contains(out, want) {
 					t.Errorf("no %q in:\n%s", want, out)
 				}
+			}
+			for _, r := range []*Report{{StartedCut: true}, {StartedAgain: []string{"a"}, StartedCut: true}} {
+				out := text(r)
+				if strings.Contains(out, startedAgain+": none") || strings.Contains(out, "and more, not listed") ||
+					!strings.Contains(out, startedAgain+":\n") || !strings.Contains(out, "  "+startedCut+"\n") {
+					t.Errorf("a cut list of units started again:\n%s", out)
+				}
+			}
+			if out := text(&Report{}); !strings.Contains(out, startedAgain+": none\n") || strings.Contains(out, startedCut) {
+				t.Errorf("no unit started again:\n%s", out)
 			}
 			one := &Report{Missing: []string{"a"}, MoreMissing: true}
 			if out := text(one); !strings.Contains(out, "gpio lines not found:\n  a\n  and more, not listed\n") {
@@ -750,6 +762,25 @@ func TestPins(t *testing.T) {
 				t.Errorf("pins %v", r.Pins)
 			}
 		})
+		t.Run("a pin seen back at rest after each restart counts only the firmware driving it again", func(t *testing.T) {
+			b := newBench(t)
+			b.start()
+			b.sweep()
+			b.proc.SetPin("gpioZ0", true)
+			b.sweep()
+			for range 3 {
+				b.proc.Glitch()
+				b.sweep()
+				b.proc.SetPin("gpioZ0", false)
+				b.sweep()
+				b.sweep()
+				b.proc.SetPin("gpioZ0", true)
+				b.sweep()
+			}
+			if r := b.finish(); !slices.Equal(r.Pins, []Pin{{"gpioZ0", false, true, 4}}) {
+				t.Errorf("pins %v", r.Pins)
+			}
+		})
 	})
 }
 
@@ -936,22 +967,33 @@ func TestNotStarted(t *testing.T) {
 				}
 			})
 		}
-		t.Run("an emulator that dies at once has its words kept and told, and a sandboxed one the flag to try",
+		t.Run("an emulator that dies at once has its words kept and told, and the flag to try only where its sandbox stopped it",
 			func(t *testing.T) {
-				for _, unsandboxed := range []bool{true, vmtest.NoSandbox} {
+				for _, c := range []struct {
+					name        string
+					unsandboxed bool
+					words       string
+					hint        bool
+				}{
+					{"built without one", vmtest.NoSandbox, "qemu: -sandbox on: not enabled\n", !vmtest.NoSandbox},
+					{"refused by the kernel", vmtest.NoSandbox, "qemu: seccomp filter not loaded\n", !vmtest.NoSandbox},
+					{"a flash too small", vmtest.NoSandbox, "qemu: secret words: requires 2 bytes, provides 1\n", false},
+					{"run outside it", true, "qemu: -sandbox on: not enabled\n", false},
+				} {
 					b := newBench(t)
 					var log bytes.Buffer
-					b.cfg.Log, b.cfg.NoSandbox = &log, unsandboxed
-					b.prog.Configure(b.prog.Path, vmtest.Conf{Die: "qemu: secret words\n"})
+					b.cfg.Log, b.cfg.NoSandbox = &log, c.unsandboxed
+					b.prog.Configure(b.prog.Path, vmtest.Conf{Die: c.words})
 					r, err := Run(context.Background(), b.cfg)
 					if err != nil {
-						t.Fatalf("Run: %v", err)
+						t.Fatalf("%s: Run: %v", c.name, err)
 					}
-					if !strings.Contains(string(r.Emulator), "secret words") || !strings.Contains(log.String(), "secret words") {
-						t.Errorf("kept %q, told %q", r.Emulator, log.String())
+					if !bytes.Equal(r.Emulator, []byte(c.words)) || log.String() != c.words {
+						t.Errorf("%s: kept %q, told %q", c.name, r.Emulator, log.String())
 					}
-					if strings.Contains(r.Stopped, "--no-sandbox") == unsandboxed {
-						t.Errorf("unsandboxed %t: %q", unsandboxed, r.Stopped)
+					if !strings.HasPrefix(r.Stopped, "the emulator did not start as the recipe gives it") ||
+						strings.Contains(r.Stopped, "--no-sandbox") != c.hint || strings.Contains(r.Stopped, "qemu") {
+						t.Errorf("%s: %q", c.name, r.Stopped)
 					}
 				}
 			})

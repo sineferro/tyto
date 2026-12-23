@@ -459,7 +459,7 @@ func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
 		if id, hold := m.pl.holding[k]; hold && !m.graph.Takes(id, v.Text) {
 			return false
 		}
-		if id, offset := m.pl.offsets[k]; offset && !m.graph.Shifts(id, v.Text) {
+		if id, offset := m.pl.offsets[k]; offset && !m.graph.Shifts(id, v.Text, vals[Input(id)].Text) {
 			return false
 		}
 		if k.Class() == InputKey && !m.graph.Takes(k.Name(), v.Text) {

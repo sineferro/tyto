@@ -50,7 +50,7 @@ func (m *Core) signals(vals map[Key]Value) bool {
 			if _, fixed := signal.Fixed(s.From); fixed || !g.Takes(id, s.From) {
 				return false
 			}
-			m.sigs[i].input = Input(id)
+			m.sigs[i].given = Input(id)
 			m.pl.held[Input(id)] = struct{}{}
 		}
 		part, _, _ := strings.Cut(id, ".")
@@ -81,7 +81,7 @@ func (m *Core) signals(vals map[Key]Value) bool {
 type sigPlan struct {
 	part   int
 	inputs []int
-	input  Key
+	given  Key
 }
 
 // partPlan is the keys that say whether a part's signals may be sampled.
@@ -120,7 +120,7 @@ func (m *Core) tick(at, now time.Time) {
 			}
 			offset[i] = v.Text
 		}
-		if k := m.sigs[i].input; k != "" {
+		if k := m.sigs[i].given; k != "" {
 			if v, ok := tx.get(k); ok {
 				if given == nil {
 					given = map[int]string{}

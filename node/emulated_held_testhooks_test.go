@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -331,13 +333,37 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			words.awaitPast(t, emulated.PowerDropped, 1)
 			until(t, e, "the host powering off", powerIs(machine.PoweringOff))
 			set(t, e, f, false)
-			words.awaitPast(t, emulated.PowerRaised, 1)
+			if w := words.awaitPast(t, emulated.PowerRaised, 1); w.act != nil {
+				t.Errorf("the raise ordered %+v while the computer powered off, want nothing until its end", w.act)
+			}
 			write(t, path, "9.9.9")
 			ended(t, e, machine.PoweringOn)
 			if got := active(e); got.Text != "9.9.9" {
 				t.Errorf("the active BIOS = %+v as the computer powers on", got)
 			}
 			ended(t, e, machine.PowerOn)
+		})
+		t.Run("an order owed across a level move is given once the new machine is followed", func(t *testing.T) {
+			e, f, _ := heldRig(t, levelled)
+			words := logLines(t)
+			raised(t, e, f, words)
+			set(t, e, f, true)
+			words.awaitPast(t, emulated.PowerDropped, 1)
+			moved := false
+			onCrashPoint(func(_ int, unit string) {
+				if unit == "left" && !moved {
+					moved = true
+					for range 2 {
+						e.clk.Advance(step)
+					}
+				}
+			})
+			t.Cleanup(func() { onCrashPoint(nil) })
+			testkit.Must(t, e.n.level("b2"))
+			until(t, e, "the host powering off", powerIs(machine.PoweringOff))
+			if n := ordersOf(e, machine.Power{Computer: "host", Op: machine.Off}); n != 1 {
+				t.Errorf("%d orders to power off on the new machine, want the one owed", n)
+			}
 		})
 		t.Run("a restore drops the order that the line was owed", func(t *testing.T) {
 			e, f, _ := heldRig(t, levelled)
@@ -438,6 +464,82 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			}
 			until(t, e, "the host on", powerIs(machine.PowerOn))
 		}
+		// moving has the machine end, once, the power transition under way between the node's read of the power for an order
+		// of a line and the order, as a transition that falls due then does; at is where the transition left the computer.
+		moving := func(t *testing.T, e *emuNode, act func()) (at func() string) {
+			var once sync.Once
+			var left atomic.Value
+			left.Store("")
+			onPowerRead(func() {
+				once.Do(func() {
+					act()
+					for range 2 {
+						e.clk.Advance(step)
+					}
+					v, _ := e.n.Machine().View().Value(machine.Region("host", machine.PowerRegion))
+					left.Store(v.Text)
+				})
+			})
+			t.Cleanup(func() { onPowerRead(nil) })
+			return func() string { return left.Load().(string) }
+		}
+		// foundFirst requires the flash read once, and before the controller's order on.
+		foundFirst := func(t *testing.T, e *emuNode, on machine.Act) {
+			t.Helper()
+			if got := active(e); got.Text != "9.9.9" {
+				t.Errorf("the active BIOS = %+v as the computer powers on", got)
+			}
+			batches, _, _ := e.n.Machine().Events(0)
+			at, ordered := -1, -1
+			for i, b := range batches {
+				if _, ok := b.Cause.Act.(machine.Found); ok && at < 0 {
+					at = i
+				}
+				if b.Cause.From.Kind == machine.Controller && b.Cause.Act == on {
+					ordered = i
+				}
+			}
+			if at < 0 || ordered < at {
+				t.Errorf("found at %d, ordered at %d, want the finding first", at, ordered)
+			}
+		}
+		t.Run("a press acts on the power the computer has at the press, not the power the node read", func(t *testing.T) {
+			e, f, path := heldRig(t, nil)
+			words := logLines(t)
+			seconds(t, e)
+			until(t, e, "the host on", powerIs(machine.PowerOn))
+			write(t, path, "9.9.9")
+			e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.Off}})
+			until(t, e, "the host powering off", powerIs(machine.PoweringOff))
+			at := moving(t, e, func() {})
+			before := words.count(emulated.PowerOut)
+			pressed(t, e, f, words)
+			if w := words.awaitPast(t, emulated.PowerOut, before); w.act != press {
+				t.Errorf("the press ordered %+v", w.act)
+			}
+			if at() != machine.PowerOff {
+				t.Fatalf("the transition left the host %q", at())
+			}
+			foundFirst(t, e, press)
+		})
+		t.Run("a level line is followed from the power the computer has at the order, not the one read", func(t *testing.T) {
+			e, f, path := heldRig(t, levelled)
+			words := logLines(t)
+			running(t, e, words)
+			write(t, path, "9.9.9")
+			at := moving(t, e, func() {
+				e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.Off}})
+			})
+			set(t, e, f, false)
+			on := machine.Power{Computer: "host", Op: machine.On}
+			if w := words.await(t, emulated.PowerRaised); w.act != on {
+				t.Errorf("the raise ordered %+v, want the power on at once", w.act)
+			}
+			if at() != machine.PowerOff {
+				t.Fatalf("the transition left the host %q", at())
+			}
+			foundFirst(t, e, on)
+		})
 		t.Run("a level line is followed as it stands only when first read after the controller is powered", func(t *testing.T) {
 			t.Run("released, a computer that runs is powered off", func(t *testing.T) {
 				e, _, _ := heldRig(t, levelled)

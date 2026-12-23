@@ -94,7 +94,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		return report.unstarted("the emulator program is not found or cannot be run", cfg, &log)
 	case errors.Is(err, emulated.ErrStart):
 		why := "the emulator did not start as the recipe gives it"
-		if !cfg.NoSandbox {
+		if !cfg.NoSandbox && sandboxStopped(log.Bytes()) {
 			why += "; one built without a sandbox needs --no-sandbox"
 		}
 		return report.unstarted(why, cfg, &log)
@@ -112,12 +112,17 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	var lost bool
 	report.Stopped, lost = follow(ctx, cfg, c, s, p, w, words)
 	report.Watched, report.WatchedUnknown = watched(c, report.Named)
-	report.Inband = askInband(ctx, cfg, c, s, &run, lost)
+	if w.stop(c) != nil {
+		report.Inband = Inband{Not: "the trace could not be turned off"}
+	} else {
+		report.Inband = askInband(ctx, cfg, c, s, &run, lost)
+	}
 	c.Close()
 	report.Interrupted = ctx.Err() != nil
 	report.Reached, report.End = s.p.reached(), s.p.end()
 	report.Restarts = c.Restarts()
 	report.Failed, report.MoreFailed = s.p.failed, s.p.moreFailed
+	report.StartedAgain, report.MoreStartedAgain, report.StartedCut = s.p.again, s.p.moreAgain, s.p.startedCut
 	report.Missing, report.MoreMissing = s.p.missing, s.p.moreMissing
 	report.Clients = s.p.clients
 	report.Pins, report.MorePins, report.PinsUnknown = p.driven()
@@ -130,6 +135,12 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	}
 	report.bound(cfg.Within)
 	return report, nil
+}
+
+// sandboxStopped says whether the emulator's own messages blame its sandbox: an option it was built without, or a filter the
+// kernel refused. Any other refusal it states is told in its last messages, and the flag would mislead.
+func sandboxStopped(said []byte) bool {
+	return bytes.Contains(said, []byte("-sandbox")) || bytes.Contains(said, []byte("seccomp"))
 }
 
 // follow reads the pins and watches the trace until the run is to stop, and says why, and whether the emulator ended.
@@ -254,6 +265,18 @@ func (w *traceWatch) check(c *emulated.Controller) error {
 		return nil
 	}
 	w.off = true
+	if err := c.Untrace(); err != nil && !errors.Is(err, emulated.ErrIdle) {
+		return err
+	}
+	return nil
+}
+
+// stop turns the trace off before the in-band interfaces are asked, keeping what it holds: the host's own starts on the
+// SSIF's bus would read as addresses the firmware asked for.
+func (w *traceWatch) stop(c *emulated.Controller) error {
+	if w.path == "" || w.off {
+		return nil
+	}
 	if err := c.Untrace(); err != nil && !errors.Is(err, emulated.ErrIdle) {
 		return err
 	}

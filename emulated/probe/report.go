@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,9 @@ type Report struct {
 	Restarts                int       // resets the firmware made of itself
 	Failed, Missing         []string  // units that failed to start, and GPIO lines not found
 	MoreFailed, MoreMissing bool
+	StartedAgain            []string // units started a second time with no stop between
+	MoreStartedAgain        bool
+	StartedCut              bool         // more units were started than are kept, so the list may leave some out
 	Named                   []Controller // the controllers of lines the image's device trees name lines of
 	MoreNamed               bool
 	Watched                 []string // the main controller's pins the firmware has as inputs that interrupt
@@ -167,6 +171,18 @@ func (r *Report) namedLines() (out []string) {
 	return out
 }
 
+// againLines is the units started again, and what the list leaves out.
+func (r *Report) againLines() []string {
+	out := slices.Clone(r.StartedAgain)
+	if r.MoreStartedAgain {
+		out = append(out, "and more, not listed")
+	}
+	if r.StartedCut {
+		out = append(out, startedCut)
+	}
+	return out
+}
+
 // addressLines is the addresses under the bus of each, and what the list leaves out.
 func (r *Report) addressLines() (out []string) {
 	bus := ""
@@ -219,11 +235,13 @@ func (r *Report) traceNotes() (out []string) {
 func (r *Report) noAddresses() string { return cmp.Or(r.noTrace, unavailable) }
 
 const (
-	drove       = "pins of the main gpio controller the firmware drove"
-	askedFor    = "i2c addresses asked for and not answered"
-	noDriver    = "no driver on the console"
-	watches     = "inputs of the main gpio controller the firmware watches for edges"
-	unavailable = "not available: this emulator has no trace of them"
+	drove        = "pins of the main gpio controller the firmware drove"
+	askedFor     = "i2c addresses asked for and not answered"
+	noDriver     = "no driver on the console"
+	startedAgain = "units started again with no stop between"
+	startedCut   = "more units were started than are kept: later starts are not followed"
+	watches      = "inputs of the main gpio controller the firmware watches for edges"
+	unavailable  = "not available: this emulator has no trace of them"
 )
 
 // Write prints the report.
@@ -239,6 +257,7 @@ func (r *Report) Write(w io.Writer) {
 	fmt.Fprintf(w, "furthest stage: %s\nstage at the end: %s\nstopped: %s\nrestarts: %d\n", r.Furthest(), r.End, r.Stopped,
 		r.Restarts)
 	list(w, "units that failed to start", r.Failed, r.MoreFailed)
+	list(w, startedAgain, r.againLines(), false)
 	list(w, "gpio lines not found", r.Missing, r.MoreMissing)
 	list(w, "gpio lines the image's device tree names", r.namedLines(), r.MoreNamed)
 	if r.WatchedUnknown != "" {

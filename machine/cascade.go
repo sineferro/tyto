@@ -19,6 +19,9 @@ import (
 // InTransition is the constraint that refuses a power request of a computer whose own is still under way.
 const InTransition = "transition"
 
+// Moved is the constraint that refuses an order DoSeen was given from a power of the computer's that it has left.
+const Moved = "moved"
+
 var invalid = Result{Outcome: Invalid}
 
 // apply runs one command: first every transition due by now, then the command, whole.
@@ -28,6 +31,11 @@ func (m *Core) apply(c Command) Result {
 	}
 	now := m.now()
 	m.drain(now)
+	return m.take(c, now)
+}
+
+// take runs c at now, once every transition due by then is applied.
+func (m *Core) take(c Command, now time.Time) Result {
 	tx, r := m.run(c, now)
 	if tx == nil {
 		return r
@@ -304,11 +312,13 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 			return invalid, false
 		}
 	case Offset:
-		if !m.graph.Shifts(a.Quantity, a.By) {
+		if !m.graph.Shifts(a.Quantity, a.By, m.head.text(Input(a.Quantity))) {
 			return invalid, false
 		}
 	case SetInput:
-		if _, input := m.pl.held[Input(a.Quantity)]; !input || !m.graph.Takes(a.Quantity, a.Text) {
+		by := m.head.text(Biased(a.Quantity))
+		if _, input := m.pl.held[Input(a.Quantity)]; !input || !m.graph.Takes(a.Quantity, a.Text) ||
+			by != "" && !m.graph.Shifts(a.Quantity, by, a.Text) {
 			return invalid, false
 		}
 	case Link:

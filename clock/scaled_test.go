@@ -126,6 +126,20 @@ func TestNode(t *testing.T) {
 			t.Error("the stopped timer fired")
 		}
 	})
+	t.Run("a negative zero scale stands the clock as 0 does and reads 0", func(t *testing.T) {
+		base := &armCount{Driven: NewDriven(epoch)}
+		n := NewScaled(base)
+		n.NewTimer(time.Second)
+		testkit.Must(t, n.SetScale(math.Copysign(0, -1)))
+		if s := n.Scale(); s != 0 || math.Signbit(s) {
+			t.Errorf("Scale() = %v, want 0", s)
+		}
+		armed := base.armed
+		base.Advance(time.Microsecond)
+		if base.armed != armed {
+			t.Errorf("the standing clock armed %d base timers in a base microsecond, want none", base.armed-armed)
+		}
+	})
 	t.Run("an AfterFunc runs once, inside the advance that reaches it, unless stopped", func(t *testing.T) {
 		n, _ := nodeOn(t)
 		var ran, stoppedRan int
@@ -290,4 +304,14 @@ func TestNodeYearBound(t *testing.T) {
 		t.Errorf("Advance(1ns) took node time past 9999, to %v", n.Now())
 	}
 	wantNow(t, n, last)
+}
+
+type armCount struct {
+	*Driven
+	armed int
+}
+
+func (a *armCount) AfterFunc(d time.Duration, f func()) Timer {
+	a.armed++
+	return a.Driven.AfterFunc(d, f)
 }

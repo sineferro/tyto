@@ -95,6 +95,23 @@ func TestFound(t *testing.T) {
 			t.Error("a power on with no AC would be taken")
 		}
 	})
+	t.Run("an order decided on a power the computer has left is refused, one on the power it has taken", func(t *testing.T) {
+		m, _ := rig(t)
+		on := cmd(bmc, machine.Power{Computer: "host", Op: machine.On})
+		seq := m.View().Seq()
+		for _, seen := range []string{machine.PowerOn, machine.PoweringOff, ""} {
+			if r := m.DoSeen(on, "host", seen); r.Outcome != machine.Refused || r.Constraint != machine.Moved {
+				t.Errorf("DoSeen from %q of a computer that is off = %+v, want refused by %q", seen, r, machine.Moved)
+			}
+		}
+		nothingPublished(t, m, seq, "an order decided on another power")
+		if r := m.DoSeen(on, "host", machine.PowerOff); r.Outcome != machine.Applied {
+			t.Fatalf("DoSeen from the power the computer has = %+v", r)
+		}
+		if v, _ := m.View().Value(machine.Region("host", machine.PowerRegion)); v.Text == machine.PowerOff {
+			t.Error("the order decided on the power the computer has was not taken")
+		}
+	})
 	t.Run("a computer's parts are those below it and those flashed for it", func(t *testing.T) {
 		m, _ := rig(t)
 		for part, want := range map[string]bool{"bios": true, "gpu1": true, "psu1": false, "gone": false} {

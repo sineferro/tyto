@@ -683,6 +683,8 @@ var scRefusals = []scRow{
 		bad + retriedAfter},
 	{"a wait that retries a wait", scSteps("  - wait: {polls: 1, request: " + scRead + ", expect: {outcome: ok}}\n" +
 		"  - wait: {polls: 1, retry: 1, request: " + scRead + ", expect: {outcome: ok}}\n"), bad + retriedAfter},
+	{"a wait that retries a clock advance", scSteps("  - operator: {act: clock-advance, body: {by: 1s}}\n" +
+		"  - wait: {polls: 1, retry: 1, request: " + scRead + ", expect: {outcome: ok}}\n"), bad + retriedAfter},
 	{"a require that retries", scHead + "require:\n  - wait: {polls: 1, retry: 1, request: " + scRead +
 		", expect: {outcome: ok}}\nsteps:\n  - bundle: {bundle: HUNTER2}\n", requireBad},
 	{"a wait on a request that matches", scWait("{polls: 1, request: {method: GET, path: /redfish/v1, match: true}, " +
@@ -724,7 +726,7 @@ const (
 		"or of an operator status, or a head of an answer that has none"
 	wait         = "a wait of polls outside 1 to 1024, an interval outside 24 hours, or no interval, or over 24 hours in all"
 	retried      = "a wait that retries outside 0 to 16 times, or over 24 hours in all"
-	retriedAfter = "a wait that retries with no step before it, or a wait before it"
+	retriedAfter = "a wait that retries with no step before it, or a wait or a clock advance before it"
 )
 
 func TestScenarioRefusals(t *testing.T) {

@@ -145,6 +145,49 @@ func TestConsoleWants(t *testing.T) {
 				}
 			})
 		}
+		for _, c := range []struct {
+			name, text string
+			want       []string
+		}{
+			{"a unit started again once started",
+				"[\x1b[0;32m  OK  \x1b[0m] Started \x1b[0;1;39mPower Control\x1b[0m.\r\n" +
+					"         Starting \x1b[0;1;39mPower Control\x1b[0m...\r\n", []string{"Power Control"}},
+			{"in systemd's own log lines", "[ 9.1] systemd[1]: Started A.\r\n[ 9.5] systemd[1]: Starting A...\r\n",
+				[]string{"A"}},
+			{"a unit started once", "         Starting A...\r\n[  OK  ] Started A.\r\n", nil},
+			{"a unit stopped and started again",
+				"[  OK  ] Started A.\r\n         Stopping A...\r\n[  OK  ] Stopped A.\r\n         Starting A...\r\n", nil},
+			{"a unit started again in a boot after a restart", linux + "[  OK  ] Started A.\r\n" + banner + linux +
+				"         Starting A...\r\n", nil},
+			{"a unit started again after systemd greets a boot the console shows no restart of",
+				linux + "[  OK  ] Started A.\r\n" + welcome + "         Starting A...\r\n", nil},
+			{"a greeting not systemd's", "[  OK  ] Started A.\r\napp: Welcome to A\r\n         Starting A...\r\n",
+				[]string{"A"}},
+			{"a start no unit's", "app: Started A.\r\n         Starting A...\r\n", nil},
+			{"a second start no unit's", "[  OK  ] Started A.\r\napp: Starting A...\r\n", nil},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				var p parser
+				p.feed(sec, []byte(c.text))
+				if !slices.Equal(p.again, c.want) {
+					t.Errorf("started again %q, want %q", p.again, c.want)
+				}
+			})
+		}
+		t.Run("past the units started that are kept, the list is said to be cut, not to have more", func(t *testing.T) {
+			var p parser
+			for i := range maxStarted {
+				p.feed(sec, []byte(fmt.Sprintf("[  OK  ] Started u%d.\r\n", i)))
+			}
+			p.feed(sec, []byte("         Starting u0...\r\n"))
+			if p.moreAgain || p.startedCut || !slices.Equal(p.again, []string{"u0"}) {
+				t.Fatalf("started again %q, more %t, cut %t", p.again, p.moreAgain, p.startedCut)
+			}
+			p.feed(sec, []byte("[  OK  ] Started past.\r\n         Starting past...\r\n"))
+			if p.moreAgain || !p.startedCut || !slices.Equal(p.again, []string{"u0"}) {
+				t.Errorf("past those kept: started again %q, more %t, cut %t", p.again, p.moreAgain, p.startedCut)
+			}
+		})
 		t.Run("at most 64 of each, and said", func(t *testing.T) {
 			var p parser
 			for i := range maxItems + 1 {
@@ -152,8 +195,10 @@ func TestConsoleWants(t *testing.T) {
 					t.Fatalf("more were said to be left out at %d", i)
 				}
 				p.feed(sec, []byte(fmt.Sprintf("Failed to start u%d.\r\nFailed to find the l%d line\r\n", i, i)))
+				p.feed(sec, []byte(fmt.Sprintf("[  OK  ] Started s%d.\r\n         Starting s%d...\r\n", i, i)))
 			}
-			if len(p.failed) != maxItems || len(p.missing) != maxItems || !p.moreFailed || !p.moreMissing {
+			if len(p.failed) != maxItems || len(p.missing) != maxItems || len(p.again) != maxItems || !p.moreFailed ||
+				!p.moreMissing || !p.moreAgain {
 				t.Errorf("%d units and %d lines", len(p.failed), len(p.missing))
 			}
 		})
@@ -169,6 +214,7 @@ func FuzzConsole(f *testing.F) {
 		f.Add([]byte(all.String()), 7)
 	}
 	f.Add([]byte("Failed to start x.\nFailed to find the y line\ngpioget: cannot find line 'z'\n"), 1)
+	f.Add([]byte("[  OK  ] Started x.\n  Stopping x...\n[  OK  ] Started y.\n  Starting y...\n"), 2)
 	f.Add([]byte("[ 3.0] pca953x 0-0041: x\nvendorchip 12-0011: y\ni2c 3-0020: z\n"), 3)
 	f.Fuzz(func(t *testing.T, text []byte, chunk int) {
 		var whole, parts parser
@@ -178,11 +224,12 @@ func FuzzConsole(f *testing.F) {
 			parts.feed(sec, b[:min(n, len(b))])
 		}
 		if !slices.Equal(whole.failed, parts.failed) || !slices.Equal(whole.missing, parts.missing) ||
+			!slices.Equal(whole.again, parts.again) ||
 			!slices.Equal(whole.reached(), parts.reached()) || whole.end() != parts.end() ||
 			!slices.Equal(whole.clients, parts.clients) {
 			t.Fatalf("the chunking changes what is read")
 		}
-		for _, name := range slices.Concat(whole.failed, whole.missing) {
+		for _, name := range slices.Concat(whole.failed, whole.missing, whole.again) {
 			unprintable := func(r rune) bool { return r < 0x20 || r > 0x7e }
 			if name == "" || len(name) > maxName || strings.ContainsFunc(name, unprintable) {
 				t.Fatalf("a name of %d bytes outside the bounds", len(name))
@@ -193,8 +240,8 @@ func FuzzConsole(f *testing.F) {
 				t.Fatalf("a part outside the vocabulary or the bus's addresses")
 			}
 		}
-		if len(whole.failed) > maxItems || len(whole.missing) > maxItems || len(whole.line) > maxLine ||
-			len(whole.clients) > maxClients {
+		if len(whole.failed) > maxItems || len(whole.missing) > maxItems || len(whole.again) > maxItems ||
+			len(whole.started) > maxStarted || len(whole.line) > maxLine || len(whole.clients) > maxClients {
 			t.Fatal("past the caps")
 		}
 	})

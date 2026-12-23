@@ -62,22 +62,22 @@ jobs:
   controller:
     name: ${{ matrix.journey }}
     runs-on: ubuntu-26.04
-    # A journey's legs, each bounded in the Makefile: two live test packages of LIVETIMEOUT (90m) each, and for sdk the
-    # scenarios' EMUTIMEOUT (75m) besides; then 15m for QEMU, the image and the guest's kernel.
+    # Some three times a journey's measured run: 29m for sdk and 10m for catalina on a loaded machine. A hung live test
+    # package ends at the Makefile's LIVETIMEOUT, well within its job.
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - journey: sdk
-            timeout: 270
+            timeout: 90
             url: https://github.com/AspeedTech-BMC/openbmc/releases/download/v11.01/ast2600-default-image.tar.gz
             packing: tar
             download_sha256: 3c5b4d4ccf27b0d208a073f98426db54cd751b96143180cd15df1a83978f832c
             image_sha256: 78edb5c2b18c3fc253a035d324594f0b4df13c9f292867e8f7bbdde9ad3fc72f
             variable: TYTO_TEST_BMC_IMAGE
           - journey: catalina
-            timeout: 195
+            timeout: 30
             url: >-
               https://github.com/legoater/qemu-aspeed-boot/raw/a866feb5ef81245b4827a214584bf6bcc72939f6/images/catalina-bmc/obmc-phosphor-image-catalina-20250619123021.static.mtd.xz
             packing: xz

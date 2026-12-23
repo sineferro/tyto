@@ -169,11 +169,12 @@ type Freeze struct{ Quantity string }
 
 // Offset adds By, decimal text, to each reading the model gives a signal from the next tick, as a sensor reading out of
 // its range does; what reads the signal follows it. A counter takes none, and nor does a signal the offset could drive
-// past the range a number can be written in.
+// past the range a number can be written in, from the value it was given where it is an input given one.
 type Offset struct{ Quantity, By string }
 
 // SetInput gives an input signal the value something outside the machine has it at, decimal text, to read from the next
-// tick until it is given another. It is no fault, and a hold, a freeze or an offset stands over it.
+// tick until it is given another. It is no fault, and a hold, a freeze or an offset stands over it. It takes no value
+// that the signal's offset would drive past the range a number can be written in.
 type SetInput struct{ Quantity, Text string }
 
 // Link sets the width, in lanes, a component's link trains at, as a layer driving its bus would; 0 is a link down. It

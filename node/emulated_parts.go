@@ -41,6 +41,7 @@ func (e *emulatedBMC) feed(ctx context.Context) {
 			// The machine has stopped: the node runs another where it moved, and none once it ends.
 			if cur := n.modelNow(); cur != mo {
 				mo, seq = cur, cur.m.View().Seq()
+				e.settle() // a transition that ended on it before this was shown in no batch the feed reads
 				e.push(ctx, mo, fed)
 				continue
 			}

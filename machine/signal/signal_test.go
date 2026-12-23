@@ -255,7 +255,7 @@ func FuzzCompile(f *testing.F) {
 			}
 			return
 		}
-		if got != text || text != strings.Trim(def, " \t") || !g.Takes("a.x", text) || g.Shifts("a.x", "1") {
+		if got != text || text != strings.Trim(def, " \t") || !g.Takes("a.x", text) || g.Shifts("a.x", "1", "") {
 			t.Fatalf("%q reads %q; want its own text, which it can be held at, and no offset taken", def, got)
 		}
 		if n, ok := new(big.Rat).SetString(text); !ok || n.Sign() == 0 {

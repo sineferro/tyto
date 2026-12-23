@@ -16,6 +16,8 @@ const pinsEvery = 100 * time.Millisecond
 
 // Pin is a pin the firmware drove: its level as first read, before the firmware had time to drive it, and as last read, and
 // how often it was read changed from one whole sweep to the next, which a pin that toggles faster than the sweeps understates.
+// The first whole sweep after a restart is no change: a restart adds one only where the firmware drives the pin again from
+// the level that sweep read.
 type Pin struct {
 	Name       string
 	Rest, Last bool
@@ -36,6 +38,7 @@ type pins struct {
 	all    []pin
 	resets uint64
 	swept  bool // a sweep was whole
+	rebase bool // a reset came since the last whole sweep, whose levels are then the firmware's start, not its changes
 	broken bool // a sweep met an error of the monitor, after which none is made
 }
 
@@ -89,9 +92,12 @@ func (p *pins) sweep(c *emulated.Controller) {
 		level[i] = v
 	}
 	if stale {
+		p.rebase = true
 		return
 	}
 	p.swept = true
+	rebase := p.rebase
+	p.rebase = false
 	for i := range p.all {
 		x := &p.all[i]
 		if x.gone {
@@ -100,7 +106,7 @@ func (p *pins) sweep(c *emulated.Controller) {
 		switch {
 		case !x.read:
 			x.read, x.Rest = true, level[i]
-		case x.Last != level[i]:
+		case !rebase && x.Last != level[i]:
 			x.Changes++
 		}
 		x.Last = level[i]

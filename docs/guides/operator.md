@@ -119,8 +119,9 @@ stays down, and the `controller-reset` that brings it back ends the stop.
 A link shows the width set, capped by the faults standing on its part: none while the part is out, its width seated badly
 while it sits badly; a reseat sets the width back to the link's own. An offset set under a hold or a freeze shows once a
 `machine-release` ends the hold; a second release ends the offset. An offset the signal's range cannot take, such as one
-that could drive it past the largest number it can be written as, is refused 400, and so is one written with a leading
-zero or as `-0`, and any of a signal that the hardware file fixes in exponent form.
+that could drive it past the largest number it can be written as, from the value it was given where it is an input given
+one, is refused 400, and so is one written with a leading zero or as `-0`, and any of a signal that the hardware file
+fixes in exponent form.
 
 A computer has a serial console: the bytes its host writes to it, and the bytes typed to the host. With no host behind
 it, you are the host. The console keeps the last 64 KiB written, through the host's power, its resets, a loss of AC and a
@@ -354,13 +355,16 @@ gives such a signal [`input`](../reference/roost.md#hardwareyaml), and whoever k
 $ curl -s -H "$AUTH" -d '{"signal": "shelf.output", "value": "3100.5"}' $O/machine/input
 ```
 
-The signal, and what reads it, show the value from the next tick, with no decimal you gave rounded away. This is no fault, and none is
-listed: a fault stands over it. A hold or a freeze of the signal wins until its release, which shows the value given last,
-and an offset is added to it. The value is the outside world's, so it outlasts a loss of AC, a power cycle, a controller's
-reset, a move to another level, and a reseat or a replacement of the part; while the part is out or without power the signal
-cannot be read, as any other. No act takes the value back: give the signal the number its `from` has. A snapshot holds the
-value, and a restore gives the one saved, or none where none was. `machine` lists it at `i:<signal>`, once one was given.
-Scheduled, the act changes the value at an instant to come.
+The signal, and what reads it, show the value from the next tick. The signal keeps every decimal you gave; what reads it is
+written in its own decimals, which it takes from the signal's `from`: write `from: 2500.0` where a reader should keep one.
+This is no fault, and none is listed: a fault stands over it. A hold or a freeze of the signal wins until its release, which
+shows the value given last, and an offset is added to it; a value that with the offset would drive the signal past the
+largest number it can be written as is refused 400, as such an offset is. The value is the outside world's, so it outlasts a
+loss of AC, a power cycle, a controller's reset, a move to another level, and a reseat or a replacement of the part; while
+the part is out or without power the signal cannot be read, as any other. No act takes the value back: give the signal the
+number its `from` has. A snapshot holds the value, and a restore gives the one saved, or none where none was. `machine` lists
+it at `i:<signal>` as you wrote it, once one was given, so `310.50` after `310.5` is a change, and the signal is then written
+in two decimals. Scheduled, the act changes the value at an instant to come.
 
 ### Schedule an act
 
@@ -375,7 +379,7 @@ $ curl -s -H "$AUTH" -d '{"after": "5m", "act": "machine-ac-loss", "body": {"fee
 To name the instant and not the wait, give `at` in place of `after`: a date and time with its offset from UTC, as `clock` gives
 the node's own, on the node clock. So several nodes can be given one act for one moment, however long it takes to reach them all.
 An instant that has gone by is due as the add is made, as a wait of `0s` is, and the answer's `due` shows it; one over 720 hours
-ahead is a 400, `too-late`.
+ahead is a 400, `too-late`, as a wait over 720 hours is.
 
 The wait counts from the call, on the node clock: wall time unless you advance or rescale the clock, and then the schedule
 follows it. A `clock-advance` past an entry's due instant is made in steps, so the act sees the clock at that instant, not at the
@@ -798,7 +802,7 @@ The reasons a client can meet:
 | `not-snapshot` | 400 | The body is not a snapshot this node could have saved |
 | `no-entry` | 400 | A clear names an id the node does not hold, or a target with no pin |
 | `no-act` | 400 | The schedule takes no such act: it is none, the node does not hold it, or no entry may make it |
-| `too-late` | 400 | The entry would fall due past the last instant the node's clock reaches |
+| `too-late` | 400 | The entry would fall due over 720 hours ahead, or past the last instant the node's clock reaches |
 | `conflict` | 409 | The node's state refuses, for a cause with no word of its own |
 | `guest-console` | 409 | The host runs in a virtual machine, whose guest alone writes its console |
 | `not-running` | 409 | The host is off, starting or in a reset, so nothing writes to its console |

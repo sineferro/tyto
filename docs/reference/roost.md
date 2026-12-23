@@ -2758,11 +2758,11 @@ must answer exactly that status, so a refusal is expected as `expect: {status: 4
 | `expect` | what must hold |
 | `polls` | at most this many polls, 1 to 1024 |
 | `every` | how far the clock moves after a failed poll; on a node whose host is a virtual machine, whose clock is real, the longest the poll waits for the machine to come to rest; needed for more than one poll, all of them within a day |
-| `retry` | how many times, 0 to 16, the step before the wait is made again where the polls run out, the polls then begun again; 0 without it. Not in a `require`, and not after a wait; all the rounds within a day |
+| `retry` | how many times, 0 to 16, the step before the wait is made again where the polls run out, the polls then begun again; 0 without it. Not in a `require`, and not after a wait or a `clock-advance`, which made again would take the rounds past a day; all the rounds within a day |
 
 `retry` is a client's answer to a controller that takes a request and drops it, as one may drop a power change while a
-forced off is still under way: the step is made again and judged again as it was the first time, and the wait fails
-with `wait bound` only once the last round's polls have run out.
+forced off is still under way: the step is made again and judged again as it was the first time, a failure of it
+reported at its own place, and the wait fails with `wait bound` only once the last round's polls have run out.
 
 A scenario is refused when it is not valid on its own, and by the whole-roost check when it names a role no family has,
 a machine the roost does not have, a bundle or switch a machine that would run it lacks, or a tool the roost does not

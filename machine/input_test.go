@@ -5,6 +5,7 @@ package machine_test
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -137,6 +138,20 @@ func TestSetInput(t *testing.T) {
 			t.Errorf("the sum past the range reads %+v, want it not sampled", v)
 		}
 	})
+	t.Run("of an offset and a value, the one that with the other would drive the signal past the range is refused",
+		func(t *testing.T) {
+			offsets := func(by string) machine.Command { return loadIs(machine.Offset{Quantity: "gpu1.load", By: by}) }
+			m, _ := inputRig(t)
+			mustDo(t, m, offsets("999999000"), machine.Applied)
+			refusedAll(t, m, machine.Invalid, gives("1000"), gives("-1000"))
+			mustDo(t, m, gives("999.5"), machine.Applied)
+			m, clk := inputRig(t)
+			mustDo(t, m, gives("999999999"), machine.Applied)
+			refusedAll(t, m, machine.Invalid, offsets("1"), offsets("-1"))
+			mustDo(t, m, offsets("0.5"), machine.Applied)
+			clk.Advance(time.Second)
+			wantValue(t, m, gpuLoad, "999999999.5", "the largest value offset within the range")
+		})
 	t.Run("no input, no number, or another source is refused", func(t *testing.T) {
 		m, _ := inputRig(t)
 		refusedAll(t, m, machine.Invalid, cmd(operator, machine.SetInput{Quantity: "gpu9.load", Text: "1"}),
@@ -182,6 +197,11 @@ func TestInputSnapshot(t *testing.T) {
 			"of no number":      func(s map[string]any) { s[gpuLoadInput.String()].(map[string]any)["text"] = "hot" },
 			"in exponent form":  func(s map[string]any) { s[gpuLoadInput.String()].(map[string]any)["text"] = "1e3" },
 			"not valid":         func(s map[string]any) { s[gpuLoadInput.String()].(map[string]any)["validity"] = "absent" },
+			"an offset would drive past the range": func(s map[string]any) {
+				offset := maps.Clone(s[gpuLoadInput.String()].(map[string]any))
+				offset["text"] = "999999700"
+				s[machine.Biased("gpu1.load").String()] = offset
+			},
 		} {
 			bad := mutate(t, blob, func(v map[string]any) { edit(stateOf(v)) })
 			if err := m.Restore(bytes.NewReader(bad)); !errors.Is(err, machine.ErrSnapshot) {
@@ -189,6 +209,21 @@ func TestInputSnapshot(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A machine may start with a value given, as one whose outside world was set before it.
+func TestInputStart(t *testing.T) {
+	for text, ok := range map[string]bool{"310.5": true, "hot": false} {
+		s := sigOn()
+		s[gpuLoadInput] = valid(text)
+		tryNew(t, "a start given "+text, machine.Config{SKU: "sig", Hardware: inputHardware(), State: s}, ok)
+	}
+	s := sigOn()
+	s[gpuLoadInput] = valid("310.5")
+	clk := clock.NewDriven(epoch)
+	m := build(t, rigOpts{hw: inputHardware(), state: s, clk: clk})
+	clk.Advance(time.Second)
+	wantTexts(t, m, "a tick after a start given 310.5", map[machine.Key]string{gpuLoad: "310.5", gpuTotal: "360.5"})
 }
 
 func TestInputDefinition(t *testing.T) {

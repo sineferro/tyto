@@ -14,55 +14,57 @@ import (
 	"github.com/sineferro/tyto/operator"
 )
 
-// scheduleCases are the bodies schedule-add reads, whether it takes them, and whether it is the act one names that it does not.
+// scheduleCases are the bodies schedule-add reads, whether it takes them, and why it refuses those it does not.
 var scheduleCases = []struct {
 	name, body string
-	ok, act    bool
+	ok         bool
+	why        string // the reason of a refusal, bad-body where it is none
 }{
-	{"an act and its body", `{"after":"5m","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true, false},
-	{"the longest wait", `{"after":"720h","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true, false},
-	{"the shortest wait", `{"after":"1ns","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true, false},
-	{"a body with space in it", `{"after":"1m","act":"machine-ac-loss","body":{ "feed" : "feed-a" }}`, true, false},
-	{"an act that is a level", `{"after":"1m","act":"level","body":{"bundle":"b2"}}`, true, false},
-	{"an act that gives a body", `{"after":"1m","act":"clock-scale","body":{"scale":2}}`, true, false},
+	{"an act and its body", `{"after":"5m","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true, ""},
+	{"the longest wait", `{"after":"720h","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true, ""},
+	{"the shortest wait", `{"after":"1ns","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true, ""},
+	{"a body with space in it", `{"after":"1m","act":"machine-ac-loss","body":{ "feed" : "feed-a" }}`, true, ""},
+	{"an act that is a level", `{"after":"1m","act":"level","body":{"bundle":"b2"}}`, true, ""},
+	{"an act that gives a body", `{"after":"1m","act":"clock-scale","body":{"scale":2}}`, true, ""},
 	{"an act that expects an image", `{"after":"1m","act":"update-expect","body":{"sha256":"` + strings.Repeat("ab", 32) +
-		`","refuse":"x"}}`, true, false},
-	{"a write to a console", `{"after":"1m","act":"machine-console-write","body":{"computer":"host","text":"x"}}`, true, false},
-	{"a read of a console", `{"after":"1m","act":"machine-console","body":{"computer":"host"}}`, true, false},
-	{"a wait past the bound", `{"after":"720h0m0.000000001s","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
-	{"a wait of none", `{"after":"0s","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true, false},
-	{"a negative wait", `{"after":"-1m","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
-	{"a wait that is no duration", `{"after":"soon","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
-	{"an empty wait", `{"after":"","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
-	{"an instant", `{"at":"2026-01-02T03:04:05.5Z","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true, false},
+		`","refuse":"x"}}`, true, ""},
+	{"a write to a console", `{"after":"1m","act":"machine-console-write","body":{"computer":"host","text":"x"}}`, true, ""},
+	{"a read of a console", `{"after":"1m","act":"machine-console","body":{"computer":"host"}}`, true, ""},
+	{"a wait past the bound", `{"after":"720h0m0.000000001s","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false,
+		"too-late"},
+	{"a wait of none", `{"after":"0s","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true, ""},
+	{"a negative wait", `{"after":"-1m","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, ""},
+	{"a wait that is no duration", `{"after":"soon","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, ""},
+	{"an empty wait", `{"after":"","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, ""},
+	{"an instant", `{"at":"2026-01-02T03:04:05.5Z","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, true, ""},
 	{"an instant with an offset", `{"at":"2026-01-02T03:04:05-05:00","act":"machine-ac-loss","body":{"feed":"feed-a"}}`,
-		true, false},
+		true, ""},
 	{"a wait and an instant", `{"after":"1m","at":"2026-01-02T03:04:05Z","act":"machine-ac-loss","body":{"feed":"feed-a"}}`,
-		false, false},
-	{"an instant with no zone", `{"at":"2026-01-02T03:04:05","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
-	{"an instant that is a wait", `{"at":"5m","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
-	{"an instant that is a number", `{"at":1767322800,"act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
-	{"an act at an instant that is none", `{"at":"2026-01-02T03:04:05Z","act":"no-such-act","body":{}}`, false, true},
-	{"no wait given", `{"act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
-	{"no act given", `{"after":"1m","body":{"feed":"feed-a"}}`, false, false},
-	{"no body given", `{"after":"1m","act":"machine-ac-loss"}`, false, false},
-	{"an act that is none", `{"after":"1m","act":"no-such-act","body":{}}`, false, true},
-	{"the restore, which is no act", `{"after":"1m","act":"restore","body":{"format":1}}`, false, true},
-	{"a read, which is no act", `{"after":"1m","act":"status","body":{}}`, false, true},
-	{"an advance of the clock", `{"after":"1m","act":"clock-advance","body":{"by":"1m"}}`, false, true},
+		false, ""},
+	{"an instant with no zone", `{"at":"2026-01-02T03:04:05","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, ""},
+	{"an instant that is a wait", `{"at":"5m","act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, ""},
+	{"an instant that is a number", `{"at":1767322800,"act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, ""},
+	{"an act at an instant that is none", `{"at":"2026-01-02T03:04:05Z","act":"no-such-act","body":{}}`, false, "no-act"},
+	{"no wait given", `{"act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, ""},
+	{"no act given", `{"after":"1m","body":{"feed":"feed-a"}}`, false, ""},
+	{"no body given", `{"after":"1m","act":"machine-ac-loss"}`, false, ""},
+	{"an act that is none", `{"after":"1m","act":"no-such-act","body":{}}`, false, "no-act"},
+	{"the restore, which is no act", `{"after":"1m","act":"restore","body":{"format":1}}`, false, "no-act"},
+	{"a read, which is no act", `{"after":"1m","act":"status","body":{}}`, false, "no-act"},
+	{"an advance of the clock", `{"after":"1m","act":"clock-advance","body":{"by":"1m"}}`, false, "no-act"},
 	{"an entry added", `{"after":"1m","act":"schedule-add","body":{"after":"1m","act":"level","body":{"bundle":"b2"}}}`,
-		false, true},
-	{"an entry cleared", `{"after":"1m","act":"schedule-clear","body":{"all":true}}`, false, true},
-	{"a body the act refuses", `{"after":"1m","act":"machine-ac-loss","body":{"feed":""}}`, false, false},
-	{"a body of another act", `{"after":"1m","act":"machine-ac-loss","body":{"computer":"host"}}`, false, false},
-	{"a body with a member the act lacks", `{"after":"1m","act":"machine-ac-loss","body":{"feed":"feed-a","x":1}}`, false, false},
-	{"a body that is an empty object", `{"after":"1m","act":"machine-ac-loss","body":{}}`, false, false},
-	{"a body that is null", `{"after":"1m","act":"machine-ac-loss","body":null}`, false, false},
-	{"a body that is a list", `{"after":"1m","act":"machine-ac-loss","body":[]}`, false, false},
-	{"a body that is text", `{"after":"1m","act":"machine-ac-loss","body":"feed-a"}`, false, false},
-	{"an act that is a number", `{"after":"1m","act":1,"body":{"feed":"feed-a"}}`, false, false},
-	{"a wait that is a number", `{"after":60,"act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, false},
-	{"a body that repeats a member", `{"after":"1m","act":"machine-ac-loss","body":{"feed":"a","feed":"b"}}`, false, false},
+		false, "no-act"},
+	{"an entry cleared", `{"after":"1m","act":"schedule-clear","body":{"all":true}}`, false, "no-act"},
+	{"a body the act refuses", `{"after":"1m","act":"machine-ac-loss","body":{"feed":""}}`, false, ""},
+	{"a body of another act", `{"after":"1m","act":"machine-ac-loss","body":{"computer":"host"}}`, false, ""},
+	{"a body with a member the act lacks", `{"after":"1m","act":"machine-ac-loss","body":{"feed":"feed-a","x":1}}`, false, ""},
+	{"a body that is an empty object", `{"after":"1m","act":"machine-ac-loss","body":{}}`, false, ""},
+	{"a body that is null", `{"after":"1m","act":"machine-ac-loss","body":null}`, false, ""},
+	{"a body that is a list", `{"after":"1m","act":"machine-ac-loss","body":[]}`, false, ""},
+	{"a body that is text", `{"after":"1m","act":"machine-ac-loss","body":"feed-a"}`, false, ""},
+	{"an act that is a number", `{"after":"1m","act":1,"body":{"feed":"feed-a"}}`, false, ""},
+	{"a wait that is a number", `{"after":60,"act":"machine-ac-loss","body":{"feed":"feed-a"}}`, false, ""},
+	{"a body that repeats a member", `{"after":"1m","act":"machine-ac-loss","body":{"feed":"a","feed":"b"}}`, false, ""},
 }
 
 // planned is a schedule that holds what it is handed, and answers with what a test sets.
@@ -137,9 +139,9 @@ func TestScheduleAdd(t *testing.T) {
 				case c.ok && (w.Code != 200 || len(p.added) != 1):
 					t.Errorf("%s: %d with %d entries added, want 200 and one", c.name, w.Code, len(p.added))
 				case !c.ok:
-					want := "bad-body"
-					if c.act {
-						want = "no-act"
+					want := c.why
+					if want == "" {
+						want = "bad-body"
 					}
 					if got := reasonOf(t, c.name, w, 400); got != want {
 						t.Errorf("%s: the reason is %s, want %s", c.name, got, want)

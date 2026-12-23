@@ -14,6 +14,8 @@ import (
 const (
 	maxItems = 64
 	maxName  = 64
+	// maxStarted is the most units a boot is seen to have started that are kept, to tell one started again.
+	maxStarted = 1024
 	// maxLine is the most bytes kept of a line of the console; what follows it is passed over.
 	maxLine = 1024
 )
@@ -57,6 +59,13 @@ var markers = []struct {
 var (
 	escapes = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]?`)
 	failed  = regexp.MustCompile(`(?:^ *|\[ *FAILED *\] |systemd\[1\]: )Failed to start (.+)$`)
+	// A service whose process ends once systemd took it as started is started again by its unit's restart, and systemd
+	// says nothing of the end on the console: under load the same end comes before the start is taken, and is a failure.
+	started  = regexp.MustCompile(`(?:^\[ *OK *\] |systemd\[1\]: )Started (.+)$`)
+	starting = regexp.MustCompile(`(?:^ *|systemd\[1\]: )Starting (.+)$`)
+	stopped  = regexp.MustCompile(`(?:^\[ *OK *\] |^ *|systemd\[1\]: )Stopp(?:ed|ing) (.+)$`)
+	// systemd greets each boot once, also one whose loader and kernel said nothing the console shows.
+	greeting = regexp.MustCompile(`^ *Welcome to `)
 	// As the power service and libgpiod's tools say it.
 	missing = []*regexp.Regexp{
 		regexp.MustCompile(`Failed to find the (\S+) line\b`),
@@ -110,8 +119,14 @@ type parser struct {
 	seen                    [StageRedfish + 1]bool
 	failed, missing         []string
 	moreFailed, moreMissing bool
-	clients                 []Client
-	moreClients             bool
+	// started is the units the boot has started and not stopped, again those of them it started a second time, and
+	// startedCut that a start was not kept, so the list may leave a unit out.
+	started     map[string]bool
+	again       []string
+	moreAgain   bool
+	startedCut  bool
+	clients     []Client
+	moreClients bool
 	// base is the stage at the end of the last whole line, boot the console's markers seen since the last restart, and
 	// inLine those the line so far holds.
 	base         Stage
@@ -143,6 +158,9 @@ func (p *parser) feed(at time.Duration, b []byte) {
 			return
 		}
 		p.names(text)
+		if p.restart() {
+			clear(p.started)
+		}
 		p.base, p.boot = p.next()
 		p.inLine = [StageRedfish + 1]bool{}
 		p.line, b = p.line[:0], b[i+1:]
@@ -162,18 +180,12 @@ func (p *parser) looking() bool {
 // next is the stage and the markers of the boot once the line so far is taken. A loader or a kernel earlier than the stage
 // reached is a restart; the lines of init go on after a login prompt, and are none.
 func (p *parser) next() (Stage, [StageRedfish + 1]bool) {
-	first := StageNone
-	for s := StageLoader; s <= StageLogin; s++ {
-		if p.inLine[s] {
-			first = s
-			break
-		}
-	}
+	first := p.first()
 	if first == StageNone {
 		return p.base, p.boot
 	}
 	base, boot := p.base, p.boot
-	if first <= StageKernel && first < base {
+	if p.restart() {
 		base, boot = StageNone, [StageRedfish + 1]bool{}
 	}
 	for s := first; s <= StageLogin; s++ {
@@ -182,6 +194,22 @@ func (p *parser) next() (Stage, [StageRedfish + 1]bool) {
 		}
 	}
 	return base, boot
+}
+
+// first is the earliest stage the line so far marks.
+func (p *parser) first() Stage {
+	for s := StageLoader; s <= StageLogin; s++ {
+		if p.inLine[s] {
+			return s
+		}
+	}
+	return StageNone
+}
+
+// restart says that the line so far is of a boot after a restart.
+func (p *parser) restart() bool {
+	first := p.first()
+	return first != StageNone && first <= StageKernel && first < p.base
 }
 
 // end is the stage the console was at when it was last read: the furthest since the last restart.
@@ -207,6 +235,7 @@ func (p *parser) names(text string) {
 	if m := failed.FindStringSubmatch(text); m != nil {
 		add(&p.failed, &p.moreFailed, strings.TrimRight(m[1], ". "))
 	}
+	p.units(text)
 	if m := bound.FindStringSubmatch(text); m != nil && m[1] != "i2c" {
 		p.client(m[1], m[2], m[3])
 	}
@@ -214,6 +243,34 @@ func (p *parser) names(text string) {
 		if m := re.FindStringSubmatch(text); m != nil {
 			add(&p.missing, &p.moreMissing, m[1])
 		}
+	}
+}
+
+// units takes what a line says of a unit's start and stop.
+func (p *parser) units(text string) {
+	if greeting.MatchString(text) {
+		clear(p.started)
+		return
+	}
+	unit := func(re *regexp.Regexp) string {
+		if m := re.FindStringSubmatch(text); m != nil {
+			return cut(strings.TrimSpace(strings.TrimRight(m[1], ". ")))
+		}
+		return ""
+	}
+	if name := unit(started); name != "" {
+		switch {
+		case p.started == nil:
+			p.started = map[string]bool{name: true}
+		case len(p.started) < maxStarted || p.started[name]:
+			p.started[name] = true
+		default:
+			p.startedCut = true
+		}
+	} else if name := unit(starting); name != "" && p.started[name] {
+		add(&p.again, &p.moreAgain, name)
+	} else if name := unit(stopped); name != "" {
+		delete(p.started, name)
 	}
 }
 

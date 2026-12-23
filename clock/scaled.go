@@ -102,6 +102,9 @@ func (n *Scaled) SetScale(f float64) error {
 	if f != 0 && !(f >= minScale && f <= maxScale) {
 		return errScale
 	}
+	if f == 0 {
+		f = 0 // a negative zero would wait on the base for -Inf, which re-arms every nanosecond
+	}
 	n.mu.Lock()
 	n.anchor()
 	n.scale = f

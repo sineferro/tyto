@@ -69,24 +69,33 @@ func imageLines(path string) ([]Controller, bool) {
 }
 
 // controllers are those the device trees in the image name lines of, the trees found by their header anywhere in it. A tree
-// that is held twice, as in an image with two copies of its kernel, gives its controllers once.
+// that is held twice, as in an image with two copies of its kernel, gives its controllers once, and only a tree that gives
+// one not yet found counts to maxTrees; more says one past them was found.
 func controllers(r io.ReaderAt, size int64) (out []Controller, more bool) {
-	trees := 0
+	trees, past := 0, false
+	lowest, soc := uint64(0), false
 	var buf [scanChunk + 3]byte
-	for at := int64(0); at < size && trees < maxTrees; at += scanChunk {
+	for at := int64(0); at < size && !past; at += scanChunk {
 		n, _ := r.ReadAt(buf[:min(int64(len(buf)), size-at)], at)
-		for i := 0; i+4 <= n && trees < maxTrees; i++ {
+		for i := 0; i+4 <= n && !past; i++ {
 			if binary.BigEndian.Uint32(buf[i:]) != fdtMagic {
 				continue
 			}
 			found, ok := tree(r, at+int64(i))
-			if !ok {
+			if !ok || !slices.ContainsFunc(found, func(c Controller) bool { return fresh(out, c) }) {
 				continue
+			}
+			if trees == maxTrees {
+				more, past = true, true
+				break
 			}
 			trees++
 			for _, c := range found {
+				if c.soc && (!soc || c.addr < lowest) {
+					lowest, soc = c.addr, true
+				}
 				switch {
-				case slices.ContainsFunc(out, func(x Controller) bool { return same(x, c) }):
+				case !fresh(out, c):
 				case len(out) == maxControls:
 					more = true
 				default:
@@ -95,22 +104,25 @@ func controllers(r io.ReaderAt, size int64) (out []Controller, more bool) {
 			}
 		}
 	}
-	markMain(out)
+	if soc {
+		markMain(out, lowest)
+	}
 	return out, more
+}
+
+// fresh is whether c names lines and is not among out.
+func fresh(out []Controller, c Controller) bool {
+	return len(c.Names) > 0 && !slices.ContainsFunc(out, func(x Controller) bool { return same(x, c) })
 }
 
 func same(a, b Controller) bool {
 	return a.Node == b.Node && a.Kind == b.Kind && slices.Equal(a.Names, b.Names)
 }
 
-// markMain marks the SoC's controller of the lowest unit address as the main one, whose lines are the pins the probe reads.
-func markMain(cs []Controller) {
-	best := -1
-	for i, c := range cs {
-		if c.soc && (best < 0 || c.addr < cs[best].addr) {
-			best = i
-		}
-	}
+// markMain marks as the main one the controller at the SoC's lowest unit address, whose lines are the pins the probe reads.
+// Where the SoC's controller there names no line, none is the main one.
+func markMain(cs []Controller, lowest uint64) {
+	best := slices.IndexFunc(cs, func(c Controller) bool { return c.soc && c.addr == lowest })
 	if best < 0 {
 		return
 	}
@@ -185,7 +197,7 @@ func walk(s, strs []byte) (out []Controller, ok bool) {
 					path += "/" + nodeName(p.name)
 				}
 			}
-			if c, named := controllerOf(n, path+"/"+nodeName(n.name)); named {
+			if c, named := controllerOf(n, path+"/"+nodeName(n.name)); named || c.soc {
 				out = append(out, c)
 			}
 		case 3: // a property
@@ -220,8 +232,9 @@ func walk(s, strs []byte) (out []Controller, ok bool) {
 
 func align(p int) int { return (p + 3) &^ 3 }
 
-// controllerOf is the node at path as a controller, where it names a line. Its kind is by its compatible string alone, so
-// that no other word of the tree reaches a report; the names of its path are held to the characters a node's name has.
+// controllerOf is the node at path as a controller, and whether it names a line; one of the SoC's that names none is kept
+// for its address. Its kind is by its compatible string alone, so that no other word of the tree reaches a report; the
+// names of its path are held to the characters a node's name has.
 func controllerOf(n fdtNode, path string) (Controller, bool) {
 	c := Controller{Node: path[:min(len(path), maxPath)], Kind: KindOther}
 	for i, name := range n.names {
@@ -233,9 +246,6 @@ func controllerOf(n fdtNode, path string) (Controller, bool) {
 		default:
 			c.Names = append(c.Names, LineName{Index: i, Name: name})
 		}
-	}
-	if len(c.Names) == 0 {
-		return c, false
 	}
 	vendor, model, _ := strings.Cut(n.compatible, ",")
 	switch {
@@ -256,7 +266,7 @@ func controllerOf(n fdtNode, path string) (Controller, bool) {
 	case strings.HasPrefix(model, "pca95") || strings.HasPrefix(model, "pca96") || strings.HasPrefix(model, "tca95"):
 		c.Kind = KindExpander
 	}
-	return c, true
+	return c, len(c.Names) > 0
 }
 
 // lineName is a name held to the characters the kernel's line names are made of, and to maxName; one of other bytes is none.

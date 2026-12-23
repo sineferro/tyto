@@ -375,7 +375,7 @@ func TestParseGates(t *testing.T) {
 		}{
 			"SDK": {ids("T-EMUC", 10, 13, 21, 22, 24, 30, 31, 32, 40, 41, 42, 43, 50, 52, 53, 60, 95),
 				[]string{"./emulated", "./emulated/probe", "./node"}},
-			"CATALINA": {ids("T-EMUC", 27, 36, 55, 58, 64, 122), []string{"./node"}},
+			"CATALINA": {ids("T-EMUC", 27, 36, 55, 58, 122), []string{"./node"}},
 		} {
 			if got := live[name]; !slices.Equal(got.IDs, s.ids) || !slices.Equal(got.Dirs, s.dirs) || len(got.Cases) != 0 {
 				t.Errorf("suite %s is %+v, want %v in %v, with no case lines", name, got, s.ids, s.dirs)

@@ -189,12 +189,11 @@ EMULATED     = connection-faults gofish-power ipmi-power ipmi-boot
 # them up to 6m to bring the machine and the firmware to its start and 3m for its steps. A firmware lost between two fails
 # the machine's others without waiting it out again.
 EMUTIMEOUT  ?= 75m
-# The gate cases that only the live tests of the emulated controller carry, and how long the tests of one package may take.
-# The longest, the node's on the SDK image, start or restart its firmware some eight times, up to 10m each, and take some
-# minutes besides. That is not the sum of every wait's own bound: a run whose updates and boots all come near theirs ends
-# here.
+# The gate cases that only the live tests of the emulated controller carry, and how long the tests of one package may take:
+# the bound that catches a hung package, not the sum of its waits' own bounds. A whole journey took some 29m on the SDK
+# image and 10m on the second board's on a loaded machine; each bound is well above that and below the job's own.
 LIVEGATES    = testing/gates/emulated-live.txt
-LIVETIMEOUT ?= 90m
+LIVETIMEOUT ?= $(if $(filter catalina,$(JOURNEY)),20m,$(if $(JOURNEY),40m,60m))
 # The scenario runner: the scenarios of a roost, each on the machines that have what it needs.
 GATERUN      = $(GO) run -ldflags '$(LDFLAGS)' ./internal/dev/gaterun
 # The unix systems make cross builds and vets for, and the tag sets it vets: both, or testhooks alone, as CI's build

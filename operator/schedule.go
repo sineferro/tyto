@@ -100,8 +100,11 @@ func (bl *builder) entry(b scheduleBody) (add func(Schedule) (int, time.Time, er
 		add = func(s Schedule) (int, time.Time, error) { return s.AddAt(*b.At, b.Act, b.Body) }
 	default:
 		after, err := time.ParseDuration(*b.After)
-		if err != nil || after < 0 || after > MaxAfter {
+		if err != nil || after < 0 {
 			return nil, ErrBody
+		}
+		if after > MaxAfter {
+			return nil, Invalid("too-late") // as an instant that far ahead is
 		}
 		add = func(s Schedule) (int, time.Time, error) { return s.Add(after, b.Act, b.Body) }
 	}

@@ -260,9 +260,15 @@ func withSSIF() *platform.Recipe {
 // wait for a byte that no one answers.
 func (r *rig) askSSIF(c *Controller, rq Request, bmc *ssifBMC) asked {
 	r.t.Helper()
+	return r.overSSIF(bmc, func() (Reply, error) { return c.Ask(context.Background(), rq) })
+}
+
+// overSSIF runs ask in the background and drives the clock as askSSIF does.
+func (r *rig) overSSIF(bmc *ssifBMC, ask func() (Reply, error)) asked {
+	r.t.Helper()
 	done, out := make(chan struct{}), make(chan asked, 1)
 	go func() {
-		reply, err := c.Ask(context.Background(), rq)
+		reply, err := ask()
 		out <- asked{reply, err}
 		close(done)
 	}()

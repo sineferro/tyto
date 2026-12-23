@@ -101,8 +101,10 @@ func (s *Scenario) valid() error {
 			}
 			return err
 		}
-		if st.Wait != nil && st.Wait.Retry > 0 && (i == 0 || s.Steps[i-1].Wait != nil) {
-			return bad("a wait that retries with no step before it, or a wait before it")
+		// A clock advance made again would move the clock past the day a wait's rounds are held to.
+		if st.Wait != nil && st.Wait.Retry > 0 && (i == 0 || s.Steps[i-1].Wait != nil ||
+			s.Steps[i-1].Operator != nil && s.Steps[i-1].Operator.Act == "clock-advance") {
+			return bad("a wait that retries with no step before it, or a wait or a clock advance before it")
 		}
 	}
 	return nil

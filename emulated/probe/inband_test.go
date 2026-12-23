@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -36,7 +37,7 @@ func playChannels(t *testing.T, b *bench, plays map[int]channelPlay) func() []in
 		mu.Lock()
 		asked = append(asked, kcs)
 		mu.Unlock()
-		if rq.NetFn != 6 || rq.Cmd != 1 || patience < 30*time.Second {
+		if rq.NetFn != 6 || rq.Cmd != 1 || patience != time.Minute {
 			t.Errorf("asked %+v with patience %v", rq, patience)
 		}
 		p := plays[kcs]
@@ -115,6 +116,43 @@ func TestInband(t *testing.T) {
 		}
 		if got := asked(); !slices.Equal(got, []int{1, 2, 3, 4, 0}) {
 			t.Errorf("asked %v", got)
+		}
+	})
+	t.Run("the trace is turned off before the interfaces are asked, and a trace that stays on asks none", func(t *testing.T) {
+		for _, refused := range []bool{false, true} {
+			b := newBench(t)
+			asked := playChannels(t, b, nil)
+			played := askOver
+			var saw []string
+			askOver = func(c *emulated.Controller, ctx context.Context, kcs int, patience time.Duration,
+				rq emulated.Request) (emulated.Reply, error) {
+				if kcs == 1 {
+					saw = b.proc.SyncFull()
+				}
+				return played(c, ctx, kcs, patience, rq)
+			}
+			conf := vmtest.Conf{Events: emulated.UnansweredEvent + "\n", RefusePin: "*", Refuse: "qom-set"}
+			if refused {
+				conf.Refuse = "trace-event-set-state"
+			}
+			b.prog.Configure(b.prog.Path, conf)
+			b.status.Store(http.StatusOK)
+			b.start()
+			b.trace("")
+			b.sweep()
+			b.clk.AwaitArms(t, time.Second, 1)
+			b.clk.Advance(2 * time.Second)
+			b.clk.AwaitArms(t, linger, 1)
+			b.clk.Advance(linger)
+			r := b.wait()
+			off := `trace-event-set-state {"enable":false,"name":"` + emulated.UnansweredEvent + `"}`
+			switch {
+			case !refused && (!slices.Contains(saw, off) || r.TraceCut || len(asked()) != kcsChannels):
+				t.Errorf("asked %v, the trace turned off before %t, cut %t", asked(), slices.Contains(saw, off), r.TraceCut)
+			case refused && (len(asked()) != 0 ||
+				!strings.HasSuffix(text(r), "in-band interfaces: not asked: the trace could not be turned off\n")):
+				t.Errorf("asked %v:\n%s", asked(), text(r))
+			}
 		}
 	})
 	t.Run("the run's bound ends the asking, and what was left is not asked", func(t *testing.T) {

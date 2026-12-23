@@ -252,6 +252,24 @@ func (m *Core) Do(c Command) Result {
 	return r
 }
 
+// DoSeen is Do for an order its caller decided on seen, the power it read of computer. Where the computer's power, once
+// every transition due by now is applied, is no longer seen, it refuses c with the constraint Moved and changes nothing, so
+// that the caller reads the machine again and decides anew; else it applies c at that same instant.
+func (m *Core) DoSeen(c Command, computer, seen string) Result {
+	r := Result{Outcome: Invalid}
+	c = owned(c)
+	m.submit(func() {
+		now := m.now()
+		m.drain(now)
+		if m.head.text(Region(computer, PowerRegion)) != seen {
+			r = refused(Moved)
+			return
+		}
+		r = m.take(c, now)
+	})
+	return r
+}
+
 // Takes says whether the machine would apply c now. It applies what is already due, and nothing of c.
 func (m *Core) Takes(c Command) bool {
 	var ok bool

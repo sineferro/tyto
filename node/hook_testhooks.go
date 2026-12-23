@@ -193,6 +193,23 @@ func onLineTaken(f func(emulated.Word, machine.Act)) {
 	takingLines.Store(&f)
 }
 
+// readingPower is what powerRead calls. A test sets it with onPowerRead, and nil undoes it.
+var readingPower atomic.Pointer[func()]
+
+func powerRead() {
+	if f := readingPower.Load(); f != nil {
+		(*f)()
+	}
+}
+
+func onPowerRead(f func()) {
+	if f == nil {
+		readingPower.Store(nil)
+		return
+	}
+	readingPower.Store(&f)
+}
+
 // askingLinks is what linkAsked calls. A test sets it, and nil undoes it.
 var askingLinks atomic.Pointer[func(string)]
 

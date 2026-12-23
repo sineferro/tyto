@@ -138,6 +138,42 @@ func TestDeviceTreeLines(t *testing.T) {
 				}
 			}
 		})
+		t.Run("at most eight trees that name a controller not yet found are read, and a ninth is said", func(t *testing.T) {
+			expander := func(i int) []byte {
+				return build(dtNode{kids: []dtNode{{name: fmt.Sprintf("gpio@%x", i), compatible: "nxp,pca9555",
+					lines: []string{"N"}}}})
+			}
+			var empty, eight [][]byte
+			for i := range maxTrees {
+				empty = append(empty, build(dtNode{kids: []dtNode{{name: "leds", compatible: "gpio-leds"}}}))
+				eight = append(eight, expander(i))
+			}
+			for _, c := range []struct {
+				name     string
+				image    []byte
+				n        int
+				wantMore bool
+			}{
+				{"eight, each again", slices.Concat(slices.Concat(eight...), slices.Concat(eight...)), maxTrees, false},
+				{"eight that name nothing, then one that does", slices.Concat(slices.Concat(empty...), expander(9)), 1, false},
+				{"nine", slices.Concat(slices.Concat(eight...), expander(9)), maxTrees, true},
+			} {
+				got, more := controllers(bytes.NewReader(c.image), int64(len(c.image)))
+				if len(got) != c.n || more != c.wantMore {
+					t.Errorf("%s: %d controllers, more %t", c.name, len(got), more)
+				}
+			}
+		})
+		t.Run("the SoC's controller of the lowest address is the main one though it names no line", func(t *testing.T) {
+			dt := build(dtNode{kids: []dtNode{
+				{name: "gpio@1e780000", compatible: "aspeed,ast2600-gpio"},
+				{name: "gpio@1e780800", compatible: "aspeed,ast2600-gpio", lines: []string{"SECOND_0"}},
+			}})
+			got, _ := controllers(bytes.NewReader(dt), int64(len(dt)))
+			if len(got) != 1 || got[0].Kind != KindGPIO || got[0].Names[0].Pin != "" {
+				t.Errorf("controllers %+v", got)
+			}
+		})
 		t.Run("at most 256 names of a controller and 32 controllers, and said", func(t *testing.T) {
 			many := make([]string, maxNames+1)
 			for i := range many {
@@ -159,6 +195,8 @@ func TestDeviceTreeLines(t *testing.T) {
 func FuzzDeviceTree(f *testing.F) {
 	f.Add(build(board))
 	f.Add(build(dtNode{kids: []dtNode{{name: "gpio@0", compatible: "aspeed,ast2500-gpio", lines: []string{"A"}}}}))
+	f.Add(build(dtNode{kids: []dtNode{{name: "gpio@0", compatible: "aspeed,ast2600-gpio"},
+		{name: "gpio@800", compatible: "aspeed,ast2600-gpio", lines: []string{"A"}}}}))
 	f.Fuzz(func(t *testing.T, image []byte) {
 		got, _ := controllers(bytes.NewReader(image), int64(len(image)))
 		if len(got) > maxControls {

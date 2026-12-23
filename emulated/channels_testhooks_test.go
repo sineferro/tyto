@@ -75,6 +75,25 @@ func TestAskOver(t *testing.T) {
 			})
 		}
 	})
+	t.Run("an SSIF whose address the firmware never takes took no byte, and one that took the request did", func(t *testing.T) {
+		r := newRig(t)
+		c := r.open(withSSIF())
+		r.running(c)
+		bmc := playSSIF(t, r, echoed)
+		bmc.set(func() { bmc.refuse["W"] = 1 << 20 })
+		over := func() (Reply, error) { return c.AskOver(context.Background(), 0, time.Minute, getDeviceID) }
+		if got := r.overSSIF(bmc, over); !errors.Is(got.err, ErrUntaken) || got.reply.Code != CodeTimeout {
+			t.Errorf("an address never taken: %+v", got)
+		}
+		bmc.set(func() { bmc.refuse["W"] = 0 })
+		if got := r.overSSIF(bmc, over); got.err != nil {
+			t.Fatalf("a request answered: %+v", got)
+		}
+		bmc.set(func() { bmc.refuse["R"] = 80*ssifRefusals + 10 })
+		if got := r.overSSIF(bmc, over); !errors.Is(got.err, ErrStalled) || errors.Is(got.err, ErrUntaken) {
+			t.Errorf("a request taken and never answered: %+v", got)
+		}
+	})
 	t.Run("no SSIF in the recipe", func(t *testing.T) {
 		r := newRig(t)
 		c := r.open(withKCS())

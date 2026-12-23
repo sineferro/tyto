@@ -59,7 +59,7 @@ func FuzzCounter(f *testing.F) {
 		k := slices.Index(order, "a.k")
 		offset := map[int]string{c: by} // a counter is never offset, whatever it is offset by
 		shift, shifts := new(big.Rat).SetString(by)
-		if shifts = shifts && g.Shifts("a.k", by); shifts {
+		if shifts = shifts && g.Shifts("a.k", by, ""); shifts {
 			offset[k] = by
 		}
 		rate := constant.FindStringSubmatch(def)

@@ -29,6 +29,10 @@ Beside this guide you will want:
 - A roost with a platform tree for the machine, and in it an [emulation file](#the-emulation-file) for the controller.
 - On Linux, a QEMU built with seccomp, or `--no-sandbox` ([the sandbox](#the-sandbox)).
 - About 1 GB of memory and a couple of processors for each emulated controller, beside the host's own.
+- Disk for the drives. tyto writes each flash drive of the emulation file in full and copies the image's pieces into
+  each drive, so a run takes about the size of its flashes and the image's full length, holes included, in disk where
+  its directory is: the temporary directory or `--out` for the probe, the settings file's `directory` for a node. The
+  blank rest of an eMMC drive takes none. A drive is at most 4 GiB, and a recipe's drives together at most 16 GiB.
 
 With `11.1.3-sineferro-2`, which uses the system's libslirp, IPMI over LAN to an emulated BMC gets no answer, and a client
 that drops a connection to the BMC can stall the firmware. Use a later release where there is one.
@@ -44,6 +48,33 @@ xz -dc image.static.mtd.xz > image-bmc
 tar -xzOf ast2600-default-image.tar.gz ast2600-default-image/image-bmc > image-bmc
 ```
 
+tyto reads the image as raw bytes. An image published as qcow2 is converted to raw first, with QEMU's own `qemu-img`:
+
+```
+qemu-img convert -O raw image.qcow2 image-bmc
+```
+
+### An image that boots from eMMC
+
+Without `--emulation` the probe puts the image whole at 0 of one flash of its size, as a flash-booting board wants. An
+image that boots from eMMC needs an emulation file from the first run, given with `--emulation`, whose `storage` puts it
+on an eMMC drive:
+
+```yaml
+storage:
+  - {as: flash, size: 128MiB}
+  - {as: emmc, index: 2, size: 4GiB, pieces: [{at: 0}]}
+```
+
+- The image is laid out as QEMU's eMMC wants it: the boot partitions first, the user area after them. QEMU's
+  documentation for the board's machine shows how such an image is built. The piece puts it whole at 0 of the drive.
+- The first drive is still a flash, the boot flash, left blank with no pieces. Its size is that of the board's flash
+  chip, 128 MiB in the example: the emulator refuses to start with a flash of another size, and says so in its last
+  messages, which the report quotes.
+- The eMMC drive's `index` is the one at which the board's QEMU machine attaches its eMMC, 2 in the example. QEMU's
+  documentation for the machine, or its functional test for the machine, gives it as the `index` of the `if=sd` drive.
+- The drive is at most 4 GiB, so an eMMC image larger than that is not served yet (see the limits below).
+
 ## Ask the image what it wants
 
 `tyto fw probe` boots an image with no machine behind it and reports what it looked for:
@@ -53,11 +84,12 @@ tyto fw probe --emulator /opt/qemu/bin/qemu-system-arm --machine ast2600-evb --i
 ```
 
 The report says how far the boot got (`loader`, `kernel`, `init`, `login`, `redfish`) and when, the restarts, the units
-that failed to start, the GPIO lines the console says were not found, the lines the image's device trees name, the inputs
-the firmware watches, the pins of the main GPIO controller the firmware drove, where the emulator traces them with its
-`log` backend the I2C addresses nothing answered, and how each in-band interface answered. After the report it prints an
-emulation file as far as the run tells. `--out` keeps both, as `report.txt` and `emulation.yaml`, with the
-console in `console.log`.
+that failed to start or were started again with no stop between (most often a service whose process ended once it was
+started, on purpose or not; systemd shows that only while it starts up), the GPIO lines the console says were not found,
+the lines the image's device trees name, the inputs the firmware watches, the pins of the main GPIO controller the
+firmware drove, where the emulator traces them with its `log` backend the I2C addresses nothing answered, and how each
+in-band interface answered. After the report it prints an emulation file as far as the run tells. `--out` keeps both, as
+`report.txt` and `emulation.yaml`, with the console in `console.log`.
 
 The exit code is 0 when the service root answered and 1 when it did not. A slow or loaded machine needs a longer `--within`
 than the default 5 minutes. To probe again with a change, give your file with `--emulation`. The
@@ -105,26 +137,37 @@ board's documents and device tree say.
 
 The report has these parts for it:
 
-- **The lines the device trees name.** The probe reads every device tree in the image and lists the lines each GPIO
-  controller names, under the controller and its kind: the main GPIO controller (by pin, such as `gpioP0`), another GPIO
-  controller, a serial GPIO controller, an I2C GPIO expander or another controller. The names are the board's own, such as
-  a power button or a power-good line, and are the best start for `lines`. Lines of a serial GPIO controller or an I2C
-  expander cannot be wired.
+- **The lines the device trees name.** The probe reads the device trees in the image, up to eight that each name a
+  controller not found in one before, says `and more` where there is another, and lists the lines each GPIO controller
+  names, under the controller and its kind: the main GPIO controller (the SoC's at the lowest address, by pin, such as
+  `gpioP0`; none where that one names no line), another GPIO controller, a serial GPIO controller, an I2C GPIO expander
+  or another controller. The names are the board's own, such as a power button or a power-good line, and are the best
+  start for `lines`. Lines of a serial GPIO controller or an I2C expander cannot be wired.
 - **The inputs the firmware watches.** The pins of the main controller that are inputs with their edge interrupts on,
   each with its name where the device tree gives one. The firmware waits on these, so a power-good line or a button is
   among them where it is on the main controller. An input the firmware only reads now and then is not told apart from an
   untouched pin.
 - **The pins the firmware drove**, each as `rest 0, last 1, changes seen 37`: its level at rest, its last level and how
-  often it was seen to change, with its name. The pins are read every so often, so a count is a least. A pin that changes
-  all the time is a heartbeat or a status light, not a power line; a pin set once at boot is a level, such as a select
-  line. A power output changes when the firmware turns the host on or off, and seldom otherwise.
+  often it was seen to change, with its name. The pins are read every so often, so a count is a least. A restart puts the
+  pins back and is not counted, but the firmware driving a pin again after it is, so weigh a count against the restarts. A
+  pin that changes all the time is a heartbeat or a status light, not a power line; a pin set once at boot is a level,
+  such as a select line. A power output changes when the firmware turns the host on or off, and seldom otherwise.
 - **The I2C addresses nothing answered**, each with the kernel driver the console says took it: one of a fixed list of
   names, such as `at24` for an EEPROM or `pmbus` for a power part, `another driver`, or `no driver on the console` for one
-  a program asked for, as a scan of the bus does. The driver says which `i2c` part to play there.
+  a program asked for, as a scan of the bus does, or one whose driver the console did not tell of. A bus is matched by
+  its number, and the kernel numbers its buses by the device tree's aliases or else in the order it found them, so the
+  numbers can differ from the emulator's; a kernel booted `quiet` tells of no driver at all. The driver says which `i2c`
+  part to play there. The trace ends before the in-band interfaces are asked, so the SSIF's own address is not among
+  them.
 - **The in-band interfaces.** Once the service answered, each KCS channel from 1 to 4 and the SSIF the emulation file
-  names is asked for the device id once, each waited for up to a minute within `--within`. Each says `answered` with the
-  completion code and the time taken, `took no byte of the request` (nothing in the firmware serves that channel), `took
-  the request, no answer`, or `not wired` (the emulator has no such channel, or the file names no SSIF).
+  names is asked for the device id, each for at most 90 seconds and within `--within`: a KCS channel is sent it once and
+  waits up to a minute for the start of the answer, and the SSIF is sent it again where the firmware gave none. The
+  console's parts of the report take in the time of the asks. Each says `answered` with the completion code and the time
+  taken, `took no byte of the request` (nothing in the firmware serves that channel), `took the request, no answer`,
+  `not wired` (the emulator has no such channel, or the file names no SSIF), `refused` (the firmware takes no read over
+  SMBus), `an answer that breaks the interface's rules` (which a channel the firmware serves but left in an error state
+  gives too), `the firmware restarted before it answered`, `no firmware ran to take it`, or `not asked` and `not asked
+  to its end` with the reason, the bound or an interrupt.
 
 From these:
 
@@ -245,3 +288,8 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
 - Power-good and other lines on a serial GPIO controller (SGPIO) cannot be driven: the emulator does not model one, so an
   image that waits on them for the host's power never sees it come. The probe's report says when lines sit on one.
 - An image whose own Redfish offers no reset target for its system cannot have the host's power driven through Redfish.
+- A drive is at most 4 GiB and a recipe's drives together at most 16 GiB, so an eMMC image larger than 4 GiB is not served
+  yet.
+- Each flash drive is written in full and each piece of the image copied, so a probe, and a node's first start, take that
+  much disk in their directory: the blank rest of an eMMC drive takes none. A probe removes its run directory when it ends;
+  a node keeps its drives until you remove its directory.
