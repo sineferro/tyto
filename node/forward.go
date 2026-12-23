@@ -176,8 +176,13 @@ type delayedPackets struct {
 	sends  *sync.WaitGroup // of the timers in timers: each stop waits on its own, so that what is held after it is not waited for
 }
 
-// after runs send once d has passed on clk, and says whether there was room for it.
+// after runs send once d has passed on clk, and says whether there was room for it. One held back no time is sent at
+// once: a clock runs a function due already inside AfterFunc, where it would wait on the lock held around it.
 func (h *delayedPackets) after(clk clock.Clock, d time.Duration, send func()) bool {
+	if d <= 0 {
+		send()
+		return true
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.timers) >= maxDelayed {

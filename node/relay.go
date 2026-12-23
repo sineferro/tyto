@@ -139,13 +139,14 @@ func (r *relay) guard(path string, snap machine.Instant, ask func(*controller.Si
 	return a
 }
 
-// halt takes the relayed controller down, its reports halted, as its panic did in the life the node left for another
-// level.
+// halt takes the relayed controller down, its reports halted and what follows the machine for it stopped, as its panic
+// did in the life the node left for another level.
 func (r *relay) halt() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.down = true
 	r.rep.Halt()
+	r.rc.Stop()
 }
 
 // rehalt halts the reports of a relayed controller that went down during its reset, which resumed them.
@@ -157,12 +158,13 @@ func (r *relay) rehalt() {
 	}
 }
 
-// crashed lists a panic in the relayed controller rc, and takes it down once, stopping its reports. A late panic of one
-// the operator has since replaced is listed and touches the one now serving not at all.
+// crashed lists a panic in the relayed controller rc, and takes it down once, stopping its reports and ending its
+// updates. A late panic of one the operator has since replaced is listed and touches the one now serving not at all.
 func (r *relay) crashed(rc *controller.Sim) {
 	r.mu.Lock()
 	current := r.rc == rc
-	if current && !r.down {
+	taken := current && !r.down
+	if taken {
 		// Halted before the panic is listed and under the lock revive takes, so a reset prompted by the listing revives
 		// after the halt and its boot's pause replaces it.
 		r.rep.Halt()
@@ -170,6 +172,11 @@ func (r *relay) crashed(rc *controller.Sim) {
 	}
 	r.down = r.down || current
 	r.mu.Unlock()
+	if taken {
+		// A stall-clear would otherwise wake an update the dead controller still held. Outside the lock, which a reset
+		// waits on, as ending them reaches the ledger and the machine.
+		r.n.end(string(r.id), rc)
+	}
 	marker := r.n.failed(string(r.id))
 	crashPoint(r.n.index, "listed")
 	if !current {
@@ -187,7 +194,11 @@ func (r *relay) revive(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if h, ok := r.n.leave(string(r.id), r.Owner(), true); ok {
+	old := r.Owner()
+	h, ok := r.n.leave(string(r.id), old, true)
+	r.n.end(string(r.id), old) // what it carried over from another level since its panic is no one's after its reset
+	old.Stop()                 // a follower begun for it while it was down would otherwise run beside the new one's
+	if ok {
 		if rc.Restore(h.kept) != nil {
 			r.n.log("%s: its state could not be given back after its reset; it starts as composed", r.id)
 		}

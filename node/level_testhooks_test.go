@@ -22,6 +22,7 @@ import (
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
 
@@ -334,4 +335,60 @@ func TestLevelRestart(t *testing.T) {
 			}
 		})
 	})
+}
+
+// nearLogged is the pair machine at levels, its near controller growing a log of its own that takes an entry when the
+// chassis is removed.
+func nearLogged(t *testing.T) rig {
+	t.Helper()
+	const svcs = "/redfish/v1/Managers/Near_0/LogServices"
+	const svc = svcs + "/Log"
+	return levelRig(t, "pair",
+		machines.Replace("platforms/pair/controllers/near/L1.yaml", "capabilities:\n",
+			"capabilities:\n  event-log:\n    logs:\n      log:\n        service: "+svc+"\n"+
+				"        capacity: 6\n        full: stop\n"+
+				"        entries:\n          gone: {on: [{key: \"f:chassis.absent\"}], entryType: Oem, severity: OK,"+
+				" message: Chassis removed}\n"),
+		machines.Replace("machines/pair.yaml", "body: {Name: Near_0, ManagerType: BMC, FirmwareVersion: NEAR-L1}\n",
+			"body: {Name: Near_0, ManagerType: BMC, FirmwareVersion: NEAR-L1, LogServices: {\"@odata.id\": "+svcs+"}}\n"),
+		machines.Replace("machines/pair.yaml", "  - path: /redfish/v1/UpdateService/FirmwareInventory/Near_0\n",
+			"  - path: "+svcs+"\n    style: near\n    allow: GET\n"+
+				"    collection: {type: LogServiceCollection, name: Log Services, members: ["+svc+"]}\n"+
+				"  - path: "+svc+"\n    style: near\n    allow: GET\n    build: LogService\n    version: v1_9_0\n"+
+				"    body: {Name: Log, Entries: {\"@odata.id\": "+svc+"/Entries}}\n"+
+				"  - path: "+svc+"/Entries\n    style: near\n    allow: GET\n"+
+				"    collection: {type: LogEntryCollection, name: Entries, members: []}\n"+
+				"  - path: /redfish/v1/UpdateService/FirmwareInventory/Near_0\n"))
+}
+
+// A relayed controller down after a panic follows nothing at the level the node moves to: a machine event it logs
+// while it is down there lands in no log of it. One that did not panic logs it.
+func TestRelayedDownMovedFollowsNothing(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		panics bool
+		want   int
+	}{{"up", false, 1}, {"down", true, 0}} {
+		t.Run(c.name, func(t *testing.T) {
+			r := modelServed(t, nearLogged(t))
+			if c.panics {
+				panicsOnce(t, 1, "near")
+				if got := r.fetch(t, "GET", "/redfish/v1/Managers/Near_0").Status; got != 503 {
+					t.Fatalf("the near controller's panic answered %d, want 503", got)
+				}
+			}
+			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+			operated(t, r.n, "remove", `{"component":"chassis"}`)
+			r.n.mu.Lock()
+			near := r.n.life.relays["near"].Owner()
+			r.n.mu.Unlock()
+			got := 0
+			for _, l := range near.Save().Logs {
+				got += len(l.Entries)
+			}
+			if got != c.want {
+				t.Errorf("the near controller's logs hold %d entries after the chassis went, want %d", got, c.want)
+			}
+		})
+	}
 }
