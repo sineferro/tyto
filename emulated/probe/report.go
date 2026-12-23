@@ -22,10 +22,12 @@ import (
 type Report struct {
 	Reached                 []Reached // in the order of the stages
 	End                     Stage     // the stage at the end, since the last restart
-	Stopped                 string    // why the run ended, or why it did not start
-	Interrupted             bool      // a signal ended the run
-	Restarts                int       // resets the firmware made of itself
-	Failed, Missing         []string  // units that failed to start, and GPIO lines not found
+	Wrote                   bool      // the console wrote something, so that Silent says how long ago
+	Silent                  time.Duration
+	Stopped                 string   // why the run ended, or why it did not start
+	Interrupted             bool     // a signal ended the run
+	Restarts                int      // resets the firmware made of itself
+	Failed, Missing         []string // units that failed to start, and GPIO lines not found
 	MoreFailed, MoreMissing bool
 	StartedAgain            []string // units started a second time with no stop between
 	MoreStartedAgain        bool
@@ -235,13 +237,15 @@ func (r *Report) traceNotes() (out []string) {
 func (r *Report) noAddresses() string { return cmp.Or(r.noTrace, unavailable) }
 
 const (
-	drove        = "pins of the main gpio controller the firmware drove"
-	askedFor     = "i2c addresses asked for and not answered"
-	noDriver     = "no driver on the console"
-	startedAgain = "units started again with no stop between"
-	startedCut   = "more units were started than are kept: later starts are not followed"
-	watches      = "inputs of the main gpio controller the firmware watches for edges"
-	unavailable  = "not available: this emulator has no trace of them"
+	drove         = "pins of the main gpio controller the firmware drove"
+	askedFor      = "i2c addresses asked for and not answered"
+	noDriver      = "no driver on the console"
+	startedAgain  = "units started again with no stop between"
+	startedCut    = "more units were started than are kept: later starts are not followed"
+	loaderStopped = "the console has been silent for a minute or more at the loader's stage: the boot stopped there, or its " +
+		"kernel writes to another console"
+	watches     = "inputs of the main gpio controller the firmware watches for edges"
+	unavailable = "not available: this emulator has no trace of them"
 )
 
 // Write prints the report.
@@ -256,6 +260,12 @@ func (r *Report) Write(w io.Writer) {
 	}
 	fmt.Fprintf(w, "furthest stage: %s\nstage at the end: %s\nstopped: %s\nrestarts: %d\n", r.Furthest(), r.End, r.Stopped,
 		r.Restarts)
+	if r.Wrote {
+		fmt.Fprintf(w, "console silent at the end: %.1fs\n", r.Silent.Seconds())
+		if r.End == StageLoader && r.Silent >= loaderQuiet {
+			fmt.Fprintln(w, loaderStopped)
+		}
+	}
 	list(w, "units that failed to start", r.Failed, r.MoreFailed)
 	list(w, startedAgain, r.againLines(), false)
 	list(w, "gpio lines not found", r.Missing, r.MoreMissing)

@@ -30,9 +30,10 @@ Beside this guide you will want:
 - On Linux, a QEMU built with seccomp, or `--no-sandbox` ([the sandbox](#the-sandbox)).
 - About 1 GB of memory and a couple of processors for each emulated controller, beside the host's own.
 - Disk for the drives. tyto writes each flash drive of the emulation file in full and copies the image's pieces into
-  each drive, so a run takes about the size of its flashes and the image's full length, holes included, in disk where
-  its directory is: the temporary directory or `--out` for the probe, the settings file's `directory` for a node. The
-  blank rest of an eMMC drive takes none. A drive is at most 4 GiB, and a recipe's drives together at most 16 GiB.
+  each drive, so a run takes about the size of its flashes and what the pieces hold in disk where its directory is: the
+  temporary directory or `--out` for the probe, the settings file's `directory` for a node. In an eMMC drive the blank
+  rest and the zeros of its pieces take none. A flash drive is at most 4 GiB and an eMMC drive at most 64 GiB, and what a
+  run writes (each flash's size and what is not zero of each eMMC drive's pieces) is at most 16 GiB.
 
 With `11.1.3-sineferro-2`, which uses the system's libslirp, IPMI over LAN to an emulated BMC gets no answer, and a client
 that drops a connection to the BMC can stall the firmware. Use a later release where there is one.
@@ -73,7 +74,8 @@ storage:
   messages, which the report quotes.
 - The eMMC drive's `index` is the one at which the board's QEMU machine attaches its eMMC, 2 in the example. QEMU's
   documentation for the machine, or its functional test for the machine, gives it as the `index` of the `if=sd` drive.
-- The drive is at most 4 GiB, so an eMMC image larger than that is not served yet (see the limits below).
+- The drive is at most 64 GiB. What is not zero of the pieces put on it, and the flashes beside it, come to at most
+  16 GiB (see the limits below), so an image that is mostly blank is put whole on its drive.
 
 ## Ask the image what it wants
 
@@ -83,13 +85,17 @@ storage:
 tyto fw probe --emulator /opt/qemu/bin/qemu-system-arm --machine ast2600-evb --image image-bmc --out probe-out
 ```
 
-The report says how far the boot got (`loader`, `kernel`, `init`, `login`, `redfish`) and when, the restarts, the units
-that failed to start or were started again with no stop between (most often a service whose process ended once it was
-started, on purpose or not; systemd shows that only while it starts up), the GPIO lines the console says were not found,
-the lines the image's device trees name, the inputs the firmware watches, the pins of the main GPIO controller the
-firmware drove, where the emulator traces them with its `log` backend the I2C addresses nothing answered, and how each
-in-band interface answered. After the report it prints an emulation file as far as the run tells. `--out` keeps both, as
-`report.txt` and `emulation.yaml`, with the console in `console.log`.
+The report says how far the boot got (`loader`, `kernel`, `init`, `login`, `redfish`) and when, how long the console had
+been silent at the end, the restarts, the units that failed to start or were started again with no stop between (most
+often a service whose process ended once it was started, on purpose or not; systemd shows that only while it starts up),
+the GPIO lines the console says were not found, the lines the image's device trees name, the inputs the firmware
+watches, the pins of the main GPIO controller the firmware drove, where the emulator traces them with its `log` backend
+the I2C addresses nothing answered, and how each in-band interface answered. After the report it prints an emulation
+file as far as the run tells. `--out` keeps both, as `report.txt` and `emulation.yaml`, with the console in
+`console.log`.
+
+Where the stage at the end is the loader's and the console had then been silent for 60 seconds or more, the report says
+so: the boot stopped there, or its kernel writes to another console. The probe cannot tell the two apart.
 
 The exit code is 0 when the service root answered and 1 when it did not. A slow or loaded machine needs a longer `--within`
 than the default 5 minutes. To probe again with a change, give your file with `--emulation`. The
@@ -288,8 +294,15 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
 - Power-good and other lines on a serial GPIO controller (SGPIO) cannot be driven: the emulator does not model one, so an
   image that waits on them for the host's power never sees it come. The probe's report says when lines sit on one.
 - An image whose own Redfish offers no reset target for its system cannot have the host's power driven through Redfish.
-- A drive is at most 4 GiB and a recipe's drives together at most 16 GiB, so an eMMC image larger than 4 GiB is not served
-  yet.
-- Each flash drive is written in full and each piece of the image copied, so a probe, and a node's first start, take that
-  much disk in their directory: the blank rest of an eMMC drive takes none. A probe removes its run directory when it ends;
-  a node keeps its drives until you remove its directory.
+- A flash drive is at most 4 GiB, an eMMC drive at most 64 GiB, and a run writes at most 16 GiB: each flash's size, and
+  of each eMMC drive's pieces what is not zero, counted in blocks of 64 KiB as the drive is built. Drives already in the
+  directory are not built again and not counted. A recipe whose flashes alone pass it is refused when the file is
+  checked; one whose image does, when the drives are built, with "the drives would write past the bound on what one
+  build writes", which leaves none.
+- Each flash drive is written in full and each piece of the image copied, so a probe, and a node's first start, take
+  that much disk in their directory: the blank rest of an eMMC drive and the zeros of its pieces take none. A reset to
+  factory builds a new set beside the old before it replaces it, so the directory briefly holds both. A probe removes
+  its run directory when it ends; a node keeps its drives until you remove its directory.
+- A large image is read in full to identify it each time a node or a probe starts and at each reset to factory, and
+  again to build the drives that are not there yet, at a first start and at each reset to factory, so an image of 16 GiB
+  adds that much reading to each.

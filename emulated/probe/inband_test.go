@@ -92,6 +92,22 @@ func TestInband(t *testing.T) {
 			t.Errorf("asked %v", got)
 		}
 	})
+	t.Run("the console's silence is told as of the end, after the asks", func(t *testing.T) {
+		b := newBench(t)
+		playChannels(t, b, map[int]channelPlay{2: {takes: 3 * time.Second}})
+		played := askOver
+		askOver = func(c *emulated.Controller, ctx context.Context, kcs int, patience time.Duration,
+			rq emulated.Request) (emulated.Reply, error) {
+			if kcs == 2 {
+				b.write(banner)
+			}
+			return played(c, ctx, kcs, patience, rq)
+		}
+		r := b.answered()
+		if r.End != StageLoader || !r.Wrote || r.Silent != 3*time.Second || strings.Contains(text(r), loaderStopped) {
+			t.Errorf("at the end %v, wrote %t, silent %v:\n%s", r.End, r.Wrote, r.Silent, text(r))
+		}
+	})
 	t.Run("the SSIF an emulation file names is asked after the channels, and a code that is not 0 is told", func(t *testing.T) {
 		b := newBench(t)
 		e, err := platform.ParseEmulation([]byte(withSSIF))

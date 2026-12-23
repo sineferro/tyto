@@ -440,13 +440,13 @@ is lost.
 ### Probe an image first
 
 Before an image has an emulation file, `tyto fw probe --machine TYPE --image FILE` boots it with no machine behind it
-and says what it wanted: how far the boot got, both the furthest stage and the stage at the end, the restarts, the units
-that failed to start or were started again once started, the GPIO lines the console says were not found, the pins of the
-SoC's main GPIO controller the firmware drove, and, from an emulator that traces them, the I2C addresses nothing
-answered. Pins of other controllers, such as a second GPIO controller or serial GPIO, are not read. Where the monitor
-stops answering, or no read of every pin completed, the report says the pins are not known. It then prints an emulation
-file as far as the run tells, which `tyto roost check` reads once it is in the platform tree. Lines and parts are left
-to you, since only you know the board.
+and says what it wanted: how far the boot got, both the furthest stage and the stage at the end, how long the console
+had then been silent, the restarts, the units that failed to start or were started again once started, the GPIO lines
+the console says were not found, the pins of the SoC's main GPIO controller the firmware drove, and, from an emulator
+that traces them, the I2C addresses nothing answered. Pins of other controllers, such as a second GPIO controller or
+serial GPIO, are not read. Where the monitor stops answering, or no read of every pin completed, the report says the
+pins are not known. It then prints an emulation file as far as the run tells, which `tyto roost check` reads once it is
+in the platform tree. Lines and parts are left to you, since only you know the board.
 
 The addresses are listed where the emulator has the `i2c_start_unanswered` trace event (`qemu-system-arm -trace help`
 lists it): by bus, with each address, whether the start was to send or to receive, and how often it was seen. Stock QEMU

@@ -405,10 +405,14 @@ func (e *EnvSet) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
+// MaxWritten is the most that building a recipe's drives may write in all. A check holds the recipe's flashes to it; what
+// an eMMC's pieces write is known only as its drive is built.
+const MaxWritten Size = 16 << 30
+
 const (
 	maxMemory       = 8 << 30
-	maxStorage      = 4 << 30
-	maxStorageTotal = 16 << 30
+	maxFlash        = 4 << 30
+	maxEMMC         = 64 << 30 // no smaller than any image, as an image may be an eMMC's
 	maxEnvironment  = 1 << 20
 	maxIndex        = 15
 	maxReady        = 30 * time.Minute
@@ -958,7 +962,7 @@ func (c emuCheck) storage(at string, r *Recipe) error {
 		as string
 		n  int
 	}
-	var total Size
+	var flashes Size
 	// An eMMC is the third card of the board's SD controllers, as the emulator numbers them.
 	taken, next := map[drive]bool{}, map[string]int{StorageEMMC: 2}
 	held := map[RecipeHolds]bool{}
@@ -967,10 +971,16 @@ func (c emuCheck) storage(at string, r *Recipe) error {
 		if s.As != StorageFlash && s.As != StorageEMMC {
 			return c.bad(sat+"/as", "a storage that is neither flash nor emmc")
 		}
-		if s.Size <= 0 || s.Size > maxStorage {
+		largest := Size(maxFlash)
+		if s.As == StorageEMMC {
+			largest = maxEMMC
+		}
+		if s.Size <= 0 || s.Size > largest {
 			return c.bad(sat+"/size", "a size that is not above 0 and within the bound")
 		}
-		total += s.Size
+		if s.As == StorageFlash {
+			flashes += s.Size
+		}
 		n, where := next[s.As], sat
 		if s.Index != nil {
 			n, where = *s.Index, sat+"/index"
@@ -989,8 +999,9 @@ func (c emuCheck) storage(at string, r *Recipe) error {
 			}
 		}
 	}
-	if total > maxStorageTotal {
-		return c.bad(at+"/storage", "storage beyond the bound in all")
+	// What the pieces of an eMMC write is only known from the image, so the build counts that.
+	if flashes > MaxWritten {
+		return c.bad(at+"/storage", "flashes beyond the bound in all")
 	}
 	return nil
 }
@@ -1044,12 +1055,12 @@ func (c emuCheck) pieces(at string, s RecipeStorage) error {
 			return c.bad(pat, "a piece that starts outside its storage")
 		case p.Length < 0 || p.Length > s.Size-p.At:
 			return c.bad(pat, "a piece that ends outside its storage")
-		case p.From < 0 || p.From > maxStorage-max(p.Length, 1):
+		case p.From < 0 || p.From > maxEMMC-max(p.Length, 1):
 			return c.bad(pat+"/from", "an offset outside any image the storage could take")
 		}
 		spans = append(spans, span{p.At, p.At + max(p.Length, 1), j})
 	}
-	slices.SortFunc(spans, func(a, b span) int { return int(a.from - b.from) })
+	slices.SortFunc(spans, func(a, b span) int { return cmp.Compare(a.from, b.from) })
 	var reach span
 	for k, sp := range spans {
 		if k > 0 && sp.from < reach.to {
@@ -1102,7 +1113,7 @@ func (c emuCheck) environment(at string, r *Recipe) error {
 		switch {
 		case d.Size < 1 || d.Size > maxEnvironment:
 			return c.bad(eat+"/defaults/size", "a size outside 1 byte to 1 MiB")
-		case d.At < 0 || d.At > maxStorage-d.Size:
+		case d.At < 0 || d.At > maxEMMC-d.Size:
 			return c.bad(eat+"/defaults/at", "an offset outside any image")
 		}
 	}

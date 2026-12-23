@@ -45,12 +45,143 @@ func TestStorage(t *testing.T) {
 		t.Run("the eMMC file is sparse", func(t *testing.T) {
 			r := newRig(t)
 			r.open(recipe(time.Minute))
+			holesHere(t, r.dir)
 			var st syscall.Stat_t
 			if err := syscall.Stat(filepath.Join(r.dir, "emmc0.img"), &st); err != nil {
 				t.Fatal(err)
 			}
 			if st.Blocks*512 >= st.Size/2 {
 				t.Errorf("%d bytes of a file of %d are allocated", st.Blocks*512, st.Size)
+			}
+		})
+		t.Run("an eMMC holds its piece byte for byte, its zeros as holes, and a flash its zeros as written", func(t *testing.T) {
+			const block = 64 * kib
+			// zeros but for the last byte of a block, a run after blocks of nothing, and the last byte of a short end
+			large := make([]byte, 256*block+100)
+			large[3*block-1] = 1
+			copy(large[40*block+5:], "after a hole")
+			large[len(large)-1] = 2
+			dir := t.TempDir()
+			image := filepath.Join(dir, "image")
+			if err := os.WriteFile(image, large, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			rec := &platform.Recipe{Storage: []platform.RecipeStorage{
+				{As: platform.StorageFlash, Size: platform.Size(len(large) + block), Pieces: []platform.RecipePiece{{At: 0}}},
+				{As: platform.StorageEMMC, Size: 32 << 20, Pieces: []platform.RecipePiece{{At: 512}}},
+			}}
+			if err := build(dir, image, rec, nil); err != nil {
+				t.Fatalf("build: %v", err)
+			}
+			flash := append(slices.Clone(large), bytes.Repeat([]byte{0xff}, block)...)
+			if got := readFile(t, filepath.Join(dir, "flash0.img")); !bytes.Equal(got, flash) {
+				t.Errorf("the flash differs from the image and the blank after it, at %d", firstDiff(got, flash))
+			}
+			emmc := make([]byte, 32<<20)
+			copy(emmc[512:], large)
+			if got := readFile(t, filepath.Join(dir, "emmc0.img")); !bytes.Equal(got, emmc) {
+				t.Errorf("the eMMC differs from its piece on blank 0x00, at %d", firstDiff(got, emmc))
+			}
+			holesHere(t, dir)
+			var st syscall.Stat_t
+			if err := syscall.Stat(filepath.Join(dir, "emmc0.img"), &st); err != nil {
+				t.Fatal(err)
+			}
+			// half, which a file system that allocates in units of 2 MiB keeps within, and a piece written in full does not
+			if st.Blocks*512 > int64(len(large))/2 {
+				t.Errorf("%d bytes are allocated for a piece of %d that is nearly all zeros", st.Blocks*512, len(large))
+			}
+		})
+		t.Run("a whole image of 16 GiB, nearly all zeros, is built on an eMMC beside the boot flash", func(t *testing.T) {
+			const size = 16 << 30
+			dir := t.TempDir()
+			image := sparse(t, size, map[int64]string{0: "first", size - 4: "last"})
+			holesHere(t, image)
+			rec := &platform.Recipe{Storage: []platform.RecipeStorage{
+				{As: platform.StorageFlash, Size: kib},
+				{As: platform.StorageEMMC, Size: size, Pieces: []platform.RecipePiece{{At: 0}}},
+			}}
+			if err := build(dir, image, rec, nil); err != nil {
+				t.Fatalf("build: %v", err)
+			}
+			f, err := os.Open(filepath.Join(dir, "emmc0.img"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			for at, want := range map[int64]string{0: "first", size - 4: "last"} {
+				got := make([]byte, len(want))
+				if _, err := f.ReadAt(got, at); err != nil || string(got) != want {
+					t.Errorf("at %d the drive holds %q, %v", at, got, err)
+				}
+			}
+			var st syscall.Stat_t
+			if err := syscall.Stat(f.Name(), &st); err != nil || st.Size != size || st.Blocks*512 > size/1024 {
+				t.Errorf("a drive of %d bytes with %d allocated, %v", st.Size, st.Blocks*512, err)
+			}
+		})
+		t.Run("flashes past the bound on what is written are refused before a drive is touched", func(t *testing.T) {
+			dir := t.TempDir()
+			// were the bound passed over, the build would stop here and not write the flash out
+			if err := os.MkdirAll(filepath.Join(dir, "flash0.img.part", "x"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			rec := &platform.Recipe{Storage: []platform.RecipeStorage{{As: platform.StorageFlash, Size: platform.MaxWritten + 1}}}
+			if err := build(dir, sparse(t, kib, nil), rec, nil); !errors.Is(err, ErrWriteBound) {
+				t.Errorf("build: %v", err)
+			}
+		})
+		t.Run("what is written is each flash's size and each eMMC block that is not zero", func(t *testing.T) {
+			const block = 64 * kib
+			// the short block at the end is counted at its length
+			image := sparse(t, 8*block+100, map[int64]string{0: "a", 5 * block: "b", 8*block + 50: "c"})
+			// the flash comes last: its size is counted before any eMMC block is written
+			rec := &platform.Recipe{Storage: []platform.RecipeStorage{
+				{As: platform.StorageEMMC, Size: 1 << 20, Pieces: []platform.RecipePiece{{At: 0}}},
+				{As: platform.StorageEMMC, Size: 1 << 20, Pieces: []platform.RecipePiece{{At: 512, Length: block}}},
+				{As: platform.StorageFlash, Size: kib},
+			}}
+			const written = 3*block + 100 + kib
+			const under = written - 1
+			dir := t.TempDir()
+			if err := buildWithin(dir, image, rec, nil, written); err != nil {
+				t.Errorf("at the bound: %v", err)
+			}
+			dir = t.TempDir()
+			if err := buildWithin(dir, image, rec, nil, under); !errors.Is(err, ErrWriteBound) {
+				t.Errorf("a byte past the bound: %v", err)
+			}
+			noStorage(t, dir)
+		})
+		t.Run("a write longer than a block is taken a block at a time", func(t *testing.T) {
+			const block = len(zeros)
+			b := make([]byte, 2*block+100)
+			b[block+7] = 1
+			b[len(b)-1] = 2
+			f, err := os.Create(filepath.Join(t.TempDir(), "drive"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			left := platform.Size(block + 100)
+			if n, err := (holes{f, &left}).WriteAt(b, 0); n != len(b) || err != nil || left != 0 {
+				t.Fatalf("wrote %d, %v, left %d", n, err, left)
+			}
+			if got := readFile(t, f.Name()); !bytes.Equal(got, b) {
+				t.Errorf("the drive differs from what was written, at %d", firstDiff(got, b))
+			}
+		})
+		t.Run("drives that are there are not held to the bound on what is written", func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "flash0.img"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			rec := &platform.Recipe{Storage: []platform.RecipeStorage{
+				{As: platform.StorageFlash, Size: 8 * kib},
+				{As: platform.StorageFlash, Size: kib},
+			}}
+			if err := buildWithin(dir, sparse(t, kib, nil), rec, nil, kib); err != nil {
+				t.Errorf("build: %v", err)
 			}
 		})
 		t.Run("the image file is left as it was", func(t *testing.T) {
@@ -217,6 +348,41 @@ func TestStorage(t *testing.T) {
 }
 
 // noStorage requires that dir holds no storage file and no part of one.
+// sparse makes an image of size bytes, zeros but for the text at each place.
+func sparse(t *testing.T, size int64, at map[int64]string) string {
+	t.Helper()
+	f, err := os.Create(filepath.Join(t.TempDir(), "image"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := f.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	for off, text := range at {
+		if _, err := f.WriteAt([]byte(text), off); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f.Name()
+}
+
+// holesHere skips the test where the file at path is not sparse, or for a directory, a file the test makes so: there nothing
+// tells a hole from a written zero, and a large drive would take its whole size of disk.
+func holesHere(t *testing.T, path string) {
+	t.Helper()
+	if st, err := os.Stat(path); err == nil && st.IsDir() {
+		path = sparse(t, 64<<20, map[int64]string{32 << 20: "x"})
+	}
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Blocks*512 > st.Size/8 {
+		t.Skipf("the temporary directory keeps no holes: %d bytes of %d allocated", st.Blocks*512, st.Size)
+	}
+}
+
 func noStorage(t *testing.T, dir string) {
 	t.Helper()
 	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) != 0 {

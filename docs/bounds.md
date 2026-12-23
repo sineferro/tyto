@@ -198,6 +198,11 @@ A flood over one surface takes nothing from the log of the other.
   in a body of 100 KB cost about 1.6 ms a read.
 - The delay of an emulation file's line, for each edge: 1 second (`platform.maxLineDelay`), within which a firmware's
   watchdog for its power good waits for the board.
+- The drives of an emulation file's recipe: a flash at most 4 GiB (`platform.maxFlash`), an eMMC at most 64 GiB
+  (`platform.maxEMMC`), a piece's `from` and the default environment's `at` within an image of 64 GiB, and the flashes
+  at most 16 GiB in all (`platform.MaxWritten`). When the drives are built, not when the tree is read, the build is held
+  to the same 16 GiB, each flash in full and of an eMMC's pieces each block of 64 KiB that is not all zeros, at its
+  length, with drives already there not counted; past it the build is refused (`emulated.ErrWriteBound`) and leaves none.
 
 A family's pattern, as the `version` of its `ipmi`, is at most 1 KiB (`profile.maxPattern`). Its OEM commands are at most 128
 rows (`profile.maxOEMRows`), each of which may tell of 255 bytes of a request (`profile.maxOEMData`) and answer 247

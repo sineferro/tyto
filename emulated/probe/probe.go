@@ -33,6 +33,9 @@ const (
 	maxFlash    = 4 << 30
 	boundFactor = 2
 	maxReady    = 30 * time.Minute
+	// loaderQuiet is how long a console at the loader's stage is silent before the report tells it: a loader writes as it
+	// counts down, loads and hands over, so a minute of nothing is more than a slow loader takes.
+	loaderQuiet = time.Minute
 )
 
 // Config is what a probe is run with.
@@ -117,9 +120,11 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	} else {
 		report.Inband = askInband(ctx, cfg, c, s, &run, lost)
 	}
-	c.Close()
+	end := cfg.Clock.Now()
+	stopRun(c)
 	report.Interrupted = ctx.Err() != nil
 	report.Reached, report.End = s.p.reached(), s.p.end()
+	report.Silent, report.Wrote = s.silence(end)
 	report.Restarts = c.Restarts()
 	report.Failed, report.MoreFailed = s.p.failed, s.p.moreFailed
 	report.StartedAgain, report.MoreStartedAgain, report.StartedCut = s.p.again, s.p.moreAgain, s.p.startedCut
@@ -223,6 +228,8 @@ func emulationOf(r platform.Recipe) platform.Emulation {
 		Recipes: []platform.Recipe{r}}
 }
 
+var stopRun = (*emulated.Controller).Close
+
 // sink takes the console as it is read: it parses it and keeps its first bytes.
 type sink struct {
 	mu    sync.Mutex
@@ -231,17 +238,32 @@ type sink struct {
 	left  int
 	clk   clock.Clock
 	start time.Time
+	last  time.Time // when the console last wrote; zero where it wrote nothing
 }
 
 func (s *sink) Write(b []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.p.feed(s.clk.Now().Sub(s.start), b)
+	now := s.clk.Now()
+	if len(b) > 0 {
+		s.last = now
+	}
+	s.p.feed(now.Sub(s.start), b)
 	if keep := b[:min(len(b), s.left)]; s.to != nil && len(keep) > 0 {
 		s.left -= len(keep)
 		_, _ = s.to.Write(keep)
 	}
 	return len(b), nil
+}
+
+// silence is how long the console had written nothing at end, and whether it ever wrote.
+func (s *sink) silence(end time.Time) (time.Duration, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.last.IsZero() {
+		return 0, false
+	}
+	return max(end.Sub(s.last), 0), true
 }
 
 func (s *sink) answered() {

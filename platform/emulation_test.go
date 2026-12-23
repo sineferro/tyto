@@ -155,14 +155,14 @@ var emuBroken = []emuRow{
 	{"a clock past 32 bits", emuSub("at: 0x1e781000", "at: 0x100000000"), platform.ErrMalformed, "/recipes/0/clock/at", ""},
 	{"a piece from below nothing", emuSub("from: 64KiB", "from: -1"), platform.ErrMalformed,
 		"/recipes/0/storage/2/pieces/0/from", ""},
-	{"a piece from past any image", emuSub("from: 64KiB", "from: 5GiB"), platform.ErrMalformed,
+	{"a piece from past any image", emuSub("from: 64KiB", "from: 65GiB"), platform.ErrMalformed,
 		"/recipes/0/storage/2/pieces/0/from", ""},
 	{"a piece whose offset and length pass any image", emuSub("{at: 1MiB, length: 1MiB}",
-		"{at: 1MiB, from: 4GiB, length: 1MiB}"), platform.ErrMalformed, "/recipes/0/storage/0/pieces/0/from", ""},
-	{"a piece of no length from where the largest image ends", emuSub("from: 64KiB", "from: 4GiB"), platform.ErrMalformed,
+		"{at: 1MiB, from: 64GiB, length: 1MiB}"), platform.ErrMalformed, "/recipes/0/storage/0/pieces/0/from", ""},
+	{"a piece of no length from where the largest image ends", emuSub("from: 64KiB", "from: 64GiB"), platform.ErrMalformed,
 		"/recipes/0/storage/2/pieces/0/from", ""},
 	{"a piece that ends a KiB past the largest image", emuSub("{at: 1MiB, length: 1MiB}",
-		"{at: 1MiB, from: 4193281KiB, length: 1MiB}"), platform.ErrMalformed, "/recipes/0/storage/0/pieces/0/from", ""},
+		"{at: 1MiB, from: 67107841KiB, length: 1MiB}"), platform.ErrMalformed, "/recipes/0/storage/0/pieces/0/from", ""},
 	{"a replace that is no bool", emuSub("replace: true", "replace: 7"), platform.ErrMalformed,
 		"/recipes/0/environment/replace", ""},
 	{"defaults of no size", emuSub(", size: 8KiB}", "}"), platform.ErrMalformed, "/recipes/0/environment/defaults/size", ""},
@@ -170,7 +170,7 @@ var emuBroken = []emuRow{
 		"/recipes/0/environment/defaults/size", ""},
 	{"defaults below nothing", emuSub("{at: 0x100000,", "{at: -1,"), platform.ErrMalformed,
 		"/recipes/0/environment/defaults/at", ""},
-	{"defaults past any image", emuSub("{at: 0x100000,", "{at: 4GiB,"), platform.ErrMalformed,
+	{"defaults past any image", emuSub("{at: 0x100000,", "{at: 64GiB,"), platform.ErrMalformed,
 		"/recipes/0/environment/defaults/at", ""},
 	{"an unknown key", emuSub("    kcs: 3\n", "    kcs: 3\n    colour: red\n"), platform.ErrMalformed, "/recipes/0", "colour"},
 	{"a piece that starts past the end", emuSub("{at: 1MiB, length: 1MiB}", "{at: 64MiB, length: 1MiB}"),
@@ -179,7 +179,7 @@ var emuBroken = []emuRow{
 		platform.ErrMalformed, "/recipes/0/storage/0/pieces/1", ""},
 	{"pieces that overlap", emuSub("{at: 0, length: 64KiB}", "{at: 0, length: 2MiB}"),
 		platform.ErrMalformed, "/recipes/0/storage/0/pieces/1", ""},
-	{"a storage size over the bound", emuSub("{as: emmc, size: 16MiB", "{as: emmc, size: 5GiB"),
+	{"an eMMC one byte over 64 GiB", emuSub("{as: emmc, size: 16MiB", "{as: emmc, size: 68719476737"),
 		platform.ErrMalformed, "/recipes/0/storage/2/size", ""},
 	{"an environment past the boot flash", emuSub("at: 0x140000", "at: 0x3FFFF00"), platform.ErrMalformed,
 		"/recipes/0/environment", ""},
@@ -430,8 +430,8 @@ var emuMore = []emuRow{
 		"/recipes/0/storage/1/size", ""},
 	{"a storage one byte over 4 GiB", emuStorage("{as: flash, size: 4294967297}"), platform.ErrMalformed,
 		"/recipes/0/storage/0/size", ""},
-	{"storage one byte over 16 GiB in all", emuStorage("{as: flash, size: 4GiB}", "{as: flash, size: 4GiB}",
-		"{as: emmc, size: 4GiB}", "{as: emmc, size: 4GiB}", "{as: emmc, size: 1}"), platform.ErrMalformed,
+	{"flashes of one byte over 16 GiB in all", emuStorage("{as: flash, size: 4GiB}", "{as: flash, size: 4GiB}",
+		"{as: flash, size: 4GiB}", "{as: flash, size: 4GiB}", "{as: flash, size: 1}"), platform.ErrMalformed,
 		"/recipes/0/storage", ""},
 	{"an index of 16", emuStorage(emuFirst, "{as: flash, index: 16, size: 1MiB}"), platform.ErrMalformed,
 		"/recipes/0/storage/1/index", ""},
@@ -639,6 +639,21 @@ func TestEmulation(t *testing.T) {
 				t.Fatalf("For(STD-1.0.1) = %+v, %v, want the romulus recipe", r, ok)
 			}
 		})
+		for name, mutate := range map[string]func(string) string{
+			"an eMMC of 64 GiB": emuSub("{as: emmc, size: 16MiB", "{as: emmc, size: 64GiB"),
+			"a piece from the end of an image of 64 GiB": emuSub("{at: 1MiB, length: 1MiB}",
+				"{at: 1MiB, from: 67107840KiB, length: 1MiB}"),
+			"defaults past 4 GiB of the image": emuSub("{at: 0x100000,", "{at: 5GiB,"),
+			"eMMCs whose sizes and pieces pass 16 GiB, whose zeros are not yet known": emuStorage(emuFirst,
+				"{as: emmc, size: 64GiB, pieces: [{at: 0, length: 17GiB}]}", "{as: emmc, size: 64GiB, pieces: [{at: 0}]}"),
+			"defaults that end where the largest image ends": emuSub("{at: 0x100000,", "{at: 67108856KiB,"),
+			"flashes of 16 GiB in all beside an eMMC": emuStorage("{as: flash, size: 4GiB}", "{as: flash, size: 4GiB}",
+				"{as: flash, size: 4GiB}", "{as: flash, size: 4GiB}", "{as: emmc, size: 1MiB, pieces: [{at: 0}]}"),
+		} {
+			t.Run(name+" is accepted", func(t *testing.T) {
+				load(t, emuTree(map[string]string{emuBMC: mutate(emuRich)}), b1)
+			})
+		}
 		t.Run("a file of every field is read into them", func(t *testing.T) {
 			p := load(t, emuTree(map[string]string{emuBMC: emuRich}), b1)
 			r, ok := p.Emulation["bmc"].For("STD-1.0.1")

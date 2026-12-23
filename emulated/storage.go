@@ -25,7 +25,15 @@ const blank = 0xff
 // build makes the storage files that are not there yet, from the image, and none of them half: each is written beside under
 // another name, and every one is put in place only once all are written. A file that is there is the controller's own state
 // and is never touched. A flash that holds a part's firmware is built to hold version of it, and left out where version is nil.
+// A build that would write more than platform.MaxWritten is refused with ErrWriteBound.
 func build(dir, image string, r *platform.Recipe, version func(component, firmware string) string) error {
+	return buildWithin(dir, image, r, version, platform.MaxWritten)
+}
+
+// buildWithin is build, writing at most left: the size of each flash it builds, and each block of an eMMC's pieces that
+// is not all zeros, at its length.
+func buildWithin(dir, image string, r *platform.Recipe, version func(component, firmware string) string,
+	left platform.Size) error {
 	img, err := os.Open(image)
 	if err != nil {
 		return ErrImage
@@ -55,6 +63,15 @@ func build(dir, image string, r *platform.Recipe, version func(component, firmwa
 			return ErrVersion
 		}
 	}
+	// The flashes' sizes are taken off before anything is written; the eMMCs' blocks as they are written.
+	for _, i := range todo {
+		if s := r.Storage[i]; s.As == platform.StorageFlash {
+			left -= s.Size
+		}
+	}
+	if left < 0 {
+		return ErrWriteBound
+	}
 	var made []string
 	fail := func(err error) error {
 		for _, f := range made {
@@ -72,7 +89,10 @@ func build(dir, image string, r *platform.Recipe, version func(component, firmwa
 			}
 			held = version(h.Component, h.Firmware)
 		}
-		if err := fill(part, r.Storage[i], img, st.Size(), held); err != nil {
+		if err := fill(part, r.Storage[i], img, st.Size(), held, &left); err != nil {
+			if errors.Is(err, ErrWriteBound) {
+				return fail(ErrWriteBound)
+			}
 			return fail(ErrDirectory)
 		}
 	}
@@ -116,8 +136,9 @@ func pieceLength(p platform.RecipePiece, image int64) int64 {
 }
 
 // fill writes one storage file: blank, then each piece of the image at its place, or for a part's flash an image that
-// holds version.
-func fill(path string, s platform.RecipeStorage, img *os.File, imageSize int64, version string) (err error) {
+// holds version. What it writes of an eMMC's pieces is taken off left.
+func fill(path string, s platform.RecipeStorage, img *os.File, imageSize int64, version string,
+	left *platform.Size) (err error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -127,20 +148,53 @@ func fill(path string, s platform.RecipeStorage, img *os.File, imageSize int64, 
 		err = f.Truncate(int64(s.Size)) // zeros, and no blocks of their own
 	} else {
 		chunk := bytes.Repeat([]byte{blank}, 64<<10)
-		for left := int64(s.Size); left > 0 && err == nil; left -= int64(len(chunk)) {
-			_, err = f.Write(chunk[:min(left, int64(len(chunk)))])
+		for rest := int64(s.Size); rest > 0 && err == nil; rest -= int64(len(chunk)) {
+			_, err = f.Write(chunk[:min(rest, int64(len(chunk)))])
 		}
 	}
+	buf := make([]byte, len(zeros))
 	for _, p := range s.Pieces {
 		if err != nil {
 			break
 		}
-		_, err = io.Copy(io.NewOffsetWriter(f, int64(p.At)), io.NewSectionReader(img, int64(p.From), pieceLength(p, imageSize)))
+		var to io.WriterAt = f
+		if s.As == platform.StorageEMMC {
+			to = holes{f, left}
+		}
+		_, err = io.CopyBuffer(io.NewOffsetWriter(to, int64(p.At)),
+			io.NewSectionReader(img, int64(p.From), pieceLength(p, imageSize)), buf)
 	}
 	if err == nil && s.Holds != nil {
 		err = ffs.Write(f, int64(s.Size), version)
 	}
 	return err
+}
+
+var zeros [64 << 10]byte
+
+// holes writes to a file that reads zeros wherever it was not written, a block of zeros' length at a time, so that a block
+// of nothing but zeros is left out and takes no disk. What is written is taken off left, and a write past it is refused.
+type holes struct {
+	f    *os.File
+	left *platform.Size
+}
+
+func (h holes) WriteAt(b []byte, at int64) (int, error) {
+	done := 0
+	for done < len(b) {
+		c := b[done:min(len(b), done+len(zeros))]
+		if !bytes.Equal(c, zeros[:len(c)]) {
+			if platform.Size(len(c)) > *h.left {
+				return done, ErrWriteBound
+			}
+			*h.left -= platform.Size(len(c))
+			if n, err := h.f.WriteAt(c, at+int64(done)); err != nil {
+				return done + n, err
+			}
+		}
+		done += len(c)
+	}
+	return done, nil
 }
 
 // sweep removes what a run that was killed while it built left.

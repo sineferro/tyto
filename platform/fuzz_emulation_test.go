@@ -28,6 +28,8 @@ func FuzzEmulation(f *testing.F) {
 		"{hub: \"/machine/a[0]\", ports: 1}"} {
 		f.Add(emuSub("    kcs: 3\n", "    usb: "+usb+"\n    kcs: 3\n")(emuRich))
 	}
+	f.Add(emuStorage(emuFirst, "{as: emmc, size: 64GiB, pieces: [{at: 0, length: 8GiB}]}")(emuRich))
+	f.Add(emuStorage(emuFirst, "{as: emmc, size: 65GiB, pieces: [{at: 0, from: 64GiB}]}")(emuRich))
 	f.Add(emuSub("    clock: {", emuPLDM+"    clock: {")(emuRich))
 	f.Add("apiVersion: tyto/v1\nkind: Emulation\nrecipes: []\n")
 	f.Add("apiVersion: tyto/v1\nkind: Emulation\n")
@@ -80,7 +82,11 @@ func checkRecipe(t *testing.T, i int, r *platform.Recipe) {
 		t.Fatalf("recipe %d has no boot flash first", i)
 	}
 	for _, s := range r.Storage {
-		if s.Size <= 0 || s.Size > 4<<30 {
+		largest := platform.Size(4 << 30)
+		if s.As == platform.StorageEMMC {
+			largest = 64 << 30
+		}
+		if s.Size <= 0 || s.Size > largest {
 			t.Fatalf("recipe %d has a storage of %d bytes", i, s.Size)
 		}
 		for j, a := range s.Pieces {
@@ -93,6 +99,15 @@ func checkRecipe(t *testing.T, i int, r *platform.Recipe) {
 				}
 			}
 		}
+	}
+	flashes := platform.Size(0)
+	for _, s := range r.Storage {
+		if s.As == platform.StorageFlash {
+			flashes += s.Size
+		}
+	}
+	if flashes > 16<<30 {
+		t.Fatalf("recipe %d has flashes of %d bytes", i, flashes)
 	}
 	if u := r.USB; u != nil && (u.Ports < 1 || u.Ports > 7 || !hubShaped(u.Hub)) {
 		t.Fatalf("recipe %d has usb %+v", i, *u)

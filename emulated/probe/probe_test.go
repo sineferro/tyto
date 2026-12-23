@@ -243,6 +243,75 @@ func TestRun(t *testing.T) {
 				t.Errorf("the report:\n%s", out)
 			}
 		})
+		t.Run("the silence at the end is measured from the console's last bytes, ended by a newline or not", func(t *testing.T) {
+			const within, later = 3 * time.Minute, 30 * time.Second
+			b := newBench(t)
+			b.cfg.Within = within
+			b.noPins()
+			b.start()
+			b.sweep()
+			b.write(banner)
+			b.clk.Advance(later)
+			b.write("ast# ")
+			b.clk.Advance(within - pinsEvery - later)
+			r := b.wait()
+			silent := within - pinsEvery - later
+			if !r.Wrote || r.Silent != silent {
+				t.Errorf("wrote %t, silent %v, want %v", r.Wrote, r.Silent, silent)
+			}
+			if out := text(r); !strings.Contains(out, "stage at the end: loader\n") ||
+				!strings.Contains(out, "console silent at the end: 149.9s\nthe console has been silent for a minute or more "+
+					"at the loader's stage: the boot stopped there, or its kernel writes to another console\n") {
+				t.Errorf("the report:\n%s", out)
+			}
+		})
+		t.Run("the silence is told as of the end, not of the emulator's stop", func(t *testing.T) {
+			was := stopRun
+			t.Cleanup(func() { stopRun = was })
+			for _, c := range []struct {
+				name string
+				stop func(b *bench)
+				want time.Duration
+			}{
+				{"a stop that takes time", func(b *bench) { b.clk.Advance(2 * time.Second) }, short},
+				{"bytes the console writes as it stops", func(b *bench) {
+					b.clk.Advance(time.Second)
+					b.write("stopping")
+				}, 0},
+			} {
+				b := newBench(t)
+				b.cfg.Within = short
+				b.noPins()
+				b.start()
+				b.write(banner)
+				stopRun = func(ctl *emulated.Controller) {
+					c.stop(b)
+					was(ctl)
+				}
+				if r := b.expire(); !r.Wrote || r.Silent != c.want {
+					t.Errorf("%s: wrote %t, silent %v, want %v", c.name, r.Wrote, r.Silent, c.want)
+				}
+			}
+		})
+		t.Run("only a loader silent past the bound is told as one", func(t *testing.T) {
+			for _, c := range []struct {
+				name           string
+				r              Report
+				silence, quiet bool
+			}{
+				{"a loader silent for the bound", Report{End: StageLoader, Wrote: true, Silent: loaderQuiet}, true, true},
+				{"a loader silent a little less", Report{End: StageLoader, Wrote: true, Silent: loaderQuiet - time.Millisecond},
+					true, false},
+				{"a kernel silent for long", Report{End: StageKernel, Wrote: true, Silent: time.Hour}, true, false},
+				{"a console that wrote nothing", Report{}, false, false},
+			} {
+				out := text(&c.r)
+				silence, quiet := strings.Contains(out, "console silent at the end: "), strings.Contains(out, loaderStopped)
+				if silence != c.silence || quiet != c.quiet {
+					t.Errorf("%s:\n%s", c.name, out)
+				}
+			}
+		})
 		t.Run("a kernel that restarts is counted, up to the bound", func(t *testing.T) {
 			b := newBench(t)
 			b.cfg.Within = short

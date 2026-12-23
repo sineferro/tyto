@@ -1890,7 +1890,7 @@ interfaces. The emulator must have the devices that export a hub.
 |---|---|
 | `as` | `flash` or `emmc` |
 | `index` | the emulator's index of the drive on its interface, 0 to 15, none twice for an interface; left out, the next after the drives before it of that interface |
-| `size` | its size, above 0, at most 4 GiB; all the drives together at most 16 GiB |
+| `size` | its size, above 0: a flash at most 4 GiB, an eMMC at most 64 GiB; the flashes together at most 16 GiB |
 | `pieces` | parts of the image copied into it; the rest is blank |
 | `holds` | that the drive is a part's own flash, with the keys below, such as the host's BIOS flash; left out, it is the controller's |
 
@@ -2193,7 +2193,8 @@ the run goes on.
 
 A size is a whole number of bytes, written in decimal or as `0x` and hexadecimal digits, or a whole number of `KiB`,
 `MiB` or `GiB` (`64MiB`). A piece with no `length` is judged by its `at` alone when the file is checked, and against
-the image's size when the storage is built. Pieces of one drive may not overlap.
+the image's size when the storage is built. A build writes at most 16 GiB: each flash's size, and of each eMMC's pieces
+the blocks that are not all zeros. Pieces of one drive may not overlap.
 
 #### What is refused, and why
 

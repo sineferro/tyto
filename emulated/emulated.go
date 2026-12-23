@@ -32,16 +32,17 @@ import (
 
 // The failures of Open, each a fixed word.
 var (
-	ErrNoQEMU    = errors.New("emulated: the emulator cannot be run")
-	ErrStart     = errors.New("emulated: the emulator did not start")
-	ErrDirectory = errors.New("emulated: the directory cannot be used")
-	ErrInUse     = errors.New("emulated: the directory is in use")
-	ErrImage     = errors.New("emulated: the image cannot be read")
-	ErrImageSize = errors.New("emulated: the image does not fit the storage")
-	ErrSettings  = errors.New("emulated: the settings are unusable")
-	ErrForward   = errors.New("emulated: the emulator could not set up a forward")
-	ErrDefaults  = errors.New("emulated: the image's default boot environment cannot be read")
-	ErrVersion   = errors.New("emulated: a part's flash cannot be built to hold the version the machine has")
+	ErrNoQEMU     = errors.New("emulated: the emulator cannot be run")
+	ErrStart      = errors.New("emulated: the emulator did not start")
+	ErrDirectory  = errors.New("emulated: the directory cannot be used")
+	ErrInUse      = errors.New("emulated: the directory is in use")
+	ErrImage      = errors.New("emulated: the image cannot be read")
+	ErrImageSize  = errors.New("emulated: the image does not fit the storage")
+	ErrWriteBound = errors.New("emulated: the drives would write past the bound on what one build writes")
+	ErrSettings   = errors.New("emulated: the settings are unusable")
+	ErrForward    = errors.New("emulated: the emulator could not set up a forward")
+	ErrDefaults   = errors.New("emulated: the image's default boot environment cannot be read")
+	ErrVersion    = errors.New("emulated: a part's flash cannot be built to hold the version the machine has")
 )
 
 // Kind is what a word says.

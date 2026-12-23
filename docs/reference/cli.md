@@ -293,26 +293,28 @@ The image is run as a node runs an emulated controller: in the emulator's sandbo
 out, its console drained and, where the emulation file names lines, every one at rest but standby-good, which is held
 asserted. It is watched until 60s after its service root first answers, or until --within; where the service answered,
 it runs on while its in-band interfaces are asked, and is then stopped. The report says how far the boot got (loader,
-kernel, init, login, redfish) and when, the furthest stage and the stage at the end, the restarts, the units that failed
-to start or were started again once started, the GPIO lines the console says were not found, the lines the image's own
-device trees name, by controller (a serial GPIO controller or an I2C expander is one tyto cannot wire), the inputs of
-the main GPIO controller the firmware watches for edges (a power-good line, where it is there), the pins of the main
-GPIO controller the firmware drove and how often each was seen to change (a pin that toggles is no power line), and the
-I2C addresses nothing answered, where the emulator traces them with its log backend, each with the kernel driver the
-console says took it: one of a fixed list of names, "another driver", or "no driver on the console" for one a program
-asked for, as a scan of the bus does. Of the console it quotes those names alone. Once the service answered, each KCS
-channel and the SSIF the emulation file names is then asked for the device id, each for at most 90s and within --within:
-a KCS channel waits up to a minute for the start of the answer, and the SSIF is sent the request again where the
-firmware gave none, as a host does. The report says per channel how it did. The stages, restarts, units and drivers it
-reports take in the time of the asks too.
+kernel, init, login, redfish) and when, the furthest stage and the stage at the end, how long the console had then been
+silent (where it was silent for 60s or more at the loader's stage, that the boot stopped there or its kernel writes to
+another console), the restarts, the units that failed to start or were started again once started, the GPIO lines the
+console says were not found, the lines the image's own device trees name, by controller (a serial GPIO controller or an
+I2C expander is one tyto cannot wire), the inputs of the main GPIO controller the firmware watches for edges (a
+power-good line, where it is there), the pins of the main GPIO controller the firmware drove and how often each was seen
+to change (a pin that toggles is no power line), and the I2C addresses nothing answered, where the emulator traces them
+with its log backend, each with the kernel driver the console says took it: one of a fixed list of names, "another
+driver", or "no driver on the console" for one a program asked for, as a scan of the bus does. Of the console it quotes
+those names alone. Once the service answered, each KCS channel and the SSIF the emulation file names is then asked for
+the device id, each for at most 90s and within --within: a KCS channel waits up to a minute for the start of the answer,
+and the SSIF is sent the request again where the firmware gave none, as a host does. The report says per channel how it
+did. The stages, restarts, units and drivers it reports take in the time of the asks too.
 
 The report is printed, followed by an emulation file as far as the run tells; --out keeps both, as report.txt and
 emulation.yaml, with the console in console.log (its first 4 MiB). Where the emulator ended or did not start, its own
 last messages go to standard error and follow the report in report.txt. Nothing in --out is overwritten, and a run
 directory that an ended probe left in --out is removed. An interrupt stops the run, and the report is still printed. The
 run directory, under --out or else the temporary directory, holds a unix socket, so that path must be short. It holds the
-drives too, each flash written in full and the image's pieces copied, so it takes their size in disk. An image that boots
-from eMMC needs an emulation file that puts it on an eMMC drive, after a blank boot flash of the board's flash size.
+drives too, each flash written in full and the pieces of each eMMC drive copied with their zeros left as holes, so it takes
+the flashes' size in disk and what the pieces hold that is not zero. An image that boots from eMMC needs an emulation
+file that puts it on an eMMC drive, after a blank boot flash of the board's flash size.
 
 Exit codes:
   0   done: the image's service root answered
