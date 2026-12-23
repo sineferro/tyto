@@ -224,7 +224,7 @@ func (p *plan) keys(w *written, side string, m map[string]string) map[string]str
 // and its bytes are those of earlier sanitized output.
 const opaqueValue = "<redacted>"
 
-// dn rebuilds a distinguished name from its attributes, each value swept; a hex value that is no string is
+// dn rebuilds a distinguished name from its attributes, each type and value swept; a hex value that is no string is
 // redacted.
 func (p *plan) dn(s string) string {
 	var b strings.Builder
@@ -236,7 +236,8 @@ func (p *plan) dn(s string) string {
 		if a.opaque {
 			v = opaqueValue
 		}
-		b.WriteString(a.typ + "=" + escapeDN(v) + a.sep)
+		// A subject that is no distinguished name is all type.
+		b.WriteString(p.sw.str(a.typ) + "=" + escapeDN(v) + a.sep)
 	}
 	return b.String()
 }

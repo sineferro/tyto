@@ -91,8 +91,10 @@ file the same way, in the same run, with the same mapping. `--rules`, `--report`
 of the `--config` file are those of `tyto capture sanitize`, but for `drop-etags`.
 
 The sanitized trace keeps its marker. When its scan finds nothing, `record sanitize` stamps it, and a clean
-`record verify` of the stamped trace then removes the marker. `record verify` exits 0 when clean and 1 on a finding,
-which it names by file and place on standard error, never by value:
+`record verify` of the stamped trace then removes the marker. A metrics output is one file, so its marker stands
+beside it, as `<metrics-out>.UNSANITIZED`, and `record sanitize` removes it only when the run finds nothing: a run that
+exits 1 leaves the metrics output marked, raw until its findings are dealt with. `record verify` exits 0 when clean
+and 1 on a finding, which it names by file and place on standard error, never by value:
 
 ```
 tyto record verify: hex finding in "trace.jsonl" at "/3/respHeaderList/5/1"

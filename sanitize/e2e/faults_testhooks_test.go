@@ -6,6 +6,7 @@ package e2e_test
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,7 +20,9 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/internal/marker"
 	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // atPoint runs f at each sanitize step named event, with its path, for the rest of the test.
@@ -513,6 +516,97 @@ func TestMarkedAgainOnFailure(t *testing.T) {
 			}
 			reportStaged(t, r, staged, dest)
 		})
+	}
+}
+
+// A clean output whose emptied staging directory cannot be removed has still moved: the run exits 0, its output at
+// its destination, unmarked; a run that fails after moves it back into that directory, marked, unless something
+// was written there since, which it never replaces. The report is named apart, so its own move is not what fails.
+func TestPromotedWithStagingLeft(t *testing.T) {
+	for _, c := range []struct{ fails, written bool }{{false, false}, {true, false}, {true, true}} {
+		fails := c.fails
+		t.Run(fmt.Sprintf("a failure after %v, a file written there %v", c.fails, c.written), func(t *testing.T) {
+			in := small(t, nil, jsonAt(sys, `{"Name": "clean"}`))
+			repo := aRoost(t)
+			dest := filepath.Join(repo, "captures", "sanitized", filepath.Base(in))
+			var staged string
+			hooks.OnSanitizeStep(func(step, path string) {
+				if step == "staged" {
+					staged = path
+					testkit.Must(t, os.Chmod(filepath.Dir(path), 0o500))
+				}
+				if step == "promoted" && c.written {
+					testkit.Must(t, os.WriteFile(filepath.Join(staged, "capture.json"), []byte("held\n"), 0o600))
+				}
+				if step == "promoted" && fails {
+					panic("injected")
+				}
+			})
+			t.Cleanup(func() {
+				hooks.OnSanitizeStep(nil)
+				if staged != "" {
+					os.Chmod(filepath.Dir(staged), 0o700)
+				}
+			})
+			r := runCommand(t, "--in", in, "--key", keyFile(t, testKey), "--roost", repo, "--report",
+				filepath.Join(t.TempDir(), "report.json"))
+			if !fails && (r.code != 0 || absent(t, dest) || hasMarker(dest)) {
+				t.Errorf("exit %d (%q); want 0, the output at its destination, unmarked", r.code, r.stdout)
+			}
+			if fails && !c.written && (r.code != 5 || !absent(t, dest) || !hasMarker(staged)) {
+				t.Errorf("exit %d (%q); want 5, the output back in staging, marked", r.code, r.stdout)
+			}
+			if c.written && (r.code != 5 || string(readFile(t, filepath.Join(staged, "capture.json"))) != "held\n" ||
+				!strings.Contains(r.stdout, "could not be moved back")) {
+				t.Errorf("exit %d (%q); want 5, what was written in staging kept, the move back refused", r.code, r.stdout)
+			}
+		})
+	}
+}
+
+// A run that fails before its outputs stay takes the metrics output away with its marker; a clean run that fails
+// after the metrics output lost its marker leaves it marked again, alone or beside a capture, whose own output is
+// marked again too.
+func TestMetricsMarkedAgainOnFailure(t *testing.T) {
+	for _, at := range []string{"reported", "metrics unmarked"} {
+		for _, capture := range []bool{false, true} {
+			t.Run(at+", beside a capture "+strconv.FormatBool(capture), func(t *testing.T) {
+				parent := t.TempDir()
+				out, capOut := filepath.Join(parent, "metrics.prom"), filepath.Join(parent, "capture")
+				args := []string{"--metrics", writeTemp(t, "metrics.prom", "# TYPE x gauge\nx 1\n"), "--metrics-out", out,
+					"--key", keyFile(t, testKey), "--report", filepath.Join(parent, "report.json")}
+				if capture {
+					args = append(args, "--in", small(t, nil, jsonAt(sys, `{"Name": "clean"}`)), "--out", capOut)
+				}
+				fired := false
+				atPoint(t, at, func(string) { fired = true; panic("injected") })
+				r := runCommand(t, args...)
+				if !fired || r.code != 5 {
+					t.Fatalf("exit %d (%q), the fault fired %v; want 5 after the fault", r.code, r.stderr, fired)
+				}
+				if at == "reported" {
+					if got := entries(t, parent); len(got) != 0 {
+						t.Errorf("the run left %q", got)
+					}
+					return
+				}
+				if info, err := os.Lstat(marker.Beside(out)); err != nil || !info.Mode().IsRegular() {
+					t.Errorf("the metrics output is not marked again: %v", err)
+				}
+				if capture && !hasMarker(capOut) {
+					t.Error("the capture's output is not marked again")
+				}
+			})
+		}
+	}
+}
+
+// A panic anywhere in verify, its settings and rule files included, says no more than that the run failed.
+func TestVerifyPanicIsInternal(t *testing.T) {
+	atPoint(t, "verify", func(string) { panic("injected") })
+	if v := runVerify(t, "--in", small(t, nil, jsonAt(sys, `{"Name": "clean"}`))); v.code != 5 ||
+		v.stderr != "tyto capture verify: internal error\n" {
+		t.Errorf("exit %d (%q); want 5, internal error", v.code, v.stderr)
 	}
 }
 

@@ -715,7 +715,7 @@ func (d *drawer) cert(v Original) (string, error) {
 	dn := func(raw []byte) ([]byte, error) {
 		var seq pkix.RDNSequence
 		if _, err := asn1.Unmarshal(raw, &seq); err != nil {
-			return nil, err
+			return nil, errNotOfClass
 		}
 		for _, rdn := range seq {
 			for i, atv := range rdn {
@@ -785,7 +785,7 @@ func (d *drawer) cert(v Original) (string, error) {
 	}
 	der, err := x509.CreateCertificate(nil, tpl, parent, priv.Public(), parentKey)
 	if err != nil {
-		return "", fmt.Errorf("identity: %w", err)
+		return "", errNotOfClass
 	}
 	p := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 	d.memo[ck{Cert, string(block.Bytes), false}] = p

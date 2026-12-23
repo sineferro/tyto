@@ -35,6 +35,19 @@ func Remove(dir string) error {
 	return nil
 }
 
+// Beside removes the marker beside file, an output that is one file: whatever entry of that name is not a directory,
+// the symlink itself and never its target.
+func Beside(file string) error {
+	if file == "" {
+		return refuse(errors.New("no file named"))
+	}
+	path := marker.Beside(file)
+	if err := syscall.Unlink(path); err != nil {
+		return refuse(&fs.PathError{Op: "unlink", Path: path, Err: err})
+	}
+	return nil
+}
+
 // RemoveFrom is Remove for the directory dir is open on, whatever path now names it, so a caller that read the
 // directory removes the marker of that directory and no other.
 func RemoveFrom(dir *os.File) error {

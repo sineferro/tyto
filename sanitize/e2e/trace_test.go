@@ -123,7 +123,8 @@ func quotesTrace(t *testing.T, text string) bool {
 // among its inputs, and holds what every such run keeps:
 // each input unchanged; a refusal never quotes an input and leaves the directories of every output and of the
 // report as they were; a run with outputs adds nothing beside them but its report, which is 0600 and outside
-// every output, and a capture output's marker beside a metrics output when it exits 1; a trace output is a
+// every output, and the metrics output's marker beside it, which stands there exactly when the run exits 1; a
+// capture output keeps its marker unless the run exits 0; a trace output is a
 // directory at rest, 0700 with every file 0600, keeps its input's marker byte for byte whatever the exit,
 // reads with the trace reader, and holds every sidecar its lines name, whole, with their length and hash.
 func runTraced(t *testing.T, args ...string) ran {
@@ -185,7 +186,13 @@ func runTraced(t *testing.T, args ...string) ran {
 			t.Errorf("the report %s is inside the output %s", report, o)
 		}
 	}
-	// A capture's output loses its marker only on a clean run.
+	// A capture's output and a metrics output lose their markers only on a clean run.
+	if m := flagValue(args, "--metrics-out"); m != "" {
+		_, err := os.Lstat(m + "." + marker.Name)
+		if (r.code == 0) != errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("exit %d: the metrics output's marker: %v", r.code, err)
+		}
+	}
 	if o := flagValue(args, "--out"); o != "" {
 		_, err := os.Lstat(filepath.Join(o, marker.Name))
 		if (r.code == 0) != errors.Is(err, fs.ErrNotExist) {
@@ -1751,6 +1758,39 @@ func TestTraceDenied(t *testing.T) {
 		"--report", filepath.Join(parent, "report.json"), "--denylist", deny)
 	if r.code != 1 {
 		t.Errorf("a paired run with a finding in the trace alone: exit %d, want 1", r.code)
+	}
+}
+
+// A metrics output stays marked beside it when the run exits 1, alone or beside a capture, and loses its marker on a
+// clean run. A marker already where the output's would stand is refused, as an output already there is.
+func TestTraceMetricsMarked(t *testing.T) {
+	deny := writeTemp(t, "deny.txt", denyWord+"\n")
+	for _, c := range []struct {
+		name            string
+		label           string
+		capture, marked bool
+		want            int
+	}{
+		{"alone, a finding", denyWord, false, false, 1}, {"alone, clean", "plain", false, false, 0},
+		{"beside a capture, a finding", denyWord, true, false, 1}, {"beside a capture, clean", "plain", true, false, 0},
+		{"alone, a marker there", "plain", false, true, 2}, {"beside a capture, a marker there", "plain", true, true, 2},
+	} {
+		prom := writeTemp(t, partMetrics, "# TYPE x gauge\nx{site=\""+c.label+"\"} 1\n")
+		parent := t.TempDir()
+		if c.marked {
+			if err := os.WriteFile(marker.Beside(filepath.Join(parent, partMetrics)), []byte("held\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		args := []string{"--metrics", prom, "--metrics-out", filepath.Join(parent, partMetrics), "--key", keyFile(t, testKey),
+			"--report", filepath.Join(parent, "report.json"), "--denylist", deny}
+		if c.capture {
+			args = append(args, "--in", small(t, nil, jsonAt(sys, `{"Name": "plain"}`)), "--out",
+				filepath.Join(parent, "capture"))
+		}
+		if r := runTraced(t, args...); r.code != c.want {
+			t.Errorf("%s: exit %d (%q), want %d", c.name, r.code, r.stderr, c.want)
+		}
 	}
 }
 

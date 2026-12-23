@@ -5,7 +5,10 @@ package sanitize
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -51,4 +54,27 @@ func FuzzReportRules(f *testing.F) {
 			}
 		}
 	})
+}
+
+// The rule files are read from a report however many findings come before them: the reader is bounded by what a run
+// writes, not by what a list of rule files needs.
+func TestRecordedPastFindings(t *testing.T) {
+	sum := strings.Repeat("ab", 32)
+	doc := reportDoc{Report: 2, Rules: []rules.Info{{Name: "base", Version: 1, SHA256: sum}}}
+	for i := range 1 << 14 {
+		doc.Findings = append(doc.Findings, finding{File: "bodies/" + strconv.Itoa(i) + ".json",
+			Pointer: "/" + strings.Repeat("Member/", 40), Matcher: "hex", Kind: "shape", SHA256: sum})
+	}
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := filepath.Join(t.TempDir(), "out")
+	if err := os.WriteFile(in+reportSuffix, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := recordedRules(in)
+	if err != nil || !found || !slices.Equal(got, doc.Rules) {
+		t.Errorf("a report of %d bytes: %+v, %v, %v; want its rule files", len(data), got, found, err)
+	}
 }

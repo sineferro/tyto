@@ -5,11 +5,14 @@ package sanitize
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/tyto/internal/marker"
+	"github.com/sineferro/tyto/internal/marker/unmark"
 	"github.com/sineferro/tyto/internal/rules"
 )
 
@@ -72,6 +75,12 @@ func (pr *paired) write(j *job, s *settings) (*scanResult, *written, error) {
 		}
 	}
 	if pr.metrics != nil {
+		// The metrics output is one file, so its marker stands beside it, made first so it is never unmarked.
+		mark := marker.Beside(s.metricsOut)
+		if err := marker.CreateAt(mark, marker.Sanitize, metricsFormat, j.clk.Now()); err != nil {
+			return nil, nil, refusal(atrest.Kind(err), "the metrics output could not be made")
+		}
+		j.undo = append(j.undo, func() { os.Remove(mark) })
 		f, err := os.OpenFile(s.metricsOut, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			return nil, nil, refusal(atrest.Kind(err), "the metrics output could not be made")
@@ -126,6 +135,37 @@ func (j *job) writePaired(pr *paired, s *settings) error {
 			j.also = append(j.also, o)
 		}
 	}
+	return nil
+}
+
+// metricsFormat is the format a metrics output's marker records: the exporter's text, which has no format of
+// tyto's.
+const metricsFormat = 0
+
+// unmark takes the marker off the metrics output of a clean run, if it wrote one, and has the run put it back if it
+// fails after.
+func (pr *paired) unmark(r *runner, s *settings) error {
+	if pr.metrics == nil {
+		return nil
+	}
+	mark := marker.Beside(s.metricsOut)
+	line, err := os.ReadFile(mark)
+	if err == nil {
+		err = unmark.Beside(s.metricsOut)
+	}
+	if err != nil {
+		return refusal(exit.Internal, "the metrics output's marker could not be removed")
+	}
+	before := r.remark
+	r.remark = func() {
+		if before != nil {
+			before()
+		}
+		if err := atrest.WriteFile(mark, line); err != nil {
+			fmt.Fprintf(r.env.Stdout, "%s: the metrics output could not be marked again\n", r.name)
+		}
+	}
+	step("metrics unmarked", s.metricsOut)
 	return nil
 }
 

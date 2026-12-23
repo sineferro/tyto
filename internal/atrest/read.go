@@ -67,15 +67,15 @@ func ReadRegular(root *os.Root, name string, most int64) ([]byte, error) {
 }
 
 // ReadFile reads the file an operator named by path, which may be a symlink to one, refusing a file that is not
-// regular, without waiting on a FIFO, and with ErrLimit more than most bytes. It is for a path the operator gave,
-// where ReadRegular is for a name in a directory the tool holds.
+// regular, without waiting on a FIFO, and with ErrLimit more than most bytes. No error names the file. It is for a
+// path the operator gave, where ReadRegular is for a name in a directory the tool holds.
 func ReadFile(path string, most int64) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		return nil, bare(err)
 	}
 	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
-		return nil, errors.Join(ErrNotRegular, err, f.Close())
+		return nil, errors.Join(ErrNotRegular, bare(err), bare(f.Close()))
 	}
 	return readMost(f, most)
 }
@@ -87,10 +87,10 @@ func readMost(f *os.File, most int64) ([]byte, error) {
 		err = ErrLimit
 	}
 	if err != nil {
-		return nil, errors.Join(err, f.Close())
+		return nil, errors.Join(bare(err), bare(f.Close()))
 	}
 	data, err := io.ReadAll(io.LimitReader(f, most+1))
-	if err = errors.Join(err, f.Close()); err != nil {
+	if err = errors.Join(bare(err), bare(f.Close())); err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > most {

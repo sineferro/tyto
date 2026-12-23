@@ -259,7 +259,8 @@ A BIOS setting under a name that reads as a credential's is no `credential` find
 fixed set of choices, not a secret. With that registry missing, unreadable or too large, the value is reported.
 
 `--trace` and `--metrics` sanitize a recorded trace and an exporter's `/metrics` file taken with the capture, with the
-same mapping, into `--trace-out` and `--metrics-out`. Keys of the `--config` file tune the sweep: `keep-logs`, `drop-etags`,
+same mapping, into `--trace-out` and `--metrics-out`. The metrics output is marked by `<metrics-out>.UNSANITIZED`
+beside it, which comes off only when the run finds nothing. Keys of the `--config` file tune the sweep: `keep-logs`, `drop-etags`,
 `time-shift`, `replace-oui`, `max-input` and `max-body`.
 
 ## Serve what you captured
