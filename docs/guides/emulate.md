@@ -174,6 +174,8 @@ The report has these parts for it:
   SMBus), `an answer that breaks the interface's rules` (which a channel the firmware serves but left in an error state
   gives too), `the firmware restarted before it answered`, `no firmware ran to take it`, or `not asked` and `not asked
   to its end` with the reason, the bound or an interrupt.
+  Where the firmware restarted after its service first answered, the report says that the asks fell in a restart: what
+  they got then says nothing about the channels, so probe again.
 
 From these:
 
@@ -182,6 +184,16 @@ From these:
   device trees give with the inputs the firmware watches and the pins it drove, and check each line by asking the firmware
   to turn the host on and off and seeing that the machine follows. Where the board's power-good lines are listed under a
   serial GPIO controller, see the limits below.
+  Every line needs `active`, the level that means asserted. A name that ends in `_N` or `-n` usually says `low`; where the
+  name says nothing, try one and see that the machine does what was asked, then the other. A chassis control line, which
+  the firmware holds for as long as the host is to have power, also needs `mode: level` on `power-out`; without it each
+  assertion is a press of a power button. With the pins and levels of your board:
+
+  ```yaml
+  lines:
+    power-out: {pin: gpioA0, active: high, mode: level}  # chassis control
+    power-good: {pin: gpioA1, active: high}
+  ```
 - **The KCS channel**, `kcs`. Take the channel the report says answered, with a code of `0x00`. A channel that
   took no byte is not served by the firmware. Where none answered, the console log shows which channels the kernel set up;
   try one at a time, turning the host on with `machine-button`, and a BIOS ask that gets no answer is logged by the node as
@@ -218,9 +230,17 @@ $ tyto serve --roost myroost --platform host --emulate bmc --image bmc=image-bmc
 
 The firmware takes its own time to boot, minutes rather than seconds on a machine without spare processors. Until it
 answers, the node refuses connections; after that, `curl -k https://127.0.0.1:8443/redfish/v1` gets the firmware's own
-service root. You log in with the image's own accounts, not with `--accounts`. tyto does not know them, and the probe does
-not report them: find the default login in the image's own documentation, or in the settings it was built with. A public
-image's default password is public, so keep the listeners on loopback unless you mean otherwise.
+service root. You log in with the image's own accounts, not with `--accounts`, and tyto generates none.
+[Finding the login](#finding-the-login) says where to learn them. A public image's default password is public, so keep the
+listeners on loopback unless you mean otherwise.
+
+### Finding the login
+
+tyto does not know the image's accounts, and the probe does not report them. Look, in this order, at:
+
+- the documentation that comes with the image;
+- the build it came from: the settings that made it name the users and set their passwords;
+- for a public OpenBMC build, the OpenBMC project's documentation, which states the default account of such builds.
 
 The first start builds the flash from the image in `vms/node-1/bmc` and later starts use it as it is, with whatever the
 firmware has written there. To start again from an image, stop the node and remove that directory.
@@ -289,6 +309,13 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
   devices. With a simulated host, tyto only plays the BIOS, which asks the firmware for the boot options.
 - An image may need what tyto and QEMU do not play: a root of trust that must answer, an encrypted image, or a part that
   QEMU does not model. The probe's report is where to look first.
+- In-band IPMI over a BT interface is not wired, only over KCS and SSIF. A firmware that serves its host over BT cannot be
+  asked in-band.
+- A host whose firmware expects its processor's service engine, or a power sequencer that tyto does not play, cannot be
+  powered by the firmware. The operator's power button still turns the machine on and off.
+- A board that keeps its boot environment on eMMC cannot have it set by `environment`, which writes the boot flash. A
+  firmware that there picks a new MAC at each boot can lose its forward after its own reboot, and then answers no one:
+  restart the node.
 - A vendor's firmware can differ from the public builds in ways that none of them shows.
 - An I2C GPIO expander whose pins are power lines is not modelled yet, and nor are power lines for more than one computer.
 - Power-good and other lines on a serial GPIO controller (SGPIO) cannot be driven: the emulator does not model one, so an

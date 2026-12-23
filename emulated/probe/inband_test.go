@@ -5,6 +5,7 @@ package probe
 import (
 	"context"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -183,6 +184,68 @@ func TestInband(t *testing.T) {
 		}
 		if got := asked(); !slices.Equal(got, []int{1}) {
 			t.Errorf("asked %v", got)
+		}
+	})
+	t.Run("asks that follow a restart of a firmware that had answered say nothing about the channels", func(t *testing.T) {
+		for name, tc := range map[string]struct{ before, during, after bool }{
+			"a restart before the asks":   {after: true},
+			"a restart during the asks":   {during: true},
+			"a restart before the answer": {before: true},
+			"no restart":                  {},
+		} {
+			b := newBench(t)
+			var ran *emulated.Controller
+			restart := func() {
+				b.proc.GuestReset()
+				b.proc.Sync()
+			}
+			counted := func(c *emulated.Controller) { // the monitor's events are taken apart from the test
+				for deadline := time.Now().Add(vmtest.Failsafe); c.Restarts() == 0; runtime.Gosched() {
+					if time.Now().After(deadline) {
+						t.Errorf("%s: the restart was not counted", name)
+						return
+					}
+				}
+			}
+			playChannels(t, b, nil)
+			played := askOver
+			askOver = func(c *emulated.Controller, ctx context.Context, kcs int, patience time.Duration,
+				rq emulated.Request) (emulated.Reply, error) {
+				ran = c
+				if tc.during && kcs == 2 {
+					restart()
+					counted(c)
+				}
+				if tc.after && kcs == 1 {
+					counted(c)
+				}
+				return played(c, ctx, kcs, patience, rq)
+			}
+			b.noPins()
+			b.start()
+			if tc.before {
+				restart()
+			}
+			b.status.Store(http.StatusOK)
+			b.sweep()
+			b.clk.AwaitArms(t, time.Second, 1)
+			b.clk.Advance(2 * time.Second)
+			b.clk.AwaitArms(t, linger, 1)
+			if tc.after {
+				restart()
+			}
+			b.clk.Advance(linger)
+			r := b.wait()
+			if ran == nil {
+				t.Fatalf("%s: nothing was asked", name)
+			}
+			out := text(r)
+			if got, want := strings.Contains(out, inbandRestarted), tc.during || tc.after; got != want {
+				t.Errorf("%s: restarts %d, told %t, want %t:\n%s", name, r.Restarts, got, want, out)
+			}
+			if !strings.Contains(out, "  kcs 1: ") {
+				t.Errorf("%s: what each channel did is gone:\n%s", name, out)
+			}
 		}
 	})
 	t.Run("nothing is asked of a firmware whose service never answered", func(t *testing.T) {

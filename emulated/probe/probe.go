@@ -113,12 +113,14 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		w.path = filepath.Join(dir, emulated.TraceFile)
 	}
 	var lost bool
-	report.Stopped, lost = follow(ctx, cfg, c, s, p, w, words)
+	var answered int // the restarts there were when the service first answered
+	report.Stopped, lost, answered = follow(ctx, cfg, c, s, p, w, words)
 	report.Watched, report.WatchedUnknown = watched(c, report.Named)
 	if w.stop(c) != nil {
 		report.Inband = Inband{Not: "the trace could not be turned off"}
 	} else {
 		report.Inband = askInband(ctx, cfg, c, s, &run, lost)
+		report.Inband.Restarted = c.Restarts() > answered
 	}
 	end := cfg.Clock.Now()
 	stopRun(c)
@@ -148,9 +150,10 @@ func sandboxStopped(said []byte) bool {
 	return bytes.Contains(said, []byte("-sandbox")) || bytes.Contains(said, []byte("seccomp"))
 }
 
-// follow reads the pins and watches the trace until the run is to stop, and says why, and whether the emulator ended.
+// follow reads the pins and watches the trace until the run is to stop, and says why, whether the emulator ended, and how
+// many restarts there were when the service answered.
 func follow(ctx context.Context, cfg Config, c *emulated.Controller, s *sink, p *pins, w *traceWatch,
-	words <-chan emulated.Word) (string, bool) {
+	words <-chan emulated.Word) (why string, lost bool, answered int) {
 	bound := cfg.Clock.NewTimer(cfg.Within)
 	defer bound.Stop()
 	tick := cfg.Clock.NewTimer(pinsEvery)
@@ -159,26 +162,27 @@ func follow(ctx context.Context, cfg Config, c *emulated.Controller, s *sink, p 
 	for {
 		select {
 		case <-ctx.Done():
-			return "interrupted", false
+			return "interrupted", false, answered
 		case <-bound.C():
-			return "the bound passed", false
+			return "the bound passed", false, answered
 		case <-after:
-			return linger.String() + " after the service root first answered", false
+			return linger.String() + " after the service root first answered", false, answered
 		case word := <-words:
 			switch word.Kind {
 			case emulated.Ready:
 				s.answered()
+				answered = c.Restarts()
 				t := cfg.Clock.NewTimer(linger)
 				defer t.Stop()
 				after = t.C()
 			case emulated.Lost:
-				return "the emulator ended", true
+				return "the emulator ended", true, answered
 			default:
-				return "the boot environment could not be written", false
+				return "the boot environment could not be written", false, answered
 			}
 		case <-tick.C():
 			if w.check(c) != nil {
-				return "the trace could not be turned off past what is read of it", false
+				return "the trace could not be turned off past what is read of it", false, answered
 			}
 			p.sweep(c)
 			tick = cfg.Clock.NewTimer(pinsEvery)

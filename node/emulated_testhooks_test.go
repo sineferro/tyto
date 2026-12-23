@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +32,7 @@ import (
 	"github.com/sineferro/tyto/testing/fixtures"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
+	surf "github.com/sineferro/tyto/view/life"
 )
 
 const (
@@ -546,6 +548,56 @@ func TestEmulatedWords(t *testing.T) {
 			awaitLog(t, cfg.Log, "not ready")
 			if got := e.n.Validity().Failures; len(got) != 0 {
 				t.Errorf("the failures are %+v", got)
+			}
+		})
+	})
+}
+
+func TestEmulatedSilent(t *testing.T) {
+	t.Run("T-EMUC-187", func(t *testing.T) {
+		t.Run("a firmware that restarts and does not answer again is logged once, and is no failure", func(t *testing.T) {
+			cfg, p := emuRig(t, true)
+			e, f := emuUp(t, cfg, p)
+			b := e.n.bmc.(*emulatedBMC)
+			ln, err := net.Listen("unix", b.c.Addr().String())
+			testkit.Must(t, err)
+			var status atomic.Int32
+			status.Store(http.StatusOK)
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(int(status.Load()))
+			}))
+			srv.Listener = ln
+			srv.StartTLS()
+			defer srv.Close()
+			e.clk.AwaitArms(t, emuReady, 1)
+			_, armed := e.clk.Seen(time.Second)
+			for deadline := time.Now().Add(failsafe); b.sf.Status().State != surf.Up; {
+				e.clk.Advance(time.Second)
+				select {
+				case <-armed:
+					_, armed = e.clk.Seen(time.Second)
+				case <-time.After(10 * time.Millisecond):
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the service was never up")
+				}
+			}
+			b.word(emulated.Word{Kind: emulated.Silent, Run: b.run + 1})
+			if strings.Contains(cfg.Log.String(), "has not answered again") {
+				t.Fatalf("the log %q has the silence of a run that is not the node's", cfg.Log.String())
+			}
+			status.Store(http.StatusServiceUnavailable)
+			f.GuestReset()
+			e.clk.AwaitArms(t, emuReady, 2)
+			e.clk.Advance(emuReady)
+			awaitLog(t, cfg.Log, "the service of the BMC answered before its firmware restarted and has not answered again "+
+				"within the recipe's bound of 3m0s\n")
+			awaitLog(t, cfg.Log, "console.log")
+			if got := strings.Count(cfg.Log.String(), "has not answered again"); got != 1 {
+				t.Errorf("logged %d times", got)
+			}
+			if got := e.n.Validity().Failures; len(got) != 0 || b.sf.Status().State != surf.Up {
+				t.Errorf("the node did more than log: failures %+v, surface %v", got, b.sf.Status().State)
 			}
 		})
 	})

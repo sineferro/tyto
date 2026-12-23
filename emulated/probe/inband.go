@@ -30,6 +30,8 @@ var getDeviceID = emulated.Request{NetFn: 6, Cmd: 1}
 type Inband struct {
 	Not      string    // why nothing was asked; empty where Channels holds what was
 	Channels []Channel // the KCS channels in order, then the SSIF
+	// Restarted says that the firmware restarted after its service first answered and before the asks ended.
+	Restarted bool
 }
 
 // Channel is what one interface did, in a fixed phrase: nothing the firmware wrote is in it but a completion code.
@@ -107,7 +109,11 @@ func said(err error, reply emulated.Reply, took float64, ctx context.Context, wh
 	return "no firmware ran to take it"
 }
 
-const inbandAsked = "in-band interfaces, asked for the device id once the service answered"
+const (
+	inbandAsked     = "in-band interfaces, asked for the device id once the service answered"
+	inbandRestarted = "the firmware restarted after its service first answered, so these asks fell in a restart: " +
+		"their results say nothing about the channels"
+)
 
 func (in Inband) write(w io.Writer) {
 	if in.Not != "" {
@@ -115,6 +121,9 @@ func (in Inband) write(w io.Writer) {
 		return
 	}
 	fmt.Fprintf(w, "%s:\n", inbandAsked)
+	if in.Restarted {
+		fmt.Fprintf(w, "  %s\n", inbandRestarted)
+	}
 	for _, c := range in.Channels {
 		fmt.Fprintf(w, "  %s: %s\n", c.Name, c.Said)
 	}

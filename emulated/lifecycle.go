@@ -52,16 +52,17 @@ const (
 
 // run is one launch of the emulator. Its fields below the line belong to the controller's lock.
 type run struct {
-	proc    *qemu.Process
-	refused *refusal
-	ring    *ring
-	drained chan struct{} // closed once its console has been read to its end; nil where it is not read
-	client  *qmp.Client
-	reset   chan struct{} // sent to at each reset, for the run's keeper
-	ctx     context.Context
-	cancel  context.CancelFunc
-	gs      sync.WaitGroup // its goroutines, which only the controller's loop adds to and waits for
-	number  uint64         // the number of the start that launched it
+	proc     *qemu.Process
+	refused  *refusal
+	ring     *ring
+	drained  chan struct{} // closed once its console has been read to its end; nil where it is not read
+	client   *qmp.Client
+	reset    chan struct{} // sent to at each reset, for the run's keeper
+	rebooted chan struct{} // sent to at each reset too, for the run's poll
+	ctx      context.Context
+	cancel   context.CancelFunc
+	gs       sync.WaitGroup // its goroutines, which only the controller's loop adds to and waits for
+	number   uint64         // the number of the start that launched it
 
 	ours     bool // the controller ended it, or is about to, so its end is no loss
 	lost     bool
@@ -237,7 +238,8 @@ func (c *Controller) spawn(console bool, number uint64) (*run, error) {
 	refused := &refusal{}
 	proc, children := qemu.New(c.cfg.QEMU, c.args, io.MultiWriter(refused, qemu.Capped(&c.logMu, c.cfg.Log, qemu.MaxStderr)))
 	proc.Cmd.Dir = c.cfg.Directory
-	r := &run{proc: proc, refused: refused, ring: &ring{}, number: number, reset: make(chan struct{}, 1)}
+	r := &run{proc: proc, refused: refused, ring: &ring{}, number: number,
+		reset: make(chan struct{}, 1), rebooted: make(chan struct{}, 1)}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	c.mu.Lock()
 	if c.closed {
@@ -490,6 +492,10 @@ func (c *Controller) event(r *run, e qmp.Event) {
 	case r.reset <- struct{}{}: // after the count, which a start over carries
 	default:
 	}
+	select {
+	case r.rebooted <- struct{}{}:
+	default:
+	}
 	c.hookReset()
 }
 
@@ -529,30 +535,54 @@ func (c *Controller) teller() {
 	}
 }
 
-// poll asks the service for its root every second, until it answers, which is told as Ready, or the run ends. A bound that
-// passes first is told as NotReady, and the asking goes on.
+// poll asks the service for its root every second until it answers, which is told as Ready, and then again after each reset of
+// the firmware until it answers. A bound that passes first is told, as NotReady before the first answer and as Silent after
+// it, and the asking goes on; an answer that comes after that is told as Ready. A reset while the service is asked for does
+// not put the bound off.
 func (c *Controller) poll(r *run, bound, tick clock.Timer) {
+	miss := NotReady
+	for c.await(r, bound, tick, miss) {
+		select {
+		case <-r.rebooted:
+		case <-r.ctx.Done():
+			return
+		}
+		miss = Silent
+		bound = c.cfg.Clock.NewTimer(c.cfg.Recipe.Ready.Within)
+		tick = c.cfg.Clock.NewTimer(pollEvery)
+	}
+}
+
+// await asks until the service answers, and says whether it did before the run ended. A bound that passes first is told as
+// miss.
+func (c *Controller) await(r *run, bound, tick clock.Timer, miss Kind) bool {
 	defer func() { bound.Stop(); tick.Stop() }()
-	passed := bound.C()
+	passed, missed := bound.C(), false
 	c.hookPollWait()
 	for {
 		select {
 		case <-tick.C():
+			select {
+			case <-r.rebooted: // the ask that follows is of the firmware as it is after that reset
+			default:
+			}
 			if c.try(r) {
-				c.tell(Word{Kind: Ready, Run: r.number})
-				return
+				if miss == NotReady || missed {
+					c.tell(Word{Kind: Ready, Run: r.number})
+				}
+				return true
 			}
 			tick = c.cfg.Clock.NewTimer(pollEvery)
 			c.hookPollWait()
 		case <-passed:
-			passed = nil
+			passed, missed = nil, true
 			c.mu.Lock()
-			w := Word{Kind: NotReady, Run: r.number, Restarts: r.restarts}
+			w := Word{Kind: miss, Run: r.number, Restarts: r.restarts}
 			c.mu.Unlock()
 			c.keepConsole(r)
 			c.tell(w)
 		case <-r.ctx.Done():
-			return
+			return false
 		}
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -214,4 +215,51 @@ func TestServeEmulate(t *testing.T) {
 			}
 		})
 	})
+}
+
+func TestServeEmulateAccounts(t *testing.T) {
+	const told = "no accounts given: generated"
+	served := func(t *testing.T, e emuSetup, more ...string) (warned, inventory, status string) {
+		t.Helper()
+		inv := filepath.Join(t.TempDir(), "inventory.json")
+		_, admin, warned := launched(t, "", e.line(append(more, "--inventory", inv)...)...)
+		b, err := os.ReadFile(inv)
+		testkit.Must(t, err)
+		return warned, string(b), adminRead(t, nodetest.TCPAdmin(admin), "/admin/v1/status")
+	}
+	t.Run("an emulated BMC has its firmware's accounts, so none is generated or named", func(t *testing.T) {
+		e := emulating(t, true)
+		warned, inv, status := served(t, e, e.emulates()...)
+		if strings.Contains(warned, told) {
+			t.Errorf("stderr %q names a generated account", warned)
+		}
+		if strings.Contains(inv, `"user"`) || strings.Contains(inv, `"password"`) || strings.Contains(status, "generated Admin") {
+			t.Errorf("a login is offered: inventory %s, status %s", inv, status)
+		}
+	})
+	t.Run("accounts that are given are kept in the inventory, which is how a tool learns the firmware's", func(t *testing.T) {
+		e := emulating(t, true)
+		_, inv, _ := served(t, e, append(e.emulates(), "--accounts", accountsFile(t, replayAccount))...)
+		if !strings.Contains(inv, `"user": "`+replayAccount.UserName+`"`) {
+			t.Errorf("inventory %s", inv)
+		}
+	})
+	t.Run("the same node with a simulated BMC is given one", func(t *testing.T) {
+		warned, inv, status := served(t, emulating(t, true))
+		offered := strings.Contains(inv, `"password"`) && strings.Contains(status, "generated Admin")
+		if !offered || !strings.Contains(warned, told) {
+			t.Errorf("stderr %q, inventory %s, status %s", warned, inv, status)
+		}
+	})
+}
+
+func TestEmulateHMCKeepsAccounts(t *testing.T) {
+	t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
+	set := map[string]string{"platform": "levels", "roost": machines.Named(t, "levels").Roost, "emulate": "hmc",
+		"image": "hmc=h", "vm": vmFile(t, "emulator: /bin/true\ndirectory: d\n")}
+	cfg, _, _, _, err := settings(Env{Getenv: os.LookupEnv}, set)
+	if err != nil || !cfg.Generated || len(cfg.Accounts) != 1 {
+		t.Errorf("an emulated HMC alone leaves the BMC simulated: generated %t, %d accounts, %v", cfg.Generated,
+			len(cfg.Accounts), err)
+	}
 }

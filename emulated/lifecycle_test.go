@@ -986,3 +986,126 @@ func TestForwardSocket(t *testing.T) {
 		}
 	})
 }
+
+// rebooted starts a firmware that answers, takes its Ready, and returns its process and the run's number.
+func (r *rig) rebooted(c *Controller) (*vmtest.Proc, uint64) {
+	r.t.Helper()
+	r.svc.status.Store(200)
+	f := r.start(c)
+	r.settle()
+	r.clk.Advance(pollEvery)
+	w := r.word()
+	if w.Kind != Ready {
+		r.t.Fatalf("told %+v", w.Word)
+	}
+	for len(r.svc.hits) > 0 {
+		<-r.svc.hits
+	}
+	return f, w.Run
+}
+
+// reboot has the firmware reset itself with its service down, and returns once the bound and the next ask are armed.
+func (r *rig) reboot(f *vmtest.Proc, within time.Duration) {
+	r.t.Helper()
+	r.svc.status.Store(503)
+	asks, bounds := r.clk.Armed(pollEvery), r.clk.Armed(within)
+	f.GuestReset()
+	r.clk.AwaitArms(r.t, within, bounds+1)
+	r.clk.AwaitArms(r.t, pollEvery, asks+1)
+}
+
+// askOnce moves the clock to the next ask and returns once that one has been made and another armed.
+func (r *rig) askOnce() {
+	r.t.Helper()
+	asks := r.clk.Armed(pollEvery)
+	r.clk.Advance(pollEvery)
+	r.svc.hit(r.t)
+	r.clk.AwaitArms(r.t, pollEvery, asks+1)
+}
+
+func TestSilentAfterReboot(t *testing.T) {
+	const within = 20 * time.Second // apart from a request's bound, which the clock's spy counts with it
+	t.Run("T-EMUC-186", func(t *testing.T) {
+		t.Run("a firmware that restarts and never answers again is told as silent at the bound, its console kept",
+			func(t *testing.T) {
+				r := newRig(t)
+				c := r.open(recipe(within))
+				f, run := r.rebooted(c)
+				f.Write("Restarting system\n")
+				r.awaitConsole("Restarting system")
+				r.reboot(f, within)
+				at := r.clk.Now()
+				r.askOnce()
+				f.GuestReset() // a firmware that restarts for ever does not put its bound off
+				awaitRestarts(t, c, 2)
+				r.clk.Advance(within - 2*pollEvery)
+				r.noWord()
+				r.clk.Advance(pollEvery)
+				w := r.word()
+				if w.Kind != Silent || w.Run != run || !w.at.Equal(at.Add(within)) {
+					t.Errorf("told %+v after %v", w.Word, w.at.Sub(at))
+				}
+				r.keptConsole("Restarting system")
+				r.svc.status.Store(200)
+				if w := r.tickUntilTold(); w.Kind != Ready || w.Run != run {
+					t.Errorf("an answer after that was told as %+v", w.Word)
+				}
+			})
+		t.Run("a restart that is answered within the bound is told of nothing, and the next one has its whole bound",
+			func(t *testing.T) {
+				r := newRig(t)
+				c := r.open(recipe(within))
+				f, _ := r.rebooted(c)
+				r.reboot(f, within)
+				r.askOnce()
+				r.svc.status.Store(200)
+				r.clk.Advance(pollEvery)
+				r.svc.hit(t)
+				r.awaitIdle()
+				r.clk.Advance(within)
+				r.noWord()
+				if kept := r.consoleFile(); kept != nil {
+					t.Errorf("a console was kept: %q", kept)
+				}
+				r.reboot(f, within)
+				at := r.clk.Now()
+				r.askOnce()
+				r.clk.Advance(within - pollEvery)
+				if w := r.word(); w.Kind != Silent || !w.at.Equal(at.Add(within)) {
+					t.Errorf("told %+v after %v", w.Word, w.at.Sub(at))
+				}
+			})
+		t.Run("a reset the operator asked for, of a firmware that does not come back, is told too", func(t *testing.T) {
+			r := newRig(t)
+			c := r.open(recipe(within))
+			r.rebooted(c)
+			r.svc.status.Store(503)
+			bounds := r.clk.Armed(within)
+			c.Reset()
+			r.clk.AwaitArms(t, within, bounds+1)
+			r.clk.AwaitArms(t, pollEvery, 2)
+			// The reset's own command of the monitor has its bound on the clock until it is answered.
+			spinUntil(t, "the answer to the reset", func() bool { return r.clk.Waiters() == 2 })
+			r.clk.Advance(within)
+			if w := r.word(); w.Kind != Silent {
+				t.Errorf("told %+v", w.Word)
+			}
+		})
+		t.Run("a restart before the first answer is told as not ready alone", func(t *testing.T) {
+			r := newRig(t)
+			c := r.open(recipe(within))
+			f := r.start(c)
+			f.GuestReset()
+			awaitRestarts(t, c, 1)
+			r.settle()
+			if w := r.atBound(within, true); w.Kind != NotReady {
+				t.Fatalf("told %+v", w.Word)
+			}
+			r.svc.status.Store(200)
+			if w := r.tickUntilTold(); w.Kind != Ready {
+				t.Fatalf("told %+v", w.Word)
+			}
+			r.awaitIdle()
+		})
+	})
+}

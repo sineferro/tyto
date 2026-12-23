@@ -13,6 +13,7 @@ Build tyto first, from the repository root, with `go build`. The commands below 
 
 - **Accounts.** The file `--accounts` names holds one `user:password:role` line per account. Keep it at mode 0600. With
   no file, tyto generates one Administrator and writes its password only to the file `--inventory` names.
+  A node whose BMC is [emulated](#run-the-bmc-from-its-firmware-image) generates none: its firmware has its own.
 - **An operator token.** `TYTO_ADMIN_TOKEN` holds at least 16 bytes. It is read from the environment alone, never
   from a flag or a file. Without it `serve` exits 2.
 - **Something to serve.** `--replay` names a sanitized capture directory, or `--platform` names a platform tree of the
@@ -320,10 +321,12 @@ node `i` keeps the controller's files, in `node-i/bmc`; it may leave out `qemu`,
 and the file gives none of the host's keys.
 The platform tree needs an emulation file with a recipe for the BMC's level, and the node needs the emulator program and an
 image that the recipe's storage holds. An image whose SHA-256 the recipe does not list runs, with a warning in the log. A
-firmware that does not answer within the recipe's bound is logged as not ready, and logged again if it answers later; one
-whose process ends, or whose monitor breaks, or that could not be started because its boot environment could not be
-written, is listed among the run's failures as `controller`. The firmware's console is never in the log: when it is not
-ready in time, or is lost, the console's last text (64 KiB at most) is written to `console.log` in the controller's
+firmware that does not answer within the recipe's bound is logged as not ready, and logged again if it answers later.
+So is one that had answered, then restarted or was reset, and has not answered again within that bound; a service that
+stops answering with no restart is not watched for. One whose process ends, or whose monitor breaks, or that could not
+be started because its boot environment could not be written, is listed among the run's failures as `controller`. The
+firmware's console is never in the log: when it is not ready in time, at first or after a restart, or is lost, the
+console's last text (64 KiB at most) is written to `console.log` in the controller's
 directory, and the log says where. Each start removes the file of the start before.
 
 `--emulate hmc` runs the controller behind the BMC from its own image in the same way, in `node-i/hmc`, and a simulated BMC relays to

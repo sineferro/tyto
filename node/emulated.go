@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated"
@@ -71,6 +72,8 @@ type emulatedBMC struct {
 	fw   forwards
 	asks asker // the connections to the firmware's service of a controller the BMC relays to
 	i2c  []platform.RecipeI2C
+	// within is the recipe's bound for the service to answer.
+	within time.Duration
 	// given is what each of the i2c parts was last given. A configuration port's is under cpld, the rest the feed's alone.
 	given []image
 	cpld  sync.Mutex
@@ -297,6 +300,7 @@ func (n *Node) openController(id answerer.ID, e *EmulatedBMC, recipe *platform.R
 	dir := filepath.Join(e.Directory, "node-"+strconv.Itoa(n.index), string(id))
 	b := &emulatedBMC{n: n, id: id, clk: clk, sf: surf.New(n.clk, platform.Surface{}, nil, nil),
 		fw: forwards{conns: forward.NewTable(maxRelayed)}, asks: newAsker(), bios: newInflight(), i2c: recipe.I2C,
+		within:  recipe.Ready.Within,
 		given:   make([]image, len(recipe.I2C)),
 		lines:   recipe.Lines,
 		console: recipe.Console != "", moved: make(chan struct{}, 1), user: e.User, password: e.Password}
@@ -377,6 +381,12 @@ func (e *emulatedBMC) word(w emulated.Word) {
 		e.late = true
 		n.log("the service of the %s is not ready: it did not answer within the recipe's bound, after %d restarts of the "+
 			"firmware", e.name(), w.Restarts)
+	case emulated.Silent:
+		if w.Run == e.run {
+			e.late = true
+			n.log("the service of the %s answered before its firmware restarted and has not answered again within the recipe's "+
+				"bound of %v", e.name(), e.within)
+		}
 	case emulated.Ready:
 		// A run that was ended may have answered before its end and been told after it: its answer is not the firmware's now.
 		if w.Run == e.run && !e.n.acOff() {

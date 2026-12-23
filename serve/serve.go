@@ -41,7 +41,8 @@ var Flags = []config.Flag{
 		"serves it, or the BMC is emulated"},
 	{Name: "admin-token", Env: "TYTO_ADMIN_TOKEN", Secret: true},
 	{Name: "accounts", Help: "file of the accounts that may log in, one user:password:role per line; over " +
-		"the settings file; with none, one Administrator is generated"},
+		"the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose " +
+		"firmware has its own"},
 	{Name: "count", Default: "1", Type: "count", Help: "the number of nodes to serve, from 1 to 64"},
 	{Name: "deployment-id", Help: "the deployment the nodes' identities are drawn for; with --count above 1, " +
 		"or set, each node serves its own"},
@@ -382,6 +383,10 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 			return fail(err)
 		}
 		cfg.Host.NoSandbox = unsandboxed
+	}
+	if cfg.Emulate != nil && cfg.Generated {
+		// The firmware has its own accounts: a generated one would be a login that does not work.
+		cfg.Accounts, cfg.Generated = nil, false
 	}
 	if cfg.Host != nil {
 		if n := cfg.Host.Network; n != nil && many.Count > 1 && !strings.Contains(n.Tap, "%n") && n.Tap != "" {

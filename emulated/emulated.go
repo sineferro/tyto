@@ -61,10 +61,11 @@ const (
 	ResetOut                     // it asserted its reset line
 	NMIOut                       // it asserted its NMI line
 	Unbuilt                      // the storage could not be built again from the image
+	Silent                       // the service answered, the firmware reset, and it did not answer again within the bound
 )
 
 // Word is what a controller tells: its kind, the run it is of, by the number Start gave, and the restarts the firmware made
-// of the start for NotReady.
+// of the start for NotReady and Silent.
 type Word struct {
 	Kind     Kind
 	Run      uint64

@@ -938,7 +938,7 @@ Usage:
   tyto serve [flags]
 
 Flags:
-      --accounts string           file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated
+      --accounts string           file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose firmware has its own
       --addr string               the Redfish listener's host:port (default ":8443")
       --admin-addr string         the operator listener's host:port, or unix:<path> (default "127.0.0.1:9443")
       --bundle string             the bundle of the --platform tree the node runs; the tree's only one, by default
