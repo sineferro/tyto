@@ -981,12 +981,18 @@ func TestMediaBootTargets(t *testing.T) {
 		// Each image's own entry is the one that the firmware writes for the port, and leads back to the image.
 		for i, m := range have.media {
 			d, _ := have.mediaAt(m.port)
-			path := have.pathOf(d)
-			if got, ok := have.deviceOf(path); !ok || got != d {
+			path, ok := have.pathOf(d)
+			if got, found := have.deviceOf(path); !ok || !found || got != d {
 				t.Errorf("image %d: the path % x is %+v, %v, want %+v", i, []byte(path), got, ok, d)
 			}
 			if nodes, _ := path.Nodes(); len(nodes) != 3 || nodes[2].Data[0] != byte(m.port-usbPortBase) {
 				t.Errorf("image %d: the path % x does not name the port", i, []byte(path))
+			}
+		}
+		// An image the VM does not have has no path, and so no entry.
+		for _, d := range []device{{DeviceCD, 0}, {DeviceUSB, 0}} {
+			if p, ok := (&store{}).pathOf(d); ok || p != nil {
+				t.Errorf("%+v with no image has the path % x, %v; want none", d, []byte(p), ok)
 			}
 		}
 		// A port that no image holds, a function that is not the first and a wrong interface are no device of ours.

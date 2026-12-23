@@ -120,24 +120,27 @@ func (s *store) redirected(st *efivars.Store) (device, bool) {
 }
 
 // pathOf is the path of a boot entry that the firmware would start the device by, with a disk's namespace identifier zero and
-// an HTTP boot's address where the network states one.
-func (s *store) pathOf(d device) efivars.Path {
+// an HTTP boot's address where the network states one. An image that the VM does not have has none.
+func (s *store) pathOf(d device) (efivars.Path, bool) {
 	root := efivars.Node{Type: typeACPI, Sub: subACPI, Data: []byte{0xd0, 0x41, 0x03, 0x0a, 0, 0, 0, 0}}
 	pci := func(slot, fn int) efivars.Node {
 		return efivars.Node{Type: typePCI, Sub: subPCI, Data: []byte{byte(fn), byte(slot)}} //nolint:gosec // slots of ours
 	}
 	if d.kind == DeviceCD || d.kind == DeviceUSB {
-		slot, port := redirectSlot, d.index-MaxMedia+usbPortBase
+		slot, port, ok := redirectSlot, d.index-MaxMedia+usbPortBase, true
 		if d.index < MaxMedia {
 			slot = usbSlot
-			port, _ = s.mediaPort(d)
+			port, ok = s.mediaPort(d)
+		}
+		if !ok {
+			return nil, false
 		}
 		return efivars.PathOf(root, pci(slot, 0), efivars.Node{Type: typeMessage, Sub: subUSB,
-			Data: []byte{byte(port - usbPortBase), 0}}) //nolint:gosec // 1 to 7
+			Data: []byte{byte(port - usbPortBase), 0}}), true //nolint:gosec // 1 to 7
 	}
 	if d.kind == DeviceDisk {
 		nvme := efivars.Node{Type: typeMessage, Sub: subNVMe, Data: []byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
-		return efivars.PathOf(root, pci(firstDiskSlot+d.index/slotDisks, d.index%slotDisks), nvme)
+		return efivars.PathOf(root, pci(firstDiskSlot+d.index/slotDisks, d.index%slotDisks), nvme), true
 	}
 	card := s.cards[d.index].MAC
 	mac := append(slices.Clone(card[:]), make([]byte, macNode-len(card))...)
@@ -147,7 +150,7 @@ func (s *store) pathOf(d device) efivars.Path {
 	if d.kind == DeviceHTTP {
 		nodes = append(nodes, efivars.Node{Type: typeMessage, Sub: subURI, Data: []byte(s.http)})
 	}
-	return efivars.PathOf(nodes...)
+	return efivars.PathOf(nodes...), true
 }
 
 // firmwareFile says whether a path is a file in the firmware's own volume, and whether it is the shell.
@@ -162,8 +165,7 @@ func firmwareFile(p efivars.Path) (own, shell bool) {
 // setupTarget is the boot request that opens the firmware's setup.
 const setupTarget = "BiosSetup"
 
-// usbPortBase is what a port of the firmware's path is, counted from zero, is less than the port that the program numbers from
-// one.
+// usbPortBase is the first port as the program numbers them; the firmware's path counts the same ports from zero.
 const usbPortBase = 1
 
 // target is the device that a boot request names, and whether it names one that the VM has. A request for media that the VM

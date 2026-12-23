@@ -25,7 +25,7 @@ var authorExits = []exit.Row{
 	{Kind: exit.Usage, Words: "usage error: a bad flag, a directory, capture, denylist or waivers file that is not there\n" +
 		"or cannot be used, or a file that cannot be written"},
 	{Kind: exit.Policy, Words: "the capture or the roost is refused, or a file to write is there already"},
-	{Kind: exit.Internal, Words: "internal error: the capture could not be verified"},
+	{Kind: exit.Internal, Words: "internal error: the capture could not be verified, or standard output could not be written"},
 }
 
 // exitInterrupted is a scaffold a signal ended, as roost compare's is, having removed what it wrote.
@@ -117,8 +117,9 @@ func scaffoldCommand(environ []string) *cobra.Command {
 			if err != nil {
 				return scaffoldExit(err)
 			}
+			out := &written{w: cmd.OutOrStdout()}
 			for _, f := range res.Files {
-				fmt.Fprintln(cmd.OutOrStdout(), f)
+				fmt.Fprintln(out, f)
 			}
 			for _, r := range res.Relays {
 				how := "the level its answer gives, as the family's key reads it"
@@ -131,7 +132,7 @@ func scaffoldCommand(environ []string) *cobra.Command {
 				fmt.Fprintf(cmd.ErrOrStderr(), "%s: declared a body strict JSON refuses: %s %s\n", cmd.CommandPath(), d.At,
 					d.Breaks)
 			}
-			return nil
+			return out.or(nil)
 		}}.command(environ)
 }
 

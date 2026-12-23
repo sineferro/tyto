@@ -40,7 +40,9 @@ func (c *call) logInfo(s *session, data []byte) (uint8, []byte) {
 		return c.e.cfg.codes.Length, nil
 	}
 	var i sel.Info
-	code := c.ask(s, func(t Table) error { i = t.EventLog().Info(); return nil })
+	if code := c.ask(s, func(t Table) error { i = t.EventLog().Info(); return nil }); code != 0 {
+		return code, nil
+	}
 	const version, reserves, overflow = 0x51, 1 << 1, 1 << 7
 	const plenty = 0xffff // of free space: that much or more
 	out := []byte{version}
@@ -52,7 +54,7 @@ func (c *call) logInfo(s *session, data []byte) (uint8, []byte) {
 	if i.Overflow {
 		support |= overflow
 	}
-	return code, append(out, support)
+	return 0, append(out, support)
 }
 
 // reserveLog is Reserve SEL, which cancels the reservation before it.
@@ -151,8 +153,10 @@ func (c *call) logTime(s *session, data []byte) (uint8, []byte) {
 		return c.e.cfg.codes.Length, nil
 	}
 	var now time.Time
-	code := c.ask(s, func(t Table) error { now = t.Clock(); return nil })
-	return code, binary.LittleEndian.AppendUint32(nil, sel.Timestamp(now))
+	if code := c.ask(s, func(t Table) error { now = t.Clock(); return nil }); code != 0 {
+		return code, nil
+	}
+	return 0, binary.LittleEndian.AppendUint32(nil, sel.Timestamp(now))
 }
 
 // setLogTime is Set SEL Time.

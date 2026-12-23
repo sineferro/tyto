@@ -173,6 +173,14 @@ func TestCompile(t *testing.T) {
 			})
 		}
 	})
+	t.Run("of two refusals, the one of the id first in byte order is given, every run", func(t *testing.T) {
+		defs := map[string]string{"a.x": "sum(1.5e-254, 1)", "b.x": "sum(1a, 2)"}
+		for range 64 {
+			if _, err := signal.Compile(defs); !errors.Is(err, signal.ErrExponent) {
+				t.Fatalf("Compile = %v; want a.x's refusal, ErrExponent", err)
+			}
+		}
+	})
 	t.Run("a cycle through several signals is refused", func(t *testing.T) {
 		_, err := signal.Compile(map[string]string{"a.x": "sum(b.x, 1)", "b.x": "sum(c.x, 1)", "c.x": "sum(a.x, 1)",
 			"d.x": "1"})

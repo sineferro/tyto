@@ -43,7 +43,8 @@ type Controller interface {
 
 // Streamer is a controller that reads the bodies of some requests itself, as they arrive, which the view then does not
 // buffer: the controller gets Request.Stream, exactly Request.Length bytes. A body declared longer than limit is not
-// read: it is handed over unread, as one past the buffering cap is.
+// read: it is handed over unread, as one past the buffering cap is. Do reads Request.Stream on its own goroutine and
+// never after it returns.
 type Streamer interface {
 	Controller
 	// Streams says whether the body of a request of method to path is streamed, and the most bytes it may hold.
@@ -188,7 +189,7 @@ func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Control
 		wg     sync.WaitGroup
 	)
 	// A blocked read sees no context, so shutdown closes every connection under it. It reports whether the
-	// context had already ended, the one way Serve ends cleanly.
+	// shutdown had already closed them.
 	closeAll := func() (already bool) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -203,7 +204,8 @@ func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Control
 	// Deferred, so a panic in the accept loop still closes every connection and waits for them.
 	defer func() {
 		stop()
-		ended := closeAll()
+		// An ended context is the one way Serve ends cleanly, though the backoff may see it before the shutdown runs.
+		ended := closeAll() || ctx.Err() != nil
 		wg.Wait()
 		if ended {
 			err = nil
@@ -739,7 +741,8 @@ func respond(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader
 // node time or a fetch, never outlives the client, so a request whose client has left holds nothing waiting for it.
 func asked(ctx context.Context, conn *tls.Conn, br *bufio.Reader, c Controller, r *controller.Request) controller.Answer {
 	st, streamed := r.Stream.(*stream)
-	if !streamed {
+	// An empty stream reads nothing from br, so the client is watched from the start.
+	if !streamed || r.Length == 0 {
 		ctx, stop := watch(ctx, conn, br)
 		defer stop()
 		return c.Do(ctx, r)

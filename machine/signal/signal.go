@@ -114,7 +114,9 @@ type node struct {
 func Compile(defs map[string]string) (*Graph, error) {
 	g := &Graph{sigs: make(map[string]*sig, len(defs))}
 	regions := map[string]struct{}{}
-	for id, def := range defs {
+	// In order, so that of two refusals the same is given every run.
+	for _, id := range slices.Sorted(maps.Keys(defs)) {
+		def := defs[id]
 		if !name.MatchString(id) {
 			return nil, fmt.Errorf("%w: an id that is not a plain name", ErrDefinition)
 		}
@@ -256,11 +258,12 @@ func (n *node) reads(region string) bool {
 // reads its held text, a number as Number reads one, and every signal reading it reads that value. A signal of a plain
 // number may be given another, which it reads in place of its own, written in the finer of their decimals. A signal not
 // held, and no counter, with an offset, a number as Shifts takes one, reads the model's value and the offset, written in
-// the finer of their decimals. One fixed in exponent form reads its text, or held, its held text. A signal is left out,
-// with no text, when it is not live, reads one left out, is a counter that last read what it cannot hold, or would be
-// written, rounded to its decimals, past the range a number can be written in, which only a held or given value, or
-// offsets on the signals it reads, can drive it to. No definition is long enough for a sum of values within that range to
-// overflow.
+// the finer of their decimals. One fixed in exponent form reads its text, or held, its held text. A counter that last
+// read what it cannot count from reads that text again, and a whole count past the range of a number is written as it
+// is; no signal can read either. A signal is left out, with no text, when it is not live, reads one left out or one no
+// signal can read, or would be written, rounded to its decimals, past the range a number can be written in, which only a
+// held or given value, or offsets on the signals it reads, can drive it to. No definition is long enough for a sum of
+// values within that range to overflow.
 func (g *Graph) Sample(seed uint64, tick int64, live []bool, on func(region string) bool, held, given, offset map[int]string,
 	last []string) []string {
 	vals := make([]int64, len(g.order))

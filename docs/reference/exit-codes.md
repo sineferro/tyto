@@ -100,6 +100,7 @@ A command's `--help` lists the same codes.
 | ---- | ------- |
 | 0 | reported |
 | 2 | usage error, a trace that is not one the proxy writes, or one past 65536 endpoints or 1048576 connections |
+| 5 | internal error: standard output could not be written |
 
 ## `tyto record verify`
 
@@ -149,7 +150,7 @@ A command's `--help` lists the same codes.
 | 1 | gaps were listed, or a capture that cannot be read was, among every capture |
 | 2 | usage error: a bad flag, or a directory, capture, denylist or waivers file that is not there or cannot be used |
 | 4 | a capture or the roost is refused |
-| 5 | internal error: the capture could not be verified |
+| 5 | internal error: the capture could not be verified, or standard output could not be written |
 
 ## `tyto roost init`
 
@@ -167,7 +168,7 @@ A command's `--help` lists the same codes.
 | 0 | done |
 | 2 | usage error: a bad flag, a directory, capture, denylist or waivers file that is not there or cannot be used, or a file that cannot be written |
 | 4 | the capture or the roost is refused, or a file to write is there already |
-| 5 | internal error: the capture could not be verified |
+| 5 | internal error: the capture could not be verified, or standard output could not be written |
 | 13 | a signal ended the run; nothing was written, unless it says what it wrote could not all be removed |
 
 ## `tyto serve`

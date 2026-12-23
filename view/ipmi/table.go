@@ -159,7 +159,10 @@ func (c *call) channelAccess(s *session, data []byte) (uint8, []byte) {
 		}
 		return nil
 	})
-	return code, []byte{a.Mode, byte(a.Limit)}
+	if code != 0 {
+		return code, nil
+	}
+	return 0, []byte{a.Mode, byte(a.Limit)}
 }
 
 // setChannelAccess is Set Channel Access. Of the access modes a LAN channel has two here: disabled, and always available.

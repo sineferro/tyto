@@ -351,6 +351,9 @@ A flag can also be set under its name in the --config YAML file, and a flag beat
 file alone, with no flag: path-rules, ca. These limits are fixed and no setting: max-auth-failures, drain. --insecure-upstream is a flag alone. No
 environment variable is read.
 
+Any TYTO_ variable that is set is refused, naming it, so that none is dropped without a word; those that begin
+TYTO_TEST_ belong to the tests and are not. tyto record ipmi refuses none: it passes the environment to ipmitool.
+
 Exit codes:
   0   stopped cleanly
   2   usage or configuration error; nothing sent
@@ -461,6 +464,7 @@ the report of a raw trace, one still marked, is raw too: keep it with the trace 
 Exit codes:
   0   reported
   2   usage error, a trace that is not one the proxy writes, or one past 65536 endpoints or 1048576 connections
+  5   internal error: standard output could not be written
 
 Usage:
   tyto record summarize <trace directory> [flags]
@@ -746,7 +750,7 @@ Exit codes:
   2   usage error: a bad flag, or a directory, capture, denylist or waivers file that is not
       there or cannot be used
   4   a capture or the roost is refused
-  5   internal error: the capture could not be verified
+  5   internal error: the capture could not be verified, or standard output could not be written
 
 Usage:
   tyto roost gaps [flags]
@@ -833,7 +837,7 @@ Exit codes:
   2   usage error: a bad flag, a directory, capture, denylist or waivers file that is not there
       or cannot be used, or a file that cannot be written
   4   the capture or the roost is refused, or a file to write is there already
-  5   internal error: the capture could not be verified
+  5   internal error: the capture could not be verified, or standard output could not be written
   13  a signal ended the run; nothing was written, unless it says what it wrote could not all be removed
 
 Usage:

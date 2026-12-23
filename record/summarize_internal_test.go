@@ -9,8 +9,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/trace"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -60,6 +62,18 @@ func TestSummaryCaps(t *testing.T) {
 		})
 	}
 }
+
+func TestSummaryCutShort(t *testing.T) {
+	err := Summarize(Env{Stdout: fullDisk{}}, []string{capped(t, 1, false, false)})
+	if exit.Code(err) != int(exit.Internal) {
+		t.Errorf("a summary written to a full standard output exits %d, want %d", exit.Code(err), exit.Internal)
+	}
+}
+
+// fullDisk is a standard output that takes no byte.
+type fullDisk struct{}
+
+func (fullDisk) Write([]byte) (int, error) { return 0, syscall.ENOSPC }
 
 // patchedTrace writes a trace of one PATCH whose stored body sets Name and Tag.
 func patchedTrace(t *testing.T) string {

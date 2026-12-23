@@ -119,7 +119,7 @@ func TestRedirects(t *testing.T) {
 		if d, ok := s.deviceOf(usb(redirectSlot, 3)); ok {
 			t.Errorf("port 3, which is not joined, is %+v", d)
 		}
-		if p := s.pathOf(device{DeviceUSB, MaxMedia + 1}); !bytes.Equal(p, usb(redirectSlot, 2)) {
+		if p, ok := s.pathOf(device{DeviceUSB, MaxMedia + 1}); !ok || !bytes.Equal(p, usb(redirectSlot, 2)) {
 			t.Errorf("the path of redirected port 2 is %x", p)
 		}
 	})

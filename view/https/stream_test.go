@@ -265,23 +265,25 @@ func TestStreamedBodies(t *testing.T) {
 	})
 
 	t.Run("what the controller waits on once it has read a body ends when its client goes, and only then", func(t *testing.T) {
-		for _, goes := range []bool{true, false} {
-			ctl := &drainer{read: make(chan struct{}), release: make(chan struct{}), ended: make(chan bool, 1)}
-			c := tlsDial(t, started(t, ctl))
-			send(t, c, postHead(10)+strings.Repeat("x", 10))
-			<-ctl.read
-			if goes {
-				c.Close()
-			} else {
-				close(ctl.release)
-			}
-			select {
-			case ended := <-ctl.ended:
-				if ended != goes {
-					t.Errorf("client gone %v: the controller's wait ended by the client = %v", goes, ended)
+		for _, length := range []int{10, 0} {
+			for _, goes := range []bool{true, false} {
+				ctl := &drainer{read: make(chan struct{}), release: make(chan struct{}), ended: make(chan bool, 1)}
+				c := tlsDial(t, started(t, ctl))
+				send(t, c, postHead(int64(length))+strings.Repeat("x", length))
+				<-ctl.read
+				if goes {
+					c.Close()
+				} else {
+					close(ctl.release)
 				}
-			case <-time.After(failsafe):
-				t.Fatalf("client gone %v: the controller still waits", goes)
+				select {
+				case ended := <-ctl.ended:
+					if ended != goes {
+						t.Errorf("%d bytes, client gone %v: the controller's wait ended by the client = %v", length, goes, ended)
+					}
+				case <-time.After(failsafe):
+					t.Fatalf("%d bytes, client gone %v: the controller still waits", length, goes)
+				}
 			}
 		}
 	})

@@ -144,13 +144,14 @@ func roostCommand(environ []string) *cobra.Command {
 				if err == nil {
 					digest, err = roost.DigestOf(dir)
 				}
+				out := &written{w: cmd.OutOrStdout()}
 				if err == nil {
-					fmt.Fprintln(cmd.OutOrStdout(), roost.Provenance(digest, revision))
+					fmt.Fprintln(out, roost.Provenance(digest, revision))
 					for _, line := range report {
-						fmt.Fprintln(cmd.OutOrStdout(), line)
+						fmt.Fprintln(out, line)
 					}
 				}
-				return roostExit(err)
+				return out.or(roostExit(err))
 			}}.command(environ),
 		tool{use: "compare [DIR]", short: "Prove that what tyto serves of a roost is what was captured", long: roostCompareLong,
 			exits: compare.Exits, flags: compareFlags,

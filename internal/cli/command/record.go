@@ -34,7 +34,10 @@ finish; a second signal cuts it at once, and a third ends the run without waitin
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file. These settings are keys of the
 file alone, with no flag: %s. These limits are fixed and no setting: %s. --insecure-upstream is a flag alone. No
-environment variable is read.`
+environment variable is read.
+
+Any TYTO_ variable that is set is refused, naming it, so that none is dropped without a word; those that begin
+TYTO_TEST_ belong to the tests and are not. tyto record ipmi refuses none: it passes the environment to ipmitool.`
 
 const recordVerifyLong = `Scan a trace and every sidecar with the sanitizer's residual scan.
 
@@ -85,6 +88,7 @@ var (
 		{Kind: exit.OK, Words: "reported"},
 		{Kind: exit.Usage,
 			Words: "usage error, a trace that is not one the proxy writes, or one past 65536 endpoints or 1048576 connections"},
+		{Kind: exit.Internal, Words: "internal error: standard output could not be written"},
 	}
 	recordShimExits = []exit.Row{
 		{Kind: exit.Usage,
@@ -128,7 +132,7 @@ func recordCommand(environ []string) *cobra.Command {
 			}}.command(environ),
 		tool{use: "ipmi --log file [--ipmitool path] [--] <ipmitool arguments>",
 			short: "Log an ipmitool call's sub-command and option names, then run it", long: recordShimLong,
-			exits: recordShimExits, flags: record.ShimFlags,
+			exits: recordShimExits, flags: record.ShimFlags, passes: true,
 			run: func(cmd *cobra.Command, set map[string]string, args []string) error {
 				return record.Shim(recordEnv(cmd), set, args)
 			}}.command(environ),

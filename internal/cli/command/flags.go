@@ -26,6 +26,9 @@ type tool struct {
 	flags            []config.Flag
 	// noArgs refuses an argument as it refuses a flag it does not know.
 	noArgs bool
+	// passes is a command that passes its environment to a program it runs, and so refuses no TYTO_ variable as
+	// stale: one set for serve, in the harness the program runs in, is not the command's.
+	passes bool
 	// run is nil for a command that only prints its help.
 	run func(cmd *cobra.Command, set map[string]string, args []string) error
 }
@@ -54,8 +57,10 @@ func (t tool) command(environ []string) *cobra.Command {
 		if t.run == nil {
 			return cmd.Help()
 		}
-		if err := stale(environ, cmd.CommandPath(), t.flags); err != nil {
-			return report(cmd, err)
+		if !t.passes {
+			if err := stale(environ, cmd.CommandPath(), t.flags); err != nil {
+				return report(cmd, err)
+			}
 		}
 		return report(cmd, t.run(cmd, given(cmd), args))
 	}

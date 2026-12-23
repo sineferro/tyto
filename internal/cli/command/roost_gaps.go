@@ -20,7 +20,7 @@ var gapsExits = []exit.Row{
 	{Kind: exit.Usage, Words: "usage error: a bad flag, or a directory, capture, denylist or waivers file that is not\n" +
 		"there or cannot be used"},
 	{Kind: exit.Policy, Words: "a capture or the roost is refused"},
-	{Kind: exit.Internal, Words: "internal error: the capture could not be verified"},
+	{Kind: exit.Internal, Words: "internal error: the capture could not be verified, or standard output could not be written"},
 }
 
 var gapsFlags = slices.Concat([]config.Flag{
@@ -178,7 +178,7 @@ func gapsCommand(environ []string) *cobra.Command {
 					found++
 				}
 			}
-			out := cmd.OutOrStdout()
+			out := &written{w: cmd.OutOrStdout()}
 			if set["json"] == "true" {
 				if all == nil {
 					all = []author.Gaps{}
@@ -200,9 +200,9 @@ func gapsCommand(environ []string) *cobra.Command {
 				}
 			}
 			if found > 0 {
-				return &exit.Error{Kind: exit.Findings, Err: fmt.Errorf("%d gaps", found)}
+				return out.or(&exit.Error{Kind: exit.Findings, Err: fmt.Errorf("%d gaps", found)})
 			}
-			return nil
+			return out.or(nil)
 		}}.command(environ)
 }
 
@@ -213,12 +213,13 @@ func propose(cmd *cobra.Command, req author.Request) error {
 		return authorExit(err)
 	}
 	n := 0
+	out := &written{w: cmd.OutOrStdout()}
 	for _, p := range all {
 		n += len(p.Fragments) + p.More
-		fmt.Fprint(cmd.OutOrStdout(), p.Text())
+		fmt.Fprint(out, p.Text())
 	}
 	if n > 0 {
-		return &exit.Error{Kind: exit.Findings, Err: fmt.Errorf("%d proposals", n)}
+		return out.or(&exit.Error{Kind: exit.Findings, Err: fmt.Errorf("%d proposals", n)})
 	}
-	return nil
+	return out.or(nil)
 }
