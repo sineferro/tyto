@@ -88,7 +88,9 @@ echo $?
 `record sanitize` takes the optional sanitizer key of [capture.md](capture.md#before-you-start), and writes a new
 trace at `--trace-out` and its report beside it. `--metrics` with `--metrics-out` sanitizes an exporter's `/metrics`
 file the same way, in the same run, with the same mapping. `--rules`, `--report`, `--emit-map`, `--map-in` and the keys
-of the `--config` file are those of `tyto capture sanitize`, but for `drop-etags`.
+of the `--config` file are those of `tyto capture sanitize`, but for `drop-etags`. Inside a git work tree each output
+must be git-ignored, as a capture's output must, or the run is refused; a metrics output is
+a file, so a pattern for directories alone, such as `metrics/`, does not count for it.
 
 The sanitized trace keeps its marker. When its scan finds nothing, `record sanitize` stamps it, and a clean
 `record verify` of the stamped trace then removes the marker. A metrics output is one file, so its marker stands

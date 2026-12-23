@@ -268,7 +268,8 @@ fixed set of choices, not a secret. With that registry missing, unreadable or to
 
 `--trace` and `--metrics` sanitize a recorded trace and an exporter's `/metrics` file taken with the capture, with the
 same mapping, into `--trace-out` and `--metrics-out`. The metrics output is marked by `<metrics-out>.UNSANITIZED`
-beside it, which comes off only when the run finds nothing. Keys of the `--config` file tune the sweep: `keep-logs`, `drop-etags`,
+beside it, which comes off only when the run finds nothing. Inside a git work tree `--out`, `--trace-out` and
+`--metrics-out` must be git-ignored, or the run is refused. Keys of the `--config` file tune the sweep: `keep-logs`, `drop-etags`,
 `time-shift`, `replace-oui`, `max-input` and `max-body`.
 
 ## Serve what you captured

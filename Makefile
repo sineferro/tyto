@@ -364,6 +364,7 @@ scenarios:
 journeys:
 	@test -f "$$TYTO_TEST_QEMU" -a -x "$$TYTO_TEST_QEMU" || \
 		{ echo 'journeys: TYTO_TEST_QEMU must name the QEMU program'; exit 2; }
+	@scripts/quiet-host.sh journeys
 	@tmp=$$(mktemp -d '$(or $(TMPDIR),/tmp)/journeys.XXXXXX') || exit 1; trap 'rm -rf -- "$$tmp"' EXIT; rc=0; \
 	$(GUESTKERNEL) { $(GO) test -tags testhooks -count=1 -timeout 30m -json -run '^TestHost' ./node/e2e > "$$tmp/run.json" || \
 		{ rc=1; $(GATECHECK) -failed < "$$tmp/run.json" || :; }; } || exit 2; \
@@ -379,6 +380,7 @@ journeys:
 ## TestEmulatedLive*, and each skips without its image; TYTO_TEST_RECORD=<dir> keeps each one's console there
 emulation:
 	@case '$(JOURNEY)' in ''|sdk|catalina|two) ;; *) echo 'emulation: JOURNEY is sdk, catalina, two, or none'; exit 2;; esac
+	@scripts/quiet-host.sh emulation
 	@test -f "$$TYTO_TEST_QEMU_ARM" -a -x "$$TYTO_TEST_QEMU_ARM" || \
 		{ echo 'emulation: TYTO_TEST_QEMU_ARM must name the QEMU program'; exit 2; }
 	@case '$(JOURNEY)' in ''|sdk) test -f "$$TYTO_TEST_BMC_IMAGE" || \

@@ -475,6 +475,21 @@ Where `serve --vm` runs a computer's host, an image that a client inserts is fet
 - A boot that asks for an image on its way waits a minute of the node's clock for it (`vm.defaultLimits`).
 - An eject waits 5 seconds for the guest to let the device go (`vm.defaultLimits`).
 
+## Scenario runs
+
+A scenario is trusted roost data: these bounds keep a broken service or a mistake in a scenario from holding a run.
+
+- Requests of one run, over Redfish and IPMI, each element of an `each` and each poll counted: 4096
+  (`scenario.maxRunRequests`).
+- Elements of one `each`: 256 (`scenario.maxEach`).
+- A saved value: 64 KiB (`scenario.maxSaved`); all saved values: 1 MiB (`scenario.maxSavedAll`).
+- A path after substitution: 2 KiB (`scenario.maxPathBytes`); a login, an argument or a bundle: 256 bytes
+  (`scenario.maxText`).
+- A body or operand as encoded: 64 KiB (`roost.maxEncoded`). Past it, the check fails as "bound exceeded".
+- The operator status read: 1 MiB (`scenario.maxStatus`).
+- A run: 15 min of the wall clock (`scenario.maxRunTime`).
+- A logout or an abandon at the end of a run: 1 s (`scenario.logoutTime`), after which it is given up.
+
 ## The operator API
 
 The operator is trusted: these bounds keep a mistake from exhausting the node.

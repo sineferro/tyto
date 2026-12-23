@@ -20,7 +20,8 @@ Each output is new, at --trace-out or --metrics-out, and is scanned where it is 
 beside the trace output, or beside the metrics output when there is no trace, unless --report names it. A trace
 output keeps its marker and is stamped when the run finds nothing; tyto record verify then removes the marker. A
 metrics output is one file, marked by the file beside it named for it with .UNSANITIZED added, which the run removes
-only when it finds nothing: a run with findings leaves both.
+only when it finds nothing: a run with findings leaves both. Inside a git work tree each output must be a path git
+ignores, or the run is refused.
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST name
 the key file and the roost as --key and --roost do. The roost is read for the rule files --rules names only. These

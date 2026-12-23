@@ -17,7 +17,8 @@ A BMC capture, a recorded trace, an identity map and a sanitizer key hold real n
 - Never read, list, grep, copy, upload or commit raw data. Raw data is:
   - anything under a `captures/raw/` directory: a roost's, or one a run made at a work tree's root;
   - any directory holding an `UNSANITIZED` marker file;
-  - any other git-ignored path: `--out`, `--emit-map` and `--trace-out` accept any ignored path;
+  - any file marked by an `<name>.UNSANITIZED` file beside it, such as a `--metrics-out` output;
+  - any other git-ignored path: `--out`, `--emit-map`, `--trace-out` and `--metrics-out` accept any ignored path;
   - an identity map (`--emit-map` output) and a sanitizer key file;
   - an accounts file (`local/` is git-ignored for it);
   - any further path `CLAUDE.local.md` names.

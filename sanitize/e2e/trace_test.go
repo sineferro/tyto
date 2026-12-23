@@ -1931,6 +1931,58 @@ func TestTraceMetricsText(t *testing.T) {
 	}
 }
 
+// A metrics output in a git work tree must be a file git ignores, as a capture's output must be, refused in the same
+// words before anything is made; outside any work tree it is taken, as "metrics alone" in TestTracePaths shows.
+func TestMetricsOutIgnored(t *testing.T) {
+	prom := writeTemp(t, partMetrics, "# TYPE x gauge\nx 1\n")
+	in := small(t, nil, jsonAt(sys, `{"Name": "plain"}`))
+	key := keyFile(t, testKey)
+	repo := t.TempDir()
+	gitInit(t, repo)
+	writtenFile(t, filepath.Join(repo, ".gitignore"), []byte("*.prom\nm/\n"))
+	repo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for command, run := range map[string][]string{
+		"record":  nil,
+		"capture": {"--in", in},
+	} {
+		dir := filepath.Join(repo, command)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		args := func(metricsOut string) []string {
+			a := []string{"--key", key, "--metrics", prom, "--metrics-out", metricsOut, "--report",
+				filepath.Join(t.TempDir(), "report.json")}
+			if run != nil {
+				a = append(a, append(slices.Clone(run), "--out", filepath.Join(t.TempDir(), "c"))...)
+			}
+			return a
+		}
+		t.Run(command+" sanitize takes a metrics output git ignores", func(t *testing.T) {
+			if r := runTraced(t, args(filepath.Join(dir, partMetrics))...); r.code != 0 && r.code != 1 {
+				t.Errorf("exit %d (%q), want an output", r.code, r.stderr)
+			}
+		})
+		for what, out := range map[string]string{
+			"a file git tracks":                     filepath.Join(dir, "m.txt"),
+			"a file only a directory pattern names": filepath.Join(dir, "m"),
+		} {
+			t.Run(command+" sanitize refuses "+what, func(t *testing.T) {
+				r := runTraced(t, args(out)...)
+				want := "tyto " + command + " sanitize: " + out + " is not ignored by git\n"
+				if r.code != 2 || !strings.HasSuffix(r.stderr, "\n"+want) && r.stderr != want {
+					t.Errorf("exit %d, stderr %q; want 2, %q", r.code, r.stderr, want)
+				}
+				if _, err := os.Lstat(out + "." + marker.Name); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("a marker was made beside the refused output: %v", err)
+				}
+			})
+		}
+	}
+}
+
 // Each output must stand outside every input and every other output, the report too; with no --report, the report
 // stands beside the capture's output, else the trace's, else the metrics'.
 func TestTracePaths(t *testing.T) {

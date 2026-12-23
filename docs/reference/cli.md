@@ -114,7 +114,8 @@ With --out it is written there. Without it a roost is needed, from --roost or TY
 <input name>.sanitized under the roost's captures/raw/, and a clean one is moved with its report to the roost's
 captures/sanitized/<input name>/, while one with findings stays staged, marked, and the run says where. --roost is
 ignored when --out is given. A --metrics-out output is marked by the file beside it named for it with .UNSANITIZED
-added, which comes off with the output's marker.
+added, which comes off with the output's marker. Inside a git work tree --out, --trace-out and --metrics-out must
+be paths git ignores, or the run is refused.
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST
 name the key file and the roost as --key and --roost do. These settings are keys of the file alone, with no flag: denylist, waivers, keep-logs, replace-oui, time-shift, drop-etags, max-input, max-body.
@@ -423,7 +424,8 @@ Each output is new, at --trace-out or --metrics-out, and is scanned where it is 
 beside the trace output, or beside the metrics output when there is no trace, unless --report names it. A trace
 output keeps its marker and is stamped when the run finds nothing; tyto record verify then removes the marker. A
 metrics output is one file, marked by the file beside it named for it with .UNSANITIZED added, which the run removes
-only when it finds nothing: a run with findings leaves both.
+only when it finds nothing: a run with findings leaves both. Inside a git work tree each output must be a path git
+ignores, or the run is refused.
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST name
 the key file and the roost as --key and --roost do. The roost is read for the rule files --rules names only. These

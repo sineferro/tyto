@@ -318,6 +318,10 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
 - A board that keeps its boot environment on eMMC cannot have it set by `environment`, which writes the boot flash. A
   firmware that there picks a new MAC at each boot can lose its forward after its own reboot, and then answers no one:
   restart the node.
+- An emulated firmware keeps its own short timeouts, such as how long its in-band driver holds an answer. On a saturated
+  host the guest misses them however long tyto waits, and in-band requests fail. `make emulation` refuses to start
+  while the host's one-minute load is above its CPU count (`TYTO_TEST_ANY_LOAD=1` runs anyway); give `tyto serve` a
+  host with room to spare.
 - A vendor's firmware can differ from the public builds in ways that none of them shows.
 - An I2C GPIO expander whose pins are power lines is not modelled yet, and nor are power lines for more than one computer.
 - Power-good and other lines on a serial GPIO controller (SGPIO) cannot be driven: the emulator does not model one, so an
