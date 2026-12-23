@@ -150,55 +150,47 @@ type pmbusChip struct {
 	vendor       map[byte]uint16 // the vendor registers
 	writable     map[byte]bool   // those of them the firmware writes
 	scale        [Readings]direct
+	// perShunt are the readings whose m is per micro-ohm of the board's shunt.
+	perShunt [Readings]bool
+	// lowRange is what m becomes, where it is not 0, while the firmware has cleared rangeBit of rangeReg.
+	rangeReg byte
+	rangeBit uint16
+	lowRange [Readings]int
 	// limits are the limit registers the chip has, and for each whether a reading at the limit is past it.
 	limits map[byte]bool
 	// otWarn and otFault are the registers the temperature limits start at; every other limit starts where none is met.
 	otWarn, otFault uint16
 	// reserved are the status bits, by register, that the chip's data sheet marks reserved.
 	reserved [statusRegs]byte
-	// rescale changes the scale by what the firmware configured, nil where it has no such choice.
-	rescale func(scale *[Readings]direct, vendor map[byte]uint16)
 }
 
-// chips are the parts tyto plays, each by the chip's data sheet as its Linux driver reads it. The shunt, where the part's
-// scale hangs on the board's, is what it is made with.
-func chipOf(name string, shunt int) (pmbusChip, bool) {
-	switch name {
-	case "mp5990":
-		return pmbusChip{maker: "MPS", model: "MP5990", voutMode: 0x17, vendor: map[byte]uint16{cmdEFuseConfig: 0},
-			scale: [Readings]direct{VIN: {32, 0, 0}, VOUT: {32, 0, 0}, IOUT: {16, 0, 0}, PIN: {1, 0, 0}, TEMP: {1, 0, 0}},
-			// Its data sheet has a status bit set where the reading exceeds or falls below the limit.
-			limits: map[byte]bool{cmdIoutOCFault: false, cmdIoutOCWarn: false, cmdOTFault: false, cmdOTWarn: false,
-				cmdVinOVFault: false, cmdVinOVWarn: false, cmdVinUVWarn: false},
-			otWarn: 110, otFault: 125}, true
-	case "xdp710":
-		// Its configuration registers are all 0: the first of its shunts, 200 micro-ohms, and the first of its ranges.
-		return pmbusChip{maker: "Infineon", model: "XDP710", voutMode: 0x40,
-			vendor: map[byte]uint16{cmdConfig: 0, cmdSenseConfig: 0, cmdCurrentRange: 0},
-			scale: [Readings]direct{VIN: {4653, 0, -2}, VOUT: {4653, 0, -2}, IOUT: {4633, 0, -2}, PIN: {842, 0, -2},
-				TEMP: {52, 14321, -1}},
-			// Its data sheet says which readings need only reach a limit, and which must exceed it or go above or below.
-			limits: map[byte]bool{cmdVoutOVWarn: false, cmdVoutUVWarn: true, cmdVoutUVFault: false, cmdIoutOCWarn: false,
-				cmdOTFault: false, cmdOTWarn: false, cmdVinOVFault: true, cmdVinOVWarn: true, cmdVinUVWarn: true,
-				cmdVinUVFault: true, cmdPinWarn: false},
-			otWarn: 0x0fff, otFault: 0x0fff, reserved: [statusRegs]byte{statusVout: 0x40, statusInput: 0x01}}, true
-	case "ltc4287":
-		s := [Readings]direct{VIN: {32, 0, 1}, VOUT: {32, 0, 1}, IOUT: {1024 * shunt, 0, -3}, PIN: {shunt, 0, -2},
-			TEMP: {1, 273, 0}}
-		return pmbusChip{maker: "LTC", model: "LTC4287", voutMode: 0x40, vendor: map[byte]uint16{cmdConfigOne: rangeHigh},
-			// Its data sheet says how it compares the input power alone. Its driver compares a temperature itself, counting a
-			// reading at the limit, and takes the other status bits as they are.
-			limits: map[byte]bool{cmdVoutOVWarn: false, cmdVoutUVWarn: false, cmdIoutOCWarn: false, cmdOTFault: true,
-				cmdOTWarn: true, cmdUTWarn: true, cmdVinOVWarn: false, cmdVinUVWarn: false, cmdPinWarn: false},
-			otWarn: math.MaxInt16, otFault: math.MaxInt16,
-			writable: map[byte]bool{cmdConfigOne: true}, scale: s,
-			rescale: func(scale *[Readings]direct, vendor map[byte]uint16) {
-				if vendor[cmdConfigOne]&rangeHigh == 0 {
-					scale[VIN].m, scale[VOUT].m, scale[PIN].m = 128, 128, 4*shunt
-				}
-			}}, true
-	}
-	return pmbusChip{}, false
+// powerChips are the parts tyto plays, each by the chip's data sheet as its Linux driver reads it.
+var powerChips = map[string]pmbusChip{
+	"mp5990": {maker: "MPS", model: "MP5990", voutMode: 0x17, vendor: map[byte]uint16{cmdEFuseConfig: 0},
+		scale: [Readings]direct{VIN: {32, 0, 0}, VOUT: {32, 0, 0}, IOUT: {16, 0, 0}, PIN: {1, 0, 0}, TEMP: {1, 0, 0}},
+		// Its data sheet has a status bit set where the reading exceeds or falls below the limit.
+		limits: map[byte]bool{cmdIoutOCFault: false, cmdIoutOCWarn: false, cmdOTFault: false, cmdOTWarn: false,
+			cmdVinOVFault: false, cmdVinOVWarn: false, cmdVinUVWarn: false},
+		otWarn: 110, otFault: 125},
+	// Its configuration registers are all 0: the first of its shunts, 200 micro-ohms, and the first of its ranges.
+	"xdp710": {maker: "Infineon", model: "XDP710", voutMode: 0x40,
+		vendor: map[byte]uint16{cmdConfig: 0, cmdSenseConfig: 0, cmdCurrentRange: 0},
+		scale: [Readings]direct{VIN: {4653, 0, -2}, VOUT: {4653, 0, -2}, IOUT: {4633, 0, -2}, PIN: {842, 0, -2},
+			TEMP: {52, 14321, -1}},
+		// Its data sheet says which readings need only reach a limit, and which must exceed it or go above or below.
+		limits: map[byte]bool{cmdVoutOVWarn: false, cmdVoutUVWarn: true, cmdVoutUVFault: false, cmdIoutOCWarn: false,
+			cmdOTFault: false, cmdOTWarn: false, cmdVinOVFault: true, cmdVinOVWarn: true, cmdVinUVWarn: true,
+			cmdVinUVFault: true, cmdPinWarn: false},
+		otWarn: 0x0fff, otFault: 0x0fff, reserved: [statusRegs]byte{statusVout: 0x40, statusInput: 0x01}},
+	"ltc4287": {maker: "LTC", model: "LTC4287", voutMode: 0x40, vendor: map[byte]uint16{cmdConfigOne: rangeHigh},
+		scale:    [Readings]direct{VIN: {32, 0, 1}, VOUT: {32, 0, 1}, IOUT: {1024, 0, -3}, PIN: {1, 0, -2}, TEMP: {1, 273, 0}},
+		perShunt: [Readings]bool{IOUT: true, PIN: true},
+		rangeReg: cmdConfigOne, rangeBit: rangeHigh, lowRange: [Readings]int{VIN: 128, VOUT: 128, PIN: 4},
+		// Its data sheet says how it compares the input power alone. Its driver compares a temperature itself, counting a
+		// reading at the limit, and takes the other status bits as they are.
+		limits: map[byte]bool{cmdVoutOVWarn: false, cmdVoutUVWarn: false, cmdIoutOCWarn: false, cmdOTFault: true,
+			cmdOTWarn: true, cmdUTWarn: true, cmdVinOVWarn: false, cmdVinUVWarn: false, cmdPinWarn: false},
+		otWarn: math.MaxInt16, otFault: math.MaxInt16, writable: map[byte]bool{cmdConfigOne: true}},
 }
 
 // PMBus is a power part that answers PMBus commands: an efuse or a hot-swap controller. It does not answer until it is set
@@ -208,6 +200,7 @@ func chipOf(name string, shunt int) (pmbusChip, bool) {
 type PMBus struct {
 	mu      sync.Mutex
 	chip    pmbusChip
+	shunt   int
 	address byte // the packet error code of a transfer covers it
 	state   PMBusState
 	vendor  map[byte]uint16
@@ -226,11 +219,11 @@ type PMBus struct {
 // NewPMBus is the part of the chip of that name at the 7-bit address, false where there is none; shunt, in micro-ohms, is the
 // board's, for a chip whose scale hangs on it.
 func NewPMBus(name string, shunt int, address byte) (*PMBus, bool) {
-	c, ok := chipOf(name, shunt)
+	c, ok := powerChips[name]
 	if !ok {
 		return nil, false
 	}
-	p := &PMBus{chip: c, address: address, vendor: map[byte]uint16{}, oper: 0x80}
+	p := &PMBus{chip: c, shunt: shunt, address: address, vendor: map[byte]uint16{}, oper: 0x80}
 	for k, v := range c.vendor {
 		p.vendor[k] = v
 	}
@@ -281,11 +274,14 @@ func (p *PMBus) register(r Reading) (uint16, bool) {
 	if !p.state.Valid[r] || math.IsNaN(v) {
 		return 0, false
 	}
-	scale := p.chip.scale
-	if p.chip.rescale != nil {
-		p.chip.rescale(&scale, p.vendor)
+	d := p.chip.scale[r]
+	if p.vendor[p.chip.rangeReg]&p.chip.rangeBit == 0 && p.chip.lowRange[r] != 0 {
+		d.m = p.chip.lowRange[r]
 	}
-	return encode(v, scale[r]), true
+	if p.chip.perShunt[r] {
+		d.m *= p.shunt
+	}
+	return encode(v, d), true
 }
 
 // compare sets the status bit of every limit of the chip's that a reading stands past: above it, or below it, or at it where

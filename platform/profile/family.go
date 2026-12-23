@@ -282,6 +282,9 @@ func listed(dir fs.FS) ([]string, error) {
 // FileBytes is the most bytes a family file may hold.
 func FileBytes() int { return maxFile }
 
+// ImageBytes is the longest name of an image Cut reads.
+func ImageBytes() int { return maxName }
+
 // FileNodes is the most YAML nodes a family file may hold, counted before it is parsed.
 func FileNodes() int { return maxNodes }
 

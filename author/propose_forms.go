@@ -104,11 +104,13 @@ func formedValue(name, v string, length int) (string, bool) {
 // formedBody is a body as proposed, and judgements: a JSON object of at most 4 KiB with each text that is no form left
 // blank, or none.
 func formedBody(b []byte) (string, []string) {
-	switch m, ok := object(b); {
+	switch {
 	case len(b) == 0:
 		return "", nil
 	case len(b) > maxAnswerBody:
 		return "", []string{"the body is over 4 KiB: write it by hand"}
+	}
+	switch m, ok := decodeBody(b); {
 	case !ok:
 		return "", []string{"the body is no JSON object: write it by hand"}
 	case longName(m):

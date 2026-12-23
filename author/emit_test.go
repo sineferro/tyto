@@ -68,9 +68,11 @@ func TestEmit(t *testing.T) {
 		words := []string{"On", "off", "00", "1.0", "~", "", "null", "true", "y", "a: b", "- x", "# c", "multi\nline",
 			"quote\"s", "back\\slash", "tab\t", "\x00", "\x7f", "caf\u00e9", "\U0001F600", "bad\xff", "  lead", "trail  ",
 			"RLY-ALPHA-STD-L1.img", "/redfish/v1/Systems/1#/PowerState", "q:chassis.inlet", "{a}", "[a]", "*a", "&a", "!a",
-			"@a", "%a", "`a", "|", ">", "?", "0x1F", "1e3", ".inf", ".nan", "2026-01-02"}
+			"@a", "%a", "`a", "|", ">", "?", "0x1F", "1e3", ".inf", ".nan", "2026-01-02", strings.Repeat("/", 1022),
+			strings.Repeat("/", 1023), strings.Repeat("\u00e9", 171)}
 		for _, w := range words {
-			doc := Map{{"k", w}, {w, List{w, Map{{"n", 3}, {"b", true}}, List{w}}}, {"a.b-c", Map{{"z", w}}}}
+			doc := Map{{"k", w}, {w, List{w, Map{{"n", 3}, {"b", true}}, List{w}, Map{{w, Map{{"n", 1}}}, {"b", 2}}}},
+				{"a.b-c", Map{{"z", w}}}}
 			got, _ := readBack(t, Emit(doc))
 			if want := plain(doc); !reflect.DeepEqual(got, want) {
 				t.Errorf("the emitted document of the word %q reads back as %#v, not %#v", w, got, want)

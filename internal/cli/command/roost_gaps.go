@@ -98,11 +98,12 @@ id does not hold, related to a manager or alone of the manager's version; else t
 such member, judged as one nothing shows is the BMC's. Its pattern is fitted to the names they give, and the key of each
 set that lists a capture of the family goes with it, of the version it cuts. A capture left out of what is read over the
 family is counted in a judgement.
-Printed as the capture holds them: resource paths, with a broken body's query (a role's path that may be a unit's own id
-is judged instead), a gauge's reading, a page size, a relayed controller's level, the version an image key cuts,
-collection type names, header names and the unauthorised answer's member names. Every other text is a form tyto knows,
-such as a registry's code or a type, or is left blank, and a number in an answer's body is 0. A capture read as a
-baseline gets a new family of its own name. A
+Printed as the capture holds them: resource paths and the pointers of their members, with a broken body's query (a role's
+path that may be a unit's own id is judged instead), a gauge's reading, a page size, a relayed controller's level, the
+line, channel and version an image key cuts, collection type names, header names and the values of those of a form tyto
+knows, the unauthorised answer's member names, and the state names and unit label the capture is tagged with.
+Every other text is a form tyto knows, such as a registry's code or a type, or is left blank, and a number in an answer's
+body is 0. A capture read as a baseline gets a new family of its own name. A
 relayed controller whose level the family's key does not cut from the name its member gives is proposed a pattern fitted
 to the names the family's captures give: the family's own with its version widened to any word, the dotted version in a
 word, the whole name, or a word of the name with a digit, a dotted one first, where it cuts every name to a level that

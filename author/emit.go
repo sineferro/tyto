@@ -41,6 +41,10 @@ var (
 		"off": true, "null": true}
 )
 
+// maxImplicit is the longest a key may be written before its colon, YAML's bound on an implicit key: one longer is
+// written as an explicit key, which YAML does not bound.
+const maxImplicit = 1024
+
 // Emit is v as YAML: a Map, a List, a string, an int, a bool or a Raw. An empty Map or List is written as nothing but its
 // brackets, so a caller leaves what is empty out.
 func Emit(v any) []byte {
@@ -62,7 +66,11 @@ func value(b *strings.Builder, v any, depth int, inline bool) {
 			b.WriteString("\n")
 		}
 		for _, m := range v {
-			b.WriteString(pad + key(m.Key) + ":")
+			k := key(m.Key)
+			if len(k) > maxImplicit {
+				k = "? " + k + "\n" + pad
+			}
+			b.WriteString(pad + k + ":")
 			value(b, m.Val, depth+1, true)
 		}
 	case List:

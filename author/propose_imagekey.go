@@ -158,7 +158,7 @@ func imageTextsOf(s *importer.Store) []imageText {
 	var out []imageText
 	add := func(at, pointer string, related bool) {
 		if r, ok := s.Resource(at); ok {
-			if t, ok := textAt(r.Body, pointer); ok {
+			if t, ok := imageTextAt(r.Body, pointer); ok {
 				out = append(out, imageText{at, pointer, t, related})
 			}
 		}

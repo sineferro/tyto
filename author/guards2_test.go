@@ -418,9 +418,14 @@ func TestMachineStyles(t *testing.T) {
 			{"a weak ETag that is not quoted is left out", hs("ETag", "W/abcd", "Date", "d"), "!ETag"},
 			{"an ETag that is no hex form is left out", hs("ETag", "zzz"), "!ETag"},
 			{"a header the style fills", hs("Content-Length", "12", "Allow", "GET", "Date", "d"), "${length}"},
+			{"a Link is the fill, not the first answer's schema", hs("Link", "</s/A.json>; rel=describedby"), "${link}"},
 			{"a header that holds a fill is left out", hs("X-Odd", "${path}"), "!X-Odd"},
 			{"a header of a name or value past the bound is left out", hs("X-Long", strings.Repeat("v", maxShort+1)), "!X-Long"},
 			{"a short header is kept as written", hs("X-Short", "v"), "X-Short"},
+			{"a header whose value is not UTF-8 is left out", hs("X-Odd", strings.Repeat("\x870", 100)), "!X-Odd"},
+			{"a header whose short value is not UTF-8 is left out", hs("X-Odd", "\x87"), "!X-Odd"},
+			{"a header whose name is not UTF-8 is left out", hs("X-\x87", "v"), "!X-"},
+			{"a content type that is not UTF-8 is left out", hs("Content-Type", strings.Repeat("\x870", 100)), "!contentType"},
 			{"a content type is kept", hs("Content-Type", "application/json"), "contentType: application/json"},
 			{"of two ETags the first draws the style", hs("ETag", `"ab"`, "ETag", `"CDEF"`), "digits: 2"},
 			{"an ETag after one left out is left out too", hs("ETag", "zzz", "ETag", `"ab"`), "!ETag"},
@@ -453,6 +458,11 @@ func TestMachineStyles(t *testing.T) {
 			}
 			if body, ok := object([]byte(deep(maxDepth))); !ok || readable(t, styleOf(nil), body) != nil {
 				t.Errorf("the deepest body the writer takes is refused by the machine reader")
+			}
+		})
+		t.Run("a body that is the empty object is written as the machine reader reads it", func(t *testing.T) {
+			if body, ok := object([]byte(`{}`)); !ok || readable(t, styleOf(nil), body) != nil {
+				t.Error("a resource that answers {} is left out of the machine")
 			}
 		})
 		t.Run("a body that gives a name twice is no object, as the machine reader would refuse it", func(t *testing.T) {
