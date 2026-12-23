@@ -99,16 +99,16 @@ func parseRTC(answer []byte) (time.Time, bool) {
 	if !ok || len(fields) != 2 {
 		return time.Time{}, false
 	}
-	var w [2]int
+	var w [2]uint32
 	for i, f := range fields {
 		n, err := strconv.ParseUint(f, 0, 32)
 		if err != nil {
 			return time.Time{}, false
 		}
-		w[i] = int(n)
+		w[i] = uint32(n)
 	}
-	day, hour, minute, second := w[0]>>24&31, w[0]>>16&31, w[0]>>8&63, w[0]&63
-	year, month := w[1]>>16&255*100+w[1]>>8&127, time.Month(w[1]&15)
+	day, hour, minute, second := int(w[0]>>24&31), int(w[0]>>16&31), int(w[0]>>8&63), int(w[0]&63)
+	year, month := int(w[1]>>16&255*100+w[1]>>8&127), time.Month(w[1]&15)
 	t := time.Date(year, month, day, hour, minute, second, 0, time.UTC)
 	if year < 1970 || w[1]>>8&127 > 99 || t.Year() != year || t.Month() != month || t.Day() != day || t.Hour() != hour ||
 		t.Minute() != minute || t.Second() != second {

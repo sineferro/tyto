@@ -47,15 +47,13 @@ func TestMain(m *testing.M) {
 // program tells over the monitor its process, its child's, its group, its parent, and whether either pipe of a reaper is
 // open in it, writes to the console and to standard error, and answers each line of the monitor with a line.
 func program() {
-	_, guard := os.NewFile(5, "guard").Stat() // before any descriptor of our own can take the number
-	_, tell := os.NewFile(6, "tell").Stat()
+	leaked := isPipe(5) || isPipe(6) // before any pipe of our own can take the number
 	idle := exec.Command(os.Args[0], "idle")
 	if err := idle.Start(); err != nil {
 		os.Exit(9)
 	}
 	monitor := os.NewFile(3, "monitor")
-	fmt.Fprintf(monitor, "%d %d %d %d %v\n", os.Getpid(), idle.Process.Pid, syscall.Getpgrp(), os.Getppid(),
-		guard == nil || tell == nil)
+	fmt.Fprintf(monitor, "%d %d %d %d %v\n", os.Getpid(), idle.Process.Pid, syscall.Getpgrp(), os.Getppid(), leaked)
 	fmt.Fprintln(os.NewFile(4, "console"), "console")
 	fmt.Fprintln(os.Stderr, "stderr")
 	in := bufio.NewScanner(monitor)
@@ -63,6 +61,13 @@ func program() {
 		fmt.Fprintln(monitor, "answer")
 	}
 	select {}
+}
+
+// isPipe says whether fd is a pipe. That it is open says nothing: where a cgroup limits the CPU, Go's runtime keeps the
+// limit's file open from its start, at the first number that is free.
+func isPipe(fd int) bool {
+	var st syscall.Stat_t
+	return syscall.Fstat(fd, &st) == nil && st.Mode&syscall.S_IFMT == syscall.S_IFIFO
 }
 
 // parent runs the program under a reaper, tells its processes, and waits to be killed.

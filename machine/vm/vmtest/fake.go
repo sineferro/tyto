@@ -400,14 +400,18 @@ func (f *fakeProc) serve(conf Conf) {
 				if !ok {
 					answer = f.monitor
 				}
-				text, _ := json.Marshal(answer) // taken before the test is told of the command, which may then change it
+				// Taken before the test is told of the command, which may then change it.
+				reply, _ := json.Marshal(struct {
+					Return any `json:"return"`
+					ID     int `json:"id"`
+				}{answer, c.ID})
 				hold := f.hold
 				f.gm.Unlock()
 				f.say(map[string]any{"saw": c.Execute, "args": c.Arguments})
 				if hold != nil {
 					<-hold
 				}
-				f.write(f.qmp, fmt.Sprintf(`{"return": %s, "id": %d}`+"\r\n", text, c.ID))
+				f.write(f.qmp, string(reply)+"\r\n")
 				continue
 			}
 			f.gm.Lock()
