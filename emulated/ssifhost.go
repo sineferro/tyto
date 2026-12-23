@@ -25,11 +25,13 @@ const (
 	ssifTries = 5
 	// ssifRefusals is how often a refused byte or address is tried again at once: the firmware refuses while it works.
 	ssifRefusals = 50
-	// ssifPoll is how long the host waits before it asks again for an answer that the firmware refused to give yet, which its
-	// software has not made: the request is not sent again, as the firmware has it. ssifPolls of them are asked in all, which is
-	// as long as the firmware's slowest answers.
-	ssifPoll  = 250 * time.Millisecond
-	ssifPolls = 80
+	// ssifPoll is the longest the host waits before it asks again for an answer that the firmware refused to give yet, which its
+	// software has not made: the request is not sent again, as the firmware has it. The waits start at ssifPollFirst, for a
+	// quick answer, and double. ssifPolls of them are asked in all, which is as long as the firmware's slowest answers. A read
+	// is never tried again at once: the firmware's kernel logs each one it refuses, and a run of them starves its software.
+	ssifPollFirst = 10 * time.Millisecond
+	ssifPoll      = 250 * time.Millisecond
+	ssifPolls     = 80
 	// ssifProbes is how many refusals of the start of a read, after its address and command were taken, show a firmware that
 	// takes no read at all.
 	ssifProbes = 3
@@ -81,7 +83,7 @@ func (h *ssifHost) exchange(ctx context.Context, body []byte) ([]byte, error) {
 	}
 	// sent says the firmware has the request whole, and is to be asked for its answer, not sent it again.
 	sent := false
-	tries, polls := 1, 1
+	tries, polls, poll := 1, 1, ssifPollFirst
 	for {
 		raw, err := h.once(ctx, body, &sent)
 		wait := ssifPause
@@ -96,11 +98,11 @@ func (h *ssifHost) exchange(ctx context.Context, body []byte) ([]byte, error) {
 				h.close()
 				return nil, ErrStalled
 			}
-			wait = ssifPoll
+			wait, poll = poll, min(2*poll, ssifPoll)
 		case !resendable(err):
 			return nil, err
 		default:
-			sent = false
+			sent, poll = false, ssifPollFirst
 			if tries++; tries > ssifTries { // the limit: the connection is closed, which frees the bus
 				h.close()
 				return nil, ErrStalled
@@ -256,8 +258,11 @@ func (h *ssifHost) tryRead(ctx context.Context, cmd byte) ([]byte, readEnd, erro
 func (h *ssifHost) read(ctx context.Context, cmd byte) ([]byte, error) {
 	for range ssifRefusals {
 		block, how, err := h.tryRead(ctx, cmd)
-		if err != nil || how == readGiven {
+		switch {
+		case err != nil || how == readGiven:
 			return block, err
+		case cmd == ssif.Read: // its software is at work
+			return nil, errBusy
 		}
 	}
 	return nil, errBusy

@@ -272,7 +272,8 @@ func (r *rig) overSSIF(bmc *ssifBMC, ask func() (Reply, error)) asked {
 		out <- asked{reply, err}
 		close(done)
 	}()
-	handled, polled := 0, 0
+	handled, polled := 0, map[time.Duration]int{}
+next:
 	for {
 		n, sig := r.clk.Seen(ssifPause)
 		if n > handled {
@@ -280,10 +281,12 @@ func (r *rig) overSSIF(bmc *ssifBMC, ask func() (Reply, error)) asked {
 			r.clk.Advance(ssifPause)
 			continue
 		}
-		if n, _ := r.clk.Seen(ssifPoll); n > polled {
-			polled = n
-			r.clk.Advance(ssifPoll)
-			continue
+		for _, wait := range pollWaits {
+			if n, _ := r.clk.Seen(wait); n > polled[wait] {
+				polled[wait] = n
+				r.clk.Advance(wait)
+				continue next
+			}
 		}
 		select {
 		case <-done:
@@ -296,6 +299,10 @@ func (r *rig) overSSIF(bmc *ssifBMC, ask func() (Reply, error)) asked {
 		}
 	}
 }
+
+// pollWaits are the waits between the reads of an answer that the firmware has not made: short at first, then steady.
+var pollWaits = []time.Duration{10 * time.Millisecond, 20 * time.Millisecond, 40 * time.Millisecond, 80 * time.Millisecond,
+	160 * time.Millisecond, 250 * time.Millisecond}
 
 func requestOf(data int) Request {
 	d := make([]byte, data)
@@ -449,33 +456,46 @@ func TestSSIF(t *testing.T) {
 				t.Errorf("the host waited %d times before it sent again, not once", n)
 			}
 		})
-		t.Run("an answer that takes long", func(t *testing.T) {
-			r, c, bmc := boot(t)
-			warm(t, r, c, bmc)
-			bmc.set(func() { bmc.refuse["R"] = 2*ssifRefusals + 7 }) // the start of the read, over two rounds of refusals
-			rq := requestOf(2)
-			rq.Data[0] = 4
-			got := r.askSSIF(c, rq, bmc)
-			if got.err != nil || len(got.reply.Data) != 4 {
-				t.Fatalf("a request answered after refusals: %+v", got)
-			}
-			if n := len(bmc.requests()); n != 2 { // the first
-				t.Errorf("the request was sent %d times, not once", n-1)
-			}
-			if n := r.clk.Armed(ssifPause); n != 0 {
-				t.Errorf("the host waited %d times to send again, not none", n)
-			}
-		})
+		for _, kind := range []string{"W", "wcmd", "R"} {
+			t.Run("an answer that takes long, the firmware refusing "+kind, func(t *testing.T) {
+				r, c, bmc := boot(t)
+				warm(t, r, c, bmc)
+				bmc.set(func() {
+					bmc.handle = func(req []byte) []byte {
+						bmc.refuse[kind] = 10 // from the request's end on, as its software works
+						return echoed(req)
+					}
+				})
+				rq := requestOf(2)
+				rq.Data[0] = 4
+				got := r.askSSIF(c, rq, bmc)
+				if got.err != nil || len(got.reply.Data) != 4 {
+					t.Fatalf("a request answered after refusals: %+v", got)
+				}
+				if n := len(bmc.requests()); n != 2 { // the first
+					t.Errorf("the request was sent %d times, not once", n-1)
+				}
+				if n := r.clk.Armed(ssifPause); n != 0 {
+					t.Errorf("the host waited %d times to send again, not none", n)
+				}
+				// Each refusal costs the firmware's kernel a line of its log, so none follows another at once.
+				for i, want := range []int{1, 1, 1, 1, 1, 5} {
+					if n := r.clk.Armed(pollWaits[i]); n != want {
+						t.Errorf("the host waited %v before it read again %d times, not %d", pollWaits[i], n, want)
+					}
+				}
+			})
+		}
 		t.Run("an answer that never comes ends at the polls' limit", func(t *testing.T) {
 			r, c, bmc := boot(t)
 			warm(t, r, c, bmc)
-			bmc.set(func() { bmc.refuse["R"] = 80*ssifRefusals + 10 }) // past 80 polls, and well within the message's bound
+			bmc.set(func() { bmc.refuse["R"] = 80 }) // well within the message's bound
 			got := r.askSSIF(c, requestOf(2), bmc)
 			if !errors.Is(got.err, ErrStalled) || got.reply.Code != CodeTimeout {
 				t.Fatalf("a request whose answer the firmware kept refusing: %+v", got)
 			}
-			if n := r.clk.Armed(ssifPoll); n != 79 {
-				t.Errorf("the host polled %d times after the first, not 79", n)
+			if n := r.clk.Armed(250 * time.Millisecond); n != 74 {
+				t.Errorf("the host polled %d times at the steady wait, not 74 after the first and five sooner", n)
 			}
 			bmc.set(func() { bmc.refuse["R"] = 0 })
 			okAfter(t, r, c, bmc)

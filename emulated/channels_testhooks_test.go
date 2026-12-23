@@ -89,7 +89,7 @@ func TestAskOver(t *testing.T) {
 		if got := r.overSSIF(bmc, over); got.err != nil {
 			t.Fatalf("a request answered: %+v", got)
 		}
-		bmc.set(func() { bmc.refuse["R"] = 80*ssifRefusals + 10 })
+		bmc.set(func() { bmc.refuse["R"] = 80 })
 		if got := r.overSSIF(bmc, over); !errors.Is(got.err, ErrStalled) || errors.Is(got.err, ErrUntaken) {
 			t.Errorf("a request taken and never answered: %+v", got)
 		}
