@@ -62,7 +62,7 @@ var (
 		{Kind: exit.Unreachable, Words: "the upstream was never reached"},
 		{Kind: exit.Policy, Words: "a request was refused as a relay"},
 		{Kind: exit.Internal, Words: "internal error"},
-		{Kind: 10, Words: "a record was lost"},
+		{Kind: 10, Words: "a record was lost, or a connection past the cap was closed unread"},
 		{Kind: 11, Words: "the auth-failure limit was reached"},
 		{Kind: 12, Words: "the upstream's certificate changed mid-run"},
 		{Kind: 13, Words: "the drain cut a request in flight"},

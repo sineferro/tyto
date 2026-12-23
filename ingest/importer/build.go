@@ -271,8 +271,12 @@ func (b *builder) sessions(last map[string]answer) ([]string, error) {
 		return out, nil
 	}
 	root, err := b.resource(a)
-	if err != nil || root.Defect != "" {
-		return out, cmp.Or(err, ErrDefect)
+	if err != nil {
+		return out, err
+	}
+	if root.Defect != "" {
+		// A defect is served as captured and read for nothing else, and the root's links are read.
+		return out, placed(ErrRoot, a.place())
 	}
 	var failed error
 	named, ok := redfish.NamedSessions(root.Body, func(p string) ([]byte, bool) {

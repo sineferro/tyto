@@ -37,7 +37,7 @@ import (
 
 // Exit codes a run ends with beyond the shared ones.
 const (
-	exitGap  exit.Kind = 10 // a line was lost
+	exitGap  exit.Kind = 10 // a line was lost, or a connection turned away at the cap
 	exitAuth exit.Kind = 11 // the auth-failure limit was reached
 	exitPin  exit.Kind = 12 // the upstream's certificate changed mid-run
 	exitCut  exit.Kind = 13 // the drain cut a request in flight
@@ -106,6 +106,8 @@ type server struct {
 	tried    int
 	reached  int
 	gaps     int
+	// turned says a connection past the cap was closed unread, its requests lost with it.
+	turned bool
 	// listenErr says the listener failed for a reason waiting would not mend.
 	listenErr bool
 
@@ -315,8 +317,11 @@ func (s *server) serve(ctx context.Context) (int, error) {
 			break
 		}
 		pause = 0
-		c := s.track(nc, conf)
+		c, full := s.track(nc, conf)
 		if c == nil {
+			if full {
+				s.q.turnAway(s.clk.Now().Sub(s.start).Seconds())
+			}
 			_ = nc.Close()
 			continue
 		}
@@ -424,17 +429,21 @@ func transient(err error) bool {
 	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE)
 }
 
-// track takes nc on as a connection of the run, nil when the run is stopping or at its cap. Only a connection taken
-// on is read, which starts its handshake: one turned away is closed before any.
-func (s *server) track(nc net.Conn, conf *tls.Config) *conn {
+// track takes nc on as a connection of the run, nil when the run is stopping or, as full says, at its cap. Only a
+// connection taken on is read, which starts its handshake: one turned away is closed before any.
+func (s *server) track(nc net.Conn, conf *tls.Config) (c *conn, full bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.stopping || len(s.conns) >= maxConns {
-		return nil
+	if s.stopping {
+		return nil, false
 	}
-	c := s.newConn(nc, conf)
+	if len(s.conns) >= maxConns {
+		s.turned = true
+		return nil, true
+	}
+	c = s.newConn(nc, conf)
 	s.conns[c] = struct{}{}
-	return c
+	return c, false
 }
 
 func (s *server) untrack(c *conn) {
@@ -497,7 +506,11 @@ func (s *server) finish(closeErr error) (int, error) {
 		note(exit.Unreachable, "no connection to the upstream succeeded")
 	}
 	if s.gaps > 0 {
-		note(exitGap, "lines were lost")
+		what := "lines were lost"
+		if s.turned {
+			what += ", connections past the cap among them"
+		}
+		note(exitGap, what)
 	}
 	if s.authLimit {
 		note(exitAuth, "the auth-failure limit was reached")

@@ -287,7 +287,7 @@ func (s *server) breakPin(found *conn) {
 	}
 }
 
-func (s *server) write(l trace.Line) { s.q.push(l) }
+func (s *server) write(l trace.Line, sides ...*trace.Sidecar) { s.q.push(l, sides...) }
 
 // relayOut is what an answer is written to the client through: its heads, with each Location pointed at the run,
 // then its body, counted.

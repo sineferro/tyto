@@ -95,14 +95,27 @@ func TestDefects(t *testing.T) {
 		}
 		refused(t, dir, importer.Options{}, importer.ErrMalformed)
 	})
-	t.Run("a service root declared a defect refuses the capture, for its links are read", func(t *testing.T) {
-		broken := strings.Replace(serviceRoot, `"Id": "RootService"`, `"Id": "RootService", "Id": "Again"`, 1)
-		recs := []rec{native(root, broken), native(root+"/Systems", `{}`)}
-		_, _, err := importer.ImportRecords(recordsFrom(recs), withTable(declared(root, redfish.DuplicateName)))
-		if !errors.Is(err, importer.ErrDefect) {
-			t.Errorf("ImportRecords = %v, want the declaration refused", err)
-		}
-	})
+	t.Run("a service root strict JSON refuses refuses the capture at the root, for its links are read, whatever is declared",
+		func(t *testing.T) {
+			broken := strings.Replace(serviceRoot, `"Id": "RootService"`, `"Id": "RootService", "Id": "Again"`, 1)
+			recs := []rec{native(root, broken), native(root+"/Systems", `{}`)}
+			for name, c := range map[string]struct {
+				opts importer.Options
+				want error
+			}{
+				"declared":             {declared(root, redfish.DuplicateName), importer.ErrRoot},
+				"undeclared, listed":   {importer.Options{Undeclared: true}, importer.ErrRoot},
+				"declared as bad text": {declared(root, redfish.InvalidText), importer.ErrDefect},
+				"undeclared":           {importer.Options{}, importer.ErrStrict},
+			} {
+				_, _, err := importer.ImportRecords(recordsFrom(recs), withTable(c.opts))
+				var at *importer.Refusal
+				atRoot := errors.As(err, &at) && at.Place == "record index 0"
+				if !errors.Is(err, c.want) || c.want == importer.ErrRoot && !atRoot {
+					t.Errorf("%s: ImportRecords = %v, want %v", name, err, c.want)
+				}
+			}
+		})
 	t.Run("a session collection the root names that is a defect names no session to drop", func(t *testing.T) {
 		const named = root + "/AccountService/Sessions"
 		typed := `{"@odata.type": "#SessionCollection.SessionCollection", "Members": []`

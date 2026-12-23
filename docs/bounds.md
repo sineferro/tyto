@@ -372,7 +372,8 @@ that waits for a request, and cuts one with a request in flight at its drain's e
   parts (`trace.MaxParts`), 8 interim answers (`trace.MaxInterim`).
 - A whole trace, for the tools that hold one whole: 1048576 lines and 4 GiB (`trace.RunLimits`).
 - A stamp's rule files: 64 (`trace.MaxRuleFiles`).
-- Client connections at once: 128 (`record.maxConns`). One past it is closed before its TLS handshake.
+- Client connections at once: 128 (`record.maxConns`). One past it is closed before its TLS handshake and counted lost
+  in a gap record, the run says so once in its log, and it exits 10.
 
 A run's trace is held to `trace.RunLimits`. A line's room in it is held once its place is taken, so the bodies of the
 answers after it cannot spend it. Once the trace is at its limits the run says so once in its log, and the lines after

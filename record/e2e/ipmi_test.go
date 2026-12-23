@@ -87,8 +87,6 @@ func TestIPMIShim(t *testing.T) {
 			{v("channel", "setkg", "plain", "kgplain-k1"), shimEntry{v("channel", "setkg", "plain"), v()}},
 			{v("sel", "save", "selfile-s1"), shimEntry{v("sel", "save"), v()}},
 			{v("exec", "execfile-e1"), shimEntry{v("exec"), v()}},
-			{v("delloem", "lan", "set", "shared", "with", "failover", "all", "nics"),
-				shimEntry{v("delloem", "lan", "set", "shared", "with", "failover", "all", "nics"), v()}},
 			{v("chassis", "power", "status", "chassis", "power", "status", "chassis", "power", "status"),
 				shimEntry{v("chassis", "power", "status", "chassis", "power", "status", "chassis", "power"), v()}},
 			{v("-H", "bmc-host-a1", "--", "chassis", "power", "status"), shimEntry{v("chassis", "power", "status"), v("-H")}},

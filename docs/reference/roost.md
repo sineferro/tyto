@@ -1249,7 +1249,8 @@ nothing reads it. A start is refused unless the image its capture shows has exac
 | `breaks` | how its answers break: `duplicate-name` or `invalid-text`, as below |
 
 `duplicate-name` is a name given twice in an object; `invalid-text` is a string with bytes that are not UTF-8, or an
-escaped lone surrogate.
+escaped lone surrogate. The service root is never a defect: its links are read, so a capture whose root strict JSON
+refuses is refused, declared or not.
 
 The first capture is the primary, which a start that names no capture serves, and which the run's validity and a
 scenario start use. The others are listed for a start that names one of them: it is served as that entry, at its levels

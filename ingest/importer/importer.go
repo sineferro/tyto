@@ -222,7 +222,7 @@ var (
 	ErrProbeLine = malformed("a probe's request is not a probe of its target")
 	ErrHeader    = malformed("an answer holds a header no writer writes")
 	ErrStrict    = malformed("a body is JSON that the strict decode refuses, and no defect is declared")
-	ErrRoot      = malformed("the service root's body is no JSON its links can be read from")
+	ErrRoot      = malformed("the service root's body is no strict JSON its links can be read from, which no defect may cover")
 )
 
 func malformed(rule string) error { return fmt.Errorf("%w: %s", ErrMalformed, rule) }

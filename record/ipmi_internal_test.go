@@ -20,7 +20,7 @@ func FuzzShimLine(f *testing.F) {
 		{"-E", "sdr", "list"}, {"lan", "set", "1", "ipaddr", "192.0.2.5"}, {"-f", "pwfile", "chassis", "status"},
 		{"-Hh", "-Pp", "-vv", "user", "set", "name", "3", "n"}, {"-X", "status", "chassis", "power", "on"},
 		{"-H", "h", "--", "chassis", "power", "status"}, {"channel", "setkg", "plain", "k"}, {"exec", "file"},
-		{"delloem", "lan", "set", "shared", "with", "failover", "all", "nics"}, {"chassis", "restart_cause"},
+		{"chassis", "restart_cause"},
 		{"-S", "c", "-O", "o", "-L", "ADMINISTRATOR", "-p", "623", "-o", "t", "-t", "0x20", "-m", "0x20", "mc", "info"},
 		{"channel", "setkg", "plain", "password"}, {"exec", "dump"}, {"sel", "save", "list"}, {"-H", "list", "chassis"},
 		{"-vH", "status", "sel", "list"},

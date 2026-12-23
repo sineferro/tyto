@@ -3,7 +3,6 @@
 package trace
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,32 +30,6 @@ func TestBrokenWriter(t *testing.T) {
 		w.f = good
 		if err := w.Add(bare(3)); err == nil {
 			t.Error("a line was taken after a write that may have left part of a line")
-		}
-	})
-}
-
-func TestRemove(t *testing.T) {
-	w, dir := writerUnder(t)
-	defer w.Close()
-	if _, err := w.Put("bodies/1.resp", []byte("x")); err != nil {
-		t.Fatal(err)
-	}
-	t.Run("a sidecar is removed", func(t *testing.T) {
-		if err := w.Remove("bodies/1.resp"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := os.Lstat(filepath.Join(dir, "bodies/1.resp")); !os.IsNotExist(err) {
-			t.Errorf("the sidecar is still there: %v", err)
-		}
-	})
-	t.Run("a name that is not a sidecar's is refused, and the file kept", func(t *testing.T) {
-		for _, name := range []string{File, "../out/" + File, "bodies"} {
-			if err := w.Remove(name); !errors.Is(err, ErrMalformed) {
-				t.Errorf("Remove(%q): %v, want ErrMalformed", name, err)
-			}
-		}
-		if _, err := os.Lstat(filepath.Join(dir, File)); err != nil {
-			t.Errorf("the trace: %v", err)
 		}
 	})
 }

@@ -7,6 +7,10 @@ package record
 import (
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -93,4 +97,116 @@ func TestPlaceSize(t *testing.T) {
 			t.Error("the line put in the place is not the size the place was taken for")
 		}
 	})
+}
+
+// storedAnswer is the exchange seq answered with a body stored, completed: its line goes to the queue once the body
+// reaches the disk.
+func storedAnswer(t *testing.T, s *server, seq int) {
+	t.Helper()
+	x := &exch{s: s, seq: seq, line: testLine(seq)}
+	resp := x.store("bodies/"+strconv.Itoa(seq)+".resp", MaxBodyStored)
+	fzFeed(t, resp, []byte(`{"a":"`+strings.Repeat("b", 4<<10)+`"}`), 512)
+	x.complete(resp, "application/json", "")
+}
+
+// noBodies fails the test when the trace in dir keeps a sidecar, or holds of its limit other than what it has on the
+// disk.
+func noBodies(t *testing.T, s *server, dir string) {
+	t.Helper()
+	_, disk := readTrace(t, dir)
+	if left, _ := os.ReadDir(filepath.Join(dir, "bodies")); len(left) != 0 {
+		t.Errorf("%d sidecars left that no line names", len(left))
+	}
+	if spent := s.w.Spent(); spent != disk {
+		t.Errorf("%d bytes spent of the limit, %d on the disk", spent, disk)
+	}
+}
+
+func TestLostLineBodies(t *testing.T) {
+	failTrace := func(t *testing.T) {
+		var fail atomic.Bool
+		fail.Store(true)
+		hooks.OnTraceWrite(func(file string, n int) (int, error) {
+			if file == trace.File && fail.CompareAndSwap(true, false) {
+				return 0, errors.New("the disk refused it")
+			}
+			return n, nil
+		})
+		t.Cleanup(func() { hooks.OnTraceWrite(nil) })
+	}
+	t.Run("a line lost with the gap before it to a disk fault removes its stored body and gives back its bytes",
+		func(t *testing.T) {
+			s, dir, end := limitedServer(t, 1<<20, nil, io.Discard, nil)
+			s.q.mu.Lock()
+			s.q.bytes = maxQueueBytes
+			s.q.mu.Unlock()
+			s.q.push(testLine(1))
+			s.q.mu.Lock()
+			s.q.bytes = 0
+			s.q.mu.Unlock()
+			failTrace(t)
+			storedAnswer(t, s, 2)
+			end()
+			if tr, _ := readTrace(t, dir); len(tr.Lines) != 0 || len(tr.Gaps) != 1 || tr.Gaps[0].Lost != 2 {
+				t.Errorf("%d lines, gaps %+v; want none, one gap of both", len(tr.Lines), tr.Gaps)
+			}
+			noBodies(t, s, dir)
+		})
+	t.Run("a line the disk refuses removes its stored body and gives back its bytes", func(t *testing.T) {
+		s, dir, end := limitedServer(t, 1<<20, nil, io.Discard, nil)
+		failTrace(t)
+		storedAnswer(t, s, 1)
+		end()
+		if tr, _ := readTrace(t, dir); len(tr.Lines) != 0 || len(tr.Gaps) != 1 || tr.Gaps[0].Lost != 1 {
+			t.Errorf("%d lines, gaps %+v; want none, one gap of it", len(tr.Lines), tr.Gaps)
+		}
+		noBodies(t, s, dir)
+	})
+	t.Run("an upload's line the disk refuses removes its parts' stored bodies and gives back their bytes", func(t *testing.T) {
+		s, dir, end := limitedServer(t, 1<<20, nil, io.Discard, nil)
+		failTrace(t)
+		const ct = "multipart/form-data; boundary=b"
+		body := "--b\r\nContent-Disposition: form-data; name=\"p\"\r\nContent-Type: application/json\r\n\r\n{}\r\n--b--\r\n"
+		x := &exch{s: s, seq: 1, line: testLine(1), path: "/up", cl: int64(len(body))}
+		s.uploads = []string{"/up"}
+		x.reqRec = x.requestRecorder(ct)
+		fzFeed(t, x.reqRec, []byte(body), 7)
+		x.complete(nil, "", ct)
+		end()
+		if tr, _ := readTrace(t, dir); len(tr.Lines) != 0 || len(tr.Gaps) != 1 {
+			t.Errorf("%d lines, gaps %+v; want none, one gap of it", len(tr.Lines), tr.Gaps)
+		}
+		noBodies(t, s, dir)
+	})
+	for _, c := range []struct {
+		name string
+		lim  *trace.Limits
+		full bool
+	}{
+		{"a line whose body is stored, and which finds the queue full, removes its body and gives back its bytes", nil, true},
+		{"a line whose body is stored, and which the trace's limit refuses a place, removes its body and gives back its bytes",
+			&trace.Limits{Lines: 1 << 20, Bytes: 17 << 10, Cost: 1 << 30}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, dir, end := limitedServer(t, 1<<20, c.lim, io.Discard, nil)
+			rec := s.store("bodies/1.resp", MaxBodyStored, "")
+			fzFeed(t, rec, []byte(`{"a":"`+strings.Repeat("b", 4<<10)+`"}`), 512)
+			l := testLine(1)
+			l.RespBody = rec.body("application/json")
+			if l.RespBody.Stored == 0 {
+				t.Fatal("the body was not stored")
+			}
+			if c.full {
+				s.q.mu.Lock()
+				s.q.bytes = maxQueueBytes
+				s.q.mu.Unlock()
+			}
+			s.write(l, sidecars(rec)...)
+			end()
+			if tr, _ := readTrace(t, dir); len(tr.Lines) != 0 || len(tr.Gaps) != 1 || tr.Gaps[0].Lost != 1 {
+				t.Errorf("%d lines, gaps %+v; want none, one gap of it", len(tr.Lines), tr.Gaps)
+			}
+			noBodies(t, s, dir)
+		})
+	}
 }

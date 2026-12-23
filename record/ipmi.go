@@ -26,8 +26,9 @@ const (
 	shimBare   = "46hVvcgsEKYaZ"
 )
 
-// shimWords are the words of ipmitool's sub-commands as its manual lists them; no value of a call is among them
-// unless it is also a keyword.
+// shimWords are the words of ipmitool's sub-commands as its manual lists them, but for the commands named for a
+// vendor, which tyto names none of: a call to one logs no words. No value of a call is among them unless it is
+// also a keyword.
 var shimWords = map[string]bool{}
 
 // shimStops are the sub-commands whose arguments are a key, a file or other values: nothing after them is logged.
@@ -44,7 +45,7 @@ var shimNext = map[string]map[string]bool{"channel setkg": {"hex": true, "plain"
 
 func init() {
 	for _, w := range strings.Fields(`raw i2c spd lan lan6 chassis power event mc bmc sdr sensor fru gendev sel pef sol
-		tsol isol user channel session sunoem kontronoem picmg fwum firewall delloem shell exec set hpm ekanalyzer ime
+		tsol isol user channel session picmg fwum firewall shell exec set hpm ekanalyzer ime
 		vita dcmi nm print info status list elist get on off cycle reset soft diag up down policy identify bootdev
 		bootparam selftest restart_cause poh watchdog guid getenables setenables cold warm password name enable disable
 		priv summary test setaccess getaccess authcap getciphers setkg plain hex activate deactivate payload time clear

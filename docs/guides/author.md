@@ -34,7 +34,7 @@ declared a defect in the capture's entry of the set written, by its path and the
 takes it: one a set of the roost declares already is copied, and one none declares is declared and said on standard
 error, `tyto roost scaffold: declared a body strict JSON refuses: <path> <fault>`. A declaration covers its path alone.
 A broken body the tree is built from, a system, chassis or manager of any controller, is not declared: the capture is
-refused, as strict JSON refuses it.
+refused, as strict JSON refuses it. Nor is a broken service root, whose links are read: the capture is refused at it.
 
 What is written, always as new files:
 

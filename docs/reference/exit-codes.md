@@ -73,7 +73,7 @@ A command's `--help` lists the same codes.
 | 3 | the upstream was never reached |
 | 4 | a request was refused as a relay |
 | 5 | internal error |
-| 10 | a record was lost |
+| 10 | a record was lost, or a connection past the cap was closed unread |
 | 11 | the auth-failure limit was reached |
 | 12 | the upstream's certificate changed mid-run |
 | 13 | the drain cut a request in flight |
