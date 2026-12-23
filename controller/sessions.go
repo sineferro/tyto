@@ -447,6 +447,26 @@ func (t *table) authenticate(c credentials) (principal, bool) {
 	return a.principal(), true
 }
 
+// recognises says whether authenticate would let c in now, changing nothing: no failure counts, no session is used
+// or expired. It requires t.mu held.
+func (t *table) recognises(c credentials) bool {
+	switch {
+	case c.authorizations+c.tokens != 1:
+		return false
+	case c.authorizations == 1:
+		user, password, ok := parseBasic(c.authorization)
+		if !ok {
+			return false
+		}
+		a := t.named(user)
+		return a != nil && !a.shut(t.now()) && sameSecret(digested(password), a.password)
+	case len(c.token) > maxCredential:
+		return false
+	}
+	s, ok := t.byKey[sha256.Sum256([]byte(c.token))]
+	return ok && t.now().Sub(s.last) < t.timeout() && t.named(s.user) != nil
+}
+
 // create makes a session from a login body: the body is read first, then the credentials, then the table's room.
 func (t *table) create(body []byte, now time.Time) (*session, string, *Answer) {
 	user, password, ok := parseLogin(body)

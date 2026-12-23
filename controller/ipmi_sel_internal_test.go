@@ -396,6 +396,8 @@ func TestRecordOf(t *testing.T) {
 		{"a sensor number too high", "255", "256", ""},
 		{"a message of a registry", "0x81A1b2c3", "Synth.1.0.FanFailed", ""},
 		{"no object", wholeEntry, `[]`, ""},
+		{"a name of another case", `"SensorNumber"`, `"sensornumber"`, ""},
+		{"a name twice", `"SensorNumber":255,`, `"SensorNumber":255,"SensorNumber":1,`, ""},
 	} {
 		r, ok := recordOf([]byte(strings.Replace(wholeEntry, c.was, c.now, 1)))
 		if got := hex.EncodeToString(r[:]); ok != (c.want != "") || ok && got != c.want {

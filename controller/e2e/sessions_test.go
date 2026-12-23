@@ -156,6 +156,22 @@ func TestSessionTimeout(t *testing.T) {
 			}
 		}
 	})
+	t.Run("asking whether a request is relayed neither uses its session nor outlives it", func(t *testing.T) {
+		r, _ := spied(t, rulesA, "seed-relays-idle", relayedPath)
+		tok, _ := r.login(admin)
+		asked := func() bool {
+			return r.sim.Relays(&controller.Request{Method: "GET", Path: relayedPath, Header: []wire.Header{bearing(tok)}})
+		}
+		r.clk.Advance(420*time.Second - time.Second) // spied captures a SessionTimeout of 420 s
+		if !asked() {
+			t.Fatal("a live session's request is not relayed")
+		}
+		r.clk.Advance(time.Second)
+		if asked() {
+			t.Error("an idle session's request is relayed")
+		}
+		r.wantForm("a use after the asks", r.do("GET", systemsPath, "", bearing(tok)), rulesA.Unauthorized)
+	})
 	t.Run("a captured SessionTimeout that is not a usable count of seconds gives way to the family's", func(t *testing.T) {
 		service := func(status int, body string) *controller.Resource {
 			return &controller.Resource{Status: status, Body: []byte(body)}

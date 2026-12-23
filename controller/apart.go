@@ -85,6 +85,9 @@ func (a *apart) sync() {
 		return
 	}
 	for _, b := range batches {
+		if len(b.Events) == 0 {
+			continue
+		}
 		for _, ev := range b.Events {
 			if _, ok := a.until[ev.Key]; ok && (ev.Gone || !a.captured(ev.Key, ev.Value)) {
 				a.moved[ev.Key] = true

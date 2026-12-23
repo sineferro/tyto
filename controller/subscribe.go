@@ -47,6 +47,11 @@ const (
 	maxPushAnswer  = 4 << 10
 )
 
+// pushWall is the longest a push may take on wall time, from its dial to the end of its answer: a socket guard, and no
+// logic, for a node clock that stands still while a destination never answers. It is the longest timeout a service
+// may state.
+const pushWall = 5 * time.Minute
+
 // sender is a controller's event service: its subscriptions, each pushed to by a worker of its own so that none waits on
 // another, and its streams. It is guarded by its logbook's mutex.
 type sender struct {
@@ -97,9 +102,11 @@ func newSender(s *Sim, e *Events) *sender {
 	return snd
 }
 
-// pushClient is the client a push is sent with: no proxy, no connection kept, no redirect followed.
+// pushClient is the client a push is sent with: no proxy, no connection kept, no redirect followed, and no push longer
+// than pushWall.
 func pushClient() *http.Client {
 	return &http.Client{
+		Timeout: pushWall,
 		Transport: &http.Transport{
 			TLSClientConfig:        &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // a BMC does not check the certificate
 			DisableKeepAlives:      true,

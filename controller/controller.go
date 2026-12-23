@@ -548,7 +548,15 @@ func (s *Sim) dispatch(ctx context.Context, r *Request, snap machine.Instant) An
 // Relays says whether the controller would relay r rather than answer it itself: it is up, a relay owns r's path, and
 // where it keeps sessions, r's credentials are known to it, as it checks them before it relays.
 func (s *Sim) Relays(r *Request) bool {
-	return !s.Down() && s.relayOf(r.Path) != nil && (s.t == nil || s.known(presented(r.Header)))
+	return !s.Down() && s.relayOf(r.Path) != nil && (s.t == nil || s.recognised(presented(r.Header)))
+}
+
+// recognised is known without its effects, for a question asked before the request is answered: the answer then
+// authenticates once.
+func (s *Sim) recognised(c credentials) bool {
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	return s.t.recognises(c)
 }
 
 // relayOf is the relay that answers path, or nil where the controller answers it itself.

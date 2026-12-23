@@ -1227,6 +1227,27 @@ func TestAccountLockout(t *testing.T) {
 			w.after(hold)
 			w.wantLogsIn("the configured account after its lock", viewer.UserName, viewer.Password)
 		})
+		t.Run(f.name+": asking whether a request is relayed counts no failure", func(t *testing.T) {
+			w, _ := fresh(t)
+			asked := func(password string) bool {
+				return w.sim.Relays(&controller.Request{Method: "GET", Path: relayedWrite,
+					Header: []wire.Header{basicRaw(who + ":" + password)}})
+			}
+			for range n {
+				if asked("wrong-pw-1") {
+					t.Fatalf("%s: a wrong password is relayed", f.name)
+				}
+			}
+			w.wantLogsIn("after asking with wrong passwords", who, pw)
+			w.failTimes(who, n)
+			if asked(pw) {
+				t.Errorf("%s: the right password of a locked account is relayed", f.name)
+			}
+			w.after(hold)
+			if !asked(pw) {
+				t.Errorf("%s: the right password is not relayed", f.name)
+			}
+		})
 		t.Run(f.name+": a wrong password on a write counts as on a read", func(t *testing.T) {
 			w, _ := fresh(t)
 			for range n {
