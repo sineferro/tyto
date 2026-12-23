@@ -97,7 +97,7 @@ func (e *emuNode) firmwareSets(t *testing.T, f *vmtest.Proc, by time.Duration) {
 }
 
 func TestEmulatedClock(t *testing.T) {
-	t.Run("T-EMUC-033", func(t *testing.T) {
+	t.Run("the firmware's set is the controller's offset", func(t *testing.T) {
 		t.Run("a set by the firmware is the controller's offset, kept through a reset and an AC loss", func(t *testing.T) {
 			cfg, p, port := clockRig(t)
 			e, f := emuUp(t, cfg, p)
@@ -115,7 +115,7 @@ func TestEmulatedClock(t *testing.T) {
 			wroteNext(t, port, e.n.clk.Now().Add(by), "the start after AC loss")
 		})
 	})
-	t.Run("T-EMUC-034", func(t *testing.T) {
+	t.Run("the node's date is written", func(t *testing.T) {
 		t.Run("the machine clock is what the firmware is given, with the controller's own offset from it", func(t *testing.T) {
 			// Only a computer in a virtual machine has a guest that sets its RTC.
 			hosts := hosted(t)
@@ -154,7 +154,7 @@ func TestEmulatedClock(t *testing.T) {
 }
 
 func TestEmulatedHMCClock(t *testing.T) {
-	t.Run("T-EMUC-034", func(t *testing.T) {
+	t.Run("the node's HMC date is written", func(t *testing.T) {
 		t.Run("the HMC's firmware is given the node's date, and a set by it does not move that", func(t *testing.T) {
 			const ready = "    ready: {within: 3m}\n"
 			cfg, p := hmcRig(t, false, machines.Replace("platforms/relay/emulation/hmc.yaml", ready,

@@ -70,7 +70,7 @@ func (e *Endpoint) enter(state uint8) {
 	if state == e.state {
 		return
 	}
-	e.previous, e.state, e.auxFail = e.state, state, 0
+	e.previous, e.state, e.auxFail, e.done = e.state, state, 0, nil
 }
 
 // leave ends what the component in hand was about, and enters state.
@@ -365,7 +365,7 @@ func (e *Endpoint) received() (uint32, []byte) {
 
 // write hands the version to the machine, on the way into APPLY.
 func (e *Endpoint) write(now time.Time) {
-	wanted := func() bool { return e.discards.Load() == e.discarded }
+	wanted := func() bool { return !e.cut.Load() && e.discards.Load() == e.discarded }
 	if e.part == nil || !e.part.Flash(e.version, wanted) {
 		if !wanted() {
 			e.discard()

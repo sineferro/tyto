@@ -16,6 +16,7 @@ import (
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
 )
 
@@ -36,6 +37,16 @@ func (n *Node) Powered() bool {
 	return mo != nil && mo.computer != "" && mo.m.Powered(mo.computer)
 }
 
+// computerPower is the power of each computer of the node's machine, by name, for the operator.
+func (n *Node) computerPower() []operator.ComputerPower {
+	mo := n.modelNow()
+	var rows []operator.ComputerPower
+	for _, c := range slices.Sorted(maps.Keys(mo.pl.Hardware.Computers)) {
+		rows = append(rows, operator.ComputerPower{Computer: c, Powered: mo.m.Powered(c)})
+	}
+	return rows
+}
+
 // Power turns the computer the node's BMC powers on or off through its machine, as an operator's act does: the firmware of
 // an emulated BMC sees it only as the machine's lines show it.
 func (n *Node) Power(on bool) error {
@@ -54,13 +65,13 @@ func (n *Node) Power(on bool) error {
 }
 
 // HoldsPower says whether the firmware of an emulated BMC holds its power line, as it does until a forced off is done; false
-// for any other node, and where the emulator does not say.
+// for any other node, for a level line (asserted for as long as the computer is to be on), and where the emulator does not say.
 func (n *Node) HoldsPower() bool {
 	e, ok := n.bmc.(*emulatedBMC)
 	if !ok {
 		return false
 	}
-	if _, ok := e.lines["power-out"]; !ok {
+	if l, ok := e.lines["power-out"]; !ok || l.Mode == platform.LineLevel {
 		return false
 	}
 	on, err := e.c.LineLevel("power-out")
@@ -171,19 +182,22 @@ func (mo *model) acOff() bool {
 	return v.Text == machine.ACOff
 }
 
-// holdControllers holds each controller of the life down, but a relayed one down after a panic, and gives what
-// releases them, booting them where by names the act that the reboot is by. A relayed controller that panics while held
-// stays down, its reports halted, until the operator resets it.
-func (n *Node) holdControllers() func(by string) {
+// holdControllers holds each controller of the life down, the BMC only where bmc is set, but a relayed one down after a
+// panic, and gives what releases them, booting them where by names the act that the reboot is by. A relayed controller
+// that panics while held stays down, its reports halted, until the operator resets it.
+func (n *Node) holdControllers(bmc bool) func(by string) {
 	n.mu.Lock()
 	l := n.life
 	n.mu.Unlock()
-	return l.hold()
+	return l.hold(bmc)
 }
 
-func (l *life) hold() func(by string) {
+func (l *life) hold(bmc bool) func(by string) {
 	var releases []func(string)
 	for id, sim := range l.controllers() {
+		if !bmc && id == string(answerer.BMC) {
+			continue
+		}
 		r, relayed := l.relays[answerer.ID(id)]
 		if relayed {
 			if _, down := r.current(); down {
@@ -706,7 +720,7 @@ func (mo *model) install(index int, l *life, b []byte, limits map[string]bounds,
 		cs[id].Commit(st.prepared[i])
 	}
 	if !off && mo.acOff() {
-		l.hold()(controller.ByAC)
+		l.hold(true)(controller.ByAC)
 	}
 	return st.dark, nil
 }

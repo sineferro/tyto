@@ -66,7 +66,7 @@ type ssifHost struct {
 
 // ssifExchange sends body over the bus and returns the answer, sending it again after a pause where the firmware gave none.
 func (c *Controller) ssifExchange(ctx context.Context, r *run, body []byte) ([]byte, error) {
-	if r.noSSIF {
+	if r.noSSIF && r.client.Seen(resetName) == r.noSSIFIn {
 		return nil, ErrNoSSIF
 	}
 	h := &ssifHost{c: c, r: r, addr: byte(c.cfg.Recipe.SSIF.Address)} //nolint:gosec // 0x08 to 0x77, as the file is checked
@@ -256,7 +256,7 @@ func (h *ssifHost) read(ctx context.Context, cmd byte) ([]byte, error) {
 // probe reads once before the first request of a link, when the firmware has nothing to give: a firmware that takes no read at
 // all refuses the start of it every time, which the firmware at work on a request never does at the start of a transfer.
 func (h *ssifHost) probe(ctx context.Context) error {
-	noRead := 0
+	noRead, resets := 0, h.r.client.Seen(resetName)
 	for range ssifRefusals {
 		_, how, err := h.tryRead(ctx, ssif.Read)
 		switch {
@@ -267,7 +267,7 @@ func (h *ssifHost) probe(ctx context.Context) error {
 			return nil
 		case how == readNoRead:
 			if noRead++; noRead == ssifProbes {
-				h.r.noSSIF = true
+				h.r.noSSIF, h.r.noSSIFIn = true, resets
 				h.c.logLine("the firmware refuses IPMI over SMBus: no request is sent to it")
 				return ErrNoSSIF
 			}

@@ -118,12 +118,19 @@ type linkPeer struct {
 }
 
 // Do answers r through the life's door, as the BMC's own requests pass it. A controller that is down or not yet open, or
-// that the node's life does not have, answers nothing.
-func (p linkPeer) Do(ctx context.Context, r *controller.Request) controller.Answer {
+// that the node's life does not have, answers nothing. A panic in it is the life's crash, as one in the node's own Redfish
+// service is.
+func (p linkPeer) Do(ctx context.Context, r *controller.Request) (a controller.Answer) {
 	n := p.n
 	n.mu.Lock()
 	l := n.life
 	n.mu.Unlock()
+	defer func() {
+		if recover() != nil {
+			n.crash(l, "redfish")
+			a = controller.Answer{Unanswered: true}
+		}
+	}()
 	if p.id == answerer.BMC {
 		return hooked{l.ctl, n.index, l.door, n.serving, l.surface, l.loads, n.clk}.Do(ctx, r)
 	}
@@ -218,7 +225,7 @@ func (e *emulatedBMC) askService(ctx context.Context, req *controller.Request) (
 	if out.Length > 0 {
 		out.Headers = append(out.Headers, wire.Header{Name: "Content-Length", Value: strconv.FormatInt(out.Length, 10)})
 	}
-	client, err := e.asks.take(ctx, e.client)
+	ctx, client, err := e.asks.take(ctx, e.client)
 	if err != nil {
 		return controller.Answer{}, err
 	}
@@ -250,30 +257,46 @@ type asker struct {
 	slots  chan struct{}
 	mu     sync.Mutex
 	idle   []*wire.Client
+	taken  map[*wire.Client]context.CancelFunc // ends the request that each taken one carries
+	held   bool                                // none is taken until the hold ends
 	closed bool
 }
 
-func newAsker() asker { return asker{slots: make(chan struct{}, askConns)} }
+func newAsker() asker {
+	return asker{slots: make(chan struct{}, askConns), taken: map[*wire.Client]context.CancelFunc{}}
+}
 
-// take is the client idle last, or a new one made by fresh, once fewer than askConns are taken.
-func (a *asker) take(ctx context.Context, fresh func() *wire.Client) (*wire.Client, error) {
+// errAskHeld is a request that came while the firmware's power was being taken.
+var errAskHeld = errors.New("node: the controller's power is being taken")
+
+// take is the client idle last, or a new one made by fresh, once fewer than askConns are taken, and the context of the
+// request it is taken for, which ends with ctx and with the firmware it goes to.
+func (a *asker) take(ctx context.Context, fresh func() *wire.Client) (context.Context, *wire.Client, error) {
 	select {
 	case a.slots <- struct{}{}:
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if k := len(a.idle); k > 0 {
-		c := a.idle[k-1]
-		a.idle = a.idle[:k-1]
-		return c, nil
+	if a.held || a.closed {
+		<-a.slots
+		return nil, nil, errAskHeld
 	}
-	return fresh(), nil
+	var c *wire.Client
+	if k := len(a.idle); k > 0 {
+		c, a.idle = a.idle[k-1], a.idle[:k-1]
+	} else {
+		c = fresh()
+	}
+	ctx, a.taken[c] = context.WithCancel(ctx)
+	return ctx, c, nil
 }
 
 func (a *asker) give(c *wire.Client) {
 	a.mu.Lock()
+	a.taken[c]()
+	delete(a.taken, c)
 	if a.closed {
 		_ = c.Close()
 	} else {
@@ -283,17 +306,32 @@ func (a *asker) give(c *wire.Client) {
 	<-a.slots
 }
 
-// drop closes the idle connections: they went to a firmware that has ended.
+// drop ends the requests under way and closes the idle connections: they went to a firmware that has ended.
 func (a *asker) drop() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	for _, end := range a.taken {
+		end()
+	}
 	for _, c := range a.idle {
 		_ = c.Close()
 	}
 	a.idle = nil
 }
 
-// close closes the idle connections, and each taken one as it is given back.
+// hold drops what there is and takes no request until the returned func is called.
+func (a *asker) hold() func() {
+	set := func(held bool) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.held = held
+	}
+	set(true)
+	a.drop()
+	return func() { set(false) }
+}
+
+// close drops what there is, and takes no request more.
 func (a *asker) close() {
 	a.mu.Lock()
 	a.closed = true

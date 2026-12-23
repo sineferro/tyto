@@ -10,10 +10,18 @@ reference for how the node behaves and [the emulation file](../reference/roost.m
 What is described here is tried under QEMU with public OpenBMC images. tyto makes no claim that an image runs, or a board
 answers, as it would on real hardware.
 
+Beside this guide you will want:
+
+- [serve.md](serve.md#run-the-bmc-from-its-firmware-image), how an emulated node serves;
+- [operator.md](operator.md) and [operator-api.json](../reference/operator-api.json), the calls that read and act on the machine;
+- [the roost reference on the emulation file](../reference/roost.md#emulationcontrolleryaml), every key of the emulation file;
+- [the command line reference for `tyto fw`](../reference/cli.md#tyto-fw), the flags of the probe.
+
 ## What you need
 
 - A firmware image, a public OpenBMC build for a board that QEMU has, such as `ast2600-evb`, `romulus-bmc`,
   `catalina-bmc` or `gb200nvl-bmc`. tyto ships none and never fetches one.
+  [Unpack it](#unpack-the-image) before you give it to tyto.
 - QEMU for Arm, `bin/qemu-system-arm` of the project's
   [QEMU build](https://github.com/sineferro/qemu-build/releases), release `11.1.3-sineferro-2` or later, whose patch queue
   adds what emulating a BMC needs that upstream QEMU lacks. `.github/workflows/emulation.yml` shows the release CI pins
@@ -24,6 +32,17 @@ answers, as it would on real hardware.
 
 With `11.1.3-sineferro-2`, which uses the system's libslirp, IPMI over LAN to an emulated BMC gets no answer, and a client
 that drops a connection to the BMC can stall the firmware. Use a later release where there is one.
+
+## Unpack the image
+
+Published images often come compressed, and `--image` takes the flash image itself, not the download. The two that
+`.github/workflows/emulation.yml` pins come as an `.xz` file and as a `.tar.gz` archive that holds the image among other
+files:
+
+```
+xz -dc image.static.mtd.xz > image-bmc
+tar -xzOf ast2600-default-image.tar.gz ast2600-default-image/image-bmc > image-bmc
+```
 
 ## Ask the image what it wants
 
@@ -77,6 +96,25 @@ Each part of `i2c` is at an address of a bus, and its `kind` says what tyto play
 
 The reference says which chips each kind can be and which other keys it takes.
 
+## Finding your board's wiring
+
+The KCS channel, the serial port of the host's console and the power lines are facts of your board and its image. Find them
+from the probe's report and from the firmware's console log, `console.log` in the probe's `--out`, along with what the
+board's documents and device tree say.
+
+The probe's report names the pins the firmware drove.
+<!-- probe items: input lines, change counts, in-band answer, I2C drivers -->
+
+- **The power lines.** A pin the firmware drove is not thereby a power line: it may be a status light, or a level set once at
+  boot. Wired as `power-out`, a pin that toggles all the time presses the machine's power button again and again. Take the
+  names of the pins from the board, and check each line by asking the firmware to turn the host on and off and seeing that
+  the machine follows.
+- **The KCS channel**, `kcs`. The console log shows which channels the kernel set up, and there may be more than one. Try one
+  at a time: turn the host on with `machine-button`, and a BIOS ask that gets no answer is logged by the node as
+  `the firmware did not answer in time`. A slow or loaded machine can give the same with the right channel.
+- **The console's port**, `console`. The console log shows the port that the firmware's console server takes for the host.
+  It is used only with a [host virtual machine](host-vm.md).
+
 ## Serve the node
 
 The settings file that `--vm` names takes `emulator`, the program that runs the image, and `directory`, where the node keeps
@@ -106,8 +144,9 @@ $ tyto serve --roost myroost --platform host --emulate bmc --image bmc=image-bmc
 
 The firmware takes its own time to boot, minutes rather than seconds on a machine without spare processors. Until it
 answers, the node refuses connections; after that, `curl -k https://127.0.0.1:8443/redfish/v1` gets the firmware's own
-service root. You log in with the image's own accounts, not with `--accounts`. A public image comes with a documented
-default password, so keep the listeners on loopback unless you mean otherwise.
+service root. You log in with the image's own accounts, not with `--accounts`. tyto does not know them, and the probe does
+not report them: find the default login in the image's own documentation, or in the settings it was built with. A public
+image's default password is public, so keep the listeners on loopback unless you mean otherwise.
 
 The first start builds the flash from the image in `vms/node-1/bmc` and later starts use it as it is, with whatever the
 firmware has written there. To start again from an image, stop the node and remove that directory.
@@ -176,3 +215,6 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
   devices. With a simulated host, tyto only plays the BIOS, which asks the firmware for the boot options.
 - An image may need what tyto and QEMU do not play: a root of trust that must answer, an encrypted image, or a part that
   QEMU does not model. The probe's report is where to look first.
+- A vendor's firmware can differ from the public builds in ways that none of them shows.
+- An I2C GPIO expander whose pins are power lines is not modelled yet, and nor are power lines for more than one computer.
+- An image whose own Redfish offers no reset target for its system cannot have the host's power driven through Redfish.

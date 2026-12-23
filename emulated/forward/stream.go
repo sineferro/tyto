@@ -8,6 +8,7 @@ package forward
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"sync"
@@ -90,8 +91,9 @@ func Abort(c net.Conn) {
 
 // Splice carries bytes between client and a connection to the firmware, each way untouched and as they come, until both ways
 // have ended. A way that ends cleanly shuts its end of the other, and the other may go on for halfOpen on clk, after which
-// both are closed; a way that fails resets both, as a peer that reset would. Both are closed where ctx ends, and a firmware
-// that cannot be reached resets the client. It closes client.
+// both are closed; a way that fails resets both, as a peer that reset would, and so does a firmware that takes nothing of
+// what it is sent for halfOpen. Both are closed where ctx ends, and a firmware that cannot be reached resets the client.
+// It closes client.
 func Splice(ctx context.Context, clk clock.Clock, client net.Conn, dial Dial, halfOpen time.Duration) {
 	up, err := dial(ctx)
 	if err != nil {
@@ -100,36 +102,58 @@ func Splice(ctx context.Context, clk clock.Clock, client net.Conn, dial Dial, ha
 	}
 	defer client.Close()
 	defer up.Close()
-	defer context.AfterFunc(ctx, func() { Abort(client); Abort(up) })()
 	var (
 		mu    sync.Mutex
 		ended int
 		timer clock.Timer
 	)
-	pump := func(dst, src net.Conn, wg *sync.WaitGroup) {
+	reset := func() { Abort(client); Abort(up) }
+	defer context.AfterFunc(ctx, reset)()
+	pump := func(dst net.Conn, carry func() error, wg *sync.WaitGroup) {
 		defer wg.Done()
-		_, err := io.Copy(dst, src)
-		if err != nil {
-			Abort(client)
-			Abort(up)
+		if err := carry(); err != nil {
+			reset()
 			return
 		}
 		shut(dst)
 		mu.Lock()
 		defer mu.Unlock()
 		if ended++; ended == 1 {
-			timer = clk.AfterFunc(halfOpen, func() { Abort(client); Abort(up) })
+			timer = clk.AfterFunc(halfOpen, reset)
 		}
 	}
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go pump(up, client, &wg)
-	go pump(client, up, &wg)
+	go pump(up, func() error { return towards(clk, up, client, halfOpen, reset) }, &wg)
+	go pump(client, func() error { _, err := io.Copy(client, up); return err }, &wg)
 	wg.Wait()
 	mu.Lock()
 	defer mu.Unlock()
 	if timer != nil {
 		timer.Stop()
+	}
+}
+
+// towards is io.Copy from client to the firmware, whose machine stops while nothing takes what it writes, and a hung one
+// would hold the way open after the client has gone: a write that takes longer than bound calls stalled.
+func towards(clk clock.Clock, up, client net.Conn, bound time.Duration, stalled func()) error {
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := client.Read(buf)
+		if n > 0 {
+			t := clk.AfterFunc(bound, stalled)
+			_, werr := up.Write(buf[:n])
+			t.Stop()
+			if werr != nil {
+				return werr
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 	}
 }
 

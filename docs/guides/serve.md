@@ -316,7 +316,8 @@ behind it, so the operator API reads and acts on the machine as before; AC loss 
 give it back, and the operator's reset of the BMC is a reset of the emulated machine.
 
 The settings file gives `emulator`, the program that runs the image (for example `qemu-system-arm`), and `directory`, where
-node `i` keeps the controller's files, in `node-i/bmc`; it may leave out `qemu`, and then the host runs no virtual machine.
+node `i` keeps the controller's files, in `node-i/bmc`; it may leave out `qemu`, and then the host runs no virtual machine
+and the file gives none of the host's keys.
 The platform tree needs an emulation file with a recipe for the BMC's level, and the node needs the emulator program and an
 image that the recipe's storage holds. An image whose SHA-256 the recipe does not list runs, with a warning in the log. A
 firmware that does not answer within the recipe's bound is logged as not ready, and logged again if it answers later; one
@@ -428,8 +429,7 @@ firmware once the machine has it. The host's start waits for the answer, for at 
 host's virtual machine does not launch before. A firmware that answers late, refuses, or restarts leaves the host to start after
 the wait with no boot request, whatever one an earlier start left, and the node logs it once for the start. The clear has a
 bound of its own, 15 seconds, so an answer that comes late in the wait is cleared all the same, and a clear the firmware refuses
-is logged. A move to another level, and a snapshot and its restore, during the wait leave it going on for what remains of it.
-After a restore the BIOS asks again, and the answer to an ask from before it is dropped and logged. Only a
+is logged. A move to another level, a snapshot and a restore are refused on such a node, so none comes during the wait. Only a
 start by power coming on is held, and only on a node that emulates its BMC; a simulated controller's start is never held, and
 neither is a reset of the host by itself.
 

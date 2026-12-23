@@ -211,6 +211,9 @@ type Backend struct {
 	// buffer, valid only during the call.
 	Restore func([]byte) error
 
+	// Power is each computer of the node's machine, by name, and whether it has power.
+	Power func() []ComputerPower
+
 	// RestoreBytes is the most bytes a restore's body may hold. ReadGuard is how long any body may take to arrive.
 	// Both must be positive when the part that takes a body is held.
 	RestoreBytes int
@@ -220,6 +223,12 @@ type Backend struct {
 	RoostDigest, RoostRevision string
 	// Captures are the roost's sanitized captures the node has served, which status reports; nil for none.
 	Captures func() []Captured
+}
+
+// ComputerPower is one computer of the machine, powered where it is on or has a power or reset transition pending.
+type ComputerPower struct {
+	Computer string `json:"computer"`
+	Powered  bool   `json:"powered"`
 }
 
 // Captured is one sanitized capture of the roost a node served: its name, and the digest of its content.

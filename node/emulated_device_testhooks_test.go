@@ -28,7 +28,7 @@ import (
 )
 
 func TestEmulatedDevicePart(t *testing.T) {
-	t.Run("T-EMUC-140", func(t *testing.T) {
+	t.Run("a running node's device part", func(t *testing.T) {
 		t.Run("the running node gives the device its part, which is silent once gone", func(t *testing.T) {
 			e, _, d, _ := deviceNode(t)
 			settles(t, "a device that answers its address", func() bool { return d.Start(false) })

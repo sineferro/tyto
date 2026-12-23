@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"sync"
 	"time"
 
 	"github.com/sineferro/tyto/controller"
@@ -77,19 +78,57 @@ func (n *Node) guestAsk(ctx context.Context, netFn, lun, cmd uint8, data []byte)
 // within machine.BIOSWait, and the clear after it within clearWait. An answer that fails or comes after its hold ended is logged,
 // and that ask takes no request; so is a clear that fails.
 func (e *emulatedBMC) Ask(computer string, ask uint64) {
-	flags, err := e.asked(computer, ask)
+	ctx, ok := e.bios.enter()
+	if !ok {
+		return
+	}
+	defer e.bios.wg.Done()
+	flags, err := e.asked(ctx, computer, ask)
 	if err != nil {
-		e.n.log("the BMC did not tell the host's BIOS its boot request for one of its asks, which took none (%v)", err)
+		if ctx.Err() == nil {
+			e.n.log("the BMC did not tell the host's BIOS its boot request for one of its asks, which took none (%v)", err)
+		}
 		return
 	}
 	if flags.Valid && !flags.Persistent {
-		e.clear(flags)
+		e.clear(ctx, flags)
 	}
 }
 
+// inflight is the asks of a controller under way, which its close ends and waits for; none begins after the end.
+type inflight struct {
+	mu  sync.Mutex
+	ctx context.Context
+	end context.CancelFunc
+	wg  sync.WaitGroup
+}
+
+func newInflight() *inflight {
+	ctx, end := context.WithCancel(context.Background())
+	return &inflight{ctx: ctx, end: end}
+}
+
+// enter is the context of an ask that begins, whose end is told to wg; false once the asks were ended.
+func (f *inflight) enter() (context.Context, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ctx.Err() != nil {
+		return nil, false
+	}
+	f.wg.Add(1)
+	return f.ctx, true
+}
+
+// stop ends the asks under way, which wg then waits for.
+func (f *inflight) stop() {
+	f.mu.Lock()
+	f.end()
+	f.mu.Unlock()
+}
+
 // asked is the request the machine took for the hold ask, asked for within the hold.
-func (e *emulatedBMC) asked(computer string, ask uint64) (ipmi.BootFlags, error) {
-	ctx, cancel := context.WithCancel(context.Background())
+func (e *emulatedBMC) asked(parent context.Context, computer string, ask uint64) (ipmi.BootFlags, error) {
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	defer e.n.clk.AfterFunc(machine.BIOSWait, cancel).Stop()
 	flags, err := e.bootFlags(ctx)
@@ -134,8 +173,8 @@ func (e *emulatedBMC) answer(computer string, ask uint64, b machine.Boot) bool {
 
 // clear has the firmware drop the request that the BIOS took: the flags no longer valid, and, where the firmware serves them,
 // the boot information marked as handled. Flags the firmware keeps are logged; an acknowledge it refuses is of no consequence.
-func (e *emulatedBMC) clear(f ipmi.BootFlags) {
-	ctx, cancel := context.WithCancel(context.Background())
+func (e *emulatedBMC) clear(parent context.Context, f ipmi.BootFlags) {
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	defer e.n.clk.AfterFunc(clearWait, cancel).Stop()
 	f.Valid = false

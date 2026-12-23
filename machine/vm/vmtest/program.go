@@ -110,8 +110,11 @@ func (p *Program) accept() {
 				_ = syscall.Kill(f.Stray, syscall.SIGKILL)
 			}
 		})
+		// Listed before it may go on, so that a node it greets has it listed; the test's lines wait behind the go.
+		f.wmu.Lock()
 		p.Procs <- f
-		f.Tell(map[string]any{"go": true})
+		f.write(map[string]any{"go": true})
+		f.wmu.Unlock()
 	}
 }
 

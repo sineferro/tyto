@@ -10,62 +10,61 @@ import (
 	"testing"
 )
 
+var (
+	controlRequest = ControlRequest{Instance: 0x15, Command: CmdSetEID, Data: []byte{0x00, 0x09}}
+
+	controlCases = []struct {
+		name string
+		in   []byte
+		want ControlRequest
+		err  error
+	}{
+		{"a request", []byte{0x95, 0x01, 0x00, 0x09}, controlRequest, nil},
+		{"a response", []byte{0x15, 0x01}, ControlRequest{}, ErrFlags},
+		{"a datagram", []byte{0xd5, 0x01}, ControlRequest{}, ErrFlags},
+		{"no command", []byte{0x95}, ControlRequest{}, ErrLength},
+		{"empty", nil, ControlRequest{}, ErrLength},
+	}
+
+	setEIDCases = []struct {
+		in  []byte
+		eid uint8
+		err error
+	}{
+		{[]byte{0, 0x09}, 9, nil}, {[]byte{1, 0x09}, 9, nil},
+		{[]byte{0xfc, 0x09}, 9, nil}, // the bits over the operation are reserved
+		{[]byte{0, 0x00}, 0, ErrData}, {[]byte{0, 0xff}, 0, ErrData}, {[]byte{2, 0x09}, 0, ErrData},
+		{[]byte{3, 0x09}, 0, ErrData},
+		{[]byte{0}, 0, ErrLength}, {[]byte{0, 9, 0}, 0, ErrLength},
+	}
+
+	versionTypeCases = []struct {
+		in  []byte
+		typ uint8
+		err error
+	}{
+		{[]byte{0xff}, 0xff, nil}, {nil, 0, ErrLength},
+	}
+)
+
 func TestControl(t *testing.T) {
 	t.Run("T-EMUC-135", func(t *testing.T) {
-		req := ControlRequest{Instance: 0x15, Command: CmdSetEID, Data: []byte{0x00, 0x09}}
-		t.Run("request", func(t *testing.T) {
-			got, err := DecodeControl([]byte{0x95, 0x01, 0x00, 0x09})
-			if err != nil || !reflect.DeepEqual(got, req) {
-				t.Fatalf("got %+v, %v", got, err)
+		req := controlRequest
+		for _, c := range controlCases {
+			if got, err := DecodeControl(c.in); !errors.Is(err, c.err) || !reflect.DeepEqual(got, c.want) {
+				t.Errorf("%s: %+v, %v", c.name, got, err)
 			}
-		})
-		for _, c := range []struct {
-			name string
-			in   []byte
-			want error
-		}{
-			{"a response", []byte{0x15, 0x01}, ErrFlags},
-			{"a datagram", []byte{0xd5, 0x01}, ErrFlags},
-			{"no command", []byte{0x95}, ErrLength},
-			{"empty", nil, ErrLength},
-		} {
-			t.Run(c.name, func(t *testing.T) {
-				got, err := DecodeControl(c.in)
-				if !errors.Is(err, c.want) || !reflect.DeepEqual(got, ControlRequest{}) {
-					t.Fatalf("got %+v, %v", got, err)
-				}
-			})
 		}
-		t.Run("set EID", func(t *testing.T) {
-			for _, op := range []byte{0, 1} {
-				if eid, err := DecodeSetEID([]byte{op, 0x09}); err != nil || eid != 9 {
-					t.Fatalf("op %d: %d, %v", op, eid, err)
-				}
+		for _, c := range setEIDCases {
+			if eid, err := DecodeSetEID(c.in); !errors.Is(err, c.err) || eid != c.eid {
+				t.Errorf("set EID % x: %d, %v", c.in, eid, err)
 			}
-			// The bits over the operation are reserved.
-			if eid, err := DecodeSetEID([]byte{0xfc, 0x09}); err != nil || eid != 9 {
-				t.Fatalf("reserved bits: %d, %v", eid, err)
+		}
+		for _, c := range versionTypeCases {
+			if typ, err := DecodeGetVersions(c.in); !errors.Is(err, c.err) || typ != c.typ {
+				t.Errorf("version type % x: %d, %v", c.in, typ, err)
 			}
-			for _, c := range []struct {
-				in   []byte
-				want error
-			}{
-				{[]byte{0, 0x00}, ErrData}, {[]byte{0, 0xff}, ErrData}, {[]byte{2, 0x09}, ErrData}, {[]byte{3, 0x09}, ErrData},
-				{[]byte{0}, ErrLength}, {[]byte{0, 9, 0}, ErrLength},
-			} {
-				if eid, err := DecodeSetEID(c.in); !errors.Is(err, c.want) || eid != 0 {
-					t.Errorf("% x: %d, %v", c.in, eid, err)
-				}
-			}
-		})
-		t.Run("version type", func(t *testing.T) {
-			if typ, err := DecodeGetVersions([]byte{0xff}); err != nil || typ != 0xff {
-				t.Fatalf("%d, %v", typ, err)
-			}
-			if _, err := DecodeGetVersions(nil); !errors.Is(err, ErrLength) {
-				t.Fatalf("err = %v", err)
-			}
-		})
+		}
 		t.Run("responses", func(t *testing.T) {
 			// The base specification's versions as 1.3.3 lists them.
 			versions := []uint32{0xf1f0ff00, 0xf1f1ff00, 0xf1f2ff00, 0xf1f3f300}
@@ -95,7 +94,7 @@ func TestControl(t *testing.T) {
 }
 
 func TestErrorsQuoteNothing(t *testing.T) {
-	t.Run("T-EMUC-144", func(t *testing.T) {
+	t.Run("control errors quote nothing", func(t *testing.T) {
 		secret := bytes.Repeat([]byte("Zq9"), 4)
 		var errs []error
 		_, err := DecodeFrame(0x1d, secret)
@@ -115,9 +114,14 @@ func TestErrorsQuoteNothing(t *testing.T) {
 }
 
 func FuzzMCTPControl(f *testing.F) {
-	for _, s := range [][]byte{{0x95, 1, 0, 9}, {0x80, 2}, {0x81, 3}, {0x82, 4, 0xff}, {0x83, 5}, {0x15, 1},
-		{0xd5, 1}, {0x95}, nil} {
-		f.Add(s)
+	for _, c := range controlCases {
+		f.Add(c.in)
+	}
+	for _, c := range setEIDCases {
+		f.Add(append([]byte{0x80, CmdSetEID}, c.in...))
+	}
+	for _, c := range versionTypeCases {
+		f.Add(append([]byte{0x80, CmdGetVersions}, c.in...))
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		req, err := DecodeControl(b)

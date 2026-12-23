@@ -224,6 +224,15 @@ func TestDiscard(t *testing.T) {
 			t.Errorf("state %d", cur)
 		}
 	})
+	t.Run("a flash that the power's loss comes before writes nothing and tells nothing", func(t *testing.T) {
+		u := newUpdater(t)
+		s := u.to(4, 100)
+		u.part.before = u.e.PowerLost
+		r := u.respond(s, pldm.Success, nil)
+		if len(u.part.flashed) != 0 || len(r.then) != 0 {
+			t.Errorf("flashed %q, sent %+v", u.part.flashed, r.then)
+		}
+	})
 	t.Run("an activated update is still told after one given up in IDLE", func(t *testing.T) {
 		u := newUpdater(t)
 		u.to(5, 100)
@@ -527,7 +536,7 @@ func (u *updater) restart() {
 }
 
 func TestPower(t *testing.T) {
-	t.Run("T-EMUC-140", func(t *testing.T) {
+	t.Run("power and the update", func(t *testing.T) {
 		begun := func(t *testing.T) *updater {
 			u := newUpdater(t)
 			u.control(mctp.CmdSetEID, 0, devEID)
@@ -572,7 +581,7 @@ func TestPower(t *testing.T) {
 }
 
 func TestAgent(t *testing.T) {
-	t.Run("T-EMUC-139", func(t *testing.T) {
+	t.Run("the agent that asks", func(t *testing.T) {
 		t.Run("another requester's query does not take the device's requests", func(t *testing.T) {
 			u := newUpdater(t)
 			first := u.to(3, 3000)

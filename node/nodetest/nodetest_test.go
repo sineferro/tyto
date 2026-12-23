@@ -3,6 +3,8 @@
 package nodetest_test
 
 import (
+	"fmt"
+	"net"
 	"net/http"
 	"runtime"
 	"strings"
@@ -90,6 +92,89 @@ func TestJoined(t *testing.T) {
 		if early || !got.fatal {
 			t.Errorf("Joined left before its goroutines were done: %v, and stopped the test: %v; want neither, and so",
 				early, got.fatal)
+		}
+	})
+}
+
+// noting is a test that keeps what it is told, and stops where it is failed fatally, without failing the test it wraps.
+type noting struct {
+	testing.TB
+	logged        strings.Builder
+	erred, failed bool
+}
+
+func (n *noting) Log(a ...any)          { fmt.Fprint(&n.logged, a...) }
+func (n *noting) Errorf(string, ...any) { n.erred = true }
+func (n *noting) Fatal(...any)          { n.failed = true; runtime.Goexit() }
+
+// adminAt is a node of which only the operator listener's address is asked.
+type adminAt struct {
+	nodetest.Served
+	at string
+}
+
+func (a adminAt) AdminAddr() net.Addr { return nodetest.TCPAdmin(a.at).AdminAddr() }
+
+func stuckReceiving(release <-chan struct{}) { <-release }
+
+func TestFailsafeStacks(t *testing.T) {
+	const frame = "nodetest_test.stuckReceiving("
+	release, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		stuckReceiving(release)
+	}()
+	t.Cleanup(func() {
+		close(release)
+		<-done
+	})
+	if !nodetest.Waiting(t, done, "chan receive", frame) {
+		t.Fatal("the goroutine to be found in the stacks does not wait")
+	}
+	run := func(f func(*noting)) *noting {
+		got, ended := &noting{TB: t}, make(chan struct{})
+		go func() {
+			defer close(ended)
+			f(got)
+		}()
+		nodetest.Within(t, ended)
+		return got
+	}
+
+	t.Run("a wait that runs out logs every goroutine before it fails", func(t *testing.T) {
+		got := run(func(n *noting) { nodetest.WithinFor(n, make(chan int), time.Millisecond) })
+		if !got.failed || !strings.Contains(got.logged.String(), frame) {
+			t.Errorf("failed %v having logged %q, want failed with the stack of %s", got.failed, got.logged.String(), frame)
+		}
+	})
+	t.Run("a wait that is answered logs nothing", func(t *testing.T) {
+		ready := make(chan int, 1)
+		ready <- 1
+		got := run(func(n *noting) { nodetest.WithinFor(n, ready, nodetest.Failsafe) })
+		if got.failed || got.logged.Len() != 0 {
+			t.Errorf("failed %v having logged %q, want neither", got.failed, got.logged.String())
+		}
+	})
+	t.Run("an operator request that runs out of time logs every goroutine", func(t *testing.T) {
+		unanswered := make(chan struct{})
+		srv := testkit.Unstarted(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-unanswered }))
+		srv.Start()
+		defer srv.Close()
+		defer close(unanswered)
+		n := adminAt{at: strings.TrimPrefix(srv.URL, "http://")}
+		got := run(func(r *noting) { nodetest.AdminSendFor(r, n, "POST", "/", "", time.Millisecond) })
+		if !got.erred || !strings.Contains(got.logged.String(), frame) {
+			t.Errorf("erred %v having logged %q, want erred with the stack of %s", got.erred, got.logged.String(), frame)
+		}
+	})
+	t.Run("an operator request refused its connection logs nothing", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		testkit.Must(t, err)
+		testkit.Must(t, ln.Close())
+		n := adminAt{at: ln.Addr().String()}
+		got := run(func(r *noting) { nodetest.AdminSendFor(r, n, "POST", "/", "", nodetest.Failsafe) })
+		if !got.erred || got.logged.Len() != 0 {
+			t.Errorf("erred %v having logged %q, want erred alone", got.erred, got.logged.String())
 		}
 	})
 }

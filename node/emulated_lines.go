@@ -142,18 +142,20 @@ func (e *emulatedBMC) powering(mo *model, power string, op machine.PowerOp) mach
 }
 
 // takeImages tells the machine what the flashes that hold the firmware of parts of the computer hold, as the computer takes
-// its images at its power on. A flash that cannot be read changes nothing. It requires opmu held.
+// its images at its power on. A flash that cannot be read changes nothing, and is logged at the first power on it fails,
+// not again until a power on reads them all. It requires opmu held.
 func (e *emulatedBMC) takeImages(mo *model) {
+	unread := false
 	for _, h := range e.c.ReadHeld(func(part string) bool { return mo.m.PartOf(mo.computer, part) }) {
 		if h.Err != nil {
-			if !e.unread {
-				e.unread = true
-				e.n.log("a flash that holds a part's firmware could not be read at the host's power on: " +
-					"the machine keeps what it had")
-			}
+			unread = true
 			continue
 		}
 		mo.m.Do(byBMC(machine.Found{Component: h.Component, Firmware: h.Firmware, Version: h.Version, Valid: h.Valid,
 			Rewritten: h.Rewritten}))
 	}
+	if unread && !e.unread {
+		e.n.log("a flash that holds a part's firmware could not be read at the host's power on: the machine keeps what it had")
+	}
+	e.unread = unread
 }

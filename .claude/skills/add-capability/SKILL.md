@@ -1,9 +1,8 @@
 ---
 name: add-capability
 description: >-
-  Add a generic capability that a controller set switches on in its `capabilities` (a new machine behaviour such as a
-  reset, boot or settings behaviour). Use when a machine does something its captured data cannot say and no existing
-  capability covers it.
+  Use when a machine does something its captured data cannot say and no capability covers it, as when
+  `tyto roost gaps --propose` prints `# needs capability:`, to add a generic capability a controller set switches on.
 ---
 
 # Add a capability
@@ -38,6 +37,10 @@ Follow `docs/guides/add-a-capability.md`. It is the procedure; this skill is the
    - `go test -tags testhooks ./roost -run '^TestRoostSchema$' -update`
    - `go test ./platform -run '^TestCapabilityReference$' -update`
    Then run each again without `-update`; they must pass.
-7. Gate cases take the next free number in their suite's `testing/gates/` file; run `go test ./internal/dev/gatecheck`.
-8. Verify by exit code: gofmt, `go vet` in both tag sets, `make lint spdx`, and tagged and untagged tests of
-   `./platform ./controller/capability ./roost ./node` and of every package that imports a changed one.
+7. Where a `# needs capability:` of `tyto roost gaps --propose` led here, teach the proposer in `author/` (the
+   `propose_*.go` of that gap class) to emit the YAML that states it, in place of that line, with a test beside it;
+   then `go test -tags testhooks ./author ./author/e2e`. A need whose fragment is in a family file names a form of the
+   family's protocol profile, not a set's capability: it is a key of `platform/profile`, in place of steps 1 to 3.
+8. Gate cases take the next free number in their suite's `testing/gates/` file; run `go test ./internal/dev/gatecheck`.
+9. Verify by exit code: gofmt, `go vet` in both tag sets, `make lint spdx`, and tagged and untagged tests of
+   `./platform ./controller/capability ./roost ./node ./author` and of every package that imports a changed one.

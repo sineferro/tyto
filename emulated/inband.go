@@ -59,7 +59,9 @@ type Reply struct {
 // Ask sends the host's request to the firmware over the interface the recipe gives it, and returns the firmware's answer. One
 // request is on the interface at a time, in the order they come; a later one waits for the earlier, and for as long as ctx
 // allows. A request that fails comes back with the error that says why and a Reply whose Code can be given to the one who asked.
-// It never holds a lock of the controller's while it waits for the firmware, and never quotes what either side wrote.
+// Once ctx ends no further step is taken, but one the emulator's monitor is answering is waited for, for as long as the
+// monitor's own bound: the monitor has no way to withdraw a command short of being closed, which would end the run. It never
+// holds a lock of the controller's while it waits for the firmware, and never quotes what either side wrote.
 func (c *Controller) Ask(ctx context.Context, rq Request) (Reply, error) {
 	failed := func(code uint8, err error) (Reply, error) { return Reply{Code: code}, err }
 	switch {
@@ -79,8 +81,9 @@ func (c *Controller) Ask(ctx context.Context, rq Request) (Reply, error) {
 	defer func() { <-c.turn }()
 	c.mu.Lock()
 	r := c.cur
+	up := r != nil && r.client != nil // a launch makes its run current before its monitor is up
 	c.mu.Unlock()
-	if r == nil || r.client == nil {
+	if !up {
 		return failed(CodeUnavailable, ErrNotRunning)
 	}
 	ctx, stop := context.WithCancel(ctx)

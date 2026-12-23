@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/platform"
@@ -17,6 +18,9 @@ import (
 
 // redialMillis is how long the emulator waits before it connects a link's socket again once it was closed.
 const redialMillis = "100"
+
+// acceptPause is how long a link's socket rests after an accept that failed, as one does while descriptors are short.
+const acceptPause = 100 * time.Millisecond
 
 // linkSocket is where the controller listens for the emulator's stream of link k.
 func linkSocket(dir string, k int) string { return filepath.Join(dir, "link"+strconv.Itoa(k)+".sock") }
@@ -79,8 +83,18 @@ func (c *Controller) acceptLink(ln net.Listener, k int) {
 	defer c.wg.Done()
 	for {
 		conn, err := ln.Accept()
+		if errors.Is(err, net.ErrClosed) {
+			return // by Close or by a failed Open
+		}
 		if err != nil {
-			return // closed, by Close or by a failed Open
+			t := c.cfg.Clock.NewTimer(acceptPause)
+			select {
+			case <-t.C():
+			case <-c.quitCtx.Done():
+				t.Stop()
+				return
+			}
+			continue
 		}
 		c.serveLink(conn, k)
 	}

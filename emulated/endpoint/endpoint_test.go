@@ -36,7 +36,7 @@ func (u *updater) dropped(class error, want int) {
 	}
 }
 
-func getEID(t *testing.T) []byte {
+func getEID(t testing.TB) []byte {
 	return frames(t, mctp.Message{SrcEID: bmcEID, TagOwner: true, Type: mctp.TypeControl, Body: []byte{0x81, 2}})[0]
 }
 
@@ -61,6 +61,21 @@ func spoil(f []byte, at int, x byte, fix bool) []byte {
 	return out
 }
 
+// spoiled are the edits of a good frame that the device drops.
+var spoiled = []struct {
+	name    string
+	at      int
+	x       byte
+	fix     bool
+	dropped error
+}{
+	{"a bad check byte", 2, 2, false, mctp.ErrPEC},
+	{"another command", 0, 1, true, mctp.ErrCommand},
+	{"a wrong count", 1, 1, true, mctp.ErrCount},
+	{"a source not marked", 2, 1, true, mctp.ErrSource},
+	{"an EID not its own", 4, 0x22, true, errElsewhere},
+}
+
 func TestTarget(t *testing.T) {
 	t.Run("T-EMUC-133", func(t *testing.T) {
 		t.Run("a good frame is taken and answered", func(t *testing.T) {
@@ -73,19 +88,7 @@ func TestTarget(t *testing.T) {
 				t.Errorf("answered %+v", out)
 			}
 		})
-		for _, row := range []struct {
-			name    string
-			at      int
-			x       byte
-			fix     bool
-			dropped error
-		}{
-			{"a bad check byte", 2, 2, false, mctp.ErrPEC},
-			{"another command", 0, 1, true, mctp.ErrCommand},
-			{"a wrong count", 1, 1, true, mctp.ErrCount},
-			{"a source not marked", 2, 1, true, mctp.ErrSource},
-			{"an EID not its own", 4, 0x22, true, errElsewhere},
-		} {
+		for _, row := range spoiled {
 			t.Run(row.name+" is dropped, by its class, once logged", func(t *testing.T) {
 				u := newUpdater(t)
 				for range 2 {
@@ -154,7 +157,7 @@ func long(u *updater) mctp.Message {
 }
 
 func TestAssembly(t *testing.T) {
-	t.Run("T-EMUC-134", func(t *testing.T) {
+	t.Run("assembly at the device", func(t *testing.T) {
 		t.Run("a message of three packets is answered once", func(t *testing.T) {
 			u := newUpdater(t)
 			m := long(u)
@@ -242,7 +245,7 @@ func TestAssembly(t *testing.T) {
 }
 
 func TestControl(t *testing.T) {
-	t.Run("T-EMUC-135", func(t *testing.T) {
+	t.Run("control at the device", func(t *testing.T) {
 		u := newUpdater(t)
 		want := func(what string, got []byte, want ...byte) {
 			t.Helper()
@@ -282,6 +285,43 @@ func TestControl(t *testing.T) {
 	})
 }
 
+// baseAsks are requests of the base type in turn, and their answers.
+var baseAsks = []struct {
+	what     string
+	typ, cmd uint8
+	data     []byte
+	code     uint8
+	want     []byte
+}{
+	{"GetTID before", pldm.TypeBase, pldm.CmdGetTID, nil, 0, []byte{0}},
+	{"SetTID of 0", pldm.TypeBase, pldm.CmdSetTID, []byte{0}, pldm.InvalidData, nil},
+	{"SetTID", pldm.TypeBase, pldm.CmdSetTID, []byte{4}, 0, nil},
+	{"GetTID after", pldm.TypeBase, pldm.CmdGetTID, nil, 0, []byte{4}},
+	{"types", pldm.TypeBase, pldm.CmdGetTypes, nil, 0, []byte{0x21, 0, 0, 0, 0, 0, 0, 0}},
+	{"version of base", pldm.TypeBase, pldm.CmdGetVersion, []byte{0, 0, 0, 0, 1, 0}, 0, versionAnswer(0x00, 0xf1, 0xf2, 0xf1)},
+	{"version of update", pldm.TypeBase, pldm.CmdGetVersion, []byte{0, 0, 0, 0, 1, 5}, 0, versionAnswer(0x00, 0xf0, 0xf0, 0xf1)},
+	{"version of another type", pldm.TypeBase, pldm.CmdGetVersion, []byte{0, 0, 0, 0, 1, 2}, pldm.InvalidTypeQuery, nil},
+	{"version of a next part", pldm.TypeBase, pldm.CmdGetVersion, []byte{0, 0, 0, 0, 0, 0}, pldm.InvalidOperation, nil},
+	{"commands of base", pldm.TypeBase, pldm.CmdGetCommands, commandsOf(0, pldm.VersionBase), 0, commandBits(0x3e)},
+	{"commands of update", pldm.TypeBase, pldm.CmdGetCommands, commandsOf(5, pldm.VersionUpdate), 0,
+		commandBits(0x06, 0, 0x19, 0x3c)},
+	{"commands of another type", pldm.TypeBase, pldm.CmdGetCommands, commandsOf(2, pldm.VersionBase), pldm.InvalidTypeQuery,
+		nil},
+	{"commands of another version", pldm.TypeBase, pldm.CmdGetCommands, commandsOf(5, pldm.VersionBase),
+		pldm.InvalidVersionQuery, nil},
+	{"an unknown type", 2, 1, nil, pldm.InvalidType, nil},
+	{"an unknown command", pldm.TypeBase, 0x3f, nil, pldm.UnsupportedCommand, nil},
+	{"a short request", pldm.TypeBase, pldm.CmdSetTID, nil, pldm.InvalidLength, nil},
+}
+
+func versionAnswer(v ...byte) []byte {
+	return binary.LittleEndian.AppendUint32(append([]byte{0, 0, 0, 0, 5}, v...), crc32.ChecksumIEEE(v))
+}
+
+func commandBits(bits ...byte) []byte { return append(bits, make([]byte, 32-len(bits))...) }
+
+func commandsOf(typ uint8, v uint32) []byte { return binary.LittleEndian.AppendUint32([]byte{typ}, v) }
+
 func TestBase(t *testing.T) {
 	t.Run("T-EMUC-136", func(t *testing.T) {
 		u := newUpdater(t)
@@ -291,30 +331,9 @@ func TestBase(t *testing.T) {
 				t.Errorf("%s = %#x %x (absent %v), want %#x %x", what, r.code, r.data, r.absent, code, data)
 			}
 		}
-		base := func(cmd uint8, data ...byte) reply { return u.ask(pldm.TypeBase, cmd, data) }
-		want("GetTID before", base(pldm.CmdGetTID), 0, 0)
-		want("SetTID of 0", base(pldm.CmdSetTID, 0), pldm.InvalidData)
-		want("SetTID", base(pldm.CmdSetTID, 4), 0)
-		want("GetTID after", base(pldm.CmdGetTID), 0, 4)
-		want("types", base(pldm.CmdGetTypes), 0, 0x21, 0, 0, 0, 0, 0, 0, 0)
-		ver := func(v ...byte) []byte {
-			return binary.LittleEndian.AppendUint32(append([]byte{0, 0, 0, 0, 5}, v...), crc32.ChecksumIEEE(v))
+		for _, a := range baseAsks {
+			want(a.what, u.ask(a.typ, a.cmd, a.data), a.code, a.want...)
 		}
-		want("version of base", base(pldm.CmdGetVersion, 0, 0, 0, 0, 1, 0), 0, ver(0x00, 0xf1, 0xf2, 0xf1)...)
-		want("version of update", base(pldm.CmdGetVersion, 0, 0, 0, 0, 1, 5), 0, ver(0x00, 0xf0, 0xf0, 0xf1)...)
-		want("version of another type", base(pldm.CmdGetVersion, 0, 0, 0, 0, 1, 2), pldm.InvalidTypeQuery)
-		want("version of a next part", base(pldm.CmdGetVersion, 0, 0, 0, 0, 0, 0), pldm.InvalidOperation)
-		cmds := func(bits ...byte) []byte { return append(bits, make([]byte, 32-len(bits))...) }
-		of := func(typ uint8, v uint32) reply {
-			return base(pldm.CmdGetCommands, binary.LittleEndian.AppendUint32([]byte{typ}, v)...)
-		}
-		want("commands of base", of(0, pldm.VersionBase), 0, cmds(0x3e)...)
-		want("commands of update", of(5, pldm.VersionUpdate), 0, cmds(0x06, 0, 0x19, 0x3c)...)
-		want("commands of another type", of(2, pldm.VersionBase), pldm.InvalidTypeQuery)
-		want("commands of another version", of(5, pldm.VersionBase), pldm.InvalidVersionQuery)
-		want("an unknown type", u.ask(2, 1, nil), pldm.InvalidType)
-		want("an unknown command", base(0x3f), pldm.UnsupportedCommand)
-		want("a short request", base(pldm.CmdSetTID), pldm.InvalidLength)
 		t.Run("a retried request has the same answer and is not done again", func(t *testing.T) {
 			u := newUpdater(t)
 			m := u.msg(mctp.TypePLDM, request(7, pldm.TypeUpdate, pldm.CmdRequestUpdate, requestUpdate(64, 1, "s")))
@@ -339,6 +358,44 @@ func TestBase(t *testing.T) {
 			u.deliver(refused)
 			if r := u.sort(u.got()); r.code != pldm.UnableToInitiate {
 				t.Errorf("a refusal was remembered: %#x", r.code)
+			}
+		})
+		t.Run("a request again after the state changed is done again", func(t *testing.T) {
+			u := newUpdater(t)
+			m := u.msg(mctp.TypePLDM, request(7, pldm.TypeUpdate, pldm.CmdRequestUpdate, requestUpdate(64, 1, "s")))
+			u.deliver(m)
+			u.got()
+			u.deliver(u.msg(mctp.TypePLDM, request(8, pldm.TypeUpdate, pldm.CmdCancelUpdate, nil)))
+			u.got()
+			u.deliver(m)
+			if r := u.sort(u.got()); r.code != pldm.Success {
+				t.Fatalf("RequestUpdate after the cancel: %#x", r.code)
+			}
+			if cur, _, _ := u.status(); cur != learn {
+				t.Errorf("after RequestUpdate, cancel and RequestUpdate the state is %d", cur)
+			}
+		})
+		t.Run("a request that changes nothing is answered from the state of its time", func(t *testing.T) {
+			u := newUpdater(t)
+			get := u.msg(mctp.TypePLDM, request(30, pldm.TypeBase, pldm.CmdGetTID, nil))
+			u.deliver(get)
+			if r := u.sort(u.got()); r.code != pldm.Success || !bytes.Equal(r.data, []byte{0}) {
+				t.Fatalf("GetTID before = %#x %x", r.code, r.data)
+			}
+			if r := u.ask(pldm.TypeBase, pldm.CmdSetTID, []byte{4}); r.code != pldm.Success {
+				t.Fatalf("SetTID = %#x", r.code)
+			}
+			u.deliver(get)
+			if r := u.sort(u.got()); r.code != pldm.Success || !bytes.Equal(r.data, []byte{4}) {
+				t.Errorf("GetTID again after SetTID = %#x %x", r.code, r.data)
+			}
+			params := u.msg(mctp.TypePLDM, request(31, pldm.TypeUpdate, pldm.CmdGetFirmwareParameters, nil))
+			u.deliver(params)
+			u.got()
+			u.part.state.Active = "1.1"
+			u.deliver(params)
+			if r := u.sort(u.got()); r.code != pldm.Success || !bytes.Equal(r.data, wantParams(t, "1.1", "", 4)) {
+				t.Errorf("GetFirmwareParameters again after the machine changed = %#x %x", r.code, r.data)
 			}
 		})
 	})

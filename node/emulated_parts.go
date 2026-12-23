@@ -262,7 +262,7 @@ func powerOf(x platform.RecipeI2C, view machine.Instant) i2c.PMBusState {
 }
 
 // pushFRU gives an EEPROM the FRU device it holds where it changed. The controller goes on with its recipe at a level whose set
-// may serve no device of the id: the part is not there then.
+// may serve no device of the id, or one the part cannot hold: the part is not there then.
 func (e *emulatedBMC) pushFRU(ctx context.Context, mo *model, part *i2c.EEPROM, x platform.RecipeI2C, was *image) {
 	if !mo.pl.Sets[string(answerer.BMC)].IPMI.ServesFRU(*x.FRU) {
 		if !was.unserved {
@@ -278,6 +278,7 @@ func (e *emulatedBMC) pushFRU(ctx context.Context, mo *model, part *i2c.EEPROM, 
 	}
 	*was = image{bytes: got}
 	if !part.Set(got) {
+		part.Set(nil)
 		e.n.log("the FRU device %d of the BMC is of %d bytes, which its EEPROM of %d bytes cannot hold", *x.FRU, len(got), x.Size)
 	}
 }

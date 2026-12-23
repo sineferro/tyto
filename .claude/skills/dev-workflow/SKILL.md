@@ -33,13 +33,25 @@ go test -tags testhooks -count=1 $PKGS && go test -count=1 $PKGS
 go test -tags testhooks -race -count=1 $PKGS
 ```
 
-- `make test`, `make race` and `make gate` split the slow packages (`sanitize`, `node`, `testing/fixtures`) across
-  processes, balanced by `internal/dev/shard/times.txt`. A bare `go test -race ./...` runs each of them in one process
+- `make test`, `make race` and `make gate` split the slow packages (`SHARDED` in the `Makefile`) across processes,
+  balanced by `internal/dev/shard/times.txt`. A bare `go test -race ./...` runs each of them in one process
   and is far slower; use the make targets for whole-tree runs.
 - `make test` trusts Go's test cache; `COUNT=1` reruns everything. `make gate` always reruns, unless `FROM=<file>` hands
   it a run to judge.
 - Keep `TMPDIR` short (`/tmp` or a short directory under it). Some tests open a unix socket under `t.TempDir()`,
   and a long path fails them with "cannot listen on an address".
+
+## The live lanes
+
+What needs QEMU runs apart from `make test`, and `make help` says what each target needs. A test that needs an
+emulator or an image skips without it, so a green `make test` says nothing of these:
+
+- `make journeys`: the host journeys, with `TYTO_TEST_QEMU` naming an x86-64 QEMU; judged against `host-vm.txt`.
+- `make emulation [JOURNEY=sdk|catalina|two]`: the live tests of a controller run from its own firmware, with
+  `TYTO_TEST_QEMU_ARM` naming the project's QEMU build (`docs/guides/emulate.md`) and `TYTO_TEST_BMC_IMAGE`,
+  `TYTO_TEST_CATALINA_IMAGE` the public images; judged against `emulated-live.txt`, then `make scenarios EMULATE=bmc`.
+
+Run the lane a change touches; without its emulator or image, say it was not run.
 
 ## The testhooks tag, both ways
 

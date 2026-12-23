@@ -692,6 +692,7 @@ func (n *Node) backend() operator.Backend {
 	}
 	if n.model != nil {
 		b.Attestation = attests{n}
+		b.Power = n.computerPower
 	}
 	if n.model != nil {
 		b.Act, b.Controller, b.Snapshot, b.Restore, b.Log = n.act, n.call, n.snapshot, n.restore, n.appendLog
@@ -1408,7 +1409,7 @@ func (n *Node) BoundTo(path string) []string {
 	return out
 }
 
-// RedfishAddr is where the Redfish listener is bound, or the address its emulated controller's service is forwarded to.
+// RedfishAddr is where the node's Redfish listener is bound, whether its BMC is simulated or emulated.
 func (n *Node) RedfishAddr() net.Addr { return n.bmc.addr() }
 
 // AdminAddr is where the operator listener is bound.

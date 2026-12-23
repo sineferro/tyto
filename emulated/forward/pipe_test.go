@@ -40,7 +40,7 @@ func over(t *testing.T, done <-chan struct{}) {
 }
 
 func TestPipe(t *testing.T) {
-	t.Run("T-EMUC-066", func(t *testing.T) {
+	t.Run("a stream is spliced to the peer", func(t *testing.T) {
 		t.Run("it dials at the first byte, carries both ways untouched, and ends both ends at either's", func(t *testing.T) {
 			peer, theirs := net.Pipe()
 			dialled := make(chan struct{}, 1)

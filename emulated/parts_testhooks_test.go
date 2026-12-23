@@ -102,7 +102,7 @@ func ended(t *testing.T, conn net.Conn) {
 }
 
 func TestParts(t *testing.T) {
-	t.Run("T-EMUC-035", func(t *testing.T) {
+	t.Run("the clock chip keeps the controller's time", func(t *testing.T) {
 		// The clock chip is given the controller's time and tells it what the firmware set, with the monitor held up.
 		r := newRig(t)
 		rec := recipe(30 * time.Minute)

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/emulated/ssif"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -34,6 +35,7 @@ type ssifBMC struct {
 	refuse   map[string]int // how many times it refuses each kind of byte ("W", "wcmd", "wlen", "wdata", "R") before it takes one
 	noRead   bool           // it refuses every read: it is on the register set that takes none
 	emptyFor int            // how many reads of the answer's first block come back empty
+	overlong bool           // the answer's first block has a length byte past the most a block holds
 	silentAt int            // the host's n-th byte of the connection that no answer comes to; 0 for none
 	dropAt   int            // the host's n-th byte of the connection after which the connection is closed; 0 for none
 	dead     bool           // no request ever gets an answer
@@ -198,6 +200,9 @@ func (b *ssifBMC) block(cmd byte) []byte {
 	if cmd == 3 {
 		b.more = 0
 		switch {
+		case b.overlong && b.answer != nil:
+			b.overlong = false
+			return append([]byte{ssif.Block + 1}, make([]byte, ssif.Block+1)...)
 		case b.answer == nil || b.emptyFor > 0:
 			b.emptyFor = max(b.emptyFor-1, 0)
 			return []byte{0}
@@ -326,6 +331,27 @@ func TestSSIF(t *testing.T) {
 			t.Errorf("the refusal is logged %d times, not once: %q", n, r.log.String())
 		}
 		bmc.set(func() { bmc.noRead = false })
+	})
+	t.Run("a firmware that took no read is asked again once it has been reset", func(t *testing.T) {
+		r := newRig(t)
+		cfg := r.config(withSSIF())
+		reset := make(chan struct{}, 8)
+		cfg.onReset = func() { reset <- struct{}{} }
+		c := r.openWith(cfg)
+		f := r.running(c)
+		bmc := playSSIF(t, r, echoed)
+		bmc.set(func() { bmc.noRead = true })
+		for i := range 2 {
+			if got := r.askSSIF(c, getDeviceID, bmc); !errors.Is(got.err, ErrNoSSIF) {
+				t.Fatalf("a request of firmware %d that takes no read: %+v", i, got)
+			}
+			f.FirmwareReset()
+			await(t, reset, "the reset")
+		}
+		bmc.set(func() { bmc.noRead = false })
+		if got := r.askSSIF(c, getDeviceID, bmc); got.err != nil {
+			t.Errorf("a request of the firmware that takes reads: %+v", got)
+		}
 	})
 	t.Run("T-EMUC-056", func(t *testing.T) {
 		t.Run("sizes", func(t *testing.T) {
@@ -469,6 +495,24 @@ func TestSSIF(t *testing.T) {
 			if reqs := bmc.requests(); len(reqs) != 3 || !bytes.Equal(reqs[1], reqs[2]) { // after the first
 				t.Errorf("the request was sent %d times, not twice", len(reqs)-1)
 			}
+		})
+		t.Run("a block longer than a block has", func(t *testing.T) {
+			r, c, bmc := boot(t)
+			warm(t, r, c, bmc)
+			bmc.set(func() { bmc.overlong = true })
+			got := r.askSSIF(c, requestOf(2), bmc)
+			if !errors.Is(got.err, ErrBadAnswer) || got.reply.Code != CodeFailed {
+				t.Fatalf("a request answered with an overlong block: %+v", got)
+			}
+			if n := len(bmc.requests()); n != 2 { // and the first
+				t.Errorf("the request was sent %d times, not once", n-1)
+			}
+			bmc.set(func() {
+				if bmc.rdSent != 1 {
+					t.Errorf("the host read %d bytes of the block, not its length alone", bmc.rdSent)
+				}
+			})
+			okAfter(t, r, c, bmc)
 		})
 		t.Run("the connection lost midway", func(t *testing.T) {
 			r, c, bmc := boot(t)

@@ -202,6 +202,23 @@ func TestEmulatedHeldFlash(t *testing.T) {
 				t.Errorf("pressed %d times, want both presses carried out", len(presses))
 			}
 		})
+		t.Run("a flash that is gone again after it was read is logged again", func(t *testing.T) {
+			e, f, path := heldRig(t, nil)
+			words := logLines(t)
+			for _, version := range []string{"", "2.0", ""} {
+				if version == "" {
+					testkit.Must(t, os.Remove(path))
+				} else {
+					write(t, path, version)
+				}
+				off(t, e)
+				pressed(t, e, f, words)
+			}
+			log := e.n.cfg.Log.(*guardedBuffer).String()
+			if n := strings.Count(log, "could not be read at the host's power on"); n != 2 {
+				t.Errorf("logged %d times, want once for each time it went", n)
+			}
+		})
 		t.Run("a flash with other bytes and the version it had is told as written", func(t *testing.T) {
 			e, f, path := heldRig(t, nil)
 			words, took := logLines(t), countTaken(e)

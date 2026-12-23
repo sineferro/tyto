@@ -340,6 +340,21 @@ func TestEmulatedHMCActs(t *testing.T) {
 				}
 			})
 		}
+		t.Run("an AC cycle of an emulated BMC reboots the simulated HMC behind it", func(t *testing.T) {
+			cfg, p := hmcRig(t, true)
+			cfg.EmulateHMC = nil
+			e, _ := hmcUp(t, cfg, p, 1)
+			e.n.mu.Lock()
+			hmc := e.n.life.relays[hmcID].Owner()
+			e.n.mu.Unlock()
+			if hmc.Down() {
+				t.Fatal("the simulated HMC is down before the cycle")
+			}
+			operated(t, e.n, "ac-cycle", hostBody)
+			if !hmc.Down() {
+				t.Error("the simulated HMC did not reboot with the AC cycle")
+			}
+		})
 		t.Run("with the HMC alone emulated, no snapshot or restore of its simulated one", func(t *testing.T) {
 			cfg, p := hmcRig(t, false)
 			e, _ := hmcUp(t, cfg, p, 1)

@@ -235,6 +235,19 @@ func TestEmulatedForward(t *testing.T) {
 				t.Errorf("echo once the run started answered %q", got)
 			}
 		})
+	t.Run("a loss told of a run the node has since ended cuts nothing of the run it started", func(t *testing.T) {
+		e, _ := forwarding(t)
+		ended := e.startedRun()
+		operated(t, e.n, "ac-cycle", hostBody)
+		e.run(t)
+		e.answers()
+		open := e.dial(t)
+		echoed(t, open, "a")
+		e.n.bmc.(*emulatedBMC).word(emulated.Word{Kind: emulated.Lost, Run: ended})
+		if got := echoed(t, open, "b"); got != "b" {
+			t.Errorf("echo on the connection open at the ended run's loss %q", got)
+		}
+	})
 	t.Run("a start that finds the UDP port taken moves the forward, and the datagrams after it reach the firmware there",
 		func(t *testing.T) {
 			e, _ := socketed(t)
@@ -298,7 +311,7 @@ func TestEmulatedForward(t *testing.T) {
 		e.answers()
 		open := e.dial(t)
 		echoed(t, open, "a")
-		e.n.bmc.(*emulatedBMC).word(emulated.Word{Kind: emulated.Lost})
+		e.n.bmc.(*emulatedBMC).word(emulated.Word{Kind: emulated.Lost, Run: e.startedRun()})
 		nodetest.WantRefused(t, e.n.RedfishAddr().String(), "the firmware was lost")
 		_, err := open.Read(make([]byte, 1))
 		nodetest.WantReset(t, err, "the connection open at the loss")
@@ -407,7 +420,7 @@ func TestEmulatedConnectionFaults(t *testing.T) {
 		addFault(t, e.n, `{"kind":"hang"}`)
 		c := e.dial(t)
 		nodetest.Within(t, at["relay-held"])
-		e.n.bmc.(*emulatedBMC).word(emulated.Word{Kind: emulated.Lost})
+		e.n.bmc.(*emulatedBMC).word(emulated.Word{Kind: emulated.Lost, Run: e.startedRun()})
 		_ = c.SetReadDeadline(time.Now().Add(failsafe))
 		_, err := c.Read(make([]byte, 1))
 		nodetest.WantReset(t, err, "the held connection")

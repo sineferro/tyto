@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -84,8 +85,31 @@ func hungUp(t *testing.T, c net.Conn) {
 	}
 }
 
+// shortListener fails its first accepts as a process short of descriptors does, and then hands on conns until it is closed.
+type shortListener struct {
+	net.Listener
+	fails  int
+	conns  chan net.Conn
+	closed chan struct{}
+}
+
+func (l *shortListener) Accept() (net.Conn, error) {
+	if l.fails > 0 {
+		l.fails--
+		return nil, &net.OpError{Op: "accept", Err: syscall.EMFILE}
+	}
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *shortListener) Close() error { close(l.closed); return nil }
+
 func TestLinkStream(t *testing.T) {
-	t.Run("T-EMUC-066", func(t *testing.T) {
+	t.Run("a link's stream", func(t *testing.T) {
 		t.Run("the emulator is given the socket, the way to the peer and nothing else", func(t *testing.T) {
 			r := newRig(t)
 			cfg := r.config(linked())
@@ -180,6 +204,48 @@ func TestLinkStream(t *testing.T) {
 			c.event(cur, qmp.Event{Name: resetName})
 			hungUp(t, s)
 			await(t, ended, "the end of the stream")
+		})
+		t.Run("an accept that fails is tried again after a rest, until the socket is closed", func(t *testing.T) {
+			r := newRig(t)
+			cfg := r.config(linked())
+			began, ended := make(chan struct{}, 8), make(chan struct{}, 8)
+			cfg.Links = []func(context.Context, net.Conn){linkEcho(began, ended)}
+			c := r.openWith(cfg)
+			r.running(c)
+			near, far := net.Pipe()
+			defer near.Close()
+			ln := &shortListener{fails: 2, conns: make(chan net.Conn, 1), closed: make(chan struct{})}
+			ln.conns <- far
+			done := make(chan struct{})
+			c.wg.Add(1)
+			go func() { c.acceptLink(ln, 0); close(done) }()
+			for i := range 2 {
+				r.clk.AwaitArms(t, acceptPause, i+1)
+				select {
+				case <-began:
+					t.Fatal("the stream was served with no rest")
+				default:
+				}
+				r.clk.Advance(acceptPause)
+			}
+			await(t, began, "the stream after the accepts that failed")
+			echo(t, near, "on")
+			near.Close()
+			await(t, ended, "the end of the stream")
+			ln.Close()
+			await(t, done, "the end of a closed socket's goroutine")
+		})
+		t.Run("Close does not wait for the rest of an accept that failed", func(t *testing.T) {
+			r := newRig(t)
+			cfg := r.config(linked())
+			cfg.Links = []func(context.Context, net.Conn){linkEcho(make(chan struct{}, 8), make(chan struct{}, 8))}
+			c := r.openWith(cfg)
+			done := make(chan struct{})
+			c.wg.Add(1)
+			go func() { c.acceptLink(&shortListener{fails: 1 << 30}, 0); close(done) }()
+			r.clk.AwaitArms(t, acceptPause, 1)
+			c.Close()
+			await(t, done, "the end of the goroutine at rest")
 		})
 		t.Run("a socket left behind does not keep the next controller out", func(t *testing.T) {
 			r := newRig(t)

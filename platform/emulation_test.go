@@ -735,7 +735,7 @@ func TestEmulation(t *testing.T) {
 			}
 		})
 	})
-	t.Run("T-EMUC-070", func(t *testing.T) {
+	t.Run("the file's usb ports", func(t *testing.T) {
 		with := func(usb string) func(string) string { return emuSub("    kcs: 3\n", "    usb: "+usb+"\n    kcs: 3\n") }
 		for _, ports := range []int{1, 7} {
 			t.Run(strconv.Itoa(ports)+" ports", func(t *testing.T) {

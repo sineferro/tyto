@@ -22,7 +22,7 @@ func TestEmulationControllers(t *testing.T) {
 		}
 		return eff
 	}
-	t.Run("T-EMUC-065", func(t *testing.T) {
+	t.Run("the controllers named to run emulated", func(t *testing.T) {
 		for name, tc := range map[string]struct{ emulate, image, bmc, hmc string }{
 			"the HMC":     {"hmc", "hmc=h.bin", "", "h.bin"},
 			"both":        {"bmc,hmc", "hmc=h,1.bin,bmc=b.bin", "b.bin", "h,1.bin"},
@@ -58,7 +58,7 @@ func TestEmulationControllers(t *testing.T) {
 }
 
 func TestEmulationHMCAccount(t *testing.T) {
-	t.Run("T-EMUC-067", func(t *testing.T) {
+	t.Run("the HMC's account", func(t *testing.T) {
 		const account = "emulator: /bin/true\ndirectory: d\nhmc-user: relay\nhmc-password: s3cret\n"
 		eff := func(emulate, image, file string) config.Effective {
 			return config.Effective{"emulate": {Val: emulate, From: "flag"}, "image": {Val: image, From: "flag"},

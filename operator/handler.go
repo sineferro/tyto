@@ -63,6 +63,15 @@ func (bl *builder) reads() {
 				Updates: updatesOf(b.Updates), Surfaces: surfacesOf(b.Surfaces)}}, nil
 		})
 	}
+	if b.Power != nil {
+		add(bl, get("machine/power"), 0, func(context.Context, *struct{}) (*reply[[]ComputerPower], error) {
+			rows := b.Power()
+			if rows == nil {
+				rows = []ComputerPower{}
+			}
+			return &reply[[]ComputerPower]{rows}, nil
+		})
+	}
 	lists(bl, "requests", b.Requests)
 	lists(bl, "redfish-requests", b.RedfishLog)
 	lists(bl, "ipmi-requests", b.IPMILog)

@@ -15,7 +15,7 @@ import (
 
 func TestFirmwareDeviceRuns(t *testing.T) {
 	// the running device takes a frame at its target and writes its answer as a controller of the bus
-	t.Run("T-EMUC-142", func(t *testing.T) {
+	t.Run("the running device answers a frame", func(t *testing.T) {
 		r := newRig(t)
 		rec := recipe(30 * time.Minute)
 		rec.I2C = pldmBoard().I2C

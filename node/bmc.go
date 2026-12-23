@@ -29,14 +29,23 @@ func (*simBMC) begin() {}
 
 func (s *simBMC) around(cuts, cycles bool, act func() machine.Result) machine.Result {
 	n := s.n
+	return n.acHeld(true, cycles, func() machine.Result {
+		crashPoint(n.index, "hold")
+		if cuts {
+			n.current().LosePower()
+		}
+		r := act()
+		crashPoint(n.index, "act")
+		return r
+	})
+}
+
+// acHeld carries out act with the simulated controllers of the life held across it, the BMC's among them where bmc is
+// set, and reboots them by AC where AC went or came back, or an applied cycle took and returned it.
+func (n *Node) acHeld(bmc, cycles bool, act func() machine.Result) machine.Result {
 	off := n.acOff()
-	release := n.holdControllers()
-	crashPoint(n.index, "hold")
-	if cuts {
-		n.current().LosePower()
-	}
+	release := n.holdControllers(bmc)
 	r := act()
-	crashPoint(n.index, "act")
 	// A cycle of a machine that had AC returns it in the same instant, so AC reads the same after but the controllers
 	// lost their power.
 	cycledOn := cycles && r.Outcome == machine.Applied && !off

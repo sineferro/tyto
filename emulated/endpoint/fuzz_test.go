@@ -24,13 +24,21 @@ func FuzzEndpoint(f *testing.F) {
 		return out
 	}
 	msg := func(cmd uint8, data []byte) []byte { return step(1, request(cmd&0x1f, pldm.TypeUpdate, cmd, data)) }
-	f.Add(join(step(0, getEID(&testing.T{})), step(2, []byte{3}), step(3, []byte{1})))
+	f.Add(step(0, getEID(f)))
+	for _, row := range spoiled {
+		f.Add(step(0, spoil(getEID(f), row.at, row.x, row.fix)))
+	}
+	var asks [][]byte
+	for i, a := range baseAsks {
+		asks = append(asks, step(1, request(uint8(i)&0x1f, a.typ, a.cmd, a.data))) //nolint:gosec // a short table
+	}
+	f.Add(join(asks...))
+	// The update tests walk the states through the rig, which no table holds: one journey through them all.
 	f.Add(join(msg(pldm.CmdRequestUpdate, requestUpdate(64, 1, "s")),
 		msg(pldm.CmdPassComponentTable, passTable(5, pldm.ClassFirmware, 1)),
 		msg(pldm.CmdUpdateComponent, updateComponent(1, 40, str("2.0"))), step(4, append([]byte{0}, make([]byte, 40)...)),
 		step(4, []byte{0}), step(4, []byte{0}), step(3, []byte{2}), step(4, []byte{0}), msg(pldm.CmdActivateFirmware, []byte{0}),
 		msg(pldm.CmdGetFirmwareParameters, nil), step(2, []byte{255})))
-	f.Add(join(step(1, request(1, pldm.TypeBase, pldm.CmdGetVersion, []byte{0, 0, 0, 0, 1, 5})), step(2, []byte{1})))
 	f.Fuzz(func(t *testing.T, script []byte) {
 		u := newUpdater(t)
 		var last *sent

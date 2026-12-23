@@ -46,7 +46,7 @@ var traceCases = []struct {
 }
 
 func TestTrace(t *testing.T) {
-	t.Run("T-EMUC-092", func(t *testing.T) {
+	t.Run("the trace's addresses", func(t *testing.T) {
 		for _, c := range traceCases {
 			t.Run(c.name, func(t *testing.T) {
 				got := readTrace(strings.NewReader(c.in))

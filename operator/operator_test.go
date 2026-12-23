@@ -367,6 +367,7 @@ var routes = []struct{ method, path, body string }{
 	{"GET", "/admin/v1/redfish-requests", ""},
 	{"GET", "/admin/v1/ipmi-requests", ""},
 	{"GET", "/admin/v1/clock", ""},
+	{"GET", "/admin/v1/machine/power", ""},
 	{"POST", "/admin/v1/clock/advance", `{"by":"1s"}`},
 	{"POST", "/admin/v1/clock/scale", `{"scale":2}`},
 	{"PUT", "/admin/v1/controller/session-timeout", `{"seconds":45}`},
@@ -452,6 +453,7 @@ func watched(called *int) operator.Backend {
 		Level:          func(string) error { *called++; return nil },
 		Schedule:       &planned{called: called},
 		Attestation:    &attested{called: called},
+		Power:          func() []operator.ComputerPower { *called++; return nil },
 	}
 }
 
@@ -653,4 +655,20 @@ const (
 func handler(token string, b operator.Backend) http.Handler {
 	b.ReadGuard, b.RestoreBytes = guard, machineMax
 	return operator.Handler(token, b)
+}
+
+func TestMachinePower(t *testing.T) {
+	read := func(t *testing.T, rows []operator.ComputerPower, want string) {
+		t.Helper()
+		b := operator.Backend{Power: func() []operator.ComputerPower { return rows }}
+		w := send(operator.Handler(secret, b), "GET", "/admin/v1/machine/power", "")
+		if w.Code != 200 || w.Body.String() != want {
+			t.Errorf("the read = %d %q, want 200 %q", w.Code, w.Body.String(), want)
+		}
+	}
+	t.Run("each computer is listed, powered or not", func(t *testing.T) {
+		read(t, []operator.ComputerPower{{Computer: "a", Powered: true}, {Computer: "b"}},
+			`[{"computer":"a","powered":true},{"computer":"b","powered":false}]`+"\n")
+	})
+	t.Run("a node with no computer lists none", func(t *testing.T) { read(t, nil, "[]\n") })
 }

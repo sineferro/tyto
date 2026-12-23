@@ -358,8 +358,12 @@ func TestParseGates(t *testing.T) {
 			return out
 		}
 		unit := repoSuites(t, "emulated.txt")
-		want := ids("T-EMUC", 1, 2, 3, 4, 5, 6, 11, 12, 14, 15, 17, 20, 23, 25, 26, 28, 29, 51, 54, 56, 57, 61, 62, 63, 143, 16)
-		dirs := []string{"./emulated", "./emulated/endpoint", "./emulated/i2c", "./node", "./platform"}
+		want := ids("T-EMUC", 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 17, 20, 23, 25, 26, 28, 29, 33, 34, 35, 44, 45, 46, 51,
+			54, 56, 57, 61, 62, 63, 65, 66, 67, 68, 70, 71, 90, 91, 92, 93, 94, 104, 105, 106, 107, 108, 115, 116, 117, 118, 119,
+			120, 121, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 150, 151, 152, 153, 154, 155, 156,
+			157, 158, 159, 162, 163, 164, 165, 166, 167, 169, 16)
+		dirs := []string{"./emulated", "./emulated/endpoint", "./emulated/ffs", "./emulated/i2c", "./emulated/mctp",
+			"./emulated/probe", "./internal/cli/command", "./machine", "./node", "./platform"}
 		cases := map[string][]string{"T-EMUC-016": {"connection-faults"}}
 		if e := unit["EMUC"]; len(unit) != 1 || !slices.Equal(e.IDs, want) || !slices.Equal(e.Dirs, dirs) ||
 			!reflect.DeepEqual(e.Cases, cases) {
@@ -369,8 +373,9 @@ func TestParseGates(t *testing.T) {
 		for name, s := range map[string]struct {
 			ids, dirs []string
 		}{
-			"SDK":      {ids("T-EMUC", 10, 13, 21, 22, 24, 50, 52, 53, 60), []string{"./emulated", "./node"}},
-			"CATALINA": {ids("T-EMUC", 27, 55, 58), []string{"./node"}},
+			"SDK": {ids("T-EMUC", 10, 13, 21, 22, 24, 30, 31, 32, 40, 41, 42, 43, 50, 52, 53, 60, 95),
+				[]string{"./emulated", "./emulated/probe", "./node"}},
+			"CATALINA": {ids("T-EMUC", 27, 36, 55, 58, 64, 122), []string{"./node"}},
 		} {
 			if got := live[name]; !slices.Equal(got.IDs, s.ids) || !slices.Equal(got.Dirs, s.dirs) || len(got.Cases) != 0 {
 				t.Errorf("suite %s is %+v, want %v in %v, with no case lines", name, got, s.ids, s.dirs)

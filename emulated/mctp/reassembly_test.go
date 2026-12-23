@@ -239,7 +239,7 @@ func TestReassembly(t *testing.T) {
 }
 
 func TestPackets(t *testing.T) {
-	t.Run("T-EMUC-134", func(t *testing.T) {
+	t.Run("packets", func(t *testing.T) {
 		m := Message{SrcEID: 9, DestEID: 8, Tag: 3, Type: 1, Body: bytes.Repeat([]byte{7}, 129)}
 		got, err := m.Packets()
 		head := Packet{DestEID: 8, SrcEID: 9, Tag: 3}

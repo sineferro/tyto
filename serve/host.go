@@ -122,8 +122,11 @@ func emulatorSettings(path string) (*node.HostVM, *node.EmulatedBMC, error) {
 	}
 	e := &node.EmulatedBMC{QEMU: program(f.Emulator, at), Directory: at(f.Directory), User: f.HMCUser, Password: f.HMCPassword}
 	if f.QEMU == "" {
-		if f.Code != "" || f.Vars != "" || keyed(doc, "network") {
-			return nil, nil, exit.Usagef("--vm: code, vars and network are the host's, which runs only where qemu is given")
+		for _, k := range []string{"code", "vars", "memory", "processors", "disk", "network"} {
+			if keyed(doc, k) {
+				return nil, nil, exit.Usagef("--vm: code, vars, memory, processors, disk and network are the host's, " +
+					"which runs only where qemu is given")
+			}
 		}
 		return nil, e, nil
 	}
@@ -209,6 +212,8 @@ func emulatedRefused(id string, err error, sandboxed bool) error {
 			unsandboxedHint(sandboxed)},
 		{emulated.ErrSettings, "the recipe in the emulation file cannot be used"},
 		{emulated.ErrForward, "the program could not forward the IPMI service from a loopback port, on any port it was given"},
+		{emulated.ErrDefaults, "the image holds no boot loader variables where the recipe in the emulation file says"},
+		{emulated.ErrVersion, "a part's flash cannot hold the version the machine has"},
 	} {
 		if errors.Is(err, s.err) {
 			why = s.why

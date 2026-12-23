@@ -235,10 +235,20 @@ func Refused(word string) string {
 // AdminSend sends body to the operator listener with the admin token. A request that cannot be sent or read is
 // reported with t.Error and answers status 0, so that a goroutine a test starts may call it: t.Fatal must not be
 // called from one.
-func AdminSend(t *testing.T, n Served, method, path, body string) (int, string) {
+func AdminSend(t testing.TB, n Served, method, path, body string) (int, string) {
 	t.Helper()
-	code, got, err := AdminSent(n, method, path, body)
+	return adminSend(t, n, method, path, body, Failsafe)
+}
+
+// adminSend is AdminSend waiting for bound; it logs every goroutine's stack where the bound runs out.
+func adminSend(t testing.TB, n Served, method, path, body string, bound time.Duration) (int, string) {
+	t.Helper()
+	code, got, err := adminSent(n, method, path, body, bound)
 	if err != nil {
+		var ne net.Error
+		if errors.As(err, &ne) && ne.Timeout() {
+			logStacks(t)
+		}
 		t.Errorf("%s %s: %v", method, path, err)
 	}
 	return code, got
@@ -247,8 +257,12 @@ func AdminSend(t *testing.T, n Served, method, path, body string) (int, string) 
 // AdminSent is AdminSend reporting to no test, for a goroutine that may outlive the test that started it: a test that
 // fails while its act is under way ends before the act does.
 func AdminSent(n Served, method, path, body string) (int, string, error) {
+	return adminSent(n, method, path, body, Failsafe)
+}
+
+func adminSent(n Served, method, path, body string, bound time.Duration) (int, string, error) {
 	// The failsafe bounds the whole exchange, connect included, so that a node that never answers fails the test.
-	client := &http.Client{Timeout: Failsafe, Transport: &http.Transport{DialContext: (&net.Dialer{}).DialContext}}
+	client := &http.Client{Timeout: bound, Transport: &http.Transport{DialContext: (&net.Dialer{}).DialContext}}
 	defer client.CloseIdleConnections()
 	req, err := http.NewRequest(method, "http://"+n.AdminAddr().String()+path, strings.NewReader(body))
 	if err != nil {

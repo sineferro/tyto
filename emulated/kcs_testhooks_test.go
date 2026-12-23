@@ -7,6 +7,7 @@ package emulated
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"sync"
@@ -17,6 +18,9 @@ import (
 	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/platform"
 )
+
+// greets is a monitor's greeting, as a test sends it for a fake that gives none of its own.
+const greets = `{"QMP": {"version": {"qemu": {"micro": 0, "minor": 0, "major": 9}, "package": ""}, "capabilities": []}}`
 
 // The KCS states and codes a firmware's side plays.
 const (
@@ -815,6 +819,36 @@ func TestAsk(t *testing.T) {
 		if !bytes.Equal(took, []byte{0x40, 0x41, 0x42}) {
 			t.Errorf("the firmware took the requests %x, not the first and then each of the others once", took)
 		}
+	})
+	t.Run("a request while the emulator's monitor is still being brought up is refused, as of no run", func(t *testing.T) {
+		r := newRig(t)
+		c := r.open(withKCS())
+		r.prog.Configure(r.prog.Path, vmtest.Conf{Hang: "greeting"})
+		armed := r.clk.Armed(monitorBound)
+		c.Start()
+		f := r.prog.Next()
+		r.clk.AwaitArms(t, monitorBound, armed+1) // the run is the current one, and waits for its monitor's greeting
+		first, done := make(chan asked, 1), make(chan struct{})
+		var stop atomic.Bool
+		gone, cancel := context.WithCancel(context.Background())
+		cancel()
+		go func() {
+			defer close(done)
+			got, err := c.Ask(context.Background(), Request{NetFn: 6, Cmd: 1})
+			first <- asked{got, err}
+			// Requests go on, with nothing that the race detector sees ordering them before the monitor's bringing up.
+			for !stop.Load() {
+				_, _ = c.Ask(gone, Request{NetFn: 6, Cmd: 1})
+			}
+		}()
+		if got := <-first; !errors.Is(got.err, ErrNotRunning) || got.reply.Code != CodeUnavailable {
+			t.Errorf("Ask: %+v", got)
+		}
+		f.Tell(map[string]any{"send": json.RawMessage(greets)})
+		f.Tell(map[string]any{"send": json.RawMessage(`{"return": {}, "id": 1}`)})
+		r.clk.AwaitArms(t, monitorBound, armed+2) // the monitor is up and the run goes on to its first command
+		stop.Store(true)
+		<-done
 	})
 	t.Run("a request longer than a message is refused, and one that fits is sent", func(t *testing.T) {
 		r := newRig(t)

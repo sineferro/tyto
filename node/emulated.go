@@ -82,7 +82,8 @@ type emulatedBMC struct {
 	fed      sync.WaitGroup
 	console  bool          // the recipe joins a port of the firmware to the host's console
 	moved    chan struct{} // gets a value as the machine is replaced, for the console that follows it
-	unread   bool          // a part's flash could not be read, which was logged; the operator's lock holds it
+	unread   bool          // the last power on could not read a part's flash, which was logged; the operator's lock holds it
+	bios     *inflight     // the BIOS's asks
 	// ask is the in-band request of the controller, which a test replaces.
 	ask func(context.Context, emulated.Request) (emulated.Reply, error)
 }
@@ -109,8 +110,20 @@ func (e *emulatedBMC) begin() {
 }
 
 // around carries out act and then follows AC as the act left it, as the simulated controller does: the controller is started
-// where AC came back or an applied cycle took and returned it, stopped first where it ran, and stopped where AC went.
-func (e *emulatedBMC) around(_, cycles bool, act func() machine.Result) machine.Result {
+// where AC came back or an applied cycle took and returned it, stopped first where it ran, and stopped where AC went. The
+// BMC's simulated relayed controllers lose their power with it; its own simulated one serves nothing.
+func (e *emulatedBMC) around(cuts, cycles bool, act func() machine.Result) machine.Result {
+	if cuts || cycles {
+		// A write relayed to a firmware that answers nothing holds the BMC's turn, which the act waits for.
+		defer e.asks.hold()()
+	}
+	if e.id == answerer.BMC {
+		return e.n.acHeld(false, cycles, func() machine.Result { return e.followAC(cycles, act) })
+	}
+	return e.followAC(cycles, act)
+}
+
+func (e *emulatedBMC) followAC(cycles bool, act func() machine.Result) machine.Result {
 	off := e.n.acOff()
 	r := act()
 	switch on := !e.n.acOff(); {
@@ -192,7 +205,9 @@ func (e *emulatedBMC) close() {
 		e.stopFeed()
 	}
 	e.fed.Wait()
+	e.bios.stop() // before the controller, so that what it then refuses is not taken for the firmware's failure
 	e.c.Close()
+	e.bios.wg.Wait()
 	e.asks.close()
 	e.fw.conns.Close()
 	if e.fw.flows != nil {
@@ -281,7 +296,7 @@ func (n *Node) openController(id answerer.ID, e *EmulatedBMC, recipe *platform.R
 	clk clock.Clock) (*emulatedBMC, error) {
 	dir := filepath.Join(e.Directory, "node-"+strconv.Itoa(n.index), string(id))
 	b := &emulatedBMC{n: n, id: id, clk: clk, sf: surf.New(n.clk, platform.Surface{}, nil, nil),
-		fw: forwards{conns: forward.NewTable(maxRelayed)}, asks: newAsker(), i2c: recipe.I2C,
+		fw: forwards{conns: forward.NewTable(maxRelayed)}, asks: newAsker(), bios: newInflight(), i2c: recipe.I2C,
 		given:   make([]image, len(recipe.I2C)),
 		lines:   recipe.Lines,
 		console: recipe.Console != "", moved: make(chan struct{}, 1), user: e.User, password: e.Password}
@@ -338,8 +353,11 @@ func (e *emulatedBMC) word(w emulated.Word) {
 	defer n.opmu.Unlock()
 	switch w.Kind {
 	case emulated.Lost:
-		e.late = false
-		e.cut()
+		// A run that was lost before the node started another is told after: the loss is logged, but the new run is not cut.
+		if w.Run == e.run {
+			e.late = false
+			e.cut()
+		}
 		n.log("%s: the emulator of the %s was lost: its process ended or its monitor broke though nothing told it to",
 			n.failedAs(operator.KindController, string(e.id)), e.name())
 	case emulated.Unstarted:

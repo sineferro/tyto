@@ -218,7 +218,7 @@ func text(r *Report) string {
 }
 
 func TestRun(t *testing.T) {
-	t.Run("T-EMUC-090", func(t *testing.T) {
+	t.Run("a run's report", func(t *testing.T) {
 		t.Run("a boot's stages have their times, and the run ends 60s after the service root answers", func(t *testing.T) {
 			b := newBench(t)
 			b.status.Store(http.StatusOK)
@@ -358,14 +358,24 @@ func TestRun(t *testing.T) {
 			other := filepath.Join(b.cfg.Dir, fmt.Sprintf("other-%d", ended.Process.Pid))
 			// Signalling pid 1 is refused to all but root: a live process that cannot be asked is left alone.
 			theirs := filepath.Join(b.cfg.Dir, "probe-run-1-z")
-			for _, d := range []string{stale, live, other, theirs} {
+			// A probe of another pid namespace sharing the directory: its pid is of no process here, and it holds its lock.
+			locked := filepath.Join(b.cfg.Dir, fmt.Sprintf("probe-run-%d-w", ended.Process.Pid))
+			for _, d := range []string{stale, live, other, theirs, locked} {
 				if err := os.MkdirAll(filepath.Join(d, "in"), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}
+			hold, err := os.Open(locked)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer hold.Close()
+			if err := syscall.Flock(int(hold.Fd()), syscall.LOCK_EX); err != nil {
+				t.Fatal(err)
+			}
 			b.start()
 			b.finish()
-			for d, want := range map[string]bool{stale: false, live: true, other: true, theirs: true} {
+			for d, want := range map[string]bool{stale: false, live: true, other: true, theirs: true, locked: true} {
 				if _, err := os.Stat(d); (err == nil) != want {
 					t.Errorf("%s stands = %t, want %t", filepath.Base(d), err == nil, want)
 				}
@@ -853,7 +863,7 @@ recipes:
 `
 
 func TestNotStarted(t *testing.T) {
-	t.Run("T-EMUC-094", func(t *testing.T) {
+	t.Run("a run that does not start", func(t *testing.T) {
 		for _, c := range []struct {
 			name  string
 			spoil func(*bench)

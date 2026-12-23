@@ -29,7 +29,7 @@ func redirected(args []string) (ours, rest []string) {
 }
 
 func TestRedirects(t *testing.T) {
-	t.Run("T-EMUC-071", func(t *testing.T) {
+	t.Run("redirected ports", func(t *testing.T) {
 		socks := []string{"/e/node-1/bmc/usb1.sock", "/e,f/usb2.sock"}
 		want := []string{
 			"-device", "qemu-xhci,id=redir,addr=0x1c,p2=7,p3=7",

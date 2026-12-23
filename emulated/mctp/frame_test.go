@@ -41,7 +41,7 @@ func long(n int) []byte {
 }
 
 func TestFrame(t *testing.T) {
-	t.Run("T-EMUC-133", func(t *testing.T) {
+	t.Run("frames", func(t *testing.T) {
 		t.Run("check byte", func(t *testing.T) {
 			// The published check value of this CRC over the nine digits.
 			if got := pec(0, []byte("123456789")); got != 0xf4 {

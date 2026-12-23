@@ -369,6 +369,11 @@ func TestEmulatedLines(t *testing.T) {
 		if plain.HoldsPower() {
 			t.Error("a node with no emulated controller holds a line")
 		}
+		lv, g := linesRigOf(t, "host", "host", levelled(linesFile))
+		g.SetPin("gpioG0", false)
+		if lv.n.HoldsPower() {
+			t.Error("an asserted level line, the computer to be on, reads as held")
+		}
 	})
 	t.Run("the firmware's power line", func(t *testing.T) {
 		t.Run("by how it is held", func(t *testing.T) {

@@ -131,6 +131,38 @@ func TestSplice(t *testing.T) {
 			t.Errorf("the client read %v, not a reset", err)
 		}
 	})
+	t.Run("a firmware that takes nothing of what it is sent for the half-open bound resets both", func(t *testing.T) {
+		clk := clock.NewDriven(epoch)
+		cl, relayed := pair(t)
+		up, hung := net.Pipe() // a write to up waits until hung reads, which it never does
+		t.Cleanup(func() { hung.Close() })
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			Splice(context.Background(), clk, relayed, func(context.Context) (net.Conn, error) { return up, nil }, time.Minute)
+		}()
+		if _, err := cl.Write([]byte("a body")); err != nil {
+			t.Fatal(err)
+		}
+		if err := clk.BlockUntil(1, failsafe); err != nil {
+			t.Fatal(err)
+		}
+		clk.Advance(59 * time.Second)
+		select {
+		case <-done:
+			t.Fatal("Splice returned before the bound")
+		default:
+		}
+		clk.Advance(time.Second)
+		select {
+		case <-done:
+		case <-time.After(failsafe):
+			t.Fatal("Splice did not return")
+		}
+		if _, err := cl.Read(make([]byte, 1)); err == nil || err == io.EOF {
+			t.Errorf("the client read %v, not a reset", err)
+		}
+	})
 	t.Run("a way that fails resets both", func(t *testing.T) {
 		s := splice(t, clock.Real(), time.Minute)
 		_ = s.firmware.SetLinger(0)

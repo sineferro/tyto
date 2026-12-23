@@ -175,6 +175,28 @@ func TestBIOSAsk(t *testing.T) {
 			t.Errorf("the firmware was set %v", got)
 		}
 	})
+	t.Run("the node's end ends an ask under way and waits for it, unlogged", func(t *testing.T) {
+		fw := &bmcFirmware{flags: once, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
+			return emulated.Reply{}, emulated.ErrStalled, r.Cmd == cmdGetBootOptions && r.Data[0] == 5
+		}}
+		e, b := biosRig(t, fw)
+		var asking atomic.Int32
+		firmware := b.ask
+		b.ask = func(ctx context.Context, r emulated.Request) (emulated.Reply, error) {
+			asking.Add(1)
+			defer asking.Add(-1)
+			return firmware(ctx, r)
+		}
+		powerHost(e)
+		<-fw.asked
+		e.stop()
+		if asking.Load() != 0 {
+			t.Error("an ask of the BIOS outlived the node")
+		}
+		if log := e.n.cfg.Log.(*guardedBuffer).String(); strings.Contains(log, "did not tell") {
+			t.Errorf("the ask the node ended is logged as the firmware's failure: %q", log)
+		}
+	})
 	t.Run("a clear the firmware refuses is logged once", func(t *testing.T) {
 		fw := &bmcFirmware{flags: once, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
 			return emulated.Reply{Code: 0xd5}, nil, r.Cmd == cmdSetBootOptions

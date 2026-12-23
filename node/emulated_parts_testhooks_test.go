@@ -174,6 +174,22 @@ func TestEmulatedParts(t *testing.T) {
 			t.Errorf("the log says %d times that the EEPROM cannot hold the device, want once", n)
 		}
 	})
+	t.Run("an EEPROM whose FRU device outgrows it is left out, not left holding the old device", func(t *testing.T) {
+		const l1 = "platforms/counted/controllers/bmc/L1.yaml"
+		// The device is 256 bytes with the host on, and the one more byte of "off" takes its area past that.
+		filled := []machines.Change{
+			machines.Replace(l1, "custom: [{value: row A}]", "custom: [{value: "+strings.Repeat("r", 60)+"}]"),
+			machines.Replace(l1, "custom: [{source: host.power}]",
+				"custom: [{value: "+strings.Repeat("p", 27)+"}, {source: host.power}]"),
+		}
+		e, c := partsRig(t, "256", filled...)
+		eeprom := c.Parts()[1]
+		log := e.n.cfg.Log.(*guardedBuffer)
+		settles(t, "the FRU device", func() bool { return readOf(eeprom, []byte{0}, 1) != nil })
+		hostOff(t, e)
+		awaitLog(t, log, "cannot hold")
+		settles(t, "the EEPROM left out", func() bool { return readOf(eeprom, []byte{0}, 1) == nil })
+	})
 	t.Run("across a level move the parts follow the machine the node runs at the new level", func(t *testing.T) {
 		e, c := partsRig(t, "4KiB", countedApart()...)
 		sensor := c.Parts()[0]
@@ -255,7 +271,7 @@ func TestRegisterOf(t *testing.T) {
 }
 
 func TestEmulatedClockChip(t *testing.T) {
-	t.Run("T-EMUC-035", func(t *testing.T) {
+	t.Run("a node's clock chip", func(t *testing.T) {
 		p := vmtest.NewProgram(t)
 		img := filepath.Join(t.TempDir(), "image")
 		testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))

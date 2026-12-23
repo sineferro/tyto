@@ -304,7 +304,41 @@ func TestEmulatedSurface(t *testing.T) {
 	})
 }
 
+// wantPower says what the machine's power read answers for n's computer, on at the start, as a held button turns it off
+// and on. The computer counts as powered while the change is under way, so wait steps
+// the clock past it.
+func wantPower(t *testing.T, n *Node, wait func()) {
+	t.Helper()
+	read := func(powered bool) {
+		t.Helper()
+		want := fmt.Sprintf(`[{"computer":"host","powered":%t}]`, powered) + "\n"
+		if got := adminOf(t, n, "GET", "/admin/v1/machine/power"); got != want {
+			t.Errorf("the machine's power reads %q, want %q", got, want)
+		}
+	}
+	press := func() {
+		t.Helper()
+		operated(t, n, "button-hold", hostBody)
+		wait()
+	}
+	read(true)
+	press()
+	read(false)
+	press()
+	read(true)
+}
+
 func TestEmulatedPower(t *testing.T) {
+	t.Run("the machine's power is read, though no snapshot is given", func(t *testing.T) {
+		cfg, p := emuRig(t, true)
+		e, _ := emuUp(t, cfg, p)
+		adminWant(t, e.n, 409, "GET", "/admin/v1/snapshot", "")
+		wantPower(t, e.n, func() { e.clk.Advance(10 * time.Minute) })
+	})
+	t.Run("a simulated controller's node answers the same", func(t *testing.T) {
+		n := servedMachine(t, machines.Named(t, "levels"), bundleStep{Bundle: "b1"}, epoch).r.n
+		wantPower(t, n, func() { adminWant(t, n, 200, "POST", "/admin/v1/clock/advance", `{"by":"10m"}`) })
+	})
 	t.Run("an AC loss stops the controller, and an AC restore starts it again", func(t *testing.T) {
 		cfg, p := emuRig(t, true)
 		e, f := emuUp(t, cfg, p)

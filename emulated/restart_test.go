@@ -109,6 +109,9 @@ func TestRestartOnAWipedEnvironment(t *testing.T) {
 		if w := r.word(); w.Kind != NotReady || w.Run != run || w.Restarts != 1 {
 			t.Errorf("told %+v, want not ready of run %d after one restart", w.Word, run)
 		}
+		if n := c.Restarts(); n != 1 {
+			t.Errorf("the controller counts %d restarts, not the one the run before the start over made", n)
+		}
 	})
 	t.Run("a level power line is not told as first read after a start over", func(t *testing.T) {
 		r := newRig(t)
@@ -222,7 +225,7 @@ func TestFactory(t *testing.T) {
 			t.Fatal("the storage was not built again")
 		}
 	}
-	t.Run("T-EMUC-046", func(t *testing.T) {
+	t.Run("a reset to factory", func(t *testing.T) {
 		t.Run("the storage is the image's again, and the emulator runs on it where it ran", func(t *testing.T) {
 			const within = 10 * time.Second
 			r, c, rebuilt := opened(t, within)

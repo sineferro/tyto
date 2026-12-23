@@ -2044,9 +2044,9 @@ pointer past the last register is refused, and so is every byte written after it
 
 An `eeprom` holds the FRU device as the controller's IPMI serves it, in the IPMI FRU form, and blank (0xff) after it. It
 follows the device: when the device's contents change, the part holds the new ones, and what the firmware wrote is lost then, and
-not before. A device longer than the part is left out with a line in the log. A node moved to a level that the recipe does
-not hold for, whose set lists no device of the id, has no part there, with a line in the log, until it is back at a level
-that lists one. A write takes effect at once, round its page, and a read goes on round the whole part.
+not before. A device longer than the part is left out with a line in the log. A node at a level whose set lists no device
+of the id has no part there, with a line in the log; a node with an emulated controller cannot be moved to another level.
+A write takes effect at once, round its page, and a read goes on round the whole part.
 
 A `cpld` is a file of 256 registers read through a pointer that moves on at each byte; the firmware cannot write one. A
 read answers from the file as it was at the read's start, so that one read never mixes two states of the machine. A

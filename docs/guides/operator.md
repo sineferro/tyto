@@ -29,13 +29,15 @@ Reads are `GET` and take no body:
 | `redfish-requests` | those of them that came over Redfish alone |
 | `ipmi-requests` | those that came over IPMI alone, on a node whose platform serves it at any of its bundles: times, channel, session, level, network function, command, completion code, the length of its data, never the data, and any fault; the time of a request that an `ipmi-latency` fault delayed is the end of its wait, not when it came, or when it was dropped; a request that a fault left neither carried out nor answered has no code; a login and a ping are no requests |
 | `clock` | `{"now": ..., "scale": 1}` |
+| `machine/power` | each computer of the machine, by name: `[{"computer": "host", "powered": true}]`; a computer is powered where it is on, or has a power or reset transition pending (a modelled node only) |
 | `protocol/faults` | the faults in force |
 | `schedule` | the node's schedule: `{"now", "entries": [...], "dropped"}` (below) |
 | `attestation/root` | `{"root": "<PEM>"}`, the test CA's root certificate (a node served with `--test-ca` only) |
 | `snapshot` | the machine's and each controller's durable state, and what any controller holds out of step, as JSON (a modelled node only) |
 
 On a node whose BMC runs from its firmware image, the three request logs are refused with `bmc-emulated-simulated`: the
-node reads none of the firmware's requests.
+node reads none of the firmware's requests. `snapshot` is refused with it too, and `machine/power`, which reads the
+machine and not the controller, is how to see whether a computer has power.
 
 Writes are `POST` with a JSON body, but `controller/session-timeout`, which is `PUT`. Each is an **act**, named by its
 operation id: the path below `/admin/v1/` with `/` written as `-`. A scenario names an act by that id; see

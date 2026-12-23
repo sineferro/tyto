@@ -31,6 +31,17 @@ var pmbusLimits = map[string]map[byte]bool{
 // silent are the limit registers of a chip whose status bit its data sheet marks reserved: written and read back, never met.
 var silent = map[string]map[byte]bool{"xdp710": {0x42: true, 0x6b: true}}
 
+// The transfers of the transfer tests, which also seed the fuzzing of them. One byte past a write's size is a packet error
+// code.
+var (
+	oversized  = [][]byte{{0x57, 1, 2, 3, 4}, {0x01, 0, 0, 0}, {0x78, 0, 0, 0}, {sTemp, 0xff, 0xff, 0xff}, {0x88, 1}, {0x99, 1}}
+	readLength = map[byte]int{0x01: 2, 0x57: 3, 0x99: 5, 0x03: 0}
+	// The driver core writes one byte to STATUS_WORD too, so that its code lands where the high byte would.
+	summaries = map[string][]byte{"STATUS_BYTE": {0x78, 0x04, 0xed}, "a byte of STATUS_WORD": {0x79, 0x04, 0xf8},
+		"STATUS_WORD": {0x79, 0x04, 0x00, packetCode(partAddress<<1, 0x79, 0x04, 0x00)}}
+	wrongSummaries = [][]byte{{0x78, 0x04, 0xec}, {0x79, 0x04, 0x00, 0x00}}
+)
+
 // probed are the limit registers the driver core asks a part for.
 var probed = []byte{0x40, 0x42, 0x43, 0x44, 0x46, 0x4a, 0x4b, 0x4f, 0x51, 0x52, 0x53, 0x55, 0x57, 0x58, 0x59, 0x6b}
 
@@ -594,9 +605,7 @@ func TestPMBusTransfers(t *testing.T) {
 		p.Set(showing(map[Reading]float64{VIN: 12, TEMP: 160}))
 		t.Run("a write past the command's size is refused and takes nothing", func(t *testing.T) {
 			before := wordOf(t, p, 0x57)
-			// One byte past the size is a packet error code.
-			for _, w := range [][]byte{{0x57, 1, 2, 3, 4}, {0x01, 0, 0, 0}, {0x78, 0, 0, 0}, {sTemp, 0xff, 0xff, 0xff}, {0x88, 1},
-				{0x99, 1}} {
+			for _, w := range oversized {
 				if send(p, w[0], w[1:]...) {
 					t.Errorf("a write of %x was taken", w)
 				}
@@ -619,7 +628,7 @@ func TestPMBusTransfers(t *testing.T) {
 			}
 		})
 		t.Run("a read past the length gives 0xff and does not wrap", func(t *testing.T) {
-			for cmd, n := range map[byte]int{0x01: 2, 0x57: 3, 0x99: 5, 0x03: 0} {
+			for cmd, n := range readLength {
 				got, ok := ask(p, cmd, 40)
 				if !ok || len(got) != 40 || slices.ContainsFunc(got[n:], func(b byte) bool { return b != 0xff }) {
 					t.Errorf("register %#02x reads %x, %v", cmd, got, ok)
@@ -718,9 +727,7 @@ func TestPMBusTransfers(t *testing.T) {
 			}
 		})
 		t.Run("a status summary written with its code", func(t *testing.T) {
-			// The driver core writes one byte to STATUS_WORD too, so that its code lands where the high byte would.
-			for name, w := range map[string][]byte{"STATUS_BYTE": {0x78, 0x04, 0xed}, "a byte of STATUS_WORD": {0x79, 0x04, 0xf8},
-				"STATUS_WORD": {0x79, 0x04, 0x00, packetCode(partAddress<<1, 0x79, 0x04, 0x00)}} {
+			for name, w := range summaries {
 				q := pmbusOf(t, "mp5990")
 				q.Set(showing(map[Reading]float64{TEMP: 160}))
 				q.Set(showing(map[Reading]float64{TEMP: 25}))
@@ -731,7 +738,7 @@ func TestPMBusTransfers(t *testing.T) {
 			q := pmbusOf(t, "mp5990")
 			q.Set(showing(map[Reading]float64{TEMP: 160}))
 			q.Set(showing(map[Reading]float64{TEMP: 25}))
-			for _, w := range [][]byte{{0x78, 0x04, 0xec}, {0x79, 0x04, 0x00, 0x00}} {
+			for _, w := range wrongSummaries {
 				if !send(q, w[0], w[1:]...) || byteOf(t, q, sTemp) != 0xc0 || byteOf(t, q, sCML) != 0x20 {
 					t.Errorf("a write of %x with a wrong code was taken", w)
 				}
@@ -756,19 +763,43 @@ func FuzzPMBusTransfer(f *testing.F) {
 	const (
 		startW, startR, wr, rd, stp, set = 0, 1, 2, 3, 4, 5
 	)
-	seq := func(ops ...byte) []byte { return ops }
+	// Each transfer of the tables is done with a reading past its limit, which a write may clear.
+	write := func(w []byte) []byte {
+		ops := []byte{set, 200, startW, 0}
+		for _, b := range w {
+			ops = append(ops, wr, b)
+		}
+		return append(ops, stp, 0)
+	}
+	var seeds [][]byte
+	for _, w := range oversized {
+		seeds = append(seeds, write(w))
+	}
+	for _, w := range summaries {
+		seeds = append(seeds, write(w))
+	}
+	for _, w := range wrongSummaries {
+		seeds = append(seeds, write(w))
+	}
+	for cmd, n := range readLength {
+		ops := []byte{startW, 0, wr, cmd, startR, 0}
+		for range n + 1 {
+			ops = append(ops, rd, 0)
+		}
+		seeds = append(seeds, append(ops, stp, 0))
+	}
+	// Journeys through the faults that the status tests walk and no table holds: a limit that the reading stands past, then
+	// CLEAR_FAULTS with its packet error code, and with a wrong one; the status writes; a block read over a repeated start.
+	seeds = append(seeds, []byte{set, 160, startW, 0, wr, 0x03, stp, 0},
+		[]byte{set, 25, startW, 0, wr, 0x57, wr, 1, wr, 2, wr, 3, stp, 0},
+		[]byte{startW, 0, wr, 0x51, wr, 0x64, wr, 0, stp, 0, set, 200, startW, 0, wr, 0x03, wr, 0x2c, stp, 0},
+		[]byte{startW, 0, wr, 0x03, wr, 0x2d, stp, 0, startW, 0, wr, 0x19, startR, 0, rd, 0, rd, 0, rd, 0, stp, 0},
+		[]byte{startW, 0, wr, 0x44, stp, 0, startW, 0, wr, 0x7e, wr, 0x80, stp, 0},
+		[]byte{startW, 0, wr, 0xf2, wr, 0, wr, 0, stp, 0, set, 12, startW, 0, wr, 0x88, startR, 0, rd, 0, rd, 0})
 	for chip := range pmbusChips {
-		c := uint8(chip) //nolint:gosec // three
-		f.Add(c, seq(set, 160, startW, 0, wr, 0x03, stp, 0))
-		f.Add(c, seq(set, 25, startW, 0, wr, 0x57, wr, 1, wr, 2, wr, 3, stp, 0))
-		f.Add(c, seq(startW, 0, wr, 0x99, wr, 33, stp, 0))
-		// A limit that the reading stands past, then CLEAR_FAULTS with its packet error code, and with a wrong one.
-		f.Add(c, seq(startW, 0, wr, 0x51, wr, 0x64, wr, 0, stp, 0, set, 200, startW, 0, wr, 0x03, wr, 0x2c, stp, 0))
-		f.Add(c, seq(startW, 0, wr, 0x03, wr, 0x2d, stp, 0, startW, 0, wr, 0x19, startR, 0, rd, 0, rd, 0, rd, 0, stp, 0))
-		f.Add(c, seq(startW, 0, wr, 0x99, startR, 0, rd, 0, rd, 0, stp, 0))
-		f.Add(c, seq(startW, 0, wr, 0x44, stp, 0, startW, 0, wr, 0x7e, wr, 0x80, stp, 0))
-		f.Add(c, seq(set, 200, startW, 0, wr, 0x79, wr, 4, wr, 0, stp, 0, set, 10))
-		f.Add(c, seq(startW, 0, wr, 0xf2, wr, 0, wr, 0, stp, 0, set, 12, startW, 0, wr, 0x88, startR, 0, rd, 0, rd, 0))
+		for _, s := range seeds {
+			f.Add(uint8(chip), s) //nolint:gosec // three
+		}
 	}
 	f.Fuzz(func(t *testing.T, chip uint8, ops []byte) {
 		c := pmbusChips[int(chip)%len(pmbusChips)]

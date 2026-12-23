@@ -66,8 +66,9 @@ type run struct {
 	ours     bool // the controller ended it, or is about to, so its end is no loss
 	lost     bool
 	restarts int
-	noSSIF   bool // the firmware refused to be read over SMBus; the holder of the in-band turn's
-	over     bool // it is a start over, after which a firmware that wipes its environment again boots as it is
+	noSSIF   bool   // the firmware refused to be read over SMBus; the holder of the in-band turn's
+	noSSIFIn uint64 // the resets seen before it was asked: another firmware may run after one more; the turn holder's too
+	over     bool   // it is a start over, after which a firmware that wipes its environment again boots as it is
 }
 
 // order queues o, and gives the number of starts ordered so far.

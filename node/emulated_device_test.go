@@ -26,7 +26,7 @@ func deviceRig(t *testing.T, rule string) (*replay, devicePart) {
 func stillWanted() bool { return true }
 
 func TestEmulatedFirmwareDevice(t *testing.T) {
-	t.Run("T-EMUC-140", func(t *testing.T) {
+	t.Run("a node's firmware device", func(t *testing.T) {
 		t.Run("a flash takes the rule's time, then waits for its reset", func(t *testing.T) {
 			r, d := deviceRig(t, "{realisedBy: host-reset, applyFor: 30s}")
 			if got := d.State(); got != (endpoint.State{Active: "3.0", Methods: 1 << 3}) {

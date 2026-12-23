@@ -3,6 +3,8 @@
 package serve
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -30,6 +32,18 @@ func TestEmulateSandbox(t *testing.T) {
 		}
 		if _, emu, _, err := emulation(eff, false, "linux", true); err != nil || emu == nil || !emu.NoSandbox {
 			t.Errorf("on linux without the sandbox: %v, %v", emu, err)
+		}
+	})
+	t.Run("each way the emulator does not open has its own word", func(t *testing.T) {
+		said := map[string]error{emulatedRefused("bmc", errors.New("x"), false).Error(): nil}
+		for _, err := range []error{emulated.ErrNoQEMU, emulated.ErrStart, emulated.ErrDirectory, emulated.ErrInUse,
+			emulated.ErrImage, emulated.ErrImageSize, emulated.ErrSettings, emulated.ErrForward, emulated.ErrDefaults,
+			emulated.ErrVersion} {
+			got := emulatedRefused("bmc", fmt.Errorf("open: %w", err), false)
+			if before, ok := said[got.Error()]; ok || exit.Code(got) != 2 {
+				t.Errorf("%v: %v, as for %v", err, got, before)
+			}
+			said[got.Error()] = err
 		}
 	})
 	t.Run("a refusal of the emulator other than its start does not name the flag", func(t *testing.T) {

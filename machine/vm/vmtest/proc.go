@@ -24,6 +24,7 @@ type Proc struct {
 	Args       []string
 	Dir        string // the directory it was started in
 	conn       net.Conn
+	wmu        sync.Mutex // the lines to the fake, the first of which is the go its start waits for
 	mu         sync.Mutex
 	saw        []string
 	sawFull    []string
@@ -130,6 +131,12 @@ func (f *Proc) read(r *bufio.Reader) {
 }
 
 func (f *Proc) Tell(m map[string]any) {
+	f.wmu.Lock()
+	defer f.wmu.Unlock()
+	f.write(m)
+}
+
+func (f *Proc) write(m map[string]any) {
 	b, _ := json.Marshal(m)
 	_, _ = f.conn.Write(append(b, '\n'))
 }

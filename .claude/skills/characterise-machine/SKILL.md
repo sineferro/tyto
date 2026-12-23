@@ -1,76 +1,84 @@
 ---
 name: characterise-machine
-description: Use when taking a machine from a capture of its BMC into a roost that serves it.
+description: Use when taking a machine from captures of its BMC, or from its BMC's firmware image, into a roost that serves it.
 ---
 
-# Characterise a machine (sketch)
+# Characterise a machine
 
-A sketch: the order and the checks are settled, the authoring aids are not yet written. Every key is in
-`docs/reference/roost.md`; the shapes are in `docs/guides/first-roost.md` and the test roost, `testing/roost/`.
-Examples below use placeholders: `<roost>`, `<label>`, `<capture>` (the directory name a capture run prints),
-`<family>`, `<tree>`.
+`docs/guides/characterize.md` walks the whole loop once on a stand-in unit; `docs/guides/author.md` says what scaffold
+and gaps write and what each gap class means; every key is in `docs/reference/roost.md`. Placeholders: `<roost>`,
+`<capture>` (a name under `<roost>/captures/sanitized/`), `<tree>`, `<machine>`, `<label>`.
+
+Code proposes; you drive the loop and make the judgement calls. Run every command but `tyto capture` with the `TYTO_`
+variables unset, as the `capture-safely` skill says.
 
 ## The loop
 
-1. **Capture, sanitized into the roost.** Follow the `capture-safely` skill and `docs/guides/capture.md`:
+1. **Capture each unit, sanitized into the roost,** by the `capture-safely` skill (`tyto roost init <roost>` once).
+   Give every capture of a site the same `--key`, so pseudonyms agree across captures. Record the unit and the states it
+   was in with `--unit` and `--state`, or afterwards with `tyto capture tag --in <roost>/captures/sanitized/<capture>`.
+2. **Measure the vendor's delta against the baseline.** Read the family as the generic `dmtf` one, and propose:
 
    ```
-   tyto roost init <roost>            # once
-   TYTO_USER=<user> TYTO_PASSWORD=<password> \
-       tyto capture --target https://<bmc> --tls-fingerprint <sha256> --label <label> --roost <roost> --key <keyfile>
+   tyto capture tag --in <roost>/captures/sanitized/<capture> --family dmtf
+   tyto roost gaps --roost <roost> --propose > <scratch>/proposals.yaml   # exit 1 while it proposes anything
    ```
 
-   Use the same key for every capture of a site, so pseudonyms stay stable across captures.
-2. **Verify and read the report.** Read `<roost>/captures/sanitized/<capture>.sanitize-report.json`, then:
+   The first fragment creates `families/<capture>.yaml` on `baseline: dmtf`; its `# then:` line retags the capture to
+   it (its path is relative to the roost). Put each fragment in its `# file:` at its `# at:` (a list there is appended
+   to), at its `# replaces:`, or as a new file where it says `# create`. Then run `roost check` and propose again, until
+   only judgements are left. Only the first capture of a family is tagged `dmtf`: take later ones with
+   `--family <the family made>`, or tag them so, and gaps measures them against it. Settle the family's fingerprint
+   and image key before step 3: scaffold keys each set by the level the family's key reads, and never writes into a
+   tree that exists.
+3. **Scaffold the tree and the machine,** then propose again for what the tree binds (quantities, states, levels):
 
    ```
-   tyto capture verify --in <roost>/captures/sanitized/<capture> --roost <roost>
+   tyto roost scaffold --roost <roost> --capture <capture> --platform <tree> --machine <machine>
    ```
 
-   Exit 0 only. A finding is fixed with a roost sanitizer rule file and a fresh sanitize, never a waiver you have
-   not checked.
-3. **Write the roost data.** In this order, copying shapes from the closest test-roost machine (`boot` for one BMC,
-   `relay` for a BMC relaying a second controller, `levels` for firmware levels across bundles):
-   - the family, `families/<family>.yaml`: baseline, protocol profile rows per image line, channel and version;
-   - the platform tree, `platforms/<tree>/`: `topology.yaml`, `hardware.yaml`, `bundles/`, and per controller
-     and level a set, one file `controllers/<controller>/<level>.yaml` holding its key (where its family reads one)
-     and the capture reference, its `capabilities` and its `stated` rows;
-   - the machine, `machines/<name>.yaml`, naming the family and platform.
-   Then let `tyto roost gaps --roost <roost> --propose` print the mechanical rest: put each fragment where its
-   comments say, settle each `# judgement:`, and take each `# needs capability:` to step 7.
-4. **Check the roost** after each file: `tyto roost check <roost>`. Exit 4 names the file and the refusal.
-5. **Serve it** and read its status. With `--platform` alone the tree serves its own capture reference; on the test
-   roost, from a tyto checkout:
+4. **Make the judgement calls.** Each `# judgement:` line is yours. Sort what the captures show:
+   - what every unit at every level agrees on goes in the family;
+   - what differs by firmware level goes in a set per controller and level, `controllers/<controller>/<level>.yaml`,
+     and the bundles that combine them (test roost trees `levels` and `uplevels`);
+   - what differs by unit is unit data: tag each capture `--unit <label>` and give its set entry that `unit`.
+   A set may list several captures; the first is the primary, which compare holds the set to, and gaps reads the
+   family's forms over every capture of the family. Each `# needs capability:` names what the roost cannot state yet:
+   take it to the `add-capability` skill. Neither aid writes anything of IPMI over LAN, a surface a Redfish capture
+   does not show: state it by hand, as `docs/guides/ipmi.md#state-it-for-a-platform` says.
+5. **Check** after every edit: `tyto roost check <roost>` exits 0, or 4 with the file and the refusal.
+6. **Serve it and read its status:**
 
    ```
-   export TYTO_ADMIN_TOKEN=<at least 16 bytes>
-   tyto serve --roost testing/roost --platform boot --addr 127.0.0.1:18443 --admin-addr 127.0.0.1:19443 &
-   # wait until serve prints "admin 127.0.0.1:19443", then:
-   curl -s -H "Authorization: Bearer $TYTO_ADMIN_TOKEN" http://127.0.0.1:19443/admin/v1/status
+   token=<at least 16 bytes>    # not exported: every other tyto command refuses TYTO_ADMIN_TOKEN
+   TYTO_ADMIN_TOKEN=$token tyto serve --roost <roost> --platform <tree> --accounts <file> \
+       --addr 127.0.0.1:18443 --admin-addr 127.0.0.1:18444 &
+   # once it prints "admin 127.0.0.1:18444":
+   curl -s -H "Authorization: Bearer $token" http://127.0.0.1:18444/admin/v1/status
    ```
 
-   For your machine: `--roost <roost> --platform <tree>`, adding `--replay <roost>/captures/sanitized/<capture>` and
-   `--family <family>` to model another capture. `runValidity` lists what the node cannot stand behind:
-   `unvalidated` images, `unmodelledWrite`, `uncalibrated`, `divergences`, `warnings`, and `source` rows whose `from`
-   is `provisional` (no capture or manual stands behind the value; see `docs/reference/glossary.md`). Drive the node
-   with a client, then read it again. Stop the server by its PID.
-6. **Run the scenarios,** from a tyto checkout:
+   `runValidity` lists what the node cannot stand behind, stand-ins as `provisional` (`docs/reference/glossary.md`).
+   Stop the server by its PID.
+7. **Compare served with captured:** `tyto roost compare <roost>` prints `same` for each set and exits 0; 10 lists each
+   difference by path and class (`tyto roost compare --help`).
+8. **Run the scenarios and the roost's gates file,** from a tyto checkout:
 
    ```
    make scenarios ROOST=<roost>
-   make gate ROOST=<roost> GATES=<the roost's gates file>
+   make gate ROOST=<roost> GATES=<the roost's gates file>    # case lines: NAME T-X-NNN: scenario [scenario...]
    ```
 
-7. **When tyto lacks a behaviour,** add a generic capability with the `add-capability` skill, proved on an
-   artificial machine in `testing/roost/`. Never write machine-specific code or data into tyto.
-8. **Record what the capture shows that the family does not:** each `runValidity` row left, each `provisional`
-   source, and each stated row you had to write. Keep that list in the roost beside the machine.
+9. **With the firmware image,** follow `docs/guides/emulate.md`: ask the image what it wants with
+   `tyto fw probe --emulator <qemu-system-arm> --machine <board> --image <image> --out <scratch dir>`, start
+   `platforms/<tree>/emulation/bmc.yaml` from the file it prints, check the roost, then serve the tree with
+   `--emulate bmc --image bmc=<image> --vm <file>`. Public images only.
+10. **Record what is left** in the roost beside the machine: each `runValidity` row, each `provisional` source, each
+    judgement and why you made it. Then go round again with the next capture.
 
 ## Done when
 
-- `tyto roost check <roost>` exits 0;
-- `make scenarios ROOST=<roost>` exits 0, and so does `make gate ROOST=<roost> GATES=<the roost's gates file>`, whose
-  summary shows no failed case.
+`roost check`, `roost compare`, `make scenarios ROOST=<roost>` and `make gate ROOST=<roost> GATES=<file>` exit 0, and
+`roost gaps --propose` proposes nothing that is not a recorded judgement or a capability taken to `add-capability`.
 
 ## Rules that bind
 

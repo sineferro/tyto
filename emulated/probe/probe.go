@@ -113,7 +113,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	c.Close()
 	report.Interrupted = ctx.Err() != nil
 	report.Reached, report.End = s.p.reached(), s.p.end()
-	report.Restarts = c.Resets()
+	report.Restarts = c.Restarts()
 	report.Failed, report.MoreFailed = s.p.failed, s.p.moreFailed
 	report.Missing, report.MoreMissing = s.p.missing, s.p.moreMissing
 	report.Pins, report.MorePins, report.PinsUnknown = p.driven()
@@ -256,13 +256,24 @@ func (w *traceWatch) check(c *emulated.Controller) error {
 	return nil
 }
 
-// prune removes the run directories under parent that a process which has ended left.
+// prune removes the run directories under parent that a process which has ended left. The controller's lock on its
+// directory is asked too: a probe in another pid namespace that shares parent has a pid that names no process here.
 func prune(parent string) {
 	found, _ := filepath.Glob(filepath.Join(parent, runPrefix+"*"))
 	for _, dir := range found {
 		pid, _, _ := strings.Cut(strings.TrimPrefix(filepath.Base(dir), runPrefix), "-")
-		if n, err := strconv.Atoi(pid); err == nil && n > 0 && errors.Is(syscall.Kill(n, 0), syscall.ESRCH) {
+		if n, err := strconv.Atoi(pid); err == nil && n > 0 && errors.Is(syscall.Kill(n, 0), syscall.ESRCH) && !locked(dir) {
 			_ = os.RemoveAll(dir)
 		}
 	}
+}
+
+// locked is whether another holds a lock on dir.
+func locked(dir string) bool {
+	f, err := os.Open(dir)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return errors.Is(syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB), syscall.EWOULDBLOCK)
 }

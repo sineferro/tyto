@@ -71,10 +71,9 @@ type Endpoint struct {
 	discards atomic.Uint32
 
 	// The target's, which one connection at a time drives.
-	in       []byte
-	open     bool
-	full     bool
-	overlong bool
+	in   []byte
+	open bool
+	full bool
 
 	dmu      sync.Mutex
 	drops    map[error]int
@@ -161,7 +160,7 @@ func (e *Endpoint) discard() {
 	e.discarded = n
 	if e.state != idle {
 		e.leave(idle)
-		e.applied, e.reason, e.done = false, 0, nil
+		e.applied, e.reason = false, 0
 	}
 }
 
@@ -179,7 +178,7 @@ func (e *Endpoint) powerUp() {
 
 // Start begins a transfer of the controller's. A read is refused.
 func (e *Endpoint) Start(read bool) bool {
-	e.in, e.overlong = e.in[:0], false
+	e.in = e.in[:0]
 	e.open = !read && !e.silent.Load() && !e.cut.Load()
 	e.full = len(e.queue) == cap(e.queue)
 	return e.open
@@ -194,7 +193,6 @@ func (e *Endpoint) Write(b byte) bool {
 		e.drop(errQueue)
 	case len(e.in) == mctp.MaxFrame:
 		e.drop(mctp.ErrFrameSize)
-		e.overlong = true
 	default:
 		e.in = append(e.in, b)
 		return true

@@ -29,7 +29,7 @@ func (saying) Do(_ context.Context, r *controller.Request) controller.Answer {
 }
 
 func TestServeStream(t *testing.T) {
-	t.Run("T-EMUC-066", func(t *testing.T) {
+	t.Run("requests in turn on one stream", func(t *testing.T) {
 		serve := func(t *testing.T, sent string) string {
 			t.Helper()
 			near, far := net.Pipe()

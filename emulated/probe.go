@@ -19,7 +19,7 @@ var (
 // Pin reads the level of the pin of that name of the GPIO controller of the machine that runs now, and says how many resets
 // its monitor had told of before the answer, so that a caller can tell a level read across one.
 func (c *Controller) Pin(name string) (level bool, resets uint64, err error) {
-	client := c.monitor(false)
+	client := c.monitor()
 	if client == nil {
 		return false, 0, ErrIdle
 	}
@@ -35,22 +35,21 @@ func (c *Controller) Pin(name string) (level bool, resets uint64, err error) {
 	return level, resets, nil
 }
 
-// Resets is how many resets the monitor of the run launched last has told of.
-func (c *Controller) Resets() int {
-	client := c.monitor(true)
-	if client == nil {
+// Restarts is how many resets the firmware has made of itself in the run launched last, those of the runs it was started
+// over from included.
+func (c *Controller) Restarts() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.last == nil {
 		return 0
 	}
-	return int(client.Seen(resetName)) //nolint:gosec // a count of events read, far below the bound
+	return c.last.restarts
 }
 
-func (c *Controller) monitor(last bool) *qmp.Client {
+func (c *Controller) monitor() *qmp.Client {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	r := c.cur
-	if last {
-		r = c.last
-	}
 	if r == nil {
 		return nil
 	}
@@ -59,7 +58,7 @@ func (c *Controller) monitor(last bool) *qmp.Client {
 
 // Untrace turns off the trace of I2C starts that nothing answered in the machine that runs now.
 func (c *Controller) Untrace() error {
-	client := c.monitor(false)
+	client := c.monitor()
 	if client == nil {
 		return ErrIdle
 	}

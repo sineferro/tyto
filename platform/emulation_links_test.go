@@ -30,7 +30,7 @@ func TestEmulationLinkPort(t *testing.T) {
 		return platform.Load(emuTree(map[string]string{emuBMC: file}), b1)
 	}
 	const link = "peer: 172.31.13.251}"
-	t.Run("T-EMUC-066", func(t *testing.T) {
+	t.Run("a link's port", func(t *testing.T) {
 		for name, tc := range map[string]struct {
 			file string
 			want int
@@ -56,7 +56,7 @@ func TestEmulationLinkPort(t *testing.T) {
 }
 
 func TestEmulationHMCFile(t *testing.T) {
-	t.Run("T-EMUC-065", func(t *testing.T) {
+	t.Run("an HMC's file names no wires", func(t *testing.T) {
 		if _, err := platform.Load(emuTree(map[string]string{emuHMC: emuSideless(t)}), b1); err != nil {
 			t.Fatalf("an HMC file with no host side: %v", err)
 		}
@@ -78,7 +78,7 @@ func TestEmulationHMCFile(t *testing.T) {
 
 // TestEmulationStandIn loads the public stand-in recipe as the HMC's file.
 func TestEmulationStandIn(t *testing.T) {
-	t.Run("T-EMUC-065", func(t *testing.T) {
+	t.Run("the stand-in loads as the HMC's file", func(t *testing.T) {
 		data, err := os.ReadFile("testdata/emulation/gb200nvl.yaml")
 		if err != nil {
 			t.Fatal(err)

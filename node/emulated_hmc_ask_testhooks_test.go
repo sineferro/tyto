@@ -17,12 +17,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -63,7 +65,7 @@ type seenAt struct {
 }
 
 func TestEmulatedHMCAsk(t *testing.T) {
-	t.Run("T-EMUC-067", func(t *testing.T) {
+	t.Run("the BMC asks an emulated HMC", func(t *testing.T) {
 		for name, user := range map[string]string{"with the HMC's account": "relay", "with no account": ""} {
 			t.Run(name+", the BMC logs in to the HMC as its settings say on each request, and passes nothing of the "+
 				"client's login or the hop, over one connection", func(t *testing.T) {
@@ -181,7 +183,7 @@ func TestEmulatedHMCAsk(t *testing.T) {
 }
 
 func TestEmulatedHMCRefused(t *testing.T) {
-	t.Run("T-EMUC-068", func(t *testing.T) {
+	t.Run("a refused HMC leaves the rest running", func(t *testing.T) {
 		t.Run("with the HMC alone emulated, the simulated acts that name it are refused by name, and the BMC's land",
 			func(t *testing.T) {
 				cfg, p := hmcRig(t, false)
@@ -223,7 +225,7 @@ func TestEmulatedHMCRefused(t *testing.T) {
 }
 
 func TestEmulatedHMCLinkToBMC(t *testing.T) {
-	t.Run("T-EMUC-066", func(t *testing.T) {
+	t.Run("an emulated HMC reaches its BMC", func(t *testing.T) {
 		t.Run("from an emulated HMC to the simulated BMC, which answers on the stream as any client, its login included",
 			func(t *testing.T) {
 				p := vmtest.NewProgram(t)
@@ -258,8 +260,92 @@ func TestEmulatedHMCLinkToBMC(t *testing.T) {
 	})
 }
 
+func TestEmulatedLinkPanic(t *testing.T) {
+	t.Run("a panic of the simulated BMC as it answers a link is its life's crash, and the node carries on", func(t *testing.T) {
+		p := vmtest.NewProgram(t)
+		img := filepath.Join(t.TempDir(), "image")
+		testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
+		sum := sha256.Sum256(emutest.Image())
+		file := emutest.Recipe(hex.EncodeToString(sum[:])) +
+			"    links: [{to: bmc, as: usb-net, bus: usb-bus.0, net: 172.31.13.0/24, peer: 172.31.13.254}]\n"
+		cfg := levelRig(t, "relay", append(machines.RelayedAs("hmc"),
+			machines.Write("platforms/relay/emulation/hmc.yaml", file))...)
+		cfg.EmulateHMC = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "e"), Image: img}
+		cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
+		e, procs := hmcUp(t, cfg, p, 1)
+		var once sync.Once
+		OnCrashPoint(func(_ int, unit string) {
+			if unit == "redfish" {
+				once.Do(func() { panic("a panic answering a link") })
+			}
+		})
+		t.Cleanup(func() { OnCrashPoint(nil) })
+		ask := func() (*http.Response, error) {
+			c, err := net.Dial("unix", filepath.Join(p.Root, "e", "node-1", "hmc", "link0.sock"))
+			testkit.Must(t, err)
+			defer c.Close()
+			testkit.Must(t, c.SetDeadline(time.Now().Add(failsafe)))
+			_, err = io.WriteString(c, "GET /redfish/v1/ HTTP/1.1\r\nHost: peer\r\n\r\n")
+			testkit.Must(t, err)
+			return http.ReadResponse(bufio.NewReader(c), nil)
+		}
+		if resp, err := ask(); err == nil {
+			t.Errorf("the request that panicked = %d, want the stream closed", resp.StatusCode)
+		}
+		if f := awaitFailures(t, e.n, 1); f[0].Kind != operator.KindPanic || f[0].Unit != "redfish" {
+			t.Errorf("failures = %+v, want the panic of the Redfish service", f)
+		}
+		if code, _ := nodetest.GetWith(t, e.n.RedfishAddr().String(), "/redfish/v1/", ""); code != 200 {
+			t.Errorf("the node's next life answers %d", code)
+		}
+		if resp, err := ask(); err != nil || resp.StatusCode != 200 {
+			t.Errorf("the next life on the link: %v, %v", resp, err)
+		}
+		if !procs["hmc"].Alive() {
+			t.Error("the HMC's emulator ended with the BMC's life")
+		}
+	})
+}
+
+func TestEmulatedHMCHeldWrite(t *testing.T) {
+	for name, act := range map[string]func(*testing.T, *emuNode){
+		"an AC cycle":        func(t *testing.T, e *emuNode) { operated(t, e.n, "ac-cycle", hostBody) },
+		"an AC loss":         func(t *testing.T, e *emuNode) { operated(t, e.n, "ac-loss", feedA) },
+		"a reset of the HMC": func(t *testing.T, e *emuNode) { testkit.Must(t, e.n.call("hmc", operator.CallReset)) },
+		"a reset of it to factory": func(t *testing.T, e *emuNode) {
+			testkit.Must(t, e.n.call("hmc", operator.CallFactoryDefault))
+		},
+	} {
+		t.Run(name+" does not wait for a write that the HMC's firmware never answers", func(t *testing.T) {
+			cfg, p := hmcRig(t, false)
+			e, _ := hmcUp(t, cfg, p, 1)
+			got, stop := make(chan struct{}, 1), make(chan struct{})
+			root := hmcServing(t, e.n, func(http.ResponseWriter, *http.Request) { got <- struct{}{}; <-stop })
+			t.Cleanup(func() { close(stop) }) // before the service closes, which waits for its handlers
+			hmcAnswers(t, e, root)
+			addr := e.n.RedfishAddr().String()
+			token := nodetest.LoginAt(t, addr, replayAccount)
+			c, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // the node's own certificate
+			testkit.Must(t, err)
+			defer c.Close()
+			testkit.Must(t, c.SetDeadline(time.Now().Add(failsafe)))
+			_, err = io.WriteString(c, "PATCH "+hmcPath+" HTTP/1.1\r\nHost: bmc\r\nX-Auth-Token: "+token+
+				"\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+			testkit.Must(t, err)
+			nodetest.Within(t, got)
+			done := make(chan struct{})
+			go func() { defer close(done); act(t, e) }()
+			nodetest.Within(t, done) // the clock stands, so the request's own bound never ends it
+			_, _ = c.Read(make([]byte, 1))
+			free := make(chan struct{})
+			go func() { defer close(free); e.n.serving().Pause()() }()
+			nodetest.Within(t, free) // the write has given the BMC's turn back
+		})
+	}
+}
+
 func TestEmulatedLinkDoor(t *testing.T) {
-	t.Run("T-EMUC-066", func(t *testing.T) {
+	t.Run("a link's requests pass the door", func(t *testing.T) {
 		t.Run("a link's request to a simulated relayed controller passes the life's door as any request does",
 			func(t *testing.T) {
 				cfg, p := hmcRig(t, true)
@@ -293,7 +379,7 @@ func TestEmulatedLinkDoor(t *testing.T) {
 }
 
 func TestEmulatedLinkShut(t *testing.T) {
-	t.Run("T-EMUC-066", func(t *testing.T) {
+	t.Run("a link to a shut relay", func(t *testing.T) {
 		t.Run("a simulated relayed controller whose relay is not open answers nothing on the link", func(t *testing.T) {
 			cfg, p := hmcRig(t, true)
 			cfg.EmulateHMC = nil
@@ -318,7 +404,7 @@ func TestEmulatedLinkShut(t *testing.T) {
 }
 
 func TestEmulatedLinkStall(t *testing.T) {
-	t.Run("T-EMUC-066", func(t *testing.T) {
+	t.Run("a link's stalled stream", func(t *testing.T) {
 		t.Run("a stream the emulated peer takes nothing of is closed at the bound", func(t *testing.T) {
 			cfg, p := hmcRig(t, true)
 			e, _ := hmcUp(t, cfg, p, 2)
@@ -369,7 +455,7 @@ func TestEmulatedLinkStall(t *testing.T) {
 }
 
 func TestEmulatedHMCWriteFresh(t *testing.T) {
-	t.Run("T-EMUC-067", func(t *testing.T) {
+	t.Run("a write to the HMC is sent fresh", func(t *testing.T) {
 		t.Run("a write goes out on a connection of its own, never on one the firmware may have dropped", func(t *testing.T) {
 			cfg, p := hmcRig(t, false)
 			e, _ := hmcUp(t, cfg, p, 1)

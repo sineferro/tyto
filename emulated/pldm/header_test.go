@@ -11,7 +11,7 @@ import (
 )
 
 func TestHeader(t *testing.T) {
-	t.Run("T-EMUC-136", func(t *testing.T) {
+	t.Run("headers", func(t *testing.T) {
 		for _, c := range []struct {
 			name string
 			in   []byte
@@ -63,7 +63,7 @@ func TestHeader(t *testing.T) {
 }
 
 func TestBase(t *testing.T) {
-	t.Run("T-EMUC-136", func(t *testing.T) {
+	t.Run("base requests decoded", func(t *testing.T) {
 		t.Run("set TID", func(t *testing.T) {
 			if tid, err := DecodeSetTID([]byte{1}); err != nil || tid != 1 {
 				t.Fatalf("%d, %v", tid, err)
@@ -127,7 +127,7 @@ func TestBase(t *testing.T) {
 }
 
 func TestErrorsQuoteNothing(t *testing.T) {
-	t.Run("T-EMUC-144", func(t *testing.T) {
+	t.Run("decode errors quote nothing", func(t *testing.T) {
 		secret := bytes.Repeat([]byte("Zq9"), 40)
 		var errs []error
 		_, _, err := Decode(append([]byte{0x80, 0x40}, secret...))

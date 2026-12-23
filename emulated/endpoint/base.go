@@ -13,7 +13,9 @@ import (
 )
 
 const (
-	// remembered is how long an instance ID stands for its request, and kept how many answers are held for it.
+	// remembered is how long an instance ID stands for its request, and kept how many answers are held for it. Only the
+	// answers of requests that change something are held, and none past a change of state, so that a request comes again
+	// as a retry and never as a new one.
 	remembered = 6 * time.Second
 	kept       = 8
 )
@@ -64,7 +66,7 @@ func (e *Endpoint) message(m mctp.Message, now time.Time) {
 	}
 	body := h.AppendResponse(nil, code, out)
 	e.respond(m, body)
-	if code == pldm.Success {
+	if code == pldm.Success && !readOnly(h.Type, h.Command) {
 		if len(e.done) == kept {
 			e.done = slices.Delete(e.done, 0, 1)
 		}
@@ -74,6 +76,13 @@ func (e *Endpoint) message(m mctp.Message, now time.Time) {
 	if then != nil {
 		then()
 	}
+}
+
+func readOnly(typ, cmd uint8) bool {
+	if typ == pldm.TypeBase {
+		return cmd != pldm.CmdSetTID
+	}
+	return cmd == pldm.CmdQueryDeviceIdentifiers || cmd == pldm.CmdGetFirmwareParameters || cmd == pldm.CmdGetStatus
 }
 
 func (e *Endpoint) base(cmd uint8, data []byte) (uint8, []byte) {

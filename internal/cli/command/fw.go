@@ -57,11 +57,12 @@ const fwLong = `Work with a controller's firmware image.`
 const fwProbeLong = `Boot a controller's firmware image in an emulator, with no machine behind it, and report what it wanted.
 
 The image is run as a node runs an emulated controller: in the emulator's sandbox unless --no-sandbox, with no route out,
-its console drained and, where the emulation file names lines, every one at rest. It is stopped 60s after its service
-root first answers, or at --within. The report says how far the boot got (loader, kernel, init, login, redfish) and
-when, the furthest stage and the stage at the end, the restarts, the units that failed to start and the GPIO lines the
-console says were not found, the pins of the main GPIO controller the firmware drove, and the I2C addresses nothing
-answered, where the emulator traces them with its log backend. Of the console it quotes those names alone.
+its console drained and, where the emulation file names lines, every one at rest but standby-good, which is held
+asserted. It is stopped 60s after its service root first answers, or at --within. The report says how far the boot got
+(loader, kernel, init, login, redfish) and when, the furthest stage and the stage at the end, the restarts, the units that
+failed to start and the GPIO lines the console says were not found, the pins of the main GPIO controller the firmware
+drove, and the I2C addresses nothing answered, where the emulator traces them with its log backend. Of the console it
+quotes those names alone.
 
 The report is printed, followed by an emulation file as far as the run tells; --out keeps both, as report.txt and
 emulation.yaml, with the console in console.log (its first 4 MiB). Where the emulator ended or did not start, its own
@@ -174,7 +175,7 @@ func probeExit(r *probe.Report) error {
 // probeFailed is a probe that could not be run as the command's exit.
 func probeFailed(err error) error {
 	for _, known := range []error{emulated.ErrImage, emulated.ErrImageSize, emulated.ErrSettings, emulated.ErrDirectory,
-		emulated.ErrInUse} {
+		emulated.ErrInUse, emulated.ErrDefaults, emulated.ErrVersion} {
 		if errors.Is(err, known) {
 			if errors.Is(err, emulated.ErrDirectory) {
 				err = fmt.Errorf("%w: the run's directory, under --out or else the temporary directory, holds a unix socket, "+
