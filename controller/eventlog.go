@@ -259,8 +259,8 @@ func (b *logbook) rebooted(until time.Time) {
 // wakeAt has the logs look at the machine once the node clock reaches at, so that a controller that comes up then
 // sends what it appends without waiting for the machine to move.
 func (b *logbook) wakeAt(at time.Time) {
-	if d := at.Sub(b.clk.Now()); d > 0 {
-		b.clk.AfterFunc(d, func() {
+	if at.After(b.clk.Now()) {
+		b.clk.AfterFuncAt(at, func() {
 			b.mu.Lock()
 			defer b.mu.Unlock()
 			b.sync()

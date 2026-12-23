@@ -50,6 +50,21 @@ func (s *Spy) AfterFunc(d time.Duration, f func()) clock.Timer {
 	return t
 }
 
+// NewTimerAt and AfterFuncAt count as timers of the time left until their instant as they are armed.
+func (s *Spy) NewTimerAt(at time.Time) clock.Timer {
+	d := at.Sub(s.Now())
+	t := s.Driven.NewTimerAt(at)
+	s.note(d)
+	return t
+}
+
+func (s *Spy) AfterFuncAt(at time.Time, f func()) clock.Timer {
+	d := at.Sub(s.Now())
+	t := s.Driven.AfterFuncAt(at, f)
+	s.note(d)
+	return t
+}
+
 // Seen is how many timers of duration d have been armed, and a channel closed at the next arming of any.
 func (s *Spy) Seen(d time.Duration) (int, <-chan struct{}) {
 	s.mu.Lock()

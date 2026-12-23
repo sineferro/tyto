@@ -96,7 +96,7 @@ func (m *Core) armTick() {
 	if m.ticker != nil {
 		m.ticker.Stop()
 	}
-	m.ticker = m.clk.AfterFunc(max(m.next.Sub(m.clk.Now()), time.Nanosecond), m.fire)
+	m.ticker = m.clk.AfterFuncAt(m.next, m.fire)
 }
 
 // tick samples every signal that may be sampled at the tick at, as one batch; commit takes the validity of

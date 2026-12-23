@@ -231,8 +231,10 @@ func (m *Core) hang(tx *txn, now time.Time, a Fault) {
 		m.pause(tx, a.Target)
 	case held:
 		m.pause(tx, a.Target)
-	case !held && !stepping:
+	case !held && !stepping && h.Post[i].For > 0:
 		tx.sched = append(tx.sched, pending{Due: now.Add(h.Post[i].For), Target: a.Target, Event: evProgress})
+	case !held && !stepping:
+		m.enter(tx, now, a.Target, i+1)
 	}
 }
 

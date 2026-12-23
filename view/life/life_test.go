@@ -10,6 +10,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/testing/stepclock"
 	"github.com/sineferro/tyto/view/life"
 )
 
@@ -866,5 +867,62 @@ func TestStop(t *testing.T) {
 func set(s *life.Surface, st life.State, end time.Duration) {
 	if err := s.Set(st, end); err != nil {
 		panic(err)
+	}
+}
+
+// ran is a clock that tells of each function of a timer of its own once it has run.
+type ran struct {
+	*stepclock.Clock
+	done chan struct{}
+}
+
+func (c ran) tells(f func()) func() {
+	return func() {
+		f()
+		c.done <- struct{}{}
+	}
+}
+
+func (c ran) AfterFunc(d time.Duration, f func()) clock.Timer {
+	return c.Clock.AfterFunc(d, c.tells(f))
+}
+
+func (c ran) AfterFuncAt(at time.Time, f func()) clock.Timer {
+	return c.Clock.AfterFuncAt(at, c.tells(f))
+}
+
+// A surface's waiters are woken at the instant its state ends, or its ladder falls, whatever the clock is advanced by while
+// the timer of that instant is armed: all of the wait, or some.
+func TestWakeArmedAsTheClockMoves(t *testing.T) {
+	const wait = 10 * time.Minute
+	n, window := 1, time.Hour
+	for name, build := range map[string]func(c clock.Clock) (arm func()){
+		"the end of a state": func(c clock.Clock) func() {
+			s := life.New(c, platform.Surface{Restart: wait}, nil, nil)
+			return func() { set(s, life.Restarting, 0) }
+		},
+		"a fall of the ladder": func(c clock.Clock) func() {
+			slow := &platform.LadderStep{When: within(n, window), Delay: time.Second, For: dur(wait)}
+			s := life.New(c, platform.Surface{Restart: restart}, nil,
+				&life.Ladder{Of: &platform.Ladder{Slow: slow}, Recover: func() {}})
+			s.Answered(true)
+			return func() { s.Answered(true) }
+		},
+	} {
+		for _, during := range []time.Duration{wait, time.Minute} {
+			c := ran{stepclock.New(epoch), make(chan struct{}, 4)}
+			arm := build(c)
+			c.Next(during)
+			arm()
+			if left := c.Left(); left != 0 {
+				t.Fatalf("%s: no timer was armed to advance %v in", name, during)
+			}
+			c.Advance(wait - during)
+			select {
+			case <-c.done:
+			case <-time.After(30 * time.Second):
+				t.Errorf("%s: advanced by %v as it was armed, and to %v, nothing was woken", name, during, wait)
+			}
+		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/testing/stepclock"
 )
 
 // history is a machine whose events are fixed, and which may have dropped those before them.
@@ -140,5 +141,53 @@ func TestRebootEndsBetweenLooks(t *testing.T) {
 		if b.booting {
 			t.Errorf("a boot of %d s never ended", boot)
 		}
+	}
+}
+
+// ran is a clock that tells of each function armed at an instant, or after a time, once it has run.
+type ran struct {
+	*stepclock.Clock
+	done chan struct{}
+}
+
+func (c ran) tells(f func()) func() {
+	return func() {
+		f()
+		c.done <- struct{}{}
+	}
+}
+
+func (c ran) AfterFunc(d time.Duration, f func()) clock.Timer {
+	return c.Clock.AfterFunc(d, c.tells(f))
+}
+
+func (c ran) AfterFuncAt(at time.Time, f func()) clock.Timer {
+	return c.Clock.AfterFuncAt(at, c.tells(f))
+}
+
+// woke waits for the function of the timer armed as during went by, having advanced the clock the rest of the way to after.
+func (c ran) woke(t *testing.T, after, during time.Duration) {
+	t.Helper()
+	if left := c.Left(); left != 0 {
+		t.Fatalf("no timer was armed to advance %v in", during)
+	}
+	c.Advance(after - during)
+	select {
+	case <-c.done:
+	case <-time.After(30 * time.Second):
+		t.Errorf("advanced by %v as it was armed, and to %v, nothing was run", during, after)
+	}
+}
+
+// The logs look at the machine at the instant a boot ends, whatever the clock is advanced by while the timer of it is armed.
+func TestLogsWakeArmedAsTheClockMoves(t *testing.T) {
+	for _, during := range []time.Duration{time.Minute, 20 * time.Second} {
+		clk := ran{stepclock.New(time.Unix(0, 0)), make(chan struct{}, 1)}
+		b := &logbook{m: &history{whole: true}, clk: clk, booting: true, until: time.Unix(60, 0)}
+		clk.Next(during)
+		b.mu.Lock()
+		b.wakeAt(b.until)
+		b.mu.Unlock()
+		clk.woke(t, time.Minute, during)
 	}
 }

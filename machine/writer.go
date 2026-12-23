@@ -69,6 +69,8 @@ type Core struct {
 	seed   uint64
 	sched  []pending // by due time, then computer
 	timers []clock.Timer
+	drains bool      // whether a drain runs, which arms the timers once it ends rather than as each commit reschedules
+	stale  bool      // whether the schedule changed in the drain, since the timers were armed
 	next   time.Time // the next tick, when the machine has anything to sample
 	still  time.Time // the instant a machine at rest stands still at; zero while it runs
 	ticker clock.Timer
@@ -422,8 +424,8 @@ func (m *Core) fire() {
 
 // catchUp applies every transition and tick due by now, then arms the timers again, so one that fired early is not lost.
 func (m *Core) catchUp() {
+	m.stale = true
 	m.drain(m.clk.Now())
-	m.arm()
 	if m.ticking() {
 		m.armTick()
 	}
@@ -445,21 +447,27 @@ func (m *Core) disarm() {
 	m.timers = nil
 }
 
-// arm replaces the timers with one per scheduled transition. It runs on the writer, and a delay is never zero:
-// a driven clock runs a callback of no delay inline, which would wait on the writer from the writer.
+// arm replaces the timers with one per scheduled transition. It runs on the writer, so fire must never run inside the
+// arming, even for a transition already due: it would wait on the writer from the writer.
 func (m *Core) arm() {
 	m.disarm()
-	now := m.clk.Now()
 	for _, p := range m.sched {
-		m.timers = append(m.timers, m.clk.AfterFunc(max(p.Due.Sub(now), time.Nanosecond), m.fire))
+		m.timers = append(m.timers, m.clk.AfterFuncAt(p.Due, m.fire))
 	}
 }
 
 // drain applies, one batch each, every transition and tick due by now, by due time and then computer; a
-// transition due at a tick's instant applies first, so the tick samples what it left.
+// transition due at a tick's instant applies first, so the tick samples what it left. It arms the timers for the
+// schedule it leaves as it returns, so none is ever armed for a transition it applies itself.
 func (m *Core) drain(now time.Time) {
-	next := m.next
+	next, drains := m.next, m.drains
+	m.drains = true
 	defer func() {
+		m.drains = drains
+		if !drains && m.stale {
+			m.stale = false
+			m.arm()
+		}
 		if !m.next.Equal(next) {
 			m.armTick()
 		}
@@ -613,7 +621,11 @@ func (m *Core) reschedule(sched []pending) {
 	slices.SortFunc(sched, pending.compare)
 	if !slices.EqualFunc(m.sched, sched, pending.same) {
 		m.sched = sched
-		m.arm()
+		if m.drains {
+			m.stale = true // a timer for a transition the drain goes on to apply would fire off it
+		} else {
+			m.arm()
+		}
 	}
 }
 

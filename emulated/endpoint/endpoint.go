@@ -270,7 +270,7 @@ func (e *Endpoint) Run(ctx context.Context, clk clock.Clock, send func(context.C
 		var t clock.Timer
 		var due <-chan time.Time
 		if at := e.next(); !at.IsZero() {
-			t = clk.NewTimer(at.Sub(clk.Now()))
+			t = clk.NewTimerAt(at)
 			due = t.C()
 		}
 		select {

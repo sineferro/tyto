@@ -440,7 +440,7 @@ func (s *Sim) countFor(d time.Duration) {
 	b.halt()
 	count := b.count
 	count.Until = s.clk.Now().Add(d)
-	b.timer = s.clk.AfterFunc(d, func() { s.counted(count) })
+	b.timer = s.clk.AfterFuncAt(count.Until, func() { s.counted(count) })
 }
 
 // countAgain begins the countdown again, if one goes on, as each Chassis Control that the machine takes has it.

@@ -18,6 +18,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/testing/stepclock"
 )
 
 var (
@@ -681,6 +682,15 @@ func (s *slipping) AfterFunc(d time.Duration, _ func()) clock.Timer {
 	return slipped{s}
 }
 
+func (s *slipping) NewTimerAt(time.Time) clock.Timer { return idle{} }
+
+func (s *slipping) AfterFuncAt(at time.Time, _ func()) clock.Timer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.due = append(s.due, at)
+	return slipped{s}
+}
+
 type slipped struct{ s *slipping }
 
 func (slipped) C() <-chan time.Time { return nil }
@@ -703,4 +713,57 @@ func TestArmFromNow(t *testing.T) {
 	if !slices.EqualFunc(clk.due, want, time.Time.Equal) {
 		t.Errorf("timers due at %v, want each at its transition's due %v", clk.due, want)
 	}
+}
+
+// A transition is made at its due time, whatever the clock is advanced by while its timer is armed: all of the delay, or
+// some. The clock runs a due function inside an advance, so one run inside the arming would wait on the writer from it.
+func TestTransitionArmedAsTheClockMoves(t *testing.T) {
+	for _, during := range []time.Duration{2 * time.Second, time.Second} {
+		clk := stepclock.New(epoch)
+		m := build(t, rigOpts{clk: clk, hw: twinHardware(), state: twinOff(),
+			delays: map[string]machine.Delays{"host": {On: 2 * time.Second}}})
+		seq := m.View().Seq()
+		clk.Next(during)
+		applied(t, m, hostOn)
+		clk.Advance(2*time.Second - during)
+		b, more, _ := m.Events(seq)
+		if len(b) < 2 && during == 2*time.Second { // the request's own batch, and the transition's on the clock's goroutine
+			waitMore(t, more)
+			b = since(t, m, seq)
+		}
+		if len(b) != 2 || !reflect.DeepEqual(b[1].Cause, hostOnEnds) || !b[1].At.Equal(epoch.Add(2*time.Second)) {
+			t.Errorf("advanced by %v as it was armed, and to 2s: %+v, want the host on at 2s", during, b)
+		}
+	}
+}
+
+// Transitions due together apply inside the advance that reaches them, and the drain that applies them arms no timer for
+// those still to come in it, which would fire off the advance and leave the clock with none for a moment.
+func TestTiedTransitionsApplyInTheAdvance(t *testing.T) {
+	clk := &reachedArms{Driven: clock.NewDriven(epoch)}
+	m := build(t, rigOpts{clk: clk, hw: twinHardware(), state: twinOff(),
+		delays: map[string]machine.Delays{"host": {On: 2 * time.Second}, "arm": {On: 2 * time.Second}}})
+	applied(t, m, hostOn, armOn)
+	clk.Advance(2 * time.Second)
+	got := read(m.View(), hostPower, armPower)
+	want := map[machine.Key]machine.Value{hostPower: valid(machine.PowerOn), armPower: valid(machine.PowerOn)}
+	if !maps.Equal(got, want) {
+		t.Errorf("as the advance to 2s returns %+v, want both on", got)
+	}
+	if n := clk.reached.Load(); n != 0 {
+		t.Errorf("%d timers armed at an instant already reached, want none", n)
+	}
+}
+
+// reachedArms is a driven clock that counts the functions armed at an instant it has already reached.
+type reachedArms struct {
+	*clock.Driven
+	reached atomic.Int64
+}
+
+func (c *reachedArms) AfterFuncAt(at time.Time, f func()) clock.Timer {
+	if !at.After(c.Now()) {
+		c.reached.Add(1)
+	}
+	return c.Driven.AfterFuncAt(at, f)
 }

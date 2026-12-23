@@ -360,6 +360,16 @@ func (l *laggard) AfterFunc(d time.Duration, f func()) clock.Timer {
 	return t
 }
 
+func (l *laggard) NewTimerAt(time.Time) clock.Timer { return idle{} }
+
+func (l *laggard) AfterFuncAt(at time.Time, f func()) clock.Timer {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t := &lagged{l: l, due: at, f: f}
+	l.armed = append(l.armed, t)
+	return t
+}
+
 func (l *laggard) pending() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()

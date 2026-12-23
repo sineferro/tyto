@@ -14,6 +14,7 @@ import (
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/testing/stepclock"
 )
 
 // channelPlay is what the firmware does with a request over one interface: how long it takes on the clock, and how it ends.
@@ -225,3 +226,31 @@ recipes:
       - {port: eth0, serves: true}
     ssif: {bus: aspeed.i2c.bus.11, address: 0x10}
 `
+
+// The asks end once the probe's bound has passed, whatever the clock is advanced by while the timer of that bound is armed.
+func TestInbandBoundArmedAsTheClockMoves(t *testing.T) {
+	was := askOver
+	t.Cleanup(func() { askOver = was })
+	for _, during := range []time.Duration{time.Minute, 20 * time.Second} {
+		clk := stepclock.New(time.Unix(0, 0))
+		askOver = func(_ *emulated.Controller, ctx context.Context, _ int, _ time.Duration,
+			_ emulated.Request) (emulated.Reply, error) {
+			if ctx.Err() == nil && during < time.Minute {
+				clk.Advance(time.Minute - during)
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(30 * time.Second):
+				t.Errorf("advanced by %v as it was armed, and to 1m, the ask still goes on", during)
+			}
+			return emulated.Reply{}, ctx.Err()
+		}
+		s := &sink{start: clk.Now()}
+		s.p.seen[StageRedfish] = true
+		clk.Next(during)
+		in := askInband(t.Context(), Config{Within: time.Minute, Clock: clk}, nil, s, &platform.Recipe{}, false)
+		if len(in.Channels) == 0 || !strings.HasSuffix(in.Channels[0].Said, "the bound passed") {
+			t.Errorf("advanced by %v as it was armed: %+v", during, in)
+		}
+	}
+}

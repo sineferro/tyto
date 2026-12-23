@@ -19,6 +19,12 @@ type Clock interface {
 	// AfterFunc runs f once d has passed, on a goroutine of the clock's choosing. Its Timer's C is nil, as with
 	// time.AfterFunc.
 	AfterFunc(d time.Duration, f func()) Timer
+	// NewTimerAt and AfterFuncAt arm at an instant, comparing it with the clock's time as they arm, so that an advance made
+	// since the caller read the time does not put the timer off. A timer at an instant already reached is due at once.
+	NewTimerAt(at time.Time) Timer
+	// AfterFuncAt never runs f inside the call, even at an instant already reached, as the caller may hold what f takes:
+	// there f runs on a goroutine of its own.
+	AfterFuncAt(at time.Time, f func()) Timer
 }
 
 // Timer is a stoppable one-shot timer from a Clock. Its channel holds one value, so a fire never blocks the clock.
@@ -39,6 +45,12 @@ func (realClock) NewTimer(d time.Duration) Timer         { return realTimer{time
 
 func (realClock) AfterFunc(d time.Duration, f func()) Timer {
 	return realTimer{time.AfterFunc(d, f)}
+}
+
+func (realClock) NewTimerAt(at time.Time) Timer { return realTimer{time.NewTimer(time.Until(at))} }
+
+func (realClock) AfterFuncAt(at time.Time, f func()) Timer {
+	return realTimer{time.AfterFunc(time.Until(at), f)}
 }
 
 type realTimer struct{ t *time.Timer }
@@ -104,6 +116,33 @@ func (d *Driven) AfterFunc(dt time.Duration, f func()) Timer {
 		return t
 	}
 	defer d.mu.Unlock()
+	d.arm(t)
+	return t
+}
+
+// NewTimerAt arms a timer that fires when an Advance reaches at, at once where Now reads that or later.
+func (d *Driven) NewTimerAt(at time.Time) Timer {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	t := &drivenTimer{d: d, due: at, ch: make(chan time.Time, 1)}
+	if !at.After(d.now) {
+		t.ch <- d.now
+		return t
+	}
+	d.arm(t)
+	return t
+}
+
+// AfterFuncAt runs f inside the Advance that reaches at, as AfterFunc does, and on a goroutine of its own where Now
+// already reads at or later.
+func (d *Driven) AfterFuncAt(at time.Time, f func()) Timer {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	t := &drivenTimer{d: d, due: at, fn: f}
+	if !at.After(d.now) {
+		go f()
+		return t
+	}
 	d.arm(t)
 	return t
 }

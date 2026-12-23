@@ -155,6 +155,28 @@ func TestNode(t *testing.T) {
 			t.Errorf("the AfterFunc ran %d times and the stopped one %d, want once and never", ran, stoppedRan)
 		}
 	})
+	armsAt(t, func() (Clock, func(time.Duration)) {
+		n, _ := nodeOn(t)
+		return n, func(d time.Duration) { testkit.Must(t, n.Advance(d)) }
+	})
+	t.Run("an advance of the base made as a timer is armed does not put it off", func(t *testing.T) {
+		base := &steppedAsArmed{Driven: NewDriven(epoch)}
+		n := NewScaled(base)
+		base.step = time.Second
+		tm := n.NewTimer(3 * time.Second)
+		base.Advance(2 * time.Second)
+		if _, ok := fired(tm.C()); !ok {
+			t.Error("3s of base time after a 3s timer was armed, it has not fired")
+		}
+	})
+	t.Run("an advance of the base between its reading of the time and the arming does not put a timer off",
+		func(t *testing.T) {
+			base := &steppedAfterRead{Driven: NewDriven(epoch)}
+			n := NewScaled(base)
+			base.next(3 * time.Second)
+			tm := n.NewTimer(3 * time.Second)
+			within(t, "the timer the base reached as it was armed", func() { <-tm.C() })
+		})
 	t.Run("an advance stops at each due time on its way", func(t *testing.T) {
 		stepsThrough(t, func() (Clock, func(time.Duration)) {
 			n, _ := nodeOn(t)
@@ -314,4 +336,59 @@ type armCount struct {
 func (a *armCount) AfterFunc(d time.Duration, f func()) Timer {
 	a.armed++
 	return a.Driven.AfterFunc(d, f)
+}
+
+func (a *armCount) AfterFuncAt(at time.Time, f func()) Timer {
+	a.armed++
+	return a.Driven.AfterFuncAt(at, f)
+}
+
+// steppedAsArmed is a driven clock advanced by step just before the next timer is armed on it.
+type steppedAsArmed struct {
+	*Driven
+	step time.Duration
+}
+
+func (c *steppedAsArmed) stepped() {
+	d := c.step
+	c.step = 0
+	c.Advance(d)
+}
+
+func (c *steppedAsArmed) AfterFunc(d time.Duration, f func()) Timer {
+	c.stepped()
+	return c.Driven.AfterFunc(d, f)
+}
+
+func (c *steppedAsArmed) AfterFuncAt(at time.Time, f func()) Timer {
+	c.stepped()
+	return c.Driven.AfterFuncAt(at, f)
+}
+
+// steppedAfterRead is a driven clock that next has advance by step at the first use of it after its time is read.
+type steppedAfterRead struct {
+	*Driven
+	step time.Duration
+	read bool
+}
+
+func (c *steppedAfterRead) next(d time.Duration) { c.step, c.read = d, false }
+
+func (c *steppedAfterRead) stepped() {
+	if c.read && c.step > 0 {
+		d := c.step
+		c.step = 0
+		c.Advance(d)
+	}
+}
+
+func (c *steppedAfterRead) Now() time.Time {
+	c.stepped()
+	c.read = true
+	return c.Driven.Now()
+}
+
+func (c *steppedAfterRead) AfterFuncAt(at time.Time, f func()) Timer {
+	c.stepped()
+	return c.Driven.AfterFuncAt(at, f)
 }

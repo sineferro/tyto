@@ -4,6 +4,7 @@ package endpoint
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"hash/crc32"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/sineferro/tyto/emulated/mctp"
 	"github.com/sineferro/tyto/emulated/pldm"
+	"github.com/sineferro/tyto/testing/stepclock"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // dropped is how often each class was dropped, as the log names it once.
@@ -473,4 +476,62 @@ func TestRecorded(t *testing.T) {
 			t.Errorf("%d frames left over, %d matched, logged %q, flashed %q", len(said), answers, u.logs, u.part.flashed)
 		}
 	})
+}
+
+// A request of the device's is sent again once it has waited its time, whatever the clock is advanced by while the timer of
+// that wait is armed: all of it, or some.
+func TestRunArmedAsTheClockMoves(t *testing.T) {
+	for _, during := range []time.Duration{2 * time.Second, time.Second} {
+		u := newUpdater(t)
+		clk := stepclock.New(u.now)
+		queue := func(cmd uint8, data []byte) {
+			u.inst++
+			u.deliverQueued(u.msg(mctp.TypePLDM, request(u.inst&0x1f, pldm.TypeUpdate, cmd, data)))
+		}
+		asked := make(chan struct{}, 8)
+		answers, requests := 0, 0
+		send := func(_ context.Context, b []byte) error {
+			f, err := mctp.DecodeFrame(bmcAddr, b)
+			if err != nil {
+				return err
+			}
+			m, done, err := u.re.Add(f, u.now)
+			switch {
+			case err != nil || !done:
+				return err
+			case m.TagOwner:
+				if requests++; requests == 1 {
+					clk.Next(during)
+				}
+				asked <- struct{}{}
+				return nil
+			}
+			switch answers++; answers {
+			case 1:
+				queue(pldm.CmdPassComponentTable, passTable(5, pldm.ClassFirmware, 1))
+			case 2:
+				queue(pldm.CmdUpdateComponent, updateComponent(1, 4096, str("2.0")))
+			}
+			return nil
+		}
+		queue(pldm.CmdRequestUpdate, requestUpdate(4096, 1, "set"))
+		ctx, cancel := context.WithCancel(t.Context())
+		stopped := make(chan struct{})
+		go func() { u.e.Run(ctx, clk, send); close(stopped) }()
+		wait := func(what string) {
+			select {
+			case <-asked:
+			case <-time.After(30 * time.Second):
+				t.Errorf("advanced by %v as it was armed, and to 2s: no %s", during, what)
+			}
+		}
+		wait("request")
+		if during < 2*time.Second {
+			testkit.Must(t, clk.BlockUntil(1, 30*time.Second))
+			clk.Advance(2*time.Second - during)
+		}
+		wait("request sent again")
+		cancel()
+		<-stopped
+	}
 }

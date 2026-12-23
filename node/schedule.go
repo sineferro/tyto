@@ -109,7 +109,7 @@ func (s *schedule) hold(now time.Time, after time.Duration, act string, body []b
 	}
 	s.next++
 	e := &entry{Entry: operator.Entry{ID: s.next, Act: act, Body: slices.Clone(body), Due: due, State: operator.StatePending}}
-	e.timer = s.n.clk.AfterFunc(after, s.wake)
+	e.timer = s.n.clk.AfterFuncAt(due, s.wake)
 	s.rows = append(s.rows, e)
 	return e, nil
 }

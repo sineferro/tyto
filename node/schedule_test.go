@@ -170,3 +170,33 @@ func TestScheduleStops(t *testing.T) {
 		})
 	})
 }
+
+// An entry is made at its due time, whatever the clock is advanced by between the time the schedule reads to set it and the
+// arming of its timer: all of the wait, or some.
+func TestScheduleArmedAsTheClockMoves(t *testing.T) {
+	t.Parallel()
+	for _, during := range []time.Duration{time.Minute, 20 * time.Second} {
+		n := serving(t, rootCfg(t, testkit.Loopback()))
+		id, _, err := n.sched.add(func(time.Time) time.Duration {
+			testkit.Must(t, n.clk.Advance(during))
+			return time.Minute
+		}, "clock-scale", []byte(scaleAct(2)))
+		testkit.Must(t, err)
+		if during < time.Minute {
+			testkit.Must(t, n.clk.Advance(time.Minute-during))
+		}
+		made := make(chan struct{})
+		go func() {
+			defer close(made)
+			n.sched.mu.Lock()
+			e := n.sched.rows[id-1]
+			n.sched.mu.Unlock()
+			n.sched.join(e)
+		}()
+		select {
+		case <-made:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("advanced by %v as it was armed, and to 1m, the entry is not made", during)
+		}
+	}
+}

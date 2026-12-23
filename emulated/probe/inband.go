@@ -41,7 +41,7 @@ func askInband(ctx context.Context, cfg Config, c *emulated.Controller, s *sink,
 	s.mu.Lock()
 	up := s.p.seen[StageRedfish]
 	s.mu.Unlock()
-	left := cfg.Within - cfg.Clock.Now().Sub(s.start)
+	until := s.start.Add(cfg.Within)
 	switch {
 	case ctx.Err() != nil:
 		return Inband{Not: "the run was interrupted"}
@@ -49,13 +49,13 @@ func askInband(ctx context.Context, cfg Config, c *emulated.Controller, s *sink,
 		return Inband{Not: "the emulator ended"}
 	case !up:
 		return Inband{Not: "the service did not answer"}
-	case left <= 0:
+	case !until.After(cfg.Clock.Now()):
 		return Inband{Not: "the bound passed"}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var bounded atomic.Bool
-	defer cfg.Clock.AfterFunc(left, func() { bounded.Store(true); cancel() }).Stop()
+	defer cfg.Clock.AfterFuncAt(until, func() { bounded.Store(true); cancel() }).Stop()
 	why := func() string {
 		if bounded.Load() {
 			return "the bound passed"

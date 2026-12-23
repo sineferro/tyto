@@ -100,6 +100,10 @@ func stepsThrough(t *testing.T, made func() (Clock, func(time.Duration))) {
 }
 
 func TestDriven(t *testing.T) {
+	armsAt(t, func() (Clock, func(time.Duration)) {
+		d := NewDriven(epoch)
+		return d, d.Advance
+	})
 	t.Run("Now starts at the epoch and moves exactly by Advance", func(t *testing.T) {
 		d := NewDriven(epoch)
 		if got := d.Now(); !got.Equal(epoch) {
@@ -389,6 +393,43 @@ func TestDriven(t *testing.T) {
 	})
 }
 
+// armsAt checks the timers armed at an instant: made gives a clock reading epoch and the advance that drives it.
+func armsAt(t *testing.T, made func() (Clock, func(time.Duration))) {
+	t.Helper()
+	t.Run("a timer armed at an instant is due there, however late it is armed", func(t *testing.T) {
+		c, adv := made()
+		adv(time.Second)
+		tm := c.NewTimerAt(epoch.Add(3 * time.Second))
+		var ran []time.Duration
+		c.AfterFuncAt(epoch.Add(3*time.Second), func() { ran = append(ran, c.Now().Sub(epoch)) })
+		adv(2*time.Second - 1)
+		if _, ok := fired(tm.C()); ok || len(ran) != 0 {
+			t.Fatalf("armed for 3s, fired %v and ran %v before it", ok, ran)
+		}
+		adv(1)
+		if v, ok := fired(tm.C()); !ok || !v.Equal(epoch.Add(3*time.Second)) {
+			t.Errorf("at 3s: fired %v carrying %v", ok, v.Sub(epoch))
+		}
+		if want := []time.Duration{3 * time.Second}; !slices.Equal(ran, want) {
+			t.Errorf("the function ran at %v, want %v", ran, want)
+		}
+	})
+	t.Run("at an instant already reached a timer is due at once, and a function runs outside the call", func(t *testing.T) {
+		c, adv := made()
+		adv(time.Second)
+		for _, at := range []time.Time{c.Now(), epoch} {
+			tm := c.NewTimerAt(at)
+			if _, ok := fired(tm.C()); !ok || tm.Stop() {
+				t.Errorf("a timer at %v, armed at 1s, is not due at once", at.Sub(epoch))
+			}
+			held, ran := make(chan struct{}), make(chan struct{})
+			within(t, "AfterFuncAt", func() { c.AfterFuncAt(at, func() { <-held; close(ran) }) })
+			close(held)
+			within(t, "the function", func() { <-ran })
+		}
+	})
+}
+
 func TestRealAfterFunc(t *testing.T) {
 	ran := make(chan struct{})
 	Real().AfterFunc(time.Millisecond, func() { close(ran) })
@@ -401,5 +442,19 @@ func TestRealAfterFunc(t *testing.T) {
 	stopped := make(chan struct{})
 	if !Real().AfterFunc(time.Hour, func() { close(stopped) }).Stop() {
 		t.Fatal("Stop() before the function ran = false")
+	}
+}
+
+func TestRealAt(t *testing.T) {
+	c := Real()
+	for _, past := range []time.Time{c.Now(), c.Now().Add(-time.Hour)} {
+		ran := make(chan struct{})
+		c.AfterFuncAt(past, func() { close(ran) })
+		within(t, "the function", func() { <-ran })
+		within(t, "the timer", func() { <-c.NewTimerAt(past).C() })
+	}
+	later := c.Now().Add(time.Hour)
+	if tm, fn := c.NewTimerAt(later), c.AfterFuncAt(later, func() {}); !tm.Stop() || !fn.Stop() {
+		t.Error("a timer an hour ahead was due already")
 	}
 }

@@ -131,6 +131,8 @@ func (c *settleClock) Now() time.Time                              { return c.no
 func (c *settleClock) After(time.Duration) <-chan time.Time        { return nil }
 func (c *settleClock) NewTimer(time.Duration) clock.Timer          { return idle{} }
 func (c *settleClock) AfterFunc(time.Duration, func()) clock.Timer { return idle{} }
+func (c *settleClock) NewTimerAt(time.Time) clock.Timer            { return idle{} }
+func (c *settleClock) AfterFuncAt(time.Time, func()) clock.Timer   { return idle{} }
 
 type idle struct{}
 

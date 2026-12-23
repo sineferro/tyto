@@ -61,7 +61,7 @@ func (w *delays) due(next time.Time) <-chan time.Time {
 	if next.IsZero() {
 		return nil
 	}
-	w.timer = w.clk.NewTimer(next.Sub(w.clk.Now()))
+	w.timer = w.clk.NewTimerAt(next)
 	return w.timer.C()
 }
 
