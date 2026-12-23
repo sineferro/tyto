@@ -49,13 +49,13 @@ func TestOneBodyEncoder(t *testing.T) {
 		b.res["/redfish/v1/Body"] = `{"X":` + strings.Replace(string(want), `"A":5`, `"A":"5"`, 1) + `}`
 		scFailed(t, scRun(t, head, step, b.target()), 0, 0, 0, "equals")
 	})
-	t.Run("a client's data or a test's operand past its bound as encoded fails, and is not handed on", func(t *testing.T) {
+	t.Run("a client's data or a test's operand past its bound as encoded fails as one, and is not handed on", func(t *testing.T) {
 		past := "{l: [" + strings.Repeat("\"{a}\", ", 70) + "]}"
 		under := "{l: [" + strings.Repeat("\"{a}\", ", 60) + "]}"
 		kib := "with: {a: " + strings.Repeat("a", 1<<10) + "}\n"
 		c, tg := oneClient(t)
 		scPassed(t, scRun(t, kib, cStep("auth: basic, args: [x], data: "+under), tg))
-		scFailed(t, scRun(t, kib, cStep("auth: basic, args: [x], data: "+past), tg), 0, -1, -1, "substitution")
+		scFailed(t, scRun(t, kib, cStep("auth: basic, args: [x], data: "+past), tg), 0, -1, -1, "bound exceeded")
 		if len(c.calls) != 1 {
 			t.Errorf("the client ran %d times, want once: the body past its bound was handed on", len(c.calls))
 		}
@@ -63,6 +63,6 @@ func TestOneBodyEncoder(t *testing.T) {
 		b.res["/redfish/v1/Body"] = `{"X":{"l":[]}}`
 		unlike := func(v string) string { return ses(get("/redfish/v1/Body", "expect: {at: {/X: {not: "+v+"}}}")) }
 		scPassed(t, scRun(t, kib, unlike(under), b.target()))
-		scFailed(t, scRun(t, kib, unlike(past), b.target()), 0, 0, 0, "not")
+		scFailed(t, scRun(t, kib, unlike(past), b.target()), 0, 0, 0, "bound exceeded")
 	})
 }

@@ -718,8 +718,9 @@ func (n *Node) backend() operator.Backend {
 // steps the clock between a level's taking of the machine's state and its new machine's taking it up.
 //
 // An advance past the due instant of an entry of the schedule is made in steps, each ending at the next instant an entry
-// falls due, where it lets go of the operator's lock and fires what is due: so the act sees the clock at its entry's
-// instant, and what it starts counts from there. With nothing due in the advance it is one step.
+// falls due, where it lets go of the operator's lock and fires what is due, waiting for what another goroutine's firing
+// makes of it: so the act sees the clock at its entry's instant, what it starts counts from there, and the advance
+// answers once every entry it brought due has answered. With nothing due in the advance it is one step.
 type acted struct {
 	*clock.Scaled
 	opmu  *sync.Mutex
@@ -752,7 +753,8 @@ func (c acted) advance(d time.Duration) error {
 	for {
 		step := d
 		now := c.Now()
-		if due, ok := c.sched.after(now); ok {
+		// One past the last instant is refused whole, by a single step, before it moves the clock or fires an entry.
+		if due, ok := c.sched.after(now); ok && !now.Add(d).After(clock.Last) {
 			step = min(d, due.Sub(now))
 		}
 		err := c.step(step)
@@ -760,7 +762,7 @@ func (c acted) advance(d time.Duration) error {
 		c.n.suitNow()
 		// Fired on a refused step too: the base clock may have reached an entry while the step waited.
 		c.n.firing.Add(1)
-		c.sched.fire()
+		c.sched.drain()
 		c.n.firing.Add(-1)
 		if err != nil {
 			return err

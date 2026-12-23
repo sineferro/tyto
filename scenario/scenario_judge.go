@@ -183,7 +183,10 @@ func (r *play) operand(ctx context.Context, o roost.Operand) ([]byte, bool) {
 	if o.Row != "" {
 		return r.row(ctx, o.Row)
 	}
-	b, settled, _ := roost.EncodeBody(o.V, r.lookup)
+	b, settled, err := roost.EncodeBody(o.V, r.lookup)
+	if errors.Is(err, roost.ErrBodyBound) {
+		r.over = true
+	}
 	return b, settled
 }
 
@@ -271,8 +274,11 @@ func (r *play) test(ctx context.Context, a reply, pointer string, t roost.Test) 
 	}
 	switch t.Op {
 	case "not":
+		if !r.charge(len(got) + len(want)) {
+			return false
+		}
 		same, comparable := compare(got, want)
-		return r.charge(len(got)+len(want)) && comparable && !same
+		return comparable && !same
 	case "has":
 		spans, err := redfish.Elements(got)
 		if err != nil || len(spans) > maxHas || !r.charge(len(got)+len(want)) {

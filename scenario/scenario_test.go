@@ -978,7 +978,7 @@ func TestScenarioNotOfBigOperands(t *testing.T) {
 		scPassed(t, pair(`{State: Other, X: 1}`)) // two differences are still a difference
 		scPassed(t, pair(`{State: Enabled, X: "{$big}"}`))
 		scFailed(t, pair(`{State: Enabled}`), 0, 1, 0, "not")
-		scFailed(t, pair(`{A: "{$big}", B: "{$big}"}`), 0, 1, 0, "not")
+		scFailed(t, pair(`{A: "{$big}", B: "{$big}"}`), 0, 1, 0, "bound exceeded")
 	})
 }
 

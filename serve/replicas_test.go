@@ -3,13 +3,18 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 
+	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/fixtures"
@@ -151,6 +156,21 @@ func TestServeInventory(t *testing.T) {
 			t.Errorf("the two nodes list serials %v, want four of their own", serials)
 		}
 	})
+	t.Run("an inventory of a generated account is removed where the addresses cannot be written", func(t *testing.T) {
+		t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
+		path := filepath.Join(t.TempDir(), "nodes.json")
+		ctx, cancel := context.WithTimeout(context.Background(), failsafe)
+		defer cancel()
+		err := invoked(ctx, Env{Stdout: unwritable{}, Stderr: io.Discard, Clock: clock.NewDriven(epoch)},
+			capturedAs(replayed([]string{"--replay", "x", "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback(),
+				"--inventory", path}, load))...)
+		if err == nil {
+			t.Fatal("serve went on to serve with its addresses unwritten")
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the inventory is left behind (%v), want it removed", err)
+		}
+	})
 	t.Run("a FIFO or a file with another link is not written to", func(t *testing.T) {
 		dir := t.TempDir()
 		fifo := filepath.Join(dir, "fifo")
@@ -214,3 +234,8 @@ func TestServeDeployment(t *testing.T) {
 		}
 	})
 }
+
+// unwritable is a standard output that takes no write.
+type unwritable struct{}
+
+func (unwritable) Write([]byte) (int, error) { return 0, errors.New("PLANTED-STDOUT closed") }

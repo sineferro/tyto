@@ -142,7 +142,7 @@ func (r *play) refused(ctx context.Context, st *roost.IPMI) Failure {
 	switch {
 	case err == nil:
 		HangUp(ctx, s)
-		return Failure{Request: -1, Why: "login"}
+		return bad("login")
 	case !errors.Is(err, ErrRefused):
 		return unopened(err)
 	}

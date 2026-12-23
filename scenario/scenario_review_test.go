@@ -3,13 +3,18 @@
 package scenario_test
 
 import (
+	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+
+	"github.com/sineferro/tyto/scenario"
 )
 
 func TestScenarioUnsaid(t *testing.T) {
@@ -164,4 +169,82 @@ func TestScenarioEachRefreshesTheTag(t *testing.T) {
 	if tag != 4 {
 		t.Errorf("%d writes took, want 3", tag-1)
 	}
+}
+
+// pipes is a listener of in-memory connections, which a test inside a synctest bubble can serve HTTP over.
+type pipes struct {
+	conns chan net.Conn
+	done  chan struct{}
+	once  sync.Once
+}
+
+func (p *pipes) Accept() (net.Conn, error) {
+	select {
+	case c := <-p.conns:
+		return c, nil
+	case <-p.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (p *pipes) Close() error {
+	p.once.Do(func() { close(p.done) })
+	return nil
+}
+
+func (p *pipes) Addr() net.Addr { return &net.UnixAddr{Name: "pipes", Net: "unix"} }
+
+// piped is b's target served over in-memory connections by a client with no timeout of its own. It must be called inside
+// the bubble, and the server ends with the test.
+func piped(t *testing.T, b *scBMC) scenario.Target {
+	l := &pipes{conns: make(chan net.Conn), done: make(chan struct{})}
+	srv := &http.Server{Handler: http.HandlerFunc(b.serve)}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	tg := b.target()
+	tg.Redfish = "http://bmc"
+	tg.Client = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		c, s := net.Pipe()
+		select {
+		case l.conns <- s:
+			return c, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}}}
+	return tg
+}
+
+func TestScenarioLogoutBound(t *testing.T) {
+	// unanswered holds every DELETE unanswered until its client gives it up, and answers a login as login says.
+	unanswered := func(login func(w http.ResponseWriter) bool) *scBMC {
+		b := newSCBMC(t)
+		b.over = func(w http.ResponseWriter, r *http.Request) bool {
+			switch {
+			case r.Method == "DELETE":
+				<-r.Context().Done()
+				return true
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/Sessions"):
+				return login(w)
+			}
+			return false
+		}
+		return b
+	}
+	t.Run("a logout the service never answers is given up, and the run ends", func(t *testing.T) {
+		b := unanswered(func(http.ResponseWriter) bool { return false })
+		synctest.Test(t, func(t *testing.T) {
+			scPassed(t, scRun(t, "", ses(get("/redfish/v1/Plain", "")), piped(t, b)))
+		})
+	})
+	t.Run("an abandon the service never answers is given up, and the run ends", func(t *testing.T) {
+		b := unanswered(func(w http.ResponseWriter) bool {
+			w.Header().Set("Location", "/redfish/v1/SessionService/Sessions/9")
+			w.WriteHeader(201)
+			return true
+		})
+		synctest.Test(t, func(t *testing.T) {
+			scFailed(t, scRun(t, "", ses(get("/redfish/v1/Plain", "")), piped(t, b)), 0, -1, -1, "login")
+		})
+	})
 }

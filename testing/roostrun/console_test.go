@@ -88,7 +88,7 @@ func TestIPMISteps(t *testing.T) {
 		rs := overIPMI(t, "ipmi: {login: admin, level: administrator, expect: {login: refused}}",
 			"ipmi: {"+info+", expect: {at: {2: \"01\"}}}")
 		want(t, rs["counted"], Pass, "")
-		want(t, rs["surface"], Fail, "step 0 check 0: login")
+		want(t, rs["surface"], Fail, "step 0: login")
 	})
 	t.Run("a password or a user that the node does not have is a login refused", func(t *testing.T) {
 		rs := overIPMI(t, "ipmi: {login: {user: nobody, password: wrong-one}, expect: {login: refused}}",

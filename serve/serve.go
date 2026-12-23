@@ -196,6 +196,10 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 		}
 		if err != nil {
 			closed(nodes)
+			// The inventory may hold a generated password, for nodes that now never serve.
+			if many.inventory != "" {
+				_ = os.Remove(many.inventory)
+			}
 			return err
 		}
 	}

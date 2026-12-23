@@ -240,6 +240,22 @@ func (s *schedule) fire() {
 	ended = true
 }
 
+// drain makes every entry that is due, and returns once each has answered: an entry that another goroutine's firing
+// takes is made on that goroutine's time, which drain waits for. An entry being made already as drain begins is not
+// waited for: what brought it due waits for it.
+func (s *schedule) drain() {
+	s.fire()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.n.clk.Now()
+	due := slices.DeleteFunc(slices.Clone(s.rows), func(e *entry) bool {
+		return e.State != operator.StatePending || e.running || e.Due.After(now)
+	})
+	for !s.stopped && slices.ContainsFunc(due, func(e *entry) bool { return e.State == operator.StatePending }) {
+		s.idle.Wait()
+	}
+}
+
 // done ends the firing. It requires s.mu held.
 func (s *schedule) done() {
 	s.firing = false
