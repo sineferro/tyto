@@ -43,6 +43,9 @@ directories are optional; a roost without one has none of its kind.
 - A file is one YAML document. Anchors, aliases, merge keys, tags outside the core schema and a key given twice are
   refused.
 - Decoding is strict: a key this page does not list is refused, and so is a value of the wrong type.
+- A whole number is decimal digits with no leading zero, or `0x` and hexadecimal digits, as `0x3d`. Any other form,
+  as `010`, `00`, `0o10`, `0b1`, `1_0` or `+8`, is refused at its place, so `010` is never read as 8. A `-` is refused
+  where the value is a count, a size or an offset, which none is below zero.
 - Every file opens with `apiVersion` and `kind`, below. A file of another kind or version is refused.
 - A key is camelCase (`perPage`, `shutdownTime`). A word a value takes and a name the author chooses are
   kebab-case (`as-captured`, `host-boot-complete`, `duplicate-name`). A map key that is a word, as the capabilities of
@@ -2400,7 +2403,7 @@ arguments; `${path}` in an argument is the path asked for, and any other `${name
 
 | Key | Holds |
 |---|---|
-| `status` | the HTTP status |
+| `status` | the HTTP status; for `unauthorized` and `top`, 100 to 599 and needed |
 | `form` | an error form of `errors` |
 | `body` | a body as given |
 | `error` | an error object, as above |
@@ -2411,7 +2414,7 @@ arguments; `${path}` in an argument is the path asked for, and any other `${name
 | Key | Holds |
 |---|---|
 | `dark` | the styles that go dark, each one of `styles` |
-| `status` | the status their resources answer while dark |
+| `status` | the status their resources answer while dark, 400 to 599; needed |
 | `form` | the error form they answer in |
 | `edits` | changes to what still answers |
 
@@ -2457,7 +2460,7 @@ A resource has exactly one of `body`, `text` and `collection`; `build` needs a `
 |---|---|
 | `when` | its condition |
 | `path` | the path |
-| `status` | the HTTP status |
+| `status` | the HTTP status, 400 to 599; needed |
 | `form` | an error form of `errors` |
 | `body` | a body as given |
 | `error` | an error object, as for an answer |

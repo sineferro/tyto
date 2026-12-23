@@ -150,7 +150,8 @@ power() { curl -sk -u admin:example-password-1 $R/redfish/v1/Systems/1 | grep -o
 ### Advance the clock
 
 The node runs on its own clock, which you can step. Every timer in the model, such as a controller's boot or a host's power
-delay, runs on it. `by` is a Go duration, a positive one of at most 24 hours.
+delay, runs on it. `by` is a Go duration, a positive one of at most 24 hours. An advance that would take the clock past
+the last second of the year 9999 is refused 400 before it moves the clock or fires an entry.
 
 ```
 $ curl -s -H "$AUTH" -d '{"by": "90s"}' $O/clock/advance
@@ -159,7 +160,7 @@ $ curl -s -H "$AUTH" -d '{"by": "90s"}' $O/clock/advance
 
 `clock-scale` makes the clock run faster, or slower, than the wall: `{"scale": 2}` doubles it. At
 `{"scale": 0}` it stands still: requests are answered, nothing falls due, and only a `clock-advance` moves it, until another
-`clock-scale` sets it going.
+`clock-scale` sets it going. A scale of `-0` is `0`.
 
 A node that runs its host in a virtual machine refuses both acts with 409, since the guest's RTC runs at the real rate. It
 refuses a schedule entry of `clock-scale` too, and does not start with a schedule that holds one.
@@ -395,18 +396,18 @@ status, never the body, and `status` counts it as `scheduleFailed` in the run's 
 failed. `schedule-clear` with an id cancels a pending entry, and with `{"all": true}` every pending one; an entry that has
 fired or been cancelled is a 409, and an id the node does not know a 400.
 
-An entry may not be a `clock-advance`, a `schedule-add` or a `schedule-clear`, which would fire inside what fires them,
-nor, on a node that runs a host in a virtual machine, a `clock-scale`. An entry that is a `level` makes the move as the
-same call from outside does: it waits for the requests under way, and the operator's other acts and advances go on while
-it waits. The node fires one entry at a time, so while it waits an advance may return before the entries due within it
-have fired: they fire once the move is done, at the clock as it then reads. An entry with a wait of `0s` has been made
-when its `schedule-add` answers, so a step after it sees what it did; it is made as any entry is, one at a time, so the
-add waits for an entry being made before it, and for its own act (a `level` for the requests under way, as the call from
-outside does). The most is 256 entries pending, each `schedule-add` within an act's 4 KiB with the entry's body in it,
-and a wait of none to 720 hours that falls due within the year 9999; the 256 newest finished entries are kept, and
-`dropped` counts those given up. The schedule is the node's, not a life's: a restart after a crash or a move to another
-level leaves it as it is, a snapshot neither holds it nor changes it, and a `restore` leaves it alone. A node that is
-stopped fires nothing, one closed before it serves included.
+An entry may not be a `clock-advance`, a `schedule-add` or a `schedule-clear`, which would fire inside what fires them, nor, on
+a node that runs a host in a virtual machine, a `clock-scale`. An entry that is a `level` makes the move as the same call from
+outside does: it waits for the requests under way, and the operator's other acts and advances go on while it waits. The node
+fires one entry at a time, so an advance past an entry waiting behind that move waits for the move too, the clock standing at
+the entry's instant meanwhile: an advance answers once every entry it brought due has been made. An entry with a wait of `0s`
+has been made when its `schedule-add` answers, so a step after it sees what it did; it is made as any entry is, one at a time,
+so the add waits for an entry being made before it, and for its own act (a `level` for the requests under way, as the call from
+outside does). The most is 256 entries pending, each `schedule-add` within an act's 4 KiB with the entry's body in it, and a
+wait of none to 720 hours that falls due within the year 9999; the 256 newest finished entries are kept, and `dropped` counts
+those given up. The schedule is the node's, not a life's: a restart after a crash or a move to another level leaves it as it
+is, a snapshot neither holds it nor changes it, and a `restore` leaves it alone. A node that is stopped fires nothing, one
+closed before it serves included.
 
 ### A fault, for one answer
 

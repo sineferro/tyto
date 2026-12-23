@@ -30,6 +30,14 @@ it wrote to the console and when its firmware handed over to a boot entry. The m
 power, POST and boot progress, and the surfaces show it. The VM owns the guest's process, its firmware variables and its disks,
 and nothing the machine holds. [host-vm.md](guides/host-vm.md) says how to run one.
 
+## An emulated controller
+
+`tyto serve --emulate bmc` runs the BMC from its own firmware image under QEMU in place of the simulated controller,
+behind the same operator API, roost and scenarios. The machine stays tyto's: power, the parts' firmware, the clock and the
+faults are its facts, and the firmware sees them through the lines and buses a board gives it: power and reset lines,
+the KCS channel, the serial port, I2C, flash, eMMC and USB. How the image boots and is wired is an emulation file in the
+roost's platform tree. [emulate.md](guides/emulate.md) says how to run one.
+
 ## Surfaces
 
 The Redfish API is the first and deepest surface, and [IPMI over LAN](guides/ipmi.md) is the second. Others can join

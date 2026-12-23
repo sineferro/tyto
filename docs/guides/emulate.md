@@ -23,7 +23,7 @@ Beside this guide you will want:
   `catalina-bmc` or `gb200nvl-bmc`. tyto ships none and never fetches one.
   [Unpack it](#unpack-the-image) before you give it to tyto.
 - QEMU for Arm, `bin/qemu-system-arm` of the project's
-  [QEMU build](https://github.com/sineferro/qemu-build/releases), release `11.1.3-sineferro-2` or later, whose patch queue
+  [QEMU build](https://github.com/sineferro/qemu-build/releases), release `11.1.3-sineferro-3` or later, whose patch queue
   adds what emulating a BMC needs that upstream QEMU lacks. `.github/workflows/emulation.yml` shows the release CI pins
   and the libraries it needs. Stock QEMU is not enough for most boards.
 - A roost with a platform tree for the machine, and in it an [emulation file](#the-emulation-file) for the controller.
@@ -34,9 +34,6 @@ Beside this guide you will want:
   temporary directory or `--out` for the probe, the settings file's `directory` for a node. In an eMMC drive the blank
   rest and the zeros of its pieces take none. A flash drive is at most 4 GiB and an eMMC drive at most 64 GiB, and what a
   run writes (each flash's size and what is not zero of each eMMC drive's pieces) is at most 16 GiB.
-
-With `11.1.3-sineferro-2`, which uses the system's libslirp, IPMI over LAN to an emulated BMC gets no answer, and a client
-that drops a connection to the BMC can stall the firmware. Use a later release where there is one.
 
 ## Unpack the image
 
@@ -326,6 +323,8 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
 - Power-good and other lines on a serial GPIO controller (SGPIO) cannot be driven: the emulator does not model one, so an
   image that waits on them for the host's power never sees it come. The probe's report says when lines sit on one.
 - An image whose own Redfish offers no reset target for its system cannot have the host's power driven through Redfish.
+- A firmware that aggregates a satellite controller needs a recipe that gives it one, through `links` to a
+  [second controller](#a-second-controller); none is provided.
 - A flash drive is at most 4 GiB, an eMMC drive at most 64 GiB, and a run writes at most 16 GiB: each flash's size, and
   of each eMMC drive's pieces what is not zero, counted in blocks of 64 KiB as the drive is built. Drives already in the
   directory are not built again and not counted. A recipe whose flashes alone pass it is refused when the file is

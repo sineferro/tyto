@@ -59,7 +59,8 @@ type Capabilities struct {
 	// appends one by its name. The DateTime of its service shows that clock, where no client writes it. A log the set does
 	// not name is served as captured and never grows. Every whole number under it, as capacity, sensorNumber and
 	// eventType, is decimal digits with no leading zero, or 0x and lowercase hexadecimal digits: 1_000, +8 and 010 are
-	// refused.
+	// refused. Two logs whose service names one LogService are refused, by roost check, and by a controller where
+	// {system} or {manager} makes them one path.
 	EventLog *EventLog `yaml:"event-log"`
 	// EventService sends what the event logs append as events, by push and on a stream: to each destination subscribed
 	// in the subscriptions its captured event service links, and to each client of its captured server-sent event

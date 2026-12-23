@@ -55,8 +55,8 @@ held to the size every tool that reads a trace whole can take ([bounds.md](../bo
 run says so once in its log, and keeps no more lines, though it goes on relaying.
 
 The relay counts refused logins and stops forwarding credentials after a fixed number (exit 11). Exit 10 means a
-record was lost, so the trace is incomplete, and 13 that the drain cut a request in flight; the rest are in
-[exit-codes.md](../reference/exit-codes.md).
+record was lost, or a connection was turned away at the relay's cap, so the trace is incomplete, and 13 that the
+drain cut a request in flight; the rest are in [exit-codes.md](../reference/exit-codes.md).
 
 `--debug` writes a debug log into the output directory. `path-rules`, a key of the `--config` file, names a YAML list
 of patterns, each templating a path segment in the trace beside the default ones.
@@ -132,5 +132,8 @@ That call logs:
 {"verbs":["sdr","list"],"options":["-I","-H","-U","-E"]}
 ```
 
+The words are logged up to the first that is not one of ipmitool's own: a vendor's OEM sub-command logs `"verbs":[]`.
+
 `--ipmitool PATH` names the program to run; the default is `ipmitool` on the path. The log is created mode 0600 and
-must stay a private regular file. Exit 2 means `ipmitool` was not run.
+must stay a private regular file. Exit 2 means `ipmitool` was not run. Unlike the other commands, `record ipmi` refuses
+no `TYTO_` variable: it passes the environment to `ipmitool` as it is.

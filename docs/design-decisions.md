@@ -12,8 +12,8 @@ Where a choice shapes work that is planned rather than built, the entry says whi
 
 **tyto exists because hardware is scarce.** Developing a management tool against real machines competes with
 everything else that needs those machines, and the wait becomes the bottleneck. tyto takes the machine out of the
-loop: a user captures a unit to characterize it, and tyto aims to serve what that roost models, simulated today and
-emulated later, as often as a test needs it.
+loop: a user captures a unit to characterize it, and tyto aims to serve what that roost models, simulated or with the
+controller run from its own firmware image under emulation, as often as a test needs it.
 
 **The aim is fidelity to one machine, not to a standard.** A mockup server serves a tree of documents and a generic emulator
 serves a well-behaved service; a tool tested only against those learns nothing about the machine it will meet. tyto
@@ -205,11 +205,10 @@ higher-fidelity layer for a real reason, and the test that arms it does not chan
 
 ## The fidelity ladder
 
-**One set of scenarios across levels of fidelity.** tyto serves a node simulated today, and is built so that a layer
-can be swapped for an emulated one under the same scenarios, as the host already can be (`serve --vm` runs it as a
-virtual machine), and as controller firmware run under emulation will be (see the
-[roadmap](../ROADMAP.md)). A cheap simulated run gives speed and fault injection; an emulated run gives depth; the same
-test reads both.
+**One set of scenarios across levels of fidelity.** tyto serves a simulated node, and is built so that a layer
+can be swapped for an emulated one under the same scenarios, as the host can be (`serve --vm` runs it as a virtual
+machine) and the controller can be (`serve --emulate` runs its firmware image under emulation). A cheap simulated run
+gives speed and fault injection; an emulated run gives depth; the same test reads both.
 
 **So faults and behaviours never hook into the simulated controller.** They are roost data and operator acts. A hook
 into simulator internals would hold only for the simulator; an act holds for any layer that answers it.

@@ -41,10 +41,6 @@ why it is built that way. Then pick what you want to do:
 
 Testing a specific tool: [record a client](docs/guides/record.md) to see what it asks for.
 
-## Where it is going
-
-[ROADMAP.md](ROADMAP.md): emulated controller firmware is next.
-
 ## Read
 
 - Concepts: [what tyto is and how it is built](docs/concepts.md), [how data moves](docs/data-path.md),

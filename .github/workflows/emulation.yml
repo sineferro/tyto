@@ -28,19 +28,16 @@ jobs:
       # The runner has what scripts/guest-kernel.sh and the guest's build call (curl, tar, depmod, flock, objcopy, zstd).
       - name: QEMU
         env:
-          QEMU_RELEASE: https://github.com/sineferro/qemu-build/releases/download/11.1.3-sineferro-2
-          QEMU_ARCHIVE: qemu-build-11.1.3-63907bbf7b93-linux-x86_64.tar.xz
-          QEMU_SHA256: 8ab1f2861d56c73acc7b53f4e2508d574e4f44bb29b6b3cf99ace54d98d0d46d
+          QEMU_RELEASE: https://github.com/sineferro/qemu-build/releases/download/11.1.3-sineferro-3
+          QEMU_ARCHIVE: qemu-build-11.1.3-b31be67b45a7-linux-x86_64.tar.xz
+          QEMU_SHA256: f4d5b647439b0f1c1b92e6fe715b7fc7b3facd40c217f7041d7abad6cf0525f3
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/qemu.tar.xz" "$QEMU_RELEASE/$QEMU_ARCHIVE"
           echo "$QEMU_SHA256  $RUNNER_TEMP/qemu.tar.xz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/qemu"
           tar -xJf "$RUNNER_TEMP/qemu.tar.xz" -C "$RUNNER_TEMP/qemu" --strip-components=1
-          # The release links to the libraries of the system that built it, which the runner does not all have.
-          sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends libglib2.0-0t64 libpixman-1-0 libslirp0 libseccomp2 \
-            libusbredirparser1t64
-          # A library still missing fails here, with the loader's own words, not as a guest that never started.
+          # The release links its libraries statically but for the C library; one the runner lacks fails here, with the
+          # loader's own words, not as a guest that never started.
           "$RUNNER_TEMP/qemu/bin/qemu-system-x86_64" -version
           echo "TYTO_TEST_QEMU=$RUNNER_TEMP/qemu/bin/qemu-system-x86_64" >> "$GITHUB_ENV"
       # Where the runner offers the host's virtualisation, the guest runs on it; without, it runs emulated.
@@ -91,19 +88,16 @@ jobs:
           go-version-file: go.mod
       - name: QEMU
         env:
-          QEMU_RELEASE: https://github.com/sineferro/qemu-build/releases/download/11.1.3-sineferro-2
-          QEMU_ARCHIVE: qemu-build-11.1.3-63907bbf7b93-linux-x86_64.tar.xz
-          QEMU_SHA256: 8ab1f2861d56c73acc7b53f4e2508d574e4f44bb29b6b3cf99ace54d98d0d46d
+          QEMU_RELEASE: https://github.com/sineferro/qemu-build/releases/download/11.1.3-sineferro-3
+          QEMU_ARCHIVE: qemu-build-11.1.3-b31be67b45a7-linux-x86_64.tar.xz
+          QEMU_SHA256: f4d5b647439b0f1c1b92e6fe715b7fc7b3facd40c217f7041d7abad6cf0525f3
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/qemu.tar.xz" "$QEMU_RELEASE/$QEMU_ARCHIVE"
           echo "$QEMU_SHA256  $RUNNER_TEMP/qemu.tar.xz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/qemu"
           tar -xJf "$RUNNER_TEMP/qemu.tar.xz" -C "$RUNNER_TEMP/qemu" --strip-components=1
-          # The release links to the libraries of the system that built it, which the runner does not all have.
-          sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends libglib2.0-0t64 libpixman-1-0 libslirp0 libseccomp2 \
-            libusbredirparser1t64
-          # A library still missing fails here, with the loader's own words, not as a guest that never started.
+          # The release links its libraries statically but for the C library; one the runner lacks fails here, with the
+          # loader's own words, not as a guest that never started.
           "$RUNNER_TEMP/qemu/bin/qemu-system-arm" -version
           echo "TYTO_TEST_QEMU_ARM=$RUNNER_TEMP/qemu/bin/qemu-system-arm" >> "$GITHUB_ENV"
           echo "TYTO_TEST_QEMU=$RUNNER_TEMP/qemu/bin/qemu-system-x86_64" >> "$GITHUB_ENV"

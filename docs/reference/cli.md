@@ -60,11 +60,11 @@ Exit codes:
   0   complete and sanitized clean; the session deleted
   1   complete, but the sanitized output has residual findings: it stays marked, see the report
   2   usage or configuration error; nothing sent
-  3   target unreachable before login, or its leaf certificate not the pinned one or not trusted
+  3   target unreachable, a login answered with no 2xx, 401 or 403, or its leaf certificate not pinned or not trusted
   4   refused by policy: the safety guard tripped, a bug; or a --roost that is no roost
   5   internal error
-  10  partial: stopped by the load contract, a request, runtime or log cap, a signal, or a write error; not sanitized
-  11  authentication failed
+  10  partial, not sanitized: stopped by the load contract, a request, runtime, log, body or line cap, a signal, or a write error
+  11  authentication failed: the login answered 401 or 403
   12  complete, but the logout failed: a session may be left on the BMC
   13  complete, but sanitizing did not finish: the raw capture is kept; run tyto capture sanitize
 

@@ -192,13 +192,21 @@ the report gives them, and your `reason`. A `credential` finding's waiver also g
 output body spells it, and the value's `length`, as the finding's context gives it; it waives no other value that
 comes to stand at the place.
 
+A collected original glued inside a longer token (a serial inside a longer name, a password written against other
+text) is left as it stands and reported as a `kept-<class>` finding, which exits 1 until you waive it or fix the rule
+that collected it. Past 64 places of one original, one finding counts the rest, and one waiver of it waives them.
+[The sanitize report](../reference/sanitize-report.md) says which are reported.
+
 ## When a run does not end clean
 
 - **1**: the sanitized output has findings. It stays marked, staged beside the raw capture as
   `captures/raw/<name>.sanitized/`. Read the report. Remove the staged output and its report, adjust the rules or
   waive what you have checked, then sanitize the raw capture again: a staging name that exists is refused.
-- **10**: a cap, the load contract, a signal or a write error stopped the run. Nothing is sanitized. Resume it.
-- **11**: the BMC refused the credentials.
+- **3**: the BMC could not be reached, or answered the login with neither a 2xx nor a 401 or 403 (a 503, a 429, a
+  400). The login is sent once. Resume the run once the BMC answers.
+- **10**: a cap, the load contract, a signal or a write error stopped the run. Nothing is sanitized. Resume it, but
+  for a stop of `max-bodies` or `max-line` in `capture.json`: the capture passed a bound no run raises, and it ends.
+- **11**: the BMC refused the credentials, with a 401 or a 403.
 - **12**: the logout failed, so a session may be left on the BMC; the request log names it. The capture is sanitized
   all the same.
 - **13**: sanitizing did not finish. The raw capture is kept; run `tyto capture sanitize` on it, with `--rules`

@@ -135,6 +135,8 @@ The sanitizer then bounds its own work:
 - Coded bodies: each decoded to at most 64 MiB (`sanitize.maxDecoded`), 1 GiB in all per run (`sanitize.maxInput`).
   A body past either stays coded, unswept, and the report gives an `encoded` notice for it.
 - Residual findings: 1048576 (`sanitize.maxFindings`). Past it, exit 2: "the input holds too many residual findings".
+- Kept places of one collected original glued inside longer text: 64 (`sanitize.maxKeptOf`), each its own finding;
+  the 65th is one finding that counts the rest, and the places after it are not held.
 - A denylist or a waiver file: 1 MiB (`sanitize.MaxList`). Past it, exit 2: the file "cannot be read".
 - An identity map read with `--map-in`: 64 MiB (`sanitize.maxMap`).
 - An IPMI dump file: 16 MiB (`sanitize.maxIPMIFile`).
@@ -260,6 +262,12 @@ package):
   (`author.maxTotalBytes`), the platform reader's own bounds; a machine file within the machine bounds above. Past any
   of these it writes nothing and exits 4. It derives at most 1024 signals (`author.maxSignals`), leaving any further
   measures for you to bind.
+- A firmware image's version text, as an image, a firmware or a relay names it: 255 bytes (`author.imageBytes`, the
+  family's own bound on an image's name). A longer one is not read, as if no member gave a name.
+- A content type proposed as a form: its type, its subtype and its charset at most 64 characters each. A longer one
+  is left for you to write.
+- A key in a file they write: 1024 characters before its colon, YAML's bound on an implicit key. A longer one is
+  written as an explicit key (`? key` then `: value`), which YAML does not bound (`author.maxImplicit`).
 - Gaps lists at most 4096 gaps of one capture (`author.maxGaps`) and counts the rest as `more`.
 - Gaps `--propose` never proposes what would take a file past the bytes or nodes its loader reads it within (a tree
   file's above, a family file's 384 KiB and 64 Ki nodes), a tree past its 256 MiB and 16 Mi nodes, or the roost's
@@ -523,9 +531,10 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
 - Events waiting for one destination: 16 (`controller.maxQueued`). Past it, that destination misses the event; no
   other waits on it.
 - A push: the captured service's `DeliveryRetryAttempts` tries after the first, at most 10, started its
-  `DeliveryRetryIntervalSeconds` apart, at most an hour; each waits the set's `timeout` of node time, at most 5 min, for
-  an answer, follows no redirect, and reads at most 4 KiB of it (`controller.maxPushAnswer`). The node stopping ends
-  it; a move to another level carries it, and what waits, to the controller at the new level.
+  `DeliveryRetryIntervalSeconds` apart, at most an hour; each waits the set's `timeout` of node time, at most 5 min, and
+  at most 5 min of the wall where the node's clock stands still, for an answer, follows no redirect, and reads at most
+  4 KiB of it (`controller.maxPushAnswer`). The node stopping ends it; a move to another level carries it, and what waits,
+  to the controller at the new level.
 - Streams at once: the set's `streams`, at most 16. Past it, 503. Events waiting for one stream's client: 16; a client
   that falls behind further is cut off. A controller reset, a restore, a move or the node stopping ends every stream.
 - A controller that is down (booting, without AC, or crashed) logs and sends nothing: what the machine does meanwhile
