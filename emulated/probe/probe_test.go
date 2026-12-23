@@ -980,6 +980,45 @@ func TestPrintedFile(t *testing.T) {
 				t.Errorf("the file reads as %+v", got)
 			}
 		})
+		t.Run("a given file's parts that need the tree are left out of the run, said so, and printed", func(t *testing.T) {
+			b := newBench(t)
+			e, err := platform.ParseEmulation([]byte(givenTreeParts))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.cfg.Recipe = &e.Recipes[0]
+			b.start()
+			if slices.ContainsFunc(b.proc.Args, func(a string) bool { return strings.Contains(a, "flash1.img") }) {
+				t.Errorf("the held flash is attached: %q", b.proc.Args)
+			}
+			r := b.finish()
+			want := ignoredHead + ":\n  pmbus part at i2c/1\n  pldm part at i2c/2\n  cpld-config part at i2c/3\n" +
+				"  held flash at storage/1\n"
+			if !strings.Contains(text(r), want) {
+				t.Errorf("no %q in:\n%s", want, text(r))
+			}
+			printed, err := platform.ParseEmulation(r.File())
+			if err != nil {
+				t.Fatalf("the printed file: %v", err)
+			}
+			got := printed.Recipes[0]
+			if len(got.I2C) != 4 || got.I2C[1].Kind != platform.PartPMBus || got.I2C[2].Kind != platform.PartPLDM ||
+				got.I2C[3].Kind != platform.PartCPLDConfig || len(got.Storage) != 2 || got.Storage[1].Holds == nil {
+				t.Errorf("the printed file reads as %+v", got)
+			}
+		})
+		t.Run("a given file with no such part says nothing is left out", func(t *testing.T) {
+			b := newBench(t)
+			e, err := platform.ParseEmulation([]byte(givenFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.cfg.Recipe = &e.Recipes[0]
+			b.start()
+			if out := text(b.finish()); strings.Contains(out, ignoredHead) {
+				t.Errorf("an ignored part is told:\n%s", out)
+			}
+		})
 	})
 }
 
@@ -1003,6 +1042,24 @@ recipes:
     network: [{port: eth0, serves: true}]
     lines: {power-out: {pin: gpioG0, active: low}}
     i2c: [{bus: i2c.4, address: 0x4a, kind: sensor, signal: chassis.power0}]
+`
+
+// givenTreeParts has a part of each kind, and a held flash, that the probe cannot run without the platform tree.
+const givenTreeParts = `apiVersion: tyto/v1
+kind: Emulation
+recipes:
+  - machine: {type: other-bmc}
+    storage:
+      - {as: flash, size: 32KiB, pieces: [{at: 0}]}
+      - {as: flash, index: 2, size: 64MiB, holds: {component: bios, firmware: fw, format: ffs}}
+    network: [{port: eth0, serves: true}]
+    i2c:
+      - {bus: i2c.4, address: 0x4a, kind: sensor, signal: chassis.power0}
+      - {bus: i2c.1, address: 0x22, kind: pmbus, chip: mp5990, of: efuse0,
+         signals: {vin: efuse0.vin, vout: efuse0.vout, iout: efuse0.iout, pin: efuse0.pin, temp: efuse0.temp}}
+      - {bus: i2c.1, address: 0x1d, kind: pldm, controller: 0x10, of: gpu1, firmware: fw, iana: 32473,
+         uuid: 6f9c2b7e-1a4d-4c3b-9f2e-5d8a1b0c7e43, component: 1}
+      - {bus: i2c.14, address: 0x40, kind: cpld-config, chip: lcmxo3lf-4300c, of: gpu1, firmware: fw}
 `
 
 func TestNotStarted(t *testing.T) {

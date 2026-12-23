@@ -233,7 +233,7 @@ func (j *job) report(out, reportPath string) (int, error) {
 		if strings.Trim(t, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != "" {
 			t = hidden
 		}
-		doc.Counts.Types[maskWith(p.sw.spans, t)] += n
+		doc.Counts.Types[maskWith(p.sw.masks, t)] += n
 	}
 	distinct := map[string]bool{}
 	for _, o := range c.list {
@@ -244,10 +244,10 @@ func (j *job) report(out, reportPath string) (int, error) {
 	}
 	doc.Counts.Fallbacks = len(c.fallbacks)
 	for _, u := range w.etags {
-		doc.DroppedETags = append(doc.DroppedETags, map[string]string{"url": maskWith(p.sw.spans, u)})
+		doc.DroppedETags = append(doc.DroppedETags, map[string]string{"url": maskWith(p.sw.masks, u)})
 	}
 	for _, u := range w.drops {
-		doc.Drops = append(doc.Drops, map[string]string{"url": maskWith(p.sw.spans, u)})
+		doc.Drops = append(doc.Drops, map[string]string{"url": maskWith(p.sw.masks, u)})
 	}
 	if doc.Findings == nil {
 		doc.Findings = []finding{}

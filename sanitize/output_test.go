@@ -136,11 +136,12 @@ func TestDNSweepsTypes(t *testing.T) {
 	s.add("RVSER12345", pattern{repl: constant("SWEPT")})
 	s.build()
 	p := &plan{sw: s}
-	if got := p.dn("unit RVSER12345"); strings.Contains(got, "RVSER12345") || !strings.HasPrefix(got, "unit SWEPT") {
+	got := p.dn(nil, "subject", "unit RVSER12345")
+	if strings.Contains(got, "RVSER12345") || !strings.HasPrefix(got, "unit SWEPT") {
 		t.Errorf("a subject that is no distinguished name became %q; want its original swept", got)
 	}
 	const dn, want = "CN=RVSER12345,O=x+2.5.4.97=y,C=", "CN=SWEPT,O=x+2.5.4.97=y,C="
-	if got := p.dn(dn); got != want {
+	if got := p.dn(nil, "subject", dn); got != want {
 		t.Errorf("dn(%q) = %q, want %q", dn, got, want)
 	}
 }

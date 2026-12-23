@@ -312,6 +312,10 @@ func classedNote(by []rules.Origin) string {
 	return hidden + " classed by " + strings.Join(parts, ", ")
 }
 
+// moreNote is the context of the kept finding that counts the places of one original past the most found each as
+// its own.
+const moreNote = "and more places of the same original, counted in this finding"
+
 // done adds the originals the output keeps and the places of its words, and tells the findings' places apart.
 func (s *scanner) done(waivers []Waiver) (*scanResult, error) {
 	for _, k := range s.opts.kept {
@@ -319,6 +323,9 @@ func (s *scanner) done(waivers []Waiver) (*scanResult, error) {
 		note := hidden
 		if k.class == string(identity.Secret) {
 			note = classedNote(k.by)
+		}
+		if k.more {
+			note = moreNote
 		}
 		if err := s.add(k.file, k.path, k.index, k.offset, k.length, keptPrefix+k.class, kindKept, note); err != nil {
 			return nil, err

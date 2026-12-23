@@ -114,8 +114,8 @@ follow. The stage that fills a member is in parentheses. Every member is always 
   on; `trace/...` or `metrics.prom` for a paired output.
 - `findings[].pointer`: the JSON pointer in the file. A segment that is neither an array index nor a member name of
   the shipped DMTF vocabulary shows as `<match>`. When several places would show alike, the last hidden segment takes
-  an ordinal: `<match>#2`.
-- `findings[].offset`: where the match starts in the value, in bytes.
+  an ordinal: `<match>#2`. In `metrics.prom` it is the line, from 1, as `/3`.
+- `findings[].offset`: where the match starts in the value, in bytes; in `metrics.prom`, in the line.
 - `findings[].matcher`: what found it. For a scan finding, a shape (such as `mac`, `ipv4`, `ipv6`, `uuid`, `hex`,
   `base64` or `email`), `denylist`, or `credential`. A `credential` finding is a value in a capture's body or a
   trace's answer that no rule classes, under a member name, past array indexes, that is no annotation or action

@@ -81,7 +81,9 @@ directory that an ended probe left in --out is removed. An interrupt stops the r
 run directory, under --out or else the temporary directory, holds a unix socket, so that path must be short. It holds the
 drives too, each flash written in full and the pieces of each eMMC drive copied with their zeros left as holes, so it takes
 the flashes' size in disk and what the pieces hold that is not zero. An image that boots from eMMC needs an emulation
-file that puts it on an eMMC drive, after a blank boot flash of the board's flash size.`
+file that puts it on an eMMC drive, after a blank boot flash of the board's flash size. The run leaves out the parts of
+a given emulation file that need the platform tree around them, its pmbus, pldm and cpld-config parts and its held flashes,
+and the report lists each by kind and place; the printed file still holds them.`
 
 // The files a probe leaves in --out.
 const (

@@ -46,6 +46,7 @@ type Report struct {
 	Unparsed                int    // lines of the trace that were not understood
 	Emulator                []byte // the emulator's own last words, as capped, where it ended or did not start
 	Inband                  Inband
+	Ignored                 []string // the parts of the recipe left out of the run, as they are told
 
 	recipe  platform.Recipe
 	noTrace string // why there is no list of addresses, where it is not the emulator's lack of a trace
@@ -246,10 +247,14 @@ const (
 		"kernel writes to another console"
 	watches     = "inputs of the main gpio controller the firmware watches for edges"
 	unavailable = "not available: this emulator has no trace of them"
+	ignoredHead = "parts of the recipe the probe cannot run without the platform tree, left out of the run"
 )
 
 // Write prints the report.
 func (r *Report) Write(w io.Writer) {
+	if len(r.Ignored) > 0 {
+		list(w, ignoredHead, r.Ignored, false)
+	}
 	fmt.Fprintln(w, "stages reached:")
 	for _, x := range r.Reached {
 		if x.Stage == StageQEMU {

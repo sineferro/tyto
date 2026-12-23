@@ -98,7 +98,10 @@ Where the stage at the end is the loader's and the console had then been silent 
 so: the boot stopped there, or its kernel writes to another console. The probe cannot tell the two apart.
 
 The exit code is 0 when the service root answered and 1 when it did not. A slow or loaded machine needs a longer `--within`
-than the default 5 minutes. To probe again with a change, give your file with `--emulation`. The
+than the default 5 minutes. To probe again with a change, give your file with `--emulation`: any file `tyto serve` takes
+will do. The probe leaves out of its run the parts that need the platform tree around them, the `pmbus`, `pldm` and
+`cpld-config` parts and the held flashes, and its report lists each by kind and place; the file it prints still holds them,
+so the loop keeps them. The
 [command line reference](../reference/cli.md#tyto-fw-probe) lists the flags.
 
 ## The emulation file

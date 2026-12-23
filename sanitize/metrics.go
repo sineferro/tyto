@@ -41,7 +41,20 @@ func readMetricsIn(path string) ([]byte, error) {
 }
 
 func sweepMetrics(p *plan, w *written, data []byte) []byte {
-	out, _ := metricsText(data, func(s string) string { return p.field(w, "metrics.prom", nil, s, false) })
+	// A finding is noted at its line and its place in the line, as the scan of the output notes one, so that no two are one.
+	out, _ := metricsPlaced(data, func(s string, line, at int) string {
+		r := p.sw.sweep(s, false)
+		if w != nil {
+			path := []string{strconv.Itoa(line)}
+			for i := range r.places {
+				r.places[i].at = at + len(escapes.Replace(r.text[:r.places[i].at]))
+			}
+			w.redacted += r.redacted
+			w.note("metrics.prom", path, nil, r.places)
+			w.reviewed(r, placeRef{"metrics.prom", path, nil})
+		}
+		return r.text
+	})
 	return out
 }
 
@@ -86,15 +99,25 @@ type expo struct {
 	seen      map[string]struct{}
 	buf       []byte
 
-	sweep func(string) string
+	sweep func(s string, line, at int) string
 	out   bytes.Buffer
 	last  int // the offset up to which the text is written
+	line  int // the lines written whole
+	from  int // the offset in out of the line being written
 }
 
 // metricsText says whether data is exposition text and, with a sweep, writes it back with each label value and help
 // passed through sweep and every other comment dropped. The le of a histogram and the quantile of a summary are
 // numbers the format reads, kept as sample values are.
 func metricsText(data []byte, sweep func(string) string) ([]byte, bool) {
+	if sweep == nil {
+		return metricsPlaced(data, nil)
+	}
+	return metricsPlaced(data, func(s string, _, _ int) string { return sweep(s) })
+}
+
+// metricsPlaced is metricsText whose sweep is also given where the text is written: its line, from 1, and its offset in it.
+func metricsPlaced(data []byte, sweep func(s string, line, at int) string) ([]byte, bool) {
 	r := &expo{s: string(data), fams: map[string]*metricFamily{}, seen: map[string]struct{}{}, bucket: math.NaN(),
 		sweep: sweep}
 	if sweep != nil {
@@ -483,8 +506,8 @@ func (r *expo) swap(at int, written string) {
 		return
 	}
 	v := unescape(written)
-	swept := r.sweep(v)
-	r.out.WriteString(r.s[r.last:at])
+	r.write(r.s[r.last:at])
+	swept := r.sweep(v, r.line+1, r.out.Len()-r.from)
 	if swept == v {
 		r.out.WriteString(written)
 	} else {
@@ -498,6 +521,15 @@ func (r *expo) drop(start int) {
 	if r.sweep == nil {
 		return
 	}
-	r.out.WriteString(r.s[r.last:start])
+	r.write(r.s[r.last:start])
 	r.last = r.i
+}
+
+// write writes s, which may end lines, as a value swept or a help never does.
+func (r *expo) write(s string) {
+	r.out.WriteString(s)
+	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
+		r.line += strings.Count(s, "\n")
+		r.from = r.out.Len() - len(s) + i + 1
+	}
 }

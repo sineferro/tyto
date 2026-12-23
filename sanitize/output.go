@@ -28,6 +28,10 @@ type written struct {
 	// kept are the originals the output holds where it must: in member names, pointers, numbers and the fields of
 	// a fixed vocabulary.
 	kept []keptText
+	// keptOf counts the kept places of each original, by class and lower case, and keptAt holds those counted, a
+	// place noted twice being one finding.
+	keptOf map[[2]string]int
+	keptAt map[keptPlace]bool
 	// words are the places of word originals, each replaced where it was classed.
 	words []placeRef
 	// redacted counts the credentials, query values and private keys redacted in place.
@@ -71,13 +75,38 @@ type keptText struct {
 	class          string
 	name           bool
 	by             []rules.Origin
+	// more says the finding counts the places of its original past maxKeptOf, this the first of them.
+	more bool
 }
+
+// keptPlace is where a kept finding stands, as the scan tells findings apart.
+type keptPlace struct {
+	file, pointer string
+	offset        int
+	class         string
+}
+
+// maxKeptOf is the most kept places of one original found each as its own finding, so that a common one glued
+// throughout a capture holds no more memory than this.
+const maxKeptOf = 64
 
 // note records what a sweep of a field left, each a finding at file and path.
 func (w *written) note(file string, path []string, index []bool, left []leftover) {
 	for _, l := range left {
+		of := [2]string{l.class, strings.ToLower(l.text)}
+		if w.keptOf == nil {
+			w.keptOf, w.keptAt = map[[2]string]int{}, map[keptPlace]bool{}
+		}
+		// Past the first maxKeptOf, the next place stands for the rest.
+		at := keptPlace{file, pointerOf(path), l.at, l.class}
+		if w.keptOf[of] > maxKeptOf || w.keptAt[at] {
+			continue
+		}
+		w.keptOf[of]++
+		w.keptAt[at] = true
 		ref := placeRef{file, slices.Clone(path), slices.Clone(index)}
-		w.kept = append(w.kept, keptText{placeRef: ref, offset: l.at, length: len(l.text), class: l.class, by: l.by})
+		w.kept = append(w.kept, keptText{placeRef: ref, offset: l.at, length: len(l.text), class: l.class, by: l.by,
+			more: w.keptOf[of] > maxKeptOf})
 	}
 }
 
@@ -224,11 +253,19 @@ func (p *plan) keys(w *written, side string, m map[string]string) map[string]str
 // and its bytes are those of earlier sanitized output.
 const opaqueValue = "<redacted>"
 
-// dn rebuilds a distinguished name from its attributes, each type and value swept; a hex value that is no string is
-// redacted.
-func (p *plan) dn(s string) string {
+// dn rebuilds a distinguished name from its attributes, each type and value swept, what the sweep of a type leaves
+// noted at capture.json's tls member name in w, when given; a hex value that is no string is redacted.
+func (p *plan) dn(w *written, name, s string) string {
 	var b strings.Builder
+	var left []leftover
+	// A subject that is no distinguished name is all type.
 	for _, a := range parseDN(s) {
+		typ := p.sw.sweep(a.typ, false)
+		for _, l := range typ.places {
+			left = append(left, leftover{l.text, l.class, b.Len() + l.at, l.by})
+		}
+		b.WriteString(typ.text + "=")
+		// A value is collected whole, so its sweep leaves nothing.
 		v, word := p.words[identity.Original{Class: identity.Name, Value: a.value}]
 		if !word {
 			v = p.sw.str(a.value)
@@ -236,8 +273,10 @@ func (p *plan) dn(s string) string {
 		if a.opaque {
 			v = opaqueValue
 		}
-		// A subject that is no distinguished name is all type.
-		b.WriteString(p.sw.str(a.typ) + "=" + escapeDN(v) + a.sep)
+		b.WriteString(escapeDN(v) + a.sep)
+	}
+	if w != nil {
+		w.note("capture.json", []string{"tls", name}, nil, left)
 	}
 	return b.String()
 }
@@ -278,12 +317,12 @@ func (p *plan) capture(c capdir.Capture, w *written) capdir.Capture {
 	}
 	switch {
 	case p.leaf == "":
-		c.TLS.Subject, c.TLS.Issuer = p.dn(c.TLS.Subject), p.dn(c.TLS.Issuer)
+		c.TLS.Subject, c.TLS.Issuer = p.dn(w, "subject", c.TLS.Subject), p.dn(w, "issuer", c.TLS.Issuer)
 	case p.subject != "":
 		c.TLS.LeafSHA256, c.TLS.Subject, c.TLS.Issuer = p.leaf, p.subject, p.issuer
 	default:
 		c.TLS.LeafSHA256 = p.leaf
-		c.TLS.Subject, c.TLS.Issuer = p.dn(c.TLS.Subject), p.dn(c.TLS.Issuer)
+		c.TLS.Subject, c.TLS.Issuer = p.dn(w, "subject", c.TLS.Subject), p.dn(w, "issuer", c.TLS.Issuer)
 	}
 	return c
 }
@@ -351,10 +390,21 @@ func (p *plan) sweepDoc(w *written, set *rules.Set, file string, body []byte, ve
 		// A classed value is replaced whole, whatever it holds.
 		if depth < maxEmbedded && !verbatim && !num && len(placed[at]) == 0 {
 			if inner, ok := embeddedJSON(v); ok {
-				if out, _, err := p.sweepDoc(w, set, file, inner, false, false, depth+1, path, index, nil); err == nil {
+				// What the document keeps is noted where it stands in the string, by the string's own sweep where the
+				// document spells it as it is.
+				in := &written{}
+				if out, _, err := p.sweepDoc(in, set, file, inner, false, false, depth+1, path, index, nil); err == nil {
 					r := p.sw.sweep(string(out), false)
-					w.redacted += r.redacted
+					w.redacted += in.redacted + r.redacted
+					w.words = append(w.words, in.words...)
 					w.note(file, path, index, r.places)
+					if len(in.kept) > 0 {
+						if held, ok := p.held(r.text, depth); ok {
+							w.note(file, path, index, held)
+						} else {
+							w.kept = append(w.kept, in.kept...)
+						}
+					}
 					w.reviewed(r, placeRef{file, slices.Clone(path), slices.Clone(index)})
 					return r.text
 				}
@@ -409,6 +459,55 @@ func (p *plan) sweepDoc(w *written, set *rules.Set, file string, body []byte, ve
 		w.note(file, outer, outerIndex, r.places)
 		return r.text
 	})
+}
+
+// held is what the strings of the document that text holds keep, as a reader of the document has them, each at its place in
+// text. It says whether text still reads as a document.
+func (p *plan) held(text string, depth int) ([]leftover, bool) {
+	doc, ok := embeddedJSON(text)
+	if !ok {
+		return nil, false
+	}
+	var out []leftover
+	_, err := (*rules.Set)(nil).Scan(doc, false, nil, func(s rules.Leaf) error {
+		if s.Number {
+			return nil // written one way only, so the text's own sweep finds it
+		}
+		raw := doc[s.Start:s.End]
+		v := rules.Unquote(raw)
+		left := p.sw.sweep(v, false).places
+		if depth+1 < maxEmbedded {
+			deeper, _ := p.held(v, depth+1)
+			left = append(left, deeper...)
+		}
+		for _, l := range left {
+			l.at = s.Start + rawAt(raw, l.at)
+			out = append(out, l)
+		}
+		return nil
+	})
+	return out, err == nil
+}
+
+// rawAt is the offset in raw, a JSON string with its quotes, of what stands n bytes into the string it reads as.
+func rawAt(raw []byte, n int) int {
+	at := 1
+	for n > 0 && at < len(raw)-1 {
+		size, read := 1, 1
+		if raw[at] == '\\' {
+			size = 2
+			if raw[at+1] == 'u' {
+				size = 6
+				if r, err := strconv.ParseUint(string(raw[at+2:at+6]), 16, 32); err == nil && r >= 0xd800 && r < 0xdc00 &&
+					bytes.HasPrefix(raw[at+6:], []byte(`\u`)) {
+					size = 12
+				}
+				read = len(rules.Unquote(slices.Concat([]byte{'"'}, raw[at:at+size], []byte{'"'})))
+			}
+		}
+		at, n = at+size, n-read
+	}
+	return at
 }
 
 // withoutETags is doc with each @odata.etag member, by its name read and case aside, that drop takes left out, in

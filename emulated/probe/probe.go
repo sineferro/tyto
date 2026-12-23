@@ -71,6 +71,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	defer os.RemoveAll(dir)
 	run := *rec
 	run.I2C, run.Levels = nil, nil
+	run.Storage = slices.DeleteFunc(slices.Clone(rec.Storage), func(s platform.RecipeStorage) bool { return s.Holds != nil })
 	macs := map[string][6]byte{}
 	for i, p := range run.Network {
 		macs[p.Port] = [6]byte{2, 0, 0, 0, 0, byte(i + 1)}
@@ -90,7 +91,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 			default:
 			}
 		}})
-	report := &Report{recipe: *rec}
+	report := &Report{recipe: *rec, Ignored: ignored(rec)}
 	report.Named, report.MoreNamed = imageLines(cfg.Image)
 	switch {
 	case errors.Is(err, emulated.ErrNoQEMU):
@@ -226,6 +227,21 @@ func recipe(cfg Config) (*platform.Recipe, error) {
 		return nil, fmt.Errorf("%w: %w", emulated.ErrSettings, err)
 	}
 	return &e.Recipes[0], nil
+}
+
+// ignored is each part of r that the run leaves out because it needs the platform tree, by its kind and place in r.
+func ignored(r *platform.Recipe) (out []string) {
+	for i, x := range r.I2C {
+		if x.Kind == platform.PartPMBus || x.Kind == platform.PartPLDM || x.Kind == platform.PartCPLDConfig {
+			out = append(out, fmt.Sprintf("%s part at i2c/%d", x.Kind, i))
+		}
+	}
+	for i, s := range r.Storage {
+		if s.Holds != nil {
+			out = append(out, fmt.Sprintf("held flash at storage/%d", i))
+		}
+	}
+	return out
 }
 
 func emulationOf(r platform.Recipe) platform.Emulation {

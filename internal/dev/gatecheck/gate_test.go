@@ -146,9 +146,9 @@ func TestParseGates(t *testing.T) {
 		}
 		// 001..012, 020..023, 030..036, 040..051, 060..064, 066..067, 208, 210..245 and 247..285.
 		trace := []string{"T-SAN-037", "T-SAN-065", "T-SAN-200", "T-SAN-207"}
-		if s := got["SAN"]; len(s) != 119 || s[0] != "T-SAN-001" || !slices.Contains(s, "T-SAN-022") || s[118] != "T-SAN-286" ||
+		if s := got["SAN"]; len(s) != 120 || s[0] != "T-SAN-001" || !slices.Contains(s, "T-SAN-022") || s[119] != "T-SAN-287" ||
 			slices.ContainsFunc(trace, func(c string) bool { return slices.Contains(s, c) }) {
-			t.Errorf("SAN = %v, want 119 cases from T-SAN-001 to T-SAN-286 without the trace cases", s)
+			t.Errorf("SAN = %v, want 120 cases from T-SAN-001 to T-SAN-287 without the trace cases", s)
 		}
 		// 001..029, 031..145.
 		if r := got["ROOSTKIT"]; len(r) != 144 || r[0] != "T-ROOST-001" || slices.Contains(r, "T-ROOST-030") ||

@@ -932,6 +932,14 @@ func TestCore(t *testing.T) {
 		if right, left := cp(7), cp(8); right != "S-PLANTED-0001X" || left != "XS-PLANTED-0001" {
 			t.Errorf("serials glued to a letter became %q and %q; want them left alone", right, left)
 		}
+		for n, at := range []int{0, 1} {
+			if !findingIn(reportOf(t, out), dout.Requests[si].Body.File, func(f reportFinding) bool {
+				return f.Pointer == fmt.Sprintf("/Oem/<match>/<match>/%d", 7+n) && f.Offset == at && f.Kind == "kept" &&
+					f.Matcher == "kept-serial"
+			}) {
+				t.Errorf("the serial glued in copy %d is not reported kept at offset %d", 7+n, at)
+			}
+		}
 		if c := cp(9); c != serial+"-1" {
 			t.Errorf("a serial followed by -1 became %q, want %q", c, serial+"-1")
 		}
