@@ -71,6 +71,19 @@ func TestBIOSHold(t *testing.T) {
 			t.Errorf("a one-time request is not taken at boot complete: %+v", v)
 		}
 	})
+	t.Run("a host held from a start that kept its last boot's progress shows none, not boot complete", func(t *testing.T) {
+		state := standby()
+		state[hostBoot] = valid(complete)
+		m, _ := driven(t, rigOpts{state: state, hosts: none(machine.OSHonours)})
+		if err := m.AttachBIOS("host", asker{make(chan uint64, 8)}); err != nil {
+			t.Fatal(err)
+		}
+		mustDo(t, m, hostOn, machine.Applied)
+		if v := read(m.View(), hostBoot); v[hostBoot] != valid(machine.BootNone) ||
+			machine.BootComplete(m.View(), "host", complete) {
+			t.Errorf("a host held for its BIOS shows %+v, boot complete %v", v, machine.BootComplete(m.View(), "host", complete))
+		}
+	})
 	t.Run("an answer that holds no request leaves none, whatever came before", func(t *testing.T) {
 		m, _, a := withBIOS(t)
 		mustDo(t, m, bootReq("Hdd", "", true), machine.Applied)

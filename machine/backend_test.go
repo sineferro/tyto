@@ -1030,6 +1030,17 @@ func TestTakeBackends(t *testing.T) {
 		applied(t, m, hostOff)
 		wantOrders(t, b, anOrder(start, 1), anOrder(kill, 1))
 	})
+	t.Run("a stopped machine takes nothing, and the backends stay with the one it was to replace", func(t *testing.T) {
+		from, clk, b := backed(t, nil)
+		applied(t, from, hostOn)
+		clk.Advance(time.Hour)
+		m := successor(t, from, next(clk, machine.OSHonours, nil))
+		m.Stop()
+		m.TakeBackends(from)
+		from.Resume()
+		applied(t, from, hostOff)
+		wantOrders(t, b, anOrder(start, 1), anOrder(kill, 1))
+	})
 	t.Run("what waits for a stalled backend still arrives, in order, before the new machine's", func(t *testing.T) {
 		from, clk, b := backed(t, nil)
 		release := b.Stall()

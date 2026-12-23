@@ -31,7 +31,8 @@
 // request. Its controller answers with a Boot that carries the ask, which sets the request and starts the host, an empty one
 // setting none; a hold that ends unanswered starts it with no request, and an answer after that, or of an earlier hold, is
 // refused. A guest that runs when the hold ends is reset, once, into the start. Powering off ends a hold; a reset in one,
-// the guest's own too, leaves it, and its firmware's handover in one is refused.
+// the guest's own too, leaves it, unless the reset takes time, after which the POST holds anew; its firmware's handover in
+// one is refused, and a graceful request in one is taken to no effect, as no OS is up.
 //
 // A backend's guest has the serial console: its text is the computer's output, which no reader or operator can write to, and
 // what is typed reaches it as orders, held to a bound and dropped at a reset or kill. Its firmware's handover to a boot

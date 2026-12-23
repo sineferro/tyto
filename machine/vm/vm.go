@@ -454,6 +454,9 @@ func (v *VM) current(start uint64) bool {
 // next takes the process that runs out of the VM, for the order that ends or replaces it, and the launch that waits.
 func (v *VM) next() *proc {
 	p := v.cur
+	if p != nil {
+		p.out = true
+	}
 	v.cur, v.owed = nil, nil
 	if v.pend != nil {
 		close(v.pend.stop)
@@ -639,7 +642,7 @@ var errShut = errors.New("vm: closed")
 
 // spawn runs the program with the full command line and returns it once its monitor has greeted. A process that is to run
 // the host, rather than prove the settings, is the VM's current one from the moment it is made, so that Close reaches it,
-// and is lost if it fails to start.
+// and is lost, and no longer current, if it fails to start.
 func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	host := start != proofStart
 	var args []string
@@ -702,6 +705,11 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 			v.lose(p)
 		}
 		v.end(p)
+		v.mu.Lock()
+		if v.cur == p {
+			v.cur = nil
+		}
+		v.mu.Unlock()
 		return nil, ErrStart
 	}
 	if <-p.Started; p.Err != nil {
@@ -738,6 +746,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	v.mu.Unlock()
 	if ours {
 		c.Close()
+		<-c.Done()
 		return nil, errShut
 	}
 	if host {
@@ -749,7 +758,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	return p, nil
 }
 
-// end ends a process that was ours to end, and returns once it is gone.
+// end ends a process that was ours to end, and returns once it and its monitor's handler are gone.
 func (v *VM) end(p *proc) {
 	v.mu.Lock()
 	p.ours = true
@@ -758,6 +767,7 @@ func (v *VM) end(p *proc) {
 	p.Kill()
 	if c != nil {
 		c.Close()
+		<-c.Done() // a handler still in an event may read the variables, which are another VM's once Close frees the directory
 	}
 	v.lastWordsOf(p)
 	p.HangUp()
@@ -937,7 +947,7 @@ func (v *VM) teller() {
 			continue
 		}
 		switch {
-		case v.cur != t.p: // an order ended the process while Tell was away
+		case t.p.out: // an order ended the process while Tell was away
 		case v.orders != seen: // an order carried out meanwhile has not seen this word
 			v.push(t)
 		default:

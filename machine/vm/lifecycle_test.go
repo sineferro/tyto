@@ -132,6 +132,12 @@ func TestHangs(t *testing.T) {
 		r.configure(fakeConf{Die: "it broke"})
 		v.Do(order(backend.Start, 1))
 		r.wantTold(v, lost(1))
+		v.mu.Lock()
+		dead := v.cur
+		v.mu.Unlock()
+		if dead != nil {
+			t.Error("the process that did not start is the one that runs")
+		}
 		if !strings.Contains(r.log.String(), "it broke") {
 			t.Errorf("the log holds %q", r.log.String())
 		}

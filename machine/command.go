@@ -259,6 +259,9 @@ func owned(c Command) Command {
 	case Boot:
 		a.Order = slices.Clone(a.Order)
 		c.Act = a
+	case Flash:
+		a.Images = slices.Clone(a.Images)
+		c.Act = a
 	}
 	return c
 }

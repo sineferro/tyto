@@ -581,8 +581,9 @@ func (m *Core) powerText(owner, text, end string) bool {
 
 // steady says whether the host transitions sched holds fit vals and the power transitions ends: each of a
 // computer with a host that is on and between power transitions; one POST step exactly while such a
-// computer is short of boot complete, at a state of its POST; at most one graceful request, to a booted OS
-// that does not ignore it; and at most one hold for a BIOS, of a host not yet started, which has no other.
+// computer is short of boot complete, at a state of its POST; at most one graceful request, to a booted OS,
+// which acts on it whatever it was set to answer since; and at most one hold for a BIOS, of a host not yet started,
+// which has no other.
 func (m *Core) steady(vals map[Key]Value, ends map[string]string, sched []pending) bool {
 	seen := map[pending]bool{}
 	held := map[string]bool{}
@@ -599,7 +600,6 @@ func (m *Core) steady(vals map[Key]Value, ends map[string]string, sched []pendin
 		}
 		boot, hasBoot := vals[Region(p.Target, BootProgress)]
 		class := pending{Target: p.Target, Event: evShutdown}
-		r, _ := respond(h, vals[Region(p.Target, OSResponse)].Text)
 		switch p.Event {
 		case evAsk:
 			class.Event = evAsk
@@ -612,7 +612,7 @@ func (m *Core) steady(vals map[Key]Value, ends map[string]string, sched []pendin
 				return false
 			}
 		default:
-			if r == OSIgnores || len(h.Post) > 0 && boot.Text != h.Complete {
+			if len(h.Post) > 0 && boot.Text != h.Complete {
 				return false
 			}
 		}

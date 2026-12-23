@@ -352,10 +352,11 @@ func (tx *txn) asked(computer string) bool {
 	})
 }
 
-// booting says whether a computer's POST has not reached boot complete, so that no OS is up.
+// booting says whether a computer's POST has not reached boot complete, or its host waits for its BIOS, so that no OS is up.
 func (m *Core) booting(tx *txn, computer string) bool {
 	h := m.hosts[computer]
-	return len(h.Post) > 0 && tx.text(Region(computer, BootProgress)) != h.Complete
+	_, held := tx.holding(computer)
+	return held || len(h.Post) > 0 && tx.text(Region(computer, BootProgress)) != h.Complete
 }
 
 // osText is a response as the machine holds it: its name, and a delaying one's time after it.

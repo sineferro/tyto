@@ -63,10 +63,14 @@ func (m *Core) restarts(tx *txn, at time.Time, computer string) {
 	}
 }
 
-// holdFor has a computer's start wait for its BIOS, and says whether it has one.
+// holdFor has a computer's start wait for its BIOS, and says whether it has one. A held host has not begun its POST, so
+// a last boot's progress that a start state kept is gone from the hold's start.
 func (m *Core) holdFor(tx *txn, at time.Time, computer string) bool {
 	if m.bios[computer] == nil {
 		return false
+	}
+	if _, hasBoot := tx.get(Region(computer, BootProgress)); hasBoot {
+		m.progress(tx, computer, BootNone, at)
 	}
 	tx.sched = append(tx.sched, pending{Due: at.Add(BIOSWait), Target: computer, Event: evAsk})
 	tx.asking = append(tx.asking, computer)

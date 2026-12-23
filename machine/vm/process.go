@@ -35,6 +35,7 @@ type proc struct {
 	client  *qmp.Client
 	ours    bool          // the VM ended it, so its end is no loss
 	off     bool          // its guest is off, or it is gone
+	out     bool          // an order or Close took it out of the VM, so a word of it that Tell refused is owed no more
 	stopped bool          // the VM stopped its guest, which has not been let go
 	nothing bool          // its guest was given no devices and a copy of the variables, to find nothing to boot
 	asked   bool          // its boot was asked something in the variables, where it stands until the firmware takes it

@@ -623,6 +623,9 @@ func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 	case !on:
 		m.follow(tx)
 	case d > 0:
+		if _, held := tx.holding(a.Target); held { // no BIOS waits through a reset that takes time: the POST after it holds anew
+			tx.sched = slices.DeleteFunc(tx.sched, func(p pending) bool { return p.Target == a.Target && p.Event == evAsk })
+		}
 		tx.sched = append(tx.sched, pending{Due: now.Add(d), Target: a.Target, Event: ev})
 	default:
 		m.end(tx, now, a.Target, ev)

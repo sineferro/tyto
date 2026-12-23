@@ -155,7 +155,8 @@ func (m *Core) Attach(computer string, b backend.Backend) error {
 // and whether it runs, a restart asked for, and whether a boot order waits for its next boot. So do the BIOS and the numbers
 // of their holds: a hold that goes on in m takes the answer to it, and no answer of before takes a later one. from has none
 // afterwards and gives no more orders; a backend of a computer m has no host for is killed, and any other is given a start or a
-// kill where its computer's power and its start disagree.
+// kill where its computer's power and its start disagree. Where m has stopped, it takes nothing: from keeps its backends,
+// and stays at rest until it is resumed.
 //
 // It runs on m's writer and, within that, on from's, which never waits for m. A transition goes
 // on in m, from its install, with what was left of it at the save; what falls due on m before it has the backends is applied
