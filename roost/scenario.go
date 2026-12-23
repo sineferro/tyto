@@ -5,6 +5,7 @@ package roost
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -543,6 +544,9 @@ func readScenario(data []byte, shared *yamlread.Reader) (*Scenario, error) {
 	}
 	if err := yamlread.Header(doc, yamlread.APIVersion, "Scenario"); err != nil {
 		return nil, err
+	}
+	if err := yamlread.Numbers(reflect.TypeFor[Scenario](), doc, ""); err != nil {
+		return nil, bad(err.Error())
 	}
 	if err := checksFit(doc); err != nil {
 		return nil, err

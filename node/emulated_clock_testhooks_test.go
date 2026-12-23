@@ -46,7 +46,7 @@ func written(t time.Time) []gdbport.Word {
 func clockRig(t *testing.T) (rig, *vmtest.Program, *emutest.Port) {
 	t.Helper()
 	const ready = "    ready: {within: 3m}\n"
-	cfg, p := emuRig(t, true, machines.Replace(emuFile, ready, ready+"    clock: {rtc: aspeed, at: 0x1e781000}\n"))
+	cfg, p := emuRig(t, true, machines.Replace(emuFile, ready, ready+"    clock: {rtc: two-counter, at: 0x1e781000}\n"))
 	testkit.Must(t, os.MkdirAll(emuDir(cfg, 1), 0o700))
 	return cfg, p, emutest.NewPort(t, filepath.Join(emuDir(cfg, 1), "gdb.sock"))
 }
@@ -125,7 +125,7 @@ func TestEmulatedClock(t *testing.T) {
 			sum := sha256.Sum256(emutest.Image())
 			file := forLevels.ReplaceAllString(emutest.Recipe(hex.EncodeToString(sum[:])), "  - images:")
 			cfg := levelRig(t, "host", machines.Write("platforms/host/emulation/bmc.yaml",
-				file+"    clock: {rtc: aspeed, at: 0x1e781000}\n"))
+				file+"    clock: {rtc: two-counter, at: 0x1e781000}\n"))
 			cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program", Memory: 512}, Directory: t.TempDir()}
 			cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
 			cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
@@ -158,7 +158,7 @@ func TestEmulatedHMCClock(t *testing.T) {
 		t.Run("the HMC's firmware is given the node's date, and a set by it does not move that", func(t *testing.T) {
 			const ready = "    ready: {within: 3m}\n"
 			cfg, p := hmcRig(t, false, machines.Replace("platforms/relay/emulation/hmc.yaml", ready,
-				ready+"    clock: {rtc: aspeed, at: 0x1e781000}\n"))
+				ready+"    clock: {rtc: two-counter, at: 0x1e781000}\n"))
 			dir := filepath.Join(cfg.EmulateHMC.Directory, "node-1", "hmc")
 			testkit.Must(t, os.MkdirAll(dir, 0o700))
 			port := emutest.NewPort(t, filepath.Join(dir, "gdb.sock"))

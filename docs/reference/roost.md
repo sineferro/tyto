@@ -2145,7 +2145,7 @@ through that daemon's own path (a package in `/tmp/images`, activated over D-Bus
 
 | Key | Holds |
 |---|---|
-| `rtc` | the layout of the real-time clock's registers: `aspeed`, the only one |
+| `rtc` | the layout of the real-time clock's registers: `two-counter`, a time and a date counter, the only one |
 | `at` | the physical address they start at, a whole word, with 20 bytes of the 32-bit space from it |
 
 With a `clock` the firmware is given the node's time on the computer's RTC, with the controller's own offset from it, before

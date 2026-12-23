@@ -22,7 +22,7 @@ const rtcAt = 0x1e781000
 
 func clocked(within time.Duration) *platform.Recipe {
 	r := recipe(within)
-	r.Clock = &platform.RecipeClock{RTC: "aspeed", At: rtcAt}
+	r.Clock = &platform.RecipeClock{RTC: "two-counter", At: rtcAt}
 	return r
 }
 

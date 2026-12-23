@@ -271,7 +271,8 @@ func TestRoostCheckModels(t *testing.T) {
 		}
 	})
 	t.Run("a family whose listener cap is negative is refused as a profile, exit 4", func(t *testing.T) {
-		const want = "tyto roost check: profile: family plain.yaml is not a valid family: a negative connection cap\n"
+		const want = "tyto roost check: profile: family plain.yaml is not a valid family: /defaults/listener/conns/value: " +
+			"a number that is neither decimal digits nor 0x and hexadecimal digits\n"
 		dir := machines.Crafted(t, machines.Replace("families/plain.yaml", "defaults:\n  writes:\n",
 			"defaults:\n  listener: {conns: {value: -1, from: manual}}\n  writes:\n"))
 		if code, stdout, stderr := ran(dir); code != 4 || stdout != "" || stderr != want {

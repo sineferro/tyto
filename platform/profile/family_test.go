@@ -158,6 +158,43 @@ var vocabulary = []string{
 	"is not a valid family: a level for a command of oem, whose rows have their own",
 }
 
+// Every whole number of a family is held as yamlread.Whole has it, where it is written: a leading zero, a sign, an
+// underscore and the other bases YAML has are refused at their place, as 010 would read as 8. The same numbers written
+// as decimal load.
+func TestFamilyNumbers(t *testing.T) {
+	for _, c := range []struct{ name, defaults, at string }{
+		{"a session cap", "sessions: {cap: {value: %s, from: manual}}", "/defaults/sessions/cap/value"},
+		{"a connection cap", "listener: {conns: {value: %s, from: manual}}", "/defaults/listener/conns/value"},
+		{"a token length", "sessions: {token: {value: {alphabet: 0123456789abcdef, length: %s}, from: manual}}",
+			"/defaults/sessions/token/value/length"},
+		{"a page size", "queries: {perPage: {LogEntryCollection: {value: %s, from: manual}}}", "/defaults/queries/perPage/value"},
+		{"a count's most", "queries: {select: {value: {support: served, most: %s}, from: provisional}}",
+			"/defaults/queries/select/value/most"},
+		{"an expand's levels", "queries: {expand: {\"\": {value: {levels: %s}, from: manual}}}",
+			"/defaults/queries/expand/value/levels"},
+		{"an ETag's digits", "bodies: {etag: {value: {digits: %s}, from: manual}}", "/defaults/bodies/etag/value/digits"},
+		{"a relay's ETag digits", "relays: {rly: {bodies: {etag: {value: {digits: %s}, from: manual}}}}",
+			"/defaults/relays/bodies/etag/value/digits"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, form := range []string{"010", "-1", "1_0", "0o10", "+8"} {
+				_, err := famOf(head + "defaults: {" + fmt.Sprintf(c.defaults, form) + "}\n")
+				refusedAs(t, err, "is not a valid family: "+c.at+": "+misread)
+			}
+			loads(t, head+"defaults: {"+fmt.Sprintf(c.defaults, "24")+"}\n")
+		})
+	}
+	t.Run("an image's profile", func(t *testing.T) {
+		_, err := famOf(keyedFam + "images:\n  - {line: X, channel: c, version: '1', profile: " +
+			"{sessions: {cap: {value: 010, from: manual}}}}\n")
+		refusedAs(t, err, "is not a valid family: /images/0/profile/sessions/cap/value: "+misread)
+	})
+	t.Run("a fingerprint's ETag", func(t *testing.T) {
+		_, err := famOf(head + "fingerprint: {controllers: {bmc: {etag: 010}}}\n")
+		refusedAs(t, err, "is not a valid family: /fingerprint/controllers/etag: "+misread)
+	})
+}
+
 // ipmiPlace is the place a refusal names, of IPMI's keys alone: those of the format and indexes, and no key a file chose.
 var ipmiPlace = regexp.MustCompile(`^(is not a valid family: )/(?:defaults|images/[0-9]+/profile)/ipmi` +
 	`(?:/(?:authentication|cipherSuites|sessions|statuses|codes|commandLevels|roles|hideUsers|users|lockout|` +
@@ -165,6 +202,9 @@ var ipmiPlace = regexp.MustCompile(`^(is not a valid family: )/(?:defaults|image
 	`(?:/[a-zA-Z]+|/[0-9]+)*)?: `)
 
 // refusedAs fails unless err is fam.yaml refused in exactly the words said, which must be of the vocabulary.
+// numberPlace is the place a refusal of a number names, which may be any of the file's.
+var numberPlace = regexp.MustCompile(`^(is not a valid family: )/[A-Za-z0-9/]+: (` + misread + `)$`)
+
 func refusedAs(t *testing.T, err error, said string) {
 	t.Helper()
 	got, ok := strings.CutPrefix(fmt.Sprint(err), "profile: family fam.yaml ")
@@ -180,7 +220,7 @@ func refusedAs(t *testing.T, err error, said string) {
 }
 
 func contains(words []string, w string) bool {
-	w = ipmiPlace.ReplaceAllString(w, "$1")
+	w = numberPlace.ReplaceAllString(ipmiPlace.ReplaceAllString(w, "$1"), "$1$2")
 	for _, v := range words {
 		if v == w {
 			return true
@@ -768,7 +808,6 @@ func TestFamilyValues(t *testing.T) {
 		{"a socket guard of 0", "listener: {guard: {value: 0s, from: manual}}",
 			"a connection cap or socket guard written as zero"},
 		{"a socket guard of a nanosecond", "listener: {guard: {value: 1ns, from: manual}}", ""},
-		{"a negative connection cap", "listener: {conns: {value: -1, from: manual}}", "a negative connection cap"},
 		{"a negative duration", "queries: {allAfter: {value: -1s, from: manual}}", "a duration not over zero and at most a day"},
 		{"a token of 96 bits", "sessions: {token: {value: {alphabet: 0123456789abcdef, length: 24}, from: manual}}", ""},
 		{"a token of 92 bits", "sessions: {token: {value: {alphabet: 0123456789abcdef, length: 23}, from: manual}}",

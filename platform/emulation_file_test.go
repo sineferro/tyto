@@ -4,6 +4,8 @@ package platform_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -58,13 +60,29 @@ func TestParseEmulation(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a file a tree takes reads alone, its parts of every kind and a held flash too", func(t *testing.T) {
+		files, err := filepath.Glob(filepath.Join("testdata", "emulation", "*.yaml"))
+		if err != nil || len(files) == 0 {
+			t.Fatalf("no files: %v", err)
+		}
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := platform.ParseEmulation(b); err != nil {
+				t.Errorf("%s: %v", filepath.Base(f), err)
+			}
+		}
+	})
 	t.Run("a size is a whole number of MiB or bytes", func(t *testing.T) {
 		for text, want := range map[string]platform.Size{"512MiB": 512 << 20, "4096": 4096, "1GiB": 1 << 30} {
 			if got, err := platform.ParseSize(text); err != nil || got != want {
 				t.Errorf("%s: %d, %v", text, got, err)
 			}
 		}
-		for _, text := range []string{"", "1.5GiB", "big", "-"} {
+		for _, text := range []string{"", "1.5GiB", "big", "-", "0GiB", "-1KiB", "010", "1_000", "0o10", "-17179869183GiB",
+			"-9223372036854775808GiB"} {
 			if got, err := platform.ParseSize(text); err == nil {
 				t.Errorf("%q: read as %d", text, got)
 			}

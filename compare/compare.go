@@ -82,6 +82,8 @@ type set struct {
 // stopped is a capture of the served node that stopped before it completed, for the reason its stop names.
 type stopped struct{ stop capdir.Stop }
 
+var errInterrupted = &exit.Error{Kind: ExitInterrupted, Err: errors.New("a signal ended the run")}
+
 func (s *stopped) Error() string {
 	return "compare: the capture of the served node stopped: " + string(s.stop)
 }
@@ -130,11 +132,22 @@ func Run(ctx context.Context, dir string, names []string, out io.Writer, clk clo
 			continue
 		}
 		diffs, err := compared(ctx, r, s, clk)
+		setCompared(s.name)
 		var ref *admission.Refusal
 		var stop *stopped
 		switch {
+		case err == nil:
+			// A set compared whole is reported though a signal landed after it.
+			report(out, s.name, diffs)
+			if len(diffs) > 0 {
+				ends = append(ends, ExitDiffers)
+			}
+			if ctx.Err() != nil {
+				return errInterrupted
+			}
+			continue
 		case ctx.Err() != nil:
-			return &exit.Error{Kind: ExitInterrupted, Err: errors.New("a signal ended the run")}
+			return errInterrupted
 		case errors.As(err, &ref) && ref.Kind == admission.KindCapture && errors.Is(err, importer.ErrAbsent):
 			fmt.Fprintf(out, "%s: not compared: its capture is not in this checkout\n", s.name)
 			ends = append(ends, ExitNotCompared)
@@ -145,12 +158,8 @@ func Run(ctx context.Context, dir string, names []string, out io.Writer, clk clo
 			fmt.Fprintf(out, "%s: not compared: the capture of the served node stopped: %s\n", s.name, shown(string(stop.stop)))
 			ends = append(ends, ExitStopped)
 			continue
-		case err != nil:
+		default:
 			return &exit.Error{Kind: exit.Internal, Err: err}
-		}
-		report(out, s.name, diffs)
-		if len(diffs) > 0 {
-			ends = append(ends, ExitDiffers)
 		}
 	}
 	switch k := exit.Resolve(order, ends...); k {
@@ -212,7 +221,7 @@ func compared(ctx context.Context, r *roost.Roost, s set, clk clock.Clock) ([]Di
 	token, password := secret(), secret()
 	account := controller.Account{UserName: "compare", Password: password, RoleID: "Administrator"}
 	n, err := node.New(res, node.Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", IPMIAddr: "127.0.0.1:0",
-		AdminToken: token, Seed: []byte("compare"), Accounts: []controller.Account{account}},
+		AdminToken: token, Seed: []byte("compare"), Accounts: []controller.Account{account}, Undelayed: true},
 		clock.NewDriven(heldAt(res.Taken(), res.Store())))
 	if err != nil {
 		return nil, err

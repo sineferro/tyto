@@ -343,41 +343,42 @@ func systemsLine(t *testing.T, lines []capdir.Request) int {
 	return i
 }
 
+// pagedStage is the roost whose capture holds the systems collection over held pages of a collection of three, each page
+// linking the next.
+func pagedStage(t *testing.T, held int) string {
+	t.Helper()
+	return stageEdited(t, func(capture string, lines []capdir.Request) []capdir.Request {
+		i := systemsLine(t, lines)
+		var members struct{ Members []json.RawMessage }
+		b, err := os.ReadFile(filepath.Join(capture, lines[i].Body.File))
+		testkit.Must(t, err)
+		testkit.Must(t, json.Unmarshal(b, &members))
+		body := func(skip int) []byte {
+			p := `{"@odata.id": "` + systemsAt + `", "Name": "Systems", "Members@odata.count": 3, "Members": [` +
+				string(members.Members[0]) + `]`
+			if skip < 2 {
+				p += `, "Members@odata.nextLink": "` + systemsAt + `?$skip=` + strconv.Itoa(skip+1) + `"`
+			}
+			return []byte(p + "}")
+		}
+		rewritten(t, capture, &lines[i], body(0))
+		seq := lines[len(lines)-1].Seq
+		for skip := 1; skip < held; skip++ {
+			p := lines[i]
+			seq++
+			p.Seq, p.URL = seq, systemsAt+"?$skip="+strconv.Itoa(skip)
+			p.RespHeaders = slices.Clone(lines[i].RespHeaders)
+			p.Body = &capdir.Body{File: "bodies/" + strconv.Itoa(seq) + ".json"}
+			rewritten(t, capture, &p, body(skip))
+			lines = append(lines, p)
+		}
+		return lines
+	})
+}
+
 func TestRunPaged(t *testing.T) {
 	t.Parallel()
 	t.Run("T-ROOST-078", func(t *testing.T) {
-		const systems = "/redfish/v1/Systems"
-		// paged is the roost whose capture holds the systems collection over held pages of a collection of three, each
-		// page linking the next.
-		paged := func(t *testing.T, held int) string {
-			return stageEdited(t, func(capture string, lines []capdir.Request) []capdir.Request {
-				i := systemsLine(t, lines)
-				var members struct{ Members []json.RawMessage }
-				b, err := os.ReadFile(filepath.Join(capture, lines[i].Body.File))
-				testkit.Must(t, err)
-				testkit.Must(t, json.Unmarshal(b, &members))
-				body := func(skip int) []byte {
-					p := `{"@odata.id": "` + systems + `", "Name": "Systems", "Members@odata.count": 3, "Members": [` +
-						string(members.Members[0]) + `]`
-					if skip < 2 {
-						p += `, "Members@odata.nextLink": "` + systems + `?$skip=` + strconv.Itoa(skip+1) + `"`
-					}
-					return []byte(p + "}")
-				}
-				rewritten(t, capture, &lines[i], body(0))
-				seq := lines[len(lines)-1].Seq
-				for skip := 1; skip < held; skip++ {
-					p := lines[i]
-					seq++
-					p.Seq, p.URL = seq, systems+"?$skip="+strconv.Itoa(skip)
-					p.RespHeaders = slices.Clone(lines[i].RespHeaders)
-					p.Body = &capdir.Body{File: "bodies/" + strconv.Itoa(seq) + ".json"}
-					rewritten(t, capture, &p, body(skip))
-					lines = append(lines, p)
-				}
-				return lines
-			})
-		}
 		for _, c := range []struct {
 			name string
 			held int
@@ -385,18 +386,36 @@ func TestRunPaged(t *testing.T) {
 		}{
 			{"a collection captured over three pages, each held to its own page", 3, "stage/bmc/L1: same\n"},
 			{"a page the capture never held, which the page before links", 2,
-				"stage/bmc/L1: 1 differences: query 1\n  " + systems + "?$skip=2 query\n"},
+				"stage/bmc/L1: 1 differences: query 1\n  " + systemsAt + "?$skip=2 query\n"},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
 				var out strings.Builder
-				err := Run(context.Background(), paged(t, c.held), []string{"stage/bmc/L1"}, &out, clock.Real())
+				err := Run(context.Background(), pagedStage(t, c.held), []string{"stage/bmc/L1"}, &out, clock.Real())
 				if out.String() != c.want {
 					t.Errorf("Run = %v, out %q; want %q", err, out.String(), c.want)
 				}
 			})
 		}
 	})
+}
+
+// A family that answers its queries only after a delay is compared on its pages as they are captured: the node's time
+// stands still through a compare, and a query that waited on it would never be answered.
+func TestRunPagedAfterDelay(t *testing.T) {
+	t.Parallel()
+	dir := pagedStage(t, 3)
+	family := filepath.Join(dir, "families", "plain.yaml")
+	b, err := os.ReadFile(family)
+	testkit.Must(t, err)
+	delayed := strings.Replace(string(b), "defaults:\n", "defaults:\n  queries:\n"+
+		"    all: {value: {status: 400, form: empty}, from: manual}\n    allAfter: {value: 10s, from: manual}\n", 1)
+	testkit.Must(t, os.WriteFile(family, []byte(delayed), 0o600))
+	var out strings.Builder
+	if err := Run(context.Background(), dir, []string{"stage/bmc/L1"}, &out, clock.Real()); err != nil ||
+		out.String() != "stage/bmc/L1: same\n" {
+		t.Errorf("Run = %v, out %q; want the set the same", err, out.String())
+	}
 }
 
 func TestRunCoded(t *testing.T) {

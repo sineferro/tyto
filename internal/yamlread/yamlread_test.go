@@ -523,8 +523,19 @@ type numbered struct {
 	Text   string        `yaml:"text,omitempty"`
 	Word   word          `yaml:"word,omitempty"`
 	Own    *own          `yaml:"own,omitempty"`
+	Size   int64         `yaml:"size,omitempty"`
+	Count  uint          `yaml:"count,omitempty"`
+	Bytes  uint64        `yaml:"bytes,omitempty"`
+	Many   *many         `yaml:"many,omitempty"`
 	Nested `yaml:",inline"`
 }
+
+// many is a value of many values that reads its node itself.
+type many struct {
+	Int int `yaml:"int"`
+}
+
+func (m *many) UnmarshalYAML(*yaml.Node) error { return nil }
 
 type Nested struct {
 	List   []numbered        `yaml:"list,omitempty"`
@@ -576,6 +587,15 @@ func TestNumbers(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a document is read as its one value", func(t *testing.T) {
+		doc, err := yamlread.New(yamlread.Limits{Bytes: 1 << 10, Nodes: 100, Width: 10, Depth: 10}).Parse([]byte("int: 010"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := yamlread.Numbers(reflect.TypeFor[numbered](), doc, ""); !errors.Is(err, yamlread.ErrNumber) {
+			t.Errorf("Numbers = %v, want the number refused", err)
+		}
+	})
 	t.Run("what has a number", func(t *testing.T) {
 		for text, want := range map[string]string{
 			"int: 010": "/top/int", "own: 010": "/top/own", "number: 010": "/top/number",
@@ -583,7 +603,9 @@ func TestNumbers(t *testing.T) {
 			"small: 010": "/top/small", "long: 010": "/top/long", "int: -8": "/top/int", "part: -1.50": "",
 			"for: 010": "", "text: 010": "", "word: 010": "", "own: 8": "", "other: 010": "",
 			"byte: {int: 010}": "", "list: {int: 010}": "", "bits: [8, 010]": "", "octets: {a: 010}": "",
-			"list: [[int, 010]]":    "",
+			"list: [[int, 010]]": "",
+			"size: 010":          "/top/size", "count: 010": "/top/count", "bytes: 010": "/top/bytes", "size: -8": "/top/size",
+			"size: 8": "", "many: {int: 010}": "", "many: 010": "",
 			"{list: [8], int: 010}": "/top/int",
 		} {
 			if got := misread(t, text); got != want {

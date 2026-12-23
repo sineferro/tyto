@@ -32,6 +32,10 @@ func buildEvents(s *Set, b *building, caps platform.Capabilities) error {
 		if err != nil {
 			return err
 		}
+		// Two forms may name one service; only the first log at it would be served, while both appended.
+		if slices.ContainsFunc(s.logs, func(e controller.EventLog) bool { return e.Service == at }) {
+			return ErrConfig
+		}
 		var service struct{ Entries ref }
 		if !body(b.ctx.Source, at, &service) || service.Entries.ID == "" {
 			return ErrConfig

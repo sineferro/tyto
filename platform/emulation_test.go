@@ -68,7 +68,7 @@ recipes:
           - {at: 0, reads: presence, of: gpu1}
           - {at: 1, reads: power, of: host}
           - {at: 2, reads: version, of: gpu1, firmware: fw, field: 1}
-    clock: {rtc: aspeed, at: 0x1e781000}
+    clock: {rtc: two-counter, at: 0x1e781000}
     ready: {within: 3m}
 `
 
@@ -144,9 +144,9 @@ func delayedButton(key string) emuRow {
 
 // emuBroken is the rich file broken in one field each.
 var emuBroken = []emuRow{
-	{"a clock of a layout outside the list", emuSub("rtc: aspeed", "rtc: ds1338"), platform.ErrMalformed, "/recipes/0/clock/rtc",
-		"ds1338"},
-	{"a clock of no layout", emuSub("rtc: aspeed, ", ""), platform.ErrMalformed, "/recipes/0/clock/rtc", ""},
+	{"a clock of a layout outside the list", emuSub("rtc: two-counter", "rtc: ds1338"), platform.ErrMalformed,
+		"/recipes/0/clock/rtc", "ds1338"},
+	{"a clock of no layout", emuSub("rtc: two-counter, ", ""), platform.ErrMalformed, "/recipes/0/clock/rtc", ""},
 	{"a clock of no address", emuSub(", at: 0x1e781000}", "}"), platform.ErrMalformed, "/recipes/0/clock/at", ""},
 	{"a clock at an address of no whole word", emuSub("at: 0x1e781000", "at: 0x1e781002"), platform.ErrMalformed,
 		"/recipes/0/clock/at", ""},
@@ -440,8 +440,16 @@ var emuMore = []emuRow{
 	{"an index in use", emuStorage(emuFirst, "{as: flash, index: 0, size: 1MiB}"), platform.ErrMalformed,
 		"/recipes/0/storage/1/index", ""},
 	{"a piece that starts at the end", emuPieces("{at: 64MiB}"), platform.ErrMalformed, "/recipes/0/storage/0/pieces/0", ""},
-	{"a piece that starts before the start", emuPieces("{at: -1}"), platform.ErrMalformed, "/recipes/0/storage/0/pieces/0", ""},
-	{"a piece of negative length", emuPieces("{at: 0, length: -1}"), platform.ErrMalformed, "/recipes/0/storage/0/pieces/0", ""},
+	{"an address in octal", emuSub("address: 0x48, kind: sensor", "address: 0110, kind: sensor"), platform.ErrMalformed,
+		"/recipes/0/i2c/0/address", ""},
+	{"a size in octal", emuSub("kind: eeprom, size: 256", "kind: eeprom, size: 0400"), platform.ErrMalformed,
+		"/recipes/0/i2c/1/size", ""},
+	{"an index in octal", emuSub("{as: flash, index: 2, size: 1MiB}", "{as: flash, index: 02, size: 1MiB}"),
+		platform.ErrMalformed, "/recipes/0/storage/1/index", ""},
+	{"a piece that starts before the start", emuPieces("{at: -1}"), platform.ErrMalformed,
+		"/recipes/0/storage/0/pieces/0/at", ""},
+	{"a piece of negative length", emuPieces("{at: 0, length: -1}"), platform.ErrMalformed,
+		"/recipes/0/storage/0/pieces/0/length", ""},
 	{"a piece that ends one byte past", emuPieces("{at: 63MiB, length: 1048577}"), platform.ErrMalformed,
 		"/recipes/0/storage/0/pieces/0", ""},
 	{"pieces that overlap by a byte", emuPieces("{at: 0, length: 1MiB}, {at: 1048575, length: 1}"), platform.ErrMalformed,
@@ -465,7 +473,7 @@ var emuMore = []emuRow{
 	{"an environment one byte past the flash", emuEnv("      at: 67108857\n      size: 8\n      set: {a: \"\"}\n"),
 		platform.ErrMalformed, "/recipes/0/environment", ""},
 	{"an environment at a negative place", emuEnv("      at: -1\n      size: 8\n      set: {a: \"\"}\n"), platform.ErrMalformed,
-		"/recipes/0/environment", ""},
+		"/recipes/0/environment/at", ""},
 	{"an environment that sets nothing", emuEnv("      at: 0\n      size: 64\n      set: {}\n"), platform.ErrMalformed,
 		"/recipes/0/environment/set", ""},
 	{"a variable of no name", emuEnv("      at: 0\n      size: 64\n      set: {\"\": a}\n"), platform.ErrMalformed,
@@ -512,7 +520,7 @@ var emuMore = []emuRow{
 func emuChip(mutate func(string) string) func(string) string {
 	return func(s string) string {
 		s = emuSub("kind: sensor, signal: gpu1.temp}", "kind: clock, chip: nct3018y}")(s)
-		return mutate(emuSub("    clock: {rtc: aspeed, at: 0x1e781000}\n", "")(s))
+		return mutate(emuSub("    clock: {rtc: two-counter, at: 0x1e781000}\n", "")(s))
 	}
 }
 
@@ -670,8 +678,8 @@ func TestEmulation(t *testing.T) {
 				e.Set[1].Value.MAC != "eth0" {
 				t.Errorf("Environment = %+v", e)
 			}
-			if c := r.Clock; c == nil || c.RTC != "aspeed" || c.At != 0x1e781000 || s[2].Pieces[0].From != 64<<10 || !e.Replace ||
-				e.Defaults == nil || e.Defaults.At != 0x100000 || e.Defaults.Size != 8<<10 {
+			if c := r.Clock; c == nil || c.RTC != "two-counter" || c.At != 0x1e781000 || s[2].Pieces[0].From != 64<<10 ||
+				!e.Replace || e.Defaults == nil || e.Defaults.At != 0x100000 || e.Defaults.Size != 8<<10 {
 				t.Errorf("clock %+v, piece %+v, environment %+v", c, s[2].Pieces[0], e)
 			}
 			if r.Machine.Memory != 512<<20 || r.Machine.Options["fmc-model"] != "mx66l51235f" ||
@@ -879,7 +887,7 @@ const emuPart = "      - {bus: aspeed.i2c.bus.4, mux: {address: 0x70, channel: 0
 
 // emuMux is the rich file with PMBus part(s) added.
 func emuMux(parts ...string) func(string) string {
-	const clock = "    clock: {rtc: aspeed, at: 0x1e781000}\n"
+	const clock = "    clock: {rtc: two-counter, at: 0x1e781000}\n"
 	return emuSub(clock, strings.Join(parts, "")+clock)
 }
 

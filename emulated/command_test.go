@@ -206,7 +206,7 @@ func TestCommandLine(t *testing.T) {
 			t.Errorf("a debug port is given for a recipe without a clock: %q", args)
 		}
 		r := board()
-		r.Clock = &platform.RecipeClock{RTC: "aspeed", At: 0x1e781000}
+		r.Clock = &platform.RecipeClock{RTC: "two-counter", At: 0x1e781000}
 		got, err := commandLine(r, "/run/no,de/bmc", macs, "/run/https.sock", "", true, nil, nil)
 		if err != nil {
 			t.Fatal(err)

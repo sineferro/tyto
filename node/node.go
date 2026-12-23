@@ -61,6 +61,9 @@ type Config struct {
 	Index       int            // the node's number among its replicas, from 1; 0 is a lone node's 1
 	Log         io.Writer      // where the node writes its crash markers; nil for nowhere
 	view        recorded.Store // the capture under the node's own identity; nil serves it as captured
+	// Undelayed answers a query at once where the family answers it after a delay: compare holds the node's time still,
+	// on which the delay would never pass.
+	Undelayed bool
 	// Level resolves a bundle of the node's platform tree, for the operator's act that moves the node to it: the start
 	// of that bundle, admission.ErrNoBundle for one the tree lacks. A node without it has no such act. It is called with the
 	// node's acts held off, once a call.
@@ -454,6 +457,9 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 
 	slots := controller.NewTokens(expandSlots, clock.Real(), expandWait)
 	reads := func(c answerer.ID, q profile.Queries) controller.Option {
+		if cfg.Undelayed {
+			q.AllAfter = profile.Value[time.Duration]{}
+		}
 		return controller.WithQueries(controller.Reads{Queries: q, From: t.Reader(c, forms),
 			Bounds: rf.Bounds{Bodies: expandBodies, Bytes: expandBytes}, Bounded: func() { refused.Add(1) },
 			Expanding: slots})

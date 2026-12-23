@@ -324,13 +324,18 @@ func (s *Size) UnmarshalYAML(n *yaml.Node) error {
 	}
 	switch v := v.(type) {
 	case int:
+		// As every number of a roost is: 010 would be 8.
+		if _, ok := yamlread.Whole(n); !ok {
+			return errSize
+		}
 		*s = Size(v)
 		return nil
 	case string:
 		for suffix, unit := range map[string]int64{"KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30} {
 			if num, ok := strings.CutSuffix(v, suffix); ok {
 				k, err := strconv.ParseInt(num, 10, 64)
-				if err != nil || k > 1<<62/unit {
+				// Bounded on both sides before the product, which would wrap a large negative round to a size.
+				if err != nil || k < 1 || k > 1<<62/unit {
 					return errSize
 				}
 				*s = Size(k * unit)
@@ -359,6 +364,9 @@ func (x *Value) UnmarshalYAML(n *yaml.Node) error {
 			*x = "on"
 		}
 	case int:
+		if _, ok := yamlread.Whole(n); !ok {
+			return errValue
+		}
 		*x = Value(strconv.Itoa(v))
 	case string:
 		*x = Value(v)
@@ -794,16 +802,13 @@ func (c emuCheck) wiring(at string, r *Recipe) error {
 // eepromSizes are the sizes of the 24C parts that take one address of their bus.
 var eepromSizes = []Size{128, 256, 4 << 10, 8 << 10, 16 << 10, 32 << 10, 64 << 10}
 
-// pmbusChips are the power parts that tyto plays; an ltc4287 takes the board's shunt, which scales what it reads.
-var pmbusChips = []string{"mp5990", "xdp710", "ltc4287"}
+// pmbusChips are the power parts that tyto plays, and whether each takes the board's shunt, which scales what it reads.
+var pmbusChips = map[string]struct{ shunt bool }{"mp5990": {}, "xdp710": {}, "ltc4287": {shunt: true}}
 
 // pmbusReadings are the signals each of those parts reads.
 var pmbusReadings = []string{"vin", "vout", "iout", "pin", "temp"}
 
-const (
-	shuntChip = "ltc4287"
-	maxShunt  = 10000 // micro-ohms
-)
+const maxShunt = 10000 // micro-ohms
 
 // cpldChips are the parts whose configuration port tyto plays.
 var cpldChips = []string{"lcmxo2-4000hc", "lcmxo3lf-4300c"}
@@ -821,7 +826,7 @@ func (c emuCheck) part(at string, x RecipeI2C) error {
 		PartClock: {"chip"}, PartPMBus: {"chip", "of", "signals"},
 		PartPLDM: {"controller", "of", "firmware", "iana", "uuid", "component"}, PartCPLDConfig: {"chip", "of", "firmware"},
 	}[x.Kind]
-	if x.Kind == PartPMBus && x.Chip == shuntChip {
+	if x.Kind == PartPMBus && pmbusChips[x.Chip].shunt {
 		takes = append(takes, "shunt")
 	}
 	switch {
@@ -875,13 +880,13 @@ func (c emuCheck) part(at string, x RecipeI2C) error {
 
 // power checks a PMBus part: its chip, the component it is, which has power of its own, its signals and its shunt.
 func (c emuCheck) power(at string, x RecipeI2C) error {
-	if !slices.Contains(pmbusChips, x.Chip) {
+	if _, ok := pmbusChips[x.Chip]; !ok {
 		return c.bad(at+"/chip", "a power part that is none tyto knows")
 	}
 	if _, ok := c.hw.Components[x.Of]; !ok || !slices.Contains(c.hw.Statechart[x.Of].Regions, "power") {
 		return c.ref(at+"/of", "a part the hardware does not have, or one with no power")
 	}
-	if x.Chip == shuntChip && (x.Shunt < 1 || x.Shunt > maxShunt) {
+	if pmbusChips[x.Chip].shunt && (x.Shunt < 1 || x.Shunt > maxShunt) {
 		return c.bad(at+"/shunt", "a shunt outside 1 to 10000 micro-ohms")
 	}
 	for _, r := range pmbusReadings {
@@ -1227,7 +1232,7 @@ func (c emuCheck) usb(at string, r *Recipe) error {
 }
 
 // clockLayouts are the register layouts of a real-time clock that tyto writes, and clockSpan what one takes from its address.
-var clockLayouts = []string{"aspeed"}
+var clockLayouts = []string{"two-counter"}
 
 const clockSpan = 20
 

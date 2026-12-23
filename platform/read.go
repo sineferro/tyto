@@ -154,25 +154,8 @@ func decodeNode(name, kind string, doc *yaml.Node, data []byte, v any) error {
 	if kind == "ControllerSet" && nulledIPMI(doc) {
 		return fmt.Errorf("platform: %s %w: /ipmi: a null, which would read as left out", name, ErrMalformed)
 	}
-	if stated := below(doc, "ipmi"); kind == "ControllerSet" && stated != nil {
-		if err := yamlread.Numbers(reflect.TypeFor[IPMI](), stated, "/ipmi"); err != nil {
-			return fmt.Errorf("platform: %s %w: %w", name, ErrMalformed, err)
-		}
-	}
-	if kind == "ControllerSet" {
-		for _, c := range []struct {
-			at string
-			t  reflect.Type
-		}{
-			{"/capabilities/event-log", reflect.TypeFor[EventLog]()},
-			{"/capabilities/surface-life/ipmi", reflect.TypeFor[Surface]()},
-		} {
-			if stated := below(doc, strings.Split(c.at[1:], "/")...); stated != nil {
-				if err := yamlread.Numbers(c.t, stated, c.at); err != nil {
-					return fmt.Errorf("platform: %s %w: %w", name, ErrMalformed, err)
-				}
-			}
-		}
+	if err := yamlread.Numbers(reflect.TypeOf(v).Elem(), doc, ""); err != nil {
+		return fmt.Errorf("platform: %s %w: %w", name, ErrMalformed, err)
 	}
 	if kind == "FirmwareSteps" && unwritten(doc, "refusal") {
 		return fmt.Errorf("platform: %s %w: a refusal written null or empty", name, ErrMalformed)

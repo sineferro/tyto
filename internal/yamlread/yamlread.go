@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
@@ -530,29 +531,38 @@ func Whole(n *yaml.Node) (int, bool) {
 var ErrNumber = errors.New("a number that is neither decimal digits nor 0x and hexadecimal digits")
 
 var (
-	selfRead = reflect.TypeFor[yaml.Unmarshaler]()
-	textRead = reflect.TypeFor[encoding.TextUnmarshaler]()
+	selfRead     = reflect.TypeFor[yaml.Unmarshaler]()
+	textRead     = reflect.TypeFor[encoding.TextUnmarshaler]()
+	durationType = reflect.TypeFor[time.Duration]()
 )
 
-// Numbers refuses a node n at at, which a t is to be read from, with ErrNumber and the place, where a number that t holds as an
-// int or in up to 32 bits is not written as Whole has it, after a minus sign where the type is one of the smaller signed ones,
-// as only those hold what may be below zero. A t that reads its node itself is held to that for a number of any kind. A
-// fraction's type and a duration are left, and so is what is read from a text. A place is of t's keys and of indexes: a key of
-// a map is the file's own, and is left out.
+// Numbers refuses a node n at at, which a t is to be read from, with ErrNumber and the place, where a number that t holds as a
+// whole number is not written as Whole has it, after a minus sign where the type is one of the smaller signed ones, as only
+// those hold what may be below zero. A t of a single value that reads its node itself is held to that for a number of any
+// kind; one of many values reads them as it will, and is left. A fraction's type and a duration are left, and so is
+// what is read from a text. A place is of t's keys and of indexes: a key of a map is the file's
+// own, and is left out. n may be a document, whose one value is read.
 func Numbers(t reflect.Type, n *yaml.Node, at string) error {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if reflect.PointerTo(t).Implements(textRead) {
+	if n.Kind == yaml.DocumentNode && len(n.Content) == 1 {
+		n = n.Content[0]
+	}
+	self := reflect.PointerTo(t).Implements(selfRead)
+	switch {
+	case reflect.PointerTo(t).Implements(textRead), t == durationType:
+		return nil
+	case self && (t.Kind() == reflect.Struct || t.Kind() == reflect.Slice || t.Kind() == reflect.Map):
 		return nil
 	}
 	if n.Kind == yaml.ScalarNode {
-		own, digits := reflect.PointerTo(t).Implements(selfRead), *n
+		own, digits := self, *n
 		switch t.Kind() {
 		case reflect.Int8, reflect.Int16, reflect.Int32:
 			digits.Value = strings.TrimPrefix(n.Value, "-")
 			fallthrough
-		case reflect.Int, reflect.Uint8, reflect.Uint16, reflect.Uint32:
+		case reflect.Int, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 			own = true
 		}
 		if _, ok := Whole(&digits); own && !ok && (n.ShortTag() == "!!int" || n.ShortTag() == "!!float") {

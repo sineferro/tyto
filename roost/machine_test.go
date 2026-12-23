@@ -99,6 +99,7 @@ func TestExpand(t *testing.T) {
 	const body = machine + `switches: [big, small]
 hostOff:
   dark: [c]
+  status: 503
   form: e
   edits:
     - {path: /redfish/v1, pointer: /On, value: false}
@@ -230,6 +231,7 @@ func TestMachineRefusals(t *testing.T) {
 	res := func(r string) string { return machine + "switches: [s]\nresources:\n  - " + r + "\n" }
 	ctl := func(c string) string { return strings.Replace(root, "{c: {}}", "{c: "+c+"}", 1) }
 	const invalid = "is not a valid machine: "
+	const noStatus = invalid + "an answer of no status, or a failure or host off of one that is no error"
 	const unknownFill = "a header value or an error argument written as a fill that tyto does not know"
 	for _, c := range []struct{ name, body, said string }{
 		{"another kind", strings.Replace(root, "Machine", "Family", 1), "is of another kind"},
@@ -260,6 +262,22 @@ func TestMachineRefusals(t *testing.T) {
 			invalid + "a skew that is negative or not in whole seconds"},
 		{"a skew behind by a fraction of a second", skewed("{behind: 1500ms}"),
 			invalid + "a skew that is negative or not in whole seconds"},
+		{"a failure's status in octal", root + "failures: [{path: /redfish/v1/x, status: 0620, form: e}]\n",
+			invalid + "/failures/0/status: " + yamlread.ErrNumber.Error()},
+		{"an ETag's digits with an underscore", ctl("{etag: {digits: 1_6}}"), invalid + "/styles/etag/digits: " +
+			yamlread.ErrNumber.Error()},
+		{"an unauthorized answer's status in octal", root + "answers: {unauthorized: {status: 0401, form: e}}\n",
+			invalid + "/answers/unauthorized/status: " + yamlread.ErrNumber.Error()},
+		{"host off's status in octal", root + "hostOff: {dark: [c], status: 0503, form: e}\n",
+			invalid + "/hostOff/status: " + yamlread.ErrNumber.Error()},
+		{"a failure of no status", root + "failures: [{path: /redfish/v1/x, form: e}]\n", noStatus},
+		{"a failure of a success", root + "failures: [{path: /redfish/v1/x, status: 200, form: e}]\n", noStatus},
+		{"a failure past 599", root + "failures: [{path: /redfish/v1/x, status: 600, form: e}]\n", noStatus},
+		{"host off of no status", root + "hostOff: {dark: [c], form: e}\n", noStatus},
+		{"host off of a status below an error", root + "hostOff: {dark: [c], status: 399, form: e}\n", noStatus},
+		{"an unauthorized answer of no status", root + "answers: {unauthorized: {form: e}}\n", noStatus},
+		{"an unauthorized answer below 100", root + "answers: {unauthorized: {status: 99, form: e}}\n", noStatus},
+		{"a top answer past 599", root + "answers: {top: {status: 600, form: e}}\n", noStatus},
 		{"the old envelope key", root + "envelope: {code: A., messageId: B., message: m}\n", "has an unknown field"},
 		{"the old verbatim key", root + "verbatim: true\n", "has an unknown field"},
 		{"a feature declared", root + "has: [relay]\n", "has an unknown field"},
@@ -277,7 +295,7 @@ func TestMachineRefusals(t *testing.T) {
 		{"an indent of none", ctl("{encoding: indented, indent: 0}"),
 			invalid + "an encoding tyto does not know, an indent outside one to eight, or a long content type"},
 		{"an indent below none", ctl("{encoding: indented, indent: -1}"),
-			invalid + "an encoding tyto does not know, an indent outside one to eight, or a long content type"},
+			invalid + "/styles/indent: " + yamlread.ErrNumber.Error()},
 		{"an ETag of no digits", ctl("{etag: {digits: 0}}"),
 			invalid + "an ETag of no digits or more than a hash has, or weak and not quoted"},
 		{"an ETag longer than a hash", ctl("{etag: {digits: 65}}"),
@@ -306,28 +324,28 @@ func TestMachineRefusals(t *testing.T) {
 		{"a fill in the header of an error form", strings.Replace(root, "errors: {e: {}}",
 			"errors: {e: {headers: [[X-A, \"${bogus}\", m]]}}", 1), invalid + unknownFill},
 		{"a fill in an error argument that is none", root +
-			"failures: [{path: /redfish/v1/x, status: 4, form: e, error: {code: A, messageId: B, args: [\"${bogus}\"]}}]\n",
+			"failures: [{path: /redfish/v1/x, status: 404, form: e, error: {code: A, messageId: B, args: [\"${bogus}\"]}}]\n",
 			invalid + unknownFill},
 		{"a fill among the text of an error argument that is none", root +
-			"failures: [{path: /redfish/v1/x, status: 4, form: e, error: {code: A, messageId: B, args: [\"a ${bogus} b\"]}}]\n",
+			"failures: [{path: /redfish/v1/x, status: 404, form: e, error: {code: A, messageId: B, args: [\"a ${bogus} b\"]}}]\n",
 			invalid + unknownFill},
 		{"a fill in the error argument of an answer that is none", root +
 			"answers: {unauthorized: {status: 401, form: e, error: {code: A, messageId: B, args: [x, \"${bogus}\"]}}}\n",
 			invalid + unknownFill},
 		{"a header put first with no value", root + "answers: {unauthorized: {status: 401, form: e, first: [[HUNTER2]]}}\n",
 			invalid + "a header put first that is not a name and a value, or an answer longer than allowed"},
-		{"an error object written as a list", root + "failures: [{path: /redfish/v1/x, status: 4, form: e, error: [A, B]}]\n",
+		{"an error object written as a list", root + "failures: [{path: /redfish/v1/x, status: 404, form: e, error: [A, B]}]\n",
 			"has a value of the wrong type"},
 		{"an error object with an unknown field", root +
-			"failures: [{path: /redfish/v1/x, status: 4, form: e, error: {code: A, messageId: B, id: C}}]\n",
+			"failures: [{path: /redfish/v1/x, status: 404, form: e, error: {code: A, messageId: B, id: C}}]\n",
 			"has an unknown field"},
-		{"an error of no message", root + "failures: [{path: /redfish/v1/x, status: 4, form: e, error: {code: HUNTER2}}]\n",
+		{"an error of no message", root + "failures: [{path: /redfish/v1/x, status: 404, form: e, error: {code: HUNTER2}}]\n",
 			invalid + "an error of no code or message"},
-		{"an error of no code", root + "failures: [{path: /redfish/v1/x, status: 4, form: e, error: {messageId: HUNTER2}}]\n",
+		{"an error of no code", root + "failures: [{path: /redfish/v1/x, status: 404, form: e, error: {messageId: HUNTER2}}]\n",
 			invalid + "an error of no code or message"},
 		{"a failure in a form not given", root + "failures: [{path: /redfish/v1/x, status: 404, form: page}]\n",
 			invalid + "an answer in an error form the machine does not have"},
-		{"host off darkening a controller not had", root + "hostOff: {dark: [relay], form: e}\n",
+		{"host off darkening a controller not had", root + "hostOff: {dark: [relay], status: 503, form: e}\n",
 			invalid + "host off darkens a controller the machine does not have"},
 		{"a controller not had", res("{path: /redfish/v1, style: relay, body: {}}"),
 			invalid + "a resource of a style the machine does not have"},
@@ -354,7 +372,8 @@ func TestMachineRefusals(t *testing.T) {
 			invalid + badPath},
 		{"a failure outside the service", root + "failures: [{path: /HUNTER2, status: 404, form: e}]\n",
 			invalid + badPath},
-		{"an edit outside the service", root + "hostOff: {dark: [c], form: e, edits: [{path: //x, pointer: /a, value: 1}]}\n",
+		{"an edit outside the service", root +
+			"hostOff: {dark: [c], status: 503, form: e, edits: [{path: //x, pointer: /a, value: 1}]}\n",
 			invalid + badPath},
 		{"a path twice", res("{path: /redfish/v1, style: c, text: x}\n  - {path: /redfish/v1, style: c, when: [s], text: y}"),
 			invalid + "a path written twice"},
@@ -368,8 +387,8 @@ func TestMachineRefusals(t *testing.T) {
 			invalid + "a number not written as JSON writes it"},
 		{"a bare fraction", res("{path: /redfish/v1, style: c, body: {n: .5}}"),
 			invalid + "a number not written as JSON writes it"},
-		{"an edit's number not JSON's", root + "hostOff: {dark: [c], form: e, edits: [{path: /redfish/v1, pointer: /a, " +
-			"value: 0x1}]}\n", invalid + "a number not written as JSON writes it"},
+		{"an edit's number not JSON's", root + "hostOff: {dark: [c], status: 503, form: e, edits: [{path: /redfish/v1, " +
+			"pointer: /a, value: 0x1}]}\n", invalid + "a number not written as JSON writes it"},
 		{"a body that is no object", res("{path: /redfish/v1, style: c, body: [HUNTER2]}"),
 			invalid + "a body that is not an object"},
 		{"a member named by a list", res("{path: /redfish/v1, style: c, body: {[HUNTER2]: 1}}"),
@@ -393,17 +412,29 @@ func TestMachineRefusals(t *testing.T) {
 		body := strings.Replace(root, "c: {}", "c: {etag: {digits: 8}, headers: ["+strings.Join(heads, ", ")+
 			", [X-Text, \"$ {bogus} {type}\"]]}", 1)
 		body = strings.Replace(body, "errors: {e: {}}", "errors: {e: {headers: ["+strings.Join(forms, ", ")+"]}}", 1) +
-			"failures: [{path: /redfish/v1/x, status: 4, form: e, error: {code: A, messageId: B, " +
+			"failures: [{path: /redfish/v1/x, status: 404, form: e, error: {code: A, messageId: B, " +
 			"args: [\"${path}\", \"at ${path} and ${path}\", \"$ {bogus}\", \"${\", \"{path}\"]}}]\n"
 		if _, err := roost.ReadMachine([]byte(body)); err != nil {
 			t.Errorf("ReadMachine = %v", err)
+		}
+	})
+	t.Run("an answer, a failure and host off at the bounds of their statuses read", func(t *testing.T) {
+		body := root + "answers: {unauthorized: {status: 100, form: e}, top: {status: 599, form: e}}\n" +
+			"failures: [{path: /redfish/v1/x, status: 400, form: e}, {path: /redfish/v1/y, status: 599, form: e}]\n" +
+			"hostOff: {dark: [c], status: 400, form: e}\n"
+		if _, err := roost.ReadMachine([]byte(body)); err != nil {
+			t.Error(err)
+		}
+		if _, err := roost.ReadMachine([]byte(strings.Replace(body, "hostOff: {dark: [c], status: 400",
+			"hostOff: {dark: [c], status: 599", 1))); err != nil {
+			t.Error(err)
 		}
 	})
 	t.Run("one path under conditions no variant meets together reads", func(t *testing.T) {
 		body := res("{path: /redfish/v1, style: c, when: [s], text: x}\n"+
 			"  - {path: /redfish/v1, style: c, when: [\"!s\"], text: y}") +
 			"failures: [{path: /redfish/v1/x, status: 404, form: e, when: [s]}]\n" +
-			"hostOff: {dark: [c], form: e}\n"
+			"hostOff: {dark: [c], status: 503, form: e}\n"
 		if _, err := roost.ReadMachine([]byte(strings.Replace(body, "  - {path: /redfish/v1, style: c, when: [\"!s\"], text: y}",
 			"  - {path: /redfish/v1/x, style: c, when: [\"!s\"], text: y}", 1))); err != nil {
 			t.Errorf("a resource and a failure in no variant together: %v", err)
@@ -754,7 +785,7 @@ func TestMachinePaths(t *testing.T) {
 		},
 		"failure": func(p string) string { return root + "failures: [{path: " + p + ", status: 404, form: e}]\n" },
 		"edit": func(p string) string {
-			return root + "hostOff: {dark: [c], form: e, edits: [{path: " + p + ", pointer: /a, value: 1}]}\n"
+			return root + "hostOff: {dark: [c], status: 503, form: e, edits: [{path: " + p + ", pointer: /a, value: 1}]}\n"
 		},
 	}
 	for _, c := range []struct {

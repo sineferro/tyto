@@ -16,6 +16,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/roost"
 )
 
@@ -676,7 +677,13 @@ var scRefusals = []scRow{
 	{"a wait that retries 17 times", scSteps("  - bundle: {bundle: b}\n  - wait: {polls: 1, retry: 17, request: " + scRead +
 		", expect: {outcome: ok}}\n"), bad + retried},
 	{"a wait that retries a negative number of times", scSteps("  - bundle: {bundle: b}\n  - wait: {polls: 1, retry: -1, " +
-		"request: " + scRead + ", expect: {outcome: ok}}\n"), bad + retried},
+		"request: " + scRead + ", expect: {outcome: ok}}\n"), bad + "/steps/1/wait/retry: " + yamlread.ErrNumber.Error()},
+	{"a wait expecting a status in octal", scWait("{request: " + scRead + ", polls: 1, expect: {status: 0310}}"),
+		bad + "/steps/0/wait/expect/status: " + yamlread.ErrNumber.Error()},
+	{"an operator act expecting a status in octal", scSteps("  - operator: {act: clock-advance, body: {by: 1h}, " +
+		"expect: {status: 0620}}\n"), bad + "/steps/0/operator/expect/status: " + yamlread.ErrNumber.Error()},
+	{"a wait that polls in octal", scSteps("  - bundle: {bundle: b}\n  - wait: {polls: 010, request: " + scRead +
+		", expect: {outcome: ok}}\n"), bad + "/steps/1/wait/polls: " + yamlread.ErrNumber.Error()},
 	{"a wait that retries over 24 hours in all", scSteps("  - bundle: {bundle: b}\n  - wait: {polls: 2, every: 6h, retry: 2, " +
 		"request: " + scRead + ", expect: {outcome: ok}}\n"), bad + retried},
 	{"a wait that retries as the first step", scWait("{polls: 1, retry: 1, request: " + scRead + ", expect: {outcome: ok}}"),

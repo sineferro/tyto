@@ -139,7 +139,7 @@ func TestRuleRefusals(t *testing.T) {
 		ok               bool // the same body one step inside the bound loads
 	}{
 		{"an ETag of a negative number", "fingerprint: {controllers: {bmc: {etag: -1}}}\n",
-			valid("an ETag of no hex digits or over 64"), false},
+			valid("/fingerprint/controllers/etag: " + misread), false},
 		{"an ETag of zero digits", "fingerprint: {controllers: {bmc: {etag: 0}}}\n",
 			valid("an ETag of no hex digits or over 64"), false},
 		{"an ETag of 65 digits", "fingerprint: {controllers: {bmc: {etag: 65}}}\n",

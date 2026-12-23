@@ -298,6 +298,9 @@ func read(data []byte) (*family, error) {
 	if err := yamlread.Header(doc, yamlread.APIVersion, "Family"); err != nil {
 		return nil, err
 	}
+	if err := yamlread.Numbers(reflect.TypeFor[family](), doc, ""); err != nil {
+		return nil, invalid(err.Error())
+	}
 	var f family
 	if err := yamlread.DecodeText(data, &f); err != nil {
 		return nil, err
@@ -310,12 +313,12 @@ func (f *family) sourced() error {
 	var values []*yaml.Node
 	mark := func(_ string, n *yaml.Node) { values = append(values, n) }
 	valuesOf(profileType, &f.Defaults, "", mark)
-	if err := nulledIPMI(&f.Defaults, atDefaults); err != nil {
+	if err := numbered(&f.Defaults, atDefaults); err != nil {
 		return err
 	}
 	for i := range f.Images {
 		valuesOf(profileType, &f.Images[i].Profile, "", mark)
-		if err := nulledIPMI(&f.Images[i].Profile, atImage(i)); err != nil {
+		if err := numbered(&f.Images[i].Profile, atImage(i)); err != nil {
 			return err
 		}
 	}
@@ -328,6 +331,17 @@ func (f *family) sourced() error {
 		case !slices.Contains(keys, "value"):
 			return invalid("a value without its value key")
 		}
+	}
+	return nil
+}
+
+// numbered refuses a null in the IPMI of the profile p at at, and a number of p not written as every number of a roost is.
+func numbered(p *yaml.Node, at string) error {
+	if err := nulledIPMI(p, at); err != nil {
+		return err
+	}
+	if err := yamlread.Numbers(profileType, p, at); err != nil {
+		return invalid(err.Error())
 	}
 	return nil
 }

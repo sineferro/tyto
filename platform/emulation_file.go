@@ -13,7 +13,8 @@ import (
 const maxEmulationFile = 1 << 20
 
 // ParseEmulation reads one emulation file that stands alone, held to the rules of a tree's but for what only a tree can
-// say: whether the levels, links, signals and parts it names are there.
+// say: whether the levels, links, signals and parts it names are there, have their firmware and power, and are flashed by
+// the controller. A file that a tree takes is read.
 func ParseEmulation(data []byte) (*Emulation, error) {
 	const name = "emulation.yaml"
 	if len(data) > maxEmulationFile {
@@ -35,11 +36,19 @@ func ParseEmulation(data []byte) (*Emulation, error) {
 	return &e, nil
 }
 
-// standing is a topology and hardware that hold whatever e refers to.
+// standing is a topology and hardware that hold whatever e refers to: each part with its firmware and power, flashed by
+// the controller.
 func standing(e *Emulation) (*Topology, *Hardware) {
 	t := &Topology{Controllers: map[string]Controller{}}
 	h := &Hardware{Signals: map[string]Signal{}, Components: map[string]Component{}, Statechart: map[string]Chart{}}
-	var levels []string
+	var levels, flashed []string
+	part := func(of, firmware string) {
+		c := h.Components[of]
+		c.Firmware = append(c.Firmware, firmware)
+		h.Components[of] = c
+		h.Statechart[of] = Chart{Regions: []string{"power"}}
+		flashed = append(flashed, of)
+	}
 	for _, r := range e.Recipes {
 		levels = append(levels, r.Levels...)
 		for _, l := range r.Links {
@@ -47,14 +56,23 @@ func standing(e *Emulation) (*Topology, *Hardware) {
 		}
 		for _, x := range r.I2C {
 			h.Signals[x.Signal] = Signal{}
+			for _, s := range x.Signals {
+				h.Signals[s] = Signal{}
+			}
+			if x.Of != "" {
+				part(x.Of, x.Firmware)
+			}
 			for _, g := range x.Registers {
-				c := h.Components[g.Of]
-				c.Firmware = append(c.Firmware, g.Firmware)
-				h.Components[g.Of] = c
-				h.Statechart[g.Of] = Chart{Regions: []string{"power"}}
+				part(g.Of, g.Firmware)
+			}
+		}
+		for _, s := range r.Storage {
+			if s.Holds != nil {
+				part(s.Holds.Component, s.Holds.Firmware)
 			}
 		}
 	}
+	h.Wiring = map[string]Wiring{"bmc": {Flash: flashed}}
 	slices.Sort(levels)
 	bmc := t.Controllers["bmc"]
 	bmc.Levels = slices.Compact(levels)

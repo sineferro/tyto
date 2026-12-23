@@ -21,7 +21,7 @@ func emuSideless(t *testing.T) string {
 		t.Fatal("the rich file has no lines")
 	}
 	return strings.Replace(head, "- levels: [\"STD-1.0.1\"]\n    images:", "- images:", 1) +
-		"    clock: {rtc: aspeed, at: 0x1e781000}\n    ready: {within: 3m}\n"
+		"    clock: {rtc: two-counter, at: 0x1e781000}\n    ready: {within: 3m}\n"
 }
 
 func TestEmulationLinkPort(t *testing.T) {

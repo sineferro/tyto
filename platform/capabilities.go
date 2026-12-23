@@ -1142,11 +1142,16 @@ func (l *EventLog) check() error {
 	if len(l.Logs) == 0 || len(l.Logs) > MaxLogs {
 		return errors.New("an event log of no log, or of more logs than a controller holds")
 	}
+	services := map[string]bool{}
 	for n, m := range l.Logs {
 		if !name.MatchString(n) || len(n) > maxCapValue || !m.valid() {
 			return errors.New("a log of no name, not at a path, of a capacity or a full log out of bounds, " +
 				"of no type, or with an entry not well formed")
 		}
+		if services[m.Service] {
+			return errors.New("two logs at one log service")
+		}
+		services[m.Service] = true
 	}
 	return nil
 }
