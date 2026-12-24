@@ -248,7 +248,8 @@ func TestParseGates(t *testing.T) {
 		}
 	})
 	t.Run("the suites that run node's cases run its composition tests too", func(t *testing.T) {
-		for file, names := range map[string][]string{"replay.txt": {"REPLAY"}, "model.txt": {"MODEL"}} {
+		for file, names := range map[string][]string{"replay.txt": {"REPLAY"}, "model.txt": {"MODEL"},
+			"ipmi.txt": {"IPMI"}} {
 			suites := repoSuites(t, file)
 			for _, name := range names {
 				if dirs := suites[name].Dirs; !slices.Contains(dirs, "./node") || !slices.Contains(dirs, "./node/e2e") {
@@ -260,7 +261,7 @@ func TestParseGates(t *testing.T) {
 	t.Run("the repository's IPMI gates file parses", func(t *testing.T) {
 		got := repoSuites(t, "ipmi.txt")
 		if s := got["IPMI"]; len(got) != 1 ||
-			!slices.Equal(s.Dirs, []string{"./view/ipmi", "./node", "./testing/roostrun"}) ||
+			!slices.Equal(s.Dirs, []string{"./view/ipmi", "./node", "./node/e2e", "./testing/roostrun"}) ||
 			!slices.Equal(s.IDs, []string{"T-IPMI-001", "T-IPMI-002", "T-IPMI-003", "T-IPMI-004", "T-IPMI-005",
 				"T-IPMI-006", "T-IPMI-007", "T-IPMI-008", "T-IPMI-010", "T-IPMI-011", "T-IPMI-012", "T-IPMI-013", "T-IPMI-014",
 				"T-IPMI-015", "T-IPMI-020", "T-IPMI-021", "T-IPMI-022", "T-IPMI-023", "T-IPMI-024", "T-IPMI-025",
@@ -270,7 +271,7 @@ func TestParseGates(t *testing.T) {
 				"T-IPMI-070", "T-IPMI-071", "T-IPMI-072", "T-IPMI-073", "T-IPMI-080", "T-IPMI-081", "T-IPMI-082",
 				"T-IPMI-091", "T-IPMI-092"}) {
 			t.Errorf("suites %v, want IPMI alone, of 001..008, 010..015, 020..027, 030..034, 040..044, 050..052, 060..063, "+
-				"070..073, 080..082, 091 and 092 in ./view/ipmi, ./node and ./testing/roostrun", got)
+				"070..073, 080..082, 091 and 092 in ./view/ipmi, ./node, ./node/e2e and ./testing/roostrun", got)
 		}
 	})
 	t.Run("the repository's host gates files parse", func(t *testing.T) {

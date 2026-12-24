@@ -4,6 +4,10 @@ package machine
 
 import (
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/sineferro/roost/clock"
@@ -112,3 +116,175 @@ const (
 
 // Responses are every way an OS answers, in a fixed order.
 func Responses() []Response { return []Response{OSHonours, OSIgnores, OSDelays} }
+
+var _ Machine = (*Core)(nil)
+
+// Core is the machine of one node: one writer goroutine applies each command and each due transition whole.
+//
+// A snapshot Save writes, and Restore reads, is one JSON object:
+//
+//	{"format": 2, "sku": "<id>", "seed": <uint64>, "now": "<RFC 3339>",
+//	 "state": {"<key>": {"text": "<text>", "validity": "<validity>"}},
+//	 "scheduled": [{"due": "<RFC 3339>", "target": "<computer or component>", "event": "<what the transition ends>"}]}
+//
+// A transition ends a power request ("power-on", "power-off") or a reset ("host-reset", "dc-cycle", "ac-cycle"),
+// moves a POST to its next state ("boot-progress"), or is an OS acting on a graceful request ("shutdown",
+// "restart"); its target is the computer. One more ends a firmware apply ("apply-done"), and its target is the
+// component, which then holds an applying slot, and no other does. Restore refuses a transition not due after the
+// snapshot's instant: a save never holds one.
+type Core struct {
+	// What the machine is built from, which nothing changes once it is built.
+	clk     clock.Clock
+	id      string
+	hw      *platform.Hardware
+	pl      plan
+	delays  map[string]Delays
+	hosts   map[string]Host
+	maxHist int
+	seed    uint64
+
+	w   writerLoop // writer.go
+	pub published  // writer.go: all that readers see but what computers holds
+
+	// The writer's step (writer.go): the state as of the last batch, which the next step builds on, the batches that readers
+	// see once it ends, and the scratch of a committed txn, for the next to take: a tick may set every signal.
+	head    *view
+	unshown []unshownBatch
+	spare   scratch
+	samples samples // tick.go
+
+	sched schedule // writer.go
+	hooks hookSet  // writer.go
+	sig   signals  // tick.go
+
+	computers map[string]*computer // every one of the hardware's
+	given     []hostOrder          // the orders of this step, which the backends get once readers see it
+	again     []string             // the computers a restart powers on, once the commit that ended their power-off is done
+	toTell    []askOf              // the waits of this step, which the BIOS get once readers see it
+}
+
+// computer is what the machine keeps of one computer beside its state.
+type computer struct {
+	att     *attachment // its backend, where one runs its host in place of the timers
+	ordered bool        // whether its boot order was written since its last boot was given one
+	bios    BIOS        // what its host's start waits for, if it waits
+	asks    uint64      // how many such waits it has had
+	open    uint64      // the number of the wait that is open, 0 for none
+	typed   []byte      // what was typed to its console that its host has not read
+
+	// What readers are shown of it, guarded by published.mu.
+	out *output
+	run *hostRun
+}
+
+// New returns a machine running cfg.
+func New(cfg Config) (*Core, error) {
+	m, err := newCore(cfg)
+	if err != nil {
+		return nil, err
+	}
+	go m.loop()
+	if m.ticking() {
+		m.submit(m.armTick)
+	}
+	return m, nil
+}
+
+// newCore is the machine of cfg, with no writer goroutine started.
+func newCore(cfg Config) (*Core, error) {
+	if cfg.Hardware == nil || cfg.Clock == nil || cfg.History <= 0 {
+		return nil, ErrConfig
+	}
+	if err := checkWords(cfg.Hardware); err != nil {
+		return nil, err
+	}
+	delays := make(map[string]Delays, len(cfg.Delays))
+	for id, d := range cfg.Delays {
+		d.Resets = maps.Clone(d.Resets)
+		delays[id] = d
+	}
+	hosts := make(map[string]Host, len(cfg.Hosts))
+	for id, h := range cfg.Hosts {
+		h.Post = slices.Clone(h.Post)
+		hosts[id] = h
+	}
+	m := &Core{clk: cfg.Clock, id: cfg.SKU, hw: cfg.Hardware, delays: delays, hosts: hosts, maxHist: cfg.History,
+		seed:      cfg.Seed,
+		w:         writerLoop{jobs: make(chan *job), quit: make(chan struct{}), done: make(chan struct{})},
+		pub:       published{more: make(chan struct{}), restMore: make(chan struct{})},
+		computers: map[string]*computer{}}
+	if !m.build() || !savable(cfg.SKU) {
+		return nil, ErrConfig
+	}
+	for id := range m.hw.Computers {
+		m.computers[id] = &computer{out: &output{more: make(chan struct{})}}
+	}
+	for _, id := range cfg.Supplied {
+		if _, known := m.hw.Components[id]; !known {
+			return nil, ErrConfig
+		}
+		m.pl.known[Region(id, Supplies)] = struct{}{}
+	}
+	for k := range m.pl.known {
+		if !savable(string(k)) {
+			return nil, ErrConfig
+		}
+	}
+	vals := maps.Clone(cfg.State)
+	if vals == nil {
+		vals = map[Key]Value{}
+	}
+	for _, k := range m.pl.regions {
+		if _, ok := vals[k]; !ok && k != UnitPower {
+			vals[k] = m.pl.start[k]
+		}
+	}
+	// A start that gives a link no set width takes the width it shows as set, as a capture shows it, or else its width.
+	for id, l := range m.pl.links {
+		set, shown := Region(id, LinkSet), Region(id, LinkWidth)
+		if _, ok := vals[set]; !ok {
+			vals[set] = Value{Text: strconv.Itoa(l.width), Validity: Valid}
+			if v, ok := vals[shown]; ok {
+				vals[set] = v
+			}
+		}
+		if _, ok := vals[shown]; !ok {
+			vals[shown] = Value{Text: m.shown(func(k Key) (Value, bool) { v, ok := vals[k]; return v, ok }, id),
+				Validity: Valid}
+		}
+	}
+	if !m.signals(vals) {
+		return nil, ErrConfig
+	}
+	if err := m.counters(); err != nil {
+		return nil, err
+	}
+	if err := m.clearings(vals); err != nil {
+		return nil, err
+	}
+	quantities := 0
+	for k, v := range vals {
+		p := k.parts()
+		if p.class == 0 || !savable(v.Text) || p.class == FaultKey && (p.name == FaultDark || p.name == FaultFallback) {
+			return nil, ErrConfig
+		}
+		if p.class == QuantityKey {
+			quantities++
+			m.pl.known[k] = struct{}{}
+		}
+	}
+	if quantities > maxQuantities || len(vals)+len(m.hw.Computers) > maxEntries || !m.check(vals, nil) ||
+		!m.steady(vals, nil, nil) || !m.flashing(vals, nil) {
+		return nil, ErrConfig
+	}
+	if !m.replaceable(vals) {
+		return nil, fmt.Errorf("%w: %w", ErrConfig, ErrUnreplaceable)
+	}
+	m.head = m.sig.lay.view(0, vals)
+	m.pub.cur.Store(m.head)
+	m.pub.rest = m.atRest()
+	for id, c := range m.computers {
+		c.run = &hostRun{m.running(id), make(chan struct{})}
+	}
+	return m, nil
+}

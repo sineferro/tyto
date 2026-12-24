@@ -5,7 +5,6 @@ package controller
 import (
 	"cmp"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -437,32 +436,6 @@ func (s *Sim) listAccounts(now time.Time) Answer {
 		h = append(h, wire.Header{Name: "ETag", Value: tag})
 	}
 	return Answer{Status: http.StatusOK, Header: s.dated(h, now), Body: body}
-}
-
-// accountsTag is the tag of body, the account listing served in place of was, captured with the tag captured: by the
-// family's rule where the controller has one, else a digest of its own.
-func (s *Sim) accountsTag(captured string, was, body []byte) string {
-	if s.binding != nil && s.binding.ETag != nil {
-		if tag := s.binding.ETag(s.accts).Tag(s.tagKey(), s.accts, captured, was, body); tag != "" {
-			return tag
-		}
-	}
-	sum := sha256.Sum256(body)
-	return `"` + hex.EncodeToString(sum[:16]) + `"`
-}
-
-// bodyTag is the @odata.etag body holds at its top, as written, and whether it holds one.
-func bodyTag(body []byte) ([]byte, bool) {
-	pairs, err := membersOf(body)
-	if err != nil {
-		return nil, false
-	}
-	for _, p := range pairs {
-		if p.key == tagName {
-			return p.raw, true
-		}
-	}
-	return nil, false
 }
 
 // accountProps are the properties a create takes; the first three it must set.

@@ -433,3 +433,39 @@ func (w *walker) transition() error {
 	w.sched = append(w.sched, pending{Due: at, Target: f["target"], Event: f["event"]})
 	return nil
 }
+
+// Save writes the machine as a snapshot, between commands, once every transition due by now is applied. with, if
+// given, runs between the same commands, so that what it reads of the hooks is of the same instant.
+func (m *Core) Save(w io.Writer, with func()) error { return m.save(w, with, false) }
+
+// SaveAtRest is Save for a machine that another is to replace, and leaves m at rest, whether or not it fails: time stands
+// still for it at the snapshot's instant, so that no transition or tick falls due on it that the snapshot holds, and each
+// happens once, on the machine that goes on. At rest m answers reads and takes commands as ever, as of that instant; what a
+// command changes then is lost with m, or kept where Resume ends the rest. TakeBackends leaves m at rest for good.
+func (m *Core) SaveAtRest(w io.Writer, with func()) error { return m.save(w, with, true) }
+
+func (m *Core) save(w io.Writer, with func(), rest bool) error {
+	var b []byte
+	var err error
+	if !m.submit(func() {
+		now := m.now()
+		m.drain(now)
+		if rest {
+			m.sched.still = now
+		}
+		b, err = m.encode(now)
+		if with != nil {
+			with()
+		}
+	}) {
+		return ErrStopped
+	}
+	if err != nil {
+		return err
+	}
+	n, err := w.Write(b)
+	if err == nil && n < len(b) {
+		err = io.ErrShortWrite
+	}
+	return err
+}

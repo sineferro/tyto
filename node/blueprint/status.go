@@ -9,27 +9,12 @@ import (
 	"strings"
 	"time"
 
-	proto "github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 )
-
-// channelLimit names the row of the highest level that a session on the channel may have.
-const channelLimit = "IPMI channel limit"
-
-// LimitInForce puts the channel's limit in force now in its row, with a client as its source where one set another than the
-// set's. It is none where the node moved to a level without IPMI meanwhile.
-func LimitInForce(rows []operator.Sourced, c platform.IPMIChannel, now proto.Privilege) {
-	_, stated := c.InEffect()
-	i := slices.IndexFunc(rows, func(r operator.Sourced) bool { return r.Name == channelLimit })
-	if i >= 0 && now != 0 && now != stated.Privilege() {
-		rows[i].Value, rows[i].From = (profile.NoAccess + profile.Level(now)).String(), "client"
-	}
-}
 
 // sourced are the values a modelled node runs on that no capture supplied: the host's and the BMC's timings as
 // the platform states them, or by default, and the regions nothing set.

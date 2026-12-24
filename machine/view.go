@@ -3,8 +3,11 @@
 package machine
 
 import (
+	"cmp"
 	"iter"
 	"maps"
+	"slices"
+	"time"
 )
 
 // view is the machine as of one batch; it is never changed once published.
@@ -114,4 +117,26 @@ func (v *view) next(seq uint64, changes []Change, at []int) *view {
 		}
 	}
 	return n
+}
+
+// stamped is a view read at one instant of the clock.
+type stamped struct {
+	*view
+	now time.Time
+}
+
+func (s stamped) Now() time.Time { return s.now }
+
+// View is the machine now: the current view, dated by the clock at this read and not by its last batch.
+func (m *Core) View() Instant { return stamped{m.pub.cur.Load(), m.clk.Now()} }
+
+// State is the machine now, as View is, and every key it holds, in order.
+func (m *Core) State() (Instant, []Change) {
+	now := stamped{m.pub.cur.Load(), m.clk.Now()}
+	var held []Change
+	for k, v := range now.all() {
+		held = append(held, Change{Key: k, Value: v})
+	}
+	slices.SortFunc(held, func(a, b Change) int { return cmp.Compare(a.Key, b.Key) })
+	return now, held
 }

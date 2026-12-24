@@ -14,7 +14,6 @@ import (
 
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/literal"
 	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
@@ -65,10 +64,6 @@ type Binding struct {
 	Apart map[machine.Key]string
 }
 
-// WithBinding has the controller write the properties b binds from the machine as of each request's view, and
-// tag by b a body they or the pins changed. A binding with no At binds nothing, and one with no ETag tags nothing.
-func WithBinding(b Binding) Option { return func(s *settings) { s.binding = &b } }
-
 // maxScalars bounds the scalars of a body the controller writes into.
 const maxScalars = 1 << 20
 
@@ -106,50 +101,6 @@ func (s *Sim) rendered(path string, res Resource, view View) Resource {
 	}
 	res = s.tagged(path, res, res.Body, s.withReadings(path, res.Body, view, nil), view)
 	res.Body = s.run(path, res.Body, nil, view)
-	return res
-}
-
-// tagged is res with body in place of was, the body it was captured with, tagged by the rule of path's controller
-// where they differ, as of view.
-func (s *Sim) tagged(path string, res Resource, was, body []byte, view View) Resource {
-	if bytes.Equal(body, was) {
-		return res
-	}
-	res.Body = body
-	if s.binding == nil || s.binding.ETag == nil {
-		return res
-	}
-	tag := ""
-	at := -1
-	for i, h := range res.Header {
-		if strings.EqualFold(h.Name, "ETag") {
-			tag, at = h.Value, i
-			break
-		}
-	}
-	key := s.tagKey()
-	if m := s.remembered(view); m != nil {
-		key = m.tagKey
-	}
-	rule := s.binding.ETag(path)
-	fresh := rule.Tag(key, path, tag, was, body)
-	res.Header = slices.Clone(res.Header)
-	switch {
-	case at < 0 && rule.InBody != 0:
-		res.Body = withoutMember(body, tagName)
-	case at < 0:
-	case fresh == "":
-		res.Header = slices.Delete(res.Header, at, at+1)
-		if rule.InBody != 0 {
-			res.Body = withoutMember(body, tagName)
-		}
-	case rule.InBody != 0:
-		res.Header[at] = wire.Header{Name: res.Header[at].Name, Value: fresh}
-		res.Body = repeated(body, fresh)
-	default:
-		res.Header[at] = wire.Header{Name: res.Header[at].Name, Value: fresh}
-		res.Body = retagged(body, tag, fresh)
-	}
 	return res
 }
 
@@ -735,9 +686,6 @@ func splice(body []byte, cuts []overwrite) []byte {
 	return append(out, body[from:]...)
 }
 
-// tagName is the member in which a body repeats its tag.
-const tagName = "@odata.etag"
-
 // topLevel is the value of body's member name, where it has one at its top level.
 func topLevel(body []byte, name string) ([]byte, bool) {
 	ms, err := redfish.Members(body)
@@ -746,30 +694,4 @@ func topLevel(body []byte, name string) ([]byte, bool) {
 		return nil, false
 	}
 	return body[ms[i].Value.Start:ms[i].Value.End], true
-}
-
-// repeated is body with the tag it repeats at its top level, in whatever form, fresh.
-func repeated(body []byte, fresh string) []byte {
-	ms, err := redfish.Members(body)
-	i := rfbody.Index(ms, tagName)
-	if err != nil || i < 0 {
-		return body
-	}
-	quoted, err := jsontext.AppendQuote(nil, fresh)
-	if err != nil {
-		return body
-	}
-	return slices.Concat(body[:ms[i].Value.Start], quoted, body[ms[i].Value.End:])
-}
-
-// retagged is body with the tag it repeats at its top level fresh, where it repeats the one it was captured with.
-func retagged(body []byte, captured, fresh string) []byte {
-	tag, ok := topLevel(body, tagName)
-	if !ok {
-		return body
-	}
-	if was, err := jsontext.AppendUnquote(nil, tag); err != nil || string(was) != captured {
-		return body
-	}
-	return repeated(body, fresh)
 }

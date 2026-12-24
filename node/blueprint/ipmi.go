@@ -3,9 +3,7 @@
 package blueprint
 
 import (
-	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	proto "github.com/sineferro/roost/ipmi"
@@ -17,7 +15,6 @@ import (
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -27,65 +24,6 @@ func (mo *Model) ipmi() *platform.IPMI {
 		return nil
 	}
 	return mo.pl.Sets[string(answerer.BMC)].IPMI
-}
-
-// channelRows say what channel a set's IPMI is served on, and whether the set states it.
-func channelRows(c platform.IPMIChannel) []profile.Sourced {
-	from := func(stated bool) profile.From {
-		if stated {
-			return profile.Manual
-		}
-		return profile.Provisional
-	}
-	number, limit := c.InEffect()
-	return []profile.Sourced{
-		{Name: "IPMI channel number", Value: strconv.Itoa(int(number)), From: from(c.Number != nil)},
-		{Name: channelLimit, Value: limit.String(), From: from(c.Limit != 0)}}
-}
-
-// chassisRows say whose version the firmware revision is, of hardware hw, what each control of Chassis Control does, and at
-// which places the state of the chassis is.
-func chassisRows(i *platform.IPMI, hw *platform.Hardware) []profile.Sourced {
-	version := profile.Sourced{Name: "IPMI firmware revision", Value: "the manager's FirmwareVersion", From: profile.Provisional}
-	if i.Firmware != nil {
-		version.Value, version.From = *i.Firmware, profile.Manual
-	} else if slots := ownFirmware(hw); len(slots) == 1 {
-		version.Value = firmwareKey(hw, slots[0])
-	}
-	out := []profile.Sourced{version}
-	for _, c := range i.Control.Rows() {
-		from := profile.Provisional
-		if c.Stated {
-			from = profile.Manual
-		}
-		out = append(out, profile.Sourced{Name: "IPMI chassis control " + c.Name, Value: string(c.Act), From: from})
-	}
-	if i.RestorePolicyAt != nil {
-		out = append(out, profile.Sourced{Name: "IPMI restore policy place", Value: *i.RestorePolicyAt, From: profile.Manual})
-	}
-	if i.Identify != nil {
-		out = append(out, profile.Sourced{Name: "IPMI identify place", Value: fmt.Sprintf("%s, lit %s and off %s",
-			i.Identify.At, i.Identify.Lit, i.Identify.Off), From: profile.Manual})
-	}
-	return out
-}
-
-// bootRow says whose the boot flags of a set's IPMI are, and which store a boot takes, where the controller has any.
-func bootRow(b *platform.IPMIBoot, flags bool) operator.Sourced {
-	row := operator.Sourced{Controller: string(answerer.BMC), Name: "IPMI boot store", Value: platform.BootJoined,
-		From: string(profile.Provisional)}
-	if b != nil {
-		row.From = string(profile.Manual)
-	}
-	switch {
-	case !flags:
-		row.Value = "none, as the controller writes no boot override"
-	case b != nil && b.Consumes == platform.BootIPMI:
-		row.Value = "split, a boot takes IPMI's"
-	case b != nil && b.Consumes == platform.BootRedfish:
-		row.Value = "split, a boot takes Redfish's"
-	}
-	return row
 }
 
 // suiteIDs are the cipher suites that a family offers, in their order.

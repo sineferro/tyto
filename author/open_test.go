@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/sanitize"
 	"github.com/sineferro/tyto/author/authortest"
 )
@@ -130,4 +131,35 @@ func TestVerifiedOnce(t *testing.T) {
 			t.Errorf("Propose of %q verified %v, want %v", c.capture, got, c.want)
 		}
 	}
+}
+
+func TestSetsRead(t *testing.T) {
+	t.Run("T-ROOST-024", func(t *testing.T) {
+		dir := authortest.Roost(t, "plain", "cap")
+		write(t, dir, "platforms/x/controllers/bmc/L1.yaml", "apiVersion: tyto/v1\nkind: ControllerSet\nbogus: [\n")
+		if _, err := Find(Request{Roost: dir, Capture: "cap"}); !errors.Is(err, ErrSets) {
+			t.Errorf("Find with a set that does not read = %v, want %v", err, ErrSets)
+		}
+	})
+	t.Run("T-ROOST-025", func(t *testing.T) {
+		for _, c := range []struct {
+			name string
+			err  error
+			want error
+		}{
+			{"a verify finding", &exit.Error{Kind: exit.Findings}, ErrFinding},
+			{"a verify that cannot read its input", &exit.Error{Kind: exit.Usage}, ErrReport},
+			{"a verify that fails itself", &exit.Error{Kind: exit.Internal}, ErrVerify},
+			{"an error that is none of the sanitizer's", errors.New("x"), ErrVerify},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				if got := verdict(c.err); got != c.want {
+					t.Errorf("verdict = %v, want %v", got, c.want)
+				}
+			})
+		}
+		if verdict(nil) != nil {
+			t.Error("a verify that passes is refused")
+		}
+	})
 }

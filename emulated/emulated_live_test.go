@@ -172,9 +172,9 @@ func TestLive(t *testing.T) {
 		if booted == nil {
 			t.Skip("no firmware was booted for it")
 		}
-		sensor, ok := booted.Parts()[0].(*i2c.Sensor)
+		sensor, ok := booted.Parts()[0].Device.(*i2c.Sensor)
 		if !ok {
-			t.Fatalf("the SDK recipe's first part is %T, not a sensor", booted.Parts()[0])
+			t.Fatalf("the SDK recipe's first part is %T, not a sensor", booted.Parts()[0].Device)
 		}
 		sensor.Set(21.5, true) // before the driver looks for the part, which a part that is not there does not answer
 		sh := shellOf(t)
@@ -288,7 +288,8 @@ func TestSDKRecipe(t *testing.T) {
 		}
 	}
 	macs := map[string][6]byte{"eth0": macOne}
-	if _, err := commandLine(rec, testkit.SocketDir(t), macs, "127.0.0.1:8443", "127.0.0.1:8623", true, nil, nil); err != nil {
+	_, err := commandLine(rec, played(t, rec), testkit.SocketDir(t), macs, "127.0.0.1:8443", "127.0.0.1:8623", true, nil, nil)
+	if err != nil {
 		t.Errorf("the SDK recipe makes no command line: %v", err)
 	}
 }

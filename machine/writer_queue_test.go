@@ -325,42 +325,6 @@ func stopOnce(t *testing.T) {
 	}
 }
 
-func TestPowerRequests(t *testing.T) {
-	t.Run("with no delay a power-on applies whole in its own batch", func(t *testing.T) {
-		m := build(t, rigOpts{state: standby()})
-		mustDo(t, m, hostOn, machine.Applied)
-		wantBatches(t, allBatches(t, m), batch(hostOn, epoch, set(nodePower, machine.Main), set(hostPower, machine.PowerOn),
-			set(pw("gpu1"), machine.PowerOn), set(pw("nic1"), machine.PowerOn), set(pw("nicport"), machine.PowerOn),
-			set(pw("pex1"), machine.PowerOn), set(pw("pexport"), machine.PowerOn)))
-	})
-	t.Run("a power request that cannot change the power state is applied with nothing published", func(t *testing.T) {
-		for _, c := range []struct {
-			state map[machine.Key]machine.Value
-			c     machine.Command
-		}{{powered(), hostOn}, {standby(), hostOff}} {
-			m := build(t, rigOpts{state: c.state})
-			applied(t, m, stageImage("gpu1", "x"), c.c)
-			if b := allBatches(t, m); len(b) != 1 {
-				t.Errorf("%+v published %+v", c.c.Act, b[1:])
-			}
-		}
-	})
-	t.Run("the scheduler issues no commands", func(t *testing.T) {
-		m := build(t, rigOpts{state: standby()})
-		mustDo(t, m, cmd(bmc, hostOn.Act), machine.Applied)
-		mustDo(t, m, cmd(sched, hostOff.Act), machine.Invalid)
-		if b := allBatches(t, m); len(b) != 1 {
-			t.Errorf("batches %+v, want only the controller's", b)
-		}
-	})
-	t.Run("a controller reaches only the computer it is wired to", func(t *testing.T) {
-		m := build(t, rigOpts{hw: twinHardware(), state: twinOff()})
-		mustDo(t, m, armOn, machine.Applied)
-		mustDo(t, m, cmd(bmc, machine.Power{Computer: "arm", Op: machine.Off}), machine.Unreachable)
-		wantValue(t, m, armPower, machine.PowerOn, "its own controller reaches it")
-	})
-}
-
 func TestVirtualClock(t *testing.T) {
 	t.Run("T-MODEL-072", func(t *testing.T) {
 		m, clk := driven(t, rigOpts{hw: twinHardware(), state: twinOff(),

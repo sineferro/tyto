@@ -382,3 +382,31 @@ func (s *Sim) fetchFailed(now time.Time) (Answer, func(*update.Run)) {
 	}
 	return s.endedTask(transferFailed, now)
 }
+
+func (s *Sim) upload(path string) bool {
+	return path != "" && (path == s.uploads.push || path == s.uploads.form || path == s.uploads.simple)
+}
+
+// updateService is where a capture holds the update service.
+const updateService = "/redfish/v1/UpdateService"
+
+// uploadURIs are the upload targets the update service names: its push URI, its multipart push URI and its SimpleUpdate
+// action.
+type uploadURIs struct{ push, form, simple string }
+
+func uploadsOf(src Recorded) uploadURIs {
+	res, ok := src.Captured(updateService)
+	var u struct {
+		Push    string `json:"HttpPushUri"`
+		Multi   string `json:"MultipartHttpPushUri"`
+		Actions struct {
+			Simple struct {
+				Target string `json:"target"`
+			} `json:"#UpdateService.SimpleUpdate"`
+		} `json:"Actions"`
+	}
+	if !ok || strictly(res.Body, &u) != nil {
+		return uploadURIs{}
+	}
+	return uploadURIs{u.Push, u.Multi, u.Actions.Simple.Target}
+}

@@ -119,6 +119,7 @@ type replay struct {
 	n     *node.Node
 	clk   *clock.Driven
 	store *importer.Store
+	start nodetest.Rig
 }
 
 // replaying serves s on the profiles of table, as the family it was imported as.
@@ -173,7 +174,7 @@ func modelServed(t *testing.T, cfg rig) *replay {
 	t.Helper()
 	clk := clock.NewDriven(epoch)
 	n := servingOn(t, cfg, clk)
-	return &replay{Replay: nodetest.ReplayAt(t, n.RedfishAddr().String()), n: n, clk: clk, store: cfg.Capture}
+	return &replay{Replay: nodetest.ReplayAt(t, n.RedfishAddr().String()), n: n, clk: clk, store: cfg.Capture, start: cfg.Rig}
 }
 
 // servedMachine serves m with its platform tree at start, the machine switches on turned on in its capture, on a clock

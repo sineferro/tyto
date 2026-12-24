@@ -75,8 +75,8 @@ func (e *Controller) report() { e.node.Acting(func() { e.tell(e.node.Machine()) 
 
 // tell is report to mo, the machine the node runs. It requires the operator's lock.
 func (e *Controller) tell(mo Machine) {
-	for i, x := range e.recipe.I2C {
-		part, ok := e.c.Parts()[i].(*i2c.CPLDConfig)
+	for i, x := range e.c.Parts() {
+		part, ok := x.Device.(*i2c.CPLDConfig)
 		if !ok {
 			continue
 		}
@@ -177,16 +177,15 @@ type image struct {
 func (e *Controller) push(ctx context.Context, mo Machine) {
 	view := mo.View()
 	e.pushLines(mo, view)
-	parts := e.c.Parts()
 	cycled := false
-	for i, x := range e.recipe.I2C {
-		switch part := parts[i].(type) {
+	for i, x := range e.c.Parts() {
+		switch part := x.Device.(type) {
 		case *i2c.Sensor:
 			v, ok := view.Value(machine.Quantity(x.Signal))
 			c, err := strconv.ParseFloat(v.Text, 64)
 			part.Set(c, ok && v.Validity == machine.Valid && err == nil)
 		case *i2c.EEPROM:
-			e.pushFRU(ctx, mo, part, x, &e.given[i])
+			e.pushFRU(ctx, mo, part, x.RecipeI2C, &e.given[i])
 		case *i2c.CPLD:
 			var regs [256]byte
 			for _, g := range x.Registers {
@@ -195,11 +194,11 @@ func (e *Controller) push(ctx context.Context, mo Machine) {
 			part.Set(regs)
 			part.SetSilent(x.Of != "" && e.silent(x.Of, view))
 		case *i2c.PMBus:
-			part.Set(powerOf(x, view))
+			part.Set(powerOf(x.RecipeI2C, view))
 		case *endpoint.Endpoint:
 			part.Changed()
 		case *i2c.CPLDConfig:
-			cycled = e.pushCPLD(part, x, mo, &e.given[i]) || cycled
+			cycled = e.pushCPLD(part, x.RecipeI2C, mo, &e.given[i]) || cycled
 		}
 	}
 	if cycled {

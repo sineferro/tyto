@@ -46,7 +46,7 @@ func trayRig(t *testing.T, place map[string]string) rig {
 func wantTray(t *testing.T, r *replay, when, slot, rack string) {
 	t.Helper()
 	l := lanOf(t, r)
-	fru := l.areas(l.in(replayAccount), 0).Product.Custom
+	fru := l.Areas(l.In(replayAccount), 0).Product.Custom
 	if s, k := servedLiteral(t, r, trayAt, slotPtr), shownText(t, r, trayAt, rackPtr); s != slot || k != rack ||
 		!slices.Equal(fru, []string{rack}) {
 		t.Errorf("%s: Redfish shows slot %s of rack %s and the device %q; want slot %s of rack %s", when, s, k, fru, slot,

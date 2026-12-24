@@ -179,3 +179,19 @@ func TestHardwareWords(t *testing.T) {
 		}
 	})
 }
+
+func TestChartEvents(t *testing.T) {
+	for name, events := range map[string]map[string]string{
+		"an event no parent sends":   {"sideways": "propagate"},
+		"an action that is no event": {"power-off": "sideways"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hw := rigHardware()
+			hw.Statechart["nic1"] = chart("host", []string{machine.PowerRegion}, events, nil)
+			tryNew(t, name, machine.Config{SKU: "rig", Hardware: hw, State: powered()}, false)
+		})
+	}
+	hw := rigHardware()
+	hw.Statechart["nic1"] = chart("host", []string{machine.PowerRegion}, map[string]string{"dc-cycle": "power-off"}, nil)
+	build(t, rigOpts{hw: hw})
+}

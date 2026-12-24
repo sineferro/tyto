@@ -150,7 +150,7 @@ let another process take it.
 live as it takes its view, after any wait it makes, so a relayed controller answering within that read uses the same
 copy. A write under way at that instant may be in the copy in part, its machine half without what the controller stores,
 since the copy waits for no write. Writes are judged on the live machine and do not refresh the copy. Status lists what
-the copy hides as `desync` rows `by: stale`. See `Request.Stale` in [package controller](../controller/controller.go).
+the copy hides as `desync` rows `by: stale`. See `Request.Stale` in [package controller](../controller/request.go).
 
 **Why.** One instant for one read keeps an answer and the relayed parts inlined into it consistent with each other.
 

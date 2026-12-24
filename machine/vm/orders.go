@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package vm
+
+import "github.com/sineferro/tyto/machine/backend"
+
+// Do carries out one order, and returns once it has been. It is for one caller at a time, and does nothing once the VM
+// is closed.
+func (v *VM) Do(o backend.Order) {
+	v.ord <- struct{}{}
+	defer func() { <-v.ord }()
+	if v.isClosed() {
+		return
+	}
+	switch o.Op {
+	case backend.Start:
+		v.begin(o.Start, o.Boot, o.Attached)
+	case backend.Kill:
+		v.stop(o.Start)
+	case backend.Reset:
+		v.reset(o.Start, o.Resets, o.Boot, o.Attached)
+	case backend.Media, backend.Cable:
+		if v.current(o.Start) {
+			v.attach(o.Attached)
+		}
+	case backend.Press:
+		v.ask(o.Start, "system_powerdown")
+	case backend.NMI:
+		v.ask(o.Start, "inject-nmi")
+	case backend.Pause:
+		v.hold(o.Start, true)
+	case backend.Resume:
+		v.hold(o.Start, false)
+	case backend.Type:
+		v.typeText(o.Start, o.Data)
+	}
+	v.mu.Lock()
+	v.orders++
+	if o := v.owed; o != nil {
+		v.owed = nil
+		v.push(*o)
+	}
+	v.mu.Unlock()
+}
+
+// current says whether start is the one that runs, or the last that was killed.
+func (v *VM) current(start uint64) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return start == v.number
+}
+
+// next takes the process that runs out of the VM, for the order that ends or replaces it, and the launch that waits.
+func (v *VM) next() *proc {
+	p := v.cur
+	if p != nil {
+		p.out = true
+	}
+	v.cur, v.owed = nil, nil
+	if v.pend != nil {
+		close(v.pend.stop)
+		v.pend = nil
+	}
+	return p
+}
+
+func (v *VM) begin(start uint64, b backend.Boot, att backend.Attached) {
+	v.mu.Lock()
+	if start <= v.number {
+		v.mu.Unlock()
+		return
+	}
+	v.number = start
+	old := v.next()
+	v.mu.Unlock()
+	if old != nil {
+		v.end(old)
+	}
+	v.attach(att)
+	v.boot(start, 0, b)
+}
+
+func (v *VM) stop(start uint64) {
+	v.mu.Lock()
+	if start < v.number {
+		v.mu.Unlock()
+		return
+	}
+	v.number = start
+	old := v.next()
+	v.mu.Unlock()
+	if old != nil {
+		v.end(old)
+	}
+	v.dropAll()
+}
+
+// reset resets the guest of start, which then has been through resets of them. It returns once the program tells that it has,
+// so that no other order comes between the two, or once the wait for that is up, after which the reset is taken to have
+// happened: a program that tells of none must not have its guest's words refused for good. A guest whose boot is given what
+// the process it has was not given is run by a new process: the program takes its variables and its devices only as it starts.
+func (v *VM) reset(start, resets uint64, b backend.Boot, att backend.Attached) {
+	if v.current(start) {
+		v.attach(att)
+	}
+	written := v.st.given()
+	v.mu.Lock()
+	if start != v.number {
+		v.mu.Unlock()
+		return
+	}
+	p := v.cur
+	if p != nil && !p.off && !p.replaced(b, written) {
+		stopped, turned := p.stopped, make(chan struct{})
+		p.stopped, p.ordered, p.turning, p.ungiven = false, resets, turned, false
+		v.mu.Unlock()
+		p.typed.clear()
+		v.exec(p, "system_reset")
+		t := v.cfg.Clock.NewTimer(resetWait)
+		select {
+		case <-turned:
+		case <-p.client.Done():
+		case <-t.C():
+		}
+		t.Stop()
+		p.settle(make([]byte, readBuffer), func(b []byte) { v.output(p, b) }, func() {
+			v.mu.Lock()
+			defer v.mu.Unlock()
+			if p.turning != nil {
+				v.turn(p)
+			}
+		})
+		v.mu.Lock()
+		if !p.off || p.resets == resets {
+			v.mu.Unlock()
+			if stopped {
+				v.exec(p, "cont")
+			}
+			return
+		}
+	}
+	v.next()
+	v.mu.Unlock()
+	if p != nil {
+		v.end(p)
+	}
+	v.boot(start, resets, b)
+}
+
+// replaced says whether the boot b needs a new process of the guest p runs in, the VM's lock held: a request is to be put in the
+// store, or an order that it has not got, or what the process lacks or has too much of; or what an earlier request put in the
+// store stands there still, as the firmware has not been seen to take it.
+func (p *proc) replaced(b backend.Boot, written uint64) bool {
+	return b.Target != "" || b.Written != written || b.Nothing != p.nothing || p.asked && !p.taken
+}
+
+// turn has p be in the boot that its reset began, the lock held: the lookout looks afresh, and the guest's words are of that
+// boot. A guest that turned off ahead of the reset is in no boot, and the order that asked the reset starts it again.
+func (v *VM) turn(p *proc) {
+	p.look.arm()
+	if p.turning == nil {
+		return
+	}
+	close(p.turning)
+	p.turning = nil
+	if !p.off {
+		p.resets = p.ordered
+	}
+}
+
+// ask gives a guest that runs a command that does something only to a guest that runs.
+func (v *VM) ask(start uint64, command string) {
+	v.mu.Lock()
+	p := v.cur
+	ok := start == v.number && p != nil && !p.off
+	v.mu.Unlock()
+	if ok {
+		v.exec(p, command)
+	}
+}
+
+// hold stops the guest that runs, or lets it go, and does nothing where it is as asked. A launch that waits for its images
+// launches its guest as the last of these asked.
+func (v *VM) hold(start uint64, stop bool) {
+	v.mu.Lock()
+	p := v.cur
+	if start == v.number && p == nil && v.pend != nil {
+		v.pend.stopped = stop
+	}
+	ok := start == v.number && p != nil && !p.off && p.stopped != stop
+	if ok {
+		p.stopped = stop
+	}
+	v.mu.Unlock()
+	if ok {
+		v.exec(p, map[bool]string{true: "stop", false: "cont"}[stop])
+	}
+}
+
+// typeText has the guest that runs read text at its console, as far as it reads.
+func (v *VM) typeText(start uint64, text string) {
+	v.mu.Lock()
+	p := v.cur
+	ok := start == v.number && p != nil && !p.off && p.typed != nil
+	v.mu.Unlock()
+	if ok {
+		p.typed.add(text)
+	}
+}
+
+// exec runs a command of the monitor. What it fails with is not the order's to answer: a monitor that broke is a loss, which
+// watch tells, and one that refused leaves the guest as it was.
+func (v *VM) exec(p *proc, command string) {
+	v.mu.Lock()
+	c := p.client
+	v.mu.Unlock()
+	if c != nil {
+		_ = c.Execute(command)
+	}
+}

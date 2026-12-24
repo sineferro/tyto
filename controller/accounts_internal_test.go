@@ -27,3 +27,23 @@ func TestPolicyReadsOneStore(t *testing.T) {
 			p.duration)
 	}
 }
+
+func TestTopOf(t *testing.T) {
+	for _, c := range []struct {
+		pointer, top string
+		deeper       bool
+	}{
+		{"/Password", "Password", false},
+		{"/Password/", "Password", true},
+		{"/Password/x", "Password", true},
+		{"/a~1b", "a/b", false},
+		{"/t~0", "t~", false},
+		{"/a~1b/c", "a/b", true},
+		{"", "", false},
+		{"Password", "", false},
+	} {
+		if top, deeper := topOf(c.pointer); top != c.top || deeper != c.deeper {
+			t.Errorf("topOf(%q) = %q, %v; want %q, %v", c.pointer, top, deeper, c.top, c.deeper)
+		}
+	}
+}

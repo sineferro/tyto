@@ -4,6 +4,7 @@ package update
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -68,6 +69,41 @@ func TestRunnerClaim(t *testing.T) {
 			t.Error("a run let go of a claim another run holds")
 		}
 	})
+}
+
+// A controller holds sixteen Tasks, and drops the oldest that has ended, or the oldest where all run.
+func TestRunnerTasks(t *testing.T) {
+	const most = 16
+	for _, c := range []struct {
+		name    string
+		running func(id int) bool
+		dropped int
+	}{
+		{"the oldest has ended", func(int) bool { return false }, 1},
+		{"the oldest runs", func(id int) bool { return id < 3 }, 3},
+		{"all run", func(int) bool { return true }, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := New(Controller{}, nil)
+			var want []int
+			for id := range most + 1 {
+				r.add(Task{ID: id + 1, Running: c.running(id + 1)})
+				if id == most-1 && len(r.Tasks()) != most {
+					t.Fatalf("it holds %d Tasks of %d", len(r.Tasks()), most)
+				}
+				if id+1 != c.dropped {
+					want = append(want, id+1)
+				}
+			}
+			var got []int
+			for _, task := range r.Tasks() {
+				got = append(got, task.ID)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("it holds the Tasks %v, want %v", got, want)
+			}
+		})
+	}
 }
 
 // broken is a machine in which each call is a bug.

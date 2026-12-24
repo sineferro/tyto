@@ -59,15 +59,6 @@ func machineHolds(t *testing.T, n *Node) (operator.MachineState, map[string]stri
 	return s, held
 }
 
-// nodeCrashed crashes the node of r once, and returns when it serves again.
-func nodeCrashed(t *testing.T, r *replay) {
-	t.Helper()
-	panicsOnce(t, 1, "redfish")
-	addr := r.n.RedfishAddr().String()
-	tried(t, addr, "/redfish/v1")
-	servingAgain(t, addr)
-}
-
 // relayedEntry is the reports of r's relayed controller relayed, and the id of an entry they hold.
 func relayedEntry(t *testing.T, r *replay, relayed string) (*controller.Reports, string) {
 	t.Helper()

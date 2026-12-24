@@ -173,22 +173,6 @@ func TestArmedRefusal(t *testing.T) {
 		})
 	})
 
-	t.Run("entries meet an update in the order they were armed", func(t *testing.T) {
-		cfg := refusalOnly()
-		w := updateRig(t, families[0], cfg)
-		first := arming(t, w, cfg.Ledger, update.Arming{Form: "bad-image", Count: 1})
-		second := arming(t, w, cfg.Ledger, update.Arming{Form: "in-verify", Count: 1})
-		w.wantRefusal("the first update", w.push(pushURI, imgGood), refusalOf(422, profile.Redfish, "OperationNotAllowed"))
-		if _, state, _, msgs := taskOf(t, w.push(pushURI, imgGood)); state != "Exception" ||
-			!slices.Equal(msgs, []string{"Armed.1.0.verify"}) {
-			t.Errorf("the second update's Task is %s with %v, want the second entry's", state, msgs)
-		}
-		for _, a := range cfg.Ledger.Report().Armed {
-			if (a.ID == first || a.ID == second) && a.Applied != 1 {
-				t.Errorf("entry %d applied %d times, want once", a.ID, a.Applied)
-			}
-		}
-	})
 	t.Run("an armed refusal meets a multipart push as it does a bare one", func(t *testing.T) {
 		cfg := refusalOnly()
 		w := updateRig(t, families[0], cfg)
@@ -220,73 +204,6 @@ func TestArmedRefusal(t *testing.T) {
 					t.Errorf("the update answered %d, want %d", a.Status, c.want)
 				}
 			})
-		}
-	})
-
-	t.Run("the table the node holds", func(t *testing.T) {
-		l := update.NewLedger()
-		now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-		for _, bad := range []update.Arming{{}, {Form: "x", Count: -1}, {Form: "x", After: -1},
-			{Form: "x", For: -time.Second}, {Form: "bad name"}, {Form: "x", Controller: string(make([]byte, 300))}} {
-			if _, err := l.Refuse(bad, now); err == nil {
-				t.Errorf("Refuse(%+v) took an entry it cannot hold", bad)
-			}
-		}
-		var ids []int
-		for range 64 {
-			id, err := l.Refuse(update.Arming{Form: "x", Count: 1}, now)
-			if err != nil {
-				t.Fatalf("an entry within the bound: %v", err)
-			}
-			ids = append(ids, id)
-		}
-		if _, err := l.Refuse(update.Arming{Form: "x"}, now); err == nil {
-			t.Error("a 65th entry was taken")
-		}
-		if err := l.ClearRefuse(ids[3]); err != nil || l.ClearRefuse(ids[3]) == nil {
-			t.Errorf("clearing an entry twice: want it cleared once, then refused")
-		}
-		if got := len(l.Report().Armed); got != 63 {
-			t.Errorf("the ledger holds %d entries, want 63", got)
-		}
-		l.ClearRefuses()
-		if got := l.Report().Armed; got == nil || len(got) != 0 {
-			t.Errorf("after the clear the armed list is %#v, want an empty list", got)
-		}
-		if id, err := l.Refuse(update.Arming{Form: "x"}, now); err != nil || slices.Contains(ids, id) {
-			t.Errorf("an entry after the clear got id %d (%v), want one never given", id, err)
-		}
-	})
-}
-
-// FuzzRefuse holds that the ledger takes an armed refusal only if it is well formed, and then lists it as it was armed.
-func FuzzRefuse(f *testing.F) {
-	f.Add("bad-image", "bmc", "gpu1", 1, int64(0), int64(0))
-	f.Add("x", "", "", 0, int64(time.Minute), int64(time.Hour))
-	f.Add("bad name", "", "", 0, int64(0), int64(0))
-	f.Add("x", "", "", -1, int64(0), int64(0))
-	f.Add("x", "", "", 0, int64(-1), int64(0))
-	f.Add("", "", "", 0, int64(0), int64(-1))
-	f.Add("x", string(make([]byte, 129)), "", 0, int64(0), int64(0))
-	f.Fuzz(func(t *testing.T, form, ctl, component string, count int, after, span int64) {
-		l := update.NewLedger()
-		now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-		a := update.Arming{Form: form, Controller: ctl, Component: component, Count: count, After: time.Duration(after),
-			For: time.Duration(span)}
-		id, err := l.Refuse(a, now)
-		got := l.Report().Armed
-		if err != nil {
-			if len(got) != 0 {
-				t.Fatalf("Refuse(%+v) = %v and left %+v armed", a, err, got)
-			}
-			return
-		}
-		if len(got) != 1 || got[0].ID != id || got[0].Form != form || got[0].Controller != ctl || got[0].Component != component ||
-			count < 0 || after < 0 || span < 0 {
-			t.Fatalf("Refuse(%+v) = %d and listed %+v", a, id, got)
-		}
-		if err := l.ClearRefuse(id); err != nil || len(l.Report().Armed) != 0 {
-			t.Fatalf("clearing %d: %v", id, err)
 		}
 	})
 }

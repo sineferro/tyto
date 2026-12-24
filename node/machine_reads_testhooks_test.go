@@ -116,7 +116,7 @@ func TestMachineReads(t *testing.T) {
 		if at := clocks(); !at.Equal(r.n.clk.Now()) {
 			t.Errorf("a clock never set reads %v, want the node's %v", at, r.n.clk.Now())
 		}
-		l.ahead(r, time.Hour)
+		l.Ahead(r.n, time.Hour)
 		if at := clocks(); at.Sub(r.n.clk.Now()).Round(time.Minute) != time.Hour {
 			t.Errorf("a clock set an hour ahead reads %v, the node's %v", at, r.n.clk.Now())
 		}

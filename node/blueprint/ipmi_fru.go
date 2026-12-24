@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/sineferro/roost/ipmi/records"
@@ -98,55 +96,6 @@ func textAt(own controller.Recorded, at controller.Place) (text string, err erro
 		return "", errNoTextAt
 	}
 	return text, nil
-}
-
-// deviceRows say what of the devices never changes, and where they and the locators of set's records do not agree. The first
-// device is the controller's own, which no locator need name.
-func deviceRows(devices []platform.Device, set *platform.IPMI) []profile.Sourced {
-	var constant, stated, raw, unlocated, astray []string
-	located := map[uint8]bool{}
-	sdr, _ := set.Records() // which loaded
-	for _, r := range sdr {
-		l, ok := r.Record.(*records.FRULocator)
-		if !ok || !locatesOwn(l) {
-			continue
-		}
-		located[l.Device] = true
-		if !slices.ContainsFunc(devices, func(d platform.Device) bool { return d.ID == l.Device }) {
-			astray = append(astray, fmt.Sprintf("%#04x", r.ID))
-		}
-	}
-	for _, d := range devices {
-		id := strconv.Itoa(int(d.ID))
-		switch {
-		case d.Raw():
-			raw = append(raw, id)
-		case d.Bound == nil:
-			constant = append(constant, id)
-		case d.Constant != nil:
-			stated = append(stated, "of device "+id+" "+strings.Join(d.Constant, ", "))
-		}
-		if d.ID != 0 && !located[d.ID] {
-			unlocated = append(unlocated, id)
-		}
-	}
-	var out []profile.Sourced
-	if stated != nil {
-		out = append(out, profile.Sourced{Name: "IPMI constant FRU texts", Value: strings.Join(stated, "; "),
-			From: profile.Manual})
-	}
-	for _, l := range []struct {
-		name, of string
-		ids      []string
-	}{{"constant FRU devices", "devices", constant},
-		{"FRU devices of bytes alone", "devices", raw}, {"FRU devices without a locator", "devices", unlocated},
-		{"FRU locators of no device", "records", astray}} {
-		if l.ids != nil {
-			out = append(out, profile.Sourced{Name: "IPMI " + l.name, Value: "of " + l.of + " " + strings.Join(l.ids, ", "),
-				From: profile.Manual})
-		}
-	}
-	return out
 }
 
 // locatesOwn says whether l is of a device of the controller's own, which are those of its first unit.

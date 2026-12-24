@@ -11,83 +11,14 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/format/marker"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish"
 )
-
-// refusal is the import's refusal that an error from a reader stands for. It returns a sentinel, placed at most in a
-// file of the format and a line of it, never the reader's error, which can quote the input or name a local path.
-func refusal(err error) error {
-	switch {
-	case errors.Is(err, ErrUnsanitized), errors.Is(err, ErrLimit), errors.Is(err, ErrDefect), errors.Is(err, ErrMalformed):
-		return err
-	case errors.Is(err, capdir.ErrLimit), errors.Is(err, capdir.ErrLong):
-		return ErrLimit
-	case errors.Is(err, capdir.ErrFormat):
-		return ErrVersion
-	}
-	if p, ok := errors.AsType[*capdir.Place](err); ok {
-		switch {
-		case p.Line > 0:
-			return placed(ErrLine, p.File+" line "+strconv.Itoa(p.Line))
-		case errors.Is(p.Err, fs.ErrNotExist):
-			return placed(ErrNoFile, p.File)
-		}
-		return placed(ErrFile, p.File)
-	}
-	return ErrMalformed
-}
-
-// maxBytes is the most an import's byte limit counts, far past any input, so that a read adding to it never wraps.
-const maxBytes = 1 << 62
-
-// resolve fills the zero fields of l from the defaults; a negative field admits nothing, so is refused up front.
-func resolve(l Limits) (Limits, error) {
-	if min(l.Bytes, l.Held) < 0 || min(l.Records, l.Body, l.Headers, l.Header, l.AllHeaders, l.Entries) < 0 {
-		return l, ErrLimit
-	}
-	d := defaults()
-	l.Bytes = min(l.Bytes, maxBytes)
-	l.Bytes, l.Records, l.Body = cmp.Or(l.Bytes, d.Bytes), cmp.Or(l.Records, d.Records), cmp.Or(l.Body, d.Body)
-	l.Headers, l.Header = cmp.Or(l.Headers, d.Headers), cmp.Or(l.Header, d.Header)
-	l.AllHeaders, l.Entries, l.Held = cmp.Or(l.AllHeaders, d.AllHeaders), cmp.Or(l.Entries, d.Entries), cmp.Or(l.Held, d.Held)
-	return l, nil
-}
-
-// An imported answer takes about 1.3 KiB past its bytes, measured on answers of a short path and no body, and each
-// header a pair of strings held twice over while the list of them grows.
-const (
-	answerCost = 1300
-	headerCost = 64
-)
-
-// heldWithin refuses answers that would hold more than lim takes once imported.
-func heldWithin(lim Limits, answers []answer) error {
-	var n int64
-	for _, a := range answers {
-		n += answerCost + int64(len(a.url()))
-		if a.rec != nil {
-			n += int64(len(a.rec.Body))
-			for _, h := range a.rec.Headers {
-				n += headerCost + int64(len(h.Name)+len(h.Value))
-			}
-		} else {
-			if a.req.Body != nil {
-				n += int64(a.req.Body.Len)
-			}
-			for _, h := range a.req.RespHeaders {
-				n += headerCost + int64(len(h[0])+len(h[1]))
-			}
-		}
-		if n > lim.Held {
-			return ErrLimit
-		}
-	}
-	return nil
-}
 
 // input is the path an import was given, made absolute, and the real path the operator's own symlinks lead to.
 func input(path string) (given, real string, info fs.FileInfo, err error) {
@@ -410,4 +341,33 @@ func importRoot(given string, root *os.Root, opts Options, lim Limits) (*Store, 
 		rep.Moved = d.Capture.HostState.Changed != nil && *d.Capture.HostState.Changed
 	}
 	return s, rep, err
+}
+
+// embedded is the built-in baselines, loaded once.
+var embedded = sync.OnceValue(func() profile.Table {
+	t, err := profile.Families()
+	if err != nil {
+		panic("importer: the baselines do not load")
+	}
+	return t
+})
+
+// Options are an import's settings. Family names the family whose rules read the capture, and Families holds it; none
+// held, only the built-in baselines stand, and a family none holds reads nothing. Label is the operator's platform
+// label. Family and Label, left empty, are read from a capture directory's metadata, which a value given here
+// overrides.
+type Options struct {
+	Family   string
+	Families profile.Table
+	Label    string
+	Limits   Limits
+	// Defects are the bodies the input holds on purpose that strict JSON refuses, each by its fault. One declared by a
+	// path covers every answer at it, bare or with a query, and one whose path carries a query covers that answer
+	// alone. Each answer covered is strict or broken the declared way, and a broken one is kept as captured and
+	// marked Resource.Defect; a declaration no answer breaks so is refused.
+	Defects map[string]redfish.Fault
+	// Undeclared keeps a body strict JSON refuses that no declaration covers as a declaration of its one fault would,
+	// and reports that declaration, for an aid that lists what a capture holds. Serving leaves it unset: a capture
+	// is served only once its defects are declared.
+	Undeclared bool
 }

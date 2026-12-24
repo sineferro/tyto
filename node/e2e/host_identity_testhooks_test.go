@@ -19,9 +19,6 @@ import (
 )
 
 const (
-	countedFile    = "machines/counted.yaml"
-	countedChassis = "/redfish/v1/Chassis/1"
-	// bootPad is how much of the first disk lies past the boot volume.
 	bootPad = 8 << 20
 	// extraDisk is the size the settings give each disk that the guest's image is not put in, in MiB.
 	extraDisk = 32

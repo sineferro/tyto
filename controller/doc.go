@@ -15,12 +15,15 @@
 // # Files
 //
 // Do, in controller.go, is where a request comes in and is the place to begin: it takes a write's turn (turn.go), reads the view
-// (view.go), judges who asks (sessions.go, accounts.go, privilege.go, auth.go) and dispatches. From there, by what is asked:
+// (view.go), judges who asks (sessions.go, accounts.go, privilege.go, auth.go) and dispatches, to a relay (relay.go) or here.
+// request.go: what it is handed and gives; requestlog.go: the log of it; recorded.go: the capture that it answers from;
+// options.go: what New takes. From there, by what is asked:
 //
 //   - a read: query.go, over what a capture's place shows of the machine: binding.go, words.go, cadence.go, wallclock.go and
-//     apart.go; memory.go: what of the controller's own a stale surface copies
-//   - a write: write.go, with settings.go, readonly.go and advertised.go for what may be set and to what; errors.go: every
-//     refusal's body
+//     apart.go; tags.go: the tag it is given; memory.go: what of the controller's own a stale surface copies
+//   - a write: write.go, by the rules of write_rules.go over what write_body.go reads in its body, with settings.go,
+//     readonly.go and advertised.go for what may be set and to what; unmodelled.go: the list of those the model cannot carry
+//     out; errors.go: every refusal
 //   - an update and its Tasks: update.go, task.go; an event: eventlog.go, subscribe.go; a metric report: report.go
 //   - reset.go: the controller's own resets, factory default and lockdown, as an operator or a client asks them
 //   - durable.go and durable_form.go: what outlives a restart, saved and restored; certificate.go: the service certificate

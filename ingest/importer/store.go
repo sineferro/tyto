@@ -3,7 +3,6 @@
 package importer
 
 import (
-	"bytes"
 	"iter"
 	"maps"
 	"slices"
@@ -31,14 +30,6 @@ type Store struct {
 	volatile            capdir.Volatile
 	hasVolatile         bool
 	defects             map[string]redfish.Fault
-}
-
-func (r Resource) copied() Resource {
-	r.Headers, r.Body, r.Escaped = slices.Clone(r.Headers), bytes.Clone(r.Body), slices.Clone(r.Escaped)
-	if r.Timing != nil {
-		r.Timing = new(*r.Timing)
-	}
-	return r
 }
 
 func copies(list []Resource) []Resource {

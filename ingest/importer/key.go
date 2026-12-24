@@ -142,3 +142,9 @@ func agrees(label, model string) bool {
 	rest, ok := strings.CutPrefix(model, label)
 	return ok && (rest == "" || rest[0] == '-')
 }
+
+// Image is the parts of the BMC image's name that the family's key names, each in its strict token shape.
+type Image struct{ Line, Channel, Version string }
+
+// Key is the platform key the bodies report. Each part is shown only in its strict token shape.
+type Key struct{ Model, Board, Line, Channel, Version string }

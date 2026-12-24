@@ -42,8 +42,8 @@
 //   - level.go, selflevel.go: a move to another level, asked for or found; snapshot.go, snapshot_form.go: a snapshot and its
 //     restore, where package operator holds one taken to be kept; turn.go: what takes these one at a time
 //   - admin.go: the operator listener; operate.go: the operator's acts, with those of a kind of their own in pins.go, updates.go,
-//     attest.go, schedule.go and preload.go; status.go, machine_reads.go: what the operator reads; refused.go: what a node
-//     with an emulated BMC refuses
+//     attest.go, schedule.go and preload.go; status.go, machine_reads.go: what the operator reads, where the status files
+//     of package blueprint say what the node was bound to; refused.go: what a node with an emulated BMC refuses
 //   - host.go, host_identity.go: the virtual machine that runs the host, and what it is told it is
 //   - bmc.go: what a node asks of whatever answers as its BMC; emulated.go, emulated_link.go: one run from its firmware, which
 //     package board wires to the machine

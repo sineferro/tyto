@@ -108,7 +108,7 @@ func deviceNode(t *testing.T) (*emuNode, *qemutest.Proc, i2c.Device, <-chan []by
 	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
 	e, f := emuUp(t, cfg, p)
 	got := controllerBus(t, filepath.Join(cfg.Emulate.Directory, "node-1", "bmc", "i2c0c.sock"))
-	return e, f, e.n.bmc.(*emulatedBMC).Emulator().Parts()[0], got
+	return e, f, e.n.bmc.(*emulatedBMC).Emulator().Parts()[0].Device, got
 }
 
 // controllerBus is the emulator's controller socket at path, which takes every byte and gives each frame written to it.

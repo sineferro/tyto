@@ -5,12 +5,17 @@ package controller
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // timeoutAt is where a write sets the session idle timeout.
@@ -132,4 +137,145 @@ func lookup(ks []StoredValue) func(Place) (json.RawMessage, bool) {
 		}
 		return ks[i].Value, true
 	}
+}
+
+// Storable is how many places the controller's write rules let it keep in its configuration store: none for a
+// controller that judges no writes.
+func (s *Sim) Storable() int {
+	if s.writeRules == nil {
+		return 0
+	}
+	places := slices.Collect(maps.Keys(s.writeRules.Properties))
+	for pl := range ranges {
+		if _, ok := s.writeRules.Properties[pl]; !ok {
+			places = append(places, pl)
+		}
+	}
+	n := 0
+	for _, pl := range places {
+		if r := s.rule(pl, s.setting(pl)); (r.Class == WriteStored || r.Class == WriteActed) && !r.ReadOnly {
+			n++
+		}
+	}
+	return n
+}
+
+// maxValue is the most bytes of one value a write may set.
+const maxValue = 4 << 10
+
+// lands says whether a value stored at pointer is served in body: in place of the one there, or as a new member of
+// the object that would hold it.
+func lands(body []byte, pointer string) bool {
+	at, found, err := rfbody.LocateAll(body, []rfbody.Address{{Pointer: pointer}, {Pointer: parentOf(pointer)}})
+	switch {
+	case err != nil:
+		return false
+	case found[0]:
+		return true
+	case parentOf(pointer) == "":
+		return bytes.HasPrefix(bytes.TrimLeft(body, ws), []byte("{"))
+	}
+	return found[1] && body[at[1].Start] == '{'
+}
+
+// parentOf is the pointer to the object holding the value pointer names.
+func parentOf(pointer string) string { return pointer[:strings.LastIndexByte(pointer, '/')] }
+
+// keptAt is what the controller holds for path as of view, the store's values and the identify state, and the chassis as it was
+// in the same hold.
+func (s *Sim) keptAt(path string, view View) ([]StoredValue, chassis) {
+	if m := s.remembered(view); m != nil {
+		return heldAt(m.store, path), m.marks.chassis
+	}
+	now := view.Machine.Now()
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	return s.ipmi.chassis.over(path, heldAt(s.store, path), now), s.ipmi.chassis.at(now)
+}
+
+// heldAt is what store holds for path.
+func heldAt(store []StoredValue, path string) []StoredValue {
+	var ks []StoredValue
+	for _, k := range store {
+		if k.Path == path {
+			ks = append(ks, k)
+		}
+	}
+	return ks
+}
+
+// stored is body, captured at path, with ks, what the controller holds for path, and then what the family shows from view
+// spliced into their places, and whether that changed it.
+func (s *Sim) stored(path string, body []byte, ks []StoredValue, pinned []string, view View) ([]byte, bool) {
+	out, changed := spliced(body, ks, pinned)
+	if s.writeRules == nil || s.writeRules.Behaviour == nil {
+		return out, changed
+	}
+	var shown []StoredValue
+	for _, p := range s.writeRules.Behaviour.Shown(path, body, s.storeOf(path, view, false)) {
+		shown = append(shown, StoredValue{Place: Place{path, p.Pointer}, Value: p.Value})
+	}
+	out, more := spliced(out, shown, pinned)
+	return out, changed || more
+}
+
+// spliced is body with each of ks spliced into its place, a place the body lacks added to its object, and whether
+// that changed it. A place at or above or below a pinned pointer is the pin's. Nothing else in body changes.
+func spliced(body []byte, ks []StoredValue, pinned []string) ([]byte, bool) {
+	mine := slices.DeleteFunc(slices.Clone(ks), func(k StoredValue) bool { return meets(k.Pointer, pinned) })
+	if len(mine) == 0 {
+		return body, false
+	}
+	at := make([]rfbody.Address, len(mine))
+	in := make([]rfbody.Address, len(mine))
+	for i, k := range mine {
+		at[i], in[i] = rfbody.Address{Pointer: k.Pointer}, rfbody.Address{Pointer: parentOf(k.Pointer)}
+	}
+	spans, found, err := rfbody.LocateAll(body, at)
+	if err != nil {
+		return body, false
+	}
+	var objs []redfish.Span
+	var held []bool
+	if slices.Contains(found, false) {
+		if objs, held, err = rfbody.LocateAll(body, in); err != nil {
+			return body, false
+		}
+	}
+	var cuts []overwrite
+	adds := map[int]int{} // the cut adding members to the object that ends at each offset
+	for i, k := range mine {
+		if found[i] {
+			cuts = append(cuts, overwrite{at: spans[i], text: k.Value})
+			continue
+		}
+		obj := redfish.Span{Start: len(body) - len(bytes.TrimLeft(body, ws)), End: len(bytes.TrimRight(body, ws))}
+		if parentOf(k.Pointer) != "" {
+			if !held[i] {
+				continue
+			}
+			obj = objs[i]
+		}
+		tokens, ok := redfish.Tokens(k.Pointer)
+		if !ok || len(tokens) == 0 || body[obj.Start] != '{' {
+			continue
+		}
+		key, err := jsontext.AppendQuote(nil, tokens[len(tokens)-1])
+		if err != nil {
+			continue
+		}
+		member := slices.Concat(key, []byte(":"), k.Value)
+		end := obj.End - 1
+		if c, ok := adds[end]; ok {
+			cuts[c].text = slices.Concat(cuts[c].text, []byte(","), member)
+			continue
+		}
+		if len(bytes.TrimSpace(body[obj.Start+1:end])) > 0 {
+			member = slices.Concat([]byte(","), member)
+		}
+		adds[end] = len(cuts)
+		cuts = append(cuts, overwrite{at: redfish.Span{Start: end, End: end}, text: member})
+	}
+	out := splice(body, cuts)
+	return out, !bytes.Equal(out, body)
 }

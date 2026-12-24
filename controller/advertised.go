@@ -3,9 +3,13 @@
 package controller
 
 import (
+	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"slices"
+	"strings"
 
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/internal/rfbody"
 )
 
@@ -77,4 +81,31 @@ func infoValues(src Recorded, path, param string) ([]string, bool) {
 		}
 	}
 	return nil, false
+}
+
+// Allows says whether the Allow of the headers h lists method; headers with no Allow list none.
+func Allows(h []wire.Header, method string) bool {
+	for _, x := range h {
+		if strings.EqualFold(x.Name, "Allow") {
+			for m := range strings.SplitSeq(x.Value, ",") {
+				if strings.TrimSpace(m) == method {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// advertised says whether the resource owning the action at path advertises it at path.
+func (s *Sim) advertised(path string) bool {
+	owner, act, _ := strings.Cut(path, "/Actions/")
+	tokens := []string{"Actions"}
+	if oem, ok := strings.CutPrefix(act, "Oem/"); ok {
+		tokens, act = append(tokens, "Oem"), oem
+	}
+	res, _ := s.src.Captured(owner)
+	span, err := rfbody.Locate(res.Body, redfish.Pointer(append(tokens, "#"+act, "target")...))
+	var target string
+	return err == nil && json.Unmarshal(res.Body[span.Start:span.End], &target) == nil && target == path
 }

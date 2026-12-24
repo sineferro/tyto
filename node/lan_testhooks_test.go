@@ -61,7 +61,7 @@ func TestIPMISessionsGone(t *testing.T) {
 		{"a turn off", func() { r.Fetch(t, "PATCH", protocolsPath, `{"IPMI":{"ProtocolEnabled":false}}`) },
 			func() { r.Fetch(t, "PATCH", protocolsPath, `{"IPMI":{"ProtocolEnabled":true}}`) }},
 	} {
-		lanOf(t, r).in(replayAccount)
+		lanOf(t, r).In(replayAccount)
 		ipmiHolds(t, "before "+c.name, r.n, 1)
 		c.end()
 		ipmiHolds(t, "after "+c.name, r.n, 0)
@@ -79,26 +79,26 @@ func TestIPMISilent(t *testing.T) {
 	t.Run("turned off it answers nothing, and turned on again it opens sessions", func(t *testing.T) {
 		r := modelServed(t, levelRig(t, "surface", ipmiSwitchable("true")...))
 		l := lanOf(t, r)
-		s := l.in(replayAccount)
+		s := l.In(replayAccount)
 		protocol(t, r, "false")
 		l.wantSilent("turned off", s)
 		if got := r.Fetch(t, "GET", protocolsPath); !bytes.Contains(got.Body, []byte(`"ProtocolEnabled":false`)) {
 			t.Errorf("Redfish shows %s", got.Body)
 		}
 		protocol(t, r, "true")
-		l.ended("turned on again", s)
-		l.works("turned on again", l.in(replayAccount))
+		l.Ended("turned on again", s)
+		l.Works("turned on again", l.In(replayAccount))
 	})
 	t.Run("a controller whose capture has it off serves none until it is turned on, over a reset too", func(t *testing.T) {
 		r := modelServed(t, levelRig(t, "surface", ipmiSwitchable("false")...))
 		l := lanOf(t, r)
 		l.wantSilent("captured off", nil)
 		protocol(t, r, "true")
-		s := l.in(replayAccount)
+		s := l.In(replayAccount)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 		l.wantSilent("as the controller boots", s)
 		testkit.Must(t, r.n.clk.Advance(r.n.model.bootTime("bmc")))
-		s = l.in(replayAccount)
+		s = l.In(replayAccount)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/controller/factory-default", `{"controller":"bmc"}`)
 		testkit.Must(t, r.n.clk.Advance(r.n.model.bootTime("bmc")))
 		l.wantSilent("at its factory defaults", s)
@@ -106,27 +106,27 @@ func TestIPMISilent(t *testing.T) {
 	t.Run("a loss of AC silences it and ends its sessions", func(t *testing.T) {
 		r := modelServed(t, levelRig(t, "surface"))
 		l := lanOf(t, r)
-		s := l.in(replayAccount)
+		s := l.In(replayAccount)
 		feed := feedBody(t, machines.Named(t, "surface"))
 		operated(t, r.n, "ac-loss", feed)
 		l.wantSilent("without AC", s)
 		operated(t, r.n, "ac-restore", feed)
 		l.wantSilent("as the controller boots", s)
 		testkit.Must(t, r.n.clk.Advance(r.n.model.bootTime("bmc")))
-		l.ended("after the loss", s)
-		l.in(replayAccount)
+		l.Ended("after the loss", s)
+		l.In(replayAccount)
 	})
 	t.Run("a stuck surface reads and drops, and answers none of it once it is up", func(t *testing.T) {
 		r := modelServed(t, levelRig(t, "surface", ipmiWithLife))
 		l := lanOf(t, r)
-		s := l.in(replayAccount)
+		s := l.In(replayAccount)
 		ipmiSet(t, r.n, "stuck", 204)
 		l.wantSilent("stuck", s)
-		if got := r.redfish(t, replayAccount); got != 200 {
+		if got := r.ReadsAs(t, replayAccount); got != 200 {
 			t.Errorf("Redfish answers %d while IPMI is stuck", got)
 		}
 		ipmiSet(t, r.n, "up", 204)
-		l.works("up again", s)
+		l.Works("up again", s)
 	})
 	t.Run("a controller whose load left all of it stuck serves none, and one left so on its surface alone does",
 		func(t *testing.T) {
@@ -136,10 +136,10 @@ func TestIPMISilent(t *testing.T) {
 				r := modelServed(t, cfg)
 				l := lanOf(t, r)
 				wantSet(t, r.n, "stuck", "")
-				s := l.in(replayAccount) // the operator's set is of the Redfish service alone
+				s := l.In(replayAccount) // the operator's set is of the Redfish service alone
 				wantSet(t, r.n, "up", "")
 				for range 2 {
-					r.redfish(t, replayAccount)
+					r.ReadsAs(t, replayAccount)
 				}
 				c, _ := nodetest.Sent(t, r.n.RedfishAddr().String(), "/redfish/v1", "") // the one that finds it stuck
 				defer c.Close()
@@ -147,7 +147,7 @@ func TestIPMISilent(t *testing.T) {
 				if scope == "controller" {
 					l.wantSilent(scope, s)
 				} else {
-					l.in(replayAccount)
+					l.In(replayAccount)
 				}
 			}
 		})
@@ -159,7 +159,7 @@ func playedLogin(t *testing.T, r *replay, tape [][]byte) (out, in [][]byte) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	c := ipmiclient.New(dialled(t, r.n), clock.NewDriven(time.Unix(0, 0)), []byte("recorded"))
+	c := ipmiclient.New(ipmiDialled(t, r.n), clock.NewDriven(time.Unix(0, 0)), []byte("recorded"))
 	t.Cleanup(func() { c.Close() }) // not before, as the node knows a console by its port, which another would then get
 	if tape == nil {
 		c.Outgoing = func(b []byte) [][]byte { out = append(out, slices.Clone(b)); return [][]byte{b} }
@@ -292,17 +292,17 @@ func TestIPMICrash(t *testing.T) {
 		t.Run("a panic in "+unit, func(t *testing.T) {
 			r := modelServed(t, cfg)
 			l := lanOf(t, r)
-			s, token := l.in(replayAccount), loginToken(t, r.n)
-			l.works("before the crash", s)
+			s, token := l.In(replayAccount), loginToken(t, r.n)
+			l.Works("before the crash", s)
 			addr, at := r.n.RedfishAddr().String(), r.n.IPMIAddr().String()
 			panicsOnce(t, 1, unit)
 			if unit == "redfish" {
 				tried(t, addr, "/redfish/v1")
 			} else {
-				u, err := lanOf(t, r).c.Setup(ipmiclient.Login{Suite: cipherSuite(17), Role: 0x14, User: "x"})
+				u, err := lanOf(t, r).C.Setup(ipmiclient.Login{Suite: cipherSuite(17), Role: 0x14, User: "x"})
 				testkit.Must(t, err)
-				_, _ = u.Open(l.ctx)
-				_, _ = u.RAKP1(l.ctx)
+				_, _ = u.Open(l.Ctx)
+				_, _ = u.RAKP1(l.Ctx)
 			}
 			want := "ipmi"
 			if unit == "redfish" {
@@ -318,8 +318,8 @@ func TestIPMICrash(t *testing.T) {
 			if v, held := r.n.Validity(), len(r.n.ipmiLog()); held != 0 || v.IPMIDropped != 1 {
 				t.Errorf("the log of IPMI holds %d after the crash and gave way %d, want 0 and 1", held, v.IPMIDropped)
 			}
-			l.ended("after the crash", s)
-			l.works("after the crash", l.in(replayAccount))
+			l.Ended("after the crash", s)
+			l.Works("after the crash", l.In(replayAccount))
 			if got := r.n.IPMIAddr().String(); got != at {
 				t.Errorf("IPMI is at %s after the crash, want %s", got, at)
 			}
@@ -338,7 +338,7 @@ func TestIPMICrashedNode(t *testing.T) {
 	tried(t, addr, "/redfish/v1")
 	servingAgain(t, addr)
 	r.n.suitNow()
-	l.in(replayAccount)
+	l.In(replayAccount)
 	if got := r.clk.Waiters(); got != waiting {
 		t.Errorf("the clock holds %d timers after the crash, want the %d before", got, waiting)
 	}
@@ -348,7 +348,7 @@ func TestIPMICrashedNode(t *testing.T) {
 func TestIPMIPortSuits(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface", ipmiWithLife))
 	l := lanOf(t, r)
-	l.in(replayAccount)
+	l.In(replayAccount)
 	snap := snapshotOf(t, r.n)
 	post := func(path, body string) func() int {
 		return func() int {
@@ -428,14 +428,14 @@ func TestIPMIPortUnkept(t *testing.T) {
 	cfg.Log = log
 	r := modelServed(t, cfg)
 	l := lanOf(t, r)
-	s := l.in(replayAccount)
+	s := l.In(replayAccount)
 	ipmiSet(t, r.n, "crashed", 204)
 	l.wantSilentAt("crashed, its port not kept", s, "ipmi-taken")
 	if got := strings.Count(log.String(), "the IPMI port could not be kept"); got != 1 {
 		t.Errorf("the log tells %d times of the port it could not keep, want once: %q", got, log.String())
 	}
 	ipmiSet(t, r.n, "up", 204)
-	l.in(replayAccount)
+	l.In(replayAccount)
 }
 
 // One node's accounts, as its IPMI asks for them, are those of the controller it has now.
@@ -469,7 +469,7 @@ func TestIPMIAccountsNow(t *testing.T) {
 		if u.Login(true) || u.Standing() != 0 {
 			t.Errorf("after %s a deleted account logs in or keeps its level", c.what)
 		}
-		r.enrolled(t, made)
+		r.Enrolled(t, made)
 		if u.Login(true) || u.Standing() != 0 {
 			t.Errorf("after %s the account that took its name and user id passes for it", c.what)
 		}
@@ -498,7 +498,7 @@ func TestIPMIAccountsNow(t *testing.T) {
 func TestIPMIHeldUp(t *testing.T) {
 	r, other := surfaceAccounts(t), surfaceAccounts(t)
 	l, beside := lanOf(t, r), lanOf(t, other)
-	s := l.in(replayAccount)
+	s := l.In(replayAccount)
 	entered, free := make(chan struct{}, 1), make(chan struct{})
 	var first atomic.Bool
 	var read atomic.Int32
@@ -515,7 +515,7 @@ func TestIPMIHeldUp(t *testing.T) {
 	})
 	release := sync.OnceFunc(func() { close(free) })
 	defer release()
-	c := dialled(t, r.n)
+	c := ipmiDialled(t, r.n)
 	defer c.Close()
 	ping := []byte{6, 0, 0xff, 6, 0, 0, 0x11, 0xbe, 0x80, 1, 0, 0}
 	for range 100 { // as few as a socket's buffer surely holds
@@ -524,7 +524,7 @@ func TestIPMIHeldUp(t *testing.T) {
 	}
 	nodetest.Within(t, entered)
 	for _, n := range []*replay{r, other} {
-		if got := n.redfish(t, replayAccount); got != 200 {
+		if got := n.ReadsAs(t, replayAccount); got != 200 {
 			t.Errorf("Redfish answers %d while IPMI is held up", got)
 		}
 		adminWant(t, n.n, 200, "GET", "/admin/v1/status", "")
@@ -532,9 +532,9 @@ func TestIPMIHeldUp(t *testing.T) {
 	if got := read.Load(); got > 3 {
 		t.Errorf("the node read %d datagrams as it answered the first, want 3 at most", got)
 	}
-	beside.in(replayAccount)
+	beside.In(replayAccount)
 	release()
-	l.works("open before the node was held up", s) // whose command waits behind the pings
+	l.Works("open before the node was held up", s) // whose command waits behind the pings
 	if got := read.Load(); got < 101 {
 		t.Errorf("the node read %d datagrams in all, want the 100 and the session's", got)
 	}
@@ -544,7 +544,7 @@ func TestIPMIHeldUp(t *testing.T) {
 func TestIPMIRequestOrder(t *testing.T) {
 	r := surfaceAccounts(t)
 	l := lanOf(t, r)
-	s := l.in(replayAccount)
+	s := l.In(replayAccount)
 	entered, free := make(chan struct{}, 1), make(chan struct{})
 	var first atomic.Bool
 	faulting(t, func(_ int, unit string) {
@@ -556,9 +556,9 @@ func TestIPMIRequestOrder(t *testing.T) {
 	release := sync.OnceFunc(func() { close(free) })
 	defer release()
 	done := make(chan error, 1)
-	go func() { _, err := s.Command(l.ctx, 0x06, 0x3d, 0); done <- err }()
+	go func() { _, err := s.Command(l.Ctx, 0x06, 0x3d, 0); done <- err }()
 	nodetest.Within(t, entered)
-	r.redfish(t, replayAccount)
+	r.ReadsAs(t, replayAccount)
 	if got := r.n.requests(); len(got) != 1 || got[0].IPMI != nil {
 		t.Errorf("with the command not answered yet, the requests are %+v", got)
 	}
@@ -574,7 +574,7 @@ func TestIPMIRequestOrder(t *testing.T) {
 func TestIPMIPartReplacedAtOnce(t *testing.T) {
 	r := replaceable(t)
 	l := lanOf(t, r)
-	s := l.in(replayAccount)
+	s := l.In(replayAccount)
 	bmcBricked(t, r)
 	at := stopping(t, "act")
 	done := make(chan int, 1)
@@ -592,7 +592,7 @@ func TestIPMIPartReplacedAtOnce(t *testing.T) {
 		t.Errorf("the replace = %d, want 204", code)
 	}
 	testkit.Must(t, r.n.clk.Advance(r.n.model.bootTime("bmc")))
-	l.ended("once it has booted", s)
+	l.Ended("once it has booted", s)
 }
 
 // A datagram that a life took as it crashed is answered by the next, which has none of its sessions. Here it waits behind a
@@ -600,7 +600,7 @@ func TestIPMIPartReplacedAtOnce(t *testing.T) {
 func TestIPMIEndedLife(t *testing.T) {
 	r := modelServed(t, levelsAccounts(t, "L1", "L2"))
 	l := lanOf(t, r)
-	s := l.in(replayAccount)
+	s := l.In(replayAccount)
 	inside, draining := make(chan struct{}, 1), make(chan struct{}, 1)
 	barred, crash := make(chan struct{}, 1), make(chan struct{})
 	release := sync.OnceFunc(func() { close(crash) })
@@ -626,7 +626,7 @@ func TestIPMIEndedLife(t *testing.T) {
 	moved := levelLater(r.n, "b2")
 	nodetest.Within(t, draining)
 	answered := make(chan error, 1)
-	go func() { _, err := s.Command(l.ctx, 0x06, 0x3d, 0); answered <- err }()
+	go func() { _, err := s.Command(l.Ctx, 0x06, 0x3d, 0); answered <- err }()
 	nodetest.Within(t, barred)
 	release()
 	if err := nodetest.Within(t, answered); !errors.Is(err, ipmiclient.ErrSilent) {
@@ -636,7 +636,7 @@ func TestIPMIEndedLife(t *testing.T) {
 		t.Error("the move went on past the crash")
 	}
 	servingAgain(t, addr)
-	l.works("after the crash", l.in(replayAccount))
+	l.Works("after the crash", l.In(replayAccount))
 }
 
 // A datagram that comes while the node moves to another level is answered by that level, and one under way ends first.
@@ -666,10 +666,10 @@ func TestIPMIMoving(t *testing.T) {
 	})
 	pings := func() chan error {
 		l := lanOf(t, r)
-		l.c.Fence = false
+		l.C.Fence = false
 		out := make(chan error, 1)
 		go func() {
-			_, err := l.c.Ping(l.ctx)
+			_, err := l.C.Ping(l.Ctx)
 			out <- err
 		}()
 		return out

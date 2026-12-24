@@ -481,3 +481,43 @@ func applied(t testing.TB, m machine.Machine, cs ...machine.Command) {
 		mustDo(t, m, c, machine.Applied)
 	}
 }
+
+var press = cmd(operator, machine.Power{Computer: "host", Op: machine.Button})
+
+// nothingPublished requires the machine to have published nothing after seq.
+func nothingPublished(t testing.TB, m machine.Machine, seq uint64, what string) {
+	t.Helper()
+	if b := since(t, m, seq); len(b) != 0 {
+		t.Errorf("%s published %+v", what, b)
+	}
+}
+
+func refusedBy(t testing.TB, m machine.Machine, c machine.Command, constraint string) {
+	t.Helper()
+	if got := m.Do(c); got.Outcome != machine.Refused || got.Constraint != constraint {
+		t.Errorf("Do(%+v) = %+v, want refused by %q", c.Act, got, constraint)
+	}
+}
+
+func with(s map[machine.Key]machine.Value, key machine.Key, text string) map[machine.Key]machine.Value {
+	s[key] = valid(text)
+	return s
+}
+
+var (
+	gpuSerial = machine.Serial("gpu1")
+	gpuHold   = machine.Held("gpu1.temp")
+	gpu1Gone  = cmd(operator, machine.Fault{Target: "gpu1", Name: machine.FaultAbsent})
+)
+
+// refusedAll requires each command to answer want and publish nothing.
+func refusedAll(t *testing.T, m *machine.Core, want machine.Outcome, cs ...machine.Command) {
+	t.Helper()
+	seq := m.View().Seq()
+	for _, c := range cs {
+		if got := m.Do(c); got.Outcome != want {
+			t.Errorf("Do(%+v) = %+v, want %s", c, got, want)
+		}
+	}
+	nothingPublished(t, m, seq, "a refused act")
+}

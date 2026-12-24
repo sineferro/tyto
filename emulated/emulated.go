@@ -26,7 +26,6 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/emulated/ubootenv"
 	"github.com/sineferro/tyto/internal/dirlock"
 )
@@ -115,7 +114,7 @@ type Config struct {
 type Controller struct {
 	cfg   Config
 	args  []string
-	parts []i2c.Device
+	parts []Part
 	// reconfigured holds that a CPLD configured itself again, until the node looks.
 	reconfigured chan struct{}
 	lock         *os.File
@@ -203,7 +202,7 @@ func Open(cfg Config) (*Controller, error) {
 	for _, port := range cfg.Forwards {
 		forwards[port] = &net.UnixAddr{Name: forwardSocket(cfg.Directory, port), Net: "unix"}
 	}
-	if _, err := commandLine(cfg.Recipe, cfg.Directory, cfg.MACs, addr.Name, "127.0.0.1:1", !cfg.NoSandbox, cfg.Links,
+	if _, err := commandLine(cfg.Recipe, parts, cfg.Directory, cfg.MACs, addr.Name, "127.0.0.1:1", !cfg.NoSandbox, cfg.Links,
 		cfg.Forwards); err != nil {
 		return nil, err
 	}
@@ -308,8 +307,8 @@ func (c *Controller) command() error {
 	if a := c.PacketAddr(); a != nil {
 		packets = a.String()
 	}
-	args, err := commandLine(c.cfg.Recipe, c.cfg.Directory, c.cfg.MACs, c.addr.Name, packets, !c.cfg.NoSandbox, c.cfg.Links,
-		c.cfg.Forwards)
+	args, err := commandLine(c.cfg.Recipe, c.parts, c.cfg.Directory, c.cfg.MACs, c.addr.Name, packets, !c.cfg.NoSandbox,
+		c.cfg.Links, c.cfg.Forwards)
 	if err != nil {
 		return err
 	}
@@ -414,7 +413,7 @@ func (c *Controller) removeSockets() {
 	for _, a := range c.forwards {
 		paths = append(paths, a.Name)
 	}
-	for i := range wired(c.cfg.Recipe) {
+	for i := range c.parts {
 		paths = append(paths, socketPath(dir, i), controllerPath(dir, i))
 	}
 	for _, p := range paths {

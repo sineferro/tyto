@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.yaml.in/yaml/v3"
-
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/format/machinefile"
 	"github.com/sineferro/roost/format/roostdir"
@@ -22,6 +20,7 @@ import (
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
+	"go.yaml.in/yaml/v3"
 )
 
 // notDecoded is the part of the case that watches the decoder, which only the tagged build can do.
@@ -506,4 +505,33 @@ func forms(v any) bool {
 		return v == "" || registryID.MatchString(v) || odataType.MatchString(v) || severities[v]
 	}
 	return true
+}
+
+// droppedCases holds that a proposal says what it leaves rather than dropping it; it runs under the proposal forms'
+// case.
+func droppedCases(t *testing.T) {
+	t.Run("a measure whose place a proposal cannot print is judged, not dropped", func(t *testing.T) {
+		p := &proposer{o: &opened{sets: bound{names: []held{{file: "a.yaml"}}}}, rs: []generate.Resource{},
+			qs: map[string]*generate.Quantity{}, docs: map[string]*yaml.Node{}}
+		p.quantity(Gap{Class: Quantity, File: "a.yaml", Pointer: shown("/redfish/v1/Chassis/1#/Oem/A (B)"), Count: 1})
+		if len(p.out) != 1 || p.out[0].Value != nil || len(p.out[0].Judgements) != 1 {
+			t.Errorf("proposed %+v, want the measure judged", p.out)
+		}
+	})
+	t.Run("gaps past the bound on a listing are said to be left, and count", func(t *testing.T) {
+		dir := authortest.Roost(t, "plain", "cap")
+		was := maxGaps
+		t.Cleanup(func() { maxGaps = was })
+		maxGaps = 1
+		all, err := Propose(Request{Roost: dir, Capture: "cap"})
+		if err != nil || len(all) != 1 || all[0].More == 0 ||
+			!strings.Contains(all[0].Text(), fmt.Sprintf("\n# more: cap %d gaps past the bound", all[0].More)) {
+			t.Errorf("Propose = %+v, %v; want the gaps past the bound said", all, err)
+		}
+		maxGaps = was
+		if all, err := Propose(Request{Roost: dir, Capture: "cap"}); err != nil || all[0].More != 0 ||
+			strings.Contains(all[0].Text(), "# more:") {
+			t.Errorf("Propose = %+v, %v; want nothing said past a bound not reached", all, err)
+		}
+	})
 }

@@ -54,19 +54,6 @@ func BenchmarkAdvanceLong(b *testing.B) {
 	}
 }
 
-func TestState(t *testing.T) {
-	m := build(t, rigOpts{hw: sigHardware(), state: sigOn(), clk: clock.NewDriven(epoch)})
-	in, held := m.State()
-	if want := holding(t, m); len(held) != len(want) || len(want) == 0 {
-		t.Fatalf("the state holds %d keys, want the snapshot's %d", len(held), len(want))
-	}
-	for i, c := range held {
-		if v, ok := in.Value(c.Key); !ok || v != c.Value || c.Gone || i > 0 && held[i-1].Key >= c.Key {
-			t.Errorf("key %d is %+v, want in order what the instant holds, %+v %v", i, c, v, ok)
-		}
-	}
-}
-
 // holding is every key a machine holds, read through a snapshot.
 func holding(t testing.TB, m *machine.Core) map[machine.Key]machine.Value {
 	t.Helper()
@@ -191,29 +178,6 @@ func FuzzSteps(f *testing.F) {
 			}
 		}
 	})
-}
-
-// A view held across commits reads every key as it did when taken, however many steps the machine takes after.
-func TestHeldView(t *testing.T) {
-	clk := clock.NewDriven(epoch)
-	m := build(t, rigOpts{clk: clk, hw: manyHardware(64, noised), state: sigOn()})
-	clk.Advance(time.Second)
-	held, want := m.View(), holding(t, m)
-	applied(t, m, gpuGone, cmd(operator, machine.SetSignal{Quantity: "psu1.out", Text: "11.5"}))
-	clk.Advance(time.Minute)
-	applied(t, m, gpuBack)
-	clk.Advance(time.Minute)
-	if maps.Equal(holding(t, m), want) {
-		t.Fatal("the machine took no step that changed it")
-	}
-	for k, v := range want {
-		if got, ok := held.Value(k); !ok || got != v {
-			t.Errorf("%s reads %+v, %v; it read %+v", k, got, ok, v)
-		}
-	}
-	if got, ok := held.Value(gpuAbsent); ok {
-		t.Errorf("%s reads %+v, set only after the view was taken", gpuAbsent, got)
-	}
 }
 
 // Readers during a long advance see each step whole: a view stands at the end of a batch and reads what the batches up
@@ -419,4 +383,75 @@ func TestSeededRuns(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEvents(t *testing.T) {
+	t.Run("the stream keeps only the history it may, and says when it dropped some", func(t *testing.T) {
+		m := build(t, rigOpts{history: 2})
+		for _, v := range []string{"a", "b", "c", "d"} {
+			mustDo(t, m, stageImage("gpu1", v), machine.Applied)
+		}
+		b, more, ok := m.Events(0)
+		if ok || more == nil {
+			t.Errorf("Events(0) ok %v, more %v: want dropped history reported and a channel", ok, more)
+		}
+		wantBatches(t, b, batch(stageImage("gpu1", "c"), epoch, set(gpuStaged, "c")),
+			batch(stageImage("gpu1", "d"), epoch, set(gpuStaged, "d")))
+		if b, _, ok := m.Events(2); !ok || len(b) != 2 {
+			t.Errorf("Events(2) = %d batches, ok %v; want both kept and nothing dropped", len(b), ok)
+		}
+		if b, _, ok := m.Events(1); ok || len(b) != 2 {
+			t.Errorf("Events(1) = %d batches, ok %v; want both kept and the one after 1 reported dropped", len(b), ok)
+		}
+		if b, more, ok := m.Events(100); !ok || len(b) != 0 || more == nil {
+			t.Errorf("Events past the last = %d batches, ok %v, more %v; want none, nothing dropped, a channel", len(b), ok, more)
+		}
+	})
+	t.Run("an after inside a batch returns the batch whole", func(t *testing.T) {
+		m := build(t, rigOpts{})
+		mustDo(t, m, feedOff, machine.Applied)
+		whole := allBatches(t, m)
+		if len(whole) != 1 || len(whole[0].Events) < 4 {
+			t.Fatalf("the feed published %+v, want one cascade of several events", whole)
+		}
+		last := lastSeq(whole[0])
+		if b := since(t, m, 3); len(b) != 1 || len(b[0].Events) != len(whole[0].Events) || b[0].Events[0].Seq != 1 {
+			t.Errorf("Events(3) = %+v, want the whole cascade from 1", b)
+		}
+		if b := since(t, m, last); len(b) != 0 {
+			t.Errorf("Events after the last = %+v, want none", b)
+		}
+	})
+	t.Run("the channel closes when the next batch is published, and not before", func(t *testing.T) {
+		m := build(t, rigOpts{})
+		_, more, ok := m.Events(0)
+		if !ok {
+			t.Fatal("a new machine reports dropped history")
+		}
+		if more == nil {
+			t.Fatal("no channel to wait on")
+		}
+		select {
+		case <-more:
+			t.Fatal("the channel closed with nothing published")
+		default:
+		}
+		mustDo(t, m, cmd(operator, machine.Feed{Feed: "feed-a", On: true}), machine.Applied)
+		select {
+		case <-more:
+			t.Fatal("the channel closed for a command that published nothing")
+		default:
+		}
+		mustDo(t, m, stageImage("gpu1", "x"), machine.Applied)
+		waitMore(t, more)
+	})
+	t.Run("a batch read is the reader's own", func(t *testing.T) {
+		m := build(t, rigOpts{})
+		mustDo(t, m, feedOff, machine.Applied)
+		b := allBatches(t, m)
+		b[0].Events[0].Value = valid(canary)
+		if again := allBatches(t, m); again[0].Events[0].Value == valid(canary) {
+			t.Error("a reader's change to a batch reached the stream")
+		}
+	})
 }

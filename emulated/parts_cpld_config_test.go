@@ -20,7 +20,7 @@ func TestCPLDConfigPart(t *testing.T) {
 		muxed := config
 		muxed.Address, muxed.Mux = 0x48, &platform.RecipeMux{Address: 0x70, Channel: &channel}
 		r.I2C = append([]platform.RecipeI2C{config, muxed}, r.I2C...)
-		args, err := commandLine(r, "/run/node/bmc", macs, "127.0.0.1:8443", "", true, nil, nil)
+		args, err := commandLine(r, played(t, r), "/run/node/bmc", macs, "127.0.0.1:8443", "", true, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,9 +32,9 @@ func TestCPLDConfigPart(t *testing.T) {
 		if err != nil || len(parts) != 9 {
 			t.Fatalf("newParts = %d parts, %v", len(parts), err)
 		}
-		c, ok := parts[0].(*i2c.CPLDConfig)
+		c, ok := parts[0].Device.(*i2c.CPLDConfig)
 		if !ok {
-			t.Fatalf("part 0 is %T", parts[0])
+			t.Fatalf("part 0 is %T", parts[0].Device)
 		}
 		// The eighth is the reset of the first: a write to it ends the mode the first was left in.
 		enabled := func() byte {
@@ -56,8 +56,8 @@ func TestCPLDConfigPart(t *testing.T) {
 		if got := enabled(); got != 2 {
 			t.Fatalf("status byte 2 = %#x, want enabled", got)
 		}
-		parts[7].Start(false)
-		parts[7].Write(0)
+		parts[7].Device.Start(false)
+		parts[7].Device.Write(0)
 		if got := enabled(); got != 0 {
 			t.Errorf("status byte 2 = %#x after the reset address was written", got)
 		}

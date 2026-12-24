@@ -205,3 +205,51 @@ func (n Network) backend(id string) string {
 	}
 	return user
 }
+
+// checkNetwork refuses cards whose addresses cannot be, or that repeat one, and a network that cannot be used, whose tap cannot
+// be opened or whose socket cannot be made, or that has the tap or the socket of another card.
+func checkNetwork(c Config) error {
+	seen := map[[6]byte]bool{}
+	for _, card := range c.Cards {
+		if !ValidMAC(card.MAC) || seen[card.MAC] {
+			return ErrSettings
+		}
+		seen[card.MAC] = true
+	}
+	if c.Network != nil {
+		if err := c.Network.Check(); err != nil {
+			return err
+		}
+	}
+	held := map[string]bool{}
+	for i, card := range c.Cards[:min(len(c.Cards), MaxCards)] {
+		n := networkOf(i, card, c.Network)
+		if n == nil {
+			continue
+		}
+		if err := n.Check(); err != nil {
+			return err
+		}
+		own := n.Tap // a path has a slash, which a tap's name has not
+		if n.Socket != "" {
+			own = filepath.Clean(n.Socket)
+		}
+		if own != "" {
+			if held[own] {
+				return ErrShared
+			}
+			held[own] = true
+		}
+		if err := n.open(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func httpOf(n *Network) string {
+	if n == nil {
+		return ""
+	}
+	return n.HTTP
+}

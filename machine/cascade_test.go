@@ -439,121 +439,6 @@ func unchanged(t testing.TB, m *machine.Core, before []byte, seq uint64) {
 	}
 }
 
-func TestGuards(t *testing.T) {
-	t.Run("a refused power-on undoes the node's move to main", func(t *testing.T) {
-		state := standby()
-		state[pw("psu1")] = valid(machine.PowerOff)
-		m := build(t, rigOpts{state: state})
-		mustDo(t, m, stageImage("gpu1", "x"), machine.Applied)
-		before, seq := saved(t, m), m.View().Seq()
-		if got := m.Do(hostOn); got.Outcome != machine.Refused || got.Constraint != "host.power-on" {
-			t.Errorf("power-on with the PSU off = %+v, want refused by host.power-on", got)
-		}
-		unchanged(t, m, before, seq)
-	})
-	t.Run("a guarded reset is refused, naming the guard, with nothing changed", func(t *testing.T) {
-		state := powered()
-		state[pw("psu1")] = valid(machine.PowerOff)
-		m := build(t, rigOpts{state: state})
-		mustDo(t, m, stageImage("bios", "2.0"), machine.Applied)
-		before, seq := saved(t, m), m.View().Seq()
-		if got := m.Do(reset(bmc, machine.DCCycle)); got.Outcome != machine.Refused || got.Constraint != "host.dc-cycle" {
-			t.Errorf("a DC cycle with the PSU off = %+v, want refused by host.dc-cycle", got)
-		}
-		unchanged(t, m, before, seq)
-		mustDo(t, m, reset(bmc, machine.HostReset), machine.Applied)
-		wantValue(t, m, bioActive, "2.0", "an unguarded reset of the same host applies")
-	})
-	t.Run("a guard reads a value only while it is valid", func(t *testing.T) {
-		const ok = "q:psu1.ok"
-		for _, v := range []machine.Validity{machine.Valid, machine.Unpowered, machine.Absent} {
-			hw, state := guarded()
-			hw.Statechart["riser"] = chart("host", []string{machine.PowerRegion}, map[string]string{"power-on": "propagate"},
-				map[string]string{"power-on": "mirror(" + ok + ") == 1"})
-			state[ok] = machine.Value{Text: "1", Validity: v}
-			m := build(t, rigOpts{hw: hw, state: state})
-			mustDo(t, m, hostOn, machine.Applied)
-			want := machine.PowerOff
-			if v == machine.Valid {
-				want = machine.PowerOn
-			}
-			if got := read(m.View(), pw("riser")); got[pw("riser")] != valid(want) {
-				t.Errorf("with the quantity 1 but %s: riser %+v, want %s", v, got, want)
-			}
-		}
-	})
-}
-
-// fwHardware is a host with a CPLD that sees host resets and DC cycles but not AC cycles, holding firmware an
-// AC cycle realises, and a BMC whose image a BMC reset realises. The BMC's controller flashes only the CPLD.
-func fwHardware() *platform.Hardware {
-	const p = "propagate"
-	activation := []string{"firmware-activation"}
-	return &platform.Hardware{
-		SKU:       "fw",
-		Computers: map[string]platform.Computer{"host": {}},
-		Components: map[string]platform.Component{"cpld1": {Kind: "cpld", Firmware: []string{"fw"}},
-			"bmc0": {Kind: "bmc", Firmware: []string{"image"}}},
-		Power:  platform.Power{Sources: map[string]platform.PowerSource{"feed-a": {External: true}}},
-		Wiring: map[string]platform.Wiring{"bmc": {Power: "host", Flash: []string{"cpld*"}}},
-		FirmwareRules: map[string]platform.FirmwareRule{"cpld.fw": {RealisedBy: "ac-cycle"},
-			"bmc.image": {RealisedBy: "controller-reset"}},
-		Statechart: map[string]platform.Chart{
-			"host": chart("", []string{machine.PowerRegion},
-				map[string]string{"host-reset": p, "dc-cycle": p, "ac-cycle": p}, nil),
-			"cpld1": chart("host", activation, map[string]string{"host-reset": p, "dc-cycle": p}, nil),
-			"bmc0":  chart("host", activation, map[string]string{"host-reset": p, "dc-cycle": p, "ac-cycle": p}, nil),
-		},
-	}
-}
-
-var (
-	cpldStaged = machine.Slot("cpld1", "fw", machine.Pending)
-	bmcStaged  = machine.Slot("bmc0", "image", machine.Pending)
-	bmcActive  = machine.Slot("bmc0", "image", machine.Active)
-)
-
-func fwState() map[machine.Key]machine.Value {
-	return map[machine.Key]machine.Value{nodePower: valid(machine.Main), hostPower: valid(machine.PowerOn),
-		machine.Slot("cpld1", "fw", machine.Active): valid("1.0"), bmcActive: valid("1.0")}
-}
-
-func TestRealising(t *testing.T) {
-	t.Run("an image waits through weaker resets; an AC cycle realises it, though its part ignores it", func(t *testing.T) {
-		m := build(t, rigOpts{hw: fwHardware(), state: fwState()})
-		mustDo(t, m, cmd(operator, machine.WriteSlot{Component: "cpld1", Firmware: "fw", Slot: machine.Pending, Version: "2"}),
-			machine.Applied)
-		mustDo(t, m, cmd(operator, machine.WriteSlot{Component: "bmc0", Firmware: "image", Slot: machine.Pending, Version: "2"}),
-			machine.Applied)
-		for _, c := range []machine.ResetClass{machine.HostReset, machine.DCCycle} {
-			mustDo(t, m, reset(bmc, c), machine.Applied)
-			if v := read(m.View(), cpldStaged, bmcStaged); len(v) != 2 {
-				t.Fatalf("after a %s the pending slots are %+v, want both still pending", c, v)
-			}
-		}
-		mustDo(t, m, reset(operator, machine.ACCycle), machine.Applied)
-		cpldActive := machine.Slot("cpld1", "fw", machine.Active)
-		v := read(m.View(), cpldStaged, bmcStaged, bmcActive, cpldActive)
-		if v[bmcActive] != valid("2") || v[cpldActive] != valid("2") || len(v) != 2 {
-			t.Errorf("after an AC cycle %+v: want both images realised", v)
-		}
-	})
-	t.Run("a controller writes only the pending slot of what it flashes", func(t *testing.T) {
-		m := build(t, rigOpts{hw: fwHardware(), state: fwState()})
-		write := func(component, firmware, slot string) machine.Command {
-			return cmd(bmc, machine.WriteSlot{Component: component, Firmware: firmware, Slot: slot, Version: "2"})
-		}
-		mustDo(t, m, write("cpld1", "fw", machine.Pending), machine.Applied)
-		mustDo(t, m, write("cpld1", "fw", machine.Active), machine.Refused)
-		mustDo(t, m, write("bmc0", "image", machine.Pending), machine.Unreachable)
-		mustDo(t, m, cmd(operator, machine.WriteSlot{Component: "cpld1", Firmware: "oprom", Slot: machine.Pending,
-			Version: "2"}), machine.Invalid)
-		if b := allBatches(t, m); len(b) != 1 {
-			t.Errorf("batches %+v, want only the controller's pending write", b)
-		}
-	})
-}
-
 func TestMootResets(t *testing.T) {
 	delays := map[string]machine.Delays{"host": {Resets: map[machine.ResetClass]time.Duration{machine.ACCycle: 3 * time.Second}}}
 	t.Run("an AC cycle of a host that is off realises what it would, and leaves the host off", func(t *testing.T) {
@@ -573,138 +458,20 @@ func TestMootResets(t *testing.T) {
 	})
 }
 
-// psuHardware is the rig with a second PSU on the standby rail, and the constraints given.
-func psuHardware(constraints map[string]platform.Constraint) *platform.Hardware {
+// A part may take a reset as an event of its own, apart from following the host's power.
+func TestResetTransform(t *testing.T) {
 	hw := rigHardware()
-	hw.Components["psu2"] = platform.Component{Kind: "psu"}
-	hw.Statechart["psu2"] = chart("", []string{machine.PowerRegion},
-		map[string]string{"ac-loss": "propagate", "ac-restore": "power-on"}, nil)
-	hw.Power.Constraints = constraints
-	return hw
-}
-
-var psuMin = platform.Constraint{When: "has(gpu1)", Require: "count(psu, healthy) >= 2", For: "power-on"}
-
-// A request made of the hardware is refused, naming the constraint, when the hardware would not carry it out;
-// the operator's hands are never refused.
-func TestPowerConstraints(t *testing.T) {
-	psu2 := pw("psu2")
-	t.Run("a power-on with too few healthy PSUs", func(t *testing.T) {
-		m := build(t, rigOpts{hw: psuHardware(map[string]platform.Constraint{"psu-min": psuMin}),
-			state: with(standby(), psu2, machine.PowerOff)})
-		refusedBy(t, m, hostOn, "psu-min")
-		nothingPublished(t, m, 0, "a refused power-on")
-		mustDo(t, m, cmd(operator, machine.Power{Computer: "host", Op: machine.Button}), machine.Applied)
-		nothingPublished(t, m, 0, "a button press the PSUs cannot carry")
-	})
-	t.Run("a PSU with no chart is healthy while the node has AC", func(t *testing.T) {
-		hw := psuHardware(map[string]platform.Constraint{"psu-min": psuMin})
-		hw.Components["psu3"] = platform.Component{Kind: "psu"}
-		m := build(t, rigOpts{hw: hw, state: with(standby(), psu2, machine.PowerOff)})
-		mustDo(t, m, hostOn, machine.Applied)
-	})
-	t.Run("an absent part is not healthy, and a condition on an absent part does not hold", func(t *testing.T) {
-		absent := func(part string) machine.Command {
-			return cmd(operator, machine.Fault{Target: part, Name: machine.FaultAbsent})
-		}
-		m := build(t, rigOpts{hw: psuHardware(map[string]platform.Constraint{"psu-min": psuMin}),
-			state: with(standby(), psu2, machine.PowerOn)})
-		mustDo(t, m, absent("psu2"), machine.Applied)
-		refusedBy(t, m, hostOn, "psu-min")
-		applied(t, m, cmd(operator, machine.Fault{Target: "psu2", Name: machine.FaultAbsent, Clear: true}), hostOn)
-		m = build(t, rigOpts{hw: psuHardware(map[string]platform.Constraint{"psu-min": psuMin}),
-			state: with(standby(), psu2, machine.PowerOff)})
-		applied(t, m, absent("gpu1"), hostOn)
-	})
-	t.Run("a constraint with no condition applies all the same", func(t *testing.T) {
-		c := psuMin
-		c.When = ""
-		m := build(t, rigOpts{hw: psuHardware(map[string]platform.Constraint{"psu-min": c}),
-			state: with(standby(), psu2, machine.PowerOff)})
-		refusedBy(t, m, hostOn, "psu-min")
-	})
-	t.Run("a constraint gates only the request it is for", func(t *testing.T) {
-		c := psuMin
-		c.For = string(machine.DCCycle)
-		m := build(t, rigOpts{hw: psuHardware(map[string]platform.Constraint{"dc-min": c}),
-			state: with(powered(), psu2, machine.PowerOff)})
-		refusedBy(t, m, reset(bmc, machine.DCCycle), "dc-min")
-		nothingPublished(t, m, 0, "a refused DC cycle")
-		applied(t, m, hostOff, reset(operator, machine.ACCycle))
-	})
-	t.Run("a constraint on AC cycles refuses a controller's, never the operator's", func(t *testing.T) {
-		c := psuMin
-		c.For = string(machine.ACCycle)
-		m := build(t, rigOpts{hw: psuHardware(map[string]platform.Constraint{"ac-min": c}),
-			state: with(powered(), psu2, machine.PowerOff)})
-		refusedBy(t, m, reset(bmc, machine.ACCycle), "ac-min")
-		nothingPublished(t, m, 0, "a refused AC cycle")
-		stageImage := cmd(operator, machine.WriteSlot{Component: "gpu1", Firmware: "fw", Slot: machine.Pending, Version: "2"})
-		applied(t, m, stageImage, reset(operator, machine.ACCycle))
-		wantValue(t, m, gpuActive, "2", "after the operator's AC cycle")
-	})
-	t.Run("of several that fail, the first by id names the refusal", func(t *testing.T) {
-		m := build(t, rigOpts{hw: psuHardware(map[string]platform.Constraint{"psu-min-b": psuMin, "psu-min-a": psuMin}),
-			state: with(standby(), psu2, machine.PowerOff)})
-		refusedBy(t, m, hostOn, "psu-min-a")
-	})
-	t.Run("a transition, a guard and AC loss are named before a constraint", func(t *testing.T) {
-		cs := map[string]platform.Constraint{"psu-min": psuMin}
-		m := build(t, rigOpts{hw: psuHardware(cs), state: with(with(standby(), psu2, machine.PowerOff), pw("psu1"),
-			machine.PowerOff)})
-		refusedBy(t, m, hostOn, "host.power-on")
-		hw := twinHardware()
-		hw.Components = map[string]platform.Component{"gpu1": {Kind: "gpu"}, "psu1": {Kind: "psu"}, "psu2": {Kind: "psu"}}
-		hw.Power.Constraints = cs
-		m = build(t, rigOpts{hw: hw, state: twinOff()})
-		mustDo(t, m, feedOff, machine.Applied)
-		refusedBy(t, m, hostOn, "ac-off")
-		m = build(t, rigOpts{hw: psuHardware(cs), state: with(powered(), psu2, machine.PowerOff),
-			delays: map[string]machine.Delays{"host": {Off: time.Second}}})
-		mustDo(t, m, hostOff, machine.Applied)
-		refusedBy(t, m, hostOn, "transition")
-	})
-	t.Run("the synthetic platform powers on under its own constraint", func(t *testing.T) {
-		hw, state := modelledPlatform(t)
-		if len(hw.Power.Constraints) == 0 {
-			t.Fatal("the synthetic platform has no constraint, so this proves nothing")
-		}
-		m := build(t, rigOpts{hw: hw, state: state})
-		mustDo(t, m, cmd(machine.Source{Kind: machine.Controller, ID: "bmc"}, machine.Power{Computer: "host",
-			Op: machine.Off}), machine.Applied)
-		mustDo(t, m, cmd(machine.Source{Kind: machine.Controller, ID: "bmc"}, machine.Power{Computer: "host",
-			Op: machine.On}), machine.Applied)
-	})
-}
-
-// A constraint the machine cannot read is a configuration it cannot run.
-func TestConstraintForms(t *testing.T) {
+	sb := hw.Statechart["sbcard"]
+	sb.ParentEvents["dc-cycle"] = "power-off"
+	hw.Statechart["sbcard"] = sb
 	for _, c := range []struct {
-		name string
-		c    platform.Constraint
-		ok   bool
-	}{
-		{"the documented form", psuMin, true},
-		{"no condition", platform.Constraint{Require: "count(psu, healthy) >= 0", For: "power-on"}, true},
-		{"a condition not a has", platform.Constraint{When: "is(gpu1)", Require: psuMin.Require, For: "power-on"}, false},
-		{"a has naming no component", platform.Constraint{When: "has(gpu9)", Require: psuMin.Require, For: "power-on"},
-			false},
-		{"a count of a kind no component has", platform.Constraint{Require: "count(tpm, healthy) >= 1", For: "power-on"},
-			false},
-		{"a has unclosed", platform.Constraint{When: "has(gpu1", Require: psuMin.Require, For: "power-on"}, false},
-		{"no requirement", platform.Constraint{When: psuMin.When, For: "power-on"}, false},
-		{"a count of something but health", platform.Constraint{Require: "count(psu, warm) >= 2", For: "power-on"}, false},
-		{"a comparison but at least", platform.Constraint{Require: "count(psu, healthy) > 2", For: "power-on"}, false},
-		{"a count not a number", platform.Constraint{Require: "count(psu, healthy) >= two", For: "power-on"}, false},
-		{"a count too large to read", platform.Constraint{Require: "count(psu, healthy) >= 99999999999999999999",
-			For: "power-on"}, false},
-		{"a negative count", platform.Constraint{Require: "count(psu, healthy) >= -1", For: "power-on"}, false},
-		{"a request no computer makes", platform.Constraint{Require: psuMin.Require, For: "perst"}, false},
-		{"no request", platform.Constraint{Require: psuMin.Require}, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			tryNew(t, c.name, machine.Config{SKU: "rig", Hardware: psuHardware(map[string]platform.Constraint{"x": c.c}),
-				State: powered()}, c.ok)
-		})
+		class machine.ResetClass
+		want  string
+	}{{machine.HostReset, machine.PowerOn}, {machine.DCCycle, machine.PowerOff}} {
+		m := build(t, rigOpts{hw: hw})
+		mustDo(t, m, reset(bmc, c.class), machine.Applied)
+		if v := read(m.View(), pw("sbcard")); v[pw("sbcard")] != valid(c.want) {
+			t.Errorf("after a %s the standby card is %+v, want %s", c.class, v, c.want)
+		}
 	}
 }

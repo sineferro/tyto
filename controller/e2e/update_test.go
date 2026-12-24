@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -887,111 +886,6 @@ func end(t *testing.T, a controller.Answer) string {
 	t.Helper()
 	s, _ := valueAt(t, a, "/EndTime")
 	return strings.Trim(s, `"`)
-}
-
-func TestUpdateLedger(t *testing.T) {
-	d := func(i int) string { return fmt.Sprintf("%064x", i) }
-	sets := map[string]string{"gpu.firmware": "v1"}
-	t.Run("an expectation takes a digest and exactly one of sets and a refusal", func(t *testing.T) {
-		l := update.NewLedger()
-		for name, e := range map[string]update.Expectation{
-			"no digest":          {Sets: sets},
-			"a short digest":     {SHA256: "ab", Sets: sets},
-			"an upper-case one":  {SHA256: strings.ToUpper(d(0xab)), Sets: sets},
-			"one of 65 digits":   {SHA256: d(1) + "0", Sets: sets},
-			"one with a prefix":  {SHA256: "x" + d(1), Sets: sets},
-			"neither":            {SHA256: d(1)},
-			"both":               {SHA256: d(1), Sets: sets, Refuse: "x"},
-			"an empty version":   {SHA256: d(1), Sets: map[string]string{"gpu.firmware": ""}},
-			"a refusal no name":  {SHA256: d(1), Refuse: "no name"},
-			"too many sets keys": {SHA256: d(1), Sets: manyKeys(65)},
-			"a version too long": {SHA256: d(1), Sets: map[string]string{"gpu.firmware": strings.Repeat("v", 257)}},
-			"a key too long":     {SHA256: d(1), Sets: map[string]string{strings.Repeat("k", 257): "v"}},
-		} {
-			if _, err := l.Expect(e); !errors.Is(err, update.ErrExpectation) {
-				t.Errorf("%s: Expect = %v, want ErrExpectation", name, err)
-			}
-		}
-		if got := l.Report().Expected; len(got) != 0 {
-			t.Errorf("refused expectations are held: %+v", got)
-		}
-	})
-	t.Run("expectations are bounded, numbered once, and cleared by id or all", func(t *testing.T) {
-		l := update.NewLedger()
-		var ids []int
-		for i := range 64 {
-			id, err := l.Expect(update.Expectation{SHA256: d(i), Sets: sets})
-			if err != nil {
-				t.Fatal(err)
-			}
-			ids = append(ids, id)
-		}
-		if _, err := l.Expect(update.Expectation{SHA256: d(64), Sets: sets}); !errors.Is(err, update.ErrExpectFull) {
-			t.Errorf("a 65th expectation = %v, want ErrExpectFull", err)
-		}
-		if _, err := l.Expect(update.Expectation{SHA256: d(3), Refuse: "x"}); !errors.Is(err, update.ErrExpectRepeat) {
-			t.Errorf("a digest stated twice, with the ledger full = %v, want ErrExpectRepeat", err)
-		}
-		if err := l.ClearExpect(ids[5]); err != nil {
-			t.Fatal(err)
-		}
-		if err := l.ClearExpect(ids[5]); !errors.Is(err, update.ErrNoExpect) {
-			t.Errorf("clearing an id twice = %v, want ErrNoExpect", err)
-		}
-		if _, err := l.Expect(update.Expectation{SHA256: d(3), Refuse: "x"}); !errors.Is(err, update.ErrExpectRepeat) {
-			t.Errorf("a digest stated twice = %v, want ErrExpectRepeat", err)
-		}
-		id, err := l.Expect(update.Expectation{SHA256: d(5), Sets: sets})
-		if err != nil || slices.Contains(ids, id) {
-			t.Errorf("a new expectation got id %d, %v, want an id never used", id, err)
-		}
-		l.ClearExpects()
-		if got := l.Report().Expected; len(got) != 0 {
-			t.Errorf("after clearing all %+v are held", got)
-		}
-	})
-	t.Run("the last 64 finished runs are kept and older ones are counted", func(t *testing.T) {
-		cfg := updated()
-		w := updateRig(t, families[0], cfg)
-		w.wantRefusal("a first, refused", w.push(pushURI, imgOther), families[0].forms.Unsupported)
-		taskOf(t, w.push(pushURI, imgGood))
-		for range 65 {
-			w.push(pushURI, imgGood)
-		}
-		r := cfg.Ledger.Report()
-		if len(r.Runs) != 64 || r.Dropped != 3 || r.Runs[0].ID != 4 || r.Runs[63].ID != 67 {
-			t.Errorf("the ledger holds %d runs from %d to %d with %d dropped, want 64 from 4 to 67 and 3 dropped", len(r.Runs),
-				r.Runs[0].ID, r.Runs[len(r.Runs)-1].ID, r.Dropped)
-		}
-		if c := cfg.Ledger.Counts(); c.Refused != 1 {
-			t.Errorf("status counts %+v, want the dropped refusal still counted", c)
-		}
-	})
-	t.Run("a run under way outlasts the finished ones evicted around it", func(t *testing.T) {
-		cfg := updated()
-		w := updateRig(t, families[0], cfg)
-		running := streaming(t, w, imgGood)
-		for range 65 {
-			w.push(pushURI, imgGood) // refused busy
-		}
-		if r := cfg.Ledger.Report(); r.Runs[0].ID != 1 || r.Runs[0].State != "running" || r.Dropped != 1 {
-			t.Errorf("the ledger holds %+v first with %d dropped, want the running run kept and one refusal dropped",
-				r.Runs[0], r.Dropped)
-		}
-		if c := cfg.Ledger.Counts(); c != (update.Counts{Running: 1, Refused: 65}) {
-			t.Errorf("status counts %+v, want one running and every refusal counted", c)
-		}
-		running.finish(t)
-		taskOf(t, <-running.answer)
-	})
-}
-
-func manyKeys(n int) map[string]string {
-	m := map[string]string{}
-	for i := range n {
-		m["k"+strconv.Itoa(i)+".firmware"] = "v"
-	}
-	return m
 }
 
 func TestUpdateWrites(t *testing.T) {

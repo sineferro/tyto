@@ -22,7 +22,7 @@ func (r *rig) withSensor() (*Controller, *i2c.Sensor) {
 	rec := recipe(30 * time.Minute)
 	rec.I2C = []platform.RecipeI2C{{Bus: "aspeed.i2c.bus.4", Address: 0x4a, Kind: platform.PartSensor, Signal: "inlet"}}
 	c := r.open(rec)
-	s := c.Parts()[0].(*i2c.Sensor)
+	s := c.Parts()[0].Device.(*i2c.Sensor)
 	s.Set(21.5, true)
 	return c, s
 }
@@ -140,9 +140,9 @@ func TestParts(t *testing.T) {
 			{Bus: "aspeed.i2c.bus.1", Address: 0x22, Kind: platform.PartPMBus, Chip: "mp5990",
 				Mux: &platform.RecipeMux{Address: 0x70, Channel: new(0)}}}
 		c := r.open(rec)
-		sensor := c.Parts()[0].(*i2c.Sensor)
+		sensor := c.Parts()[0].Device.(*i2c.Sensor)
 		sensor.Set(21.5, true)
-		power := c.Parts()[1].(*i2c.PMBus)
+		power := c.Parts()[1].Device.(*i2c.PMBus)
 		power.Set(i2c.PMBusState{Present: true, On: true, Value: [i2c.Readings]float64{i2c.VIN: 12},
 			Valid: [i2c.Readings]bool{i2c.VIN: true}})
 		ln, second := r.listen(0), r.listen(1)

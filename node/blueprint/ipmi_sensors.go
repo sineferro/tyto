@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/roost/platform"
@@ -144,32 +143,4 @@ func claimed(d profile.IPMIDevice, set *platform.IPMI) profile.IPMIDevice {
 	}
 	d.Support = append(d.Support, profile.ChassisDevice)
 	return d
-}
-
-// sensorRows say which records answer the same whatever the machine does, by their ids: those whose sensors have a value that
-// never changes, those whose sensors have no reading, and those that are only bytes.
-func sensorRows(sdr []platform.StoredRecord) []profile.Sourced {
-	var constant, without, raw []string
-	for _, r := range sdr {
-		id := fmt.Sprintf("%#04x", r.ID)
-		switch {
-		case r.Record == nil:
-			raw = append(raw, id)
-		case r.Reading != nil && r.Reading.Value != nil:
-			constant = append(constant, id)
-		case r.Reading == nil && records.SensorOf(r.Record) != nil:
-			without = append(without, id)
-		}
-	}
-	var out []profile.Sourced
-	for _, l := range []struct {
-		name string
-		ids  []string
-	}{{"constant readings", constant}, {"sensors without a reading", without}, {"records of bytes alone", raw}} {
-		if l.ids != nil {
-			out = append(out, profile.Sourced{Name: "IPMI " + l.name, Value: "of records " + strings.Join(l.ids, ", "),
-				From: profile.Manual})
-		}
-	}
-	return out
 }

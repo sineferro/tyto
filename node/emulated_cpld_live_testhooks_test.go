@@ -344,11 +344,11 @@ func TestLiveCPLD(t *testing.T) {
 	t.Run("T-EMUC-168", func(t *testing.T) {
 		env := liveEnv(t, liveQEMU, liveCPLD)
 		f := bootCounted(t, env[0], env[1])
-		port, ok := f.emulatedOf().Parts()[0].(*i2c.CPLDConfig)
+		port, ok := f.emulatedOf().Parts()[0].Device.(*i2c.CPLDConfig)
 		if !ok {
 			t.Fatal("the first part is no configuration port")
 		}
-		regs := f.emulatedOf().Parts()[1]
+		regs := f.emulatedOf().Parts()[1].Device
 		var target string
 		f.await(t, "the inventory to list the usercode", liveBoot, func() bool {
 			target = f.listed("0000000a")

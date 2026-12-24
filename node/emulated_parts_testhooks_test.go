@@ -79,7 +79,7 @@ func hostOff(t *testing.T, e *emuNode) {
 func TestEmulatedParts(t *testing.T) {
 	t.Run("a sensor follows its signal in the part's scale, and not answering where the card has no power", func(t *testing.T) {
 		e, c := partsRig(t, "4KiB")
-		sensor := c.Parts()[0]
+		sensor := c.Parts()[0].Device
 		e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.SetSignal{Quantity: "card1.temp0", Text: "55.5"}})
 		partsSettle(t, "55.5 C", func() bool { return string(readOf(sensor, []byte{0}, 2)) == "\x37\x80" })
 		hostOff(t, e)
@@ -87,7 +87,7 @@ func TestEmulatedParts(t *testing.T) {
 	})
 	t.Run("the EEPROM holds the FRU device, as the controller's IPMI serves it, and follows it", func(t *testing.T) {
 		e, c := partsRig(t, "4KiB")
-		eeprom := c.Parts()[1]
+		eeprom := c.Parts()[1].Device
 		fruNow := func() []byte { return e.n.current().IPMITable(t.Context(), nil).Device(0) }
 		holds := func() bool {
 			want := fruNow()
@@ -102,7 +102,7 @@ func TestEmulatedParts(t *testing.T) {
 	})
 	t.Run("a register file reads a card's presence and the host's power", func(t *testing.T) {
 		e, c := partsRig(t, "4KiB")
-		cpld := c.Parts()[2]
+		cpld := c.Parts()[2].Device
 		reads := func() string { return string(readOf(cpld, []byte{0}, 2)) }
 		partsSettle(t, "a card that is there, and a host that is on", func() bool { return reads() == "\x01\x01" })
 		hostOff(t, e)
@@ -112,7 +112,7 @@ func TestEmulatedParts(t *testing.T) {
 	})
 	t.Run("the EEPROM keeps what the firmware wrote across a batch that leaves the FRU device as it was", func(t *testing.T) {
 		e, c := partsRig(t, "4KiB")
-		eeprom := c.Parts()[1]
+		eeprom := c.Parts()[1].Device
 		partsSettle(t, "the FRU device", func() bool { return readOf(eeprom, []byte{0, 0}, 1) != nil })
 		if !eeprom.Start(false) || !eeprom.Write(0x0f) || !eeprom.Write(0xf0) || !eeprom.Write(0x5a) {
 			t.Fatal("the EEPROM refused the firmware's write")
@@ -128,7 +128,7 @@ func TestEmulatedParts(t *testing.T) {
 		awaitLog(t, log, "cannot hold")
 		fedAfter(t, e, warmth("44"))
 		fedAfter(t, e, warmth("45"))
-		if got := readOf(c.Parts()[1], []byte{0}, 1); got != nil {
+		if got := readOf(c.Parts()[1].Device, []byte{0}, 1); got != nil {
 			t.Errorf("the EEPROM answers with %x though it was given nothing", got)
 		}
 		if n := strings.Count(log.String(), "cannot hold"); n != 1 {
@@ -144,7 +144,7 @@ func TestEmulatedParts(t *testing.T) {
 				"custom: [{value: "+strings.Repeat("p", 27)+"}, {source: host.power}]"),
 		}
 		e, c := partsRig(t, "256", filled...)
-		eeprom := c.Parts()[1]
+		eeprom := c.Parts()[1].Device
 		log := e.n.cfg.Log.(*guardedBuffer)
 		partsSettle(t, "the FRU device", func() bool { return readOf(eeprom, []byte{0}, 1) != nil })
 		hostOff(t, e)
@@ -153,7 +153,7 @@ func TestEmulatedParts(t *testing.T) {
 	})
 	t.Run("across a level move the parts follow the machine the node runs at the new level", func(t *testing.T) {
 		e, c := partsRig(t, "4KiB", countedApart()...)
-		sensor := c.Parts()[0]
+		sensor := c.Parts()[0].Device
 		testkit.Must(t, e.n.level("b2"))
 		e.n.Machine().Do(machine.Command{From: byOperator(), Act: warmth("66")})
 		partsSettle(t, "66 C at the new level", func() bool { return string(readOf(sensor, []byte{0}, 2)) == "\x42\x00" })
@@ -163,7 +163,7 @@ func TestEmulatedParts(t *testing.T) {
 			unserved := machines.Replace("platforms/counted/controllers/bmc/L2.yaml", "    - id: 0\n      chassis:",
 				"    - id: 9\n      chassis:")
 			e, c := partsRig(t, "4KiB", append(countedApart(), unserved)...)
-			eeprom := c.Parts()[1]
+			eeprom := c.Parts()[1].Device
 			log := e.n.cfg.Log.(*guardedBuffer)
 			partsSettle(t, "the FRU device", func() bool { return readOf(eeprom, []byte{0, 0}, 1) != nil })
 			testkit.Must(t, e.n.level("b2"))
@@ -195,7 +195,7 @@ func TestEmulatedClockChip(t *testing.T) {
 		cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
 		cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
 		e, f := emuUp(t, cfg, p)
-		chip := e.n.bmc.(*emulatedBMC).Emulator().Parts()[0]
+		chip := e.n.bmc.(*emulatedBMC).Emulator().Parts()[0].Device
 		// shows is the chip's seconds, minutes, hours, day, month and year against what they are to be.
 		shows := func(when string, want time.Time) {
 			t.Helper()
@@ -257,7 +257,7 @@ func pmbusRig(t *testing.T) (*emuNode, i2c.Device) {
 	cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
 	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
 	e, _ := emuUp(t, cfg, p)
-	return e, e.n.bmc.(*emulatedBMC).Emulator().Parts()[0]
+	return e, e.n.bmc.(*emulatedBMC).Emulator().Parts()[0].Device
 }
 
 // word reads a register of two bytes, and false where the part refused its address or the command.

@@ -39,36 +39,36 @@ func TestHostClockFollows(t *testing.T) {
 	t.Run("T-HOST-022", func(t *testing.T) {
 		r, h := hostRig(t, "stored")
 		l := lanOf(t, r)
-		l.showsTime("at first", r, 0)
+		l.ShowsTime("at first", r.n, r, 0)
 		if got := h.tell(aheadBy(1, decade)); got.Outcome != machine.Applied {
 			t.Fatalf("the guest's set = %+v", got)
 		}
-		l.showsTime("the guest set its RTC ten years ahead", r, decade)
+		l.ShowsTime("the guest set its RTC ten years ahead", r.n, r, decade)
 		wantDate(t, "the answer", r.Fetch(t, "GET", theManager), r.n.clk.Now().Add(decade))
 		h.tell(aheadBy(1, decade+time.Second))
-		l.showsTime("a second more", r, decade)
+		l.ShowsTime("a second more", r.n, r, decade)
 
-		l.setsTime("an hour behind", l.operates(), 0, r.n.clk.Now().Add(decade-time.Hour))
-		l.showsTime("set an hour behind", r, decade-time.Hour)
+		l.SetsTime("an hour behind", l.Operates(), 0, r.n.clk.Now().Add(decade-time.Hour))
+		l.ShowsTime("set an hour behind", r.n, r, decade-time.Hour)
 		h.tell(aheadBy(1, decade+24*time.Hour))
-		l.showsTime("the RTC a day further", r, decade+23*time.Hour)
+		l.ShowsTime("the RTC a day further", r.n, r, decade+23*time.Hour)
 
 		setsNTP(t, r, "true")
-		l.showsTime("NTP on", r, 0)
+		l.ShowsTime("NTP on", r.n, r, 0)
 		h.tell(aheadBy(1, 2*decade))
-		l.showsTime("the guest sets its RTC again", r, 0)
+		l.ShowsTime("the guest sets its RTC again", r.n, r, 0)
 		setsNTP(t, r, "false")
-		l.showsTime("NTP off again", r, 0)
+		l.ShowsTime("NTP off again", r.n, r, 0)
 		h.tell(aheadBy(1, 2*decade+time.Hour))
-		l.showsTime("the clock then goes on from there, by the RTC", r, time.Hour)
+		l.ShowsTime("the clock then goes on from there, by the RTC", r.n, r, time.Hour)
 	})
 	t.Run("a clock set while the guest's RTC is ahead keeps its own offset from the RTC", func(t *testing.T) {
 		r, h := hostRig(t, "stored")
 		l := lanOf(t, r)
 		h.tell(aheadBy(1, decade))
-		l.setsTime("a day behind the RTC", l.operates(), 0, r.n.clk.Now().Add(decade-24*time.Hour))
+		l.SetsTime("a day behind the RTC", l.Operates(), 0, r.n.clk.Now().Add(decade-24*time.Hour))
 		h.tell(aheadBy(1, 2*decade))
-		l.showsTime("the RTC moved on", r, 2*decade-24*time.Hour)
+		l.ShowsTime("the RTC moved on", r.n, r, 2*decade-24*time.Hour)
 	})
 }
 
@@ -147,9 +147,9 @@ func TestHostClockStamped(t *testing.T) {
 	t.Run("the entries of a log", func(t *testing.T) {
 		r, h := hostRig(t, "counted", ticking...)
 		at := r.n.clk.Now()
-		cardPulled(t, r)
+		cardPulled(t, r.n)
 		sets(t, h, 1, decade)
-		cardReseated(t, r)
+		cardReseated(t, r.n)
 		sets(t, h, 1, 0)
 		got := shownEntries(t, r)
 		if n := len(got); n < 2 || !got[n-2].Created.Equal(at) || !got[n-1].Created.Equal(at.Add(decade)) {
@@ -169,7 +169,7 @@ func TestHostClockNTPComesAndGoes(t *testing.T) {
 	hostSettled(t, r)
 	on := adminOf(t, r.n, "GET", "/admin/v1/snapshot")
 	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", on)
-	l.showsTime("restored with NTP on", r, 0)
+	l.ShowsTime("restored with NTP on", r.n, r, 0)
 	resetAs(t, r, "On")
 	hostSettled(t, r)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/factory-default", `{"controller":"bmc"}`)
@@ -177,7 +177,7 @@ func TestHostClockNTPComesAndGoes(t *testing.T) {
 	wantDate(t, "NTP off by a factory default, an answer", r.Fetch(t, "GET", theManager), r.n.clk.Now())
 	h.tell(aheadBy(2, decade+time.Hour))
 	wantDate(t, "the RTC an hour on, an answer", r.Fetch(t, "GET", theManager), r.n.clk.Now().Add(time.Hour))
-	l.showsTime("the RTC an hour on", r, time.Hour)
+	l.ShowsTime("the RTC an hour on", r.n, r, time.Hour)
 }
 
 // A stale service shows what the clock was as it went stale, and dates its answers by the clock as the guest then sets it.

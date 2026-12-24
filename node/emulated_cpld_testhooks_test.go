@@ -155,7 +155,7 @@ func (e *emulatedBMC) pushedAgain(t *testing.T) {
 func TestEmulatedCPLDConfig(t *testing.T) {
 	t.Run("T-EMUC-164", func(t *testing.T) {
 		e, c := configRig(t, "0000000a")
-		port := c.Parts()[1]
+		port := c.Parts()[1].Device
 		partsSettle(t, "the machine's version in the part", func() bool { return userCode(port) == "0000000a" })
 		programmed(port, 0x0b, true)
 		fedAfter(t, e, warmth("44"))
@@ -218,7 +218,7 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 			if r := e.n.Machine().Do(machine.Command{From: from, Act: found}); r.Outcome != machine.Applied {
 				t.Fatalf("Found = %+v", r)
 			}
-			regs := c.Parts()[0]
+			regs := c.Parts()[0].Device
 			partsSettle(t, "a part with no design", func() bool { return userCode(port) == "00000000" && !portAnswers(regs) })
 			acCycle(t, e)
 			if got := design(e); got != "0d!" {
@@ -234,7 +234,7 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 	})
 	t.Run("a level move is no power cycle of the card", func(t *testing.T) {
 		e, c := configRig(t, "0000000a", countedApart()...)
-		port := c.Parts()[1]
+		port := c.Parts()[1].Device
 		partsSettle(t, "the machine's version in the part", func() bool { return userCode(port) == "0000000a" })
 		acCycle(t, e)
 		programmed(port, 0x0b, true)
@@ -246,7 +246,7 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 	})
 	t.Run("a design that a refresh puts in force as the level moves is the one after the move", func(t *testing.T) {
 		e, c := configRig(t, "0000000a", countedApart()...)
-		port := c.Parts()[1]
+		port := c.Parts()[1].Device
 		partsSettle(t, "the machine's version in the part", func() bool { return userCode(port) == "0000000a" })
 		programmed(port, 0x0b, true)
 		OnCrashPoint(func(_ int, unit string) {
@@ -268,7 +268,7 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 	})
 	t.Run("T-EMUC-165", func(t *testing.T) {
 		e, c := configRig(t, "0000000a")
-		regs, port := c.Parts()[0], c.Parts()[1]
+		regs, port := c.Parts()[0].Device, c.Parts()[1].Device
 		partsSettle(t, "the parts", func() bool { return userCode(port) == "0000000a" && portAnswers(regs) })
 		programmed(port, 0x0b, false)
 		acCycle(t, e)
@@ -288,7 +288,7 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 		for _, version := range []string{"1.2-not-hex", "00000000a"} {
 			t.Run(version, func(t *testing.T) {
 				e, c := configRig(t, version)
-				port := c.Parts()[1]
+				port := c.Parts()[1].Device
 				log := e.n.cfg.Log.(*guardedBuffer)
 				awaitLog(t, log, "no usercode")
 				fedAfter(t, e, warmth("44"))

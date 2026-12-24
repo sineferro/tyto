@@ -11,8 +11,12 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/author/authortest"
+	"github.com/sineferro/tyto/ingest/importer"
 )
 
 // stocked is a roost whose captures directory holds n directories, each with a report file beside it as a capture has.
@@ -151,4 +155,69 @@ func TestListedFairly(t *testing.T) {
 			t.Errorf("listed of %d keeps %v of a class, want its first", c.most, got[i])
 		}
 	}
+}
+
+func TestProbes(t *testing.T) {
+	t.Run("T-ROOST-020", func(t *testing.T) {
+		dir := authortest.Roost(t, "plain", "cap")
+		o, err := open(Request{Roost: dir, Capture: "cap"}, true, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer o.close()
+		base, _ := o.table.Select(profile.Key{Family: "plain"})
+		answer := func(status int, form importer.BodyClass, c answerer.ID, hs ...string) importer.Probe {
+			a := &importer.Resource{Status: status, Form: form, Controller: c}
+			for _, h := range hs {
+				a.Headers = append(a.Headers, importer.Header{Name: h, Value: "x"})
+			}
+			return importer.Probe{Answer: a}
+		}
+		with := func(id capdir.ProbeID, p importer.Probe) importer.Probe { p.ID = id; return p }
+		stated := base
+		stated.Errors.NotFound = profile.Value[profile.Form]{V: base.Errors.NotFound.V, From: profile.Manual}
+		stated.Sessions.Unauthorized = profile.Value[profile.Answer]{V: profile.Answer{Status: 401,
+			Headers: [][]string{{"Content-Type", "x"}, {"Date", "x"}}}, From: profile.Manual}
+		for _, c := range []struct {
+			name string
+			p    profile.Profile
+			in   importer.Probe
+			want string
+		}{
+			{"a not-found answer of a form the family does not state", base,
+				with(capdir.ProbeUnknownPath, answer(404, importer.FormRedfish, "")), "answer-form /defaults/errors/notFound"},
+			{"the same of a relayed controller is the relay's", base,
+				with(capdir.ProbeUnknownPath, answer(404, importer.FormHTML, "satellite")),
+				"answer-form /defaults/relays/satellite/errors/notFound"},
+			{"a not-found answer the family states", stated,
+				with(capdir.ProbeUnknownPath, answer(404, importer.FormRedfish, "")), ""},
+			{"a not-found answer of a form no family states", base,
+				with(capdir.ProbeUnknownPath, answer(404, importer.FormOther, "")), ""},
+			{"an answer that is no not-found one", base,
+				with(capdir.ProbeUnknownPath, answer(200, importer.FormRedfish, "")), ""},
+			{"an unauthorised answer the family does not state", base,
+				with(capdir.ProbeNoCredentials, answer(401, importer.FormRedfish, "", "Content-Type", "Date")),
+				"answer-form /defaults/sessions/unauthorized"},
+			{"an unauthorised answer whose headers are in another order", stated,
+				with(capdir.ProbeNoCredentials, answer(401, importer.FormRedfish, "", "Date", "Content-Type")),
+				"header-order /defaults/sessions/unauthorized/headers"},
+			{"an unauthorised answer in the order the family states", stated,
+				with(capdir.ProbeNoCredentials, answer(401, importer.FormRedfish, "", "Content-Type", "Date")), ""},
+			{"a credentials probe that was not refused", base,
+				with(capdir.ProbeNoCredentials, answer(200, importer.FormRedfish, "")), ""},
+			{"a probe with no answer", base, importer.Probe{ID: capdir.ProbeUnknownPath}, ""},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				var l lister
+				l.probes([]importer.Probe{c.in}, c.p, "families/plain.yaml")
+				var got []string
+				for _, g := range l.gaps {
+					got = append(got, g.Class+" "+g.Pointer)
+				}
+				if want := slices.DeleteFunc([]string{c.want}, func(s string) bool { return s == "" }); !slices.Equal(got, want) {
+					t.Errorf("gaps %v, want %v", got, want)
+				}
+			})
+		}
+	})
 }

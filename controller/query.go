@@ -72,11 +72,6 @@ func NewTokens(n int, wall clock.Clock, patience time.Duration) *Tokens {
 	return &Tokens{tokens: make(chan struct{}, n), wall: wall, patience: patience}
 }
 
-// WithQueries has the controller answer a read's query, and page its collections, by r.
-func WithQueries(r Reads) Option {
-	return func(s *settings) { s.reads = &r }
-}
-
 // checks are, by resource type, whether the captured expands of the type are each rebuilt from the bodies.
 type checks struct {
 	mu sync.Mutex

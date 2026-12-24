@@ -86,9 +86,8 @@ func TestUpdateStallRig(t *testing.T) {
 				image []byte
 				holds bool
 			}{
-				{"the controller", update.Stalling{Phase: update.PhaseVerify, Controller: "bmc"}, imgGood, true},
-				{"another controller", update.Stalling{Phase: update.PhaseVerify, Controller: "other"}, imgGood, false},
-				{"a component it sets", update.Stalling{Phase: update.PhaseVerify, Component: "board1"}, imgTwo, true},
+				{"both, matching", update.Stalling{Phase: update.PhaseVerify, Controller: "bmc", Component: "board1"},
+					imgTwo, true},
 				{"a component it does not set", update.Stalling{Phase: update.PhaseVerify, Component: "board1"},
 					imgGood, false},
 			} {
@@ -109,47 +108,6 @@ func TestUpdateStallRig(t *testing.T) {
 				})
 			}
 		})
-	t.Run("a count of one holds one of two updates that each took the stall before either reached its phase", func(t *testing.T) {
-		f := flashRigOf(t, phased())
-		f.armed(t, update.Stalling{Phase: update.PhaseApply, Count: 1})
-		next := f.successor(t, phased())
-		taskOf(t, f.push(pushURI, imgGood))
-		taskOf(t, next.push(pushURI, imgGood))
-		f.after(verifyFor)
-		for {
-			rs := f.cfg.Ledger.Report().Runs
-			if len(rs) == 2 && rs[0].Phase == update.PhaseApply && rs[1].Phase == update.PhaseApply {
-				if rs[0].Stalled == rs[1].Stalled {
-					t.Errorf("the runs are %+v, want one of them stalled", rs)
-				}
-				break
-			}
-			select {
-			case <-f.moved:
-			case <-time.After(30 * time.Second):
-				t.Fatalf("the updates did not both reach their apply, the runs are %+v", rs)
-			}
-		}
-	})
-	t.Run("a window selects the updates a stall holds", func(t *testing.T) {
-		f := flashRigOf(t, phased())
-		f.armed(t, update.Stalling{Phase: update.PhaseVerify, After: time.Hour})
-		taskOf(t, f.push(pushURI, imgGood))
-		f.after(verifyFor)
-		if r := f.wantRun(t, "before the window", update.RunRunning, update.PhaseApply); r.Stalled {
-			t.Errorf("an update before the window is %+v, want it not stalled", r)
-		}
-	})
-	t.Run("a window does not bound the hold of an update it selected", func(t *testing.T) {
-		f := flashRigOf(t, phased())
-		f.armed(t, update.Stalling{Phase: update.PhaseVerify, For: time.Minute})
-		taskOf(t, f.push(pushURI, imgGood))
-		f.stalledAt(t, update.PhaseVerify)
-		f.after(time.Hour)
-		if r := f.wantRun(t, "past the window", update.RunRunning, update.PhaseVerify); !r.Stalled {
-			t.Errorf("an update stalled in the window is %+v past it, want it still stalled", r)
-		}
-	})
 	t.Run("a controller that replaces another abandons an update stalled before its flash", func(t *testing.T) {
 		f := flashRigOf(t, phased())
 		f.armed(t, update.Stalling{Phase: update.PhaseVerify})

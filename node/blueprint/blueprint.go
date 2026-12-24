@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // Package blueprint says what a node is made from: a start that admission resolved, its platform and the capture it serves,
-// turned into a machine, the controllers of a life over it, and what status says of both. How the node runs them is package
-// node's: its lives and their crashes, its sockets, its moves between levels and the acts of its operator.
+// turned into a machine and the controllers of a life over it. How the node runs them is package node's: its lives and their
+// crashes, its sockets, its moves between levels and the acts of its operator. What status says of what a node was bound to
+// is in files of its own, beside what it reads: status.go, and status_ipmi.go for the rows of IPMI.
 //
 // It goes in three steps. Of derives a Blueprint, which the nodes of one start share. Blueprint.Model makes one node's own of
 // it: its machine, which outlives every crash of a controller. Compose makes the controllers of one life of the node, over its
