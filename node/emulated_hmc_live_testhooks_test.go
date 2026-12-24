@@ -6,6 +6,8 @@ package node
 
 import (
 	"context"
+	"crypto/tls"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -134,7 +136,9 @@ func TestLiveHMC(t *testing.T) {
 			t.Fatalf("the host's power on was %v", got.Outcome)
 		}
 		complete := e.n.modelNow().host.Complete
-		until(t, e, "the host booted", func(v machine.Instant) bool { return machine.BootComplete(v, "host", complete) })
+		// The firmware is not up yet, so the host's BIOS waits out its ask, which alone takes machine.BIOSWait.
+		(&liveBMC{e: e}).shows(t, "the host booted",
+			func(v machine.Instant) bool { return machine.BootComplete(v, "host", complete) })
 		select {
 		case path := <-asked:
 			t.Logf("the firmware asked %s over its link", path)
@@ -151,7 +155,18 @@ func TestLiveHMC(t *testing.T) {
 				map[string]string{"hmc": env[1]})
 			firmwareUp(t, e, e.n.behind)
 			addr := e.n.RedfishAddr().String()
-			code, body := nodetest.GetWith(t, addr, hmcPath, nodetest.LoginAt(t, addr, replayAccount))
+			// The BMC gives the firmware askBound to answer, longer than nodetest.GetWith waits.
+			req, err := http.NewRequest("GET", "https://"+addr+hmcPath, http.NoBody)
+			testkit.Must(t, err)
+			req.Header.Set("X-Auth-Token", nodetest.LoginAt(t, addr, replayAccount))
+			client := &http.Client{Timeout: 2 * askBound, Transport: &http.Transport{DisableKeepAlives: true,
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} //nolint:gosec // the node's own certificate
+			resp, err := client.Do(req)
+			testkit.Must(t, err)
+			defer resp.Body.Close()
+			raw, err := io.ReadAll(resp.Body)
+			testkit.Must(t, err)
+			code, body := resp.StatusCode, string(raw)
 			switch {
 			case code == http.StatusServiceUnavailable:
 				t.Errorf("relayed = %d %q, the BMC's own word for a silent HMC", code, body)

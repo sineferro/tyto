@@ -87,19 +87,29 @@ func (f *liveBMC) inventoried(version string) bool {
 // hostUpdater is the service that holds the host's firmware images.
 const hostUpdater = "org.open_power.Software.Host.Updater"
 
-// placed gives the firmware the update file by its other route, its image manager's upload directory over its shell, and
-// asks for its activation, which the manager does not do by itself.
-func (f *liveBMC) placed(t *testing.T, update []byte) {
-	t.Helper()
+// shell is a login at the BMC, which its user closes, and what runs one command there within a minute.
+func (f *liveBMC) shell(t *testing.T) (*keptShell, func(command string) ([]byte, error)) {
 	kept := &keptShell{user: shellUser, password: shellPassword, dial: func(ctx context.Context) (net.Conn, error) {
 		return f.emulatedOf().Dial(ctx, 22)
 	}}
-	defer kept.close()
-	try := func(command string) ([]byte, error) {
+	return kept, func(command string) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
 		return kept.run(ctx, command, nil)
 	}
+}
+
+// activationAt reads how far the host updater is with the activation of the image at path.
+func activationAt(path string) string {
+	return "busctl get-property " + hostUpdater + " " + path + " xyz.openbmc_project.Software.Activation Activation"
+}
+
+// placed gives the firmware the update file by its other route, its image manager's upload directory over its shell, and
+// asks for its activation, which the manager does not do by itself. It returns the image's object.
+func (f *liveBMC) placed(t *testing.T, update []byte) string {
+	t.Helper()
+	kept, try := f.shell(t)
+	defer kept.close()
 	var had []string
 	f.await(t, "the host updater's objects at the BMC's shell", liveSettle*3, func() bool {
 		out, err := try("busctl --list tree " + hostUpdater)
@@ -119,8 +129,7 @@ func (f *liveBMC) placed(t *testing.T, update []byte) {
 			if slices.Contains(had, p) {
 				continue
 			}
-			value, err := try("busctl get-property " + hostUpdater + " " + p +
-				" xyz.openbmc_project.Software.Activation Activation")
+			value, err := try(activationAt(p))
 			if err == nil && activationOf(value) == "Ready" {
 				added = p
 			}
@@ -131,11 +140,52 @@ func (f *liveBMC) placed(t *testing.T, update []byte) {
 		" xyz.openbmc_project.Software.Activation RequestedActivation s " +
 		"xyz.openbmc_project.Software.Activation.RequestedActivations.Active")
 	testkit.Must(t, err)
+	return added
+}
+
+// activated returns once the firmware has ended the activation of the image at path, which is after its last write to the
+// flash: until then it may drop a power change.
+func (f *liveBMC) activated(t *testing.T, path string) {
+	t.Helper()
+	kept, try := f.shell(t)
+	defer kept.close()
+	f.await(t, "the end of the image's activation", 2*liveBoot, func() bool {
+		value, err := try(activationAt(path))
+		state := activationOf(value)
+		if err == nil && state == "Failed" {
+			f.fail(t, "the firmware failed the image's activation")
+		}
+		return err == nil && state == "Active"
+	})
+}
+
+// processorUnits are the firmware's services that drive the host processor's own hardware, which the emulated board lacks.
+const processorUnits = "avsbus-disable@ avsbus-enable@ vrm-control@ fsi-scan@ start_host@"
+
+// hostless has the firmware boot the host without the processor's own hardware: the services that drive it do nothing
+// until the firmware's next start. As they are they fail, and with them each boot: a power on is dropped where the first of
+// them fails before the power line is raised. Nor does the firmware boot the host again when its watchdog, which this host
+// never feeds, runs out: an update that met the host on would be failed.
+func (f *liveBMC) hostless(t *testing.T) {
+	t.Helper()
+	kept, try := f.shell(t)
+	defer kept.close()
+	f.await(t, "the processor's services out of the way", liveSettle*3, func() bool {
+		_, err := try("for u in " + processorUnits + "; do d=/run/systemd/system/$u.service.d; mkdir -p $d && " +
+			`printf '[Service]\nExecStart=\nExecStart=/bin/true\n' > $d/tyto.conf || exit 1; done; systemctl daemon-reload`)
+		return err == nil
+	})
+	f.await(t, "the firmware to give up its boot retries", liveSettle, func() bool {
+		f.redfish("PATCH", system, `{"Boot":{"AutomaticRetryConfig":"Disabled"}}`)
+		_, body := f.redfish("GET", system, "")
+		boot, _ := body["Boot"].(map[string]any)
+		return boot["AutomaticRetryConfig"] == "Disabled"
+	})
 }
 
 // give hands the firmware a host image of version: by the Redfish push, or, where the firmware refuses its size, through its
-// upload directory.
-func (f *liveBMC) give(t *testing.T, version string) {
+// upload directory. It returns the object of an image that was placed, and none for a push.
+func (f *liveBMC) give(t *testing.T, version string) string {
 	t.Helper()
 	update := hostUpdate(t, version)
 	code, err := f.offer(t, update)
@@ -145,12 +195,13 @@ func (f *liveBMC) give(t *testing.T, version string) {
 	case code == http.StatusRequestEntityTooLarge:
 		t.Logf("%s: the push of %d bytes was refused for its size (%d); placing it in the upload directory", version,
 			len(update), code)
-		f.placed(t, update)
+		return f.placed(t, update)
 	case code >= 300:
 		t.Fatalf("the firmware answered %d to the update", code)
 	default:
 		t.Logf("%s: taken by the Redfish push (%d)", version, code)
 	}
+	return ""
 }
 
 func TestEmulatedLiveHostFlash(t *testing.T) {
@@ -177,10 +228,12 @@ func TestEmulatedLiveHostFlash(t *testing.T) {
 		}
 		f.off(t, what)
 	}
-	// update gives the firmware a host image of version and waits until the flash holds it.
+	// update gives the firmware a host image of version and waits until the flash holds it and the firmware is done with it.
 	update := func(t *testing.T, f *liveBMC, version string) {
 		t.Helper()
-		f.give(t, version)
+		if image := f.give(t, version); image != "" {
+			f.activated(t, image)
+		}
 		f.await(t, "the host's flash to hold "+version, 2*liveBoot, func() bool {
 			got, valid := flashed(flash)
 			return valid && got == version
@@ -189,8 +242,8 @@ func TestEmulatedLiveHostFlash(t *testing.T) {
 	on := func(t *testing.T, f *liveBMC, want machine.Value) {
 		t.Helper()
 		f.reset(t, "On")
-		until(t, f.e, "what the host read at its power on", is(want))
-		until(t, f.e, "the host on", powerIs(machine.PowerOn))
+		f.shows(t, "what the host read at its power on", is(want))
+		f.shows(t, "the host on", powerIs(machine.PowerOn))
 	}
 	t.Run("T-EMUC-100", func(t *testing.T) {
 		t.Run("T-EMUC-101", func(t *testing.T) {
@@ -199,6 +252,7 @@ func TestEmulatedLiveHostFlash(t *testing.T) {
 			fw = bootMachine(parent, "stepped", qemu, image, recipe, nil)
 			flash = filepath.Join(fw.emulatedOf().Directory(), "flash1.img")
 			fw.await(t, "the host's firmware in the inventory", liveSettle, func() bool { return fw.inventoried(biosVersion) })
+			fw.hostless(t)
 		})
 		t.Run("T-EMUC-102", func(t *testing.T) {
 			f := boot(t)
@@ -222,6 +276,7 @@ func TestEmulatedLiveHostFlash(t *testing.T) {
 			}
 			operated(t, f.e.n, "ac-restore", feedA)
 			f.ready(t, "the firmware's service after the cut")
+			f.hostless(t)
 			off(t, f, "the cut")
 			on(t, f, machine.Value{Text: "4.0", Validity: machine.Failed})
 			off(t, f, "the failed image")
