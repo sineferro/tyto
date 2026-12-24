@@ -324,25 +324,39 @@ func (s *Sim) ownText(key machine.Key, v string, view View) string {
 type shownClock struct {
 	at       Place
 	captured json.RawMessage
+	stores   bool // a client may have a value stored there, which then stands in place of the clock
 }
 
 // owns says whether pl is the place that shows the clock.
 func (c shownClock) owns(pl Place) bool { return c.at != (Place{}) && c.at == pl }
 
-// newRunning has the date of the service of each log that the controller grows show the clock, beside the place that a client
-// sets it at: where the capture holds one there that no one else writes, the machine, a capability or a client.
-func (s *Sim) newRunning() {
+// newRunning has the clock be shown, beside the place that a client sets it at, by the date of each of managers that is the
+// controller's own and of the service of each log that it grows: where the capture holds one there that no one else writes, the
+// machine, a capability or, of a log's service, a client. What a client had stored at a manager's stays until it is gone.
+func (s *Sim) newRunning(managers []string) {
 	if s.shows.at != (Place{}) {
 		s.running = append(s.running, s.shows)
+	}
+	show := func(path string, captured []byte, stores bool) {
+		pl := Place{path, "/DateTime"}
+		if _, _, dates := dateIn(captured); dates && s.unbound(pl) && !s.shows.owns(pl) {
+			s.running = append(s.running, shownClock{pl, captured, stores})
+		}
+	}
+	stored := func(path string) bool {
+		return s.writeRules != nil && s.writeRules.Properties[Place{path, "/DateTime"}].Class == WriteStored
+	}
+	for _, path := range managers {
+		if date, held := s.capturedAt([]Place{{path, "/DateTime"}}); held {
+			show(path, date[0], stored(path))
+		}
 	}
 	if s.book == nil {
 		return
 	}
 	for _, g := range s.book.logs {
-		pl := Place{g.Service, "/DateTime"}
-		_, _, dates := dateIn(g.dated)
-		if dates && s.unbound(pl) && s.writeRules.Properties[pl].Class != WriteStored {
-			s.running = append(s.running, shownClock{pl, g.dated})
+		if !stored(g.Service) {
+			show(g.Service, g.dated, false)
 		}
 	}
 }
@@ -371,9 +385,24 @@ func (s *Sim) mayRun(path string, body []byte) bool {
 	})
 }
 
+// zoneOf is the zone of offset, the DateTimeLocalOffset that a client stored beside a DateTime, and nil for one that is none.
+func zoneOf(offset json.RawMessage) *time.Location {
+	var text string
+	if json.Unmarshal(offset, &text) != nil {
+		return nil
+	}
+	at, err := time.Parse("-07:00", text)
+	_, ahead := at.Zone()
+	if err != nil || max(ahead, -ahead) >= int((24*time.Hour).Seconds()) {
+		return nil
+	}
+	return time.FixedZone("", ahead)
+}
+
 // run is body, the answer at path as of view, with the time in each place that shows the clock of the controller that the
-// resource there is of, in its own resource and in each that it holds whole, but in what one of pinned holds. It comes after
-// the entity tag is drawn, which leaves the time out.
+// resource there is of, in its own resource and in each that it holds whole, but in what one of pinned holds. It is in the
+// offset that a client stored beside it, and else in the captured one. It comes after the entity tag is drawn, which leaves the
+// time out.
 func (s *Sim) run(path string, body []byte, pinned []string, view View) []byte {
 	if !s.mayRun(path, body) {
 		return body
@@ -385,11 +414,16 @@ func (s *Sim) run(path string, body []byte, pinned []string, view View) []byte {
 			if c.at.Path != id {
 				continue
 			}
+			stored := lookup(o.storeAt(view))
+			if _, held := stored(c.at); held && c.stores {
+				continue
+			}
 			now := o.Time(view)
 			if m := o.remembered(view); m != nil {
 				now = m.at
 			}
-			v, _ := stamped(c.captured, now)
+			offset, _ := stored(Place{id, c.at.Pointer + "LocalOffset"})
+			v, _ := stampedIn(c.captured, now, zoneOf(offset))
 			shown = append(shown, Property{Pointer: prefix + c.at.Pointer, Value: v})
 		}
 	}

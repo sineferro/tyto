@@ -614,7 +614,10 @@ func dateIn(lit []byte) (text string, at time.Time, ok bool) {
 }
 
 // stamped is t written as lit, a captured timestamp, was: its count of decimals and its offset, Z where it wrote Z.
-func stamped(lit []byte, t time.Time) ([]byte, bool) {
+func stamped(lit []byte, t time.Time) ([]byte, bool) { return stampedIn(lit, t, nil) }
+
+// stampedIn is stamped in zone, in the offset that lit has for nil.
+func stampedIn(lit []byte, t time.Time, zone *time.Location) ([]byte, bool) {
 	text, was, ok := dateIn(lit)
 	if !ok {
 		return nil, false
@@ -624,12 +627,15 @@ func stamped(lit []byte, t time.Time) ([]byte, bool) {
 		n := strings.IndexAny(text[dot:], "Zz+-")
 		layout += "." + strings.Repeat("0", max(n-1, 0))
 	}
-	zone := "-07:00"
+	form := "-07:00"
 	if strings.HasSuffix(text, "Z") || strings.HasSuffix(text, "z") {
-		zone = "Z07:00"
+		form = "Z07:00"
 	}
-	_, offset := was.Zone()
-	return []byte(`"` + t.In(time.FixedZone("", offset)).Format(layout+zone) + `"`), true
+	if zone == nil {
+		_, offset := was.Zone()
+		zone = time.FixedZone("", offset)
+	}
+	return []byte(`"` + t.In(zone).Format(layout+form) + `"`), true
 }
 
 // unlisted is body with each member of listed left out of its array, and the array's count, where it has one

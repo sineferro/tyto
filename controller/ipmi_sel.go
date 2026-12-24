@@ -95,7 +95,7 @@ func (s *Sim) newSEL(c SEL) error {
 		unitOf(res.Body, c.ClockAt.Pointer).Pointer != c.ClockAt.Pointer { // in an array, which a PATCH gives whole
 		return ErrClockPlace
 	}
-	s.shows = shownClock{c.ClockAt, held.value}
+	s.shows = shownClock{at: c.ClockAt, captured: held.value}
 	return nil
 }
 

@@ -140,6 +140,14 @@ func buildBoot(s *Set, b *building, caps platform.Capabilities) error {
 	}
 	s.bootTargetStays = !bt.noneAfterOnce
 	s.parts = append(s.parts, bt)
+	if caps.BootOrder == nil || caps.BootOrder.Settings == "" {
+		return nil
+	}
+	pending, err := buildPendingOrder(b, bt, caps.BootOrder.Settings)
+	if err != nil {
+		return err
+	}
+	s.parts = append(s.parts, pending)
 	return nil
 }
 
@@ -192,16 +200,21 @@ func (bt *boot) check(p controller.Property) controller.Verdict {
 		}
 		return in(p.Value, bt.opts.refs)
 	case orderAt:
-		var order []string
-		if json.Unmarshal(p.Value, &order) != nil || p.Value[0] != '[' {
-			return controller.TypeError
-		}
-		if !permutation(order, bt.opts.refs) {
-			return controller.NotInList
-		}
-		return controller.Passed
+		return bt.opts.order(p.Value)
 	}
 	return controller.Unjudged
+}
+
+// order judges a boot order: a permutation of the options.
+func (o *bootOptions) order(v json.RawMessage) controller.Verdict {
+	var order []string
+	if json.Unmarshal(v, &order) != nil || v[0] != '[' {
+		return controller.TypeError
+	}
+	if !permutation(order, o.refs) {
+		return controller.NotInList
+	}
+	return controller.Passed
 }
 
 // permutation says whether order holds each of options once and nothing else.
@@ -294,6 +307,66 @@ func (bt *boot) shown(path string, snap machine.Instant) []controller.Property {
 		show(orderAt, json.RawMessage(order))
 	}
 	return out
+}
+
+// pendingOrder is the boot order as the system's settings resource takes it: staged to the next POST, the system's own order
+// as it was until then.
+type pendingOrder struct {
+	path, computer string
+	opts           *bootOptions
+	boot, holds    bool // the capture's resource shows a Boot, and an order in it
+}
+
+func buildPendingOrder(b *building, bt *boot, at string) (*pendingOrder, error) {
+	at, err := b.resolved(at)
+	if err != nil {
+		return nil, err
+	}
+	var held struct{ Boot *struct{ BootOrder []string } }
+	res, _ := b.ctx.Source.Captured(at)
+	if at == bt.system || !bt.ordered || !body(b.ctx.Source, at, &held) ||
+		allowed(res.Header) && !controller.Allows(res.Header, "PATCH") {
+		return nil, ErrConfig
+	}
+	return &pendingOrder{path: at, computer: bt.computer, opts: bt.opts, boot: held.Boot != nil,
+		holds: held.Boot != nil && held.Boot.BootOrder != nil}, nil
+}
+
+func (o *pendingOrder) claims() []controller.Place {
+	return []controller.Place{{Path: o.path, Pointer: orderAt}}
+}
+
+func (o *pendingOrder) properties(out map[controller.Place]controller.WriteRule) {
+	out[controller.Place{Path: o.path, Pointer: orderAt}] = controller.WriteRule{Class: controller.WriteBound}
+}
+
+func (o *pendingOrder) check(p controller.Property) controller.Verdict { return o.opts.order(p.Value) }
+
+func (o *pendingOrder) act(props []controller.Property, _ machine.Instant) machine.Act {
+	var order []string
+	if len(props) != 1 || json.Unmarshal(props[0].Value, &order) != nil {
+		return nil
+	}
+	b, _ := json.Marshal(order)
+	return machine.Stage{Computer: o.computer, Settings: map[string]string{machine.BootEntries: string(b)}}
+}
+
+// shown is the order that waits, else the one in force where the resource shows any.
+func (o *pendingOrder) shown(at string, snap machine.Instant) []controller.Property {
+	if at != o.path {
+		return nil
+	}
+	order := value(snap, machine.Staged(o.computer, machine.BootEntries))
+	if order == "" && o.holds {
+		order = item(snap, o.computer, machine.BootEntries)
+	}
+	if order == "" {
+		return nil
+	}
+	if !o.boot {
+		return []controller.Property{{Pointer: path.Dir(orderAt), Value: json.RawMessage(`{"BootOrder":` + order + `}`)}}
+	}
+	return []controller.Property{{Pointer: orderAt, Value: json.RawMessage(order)}}
 }
 
 // mirror is the mirrored-boot-order capability: a resource that holds the boot order and mode as a list of entries

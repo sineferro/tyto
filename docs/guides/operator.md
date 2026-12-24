@@ -573,9 +573,14 @@ them, the `StartTime` and `EndTime` of a Task, the timestamps of metric reports,
 IPMI's Get SEL Time, and the place where the set has Redfish show the clock. What is dated already keeps its date, so a Task
 under way as the clock is set back may end before it started. The `DateTime` of a LogService runs with the clock, in its
 captured time zone, where the controller grows the log, unless the set has a client write it by `stored-settings`; the
-resource's `ETag` leaves it out. Any other `DateTime` is served as captured. An answer that the BMC relays has the BMC's
-`Date`, and in its body the times of the controller that it comes from, as a resource of that controller has where the BMC
-answers with it expanded.
+resource's `ETag` leaves it out. The `DateTime` of each Manager in the collection that the service root links runs in the
+same way, on the clock of the controller that answers for the Manager. Where the set has a client write it by
+`stored-settings` and does not set the clock there, it runs until a client writes it, and shows what was written from then
+on. A `DateTime` that runs is in the `DateTimeLocalOffset` that a client stored beside it, at the same instant, so that the two
+agree; one that is no offset, as `east` or `+24:00`, is shown as it was stored and leaves the date in the captured time zone. The
+dates of a log's entries stay in the captured one. Any other `DateTime` is served as captured, as each is by a node that
+replays a capture without a platform. An answer that the BMC relays has the BMC's `Date`, and in its body the times of the
+controller that it comes from, as a resource of that controller has where the BMC answers with it expanded.
 
 What a controller measures goes by the node's clock, which a client does not set: boots, timeouts, lockouts, sessions, a
 report's refreshes and sensors. So a set of the clock ends no session and fires nothing. The operator API and the request
@@ -681,19 +686,22 @@ takes time. The 202 comes at the start of the verify, with a running task that s
 messages. After the verify's `for` the images are flashed, in one act of the machine that takes them all or none: each
 firmware is flashed for its rule's `applyFor`, or the apply phase's `for`, counted from the verify's end however the
 clock is advanced. When the flash ends the image waits pending, the run is in `activate`, and the controller is free;
-the reset that realises it completes the run. Until the verify and the apply end the controller is busy, and a second
-update is refused as its `busy` form. A controller reset or a level move during the verify abandons the update; a client
-that goes once it has the 202 abandons nothing. Once it is applying the update is the machine's, and runs on through a
-level move. What takes a part's power ends its flash: a cut of AC, or a power-off or DC cycle that the chart carries to
-the part. So does the controller that flashes it going away, by its own reset or with the unit's AC: a controller is on
-standby power, and a chart that carries a power-off, standby or DC cycle to a part holding a controller's own image is
-refused. A warm reset takes no part's power, and an OS that restarts or shuts down its host takes only what the chart
-carries the power-off to, so a BMC's flash runs on through both. An ended flash leaves what the firmware's `interrupted`
-rule says: the run is `interrupted` and holds the first `outcome`, the task ends in an exception, and `status` counts
-it. A part left `dark` answers nothing, and a controller whose own image it holds is down, through a return of AC and a
-restore of a snapshot, until `replace` brings the part back; `reseat` does not. A part a rule may leave `dark` must have
-its serial bound, or the node refuses the roost. A part left on `fallback` keeps its version and shows a mark a binding
-may read. Without `phases` an update completes at once, as it did.
+the reset that realises it completes the run, and the task with it. A set whose `task` states `completes: applied` has the
+task `Completed`, at 100 %, as soon as the flash ends, and nothing changes it from then; the run stays in `activate` until
+the client, or the operator, makes the reset. That is what some update clients expect, not what every BMC does. Until the
+verify and the apply end the controller is busy, and a second update is refused as its `busy` form. A controller reset
+or a level move during the verify abandons the update; a client that goes once it has the 202 abandons nothing. Once it
+is applying the update is the machine's, and runs on through a level move. What takes a part's power ends its flash: a
+cut of AC, or a power-off or DC cycle that the chart carries to the part. So does the controller that flashes it going
+away, by its own reset or with the unit's AC: a controller is on standby power, and a chart that carries a power-off,
+standby or DC cycle to a part holding a controller's own image is refused. A warm reset takes no part's power, and an OS
+that restarts or shuts down its host takes only what the chart carries the power-off to, so a BMC's flash runs on
+through both. An ended flash leaves what the firmware's `interrupted` rule says: the run is `interrupted` and holds the
+first `outcome`, the task ends in an exception, and `status` counts it. A part left `dark` answers nothing, and a
+controller whose own image it holds is down, through a return of AC and a restore of a snapshot, until `replace` brings
+the part back; `reseat` does not. A part a rule may leave `dark` must have its serial bound, or the node refuses the
+roost. A part left on `fallback` keeps its version and shows a mark a binding may read. Without `phases` an update
+completes at once, as it did.
 
 In such a set a refusal by a task, armed or the image's own, runs as a taken update would until its phase: the 202 holds a
 running task with the `transfer` and `verify` messages, the controller is busy, and its `lock` holds. The task ends in the
@@ -710,12 +718,17 @@ runs until it reaches the phase and then stays there however far the clock goes:
 at the phase's percent (0 in `transfer`, 25 in `verify`, 50 in `apply`, 75 in `activate`) with no end time, its run says
 `"stalled": true`, and the controller is busy, its `lock` holding as the phase's would. Nothing of the stalled phase
 reaches the machine: a stall in `apply` shows the apply's messages and flashes nothing. A stall in `activate` holds the
-run there even once a reset realises its images. Clearing the stall, with `update-stall-clear`, lets the update go on: the
+run there even once a reset realises its images, and the task of a set with `completes: applied` is not completed before
+it ends. Clearing the stall, with `update-stall-clear`, lets the update go on: the
 stalled phase runs whole from the clear. A controller reset or a level move abandons an update stalled in `transfer`,
 `verify` or `apply`, and ends a stall in `activate`, whose update then goes on as it would; so does a crash, whose
 controllers start again as after their reset. A node none of whose
 controllers runs its updates in phases answers 409 to a stall and its clear; `updates` lists what is armed under
 `stalls`.
+
+Each of a task's messages holds its `MessageId` and `Severity`, and its `Message` and `MessageArgs` where they are known: the
+text from the set's `task.messages`, else from the message registry that the capture holds, and the arguments from the set. A
+text with a place that no argument fills is left out, as is all that nothing states.
 
 ### Attestation
 

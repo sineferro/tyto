@@ -13,6 +13,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/update"
@@ -372,7 +373,7 @@ func (s *Sim) endedTask(end update.TaskEnd, now time.Time) (Answer, func(*update
 }
 
 // transferFailed is the exception a fetch that failed ends a Task in where the roost names no form for it.
-var transferFailed = update.TaskEnd{Phase: update.PhaseTransfer, Messages: []string{"Update.1.0.TransferFailed"}}
+var transferFailed = update.TaskEnd{Phase: update.PhaseTransfer, Messages: []string{platform.TransferFailed}}
 
 // fetchFailed is the answer to an update whose image could not be fetched, which never says why.
 func (s *Sim) fetchFailed(now time.Time) (Answer, func(*update.Run)) {

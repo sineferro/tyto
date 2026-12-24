@@ -56,12 +56,14 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 		}
 		u.Catalogue[sum] = update.Image{Sets: maps.Clone(e.Sets), Refuse: e.Refuse}
 	}
+	u.Says = saying(ctx.Source, p)
 	hw, id := ctx.Hardware, ctx.ID
 	if ph := p.Phases; ph != nil {
 		u.Phases = &update.Phases{Transfer: slices.Clone(ph.Transfer.Messages), Activate: slices.Clone(ph.Activate.Messages),
 			Verify:    update.PhaseTime{For: ph.Verify.For, Messages: slices.Clone(ph.Verify.Messages)},
 			Apply:     update.PhaseTime{For: ph.Apply.For, Messages: slices.Clone(ph.Apply.Messages)},
-			LockReset: slices.Contains(p.Lock, "manager-reset"), LockWrites: slices.Contains(p.Lock, "writes")}
+			LockReset: slices.Contains(p.Lock, "manager-reset"), LockWrites: slices.Contains(p.Lock, "writes"),
+			TaskAtApply: p.Task.Completes == platform.CompletesApplied}
 		u.Rule = func(component, firmware string) update.FlashRule {
 			r := fw.Rule(hw, component, firmware)
 			return update.FlashRule{Apply: r.ApplyFor, Recovery: r.Recovery}

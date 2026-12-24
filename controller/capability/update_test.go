@@ -129,7 +129,7 @@ func TestFirmwareUpdate(t *testing.T) {
 		}
 	})
 	t.Run("a set that names a fetch gives it, with its limit by default", func(t *testing.T) {
-		ctx := capability.Context{Hardware: &platform.Hardware{}, Ledger: update.NewLedger()}
+		ctx := capability.Context{Source: capture(), Hardware: &platform.Hardware{}, Ledger: update.NewLedger()}
 		for name, c := range map[string]struct {
 			fetch  *platform.UpdateFetch
 			limit  time.Duration

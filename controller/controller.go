@@ -247,6 +247,7 @@ type settings struct {
 	acCycle   func(computer string)
 	tagSeed   []byte
 	clockOf   string
+	managers  []string
 	guard     func(f func())
 }
 
@@ -322,6 +323,10 @@ func WithIPMI(is IPMISettings) Option { return func(s *settings) { s.ipmi = &is 
 // panic ends the process.
 func WithGuard(guard func(f func())) Option { return func(s *settings) { s.guard = guard } }
 
+// WithManagers names the resources of the managers, whose DateTime shows the controller's clock where the controller answers for
+// the resource: a manager that the capture does not hold as its own is passed over.
+func WithManagers(paths ...string) Option { return func(s *settings) { s.managers = paths } }
+
 // New returns a controller answering from src, in the error forms errs, whose sessions and boot run on clk, the
 // node's clock, which m shares, as does the controller's own clock until it is set. It refuses no clock, sessions whose cap or
 // timeout is not positive, and writes with a form it cannot answer.
@@ -381,7 +386,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 			return nil, err
 		}
 	}
-	s.newRunning()
+	s.newRunning(set.managers)
 	s.clock.now.Store(&reading{ref: s.ntpOn(nil, m.View())})
 	return s, nil
 }

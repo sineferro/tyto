@@ -3,6 +3,7 @@
 package capability
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -32,9 +33,10 @@ func buildMachineActs(s *Set, b *building, caps platform.Capabilities) error {
 		if err != nil {
 			return err
 		}
-		computer := computerOf(b.ctx.Systems, path)
+		of := computerOf(b.ctx.Systems, path)
+		computer := cmp.Or(a.Computer, of)
 		act := controller.ActOf(a.Act, computer)
-		if computer == "" || act == nil {
+		if computer == "" || of != "" && of != computer || act == nil {
 			return ErrConfig
 		}
 		implied := (platform.MachineAct{Path: path}).Taken()

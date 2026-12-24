@@ -651,7 +651,7 @@ func TestIPMIEventLogStale(t *testing.T) {
 	}
 }
 
-// A set that names no event log serves none, claims none, and has its Redfish log and its DateTime as they were.
+// A set that names no event log serves none, claims none, and has its Redfish log as it was; its manager shows the clock.
 func TestIPMINoEventLog(t *testing.T) {
 	t.Parallel()
 	r := modelServed(t, levelRig(t, "counted", machines.Replace(countedSet, selLine, "")))
@@ -664,8 +664,8 @@ func TestIPMINoEventLog(t *testing.T) {
 		t.Errorf("the device supports %#x, want no event log", got[5])
 	}
 	clockAdvanced(t, r.n, "10s")
-	if got := managerTime(t, r); got != "2026-01-01T02:00:00+02:00" {
-		t.Errorf("the manager shows %s, want what was captured", got)
+	if got := managerTime(t, r); got != "2026-03-04T07:06:17+02:00" {
+		t.Errorf("the manager shows %s, want the node's time", got)
 	}
 	cardPulled(t, r)
 	if got := len(shownEntries(t, r)); got != 3 {
@@ -700,8 +700,8 @@ func TestIPMIEventLogRows(t *testing.T) {
 	if got := l.time(l.in(replayAccount)); !got.Equal(epoch.Add(time.Hour)) {
 		t.Errorf("without a place the time is %v, want what was set", got)
 	}
-	if got := managerTime(t, r); got != "2026-01-01T02:00:00+02:00" {
-		t.Errorf("without a place the manager shows %s, want what was captured", got)
+	if got := managerTime(t, r); got != "2026-03-04T08:06:07+02:00" {
+		t.Errorf("without a place the manager shows %s, want what was set", got)
 	}
 	if !sourcedRow(r.n, operator.Sourced{Controller: "bmc", Name: "IPMI clock place", From: "provisional",
 		Value: "none, so that no client sets the clock over Redfish"}) {

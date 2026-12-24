@@ -19,8 +19,12 @@ var errShownTwice = errors.New("node: the binding writes a resource the staged s
 // and code of the capabilities its set names, or fail-closed classes where it names none.
 func (c *Composition) writes(own controller.Recorded) (controller.Option, error) {
 	mo, sys := c.mo, c.mo.System()
+	manager := capability.ManagerOf(own, sys)
+	if sys == "" { // as in a power shelf, which has no system to say what manages it
+		manager = capability.ResetManager(own, c.managers)
+	}
 	w := controller.Writes{Properties: maps.Clone(mo.classes), Systems: mo.systems,
-		Forms: c.p.Writes, Manager: capability.ManagerOf(own, sys)}
+		Forms: c.p.Writes, Manager: manager}
 	var post []string
 	for _, s := range mo.Host.Post {
 		post = append(post, s.State)

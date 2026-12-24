@@ -14,6 +14,12 @@
 // where a power change or a reset reaches the part it writes, as the machine's chart states. A reset of the controller
 // loses its Tasks and abandons the updates still verifying, and reaches the parts it flashes as any reset does.
 //
+// An update's Task is running until that reset, and then completed. Where the set says so, it is completed as soon as every
+// image is applied, and the reset is left to the client, whose update goes on in the ledger alone: whatever becomes of an
+// image that waits, the Task stays as it is. That shows what one updater expects, which waits for the Task before it resets
+// anything, and which a Task lost with the controller's memory in that reset would leave with a failure. It is not what every
+// BMC does.
+//
 // An operator's stall holds an update in the phase it names, the phase's effect on the machine held back with it, so
 // that a test can meet a BMC whose update hangs. A clear runs the held phase whole from then; a reset of the controller
 // or a crash abandons an update held before its activate, and ends a stall in activate, whose update goes on.

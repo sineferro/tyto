@@ -799,13 +799,13 @@ is zero until a client sets the clock, which takes an event log that IPMI serves
 - **Set SEL Time.** FFFFFFFFh, which says no time, has the code for `field`. ipmitool reads the time in the form of its
   locale: `LC_ALL=C TZ=UTC ipmitool ... sel time set "01/02/30 03:04:05"` is the second of January 2030, in UTC.
 - **A PATCH of the place that the set's `clockAt` names**, where the set keeps it by `stored-settings`. Redfish shows
-  the clock there, in the captured time zone. A value that is no date and time from 1970 to 2106 is refused as one of
-  the wrong form.
+  the clock there, in the captured time zone or a `DateTimeLocalOffset` stored beside it. A value that is
+  no date and time from 1970 to 2106 is refused as one of the wrong form.
 
 The resource's `ETag` leaves the clock out: it holds as time goes by and when the clock is set, over either surface, and
 any other change moves it. The offset is kept over a restart, a factory default, a loss of AC, a crash, a snapshot and a
 move to a level that serves the log, but where NTP is then on. A `DateTime` that a client had stored at a level where
-the clock is not shown is dropped by a move to one where it is, and by a restore there.
+a PATCH of it does not set the clock is dropped by a move to one where it does, and by a restore there.
 
 **While NTP is on**, the clock is the node's, as a synchronised one shows the true time, and no client sets it. Set SEL
 Time has the code for `state`, whatever the time, and a PATCH at `clockAt` is refused whole with status 400 and the

@@ -14,12 +14,14 @@ import (
 )
 
 type taskMessage struct {
-	MessageID string `json:"MessageId"`
-	Severity  string `json:"Severity"`
+	MessageID   string   `json:"MessageId"`
+	Message     string   `json:"Message,omitempty"`
+	MessageArgs []string `json:"MessageArgs,omitzero"` // none, where a message is known to have none, is a list of none
+	Severity    string   `json:"Severity"`
 }
 
-// taskView is t as a client reads it, at path in the type typ.
-func taskView(t update.Task, path, typ string) []byte {
+// taskView is t as a client of the service u reads it, at path.
+func taskView(t update.Task, path string, u *update.Config) []byte {
 	state, status, severity, percent := "Completed", "OK", "OK", 100
 	switch {
 	case t.Running:
@@ -30,7 +32,7 @@ func taskView(t update.Task, path, typ string) []byte {
 	}
 	msgs := make([]taskMessage, len(t.Messages))
 	for i, m := range t.Messages {
-		msgs[i] = taskMessage{m, severity}
+		msgs[i] = taskMessage{m, u.Says[m].Text, u.Says[m].Args, severity}
 	}
 	b, _ := json.Marshal(struct {
 		ODataID         string        `json:"@odata.id"`
@@ -43,7 +45,7 @@ func taskView(t update.Task, path, typ string) []byte {
 		StartTime       string        `json:"StartTime"`
 		EndTime         string        `json:"EndTime,omitempty"`
 		Messages        []taskMessage `json:"Messages"`
-	}{path, typ, strconv.Itoa(t.ID), "Update Task " + strconv.Itoa(t.ID), state, status, percent,
+	}{path, u.Type, strconv.Itoa(t.ID), "Update Task " + strconv.Itoa(t.ID), state, status, percent,
 		t.Start.UTC().Format(time.RFC3339), ended(t), msgs})
 	return b
 }
@@ -78,7 +80,7 @@ func (s *Sim) taskAnswer(r *Request, view View) (Answer, bool) {
 	}
 	for _, t := range tasks {
 		if r.Path == u.TaskPath(t.ID) {
-			return Answer{Status: 200, Header: head, Body: taskView(t, r.Path, u.Type)}, true
+			return Answer{Status: 200, Header: head, Body: taskView(t, r.Path, u)}, true
 		}
 	}
 	return s.missing(r.Path, view.Machine.Now()), true
@@ -88,5 +90,5 @@ func (s *Sim) taskAnswer(r *Request, view View) (Answer, bool) {
 func (s *Sim) accepted(t update.Task, now time.Time) Answer {
 	path := s.writeRules.Update.TaskPath(t.ID)
 	head := append(s.dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: path})
-	return Answer{Status: 202, Header: head, Body: taskView(t, path, s.writeRules.Update.Type)}
+	return Answer{Status: 202, Header: head, Body: taskView(t, path, s.writeRules.Update)}
 }

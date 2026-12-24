@@ -275,6 +275,115 @@ func TestRunningPlaces(t *testing.T) {
 	}
 }
 
+// The date of each manager that the controller answers for runs, with or without a write path, but where it is no date, another
+// writes it, or a client had one stored, which stays until the store lets go of it.
+func TestRunningManagers(t *testing.T) {
+	t.Parallel()
+	const captured, now = `"2026-01-01T02:00:00+02:00"`, `"1970-01-01T02:33:20+02:00"`
+	bmc, claimed, stored := Place{"/bmc", "/DateTime"}, Place{"/claimed", "/DateTime"}, Place{"/stored", "/DateTime"}
+	src, paths := tree{}, []string{"/absent"}
+	for path, date := range map[string]string{"/bmc": captured, "/claimed": captured, "/stored": captured, "/text": `"noon"`} {
+		src[path] = Resource{Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}},
+			Body: []byte(`{"DateTime":` + date + `,"DateTimeLocalOffset":"+02:00"}`)}
+		paths = append(paths, path)
+	}
+	clk := clock.NewDriven(time.Unix(2000, 0))
+	made := func(opts ...Option) *Sim {
+		s, err := New(src, testErrs, null.New(clk), clk, append(opts, WithManagers(paths...))...)
+		testkit.Must(t, err)
+		return s
+	}
+	shows := func(what string, s *Sim, path, want string) {
+		t.Helper()
+		got := s.Answer(t.Context(), &Request{Method: http.MethodGet, Path: path}, Live(s.m.View()))
+		if string(got.Body) != `{"DateTime":`+want+`,"DateTimeLocalOffset":"+02:00"}` {
+			t.Errorf("%s, %s = %d %s, want its date %s", what, path, got.Status, got.Body, want)
+		}
+	}
+	shows("with no write path", made(), bmc.Path, now)
+	s := made(WithBootTime("bmc", 0), WithWrites(Writes{Forms: writeForms(), Claimed: []Place{claimed},
+		Properties: map[Place]WriteRule{stored: {Class: WriteStored}}}))
+	for path, want := range map[string]string{bmc.Path: now, claimed.Path: captured, stored.Path: now, "/text": `"noon"`} {
+		shows("as captured", s, path, want)
+	}
+	const kept = `"2030-01-01T00:00:00Z"`
+	if got := s.Answer(t.Context(), &Request{Method: http.MethodPatch, Path: stored.Path,
+		Write: &Write{Props: []Property{{Pointer: stored.Pointer, Value: []byte(kept)}}}},
+		Live(s.m.View())); got.Status/100 != 2 {
+		t.Fatalf("a PATCH of the date = %d %s", got.Status, got.Body)
+	}
+	shows("with one stored", s, stored.Path, kept)
+	p, err := s.Prepare(Durable{})
+	testkit.Must(t, err)
+	s.Commit(p)
+	shows("with the store emptied", s, stored.Path, now)
+}
+
+// A date that runs is in the offset that a client stored beside it, as the resource shows both, at the instant that it had in
+// the captured one, and moves the resource's tag no more than it did. One that is no offset leaves the captured one.
+func TestRunningOffset(t *testing.T) {
+	t.Parallel()
+	src := logCapture(nil)
+	rules := map[Place]WriteRule{}
+	for path, date := range map[string]string{"/bmc": "2026-01-01T00:00:00Z", "/log": "2026-01-01T02:00:00.0+02:00"} {
+		src[path] = Resource{Status: 200,
+			Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}, {Name: "ETag", Value: `"captured"`}},
+			Body:   []byte(`{"DateTime":"` + date + `","DateTimeLocalOffset":"+02:00"}`)}
+		rules[Place{path, "/DateTimeLocalOffset"}] = WriteRule{Class: WriteStored}
+	}
+	clk := clock.NewDriven(time.Unix(2000, 0))
+	s, err := New(src, testErrs, null.New(clk), clk, WithBootTime("bmc", 0), WithManagers("/bmc"),
+		WithWrites(Writes{Forms: writeForms(), Properties: rules, Logs: []EventLog{oneLog}}),
+		WithBinding(Binding{At: func(string) []BoundProperty { return nil },
+			ETag: func(string) profile.ETag { return profile.ETag{Digits: 12} }}))
+	testkit.Must(t, err)
+	read := func(path string) Answer {
+		return s.Answer(t.Context(), &Request{Method: http.MethodGet, Path: path}, Live(s.m.View()))
+	}
+	for _, c := range []struct{ offset, bmc, log string }{
+		{`"-05:30"`, "1969-12-31T19:03:20-05:30", "1969-12-31T19:03:20.0-05:30"},
+		{`"+00:00"`, "1970-01-01T00:33:20Z", "1970-01-01T00:33:20.0+00:00"},
+		{`"+24:00"`, "1970-01-01T00:33:20Z", "1970-01-01T02:33:20.0+02:00"},
+		{`"east"`, "1970-01-01T00:33:20Z", "1970-01-01T02:33:20.0+02:00"},
+		{`""`, "1970-01-01T00:33:20Z", "1970-01-01T02:33:20.0+02:00"},
+	} {
+		for path, want := range map[string]string{"/bmc": c.bmc, "/log": c.log} {
+			got := s.Answer(t.Context(), &Request{Method: http.MethodPatch, Path: path, Write: &Write{
+				Props: []Property{{Pointer: "/DateTimeLocalOffset", Value: []byte(c.offset)}}}}, Live(s.m.View()))
+			if got.Status/100 != 2 {
+				t.Fatalf("a PATCH of the offset at %s = %d %s", path, got.Status, got.Body)
+			}
+			if got := read(path); string(got.Body) != `{"DateTime":"`+want+`","DateTimeLocalOffset":`+c.offset+`}` {
+				t.Errorf("%s shows %s, want its date %s", path, got.Body, want)
+			}
+		}
+	}
+	tag, n := header(read("/bmc").Header, "ETag")
+	clk.Advance(time.Hour)
+	if later, _ := header(read("/bmc").Header, "ETag"); n != 1 || tag == `"captured"` || later != tag {
+		t.Errorf("the tag is %s, and %s an hour later", tag, later)
+	}
+}
+
+// FuzzZoneOf holds a date written in a stored offset to a date of the same instant, in that offset.
+func FuzzZoneOf(f *testing.F) {
+	for _, offset := range []string{`"-05:30"`, `"+00:00"`, `"+23:59"`, `"+24:00"`, `"east"`, `""`, `null`, ``} {
+		f.Add([]byte(offset), int64(1_000_000_007))
+	}
+	f.Fuzz(func(t *testing.T, offset []byte, second int64) {
+		at, zone := time.Unix(second&0xffffffff, 0), zoneOf(offset)
+		if zone == nil {
+			return
+		}
+		out, _ := stampedIn([]byte(`"2026-01-01T00:00:00+02:00"`), at, zone)
+		_, got, ok := dateIn(out)
+		_, ahead := got.Zone()
+		if _, want := at.In(zone).Zone(); !ok || !got.Equal(at) || ahead != want {
+			t.Fatalf("%v in %q is %q", at, offset, out)
+		}
+	})
+}
+
 // answering is a behaviour whose every action gives a body.
 type answering struct{ Behaviour }
 

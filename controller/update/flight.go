@@ -440,6 +440,9 @@ func (r *Runner) step(f *flight) bool {
 			return false
 		}
 	}
+	if f.cfg.Phases.TaskAtApply {
+		r.complete(f.task, true)
+	}
 	switch {
 	case has(slotWaiting):
 		return false
@@ -451,6 +454,20 @@ func (r *Runner) step(f *flight) bool {
 	return true
 }
 
+// complete ends Task id now, in an exception unless it is done; one that ended before the update did stays as it is. r.mu is
+// held.
+func (r *Runner) complete(id int, done bool) {
+	r.edit(id, func(t *Task) {
+		if !t.Running {
+			return
+		}
+		t.Running, t.Exception, t.End = false, !done, r.c.Tell(r.c.Clock.Now())
+		if done {
+			t.Percent = 100
+		}
+	})
+}
+
 // finish ends the update of f as state in phase, with the Task and the run; r.mu is held.
 func (r *Runner) finish(f *flight, state, phase string, out *Outcome) {
 	delete(r.flying, f.run)
@@ -459,14 +476,8 @@ func (r *Runner) finish(f *flight, state, phase string, out *Outcome) {
 		r.flights--
 	}
 	f.stop()
-	now := r.c.Clock.Now()
-	r.edit(f.task, func(t *Task) {
-		t.Running, t.Exception, t.End = false, state != RunCompleted, r.c.Tell(now)
-		if !t.Exception {
-			t.Percent = 100
-		}
-	})
-	f.cfg.Ledger.end(f.run, now, func(run *Run) {
+	r.complete(f.task, state == RunCompleted)
+	f.cfg.Ledger.end(f.run, r.c.Clock.Now(), func(run *Run) {
 		run.State, run.Phase, run.Outcome, run.Stalled = state, phase, out, false
 		if f.refusal != nil {
 			run.By = f.by

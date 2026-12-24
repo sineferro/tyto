@@ -439,6 +439,31 @@ func ManagerOf(src controller.Recorded, system string) string {
 	return sys.Links.ManagedBy[0].ID
 }
 
+// Managers are the managers that the service root of src lists, in its order; none where it lists none.
+func Managers(src controller.Recorded) []string {
+	var root struct{ Managers ref }
+	if !body(src, "/redfish/v1", &root) {
+		return nil
+	}
+	out, _ := members(src, root.Managers.ID)
+	return out
+}
+
+// ResetManager is the first of managers whose resource in src advertises a reset; "" for none.
+func ResetManager(src controller.Recorded, managers []string) string {
+	for _, path := range managers {
+		var m struct {
+			Actions struct {
+				Reset *struct{} `json:"#Manager.Reset"`
+			}
+		}
+		if body(src, path, &m) && m.Actions.Reset != nil {
+			return path
+		}
+	}
+	return ""
+}
+
 // item is the machine's text at the region item of computer, "" for none valid.
 func item(snap machine.Instant, computer, name string) string {
 	return text(snap, machine.Region(computer, name))

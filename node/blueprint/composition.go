@@ -16,6 +16,7 @@ import (
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/recorded"
@@ -64,6 +65,7 @@ type Composition struct {
 	forms    map[answerer.ID]recorded.NotReady // what each relayed controller's paths answer while it is not ready
 	m        machine.Machine
 	binding  controller.Binding
+	managers []string          // the resources of the managers, whichever controller answers for each
 	sourced  []profile.Sourced // the values in use that no capture supplied, in the order status lists them
 }
 
@@ -88,6 +90,7 @@ func Compose(res *admission.Resolved, t *recorded.Tree, mo *Model, life Life) (*
 		return nil, err
 	}
 	own := t.Source(answerer.BMC)
+	c.managers = capability.Managers(controller.Opaque(own))
 	opts := append(c.shared(answerer.BMC, c.p.Queries), controller.WithSessions(controller.Sessions{Seed: life.Seed,
 		Accounts: life.Accounts, Profile: c.p.Sessions, UnauthorizedPath: unauthorised}))
 	opts = append(opts, served...)
@@ -166,7 +169,7 @@ func (c *Composition) shared(id answerer.ID, q profile.Queries) []controller.Opt
 	if c.mo == nil {
 		return opts
 	}
-	return append(opts, controller.WithReports(c.Reports[id]),
+	return append(opts, controller.WithReports(c.Reports[id]), controller.WithManagers(c.managers...),
 		controller.WithBootTime(string(id), generate.BootTime(&c.mo.pl.Hardware, string(id))),
 		// It answers nothing while a part that holds its own image is dark.
 		controller.WithImage(fw.Own(&c.mo.pl.Hardware, string(id))...), controller.WithClockOf(c.mo.Computer))

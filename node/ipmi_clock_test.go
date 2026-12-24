@@ -147,8 +147,8 @@ func TestClockOverStored(t *testing.T) {
 					t.Error("at the level that shows the clock a snapshot has what was stored")
 				}
 				moves("b1")
-				if got := managerTime(t, r); got != "2026-01-01T02:00:00+02:00" {
-					t.Errorf("back again, the manager shows %s, want what was captured", got)
+				if got := managerTime(t, r); got != "2026-03-04T07:06:07+02:00" {
+					t.Errorf("back again, the manager shows %s, want the clock and not what was stored", got)
 				}
 			})
 		}

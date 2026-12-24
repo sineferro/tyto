@@ -23,6 +23,8 @@ type Config struct {
 	Collection string
 	Type       string
 	Catalogue  map[[32]byte]Image
+	// Says is what is known of the messages that the Tasks show, by their ids.
+	Says map[string]Said
 	// Refusals are the forms an update is refused in, by name. Mismatch, Busy and TooLarge name those for an image no
 	// digest names, an update begun while another runs, and an image over MaxImage; where one is not given or names
 	// none, the family's unsupported, unsupported and malformed answers stand in.
@@ -53,6 +55,12 @@ type Config struct {
 	Blocked string
 }
 
+// Said is what a message says: its text, "" where that is not known, and its arguments, nil where they are not.
+type Said struct {
+	Text string
+	Args []string
+}
+
 // Image is what a digest names: the versions its image sets, by firmware key, or the refusal it is refused with.
 type Image struct {
 	Sets   map[string]string
@@ -81,6 +89,8 @@ type Phases struct {
 	// LockReset and LockWrites refuse, in the Busy form, the controller's Manager reset and every other write but the
 	// update's own while an update verifies or applies.
 	LockReset, LockWrites bool
+	// TaskAtApply has the Task completed once the images are applied, not by the reset that activates them.
+	TaskAtApply bool
 }
 
 // PhaseTime is a phase that takes For, and the messages it shows.

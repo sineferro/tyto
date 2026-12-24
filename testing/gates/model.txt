@@ -39,7 +39,7 @@ MODEL T-MODEL-461: boot-target-kept
 MODEL T-MODEL-462: own-account-deleted
 ACCT ./controller/e2e: T-ACCT-001, T-ACCT-002
 ATTEST ./node/e2e: T-ATTEST-001..003
-SETTING ./node/e2e: T-SETTING-001..003
-UPDATE ./controller/e2e ./node/e2e: T-UPDATE-001..002
-ACTION ./controller/e2e ./node/e2e: T-ACTION-001..002
+SETTING ./node/e2e: T-SETTING-001..004
+UPDATE ./controller/e2e ./node/e2e: T-UPDATE-001..004
+ACTION ./controller/e2e ./node/e2e: T-ACTION-001..003
 LOAD ./node/e2e: T-LOAD-001..006
