@@ -69,3 +69,15 @@ func OpenFiles(t testing.TB) map[string]string {
 	}
 	return open
 }
+
+// SocketDir is a directory short enough for a unix socket under it, whatever TMPDIR is: a socket path is limited to
+// about a hundred bytes, so it is made under /tmp and not under TMPDIR.
+func SocketDir(t testing.TB) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}

@@ -58,7 +58,9 @@ Test support:
   still runs the scenarios; it needs `python3` and the network for the scenarios that run a client tool. `make gate ROOST=<dir> GATES=<file>` runs only the case lines,
   on that roost's scenarios of those names: a case it lacks scenarios for is pending, the Go cases are not run, and
   only a failure fails. After editing a gates file, run `go test ./internal/dev/gatecheck`, which pins what the files
-  say, among them that every scenario of the test roost is named by a case line.
+  say, among them that every scenario of the test roost is named by a case line. That run also holds every scenario to a
+  line of `testing/gates/emulated-scenarios.list`: its name alone where `make scenarios EMULATE=bmc` runs it, and its
+  name and why where it is left off.
 - **The test roost**, `testing/roost/`, is a small roost of artificial machines, families and scenarios. Behaviour is
   proved on it, never on a real product: a new capability needs a machine here that switches it on.
 - **The stub BMC**, `testing/stubbmc`, is a scripted HTTPS server that answers from a DMTF mockup and from rules, and

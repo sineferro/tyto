@@ -6,14 +6,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/testing/admitted"
 	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // levelsRig is the levels machine modelled on b1, its roost's bundles one act away.
@@ -23,23 +21,14 @@ func levelsRig(t *testing.T) rig { return levelRig(t, "levels") }
 // changes made, where any are given.
 func levelRig(t *testing.T, name string, changes ...machines.Change) rig {
 	t.Helper()
-	m := craftedNamed(t, name, changes...)
+	m := machines.CraftedNamed(t, name, changes...)
 	cfg := modelledCfg(t, m, "b1")
 	cfg.Level = admitted.LevelIn(t, m.Roost, admission.Request{Platform: m.Machine.Platform})
 	cfg.Seed = []byte("level")
 	return cfg
 }
 
-// craftedNamed is the machine named, of a copy of the test roost with changes made, where any are given.
-func craftedNamed(t *testing.T, name string, changes ...machines.Change) *machines.M {
-	t.Helper()
-	if len(changes) == 0 {
-		return machines.Named(t, name)
-	}
-	ms, err := machines.Of(machines.Crafted(t, changes...))
-	testkit.Must(t, err)
-	return ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == name })]
-}
+var craftedNamed = machines.CraftedNamed
 
 // imageOf is the version the machine's image resource shows.
 func imageOf(t *testing.T, r *replay) string {

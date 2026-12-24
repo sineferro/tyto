@@ -78,41 +78,6 @@ type bmc struct {
 	pipes    *stubbmc.Pipes // nil outside a bubble
 }
 
-// fromEpoch reads the bubble's clock as epoch from the moment the stub is served, so a run that read the
-// wall clock's time in place of its clock's would be seen to. Its timers are the bubble's own, so a run
-// that armed a wall-clock timer in place of its clock's would not be: inStepped runs catch that. A timer
-// armed at an instant is armed at that instant of the bubble's clock.
-type fromEpoch struct {
-	clock.Clock
-	shift time.Duration
-}
-
-func (c fromEpoch) Now() time.Time { return c.Clock.Now().Add(c.shift) }
-
-func (c fromEpoch) NewTimerAt(at time.Time) clock.Timer { return c.Clock.NewTimerAt(at.Add(-c.shift)) }
-
-func (c fromEpoch) AfterFuncAt(at time.Time, f func()) clock.Timer {
-	return c.Clock.AfterFuncAt(at.Add(-c.shift), f)
-}
-
-// A timer armed at an instant read on the shifted clock falls due when that instant comes.
-func TestFromEpochTimers(t *testing.T) {
-	base := clock.NewDriven(time.Unix(0, 0))
-	c := fromEpoch{base, time.Until(epoch)}
-	fired := false
-	c.AfterFuncAt(c.Now().Add(time.Second), func() { fired = true })
-	timer := c.NewTimerAt(c.Now().Add(time.Second))
-	base.Advance(time.Second)
-	if !fired {
-		t.Error("a function armed a second on did not run a second on")
-	}
-	select {
-	case <-timer.C():
-	default:
-		t.Error("a timer armed a second on was not due a second on")
-	}
-}
-
 // bubbles holds the T of each test run in a bubble, and whether its clock is stepped.
 var bubbles sync.Map
 
@@ -176,7 +141,10 @@ func serveBare(t *testing.T, edit func(*stubbmc.Script)) *bmc {
 	}
 	delays := make(chan time.Duration, 16)
 	if stepped, ok := bubbles.Load(t); ok {
-		b := &bmc{runClock: fromEpoch{clock.Real(), time.Until(epoch)}, delays: delays, pipes: new(stubbmc.Pipes)}
+		// The bubble's clock read as epoch from the moment the stub is served, so a run that read the wall clock's time in
+		// place of its clock's would be seen to. Its timers are the bubble's own, so a run that armed a wall-clock timer in
+		// place of its clock's would not be: inStepped runs catch that.
+		b := &bmc{runClock: clock.Shifted(clock.Real(), time.Until(epoch)), delays: delays, pipes: new(stubbmc.Pipes)}
 		if stepped.(bool) {
 			b.clk = clock.NewDriven(epoch)
 			b.runClock = b.clk

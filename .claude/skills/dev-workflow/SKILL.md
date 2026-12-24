@@ -47,9 +47,9 @@ What needs QEMU runs apart from `make test`, and `make help` says what each targ
 emulator or an image skips without it, so a green `make test` says nothing of these:
 
 - `make journeys`: the host journeys, with `TYTO_TEST_QEMU` naming an x86-64 QEMU; judged against `host-vm.txt`.
-- `make emulation [JOURNEY=sdk|catalina|two]`: the live tests of a controller run from its own firmware, with
-  `TYTO_TEST_QEMU_ARM` naming the project's QEMU build (`docs/guides/emulate.md`) and `TYTO_TEST_BMC_IMAGE`,
-  `TYTO_TEST_CATALINA_IMAGE` the public images; judged against `emulated-live.txt`, then `make scenarios EMULATE=bmc`.
+- `make emulation [JOURNEY=sdk|catalina|romulus|gb200nvl|cpld]`: the live tests of a controller run from its own firmware,
+  with `TYTO_TEST_QEMU_ARM` naming the project's QEMU build (`docs/guides/emulate.md`) and each journey's variable
+  (`make help`) its public image; judged against `emulated-live.txt`, then, for `sdk`, `make scenarios EMULATE=bmc`.
 
 Run the lane a change touches; without its emulator or image, say it was not run.
 

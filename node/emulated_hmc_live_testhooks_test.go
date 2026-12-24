@@ -26,6 +26,9 @@ const (
 	liveHMC = "TYTO_TEST_HMC_IMAGE"
 	// liveHMCAccount is user:password, the HMC firmware's account, which the BMC logs in to it with; optional.
 	liveHMCAccount = "TYTO_TEST_HMC_ACCOUNT"
+	// liveHMCAsks, where 1, runs the boot that waits for the second board's firmware to ask its peer, which the image
+	// named never does under its recipe.
+	liveHMCAsks = "TYTO_TEST_HMC_ASKS"
 )
 
 // liveEnv is the values of the variables named, or a skip that says which is not set.
@@ -106,6 +109,11 @@ func firmwareUp(t *testing.T, e *emuNode, c *emulatedBMC) {
 
 func TestLiveHMC(t *testing.T) {
 	t.Run("T-EMUC-064", func(t *testing.T) {
+		// This image configures no aggregation source under the recipe and asks its peer nothing, prompted or not.
+		const pending = "PENDING: the firmware asks nothing over its link within a boot; the recipe gives it no peer to aggregate"
+		if os.Getenv(liveHMCAsks) != "1" {
+			t.Skip(pending + " (" + liveHMCAsks + "=1 boots it and waits)")
+		}
 		env := liveEnv(t, liveQEMU, liveCatalina)
 		asked := make(chan string, 1)
 		note := func(path string) {
@@ -131,8 +139,7 @@ func TestLiveHMC(t *testing.T) {
 		case path := <-asked:
 			t.Logf("the firmware asked %s over its link", path)
 		case <-time.After(liveBoot):
-			// This image configures no aggregation source under the recipe and asks its peer nothing, prompted or not.
-			t.Skip("PENDING: the firmware asked nothing over its link within a boot; the recipe gives it no peer to aggregate")
+			t.Skip(pending)
 		}
 	})
 	t.Run("T-EMUC-069", func(t *testing.T) {

@@ -7,7 +7,6 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -132,6 +131,23 @@ func Redumped(t *testing.T, path string, edit func([]answerer.Record) []answerer
 	return Dumped(t, recs)
 }
 
+// Fanned is recs with the resource at from linking target n times, a pad of pad bytes beside, and target's body padded to
+// its own size.
+func Fanned(t *testing.T, recs []answerer.Record, from, target string, n, pad, size int) []answerer.Record {
+	t.Helper()
+	insert := func(path, members string) {
+		i := RecordAt(t, recs, path)
+		recs[i].Body = slices.Concat([]byte("{"), []byte(members), recs[i].Body[1:])
+	}
+	if size > 0 {
+		has := len(recs[RecordAt(t, recs, target)].Body)
+		insert(target, `"TytoGrow":"`+strings.Repeat("g", max(size-has-14, 0))+`",`)
+	}
+	refs := strings.TrimSuffix(strings.Repeat(`{"@odata.id":"`+target+`"},`, n), ",")
+	insert(from, `"TytoPad":"`+strings.Repeat("p", pad)+`","TytoFan":[`+refs+"],")
+	return recs
+}
+
 // RelayedBy is the id of the controller p relays, or "" where it relays none.
 func RelayedBy(p profile.Profile) string {
 	if ids := slices.Sorted(maps.Keys(p.Relays)); len(ids) > 0 {
@@ -146,18 +162,6 @@ func RelayOf(p profile.Profile) profile.Relay { return p.Relays[RelayedBy(p)] }
 // MarksOf is the fingerprint the family s was imported as reads its controllers' answers by, among table's.
 func MarksOf(table profile.Table, s *importer.Store) profile.Fingerprint {
 	return table.Rules[s.Family()].Fingerprint
-}
-
-// SocketDir is a directory short enough for a unix socket under it, whatever TMPDIR is: a socket path is limited to
-// about a hundred bytes, so it is made under /tmp and not under TMPDIR.
-func SocketDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "t")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
 }
 
 // BundleStep is the bundle a scenario moves its machine to, with the machine switches its capture takes there.

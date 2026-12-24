@@ -11,7 +11,8 @@ import (
 )
 
 // Clock is the only source of time for every component, so tests can drive it. A Clock is safe for concurrent use.
-// Timers are one-shot and cannot be reset, and a duration of zero or less is already due.
+// Timers are one-shot and cannot be reset, and a duration of zero or less is already due. To read a clock shifted, use
+// Shifted: a wrapper that overrides Now alone arms the instant forms in the wrong reading.
 type Clock interface {
 	Now() time.Time
 	// After is the channel of a NewTimer that nothing can stop.

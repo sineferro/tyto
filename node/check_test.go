@@ -277,11 +277,7 @@ func TestCheckRefusesTheRelayFirst(t *testing.T) {
 		if !strings.Contains(c.Name, "the relay is refused first") {
 			continue
 		}
-		ms, err := machines.Of(machines.Crafted(t, c.Changes...))
-		if err != nil {
-			t.Fatal(err)
-		}
-		m := ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == c.Machine })]
+		m := machines.CraftedNamed(t, c.Machine, c.Changes...)
 		if err := checkErr(t, m, m.Bundles(t)[0]); refusalKind(err) != admission.KindRelays {
 			t.Errorf("Check = %v, want the relays refused and not the model", err)
 		}
@@ -343,11 +339,7 @@ func pointedRelay(t *testing.T) (*machines.M, string) {
 // craftedRelay is the relay machine of a test roost made with changes.
 func craftedRelay(t *testing.T, changes ...machines.Change) *machines.M {
 	t.Helper()
-	ms, err := machines.Of(machines.Crafted(t, changes...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "relay" })]
+	return machines.CraftedNamed(t, "relay", changes...)
 }
 
 // Only a family that gives no form for a write is the writes refusal: any other failure of a controller to build is no

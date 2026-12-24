@@ -123,8 +123,9 @@ func (h *hosted) off(resetType string) {
 // journeyDate is the date the journeys' clock starts at, as the guest's RTC and the controller read it.
 var journeyDate = time.Date(2029, 6, 1, 0, 0, 0, 0, time.UTC)
 
-// journeyClock is the clock of a journey's node: real time that reads as the reference date at the moment it is made.
-func journeyClock() clock.Clock { return onReference{clock.Real(), time.Until(journeyDate)} }
+// journeyClock is the clock of a journey's node: real time that reads as the reference date at the moment it is made, and
+// runs at the real rate from there: the rate a guest's RTC runs at, which a driven clock does not.
+func journeyClock() clock.Clock { return clock.Shifted(clock.Real(), time.Until(journeyDate)) }
 
 // Power over Redfish and AC loss each start and end the guest with the power region. The guest is up when it begins.
 func (h *hosted) powerAndLoss(t *testing.T) {

@@ -370,3 +370,84 @@ func TestRepoGatesNameScenarios(t *testing.T) {
 		t.Error("the repository's scenarios are named with no gated file: the check judges nothing")
 	}
 }
+
+// The forms of a line of the emulated run's list: a scenario that runs there, and one left off with why.
+var (
+	emulatedRun  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	emulatedLeft = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*): \S`)
+)
+
+// emulatedProblems are the disagreements between the text of the emulated run's list and the scenario files of a roost:
+// each scenario is to be on one line of the list, its name alone where it runs and its name and why where it does not.
+func emulatedProblems(list, scenarios string) []string {
+	var out []string
+	listed, runs := map[string]bool{}, false
+	for line := range strings.Lines(list) {
+		line = strings.TrimSuffix(line, "\n")
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		s := emulatedRun.FindString(line)
+		runs = runs || s != ""
+		if m := emulatedLeft.FindStringSubmatch(line); m != nil {
+			s = m[1]
+		}
+		switch {
+		case s == "":
+			out = append(out, "the line "+line+" is neither a scenario nor one with why it is left off")
+			continue
+		case listed[s]:
+			out = append(out, "the scenario "+s+" is listed twice")
+		}
+		listed[s] = true
+		if _, err := os.Stat(filepath.Join(scenarios, s+".yaml")); err != nil {
+			out = append(out, "the list names the scenario "+s+", which the roost does not hold")
+		}
+	}
+	held, _ := filepath.Glob(filepath.Join(scenarios, "*.yaml"))
+	for _, p := range held {
+		if s := strings.TrimSuffix(filepath.Base(p), ".yaml"); !listed[s] {
+			out = append(out, "the scenario "+s+" is neither run emulated nor left off")
+		}
+	}
+	if !runs {
+		out = append(out, "the list runs no scenario")
+	}
+	return out
+}
+
+func TestEmulatedProblems(t *testing.T) {
+	roost := t.TempDir()
+	for _, s := range []string{"a", "b"} {
+		if err := os.WriteFile(filepath.Join(roost, s+".yaml"), []byte("name: "+s+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		list string
+		want []string
+	}{
+		"one run and one left off": {"# why\n\na\nb: needs a relay\n", nil},
+		"a scenario on no line":    {"a\n", []string{"the scenario b is neither run emulated nor left off"}},
+		"a name the roost lacks":   {"a\nb\nc: gone\n", []string{"the list names the scenario c, which the roost does not hold"}},
+		"a scenario twice":         {"a\nb\na: not yet\n", []string{"the scenario a is listed twice"}},
+		"left off with no reason": {"a\nb:\n", []string{"the line b: is neither a scenario nor one with why it is left off",
+			"the scenario b is neither run emulated nor left off"}},
+		"nothing run": {"a: x\nb: y\n", []string{"the list runs no scenario"}},
+	} {
+		if got := emulatedProblems(c.list, roost); !slices.Equal(got, c.want) {
+			t.Errorf("%s: problems %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// Every scenario of the test roost is run on an emulated BMC or left off it with a reason.
+func TestRepoEmulatedScenarios(t *testing.T) {
+	list, err := os.ReadFile("../../../testing/gates/emulated-scenarios.list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range emulatedProblems(string(list), "../../../testing/roost/scenarios") {
+		t.Error(p)
+	}
+}

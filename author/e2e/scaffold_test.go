@@ -61,6 +61,7 @@ func tree(t *testing.T, dir string) *platform.Platform {
 }
 
 func TestScaffold(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-012", func(t *testing.T) {
 		dir := authortest.Roost(t, "relay", "cap")
 		res, err := author.Scaffold(t.Context(), author.Request{Roost: dir, Capture: "cap", Platform: "scaf", Machine: "mach"})
@@ -341,6 +342,7 @@ func written(t *testing.T, dir string) []string {
 // provisional. Which relays a capture may answer for is the profile's that the capture's image selects, not the family's
 // defaults.
 func TestScaffoldDarkRelay(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-042", func(t *testing.T) {
 		early := func(t *testing.T) string {
 			t.Helper()
@@ -428,6 +430,7 @@ func provisional(status map[string]any) []string {
 // last state left from before, and a host mid-POST shows a stage, not where its boot ends. Where neither is shown, the tree
 // models no boot progress, and what is written still checks.
 func TestScaffoldBootCompletion(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-046", func(t *testing.T) {
 		const progress = "      BootProgress: {LastState: OSRunning}\n"
 		for _, c := range []struct {
@@ -477,6 +480,7 @@ func TestScaffoldBootCompletion(t *testing.T) {
 // level the key does not read can be keyed by no tree, so the scaffold refuses it, as it refuses an image the key does not
 // read, and writes nothing.
 func TestScaffoldRelayLevel(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-043", func(t *testing.T) {
 		const rule = "  relays: {satellite: {role: satmgr, pointer: /FirmwareVersion, pattern: '^SAT-(?P<version>L[0-9]+)$'}}\n"
 		edited := func(t *testing.T, dir, file, old, new string) {
@@ -514,6 +518,7 @@ func TestScaffoldRelayLevel(t *testing.T) {
 // than a tree's file holds still scaffolds a machine that roost check reads; and with the roost's machines, to the budgets
 // they share.
 func TestScaffoldLargeMachine(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-044", func(t *testing.T) {
 		const n = 1200
 		var members, resources strings.Builder
@@ -577,6 +582,7 @@ func TestScaffoldLargeMachine(t *testing.T) {
 // A machine's host power is what its file says, so a set that names the machine in place of a capture of the host off
 // carries no tag of its power.
 func TestScaffoldMachineOff(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-045", func(t *testing.T) {
 		dir := authortest.Empty(t)
 		authortest.CaptureOf(t, dir, machines.Crafted(t, powerOf("Off")), "plain", "cap")
@@ -609,6 +615,7 @@ func readFile(t *testing.T, dir, rel string) []byte {
 // A scaffold with a machine lists the capture first, its primary, and the machine beside it: compare holds the tree to the
 // capture, and scenarios start the machine. Without one the set lists the capture alone.
 func TestScaffoldMachineAndCapture(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-083", func(t *testing.T) {
 		levels := map[string]string{"satellite": "L1"}
 		for _, c := range []struct {
@@ -662,6 +669,7 @@ func TestScaffoldMachineAndCapture(t *testing.T) {
 // machine without one, and the tree is the BMC's alone. A tree without a controller the capture answered for is still
 // refused for it.
 func TestScaffoldAnsweredControllers(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-084", func(t *testing.T) {
 		const dark = "the relay answered nothing in the capture: its level is a stand-in no capture shows"
 		for _, c := range []struct {
@@ -781,6 +789,7 @@ func TestScaffoldAnsweredControllers(t *testing.T) {
 // breaks, and said on standard error, so that the roost takes the capture; another path broken afterwards is not covered.
 // A body the tree is built from, a system, chassis or manager of a controller, is no declaration's: the capture is refused.
 func TestScaffoldDeclaresDefects(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-085", func(t *testing.T) {
 		const at, other = "/redfish/v1/SessionService", "/redfish/v1/Systems/1"
 		broken := func(t *testing.T) string {
@@ -861,6 +870,7 @@ func TestScaffoldDeclaresDefects(t *testing.T) {
 // A scaffold says of each relay it wrote whether its level is the one the capture's answer gives or a stand-in for a relay
 // that answered nothing, on standard error beside the files it wrote.
 func TestScaffoldSaysRelays(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-093", func(t *testing.T) {
 		for _, c := range []struct {
 			name string

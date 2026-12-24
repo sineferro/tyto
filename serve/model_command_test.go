@@ -217,11 +217,7 @@ func TestServeModelRefusals(t *testing.T) {
 			if c.Refusal != machines.Writes {
 				continue
 			}
-			ms, err := machines.Of(machines.Crafted(t, c.Changes...))
-			if err != nil {
-				t.Fatal(err)
-			}
-			m := ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == c.Machine })]
+			m := machines.CraftedNamed(t, c.Machine, c.Changes...)
 			const want = "tyto serve: the family's profile gives no form for a write the node must answer\n"
 			if code, stdout, stderr := run(t, modelledFrom(t, m)); code != 4 || stdout != "" || stderr != want {
 				t.Errorf("exit %d, stdout %q, stderr %q; want 4 and %q", code, stdout, stderr, want)

@@ -34,6 +34,9 @@ func probeArgs(t *testing.T) (dir, image string, base []string) {
 	return dir, image, []string{"fw", "probe", "--machine", "ast2600-evb", "--image", image, "--no-sandbox"}
 }
 
+// playedProbes tests the command around runs that are played, which only the tagged build can do.
+var playedProbes func(t *testing.T, base []string)
+
 func TestProbeCommand(t *testing.T) {
 	dir, image, base := probeArgs(t)
 	missing := []string{"--emulator", filepath.Join(dir, "no-qemu")}
@@ -146,6 +149,9 @@ func TestProbeCommand(t *testing.T) {
 				t.Errorf("refused: %v", err)
 			}
 		})
+		if playedProbes != nil {
+			playedProbes(t, base)
+		}
 	})
 }
 

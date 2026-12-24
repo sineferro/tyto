@@ -5,10 +5,12 @@ package machines_test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/testing/machines"
 )
 
@@ -55,6 +57,49 @@ func TestCrafted(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A machine of a copy that holds its platform tree alone is the one of the whole roost, with the same starts; a change that
+// touches what the copy leaves out fails the test rather than go unread.
+func TestCraftedNamed(t *testing.T) {
+	t.Parallel()
+	same := func(string) error { return nil }
+	whole, err := machines.Of(machines.Crafted(t, same))
+	if err != nil {
+		t.Fatal(err)
+	}
+	startsOf := func(m *machines.M) []roost.Launch {
+		all, err := machines.Starts(m.Roost)
+		if err != nil {
+			t.Fatalf("machine %s: %v", m.Name, err)
+		}
+		var out []roost.Launch
+		for _, s := range all {
+			if s.Machine == m.Name {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	for _, want := range whole {
+		got := machines.CraftedNamed(t, want.Name, same)
+		if !reflect.DeepEqual(startsOf(got), startsOf(want)) {
+			t.Errorf("machine %s starts at %+v, want %+v", want.Name, startsOf(got), startsOf(want))
+		}
+		if want.Roost = got.Roost; !reflect.DeepEqual(got, want) {
+			t.Errorf("machine %s differs from the whole roost's", want.Name)
+		}
+	}
+	for name, c := range map[string]machines.Change{
+		"a scenario":            machines.Replace("scenarios/client.yaml", "kind: Scenario", "kind: Scenario # edited"),
+		"another machine":       machines.Remove("machines/plain.yaml"),
+		"another platform tree": machines.Rename("platforms/levels/topology.yaml", "platforms/levels/moved.yaml"),
+	} {
+		machines.Crafted(t, c)
+		if !failsOn(&fatal{TB: t}, func(tb testing.TB) { machines.CraftedNamed(tb, "relay", c) }) {
+			t.Errorf("a change to %s, which the copy leaves out, passes", name)
+		}
+	}
 }
 
 func TestCut(t *testing.T) {

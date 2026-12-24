@@ -575,7 +575,7 @@ func TestEnumeratedAttributes(t *testing.T) {
 func TestTypedAttributes(t *testing.T) {
 	const id, at = "RvBios.v1_0_0", "/redfish/v1/Registries/RvBios.v1_0_0.json"
 	reg := rvRegistry(id, []string{"SETUP001", "Password"}, []string{"SETUP002", "String"}, []string{"TokenVersion", "Password"})
-	t.Run("T-SAN-288", func(t *testing.T) {
+	t.Run("a type", func(t *testing.T) {
 		t.Run("a string or number left at an attribute a registry types Password is a finding, only there", func(t *testing.T) {
 			bios := `{"@odata.type": "#Bios.v1_2_0.Bios", "Attributes": {"SETUP001": "rvPlanted30", "SETUP002": "rvPlanted30",
   "TokenVersion": "rvPlanted30", "RvInner": {"SETUP001": "rvPlanted30"}}, "SETUP001": "rvPlanted30",
@@ -659,7 +659,7 @@ func oemConfig(doc string) string {
 
 func TestCredentialsInEmbeddedJSON(t *testing.T) {
 	base := baseRules(t)
-	t.Run("T-SAN-289", func(t *testing.T) {
+	t.Run("an embedded document", func(t *testing.T) {
 		t.Run("a value in JSON a string holds is judged by name as it is outside one, at its offset in the string",
 			func(t *testing.T) {
 				for doc, want := range map[string][]string{
@@ -722,7 +722,7 @@ func TestCredentialsInEmbeddedJSON(t *testing.T) {
 
 func TestCookieMembers(t *testing.T) {
 	base := baseRules(t)
-	t.Run("T-SAN-290", func(t *testing.T) {
+	t.Run("a shape", func(t *testing.T) {
 		t.Run("a member that is a cookie is a credential; a setting of cookies is not", func(t *testing.T) {
 			body := `{"Oem": {"Rv": {"Cookie": "SID=rvPlanted50", "Set-Cookie": ["SID=rvPlanted51; Path=/"],
   "SessionCookie": "rvPlanted52", "CookieDomain": "rv.example", "CookieEnabled": "Always", "CookiePolicy": "Strict",

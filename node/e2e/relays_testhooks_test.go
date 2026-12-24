@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -232,12 +231,8 @@ func TestRelayedPanic(t *testing.T) {
 // A relay that always answers is open whatever the host does, but while the relayed controller panics or is down, the BMC
 // still answers for it in the family's not-ready form.
 func TestAlwaysRelayShutForm(t *testing.T) {
-	ms, err := machines.Of(machines.Crafted(t,
-		machines.Replace("platforms/relay/topology.yaml", "readiness: host-boot-complete", "readiness: always")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "relay" })]
+	m := machines.CraftedNamed(t, "relay",
+		machines.Replace("platforms/relay/topology.yaml", "readiness: host-boot-complete", "readiness: always"))
 	relayed, behind := m.RelayID(t), m.Path("PortMetrics", 0)
 	var armed atomic.Bool
 	faulting(t, func(_ int, unit string) {

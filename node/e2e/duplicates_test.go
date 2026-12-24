@@ -126,11 +126,8 @@ func TestDuplicateNameAndID(t *testing.T) {
 			}
 		})
 		t.Run("a pair the capture holds is served as captured through every act", func(t *testing.T) {
-			ms, err := machines.Of(machines.Crafted(t, machines.Replace("machines/riser.yaml", "body: {Name: Card 2,",
-				"body: {Name: Card 1, Id: Card1,")))
-			testkit.Must(t, err)
-			i := slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "riser" })
-			r := firstModelled(t, ms[i])
+			r := firstModelled(t, machines.CraftedNamed(t, "riser", machines.Replace("machines/riser.yaml",
+				"body: {Name: Card 2,", "body: {Name: Card 1, Id: Card1,")))
 			pair := map[shownAs]int{{"Card 1", "Card1"}: 2}
 			if got := repeats(t, r); !maps.Equal(got, pair) {
 				t.Fatalf("served from the capture, the members show %v twice or more, want %v", got, pair)

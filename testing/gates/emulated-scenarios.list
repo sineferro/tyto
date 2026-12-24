@@ -1,0 +1,110 @@
+# The scenarios of the test roost that run on a node whose BMC is the SDK image in an emulator, as well as on the simulated
+# controller: those whose text states nothing that only the simulation does, which are power and resets through the service's
+# own Redfish, power and boot flags over IPMI, and connection faults. Those of a machine share one boot, so each starts with
+# the host brought to its captured power state, and the order they run in still matters for what the firmware holds besides.
+# Those that require a host that is on run on host-on.
+# Every scenario of the roost is on one line here, and internal/dev/gatecheck holds the list to it: a name alone runs, in
+# the order of these lines, and a name with a reason is left off. Read by the Makefile.
+connection-faults
+gofish-power
+ipmi-power
+ipmi-boot
+
+# Left off, each for its reason.
+bios-enumerations: judges staged settings against the enumeration the capture holds
+bios-settings: judges staged settings and post codes the simulated controller keeps
+bios-unenumerated: judges the gap list the simulated controller keeps
+bmclib-boot: not yet tried on a firmware
+bmclib-media-protocol: needs virtual media, which the host platform does not offer
+bmclib-media: needs virtual media, which the host platform does not offer
+bmclib-power: not yet tried on a firmware
+bmclib-relay: needs a relay
+boot-override: compares the override with the capture's boot targets
+boot-target-kept: judges where the simulated machine keeps a boot's target
+checks-long: tries the runner's own checks, not the controller
+checks-short: tries the runner's own checks, not the controller
+client-ac-loss: advances the clock by minutes past an AC loss
+client-ac-scheduled: advances the clock by minutes, and schedules
+client-boot-held: compares the boot override with the capture's
+client-boot: compares the boot override with the capture's
+client-continuous: compares the boot override with the capture's
+client-controller-reset: resets the controller through the simulated one's call
+client-inventory-links: judges inventory links against the capture
+client-inventory: writes firmware into the machine and reads the capture's inventory
+client-nmi: advances the clock by minutes
+client-odata: judges OData annotations against the capture
+client-os: advances the clock by minutes over the host's OS
+client-power: advances the clock by an hour
+client-read: judges a body against the capture
+client-reset-force-on: needs ForceOn, which the capture of the host does not allow
+client-reset-force-restart-power: advances the clock by minutes
+client-reset-force-restart: not yet tried on a firmware
+client-reset-graceful-restart: not yet tried on a firmware
+client-reset-graceful-shutdown: not yet tried on a firmware
+client-reset-power-cycle: not yet tried on a firmware
+client-service: judges the service root against the capture
+client-telemetry: needs sensors and advances the clock
+client: judges the service root against the capture
+controller-calls: calls the simulated controller's factory default and lockdown
+controller-unknown: calls the simulated controller's factory default and lockdown
+desync-boot-order: arms a desync on the simulated controller
+desync-power-on: arms a desync on the simulated controller
+downgrade-blocked: needs firmware updates the simulated controller takes
+event-absent: judges the simulated controller's event log
+fault-absent: needs a riser, and advances the clock
+fault-condition: needs a riser, and resets the simulated controller
+fault-freeze: freezes a reading the simulated controller shows
+fault-hold: holds a reading the simulated controller shows
+fault-link: judges link widths the simulated controller shows
+fault-misseat: needs a riser
+fault-range: offsets a reading the simulated controller shows
+gofish-boot: compares the boot override with the capture's
+gofish-media: needs virtual media, which the host platform does not offer
+gofish: judges bodies against the capture
+host-provision: needs the host's virtual machine
+host-run: needs the host's virtual machine and IPMI over LAN
+ipmi-account: requires an accounts collection in the roost's data, and neither host's nor host-on's holds one
+ipmi-event-log: needs the event log Events and the part card1 to remove, and the host platform has no event log or parts
+ipmi-sensor: needs the sensor CardTemp in the roost's data and its signal card1.temp0, and the host platform has no sensors
+level-act: levels the simulated controller
+level-steps: levels the simulated controller
+network-link: levels the simulated controller and advances the clock
+operator-acts: scales the clock and pins the simulated controller's session timeout
+own-account-deleted: judges account rules the family states, not the firmware's
+pair-attribution: needs a pair of controllers
+pair-dark-far: needs a pair of controllers
+pair-dating: needs a pair of controllers
+pair-far-answering: needs a pair of controllers
+pair-operator: needs a pair of controllers
+pair-readiness: needs a pair of controllers
+pair-reset: needs a pair of controllers
+pin-targets: pins values on the simulated controller
+provision-accounts: judges accounts against the family's rules and advances the clock
+query-head: judges a head against the capture
+relay-acts: needs a relay
+relay-controller-calls: needs a relay
+relay-controller-reset: needs a relay
+relay-held-pin: needs a relay
+relay-not-ready: needs a relay
+relay-pins: needs a relay
+relay-pin-targets: needs a relay
+relay-report-pins: needs a relay
+relay-reset-type: needs a relay
+relay-status-fault: needs a relay
+relay-validity: needs a relay
+relevel-fresh: levels the simulated controller
+relevel: writes firmware the simulated controller levels to
+self-level: writes firmware the simulated controller levels to
+sessions-kept: resets the simulated controller and expects its sessions kept
+standin-bios-registry: judges the stand-in settings registry of the simulated controller
+standin-host-off: needs a pair of controllers
+standin-report-phase: needs a metric report
+standin-stored-settings: needs stored settings
+status-fault: faults a status by method and path, which an emulated node refuses
+stored-etag: needs stored settings
+surface-crash: crashes the simulated controller's surface
+surface-load: hangs the simulated controller's surface, and advances the clock
+tool-golden: compares a golden of the capture
+tool-json: tries the runner's own tools, not the controller
+tool-text: tries the runner's own tools, not the controller
+virtual-media: needs virtual media, which the host platform does not offer

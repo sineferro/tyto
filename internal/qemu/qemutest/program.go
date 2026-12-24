@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // NoSandbox is what a test's settings say of the program's sandbox: off on a system other than Linux, which has none.
@@ -36,11 +38,7 @@ type Program struct {
 // NewProgram makes a fake program that behaves as Conf{} says from its next start, and removes it when t ends.
 func NewProgram(t *testing.T) *Program {
 	t.Helper()
-	root, err := os.MkdirTemp("", "vm")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(root) })
+	root := testkit.SocketDir(t) // a controller's directory is under it, and its sockets there
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

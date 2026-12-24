@@ -5,6 +5,7 @@ package e2e_test
 import (
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The helpers the tests of node and of its composition share, under the names the tests use.
@@ -128,7 +129,7 @@ var (
 	sessionCapture = nodetest.SessionCapture
 	slotOf         = nodetest.SlotOf
 	snapshotOf     = nodetest.SnapshotOf
-	socketDir      = nodetest.SocketDir
+	socketDir      = testkit.SocketDir
 	spliceMember   = nodetest.SpliceMember
 	startedTLS     = nodetest.StartedTLS
 	statusBlock    = nodetest.StatusBlock

@@ -185,7 +185,7 @@ resources:
 func ipmiNode(t *testing.T) (ipmi, admin string) {
 	t.Helper()
 	const bmc = "platforms/boot/controllers/bmc/L1.yaml"
-	ms, err := machines.Of(machines.Crafted(t,
+	m := machines.CraftedNamed(t, "boot",
 		machines.Replace("families/plain.yaml", "\ndefaults:\n", "\ndefaults:\n"+
 			"  ipmi: {lockout: {value: true, from: manual}, badPasswords: {value: true, from: manual}}\n"),
 		machines.Replace(bmc, "stated:\n", ipmiLog+ipmiRecords+ipmiLAN+"stated:\n"),
@@ -193,9 +193,7 @@ func ipmiNode(t *testing.T) (ipmi, admin string) {
 			"  stored-settings: {pointers: [{pointer: /HostName, kind: string}]}\n"),
 		machines.Replace("machines/boot.yaml", "\nresources:\n", ipmiLogged),
 		machines.Replace("machines/boot.yaml", "      Name: System\n", "      Name: System\n      HostName: 192.0.2.10\n"+
-			"      Log: {\"@odata.id\": /redfish/v1/Systems/1/LogServices/Log}\n")))
-	testkit.Must(t, err)
-	m := ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "boot" })]
+			"      Log: {\"@odata.id\": /redfish/v1/Systems/1/LogServices/Log}\n"))
 	records := filepath.Join(t.TempDir(), "records")
 	admin = ipmiServed(t, clock.Real(), m.Roost, m.Machine.Platform, "--inventory", records)["admin"]
 	b, err := os.ReadFile(records)

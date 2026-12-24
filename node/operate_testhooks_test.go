@@ -93,17 +93,8 @@ func TestACActsBootRelayed(t *testing.T) {
 	t.Parallel()
 	t.Run("T-MODEL-298", func(t *testing.T) {
 		const wiring = `satellite: {power: host, flash: ["accel*", relayctl]}`
-		ms, err := machines.Of(machines.Crafted(t, machines.Replace("platforms/relay/hardware.yaml", wiring,
-			strings.TrimSuffix(wiring, "}")+", boot: 3m}")))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var m *machines.M
-		for _, c := range ms {
-			if c.Name == "relay" {
-				m = c
-			}
-		}
+		m := machines.CraftedNamed(t, "relay", machines.Replace("platforms/relay/hardware.yaml", wiring,
+			strings.TrimSuffix(wiring, "}")+", boot: 3m}"))
 		relayed, behind := m.RelayID(t), m.Path("PortMetrics", 0)
 		bmcBoot, own := bootOf(t, m, answerer.BMC), bootOf(t, m, m.RelayAnswerer(t))
 		if own <= bmcBoot {

@@ -210,15 +210,7 @@ func hostRig(t *testing.T, qemu string, img guest.Image, changes ...machines.Cha
   bmc: {sensors: ["card*.*", "chassis.*"], power: host}`, `wiring:
   bmc: {sensors: ["card*.*", "chassis.*"], power: host, boot: 3s}`)
 	all := slices.Concat(widened, []machines.Change{quick}, hostDisks(), hostCards(), hostBoot(), changes)
-	ms, err := machines.Of(machines.Crafted(t, all...))
-	testkit.Must(t, err)
-	var m *machines.M
-	for _, c := range ms {
-		if c.Name == "counted" {
-			m = c
-		}
-	}
-	cfg := modelledCfg(t, m, "b1")
+	cfg := modelledCfg(t, machines.CraftedNamed(t, "counted", all...), "b1")
 	cfg.Seed = []byte("host")
 	return withHost(t, cfg, qemu, img)
 }

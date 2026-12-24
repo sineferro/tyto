@@ -87,7 +87,7 @@ func (c *failedWrite) Write(p []byte) (int, error) {
 // uploadServer takes one request's header at a unix socket, then does with the connection what then says.
 func uploadServer(t *testing.T, then func(*net.UnixConn, *http.Request)) net.Conn {
 	t.Helper()
-	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(t.TempDir(), "s"), Net: "unix"})
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(socketDir(t), "s"), Net: "unix"})
 	testkit.Must(t, err)
 	t.Cleanup(func() { l.Close() })
 	done := make(chan struct{})

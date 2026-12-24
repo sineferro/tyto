@@ -319,6 +319,7 @@ func stepping(query string) machines.Change {
 }
 
 func TestPropose(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-047", func(t *testing.T) {
 		t.Run("a not-found form the capture shows is proposed as the form, and its head where it is not the controller's own",
 			func(t *testing.T) {
@@ -1265,6 +1266,7 @@ func TestPropose(t *testing.T) {
 }
 
 func TestProposeAll(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-059", func(t *testing.T) {
 		t.Run("with no capture named, every capture's proposals are made, in name order", func(t *testing.T) {
 			dir := authortest.Empty(t)
@@ -1337,6 +1339,7 @@ func nodeOf(n *yaml.Node, key string) *yaml.Node {
 // entry; where its model is not theirs or not shown, a capture the tree lists cannot be read, the tree would refuse the
 // entry, it would show the conditions of a capture the set lists, or several sets fit it, it is judged, with no value.
 func TestPlaced(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-082", func(t *testing.T) {
 		const set = "platforms/scaf/controllers/bmc/L1.yaml"
 		// tree is a roost whose tree scaf is scaffolded from the capture first that first makes, with what add makes beside it.
@@ -1536,6 +1539,7 @@ func TestPlaced(t *testing.T) {
 // Every gap a proposal passes over is judged, saying why: an untagged capture no set fits, or whose image the family's key
 // does not read; the measures of a capture no set names, in one fragment; and a set unlinked.
 func TestPassedOver(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-089", func(t *testing.T) {
 		for _, c := range []struct {
 			name, class string
@@ -1602,6 +1606,7 @@ func TestPassedOver(t *testing.T) {
 // capture is proposed into it as its primary, ahead of the machine, so that gaps, the proposal and compare all hold the
 // tree to the capture once it is in.
 func TestMachineSet(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-090", func(t *testing.T) {
 		const set = "platforms/scaf/controllers/bmc/L1.yaml"
 		dir := authortest.Roost(t, "relay", "cap")
@@ -1722,6 +1727,7 @@ func unit(t *testing.T, dir, name, label string) {
 // A capture's unit, as capture tag records it, is a condition its entry carries: a scaffold's and a proposal's alike, so
 // that a capture of another unit beside one of the same conditions is placed.
 func TestUnits(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-091", func(t *testing.T) {
 		t.Run("a scaffold's entry carries the capture's unit", func(t *testing.T) {
 			dir := authortest.Roost(t, "plain", "cap")
@@ -1792,6 +1798,7 @@ func quantities(t *testing.T, dir string) []string {
 // gauge there as it binds the BMC's in the BMC's, gaps names that set for one no row there binds, and the proposal writes
 // its row there, in each tree that names the capture.
 func TestRelayMeasures(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-098", func(t *testing.T) {
 		const (
 			relaySet = "platforms/scaf/controllers/satellite/L1.yaml"
@@ -1872,6 +1879,7 @@ func TestRelayMeasures(t *testing.T) {
 // scaffolded and its proposals applied, binds them all in one set that roost check reads. The rows tried at every
 // resource would pass the tries a binding reads within, so each is tried at its own.
 func TestLargeTree(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-100", func(t *testing.T) {
 		dir := scaffoldProbed(t, "plain", authortest.Sensors(4100)...)
 		closes(t, dir, author.Quantity)
@@ -1883,6 +1891,7 @@ func TestLargeTree(t *testing.T) {
 
 // A registry's version written as a schema's is proposed as a form, and the family takes it.
 func TestSchemaVersioned(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-125", func(t *testing.T) {
 		schema := machines.Replace("machines/plain.yaml", "{code: Base.1.4.0.,", "{code: Base.v1_4_0.,")
 		fs := fragments(t, proposals(t, probed(t, "plain", schema)))
@@ -1900,6 +1909,7 @@ func TestSchemaVersioned(t *testing.T) {
 // A prefix and an envelope are read over the error bodies of every capture of the family, the unauthorised answer's
 // among them, and proposed only where all of them agree.
 func TestFamilyErrors(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-126", func(t *testing.T) {
 		// beside is dir with the capture other of the plain machine made with the changes.
 		beside := func(t *testing.T, dir string, changes ...machines.Change) string {
@@ -2017,6 +2027,7 @@ func named(t *testing.T, dir, name, class string) []fragment {
 // The unauthorised answer is proposed over every capture of the family: the form most images show is the default, and
 // each image that shows another is stated apart, whole.
 func TestFamilyAnswer(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-127", func(t *testing.T) {
 		const at = "/defaults/sessions/unauthorized"
 		t.Run("the default is the form most images show, not most captures, and the other image is stated apart",
@@ -2188,6 +2199,7 @@ func TestFamilyAnswer(t *testing.T) {
 // What is read over the family is read the same whichever capture is named: an answer with a broken body or none to form,
 // and a capture with no image, are judged, never taken for another.
 func TestFamilyReads(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-131", func(t *testing.T) {
 		const at = "/defaults/sessions/unauthorized"
 		t.Run("a broken answer of one capture is judged by count, and the others proposed the same whichever is named",
@@ -2259,6 +2271,7 @@ func TestFamilyReads(t *testing.T) {
 // A page size is read off the next links of every capture of the family, and is the captures' where one of them shows a
 // full page, else the characteriser's to own.
 func TestFamilyPages(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-133", func(t *testing.T) {
 		const at = "/defaults/queries/perPage/ComputerSystemCollection"
 		// beside is the roost at dir with the capture other of the plain machine made with the changes.
@@ -2354,6 +2367,7 @@ func TestFamilyPages(t *testing.T) {
 // The image key is read off one member every capture of the family names its image by: an inventory member whose id and
 // text keep to a version, else the BMC's one manager. Each set is keyed by the version the rule cuts.
 func TestFamilyImageKey(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-134", func(t *testing.T) {
 		const bios = "{Name: BIOS, Version: B2}"
 		firmware := func(version string) string { return "{Name: BMC Firmware, Version: " + version + ", " + related + "}" }
@@ -2571,6 +2585,7 @@ func TestFamilyImageKey(t *testing.T) {
 // capture has it, else a signal fixed as the capture has it, by scaffold and proposal alike; any other is left to the
 // characteriser, each shape in its own words.
 func TestExponentReadings(t *testing.T) {
+	t.Parallel()
 	const at, id = "/redfish/v1/Chassis/1/Sensors/Inlet#/Reading", "chassis.chassis-1-sensors-inlet-reading"
 	const set, hardware = "platforms/scaf/controllers/bmc/L1.yaml", "platforms/scaf/hardware.yaml"
 	reading := func(lit string) machines.Change {
@@ -2745,6 +2760,7 @@ func closesIn(t *testing.T, dir string, rounds int, classes ...string) {
 // The not-found answer is proposed over every capture of the family, as the unauthorised one is: the form and head most
 // images show at the default, and each image that shows another apart.
 func TestFamilyNotFound(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-139", func(t *testing.T) {
 		const at, heads = "/defaults/errors/notFound", "/defaults/errors/heads/"
 		const emptyHead = "value:\n  - [Content-Length, \"0\"]\n  - [Date, \"\"]\nfrom: capture\n"
@@ -2855,6 +2871,7 @@ func TestFamilyNotFound(t *testing.T) {
 // The form of the tags is proposed over every capture of the family: the one most images show at the default, its
 // judgements counted over the captures that show it, and each image that shows another apart.
 func TestFamilyTags(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-140", func(t *testing.T) {
 		const at = "/defaults/bodies/etag"
 		t.Run("the form most images show is the default, and the other image apart, whichever is named", func(t *testing.T) {

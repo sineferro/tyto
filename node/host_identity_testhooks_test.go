@@ -33,9 +33,7 @@ func storedRig(t *testing.T, groups ...[]machines.Drive) rig {
 			"body: {Name: Chassis, Model: LEVELS-BOARD, Manufacturer: Synthetic Frames, SerialNumber: CHS-77, AssetTag: tag 9}\n"+
 				"  - path: /redfish/v1/Chassis/Other\n    style: bmc\n    allow: GET\n    build: Chassis\n    version: v1_29_0\n"+
 				"    body: {Name: Other, Manufacturer: Other Frames, SerialNumber: CHS-88, AssetTag: tag 8}"))
-	ms, err := machines.Of(machines.Crafted(t, changes...))
-	testkit.Must(t, err)
-	cfg := identified(t, ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "levels" })])
+	cfg := identified(t, machines.CraftedNamed(t, "levels", changes...))
 	cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program", Memory: 512}, Directory: t.TempDir()}
 	return cfg
 }

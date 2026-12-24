@@ -86,7 +86,7 @@ func TestEphemeralKeyHooks(t *testing.T) {
 		if left := entries(t, tmp); len(left) != 0 {
 			t.Errorf("the run left %q in the temporary directory", left)
 		}
-		after := snapshot(t, repo)
+		after := wholeSnapshot(t, repo)
 		for name, e := range after {
 			_, old := before[name]
 			if !old && e.mode.IsRegular() && !strings.HasPrefix(name, filepath.Join("captures", "sanitized")) {

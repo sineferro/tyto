@@ -391,12 +391,7 @@ func TestRelaysBeyondOne(t *testing.T) {
 		want    admission.Kind
 	}{"two relays": {two, ""}, "one": {nil, ""}} {
 		t.Run(name, func(t *testing.T) {
-			ms, err := machines.Of(machines.Crafted(t, c.changes...))
-			if err != nil {
-				t.Fatal(err)
-			}
-			m := ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "relay" })]
-			cfg := capturedCfg(t, m)
+			cfg := capturedCfg(t, machines.CraftedNamed(t, "relay", c.changes...))
 			n, started := cfg.New(t, clock.NewDriven(epoch))
 			if started == nil {
 				n.Close()

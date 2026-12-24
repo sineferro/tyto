@@ -21,35 +21,6 @@ import (
 	"github.com/sineferro/tyto/testing/testkit"
 )
 
-// onReference is real time that reads as a reference date at the moment it is made, and runs at the real rate from there:
-// the rate a guest's RTC runs at, which a driven clock does not.
-type onReference struct {
-	clock.Clock
-	by time.Duration
-}
-
-func (c onReference) Now() time.Time { return c.Clock.Now().Add(c.by) }
-
-// The instants a timer is armed at are read on this clock, and so are shifted back for the clock beneath.
-func (c onReference) NewTimerAt(at time.Time) clock.Timer { return c.Clock.NewTimerAt(at.Add(-c.by)) }
-
-func (c onReference) AfterFuncAt(at time.Time, f func()) clock.Timer {
-	return c.Clock.AfterFuncAt(at.Add(-c.by), f)
-}
-
-// A node clock over a reference clock arms its base at instants of the reference: they fall due as the base runs on.
-func TestOnReferenceTimers(t *testing.T) {
-	base := clock.NewDriven(time.Unix(0, 0))
-	node := clock.NewScaled(onReference{base, time.Until(journeyDate)})
-	timer := node.NewTimer(time.Second)
-	base.Advance(time.Second)
-	select {
-	case <-timer.C():
-	default:
-		t.Fatal("a node timer of a second was not due a second on")
-	}
-}
-
 const (
 	managerAt  = "/redfish/v1/Managers/1"
 	storageNet = 0x0a

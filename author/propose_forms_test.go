@@ -23,9 +23,15 @@ import (
 	"github.com/sineferro/tyto/roost"
 )
 
+// notDecoded is the part of the case that watches the decoder, which only the tagged build can do.
+var notDecoded func(*testing.T)
+
 func TestProposedForms(t *testing.T) {
 	t.Run("T-ROOST-061", func(t *testing.T) {
 		droppedCases(t)
+		if notDecoded != nil {
+			t.Run("a body over 4 KiB is judged before it is decoded", notDecoded)
+		}
 		t.Run("a header's value is proposed where it is a form, and blank or cut where it is not", func(t *testing.T) {
 			for _, c := range []struct {
 				name, value, want string

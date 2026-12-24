@@ -41,7 +41,7 @@ func phasedMachine(t *testing.T, bios, bmc string, more ...machines.Change) *mac
 		default:
 		}
 	}))
-	dir := machines.Crafted(t,
+	return machines.CraftedNamed(t, "update", append([]machines.Change{
 		machines.Replace(phasedSet, "      bad-image: {now:", "      busy: {now: {status: 409, form: redfish, messageId: "+
 			"ResourceInUse}}\n      bad-image: {now:"),
 		// A part a flash may leave dark needs a serial bound, which a replace then changes.
@@ -56,23 +56,8 @@ func phasedMachine(t *testing.T, bios, bmc string, more ...machines.Change) *mac
 				"      activate: {messages: [Activate]}\n"),
 		machines.Replace(phasedHW, "  bios.fw: {realisedBy: host-reset}", "  bios.fw: {realisedBy: host-reset"+bios+"}"),
 		machines.Replace(phasedHW, "  bmc.image: {realisedBy: controller-reset}",
-			"  bmc.image: {realisedBy: controller-reset"+bmc+"}"))
-	for _, c := range more {
-		if err := c(dir); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ms, err := machines.Of(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range ms {
-		if m.Name == "update" {
-			return m
-		}
-	}
-	t.Fatal("no update machine")
-	return nil
+			"  bmc.image: {realisedBy: controller-reset"+bmc+"}"),
+	}, more...)...)
 }
 
 // moves is how many times the controller moved an update on, as a channel to wait on; one rig at a time holds it.

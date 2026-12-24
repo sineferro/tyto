@@ -65,6 +65,7 @@ func machineTree(t *testing.T, dir, level, model string) {
 // at the level the capture shows; what is applied the check takes, and the capture is untagged no more. It is never
 // proposed into a tree, or a set, of another model.
 func TestLevelSet(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-105", func(t *testing.T) {
 		const (
 			set        = "platforms/scaf/controllers/bmc/L2.yaml"
@@ -218,6 +219,7 @@ func TestLevelSet(t *testing.T) {
 // binds there is judged, for its row to be written by hand. The relay's counters, which no row binds, are proposed as
 // for any capture.
 func TestLevelSetMeasures(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-114", func(t *testing.T) {
 		const (
 			set  = "platforms/scaf/controllers/bmc/L2.yaml"
@@ -309,6 +311,7 @@ func relayRowsInBMC(t *testing.T, second string) string {
 // relay's set would bind the place twice where a check starts the other bundle. So it is whether the capture is placed
 // and its measures bound in one run, or placed in one and its measures proposed in the next.
 func TestLevelSetBesideBundle(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-122", func(t *testing.T) {
 		const (
 			set    = "platforms/scaf/controllers/bmc/L2.yaml"

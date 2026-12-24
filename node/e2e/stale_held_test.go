@@ -58,9 +58,7 @@ func TestStaleSettings(t *testing.T) {
 		}
 	})
 	const read = "path: " + dimm + "\n    style: relay\n    allow: GET"
-	ms, err := machines.Of(machines.Crafted(t, machines.Replace("machines/relay.yaml", read+"\n", read+", PATCH\n")))
-	testkit.Must(t, err)
-	relayed := ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "relay" })]
+	relayed := machines.CraftedNamed(t, "relay", machines.Replace("machines/relay.yaml", read+"\n", read+", PATCH\n"))
 	for relay, rule := range map[string]string{"plain": "", "desyncing": staleRule} {
 		t.Run("a stale surface shows the setting a "+relay+" relay held", func(t *testing.T) {
 			r := modelServed(t, staleRig(t, relayed, staleLife, rule))

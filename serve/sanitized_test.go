@@ -22,7 +22,7 @@ import (
 const stageSet = "platforms/stage/controllers/bmc/L1.yaml"
 
 func TestServeAbsentSanitized(t *testing.T) {
-	t.Run("T-MODEL-242", func(t *testing.T) {
+	t.Run("a held capture that is absent", func(t *testing.T) {
 		t.Run("serving its tree with a capture directory in the capture's place is taken", func(t *testing.T) {
 			dir := machines.Crafted(t, machines.Captured("stage", "stagecap", "plain"),
 				machines.Replace(stageSet, "captures: [{machine: stage}]", "captures: [{sanitized: stagecap}]"),

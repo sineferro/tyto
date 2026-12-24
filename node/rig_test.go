@@ -58,17 +58,16 @@ type origin struct {
 	report      importer.Report
 }
 
-// origins are the captures tests imported, by store, which Resolve imports again from the directory.
+// origins are the captures that running tests imported, by store, which Resolve imports again from the directory.
 var origins sync.Map
 
 // importedAs is the capture at dir imported as family of table, remembered as imported from there.
 func importedAs(t *testing.T, dir, family string, table profile.Table) *importer.Store {
 	t.Helper()
-	s, rep, err := importer.Import(dir, importer.Options{Family: family, Families: table})
+	s, err := importedFrom(t, dir, family, table)
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
-	origins.Store(s, origin{dir, family, rep})
 	return s
 }
 
@@ -79,10 +78,12 @@ func storedAs(t *testing.T, a answers, family string, table profile.Table) *impo
 }
 
 // importedFrom is importedAs for a caller that wants the error.
-func importedFrom(dir, family string, table profile.Table) (*importer.Store, error) {
+func importedFrom(t *testing.T, dir, family string, table profile.Table) (*importer.Store, error) {
+	t.Helper()
 	s, rep, err := importer.Import(dir, importer.Options{Family: family, Families: table})
 	if err == nil {
 		origins.Store(s, origin{dir, family, rep})
+		t.Cleanup(func() { origins.Delete(s) })
 	}
 	return s, err
 }
@@ -229,7 +230,7 @@ func launchedNodes(t *testing.T, cfg rig, r Replicas, restarts bool) (redfish, a
 func capturedCfg(t *testing.T, m *machines.M, on ...string) rig {
 	t.Helper()
 	table := m.Families(t)
-	s, err := capturedStore(t, m, on, table)
+	s, err := importedMachine(t, m, fixtures.CrawlDir, on, table)
 	if err != nil {
 		t.Fatalf("machine %s: %v", m.Name, err)
 	}
@@ -385,12 +386,7 @@ const (
 // qryRaw is the machine's records, which holds no query, imported as its family.
 func qryRaw(t *testing.T) *importer.Store {
 	t.Helper()
-	m := machines.Named(t, "relay")
-	s, err := importedMachine(t, m, fixtures.CrawlDir, nil, m.Families(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
+	return qryImport(t, qryDump(t))
 }
 
 // qryProbedDir is the machine's capture directory with the probes the second pass sends, written to a new directory.
@@ -406,8 +402,7 @@ func qryProbed(t *testing.T) *importer.Store { return qryImport(t, qryProbedDir(
 // qryDump is the machine's records, written to a new file.
 func qryDump(t *testing.T) string {
 	t.Helper()
-	m := machines.Named(t, "relay")
-	return m.Crawl(t, fixtures.CrawlDir)
+	return machines.Named(t, "relay").Crawl(t, fixtures.CrawlDir)
 }
 
 // qryImport imports the capture at path as the machine's family.
@@ -463,11 +458,6 @@ func servedMachine(t *testing.T, m *machines.M, start bundleStep, at time.Time) 
 	return servedTaken(t, m, "", start, at)
 }
 
-// capturedStore is importedMachine of the records, on table.
-func capturedStore(t *testing.T, m *machines.M, on []string, table profile.Table) (*importer.Store, error) {
-	return importedMachine(t, m, fixtures.CrawlDir, on, table)
-}
-
 // importedMachine imports a capture of m in form, with the switches on turned on, as the family m is of; an error for a
 // switch the machine lacks.
 func importedMachine(t *testing.T, m *machines.M, form fixtures.Form, on []string, table profile.Table) (*importer.Store, error) {
@@ -475,7 +465,7 @@ func importedMachine(t *testing.T, m *machines.M, form fixtures.Form, on []strin
 	if _, err := m.Machine.Expand(on); err != nil {
 		return nil, err
 	}
-	return importedFrom(m.Crawl(t, form, on...), m.Machine.Family, table)
+	return importedFrom(t, m.Crawl(t, form, on...), m.Machine.Family, table)
 }
 
 // rootCfg is a config serving the service root alone, as the plain family of the test roost.
@@ -543,9 +533,9 @@ func (s *machineNode) start(bundle string, on []string, at time.Time) error {
 	var store *importer.Store
 	var err error
 	if s.taken != "" {
-		store, err = importedFrom(s.taken, s.m.Machine.Family, table)
+		store, err = importedFrom(s.t, s.taken, s.m.Machine.Family, table)
 	} else {
-		store, err = capturedStore(s.t, s.m, on, table)
+		store, err = importedMachine(s.t, s.m, fixtures.CrawlDir, on, table)
 	}
 	if err != nil {
 		return err

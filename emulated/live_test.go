@@ -22,6 +22,7 @@ import (
 	"github.com/sineferro/tyto/emulated/forward"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The live tests run a real firmware image in a real emulator; they are skipped where the environment names neither.
@@ -287,7 +288,7 @@ func TestSDKRecipe(t *testing.T) {
 		}
 	}
 	macs := map[string][6]byte{"eth0": macOne}
-	if _, err := commandLine(rec, t.TempDir(), macs, "127.0.0.1:8443", "127.0.0.1:8623", true, nil, nil); err != nil {
+	if _, err := commandLine(rec, testkit.SocketDir(t), macs, "127.0.0.1:8443", "127.0.0.1:8623", true, nil, nil); err != nil {
 		t.Errorf("the SDK recipe makes no command line: %v", err)
 	}
 }

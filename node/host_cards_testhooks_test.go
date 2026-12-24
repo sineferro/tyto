@@ -39,16 +39,15 @@ func paddedRig(t *testing.T, pad int, nics ...nic) rig {
 		bodies.WriteString("  - path: " + nicsAt + "/" + n.id + "\n    style: bmc\n    allow: GET\n" +
 			"    build: EthernetInterface\n    version: v1_12_4\n    body: {Name: Interface, Id: " + n.id + n.body + "}\n")
 	}
-	ms, err := machines.Of(machines.Crafted(t,
+	m := machines.CraftedNamed(t, "levels",
 		machines.Replace(levelsFile, "      Model: LEVELS-SYSTEM\n", "      Model: LEVELS-SYSTEM\n"+
 			"      EthernetInterfaces: {\"@odata.id\": "+nicsAt+"}\n"),
 		machines.Replace(levelsFile, "  - path: /redfish/v1/UpdateService\n",
 			"  - path: "+nicsAt+"\n    style: bmc\n    allow: GET\n"+
 				"    collection: {type: EthernetInterfaceCollection, name: Interfaces, members: ["+
 				strings.Join(links, ", ")+"]}\n"+
-				bodies.String()+"  - path: /redfish/v1/UpdateService\n")))
-	testkit.Must(t, err)
-	cfg := identified(t, ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "levels" })])
+				bodies.String()+"  - path: /redfish/v1/UpdateService\n"))
+	cfg := identified(t, m)
 	cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program", Memory: 512}, Directory: t.TempDir()}
 	return cfg
 }

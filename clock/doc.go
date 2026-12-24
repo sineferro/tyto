@@ -4,7 +4,8 @@
 // the time package's wall clock, so that a test can supply the time and the code runs the same under it.
 //
 // Real is the wall clock. Driven is a clock that moves only when a test calls Advance, firing the timers that come due.
-// Scaled is a node's clock: a base clock run at a scale, plus the steps an operator advanced it by.
+// Scaled is a node's clock: a base clock run at a scale, plus the steps an operator advanced it by. Shifted is a clock
+// read a fixed duration ahead of or behind.
 //
 // An advance, of a Driven or a Scaled clock alike, steps through time. It stops at each instant a timer falls due on
 // its way, where Now reads that instant and every timer due then fires, the functions of those due together in the
