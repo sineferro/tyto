@@ -178,6 +178,17 @@ func TestScenarioSaveAndSame(t *testing.T) {
 			"        - {method: POST, path: /redfish/v1/Nothing, body: {}, expect: {at: {\"\": {same: no}}}}\n")
 		scFailed(t, scGo(t, s, b.target()), 0, 1, 0, "same")
 	})
+	t.Run("same of an answer saved fails on another status with the same body", func(t *testing.T) {
+		b := newSCBMC(t)
+		code := 200
+		b.dyn["GET /redfish/v1/Moved"] = func() (int, string) { return code, `{"Id":"1"}` }
+		b.dyn["POST /redfish/v1/Turn"] = func() (int, string) { code = 203; return 204, "" }
+		saved := get("/redfish/v1/Moved", "save: [{name: was, answer: true}]")
+		same := get("/redfish/v1/Moved", "expect: {at: {\"\": {same: was}}}")
+		scPassed(t, scGo(t, scn(t, "", ses(saved, same)), b.target()))
+		scFailed(t, scGo(t, scn(t, "", ses(saved, "{method: POST, path: /redfish/v1/Turn, body: {}}", same)), b.target()),
+			0, 2, 0, "same")
+	})
 	t.Run("a saved value does not cross to a step that did not save it, and survives to the next step", func(t *testing.T) {
 		s := scn(t, "", ses(get(sysPath, "save: [{name: id, at: /Id}]"))+ses(get(sysPath, "expect: {at: {/Id: {same: id}}}")))
 		scPassed(t, scGo(t, s, b.target()))

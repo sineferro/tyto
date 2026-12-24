@@ -27,7 +27,7 @@ import (
 )
 
 // TestGoIPMI runs the tests of the module that holds roost's ipmi to go-ipmi, in place, since they read this one. They
-// are skipped where their modules cannot be fetched, which only their build needs.
+// are skipped, as unfetched says, where their modules cannot be fetched, which only their build needs.
 //
 // The module replaces this one by the tree, so a bump of a dependency here asks it for newer indirect versions. Go runs
 // on a copy of its go.mod and go.sum and may raise those, leaving the tree as it is; go-ipmi itself stays at the version
@@ -79,7 +79,7 @@ func TestGoIPMI(t *testing.T) {
 	}
 	if _, err := run("test", "-modfile="+modfile, "-c", "-o", filepath.Join(t.TempDir(), "goipmi.test"), "."); err != nil {
 		if gopin.Unreachable(err) {
-			t.Skipf("the pinned go-ipmi cannot be fetched: %v", err)
+			unfetched(t, "go-ipmi", err)
 		}
 		t.Fatal(err)
 	}

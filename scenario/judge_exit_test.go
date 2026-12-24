@@ -27,6 +27,17 @@ func TestScenarioExitCodes(t *testing.T) {
 			t.Errorf("a run that exits %d, held to nonzero: %s", exit, rep)
 		}
 	}
+	t.Run("a run with no expect must exit 0, of a client or a tool, and one whose expect names no exit may exit as it does",
+		func(t *testing.T) {
+			tg.Tools = map[string]scenario.Client{"p": c}
+			tool := "  - client: {tool: p, auth: basic, args: [x]}\n"
+			c.out = scenario.Ran{}
+			scPassed(t, scRun(t, "", cStep("auth: basic, args: [x]")+tool, tg))
+			c.out = scenario.Ran{Exit: 1, Out: []byte("told")}
+			scFailed(t, scRun(t, "", cStep("auth: basic, args: [x]"), tg), 0, -1, 0, "exit")
+			scFailed(t, scRun(t, "", tool, tg), 0, -1, 0, "exit")
+			scPassed(t, scRun(t, "", cStep("auth: basic, args: [x], expect: {contains: [told]}"), tg))
+		})
 	t.Run("a number written as text is the same number", func(t *testing.T) {
 		c.out = scenario.Ran{Exit: 17}
 		scPassed(t, scRun(t, "", cStep("auth: basic, args: [x], expect: {exit: \"17\"}"), tg))

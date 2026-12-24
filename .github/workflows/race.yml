@@ -9,7 +9,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: race-${{ github.ref }}
+  # A commit on main has a group of its own, as a release needs every run of it.
+  group: race-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 jobs:
   race:
@@ -29,15 +30,19 @@ jobs:
             go.sum
             testing/clients/bmclib/go.sum
             testing/clients/goipmi/go.sum
-      # Two packages at a time: the race detector's memory on a hosted runner.
+      # Two packages at a time: the race detector's memory on a hosted runner. TESTFLAGS takes the place of the Makefile's
+      # own, so it says too that no result comes from the cache the setup restored. A pinned client that cannot be
+      # fetched fails its tests, which would skip without the variable.
       - name: test (race)
+        env:
+          TYTO_TEST_FETCH: 1
         run: |
           # The CPUs the run has and the GOMAXPROCS Go takes from them, a cgroup's quota included, which set how many
           # test processes run at once.
           printf 'package main\n\nimport (\n\t"fmt"\n\t"runtime"\n)\n\nfunc main() { fmt.Println(runtime.GOMAXPROCS(0)) }\n' \
             > "$RUNNER_TEMP/procs.go"
           echo "nproc $(nproc), GOMAXPROCS $(go run "$RUNNER_TEMP/procs.go")"
-          make race PART=${{ matrix.part }} TESTFLAGS=-p=2 JSONDIR=timings
+          make race PART=${{ matrix.part }} TESTFLAGS="-count=1 -p=2" JSONDIR=timings
       # Every test's events, kept so that test times can be studied across runs: from a pull request too, where a slower
       # suite first shows, and when the run fails.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

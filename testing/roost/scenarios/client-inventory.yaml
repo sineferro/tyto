@@ -3,10 +3,7 @@ kind: Scenario
 roles: [system, manager, chassis, bmcimage]
 with: {component: bmc}
 machines:
-  levels: {start: {bundle: b1}}
-  media: {start: {bundle: b1}}
   pair: {start: {bundle: b1}}
-  uplevels: {start: {bundle: b1}}
 require:
   - {wait: {polls: 1, request: {method: GET, path: "{root}/Systems"}, expect: {outcome: ok}}}
   - {wait: {polls: 1, request: {method: GET, path: "{root}/Managers"}, expect: {outcome: ok}}}

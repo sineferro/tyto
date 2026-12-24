@@ -80,7 +80,9 @@ needs one too, for `tyto capture` holds the sanitizer it was built with.
   `make gate GATES=testing/gates/<file>.txt` runs the tests once, and the scenarios the case lines name on the test
   roost, and fails unless every listed case ran, once, and passed. A failed case is listed with the errors its tests
   reported, and a run that failed anything else lists every test and package it failed (`gatecheck -failed`): a test
-  with its errors, a package with its build's output, its first panic, or the last of its own output. CI's unit
+  with its errors, a package with its build's output, its first panic, or the last of its own output. A run cut short
+  is no run that failed nothing: one that holds no package is refused with exit 1, and a package with no result is
+  listed. CI's unit
   workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `ipmi.txt`, `host.txt` and
   `emulated.txt` (the Makefile's `CIGATES`) with one `make gate-ci FROM=<file>`, which takes the Go cases from the tagged
   pass `make test COUNT=1 JSONDIR=<dir>` already made (`<dir>/test-hooks.json`) instead of running the tests again, and
@@ -102,6 +104,8 @@ needs one too, for `tyto capture` holds the sanitizer it was built with.
 - **The real ipmitool** is optional here. `TestIpmitool` in `testing/clients` runs the one on the path against nodes of the
   test roost, and is skipped where there is none. `TYTO_TEST_IPMITOOL=<path>` names another, and fails the test if that does not
   run, as CI's unit job does with Ubuntu's package.
+- **The pinned clients**, `redfishtool`, `bmclib` and go-ipmi, are fetched by the tests of `testing/clients` that run them,
+  which are skipped where that fails. `TYTO_TEST_FETCH=1` has them fail instead, as CI's unit and race jobs do.
 - **The test guest**, `testing/guest`, is a small Linux system that boots from a disk image under UEFI and answers one-line
   commands on its serial console, built from the system's kernel and EFI stub (its package comment names the variables
   that choose others, and what the build calls). `TestBoot` boots it in the QEMU that `TYTO_TEST_QEMU=<path>` names; it

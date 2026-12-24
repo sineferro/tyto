@@ -415,18 +415,21 @@ func copySources(root *os.Root, files []source, dir string) error {
 	return nil
 }
 
-// productVars are the environment variables that name or carry the product's own credentials and keys; a build is
-// given none of them, nor any that begins with testVars.
-var productVars = []string{"TYTO_ROOST", "TYTO_KEY", "TYTO_USER", "TYTO_PASSWORD", "TYTO_ADMIN_TOKEN"}
+// heldBack are the environment variables that a build is given none of, nor any that begins with testVars: those that name
+// or carry the credentials and keys of tyto and of roost.
+var heldBack = []string{"TYTO_ROOST", "TYTO_KEY", "TYTO_USER", "TYTO_PASSWORD", "TYTO_ADMIN_TOKEN",
+	"ROOST_ROOST", "ROOST_KEY", "ROOST_USER", "ROOST_PASSWORD"}
 
 const testVars = "TYTO_TEST_"
 
-// buildEnv is the caller's own environment without the product's variables.
+// buildEnv is the caller's own environment without what is held back, and with no Go workspace: a tool is a module of its
+// own, and one of a directory above the sources would refuse it.
 func buildEnv() []string {
-	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		return slices.Contains(productVars, name) || strings.HasPrefix(name, testVars)
+		return slices.Contains(heldBack, name) || strings.HasPrefix(name, testVars)
 	})
+	return append(env, "GOWORK=off")
 }
 
 // build runs the steps of b in dir, which holds the copy of the sources in src and gets an install directory, and

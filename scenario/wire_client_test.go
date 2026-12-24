@@ -170,6 +170,15 @@ func TestScenarioClients(t *testing.T) {
 		scFailed(t, scRun(t, "", save+cStep("auth: basic, args: [x], expect: {contains: [\"{$v}te\"]}"), tg),
 			1, -1, 0, "contains")
 	})
+	t.Run("a placeholder of excludes is filled in, and one that cannot be fails", func(t *testing.T) {
+		c, tg := oneClient(t)
+		c.out = scenario.Ran{Out: []byte(`{"V":"on"}`)}
+		save := cStep("auth: basic, args: [x], save: [{name: v, at: /V}, {name: whole, answer: true}]")
+		excludes := func(s string) string { return save + cStep("auth: basic, args: [x], expect: {excludes: [\""+s+"\"]}") }
+		scPassed(t, scRun(t, "", excludes("{$v}ward"), tg))
+		scFailed(t, scRun(t, "", excludes("{$v}"), tg), 1, -1, 0, "excludes")
+		scFailed(t, scRun(t, "", excludes("{$whole}"), tg), 1, -1, 0, "excludes")
+	})
 	t.Run("a client that times out fails the step as a timeout, and any other error as transport", func(t *testing.T) {
 		c, tg := oneClient(t)
 		c.err = fmt.Errorf("PLANTED-ERROR: %w", scenario.ErrTimeout)

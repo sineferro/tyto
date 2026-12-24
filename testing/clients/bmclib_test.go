@@ -244,8 +244,8 @@ func FuzzStatusOf(f *testing.F) {
 	})
 }
 
-// pinnedBmclib is the driver built from its pin into a directory of the test's own, skipped where the pin cannot be
-// fetched.
+// pinnedBmclib is the driver built from its pin into a directory of the test's own; unfetched ends the test where the
+// pin cannot be fetched.
 func pinnedBmclib(t *testing.T) (gopin.Pin, string) {
 	t.Helper()
 	pin, err := clients.BmclibPin(t.Context())
@@ -254,14 +254,14 @@ func pinnedBmclib(t *testing.T) (gopin.Pin, string) {
 	}
 	if pin, err = pin.Load(t.Context()); err != nil {
 		if gopin.Unreachable(err) {
-			t.Skipf("the pinned bmclib cannot be fetched: %v", err)
+			unfetched(t, "bmclib", err)
 		}
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "driver")
 	if err := pin.Build(t.Context(), bin); err != nil {
 		if gopin.Unreachable(err) {
-			t.Skipf("the pinned bmclib cannot be fetched: %v", err)
+			unfetched(t, "bmclib", err)
 		}
 		t.Fatal(err)
 	}
@@ -439,7 +439,7 @@ func TestInstallBmclib(t *testing.T) {
 		t.Setenv("XDG_CACHE_HOME", cache)
 		b, own, err := clients.InstallBmclib(t.Context())
 		if err != nil && errors.Is(err, clients.ErrUnfetched) {
-			t.Skipf("the pinned bmclib cannot be fetched: %v", err)
+			unfetched(t, "bmclib", err)
 		}
 		if err != nil || own != "" {
 			t.Fatalf("install: own %q, %v", own, err)

@@ -20,7 +20,7 @@ import (
 )
 
 // built is a tool built by shell steps: one that counts its builds, and copies the script it is given.
-const built = `apiVersion: tyto/v1
+const built = `apiVersion: roost/v1
 kind: Tool
 build:
   steps:
@@ -298,7 +298,8 @@ func TestToolBuildEnvironment(t *testing.T) {
 	doc := strings.Replace(built, counter, `'env > "$1"; echo b >> "$1"', sh, "{install}/builds"`, 1)
 	dir, cache := makeRoost(t, "probe", doc, map[string]string{"tool.sh": script}), filepath.Join(t.TempDir(), "cache")
 	for _, kv := range [][2]string{{"TYTO_ROOST", "a"}, {"TYTO_KEY", "b"}, {"TYTO_USER", "c"}, {"TYTO_PASSWORD", "d"},
-		{"TYTO_ADMIN_TOKEN", "e"}, {"TYTO_TEST_ANYTHING", "f"}, {"TYTO_OTHER", "kept"}, {"SITE_PROXY", "kept"}} {
+		{"TYTO_ADMIN_TOKEN", "e"}, {"TYTO_TEST_ANYTHING", "f"}, {"ROOST_ROOST", "a"}, {"ROOST_KEY", "b"}, {"ROOST_USER", "c"},
+		{"ROOST_PASSWORD", "d"}, {"GOWORK", "/no/go.work"}, {"TYTO_OTHER", "kept"}, {"SITE_PROXY", "kept"}} {
 		t.Setenv(kv[0], kv[1])
 	}
 	if _, err := installFrom(dir, "probe", cache); err != nil {
@@ -311,12 +312,12 @@ func TestToolBuildEnvironment(t *testing.T) {
 	}
 	lines := strings.Split(string(b), "\n")
 	for _, gone := range []string{"TYTO_ROOST=", "TYTO_KEY=", "TYTO_USER=", "TYTO_PASSWORD=", "TYTO_ADMIN_TOKEN=",
-		"TYTO_TEST_ANYTHING="} {
+		"TYTO_TEST_ANYTHING=", "ROOST_ROOST=", "ROOST_KEY=", "ROOST_USER=", "ROOST_PASSWORD=", "GOWORK=/no/go.work"} {
 		if contains(lines, gone) {
 			t.Errorf("the build saw %s", gone)
 		}
 	}
-	for _, kept := range []string{"TYTO_OTHER=kept", "SITE_PROXY=kept", "PATH="} {
+	for _, kept := range []string{"TYTO_OTHER=kept", "SITE_PROXY=kept", "PATH=", "GOWORK=off"} {
 		if !contains(lines, kept) {
 			t.Errorf("the build lacks %s", kept)
 		}
@@ -423,7 +424,6 @@ func TestToolFile(t *testing.T) {
 }
 
 func TestToolBuildWithGo(t *testing.T) {
-	t.Setenv("GOWORK", "off") // the tool is a module of its own, in no workspace this one is worked on in
 	src := map[string]string{
 		"go.mod":  "module built\n\ngo 1.27\n",
 		"main.go": "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"built by go\") }\n",
@@ -431,6 +431,9 @@ func TestToolBuildWithGo(t *testing.T) {
 	doc := strings.Replace(built, `- [sh, -c, 'echo b >> "$1"', sh, "{install}/builds"]
     - [cp, "{src}/tool.sh", "{install}/tool"]`, `- [go, build, -trimpath, -o, "{install}/tool", .]`, 1)
 	dir, cache := makeRoost(t, "probe", doc, src), filepath.Join(t.TempDir(), "cache")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(cache), "go.work"), []byte("go 1.27\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	tool, err := installFrom(dir, "probe", cache)
 	if err != nil {
 		t.Fatal(err)

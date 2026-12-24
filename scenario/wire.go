@@ -399,7 +399,12 @@ func (r *play) tool(ctx context.Context, t *scenariofile.Client) Failure {
 		return bad("bound exceeded")
 	}
 	a := reply{exit: ran.Exit, status: ran.Status, body: ran.Out}
-	if why, idx := r.judge(ctx, t.Expect, a, ""); why != "" {
+	// A run with no expect must succeed, as a request with none must be answered ok.
+	want := t.Expect
+	if want == nil {
+		want = &scenariofile.Expect{Exit: "0"}
+	}
+	if why, idx := r.judge(ctx, want, a, ""); why != "" {
 		return failed(why, idx)
 	}
 	return r.save(t.Save, a)

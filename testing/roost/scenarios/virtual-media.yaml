@@ -8,7 +8,6 @@ with:
   unparsable: "http://bad host/%q1"
 machines:
   media: {start: {bundle: b1}}
-  pair: {start: {bundle: b1}}
 steps:
   - session:
       login: admin

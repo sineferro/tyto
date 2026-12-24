@@ -58,13 +58,11 @@ func asked(clk clock.Clock, dir string, exclusive bool) <-chan error {
 	return got
 }
 
-// waiting returns once Lock has armed its timer on c, failing if it returned first.
-func waiting(t *testing.T, c *counted, got <-chan error) {
+// waiting returns once Lock waits on c, its deadline and its next try both armed, failing if it never does.
+func waiting(t *testing.T, c *counted) {
 	t.Helper()
-	select {
-	case err := <-got:
-		t.Fatalf("a held lock gave %v before any wait on the clock", err)
-	case <-c.armed:
+	if err := c.BlockUntil(2, time.Minute); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -106,8 +104,9 @@ func TestLock(t *testing.T) {
 				other := heldElsewhere(t, dir, c.held)
 				clk := onClock()
 				got := asked(clk, dir, c.ask)
-				waiting(t, clk, got)
+				waiting(t, clk)
 				other.Close()
+				clk.Advance(patience / 2)
 				if err := <-got; err != nil {
 					t.Fatalf("a lock let go of while it waited was refused: %v", err)
 				}
@@ -117,20 +116,31 @@ func TestLock(t *testing.T) {
 			})
 	}
 	for _, exclusive := range []bool{false, true} {
-		t.Run(fmt.Sprintf("exclusive %v: a lock another holds for a second is refused", exclusive), func(t *testing.T) {
-			dir := t.TempDir()
-			heldElsewhere(t, dir, true)
-			clk := onClock()
-			got := asked(clk, dir, exclusive)
-			waiting(t, clk, got)
-			clk.Advance(patience - time.Nanosecond)
-			if clk.Waiters() != 1 {
-				t.Fatal("a held lock was given up on before a second")
-			}
-			clk.Advance(time.Nanosecond)
-			if err := <-got; !errors.Is(err, syscall.EWOULDBLOCK) {
-				t.Fatalf("a held lock gave %v, want it refused as held", err)
-			}
-		})
+		t.Run(fmt.Sprintf("exclusive %v: a lock another holds for a second is refused, and not taken after", exclusive),
+			func(t *testing.T) {
+				dir := t.TempDir()
+				other := heldElsewhere(t, dir, true)
+				clk := onClock()
+				got := asked(clk, dir, exclusive)
+				waiting(t, clk)
+				clk.Advance(patience - time.Nanosecond)
+				waiting(t, clk)
+				clk.Advance(time.Nanosecond)
+				if err := <-got; !errors.Is(err, syscall.EWOULDBLOCK) {
+					t.Fatalf("a held lock gave %v, want it refused as held", err)
+				}
+				if n := clk.Waiters(); n != 0 {
+					t.Errorf("a lock refused left %d timers armed", n)
+				}
+				other.Close()
+				f, err := os.Open(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+					t.Errorf("the directory is still locked after the wait was given up: %v", err)
+				}
+			})
 	}
 }

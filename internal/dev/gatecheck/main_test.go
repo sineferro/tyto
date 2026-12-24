@@ -205,6 +205,18 @@ func TestFailed(t *testing.T) {
 			t.Fatalf("exit %d, stdout %q; want 0 and the summary of a run that failed nothing", code, out)
 		}
 	})
+	t.Run("a run that holds no package is refused, as one that ended before its first is no run that failed nothing",
+		func(t *testing.T) {
+			for name, in := range map[string]string{"empty": "", "blank": "\n\n", "cut in its first event": passing[:20],
+				"cut after a build": ev("build-output", "", "", "# m/r\n", "", "ImportPath", "m/r") +
+					ev("build-fail", "", "", "", "", "ImportPath", "m/r")} {
+				code, out, errOut := runGate([]string{"-failed"}, in)
+				if code != 1 || out != failedSummary(refusedInput) || errOut == "" {
+					t.Errorf("%s: exit %d, stdout %q, stderr %q; want 1, the summary of a refused input and why", name, code,
+						out, errOut)
+				}
+			}
+		})
 	t.Run("every test that failed of itself is listed with its errors, a gate case or not, and the package", func(t *testing.T) {
 		run := ev("run", "m/p", "TestA", "", "") + ev("run", "m/p", "TestA/T-GCX-001", "", "") +
 			ev("output", "m/p", "TestA/T-GCX-001", "    x_test.go:3: got 3,\n", "error") +

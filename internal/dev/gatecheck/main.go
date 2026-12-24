@@ -7,6 +7,7 @@
 //	gatecheck -survey -roost DIR -scenarios RESULTS GATES-FILE...
 //	gatecheck -packages [-suite NAME]... GATES-FILE...
 //	gatecheck -names GATES-FILE...
+//	go test -json ./... | gatecheck -failed
 //
 // A gates file has two kinds of line. A package line names, for a suite, the packages its cases run in as Go subtests:
 // NAME ./dir [./dir...]: ENTRY, ENTRY.... A case line names one case and the scenarios of a roost that carry it:
@@ -42,6 +43,9 @@
 //
 // With -packages it prints the sorted union of the package directories of the files, on one line, for go test. With
 // -names it prints the sorted union of the scenario names of their case lines.
+//
+// With -failed it lists every test and package the run failed, gate case or not. A run that holds no package, as an empty
+// one, is refused, and a package whose stream stops before its result is listed.
 //
 // Exit codes: 0 every gate case passed; 1 any problem, or input that is not go test -json or not scenario results;
 // 2 usage, including an unreadable or invalid gates file or results file, a package line with no go.mod above it, an
@@ -375,9 +379,14 @@ func modulePath(gomod []byte) string {
 	return ""
 }
 
-// listFailed lists what the run on stdin failed, and says how much: exit 1 where it failed anything.
+var errNoPackage = errors.New("the run holds no package, so it was cut short or never started")
+
+// listFailed lists what the run on stdin failed, and says how much: exit 1 where it failed anything, or holds no package.
 func listFailed(stdin io.Reader, stdout, stderr io.Writer) (int, string) {
 	run, err := ReadRun(stdin)
+	if err == nil && len(run.pkgs) == 0 {
+		err = errNoPackage
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "gatecheck: %v\n", err)
 		return 1, refused
