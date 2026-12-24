@@ -6,18 +6,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/emulated/probe"
 	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
 
 // fwRun runs tyto with args and gives its exit and both streams.
@@ -27,13 +23,19 @@ func fwRun(args ...string) (int, string, string) {
 	return code, out.String(), errs.String()
 }
 
-func TestProbeCommand(t *testing.T) {
-	dir := t.TempDir()
-	image := filepath.Join(dir, "image")
+// probeArgs is a directory, a small image in it, and the arguments that probe the image.
+func probeArgs(t *testing.T) (dir, image string, base []string) {
+	t.Helper()
+	dir = t.TempDir()
+	image = filepath.Join(dir, "image")
 	if err := os.WriteFile(image, bytes.Repeat([]byte{1}, 4096), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	base := []string{"fw", "probe", "--machine", "ast2600-evb", "--image", image, "--no-sandbox"}
+	return dir, image, []string{"fw", "probe", "--machine", "ast2600-evb", "--image", image, "--no-sandbox"}
+}
+
+func TestProbeCommand(t *testing.T) {
+	dir, image, base := probeArgs(t)
 	missing := []string{"--emulator", filepath.Join(dir, "no-qemu")}
 	t.Run("T-EMUC-094", func(t *testing.T) {
 		t.Run("an emulator that is missing exits 1 with the report and file written", func(t *testing.T) {
@@ -101,153 +103,11 @@ func TestProbeCommand(t *testing.T) {
 				}
 			})
 		}
-		t.Run("a service root that answered exits 0, and one that did not, or an interrupted run, 1", func(t *testing.T) {
-			answered := &probe.Report{Reached: []probe.Reached{{Stage: probe.StageRedfish}}}
-			silent := &probe.Report{Reached: []probe.Reached{{Stage: probe.StageLogin}}}
-			stopped := &probe.Report{Reached: answered.Reached, Interrupted: true}
-			if code := exit.Code(probeExit(answered)); code != 0 {
-				t.Errorf("answered: exit %d", code)
-			}
-			if code := exit.Code(probeExit(silent)); code != 1 {
-				t.Errorf("not answered: exit %d", code)
-			}
-			if err := probeExit(stopped); exit.Code(err) != 1 || !strings.Contains(err.Error(), "interrupted") {
-				t.Errorf("interrupted: %v", err)
-			}
-		})
-		answered := []probe.Reached{{Stage: probe.StageRedfish}}
-		t.Run("a run that answered exits 0 and leaves its three files in --out", func(t *testing.T) {
-			out := filepath.Join(shortDir(t), "out")
-			fakeProbe(t, func(cfg probe.Config) *probe.Report {
-				if cfg.Dir != out {
-					t.Errorf("run in %q", cfg.Dir)
-				}
-				_, _ = cfg.Console.Write([]byte("console text"))
-				if !cfg.NoSandbox {
-					t.Error("--no-sandbox is not passed on")
-				}
-				return &probe.Report{Reached: answered, End: probe.StageRedfish}
-			})
-			code, stdout, stderr := fwRun(append(base, "--out", out)...)
-			if code != 0 || !strings.Contains(stdout, "furthest stage: redfish\nstage at the end: redfish\n") {
-				t.Fatalf("exit %d\n%s\n%s", code, stdout, stderr)
-			}
-			for name, want := range map[string]string{"report.txt": "console: " + filepath.Join(out, "console.log"),
-				"emulation.yaml": "kind: Emulation", "console.log": "console text"} {
-				if b, err := os.ReadFile(filepath.Join(out, name)); err != nil || !strings.Contains(string(b), want) {
-					t.Errorf("%s: %q, %v", name, b, err)
-				}
-			}
-			b, err := os.ReadFile(filepath.Join(out, "report.txt"))
-			if err != nil || strings.Contains(string(b), "last messages") {
-				t.Errorf("report.txt: %q, %v", b, err)
-			}
-		})
-		t.Run("an --out that is there, or whose parents are not, is taken", func(t *testing.T) {
-			fakeProbe(t, func(probe.Config) *probe.Report { return &probe.Report{Reached: answered} })
-			for _, out := range []string{shortDir(t), filepath.Join(shortDir(t), "a", "b")} {
-				if code, _, stderr := fwRun(append(base, "--out", out)...); code != 0 {
-					t.Errorf("%s: exit %d: %s", out, code, stderr)
-				}
-			}
-		})
-		t.Run("an --out that holds a report or an emulation file alone is refused before the run", func(t *testing.T) {
-			fakeProbe(t, func(probe.Config) *probe.Report {
-				t.Error("the probe ran")
-				return &probe.Report{}
-			})
-			for _, name := range []string{"report.txt", "emulation.yaml"} {
-				out := shortDir(t)
-				if err := os.WriteFile(filepath.Join(out, name), nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				if code, _, stderr := fwRun(append(base, "--out", out)...); code != 2 || !strings.Contains(stderr, "already") {
-					t.Errorf("%s: exit %d: %s", name, code, stderr)
-				}
-			}
-		})
 		t.Run("a run that is refused leaves no console file behind", func(t *testing.T) {
 			out := shortDir(t)
 			fwRun(append(base, "--out", out, "--image", filepath.Join(dir, "none"))...)
 			if left, err := os.ReadDir(out); err != nil || len(left) != 0 {
 				t.Errorf("%d entries are left, %v", len(left), err)
-			}
-		})
-		t.Run("the run has the recipe of the emulation file, the first of those by level", func(t *testing.T) {
-			const recipe = "  - {levels: [%q], machine: {type: %s}, storage: [{as: flash, size: 32KiB}], " +
-				"network: [{port: eth0, serves: true}]}\n"
-			path := filepath.Join(t.TempDir(), "e.yaml")
-			text := "apiVersion: tyto/v1\nkind: Emulation\nrecipes:\n" + fmt.Sprintf(recipe, "1", "first") +
-				fmt.Sprintf(recipe, "2", "second")
-			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			var got string
-			fakeProbe(t, func(cfg probe.Config) *probe.Report {
-				if cfg.Recipe != nil {
-					got = cfg.Recipe.Machine.Type
-				}
-				return &probe.Report{Reached: answered}
-			})
-			if code, _, stderr := fwRun(append(base, "--emulation", path)...); code != 0 || got != "first" {
-				t.Errorf("exit %d, the recipe of %q: %s", code, got, stderr)
-			}
-		})
-		t.Run("a signal to end or hang up stops the run as an interrupt does", func(t *testing.T) {
-			was := probeRun
-			t.Cleanup(func() { probeRun = was })
-			for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
-				probeRun = func(ctx context.Context, _ probe.Config) (*probe.Report, error) {
-					if err := syscall.Kill(os.Getpid(), sig); err != nil {
-						return nil, err
-					}
-					select {
-					case <-ctx.Done():
-					case <-time.After(qemutest.Failsafe):
-						t.Errorf("%v did not stop the run", sig)
-					}
-					return &probe.Report{Reached: answered, Interrupted: ctx.Err() != nil}, nil
-				}
-				if code, _, stderr := fwRun(base...); code != 1 || !strings.Contains(stderr, "interrupted") {
-					t.Errorf("%v: exit %d: %s", sig, code, stderr)
-				}
-			}
-		})
-		t.Run("a file of --out made during the run is kept, and the run exits 1 with the report printed", func(t *testing.T) {
-			out := filepath.Join(shortDir(t), "out")
-			fakeProbe(t, func(probe.Config) *probe.Report {
-				if err := os.WriteFile(filepath.Join(out, "report.txt"), []byte("mine"), 0o600); err != nil {
-					t.Error(err)
-				}
-				return &probe.Report{Reached: answered, End: probe.StageRedfish}
-			})
-			code, stdout, stderr := fwRun(append(base, "--out", out)...)
-			if code != 1 || !strings.Contains(stdout, "furthest stage: redfish") || !strings.Contains(stderr, "--out") {
-				t.Errorf("exit %d\n%s\n%s", code, stdout, stderr)
-			}
-			if b, err := os.ReadFile(filepath.Join(out, "report.txt")); err != nil || string(b) != "mine" {
-				t.Errorf("report.txt: %q, %v", b, err)
-			}
-		})
-		t.Run("an interrupted run exits 1 with its word", func(t *testing.T) {
-			fakeProbe(t, func(probe.Config) *probe.Report {
-				return &probe.Report{Reached: answered, End: probe.StageRedfish, Stopped: "interrupted", Interrupted: true}
-			})
-			if code, stdout, stderr := fwRun(base...); code != 1 || !strings.Contains(stderr, "interrupted") ||
-				!strings.Contains(stdout, "stopped: interrupted") {
-				t.Errorf("exit %d\n%s\n%s", code, stdout, stderr)
-			}
-		})
-		t.Run("the emulator's last words follow the report in --out, and are not printed with it", func(t *testing.T) {
-			out := filepath.Join(shortDir(t), "out")
-			fakeProbe(t, func(probe.Config) *probe.Report {
-				return &probe.Report{Reached: []probe.Reached{{Stage: probe.StageKernel}}, Emulator: []byte("qemu: an abort\n")}
-			})
-			code, stdout, _ := fwRun(append(base, "--out", out)...)
-			b, err := os.ReadFile(filepath.Join(out, "report.txt"))
-			if code != 1 || err != nil || !strings.Contains(string(b), "the emulator's last messages:\nqemu: an abort\n") ||
-				strings.Contains(stdout, "an abort") {
-				t.Errorf("exit %d, report.txt %q, %v\n%s", code, b, err, stdout)
 			}
 		})
 		t.Run("what the caller gave is a usage error, and anything else internal", func(t *testing.T) {
@@ -319,12 +179,4 @@ func shortDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(d) })
 	return d
-}
-
-// fakeProbe has the command run do in place of a probe.
-func fakeProbe(t *testing.T, do func(probe.Config) *probe.Report) {
-	t.Helper()
-	was := probeRun
-	t.Cleanup(func() { probeRun = was })
-	probeRun = func(_ context.Context, cfg probe.Config) (*probe.Report, error) { return do(cfg), nil }
 }

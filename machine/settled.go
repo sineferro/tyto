@@ -7,18 +7,20 @@ package machine
 // gives a channel closed at the machine's next change, shown or of its rest alone, which a caller waits on for the state to
 // move; nil once the machine has stopped.
 func (m *Core) Settled() (settled bool, changed <-chan struct{}) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.rest, m.restMore
+	m.pub.mu.Lock()
+	defer m.pub.mu.Unlock()
+	return m.pub.rest, m.pub.restMore
 }
 
 // atRest is the writer's own reading of the state it last published.
 func (m *Core) atRest() bool {
-	if len(m.sched) > 0 {
+	if len(m.sched.due) > 0 {
 		return false
 	}
-	for c := range m.backed {
-		h := m.hosts[c]
+	for c, h := range m.hosts {
+		if m.computers[c].att == nil {
+			continue
+		}
 		at := m.head.text(Region(c, BootProgress))
 		ended := at == h.Complete || h.NoBoot != "" && at == h.NoBoot
 		if m.head.text(Region(c, PowerRegion)) == PowerOn && len(h.Post) > 0 && !ended {

@@ -2,11 +2,15 @@
 
 // Package backend is the port through which something outside the machine runs a computer's host.
 //
+// # Orders
+//
 // A machine gives a backend its orders one at a time and in order, on a goroutine that serves that backend alone: Do may
 // take as long as it likes, and may call the machine, which never waits for it. A start is the computer's power coming on,
 // numbered from 1 for each computer, and every order carries the number of the start it is of; a kill, that of the start it
 // ends. It carries too how many resets the machine has ordered of that start, a reset order itself the last of them, and that
 // count tells a guest's word from before a reset from one after it.
+//
+// # Bounds
 //
 // Only so many orders wait for a backend that is slow. Past them a press, an NMI and a typing are dropped, a reset takes the
 // place of all that wait but starts and kills, and a kill takes the place of all that wait, a start and an earlier kill among
@@ -14,6 +18,8 @@
 // given, and it ends whatever still runs of any start up to its own. Of the pauses and resumes that wait past the bound only
 // the last is kept, since it alone matters; and what is typed and waits goes with the kill or reset that comes after it, as a
 // guest that lost its power or was reset reads none of it.
+//
+// # What an order asks
 //
 // A press asks the guest's OS to shut down or to restart, and the backend does not tell which: the machine itself powers
 // the computer on again once the guest of a restart has turned off. A press is given at once, or after the delay the
@@ -25,12 +31,7 @@
 // a resume of one that is not paused changes nothing. A typing is text the guest's console is to be given, in order. A backend
 // holds only so much of what the guest has not read, and drops, untold, a typing that it has no room for.
 //
-// A backend tells the machine what its guest does of its own accord. An off refused because the computer is in a transition
-// is followed by the reset or the kill that ends it, and a reset starts a guest that is off; a backend whose guest is still
-// off after the next order tells of it again. A guest that is gone though nothing told it to go is told as an off that is
-// lost, which no restart follows. It tells too what its guest writes to the console, of any start the machine has had, even
-// one that has ended; and where its guest's firmware got in its boot, as having nothing to boot, once for each boot at most,
-// and as a handover to what it boots, which may follow that where a person picks an entry; and its setting its clock.
+// # What a start and a reset carry
 //
 // A start and a reset carry what the boot they begin is given: the boot request, the order of the boot options last written, and
 // whether the boot finds nothing. Each carries all of it, as the machine holds it once the act that brings the order is over, so
@@ -45,12 +46,23 @@
 // all of its op that wait, as a pause and a resume do. A machine that takes over a computer's backend, or has its state
 // replaced, tells it what it holds where that is not what the backend was last told.
 //
+// # Words
+//
+// A backend tells the machine what its guest does of its own accord. An off refused because the computer is in a transition
+// is followed by the reset or the kill that ends it, and a reset starts a guest that is off; a backend whose guest is still
+// off after the next order tells of it again. A guest that is gone though nothing told it to go is told as an off that is
+// lost, which no restart follows. It tells too what its guest writes to the console, of any start the machine has had, even
+// one that has ended; and where its guest's firmware got in its boot, as having nothing to boot, once for each boot at most,
+// and as a handover to what it boots, which may follow that where a person picks an entry; and its setting its clock.
+//
 // A word of the guest carries the start it is of and, but for what it writes and its setting its clock, the count of the
-// resets ordered of that start that the guest has been through. The machine takes none of an older count: what the guest
-// did before the reset is no part of the boot after it, where a clock stays as it was set. So a backend goes over to an
-// order's count only once the reset has happened, and a guest that turned off before it did is started again, as any
-// that is off when a reset comes.
+// resets ordered of that start that the guest has been through. The machine takes none of an older count, nor, but for what
+// it writes and the order it has, of a start that does not run: what the guest did before the reset is no part of the boot
+// after it, where a clock stays as it was set. So a backend goes over to an order's count only once the reset has happened,
+// and a guest that turned off before it did is started again, as any that is off when a reset comes.
 package backend
+
+import "encoding/json"
 
 // Backend runs the host of one computer.
 type Backend interface {
@@ -81,9 +93,24 @@ type Attached struct {
 type Boot struct {
 	Target  string // what the boot request names, "" for none
 	Next    string // the boot option a next-boot target names
-	Entries string // the order of the boot options last written, as a JSON list; "" where none was
+	Entries string // the order of the boot options last written, as EntriesText has it; "" where none was
 	Written uint64 // how many orders were written since the backend was attached
 	Nothing bool   // the boot finds nothing to boot
+}
+
+// EntriesText is an order of boot options as it goes between a machine and a backend: a JSON list.
+func EntriesText(entries []string) string {
+	b, _ := json.Marshal(entries)
+	return string(b)
+}
+
+// ParseEntries is the order that text holds, and whether it is a JSON list of strings, or null. It checks no entry.
+func ParseEntries(text string) ([]string, bool) {
+	var entries []string
+	if json.Unmarshal([]byte(text), &entries) != nil {
+		return nil, false
+	}
+	return entries, true
 }
 
 // Op is what an order asks of a host.

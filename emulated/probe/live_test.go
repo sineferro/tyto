@@ -29,7 +29,7 @@ func TestLiveProbe(t *testing.T) {
 		// This image's console names no line its power service lacks. The service ends at once, before systemd takes it as
 		// started or after, which the load decides: its unit failed to start, or was started again.
 		power := func(u string) bool { return strings.Contains(u, "Power Control") }
-		if !r.Answered() || !slices.ContainsFunc(slices.Concat(r.Failed, r.StartedAgain), power) {
+		if !r.Answered() || !slices.ContainsFunc(slices.Concat(r.failed, r.startedAgain), power) {
 			t.Errorf("the report:\n%s", text(r))
 		}
 	})

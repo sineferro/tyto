@@ -91,8 +91,8 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 			default:
 			}
 		}})
-	report := &Report{recipe: *rec, Ignored: ignored(rec)}
-	report.Named, report.MoreNamed = imageLines(cfg.Image)
+	report := &Report{recipe: *rec, ignored: ignored(rec)}
+	report.named, report.moreNamed = imageLines(cfg.Image)
 	switch {
 	case errors.Is(err, emulated.ErrNoQEMU):
 		return report.unstarted("the emulator program is not found or cannot be run", cfg, &log)
@@ -115,28 +115,28 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	}
 	var lost bool
 	var answered int // the restarts there were when the service first answered, or -1 where it never did
-	report.Stopped, lost, answered = follow(ctx, cfg, c, s, p, w, words)
-	report.Watched, report.WatchedUnknown = watched(c, report.Named)
+	report.stopped, lost, answered = follow(ctx, cfg, c, s, p, w, words)
+	report.watched, report.watchedUnknown = watched(c, report.named)
 	if w.stop(c) != nil {
-		report.Inband = Inband{Not: "the trace could not be turned off"}
+		report.inband = Inband{Not: "the trace could not be turned off"}
 	} else {
-		report.Inband = askInband(ctx, cfg, c, s, &run, lost)
-		report.Inband.Restarted = answered >= 0 && c.Restarts() > answered
+		report.inband = askInband(ctx, cfg, c, s, &run, lost)
+		report.inband.Restarted = answered >= 0 && c.Restarts() > answered
 	}
 	end := cfg.Clock.Now()
 	stopRun(c)
 	report.Interrupted = ctx.Err() != nil
-	report.Reached, report.End = s.p.reached(), s.p.end()
-	report.Silent, report.Wrote = s.silence(end)
-	report.Restarts = c.Restarts()
-	report.Failed, report.MoreFailed = s.p.failed, s.p.moreFailed
-	report.StartedAgain, report.MoreStartedAgain, report.StartedCut = s.p.again, s.p.moreAgain, s.p.startedCut
-	report.Missing, report.MoreMissing = s.p.missing, s.p.moreMissing
-	report.Clients = s.p.clients
-	report.Pins, report.MorePins, report.PinsUnknown = p.driven()
+	report.reached, report.end = s.p.reached(), s.p.end()
+	report.silent, report.wrote = s.silence(end)
+	report.restarts = c.Restarts()
+	report.failed, report.moreFailed = s.p.failed, s.p.moreFailed
+	report.startedAgain, report.moreStartedAgain, report.startedCut = s.p.again, s.p.moreAgain, s.p.startedCut
+	report.missing, report.moreMissing = s.p.missing, s.p.moreMissing
+	report.clients = s.p.clients
+	report.pins, report.morePins, report.pinsUnknown = p.driven()
 	if traced {
 		report.addresses(w.path)
-		report.TraceCut = report.TraceCut || w.off
+		report.traceCut = report.traceCut || w.off
 	}
 	if lost {
 		report.lastWords(cfg, &log)

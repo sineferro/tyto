@@ -4,7 +4,6 @@ package vm
 
 import (
 	"bytes"
-	"encoding/json"
 	"slices"
 
 	"github.com/sineferro/tyto/machine/backend"
@@ -206,19 +205,8 @@ func (s *store) mediaBoot(b backend.Boot) bool {
 	return false
 }
 
-// refsOf is the boot options that a JSON list names, and whether it is one.
-func refsOf(text string) ([]string, bool) {
-	var refs []string
-	if json.Unmarshal([]byte(text), &refs) != nil {
-		return nil, false
-	}
-	return refs, true
-}
-
-func refsText(refs []string) string {
-	b, _ := json.Marshal(refs)
-	return string(b)
-}
+// refsOf and refsText read and write an order of boot options in the form the machine has it in.
+var refsOf, refsText = backend.ParseEntries, backend.EntriesText
 
 // base is the options in the order that the machine and the guest last agreed on, which an order read back only moves
 // within; none is agreed on before the first, and then it is the one that the machine shows.

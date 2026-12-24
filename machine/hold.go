@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package machine
+
+// SetSignal holds a signal at a value the operator chose. With no text it releases the signal, to be sampled again at
+// the next tick: from its hold or freeze where one stands, and else from its offset. An offset set under a hold shows
+// once a release ends the hold.
+type SetSignal struct{ Quantity, Text string }
+
+func (a SetSignal) form(m *Core, _ Source) (scope, bool) {
+	_, known := m.sig.ix[a.Quantity]
+	return scope{}, known && (a.Text == "" || m.sig.graph.Takes(a.Quantity, a.Text))
+}
+
+// do holds a signal at a's text from now and at every tick. With no text it releases the signal to be sampled at the
+// next tick: from its hold or freeze where one stands, which an offset set beneath it outlasts, and else from its
+// offset.
+func (a SetSignal) do(m *Core, tx *txn, _ Source) Result {
+	k := Held(a.Quantity)
+	if a.Text == "" {
+		if _, ok := tx.get(k); !ok {
+			k = Biased(a.Quantity)
+		}
+		tx.clear(k)
+		return Result{}
+	}
+	tx.put(k, a.Text)
+	tx.put(Quantity(a.Quantity), a.Text)
+	return Result{}
+}
+
+// Freeze holds a signal at the reading it last had, as a sensor that stops updating does: valid, and read by
+// everything derived from it.
+type Freeze struct{ Quantity string }
+
+func (a Freeze) form(m *Core, _ Source) (scope, bool) {
+	// A signal never read has no reading to keep.
+	return scope{}, m.sig.graph.Takes(a.Quantity, m.head.text(Quantity(a.Quantity)))
+}
+
+func (a Freeze) do(m *Core, tx *txn, _ Source) Result {
+	tx.put(Held(a.Quantity), tx.text(Quantity(a.Quantity)))
+	return Result{}
+}
+
+// Offset adds By, decimal text, to each reading the model gives a signal from the next tick, as a sensor reading out of
+// its range does; what reads the signal follows it. A counter takes none, and nor does a signal the offset could drive
+// past the range a number can be written in, from the value it was given where it is an input given one.
+type Offset struct{ Quantity, By string }
+
+func (a Offset) form(m *Core, _ Source) (scope, bool) {
+	return scope{}, m.sig.graph.Shifts(a.Quantity, a.By, m.head.text(Input(a.Quantity)))
+}
+
+func (a Offset) do(m *Core, tx *txn, _ Source) Result {
+	tx.put(Biased(a.Quantity), a.By)
+	return Result{}
+}
+
+// SetInput gives an input signal the value something outside the machine has it at, decimal text, to read from the next
+// tick until it is given another. It is no fault, and a hold, a freeze or an offset stands over it. It takes no value
+// that the signal's offset would drive past the range a number can be written in.
+type SetInput struct{ Quantity, Text string }
+
+func (a SetInput) form(m *Core, _ Source) (scope, bool) {
+	by := m.head.text(Biased(a.Quantity))
+	_, input := m.pl.known[Input(a.Quantity)]
+	return scope{}, input && m.sig.graph.Takes(a.Quantity, a.Text) && (by == "" || m.sig.graph.Shifts(a.Quantity, by, a.Text))
+}
+
+func (a SetInput) do(m *Core, tx *txn, _ Source) Result {
+	tx.put(Input(a.Quantity), a.Text)
+	return Result{}
+}

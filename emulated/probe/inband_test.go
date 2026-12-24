@@ -140,8 +140,8 @@ func TestInband(t *testing.T) {
 			return played(c, ctx, kcs, patience, rq)
 		}
 		r := b.answered()
-		if r.End != StageLoader || !r.Wrote || r.Silent != 3*time.Second || strings.Contains(text(r), loaderStopped) {
-			t.Errorf("at the end %v, wrote %t, silent %v:\n%s", r.End, r.Wrote, r.Silent, text(r))
+		if r.end != StageLoader || !r.wrote || r.silent != 3*time.Second || strings.Contains(text(r), loaderStopped) {
+			t.Errorf("at the end %v, wrote %t, silent %v:\n%s", r.end, r.wrote, r.silent, text(r))
 		}
 	})
 	t.Run("the SSIF an emulation file names is asked after the channels, and a code that is not 0 is told", func(t *testing.T) {
@@ -199,8 +199,8 @@ func TestInband(t *testing.T) {
 			r := b.wait()
 			off := `trace-event-set-state {"enable":false,"name":"` + emulated.UnansweredEvent + `"}`
 			switch {
-			case !refused && (!slices.Contains(saw, off) || r.TraceCut || len(asked()) != kcsChannels):
-				t.Errorf("asked %v, the trace turned off before %t, cut %t", asked(), slices.Contains(saw, off), r.TraceCut)
+			case !refused && (!slices.Contains(saw, off) || r.traceCut || len(asked()) != kcsChannels):
+				t.Errorf("asked %v, the trace turned off before %t, cut %t", asked(), slices.Contains(saw, off), r.traceCut)
 			case refused && (len(asked()) != 0 ||
 				!strings.HasSuffix(text(r), "in-band interfaces: not asked: the trace could not be turned off\n")):
 				t.Errorf("asked %v:\n%s", asked(), text(r))
@@ -265,7 +265,7 @@ func TestInband(t *testing.T) {
 				}
 				out := text(r)
 				if got, want := strings.Contains(out, inbandRestarted), tc.during || tc.after; got != want {
-					t.Errorf("restarts %d, told %t, want %t:\n%s", r.Restarts, got, want, out)
+					t.Errorf("restarts %d, told %t, want %t:\n%s", r.restarts, got, want, out)
 				}
 				if !strings.Contains(out, "  kcs 1: ") {
 					t.Errorf("what each channel did is gone:\n%s", out)
@@ -282,8 +282,8 @@ func TestInband(t *testing.T) {
 		b.restarted(<-opened, 1)
 		r := b.expire()
 		out := text(r)
-		if !strings.HasSuffix(out, "in-band interfaces: not asked: the service did not answer\n") || r.Inband.Restarted {
-			t.Errorf("restarted %t, the report:\n%s", r.Inband.Restarted, out)
+		if !strings.HasSuffix(out, "in-band interfaces: not asked: the service did not answer\n") || r.inband.Restarted {
+			t.Errorf("restarted %t, the report:\n%s", r.inband.Restarted, out)
 		}
 		if got := asked(); len(got) != 0 {
 			t.Errorf("asked %v", got)

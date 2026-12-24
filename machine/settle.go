@@ -43,11 +43,11 @@ func Settle(cfg Config, acts []Command) (map[Key]Value, []Key, error) {
 			return nil, nil, ErrSettle
 		}
 	}
-	for steps := 0; len(m.sched) > 0; steps++ {
+	for steps := 0; len(m.sched.due) > 0; steps++ {
 		if steps == maxSettleSteps {
 			return nil, nil, ErrSettle
 		}
-		clk.now = m.sched[0].Due
+		clk.now = m.sched.due[0].Due
 		m.drain(clk.now)
 	}
 	return m.settled()
@@ -108,7 +108,7 @@ func (m *Core) settled() (map[Key]Value, []Key, error) {
 		out[k], _ = m.head.Value(k)
 	}
 	moved := map[Key]bool{}
-	for _, b := range m.hist {
+	for _, b := range m.pub.hist {
 		for _, e := range b.Events {
 			moved[e.Key] = true
 		}

@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package machine
+
+import (
+	"maps"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/sineferro/tyto/machine/backend"
+	"github.com/sineferro/tyto/machine/fw"
+)
+
+// Feed switches an external power feed: AC loss or restore.
+type Feed struct {
+	Feed string
+	On   bool
+}
+
+func (a Feed) form(m *Core, _ Source) (scope, bool) {
+	return scope{}, m.hw.Power.Sources[a.Feed].External
+}
+
+// do switches the node's AC. Without AC nothing has power, whatever a part's chart says, and no transition
+// survives; AC coming back is an AC cycle to every part.
+func (a Feed) do(m *Core, tx *txn, _ Source) Result {
+	switch node := tx.text(UnitPower); {
+	case !a.On && node != ACOff:
+		tx.put(UnitPower, ACOff)
+		m.undergo(tx, "", lost...)
+		m.interrupt(tx, m.pl.parts)
+		tx.sched = nil
+		tx.unread = slices.Collect(maps.Keys(m.hw.Computers))
+		m.fanOut(tx, "", "ac-loss")
+		for _, k := range m.pl.regions[:len(m.pl.regions)-1] {
+			if _, ok := m.pl.boots[k]; ok {
+				m.progress(tx, k.Owner(), BootNone, tx.at)
+			} else {
+				tx.put(k, PowerOff)
+			}
+		}
+		// The loop above takes the power of a computer whose chart does not take the loss too.
+		for id := range m.hw.Computers {
+			m.told(tx, id, backend.Kill)
+		}
+	case a.On && node == ACOff:
+		tx.put(UnitPower, Standby)
+		m.undergo(tx, "", "ac-restore", string(ACCycle))
+		m.fanOut(tx, "", "ac-restore")
+		m.follow(tx)
+		m.realise(tx, m.pl.parts, string(ACCycle))
+		m.supply(tx, m.pl.parts)
+	}
+	return Result{}
+}
+
+// Power is a power request to a computer.
+type Power struct {
+	Computer string
+	Op       PowerOp
+}
+
+func (a Power) form(m *Core, _ Source) (scope, bool) {
+	graceful := a.Op == Shutdown || a.Op == Restart
+	_, hosted := m.hosts[a.Computer]
+	return scope{computer: a.Computer}, m.isComputer(a.Computer) && (!graceful || hosted) &&
+		slices.Contains([]PowerOp{On, Off, Button, ButtonHold, Shutdown, Restart, NMI}, a.Op)
+}
+
+func (a Power) do(m *Core, tx *txn, from Source) Result {
+	return m.power(tx, tx.at, a, from.Kind == Operator && (a.Op == Button || a.Op == ButtonHold))
+}
+
+// PowerOp is one power request. Shutdown and Restart ask the computer's OS, which may ignore them. A press of the power
+// button turns a computer that is off on and, on one that runs, asks its OS as Shutdown does, where the computer has a
+// host; one with none turns off. A hold of it turns the computer on if it is off and otherwise off at once.
+type PowerOp string
+
+const (
+	On         PowerOp = "on"
+	Off        PowerOp = "off"
+	Button     PowerOp = "button"
+	ButtonHold PowerOp = "button-hold"
+	Shutdown   PowerOp = "shutdown"
+	Restart    PowerOp = "restart"
+	NMI        PowerOp = "nmi"
+)
+
+// Reset is a reset of one class to a computer, or to a controller for its own reset.
+type Reset struct {
+	Target string
+	Class  ResetClass
+	// Spares has a controller's own reset leave the applies of its parts under way, where the parts carry them out themselves.
+	Spares bool `json:",omitempty"`
+}
+
+func (a Reset) form(m *Core, _ Source) (scope, bool) {
+	if _, wired := m.hw.Wiring[a.Target]; a.Class == ControllerReset && wired {
+		return scope{own: a.Target}, true
+	}
+	return scope{computer: a.Target}, m.isComputer(a.Target) && slices.Contains(resets, a.Class)
+}
+
+func (a Reset) do(m *Core, tx *txn, from Source) Result {
+	if a.Class == ControllerReset {
+		return m.realiseOwn(tx, a)
+	}
+	r := m.reset(tx, tx.at, a, from.Kind == Operator && a.Class == ACCycle)
+	if r.Outcome == Refused && from.Kind == Operator && a.Class == HostReset {
+		return refuse(true, r.Constraint) // the reset button is pressed whatever the machine would do
+	}
+	return r
+}
+
+// ResetClass is a kind of reset; each firmware kind is realised by one.
+type ResetClass string
+
+const (
+	HostReset       ResetClass = fw.HostReset
+	DCCycle         ResetClass = fw.DCCycle
+	ACCycle         ResetClass = fw.ACCycle
+	ControllerReset ResetClass = fw.ControllerReset
+)
+
+// supply counts that each of parts which is there got its own power back.
+func (m *Core) supply(tx *txn, parts []string) {
+	for _, p := range parts {
+		k := Region(p, Supplies)
+		if _, held := m.pl.known[k]; !held {
+			continue
+		}
+		if _, out := tx.get(Faulted(p, FaultAbsent)); out || tx.text(UnitPower) == ACOff {
+			continue
+		}
+		n, _ := strconv.ParseUint(tx.text(k), 10, 64)
+		tx.put(k, strconv.FormatUint(n+1, 10))
+	}
+}
+
+func (tx *txn) busy(computer string) bool {
+	return slices.ContainsFunc(tx.sched, func(p pending) bool {
+		return p.Target == computer && slices.Contains(requestWords, p.Event)
+	})
+}
+
+func (m *Core) power(tx *txn, now time.Time, a Power, physical bool) Result {
+	key := Region(a.Computer, PowerRegion)
+	switch {
+	case a.Op == NMI:
+		m.told(tx, a.Computer, backend.NMI)
+		return Result{}
+	case tx.busy(a.Computer):
+		return refuse(physical, InTransition)
+	case a.Op == Shutdown || a.Op == Restart:
+		m.requestOS(tx, now, a)
+		return Result{}
+	}
+	op := a.Op
+	if op == Button || op == ButtonHold {
+		switch _, hosted := m.hosts[a.Computer]; {
+		case tx.text(key) != PowerOn:
+			op = On
+		case op == Button && hosted:
+			m.requestOS(tx, now, Power{Computer: a.Computer, Op: Shutdown})
+			return Result{}
+		default:
+			op = Off
+		}
+	}
+	if op == On && tx.text(key) == PowerOn || op == Off && tx.text(key) == PowerOff {
+		return Result{}
+	}
+	ev := "power-off"
+	if op == On {
+		ev = "power-on"
+		if tx.text(UnitPower) == Standby {
+			tx.put(UnitPower, Main)
+		}
+	}
+	if !m.allows(tx, a.Computer, ev) {
+		return refuse(physical, a.Computer+"."+ev)
+	}
+	if op == On && tx.text(UnitPower) == ACOff {
+		return refuse(physical, "ac-off")
+	}
+	if c := m.constrained(tx, ev); c != "" {
+		return refuse(physical, c)
+	}
+	m.turn(tx, now, a.Computer, ev)
+	return Result{}
+}
+
+// turn begins the power request ev of a computer, and ends it too where the platform gives it no time.
+func (m *Core) turn(tx *txn, now time.Time, computer, ev string) {
+	d, through := m.delays[computer].Off, PoweringOff
+	if ev == "power-on" {
+		d, through = m.delays[computer].On, PoweringOn
+	}
+	if d <= 0 {
+		m.end(tx, now, computer, ev)
+		return
+	}
+	tx.put(Region(computer, PowerRegion), through)
+	tx.quiet(computer)
+	tx.sched = append(tx.sched, pending{Due: now.Add(d), Target: computer, Event: ev})
+}
+
+// reset resets a computer. While the computer is down for a cycle its parts follow its power. An operator's AC
+// cycle is physical: it takes no guard, and it ends a transition in progress, which a computer in the middle of
+// a reset comes back from and one in the middle of a power request does not.
+func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
+	key, ev := Region(a.Target, PowerRegion), string(a.Class)
+	on := tx.text(key) == PowerOn
+	if i := slices.IndexFunc(tx.sched, func(p pending) bool {
+		return p.Target == a.Target && slices.Contains(requestWords, p.Event)
+	}); i >= 0 {
+		if !physical {
+			return refused(InTransition)
+		}
+		on = slices.Contains(resets, ResetClass(tx.sched[i].Event))
+		tx.sched = slices.Delete(tx.sched, i, i+1)
+	}
+	var constraint string
+	if !physical {
+		constraint = m.constrained(tx, ev)
+	}
+	switch {
+	case !on && a.Class != ACCycle:
+		return Result{}
+	case tx.text(UnitPower) == ACOff:
+		return refuse(physical, "ac-off")
+	case !physical && !m.allows(tx, a.Target, ev):
+		return refused(a.Target + "." + ev)
+	case constraint != "":
+		return refused(constraint)
+	}
+	m.resetting(tx, a)
+	switch d := m.delays[a.Target].Resets[a.Class]; {
+	case !on:
+		m.follow(tx)
+	case d > 0:
+		// No BIOS waits through a reset that takes time: the POST after it waits anew.
+		tx.cancel(a.Target, evAsk)
+		tx.sched = append(tx.sched, pending{Due: now.Add(d), Target: a.Target, Event: ev})
+	default:
+		m.end(tx, now, a.Target, ev)
+	}
+	return Result{}
+}
+
+// resetting is what a reset does to a computer and its parts as it begins, whoever began it.
+func (m *Core) resetting(tx *txn, a Reset) {
+	ev := string(a.Class)
+	if a.Class == ACCycle {
+		m.undergo(tx, "", append(slices.Clone(lost), "ac-restore", string(ACCycle))...)
+		m.supply(tx, m.pl.parts)
+	}
+	if a.Class != HostReset && tx.text(Region(a.Target, PowerRegion)) != PowerOff {
+		m.effect(tx, a.Target, "power-off")
+		m.fanOut(tx, a.Target, "power-off")
+	}
+	m.effect(tx, a.Target, ev)
+	m.fanOut(tx, a.Target, ev)
+	reached := m.reach(a.Target, ev)
+	if a.Class == ACCycle {
+		m.interrupt(tx, reached)
+	}
+	m.realise(tx, reached, ev)
+}
+
+func (m *Core) allows(tx *txn, part, ev string) bool {
+	g, ok := m.pl.guards[part][ev]
+	if !ok {
+		return true
+	}
+	v, ok := tx.get(g.key)
+	return ok && v.Validity == Valid && (v.Text == g.text) == g.equal
+}
+
+// end ends, at at, the request or reset ev of a computer, which the computer and its children go through as a power
+// change, and which starts its POST unless it leaves the computer off.
+func (m *Core) end(tx *txn, at time.Time, computer, ev string) {
+	key := Region(computer, PowerRegion)
+	switch ev {
+	case "power-off":
+		tx.ending = computer
+		m.effect(tx, computer, ev)
+		tx.ending = ""
+		m.fanOut(tx, computer, ev)
+	case string(HostReset):
+		if _, waits := tx.waiting(computer); !waits { // the BIOS has not let the host start, which a reset leaves so
+			m.restarts(tx, at, computer)
+		}
+		return
+	default:
+		m.undergo(tx, computer, "power-on")
+		tx.put(key, PowerOn)
+		m.fanOut(tx, computer, "power-on")
+		m.starts(tx, at, computer)
+	}
+	m.follow(tx)
+}
+
+// follow puts the node on main while any computer is not off or has a transition pending, and on standby
+// otherwise.
+func (m *Core) follow(tx *txn) {
+	node := tx.text(UnitPower)
+	if node == ACOff {
+		return
+	}
+	next := Standby
+	for id := range m.hw.Computers {
+		if tx.text(Region(id, PowerRegion)) != PowerOff || tx.busy(id) {
+			next = Main
+		}
+	}
+	if next != node {
+		tx.put(UnitPower, next)
+	}
+}
+
+// constrained names the first power constraint, by id, that refuses the request ev; "" when none does. A part
+// is healthy while it is present and its power region, if it has one, is on; it is asked only of a node with AC.
+func (m *Core) constrained(tx *txn, ev string) string {
+	absent := func(id string) bool { _, ok := tx.get(Faulted(id, FaultAbsent)); return ok }
+	for _, r := range m.pl.rules {
+		if r.ev != ev || r.when != "" && absent(r.when) {
+			continue
+		}
+		n := 0
+		for _, id := range m.pl.parts {
+			v, charted := tx.get(Region(id, PowerRegion))
+			if m.hw.Components[id].Kind == r.kind && !absent(id) && (!charted || v.Text == PowerOn) &&
+				tx.text(Region(id, HealthRegion)) != HealthCritical {
+				n++
+			}
+		}
+		if n < r.least {
+			return r.id
+		}
+	}
+	return ""
+}

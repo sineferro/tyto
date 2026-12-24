@@ -28,12 +28,9 @@ const firstYear = 1970
 // is, in whole seconds, and not how far it moved. The computer takes it from its own Source, for the start that runs. A
 // change of under two seconds from the offset held is no set, and nothing changes.
 type GuestClock struct {
-	Computer string
-	Start    uint64
-	Offset   time.Duration
+	Guest
+	Offset time.Duration
 }
-
-func (GuestClock) act() {}
 
 // clockText is the text of an offset the region may hold: the whole seconds, canonical and not zero, within the bound.
 func clockText(v string) (time.Duration, bool) {
@@ -135,11 +132,16 @@ func ClockOffsetIn(ev Event, computer string) (time.Duration, bool) {
 	return d, true
 }
 
-// guestClock is a guest setting its RTC. An offset that is not whole seconds or is out of bounds is invalid, and so is one
+func (a GuestClock) form(m *Core, _ Source) (scope, bool) {
+	// A reset leaves the RTC as it is, and what was said of it.
+	return scope{guest: a.Guest, anyReset: true}, m.isComputer(a.Computer)
+}
+
+// do is a guest setting its RTC. An offset that is not whole seconds or is out of bounds is invalid, and so is one
 // that puts the clock in a year the RTC cannot hold. A change of under two seconds from the offset held is applied and
 // changes nothing: it is no set, but the RTC written back.
-func (m *Core) guestClock(tx *txn, now time.Time, a GuestClock) Result {
-	at := now.Add(a.Offset)
+func (a GuestClock) do(m *Core, tx *txn, _ Source) Result {
+	at := tx.at.Add(a.Offset)
 	if a.Offset%time.Second != 0 || a.Offset < -MaxClockOffset || a.Offset > MaxClockOffset || at.Year() < firstYear ||
 		at.Year() > clockLastYear {
 		return invalid
