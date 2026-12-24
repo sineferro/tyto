@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/testing/stubbmc"
@@ -142,7 +142,7 @@ func TestResumeAnywhere(t *testing.T) {
 		base := filepath.Join(t.TempDir(), "out")
 		exited(t, 0, nil, anywhereArgs(t, "https://"+b.Addr(), base)...)
 		want := project(t, base)
-		d := readOut(t, atrest.Dir{Path: base})
+		d := readOut(t, capture.Dir{Path: base})
 		lines := d.Requests
 		var probes []string
 		for _, p := range d.Probes {
@@ -353,7 +353,7 @@ func killedAndResumed(t *testing.T, tree string, cert tls.Certificate, lines []c
 	if interrupted {
 		expect = interruptedAt(want, lost)
 	}
-	d := readOut(t, atrest.Dir{Path: out})
+	d := readOut(t, capture.Dir{Path: out})
 	view := projected(d)
 	if leaked {
 		view, expect = withoutSessions(view), withoutSessions(expect)

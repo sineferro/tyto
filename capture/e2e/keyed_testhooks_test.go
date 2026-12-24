@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/capture"
-	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/testing/stubbmc"
@@ -75,7 +74,7 @@ func TestResumeLosesRedactedLinks(t *testing.T) {
 	}
 	linkTo := func(t *testing.T, dir string) capdir.Link {
 		t.Helper()
-		for _, l := range readOut(t, atrest.Dir{Path: dir}).Links {
+		for _, l := range readOut(t, capture.Dir{Path: dir}).Links {
 			if strings.HasPrefix(l.Key, "/redfish/v1/AccountService/Accounts/") {
 				return l
 			}
@@ -112,7 +111,7 @@ func TestResumeLosesRedactedLinks(t *testing.T) {
 					t.Errorf("the resume sent %s %s", e.Method, e.Target)
 				}
 			}
-			if v := readOut(t, atrest.Dir{Path: dir}).Volatile; slices.ContainsFunc(v.Resources, func(e capdir.Refetch) bool {
+			if v := readOut(t, capture.Dir{Path: dir}).Volatile; slices.ContainsFunc(v.Resources, func(e capdir.Refetch) bool {
 				return strings.Contains(e.URL, "AccountService")
 			}) {
 				t.Errorf("volatile.json lists the account: %+v", v.Resources)

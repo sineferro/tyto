@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/signal"
 	"github.com/sineferro/tyto/platform"
@@ -137,11 +137,11 @@ func (tl *tally) refreshed(t *testing.T, when string) {
 	now := tl.counts(t, when)
 	body := tm.body(t)
 	for id, entry := range tl.entries {
-		at, err := redfish.Locate(body, entry+"/Timestamp")
+		at, err := rfbody.Locate(body, entry+"/Timestamp")
 		testkit.Must(t, err)
 		var stamp time.Time
 		testkit.Must(t, json.Unmarshal(body[at.Start:at.End], &stamp))
-		v, err := redfish.Locate(body, entry+"/MetricValue")
+		v, err := rfbody.Locate(body, entry+"/MetricValue")
 		testkit.Must(t, err)
 		if n := number(t, string(body[v.Start:v.End]), tl.report+"#"+entry); !stamp.Equal(due) || n != now[id] {
 			t.Errorf("%s: the report's entry of %s reads %d at %v, want %d at %v", when, id, n, stamp, now[id], due)
@@ -356,7 +356,7 @@ func TestInvalidSignals(t *testing.T) {
 				if body.Status != 200 {
 					t.Fatalf("%s: GET %s = %d", when, p.path, body.Status)
 				}
-				got, err := redfish.Locate(body.Body, p.pointer)
+				got, err := rfbody.Locate(body.Body, p.pointer)
 				lit := ""
 				if err == nil {
 					lit = string(body.Body[got.Start:got.End])
@@ -375,7 +375,7 @@ func TestInvalidSignals(t *testing.T) {
 				}
 				parent := p.pointer[:strings.LastIndexByte(p.pointer, '/')]
 				for member, word := range map[string]string{"/Status/State": form.State, "/Status/Health": form.Health} {
-					at, err := redfish.Locate(body.Body, parent+member)
+					at, err := rfbody.Locate(body.Body, parent+member)
 					if err != nil {
 						continue
 					}

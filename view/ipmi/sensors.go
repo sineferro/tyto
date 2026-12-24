@@ -5,6 +5,7 @@ package ipmi
 import (
 	"encoding/binary"
 
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/ipmi/records"
 )
@@ -12,7 +13,7 @@ import (
 // Sensors is what the sensors read, as their commands tell it.
 type Sensors interface {
 	// Readings are those of one instant. A sensor that they do not hold has no valid reading.
-	Readings() ipmi.SensorReadings
+	Readings() ipmitable.SensorReadings
 }
 
 // InvalidSensor is the answer of a sensor without a valid reading: a completion code, or where that is zero a raw value and
@@ -153,7 +154,7 @@ func (c *call) sensorReading(s *session, data []byte) (uint8, []byte) {
 	if code != 0 {
 		return code, nil
 	}
-	var now ipmi.SensorReading
+	var now ipmitable.SensorReading
 	if code := c.ask(s, func(t Table) error { now = t.Readings()[id]; return nil }); code != 0 {
 		return code, nil
 	}
@@ -165,7 +166,7 @@ func (c *call) sensorReading(s *session, data []byte) (uint8, []byte) {
 		if v.Code != 0 {
 			return v.Code, nil
 		}
-		now, told = ipmi.SensorReading{Raw: v.Raw}, events
+		now, told = ipmitable.SensorReading{Raw: v.Raw}, events
 		if v.Scanning {
 			told |= scanned
 		}

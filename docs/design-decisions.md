@@ -54,10 +54,9 @@ family file stays short, and a new standard behaviour reaches every family throu
 and never writes a real product's literals. A test that writes them proves one product and leaks it into a public
 tree.
 
-**A firmware level can change the tree, not only versions.** Each controller level has its own capture, and a bundle
-selects one level per controller; it never patches documents. Firmware goes live only on the reset that realises it,
-and a partly activated machine is a real state. A platform tree lists each controller's levels in order: tyto never
-compares version strings, since a version string carries no order tyto could rely on.
+**Firmware goes live only on the reset that realises it.** A partly activated machine is a real state, and a level can change
+the tree and not only versions: each level is served from its own capture, never by patching documents. tyto compares no
+version strings, as they carry no order it could rely on; the platform tree lists the levels in theirs.
 
 **Model only what something reads or changes.** A property is bound to the machine model when a client reads it as
 state or a behaviour changes it; everything else is served as captured. A full model of every resource would be guessed,
@@ -279,8 +278,8 @@ nothing about the behaviour.
 **Each behaviour has a test that fails when it breaks.** A positive test, a negative one, or both where each catches
 what the other misses. A test that restates the code, or only mirrors its partner, earns no place.
 
-**Unit tests sit beside their code; composition tests apart.** `x_test.go` tests `x.go`. A package's end-to-end and
-composition tests live in a test-only `<package>/e2e`, named for the behaviour they pin, such as `node/e2e` and
+**Unit tests sit beside their code; composition tests apart.** `x_test.go` tests `x.go`, and
+`x_<aspect>_test.go` one side of it where one file would be too long. A package's end-to-end and composition tests live in a test-only `<package>/e2e`, named for the behaviour they pin, such as `node/e2e` and
 `capture/e2e`. A test never keeps its own copy of a rule another package owns; it uses that package's code.
 
 **Fixtures apply exactly the tool's rules.** A fixture builder that copies a rule drifts from it and then lies. tyto's

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/internal/credential"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/testing/stubbmc"
@@ -41,7 +41,7 @@ func TestUncleanEnds(t *testing.T) {
 			r.Limits.MaxBody = maxBody
 		}
 		complete(t, r)
-		for _, l := range readOut(t, atrest.Dir{Path: r.Out.Path}).Requests {
+		for _, l := range readOut(t, capture.Dir{Path: r.Out.Path}).Requests {
 			if l.URL != target {
 				continue
 			}

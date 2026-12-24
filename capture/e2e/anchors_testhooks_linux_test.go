@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/internal/dirlock"
 	"github.com/sineferro/tyto/internal/exit"
 )
 
@@ -24,7 +24,7 @@ func init() {
 			out := filepath.Join(t.TempDir(), "out")
 			killedChild(t, nil, "journal", 4, cliArgs(t, "https://"+b.Addr(), "plat", "--out", out)...)
 			locked := copyCapture(t, out)
-			f, err := atrest.Lock(clock.Real(), locked, true)
+			f, err := dirlock.Lock(clock.Real(), locked, true)
 			if err != nil {
 				t.Fatal(err)
 			}

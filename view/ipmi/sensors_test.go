@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi/records"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
@@ -27,7 +27,7 @@ const (
 	getRecord         = 0x23
 )
 
-func (d *desk) Readings() ipmi.SensorReadings { return d.readings }
+func (d *desk) Readings() ipmitable.SensorReadings { return d.readings }
 
 // storedOf gives records ids from 10h on, each the next by 10h.
 func storedOf(t testing.TB, list ...records.Record) []records.Stored {
@@ -153,7 +153,7 @@ func TestSensorCommands(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			d := deskOf()
-			d.readings = ipmi.SensorReadings{{Number: 1}: {Raw: 0x5a, States: 0x18, Valid: true},
+			d.readings = ipmitable.SensorReadings{{Number: 1}: {Raw: 0x5a, States: 0x18, Valid: true},
 				{Number: 2}: {States: 0x4021, Valid: true}, {LUN: 3, Number: 7}: {Raw: 7, Valid: true},
 				{Number: 6}: {Raw: 6, Valid: true}}
 			r, console, s := sensorRig(t, d, view.Config{})
@@ -188,7 +188,7 @@ func TestInvalidSensor(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			d := deskOf()
-			d.readings = ipmi.SensorReadings{{Number: 1}: {}}
+			d.readings = ipmitable.SensorReadings{{Number: 1}: {}}
 			r, _, s := sensorRig(t, d, view.Config{InvalidSensor: &c.stated})
 			for number, rest := range map[byte][]byte{1: {0xc0}, 2: {0, 0x80}} {
 				m, err := s.Command(r.ctx, sensors, getReading, number)

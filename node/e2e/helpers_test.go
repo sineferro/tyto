@@ -23,6 +23,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node"
@@ -611,4 +612,25 @@ func machineAt(t *testing.T, n served, key machine.Key) machine.Value {
 		t.Fatal(err)
 	}
 	return snap.Machine.State[key]
+}
+
+// fetchWith sends method on target with the account's credentials and the extra headers hs, and returns the answer
+// as it came off the wire.
+func fetchWith(t *testing.T, r *replay, method, target string, hs ...wire.Header) *wire.Response {
+	t.Helper()
+	return r.send(t, r.request(method, target, hs))
+}
+
+// servedLiteral is the literal at pointer in the body r serves at path, which must answer 200.
+func servedLiteral(t *testing.T, r *replay, path, pointer string) string {
+	t.Helper()
+	got := r.fetch(t, "GET", path)
+	if got.Status != 200 {
+		t.Fatalf("GET %s = %d %s", path, got.Status, got.Body)
+	}
+	at, err := rfbody.Locate(got.Body, pointer)
+	if err != nil {
+		t.Fatalf("%s holds nothing at %s: %s", path, pointer, got.Body)
+	}
+	return string(got.Body[at.Start:at.End])
 }

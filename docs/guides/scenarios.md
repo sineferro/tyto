@@ -336,7 +336,7 @@ the operator API as a node serves it, with no node running. A refusal names the 
 
 ```
 $ tyto roost check site
-tyto roost check: scenarios/t.yaml is not a valid scenario: a need tyto does not know
+tyto roost check: scenarios/t.yaml is not a valid scenario: a need this build does not know
 tyto roost check: scenarios/t.yaml is not a valid scenario: a placeholder outside the closed set
 tyto roost check: scenarios/t.yaml is not a valid scenario: a step of no kind, or of more than one
 tyto roost check: scenarios/t.yaml is not a valid scenario: no steps, or more steps than allowed

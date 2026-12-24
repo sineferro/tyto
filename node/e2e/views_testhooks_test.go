@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/ingest/generate"
-	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -118,7 +118,7 @@ func shownAt(got *wire.Response, pointer string, presence bool, member, invalid 
 		}
 		return "absent"
 	}
-	at, err := rf.Locate(got.Body, pointer)
+	at, err := rfbody.Locate(got.Body, pointer)
 	if err != nil {
 		return "invalid"
 	}
@@ -173,7 +173,7 @@ func (cv *crossView) look(when string) map[generate.Source]string {
 		values := map[string][]string{}
 		literal := func(row generate.Row) string {
 			if got := body(row.Path); got.Status == 200 {
-				if at, err := rf.Locate(got.Body, row.Pointer); err == nil {
+				if at, err := rfbody.Locate(got.Body, row.Pointer); err == nil {
 					return string(got.Body[at.Start:at.End])
 				}
 			}
@@ -245,7 +245,7 @@ func (cv *crossView) look(when string) map[generate.Source]string {
 		got := body(row.Path)
 		invalid := generate.Bodies(family(t, cv.m), row.Controller).Report.V.Invalid
 		value, stamp := shownAt(got, row.Pointer, false, "", invalid), ""
-		if at, err := rf.Locate(got.Body, row.Pointer[:strings.LastIndexByte(row.Pointer, '/')]+"/Timestamp"); err == nil {
+		if at, err := rfbody.Locate(got.Body, row.Pointer[:strings.LastIndexByte(row.Pointer, '/')]+"/Timestamp"); err == nil {
 			testkit.Must(t, json.Unmarshal(got.Body[at.Start:at.End], &stamp))
 		}
 		if stamp == row.At {
@@ -289,7 +289,7 @@ func (cv *crossView) writesInvalid(row generate.Row) bool {
 func (cv *crossView) captured(path, pointer string) string {
 	cv.t.Helper()
 	body := nodetest.ResourceAt(cv.t, cv.r.store, path).Body
-	at, err := rf.Locate(body, pointer)
+	at, err := rfbody.Locate(body, pointer)
 	if err != nil {
 		cv.t.Fatalf("the capture holds nothing at %s#%s", path, pointer)
 	}

@@ -224,7 +224,8 @@ func TestTableRowsReachTheFormat(t *testing.T) {
 
 func TestResumeRefusesASettingItHasNoRowFor(t *testing.T) {
 	refused := func(name string) bool {
-		_, err := reopened(config.Effective{name: {Val: "3", From: "flag"}}, profile.Table{}, t.TempDir(), false)
+		_, err := reopened(config.Effective{name: {Val: "3", From: "flag"}}, profile.Table{}, t.TempDir(),
+			false)
 		var e *exit.Error
 		return errors.As(err, &e) && e.Kind == exit.Usage &&
 			strings.Contains(err.Error(), "--"+name+" cannot be given with --resume")

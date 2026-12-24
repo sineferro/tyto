@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/format/capdir"
+	"github.com/sineferro/tyto/capture/journal"
 	"github.com/sineferro/tyto/roost"
 )
 
@@ -46,7 +46,7 @@ func TestRoostSetting(t *testing.T) {
 				t.Fatalf("%q: exited %d, want 3: the run went on to the unreachable target (stderr %q)", args, got.code,
 					got.stderr)
 			}
-			j, err := capdir.ReadJournal(out)
+			j, err := journal.Read(out)
 			if err != nil {
 				t.Fatal(err)
 			}

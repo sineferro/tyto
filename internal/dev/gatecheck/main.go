@@ -62,7 +62,11 @@ import (
 	"github.com/sineferro/tyto/internal/version"
 )
 
+// stamped is the version that make gives with -ldflags -X.
+var stamped string
+
 func main() {
+	version.Set(stamped)
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 

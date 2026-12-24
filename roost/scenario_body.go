@@ -53,7 +53,7 @@ func (s *Scenario) Values(with map[string]Param, roles map[string]string) func(n
 func FillText(s string, lookup func(name string) ([]byte, bool)) (string, bool) {
 	var b strings.Builder
 	last := 0
-	for _, m := range Placeholder.FindAllStringSubmatchIndex(s, -1) {
+	for _, m := range braced.FindAllStringSubmatchIndex(s, -1) {
 		raw, ok := lookup(s[m[2]:m[3]])
 		if !ok {
 			return "", false
@@ -93,7 +93,7 @@ func EncodeBody(v any, lookup func(name string) (raw []byte, ok bool)) (body []b
 
 // typed is a string of a body as JSON: a string that is exactly one placeholder takes its value's type.
 func typed(s string, lookup func(string) ([]byte, bool)) ([]byte, bool) {
-	if m := Placeholder.FindStringSubmatchIndex(s); m != nil && m[0] == 0 && m[1] == len(s) {
+	if m := braced.FindStringSubmatchIndex(s); m != nil && m[0] == 0 && m[1] == len(s) {
 		return lookup(s[m[2]:m[3]])
 	}
 	t, ok := FillText(s, lookup)

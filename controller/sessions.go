@@ -19,6 +19,7 @@ import (
 
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/platform/profile"
 )
@@ -27,7 +28,7 @@ import (
 const MaxAccounts = 16
 
 const (
-	sessionsPath  = redfish.StandardSessions
+	sessionsPath  = rfbody.StandardSessions
 	servicePath   = "/redfish/v1/SessionService"
 	administrator = "Administrator"
 )
@@ -524,14 +525,14 @@ func (s *Sim) EndSessions(lost int) {
 }
 
 // SessionCollection is the session collection the capture src holds: the one its root names, as
-// redfish.NamedSessions judges it, else the standard one.
+// rfbody.NamedSessions judges it, else the standard one.
 func SessionCollection(src Recorded) string {
 	for _, p := range []string{"/redfish/v1", "/redfish/v1/"} {
 		root, ok := src.Captured(p)
 		if !ok || root.Status/100 != 2 {
 			continue
 		}
-		named, ok := redfish.NamedSessions(root.Body, func(p string) ([]byte, bool) {
+		named, ok := rfbody.NamedSessions(root.Body, func(p string) ([]byte, bool) {
 			r, ok := src.Captured(p)
 			return r.Body, ok && r.Status/100 == 2
 		})

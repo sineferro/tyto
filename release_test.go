@@ -157,7 +157,7 @@ func TestReleaseLinksNoTestCode(t *testing.T) {
 // variable no setting names is never read.
 func TestReleaseReadsNoEnvironment(t *testing.T) {
 	const mod = "github.com/sineferro/tyto/"
-	allowed := []string{"internal/atrest", "internal/cli/command", "internal/qemu"}
+	allowed := []string{"internal/atrest", "internal/command", "internal/qemu"}
 	reads := regexp.MustCompile(`\bos\.(Getenv|LookupEnv|Environ|ExpandEnv|Expand)\(|\bsyscall\.Getenv\(`)
 	list := func(pkg string) []string {
 		out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "-f", "{{.ImportPath}} {{.Dir}} {{.GoFiles}}",
@@ -234,7 +234,7 @@ func TestReleaseHasNoHook(t *testing.T) {
 		"ingest/generate.maxTotal", "ingest/generate.maxTotalBytes", "ingest/generate.literalIndex",
 		"ingest/importer.defaults", "ingest/importer.maxRootLinks", "ingest/importer.maxRootBytes", "ingest/importer.toolBounds",
 		"ingest/replica.draw", "emulated/probe.open", "emulated/probe.stopRun", "emulated/probe.askOver",
-		"internal/cli/command.probeRun", "internal/cli/command.checkRoost", "roost.parse",
+		"internal/command.probeRun", "internal/command.checkRoost", "roost.parse",
 	} {
 		if variable(released, name) {
 			t.Errorf("the release binary holds the variable %s", name)

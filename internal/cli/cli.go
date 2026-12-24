@@ -12,9 +12,9 @@ import (
 	"github.com/sineferro/tyto/internal/config"
 )
 
-// Bind registers flags on fs, each read as its kind says; a secret is the environment's alone. A Duration flag whose
+// bind registers flags on fs, each read as its kind says; a secret is the environment's alone. A Duration flag whose
 // default is no duration is a bug in its table, and panics.
-func Bind(fs *pflag.FlagSet, flags []config.Flag) {
+func bind(fs *pflag.FlagSet, flags []config.Flag) {
 	for _, f := range flags {
 		switch {
 		case f.Secret || f.Where == config.Config || f.Where == config.Default:
@@ -34,9 +34,9 @@ func Bind(fs *pflag.FlagSet, flags []config.Flag) {
 	}
 }
 
-// Given is the flags the command line set, by name, with their values as text. Cobra's own help flag is no
+// given is the flags the command line set, by name, with their values as text. Cobra's own help flag is no
 // setting: given false, the command goes on.
-func Given(fs *pflag.FlagSet) map[string]string {
+func given(fs *pflag.FlagSet) map[string]string {
 	set := map[string]string{}
 	fs.Visit(func(f *pflag.Flag) {
 		if f.Name != "help" {
@@ -49,13 +49,13 @@ func Given(fs *pflag.FlagSet) map[string]string {
 // Parse reads argv as the command line of a command of flags: the flags set and the arguments, or the parser's
 // refusal, whose words may repeat a value and are not for an operator.
 func Parse(flags []config.Flag, argv []string) (set map[string]string, args []string, err error) {
-	fs := pflag.NewFlagSet("tyto", pflag.ContinueOnError)
+	fs := pflag.NewFlagSet("", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	Bind(fs, flags)
+	bind(fs, flags)
 	if err := fs.Parse(argv); err != nil {
 		return nil, nil, err
 	}
-	return Given(fs), fs.Args(), nil
+	return given(fs), fs.Args(), nil
 }
 
 // text is a flag's value as given, read later as the environment's and the file's are; its kind is the type the

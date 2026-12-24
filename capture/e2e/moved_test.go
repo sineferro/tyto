@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/capture/journal"
 	"github.com/sineferro/tyto/internal/format/capdir"
 )
 
@@ -138,7 +139,7 @@ func journaled(t *testing.T, extra ...string) map[string]string {
 	if got := command(t, fileArgs(t, append(rawArgs(b.Addr(), out, "--max-requests", "5"), extra...), true)...); got.code != 10 {
 		t.Fatalf("exit %d, want 10 (stderr %q)", got.code, got.stderr)
 	}
-	j, err := capdir.ReadJournal(out)
+	j, err := journal.Read(out)
 	if err != nil {
 		t.Fatal(err)
 	}

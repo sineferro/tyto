@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
@@ -130,7 +131,7 @@ func TestIPMIWriteJudgedInTurn(t *testing.T) {
 		{"its account at a lower level", lowers, setUserAccess, []byte{0x81, 2, 4}, low},
 		{"its own account at a lower level, which it raises", lowers, setUserAccess, []byte{0x01, secondID, 4}, low},
 		{"the channel's limit lowered", func(q *turns) error {
-			return table(q).SetChannel(func(active, _ *proto.ChannelAccess) bool {
+			return table(q).SetChannel(func(active, _ *ipmitable.ChannelAccess) bool {
 				active.Limit = proto.PrivilegeOperator
 				return false
 			})

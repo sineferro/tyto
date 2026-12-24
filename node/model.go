@@ -22,7 +22,7 @@ import (
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/recorded"
-	"github.com/sineferro/tyto/internal/identity"
+	"github.com/sineferro/tyto/internal/framing"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/operator"
@@ -343,7 +343,7 @@ func (mo *model) bootTime(id answerer.ID) time.Duration {
 
 // machineSeed is the seed of a node's machine: its own for each node of the replicas' seed.
 func machineSeed(seed []byte, index int) uint64 {
-	sum := sha256.Sum256(identity.Message("machine", string(seed), strconv.Itoa(index)))
+	sum := sha256.Sum256(framing.Message("machine", string(seed), strconv.Itoa(index)))
 	return binary.BigEndian.Uint64(sum[:8])
 }
 

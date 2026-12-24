@@ -19,7 +19,7 @@ import (
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
@@ -172,7 +172,7 @@ func capturesOf(dir string) ([]string, error) {
 	}
 	var names []string
 	for _, e := range es {
-		if e.IsDir() && roost.ValidID(e.Name()) {
+		if e.IsDir() && capdir.ValidFamily(e.Name()) {
 			names = append(names, e.Name())
 		}
 	}
@@ -332,7 +332,7 @@ func (l *lister) defects(us []importer.Undeclared, b bound) {
 func relayLevels(s *importer.Store, rs []generate.Resource) map[string]string {
 	out := map[string]string{}
 	for _, r := range rs {
-		if r.Controller != string(answerer.BMC) && roost.ValidID(r.Controller) {
+		if r.Controller != string(answerer.BMC) && capdir.ValidFamily(r.Controller) {
 			if img, ok := s.RelayImage(r.Controller); ok && img.Version != "" {
 				out[r.Controller] = img.Version
 			}
@@ -520,7 +520,7 @@ func pagedType(r importer.Resource) string {
 	if t, _ := memberOf(m, "@odata.type").(string); !odataType.MatchString(t) {
 		return ""
 	}
-	if typ := redfish.TypeOf(r.Body); typeName.MatchString(typ) {
+	if typ := rfbody.TypeNamespace(r.Body); typeName.MatchString(typ) {
 		return typ
 	}
 	return ""

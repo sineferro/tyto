@@ -16,7 +16,7 @@ import (
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/format/capdir"
-	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
@@ -189,10 +189,10 @@ func ResourceAt(t *testing.T, s *importer.Store, p string) importer.Resource {
 }
 
 // WantExpanded is body as the expand e gives it from the capture s: each reference e selects is replaced by the captured
-// object it names, as redfish.InlineAt splices them. A relayed resource is expanded no more than relayCap levels below.
-func WantExpanded(t testing.TB, s *importer.Store, body []byte, e rf.Expand, relayCap int) []byte {
+// object it names, as rfbody.InlineAt splices them. A relayed resource is expanded no more than relayCap levels below.
+func WantExpanded(t testing.TB, s *importer.Store, body []byte, e rfbody.Expand, relayCap int) []byte {
 	t.Helper()
-	parts, err := rf.InlineAt(body, e, func(p string, _ int) ([]byte, int, bool) {
+	parts, err := rfbody.InlineAt(body, e, func(p string, _ int) ([]byte, int, bool) {
 		if k, aliased := s.Alias(p); aliased {
 			p = k
 		}
@@ -204,7 +204,7 @@ func WantExpanded(t testing.TB, s *importer.Store, body []byte, e rf.Expand, rel
 			return res.Body, relayCap, true
 		}
 		return res.Body, e.Levels, true
-	}, rf.Bounds{Bodies: 1 << 20, Bytes: 1 << 30})
+	}, rfbody.Bounds{Bodies: 1 << 20, Bytes: 1 << 30})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func WantExpanded(t testing.TB, s *importer.Store, body []byte, e rf.Expand, rel
 // WantInlined is body as a $expand=.($levels=levels) gives it from s, with no cap on a relayed resource.
 func WantInlined(t testing.TB, s *importer.Store, body []byte, levels int) []byte {
 	t.Helper()
-	return WantExpanded(t, s, body, rf.Expand{Kind: '.', Levels: levels}, 1<<10)
+	return WantExpanded(t, s, body, rfbody.Expand{Kind: '.', Levels: levels}, 1<<10)
 }
 
 // RecordAt is the index of the record at p.

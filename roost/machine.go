@@ -18,6 +18,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/tyto/internal/clone"
+	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/identity"
 	"github.com/sineferro/tyto/internal/yamlread"
 )
@@ -63,7 +64,7 @@ func (r *Roost) FitMachine(name string, data []byte) error {
 // The refusals of a machine, after the yamlread kinds, each naming the file and quoting nothing of it.
 var (
 	ErrMachine  = errors.New("is not a valid machine")
-	ErrNoFamily = errors.New("names a family the roost and tyto do not have")
+	ErrNoFamily = errors.New("names a family the roost and this build do not have")
 	ErrNoTree   = errors.New("names a platform tree the roost does not have")
 )
 
@@ -467,9 +468,9 @@ func invalid(why string) error { return fmt.Errorf("%w: %s", ErrMachine, why) }
 // in one variant, its short fields are short, and its bodies are JSON.
 func (m *Oracle) valid() error {
 	switch {
-	case !ValidID(m.Family):
+	case !capdir.ValidFamily(m.Family):
 		return invalid("no family named")
-	case m.Platform != "" && !ValidID(m.Platform):
+	case m.Platform != "" && !capdir.ValidFamily(m.Platform):
 		return invalid("a platform tree that is no id")
 	case len(m.Switches) > maxSwitches || slices.ContainsFunc(m.Switches, func(s string) bool { return !word.MatchString(s) }):
 		return invalid("more switches than allowed, or one that is not a word")
@@ -520,7 +521,7 @@ func filled(h [][]string, fills []string) bool {
 	return !slices.ContainsFunc(h, func(f []string) bool { return strings.Contains(f[1], "${") && !slices.Contains(fills, f[1]) })
 }
 
-const unknownFill = "a header value or an error argument written as a fill that tyto does not know"
+const unknownFill = "a header value or an error argument written as a fill that this build does not know"
 
 // forms checks the answer forms: each style, error kind and mark a resource names exists, and each header holds a
 // name, a value and at most a mark.
@@ -533,7 +534,7 @@ func (m *Oracle) forms() error {
 	for _, c := range m.Styles {
 		if !slices.Contains(encodings, c.Encoding) || c.Indent != nil && (*c.Indent < 1 || *c.Indent > 8) ||
 			!short(c.ContentType) {
-			return invalid("an encoding tyto does not know, an indent outside one to eight, or a long content type")
+			return invalid("an encoding this build does not know, an indent outside one to eight, or a long content type")
 		}
 		if sk := c.Skew; sk != nil && (sk.Behind < 0 || sk.Spread < 0 ||
 			time.Duration(sk.Behind)%time.Second != 0 || time.Duration(sk.Spread)%time.Second != 0) {
@@ -766,7 +767,7 @@ func together(a, b []string) bool {
 
 // Machine is the machine named name, read from its file.
 func (r *Roost) Machine(name string) (*Oracle, error) {
-	if !ValidID(name) {
+	if !capdir.ValidFamily(name) {
 		return nil, refused(machines, yamlread.ErrMissing)
 	}
 	return one(r, machines, name, maxMachineFile, ReadMachine)

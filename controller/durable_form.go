@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/ipmi/sel"
 	"github.com/sineferro/tyto/internal/jsonwalk"
@@ -331,7 +332,7 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 			})
 		},
 		"ipmiChannel": func() error {
-			d.Channel = &ipmi.ChannelAccess{}
+			d.Channel = &ipmitable.ChannelAccess{}
 			return w.Object(map[string]func() error{"mode": octetTo(w, &d.Channel.Mode), "limit": octetTo(w, &d.Channel.Limit)})
 		},
 		"clockAhead": func() error {
@@ -349,7 +350,7 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 			})
 		},
 		"ipmiSOL": func() error {
-			d.SOL = &ipmi.SOLSettings{}
+			d.SOL = &ipmitable.SOLSettings{}
 			return w.Object(map[string]func() error{
 				"enabled":       boolTo(w, &d.SOL.Enabled),
 				"level":         octetTo(w, &d.SOL.Level),

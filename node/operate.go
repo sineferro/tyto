@@ -9,9 +9,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
+	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform/answerer"
@@ -502,7 +502,7 @@ func (n *Node) backend() operator.Backend {
 // makes of it: so the act sees the clock at its entry's instant, what it starts counts from there, and the advance
 // answers once every entry it brought due has answered. With nothing due in the advance it is one step.
 type acted struct {
-	*clock.Scaled
+	*nodeclock.Scaled
 	n *Node
 }
 
@@ -532,7 +532,7 @@ func (c acted) advance(d time.Duration) error {
 		step := d
 		now := c.Now()
 		// One past the last instant is refused whole, by a single step, before it moves the clock or fires an entry.
-		if due, ok := c.n.sched.after(now); ok && !now.Add(d).After(clock.Last) {
+		if due, ok := c.n.sched.after(now); ok && !now.Add(d).After(nodeclock.Last) {
 			step = min(d, due.Sub(now))
 		}
 		err := c.step(step)

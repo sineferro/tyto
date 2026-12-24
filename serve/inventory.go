@@ -13,7 +13,7 @@ import (
 
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/exit"
-	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/node"
 )
 
@@ -52,7 +52,7 @@ func inventory(n *node.Node, index int, a controller.Account) record {
 		if res.Defect != "" {
 			continue
 		}
-		f, err := rf.Fields(res.Body, "/@odata.type", "/SerialNumber", "/UUID", "/MACAddress")
+		f, err := rfbody.Fields(res.Body, "/@odata.type", "/SerialNumber", "/UUID", "/MACAddress")
 		if err != nil {
 			continue
 		}

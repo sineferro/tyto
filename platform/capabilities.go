@@ -19,7 +19,7 @@ import (
 // Capabilities are the generic behaviours a controller set switches on, each by its name with its parameters, {}
 // for none; one not named does not run. A path is absolute, or starts {system} or {manager}: the system resource the
 // controller powers, and the manager its capture links as managing it. Every field is a pointer to a type that checks
-// its own parameters, and its YAML tag is the capability's name, which is how the rest of tyto knows it.
+// its own parameters, and its YAML tag is the capability's name, which is how all else knows it.
 type Capabilities struct {
 	Reset             *Reset             `yaml:"reset"`
 	BootOverride      *BootOverride      `yaml:"boot-override"`
@@ -754,8 +754,8 @@ const (
 // MaxFetchLimit is how long the fetch of a SimpleUpdate may take at most.
 const MaxFetchLimit = 30 * time.Minute
 
-// FetchProtocols are the transfer protocols a fetch may read.
-var FetchProtocols = []string{"HTTP", "HTTPS"}
+// fetchProtocols are the transfer protocols a fetch may read.
+var fetchProtocols = []string{"HTTP", "HTTPS"}
 
 var (
 	taskType    = regexp.MustCompile(`^#[A-Za-z]+\.v[0-9]+_[0-9]+_[0-9]+\.[A-Za-z]+$`)
@@ -867,8 +867,8 @@ type FirmwareUpdate struct {
 	Lock []string `yaml:"lock,omitempty"`
 }
 
-// LockWords are what an update's lock may name.
-var LockWords = []string{"manager-reset", "writes"}
+// lockWords are what an update's lock may name.
+var lockWords = []string{"manager-reset", "writes"}
 
 // PhaseSet are the phases an accepted update runs in. The transfer is the request itself and takes no node time;
 // verify and apply take For each, at most an hour, an apply taking the time its firmware's rule states where it
@@ -958,7 +958,7 @@ func (f *FirmwareUpdate) check() error {
 		return bad
 	}
 	if f.Lock != nil && (f.Phases == nil || len(f.Lock) == 0 || f.Refusals[f.Busy].Now == nil ||
-		slices.ContainsFunc(f.Lock, func(w string) bool { return !slices.Contains(LockWords, w) }) ||
+		slices.ContainsFunc(f.Lock, func(w string) bool { return !slices.Contains(lockWords, w) }) ||
 		len(slices.Compact(slices.Sorted(slices.Values(f.Lock)))) != len(f.Lock)) {
 		return errors.New("a firmware update lock that is empty, names what it cannot lock or one twice, " +
 			"or locks with no phases or no busy form that answers at once")
@@ -983,7 +983,7 @@ func (w *SurfaceWhen) valid(sessions bool) bool {
 }
 
 func (f *UpdateFetch) valid() bool {
-	unread := func(p string) bool { return !slices.Contains(FetchProtocols, p) }
+	unread := func(p string) bool { return !slices.Contains(fetchProtocols, p) }
 	return len(f.Protocols) > 0 && !slices.ContainsFunc(f.Protocols, unread) &&
 		len(slices.Compact(slices.Sorted(slices.Values(f.Protocols)))) == len(f.Protocols) &&
 		f.Limit >= 0 && f.Limit <= MaxFetchLimit
@@ -1044,11 +1044,11 @@ func optional(p string, ok func(string) bool) bool { return p == "" || ok(p) }
 // The words of a log model: what a full log does, the entry types and severities an entry takes, the directions of an
 // event, and the events of a controller's own that append an entry.
 var (
-	LogFull       = []string{"wrap", "stop"}
-	LogEntryTypes = []string{"Event", "SEL", "Oem"}
-	LogSeverities = []string{"OK", "Warning", "Critical"}
-	LogDirections = []string{"assert", "deassert"}
-	LogEvents     = []string{"controller-reset", LogCleared}
+	logFull       = []string{"wrap", "stop"}
+	logEntryTypes = []string{"Event", "SEL", "Oem"}
+	logSeverities = []string{"OK", "Warning", "Critical"}
+	logDirections = []string{"assert", "deassert"}
+	logEvents     = []string{"controller-reset", LogCleared}
 )
 
 // LogCleared is the event of a log that a client cleared, which appends to that log alone.
@@ -1166,7 +1166,7 @@ func (l *EventLog) check() error {
 }
 
 func (m LogModel) valid() bool {
-	if !atPath(m.Service) || m.Capacity < 1 || m.Capacity > MaxLogCapacity || !slices.Contains(LogFull, m.Full) ||
+	if !atPath(m.Service) || m.Capacity < 1 || m.Capacity > MaxLogCapacity || !slices.Contains(logFull, m.Full) ||
 		m.Type != "" && !taskType.MatchString(m.Type) || len(m.Entries) == 0 || len(m.Entries) > maxCapEntries {
 		return false
 	}
@@ -1179,7 +1179,7 @@ func (m LogModel) valid() bool {
 }
 
 func (e LogEntry) valid() bool {
-	if !slices.Contains(LogEntryTypes, e.EntryType) || !slices.Contains(LogSeverities, e.Severity) || !value(e.Message) ||
+	if !slices.Contains(logEntryTypes, e.EntryType) || !slices.Contains(logSeverities, e.Severity) || !value(e.Message) ||
 		e.MessageID != "" && !messageName.MatchString(e.MessageID) || len(e.MessageArgs) > maxMessageArgs ||
 		!values(e.MessageArgs) || len(e.On) > maxTriggers || e.Event != nil && !e.Event.valid() {
 		return false
@@ -1189,12 +1189,12 @@ func (e LogEntry) valid() bool {
 
 func (v *LogEvent) valid() bool {
 	return value(v.Generator) && value(v.SensorType) && v.SensorNumber >= 0 && v.SensorNumber <= 255 &&
-		v.EventType >= 0 && v.EventType <= 255 && slices.Contains(LogDirections, v.Direction) && eventData.MatchString(v.Data)
+		v.EventType >= 0 && v.EventType <= 255 && slices.Contains(logDirections, v.Direction) && eventData.MatchString(v.Data)
 }
 
 func (t LogTrigger) valid() bool {
 	if t.Event != "" {
-		return t.Key == "" && t.To == "" && !t.Gone && slices.Contains(LogEvents, t.Event)
+		return t.Key == "" && t.To == "" && !t.Gone && slices.Contains(logEvents, t.Event)
 	}
 	return value(t.Key) && len(t.To) <= maxCapValue && (!t.Gone || t.To == "")
 }

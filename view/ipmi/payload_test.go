@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
@@ -27,9 +28,9 @@ const (
 	getSOLParameter   = 0x22
 )
 
-func (d *desk) SOL() ipmi.SOLSettings { return d.sol }
+func (d *desk) SOL() ipmitable.SOLSettings { return d.sol }
 
-func (d *desk) SetSOL(change func(*ipmi.SOLSettings) error) error {
+func (d *desk) SetSOL(change func(*ipmitable.SOLSettings) error) error {
 	s := d.sol
 	if err := change(&s); err != nil {
 		return err
@@ -222,7 +223,7 @@ func TestActivateRefused(t *testing.T) {
 		"a level under that of the parameter": {func(r *serial) { r.desk.sol.Level = operator }, "viewer", 17, 0xc0, 0xd4},
 		"it is disabled":                      {func(r *serial) { r.desk.sol.Enabled = false }, "viewer", 17, 0xc0, 0x81},
 		"the user has no access to it": {func(r *serial) {
-			r.desk.users.Users = append(r.desk.users.Users, ipmi.UserEntry{ID: 4, NoSOL: true})
+			r.desk.users.Users = append(r.desk.users.Users, ipmitable.UserEntry{ID: 4, NoSOL: true})
 		}, "viewer", 17, 0xc0, 0x81},
 		"the channel takes no messages": {func(r *serial) { r.desk.active.Mode = 0x20 }, "viewer", 17, 0xc0, 0x81},
 		"another session has it":        {func(r *serial) { r.active(2) }, "viewer", 17, 0xc0, 0x80},

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
@@ -247,12 +247,12 @@ func intervals(rs []Resource) map[string]time.Duration {
 		if !mayHold(r.Body, "#MetricReport.") {
 			continue
 		}
-		f, err := redfish.Fields(r.Body, "/@odata.type", "/MetricReportDefinition/@odata.id")
+		f, err := rfbody.Fields(r.Body, "/@odata.type", "/MetricReportDefinition/@odata.id")
 		typ, def := f["/@odata.type"], f["/MetricReportDefinition/@odata.id"]
 		if err != nil || !typ.IsText || !strings.HasPrefix(typ.Text, "#MetricReport.") || !def.IsText {
 			continue
 		}
-		g, err := redfish.Fields(bodies[linked(bodies, def.Text)], "/Schedule/RecurrenceInterval")
+		g, err := rfbody.Fields(bodies[linked(bodies, def.Text)], "/Schedule/RecurrenceInterval")
 		if every, ok := seconds(g["/Schedule/RecurrenceInterval"].Text); err == nil && ok {
 			out[r.Path] = every
 		}

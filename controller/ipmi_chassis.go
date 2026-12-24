@@ -9,8 +9,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/controller/ipmitable"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
@@ -19,7 +19,7 @@ import (
 // Chassis is what the device and chassis commands of IPMI are of.
 type Chassis struct {
 	Computer string
-	Acts     map[ipmi.ChassisControl]platform.ResetAct
+	Acts     map[ipmitable.ChassisControl]platform.ResetAct
 	// Version is the key of the version of the firmware that the controller runs. Where the machine holds none there, it is the
 	// one that its manager shows.
 	Version machine.Key
@@ -147,13 +147,13 @@ func (s *Sim) foundAt(path string, snap machine.Instant) []byte {
 // valuesAt are the values at places as of snap, but for those that hold none or whose resource the family drops for now. Each
 // resource is read once, so that no write to it lands between two of its values.
 func (s *Sim) valuesAt(places []Place, snap machine.Instant) map[Place]json.RawMessage {
-	by, out := map[string][]redfish.Address{}, map[Place]json.RawMessage{}
+	by, out := map[string][]rfbody.Address{}, map[Place]json.RawMessage{}
 	for _, pl := range places {
-		by[pl.Path] = append(by[pl.Path], redfish.Address{Pointer: pl.Pointer})
+		by[pl.Path] = append(by[pl.Path], rfbody.Address{Pointer: pl.Pointer})
 	}
 	for path, at := range by {
 		body := s.foundAt(path, snap)
-		spans, found, err := redfish.LocateAll(body, at)
+		spans, found, err := rfbody.LocateAll(body, at)
 		if err != nil {
 			continue
 		}
@@ -219,7 +219,7 @@ func with(ks, over []Kept) []Kept {
 func (c *chassis) forget() { c.until, c.held, c.lit = time.Time{}, false, false }
 
 // identified is the identify state: what the place shows, whichever surface set it, or what was set where there is no place.
-func (s *Sim) identified(snap machine.Instant) ipmi.IdentifyState {
+func (s *Sim) identified(snap machine.Instant) ipmitable.IdentifyState {
 	ks, c := s.keptAt(s.chassis.Identify.Path, snap.Now())
 	timed := snap.Now().Before(c.until)
 	lit := timed || c.lit
@@ -229,11 +229,11 @@ func (s *Sim) identified(snap machine.Instant) ipmi.IdentifyState {
 	}
 	switch {
 	case !lit:
-		return ipmi.IdentifyOff
+		return ipmitable.IdentifyOff
 	case timed:
-		return ipmi.IdentifyTimed
+		return ipmitable.IdentifyTimed
 	}
-	return ipmi.IdentifyForced
+	return ipmitable.IdentifyForced
 }
 
 // sameValue says whether two JSON texts are one boolean or one string.
@@ -243,8 +243,8 @@ func sameValue(a json.RawMessage, b string) bool {
 }
 
 // restorePolicies are DMTF's words for what a computer does when its power comes back.
-var restorePolicies = map[string]ipmi.RestorePolicy{"AlwaysOff": ipmi.RestoreOff, "LastState": ipmi.RestoreLast,
-	"AlwaysOn": ipmi.RestoreOn}
+var restorePolicies = map[string]ipmitable.RestorePolicy{"AlwaysOff": ipmitable.RestoreOff, "LastState": ipmitable.RestoreLast,
+	"AlwaysOn": ipmitable.RestoreOn}
 
 // Version is the version of the firmware the controller runs, empty where nothing tells it.
 func (i IPMITable) Version() string {
@@ -259,9 +259,9 @@ func (i IPMITable) Version() string {
 }
 
 // Chassis is the state of the chassis, as the controller has it now.
-func (i IPMITable) Chassis() ipmi.ChassisState {
+func (i IPMITable) Chassis() ipmitable.ChassisState {
 	s, snap := i.s, i.s.m.View()
-	st := ipmi.ChassisState{Identify: s.identified(snap)}
+	st := ipmitable.ChassisState{Identify: s.identified(snap)}
 	s.wmu.Lock()
 	c := s.chassis
 	s.wmu.Unlock()
@@ -285,12 +285,12 @@ func (i IPMITable) Reset() error {
 }
 
 // Control has the machine do what a control is stated to, as a reset of the system over Redfish does, which a lockdown lets by
-// too. ipmi.ErrState is the machine's refusal of it, and the answer to a power cycle of a computer that is off, whatever act
+// too. ipmitable.ErrState is the machine's refusal of it, and the answer to a power cycle of a computer that is off, whatever act
 // that is stated to be.
-func (i IPMITable) Control(control ipmi.ChassisControl) error {
+func (i IPMITable) Control(control ipmitable.ChassisControl) error {
 	return i.act(i.s.chassis.Acts[control], func(power string) error {
-		if power == machine.PowerOff && control == ipmi.PowerCycle {
-			return ipmi.ErrState
+		if power == machine.PowerOff && control == ipmitable.PowerCycle {
+			return ipmitable.ErrState
 		}
 		return nil
 	})
@@ -301,7 +301,7 @@ func (i IPMITable) act(word platform.ResetAct, judged func(power string) error) 
 	return i.turn(func() error {
 		s := i.s
 		if s.writesLocked(false) {
-			return ipmi.ErrBusy
+			return ipmitable.ErrBusy
 		}
 		c := &s.chassis
 		before := s.m.View()
@@ -311,7 +311,7 @@ func (i IPMITable) act(word platform.ResetAct, judged func(power string) error) 
 		}
 		act := ActOf(word, c.Computer)
 		if act == nil || !s.actOn(act) {
-			return ipmi.ErrState
+			return ipmitable.ErrState
 		}
 		// What the controller lost, or puts off, put nothing on.
 		after := s.m.View()
@@ -336,7 +336,7 @@ func (i IPMITable) Identify(on bool, lasts time.Duration) error {
 		s := i.s
 		now := s.clk.Now()
 		if s.writesLocked(false) {
-			return ipmi.ErrBusy
+			return ipmitable.ErrBusy
 		}
 		c, stays := &s.chassis, on && lasts == 0
 		s.wmu.Lock()

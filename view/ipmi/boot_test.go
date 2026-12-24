@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
@@ -20,14 +21,14 @@ const (
 	bootServed = 1<<ipmi.BootProgress | 1<<ipmi.BootClearing | 1<<ipmi.BootAcknowledge | 1<<ipmi.BootFlagsOption
 )
 
-func (d *desk) BootOptions() ipmi.BootOptions { return d.boot }
+func (d *desk) BootOptions() ipmitable.BootOptions { return d.boot }
 
-func (d *desk) SetBootOption(c ipmi.BootChange) error {
+func (d *desk) SetBootOption(c ipmitable.BootChange) error {
 	d.booted = &c
 	return d.ask("%s", changeText(c))
 }
 
-func changeText(c ipmi.BootChange) string {
+func changeText(c ipmitable.BootChange) string {
 	return fmt.Sprintf("boot %d, invalid %v, mask %02x, %+v", c.Parameter, c.Invalid, c.Mask, c.Value)
 }
 
@@ -36,34 +37,34 @@ var bootSets = []struct {
 	name  string
 	data  []byte
 	code  uint8
-	asked *ipmi.BootChange
+	asked *ipmitable.BootChange
 }{
-	{"begun", []byte{0, 1}, 0, &ipmi.BootChange{Parameter: 0, Value: &ipmi.BootOptions{InProgress: true}}},
-	{"complete", []byte{0, 0}, 0, &ipmi.BootChange{Parameter: 0, Value: &ipmi.BootOptions{}}},
+	{"begun", []byte{0, 1}, 0, &ipmitable.BootChange{Parameter: 0, Value: &ipmitable.BootOptions{InProgress: true}}},
+	{"complete", []byte{0, 0}, 0, &ipmitable.BootChange{Parameter: 0, Value: &ipmitable.BootOptions{}}},
 	{"a commit", []byte{0, 2}, 0x81, nil},
 	{"a commit, long", []byte{0, 2, 0}, 0xc7, nil},
 	{"a state there is not", []byte{0, 3}, 0xcc, nil},
 	{"a state with a reserved bit", []byte{0, 5}, 0xcc, nil},
 	{"a state, long", []byte{0, 1, 0}, 0xc7, nil},
-	{"clearing", []byte{3, 0x1f}, 0, &ipmi.BootChange{Parameter: 3, Value: &ipmi.BootOptions{Clearing: 0x1f}}},
+	{"clearing", []byte{3, 0x1f}, 0, &ipmitable.BootChange{Parameter: 3, Value: &ipmitable.BootOptions{Clearing: 0x1f}}},
 	{"clearing with a reserved bit", []byte{3, 0x20}, 0xcc, nil},
 	{"clearing, long", []byte{3, 0, 0}, 0xc7, nil},
 	{"an acknowledgement", []byte{4, 0xe1, 0xff}, 0,
-		&ipmi.BootChange{Parameter: 4, Mask: 0xe1, Value: &ipmi.BootOptions{Acknowledged: 0xff}}},
+		&ipmitable.BootChange{Parameter: 4, Mask: 0xe1, Value: &ipmitable.BootOptions{Acknowledged: 0xff}}},
 	{"an acknowledgement, short", []byte{4, 1}, 0xc7, nil},
 	{"an acknowledgement, long", []byte{4, 1, 1, 1}, 0xc7, nil},
-	{"flags", []byte{5, 0xe0, 0x18, 0, 0, 0}, 0, &ipmi.BootChange{Parameter: 5, Value: &ipmi.BootOptions{
-		Flags: ipmi.BootFlags{Valid: true, Persistent: true, EFI: true, Device: 6}}}},
-	{"flags for one legacy boot", []byte{5, 0x80, 0x3c, 0, 0, 0}, 0, &ipmi.BootChange{Parameter: 5,
-		Value: &ipmi.BootOptions{Flags: ipmi.BootFlags{Valid: true, Device: 15}}}},
-	{"no flags", []byte{5, 0, 0, 0, 0, 0}, 0, &ipmi.BootChange{Parameter: 5, Value: &ipmi.BootOptions{}}},
-	{"flags marked invalid", []byte{0x85, 0x80, 4, 0, 0, 0}, 0, &ipmi.BootChange{Parameter: 5, Invalid: true,
-		Value: &ipmi.BootOptions{Flags: ipmi.BootFlags{Valid: true, Device: 1}}}},
-	{"flags that ask for all that they may", []byte{5, 0x80, 0xc7, 0xdd, 0x0a, 0x1f}, 0, &ipmi.BootChange{Parameter: 5,
-		Value: &ipmi.BootOptions{Flags: ipmi.BootFlags{Valid: true, Device: 1,
-			More: ipmi.BootMore{ClearCMOS: true, Verbosity: 2}}}}},
+	{"flags", []byte{5, 0xe0, 0x18, 0, 0, 0}, 0, &ipmitable.BootChange{Parameter: 5, Value: &ipmitable.BootOptions{
+		Flags: ipmitable.BootFlags{Valid: true, Persistent: true, EFI: true, Device: 6}}}},
+	{"flags for one legacy boot", []byte{5, 0x80, 0x3c, 0, 0, 0}, 0, &ipmitable.BootChange{Parameter: 5,
+		Value: &ipmitable.BootOptions{Flags: ipmitable.BootFlags{Valid: true, Device: 15}}}},
+	{"no flags", []byte{5, 0, 0, 0, 0, 0}, 0, &ipmitable.BootChange{Parameter: 5, Value: &ipmitable.BootOptions{}}},
+	{"flags marked invalid", []byte{0x85, 0x80, 4, 0, 0, 0}, 0, &ipmitable.BootChange{Parameter: 5, Invalid: true,
+		Value: &ipmitable.BootOptions{Flags: ipmitable.BootFlags{Valid: true, Device: 1}}}},
+	{"flags that ask for all that they may", []byte{5, 0x80, 0xc7, 0xdd, 0x0a, 0x1f}, 0, &ipmitable.BootChange{Parameter: 5,
+		Value: &ipmitable.BootOptions{Flags: ipmitable.BootFlags{Valid: true, Device: 1,
+			More: ipmitable.BootMore{ClearCMOS: true, Verbosity: 2}}}}},
 	{"flags that ask for all but a CMOS clear and a verbosity", []byte{5, 0x80, 0x47, 0x9d, 0x0a, 0x1f}, 0,
-		&ipmi.BootChange{Parameter: 5, Value: &ipmi.BootOptions{Flags: ipmi.BootFlags{Valid: true, Device: 1}}}},
+		&ipmitable.BootChange{Parameter: 5, Value: &ipmitable.BootOptions{Flags: ipmitable.BootFlags{Valid: true, Device: 1}}}},
 	{"flags with a reserved bit of the first byte", []byte{5, 0x90, 4, 0, 0, 0}, 0xcc, nil},
 	{"flags of the reserved verbosity", []byte{5, 0x80, 4, 0x60, 0, 0}, 0xcc, nil},
 	{"flags of the reserved redirection", []byte{5, 0x80, 4, 3, 0, 0}, 0xcc, nil},
@@ -72,10 +73,10 @@ var bootSets = []struct {
 	{"flags with a reserved bit of the fifth byte", []byte{5, 0x80, 4, 0, 0, 0x20}, 0xcc, nil},
 	{"flags, short", []byte{5, 0x80, 4, 0, 0}, 0xc7, nil},
 	{"flags, long", []byte{5, 0x80, 4, 0, 0, 0, 0}, 0xc7, nil},
-	{"one case of clearing, in the byte that a commit is of", []byte{3, 2}, 0, &ipmi.BootChange{Parameter: 3,
-		Value: &ipmi.BootOptions{Clearing: 2}}},
-	{"a mark alone", []byte{0x83}, 0, &ipmi.BootChange{Parameter: 3, Invalid: true}},
-	{"a mark taken away", []byte{4}, 0, &ipmi.BootChange{Parameter: 4}},
+	{"one case of clearing, in the byte that a commit is of", []byte{3, 2}, 0, &ipmitable.BootChange{Parameter: 3,
+		Value: &ipmitable.BootOptions{Clearing: 2}}},
+	{"a mark alone", []byte{0x83}, 0, &ipmitable.BootChange{Parameter: 3, Invalid: true}},
+	{"a mark taken away", []byte{4}, 0, &ipmitable.BootChange{Parameter: 4}},
 	{"nothing", nil, 0xc7, nil},
 	{"a parameter there is not", []byte{1, 1}, 0x80, nil},
 	{"one past those that are", []byte{6}, 0x80, nil},
@@ -111,8 +112,8 @@ func TestSetBootOptions(t *testing.T) {
 func TestGetBootOptions(t *testing.T) {
 	t.Parallel()
 	d := deskOf()
-	d.boot = ipmi.BootOptions{Served: bootServed, Invalid: 1 << 4, InProgress: true, Clearing: 0x15, Acknowledged: 0x0a,
-		Flags: ipmi.BootFlags{Valid: true, EFI: true, Device: 15, More: ipmi.BootMore{ClearCMOS: true, Verbosity: 2}}}
+	d.boot = ipmitable.BootOptions{Served: bootServed, Invalid: 1 << 4, InProgress: true, Clearing: 0x15, Acknowledged: 0x0a,
+		Flags: ipmitable.BootFlags{Valid: true, EFI: true, Device: 15, More: ipmitable.BootMore{ClearCMOS: true, Verbosity: 2}}}
 	r := tabled(t, d, view.Config{})
 	s := r.raised(r.console(1), as("root"), operator)
 	for _, c := range []struct {
@@ -143,7 +144,7 @@ func TestGetBootOptions(t *testing.T) {
 			t.Errorf("%s: answered % x, want % x", c.name, m.Data, c.out)
 		}
 	}
-	d.boot.Flags = ipmi.BootFlags{Valid: true, Persistent: true, Device: 1}
+	d.boot.Flags = ipmitable.BootFlags{Valid: true, Persistent: true, Device: 1}
 	if m, err := s.Command(r.ctx, chassis, getBootOptions, 5, 0, 0); err != nil ||
 		!bytes.Equal(m.Data, []byte{1, 5, 0xc0, 4, 0, 0, 0}) {
 		t.Errorf("flags that persist: % x, %v", m.Data, err)
@@ -187,8 +188,8 @@ func TestBootRefusals(t *testing.T) {
 	d := deskOf()
 	r := tabled(t, d, view.Config{})
 	s := r.raised(r.console(1), as("root"), administrator)
-	for err, want := range map[error]uint8{ipmi.ErrInProgress: 0x81, ipmi.ErrField: 0xcc, ipmi.ErrState: 0xd5,
-		ipmi.ErrBusy: 0xc0} {
+	for err, want := range map[error]uint8{ipmitable.ErrInProgress: 0x81, ipmitable.ErrField: 0xcc, ipmitable.ErrState: 0xd5,
+		ipmitable.ErrBusy: 0xc0} {
 		d.err = err
 		_, got := s.Command(r.ctx, chassis, setBootOptions, 0, 1)
 		wantErr(t, err.Error(), got, code(want))

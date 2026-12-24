@@ -654,7 +654,7 @@ func Parts(t reflect.Type, n *yaml.Node, at string, f func(t reflect.Type, n *ya
 	return true
 }
 
-// APIVersion is the one version every file of a roost, and tyto's own rule files and baselines, are written at.
+// APIVersion is the one version every file of a roost, and the built-in rule files and baselines, are written at.
 const APIVersion = "tyto/v1"
 
 // Header refuses a document that is not of kind at apiVersion.

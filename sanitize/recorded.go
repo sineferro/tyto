@@ -121,7 +121,7 @@ func plausible(files []rules.Info) bool {
 }
 
 // heldTo refuses a set whose named files are not the ones the report lists, in its order, each with the digest listed,
-// naming the first file that differs. Base is not held to it: a tyto upgrade changes base, and base cannot be named.
+// naming the first file that differs. Base is not held to it: an upgrade changes base, and base cannot be named.
 func heldTo(set *rules.Set, recorded []rules.Info) error {
 	named, listed := set.Files()[1:], recorded[1:]
 	for i := range max(len(named), len(listed)) {

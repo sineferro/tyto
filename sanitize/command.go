@@ -5,6 +5,7 @@ package sanitize
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -24,24 +25,24 @@ func refusal(kind exit.Kind, msg string) error {
 	return &exit.Error{Kind: kind, Err: errors.New(msg)}
 }
 
-// The commands' names, as the words of their runs begin.
+// The commands' names, as the words of their runs begin once config.Program.Words names the program.
 const (
-	captureSanitize = "tyto capture sanitize"
-	recordSanitize  = "tyto record sanitize"
-	captureVerify   = "tyto capture verify"
+	captureSanitize = "{program} capture sanitize"
+	recordSanitize  = "{program} record sanitize"
+	captureVerify   = "{program} capture verify"
 )
 
 const ruleHelp = "names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; " +
 	"base is always applied"
 
-// Flags are tyto capture sanitize's settings, each read from its flag or the --config file, the key's path from TYTO_KEY too,
-// and --config, read from the command line alone.
+// Flags are the capture sanitize command's settings, each read from its flag or the --config file, the key's path from
+// {env}KEY too, and --config, read from the command line alone.
 var Flags = []config.Flag{
 	{Name: "in", Help: "a capture directory or directory of IPMI dumps; required"},
 	{Name: "out", Help: "the output, in the input's form; default: staged in the roost and moved into it when clean"},
-	{Name: "roost", Env: "TYTO_ROOST", Help: "the roost a default output goes into, required without --out, and whose " +
+	{Name: "roost", Env: "{env}ROOST", Help: "the roost a default output goes into, required without --out, and whose " +
 		"sanitizer directory holds the rule files --rules names"},
-	{Name: "key", Env: "TYTO_KEY", Help: "a file of 32 random bytes, private to its owner, outside any git work tree; " +
+	{Name: "key", Env: "{env}KEY", Help: "a file of 32 random bytes, private to its owner, outside any git work tree; " +
 		"optional: without it the run draws a key and throws it away, so its pseudonyms cannot be matched later"},
 	{Name: "rules", Help: ruleHelp},
 	{Name: "denylist", Where: config.Config, Help: "a file of words the residual scan reports, one per line"},
@@ -74,7 +75,7 @@ var PairedFlags = append([]config.Flag{
 	{Name: "trace-out", Help: "the trace's output, a new directory; required with --trace"},
 	{Name: "metrics", Help: "an exporter /metrics file"},
 	{Name: "metrics-out", Help: "the metrics file's output, a new file; required with --metrics"},
-	{Name: "roost", Env: "TYTO_ROOST", Help: "the roost whose sanitizer directory holds the rule files --rules names"},
+	{Name: "roost", Env: "{env}ROOST", Help: "the roost whose sanitizer directory holds the rule files --rules names"},
 }, only("key", "rules", "denylist", "waivers", "report", "keep-logs", "replace-oui", "time-shift", "emit-map", "map-in",
 	"max-input", "max-body", "config")...)
 
@@ -83,10 +84,10 @@ func only(names ...string) []config.Flag {
 	return slices.DeleteFunc(slices.Clone(Flags), func(f config.Flag) bool { return !slices.Contains(names, f.Name) })
 }
 
-// VerifyFlags are tyto capture verify's, read from the command line alone.
+// VerifyFlags are the capture verify command's, read from the command line alone.
 var VerifyFlags = []config.Flag{
 	{Name: "in", Help: "the sanitized output: a capture directory or directory of IPMI dumps; required"},
-	{Name: "roost", Env: "TYTO_ROOST", Help: "the roost whose sanitizer directory holds the rule files the output was made with"},
+	{Name: "roost", Env: "{env}ROOST", Help: "the roost whose sanitizer directory holds the rule files the output was made with"},
 	{Name: "rules", Help: ruleHelp + "; default: those the output's report lists"},
 	{Name: "denylist", Help: "a file of words the residual scan reports, one per line"},
 	{Name: "waivers", Help: "a file of waivers for residual findings"},
@@ -99,7 +100,7 @@ var VerifyFlags = []config.Flag{
 // Env is what the commands take from their process.
 type Env = config.Env
 
-// Main is tyto capture sanitize, the run on a capture directory, given the flags set, by name. Its error carries the
+// Main is the capture sanitize command, the run on a capture directory, given the flags set, by name. Its error carries the
 // exit code (exit.Code).
 func Main(env Env, set map[string]string) error {
 	return sanitize(env, captureSanitize, set, clock.Real(), Flags, func(r *runner, s *settings) error {
@@ -107,13 +108,42 @@ func Main(env Env, set map[string]string) error {
 	})
 }
 
-// Paired is tyto record sanitize, the run on a trace or metrics file alone, given the flags set, by name.
+// Paired is the record sanitize command, the run on a trace or metrics file alone, given the flags set, by name.
 func Paired(env Env, set map[string]string) error {
 	return sanitize(env, recordSanitize, set, clock.Real(), PairedFlags, (*runner).pairedOnly)
 }
 
-// Verify is tyto capture verify, given the flags set, by name.
-func Verify(env Env, set map[string]string) error { return verify(env, set) }
+// Verify is the capture verify command, given the flags set, by name.
+func Verify(env Env, set map[string]string) error {
+	eff, err := env.Settings(VerifyFlags, set)
+	if err != nil {
+		return notRequired(env.Program.Words(captureVerify))
+	}
+	return verify(env, verification{Output{In: eff["in"].Val, Roost: eff["roost"].Val, Denylist: eff["denylist"].Val,
+		Waivers: eff["waivers"].Val}, eff["rules"].Val, eff["max-input"].Val, eff["max-body"].Val})
+}
+
+// Output is a sanitized output and what it is verified with, each a path and, but for In, empty for none.
+type Output struct {
+	// In is a capture directory or directory of IPMI dumps.
+	In string
+	// Roost is the roost whose sanitizer directory holds the rule files the output's report lists.
+	Roost string
+	// Denylist and Waivers are a file of words to report and one of findings to pass.
+	Denylist, Waivers string
+}
+
+// VerifyOutput scans o as Verify does with no more set, and prints nothing. Its error's kind is exit.Findings
+// for a finding and exit.Usage for input it cannot use.
+func VerifyOutput(o Output) error {
+	return verify(Env{Stderr: io.Discard}, verification{Output: o, maxInput: maxInputDefault, maxBody: maxBodyDefault})
+}
+
+// verification is a verify with its settings resolved.
+type verification struct {
+	Output
+	rules, maxInput, maxBody string
+}
 
 // ruleSet is base and the rule files named, comma-separated. A file is one embedded in the binary or one in the sanitizer
 // directory of the roost at roostPath, never both; the roost is opened only when a file is named.
@@ -217,7 +247,7 @@ func list[T any](path, what string, parse func([]byte) ([]T, error)) ([]T, error
 	if path == "" {
 		return nil, nil
 	}
-	data, err := atrest.ReadFile(path, MaxList)
+	data, err := atrest.ReadFile(path, maxList)
 	if err != nil {
 		return nil, exit.Usagef("the %s cannot be read", what)
 	}
@@ -228,35 +258,30 @@ func list[T any](path, what string, parse func([]byte) ([]T, error)) ([]T, error
 	return out, nil
 }
 
-func verify(env Env, flags map[string]string) (err error) {
+func verify(env Env, v verification) (err error) {
 	// A panic says no more than that the run failed.
 	defer func() {
 		if recover() != nil {
 			err = refusal(exit.Internal, "internal error")
 		}
 	}()
-	in := flags["in"]
-	step("verify", in)
-	if in == "" {
+	step("verify", v.In)
+	if v.In == "" {
 		return exit.Usagef("--in is required")
 	}
-	deny, waivers, err := lists(flags["denylist"], flags["waivers"])
+	deny, waivers, err := lists(v.Denylist, v.Waivers)
 	if err != nil {
 		return err
 	}
-	lim, err := ceilings(config.Setting(VerifyFlags, flags, "max-input"), config.Setting(VerifyFlags, flags, "max-body"))
+	lim, err := ceilings(v.maxInput, v.maxBody)
 	if err != nil {
 		return err
 	}
-	eff, err := config.Settings(VerifyFlags, flags, env.Getenv)
-	if err != nil {
-		return notRequired(captureVerify)
-	}
-	recorded, found, err := recordedRules(in)
+	recorded, found, err := recordedRules(v.In)
 	if err != nil {
 		return exit.Usagef("the report beside --in is not usable")
 	}
-	names := flags["rules"]
+	names := v.rules
 	if names == "" && found {
 		var listed []string
 		for _, f := range recorded[1:] {
@@ -264,7 +289,7 @@ func verify(env Env, flags map[string]string) (err error) {
 		}
 		names = strings.Join(listed, ",")
 	}
-	set, err := ruleSet(names, eff["roost"].Val)
+	set, err := ruleSet(names, v.Roost)
 	if err != nil {
 		return err
 	}
@@ -273,7 +298,7 @@ func verify(env Env, flags map[string]string) (err error) {
 			return err
 		}
 	}
-	inR, err := resolve(in)
+	inR, err := resolve(v.In)
 	if err != nil {
 		return exit.Usagef("--in is not usable")
 	}
@@ -282,8 +307,9 @@ func verify(env Env, flags map[string]string) (err error) {
 		return exit.Usagef("--in is no capture directory or IPMI directory")
 	}
 	// Said only once the input is one verify scans, so a refusal of --in stays the run's one line.
+	name := env.Program.Words(captureVerify)
 	if !found {
-		fmt.Fprintf(env.Stderr, "%s: no report beside --in, so no rule file is held to its digest\n", captureVerify)
+		fmt.Fprintf(env.Stderr, "%s: no report beside --in, so no rule file is held to its digest\n", name)
 	}
 	res, err := verifyScan(frm, inR, lim, set, deny, waivers)
 	if errors.Is(err, errTooFindings) {
@@ -303,7 +329,7 @@ func verify(env Env, flags map[string]string) (err error) {
 	for _, f := range res.findings {
 		if !f.Waived {
 			open++
-			fmt.Fprintf(env.Stderr, "%s: finding in %q at %q\n", captureVerify, f.File, f.Pointer)
+			fmt.Fprintf(env.Stderr, "%s: finding in %q at %q\n", name, f.File, f.Pointer)
 		}
 	}
 	if open > 0 {

@@ -17,7 +17,6 @@ import (
 
 	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/platform/answerer"
 )
 
@@ -92,7 +91,7 @@ func prepared(mockup string, seed uint64, now time.Time, plant *Plant) (*builder
 		return nil, nil, "", err
 	}
 	b := &builder{seed: seed, now: now.UTC().Truncate(time.Second), files: files, capture: newCapture(),
-		pass2Changes: redfish.DefaultPass2Changes}
+		pass2Changes: capture.DefaultPass2Changes}
 	if plant.Pass2Changes > 0 {
 		b.pass2Changes = plant.Pass2Changes
 	}
@@ -112,6 +111,6 @@ func prepared(mockup string, seed uint64, now time.Time, plant *Plant) (*builder
 // records them: a recapture held to them follows the log entries the capture holds.
 func newCapture() capdir.Capture {
 	l := capture.DefaultLimits()
-	return capdir.Capture{Target: bmcName, Limits: capdir.Limits{MaxMembers: new(redfish.DefaultMaxMembers),
+	return capdir.Capture{Target: bmcName, Limits: capdir.Limits{MaxMembers: new(capture.DefaultMaxMembers),
 		LogPages: l.LogPages, LogEntries: l.LogEntries}}
 }

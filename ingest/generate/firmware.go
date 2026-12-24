@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/platform"
@@ -40,7 +40,7 @@ func entries(rs []Resource) []entry {
 		if !mayHold(r.Body, "#SoftwareInventory.") {
 			continue
 		}
-		f, err := redfish.Fields(r.Body, "/@odata.type", versionAt, "/RelatedItem", related0, related1)
+		f, err := rfbody.Fields(r.Body, "/@odata.type", versionAt, "/RelatedItem", related0, related1)
 		typ, v, rel := f["/@odata.type"], f[versionAt], f[related0]
 		if err != nil || !strings.HasPrefix(typ.Text, "#SoftwareInventory.") || !v.IsText || v.Count != 1 ||
 			v.Text == "" || !rel.IsText || rel.Count != 1 || f["/RelatedItem"].Count != 1 || f[related1].Count != 0 {

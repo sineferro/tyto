@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -318,7 +318,7 @@ func TestClockDatesAnswers(t *testing.T) {
 		r := &Request{Method: c.method, Path: c.path, Body: []byte(c.body),
 			Header: []wire.Header{{Name: "X-Auth-Token", Value: token}}}
 		if c.body != "" {
-			props, _ := redfish.Sets(r.Body)
+			props, _ := rfbody.Sets(r.Body)
 			r.Write = &Write{Props: props}
 		}
 		dated(c.method+" "+c.path, s.Do(t.Context(), r), c.want)

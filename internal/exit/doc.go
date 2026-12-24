@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Package exit maps errors to the process exit codes of tyto's commands.
+// Package exit maps errors to the process exit codes of the commands.
 //
 // A Kind is an exit code. Codes 0 to 5 are shared by every command:
 //
@@ -15,7 +15,7 @@
 //     ordinary condition.
 //
 // Codes 6 to 9 are kept for the exit codes of programs a command runs (Child), which no Kind may take. A tool adds its
-// own codes from 10 to 255 with Tool, and defines them beside the code that stops with them: capture's are in the capture
+// own codes from 10 to 255, and defines them beside the code that stops with them: capture's are in the capture
 // directory format's vocabulary, record's in its run. A command's help names them.
 //
 // An Error carries the Kind and the words that say why. Code reads the exit code of the outermost

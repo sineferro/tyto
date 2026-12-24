@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
 )
@@ -336,7 +336,7 @@ func buildMirror(s *Set, b *building, caps platform.Capabilities) error {
 	if !ok || res.Status/100 != 2 || len(res.Body) > maxBody || json.Unmarshal(res.Body, &held) != nil {
 		return nil
 	}
-	if v, err := redfish.Locate(res.Body, m.showPointer); err == nil && json.Unmarshal(res.Body[v.Start:v.End],
+	if v, err := rfbody.Locate(res.Body, m.showPointer); err == nil && json.Unmarshal(res.Body[v.Start:v.End],
 		&m.entries) != nil {
 		return nil
 	}

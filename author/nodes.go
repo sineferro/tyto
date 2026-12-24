@@ -8,6 +8,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/yamlread"
 )
 
@@ -23,7 +24,7 @@ func nodeAt(n *yaml.Node, pointer string) *yaml.Node {
 		return n
 	}
 	for _, seg := range strings.Split(pointer, "/")[1:] {
-		seg = unescaped(seg)
+		seg = redfish.Unescape(seg)
 		switch n.Kind {
 		case yaml.MappingNode:
 			var next *yaml.Node
@@ -57,12 +58,6 @@ func text(n *yaml.Node) string {
 	return n.Value
 }
 
-// escaped is s as one segment of a JSON Pointer.
-func escaped(s string) string { return strings.NewReplacer("~", "~0", "/", "~1").Replace(s) }
-
-// unescaped is a segment of a JSON Pointer as the key it names.
-func unescaped(seg string) string { return strings.NewReplacer("~1", "/", "~0", "~").Replace(seg) }
-
 // applied is doc with f applied; doc is changed in place where it is there.
 func applied(doc *yaml.Node, f Fragment) *yaml.Node {
 	if f.Create || doc == nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
@@ -74,7 +69,7 @@ func applied(doc *yaml.Node, f Fragment) *yaml.Node {
 	cur := doc.Content[0]
 	segs := strings.Split(f.At, "/")[1:]
 	for i, seg := range segs {
-		key := unescaped(seg)
+		key := redfish.Unescape(seg)
 		if n, err := strconv.Atoi(key); err == nil && cur.Kind == yaml.SequenceNode {
 			// A gap's pointer names an entry of a list the file holds already.
 			if n < 0 || n >= len(cur.Content) {

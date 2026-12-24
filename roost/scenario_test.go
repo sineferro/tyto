@@ -247,8 +247,9 @@ const argBad = bad + "an argument over 256 bytes or holding a control byte, an o
 
 // The refusals of a scenario's own, one row for each way of each, each planting HUNTER2 where free text is read.
 var scRefusals = []scRow{
-	{"no steps", scHead + "needs: [HUNTER2]\nsteps: []\n", bad + "a need tyto does not know"},
-	{"a feature of a capability's name misspelt", scHead + "needs: [Reset]\nsteps: []\n", bad + "a need tyto does not know"},
+	{"no steps", scHead + "needs: [HUNTER2]\nsteps: []\n", bad + "a need this build does not know"},
+	{"a feature of a capability's name misspelt", scHead + "needs: [Reset]\nsteps: []\n",
+		bad + "a need this build does not know"},
 	{"a need twice", scHead + "needs: [reset, reset]\nsteps: []\n", bad + "a need named twice"},
 	{"no step at all", scHead, bad + "no steps, or more steps than allowed"},
 	{"an arm of desync with no need of it", scHead + "steps:\n  - operator: {act: desync-arm, body: {controller: HUNTER2}}\n",
@@ -441,8 +442,8 @@ var scRefusals = []scRow{
 	{"a tool token that leads with a dash", scTool("t", "{auth: token, token: -HUNTER2, args: [x]}"), argBad},
 	{"a tool of no arguments", scTool("t", "{auth: basic, args: []}"),
 		bad + "a client run of no arguments, or more than allowed"},
-	{"a tool of an authentication tyto does not know", scTool("t", "{auth: HUNTER2, args: [x]}"),
-		bad + "an authentication tyto does not know"},
+	{"a tool of an authentication this build does not know", scTool("t", "{auth: HUNTER2, args: [x]}"),
+		bad + "an authentication this build does not know"},
 	{"a tool of a placeholder outside the set", scTool("t", "{auth: basic, args: [\"{HUNTER2}\"]}"),
 		bad + "a placeholder outside the closed set"},
 	{"a contains check of a Redfish answer", scExpect("{contains: [a]}"), bad + containsKind},
@@ -542,8 +543,8 @@ var scRefusals = []scRow{
 		bad + "a save of no form or more than one, of a pointer that is no pointer, or of a header not kept"},
 	{"a save of a header of a client", scClient("{auth: basic, args: [root], save: [{name: a, header: ETag}]}"),
 		bad + "a save of no form or more than one, of a pointer that is no pointer, or of a header not kept"},
-	{"an authentication tyto does not know", scClient("{auth: HUNTER2, args: [root]}"),
-		bad + "an authentication tyto does not know"},
+	{"an authentication this build does not know", scClient("{auth: HUNTER2, args: [root]}"),
+		bad + "an authentication this build does not know"},
 	{"a token with basic", scClient("{auth: basic, token: HUNTER2, args: [root]}"),
 		bad + "a token with a login or another authentication, or a token authentication with none"},
 	{"a token authentication with no token", scClient("{auth: token, args: [root]}"),

@@ -165,7 +165,7 @@ func TestImageMember(t *testing.T) {
 		t.Run("a text longer than a key's pattern cuts names no image", func(t *testing.T) {
 			was := verifyReport
 			t.Cleanup(func() { verifyReport = was })
-			verifyReport = func(sanitize.Env, map[string]string) error { return nil }
+			verifyReport = func(sanitize.Output) error { return nil }
 			at := managers + "Two"
 			for n, want := range map[int]bool{255: true, 256: false} {
 				name := strings.Repeat("v", n)
@@ -192,7 +192,7 @@ func TestImageMember(t *testing.T) {
 		t.Run("a relay's manager names no image of the BMC's, nor does a body strict JSON refuses", func(t *testing.T) {
 			was := verifyReport
 			t.Cleanup(func() { verifyReport = was })
-			verifyReport = func(sanitize.Env, map[string]string) error { return nil }
+			verifyReport = func(sanitize.Output) error { return nil }
 			image := inventory + "BMC#/Version"
 			for body, want := range map[string][]string{
 				`{"FirmwareVersion":"4.1"}`:                                {image, managers + "Two#/FirmwareVersion"},

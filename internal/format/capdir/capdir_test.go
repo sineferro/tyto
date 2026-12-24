@@ -789,7 +789,7 @@ func TestBody(t *testing.T) {
 	})
 }
 
-func TestEscapeValue(t *testing.T) {
+func TestEscapeNonUTF8(t *testing.T) {
 	for in, want := range map[string]struct {
 		out string
 		raw bool
@@ -803,13 +803,13 @@ func TestEscapeValue(t *testing.T) {
 		"\xe2\x82":       {`\xe2\x82`, true},
 		"ok \u00e9 \xc3": {"ok \u00e9 " + `\xc3`, true},
 	} {
-		if out, raw := capdir.EscapeValue(in); out != want.out || raw != want.raw {
-			t.Errorf("EscapeValue(%q) = %q, %v; want %q, %v", in, out, raw, want.out, want.raw)
+		if out, raw := capdir.EscapeNonUTF8(in); out != want.out || raw != want.raw {
+			t.Errorf("EscapeNonUTF8(%q) = %q, %v; want %q, %v", in, out, raw, want.out, want.raw)
 		}
 	}
 }
 
-func TestRedacted(t *testing.T) {
+func TestRedactionLen(t *testing.T) {
 	for in, want := range map[string]struct {
 		n  int
 		ok bool
@@ -821,8 +821,8 @@ func TestRedacted(t *testing.T) {
 		"<redacted:12>x":       {0, false},
 		"Bearer <redacted:12>": {0, false},
 	} {
-		if n, ok := capdir.Redacted(in); n != want.n || ok != want.ok {
-			t.Errorf("Redacted(%q) = %d, %v; want %d, %v", in, n, ok, want.n, want.ok)
+		if n, ok := capdir.RedactionLen(in); n != want.n || ok != want.ok {
+			t.Errorf("RedactionLen(%q) = %d, %v; want %d, %v", in, n, ok, want.n, want.ok)
 		}
 	}
 }

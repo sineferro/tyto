@@ -12,7 +12,7 @@ import (
 )
 
 // Kind is an error kind with a fixed exit code.
-// Codes 0-5 are shared by every tyto subcommand; tools add codes from 10.
+// Codes 0-5 are shared by every command; tools add codes from 10.
 type Kind int
 
 // The kinds every command shares; the package doc says who returns each.
@@ -34,7 +34,7 @@ type Error struct {
 	child int
 }
 
-// Child is the error of a command that ran another program which exited with code, so that tyto exits as that
+// Child is the error of a command that ran another program which exited with code, so that the command exits as that
 // program did, codes 6 to 9 included, which no Kind may take. A code outside 1 to 255 is Internal. Its Kind is Internal
 // whatever the code, so only Code reports the program's own.
 func Child(code int, err error) *Error {
@@ -49,14 +49,6 @@ func (e *Error) Error() string {
 }
 
 func (e *Error) Unwrap() error { return e.Err }
-
-// Tool returns the kind of a tool's own exit code. n must be 10 to 255; anything else is Internal, not an error.
-func Tool(n int) Kind {
-	if n < 10 { // else Tool(3) would alias Unreachable; valid catches the top end
-		return Internal
-	}
-	return Kind(n)
-}
 
 func (k Kind) valid() bool { return (k >= OK && k <= Internal) || (k >= 10 && k <= 255) }
 

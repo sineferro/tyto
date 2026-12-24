@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform/profile"
@@ -25,7 +26,7 @@ import (
 type Write struct{ Props []Property }
 
 // Property is one property a write sets: its JSON pointer and its value, raw, as the view's parse of the body gives it.
-type Property = redfish.Set
+type Property = rfbody.Set
 
 // WriteClass is where an accepted write to a property lands.
 type WriteClass int
@@ -631,12 +632,12 @@ type onCapture struct {
 // capturedFor is what body holds for each of props, read in one pass however many there are. A body the reader
 // refuses holds nothing.
 func capturedFor(body []byte, props []Property) []onCapture {
-	as := make([]redfish.Address, 0, 2*len(props))
+	as := make([]rfbody.Address, 0, 2*len(props))
 	for _, p := range props {
-		as = append(as, redfish.Address{Pointer: p.Pointer}, redfish.Address{Pointer: p.Pointer + "@Redfish.AllowableValues"})
+		as = append(as, rfbody.Address{Pointer: p.Pointer}, rfbody.Address{Pointer: p.Pointer + "@Redfish.AllowableValues"})
 	}
 	out := make([]onCapture, len(props))
-	spans, found, err := redfish.LocateAll(body, as)
+	spans, found, err := rfbody.LocateAll(body, as)
 	if err != nil {
 		return out
 	}
@@ -716,7 +717,7 @@ func (s *Sim) advertised(path string) bool {
 		tokens, act = append(tokens, "Oem"), oem
 	}
 	res, _ := s.src.Captured(owner)
-	span, err := redfish.Locate(res.Body, redfish.Pointer(append(tokens, "#"+act, "target")...))
+	span, err := rfbody.Locate(res.Body, redfish.Pointer(append(tokens, "#"+act, "target")...))
 	var target string
 	return err == nil && json.Unmarshal(res.Body[span.Start:span.End], &target) == nil && target == path
 }
@@ -825,7 +826,7 @@ const maxValue = 4 << 10
 // lands says whether a value stored at pointer is served in body: in place of the one there, or as a new member of
 // the object that would hold it.
 func lands(body []byte, pointer string) bool {
-	at, found, err := redfish.LocateAll(body, []redfish.Address{{Pointer: pointer}, {Pointer: parentOf(pointer)}})
+	at, found, err := rfbody.LocateAll(body, []rfbody.Address{{Pointer: pointer}, {Pointer: parentOf(pointer)}})
 	switch {
 	case err != nil:
 		return false
@@ -881,19 +882,19 @@ func spliced(body []byte, ks []Kept, pinned []string) ([]byte, bool) {
 	if len(mine) == 0 {
 		return body, false
 	}
-	at := make([]redfish.Address, len(mine))
-	in := make([]redfish.Address, len(mine))
+	at := make([]rfbody.Address, len(mine))
+	in := make([]rfbody.Address, len(mine))
 	for i, k := range mine {
-		at[i], in[i] = redfish.Address{Pointer: k.Pointer}, redfish.Address{Pointer: parentOf(k.Pointer)}
+		at[i], in[i] = rfbody.Address{Pointer: k.Pointer}, rfbody.Address{Pointer: parentOf(k.Pointer)}
 	}
-	spans, found, err := redfish.LocateAll(body, at)
+	spans, found, err := rfbody.LocateAll(body, at)
 	if err != nil {
 		return body, false
 	}
 	var objs []redfish.Span
 	var held []bool
 	if slices.Contains(found, false) {
-		if objs, held, err = redfish.LocateAll(body, in); err != nil {
+		if objs, held, err = rfbody.LocateAll(body, in); err != nil {
 			return body, false
 		}
 	}

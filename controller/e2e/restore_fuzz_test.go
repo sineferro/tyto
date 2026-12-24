@@ -10,6 +10,7 @@ import (
 
 	"github.com/sineferro/tyto/controller"
 	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 func FuzzRestore(f *testing.F) {
@@ -50,7 +51,7 @@ func FuzzRestore(f *testing.F) {
 			t.Fatalf("restored %+v, saved back %+v", d, got)
 		}
 		served := w.read(path)
-		if err := rf.VisitScalars(served.Body, 1<<20, func([]byte, byte, rf.Span) error { return nil }); err != nil {
+		if err := rfbody.VisitScalars(served.Body, 1<<20, func([]byte, byte, rf.Span) error { return nil }); err != nil {
 			t.Fatalf("the restored value %q leaves the served body %q unreadable: %v", value, served.Body, err)
 		}
 		if got, held := valueAt(t, served, pointer); !empty && (!held || !sameJSON(got, value)) {

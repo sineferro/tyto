@@ -10,6 +10,7 @@ import (
 
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
@@ -64,7 +65,7 @@ func buildStored(s *Set, b *building, caps platform.Capabilities) error {
 			if !ok || platform.NotSettings(at) || res.Status/100 != 2 || len(res.Body) > maxBody {
 				continue
 			}
-			if v, err := redfish.Locate(res.Body, p.Pointer); err == nil && kindName(res.Body[v.Start:v.End]) == p.Kind {
+			if v, err := rfbody.Locate(res.Body, p.Pointer); err == nil && kindName(res.Body[v.Start:v.End]) == p.Kind {
 				st.places = append(st.places, controller.Place{Path: at, Pointer: p.Pointer})
 			}
 		}

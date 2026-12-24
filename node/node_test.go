@@ -18,13 +18,16 @@ import (
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/tyto/view/https"
+	"github.com/sineferro/tyto/view/ipmi"
 )
 
 // closing is a listener that notes its Close.
@@ -403,8 +406,8 @@ func TestSynthesis(t *testing.T) {
 		coll := resourceAt(t, r.store, qryLinkSet(other)).Body
 		for q, want := range map[string][]byte{
 			levelsOne: wantInlined(t, r.store, coll, 1), "$expand=.($levels=3)": wantInlined(t, r.store, coll, 3),
-			"$expand=*($levels=2)": wantExpanded(t, r.store, coll, rf.Expand{Kind: '*', Levels: 2}, 1<<10),
-			"$expand=~($levels=2)": wantExpanded(t, r.store, coll, rf.Expand{Kind: '~', Levels: 2}, 1<<10),
+			"$expand=*($levels=2)": wantExpanded(t, r.store, coll, rfbody.Expand{Kind: '*', Levels: 2}, 1<<10),
+			"$expand=~($levels=2)": wantExpanded(t, r.store, coll, rfbody.Expand{Kind: '~', Levels: 2}, 1<<10),
 		} {
 			expandsAs(t, r, qryLinkSet(other)+"?"+q, want, relayedAs(r))
 		}
@@ -571,4 +574,15 @@ func TestRequestsDroppedAcrossLives(t *testing.T) {
 			}
 		})
 	})
+}
+
+// TestConnectionCaps holds the caps that platform data is judged by to those the listeners keep.
+func TestConnectionCaps(t *testing.T) {
+	if https.DefaultConns != platform.DefaultConns || https.MaxConns != platform.MaxConns {
+		t.Errorf("the listener keeps %d and %d, platform data states %d and %d", https.DefaultConns, https.MaxConns,
+			platform.DefaultConns, platform.MaxConns)
+	}
+	if ipmi.DefaultSessions != platform.DefaultSessions {
+		t.Errorf("the IPMI server keeps %d sessions, platform data states %d", ipmi.DefaultSessions, platform.DefaultSessions)
+	}
 }

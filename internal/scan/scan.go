@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sineferro/tyto/internal/identity"
+	"github.com/sineferro/tyto/internal/identity/facts"
 )
 
 // annotations are the domains an OData annotation reads as, in a name such as Members@odata.count.
@@ -28,11 +29,11 @@ type Found struct {
 
 // The matchers a Match names.
 const (
-	MAC    = identity.ShapeMAC
-	IPv4   = identity.ShapeIPv4
-	IPv6   = identity.ShapeIPv6
-	UUID   = identity.ShapeUUID
-	Hex    = identity.ShapeHex
+	MAC    = facts.ShapeMAC
+	IPv4   = facts.ShapeIPv4
+	IPv6   = facts.ShapeIPv6
+	UUID   = facts.ShapeUUID
+	Hex    = facts.ShapeHex
 	Base64 = "base64"
 	Email  = "email"
 	Crypt  = "crypt" // a crypt(5) password hash

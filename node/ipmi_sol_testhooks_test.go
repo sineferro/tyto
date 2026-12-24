@@ -22,6 +22,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -629,15 +630,15 @@ func TestIPMISerialStale(t *testing.T) {
 	advanced(t, r.n, "10s")
 	c.typed("to a host that has gone off since", "x", 0, rmcp.SOLNACK)
 	c.typed("nothing to it", "", 0, 0)
-	c.answers("a setting", c.s, 0, proto.NetFnTransport, setSerial, 1, 1, 0)
-	if got := c.answers("the setting", c.s, 0, proto.NetFnTransport, getSerial, 1, 1, 0, 0); len(got) != 2 || got[1] != 1 {
+	c.answers("a setting", c.s, 0, ipmitable.NetFnTransport, setSerial, 1, 1, 0)
+	if got := c.answers("the setting", c.s, 0, ipmitable.NetFnTransport, getSerial, 1, 1, 0, 0); len(got) != 2 || got[1] != 1 {
 		t.Errorf("stale: serial over LAN is %x, want it enabled as it was", got)
 	}
 	c.wantQuiet("stale")
 	ipmiSet(t, r.n, "up", 204)
 	c.told("up again, whose host is off", rmcp.SOLNACK|rmcp.SOLUnavailable)
 	c.shows("up again, what was written before it was activated too", "after and more")
-	if got := c.answers("the setting", c.s, 0, proto.NetFnTransport, getSerial, 1, 1, 0, 0); len(got) != 2 || got[1] != 0 {
+	if got := c.answers("the setting", c.s, 0, ipmitable.NetFnTransport, getSerial, 1, 1, 0, 0); len(got) != 2 || got[1] != 0 {
 		t.Errorf("up again: serial over LAN is %x, want it disabled", got)
 	}
 
@@ -850,7 +851,7 @@ func TestIPMISerialRows(t *testing.T) {
 	snap := snapshotOf(t, r.n)
 	l := lanOf(t, r)
 	s := l.as(replayAccount, proto.PrivilegeAdministrator)
-	l.answers("the retries", s, 0, proto.NetFnTransport, setSerial, 1, 4, 2, 10)
+	l.answers("the retries", s, 0, ipmitable.NetFnTransport, setSerial, 1, 4, 2, 10)
 	changed := slices.Clone(defaults)
 	changed[6] = "retries=2 client"
 	want(r.n, "set by a client", changed...)

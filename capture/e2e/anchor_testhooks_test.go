@@ -18,7 +18,6 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/capture"
-	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
@@ -167,7 +166,7 @@ func TestResumeAnchors(t *testing.T) {
 			}
 			res := resumeIn(t, b, dir, func(r *capture.Run) { r.Auth.Password = "wrong" })
 			ended(t, res, dir, 11, "auth")
-			got := readOut(t, atrest.Dir{Path: dir})
+			got := readOut(t, capture.Dir{Path: dir})
 			for _, p := range probes {
 				if !slices.ContainsFunc(got.Probes, func(q capdir.Probe) bool {
 					return q.ID == p.ID && q.Outcome == "sent" && q.Seq != nil && *q.Seq == p.Seq

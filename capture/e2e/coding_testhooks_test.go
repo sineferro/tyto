@@ -18,7 +18,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/internal/credential"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/testing/stubbmc"
@@ -66,7 +66,7 @@ func TestCodedBodies(t *testing.T) {
 	}
 	lineOf := func(t *testing.T, dir string) (string, []byte, string, [][2]string) {
 		t.Helper()
-		for _, l := range readOut(t, atrest.Dir{Path: dir}).Requests {
+		for _, l := range readOut(t, capture.Dir{Path: dir}).Requests {
 			if l.URL != echo {
 				continue
 			}

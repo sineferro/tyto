@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/testing/build"
@@ -63,7 +64,7 @@ func treeBuilder(t *build.Tree, opts Tree) (*builder, *plan, error) {
 	b := &builder{
 		seed: opts.Seed, now: opts.Now.UTC().Truncate(time.Second), files: maps.Clone(t.Files), tree: t,
 		capture:      newCapture(),
-		pass2Changes: cmp.Or(max(plant.Pass2Changes, 0), redfish.DefaultPass2Changes),
+		pass2Changes: cmp.Or(max(plant.Pass2Changes, 0), capture.DefaultPass2Changes),
 	}
 	b.capture.Family = opts.Family
 	if err := pl.apply(b); err != nil {

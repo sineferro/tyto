@@ -22,7 +22,7 @@ import (
 	"github.com/sineferro/tyto/author"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/cli/command"
+	"github.com/sineferro/tyto/internal/command"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/testing/machines"

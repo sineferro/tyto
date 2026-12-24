@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/internal/dirlock"
 	"github.com/sineferro/tyto/internal/marker"
 	"github.com/sineferro/tyto/sanitize"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -58,7 +58,7 @@ func hookedInputs(t *testing.T) {
 		if tries == 0 || slices.Contains(held, false) {
 			t.Errorf("the input was free to a capture run during the run: %d points, held %v", tries, held)
 		}
-		f, err := atrest.Lock(clock.Real(), in, true)
+		f, err := dirlock.Lock(clock.Real(), in, true)
 		if err != nil {
 			t.Errorf("the input is still held after the run: %v", err)
 		} else {

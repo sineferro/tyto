@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/controller"
-	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // FuzzAccountCreate sends any body as an Administrator's create. Whatever is created holds a name a login can
@@ -34,7 +34,7 @@ func FuzzAccountCreate(f *testing.F) {
 		w := acctRig(t, families[0], acctTree(acctMap, acctRoles, policyA))
 		w.enrolled("maker-h", "pw-h-02468", "Operator")
 		var parsed *controller.Write
-		if sets, ok := rf.Sets([]byte(body)); ok {
+		if sets, ok := rfbody.Sets([]byte(body)); ok {
 			parsed = &controller.Write{Props: sets}
 		}
 		got := w.writeAs("POST", acctsPath, []byte(body), parsed)
@@ -86,7 +86,7 @@ func FuzzAccountPatch(f *testing.F) {
 		w := acctRig(t, families[0], acctTree(acctMap, acctRoles, policyA))
 		loc := w.enrolled("fz-a", "pw-fz-01234", "ReadOnly")
 		var parsed *controller.Write
-		if sets, ok := rf.Sets([]byte(body)); ok {
+		if sets, ok := rfbody.Sets([]byte(body)); ok {
 			parsed = &controller.Write{Props: sets}
 		}
 		by := basicFor(admin)

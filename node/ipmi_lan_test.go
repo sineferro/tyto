@@ -15,8 +15,9 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	proto "github.com/sineferro/tyto/internal/ipmi"
-	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	"github.com/sineferro/tyto/testing/machines"
@@ -78,14 +79,15 @@ func wiredServed(t *testing.T, lan string, more ...machines.Change) (*replay, *l
 // sets has the administrator's session set a parameter, which must be answered with the completion code.
 func (l *lan) sets(what string, s *ipmiclient.Session, code, number uint8, data ...byte) {
 	l.t.Helper()
-	l.answers(what, s, code, proto.NetFnTransport, setLAN, append([]byte{0x0e, number}, data...)...)
+	l.answers(what, s, code, ipmitable.NetFnTransport, setLAN, append([]byte{0x0e, number}, data...)...)
 }
 
 // wantLAN checks parameters of the LAN configuration, each by its number.
 func (l *lan) wantLAN(what string, s *ipmiclient.Session, want map[uint8][]byte) {
 	l.t.Helper()
 	for number, data := range want {
-		got := l.answers(fmt.Sprintf("%s: parameter %d", what, number), s, 0, proto.NetFnTransport, getLAN, 0x0e, number, 0, 0)
+		got := l.answers(fmt.Sprintf("%s: parameter %d", what, number), s, 0, ipmitable.NetFnTransport, getLAN, 0x0e,
+			number, 0, 0)
 		if !bytes.Equal(got, append([]byte{0x11}, data...)) {
 			l.t.Errorf("%s: parameter %d is % x, want 11 % x", what, number, got, data)
 		}
@@ -99,7 +101,7 @@ func wantPort(t *testing.T, r *replay, what, want string) {
 	var got []string
 	for _, pointer := range []string{"/IPv4Addresses/0/Address", "/IPv4Addresses/0/SubnetMask", "/IPv4Addresses/0/Gateway",
 		"/IPv4Addresses/0/AddressOrigin", "/MACAddress", "/VLAN/VLANId", "/VLAN/VLANEnable", "/IPv4Addresses/1/Address"} {
-		at, err := rf.Locate(body, pointer)
+		at, err := rfbody.Locate(body, pointer)
 		if err != nil {
 			t.Fatalf("%s: Redfish shows nothing at %s", what, pointer)
 		}
@@ -179,7 +181,7 @@ func TestIPMILAN(t *testing.T) {
 				6: {255, 255, 0, 0}, 12: make([]byte, 4), 20: {42, 0}})
 			l.wantLAN("after a PATCH, as Redfish shows it", s, portShown(t, r))
 			for _, number := range []uint8{8, 9, 17, 18, 19, 25, 26, 27, 50, 192} {
-				l.answers(fmt.Sprintf("parameter %d", number), s, 0x80, proto.NetFnTransport, getLAN, 0x0e, number, 0, 0)
+				l.answers(fmt.Sprintf("parameter %d", number), s, 0x80, ipmitable.NetFnTransport, getLAN, 0x0e, number, 0, 0)
 			}
 		})
 		t.Run("a set that states constants and places", func(t *testing.T) {
@@ -438,7 +440,7 @@ func TestIPMILANUnplaced(t *testing.T) {
 			s := l.as(replayAccount, proto.PrivilegeAdministrator)
 			l.wantLAN(name, s, c.want)
 			for _, number := range askedByPrint {
-				l.answers(fmt.Sprintf("parameter %d", number), s, 0, proto.NetFnTransport, getLAN, 0x0e, number, 0, 0)
+				l.answers(fmt.Sprintf("parameter %d", number), s, 0, ipmitable.NetFnTransport, getLAN, 0x0e, number, 0, 0)
 			}
 			l.sets("an address", s, 0x82, 3, 192, 0, 2, 1)
 			row := operator.Sourced{Controller: "bmc", Name: "IPMI LAN constants", Value: c.constant, From: "provisional"}

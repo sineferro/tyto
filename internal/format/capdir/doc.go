@@ -9,8 +9,8 @@
 // format; a sanitized directory has none), capture.json (Capture, the run's metadata, written when the run starts and
 // whole again when it ends), requests.jsonl (a Request per line, seq rising, each body kept in bodies/ and named, sized
 // and hashed by its line), links.jsonl (a Link per line), probes.jsonl (a Probe per line, the catalogue's order),
-// volatile.json (what the second pass found) and, while the capture can still be resumed, journal (Journal, the state
-// no line can rebuild). It never holds a credential.
+// volatile.json (what the second pass found) and, while the capture can still be resumed, journal (the state
+// no line can rebuild, which the capture tool alone reads and writes). It never holds a credential.
 //
 // # Reading
 //

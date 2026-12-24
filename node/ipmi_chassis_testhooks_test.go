@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
@@ -86,7 +87,7 @@ func TestIPMIChassisControl(t *testing.T) {
 			s := l.as(replayAccount, proto.PrivilegeOperator)
 			done := since(r.n.model.m)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-			l.unanswers("down", s, proto.NetFnChassis, chassisControl, down)
+			l.unanswers("down", s, ipmitable.NetFnChassis, chassisControl, down)
 			booted(t, r.n)
 			if got := powerState(t, r); got != "On" || len(done()) != 0 {
 				t.Errorf("the system is %s and the machine did %+v, want it on and nothing", got, done())
@@ -475,7 +476,7 @@ func TestIPMIControlACCycle(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface", machines.Replace(surfaceSet, "ipmi: {}", "ipmi: {control: {cycle: ac-cycle}}")))
 	l := lanOf(t, r)
 	s := l.as(replayAccount, proto.PrivilegeOperator)
-	l.last("cycle", s, proto.NetFnChassis, chassisControl, cycle)
+	l.last("cycle", s, ipmitable.NetFnChassis, chassisControl, cycle)
 	l.wantSilent("as the controller boots", s)
 	booted(t, r.n)
 	l.ended("after the cycle", s)
@@ -526,7 +527,7 @@ func TestIPMIChassisFaults(t *testing.T) {
 	}
 	cleared(t, r.n)
 	armed(t, r.n, `{"kind":"ipmi-drop","netFn":6,"command":2,"count":1}`)
-	if _, err := s.Command(l.ctx, proto.NetFnChassis, chassisStatus); err != nil {
+	if _, err := s.Command(l.ctx, ipmitable.NetFnChassis, chassisStatus); err != nil {
 		t.Errorf("a command of another function: %v", err)
 	}
 	// The fence's ping comes after the command, to a controller that is down by then and drops it.

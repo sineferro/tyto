@@ -10,7 +10,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/machine/null"
@@ -156,7 +156,7 @@ func TestRelaysExpandDepth(t *testing.T) {
 	}
 	r := reader{bodies: bodies}
 	expand := func(a, b *answering) string {
-		reads := controller.WithQueries(controller.Reads{From: r, Bounds: redfish.Bounds{Bodies: 64, Bytes: 1 << 20},
+		reads := controller.WithQueries(controller.Reads{From: r, Bounds: rfbody.Bounds{Bodies: 64, Bytes: 1 << 20},
 			Bounded: func() {}, Queries: profile.Queries{Expand: map[string]profile.Value[profile.Expansion]{
 				"": {V: profile.Expansion{Levels: 3}}}}})
 		s, _ := twoRelays(t, a, b, bodies, reads)

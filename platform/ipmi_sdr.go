@@ -187,7 +187,7 @@ func rawRecord(text string) (records.Stored, error) {
 func (g *IPMIReading) check(r records.Record) (key string, err error) {
 	s := records.SensorOf(r)
 	if s == nil {
-		return "", errors.New("a record of no sensor that tyto reads")
+		return "", errors.New("a record of no sensor that this build reads")
 	}
 	if _, own := s.ID(); !own {
 		return "", errors.New("a sensor of another owner than the controller, 0x20 on channel 0")

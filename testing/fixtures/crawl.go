@@ -107,7 +107,7 @@ func Crawl(out string, recs []answerer.Record, at time.Time, family, platform st
 		seq := i + 1
 		resp, escaped := make([][2]string, len(r.Headers)), []int(nil)
 		for j, h := range r.Headers {
-			v, raw := capdir.EscapeValue(h.Value)
+			v, raw := capdir.EscapeNonUTF8(h.Value)
 			if raw {
 				escaped = append(escaped, j)
 			}
@@ -148,7 +148,7 @@ func ReadCrawl(dir string) ([]answerer.Record, error) {
 			v := h[1]
 			if slices.Contains(r.RawHeaders, i) {
 				var ok bool
-				if v, ok = capdir.UnescapeValue(v); !ok {
+				if v, ok = capdir.UnescapeNonUTF8(v); !ok {
 					return nil, errors.New("fixtures: a header that reads as escaped does not")
 				}
 			}

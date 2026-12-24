@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -99,7 +100,7 @@ func render(t testing.TB, path string, captured controller.Resource, binding con
 // scalars are body's scalars by pointer, each its JSON kind and its literal.
 func scalars(body []byte) (map[string]string, bool) {
 	out := map[string]string{}
-	err := redfish.VisitScalars(body, 1<<20, func(p []byte, kind byte, at redfish.Span) error {
+	err := rfbody.VisitScalars(body, 1<<20, func(p []byte, kind byte, at redfish.Span) error {
 		out[string(p)] = string(kind) + string(body[at.Start:at.End])
 		return nil
 	})

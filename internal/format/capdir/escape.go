@@ -14,12 +14,12 @@ import (
 // isEscaped reports whether v is a header value written as capture records one that is not valid
 // UTF-8: each invalid byte as \xNN, a backslash as \\, and at least one invalid byte.
 func isEscaped(v string) bool {
-	raw, ok := UnescapeValue(v)
+	raw, ok := UnescapeNonUTF8(v)
 	return ok && !utf8.ValidString(raw) && escape(raw) == v
 }
 
-// UnescapeValue is the bytes a header value EscapeValue wrote stands for, and whether v reads as one.
-func UnescapeValue(v string) (string, bool) {
+// UnescapeNonUTF8 is the bytes a header value or reason EscapeNonUTF8 wrote stands for, and whether v reads as one.
+func UnescapeNonUTF8(v string) (string, bool) {
 	var raw []byte
 	for i := 0; i < len(v); i++ {
 		switch {
@@ -42,18 +42,18 @@ func UnescapeValue(v string) (string, bool) {
 	return string(raw), true
 }
 
-// EscapeValue is a header value as requests.jsonl holds it: v as it is when it is valid UTF-8,
-// else each invalid byte as \xNN and each backslash doubled, with true, so the caller lists its
-// index in RawHeaders.
-func EscapeValue(v string) (string, bool) {
+// EscapeNonUTF8 is a header value or reason as requests.jsonl holds it: v as it is when it is valid UTF-8,
+// else each invalid byte as \xNN and each backslash doubled, with true, so the caller lists a header's
+// index in RawHeaders, or sets RawReason.
+func EscapeNonUTF8(v string) (string, bool) {
 	if utf8.ValidString(v) {
 		return v, false
 	}
 	return escape(v), true
 }
 
-// Redacted is the length of the redaction a header value is exactly, as a capture holds one.
-func Redacted(v string) (int, bool) { return credential.Redacted(v) }
+// RedactionLen is the length of the redaction a header value is exactly, as a capture holds one.
+func RedactionLen(v string) (int, bool) { return credential.Redacted(v) }
 
 func escape(v string) string {
 	var b strings.Builder

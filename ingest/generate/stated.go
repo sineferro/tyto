@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
 )
@@ -282,7 +283,7 @@ func readBody(body []byte) ([]scalar, map[string]scalar, error) {
 	var list []scalar
 	byPointer := map[string]scalar{}
 	kept := 0
-	err := redfish.VisitScalars(body, maxScalars, func(p []byte, kind byte, at redfish.Span) error {
+	err := rfbody.VisitScalars(body, maxScalars, func(p []byte, kind byte, at redfish.Span) error {
 		if len(p) == 0 {
 			return nil
 		}
@@ -303,7 +304,7 @@ func readBody(body []byte) ([]scalar, map[string]scalar, error) {
 		return nil
 	})
 	switch {
-	case errors.Is(err, ErrTooLarge) || errors.Is(err, redfish.ErrTooMany):
+	case errors.Is(err, ErrTooLarge) || errors.Is(err, rfbody.ErrTooMany):
 		return nil, nil, ErrTooLarge
 	case err != nil:
 		return nil, nil, nil

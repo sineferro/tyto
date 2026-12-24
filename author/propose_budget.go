@@ -14,6 +14,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
@@ -64,13 +65,13 @@ func (p *proposer) sized(f Fragment) [2]int {
 	var n [2]int
 	for i := 1; i < len(segs); i++ {
 		if nodeAt(doc, "/"+strings.Join(segs[:i], "/")) == nil {
-			line := Emit(Map{{unescaped(segs[i-1]), Map{{"k", "v"}}}})
+			line := Emit(Map{{redfish.Unescape(segs[i-1]), Map{{"k", "v"}}}})
 			line = line[:bytes.IndexByte(line, '\n')+1]
 			n[0] += 2*(i-1) + len(line)
 			n[1] += 2
 		}
 	}
-	text, depth := Emit(Map{{unescaped(segs[len(segs)-1]), f.Value}}), len(segs)-1
+	text, depth := Emit(Map{{redfish.Unescape(segs[len(segs)-1]), f.Value}}), len(segs)-1
 	if _, adds := f.adds(); adds {
 		if at := nodeAt(doc, f.At); at != nil && at.Kind == yaml.SequenceNode {
 			text, depth = Emit(f.Value), len(segs)

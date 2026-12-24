@@ -218,7 +218,7 @@ func TestVersion(t *testing.T) {
 		})
 
 		t.Run("tyto --version", func(t *testing.T) {
-			stamped := built(t, "-ldflags", "-X github.com/sineferro/tyto/internal/version.stamped=v1.2.0-ae54678")
+			stamped := built(t, "-ldflags", "-X main.stamped=v1.2.0-ae54678")
 			for name, c := range map[string]struct{ bin, want string }{
 				"stamped":                            {stamped, "v1.2.0-ae54678\n"},
 				"unstamped, with no VCS information": {built(t, "-buildvcs=false"), "unknown\n"},

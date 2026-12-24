@@ -14,6 +14,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/testing/ipmiclient"
@@ -62,9 +63,9 @@ func TestIPMIDefaults(t *testing.T) {
 	wants("a record that is not there", storageFn, getLogEntry, []byte{0, 0, 2, 0, 0, 0xff}, 0xcb)
 	wants("under another reservation", storageFn, getLogEntry, []byte{9, 0, 1, 0, 0, 0xff}, 0xc5)
 
-	wants("the level of serial over LAN", proto.NetFnTransport, getSerial, []byte{1, 2, 0, 0}, 0, 0x11, 0xc2)
-	wants("100 ms to accumulate, and a threshold of 1", proto.NetFnTransport, getSerial, []byte{1, 3, 0, 0}, 0, 0x11, 20, 1)
-	wants("7 retries, each 100 ms", proto.NetFnTransport, getSerial, []byte{1, 4, 0, 0}, 0, 0x11, 7, 10)
+	wants("the level of serial over LAN", ipmitable.NetFnTransport, getSerial, []byte{1, 2, 0, 0}, 0, 0x11, 0xc2)
+	wants("100 ms to accumulate, and a threshold of 1", ipmitable.NetFnTransport, getSerial, []byte{1, 3, 0, 0}, 0, 0x11, 20, 1)
+	wants("7 retries, each 100 ms", ipmitable.NetFnTransport, getSerial, []byte{1, 4, 0, 0}, 0, 0x11, 7, 10)
 	wants("the end of none", proto.NetFnApp, deactivatePayload, []byte{1, 1, 0, 0, 0, 0}, 0x80)
 	p := l.activates("serial over LAN", s)
 	silent := func(what string) {

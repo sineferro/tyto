@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
@@ -344,11 +345,11 @@ func TestLatency(t *testing.T) {
 		w.ends("outside a session, of a process that is gone", true, false)
 		d := deskOf()
 		w = faulted(t, view.Config{Table: d.table}).waits("", 1, 2)
-		d.active.Mode = ipmi.ModeDisabled
+		d.active.Mode = ipmitable.ModeDisabled
 		w.ends("outside a session, on a channel disabled since", true, false)
 		d = deskOf()
 		w = faulted(t, view.Config{Table: d.table}).waits("root", 1, 2)
-		d.active.Mode = ipmi.ModeDisabled
+		d.active.Mode = ipmitable.ModeDisabled
 		w.held.answer(true)
 		w.f.wantRan("in a session, on a channel disabled since", 1, view.Ran{Length: 2, Fault: view.FaultLatency,
 			Command: view.Command{NetFn: probes, Number: four}})
@@ -459,4 +460,4 @@ func TestFaultOfRefusedWrite(t *testing.T) {
 // ended is a table whose session is over by the turn of each write.
 type ended struct{ *desk }
 
-func (ended) SetName(uint8, string) error { return errors.Join(ipmi.ErrEnded) }
+func (ended) SetName(uint8, string) error { return errors.Join(ipmitable.ErrEnded) }

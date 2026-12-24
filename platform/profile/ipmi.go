@@ -460,7 +460,7 @@ func checkDevice(d IPMIDevice, version string, bad func(place, says string) erro
 	}
 	re, err := regexp.Compile(version)
 	if err != nil || len(version) > maxPattern {
-		return bad("/version/value", "a pattern tyto cannot read, or over 1 KiB")
+		return bad("/version/value", "a pattern this build cannot read, or over 1 KiB")
 	}
 	var groups []string
 	for _, g := range re.SubexpNames()[1:] {

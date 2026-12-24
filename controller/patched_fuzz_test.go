@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // FuzzPatched holds that each property a PATCH body is read to set is named by a pointer that finds, in the body,
@@ -32,7 +32,7 @@ func FuzzPatched(f *testing.F) {
 		}
 		at := -1
 		for _, p := range values {
-			s, err := redfish.Locate(body, p.Pointer)
+			s, err := rfbody.Locate(body, p.Pointer)
 			if err != nil || !bytes.Equal(body[s.Start:s.End], p.Value) {
 				t.Fatalf("%q names %v, not the %d bytes taken for it", p.Pointer, err, len(p.Value))
 			}

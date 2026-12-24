@@ -268,8 +268,8 @@ func TestProposedBounds(t *testing.T) {
 			return all[0].Fragments, cp
 		}
 		// No proposal changes the capture, so its verify, half of each run, is left to the tests of it.
-		defer func(was func(sanitize.Env, map[string]string) error) { verifyReport = was }(verifyReport)
-		verifyReport = func(sanitize.Env, map[string]string) error { return nil }
+		defer func(was func(sanitize.Output) error) { verifyReport = was }(verifyReport)
+		verifyReport = func(sanitize.Output) error { return nil }
 		valued := func(fs []Fragment, file, at string) int {
 			n := 0
 			for _, f := range fs {

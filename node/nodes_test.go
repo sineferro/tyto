@@ -11,6 +11,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/platform/answerer"
@@ -82,7 +83,7 @@ func TestCrashHaltsItsOwnReports(t *testing.T) {
 	}
 	near := &relay{id: nearID, rep: reports("n", "near.q")}
 	far := &relay{id: farID, rep: reports("f", "far.q")}
-	n := &Node{clk: clock.NewScaled(clk), life: &life{relays: map[answerer.ID]*relay{nearID: near, farID: far}}}
+	n := &Node{clk: nodeclock.NewScaled(clk), life: &life{relays: map[answerer.ID]*relay{nearID: near, farID: far}}}
 	near.n, far.n = n, n
 	near.crashed(nil)
 	for i := 1; i <= 3; i++ {

@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sineferro/tyto/internal/identity"
+	"github.com/sineferro/tyto/internal/identity/facts"
 )
 
 var errRefused = errors.New("rules: not a JSON body")
@@ -343,10 +344,10 @@ func (s *Set) origin(e *entry) Origin {
 // Skip says whether a value of class c is no identifier: by its class's floor, a placeholder, or under four ASCII
 // letters and digits and runes beyond ASCII.
 func (s *Set) Skip(c identity.Class, v string) bool {
-	switch c.Floor() {
-	case identity.FloorNone:
+	switch facts.Floor(c) {
+	case facts.FloorNone:
 		return false
-	case identity.FloorPlaceholder:
+	case facts.FloorPlaceholder:
 		return s.placeholders[strings.ToLower(v)]
 	}
 	if s.placeholders[strings.ToLower(v)] {
@@ -761,7 +762,7 @@ func (s *Set) short(r Rule, v string) bool {
 	if v == "" || s.placeholders[strings.ToLower(v)] {
 		return false
 	}
-	if !identity.Class(r.Class).ListsShort() {
+	if !facts.ListsShort(identity.Class(r.Class)) {
 		return false
 	}
 	if _, _, _, ok := identity.ParseAddr(v); ok {

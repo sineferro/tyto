@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/internal/yamlread"
 )
 
 const (
@@ -88,7 +88,7 @@ func readSecret(path string) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	b, err := atrest.ReadFile(path, maxAccountsFile) // a regular file alone, never waiting on a FIFO
+	b, err := yamlread.ReadFile(path, maxAccountsFile) // a regular file alone, never waiting on a FIFO
 	return b, info.Mode().Perm()&0o044 != 0, err
 }
 

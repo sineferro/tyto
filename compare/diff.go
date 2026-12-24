@@ -19,6 +19,7 @@ import (
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 )
 
@@ -128,7 +129,7 @@ func servedAt(path string, clocks []controller.Place) Moving {
 			}
 			if ids == nil {
 				ids = map[string]string{}
-				_ = redfish.VisitScalars(captured, math.MaxInt, func(p []byte, _ byte, at redfish.Span) error {
+				_ = rfbody.VisitScalars(captured, math.MaxInt, func(p []byte, _ byte, at redfish.Span) error {
 					if prefix, ok := strings.CutSuffix(string(p), "/@odata.id"); ok {
 						if id, err := jsontext.AppendUnquote(nil, captured[at.Start:at.End]); err == nil {
 							ids[prefix] = string(id)
@@ -338,7 +339,7 @@ func keyOf(path, query string) string {
 	if query == "" {
 		return path
 	}
-	if c, ok := redfish.CanonicalQuery(query); ok {
+	if c, ok := rfbody.CanonicalQuery(query); ok {
 		return path + "?\x00" + c
 	}
 	return path + "?" + query
@@ -548,8 +549,8 @@ func answer(got Read, want importer.Resource, m Moving, decode coder) []Differen
 	if bytes.Equal(gotBody, wantBody) {
 		return out
 	}
-	a, aerr := redfish.Walk(wantBody, redfish.DefaultMaxLinks, redfish.DefaultMaxLinkBytes)
-	b, berr := redfish.Walk(gotBody, redfish.DefaultMaxLinks, redfish.DefaultMaxLinkBytes)
+	a, aerr := redfish.Walk(wantBody, capture.DefaultMaxLinks, capture.DefaultMaxLinkBytes)
+	b, berr := redfish.Walk(gotBody, capture.DefaultMaxLinks, capture.DefaultMaxLinkBytes)
 	if aerr != nil || berr != nil {
 		at("", Form)
 		return out

@@ -27,7 +27,7 @@ func within(pkg, layer string) bool { return pkg == layer || strings.HasPrefix(p
 // crossing names the layer rule an import of to by from breaks, or "" when it breaks none. Both are module-relative.
 func crossing(from, to string) string {
 	switch {
-	case within(to, "author") && !within(from, "author") && !within(from, "internal/cli"):
+	case within(to, "author") && !within(from, "author") && !within(from, "internal/command"):
 		return "only the command line uses the authoring aids"
 	case within(from, "view") && within(to, "machine"):
 		return "a view reads the machine only through its controller"
@@ -44,13 +44,13 @@ func crossing(from, to string) string {
 		within(from, "machine") && !within(from, "machine/vm")):
 		return "what runs a host in a virtual machine is known to its own package and to what composes a node"
 	case within(from, "machine") && (within(to, "internal/wire") || within(to, "internal/redfish") ||
-		within(to, "platform/registry")):
+		within(to, "internal/rfbody") || within(to, "platform/registry")):
 		return "the machine knows no protocol"
 	// roost compare serves a set as serve does, in-process, so that the node it captures is the one serve would start.
 	case within(to, "node") && !within(to, "node/nodetest") && from != "serve" && from != "compare" &&
 		from != "internal/roostcheck" && from != "testing/roostrun" && !within(from, "node"):
 		return "only serve, the roost's check and compare, and the scenario runner compose nodes"
-	case within(to, "serve") && !within(from, "serve") && !within(from, "internal/cli") && !within(from, "testing"):
+	case within(to, "serve") && !within(from, "serve") && !within(from, "internal/command") && !within(from, "testing"):
 		return "serve is a command's wiring, which only the command line and the harness call"
 	case within(from, "testing/machines") && within(to, "machine"):
 		return "the machine oracle takes no fact from the simulator"
@@ -136,7 +136,7 @@ func TestScenarioLayerRules(t *testing.T) {
 		from, to, file string
 		broken         bool
 	}{
-		{"internal/cli/command", "author", "roost.go", false},
+		{"internal/command", "author", "roost.go", false},
 		{"author/e2e", "author", "aids_test.go", false},
 		{"node", "author", "node.go", true},
 		{"serve", "author", "serve.go", true},
@@ -153,7 +153,7 @@ func TestScenarioLayerRules(t *testing.T) {
 		{"scenario", "operator", "scenario.go", true},
 		{"scenario", "roost", "scenario.go", false},
 		{"serve", "scenario", "serve.go", true},
-		{"internal/cli", "scenario", "cli.go", true},
+		{"internal/command", "scenario", "cli.go", true},
 		{"serve", "scenario", "serve_test.go", false},
 		{"node", "scenario", "scenarios_test.go", false},
 		{"testing/clients", "scenario", "replay.go", false},
@@ -172,7 +172,7 @@ func TestScenarioLayerRules(t *testing.T) {
 		{"author", "machine/signal", "shape.go", false},
 		{"controller/literal", "controller", "literal.go", true},
 		{"compare", "serve", "compare.go", true},
-		{"internal/cli/command", "serve", "serve.go", false},
+		{"internal/command", "serve", "serve.go", false},
 		{"testing/clients", "node", "replay.go", true},
 		{"admission", "machine", "resolve.go", true},
 		{"admission", "ingest/generate", "resolve.go", true},
@@ -199,6 +199,7 @@ func TestScenarioLayerRules(t *testing.T) {
 		{"controller", "internal/jsonwalk", "durable_form.go", false},
 		{"node", "internal/jsonwalk", "snapshot.go", false},
 		{"machine", "platform/registry", "machine.go", true},
+		{"machine", "internal/rfbody", "machine.go", true},
 		{"controller", "platform/registry", "errors.go", false},
 		{"controller", "platform/answerer", "pins.go", true},
 		{"node", "platform/answerer", "node.go", false},
@@ -330,10 +331,11 @@ func TestExternalRules(t *testing.T) {
 // layers are the packages the walk must find, so that none goes unchecked.
 var layers = []string{"machine", "machine/null", "machine/machinetest", "machine/signal", "machine/fw",
 	"machine/backend", "controller", "controller/controllertest", "controller/pins", "controller/capability",
-	"controller/literal", "view/https", "view/ipmi", "operator", "node", "platform", "platform/answerer",
+	"controller/ipmitable", "controller/literal", "view/https", "view/ipmi", "operator", "node", "platform", "platform/answerer",
 	"platform/profile", "platform/registry", "clock", "serve", "compare", "internal/roostcheck", "node/nodetest",
 	"roost", "scenario", "admission", "testing/build", "testing/machines", "internal/jsonwalk", "ingest/recorded",
-	"ingest/replica", "machine/vm", "internal/qemu/qmp", "machine/vm/efivars", "internal/ipmi", "internal/rmcp"}
+	"ingest/replica", "machine/vm", "internal/qemu/qmp", "machine/vm/efivars", "internal/ipmi", "internal/rmcp",
+	"internal/rfbody"}
 
 // hostName names the rule a file breaks by holding the name of the program that runs a host, in any case, or "" when it
 // breaks none: only the package that runs one, and what composes a node, know it.
@@ -366,7 +368,7 @@ func walkLayers(root string) (seen, broken []string, err error) {
 		}
 		for _, imp := range f.Imports {
 			imported, _ := strconv.Unquote(imp.Path.Value)
-			if slices.Contains(parsers, imported) && !slices.Contains([]string{"internal/cli", "internal/cli/command"}, from) {
+			if slices.Contains(parsers, imported) && !slices.Contains([]string{"internal/command", "internal/command"}, from) {
 				broken = append(broken, path+" imports "+imported+": only the command package parses a command line")
 			}
 			if rule := external(from, imported, name); rule != "" {

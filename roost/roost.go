@@ -29,7 +29,7 @@ const (
 	sanitizer = "sanitizer"
 )
 
-// What init writes. The ignore file keeps what tyto writes under captures/ by default out of the roost's history,
+// What init writes. The ignore file keeps what the tools write under captures/ by default out of the roost's history,
 // and lets the tools' check that their output is ignored pass there; a sanitized unit is added by name.
 const (
 	roostYAML = "apiVersion: " + yamlread.APIVersion + "\nkind: Roost\n"
@@ -65,11 +65,6 @@ var (
 	ErrNoRuleFile   = errors.New("names a rule file the roost does not hold")
 	ErrSetKey       = errors.New("has a key where its family reads no image name, or none where it reads one")
 )
-
-// ValidID says whether name is an id of the layout, a platform tree's, a bundle's or a family's, which a sanitized capture
-// is named by too. It is a family's name as a capture records it, so that every family a capture can be tagged with is
-// one a roost can name.
-func ValidID(name string) bool { return capdir.ValidFamily(name) }
 
 // Roost is an open roost: its directory, its families directory when it has one, its sanitizer directory once it was asked
 // for, and what its platform trees may still be read for.
@@ -286,7 +281,7 @@ func ruleFiles(dir *os.Root) error {
 			}
 			if name, yaml := strings.CutSuffix(e.Name(), ".yaml"); !yaml || !e.Type().IsRegular() || !rules.ValidName(name) {
 				label := sanitizer
-				if ValidID(e.Name()) {
+				if capdir.ValidFamily(e.Name()) {
 					label += "/" + e.Name()
 				}
 				return refused(label, fmt.Errorf("%w: an entry outside the layout", ErrLayout))
@@ -570,7 +565,7 @@ func (r *Roost) Owns(tree, controller string) ([]string, error) {
 // tree is the platform tree name loaded for each of its bundles, its reads charged to the roost's, the first time it is
 // asked for. A name that is no id is refused unread.
 func (r *Roost) tree(name string) (*loaded, error) {
-	if !ValidID(name) {
+	if !capdir.ValidFamily(name) {
 		return nil, refused(platforms, ErrNoTree)
 	}
 	r.mu.Lock()
@@ -635,7 +630,7 @@ func entries(root *os.Root, dir, label string, most int, dirs bool) ([]string, e
 		if dirs {
 			name, yaml = e.Name(), false
 		}
-		if !ValidID(name) || e.IsDir() != dirs || !dirs && !yaml {
+		if !capdir.ValidFamily(name) || e.IsDir() != dirs || !dirs && !yaml {
 			return nil, refused(label, fmt.Errorf("%w: an entry outside the layout", ErrLayout))
 		}
 		names = append(names, name)

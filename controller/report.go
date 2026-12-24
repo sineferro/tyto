@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -50,7 +51,7 @@ type Reports struct {
 }
 
 // halted is the instant a halt pauses to, which no clock reaches.
-var halted = clock.Last.Add(time.Second)
+var halted = nodeclock.Last.Add(time.Second)
 
 type entry struct {
 	Entry

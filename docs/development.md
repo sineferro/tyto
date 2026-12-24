@@ -20,21 +20,26 @@ Simulator:
 - `node`: composes one node, its machine, controllers, views and operator listener; `serve` is `tyto serve` on top of it.
 - `controller`, `machine`: the simulated management controller, and what every machine offers its observers.
 - `view/https`, `view/ipmi`: the Redfish and the IPMI over LAN listeners.
+- `controller/ipmitable`: what a controller and the IPMI listener say to each other of the users, the chassis and the rest.
 - `controller/literal`: writes a machine's numbers over the JSON literals that a capture shows in their place.
 - `ingest`, `emulated`: a capture read into what a node answers from, and a controller's own firmware in an emulator.
 
 Commands:
 
-- `internal/cli`: a command line drawn from tables; `internal/cli/command` is the `tyto` command tree.
-- `internal/cli/roosttools`: the commands that need no node.
+- `internal/cli`: a command line drawn from tables; `internal/command` is the `tyto` command tree.
+- `internal/cli/roosttools`: the commands that need no node, which another program can hold under a name of its own.
 - `internal/roostcheck`: holds a roost's starts to the start a node makes of each.
 
 Internal codecs and formats:
 
 - `internal/redfish`, `internal/wire`: a Redfish service's bodies as bytes, and HTTP/1.1 kept byte for byte.
-- `internal/ipmi`, `internal/rmcp`: what controller and surface say over IPMI, and the datagrams of IPMI over LAN.
+- `internal/rfbody`: what the simulator's side does with those bodies: values located, `$expand`, queries and writes.
+- `internal/ipmi`, `internal/rmcp`: the numbers and codecs of IPMI, and the datagrams of IPMI over LAN.
 - `internal/format/capdir`, `internal/format/trace`: the capture directory and the recording proxy's trace.
-- `internal/yamlread`, `internal/atrest`: the bounded YAML reader, and at-rest protections for files.
+- `internal/format/strictjson`: the capture directory's JSON, read strictly and written whole.
+- `capture/journal`: the journal of a capture that can still be resumed.
+- `internal/yamlread`, `internal/atrest`, `internal/dirlock`: the bounded YAML reader, at-rest protections for files, and the
+  lock on a directory.
 
 Test support:
 
@@ -154,8 +159,8 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   (`race.yml`, `make race PART=1/2` and `2/2`) and the build (`build.yml`). The build runs one job per target, in
   parallel: Linux and macOS on amd64 and arm64, and FreeBSD, NetBSD and OpenBSD on amd64. Each builds the release binary
   for its target (no tags, `CGO_ENABLED=0`, `-trimpath`), checks it with `scripts/check-release-binary.sh` (no test hook
-  linked, only the modules `scripts/release-modules.txt` allows, and the version it will report), and keeps it as an
-  artifact for a week, except on a pull request. The amd64 job of each system but Linux also runs `make cross
+  linked, only the modules `scripts/release-modules.txt` allows, and the version it will report and write into markers),
+  and keeps it as an artifact for a week, except on a pull request. The amd64 job of each system but Linux also runs `make cross
   CROSS_OS=<os> CROSSVET=testhooks`, which builds every package in both tag sets and vets the tagged set; one
   architecture serves, since no file of tyto's own is constrained by architecture. Linux needs no such job: the unit run
   builds every package's tests with the tag, and lint type-checks and vets every package in both tag sets. Built from

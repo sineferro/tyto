@@ -5,6 +5,7 @@ package controller
 import (
 	"slices"
 
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 )
 
@@ -38,9 +39,9 @@ func validLevels(levels []byte) bool {
 func (s *Sim) setLevels(data []byte) error {
 	switch {
 	case len(data) != 1+ipmi.MostSuites/2:
-		return ipmi.ErrLength
+		return ipmitable.ErrLength
 	case data[0] != 0 || !validLevels(data[1:]):
-		return ipmi.ErrField
+		return ipmitable.ErrField
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()

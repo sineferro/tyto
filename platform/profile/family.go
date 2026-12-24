@@ -23,7 +23,7 @@ import (
 	"github.com/sineferro/tyto/internal/yamlread"
 )
 
-// Where a family came from: tyto's own, or a roost's.
+// Where a family came from: the build's own, or a roost's.
 const (
 	Embedded = "embedded"
 	Roost    = "roost"
@@ -47,7 +47,7 @@ var maxDecoded = 1 << 20
 // The refusals of a family file, after the yamlread kinds, which name the file and quote nothing of it.
 var (
 	ErrClash    = errors.New("has the name of another family")
-	ErrBaseline = errors.New("names no baseline tyto has")
+	ErrBaseline = errors.New("names no baseline this build has")
 	ErrDecoded  = errors.New("takes the families over the nodes they may decode")
 	ErrInvalid  = errors.New("is not a valid family")
 )
@@ -84,7 +84,7 @@ type loading struct {
 	base map[string]*yaml.Node
 }
 
-// Families is the table of tyto's baselines and the families in each of fsys, a directory of <name>.yaml files,
+// Families is the table of the built-in baselines and the families in each of fsys, a directory of <name>.yaml files,
 // whose dotfiles are not read. A family is named by its file and overlays a baseline; one whose name a baseline or
 // another family has is refused. A family from fsys gives each of its values a source, which may be a capture. One
 // budget bounds what the families of fsys decode. No error quotes what was read.
@@ -149,7 +149,7 @@ func keyOf(given []familyDir) (key string, whole bool) {
 	return string(h.Sum(nil)), true
 }
 
-// baselined is a load holding tyto's baselines alone.
+// baselined is a load holding the built-in baselines alone.
 func baselined() (*loading, error) {
 	sub, err := fs.Sub(baselines, "baselines")
 	if err != nil {
@@ -172,7 +172,7 @@ func decoder(nodes int) *yamlread.Reader {
 		KeyWork: 2 * maxWidth * maxWidth})
 }
 
-// embedded is a directory compiled into tyto, whose files cannot block an open, so its stat may open them.
+// embedded is a directory compiled in, whose files cannot block an open, so its stat may open them.
 type embedded struct{ fs.FS }
 
 func (e embedded) Stat(name string) (fs.FileInfo, error) { return fs.Stat(e.FS, name) }

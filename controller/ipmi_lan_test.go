@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
@@ -43,7 +44,7 @@ func TestLANByPatch(t *testing.T) {
 				Properties: map[Place]WriteRule{{boundsPath, "/Address"}: {Class: WriteBound}}}),
 			WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LANParameters: addressAt(boundsPath, settable)}))
 	}
-	for v, want := range map[Verdict]error{Passed: ipmi.ErrState, NotInList: ipmi.ErrField} {
+	for v, want := range map[Verdict]error{Passed: ipmitable.ErrState, NotInList: ipmitable.ErrField} {
 		s, err := with(v, nil, true)
 		if err != nil {
 			t.Fatal(err)
@@ -178,7 +179,7 @@ func (s showing) Shown(string, []byte, machine.Instant) []Property {
 
 // What the family shows in an array may leave it one that no PATCH could give, which no Set then stores.
 func TestLANUnstorable(t *testing.T) {
-	for value, want := range map[string]error{`[]`: nil, strings.Repeat("[", 6) + strings.Repeat("]", 6): ipmi.ErrState} {
+	for value, want := range map[string]error{`[]`: nil, strings.Repeat("[", 6) + strings.Repeat("]", 6): ipmitable.ErrState} {
 		s, err := portSim(`{"List":[{"Address":"192.0.2.1","Deep":[]}]}`, map[string]WriteClass{"/List": WriteStored},
 			showing{value: value}, nil, settableAt("/List/0/Address"))
 		if err != nil {
@@ -223,8 +224,8 @@ func TestLANOmitted(t *testing.T) {
 		t.Fatalf("the resource is %s, want its member left out", body)
 	}
 	i := s.IPMITable(t.Context(), func() error { return nil })
-	if err := i.SetLANParameter(ipmi.LANAddress, []byte{192, 0, 2, 2}); !errors.Is(err, ipmi.ErrState) || acts != 1 {
-		t.Errorf("the Set: %v after %d acts, want the machine's refusal, %v", err, acts, ipmi.ErrState)
+	if err := i.SetLANParameter(ipmi.LANAddress, []byte{192, 0, 2, 2}); !errors.Is(err, ipmitable.ErrState) || acts != 1 {
+		t.Errorf("the Set: %v after %d acts, want the machine's refusal, %v", err, acts, ipmitable.ErrState)
 	}
 }
 
@@ -233,7 +234,7 @@ func TestLANDropped(t *testing.T) {
 	src := tree{boundsPath: {Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}},
 		Body: []byte(`{"Address":"192.0.2.1","Power":"On"}`)}}
 	clk := clock.NewDriven(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
-	for validity, want := range map[machine.Validity]error{machine.Valid: nil, machine.Unpowered: ipmi.ErrGone} {
+	for validity, want := range map[machine.Validity]error{machine.Valid: nil, machine.Unpowered: ipmitable.ErrGone} {
 		power := machine.Value{Text: "On", Validity: validity}
 		s, err := New(src, testErrs, machinetest.New(clk, map[machine.Key]machine.Value{"power": power}), clk,
 			WithBootTime("bmc", 0),

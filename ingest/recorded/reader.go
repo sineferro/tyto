@@ -10,7 +10,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 )
@@ -46,7 +46,7 @@ func (t *Tree) askedBy() map[string][]asked {
 	t.queried.once.Do(func() {
 		t.queried.by = map[string][]asked{}
 		for _, q := range t.store.Queries() {
-			if key, ok := redfish.CanonicalQuery(q.Query); ok {
+			if key, ok := rfbody.CanonicalQuery(q.Query); ok {
 				t.queried.by[key] = append(t.queried.by[key], asked{q.Path, q})
 			}
 		}
@@ -121,7 +121,7 @@ func (r reader) NotReady(path string) ([]byte, bool) {
 func (r reader) Expands() []controller.Queried {
 	var out []controller.Queried
 	for _, a := range r.t.store.Queries() {
-		q, err := redfish.ParseQuery(a.Query)
+		q, err := rfbody.ParseQuery(a.Query)
 		if err != nil || q.Expand == nil || strings.Contains(a.Query, "&") || r.t.Owner(a.Path) != r.c {
 			continue
 		}
@@ -131,7 +131,7 @@ func (r reader) Expands() []controller.Queried {
 }
 
 func (r reader) Asked(path, raw string) (controller.Resource, bool) {
-	key, ok := redfish.CanonicalQuery(raw)
+	key, ok := rfbody.CanonicalQuery(raw)
 	if !ok || !r.reads(path) {
 		return controller.Resource{}, false
 	}

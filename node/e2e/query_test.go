@@ -18,7 +18,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/format/capdir"
-	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
@@ -420,7 +420,7 @@ func cappedExpansion(t *testing.T, m *machines.M, s *importer.Store, body []byte
 	if m.Relayed(0) == "" {
 		return whole
 	}
-	capped := wantExpanded(t, s, body, rf.Expand{Kind: '.', Levels: levels}, relayCap)
+	capped := wantExpanded(t, s, body, rfbody.Expand{Kind: '.', Levels: levels}, relayCap)
 	if bytes.Equal(capped, whole) || bytes.Equal(whole, wantInlined(t, s, body, levels-1)) {
 		t.Fatalf("machine %s: a relay serving %d levels at level %d is no different from one serving more", m.Name, relayCap,
 			levels)

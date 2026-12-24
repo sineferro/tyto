@@ -14,9 +14,8 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/capture"
-	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/capture/journal"
 	"github.com/sineferro/tyto/internal/credential"
-	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
@@ -115,7 +114,7 @@ func TestResumeRecallsSecrets(t *testing.T) {
 				r.Limits.MaxBody = max
 				dir := killRun(t, r, "journal", 3)
 				clean(t, resumeIn(t, b, dir, nil))
-				l := lineFor(t, readOut(t, atrest.Dir{Path: dir}), "GET", echo)
+				l := lineFor(t, readOut(t, capture.Dir{Path: dir}), "GET", echo)
 				data, err := os.ReadFile(filepath.Join(dir, l.Body.File))
 				if cut := max < read; err != nil || !strings.HasPrefix(want, string(data)) ||
 					cut != (l.Error != "") || !cut && string(data) != want || strings.Contains(string(data), first[:2]) {
@@ -195,7 +194,7 @@ func TestResumeRecallsSecrets(t *testing.T) {
 	}))
 	t.Run("a session path holding a token but too long for a digest is counted possibly left", inBubble(func(t *testing.T) {
 		const token = "tokLongPath7f3a00"
-		id := token + strings.Repeat("x", capdir.MaxDigest)
+		id := token + strings.Repeat("x", journal.MaxDigest)
 		j := journalOf(t, killRun(t, killable(t, scriptedRoot(t, rootLinking(), issuing(id, token)...)), "journal", 2))
 		if len(j.Secrets) != 1 || len(j.HiddenSessions) != 0 || len(j.Sessions) != 0 || j.SessionsDropped != 1 {
 			t.Errorf("the journal knows %d tokens, names %d sessions, hides %d and drops %d; want the token, the "+

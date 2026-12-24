@@ -15,7 +15,6 @@ import (
 
 	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -33,7 +32,7 @@ func TestAbandonEndsAHungLogout(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer b.Close()
-		out, err := atrest.Open("", filepath.Join(t.TempDir(), "out"), "plat", epoch)
+		out, err := capture.MakeDir(filepath.Join(t.TempDir(), "out"), "plat", epoch)
 		if err != nil {
 			t.Fatal(err)
 		}

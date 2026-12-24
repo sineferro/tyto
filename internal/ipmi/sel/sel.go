@@ -148,25 +148,3 @@ func Hex(text string, size int) ([]byte, bool) {
 	}
 	return b, true
 }
-
-// Info is what Get SEL Info tells of a log.
-type Info struct {
-	Entries int // its records
-	// Added and Erased are when a record was last added and the log last cleared, zero where it is not known.
-	Added, Erased time.Time
-	Overflow      bool // the log has dropped an event since it was last cleared, as it was full
-}
-
-// Log is a system event log as it was at one instant.
-type Log interface {
-	Info() Info
-	// Entry is the record of an id, with the id of the one after it, or First or Last. Next is Last for the
-	// last one.
-	Entry(id uint16) (r Record, next uint16, ok bool)
-}
-
-// The ids that name a record by its place.
-const (
-	First uint16 = 0
-	Last  uint16 = 0xffff
-)

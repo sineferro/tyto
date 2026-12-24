@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/version"
 )
@@ -50,22 +51,22 @@ func Run(ctx context.Context, root *cobra.Command, args []string, stdin io.Reade
 	return exit.Code(err)
 }
 
-// New is the command tree of tools, run with the environment environ lists. usage is the line that a bare tyto's help opens
-// with and a usage error prints.
-func New(usage string, tools []Tool, environ []string) *cobra.Command {
+// New is program's command tree, of tools, run with the environment environ lists. usage is the line that the bare
+// program's help opens with and a usage error prints.
+func New(program config.Program, usage string, tools []Tool, environ []string) *cobra.Command {
 	root := &cobra.Command{
-		Use:               "tyto",
+		Use:               program.Name,
 		Long:              usage,
 		SilenceErrors:     true,
 		SilenceUsage:      true,
 		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
-		// Cobra's own --version would answer whatever follows it; --version prints the version alone, and only a bare
-		// tyto prints help: a word that names no command, a --, or --version set false is a usage error.
+		// Cobra's own --version would answer whatever follows it; --version prints the version alone, and only the bare
+		// program prints help: a word that names no command, a --, or --version set false is a usage error.
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if v, _ := cmd.Flags().GetBool("version"); v && len(args) == 0 {
 				if _, err := fmt.Fprintln(cmd.OutOrStdout(), version.String()); err != nil {
 					failed := &exit.Error{Kind: exit.Internal, Err: err}
-					exit.Report(cmd.ErrOrStderr(), "tyto", failed)
+					exit.Report(cmd.ErrOrStderr(), program.Name, failed)
 					return failed
 				}
 				return nil
@@ -80,7 +81,7 @@ func New(usage string, tools []Tool, environ []string) *cobra.Command {
 	root.SetHelpCommand(helpCommand(root))
 	root.SetFlagErrorFunc(func(*cobra.Command, error) error { return errUsage })
 	for _, t := range tools {
-		root.AddCommand(t.command(environ))
+		root.AddCommand(t.command(program, environ))
 	}
 	root.AddCommand(completionCommand())
 	return root
@@ -92,7 +93,7 @@ func helpCommand(root *cobra.Command) *cobra.Command {
 		Use:   "help [command]",
 		Short: "Help about any command",
 		Long: "Help provides help for any command in the application.\n" +
-			"Simply type tyto help [path to command] for full details.",
+			"Simply type " + root.Name() + " help [path to command] for full details.",
 		ValidArgsFunction: func(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			cmd, rest, err := root.Find(args)
 			if err != nil || len(rest) > 0 {

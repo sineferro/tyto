@@ -10,7 +10,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine/null"
 	"github.com/sineferro/tyto/platform/profile"
 )
@@ -96,7 +96,7 @@ func TestCapturedDefectExpanded(t *testing.T) {
 		rd := marked{reader{bodies: bodies}, map[string]bool{"/c/2": true, "/d": true}, expands}
 		clk := clock.NewDriven(epoch)
 		s, err := controller.New(src, wrapped, null.New(clk), clk, controller.WithQueries(controller.Reads{From: rd,
-			Bounds: redfish.Bounds{Bodies: 64, Bytes: 1 << 20}, Bounded: func() {},
+			Bounds: rfbody.Bounds{Bodies: 64, Bytes: 1 << 20}, Bounded: func() {},
 			Queries: profile.Queries{Expand: map[string]profile.Value[profile.Expansion]{"": {V: profile.Expansion{Levels: 1,
 				Checked: checked, Refusal: profile.Refusal{Status: 501}}}}}}))
 		if err != nil {

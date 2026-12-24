@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/controller"
-	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -202,7 +202,7 @@ func FuzzPatchMerges(f *testing.F) {
 	f.Fuzz(func(t *testing.T, first, second string) {
 		whole, parts := nestedRig(t), nestedRig(t)
 		for _, body := range []string{first, second} {
-			if _, ok := rf.Sets([]byte(body)); !ok || body == "" {
+			if _, ok := rfbody.Sets([]byte(body)); !ok || body == "" {
 				continue
 			}
 			was, leaves := string(whole.read(protocolsAt).Body), leavesOf(t, "", body)

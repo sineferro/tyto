@@ -13,8 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/capture/journal"
 	"github.com/sineferro/tyto/internal/credential"
+	"github.com/sineferro/tyto/internal/dirlock"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
@@ -46,7 +47,7 @@ const errAnotherBuild = "the capture was made by another build: resume it with t
 // opened is the capture a resume goes on with: the journal its settings came from, and the directory as
 // Do reads it under the lock.
 type opened struct {
-	j  capdir.Journal
+	j  journal.Journal
 	re *capdir.Resumed
 }
 
@@ -67,7 +68,7 @@ func Resume(dir string) (*Run, error) {
 	if tool, ver, err := marker.Of(line); err != nil || tool != marker.Capture || ver != version.String() {
 		return nil, exit.Usagef("%s", errAnotherBuild)
 	}
-	j, err := capdir.ReadJournal(dir)
+	j, err := journal.Read(dir)
 	if err != nil {
 		return nil, exit.Usagef(unresumable, "journal")
 	}
@@ -75,7 +76,7 @@ func Resume(dir string) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.Out = atrest.Dir{Path: dir}
+	r.Out = Dir{Path: dir}
 	r.resume = &opened{j: j}
 	return r, nil
 }
@@ -98,12 +99,12 @@ func (r *Run) checked() error {
 // the one the run's settings came from.
 func (s *state) locked() error {
 	dir := s.r.Out.Path
-	f, err := atrest.Lock(s.r.Clock, dir, true)
+	f, err := dirlock.Lock(s.r.Clock, dir, true)
 	if err != nil {
 		return exit.Usagef("the capture is locked by another run, or cannot be opened")
 	}
 	s.lockF = f
-	if j, err := capdir.ReadJournal(dir); err != nil || !reflect.DeepEqual(j, s.r.resume.j) {
+	if j, err := journal.Read(dir); err != nil || !reflect.DeepEqual(j, s.r.resume.j) {
 		return exit.Usagef("the capture's journal changed since the resume read it")
 	}
 	if s.r.resume.re, err = capdir.Check(dir, s.r.resume.j.Seq+1, s.r.Limits.MaxBody); err != nil {
@@ -122,7 +123,7 @@ func (r *Run) anchored() error {
 
 // begun starts a first run: the lock, the directory and its first journal.
 func (s *state) begun() error {
-	f, err := atrest.Lock(s.r.Clock, s.r.Out.Path, true)
+	f, err := dirlock.Lock(s.r.Clock, s.r.Out.Path, true)
 	if err != nil {
 		return err
 	}
@@ -134,10 +135,10 @@ func (s *state) begun() error {
 		return err
 	}
 	s.w.LimitBodies(maxBodies)
-	s.j = capdir.Journal{Settings: s.r.journalKeys(), Sessions: []string{}, Probes: []capdir.SentProbe{},
+	s.j = journal.Journal{Settings: s.r.journalKeys(), Sessions: []string{}, Probes: []journal.SentProbe{},
 		Runs: []capdir.Run{{Start: s.start.UTC()}}}
 	s.pin = s.r.Pin
-	if err := s.w.Journal(s.journal()); err != nil {
+	if err := journal.Write(s.r.Out.Path, s.journal()); err != nil {
 		return err
 	}
 	killHook("journal", 0)
@@ -254,7 +255,7 @@ func (s *state) takeUp() error {
 	}
 	s.tookUp = true
 	if s.takeErr = s.r.resume.re.Repair(); s.takeErr == nil {
-		s.takeErr = s.w.Journal(s.journal())
+		s.takeErr = journal.Write(s.r.Out.Path, s.journal())
 		killHook("journal", s.lastLine)
 	}
 	return s.takeErr
@@ -336,7 +337,7 @@ func (s *state) rehearse() error {
 
 // lastProbe is the place in probes of the last attempt at the probe id, or -1: a probe whose attempt
 // never went out is sent again, its line the last attempt's.
-func lastProbe(probes []capdir.SentProbe, id capdir.ProbeID) int {
+func lastProbe(probes []journal.SentProbe, id capdir.ProbeID) int {
 	for i := len(probes) - 1; i >= 0; i-- {
 		if probes[i].ID == id {
 			return i
@@ -436,7 +437,7 @@ func (s *state) took(path string) {
 }
 
 // journal is the journal as the run stands.
-func (s *state) journal() capdir.Journal {
+func (s *state) journal() journal.Journal {
 	j := s.j
 	now := s.r.Clock.Now()
 	j.Seq, j.Written, j.Requests = s.lastLine, now.UTC(), s.sent
@@ -452,11 +453,11 @@ func (s *state) journal() capdir.Journal {
 	// its digest for a resume to find; unless the secret is the password, which the digest would check a guess at.
 	j.Sessions, j.HiddenSessions = []string{}, slices.Clone(s.hidden)
 	unnamed := 0
-	for _, p := range s.undeleted[:min(capdir.MaxSessions-len(s.hidden), len(s.undeleted))] {
+	for _, p := range s.undeleted[:min(journal.MaxSessions-len(s.hidden), len(s.undeleted))] {
 		switch {
 		case s.scrub.String(p) == p:
 			j.Sessions = append(j.Sessions, p)
-		case s.pw.String(p) == p && len(p) <= capdir.MaxDigest:
+		case s.pw.String(p) == p && len(p) <= journal.MaxDigest:
 			j.HiddenSessions = append(j.HiddenSessions, stored(s.key.Digest(p)))
 		default:
 			unnamed++
@@ -481,7 +482,7 @@ func (s *state) journal() capdir.Journal {
 // droppedNow is how many sessions the journal cannot name, nor know by digest, whose DELETE has not come back ok or
 // gone.
 func (s *state) droppedNow() int {
-	return s.dropped + max(0, len(s.undeleted)+len(s.hidden)-capdir.MaxSessions)
+	return s.dropped + max(0, len(s.undeleted)+len(s.hidden)-journal.MaxSessions)
 }
 
 // flush writes the journal once a line was written since it last was.
@@ -494,7 +495,7 @@ func (s *state) flush() {
 // save writes the journal as the run stands, and is a point, named at, where a test may kill the run.
 func (s *state) save(at string) {
 	s.pending = false
-	if s.w.Journal(s.journal()) != nil {
+	if journal.Write(s.r.Out.Path, s.journal()) != nil {
 		s.writeFailed()
 		return
 	}
@@ -504,7 +505,7 @@ func (s *state) save(at string) {
 // ended writes the journal as the run ends it, or removes it once the capture cannot be resumed.
 func (s *state) ended(reason capdir.Stop) error {
 	if ends(reason, len(s.j.Runs)) {
-		return s.w.RemoveJournal()
+		return journal.Remove(s.r.Out.Path)
 	}
 	// A raise is the capture's once the run that made it ends, as capture.json records it.
 	s.j.Settings = maps.Clone(s.j.Settings)
@@ -514,7 +515,7 @@ func (s *state) ended(reason capdir.Stop) error {
 		}
 	}
 	s.j.Stop = reason
-	return s.w.Journal(s.journal())
+	return journal.Write(s.r.Out.Path, s.journal())
 }
 
 // replyOf is the reply a line records, its body read back from its file and its error as the words the
@@ -676,8 +677,8 @@ func (s *state) snapshotOf(rep reply, sessions []string) *capdir.SessionCount {
 
 // fitted is the token digests and hidden sessions a journal holds, within its bound on the lengths among all of
 // them: the oldest tokens are dropped first, then the latest hidden sessions, each counted.
-func fitted(tokens [][]capdir.Digest, hidden []capdir.Digest) (_ [][]capdir.Digest, _ []capdir.Digest, out, lost int) {
-	for lengths(append(slices.Clone(tokens), hidden)) > capdir.MaxLengths {
+func fitted(tokens [][]journal.Digest, hidden []journal.Digest) (_ [][]journal.Digest, _ []journal.Digest, out, lost int) {
+	for lengths(append(slices.Clone(tokens), hidden)) > journal.MaxLengths {
 		if len(tokens) > 0 {
 			tokens, out = tokens[1:], out+1
 			continue
@@ -688,12 +689,12 @@ func fitted(tokens [][]capdir.Digest, hidden []capdir.Digest) (_ [][]capdir.Dige
 }
 
 // stored is d as a journal holds it.
-func stored(d credential.Digest) capdir.Digest {
-	return capdir.Digest{Len: d.Len, MAC: hex.EncodeToString(d.MAC[:])}
+func stored(d credential.Digest) journal.Digest {
+	return journal.Digest{Len: d.Len, MAC: hex.EncodeToString(d.MAC[:])}
 }
 
 // digestsOf is ds as the scrub takes them; the reader checked each.
-func digestsOf(ds []capdir.Digest) []credential.Digest {
+func digestsOf(ds []journal.Digest) []credential.Digest {
 	out := make([]credential.Digest, len(ds))
 	for i, d := range ds {
 		mac, _ := hex.DecodeString(d.MAC)

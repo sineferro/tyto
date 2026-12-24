@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/roost"
@@ -50,7 +51,7 @@ var (
 // unstated, which a node served on the files lists as a stand-in. Where ctx ends before the files are all written, those
 // written are removed and the error is ErrInterrupted.
 func Scaffold(ctx context.Context, req Request) (Result, error) {
-	if !roost.ValidID(req.Platform) || req.Machine != "" && !roost.ValidID(req.Machine) {
+	if !capdir.ValidFamily(req.Platform) || req.Machine != "" && !capdir.ValidFamily(req.Machine) {
 		return Result{}, ErrTree
 	}
 	o, err := open(req, false, nil)

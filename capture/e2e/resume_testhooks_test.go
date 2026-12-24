@@ -18,7 +18,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/capture"
-	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/capture/journal"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 )
@@ -67,7 +67,7 @@ func killRun(t *testing.T, r *capture.Run, event string, seq int) string {
 		if c.err != nil {
 			t.Fatal(c.err)
 		}
-		r.Out = atrest.Dir{Path: c.dir}
+		r.Out = capture.Dir{Path: c.dir}
 		return c.dir
 	case res := <-done:
 		cancel()
@@ -229,9 +229,9 @@ func editJournal(t *testing.T, dir string, f func(map[string]any)) {
 	}
 }
 
-func journalOf(t *testing.T, dir string) capdir.Journal {
+func journalOf(t *testing.T, dir string) journal.Journal {
 	t.Helper()
-	j, err := capdir.ReadJournal(dir)
+	j, err := journal.Read(dir)
 	if err != nil {
 		t.Fatalf("the journal of %s: %v", dir, err)
 	}
@@ -253,9 +253,9 @@ func dryRun(t *testing.T, serve func(t *testing.T) *bmc, edit func(*capture.Run)
 	return readOut(t, r.Out).Requests
 }
 
-func outDir(t *testing.T, name string) atrest.Dir {
+func outDir(t *testing.T, name string) capture.Dir {
 	t.Helper()
-	out, err := atrest.Open("", filepath.Join(t.TempDir(), name), "plat", epoch)
+	out, err := capture.MakeDir(filepath.Join(t.TempDir(), name), "plat", epoch)
 	if err != nil {
 		t.Fatal(err)
 	}

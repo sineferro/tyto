@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	tyto "github.com/sineferro/tyto/internal/cli/command"
+	tyto "github.com/sineferro/tyto/internal/command"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
 	"github.com/sineferro/tyto/testing/machines"

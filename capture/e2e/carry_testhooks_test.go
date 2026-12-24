@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/capture"
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/testing/clocktest"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -255,7 +255,7 @@ func TestResumeCarries(t *testing.T) {
 				b := serve(t, nil)
 				r := killable(t, b)
 				killRun(t, r, "journal", 5)
-				clean(t, resumeIn(t, b, r.Out.Path, func(r *capture.Run) { r.Clock = clock.Shifted(r.Clock, c.shift) }))
+				clean(t, resumeIn(t, b, r.Out.Path, func(r *capture.Run) { r.Clock = clocktest.Shifted(r.Clock, c.shift) }))
 				if runs := captured(t, r.Out.Path).Runs; len(runs) != 2 || runs[1].GapMS != c.gapMS ||
 					runs[1].ClockBack != c.back || runs[0].ClockBack {
 					t.Errorf("runs %s, want the resume's gap %d ms, clockBack %v", asText(runs), c.gapMS, c.back)

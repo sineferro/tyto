@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Package record is tyto record: a recording proxy that relays a client's Redfish traffic to a BMC and writes what
+// Package record is a recording proxy that relays a client's Redfish traffic to a BMC and writes what
 // passed, in the trace format, into a marked output directory.
 //
 // Main serves the proxy on a loopback address until it is stopped; the trace is raw, marked UNSANITIZED, and goes

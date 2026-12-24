@@ -13,9 +13,10 @@ import (
 // Class is the kind of identifier a value is.
 type Class string
 
-// The classes. A class is added by its constant, its entry in the table below, a draw function and the rule data
-// that names properties of it. The consumers that decide what to do with each class (the sanitizer's sweep forms
-// and printed kinds, a replica's served classes) list them in maps of their own, which tests hold complete.
+// The classes. A class is added by its constant, its entries in the table below and in that of package facts, a draw
+// function and the rule data that names properties of it. The consumers that decide what to do with each class (the
+// sanitizer's sweep forms and printed kinds, a replica's served classes) list them in maps of their own, which tests hold
+// complete.
 const (
 	Serial    Class = "serial"
 	UUID      Class = "uuid"
@@ -30,48 +31,14 @@ const (
 	Secret    Class = "secret"
 )
 
-// The names of the shapes the residual scan finds, which are the matchers of a finding. They are on disk in the
-// sanitize report, and the scan names its other matchers itself.
-const (
-	ShapeMAC  = "mac"
-	ShapeIPv4 = "ipv4"
-	ShapeIPv6 = "ipv6"
-	ShapeUUID = "uuid"
-	ShapeHex  = "hex"
-)
-
-// Floor is how little of a value is no identifier.
-type Floor int
-
-// The floors. The zero floor is the strictest.
-const (
-	FloorShort       Floor = iota // a placeholder, or under four letters and digits
-	FloorPlaceholder              // a placeholder alone: the shape is the class's own
-	FloorNone                     // nothing: a secret is never skipped
-)
-
-// info is everything the tree knows of a class as a fact of the class. What one consumer does with a class, such as
-// which classes the sanitizer prints or a replica serves, is that consumer's own map over Classes. Every field but
-// class and draw are optional. A class not in the table has no entry: asking one anything but Known panics, so no
-// answer of "no" can stand for a class nobody classified.
+// info is how a class is written and drawn, as a fact of the class; package facts holds the rest of what the tree knows of
+// one. What one consumer does with a class, such as which classes the sanitizer prints or a replica serves, is that
+// consumer's own map over Classes. Every field but class and draw are optional. A class not in the table has no entry:
+// asking one anything but Known panics, so no answer of "no" can stand for a class nobody classified.
 type info struct {
 	class     Class
 	notations func(value string) ([]string, error) // nil: the value alone
 	draw      func(d *drawer, v Original) (string, error)
-	floor     Floor
-	// exempt says a value under four letters and digits is not listed as too short to draw.
-	exempt bool
-	// carried says an identity map holds the class.
-	carried bool
-	// shapes are the scan matchers whose findings are of the class, named here since the scan imports this package;
-	// shadows says a kept original of the class is also what a scan finding of one of them is.
-	shapes  []string
-	shadows bool
-	// named says an original of the class is a name a person chose: found as a case-folded word, never as a shape.
-	named bool
-	// twinned says the class's originals are collected twice, by a rule and by the shape scan, as originals that
-	// differ in Shaped, of which the rule's wins.
-	twinned bool
 	// composite says a value of the class is made of other values, so it may hold them; multiline, that it
 	// is written on more than one line.
 	composite, multiline bool
@@ -88,26 +55,20 @@ type info struct {
 
 // table is the classes, in the order a rule file's vocabulary lists them.
 var table = []info{
-	{class: Serial, draw: drawSerial, carried: true, shapes: []string{ShapeHex},
-		twinned: true, drawn: markedPrefix},
-	{class: UUID, notations: hexForms(UUID, uuidForms), draw: drawHex, floor: FloorPlaceholder,
-		exempt: true, carried: true, shapes: []string{ShapeUUID}, shadows: true,
+	{class: Serial, draw: drawSerial, drawn: markedPrefix},
+	{class: UUID, notations: hexForms(UUID, uuidForms), draw: drawHex,
 		admits: hexAdmits(UUID, uuidForms), canon: Hex, spelling: Hex, held: Hex, drawn: uuidDrawn},
-	{class: MAC, notations: hexForms(MAC, macForms), draw: drawHex, floor: FloorPlaceholder, exempt: true,
-		carried: true, shapes: []string{ShapeMAC}, shadows: true,
+	{class: MAC, notations: hexForms(MAC, macForms), draw: drawHex,
 		admits: hexAdmits(MAC, macForms), canon: Hex, spelling: Hex, held: Hex, drawn: macDrawn},
-	{class: IP, draw: drawIP, floor: FloorPlaceholder, carried: true,
-		shapes: []string{ShapeIPv4, ShapeIPv6}, shadows: true, admits: addressAdmits,
+	{class: IP, draw: drawIP, admits: addressAdmits,
 		spelling: func(v string) string { return v }, held: heldAddress, drawn: drawnText},
-	{class: Name, draw: drawName, carried: true, named: true, canon: nameCanon,
-		drawn: drawnName},
-	{class: Account, draw: drawAccount, carried: true, named: true},
-	{class: Cert, notations: certNotations, draw: drawCert, exempt: true, multiline: true},
-	{class: Freetext, draw: drawFree, exempt: true, composite: true},
-	{class: Timestamp, draw: drawTimestamp, exempt: true},
-	{class: Session, draw: drawSerial, carried: true, twinned: true},
-	{class: Secret, notations: secretNotations, draw: drawSecret, floor: FloorNone, exempt: true,
-		composite: true},
+	{class: Name, draw: drawName, canon: nameCanon, drawn: drawnName},
+	{class: Account, draw: drawAccount},
+	{class: Cert, notations: certNotations, draw: drawCert, multiline: true},
+	{class: Freetext, draw: drawFree, composite: true},
+	{class: Timestamp, draw: drawTimestamp},
+	{class: Session, draw: drawSerial},
+	{class: Secret, notations: secretNotations, draw: drawSecret, composite: true},
 }
 
 var byClass = func() map[Class]*info {
@@ -145,43 +106,11 @@ func Classes() []Class {
 // Known says whether c is a class.
 func (c Class) Known() bool { _, ok := byClass[c]; return ok }
 
-// Floor is how little of a value of the class is no identifier.
-func (c Class) Floor() Floor { return c.info().floor }
-
-// ListsShort says a value of the class under four letters and digits is kept where it stands and listed, as too
-// short to draw.
-func (c Class) ListsShort() bool { return !c.info().exempt }
-
-// Carried says an identity map holds the class.
-func (c Class) Carried() bool { return c.info().carried }
-
-// Named says an original of the class is a name a person chose: found as a case-folded word, never as a shape.
-func (c Class) Named() bool { return c.info().named }
-
-// Twinned says the class's originals are collected twice, by a rule and by the shape scan, the rule's winning.
-func (c Class) Twinned() bool { return c.info().twinned }
-
 // Composite says a value of the class is made of other values, so it may hold them.
 func (c Class) Composite() bool { return c.info().composite }
 
 // Multiline says a value of the class is written on more than one line.
 func (c Class) Multiline() bool { return c.info().multiline }
-
-// Shadows says a kept original of the class is also what a scan finding of the matcher is.
-func (c Class) Shadows(matcher string) bool {
-	s := c.info()
-	return s.shadows && contains(s.shapes, matcher)
-}
-
-// OfShape is the class whose originals the scan's matcher finds.
-func OfShape(matcher string) (Class, bool) {
-	for i := range table {
-		if contains(table[i].shapes, matcher) {
-			return table[i].class, true
-		}
-	}
-	return "", false
-}
 
 // Admits says a value is well formed for the class, so collection may take it.
 func (c Class) Admits(value string) bool {
@@ -219,15 +148,6 @@ func (c Class) Held(pseudonym string) [2]string {
 func (c Class) Drawn(text string) bool {
 	d := c.info().drawn
 	return d != nil && d(text)
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 func hexForms(c Class, forms []form) func(string) ([]string, error) {

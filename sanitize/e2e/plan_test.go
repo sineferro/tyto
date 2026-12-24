@@ -12,9 +12,9 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/cli"
 	"github.com/sineferro/tyto/internal/cli/roosttools"
+	"github.com/sineferro/tyto/internal/dirlock"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/sanitize"
@@ -57,7 +57,7 @@ func settingsIn(t *testing.T, r string) sanitize.Settings {
 func prepared(t *testing.T, st sanitize.Settings) (*sanitize.Plan, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	p, err := sanitize.Prepare(&stdout, &stderr, st)
+	p, err := sanitize.Prepare(sanitize.Env{Stdout: &stdout, Stderr: &stderr}, st)
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestPrepare(t *testing.T) {
 			st := settingsIn(t, r)
 			edit(t, r, &st)
 			before := snapshot(t, r)
-			_, err := sanitize.Prepare(&bytes.Buffer{}, &bytes.Buffer{}, st)
+			_, err := sanitize.Prepare(sanitize.Env{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}, st)
 			if exit.Code(err) != 2 {
 				t.Errorf("Prepare = %v, want a usage error", err)
 			}
@@ -193,7 +193,7 @@ func TestPlanHeld(t *testing.T) {
 	t.Run("a run told the input is held takes no lock of its own, though a capture holds it", func(t *testing.T) {
 		r := aRoost(t)
 		in, _ := rawIn(t, r, "unit-1")
-		lock, err := atrest.Lock(clock.Real(), in, true)
+		lock, err := dirlock.Lock(clock.Real(), in, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,7 +206,7 @@ func TestPlanHeld(t *testing.T) {
 	t.Run("a run not told so is refused while a capture holds the input, and makes nothing", func(t *testing.T) {
 		r := aRoost(t)
 		in, _ := rawIn(t, r, "unit-1")
-		lock, err := atrest.Lock(clock.Real(), in, true)
+		lock, err := dirlock.Lock(clock.Real(), in, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -263,7 +263,7 @@ func TestNoInput(t *testing.T) {
 			args := []string{"--trace", filepath.Join(in, partTrace), "--trace-out", filepath.Join(t.TempDir(), "out"),
 				"--key", keyFile(t, testKey)}
 			var stdout, stderr bytes.Buffer
-			root := cli.New("", roosttools.Tools(), nil)
+			root := cli.New(tyto, "", roosttools.Tools(), nil)
 			code := cli.Run(context.Background(), root, append([]string{"capture", "sanitize"}, args...), nil, &stdout, &stderr)
 			const want = "tyto capture sanitize: --in is required: " +
 				"a trace or metrics file alone is sanitized by tyto record sanitize\n"

@@ -13,7 +13,6 @@ import (
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/sanitize"
 )
 
@@ -242,20 +241,20 @@ var settings = slices.Concat([]row{
 			return nil
 		},
 		save: func(r *Run) string { return strconv.FormatBool(!r.Probes) }},
-	text("family", "", "the platform family, of the roost or tyto's own: its seeds are added and its relay systems named",
+	text("family", "", "the platform family, of the roost or {program}'s own: its seeds are added and its relay systems named",
 		func(r *Run) *string { return &r.FamilyName }),
-	{Flag: config.Flag{Name: "roost", Env: "TYTO_ROOST", Type: "string",
+	{Flag: config.Flag{Name: "roost", Env: "{env}ROOST", Type: "string",
 		Help: "the roost the run is for; read on each run, never recorded in the capture"}, resume: resumeTaken},
 	count("log-pages", "2", "pages fetched after the first, per log entry collection", 0,
 		func(l *Limits) *int { return &l.LogPages }).inFile(),
 	count("log-entries", "20", "entry resources fetched per log entry collection", 0,
 		func(l *Limits) *int { return &l.LogEntries }).inFile(),
-	count("max-members", strconv.Itoa(redfish.DefaultMaxMembers),
+	count("max-members", strconv.Itoa(DefaultMaxMembers),
 		"members followed per collection over all its pages, but for log entry collections, Registries and JsonSchemas", 0,
 		func(l *Limits) *int { return &l.MaxMembers }).inFile(),
-	count("max-links", strconv.Itoa(redfish.DefaultMaxLinks), "links the crawl holds before the run stops; above zero", 1,
+	count("max-links", strconv.Itoa(DefaultMaxLinks), "links the crawl holds before the run stops; above zero", 1,
 		func(l *Limits) *int { return &l.MaxLinks }).inFile(),
-	size("max-link-bytes", strconv.Itoa(redfish.DefaultMaxLinkBytes>>20)+"MiB",
+	size("max-link-bytes", strconv.Itoa(DefaultMaxLinkBytes>>20)+"MiB",
 		"bytes of link text the crawl holds before the run stops, in bytes, KiB or MiB; above zero", 0,
 		func(l *Limits) *int64 { return &l.MaxLinkBytes }).inFile(),
 	{Flag: config.Flag{Name: "pass2", Default: "default", Type: "string",
@@ -272,10 +271,10 @@ var settings = slices.Concat([]row{
 		save: func(r *Run) string { return r.Pass2.String() }},
 	duration("pass2-delay", "60s", "wait before the second pass", durationOrMore, "",
 		func(l *Limits) *time.Duration { return &l.Pass2Delay }).inFile(),
-	count("pass2-changes", strconv.Itoa(redfish.DefaultPass2Changes), "changes kept per resource in volatile.json", 1,
+	count("pass2-changes", strconv.Itoa(DefaultPass2Changes), "changes kept per resource in volatile.json", 1,
 		func(l *Limits) *int { return &l.Pass2Changes }).fixed(),
-	{Flag: config.Flag{Name: "user", Env: "TYTO_USER", Secret: true}},
-	{Flag: config.Flag{Name: "password", Env: "TYTO_PASSWORD", Secret: true}},
+	{Flag: config.Flag{Name: "user", Env: "{env}USER", Secret: true}},
+	{Flag: config.Flag{Name: "password", Env: "{env}PASSWORD", Secret: true}},
 }, sanitizeSettings(), []row{
 	row{Flag: config.Flag{Name: "raw", Type: "bool", Bare: "true",
 		Help: "write the raw capture only, and sanitize nothing"}}.alone(),

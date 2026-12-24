@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/internal/qemu/qmp"
 )
@@ -633,7 +634,7 @@ func dialBacklog(ctx context.Context, clk clock.Clock, path string) (net.Conn, e
 		if !errors.Is(err, syscall.EAGAIN) || tries == backlogTries {
 			return conn, err
 		}
-		if clock.Wait(ctx, clk, backlogStep) != nil {
+		if nodeclock.Wait(ctx, clk, backlogStep) != nil {
 			return nil, err
 		}
 	}

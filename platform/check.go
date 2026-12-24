@@ -51,7 +51,8 @@ func checkTopology(t *Topology) error {
 				ErrMalformed, c)
 		}
 		if slices.ContainsFunc(ctl.Exposed, func(w string) bool { return !slices.Contains(exposedWords, w) }) {
-			return fmt.Errorf("platform: %s %w: controller %s is exposed on a network tyto does not know", name, ErrMalformed, c)
+			return fmt.Errorf("platform: %s %w: controller %s is exposed on a network this build does not know", name,
+				ErrMalformed, c)
 		}
 		for i, level := range ctl.Levels {
 			if !id.MatchString(level) || slices.Contains(ctl.Levels[:i], level) {

@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/capture"
-	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/capture/journal"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
 	"github.com/sineferro/tyto/testing/stubbmc"
@@ -169,7 +169,7 @@ func TestResumeSessions(t *testing.T) {
 			}))
 		// staleAfter resumes dir and kills the resume once its first stale DELETE has a line, at 5, and returns the
 		// journal then and what the resume sent.
-		staleAfter := func(t *testing.T, b *bmc, dir string) (capdir.Journal, []stubbmc.Req) {
+		staleAfter := func(t *testing.T, b *bmc, dir string) (journal.Journal, []stubbmc.Req) {
 			t.Helper()
 			n := len(b.Log())
 			killed := killRun(t, resumeRun(t, b, dir), "journal", 5)
@@ -214,7 +214,7 @@ func TestResumeSessions(t *testing.T) {
 				res, _, stale := resumed(t, b, dir, nil)
 				// The wire sends a request once more, on a new connection, when a reused one fails before any answer;
 				// the run itself never sends it again.
-				lines := linesOf(readOut(t, atrest.Dir{Path: dir}), "DELETE", session1)
+				lines := linesOf(readOut(t, capture.Dir{Path: dir}), "DELETE", session1)
 				if res.sum.Exit != 12 || !slices.Equal(stale, []string{c.outcome}) || len(lines) != 1 ||
 					count(after(b, n), "DELETE", session1) > 2 {
 					t.Errorf("%s: the resume = %v, staleLogout %v, %d lines for the DELETE of %s; want exit 12, [%s], one",

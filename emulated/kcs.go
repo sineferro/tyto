@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/qemu/qmp"
 )
 
@@ -110,7 +110,7 @@ func (h *kcsHost) waitWithin(ctx context.Context, d time.Duration, ok func(uint3
 		if err != nil || ok(s) {
 			return s, err
 		}
-		_ = clock.Wait(ctx, h.c.cfg.Clock, kcsPoll)
+		_ = nodeclock.Wait(ctx, h.c.cfg.Clock, kcsPoll)
 	}
 }
 

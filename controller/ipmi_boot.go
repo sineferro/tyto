@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/machine"
 )
@@ -62,7 +63,7 @@ const (
 
 // BootAsked is the boot request that flags ask of computer, as a host's BIOS takes it: none where the flags are not valid, or
 // name a device that DMTF has no word for.
-func BootAsked(computer string, f ipmi.BootFlags) machine.Boot {
+func BootAsked(computer string, f ipmitable.BootFlags) machine.Boot {
 	if !f.Valid {
 		return machine.Boot{Computer: computer}
 	}
@@ -82,7 +83,7 @@ func BootAsked(computer string, f ipmi.BootFlags) machine.Boot {
 type bootOptions struct {
 	system string // the system whose override the flags are, "" where the controller writes none
 	// held is the working state of the options but for Flags, and resets the computer's as it was set.
-	held   ipmi.BootOptions
+	held   ipmitable.BootOptions
 	resets string
 	more   []bootMore
 	aside  *AsideBoot // the store that no boot takes, nil for an empty one
@@ -95,7 +96,7 @@ type bootOptions struct {
 // bootMore is what else a Set of the flags asked for, which holds while the override is of the words that it asked for. A
 // desync may lose or put off the write of those, so that of the override as it was is held beside it.
 type bootMore struct {
-	ipmi.BootMore
+	ipmitable.BootMore
 	of AsideBoot
 }
 
@@ -195,7 +196,7 @@ func (s *Sim) wordsIn(store machine.Instant) AsideBoot {
 }
 
 // asked holds more as what a write of b to the override of the flags asks for too.
-func (s *Sim) asked(b machine.Boot, more ipmi.BootMore) {
+func (s *Sim) asked(b machine.Boot, more ipmitable.BootMore) {
 	now, want := s.flagWords(s.m.View()), *asideOfBoot(b)
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
@@ -204,11 +205,11 @@ func (s *Sim) asked(b machine.Boot, more ipmi.BootMore) {
 }
 
 // moreOf is what else was asked for with an override of the words given.
-func (b *bootOptions) moreOf(words AsideBoot) ipmi.BootMore {
+func (b *bootOptions) moreOf(words AsideBoot) ipmitable.BootMore {
 	if i := slices.IndexFunc(b.more, func(m bootMore) bool { return m.of == words }); i >= 0 {
 		return b.more[i].BootMore
 	}
-	return ipmi.BootMore{}
+	return ipmitable.BootMore{}
 }
 
 // enactProps has the machine carry out a write of the bound properties props at path, or the controller the part of it that
@@ -241,7 +242,7 @@ func (s *Sim) enact(path string, act machine.Act, overIPMI bool) bool {
 		s.wmu.Lock()
 		s.options.stop()
 		s.wmu.Unlock()
-		s.asked(b, ipmi.BootMore{})
+		s.asked(b, ipmitable.BootMore{})
 	}
 	return true
 }
@@ -258,7 +259,7 @@ func asideOfBoot(b machine.Boot) *AsideBoot {
 }
 
 // flags are the boot flags as snap has them.
-func (s *Sim) flags(snap machine.Instant) ipmi.BootFlags {
+func (s *Sim) flags(snap machine.Instant) ipmitable.BootFlags {
 	system := s.options.system
 	res, _ := s.src.Captured(system)
 	held := capturedFor(res.Body, []Property{{Pointer: overrideEnabled}, {Pointer: overrideTarget}, {Pointer: overrideMode}})
@@ -272,7 +273,7 @@ func (s *Sim) flags(snap machine.Instant) ipmi.BootFlags {
 		return out
 	}
 	enabled, target := text(overrideEnabled), text(overrideTarget)
-	f := ipmi.BootFlags{Valid: enabled == overrideOnce || enabled == overrideAlways, Persistent: enabled == overrideAlways,
+	f := ipmitable.BootFlags{Valid: enabled == overrideOnce || enabled == overrideAlways, Persistent: enabled == overrideAlways,
 		EFI: text(overrideMode) == modeUEFI}
 	for _, d := range bootDevices {
 		if d.target == target {
@@ -283,11 +284,11 @@ func (s *Sim) flags(snap machine.Instant) ipmi.BootFlags {
 }
 
 // BootOptions are the boot options, as the controller has them now.
-func (i IPMITable) BootOptions() ipmi.BootOptions {
+func (i IPMITable) BootOptions() ipmitable.BootOptions {
 	s, snap := i.s, i.s.m.View()
 	served := s.bootServed()
 	if served == 0 {
-		return ipmi.BootOptions{}
+		return ipmitable.BootOptions{}
 	}
 	flags, words := s.flags(snap), s.flagWords(snap)
 	s.wmu.Lock()
@@ -300,16 +301,16 @@ func (i IPMITable) BootOptions() ipmi.BootOptions {
 
 // working is the working state of the options, where the computer's resets are as given: any since it was set has ended the
 // setting of options.
-func (b *bootOptions) working(resets string) ipmi.BootOptions {
+func (b *bootOptions) working(resets string) ipmitable.BootOptions {
 	out := b.held
 	out.InProgress = out.InProgress && b.resets == resets
 	return out
 }
 
 // SetBootOption changes a boot option. The flags are a write of the override, which passes what a PATCH of it does, and is
-// refused with ipmi.ErrField where the override does not take them. Those that are not valid disable it, and leave the
+// refused with ipmitable.ErrField where the override does not take them. Those that are not valid disable it, and leave the
 // rest of it as it was where it does not take theirs.
-func (i IPMITable) SetBootOption(c ipmi.BootChange) error {
+func (i IPMITable) SetBootOption(c ipmitable.BootChange) error {
 	return i.writeIdle(false, func() error {
 		s := i.s
 		snap := s.m.View()
@@ -327,13 +328,13 @@ func (i IPMITable) SetBootOption(c ipmi.BootChange) error {
 			switch c.Parameter {
 			case ipmi.BootProgress:
 				if b.held.InProgress && v.InProgress {
-					return ipmi.ErrInProgress
+					return ipmitable.ErrInProgress
 				}
 				b.held.InProgress = v.InProgress
 			case ipmi.BootClearing:
 				b.held.Clearing = v.Clearing
 				switch {
-				case v.Clearing&ipmi.KeepsUncontrolled != 0:
+				case v.Clearing&ipmitable.KeepsUncontrolled != 0:
 					b.halt()
 				case b.count != nil && b.count.Until.IsZero():
 					s.countFor(bootWait)
@@ -351,18 +352,18 @@ func (i IPMITable) SetBootOption(c ipmi.BootChange) error {
 }
 
 // setFlags writes the flags as the override that they say, as of snap, and begins their countdown. It holds the writer turn.
-func (s *Sim) setFlags(f ipmi.BootFlags, snap machine.Instant) error {
+func (s *Sim) setFlags(f ipmitable.BootFlags, snap machine.Instant) error {
 	written := s.override(f, snap)
 	if written == nil {
 		if f.Valid {
-			return ipmi.ErrField
+			return ipmitable.ErrField
 		}
 		written = []Property{prop(overrideEnabled, overrideDisabled)}
 	}
 	system := s.options.system
 	act := s.writeRules.Behaviour.Act(system, written, s.storeOf(system, snap, true))
 	if !s.enact(system, act, true) {
-		return ipmi.ErrState
+		return ipmitable.ErrState
 	}
 	if b, boots := act.(machine.Boot); boots {
 		s.asked(b, f.More)
@@ -373,7 +374,7 @@ func (s *Sim) setFlags(f ipmi.BootFlags, snap machine.Instant) error {
 	b.stop()
 	if f.Valid && !s.chassis.Boot.Lasting {
 		b.count = &BootCount{Off: s.chassis.power(snap) == machine.PowerOff, Resets: s.chassis.resets(snap)}
-		if b.held.Clearing&ipmi.KeepsUncontrolled == 0 {
+		if b.held.Clearing&ipmitable.KeepsUncontrolled == 0 {
 			s.countFor(bootWait)
 		}
 	}
@@ -382,7 +383,7 @@ func (s *Sim) setFlags(f ipmi.BootFlags, snap machine.Instant) error {
 
 // override is the write that flags are, nil where the controller takes none that says them. Their EFI bit says nothing to
 // an override that takes one mode alone. A device that DMTF has no word for leaves the target out of it.
-func (s *Sim) override(f ipmi.BootFlags, snap machine.Instant) []Property {
+func (s *Sim) override(f ipmitable.BootFlags, snap machine.Instant) []Property {
 	enabled, modes := overrideOnce, []string{modeLegacy, modeUEFI}
 	switch {
 	case !f.Valid:
@@ -626,7 +627,7 @@ func (s *Sim) takesAside(k *BootKept) bool {
 func (s *Sim) restoreBoot(k *BootKept, left time.Duration) {
 	b := &s.options
 	b.stop()
-	b.held, b.aside, b.more = ipmi.BootOptions{}, nil, nil
+	b.held, b.aside, b.more = ipmitable.BootOptions{}, nil, nil
 	if k == nil {
 		return
 	}
@@ -636,7 +637,7 @@ func (s *Sim) restoreBoot(k *BootKept, left time.Duration) {
 		if s.asideOf(b.system, true) {
 			store = overBoot{store, s.chassis.Computer, b.asideNow()}
 		}
-		b.more = []bootMore{{ipmi.BootMore{ClearCMOS: true}, s.wordsIn(store)}}
+		b.more = []bootMore{{ipmitable.BootMore{ClearCMOS: true}, s.wordsIn(store)}}
 	}
 	if k.Count != nil {
 		b.count = new(*k.Count)

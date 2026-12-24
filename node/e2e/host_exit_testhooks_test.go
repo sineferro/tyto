@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/cli/command"
+	"github.com/sineferro/tyto/internal/command"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/testing/guest"

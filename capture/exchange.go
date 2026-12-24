@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sineferro/tyto/capture/journal"
 	"github.com/sineferro/tyto/internal/credential"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
@@ -340,9 +341,9 @@ func (s *state) record(c call, seq int, req *wire.Request, rep reply, ex wire.Ex
 			})
 		}
 		r.Status, r.Body, r.RespHeaders = resp.Status, file, s.recorded(headers)
-		r.Reason, r.RawReason = capdir.EscapeValue(s.scrub.String(resp.Reason))
+		r.Reason, r.RawReason = capdir.EscapeNonUTF8(s.scrub.String(resp.Reason))
 		for i, h := range r.RespHeaders {
-			if v, raw := capdir.EscapeValue(h[1]); raw {
+			if v, raw := capdir.EscapeNonUTF8(h[1]); raw {
 				r.RespHeaders[i][1] = v
 				r.RawHeaders = append(r.RawHeaders, i)
 			}
@@ -382,7 +383,7 @@ func (s *state) recorded(headers []wire.Header) [][2]string {
 // line of one that never went out stays listed.
 func (s *state) aboutToProbe(id capdir.ProbeID) *stop {
 	if s.writeErr == nil {
-		s.j.Probes = append(s.j.Probes, capdir.SentProbe{ID: id})
+		s.j.Probes = append(s.j.Probes, journal.SentProbe{ID: id})
 		s.save("probe")
 	}
 	return s.writeErr
@@ -641,18 +642,18 @@ func (s *state) learn(fields []wire.Header) {
 	if s.pw.String(token) != token || !tokenLength(token) {
 		return // a policy stop, whose digests would test a guess at the password, or bound nothing
 	}
-	var ds []capdir.Digest
+	var ds []journal.Digest
 	for _, d := range s.key.Digests(token) {
 		ds = append(ds, stored(d))
 	}
 	s.issued = append(s.issued, ds)
-	for len(s.issued) > capdir.MaxSecrets || lengths(s.issued) > capdir.MaxLengths {
+	for len(s.issued) > journal.MaxSecrets || lengths(s.issued) > journal.MaxLengths {
 		s.issued, s.issuedOut = s.issued[1:], s.issuedOut+1
 	}
 }
 
 // lengths is how many lengths the digests of tokens hold among them.
-func lengths(tokens [][]capdir.Digest) int {
+func lengths(tokens [][]journal.Digest) int {
 	seen := map[int]bool{}
 	for _, ds := range tokens {
 		for _, d := range ds {

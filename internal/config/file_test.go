@@ -42,8 +42,8 @@ func TestConfigFile(t *testing.T) {
 	}{
 		{"a regular file", regular, true},
 		{"a symlink to a regular file", link("to-regular", regular), true},
-		{"1 MiB", write("exact.yaml", sized(MaxFile)), true},
-		{"1 MiB and a byte", write("over.yaml", sized(MaxFile+1)), false},
+		{"1 MiB", write("exact.yaml", sized(maxFile)), true},
+		{"1 MiB and a byte", write("over.yaml", sized(maxFile+1)), false},
 		{"a FIFO with no writer", pipe, false},
 		{"a symlink to a FIFO", link("to-pipe", pipe), false},
 		{"a directory", dir, false},

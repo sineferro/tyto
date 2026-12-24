@@ -17,6 +17,7 @@ import (
 
 	"github.com/sineferro/tyto/internal/credential"
 	"github.com/sineferro/tyto/internal/identity"
+	"github.com/sineferro/tyto/internal/identity/facts"
 	"github.com/sineferro/tyto/internal/rules"
 	"github.com/sineferro/tyto/internal/scan"
 )
@@ -267,7 +268,7 @@ func (c *collector) addFrom(o identity.Original, shaped bool) error {
 		}
 		return nil
 	}
-	twinned := o.Class.Twinned()
+	twinned := facts.Twinned(o.Class)
 	if twinned {
 		// The form a rule gives a value wins over the shape scan's, whichever is read first; a carried form wins
 		// over both.
@@ -483,7 +484,7 @@ func (c *collector) isWord(o identity.Original) bool {
 	switch {
 	case o.Class == identity.Serial:
 		return !o.Number && !o.Shaped && c.vocab.HasFold(o.Value)
-	case o.Class.Named() || o.Class == identity.Secret:
+	case facts.Named(o.Class) || o.Class == identity.Secret:
 		// A secret a rule classed is a word too: sweeping it where a string holds it alone would take every enum
 		// value and Id that uses it.
 		return c.vocab.HasFold(o.Value) || c.values[low] && !c.named[low]
@@ -536,7 +537,7 @@ func (c *collector) walk(set *rules.Set, typ string, body []byte, top bool, leaf
 		switch class := h.Original.Class; {
 		case class == identity.Cert:
 			certs = append(certs, h.Original.Value)
-		case class.Named():
+		case facts.Named(class):
 			if slices.Contains(h.Names, "Subject") || slices.Contains(h.Names, "Issuer") {
 				subject = append(subject, strings.ToLower(h.Original.Value))
 			} else {
@@ -965,7 +966,7 @@ func (c *collector) shapes(v string, path, all bool) error {
 		reported[m] = true
 	}
 	for _, m := range raw {
-		cl, ok := identity.OfShape(m.Matcher)
+		cl, ok := facts.OfShape(m.Matcher)
 		marked := !reported[m]
 		// A bare MAC is read only in a boot order, where it is collected as one; elsewhere twelve hex digits are as
 		// often a part number, so it stays a finding.

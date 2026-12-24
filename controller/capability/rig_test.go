@@ -15,7 +15,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
-	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
@@ -183,7 +183,7 @@ func (b *bmc) send(method, path, body string, who controller.Account) controller
 	b.t.Helper()
 	r := &controller.Request{Method: method, Path: path, Body: []byte(body), Header: []wire.Header{basic(who)}}
 	if method != "GET" {
-		if sets, ok := rf.Sets([]byte(body)); ok {
+		if sets, ok := rfbody.Sets([]byte(body)); ok {
 			r.Write = &controller.Write{Props: sets}
 		}
 	}

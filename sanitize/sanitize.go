@@ -16,6 +16,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/config"
+	"github.com/sineferro/tyto/internal/dirlock"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/identity"
 	"github.com/sineferro/tyto/internal/rules"
@@ -46,9 +47,10 @@ func each(fns []func()) {
 // sanitize reads the settings flags name and runs them with run.
 func sanitize(env Env, name string, set map[string]string, clk clock.Clock, flags []config.Flag,
 	run func(*runner, *settings) error) error {
+	name = env.Program.Words(name)
 	r := &runner{env: env, name: name, ctx: context.Background(), clk: runClock(clk)}
 	return r.execute(func() error {
-		s, err := readSettings(name, flags, env.Getenv, set)
+		s, err := readSettings(name, env, flags, set)
 		if err != nil {
 			return err
 		}
@@ -83,7 +85,8 @@ func (r *runner) execute(body func() error) (err error) {
 // once, so a run that stops anywhere takes it away again.
 func (r *runner) capture(s *settings, o *options) error {
 	if s.in == "" {
-		return exit.Usagef("--in is required: a trace or metrics file alone is sanitized by tyto record sanitize")
+		return exit.Usagef("--in is required: a trace or metrics file alone is sanitized by %s",
+			r.env.Program.Words(recordSanitize))
 	}
 	in, err := readInput(s, o)
 	if err != nil {
@@ -99,7 +102,7 @@ func (r *runner) capture(s *settings, o *options) error {
 	}
 	if in.form == formCapture && !r.held {
 		// A capture run holds its directory exclusively, so a shared lock fails while one runs.
-		lock, err := atrest.Lock(r.clk, in.resolved, false)
+		lock, err := dirlock.Lock(r.clk, in.resolved, false)
 		if err != nil {
 			return exit.Usagef("the input is not usable or a capture holds it")
 		}

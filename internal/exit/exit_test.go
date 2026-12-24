@@ -36,19 +36,14 @@ func TestCode(t *testing.T) {
 	}
 }
 
-func TestTool(t *testing.T) {
-	for _, n := range []int{10, 255} {
-		if got := Code(&Error{Kind: Tool(n)}); got != n {
-			t.Errorf("Code(Tool(%d)) = %d, want %d", n, got, n)
+func TestKinds(t *testing.T) {
+	for _, k := range []Kind{10, 255} {
+		if got := Code(&Error{Kind: k}); got != int(k) {
+			t.Errorf("Code(Kind(%d)) = %d, want %d", k, got, k)
 		}
 	}
-	// Tool(3) must not alias Unreachable, and 256 is not a process exit status.
-	for _, n := range []int{3, 9, 256} {
-		if got := Code(&Error{Kind: Tool(n)}); got != int(Internal) {
-			t.Errorf("Code(Tool(%d)) = %d, want %d", n, got, Internal)
-		}
-	}
-	for _, k := range []Kind{6, 256} {
+	// Codes 6 to 9 are a child program's, and 256 is not a process exit status.
+	for _, k := range []Kind{6, 9, 256} {
 		if got := Code(&Error{Kind: k}); got != int(Internal) {
 			t.Errorf("Code(Kind(%d)) = %d, want %d", k, got, Internal)
 		}
@@ -76,7 +71,7 @@ func TestError(t *testing.T) {
 
 func TestResolve(t *testing.T) {
 	// Capture's precedence among its exit codes: 5, 4, 11, 3, 10, 12.
-	capture := []Kind{Internal, Policy, Tool(11), Unreachable, Tool(10), Tool(12)}
+	capture := []Kind{Internal, Policy, 11, Unreachable, 10, 12}
 	cases := []struct {
 		name  string
 		kinds []Kind
@@ -84,17 +79,17 @@ func TestResolve(t *testing.T) {
 	}{
 		{"no kinds", nil, OK},
 		{"only OK", []Kind{OK, OK}, OK},
-		{"OK is skipped", []Kind{OK, Tool(10)}, 10},
-		{"the tool's order, not numeric", []Kind{Unreachable, Tool(11)}, 11},
-		{"most severe of three", []Kind{Tool(12), Unreachable, Tool(10)}, 3},
+		{"OK is skipped", []Kind{OK, 10}, 10},
+		{"the tool's order, not numeric", []Kind{Unreachable, 11}, 11},
+		{"most severe of three", []Kind{12, Unreachable, 10}, 3},
 		{"a kind out of range is Internal", []Kind{Policy, Kind(300)}, Internal},
-		{"an unlisted kind ranks below listed ones", []Kind{Usage, Tool(12)}, 12},
+		{"an unlisted kind ranks below listed ones", []Kind{Usage, 12}, 12},
 		{"unlisted kinds alone", []Kind{Usage}, 2},
 		{"among unlisted kinds the higher code wins", []Kind{Findings, Usage}, 2},
 	}
 	t.Run("Internal ranks first, listed or not", func(t *testing.T) {
-		for _, order := range [][]Kind{{Unreachable, Policy}, {Tool(11), Unreachable, Internal}} {
-			if got := Resolve(order, Tool(11), Unreachable, Internal); got != Internal {
+		for _, order := range [][]Kind{{Unreachable, Policy}, {11, Unreachable, Internal}} {
+			if got := Resolve(order, 11, Unreachable, Internal); got != Internal {
 				t.Errorf("Resolve(%v) = %d, want 5", order, got)
 			}
 		}

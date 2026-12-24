@@ -8,15 +8,13 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
-	"sync"
 	"time"
+
+	"github.com/sineferro/tyto/internal/marker"
 )
 
 func checkMarker(line []byte) error {
@@ -26,7 +24,7 @@ func checkMarker(line []byte) error {
 		Format      int    `json:"format"`
 		Created     string `json:"created"`
 	}
-	if len(line) > MaxMarker || len(line) == 0 || line[len(line)-1] != '\n' ||
+	if len(line) > marker.MaxLine || len(line) == 0 || line[len(line)-1] != '\n' ||
 		json.Unmarshal(line, &m, json.RejectUnknownMembers(true)) != nil || m.Unsanitized != 1 || m.Format != Format ||
 		m.Tool == "" || bytes.Count(line, []byte("\n")) != 1 {
 		return errors.New("capdir: not a marker line")
@@ -111,10 +109,10 @@ func entriesWithin(data []byte) error {
 	}
 }
 
-// MaxStates is the most named states a capture records, and MaxStateName the longest name of one.
+// maxStates is the most named states a capture records, and maxStateName the longest name of one.
 const (
-	MaxStates    = 8
-	MaxStateName = 64
+	maxStates    = 8
+	maxStateName = 64
 )
 
 var (
@@ -127,7 +125,8 @@ var (
 )
 
 // ValidFamily says whether s is a family's name: a letter or digit, then at most 127 letters, digits, dots, underscores
-// and hyphens.
+// and hyphens. A roost names its platforms, machines, bundles and captures by the same rule, so that every family a capture
+// can be tagged with is one a roost can name.
 func ValidFamily(s string) bool { return familyName.MatchString(s) }
 
 // ValidUnit says whether s is the label of a unit: a lower-case letter, then at most 31 lower-case letters, digits and
@@ -135,12 +134,12 @@ func ValidFamily(s string) bool { return familyName.MatchString(s) }
 func ValidUnit(s string) bool { return unitName.MatchString(s) }
 
 // ValidState says whether s is a name of a state: lower-case words of letters and digits joined by hyphens, at most
-// MaxStateName characters.
-func ValidState(s string) bool { return len(s) <= MaxStateName && stateName.MatchString(s) }
+// 64 characters.
+func ValidState(s string) bool { return len(s) <= maxStateName && stateName.MatchString(s) }
 
-// ValidStates says whether states are at most MaxStates names of states, none twice.
+// ValidStates says whether states are at most 8 names of states, none twice.
 func ValidStates(states []string) bool {
-	return len(states) <= MaxStates && !slices.ContainsFunc(states, func(s string) bool { return !ValidState(s) }) &&
+	return len(states) <= maxStates && !slices.ContainsFunc(states, func(s string) bool { return !ValidState(s) }) &&
 		len(slices.Compact(slices.Sorted(slices.Values(states)))) == len(states)
 }
 
@@ -167,7 +166,7 @@ func checkCapture(c Capture) error {
 	if c.Runs != nil && len(c.Runs) < 2 {
 		return errors.New("runs listed for a capture never resumed")
 	}
-	if err := checkRuns(c.Runs, false); err != nil {
+	if err := CheckRuns(c.Runs, false); err != nil {
 		return err
 	}
 	if h := c.HostState; (h.Changed != nil) != (h.Start != nil && h.End != nil) {
@@ -299,144 +298,4 @@ func checkRequest(r Request) error {
 		return fmt.Errorf("negative timing %+v", t)
 	}
 	return nil
-}
-
-// decode reads one value into v with encoding/json/v2, whose
-// Unmarshal refuses keys in another case, keys twice, unknown fields, trailing data and arrays of
-// another length, which v1 accepts. A null it would take as empty, so the scan refuses it first.
-// Its refusals give the offset alone: the library's words quote names, numbers and bytes of the data.
-func decode(data []byte, v any) error {
-	dec := jsontext.NewDecoder(bytes.NewReader(data))
-	for {
-		tok, err := dec.ReadToken()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("not valid JSON after offset %d", dec.InputOffset())
-		}
-		if tok.Kind() == 'n' {
-			return errors.New("a null member")
-		}
-	}
-	if err := json.Unmarshal(data, v, json.RejectUnknownMembers(true)); err != nil {
-		if e, ok := errors.AsType[*json.SemanticError](err); ok {
-			return fmt.Errorf("a value not of the format after offset %d", e.ByteOffset)
-		}
-		return errors.New("a value not of the format")
-	}
-	return present(data, reflect.TypeOf(v).Elem(), "")
-}
-
-// present refuses an object that lacks a field of t, the type it was read into: the zero values
-// Unmarshal leaves cannot tell a missing field from an empty one. Fields marked omitempty or
-// omitzero are optional. It runs on data Unmarshal has taken into t.
-func present(data []byte, t reflect.Type, at string) error {
-	missing, err := presentIn(jsontext.NewDecoder(bytes.NewReader(data)), t)
-	if err != nil {
-		return err
-	}
-	if missing != "" {
-		return fmt.Errorf("no %s", at+missing)
-	}
-	return nil
-}
-
-// presentIn reads the next value of d as one of type t, and returns the path below it of the first field it lacks
-// in the order of t's fields, depth first, or "" when it lacks none.
-func presentIn(d *jsontext.Decoder, t reflect.Type) (string, error) {
-	if t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t.Kind() == reflect.Slice {
-		if err := expect(d, '['); err != nil {
-			return "", err
-		}
-		var missing string
-		for i := 0; d.PeekKind() != ']'; i++ {
-			m, err := presentIn(d, t.Elem())
-			if err != nil {
-				return "", err
-			}
-			if m != "" && missing == "" {
-				missing = "/" + strconv.Itoa(i) + m
-			}
-		}
-		return missing, expect(d, ']')
-	}
-	if t.Kind() != reflect.Struct || t == reflect.TypeFor[time.Time]() {
-		return "", d.SkipValue()
-	}
-	if err := expect(d, '{'); err != nil {
-		return "", err
-	}
-	fs := fieldsOf(t)
-	seen, below := make([]bool, len(fs.list)), make([]string, len(fs.list))
-	for d.PeekKind() != '}' {
-		tok, err := d.ReadToken()
-		if err != nil {
-			return "", err
-		}
-		i, ok := fs.at[tok.String()]
-		if !ok {
-			if err := d.SkipValue(); err != nil {
-				return "", err
-			}
-			continue
-		}
-		seen[i] = true
-		if below[i], err = presentIn(d, fs.list[i].t); err != nil {
-			return "", err
-		}
-	}
-	if err := expect(d, '}'); err != nil {
-		return "", err
-	}
-	for i, f := range fs.list {
-		switch {
-		case !seen[i] && !f.optional:
-			return "/" + f.name, nil
-		case below[i] != "":
-			return "/" + f.name + below[i], nil
-		}
-	}
-	return "", nil
-}
-
-// expect reads the next token of d, which must be of kind k.
-func expect(d *jsontext.Decoder, k jsontext.Kind) error {
-	tok, err := d.ReadToken()
-	if err == nil && tok.Kind() != k {
-		err = errors.New("a value of another kind")
-	}
-	return err
-}
-
-// structFields are the fields of a struct type by their JSON names, in the type's order.
-type structFields struct {
-	list []structField
-	at   map[string]int
-}
-
-type structField struct {
-	name     string
-	optional bool
-	t        reflect.Type
-}
-
-// fieldCache holds the fields of each struct type present has met: a type's tags are read once, not once a line.
-var fieldCache sync.Map
-
-func fieldsOf(t reflect.Type) structFields {
-	if fs, ok := fieldCache.Load(t); ok {
-		return fs.(structFields)
-	}
-	fs := structFields{at: map[string]int{}}
-	for i := range t.NumField() {
-		name, opts, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
-		fs.at[name] = len(fs.list)
-		fs.list = append(fs.list, structField{name, opts == "omitempty" || opts == "omitzero", t.Field(i).Type})
-	}
-	fieldCache.Store(t, fs)
-	return fs
 }

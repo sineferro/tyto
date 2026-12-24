@@ -12,6 +12,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/tyto/ingest/generate"
+	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform/answerer"
 )
@@ -148,11 +149,11 @@ func (p *proposer) ownSignal(m measure) {
 	})
 	if !free {
 		first, _ := signalName(m.q.ID(), func(string) bool { return false })
-		p.judge(m.g.fragment(m.hw, "/signals/"+escaped(first)), "a row of the counter table takes every name the gauge "+
+		p.judge(m.g.fragment(m.hw, "/signals/"+redfish.Escape(first)), "a row of the counter table takes every name the gauge "+
 			"could have: narrow its pattern, or name the signal by hand")
 		return
 	}
-	sig := m.g.fragment(m.hw, "/signals/"+escaped(id))
+	sig := m.g.fragment(m.hw, "/signals/"+redfish.Escape(id))
 	if counter {
 		sig.Value = Map{{"from", "counter(0)"}}
 		sig.Judgements = []string{"one capture shows no rate: give the counter the rate it counts at"}
@@ -192,7 +193,7 @@ func (p *proposer) ownSignal(m measure) {
 
 // signalHeld says whether the hardware file hw holds the signal id, or the run proposes it.
 func (p *proposer) signalHeld(hw, id string) bool {
-	return p.run().signals[hw+" "+id] || nodeAt(p.now(hw), "/signals/"+escaped(id)) != nil
+	return p.run().signals[hw+" "+id] || nodeAt(p.now(hw), "/signals/"+redfish.Escape(id)) != nil
 }
 
 // listedIn is the set that binds the measure at place, of the set the run lists the capture in, as gaps would name it
@@ -356,8 +357,8 @@ func (p *proposer) states(g Gap) {
 		return
 	}
 	for _, st := range names {
-		if nodeAt(p.doc(file), "/entries/"+escaped(st)) == nil {
-			state := g.fragment(file, "/entries/"+escaped(st))
+		if nodeAt(p.doc(file), "/entries/"+redfish.Escape(st)) == nil {
+			state := g.fragment(file, "/entries/"+redfish.Escape(st))
 			state.Value = stateWhat()
 			p.judge(state, "say what each state is")
 		}

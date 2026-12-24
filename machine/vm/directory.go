@@ -12,7 +12,7 @@ import (
 	"regexp"
 	"syscall"
 
-	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/internal/dirlock"
 	"github.com/sineferro/tyto/machine/vm/efivars"
 )
 
@@ -33,7 +33,7 @@ func (v *VM) prepare() error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return ErrDirectory
 	}
-	lock, err := atrest.Lock(v.cfg.Clock, dir, true)
+	lock, err := dirlock.Lock(v.cfg.Clock, dir, true)
 	switch {
 	case errors.Is(err, syscall.EWOULDBLOCK):
 		return ErrInUse

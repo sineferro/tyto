@@ -5,7 +5,6 @@ package author
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -60,7 +59,7 @@ type Request struct {
 }
 
 // verifyReport is the verify of the sanitizer, which a test replaces to reach what a capture it would refuse holds.
-var verifyReport = sanitize.Verify
+var verifyReport = sanitize.VerifyOutput
 
 // importLimits bound the import of a capture; the importer's own where zero, which a test lowers.
 var importLimits importer.Limits
@@ -153,7 +152,7 @@ func open(req Request, strict bool, verified map[string]bool) (o *opened, err er
 // nameOf is the name of the capture a request gives, which is one of the roost's: a directory is taken for the capture it
 // is only where it is one of the roost's.
 func nameOf(req Request) (string, error) {
-	if roost.ValidID(req.Capture) {
+	if capdir.ValidFamily(req.Capture) {
 		return req.Capture, nil
 	}
 	dir, err := filepath.Abs(req.Capture)
@@ -161,7 +160,7 @@ func nameOf(req Request) (string, error) {
 		return "", ErrCapture
 	}
 	base, err := filepath.Abs(filepath.Join(req.Roost, roost.SanitizedDir))
-	if err != nil || filepath.Dir(dir) != base || !roost.ValidID(filepath.Base(dir)) {
+	if err != nil || filepath.Dir(dir) != base || !capdir.ValidFamily(filepath.Base(dir)) {
 		return "", ErrCapture
 	}
 	return filepath.Base(dir), nil
@@ -191,7 +190,6 @@ func verify(r *roost.Roost, req Request, name string) error {
 	if err != nil {
 		return ErrCapture
 	}
-	flags := map[string]string{"in": filepath.Join(abs, roost.SanitizedDir, name), "roost": abs}
 	waivers := req.Waivers
 	if waivers == "" {
 		// Each capture was sanitized with its own waivers, so one file given for them all cannot verify them all.
@@ -204,16 +202,16 @@ func verify(r *roost.Roost, req Request, name string) error {
 			waivers = filepath.Join(abs, filepath.FromSlash(own))
 		}
 	}
-	for name, file := range map[string]string{"denylist": req.Denylist, "waivers": waivers} {
+	for _, file := range []string{req.Denylist, waivers} {
 		if file == "" {
 			continue
 		}
 		if fi, err := os.Stat(file); err != nil || !fi.Mode().IsRegular() {
 			return ErrLists
 		}
-		flags[name] = file
 	}
-	return verdict(verifyReport(sanitize.Env{Stdout: io.Discard, Stderr: io.Discard}, flags))
+	return verdict(verifyReport(sanitize.Output{In: filepath.Join(abs, roost.SanitizedDir, name), Roost: abs,
+		Denylist: req.Denylist, Waivers: waivers}))
 }
 
 // verdict is the refusal a verify that failed is: a finding is a value the capture holds that it should not, input it

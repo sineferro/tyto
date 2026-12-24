@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -25,8 +26,8 @@ func TestIPMIWriteWaits(t *testing.T) {
 		ends bool
 		want error
 	}{
-		"its life ends":             {ends: true, want: ipmi.ErrEnded},
-		"the controller boots then": {by: controller.ByControllerReset, want: ipmi.ErrEnded},
+		"its life ends":             {ends: true, want: ipmitable.ErrEnded},
+		"the controller boots then": {by: controller.ByControllerReset, want: ipmitable.ErrEnded},
 		"the controller goes on":    {},
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -81,14 +82,17 @@ func TestIPMIUpdateLock(t *testing.T) {
 			cfg.Phases.LockWrites = locks
 			f := flashRigOn(t, tagged(), cfg, controller.WithManager(managerAt), controller.WithSessions(ss))
 			set := func() error {
-				return f.table().SetChannel(func(a, _ *ipmi.ChannelAccess) bool { a.Limit = ipmi.PrivilegeUser; return false })
+				return f.table().SetChannel(func(a, _ *ipmitable.ChannelAccess) bool {
+					a.Limit = ipmi.PrivilegeUser
+					return false
+				})
 			}
-			serial := func() error { return f.table().SetSOL(func(*ipmi.SOLSettings) error { return nil }) }
+			serial := func() error { return f.table().SetSOL(func(*ipmitable.SOLSettings) error { return nil }) }
 			f.push(pushURI, imgGood)
 			f.wantRun(t, "in the verify", controller.RunRunning, controller.PhaseVerify)
 			want := error(nil)
 			if locks {
-				want = ipmi.ErrBusy
+				want = ipmitable.ErrBusy
 			}
 			wantIs(t, "the channel set in the verify", set(), want)
 			wantIs(t, "serial over LAN set in the verify", serial(), want)

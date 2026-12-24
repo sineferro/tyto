@@ -39,7 +39,7 @@ var (
 	maxConnections = 1 << 20
 )
 
-// Summarize is tyto record summarize, given its one argument, the trace directory.
+// Summarize is the record summarize command, given its one argument, the trace directory.
 func Summarize(env Env, args []string) error {
 	if len(args) != 1 {
 		return exit.Usagef("summarize takes one trace directory")

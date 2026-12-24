@@ -6,7 +6,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"slices"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // The bounds on what an action advertises: the bytes of an ActionInfo read, and the values one list holds.
@@ -27,12 +27,12 @@ func Advertised(src Recorded, owner, action, param string) ([]string, bool) {
 	var out []string
 	stated := false
 	at := "/Actions/#" + action + "/"
-	if span, err := redfish.Locate(res.Body, at+param+"@Redfish.AllowableValues"); err == nil {
+	if span, err := rfbody.Locate(res.Body, at+param+"@Redfish.AllowableValues"); err == nil {
 		stated = true
 		out = append(out, valuesIn(res.Body[span.Start:span.End])...)
 	}
 	var link string
-	if span, err := redfish.Locate(res.Body, at+"@Redfish.ActionInfo"); err == nil &&
+	if span, err := rfbody.Locate(res.Body, at+"@Redfish.ActionInfo"); err == nil &&
 		jsonv2.Unmarshal(res.Body[span.Start:span.End], &link) == nil && link != "" {
 		if vals, listed := infoValues(src, link, param); listed {
 			stated = true

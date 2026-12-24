@@ -11,6 +11,7 @@ import (
 
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
@@ -71,7 +72,7 @@ func buildStaged(s *Set, b *building, caps platform.Capabilities) error {
 		object == "" && !below(b.ctx.System) && !below(live) {
 		return ErrConfig
 	}
-	at, err := redfish.Locate(res.Body, cmp.Or(c.Attributes, "/Attributes"))
+	at, err := rfbody.Locate(res.Body, cmp.Or(c.Attributes, "/Attributes"))
 	if err != nil {
 		return ErrConfig
 	}

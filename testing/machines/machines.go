@@ -11,7 +11,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -287,11 +286,25 @@ func Prepare(dir string) (string, error) {
 	return testRoost()
 }
 
-// own is tyto's test roost, beside this package.
-func own() string {
-	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "..", "roost")
-}
+// own is the test roost of the module under test, empty where the process did not start within one: another module that
+// takes this package from its release has a test roost of its own.
+func own() string { return ownRoost }
+
+// ownRoost is found before a test can change the working directory, which go test makes the package's.
+var ownRoost = func() string {
+	dir, err := os.Getwd()
+	for err == nil {
+		at := filepath.Join(dir, "testing", "roost")
+		if _, err := os.Stat(filepath.Join(at, "roost.yaml")); err == nil {
+			return at
+		}
+		if dir == filepath.Dir(dir) {
+			break
+		}
+		dir = filepath.Dir(dir)
+	}
+	return ""
+}()
 
 // ownRead is tyto's own machines, read once.
 var ownRead struct {

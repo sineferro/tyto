@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/ipmi/records"
 	"github.com/sineferro/tyto/machine"
@@ -41,7 +42,7 @@ const (
 // of the controller, which remembers nothing until it has booted, and nothing then of its boot.
 type sensors struct {
 	m   machine.Machine
-	now atomic.Pointer[ipmi.SensorReadings]
+	now atomic.Pointer[ipmitable.SensorReadings]
 
 	mu    sync.Mutex
 	list  []sensor
@@ -55,7 +56,7 @@ type sensor struct {
 	text   string           // the number that was last turned into a raw value, and that value
 	last   uint8
 	status uint8 // the comparison status, which the next one depends on
-	reads  ipmi.SensorReading
+	reads  ipmitable.SensorReading
 }
 
 func newSensors(m machine.Machine, stated []Sensor) (*sensors, error) {
@@ -97,7 +98,7 @@ func (h *sensors) follow() {
 	if !changed {
 		return
 	}
-	out := make(ipmi.SensorReadings, len(h.list))
+	out := make(ipmitable.SensorReadings, len(h.list))
 	for _, s := range h.list {
 		for _, id := range s.IDs {
 			out[id] = s.reads
@@ -106,8 +107,8 @@ func (h *sensors) follow() {
 	h.now.Store(&out)
 }
 
-func (s *sensor) read(snap machine.Instant) ipmi.SensorReading {
-	r := ipmi.SensorReading{Raw: s.Raw, States: s.States, Valid: true}
+func (s *sensor) read(snap machine.Instant) ipmitable.SensorReading {
+	r := ipmitable.SensorReading{Raw: s.Raw, States: s.States, Valid: true}
 	switch {
 	case s.Part != "":
 		word := PartPresent
@@ -119,7 +120,7 @@ func (s *sensor) read(snap machine.Instant) ipmi.SensorReading {
 		v, ok := snap.Value(s.Key)
 		if !ok || v.Validity != machine.Valid || s.raw != nil && !s.convert(v.Text) {
 			s.status = 0
-			return ipmi.SensorReading{}
+			return ipmitable.SensorReading{}
 		}
 		r.Raw, r.States = s.last, s.Words[v.Text]
 	}
@@ -253,7 +254,7 @@ func (h *sensors) set(held []SensorStatus, until time.Time) {
 }
 
 // Readings are what the sensors read now. A nil h has none.
-func (h *sensors) Readings() ipmi.SensorReadings {
+func (h *sensors) Readings() ipmitable.SensorReadings {
 	if h == nil {
 		return nil
 	}
@@ -270,4 +271,4 @@ func (s *Sim) SensorHook() machine.Hook {
 }
 
 // Readings are what the sensors read, all at one instant.
-func (i IPMITable) Readings() ipmi.SensorReadings { return i.s.sensors.Readings() }
+func (i IPMITable) Readings() ipmitable.SensorReadings { return i.s.sensors.Readings() }

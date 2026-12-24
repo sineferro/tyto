@@ -115,7 +115,7 @@ func TestPageOf(t *testing.T) {
 					`{"@odata.id":"/redfish/v1/Chassis/1"}],"Members@odata.nextLink":"/redfish/v1/Chassis?$skip=4"}`)
 			was := verifyReport
 			t.Cleanup(func() { verifyReport = was })
-			verifyReport = func(sanitize.Env, map[string]string) error { return nil }
+			verifyReport = func(sanitize.Output) error { return nil }
 			all, err := Propose(Request{Roost: dir, Capture: "cap"})
 			if err != nil {
 				t.Fatalf("Propose = %v", err)

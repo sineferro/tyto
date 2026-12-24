@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/machine"
@@ -516,7 +517,7 @@ func TestIPMIChannelAccess(t *testing.T) {
 		t.Parallel()
 		r := modelServed(t, levelRig(t, "counted"))
 		active, kept := r.n.current().IPMITable(t.Context(), nil).Channel()
-		if want := (proto.ChannelAccess{Mode: 0x32, Limit: proto.PrivilegeOperator}); active != want || kept != want {
+		if want := (ipmitable.ChannelAccess{Mode: 0x32, Limit: proto.PrivilegeOperator}); active != want || kept != want {
 			t.Errorf("the channel is %+v and %+v, want %+v", active, kept, want)
 		}
 	})

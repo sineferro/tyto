@@ -15,6 +15,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/tyto/ingest/generate"
+	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform"
@@ -94,7 +95,7 @@ func measureSet(named held, owner string, shown map[string]string) string {
 	}
 	tree := treeOfFile(named.file) + "/"
 	level := cmp.Or(named.entry.Levels[owner], shown[owner])
-	if !roost.ValidID(level) {
+	if !capdir.ValidFamily(level) {
 		return tree + "controllers/" + owner
 	}
 	return tree + "controllers/" + owner + "/" + level + ".yaml"
@@ -242,7 +243,7 @@ func listing(root *os.Root, dir string, most int) ([]fs.DirEntry, error) {
 		return nil, ErrBounds
 	}
 	for _, e := range es {
-		if !roost.ValidID(strings.TrimSuffix(e.Name(), ".yaml")) {
+		if !capdir.ValidFamily(strings.TrimSuffix(e.Name(), ".yaml")) {
 			return nil, ErrSets
 		}
 	}

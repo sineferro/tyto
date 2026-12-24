@@ -53,7 +53,7 @@ var vocabulary = []string{
 	"has an anchor", "has an alias", "has a merge key", "has a tag outside the core schema", "has an unknown field",
 	"has a value of the wrong type", "has an unknown version",
 	"is of another kind", "has a key twice",
-	"has the name of another family", "names no baseline tyto has", "takes the families over the nodes they may decode",
+	"has the name of another family", "names no baseline this build has", "takes the families over the nodes they may decode",
 	"is not a valid family: an image not named by the parts its family's key names, or named twice",
 	"is not a valid family: a profile that is not a mapping",
 	"is not a valid family: a value without its source", "is not a valid family: a value without its value key",
@@ -120,7 +120,7 @@ var vocabulary = []string{
 	"is not a valid family: a manufacturer of over 20 bits",
 	"is not a valid family: auxiliary bytes that are not four",
 	"is not a valid family: a read outside 1 to 246 bytes",
-	"is not a valid family: a pattern tyto cannot read, or over 1 KiB",
+	"is not a valid family: a pattern this build cannot read, or over 1 KiB",
 	"is not a valid family: a pattern whose named groups are not major and minor, each once",
 	"is not a valid family: a network function that is neither a vendor's nor of a group",
 	"is not a valid family: no code of a defining body, which is one byte",
@@ -384,7 +384,7 @@ images: [{line: g1, channel: c1, version: l, profile: {relays: {value: {notReady
 	t.Run("a family overlays a baseline, never another family", func(t *testing.T) {
 		_, err := profile.Families(dirOf(map[string]string{"a.yaml": head}),
 			dirOf(map[string]string{"fam.yaml": "apiVersion: tyto/v1\nkind: Family\nbaseline: a\n"}))
-		refusedAs(t, err, "names no baseline tyto has")
+		refusedAs(t, err, "names no baseline this build has")
 	})
 	t.Run("a dotfile is not read; anything else but family files is refused, the name unquoted", func(t *testing.T) {
 		table, err := profile.Families(dirOf(map[string]string{".gitkeep": "", ".HUNTER2.yaml": "HUNTER2: [", "a.yaml": head}))
@@ -460,9 +460,9 @@ func TestFamilyRefusals(t *testing.T) {
 			"has a value of the wrong type"},
 		{"a value of the wrong type", head + "defaults: {sessions: {cap: {value: HUNTER2, from: manual}}}\n",
 			"has a value of the wrong type"},
-		{"no baseline", "apiVersion: tyto/v1\nkind: Family\n", "names no baseline tyto has"},
+		{"no baseline", "apiVersion: tyto/v1\nkind: Family\n", "names no baseline this build has"},
 		{"a baseline tyto has none of", "apiVersion: tyto/v1\nkind: Family\nbaseline: HUNTER2\n",
-			"names no baseline tyto has"},
+			"names no baseline this build has"},
 		{"defaults that are no mapping", head + "defaults: [HUNTER2]\n",
 			"is not a valid family: a profile that is not a mapping"},
 		{"an image's profile that is no mapping", keyedFam + "images: [{line: g, channel: c, version: l, profile: HUNTER2}]\n",

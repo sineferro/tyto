@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/internal/identity"
+	"github.com/sineferro/tyto/internal/identity/facts"
 	"github.com/sineferro/tyto/internal/rules"
 )
 
@@ -529,8 +530,8 @@ func TestClassVocabulary(t *testing.T) {
 			if !listed && len(got) != 0 || listed && !slices.Equal(got, []rules.Kind{kind}) {
 				t.Errorf("a short value under %s gave %v, want %v", c, got, kind)
 			}
-			if c.ListsShort() != (listed && kind == rules.Review) {
-				t.Errorf("%s.ListsShort() is %v", c, c.ListsShort())
+			if facts.ListsShort(c) != (listed && kind == rules.Review) {
+				t.Errorf("%s.ListsShort() is %v", c, facts.ListsShort(c))
 			}
 		}
 	})

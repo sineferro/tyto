@@ -17,7 +17,8 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/recorded"
-	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/nodeclock"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/null"
 	"github.com/sineferro/tyto/operator"
@@ -72,7 +73,7 @@ func (n *Node) compose(res *admission.Resolved, t *recorded.Tree, mo *model, num
 		return nil, lim, v, err
 	}
 	l := newLife(n.index)
-	clk := clock.Guarded(n.clk, n.guard(l, "surface")) // the controllers guard their own
+	clk := nodeclock.Guarded(n.clk, n.guard(l, "surface")) // the controllers guard their own
 	own := t.Source(answerer.BMC)
 	opts := []controller.Option{c.reads(answerer.BMC, c.p.Queries), controller.WithBinding(c.binding),
 		controller.WithTagSeed(seedOf(c.seed, "etag", string(answerer.BMC))), controller.WithSessions(sessions), c.pinned}
@@ -160,7 +161,7 @@ func (c *composition) reads(id answerer.ID, q profile.Queries) controller.Option
 		q.AllAfter = profile.Value[time.Duration]{}
 	}
 	return controller.WithQueries(controller.Reads{Queries: q, From: c.t.Reader(id, c.forms),
-		Bounds: rf.Bounds{Bodies: expandBodies, Bytes: expandBytes}, Bounded: func() { c.n.refusedExpands.Add(1) },
+		Bounds: rfbody.Bounds{Bodies: expandBodies, Bytes: expandBytes}, Bounded: func() { c.n.refusedExpands.Add(1) },
 		Expanding: c.expanding})
 }
 

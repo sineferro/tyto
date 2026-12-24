@@ -70,7 +70,7 @@ Regenerate only what the change moves, then `git diff` it and read every line be
 |---|---|
 | Roost schemas | `go test -tags testhooks ./roost ./platform ./platform/profile ./machine -run '^TestRoostSchema$' -update` |
 | Capability reference | `go test ./platform -run '^TestCapabilityReference$' -update` |
-| CLI and exit-code references | `go test ./internal/cli/command -run '^TestReferences$' -update` |
+| CLI and exit-code references | `go test ./internal/command -run '^TestReferences$' -update` |
 | Operator document and encodings | `go test -tags testhooks ./operator -update` |
 
 Node's start, snapshot and derive goldens each take their own flag:

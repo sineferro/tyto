@@ -19,6 +19,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/yamlread"
 )
 
@@ -465,7 +466,6 @@ var (
 	// A path of the emulator's object tree, which no part of steps up; it names a device of the board and opens nothing.
 	hubPath = regexp.MustCompile(`^/machine(/[A-Za-z0-9_:+-][A-Za-z0-9._:+-]*)+$`)
 	uuid    = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
-	pointer = strings.NewReplacer("~", "~0", "/", "~1")
 )
 
 func nameSet(s string) map[string]bool {
@@ -853,13 +853,13 @@ func (c emuCheck) part(at string, x RecipeI2C) error {
 		}
 	case PartClock:
 		if !slices.Contains(clockChips, x.Chip) {
-			return c.bad(at+"/chip", "a clock chip that is none tyto knows")
+			return c.bad(at+"/chip", "a clock chip that is none this build knows")
 		}
 	case PartCPLDConfig:
 		part, ok := c.hw.Components[x.Of]
 		switch {
 		case !slices.Contains(cpldChips, x.Chip):
-			return c.bad(at+"/chip", "a CPLD that is none tyto knows")
+			return c.bad(at+"/chip", "a CPLD that is none this build knows")
 		case !ok:
 			return c.ref(at+"/of", "a part the hardware does not have")
 		case !slices.Contains(part.Firmware, x.Firmware):
@@ -878,7 +878,7 @@ func (c emuCheck) part(at string, x RecipeI2C) error {
 // power checks a PMBus part: its chip, the component it is, which has power of its own, its signals and its shunt.
 func (c emuCheck) power(at string, x RecipeI2C) error {
 	if _, ok := pmbusChips[x.Chip]; !ok {
-		return c.bad(at+"/chip", "a power part that is none tyto knows")
+		return c.bad(at+"/chip", "a power part that is none this build knows")
 	}
 	if _, ok := c.hw.Components[x.Of]; !ok || !slices.Contains(c.hw.Statechart[x.Of].Regions, "power") {
 		return c.ref(at+"/of", "a part the hardware does not have, or one with no power")
@@ -1034,7 +1034,7 @@ func (c emuCheck) heldFlash(at string, j int, s RecipeStorage, held map[RecipeHo
 	case !slices.Contains(part.Firmware, h.Firmware):
 		return c.ref(at+"/holds/firmware", "firmware the part does not have")
 	case h.Format != FormatFFS:
-		return c.bad(at+"/holds/format", "a format that is none tyto writes")
+		return c.bad(at+"/holds/format", "a format that is none this build writes")
 	case held[h]:
 		return c.bad(at+"/holds", "a firmware of a part that another flash holds")
 	case s.Size < 3*ffsBlock || s.Size%ffsBlock != 0:
@@ -1131,7 +1131,7 @@ func (c emuCheck) environment(at string, r *Recipe) error {
 		if n := len(v.Name); n < 1 || n > 64 || !printable(v.Name) || strings.ContainsAny(v.Name, "= ") {
 			return c.bad(vat, "a variable name that is not 1 to 64 printable characters without = or space")
 		}
-		vat += "/" + pointer.Replace(v.Name)
+		vat += "/" + redfish.Escape(v.Name)
 		switch {
 		case v.Value.MAC != "" && !ports[v.Value.MAC]:
 			return c.ref(vat, "the address of a port the network does not list")
@@ -1241,7 +1241,7 @@ func (c emuCheck) clock(at string, r *Recipe) error {
 	case slices.ContainsFunc(r.I2C, func(x RecipeI2C) bool { return x.Kind == PartClock }):
 		return c.bad(at+"/clock", "a clock of the registers beside a clock chip, which would give the firmware two")
 	case !slices.Contains(clockLayouts, k.RTC):
-		return c.bad(at+"/clock/rtc", "a layout of registers that is none tyto knows")
+		return c.bad(at+"/clock/rtc", "a layout of registers that is none this build knows")
 	case k.At == 0 || k.At%4 != 0 || k.At > math.MaxUint32-clockSpan+1:
 		return c.bad(at+"/clock/at", "an address that is no whole word with the registers after it")
 	}

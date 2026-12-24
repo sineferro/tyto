@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/machine"
@@ -107,7 +108,7 @@ func (f *inflight) stop() {
 }
 
 // asked is the request the machine took for the hold ask, asked for within the hold.
-func (e *emulatedBMC) asked(parent context.Context, computer string, ask uint64) (ipmi.BootFlags, error) {
+func (e *emulatedBMC) asked(parent context.Context, computer string, ask uint64) (ipmitable.BootFlags, error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	defer e.n.clk.AfterFunc(machine.BIOSWait, cancel).Stop()
@@ -125,18 +126,18 @@ var (
 )
 
 // bootFlags is the boot flags that the firmware holds, where it answers.
-func (e *emulatedBMC) bootFlags(ctx context.Context) (ipmi.BootFlags, error) {
-	get := emulated.Request{NetFn: ipmi.NetFnChassis, Cmd: cmdGetBootOptions, Data: []byte{ipmi.BootFlagsOption, 0, 0}}
+func (e *emulatedBMC) bootFlags(ctx context.Context) (ipmitable.BootFlags, error) {
+	get := emulated.Request{NetFn: ipmitable.NetFnChassis, Cmd: cmdGetBootOptions, Data: []byte{ipmi.BootFlagsOption, 0, 0}}
 	r, err := e.ask(ctx, get)
 	switch {
 	case err != nil:
-		return ipmi.BootFlags{}, err
+		return ipmitable.BootFlags{}, err
 	case r.Code != 0:
-		return ipmi.BootFlags{}, errRefusedAsk
-	case len(r.Data) != 2+ipmi.BootFlagsSize:
-		return ipmi.BootFlags{}, errShortAsk
+		return ipmitable.BootFlags{}, errRefusedAsk
+	case len(r.Data) != 2+ipmitable.BootFlagsSize:
+		return ipmitable.BootFlags{}, errShortAsk
 	}
-	f, _ := ipmi.DecodeBootFlags([ipmi.BootFlagsSize]byte(r.Data[2:]))
+	f, _ := ipmitable.DecodeBootFlags([ipmitable.BootFlagsSize]byte(r.Data[2:]))
 	return f, nil
 }
 
@@ -154,19 +155,20 @@ func (e *emulatedBMC) answer(computer string, ask uint64, b machine.Boot) bool {
 // clear has the firmware drop the request that the BIOS took: the flags no longer valid and of no device, as the machine keeps no
 // target of a request spent, and, where the firmware serves them, the boot information marked as handled. Flags the firmware
 // keeps are logged; an acknowledge it refuses is of no consequence.
-func (e *emulatedBMC) clear(parent context.Context, f ipmi.BootFlags) {
+func (e *emulatedBMC) clear(parent context.Context, f ipmitable.BootFlags) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	defer e.n.clk.AfterFunc(clearWait, cancel).Stop()
 	f.Valid, f.Device = false, 0
 	b := f.Bytes()
-	set := emulated.Request{NetFn: ipmi.NetFnChassis, Cmd: cmdSetBootOptions, Data: append([]byte{ipmi.BootFlagsOption}, b[:]...)}
+	set := emulated.Request{NetFn: ipmitable.NetFnChassis, Cmd: cmdSetBootOptions,
+		Data: append([]byte{ipmi.BootFlagsOption}, b[:]...)}
 	if r, err := e.ask(ctx, set); err != nil || r.Code != 0 {
 		e.n.log("the BMC did not clear the host's request for one boot: it may give it again at the next start")
 	}
-	if r, err := e.ask(ctx, emulated.Request{NetFn: ipmi.NetFnChassis, Cmd: cmdGetBootOptions,
+	if r, err := e.ask(ctx, emulated.Request{NetFn: ipmitable.NetFnChassis, Cmd: cmdGetBootOptions,
 		Data: []byte{ipmi.BootAcknowledge, 0, 0}}); err == nil && r.Code == 0 {
-		_, _ = e.ask(ctx, emulated.Request{NetFn: ipmi.NetFnChassis, Cmd: cmdSetBootOptions,
+		_, _ = e.ask(ctx, emulated.Request{NetFn: ipmitable.NetFnChassis, Cmd: cmdSetBootOptions,
 			Data: []byte{ipmi.BootAcknowledge, ackMask, ackValue}})
 	}
 }

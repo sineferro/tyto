@@ -13,7 +13,7 @@ import (
 )
 
 // keys read three variables; mode reads none, though TYTO_MODE would be its derived name.
-var keys = []Key{{Name: "out", Env: "TYTO_OUT"}, {Name: "max-auth-failures", Env: "TYTO_MAX_AUTH_FAILURES"}, {Name: "mode"},
+var keys = []key{{Name: "out", Env: "TYTO_OUT"}, {Name: "max-auth-failures", Env: "TYTO_MAX_AUTH_FAILURES"}, {Name: "mode"},
 	{Name: "password", Env: "TYTO_PASSWORD", Secret: true}}
 
 func wantUsage(t *testing.T, what string, err error) {
@@ -36,7 +36,7 @@ func envOf(kv ...string) func(string) (string, bool) {
 }
 
 func TestResolve(t *testing.T) {
-	src := Sources{
+	src := sources{
 		Flags: map[string]string{"out": "flag-out"},
 		Env: envOf("TYTO_OUT", "env-out", "TYTO_MAX_AUTH_FAILURES", "5", "TYTO_PASSWORD", "fake-pass", "TYTO_UNRELATED", "1",
 			"TYTO_MODE", "env-mode", "HOME", "/x"),
@@ -44,7 +44,7 @@ func TestResolve(t *testing.T) {
 		Defaults: map[string]string{"out": "def-out", "max-auth-failures": "3", "mode": "service"},
 	}
 	t.Run("precedence flags > env > file > defaults", func(t *testing.T) {
-		e, err := Resolve(keys, src)
+		e, err := resolve(keys, src)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,7 +72,7 @@ func TestResolve(t *testing.T) {
 			"09": "09", "1e3": "1e3", "0x10": "0x10", "on": "on", "true": "true", "~": "~", "3.10": "3.10",
 			`"09"`: "09", `'on'`: "on",
 		} {
-			e, err := Resolve(keys, Sources{File: []byte("max-auth-failures: " + text + "\n")})
+			e, err := resolve(keys, sources{File: []byte("max-auth-failures: " + text + "\n")})
 			if err != nil {
 				t.Fatalf("%s: %v", text, err)
 			}
@@ -82,7 +82,7 @@ func TestResolve(t *testing.T) {
 		}
 	})
 	t.Run("an empty environment value is set", func(t *testing.T) {
-		e, err := Resolve(keys, Sources{
+		e, err := resolve(keys, sources{
 			Env:      envOf("TYTO_OUT", ""),
 			Defaults: map[string]string{"out": "def-out"},
 		})
@@ -94,7 +94,7 @@ func TestResolve(t *testing.T) {
 		}
 	})
 	t.Run("defaults fill what nothing sets; unset keys are absent", func(t *testing.T) {
-		e, err := Resolve(keys, Sources{Defaults: map[string]string{"out": "def-out"}})
+		e, err := resolve(keys, sources{Defaults: map[string]string{"out": "def-out"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,13 +106,13 @@ func TestResolve(t *testing.T) {
 		}
 	})
 	t.Run("a default for a credential is a programming error", func(t *testing.T) {
-		_, err := Resolve(keys, Sources{Defaults: map[string]string{"password": "x"}})
+		_, err := resolve(keys, sources{Defaults: map[string]string{"password": "x"}})
 		if exit.Code(err) != 5 {
 			t.Fatalf("err = %v (code %d), want Internal (5)", err, exit.Code(err))
 		}
 	})
 	t.Run("secrets stay out of fmt and JSON renderings", func(t *testing.T) {
-		e, err := Resolve(keys, Sources{Env: envOf("TYTO_PASSWORD", "hunter2", "TYTO_OUT", "visible-out")})
+		e, err := resolve(keys, sources{Env: envOf("TYTO_PASSWORD", "hunter2", "TYTO_OUT", "visible-out")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,14 +131,14 @@ func TestResolve(t *testing.T) {
 		}
 	})
 	t.Run("an unknown key in the file is a usage error", func(t *testing.T) {
-		_, err := Resolve(keys, Sources{File: []byte("bogus: 1\n")})
+		_, err := resolve(keys, sources{File: []byte("bogus: 1\n")})
 		wantUsage(t, "unknown file key", err)
 		if e := (*exit.Error)(nil); !errors.As(err, &e) || e.Kind != exit.Usage {
 			t.Fatalf("err = %#v, want an *exit.Error of kind usage", err)
 		}
 	})
 	t.Run("unknown flag is a usage error", func(t *testing.T) {
-		_, err := Resolve(keys, Sources{Flags: map[string]string{"bogus": "1"}})
+		_, err := resolve(keys, sources{Flags: map[string]string{"bogus": "1"}})
 		wantUsage(t, "unknown flag", err)
 	})
 	t.Run("a file that is not a YAML mapping is a usage error", func(t *testing.T) {
@@ -148,18 +148,18 @@ func TestResolve(t *testing.T) {
 			"? [a, b]\n: x\n",         // a key that is not a name
 			"out: a\n---\nbogus: 1\n", // a second document, which would dodge the unknown-key check
 		} {
-			_, err := Resolve(keys, Sources{File: []byte(f)})
+			_, err := resolve(keys, sources{File: []byte(f)})
 			wantUsage(t, "file "+f, err)
 		}
 	})
 	t.Run("a credential from a flag is a usage error, even empty", func(t *testing.T) {
 		for _, v := range []string{"fake-pass", ""} {
-			_, err := Resolve(keys, Sources{Flags: map[string]string{"password": v}})
+			_, err := resolve(keys, sources{Flags: map[string]string{"password": v}})
 			wantUsage(t, "password flag "+v, err)
 		}
 	})
 	t.Run("a credential in the file is a usage error", func(t *testing.T) {
-		_, err := Resolve(keys, Sources{File: []byte("password: fake-pass\n")})
+		_, err := resolve(keys, sources{File: []byte("password: fake-pass\n")})
 		wantUsage(t, "password in file", err)
 	})
 }

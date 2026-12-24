@@ -6,7 +6,7 @@
 # without, its build information must name the clean HEAD of the work tree it runs in, so that its version
 # is that commit's hash rather than unknown or -dirty. A cross-built binary cannot run here, and -trimpath
 # leaves -ldflags out of the build information, so the stamp is found by its bytes; a binary built for this
-# host is also run, and must print exactly that version.
+# host is also run, and must print exactly that version and write it into the marker of an output it makes.
 set -euo pipefail
 if [ $# -lt 1 ] || [ $# -gt 2 ]; then
 	echo "usage: check-release-binary.sh BINARY [STAMP]" >&2
@@ -49,5 +49,15 @@ if [ "$(setting GOOS)/$(setting GOARCH)" = "$(go env GOHOSTOS)/$(go env GOHOSTAR
 	got=$("$bin" --version)
 	if [ "$got" != "$want" ]; then
 		echo "$bin prints version $got, want $want"; exit 1
+	fi
+	# An identity map is a marked output that takes no BMC and no capture to make.
+	made=$(mktemp -d)
+	trap 'rm -rf "$made"' EXIT
+	echo 'up 1' >"$made/metrics"
+	if ! said=$("$bin" record sanitize --metrics "$made/metrics" --metrics-out "$made/out" --emit-map "$made/map" 2>&1); then
+		echo "$bin made no marked output: $said"; exit 1
+	fi
+	if ! grep -qF -- "\"tool\":\"tyto sanitize $want\"" "$made/map/UNSANITIZED"; then
+		echo "$bin marks its output $(cat "$made/map/UNSANITIZED"), want version $want"; exit 1
 	fi
 fi

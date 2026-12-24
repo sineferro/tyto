@@ -13,7 +13,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/internal/ipmi/records"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
@@ -93,7 +93,7 @@ func textAt(own controller.Recorded, at controller.Place) (text string, err erro
 	if !ok || res.Status/100 != 2 {
 		return "", errNoTextAt
 	}
-	span, err := redfish.Locate(res.Body, at.Pointer)
+	span, err := rfbody.Locate(res.Body, at.Pointer)
 	if err != nil || res.Body[span.Start] != '"' || json.Unmarshal(res.Body[span.Start:span.End], &text) != nil {
 		return "", errNoTextAt
 	}

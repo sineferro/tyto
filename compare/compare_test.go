@@ -29,7 +29,6 @@ import (
 	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
@@ -536,28 +535,28 @@ func TestRunAsCrawled(t *testing.T) {
 	})
 	t.Run("T-ROOST-094", func(t *testing.T) {
 		const systems = "/redfish/v1/Systems"
-		n := redfish.DefaultMaxMembers + 2
-		dir := stageEdited(t, func(capture string, lines []capdir.Request) []capdir.Request {
+		n := capture.DefaultMaxMembers + 2
+		dir := stageEdited(t, func(captured string, lines []capdir.Request) []capdir.Request {
 			i := systemsLine(t, lines)
 			like := lines[i]
 			var held struct{ Members []json.RawMessage }
-			b, err := os.ReadFile(filepath.Join(capture, like.Body.File))
+			b, err := os.ReadFile(filepath.Join(captured, like.Body.File))
 			testkit.Must(t, err)
 			testkit.Must(t, json.Unmarshal(b, &held))
 			members := []string{string(held.Members[0])}
 			for k := range n {
 				members = append(members, `{"@odata.id": "`+systems+`/x`+strconv.Itoa(k)+`"}`)
 			}
-			rewritten(t, capture, &lines[i], []byte(`{"@odata.id": "`+systems+`", "Name": "Systems", "Members@odata.count": `+
+			rewritten(t, captured, &lines[i], []byte(`{"@odata.id": "`+systems+`", "Name": "Systems", "Members@odata.count": `+
 				strconv.Itoa(n+1)+`, "Members": [`+strings.Join(members, ",")+`]}`))
 			for k := range n {
 				at := systems + "/x" + strconv.Itoa(k)
-				lines = added(t, capture, lines, like, at, systems, `{"@odata.id": "`+at+`", "Name": "S"}`)
+				lines = added(t, captured, lines, like, at, systems, `{"@odata.id": "`+at+`", "Name": "S"}`)
 			}
-			file := filepath.Join(capture, "capture.json")
+			file := filepath.Join(captured, "capture.json")
 			data, err := os.ReadFile(file)
 			testkit.Must(t, err)
-			uncapped := strings.Replace(string(data), `"maxMembers":`+strconv.Itoa(redfish.DefaultMaxMembers)+`,`, "", 1)
+			uncapped := strings.Replace(string(data), `"maxMembers":`+strconv.Itoa(capture.DefaultMaxMembers)+`,`, "", 1)
 			if uncapped == string(data) {
 				t.Fatal("the capture records no member cap to take out")
 			}
@@ -664,7 +663,7 @@ func diffedStandIn(t *testing.T, held, served map[string]string, broken string, 
 		t.Fatal(err)
 	}
 	lim := limitsFor(nil, len(recs))
-	dir, err := atrest.Open("", filepath.Join(t.TempDir(), "capture"), "compare", clock.Real().Now())
+	dir, err := capture.MakeDir(filepath.Join(t.TempDir(), "capture"), "compare", clock.Real().Now())
 	if err != nil {
 		t.Fatal(err)
 	}

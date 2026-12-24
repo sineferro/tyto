@@ -20,6 +20,7 @@ import (
 
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
+	"github.com/sineferro/tyto/internal/framing"
 	"github.com/sineferro/tyto/internal/identity"
 	"github.com/sineferro/tyto/sanitize/classed"
 )
@@ -243,7 +244,7 @@ func pinned(v identity.Original) bool {
 // replicaKey is the key node i of deployment draws under, on its try-th draw.
 func replicaKey(deployment string, i, try int) []byte {
 	h := hmac.New(sha256.New, []byte(deployment))
-	h.Write(identity.Message("replica", strconv.Itoa(i), strconv.Itoa(try)))
+	h.Write(framing.Message("replica", strconv.Itoa(i), strconv.Itoa(try)))
 	return h.Sum(nil)
 }
 

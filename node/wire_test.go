@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 )
 
@@ -77,7 +77,7 @@ func servedLiteral(t *testing.T, r *replay, path, pointer string) string {
 	if got.Status != 200 {
 		t.Fatalf("GET %s = %d %s", path, got.Status, got.Body)
 	}
-	at, err := rf.Locate(got.Body, pointer)
+	at, err := rfbody.Locate(got.Body, pointer)
 	if err != nil {
 		t.Fatalf("%s holds nothing at %s: %s", path, pointer, got.Body)
 	}

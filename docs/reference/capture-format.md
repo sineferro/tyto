@@ -2,8 +2,8 @@
 
 `tyto capture` writes a capture directory: every request it sent to a BMC's Redfish service, every answer, and what
 it made of them. The format is version `1` (`capdir.Format`). The package `internal/format/capdir` writes and reads
-it; this page describes what that package accepts. For where a capture goes and how it is sanitized, see
-[the data path](../data-path.md). For the report that comes with a sanitized capture, see
+it, and `capture/journal` its journal; this page describes what they accept. For where a capture goes and how it is
+sanitized, see [the data path](../data-path.md). For the report that comes with a sanitized capture, see
 [the sanitize report](sanitize-report.md). For the bounds a reader holds a capture to, see [bounds](../bounds.md).
 
 The examples come from a run on tyto's synthetic test machine, served on loopback by `tyto serve`. No real BMC is
@@ -266,13 +266,13 @@ While a capture can still be resumed, its directory holds a `journal`: the state
 it; the run that completes the capture removes it. Sanitizing never carries it into the output, and the report counts
 it under `ignored`.
 
-The journal is one JSON object of at most 64 KiB (`capdir.MaxJournal`). It holds:
+The journal is one JSON object of at most 64 KiB (`journal.MaxBytes`). It holds:
 
 - the last line written (`seq`) and when (`written`);
 - the first run's settings, by flag name (`settings`);
 - the counters a resume goes on from (`requests`, `runtime_ms`, `unhealthy_ms`, `backoffCount`, `errorRun`,
   `guards`);
-- the session paths not yet deleted (`sessions`, at most 4, `capdir.MaxSessions`) and how many were dropped from the
+- the session paths not yet deleted (`sessions`, at most 4, `journal.MaxSessions`) and how many were dropped from the
   list (`sessionsDropped`);
 - the certificate and skew seen (`leafSha256`, `tls`, `skew`);
 - the probes sent (`probes`, each `id` and `seq`), whether a second-pass line was written (`pass2`), the stop
@@ -281,7 +281,7 @@ The journal is one JSON object of at most 64 KiB (`capdir.MaxJournal`). It holds
 It never holds a credential. To know the run's tokens again without holding them, it keeps:
 
 - `scrubSalt`;
-- `secrets`, for up to 8 tokens (`capdir.MaxSecrets`), a digest of each of its forms, as `len` and `mac`;
+- `secrets`, for up to 8 tokens (`journal.MaxSecrets`), a digest of each of its forms, as `len` and `mac`;
 - `hiddenSessions`, digests of the undeleted sessions whose paths hold a secret.
 
 `secretsDropped` counts the tokens dropped from `secrets` to keep it bounded.

@@ -13,6 +13,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -55,7 +56,7 @@ const (
 // chassis is runs of a Chassis command.
 func (l *lan) chassis(what string, s *ipmiclient.Session, code, command uint8, data ...byte) []byte {
 	l.t.Helper()
-	return l.answers(what, s, code, proto.NetFnChassis, command, data...)
+	return l.answers(what, s, code, ipmitable.NetFnChassis, command, data...)
 }
 
 // last is a command that the controller answers nothing after.
@@ -944,6 +945,6 @@ func TestIPMIIdentifyWhole(t *testing.T) {
 	}
 	timed := func() error { return table.Identify(true, time.Hour) }
 	reading(lit, timed)
-	reading(func() bool { return table.Chassis().Identify != proto.IdentifyForced }, timed,
+	reading(func() bool { return table.Chassis().Identify != ipmitable.IdentifyForced }, timed,
 		func() error { return table.Identify(false, 0) })
 }

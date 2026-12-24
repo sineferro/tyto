@@ -37,15 +37,6 @@ var Seeds = []string{"/redfish", "/redfish/v1/", "/redfish/v1/$metadata", "/redf
 // MaxLink is the longest link a crawl may fetch.
 const MaxLink = 2 << 10
 
-// The defaults of capture's bounds on the links a crawl holds, on the members it follows per collection that
-// is not a log, and on the changes its second pass keeps per resource, which the fixture builder applies as well.
-const (
-	DefaultMaxLinks     = 500000
-	DefaultMaxLinkBytes = 256 << 20
-	DefaultMaxMembers   = 2000
-	DefaultPass2Changes = 10000
-)
-
 // The bounds that keep a hostile body from sizing what a walk holds.
 const (
 	maxDepth   = 64

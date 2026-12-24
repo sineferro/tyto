@@ -363,7 +363,7 @@ func TestParseGates(t *testing.T) {
 			120, 121, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 150, 151, 152, 153, 154, 155, 156,
 			157, 158, 159, 162, 163, 164, 165, 166, 167, 169, 180, 181, 182, 183, 184, 185, 186, 187, 16)
 		dirs := []string{"./emulated", "./emulated/endpoint", "./emulated/ffs", "./emulated/i2c", "./emulated/mctp",
-			"./emulated/probe", "./internal/cli/command", "./machine", "./node", "./platform"}
+			"./emulated/probe", "./internal/command", "./machine", "./node", "./platform"}
 		cases := map[string][]string{"T-EMUC-016": {"connection-faults"}}
 		if e := unit["EMUC"]; len(unit) != 1 || !slices.Equal(e.IDs, want) || !slices.Equal(e.Dirs, dirs) ||
 			!reflect.DeepEqual(e.Cases, cases) {

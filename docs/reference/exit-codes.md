@@ -1,4 +1,4 @@
-<!-- Generated from the code by go test ./internal/cli/command -run '^TestReferences$' -update. Do not edit. -->
+<!-- Generated from the code by go test ./internal/command -run '^TestReferences$' -update. Do not edit. -->
 
 # Exit codes
 

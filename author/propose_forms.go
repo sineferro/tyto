@@ -21,7 +21,7 @@ func headsOf(hs []wire.Header, length int) []headShape {
 		}
 		v, whole := formedValue(h.Name, h.Value, length)
 		redacted := -1
-		if n, ok := capdir.Redacted(h.Value); ok {
+		if n, ok := capdir.RedactionLen(h.Value); ok {
 			redacted = n
 		}
 		out = append(out, headShape{name: h.Name, value: v, whole: whole, redacted: redacted})

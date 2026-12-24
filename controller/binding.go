@@ -14,6 +14,7 @@ import (
 
 	"github.com/sineferro/tyto/controller/literal"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform/profile"
@@ -189,7 +190,7 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	}
 	own := places(path)
 	named := map[string]string{} // the resource each object below the top names, by the object's pointer
-	err := redfish.VisitScalars(body, maxScalars, func(pointer []byte, kind byte, at redfish.Span) error {
+	err := rfbody.VisitScalars(body, maxScalars, func(pointer []byte, kind byte, at redfish.Span) error {
 		prefix, ok := bytes.CutSuffix(pointer, []byte(idSuffix))
 		if !ok || len(prefix) == 0 || kind != '"' {
 			return nil
@@ -211,7 +212,7 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	words := map[string]string{}       // each Status's State and Health to write, by pointer
 	var omit []string                  // the places whose member is left out
 	var listed []Bound                 // members left out of their arrays: of parts absent, or holding a reading dropped
-	err = redfish.VisitScalars(body, maxScalars, func(raw []byte, _ byte, at redfish.Span) error {
+	err = rfbody.VisitScalars(body, maxScalars, func(raw []byte, _ byte, at redfish.Span) error {
 		pointer := string(raw)
 		lit := body[at.Start:at.End]
 		if strings.HasSuffix(pointer, "/Timestamp") || strings.HasSuffix(pointer, "/Status/State") ||
@@ -292,11 +293,11 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	}
 	if len(marks) > 0 {
 		at := slices.Sorted(maps.Keys(marks))
-		addrs := make([]redfish.Address, len(at))
+		addrs := make([]rfbody.Address, len(at))
 		for i, p := range at {
-			addrs[i] = redfish.Address{Pointer: p}
+			addrs[i] = rfbody.Address{Pointer: p}
 		}
-		if places, found, err := redfish.LocateAll(body, addrs); err == nil {
+		if places, found, err := rfbody.LocateAll(body, addrs); err == nil {
 			for i, p := range at {
 				if lit := string(body[places[i].Start:places[i].End]); found[i] && (lit == "true" || lit == "false") {
 					cuts = append(cuts, overwrite{places[i], []byte(strconv.FormatBool(marks[p])), false})
@@ -404,7 +405,7 @@ func memberItems(body []byte) [][]byte {
 	if !ok {
 		return nil
 	}
-	spans, err := redfish.Elements(array)
+	spans, err := rfbody.Elements(array)
 	if err != nil {
 		return nil
 	}
@@ -417,7 +418,7 @@ func memberItems(body []byte) [][]byte {
 
 // memberID is the resource a member names, or "" where it names none.
 func memberID(item []byte) string {
-	f, err := redfish.Fields(item, idSuffix)
+	f, err := rfbody.Fields(item, idSuffix)
 	if err != nil || f[idSuffix].Count != 1 {
 		return ""
 	}
@@ -443,7 +444,7 @@ func omitted(body []byte, pointers []string) []byte {
 		return body
 	}
 	var at []redfish.Span
-	err := redfish.VisitScalars(body, maxScalars, func(p []byte, _ byte, span redfish.Span) error {
+	err := rfbody.VisitScalars(body, maxScalars, func(p []byte, _ byte, span redfish.Span) error {
 		if slices.Contains(pointers, string(p)) {
 			at = append(at, span)
 		}
@@ -647,12 +648,12 @@ func unlisted(body []byte, listed []Bound, elsewhere int) []byte {
 		return cmp.Or(strings.Count(y, "/")-strings.Count(x, "/"), strings.Compare(x, y))
 	})
 	for _, array := range order {
-		spans, found, err := redfish.LocateAll(body, []redfish.Address{{Pointer: array}, {Pointer: array + "@odata.count"}})
+		spans, found, err := rfbody.LocateAll(body, []rfbody.Address{{Pointer: array}, {Pointer: array + "@odata.count"}})
 		if err != nil || !found[0] {
 			continue
 		}
 		at := spans[0]
-		elems, err := redfish.Elements(body[at.Start:at.End])
+		elems, err := rfbody.Elements(body[at.Start:at.End])
 		if err != nil || len(elems) == 0 {
 			continue
 		}
@@ -729,7 +730,7 @@ const tagName = "@odata.etag"
 // topLevel is the value of body's member name, where it has one at its top level.
 func topLevel(body []byte, name string) ([]byte, bool) {
 	ms, err := redfish.Members(body)
-	i := redfish.Index(ms, name)
+	i := rfbody.Index(ms, name)
 	if err != nil || i < 0 {
 		return nil, false
 	}
@@ -739,7 +740,7 @@ func topLevel(body []byte, name string) ([]byte, bool) {
 // repeated is body with the tag it repeats at its top level, in whatever form, fresh.
 func repeated(body []byte, fresh string) []byte {
 	ms, err := redfish.Members(body)
-	i := redfish.Index(ms, tagName)
+	i := rfbody.Index(ms, tagName)
 	if err != nil || i < 0 {
 		return body
 	}

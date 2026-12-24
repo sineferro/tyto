@@ -6,15 +6,16 @@ import (
 	"encoding/binary"
 	"math"
 
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // Serial is how serial over LAN is served, as the payload commands and the SOL configuration parameters write and read it.
 type Serial interface {
-	SOL() ipmi.SOLSettings
+	SOL() ipmitable.SOLSettings
 	// SetSOL has change change the settings, and fails with its error.
-	SetSOL(change func(*ipmi.SOLSettings) error) error
+	SetSOL(change func(*ipmitable.SOLSettings) error) error
 	// SetSOLAccess says whether a user may activate it.
 	SetSOLAccess(id uint8, on bool) error
 }
@@ -29,16 +30,16 @@ const (
 
 // solCommands are the commands that Config.SOL serves. The level to activate is a parameter.
 var solCommands = map[Command]entry{
-	{netFnApp, 0x48}:            {ipmi.PrivilegeUser, (*call).activatePayload},
-	{netFnApp, 0x49}:            {ipmi.PrivilegeUser, (*call).deactivatePayload},
-	{netFnApp, 0x4a}:            {ipmi.PrivilegeUser, (*call).payloadStatus},
-	{netFnApp, 0x4b}:            {ipmi.PrivilegeUser, (*call).payloadInstance},
-	{netFnApp, 0x4c}:            {ipmi.PrivilegeAdministrator, (*call).setUserPayloads},
-	{netFnApp, 0x4d}:            {ipmi.PrivilegeOperator, (*call).userPayloads},
-	{netFnApp, 0x4e}:            {ipmi.PrivilegeUser, (*call).payloadSupport},
-	{netFnApp, 0x4f}:            {ipmi.PrivilegeUser, (*call).payloadVersion},
-	{ipmi.NetFnTransport, 0x21}: {ipmi.PrivilegeAdministrator, (*call).setSOLParameter},
-	{ipmi.NetFnTransport, 0x22}: {ipmi.PrivilegeUser, (*call).solParameter},
+	{netFnApp, 0x48}:                 {ipmi.PrivilegeUser, (*call).activatePayload},
+	{netFnApp, 0x49}:                 {ipmi.PrivilegeUser, (*call).deactivatePayload},
+	{netFnApp, 0x4a}:                 {ipmi.PrivilegeUser, (*call).payloadStatus},
+	{netFnApp, 0x4b}:                 {ipmi.PrivilegeUser, (*call).payloadInstance},
+	{netFnApp, 0x4c}:                 {ipmi.PrivilegeAdministrator, (*call).setUserPayloads},
+	{netFnApp, 0x4d}:                 {ipmi.PrivilegeOperator, (*call).userPayloads},
+	{netFnApp, 0x4e}:                 {ipmi.PrivilegeUser, (*call).payloadSupport},
+	{netFnApp, 0x4f}:                 {ipmi.PrivilegeUser, (*call).payloadVersion},
+	{ipmitable.NetFnTransport, 0x21}: {ipmi.PrivilegeAdministrator, (*call).setSOLParameter},
+	{ipmitable.NetFnTransport, 0x22}: {ipmi.PrivilegeUser, (*call).solParameter},
 }
 
 // theInstance says whether a request names the one payload that can be activated, in the one instance of it.
@@ -62,7 +63,7 @@ func (c *call) activatePayload(s *session, data []byte) (uint8, []byte) {
 	case authenticated && data[2]&authenticate == 0:
 		return codes.Field, nil
 	}
-	var how ipmi.SOLSettings
+	var how ipmitable.SOLSettings
 	denied := false
 	if code := c.ask(s, func(t Table) error {
 		how = t.SOL()
@@ -230,8 +231,8 @@ const solForced = 0xc0
 
 // solOption is how the data of a parameter that can be set is read and written. read says whether it may be set so.
 type solOption struct {
-	read  func(data []byte, s *ipmi.SOLSettings) bool
-	write func(s ipmi.SOLSettings) []byte
+	read  func(data []byte, s *ipmitable.SOLSettings) bool
+	write func(s ipmitable.SOLSettings) []byte
 }
 
 func flagByte(on bool) []byte {
@@ -242,26 +243,26 @@ func flagByte(on bool) []byte {
 }
 
 var solForms = map[uint8]solOption{
-	solProgress: {func(data []byte, s *ipmi.SOLSettings) bool {
+	solProgress: {func(data []byte, s *ipmitable.SOLSettings) bool {
 		s.InProgress = data[0] == 1
 		return data[0] <= 1
-	}, func(s ipmi.SOLSettings) []byte { return flagByte(s.InProgress) }},
-	solEnable: {func(data []byte, s *ipmi.SOLSettings) bool {
+	}, func(s ipmitable.SOLSettings) []byte { return flagByte(s.InProgress) }},
+	solEnable: {func(data []byte, s *ipmitable.SOLSettings) bool {
 		s.Enabled = data[0] == 1
 		return data[0] <= 1
-	}, func(s ipmi.SOLSettings) []byte { return flagByte(s.Enabled) }},
-	solAuthentication: {func(data []byte, s *ipmi.SOLSettings) bool {
+	}, func(s ipmitable.SOLSettings) []byte { return flagByte(s.Enabled) }},
+	solAuthentication: {func(data []byte, s *ipmitable.SOLSettings) bool {
 		s.Level = ipmi.Privilege(data[0] &^ solForced)
 		return data[0]&solForced == solForced
-	}, func(s ipmi.SOLSettings) []byte { return []byte{solForced | byte(s.Level)} }},
-	solAccumulation: {func(data []byte, s *ipmi.SOLSettings) bool {
+	}, func(s ipmitable.SOLSettings) []byte { return []byte{solForced | byte(s.Level)} }},
+	solAccumulation: {func(data []byte, s *ipmitable.SOLSettings) bool {
 		s.Accumulate, s.Threshold = data[0], data[1]
 		return true
-	}, func(s ipmi.SOLSettings) []byte { return []byte{s.Accumulate, s.Threshold} }},
-	solRetry: {func(data []byte, s *ipmi.SOLSettings) bool {
+	}, func(s ipmitable.SOLSettings) []byte { return []byte{s.Accumulate, s.Threshold} }},
+	solRetry: {func(data []byte, s *ipmitable.SOLSettings) bool {
 		s.Retries, s.RetryInterval = data[0], data[1]
 		return true
-	}, func(s ipmi.SOLSettings) []byte { return []byte{s.Retries, s.RetryInterval} }},
+	}, func(s ipmitable.SOLSettings) []byte { return []byte{s.Retries, s.RetryInterval} }},
 }
 
 // fixedParameter is the data of a parameter that can only be read, nil for one that is not served.
@@ -326,17 +327,17 @@ func (c *call) setSOLParameter(s *session, data []byte) (uint8, []byte) {
 		}
 		return parameterUnserved, nil
 	}
-	if len(value) != len(form.write(ipmi.SOLSettings{})) {
+	if len(value) != len(form.write(ipmitable.SOLSettings{})) {
 		return codes.Length, nil
 	}
 	return c.ask(s, func(t Table) error {
-		return t.SetSOL(func(now *ipmi.SOLSettings) error {
+		return t.SetSOL(func(now *ipmitable.SOLSettings) error {
 			began := now.InProgress
 			if !form.read(value, now) || !now.Valid() {
-				return ipmi.ErrField
+				return ipmitable.ErrField
 			}
 			if parameter == solProgress && began && now.InProgress {
-				return ipmi.ErrInProgress
+				return ipmitable.ErrInProgress
 			}
 			return nil
 		})

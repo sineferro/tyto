@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/tyto/capture/journal"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/wire"
@@ -251,7 +252,7 @@ func (s *state) deleteStale() *stop {
 		if outcome == "ok" || outcome == "gone" || guarded != nil {
 			s.undeleted = slices.DeleteFunc(s.undeleted, func(p string) bool { return p == path })
 			if d, ok := found[path]; ok {
-				s.hidden = slices.DeleteFunc(s.hidden, func(h capdir.Digest) bool { return h == d })
+				s.hidden = slices.DeleteFunc(s.hidden, func(h journal.Digest) bool { return h == d })
 			}
 		}
 		if why != "" {
@@ -266,7 +267,7 @@ func (s *state) deleteStale() *stop {
 
 // unhide finds the sessions earlier runs left that the journal knows by digest alone, listing the collection: it
 // returns the members matched, each with its digest. A digest no member matches is kept, for a later resume.
-func (s *state) unhide() (found map[string]capdir.Digest, st *stop) {
+func (s *state) unhide() (found map[string]journal.Digest, st *stop) {
 	if len(s.hidden) == 0 {
 		return nil, nil
 	}
@@ -275,7 +276,7 @@ func (s *state) unhide() (found map[string]capdir.Digest, st *stop) {
 		return nil, st
 	}
 	_, _, ids := collection(rep.resp.Body, s.r.Limits)
-	found = map[string]capdir.Digest{}
+	found = map[string]journal.Digest{}
 	for _, d := range s.hidden {
 		for _, id := range ids {
 			if p := s.hiddenPath(d, id); p != "" {
@@ -290,8 +291,8 @@ func (s *state) unhide() (found map[string]capdir.Digest, st *stop) {
 // hiddenPath is the session path d is the digest of, when it is the member id less any trailing slash. None is the
 // digest of a path with one: a login's guard refuses such a path, and a path read back from a line is scrubbed, so
 // holds no secret to hide.
-func (s *state) hiddenPath(d capdir.Digest, id string) string {
-	if bare := strings.TrimSuffix(id, "/"); s.key.Matches(digestsOf([]capdir.Digest{d})[0], bare) {
+func (s *state) hiddenPath(d journal.Digest, id string) string {
+	if bare := strings.TrimSuffix(id, "/"); s.key.Matches(digestsOf([]journal.Digest{d})[0], bare) {
 		return bare
 	}
 	return ""

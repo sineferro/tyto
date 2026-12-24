@@ -17,7 +17,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -188,7 +188,7 @@ func compose(t *testing.T, sp recipe, scripted bool, seed uint64) *rig {
 	cb.Report = reports.Read
 	read := func(q profile.Queries) controller.Option {
 		return controller.WithQueries(controller.Reads{Queries: q, From: storeReads{r},
-			Bounds: redfish.Bounds{Bodies: 1 << 10, Bytes: 16 << 20}, Bounded: func() {}})
+			Bounds: rfbody.Bounds{Bodies: 1 << 10, Bytes: 16 << 20}, Bounded: func() {}})
 	}
 	relay := r.p.Relays[string(rid)]
 	r.relayCtl, err = controller.New(source{r, rid}, relay.Errors, r.m, r.clk, controller.WithBinding(cb),

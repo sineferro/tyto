@@ -41,9 +41,8 @@ func notRequired(cmd string) error {
 // readSettings reads the settings of flags from them, the variables they name, the file --config names and the
 // defaults, in that order. A setting the table has no row for stays as it is at rest. It refuses with a message that
 // names no value.
-func readSettings(cmd string, flags []config.Flag, getenv func(string) (string, bool),
-	set map[string]string) (*settings, error) {
-	eff, err := config.Settings(flags, set, getenv)
+func readSettings(cmd string, env Env, flags []config.Flag, set map[string]string) (*settings, error) {
+	eff, err := env.Settings(flags, set)
 	if errors.Is(err, config.ErrFile) {
 		return nil, exit.Usagef("%v", config.ErrFile)
 	}

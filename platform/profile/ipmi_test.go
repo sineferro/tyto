@@ -130,9 +130,9 @@ var ipmiRefusals = []struct{ name, keys, at, said string }{
 	{"a null for the device", "{device: ~}", "/device", "a null where IPMI needs a value"},
 	{"a null for the version", "{version: ~}", "/version", "a null where IPMI needs a value"},
 	{"a version form that is none", "{version: {value: '(?P<major>[0-9]', from: manual}}", "/version/value",
-		"a pattern tyto cannot read, or over 1 KiB"},
+		"a pattern this build cannot read, or over 1 KiB"},
 	{"a version form too long", "{version: {value: '(?P<major>1)(?P<minor>2)" + strings.Repeat("x", 1024) +
-		"', from: manual}}", "/version/value", "a pattern tyto cannot read, or over 1 KiB"},
+		"', from: manual}}", "/version/value", "a pattern this build cannot read, or over 1 KiB"},
 	{"a version form with no minor", "{version: {value: '(?P<major>[0-9]+)', from: manual}}", "/version/value",
 		"a pattern whose named groups are not major and minor, each once"},
 	{"a version form of more", "{version: {value: '(?P<major>1)(?P<minor>2)(?P<patch>3)', from: manual}}", "/version/value",

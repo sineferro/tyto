@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/sineferro/tyto/internal/redfish"
 )
 
 // Fragment is a proposal as an applier takes it: the file it goes in, the place, how ("at", "replaces" or "create"), and
@@ -87,7 +89,7 @@ func Put(tb testing.TB, n *yaml.Node, pointer string, v *yaml.Node, replace bool
 	tb.Helper()
 	segs := strings.Split(pointer, "/")[1:]
 	for i, seg := range segs {
-		seg = strings.NewReplacer("~1", "/", "~0", "~").Replace(seg)
+		seg = redfish.Unescape(seg)
 		last := i == len(segs)-1
 		var next *yaml.Node
 		switch n.Kind {

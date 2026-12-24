@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 )
@@ -423,7 +424,7 @@ func (s *Sim) run(path string, body []byte, pinned []string, snap machine.Instan
 		}
 	}
 	shows("", path)
-	if err := redfish.VisitScalars(body, maxScalars, func(pointer []byte, _ byte, at redfish.Span) error {
+	if err := rfbody.VisitScalars(body, maxScalars, func(pointer []byte, _ byte, at redfish.Span) error {
 		if prefix, ok := strings.CutSuffix(string(pointer), idSuffix); ok {
 			if id, err := jsontext.AppendUnquote(nil, body[at.Start:at.End]); err == nil {
 				shows(prefix, string(id))

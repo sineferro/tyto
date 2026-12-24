@@ -5,7 +5,6 @@ package capdir
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/internal/format/strictjson"
 	"github.com/sineferro/tyto/internal/marker"
 )
 
@@ -43,7 +43,7 @@ var ErrBodies = errors.New("capdir: the bodies would pass their bound")
 
 func begin(dir string, c Capture, mark func() error) (w *Writer, err error) {
 	c.Format = Format
-	capture, err := checkedLine("capture.json", c, checkCapture)
+	capture, err := strictjson.CheckedLine("capture.json", c, checkCapture)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +108,7 @@ func Unbegun(dir string) bool {
 			return false
 		}
 		switch name := e.Name(); name {
-		case marker.Name, "capture.json", "volatile.json", tempName("journal"):
+		case marker.Name, "capture.json", "volatile.json", strictjson.TempName("journal"):
 			if !info.Mode().IsRegular() {
 				return false
 			}
@@ -167,26 +167,6 @@ func (w *Writer) appendLine(name string, line []byte, most int64) error {
 		}
 		return errors.Join(err, f.Close())
 	})
-}
-
-// jsonLine is v as one line. Nil lists and maps are written empty, so no line holds a null, but for
-// a field marked omitzero, which is left out.
-func jsonLine(v any) ([]byte, error) {
-	b, err := json.Marshal(v, json.Deterministic(true))
-	return append(b, '\n'), err
-}
-
-// checkedLine is v as one line once check takes it; an error names what v is.
-func checkedLine[T any](what string, v T, check func(T) error) ([]byte, error) {
-	err := check(v)
-	var line []byte
-	if err == nil {
-		line, err = jsonLine(v)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("capdir: %s: %w", what, err)
-	}
-	return line, nil
 }
 
 // room is the bytes of bodies the directory may still take.
@@ -333,7 +313,7 @@ func (w *Writer) Add(r Request) (err error) {
 			}
 		}
 	}
-	line, err := checkedLine(fmt.Sprintf("request %d", r.Seq), r, checkRequest)
+	line, err := strictjson.CheckedLine(fmt.Sprintf("request %d", r.Seq), r, checkRequest)
 	if err != nil {
 		return err
 	}
@@ -376,7 +356,7 @@ func extension(headers [][2]string) string {
 
 // AddLink writes one line of links.jsonl, refusing, writing nothing, an action Open refuses.
 func (w *Writer) AddLink(l Link) error {
-	line, err := checkedLine("link", l, checkLink)
+	line, err := strictjson.CheckedLine("link", l, checkLink)
 	if err != nil {
 		return err
 	}
@@ -386,7 +366,7 @@ func (w *Writer) AddLink(l Link) error {
 // AddProbe writes one line of probes.jsonl. A line Open would refuse, or one holding a string that is
 // not UTF-8, is refused, and nothing is written.
 func (w *Writer) AddProbe(p Probe) error {
-	line, err := checkedLine("probe", p, checkProbe)
+	line, err := strictjson.CheckedLine("probe", p, checkProbe)
 	if err != nil {
 		return err
 	}
@@ -396,7 +376,7 @@ func (w *Writer) AddProbe(p Probe) error {
 // Volatile replaces volatile.json with v, renaming a new file over it. It refuses, writing nothing,
 // what Open would refuse.
 func (w *Writer) Volatile(v Volatile) error {
-	line, err := checkedLine("volatile.json", v, checkVolatile)
+	line, err := strictjson.CheckedLine("volatile.json", v, checkVolatile)
 	if err != nil {
 		return err
 	}
@@ -407,7 +387,7 @@ func (w *Writer) Volatile(v Volatile) error {
 // a crash, never meets it part-written. It refuses, writing nothing, a time that is not in UTC.
 func (w *Writer) Close(c Capture) error {
 	c.Format = Format
-	line, err := checkedLine("capture.json", c, checkCapture)
+	line, err := strictjson.CheckedLine("capture.json", c, checkCapture)
 	if err != nil {
 		return err
 	}
@@ -416,26 +396,7 @@ func (w *Writer) Close(c Capture) error {
 
 // replace writes data to a new file and renames it over name.
 func (w *Writer) replace(name string, data []byte) error {
-	return w.in(func(root *os.Root) error { return replaceIn(root, name, data) })
-}
-
-func replaceIn(root *os.Root, name string, data []byte) error {
-	temp := tempName(name)
-	f, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	if err = errors.Join(err, f.Close()); err == nil {
-		err = root.Rename(temp, name)
-	}
-	if err != nil {
-		return errors.Join(err, root.Remove(temp))
-	}
-	return nil
+	return w.in(func(root *os.Root) error { return strictjson.Replace(root, name, data) })
 }
 
 // ErrIncomplete is the refusal to change the capture.json of a capture that stopped before it was complete, and
@@ -478,18 +439,15 @@ func SetTags(dir string, states []string, unit, family string) error {
 	if err := checkCapture(c); err != nil {
 		return fmt.Errorf("%w: %w", ErrUntaggable, err)
 	}
-	line, err := jsonLine(c)
+	line, err := strictjson.Line(c)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUntaggable, err)
 	}
-	if err := root.Remove(tempName("capture.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := root.Remove(strictjson.TempName("capture.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return replaceIn(root, "capture.json", line)
+	return strictjson.Replace(root, "capture.json", line)
 }
-
-// tempName is the file replace writes before renaming it over name; a kill can leave it.
-func tempName(name string) string { return "." + name + ".tmp" }
 
 // uncoded is b without its coding, which the line gives and Body does not know.
 func uncoded(b Body) Body {

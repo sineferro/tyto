@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/capture/journal"
 	"github.com/sineferro/tyto/internal/format/capdir"
 )
 
@@ -36,7 +37,7 @@ func TestOptionalFields(t *testing.T) {
 		name string
 		typ  reflect.Type
 	}{
-		{"capture", reflect.TypeFor[capdir.Capture]()}, {"journal", reflect.TypeFor[capdir.Journal]()},
+		{"capture", reflect.TypeFor[capdir.Capture]()}, {"journal", reflect.TypeFor[journal.Journal]()},
 		{"request", reflect.TypeFor[capdir.Request]()}, {"link", reflect.TypeFor[capdir.Link]()},
 		{"probe", reflect.TypeFor[capdir.Probe]()}, {"volatile", reflect.TypeFor[capdir.Volatile]()},
 	} {

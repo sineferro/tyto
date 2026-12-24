@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/identity"
+	"github.com/sineferro/tyto/internal/framing"
 	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
@@ -359,7 +359,7 @@ func (m *measured) digests(r reading) (ms [][]byte, sum []byte) {
 		if r.mismatch {
 			words = append(words, platform.SymptomMismatch)
 		}
-		ms = append(ms, expand(identity.Message(words...), x.size))
+		ms = append(ms, expand(framing.Message(words...), x.size))
 	}
 	if m.summary == nil {
 		return ms, nil
@@ -618,7 +618,7 @@ func (a *attest) action(path string, props []controller.Property, snap machine.I
 	d := a.device(m, r.serial)
 	now := strconv.FormatInt(snap.Now().UnixNano(), 10)
 	if req.nonce == nil {
-		req.nonce = expand(identity.Message("nonce", m.id, now), nonceSize)
+		req.nonce = expand(framing.Message("nonce", m.id, now), nonceSize)
 	}
 	ms, _ := m.digests(r)
 	blocks := make([]block, len(asked))
@@ -626,7 +626,7 @@ func (a *attest) action(path string, props []controller.Property, snap machine.I
 		blocks[i] = block{index: m.ms[at].index, kind: m.ms[at].kind, digest: ms[at]}
 	}
 	nonces := func(i int) []byte {
-		return expand(identity.Message("responder", m.id, r.serial, string(req.nonce), now, strconv.Itoa(i)), nonceSize)
+		return expand(framing.Message("responder", m.id, r.serial, string(req.nonce), now, strconv.Itoa(i)), nonceSize)
 	}
 	evidence := signedMeasurements(m.meas, blocks, req.indices == nil || req.indices[0] == allIndices, req.nonce,
 		m.slot, nonces, d.Sign)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/platform/profile"
 )
@@ -164,7 +165,7 @@ func topOf(pointer string) (top string, deeper bool) {
 // to U+FFFD.
 func text(v json.RawMessage) (string, bool) {
 	var s string
-	if len(v) == 0 || v[0] != '"' || !redfish.Settable(v) || redfish.Strict(v, len(v), &s) != nil {
+	if len(v) == 0 || v[0] != '"' || !rfbody.Settable(v) || redfish.Strict(v, len(v), &s) != nil {
 		return "", false
 	}
 	return s, true

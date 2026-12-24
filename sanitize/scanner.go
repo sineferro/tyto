@@ -19,6 +19,7 @@ import (
 
 	"github.com/sineferro/tyto/internal/credential"
 	"github.com/sineferro/tyto/internal/identity"
+	"github.com/sineferro/tyto/internal/identity/facts"
 	"github.com/sineferro/tyto/internal/rules"
 	"github.com/sineferro/tyto/internal/scan"
 )
@@ -344,7 +345,7 @@ func ordinal(segs []string, n int) []string {
 // twin says whether a scan matcher finds the shape of a kept original's class.
 func twin(kept, scanned string) bool {
 	c, err := identity.Parse(strings.TrimPrefix(kept, keptPrefix))
-	return err == nil && c.Shadows(scanned)
+	return err == nil && facts.Shadows(c, scanned)
 }
 
 // result is the findings with their places told apart and the waivers applied: a place shown the same as others

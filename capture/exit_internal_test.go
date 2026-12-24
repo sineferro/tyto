@@ -30,7 +30,7 @@ func TestStopExit(t *testing.T) {
 	if got := len(capdir.Stops()); got != 15 {
 		t.Errorf("%d stops, want the 15 the table above gives", got)
 	}
-	if ExitPartial != exit.Tool(10) || ExitAuth != exit.Tool(11) || ExitLogout != exit.Tool(12) {
+	if ExitPartial != 10 || ExitAuth != 11 || ExitLogout != 12 {
 		t.Errorf("tool exits %d, %d, %d, want 10, 11, 12", ExitPartial, ExitAuth, ExitLogout)
 	}
 }

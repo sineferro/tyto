@@ -19,6 +19,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/cli"
 	"github.com/sineferro/tyto/internal/cli/roosttools"
+	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/record"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -66,10 +67,13 @@ type invocation struct {
 	stdout *lockedBuffer
 }
 
+// tyto is the program that the commands are run in.
+var tyto = config.Program{Name: "tyto", Env: "TYTO_"}
+
 // invoked runs tyto record, or the subcommand argv names first, with the command line argv, as the binary parses and
 // reports it. Its error carries the exit code.
 func invoked(ctx context.Context, env record.Env, argv ...string) error {
-	root := cli.New("", roosttools.Tools(), os.Environ())
+	root := cli.New(tyto, "", roosttools.Tools(), os.Environ())
 	if code := cli.Run(ctx, root, append([]string{"record"}, argv...), env.Stdin, env.Stdout, env.Stderr); code != 0 {
 		return exit.Child(code, nil)
 	}

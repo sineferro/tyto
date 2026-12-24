@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -37,12 +37,12 @@ func TestChassisWithoutWrites(t *testing.T) {
 		if got := i.Version(); got != want {
 			t.Errorf("a version that is %s reads %q, want %q", valid, got, want)
 		}
-		if got := i.Chassis(); got != (ipmi.ChassisState{On: true, Identify: ipmi.IdentifyForced}) {
+		if got := i.Chassis(); got != (ipmitable.ChassisState{On: true, Identify: ipmitable.IdentifyForced}) {
 			t.Errorf("the chassis is %+v, want it on and lit", got)
 		}
-		for what, err := range map[string]error{"Identify": i.Identify(false, 0), "Control": i.Control(ipmi.PowerDown),
+		for what, err := range map[string]error{"Identify": i.Identify(false, 0), "Control": i.Control(ipmitable.PowerDown),
 			"Reset": i.Reset()} {
-			if !errors.Is(err, ipmi.ErrState) {
+			if !errors.Is(err, ipmitable.ErrState) {
 				t.Errorf("%s: %v, want it refused", what, err)
 			}
 		}

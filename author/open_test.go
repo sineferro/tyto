@@ -20,8 +20,8 @@ func verifiedWith(t *testing.T) map[string]string {
 	got := map[string]string{}
 	was := verifyReport
 	t.Cleanup(func() { verifyReport = was })
-	verifyReport = func(_ sanitize.Env, flags map[string]string) error {
-		got[filepath.Base(flags["in"])] = flags["waivers"]
+	verifyReport = func(o sanitize.Output) error {
+		got[filepath.Base(o.In)] = o.Waivers
 		return nil
 	}
 	return got
@@ -110,9 +110,9 @@ func TestVerifiedOnce(t *testing.T) {
 	got := map[string]int{}
 	was := verifyReport
 	t.Cleanup(func() { verifyReport = was })
-	verifyReport = func(env sanitize.Env, flags map[string]string) error {
-		got[filepath.Base(flags["in"])]++
-		return was(env, flags)
+	verifyReport = func(o sanitize.Output) error {
+		got[filepath.Base(o.In)]++
+		return was(o)
 	}
 	for _, c := range []struct {
 		capture string

@@ -251,7 +251,7 @@ func TestCheck(t *testing.T) {
 		said  string
 	}{
 		{"a family refused", map[string]string{"families/plain.yaml": "apiVersion: tyto/v1\nkind: Family\n"},
-			"profile: family plain.yaml names no baseline tyto has"},
+			"profile: family plain.yaml names no baseline this build has"},
 		{"a family of version v1alpha1", map[string]string{"families/plain.yaml": "apiVersion: tyto/v1alpha1\nkind: Family\n" +
 			"baseline: dmtf\n"}, "profile: family plain.yaml has an unknown version"},
 		{"a family with the baseline's name",

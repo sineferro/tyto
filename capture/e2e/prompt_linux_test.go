@@ -149,7 +149,7 @@ func TestPrompt(t *testing.T) {
 		prompt, closed := shown(control)
 		done := make(chan entered, 1)
 		go func() {
-			u, p, err := capture.Credentials(t.Context(), config.Value{}, config.Value{}, term, term)
+			u, p, err := capture.Credentials(t.Context(), config.Program{}, config.Value{}, config.Value{}, term, term)
 			done <- entered{u, p, err}
 		}()
 		asked(t, prompt, "user", done)
@@ -193,7 +193,7 @@ func TestPrompt(t *testing.T) {
 		defer stderr.Close()
 		ctx, cancel := context.WithTimeout(t.Context(), wallLimit(t))
 		defer cancel()
-		_, _, err = capture.Credentials(ctx, config.Value{}, config.Value{}, term, stderr)
+		_, _, err = capture.Credentials(ctx, config.Program{}, config.Value{}, config.Value{}, term, stderr)
 		if exit.Code(err) != 2 || ctx.Err() != nil {
 			t.Fatalf("Credentials error %v (exit %d); want a usage error at once", err, exit.Code(err))
 		}

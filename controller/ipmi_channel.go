@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -17,8 +17,8 @@ type channel struct {
 	computers []string // the systems
 
 	mu           sync.Mutex
-	stated       ipmi.ChannelAccess
-	active, kept ipmi.ChannelAccess
+	stated       ipmitable.ChannelAccess
+	active, kept ipmitable.ChannelAccess
 	set          bool // kept was written, so that it outlasts stated
 	// As sync last found them: the controller's life, and each computer's count of resets.
 	life   uint64
@@ -41,7 +41,7 @@ func (c *channel) sync(life uint64) {
 }
 
 // access is the zero access, which no channel has, where there is none.
-func (c *channel) access(life uint64) (active, kept ipmi.ChannelAccess) {
+func (c *channel) access(life uint64) (active, kept ipmitable.ChannelAccess) {
 	if c == nil {
 		return active, kept
 	}
@@ -52,7 +52,7 @@ func (c *channel) access(life uint64) (active, kept ipmi.ChannelAccess) {
 }
 
 // change has f change the two, which says whether it wrote the one that is kept.
-func (c *channel) change(life uint64, f func(active, kept *ipmi.ChannelAccess) bool) {
+func (c *channel) change(life uint64, f func(active, kept *ipmitable.ChannelAccess) bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sync(life)
@@ -62,7 +62,7 @@ func (c *channel) change(life uint64, f func(active, kept *ipmi.ChannelAccess) b
 }
 
 // held is what was set to outlast a reset, nil for nothing, as a controller that serves no IPMI has it too.
-func (c *channel) held() *ipmi.ChannelAccess {
+func (c *channel) held() *ipmitable.ChannelAccess {
 	if c == nil {
 		return nil
 	}
@@ -76,7 +76,7 @@ func (c *channel) held() *ipmi.ChannelAccess {
 }
 
 // check takes what held gave.
-func (c *channel) check(kept *ipmi.ChannelAccess) error {
+func (c *channel) check(kept *ipmitable.ChannelAccess) error {
 	if kept != nil && (c == nil || !kept.Valid()) {
 		return ErrDurable
 	}
@@ -84,7 +84,7 @@ func (c *channel) check(kept *ipmi.ChannelAccess) error {
 }
 
 // restore puts kept in force, or what was stated where it is nil.
-func (c *channel) restore(kept *ipmi.ChannelAccess) {
+func (c *channel) restore(kept *ipmitable.ChannelAccess) {
 	if c == nil {
 		return
 	}

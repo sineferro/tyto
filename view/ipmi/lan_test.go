@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
@@ -19,7 +20,7 @@ const (
 	getLAN    = 0x02
 )
 
-func (d *desk) LANParameters() ipmi.LANParameters { return d.lan }
+func (d *desk) LANParameters() ipmitable.LANParameters { return d.lan }
 
 func (d *desk) SetLANParameter(number uint8, data []byte) error {
 	return d.ask("lan %d % x", number, data)
@@ -28,7 +29,7 @@ func (d *desk) SetLANParameter(number uint8, data []byte) error {
 // laid is a desk with some parameters, one of them settable beside the progress.
 func laid() *desk {
 	d := deskOf()
-	d.lan = ipmi.LANParameters{ipmi.LANProgress: {Data: []byte{1}, Settable: true},
+	d.lan = ipmitable.LANParameters{ipmi.LANProgress: {Data: []byte{1}, Settable: true},
 		ipmi.LANAddress: {Data: []byte{192, 0, 2, 1}, Settable: true}, ipmi.LANMask: {Data: []byte{255, 255, 255, 0}}}
 	return d
 }
@@ -95,13 +96,13 @@ func TestSetLANParameters(t *testing.T) {
 	}{
 		{"one that may be set", []byte{6, 3, 192, 0, 2, 9}, nil, 0, "lan 3 c0 00 02 09"},
 		{"one of this channel", []byte{0x0e, 0, 2}, nil, 0, "lan 0 02"},
-		{"one set already", []byte{6, 0, 1}, ipmi.ErrInProgress, 0x81, "lan 0 01"},
-		{"a value that is not taken", []byte{6, 3, 0, 0, 0, 0}, ipmi.ErrField, 0xcc, "lan 3 00 00 00 00"},
-		{"one whose object is gone", []byte{6, 3, 0, 0, 0, 0}, ipmi.ErrGone, 0xff, "lan 3 00 00 00 00"},
-		{"one in lockdown", []byte{6, 3, 0, 0, 0, 0}, ipmi.ErrState, 0xd5, "lan 3 00 00 00 00"},
+		{"one set already", []byte{6, 0, 1}, ipmitable.ErrInProgress, 0x81, "lan 0 01"},
+		{"a value that is not taken", []byte{6, 3, 0, 0, 0, 0}, ipmitable.ErrField, 0xcc, "lan 3 00 00 00 00"},
+		{"one whose object is gone", []byte{6, 3, 0, 0, 0, 0}, ipmitable.ErrGone, 0xff, "lan 3 00 00 00 00"},
+		{"one in lockdown", []byte{6, 3, 0, 0, 0, 0}, ipmitable.ErrState, 0xd5, "lan 3 00 00 00 00"},
 		{"nothing", nil, nil, 0xc7, ""},
 		{"a channel alone", []byte{6}, nil, 0xc7, ""},
-		{"no data", []byte{6, 3}, ipmi.ErrLength, 0xc7, "lan 3 "},
+		{"no data", []byte{6, 3}, ipmitable.ErrLength, 0xc7, "lan 3 "},
 		{"another channel", []byte{1, 3, 192, 0, 2, 9}, nil, 0xcc, ""},
 		{"a reserved bit", []byte{0x86, 3, 192, 0, 2, 9}, nil, 0xcc, ""},
 		{"one that is only read", []byte{6, 6, 255, 0, 0, 0}, nil, 0x82, ""},

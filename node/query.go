@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/platform/profile"
 )
 
@@ -27,12 +27,12 @@ func reached(rules map[string]profile.Value[profile.Expansion], r controller.Rea
 	out map[string]profile.Value[profile.Expansion]) {
 	out = maps.Clone(rules)
 	for _, c := range r.Expands() {
-		q, err := redfish.ParseQuery(c.Query)
+		q, err := rfbody.ParseQuery(c.Query)
 		res, ok := r.Resource(c.Path)
 		if err != nil || q.Expand == nil || !ok || res.Defect || c.Answer.Status/100 != 2 {
 			continue
 		}
-		name := redfish.TypeOf(res.Body)
+		name := rfbody.TypeNamespace(res.Body)
 		if e, ok := out[name]; ok && name != "" && q.Expand.Levels >= e.V.Levels {
 			e.From = profile.Capture
 			out[name] = e

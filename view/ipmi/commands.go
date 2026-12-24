@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"slices"
 
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/rmcp"
 )
@@ -42,7 +43,7 @@ var ownCommands = map[Command]entry{
 func (e *Engine) thisChannel(n byte) bool { return n&0x0f == 0x0e || n&0x0f == e.cfg.channel }
 
 // modeOfLogin are the bits of the login status that are the channel's mode, in which they have the same places.
-const modeOfLogin = ipmi.ModeNoMessageAuth | ipmi.ModeNoUserAuth
+const modeOfLogin = ipmitable.ModeNoMessageAuth | ipmitable.ModeNoUserAuth
 
 // capabilities is Get Channel Authentication Capabilities. A request that asks for the IPMI 2.0 data gets it.
 func (c *call) capabilities(_ *session, data []byte) (uint8, []byte) {

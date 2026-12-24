@@ -18,12 +18,12 @@ const recordSanitizeLong = `Make a recorded trace directory, an exporter /metric
 
 Each output is new, at --trace-out or --metrics-out, and is scanned where it is written. The report is written
 beside the trace output, or beside the metrics output when there is no trace, unless --report names it. A trace
-output keeps its marker and is stamped when the run finds nothing; tyto record verify then removes the marker. A
+output keeps its marker and is stamped when the run finds nothing; {program} record verify then removes the marker. A
 metrics output is one file, marked by the file beside it named for it with .UNSANITIZED added, which the run removes
 only when it finds nothing: a run with findings leaves both. Inside a git work tree each output must be a path git
 ignores, or the run is refused.
 
-A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST name
+A flag can also be set under its name in the --config YAML file, and a flag beats the file; {env}KEY and {env}ROOST name
 the key file and the roost as --key and --roost do. The roost is read for the rule files --rules names only. These
 settings are keys of the file alone, with no flag: %s.`
 
@@ -37,8 +37,8 @@ A flag can also be set under its name in the --config YAML file, and a flag beat
 file alone, with no flag: %s. These limits are fixed and no setting: %s. --insecure-upstream is a flag alone. No
 environment variable is read.
 
-A TYTO_ variable that no command of tyto reads is refused, naming it, so that a misspelt one is not dropped without a
-word; those that begin TYTO_TEST_ belong to the tests and are not. tyto record ipmi refuses none: it passes the
+A {env} variable that no command of {program} reads is refused, naming it, so that a misspelt one is not dropped without a
+word; those that begin {env}TEST_ belong to the tests and are not. {program} record ipmi refuses none: it passes the
 environment to ipmitool.`
 
 const recordVerifyLong = `Scan a trace and every sidecar with the sanitizer's residual scan.

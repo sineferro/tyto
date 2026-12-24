@@ -10,8 +10,9 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/platform/profile"
@@ -53,7 +54,7 @@ func TestOEMWriteKinds(t *testing.T) {
 		{"a text by its words", "/Name", words("a", "true"), "\x02", nil, nil, "/Name", `"true"`},
 		{"one of a list, beside the rest", "/List/0/Of", text, "new", nil, nil, "/List",
 			`[{"Of":"new","Beside":"y"},{"Of":"z"}]`},
-		{"a byte of no word", "/On", words("true", "false"), "\x03", nil, ipmi.ErrField, "/On", "false"},
+		{"a byte of no word", "/On", words("true", "false"), "\x03", nil, ipmitable.ErrField, "/On", "false"},
 		{"a null", "/None", text, "", ErrOEMPlace, nil, "", ""},
 		{"a text for a number", "/Count", text, "", errOEMForm, nil, "", ""},
 		{"a word that is no boolean", "/On", words("false", "tall"), "", errOEMForm, nil, "", ""},
@@ -72,7 +73,7 @@ func TestOEMWriteKinds(t *testing.T) {
 			t.Errorf("%s: the write ends %v, want %v", c.name, err, c.refused)
 		}
 		body := s.foundAt(boundsPath, s.m.View())
-		at, err := redfish.Locate(body, c.at)
+		at, err := rfbody.Locate(body, c.at)
 		if err != nil {
 			t.Fatal(err)
 		}

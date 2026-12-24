@@ -27,7 +27,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/emulated/ubootenv"
-	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/internal/dirlock"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -219,7 +219,7 @@ func Open(cfg Config) (*Controller, error) {
 	if err := os.MkdirAll(cfg.Directory, 0o700); err != nil {
 		return nil, ErrDirectory
 	}
-	lock, err := atrest.Lock(cfg.Clock, cfg.Directory, true)
+	lock, err := dirlock.Lock(cfg.Clock, cfg.Directory, true)
 	switch {
 	case errors.Is(err, syscall.EWOULDBLOCK):
 		return nil, ErrInUse

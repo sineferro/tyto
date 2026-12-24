@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
@@ -51,7 +52,8 @@ func (h *host) Running() (bool, <-chan struct{}) { return !h.off, h.changed }
 func (h *host) writes(text string) { h.kept, h.end = h.kept+text, h.end+uint64(len(text)) }
 
 // The settings of a console of serialOf, whose packets go out at once at 10 characters.
-var serialSettings = ipmi.SOLSettings{Enabled: true, Level: user, Accumulate: 20, Threshold: 10, Retries: 2, RetryInterval: 5}
+var serialSettings = ipmitable.SOLSettings{Enabled: true, Level: user, Accumulate: 20, Threshold: 10, Retries: 2,
+	RetryInterval: 5}
 
 const (
 	accumulates = 100 * time.Millisecond

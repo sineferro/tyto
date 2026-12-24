@@ -28,6 +28,14 @@ func TestUnescape(t *testing.T) {
 	}
 }
 
+func TestEscape(t *testing.T) {
+	for _, c := range []struct{ name, want string }{{"", ""}, {"plain", "plain"}, {"a/b~c", "a~1b~0c"}, {"~1", "~01"}} {
+		if got := redfish.Escape(c.name); got != c.want {
+			t.Errorf("Escape(%q) = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 func TestUnescapeInvertsPointer(t *testing.T) {
 	for _, tokens := range [][]string{{"a/b"}, {"~"}, {"~1", "/", "~0~"}, {""}} {
 		p := redfish.Pointer(tokens...)

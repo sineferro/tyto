@@ -52,7 +52,7 @@ jobs:
           STAMP: ${{ inputs.stamp }}
         run: |
           flags=()
-          if [ -n "$STAMP" ]; then flags=(-ldflags "-X github.com/sineferro/tyto/internal/version.stamped=$STAMP"); fi
+          if [ -n "$STAMP" ]; then flags=(-ldflags "-X main.stamped=$STAMP"); fi
           CGO_ENABLED=0 go build -trimpath "${flags[@]}" -o "dist/tyto-$GOOS-$GOARCH" .
       - name: no test hooks, only allowlisted modules, and the right version
         env:

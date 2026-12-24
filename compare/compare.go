@@ -27,10 +27,10 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node"
@@ -297,7 +297,7 @@ func limitsFor(rec *capdir.Limits, held int) capture.Limits {
 // opens once the run ends.
 func recaptured(ctx context.Context, target *url.URL, auth capture.Auth, res *admission.Resolved, lim capture.Limits,
 	out string, clk clock.Clock) (*capdir.Dir, error) {
-	dir, err := atrest.Open("", out, "compare", clk.Now())
+	dir, err := capture.MakeDir(out, "compare", clk.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -421,7 +421,7 @@ func heldAt(start time.Time, s *importer.Store) time.Time {
 		var report struct {
 			MetricValues []struct{ Timestamp string }
 		}
-		if redfish.TypeOf(r.Body) != "MetricReport" || redfish.Strict(r.Body, len(r.Body), &report) != nil {
+		if rfbody.TypeNamespace(r.Body) != "MetricReport" || redfish.Strict(r.Body, len(r.Body), &report) != nil {
 			continue
 		}
 		for _, e := range report.MetricValues {

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/capture"
+	"github.com/sineferro/tyto/capture/journal"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/testing/stubbmc"
@@ -291,7 +292,7 @@ func killedLines(t *testing.T, dir string) ([]capdir.Request, int) {
 		t.Fatalf("the killed capture does not read back: %v", err)
 	}
 	defer d.Close()
-	j, err := capdir.ReadJournal(dir)
+	j, err := journal.Read(dir)
 	if err != nil {
 		t.Fatalf("the killed capture's journal: %v", err)
 	}

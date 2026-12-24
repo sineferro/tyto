@@ -11,7 +11,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi/sel"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
@@ -192,8 +192,8 @@ func (l *recorded) newest(kept int) time.Time {
 type selNow struct{ grown }
 
 // Info is what Get SEL Info tells.
-func (l *selNow) Info() sel.Info {
-	out := sel.Info{Added: l.history.Added, Erased: l.history.Erased, Overflow: l.history.Overflow}
+func (l *selNow) Info() ipmitable.EventLogInfo {
+	out := ipmitable.EventLogInfo{Added: l.history.Added, Erased: l.history.Erased, Overflow: l.history.Overflow}
 	for i := range l.kept + len(l.added) {
 		if _, ok := l.at(i); ok {
 			out.Entries++
@@ -207,9 +207,9 @@ func (l *selNow) Entry(id uint16) (r sel.Record, next uint16, ok bool) {
 	n := l.kept + len(l.added)
 	var i int
 	switch id {
-	case sel.First:
+	case ipmitable.FirstEvent:
 		i = l.from(0)
-	case sel.Last:
+	case ipmitable.LastEvent:
 		for i = n - 1; i >= 0; i-- {
 			if _, ok := l.at(i); ok {
 				break
@@ -226,7 +226,7 @@ func (l *selNow) Entry(id uint16) (r sel.Record, next uint16, ok bool) {
 	}
 	after, more := l.at(l.from(i + 1))
 	if !more {
-		return r, sel.Last, true
+		return r, ipmitable.LastEvent, true
 	}
 	return r, after.ID(), true
 }
@@ -288,7 +288,7 @@ func (b *logbook) sel() *grown {
 }
 
 // EventLog is the system event log as the controller has it now. The controller has one.
-func (i IPMITable) EventLog() sel.Log {
+func (i IPMITable) EventLog() ipmitable.EventLog {
 	b := i.s.book
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -297,12 +297,12 @@ func (i IPMITable) EventLog() sel.Log {
 }
 
 // AddRecord appends the record of an event to the system event log, which Redfish then shows, and gives its id. It is refused
-// with ipmi.ErrFull where the log is full and stops.
+// with ipmitable.ErrFull where the log is full and stops.
 func (i IPMITable) AddRecord(r sel.Record) (id uint16, err error) {
 	err = i.logWrite(func(b *logbook) error {
 		g := b.sel()
 		if !b.append(g, Appended{Record: &r}, b.clk.Now()) {
-			return ipmi.ErrFull
+			return ipmitable.ErrFull
 		}
 		id = recordID(g.next - 1)
 		return nil
@@ -333,14 +333,14 @@ func (i IPMITable) logWrite(f func(b *logbook) error) error {
 func (i IPMITable) Clock() time.Time { return i.s.Clock() }
 
 // SetClock sets the controller's clock, which Redfish shows and the logs are dated on. What is dated already stays so. It is
-// refused with ipmi.ErrState while NTP is on, and then with ipmi.ErrField where t is zero, for no time.
+// refused with ipmitable.ErrState while NTP is on, and then with ipmitable.ErrField where t is zero, for no time.
 func (i IPMITable) SetClock(t time.Time) error {
 	return i.writeIdle(false, func() error {
 		if i.s.ntpOn(i.s.storeNow(), i.s.m.View()) {
-			return ipmi.ErrState
+			return ipmitable.ErrState
 		}
 		if t.IsZero() {
-			return ipmi.ErrField
+			return ipmitable.ErrField
 		}
 		i.s.setClock(t.Sub)
 		return nil

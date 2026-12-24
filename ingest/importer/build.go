@@ -14,6 +14,7 @@ import (
 
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
@@ -131,7 +132,7 @@ func (b *builder) probeLines() error {
 }
 
 // facts are the members a kept resource is read for, by its kept path.
-type facts map[string]map[string]redfish.Field
+type facts map[string]map[string]rfbody.Field
 
 func (b *builder) build() (*Store, Report, error) {
 	last, queries, err := b.index()
@@ -164,7 +165,7 @@ func (b *builder) build() (*Store, Report, error) {
 			rep.Unknown++
 		}
 		if ptrs := b.pointersFor(p); ptrs != nil && r.Defect == "" {
-			if f, err := redfish.Fields(r.Body, ptrs...); err == nil {
+			if f, err := rfbody.Fields(r.Body, ptrs...); err == nil {
 				found[p] = f
 			}
 		}
@@ -258,7 +259,7 @@ func (b *builder) index() (last map[string]answer, queries map[queryKey]answer, 
 }
 
 // sessions are the collections whose direct children are the sessions the crawler made: the standard one, and the one
-// the root's Links.Sessions names as redfish.NamedSessions judges it.
+// the root's Links.Sessions names as rfbody.NamedSessions judges it.
 func (b *builder) sessions(last map[string]answer) ([]string, error) {
 	out := []string{standardSessions}
 	a, ok := rootAnswer(last)
@@ -274,7 +275,7 @@ func (b *builder) sessions(last map[string]answer) ([]string, error) {
 		return out, placed(ErrRoot, a.place())
 	}
 	var failed error
-	named, ok := redfish.NamedSessions(root.Body, func(p string) ([]byte, bool) {
+	named, ok := rfbody.NamedSessions(root.Body, func(p string) ([]byte, bool) {
 		c, ok := last[p]
 		if !ok || c.status()/100 != 2 || failed != nil {
 			return nil, false
@@ -335,8 +336,9 @@ func (b *builder) pair(last map[string]answer, aliases map[string]string) error 
 	return nil
 }
 
-// The importer's own caps on the service root's links, and the bytes of them it holds.
-const linkCap, linkByteCap = redfish.DefaultMaxLinks, int64(redfish.DefaultMaxLinkBytes)
+// The importer's own caps on the service root's links, and the bytes of them it holds: the capture tool's defaults, so that
+// what a capture run under them holds is read.
+const linkCap, linkByteCap = 500000, int64(256 << 20)
 
 // rootLinks are the targets the service root links, by whether it writes each with a trailing slash. The root's own
 // @odata.id is no link of it. A link to another service names no path here, so needs no test. The root is read under
@@ -451,7 +453,7 @@ func (b *builder) resource(a answer) (Resource, error) {
 func (b *builder) strict(path, query string, body []byte) (redfish.Fault, error) {
 	at, declared := covering(path, query, b.defects)
 	if !declared && b.keep && redfish.Refused(body) {
-		f, ok := redfish.StrictFault(body, b.lim.Body)
+		f, ok := rfbody.StrictFault(body, b.lim.Body)
 		if !ok {
 			return "", ErrStrict
 		}
@@ -515,12 +517,12 @@ func strictBody(body []byte, want redfish.Fault, most int) (redfish.Fault, error
 		return "", nil
 	case want == "":
 		// The fault, where the body has one alone, is the defect a declaration would name.
-		if got, ok := redfish.StrictFault(body, most); ok {
+		if got, ok := rfbody.StrictFault(body, most); ok {
 			return "", fmt.Errorf("%w, the fault %s", ErrStrict, got)
 		}
 		return "", ErrStrict
 	}
-	if got, ok := redfish.StrictFault(body, most); ok && got == want {
+	if got, ok := rfbody.StrictFault(body, most); ok && got == want {
 		return want, nil
 	}
 	return "", ErrDefect
@@ -563,7 +565,7 @@ func formOf(headers []answerer.Header, body []byte) BodyClass {
 	case media == "text/plain":
 		return FormText
 	case media == "application/json" || strings.HasSuffix(media, "+json"):
-		if f, err := redfish.Fields(body, "/error"); err == nil && f["/error"].Count > 0 {
+		if f, err := rfbody.Fields(body, "/error"); err == nil && f["/error"].Count > 0 {
 			return FormRedfish
 		}
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/testing/clocktest"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -125,7 +126,7 @@ var journeyDate = time.Date(2029, 6, 1, 0, 0, 0, 0, time.UTC)
 
 // journeyClock is the clock of a journey's node: real time that reads as the reference date at the moment it is made, and
 // runs at the real rate from there: the rate a guest's RTC runs at, which a driven clock does not.
-func journeyClock() clock.Clock { return clock.Shifted(clock.Real(), time.Until(journeyDate)) }
+func journeyClock() clock.Clock { return clocktest.Shifted(clock.Real(), time.Until(journeyDate)) }
 
 // Power over Redfish and AC loss each start and end the guest with the power region. The guest is up when it begins.
 func (h *hosted) powerAndLoss(t *testing.T) {

@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/emulated/i2c"
+	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/platform"
 )
@@ -174,7 +174,7 @@ func (c *Controller) keep(r *run, path string, serve func(net.Conn)) {
 			release()
 			conn.Close()
 		}
-		_ = clock.Wait(r.ctx, c.cfg.Clock, redialEvery)
+		_ = nodeclock.Wait(r.ctx, c.cfg.Clock, redialEvery)
 	}
 }
 

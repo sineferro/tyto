@@ -57,6 +57,7 @@ import (
 	"runtime"
 	"syscall"
 
+	"github.com/sineferro/tyto/internal/version"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/roost"
@@ -65,7 +66,11 @@ import (
 	"github.com/sineferro/tyto/testing/roostrun"
 )
 
+// stamped is the version that make gives with -ldflags -X.
+var stamped string
+
 func main() {
+	version.Set(stamped)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()

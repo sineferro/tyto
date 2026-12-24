@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/capture/journal"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
 )
@@ -26,7 +27,7 @@ func readsAs(t *testing.T, text string) error {
 	if err := os.WriteFile(filepath.Join(dir, "journal"), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := capdir.ReadJournal(dir)
+	_, err := journal.Read(dir)
 	return err
 }
 
@@ -95,29 +96,29 @@ func TestJournal(t *testing.T) {
 				}
 			}
 			// 64 KiB is read, a byte more is not; the writer refuses more and leaves the journal before it.
-			pad := capdir.MaxJournal - len(text)
+			pad := journal.MaxBytes - len(text)
 			for _, c := range []struct {
 				extra int
 				read  bool
 			}{{0, true}, {1, false}} {
 				big := strings.Replace(text, `"note":""`, `"note":"`+strings.Repeat("x", pad+c.extra)+`"`, 1)
-				if err := readsAs(t, big); (err == nil) != c.read || len(big) != capdir.MaxJournal+c.extra {
+				if err := readsAs(t, big); (err == nil) != c.read || len(big) != journal.MaxBytes+c.extra {
 					t.Errorf("a journal of %d bytes: read with %v, want read %v", len(big), err, c.read)
 				}
 			}
 			j := journalOf(t, dir)
 			out := outDir(t, "writer")
-			w, err := capdir.Create(out.Path, marker.Capture, capdir.Capture{Start: epoch, End: epoch, Logout: "none",
+			_, err = capdir.Create(out.Path, marker.Capture, capdir.Capture{Start: epoch, End: epoch, Logout: "none",
 				Pass2: "none"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := w.Journal(j); err != nil {
+			if err := journal.Write(out.Path, j); err != nil {
 				t.Fatal(err)
 			}
 			before, _ := os.ReadFile(filepath.Join(out.Path, "journal"))
-			j.Settings["note"] = strings.Repeat("x", capdir.MaxJournal)
-			if err := w.Journal(j); err == nil {
+			j.Settings["note"] = strings.Repeat("x", journal.MaxBytes)
+			if err := journal.Write(out.Path, j); err == nil {
 				t.Error("the writer took a journal over 64 KiB")
 			}
 			if now, err := os.ReadFile(filepath.Join(out.Path, "journal")); err != nil || string(now) != string(before) {
@@ -142,7 +143,7 @@ func TestJournal(t *testing.T) {
 					}
 					events = append(events, event+" "+itoa(seq))
 					if event == "journal" {
-						if j, err := capdir.ReadJournal(dir); err != nil || j.Seq != seq || j.Stop != "" {
+						if j, err := journal.Read(dir); err != nil || j.Seq != seq || j.Stop != "" {
 							t.Errorf("at journal %d the journal reads %d, stop %q (%v); want %d, no stop", seq, j.Seq, j.Stop,
 								err, seq)
 						}
@@ -195,12 +196,12 @@ func TestJournal(t *testing.T) {
 				t.Errorf("the stopped capture's journal ends %q at %d, want max-requests at 8, its logout", j.Stop, j.Seq)
 			}
 			out := outDir(t, "none")
-			w, err := capdir.Create(out.Path, marker.Capture, capdir.Capture{Start: epoch, End: epoch, Logout: "none",
+			_, err := capdir.Create(out.Path, marker.Capture, capdir.Capture{Start: epoch, End: epoch, Logout: "none",
 				Pass2: "none"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := w.RemoveJournal(); err != nil {
+			if err := journal.Remove(out.Path); err != nil {
 				t.Errorf("removing a journal that is not there: %v", err)
 			}
 		}))

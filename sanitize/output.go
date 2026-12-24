@@ -132,11 +132,11 @@ func (w *written) reviewed(r swept, at placeRef) {
 // rawField is a header value or reason swept: one escaped, as a value that is not UTF-8 is written, is swept as
 // its bytes and escaped again. It says whether the result is escaped.
 func (p *plan) rawField(w *written, file string, path []string, s string, escaped bool) (string, bool) {
-	raw, ok := capdir.UnescapeValue(s)
+	raw, ok := capdir.UnescapeNonUTF8(s)
 	if !escaped || !ok {
 		return p.field(w, file, path, s, false), false
 	}
-	return capdir.EscapeValue(p.field(w, file, path, raw, false))
+	return capdir.EscapeNonUTF8(p.field(w, file, path, raw, false))
 }
 
 func at(i int) string { return strconv.Itoa(i) }
@@ -203,7 +203,7 @@ func (p *plan) headers(w *written, line int, field string, hs [][2]string, raw [
 		// its schemes.
 		if h[1] != "" && (secretHeader(p.set, name) && !challenge && !credential.Marked(h[1]) || challenge && escaped) {
 			n := len(h[1])
-			if s, ok := capdir.UnescapeValue(h[1]); ok && escaped {
+			if s, ok := capdir.UnescapeNonUTF8(h[1]); ok && escaped {
 				n = len(s)
 			}
 			out[i] = [2]string{h[0], redaction(n)}

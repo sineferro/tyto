@@ -111,7 +111,7 @@ func TestFamilyApart(t *testing.T) {
 			}
 			was := verifyReport
 			t.Cleanup(func() { verifyReport = was })
-			verifyReport = func(sanitize.Env, map[string]string) error { return nil }
+			verifyReport = func(sanitize.Output) error { return nil }
 			answered(t, filepath.Join(dir, "captures/sanitized/cap"), "/redfish/v1/TytoProbeAbsent", `{"Name":"here"}`)
 			if n := missed(dir); n != 0 {
 				t.Errorf("%d not-found answers of a path that answers 200, want none", n)
@@ -137,7 +137,7 @@ func TestFamilyApart(t *testing.T) {
 			})
 			was := verifyReport
 			t.Cleanup(func() { verifyReport = was })
-			verifyReport = func(sanitize.Env, map[string]string) error { return nil }
+			verifyReport = func(sanitize.Output) error { return nil }
 			o, err := open(Request{Roost: dir, Capture: "cap"}, false, nil)
 			if err != nil {
 				t.Fatal(err)

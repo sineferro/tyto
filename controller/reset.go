@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
 )
@@ -150,7 +150,7 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	s.downUntil = until
 	s.lan.ended++
 	s.chassis.forget()
-	s.options.held = ipmi.BootOptions{}
+	s.options.held = ipmitable.BootOptions{}
 	for i := range s.options.more {
 		s.options.more[i].Verbosity = 0
 	}

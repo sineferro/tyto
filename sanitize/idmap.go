@@ -17,6 +17,7 @@ import (
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/identity"
+	"github.com/sineferro/tyto/internal/identity/facts"
 	"github.com/sineferro/tyto/internal/marker"
 	"github.com/sineferro/tyto/internal/version"
 )
@@ -59,7 +60,7 @@ func keyID(key []byte) string {
 // carriedClass says whether a map line's class text names a class a map holds.
 func carriedClass(text string) bool {
 	c, err := identity.Parse(text)
-	return err == nil && c.Carried()
+	return err == nil && facts.Carried(c)
 }
 
 func (l mapLine) original() identity.Original {
@@ -146,7 +147,7 @@ func writeMap(dir string, key []byte, list []identity.Original, p *plan, now tim
 
 // lineOf is the map line of collected original i, and whether a map holds one for it.
 func lineOf(o identity.Original, i int, p *plan) (mapLine, bool) {
-	if !o.Class.Carried() || p.drawn[i] == o.Value || !utf8.ValidString(o.Value) {
+	if !facts.Carried(o.Class) || p.drawn[i] == o.Value || !utf8.ValidString(o.Value) {
 		return mapLine{}, false
 	}
 	_, word := p.words[o]

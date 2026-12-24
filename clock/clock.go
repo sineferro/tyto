@@ -3,7 +3,6 @@
 package clock
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"sync"
@@ -11,8 +10,8 @@ import (
 )
 
 // Clock is the only source of time for every component, so tests can drive it. A Clock is safe for concurrent use.
-// Timers are one-shot and cannot be reset, and a duration of zero or less is already due. To read a clock shifted, use
-// Shifted: a wrapper that overrides Now alone arms the instant forms in the wrong reading.
+// Timers are one-shot and cannot be reset, and a duration of zero or less is already due. A wrapper that
+// overrides Now alone arms the instant forms in the wrong reading.
 type Clock interface {
 	Now() time.Time
 	// After is the channel of a NewTimer that nothing can stop.
@@ -34,18 +33,6 @@ type Timer interface {
 	C() <-chan time.Time
 	// Stop reports whether it stopped the timer before it fired. A timer that has fired, or been stopped, reports false.
 	Stop() bool
-}
-
-// Wait waits until d has passed on c, or until ctx ends, whose error it then gives.
-func Wait(ctx context.Context, c Clock, d time.Duration) error {
-	t := c.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C():
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }
 
 // Real returns the wall clock.
@@ -231,7 +218,7 @@ func (d *Driven) Waiters() int {
 }
 
 // BlockUntil returns once at least n timers are pending, so a test advances only after the code under test has armed
-// its timer; n counts every pending timer on the clock, whoever armed it, and a Scaled on this clock holds one for each
+// its timer; n counts every pending timer on the clock, whoever armed it, and a clock run on this one holds one for each
 // of its pending timers. It returns an error after timeout of wall time, which a test treats as the code never reaching its wait.
 func (d *Driven) BlockUntil(n int, timeout time.Duration) error {
 	deadline := time.NewTimer(timeout)

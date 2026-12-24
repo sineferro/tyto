@@ -16,13 +16,13 @@ import (
 	"github.com/sineferro/tyto/sanitize"
 )
 
-// VerifyFlags are tyto record verify's.
+// VerifyFlags are the record verify command's.
 var VerifyFlags = []config.Flag{
 	{Name: "denylist", Help: "a file of words that must not appear, one a line"},
 	{Name: "waivers", Help: "a file of waived findings, each naming its file relative to the trace"},
 }
 
-// Verify is tyto record verify, given the flags set, by name, and its one argument, the trace directory.
+// Verify is the record verify command, given the flags set, by name, and its one argument, the trace directory.
 func Verify(env Env, set map[string]string, args []string) error {
 	if len(args) != 1 {
 		return exit.Usagef("verify takes one trace directory")
@@ -45,14 +45,14 @@ func Verify(env Env, set map[string]string, args []string) error {
 		return exit.Usagef("the output is not what its stamp hashed")
 	}
 	for _, f := range ts.Findings {
-		fmt.Fprintf(env.Stderr, "tyto record verify: %s finding in %q at %q\n", f.Matcher, f.File, f.Pointer)
+		fmt.Fprintf(env.Stderr, "%s record verify: %s finding in %q at %q\n", env.Program.Name, f.Matcher, f.File, f.Pointer)
 	}
 	var writes []int
 	if ts.Header.Intent == string(IntentReadOnly) {
 		writes = ts.Flagged
 	}
 	for _, seq := range writes {
-		fmt.Fprintf(env.Stderr, "tyto record verify: write finding at seq %d\n", seq)
+		fmt.Fprintf(env.Stderr, "%s record verify: write finding at seq %d\n", env.Program.Name, seq)
 	}
 	if n := len(ts.Findings) + len(writes); n > 0 {
 		word := "findings"

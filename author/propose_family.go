@@ -14,6 +14,7 @@ import (
 
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/format/capdir"
+	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
@@ -232,7 +233,7 @@ func (p *proposer) moved(g Gap, name string) {
 		}
 		for k, v := range yamlread.Pairs(cs) {
 			if text(nodeAt(v, "/family")) == p.o.store.Family() {
-				f := g.fragment(file, "/controllers/"+escaped(k.Value)+"/family")
+				f := g.fragment(file, "/controllers/"+redfish.Escape(k.Value)+"/family")
 				f.Replace, f.Value = true, name
 				p.put(f)
 			}

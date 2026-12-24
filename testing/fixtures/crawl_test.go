@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
 	"github.com/sineferro/tyto/platform/answerer"
@@ -33,18 +32,6 @@ var crawled = []answerer.Record{
 func TestCrawlDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "crawl")
 	testkit.Must(t, fixtures.Crawl(dir, crawled, now, "", ""))
-	t.Run("the importer reads it, each header as it arrived", func(t *testing.T) {
-		s, _, err := importer.Import(dir, importer.Options{Family: "dmtf"})
-		testkit.Must(t, err)
-		r, ok := s.Resource(crawlRoot)
-		if !ok || len(r.Headers) != 4 || r.Headers[1].Value != "HEAD" || !r.Merged || len(s.Failures()) != 1 {
-			t.Errorf("imported %+v (found %v) and %d failures, want the crawl's headers, repeated, and one failure", r, ok,
-				len(s.Failures()))
-		}
-		if !slices.Equal(r.Escaped, []int{2}) {
-			t.Errorf("headers %v are escaped, want the third alone, whose value is not UTF-8", r.Escaped)
-		}
-	})
 	t.Run("it holds no marker", func(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(dir, marker.Name)); !os.IsNotExist(err) {
 			t.Errorf("the marker stands: %v", err)

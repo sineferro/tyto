@@ -12,8 +12,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/machine"
 )
@@ -49,9 +50,9 @@ type Durable struct {
 	// IPMIUsers are the users of IPMI where they are a table of their own, nil where they are the accounts.
 	IPMIUsers *IPMIUsers
 	// Channel is how the IPMI channel may be used after a reset, nil where that was never set.
-	Channel *ipmi.ChannelAccess
+	Channel *ipmitable.ChannelAccess
 	// SOL is how serial over LAN is served, nil where that was never set.
-	SOL *ipmi.SOLSettings
+	SOL *ipmitable.SOLSettings
 	// Suites are the levels of the cipher suites of IPMI, nil where they were never set.
 	Suites *SuiteLevels
 	// Boot is what the controller alone holds of the boot override, nil for nothing.
@@ -189,8 +190,8 @@ type Prepared struct {
 	logs     []LogKept
 	clock    reading
 	served   *Served
-	channel  *ipmi.ChannelAccess
-	sol      *ipmi.SOLSettings
+	channel  *ipmitable.ChannelAccess
+	sol      *ipmitable.SOLSettings
 	suites   *SuiteLevels
 	boot     *BootKept
 	left     time.Duration // of the countdown of boot
@@ -335,7 +336,7 @@ func (s *Sim) restorable(ks []Kept) ([]Kept, error) {
 		kept := p.Class == WriteStored || p.Class == WriteActed
 		if !kept || p.ReadOnly || seen[k.Place] || !held || res.Status/100 != 2 ||
 			p.Class == WriteStored && !Allows(res.Header, http.MethodPatch) || len(k.Value) > maxValue ||
-			len(bytes.Trim(k.Value, ws)) != len(k.Value) || !redfish.Settable(k.Value) || !lands(res.Body, k.Pointer) {
+			len(bytes.Trim(k.Value, ws)) != len(k.Value) || !rfbody.Settable(k.Value) || !lands(res.Body, k.Pointer) {
 			return nil, ErrDurable
 		}
 		prop := Property{Pointer: k.Pointer, Value: k.Value}
@@ -344,7 +345,7 @@ func (s *Sim) restorable(ks []Kept) ([]Kept, error) {
 		}
 		seen[k.Place] = true
 		if JSONKind(k.Value) == '{' {
-			members, _ := redfish.Sets(k.Value)
+			members, _ := rfbody.Sets(k.Value)
 			for _, m := range members {
 				ks = append(ks, Kept{Place{k.Path, k.Pointer + m.Pointer}, m.Value})
 			}

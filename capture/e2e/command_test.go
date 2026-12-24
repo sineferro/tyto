@@ -54,6 +54,9 @@ func TestMain(m *testing.M) {
 	os.Exit(testkit.Isolated(m.Run))
 }
 
+// tyto is the program that the commands are run in.
+var tyto = config.Program{Name: "tyto", Env: "TYTO_"}
+
 // withoutTytoEnv unsets every TYTO_ variable for the test, so the caller's shell cannot leak in.
 func withoutTytoEnv(t *testing.T) {
 	t.Helper()
@@ -170,7 +173,7 @@ type ran struct {
 // invoked runs tyto capture --raw with the command line argv, as the binary parses and reports it, on stdin and
 // stderr. Its error carries the exit code.
 func invoked(ctx context.Context, stdin io.Reader, stderr io.Writer, argv ...string) error {
-	root := cli.New("", roosttools.Tools(), os.Environ())
+	root := cli.New(tyto, "", roosttools.Tools(), os.Environ())
 	if code := cli.Run(ctx, root, append([]string{"capture", "--raw"}, argv...), stdin, io.Discard, stderr); code != 0 {
 		return exit.Child(code, nil)
 	}
@@ -684,7 +687,7 @@ func TestCommandRefusals(t *testing.T) {
 			{"an unknown flag", with("--no-such-flag"), unknownForm},
 			{"a positional argument", with("extra"), unknownForm},
 			{"an authentication that is a token", with("--auth", "token"), "--auth is session or basic"},
-			{"a family that is none", with("--family", "no-such-family"), "--family names no family tyto or the roost has"},
+			{"a family that is none", with("--family", "no-such-family"), "--family names no family this build or the roost has"},
 			{"a key of the file that is none", with("--config", writeConfig(t, "no-such-key: 1\n")),
 				"config file: an unknown key"},
 			{"a user in the file", with("--config", writeConfig(t, "user: "+user+"\n")),

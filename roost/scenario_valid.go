@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/platform"
 )
@@ -20,8 +21,8 @@ var (
 	stepName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$`)
 )
 
-// Placeholder is a whole name in braces, which a scenario puts a value for; a name saved earlier has a $ before it.
-var Placeholder = regexp.MustCompile(`\{(\$?[A-Za-z0-9][A-Za-z0-9._-]{0,63})\}`)
+// braced is a whole name in braces, which a scenario puts a value for; a name saved earlier has a $ before it.
+var braced = regexp.MustCompile(`\{(\$?[A-Za-z0-9][A-Za-z0-9._-]{0,63})\}`)
 
 // The kinds of answer an expect judges.
 type answer int
@@ -118,7 +119,7 @@ func (c *checker) header() error {
 	for i, n := range s.Needs {
 		switch {
 		case !slices.Contains(Features, n) && !slices.Contains(platform.CapabilityNames(), n):
-			return bad("a need tyto does not know")
+			return bad("a need this build does not know")
 		case slices.Contains(s.Needs[:i], n):
 			return bad("a need named twice")
 		}
@@ -148,7 +149,7 @@ func (c *checker) header() error {
 		return bad("more machines than allowed")
 	}
 	for n, o := range s.Machines {
-		if !ValidID(n) {
+		if !capdir.ValidFamily(n) {
 			return bad("a machine that is not named by an id")
 		}
 		if err := c.start(o.Start); err != nil {
@@ -175,7 +176,7 @@ func (c *checker) start(st *Start) error {
 	if st == nil {
 		return nil
 	}
-	if !ValidID(st.Bundle) {
+	if !capdir.ValidFamily(st.Bundle) {
 		return bad("a start bundle that is not named by an id")
 	}
 	return nil
@@ -258,7 +259,7 @@ func controlled(s string) bool {
 
 // token says whether a text names a saved session token.
 func (c *checker) token(s string) bool {
-	for _, m := range Placeholder.FindAllStringSubmatch(s, -1) {
+	for _, m := range braced.FindAllStringSubmatch(s, -1) {
 		if n, saved := strings.CutPrefix(m[1], "$"); saved && c.tokens[n] {
 			return true
 		}
@@ -364,8 +365,8 @@ func (c *checker) walk(v any, left *int, item bool) error {
 // tmpl checks a text that holds placeholders: each is in the closed set, at most so many, and no brace is left that is
 // not part of one. A list takes the place of a whole text only where whole says it may.
 func (c *checker) tmpl(s string, whole, item bool) error {
-	at := Placeholder.FindAllStringSubmatchIndex(s, -1)
-	if len(at) > maxPlaceholders || strings.ContainsAny(Placeholder.ReplaceAllString(s, ""), "{}") {
+	at := braced.FindAllStringSubmatchIndex(s, -1)
+	if len(at) > maxPlaceholders || strings.ContainsAny(braced.ReplaceAllString(s, ""), "{}") {
 		return bad("more placeholders than allowed in one text, or a brace that is no placeholder")
 	}
 	for _, m := range at {
@@ -401,9 +402,9 @@ func (c *checker) path(p string, item bool) error {
 	}
 	stand := p
 	if strings.HasPrefix(p, "{") {
-		stand = "/redfish/x" + p[Placeholder.FindStringIndex(p)[1]:]
+		stand = "/redfish/x" + p[braced.FindStringIndex(p)[1]:]
 	}
-	stand = Placeholder.ReplaceAllString(stand, "x")
+	stand = braced.ReplaceAllString(stand, "x")
 	if !PathOK(stand) {
 		return bad("a path outside /redfish, or with an empty segment but one trailing slash, a dot segment, " +
 			"a backslash or a fragment, or a query that is empty or holds a space, a byte outside printable ASCII or a " +
@@ -494,7 +495,7 @@ func (c *checker) expect(e *Expect, as answer, item bool) error {
 			return err
 		}
 	}
-	if e.Golden != "" && !ValidID(e.Golden) {
+	if e.Golden != "" && !capdir.ValidFamily(e.Golden) {
 		return bad("a golden of a name that is no name of the layout")
 	}
 	return c.captured(e.Captured, as, item)
@@ -625,7 +626,7 @@ func (c *checker) client(t *Client) error {
 	case !name.MatchString(named):
 		return bad("a client of no name, or of a name that is not one")
 	case !slices.Contains(auths, t.Auth):
-		return bad("an authentication tyto does not know")
+		return bad("an authentication this build does not know")
 	case (t.Auth == "token") != (t.Token != "") || t.Auth == "token" && t.Login != nil:
 		return bad("a token with a login or another authentication, or a token authentication with none")
 	case len(t.Args) == 0 || len(t.Args) > maxArgs:
@@ -724,7 +725,7 @@ func (c *checker) act(o *Operator) error {
 		// The act an entry holds is judged as a step's is: a name no placeholder stands for, so that its need is known.
 		for _, m := range body {
 			if inner, ok := m.Value.(string); ok && m.Name == "act" {
-				if Placeholder.MatchString(inner) {
+				if braced.MatchString(inner) {
 					return bad("a scheduled act that is named by a placeholder")
 				}
 				if err := c.needs(inner); err != nil {
@@ -781,7 +782,7 @@ func (c *checker) wait(w *Wait) error {
 }
 
 func (c *checker) bundle(b *BundleStep) error {
-	if b.Bundle == "" || len(b.Bundle) > maxText || !strings.Contains(b.Bundle, "{") && !ValidID(b.Bundle) {
+	if b.Bundle == "" || len(b.Bundle) > maxText || !strings.Contains(b.Bundle, "{") && !capdir.ValidFamily(b.Bundle) {
 		return bad("a bundle that is no id")
 	}
 	return c.tmpl(b.Bundle, false, false)

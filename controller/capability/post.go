@@ -7,7 +7,7 @@ import (
 	"slices"
 
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
@@ -38,7 +38,7 @@ func buildPost(s *Set, b *building, caps platform.Capabilities) error {
 		return ErrConfig
 	}
 	var booted string
-	if v, err := redfish.Locate(res.Body, c.Pointer); err != nil || json.Unmarshal(res.Body[v.Start:v.End], &booted) != nil ||
+	if v, err := rfbody.Locate(res.Body, c.Pointer); err != nil || json.Unmarshal(res.Body[v.Start:v.End], &booted) != nil ||
 		booted == "" {
 		return ErrConfig
 	}

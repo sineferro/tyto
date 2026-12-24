@@ -4,7 +4,6 @@ package identity_test
 
 import (
 	"net/netip"
-	"slices"
 	"strings"
 	"testing"
 
@@ -14,25 +13,12 @@ import (
 // every is each class with what the table says of it, in the vocabulary's order.
 var every = []struct {
 	class                identity.Class
-	floor                identity.Floor
-	listsShort, carried  bool
-	named, twinned       bool
 	composite, multiline bool
-	shapes               []string
-	shadows              bool
 }{
-	{identity.Serial, identity.FloorShort, true, true, false, true, false, false, []string{identity.ShapeHex}, false},
-	{identity.UUID, identity.FloorPlaceholder, false, true, false, false, false, false, []string{identity.ShapeUUID}, true},
-	{identity.MAC, identity.FloorPlaceholder, false, true, false, false, false, false, []string{identity.ShapeMAC}, true},
-	{identity.IP, identity.FloorPlaceholder, true, true, false, false, false, false,
-		[]string{identity.ShapeIPv4, identity.ShapeIPv6}, true},
-	{identity.Name, identity.FloorShort, true, true, true, false, false, false, nil, false},
-	{identity.Account, identity.FloorShort, true, true, true, false, false, false, nil, false},
-	{identity.Cert, identity.FloorShort, false, false, false, false, false, true, nil, false},
-	{identity.Freetext, identity.FloorShort, false, false, false, false, true, false, nil, false},
-	{identity.Timestamp, identity.FloorShort, false, false, false, false, false, false, nil, false},
-	{identity.Session, identity.FloorShort, true, true, false, true, false, false, nil, false},
-	{identity.Secret, identity.FloorNone, false, false, false, false, true, false, nil, false},
+	{identity.Serial, false, false}, {identity.UUID, false, false}, {identity.MAC, false, false},
+	{identity.IP, false, false}, {identity.Name, false, false}, {identity.Account, false, false},
+	{identity.Cert, false, true}, {identity.Freetext, true, false}, {identity.Timestamp, false, false},
+	{identity.Session, false, false}, {identity.Secret, true, false},
 }
 
 // Class names are format: they are written in rule files, reports, identity maps and machine files.
@@ -63,9 +49,7 @@ func TestClassTable(t *testing.T) {
 				t.Errorf("Notations(%q, x) gave no error", c)
 			}
 			for what, ask := range map[string]func(){
-				"Floor": func() { c.Floor() }, "ListsShort": func() { c.ListsShort() }, "Carried": func() { c.Carried() },
-				"Named": func() { c.Named() }, "Twinned": func() { c.Twinned() }, "Composite": func() { c.Composite() },
-				"Multiline": func() { c.Multiline() }, "Shadows": func() { c.Shadows("hex") },
+				"Composite": func() { c.Composite() }, "Multiline": func() { c.Multiline() },
 				"Admits": func() { c.Admits("x") }, "Canon": func() { c.Canon("x") }, "Spelling": func() { c.Spelling("x") },
 				"Held": func() { c.Held("x") }, "Drawn": func() { c.Drawn("x") },
 			} {
@@ -86,24 +70,9 @@ func TestClassTable(t *testing.T) {
 			if !c.Known() {
 				t.Errorf("%s is not known", c)
 			}
-			if c.Floor() != e.floor || c.ListsShort() != e.listsShort || c.Carried() != e.carried || c.Named() != e.named ||
-				c.Twinned() != e.twinned || c.Composite() != e.composite || c.Multiline() != e.multiline {
-				t.Errorf("%s: floor %d short %v carried %v named %v twinned %v composite %v multiline %v", c, c.Floor(),
-					c.ListsShort(), c.Carried(), c.Named(), c.Twinned(), c.Composite(), c.Multiline())
+			if c.Composite() != e.composite || c.Multiline() != e.multiline {
+				t.Errorf("%s: composite %v multiline %v", c, c.Composite(), c.Multiline())
 			}
-			for _, m := range []string{identity.ShapeMAC, identity.ShapeIPv4, identity.ShapeIPv6, identity.ShapeUUID,
-				identity.ShapeHex} {
-				found := slices.Contains(e.shapes, m)
-				if got, ok := identity.OfShape(m); found && (!ok || got != c) || !found && ok && got == c {
-					t.Errorf("OfShape(%s) = %q, %v; %s finds it: %v", m, got, ok, c, found)
-				}
-				if c.Shadows(m) != (e.shadows && found) {
-					t.Errorf("%s.Shadows(%s) = %v", c, m, c.Shadows(m))
-				}
-			}
-		}
-		if _, ok := identity.OfShape("base64"); ok {
-			t.Error("a base64 run is of a class")
 		}
 	})
 }

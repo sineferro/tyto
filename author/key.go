@@ -7,10 +7,10 @@ import (
 	"slices"
 
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/format/capdir"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
 )
 
 // miss is what a family's key cannot read of a capture: the place in the family whose rule would read it, and what keeps
@@ -55,7 +55,7 @@ func unreadOf(o *opened) []miss {
 func answeredRelays(s *importer.Store) []string {
 	ids := map[string]bool{}
 	for _, r := range s.Resources() {
-		if c := ownerOf(r); c != string(answerer.BMC) && roost.ValidID(c) {
+		if c := ownerOf(r); c != string(answerer.BMC) && capdir.ValidFamily(c) {
 			ids[c] = true
 		}
 	}
@@ -82,7 +82,7 @@ func whyUnread(s *importer.Store, path string, rule profile.ImageSource, id stri
 	case id != "" && r.Controller != answerer.ID(id):
 		return "the capture holds no answer of this controller at the member the key reads: another answered it"
 	}
-	f, err := redfish.Fields(r.Body, rule.Pointer)
+	f, err := rfbody.Fields(r.Body, rule.Pointer)
 	if err != nil || f[rule.Pointer].Count != 1 || !f[rule.Pointer].IsText {
 		return "the member the key reads gives no one text at its pointer"
 	}
@@ -102,7 +102,7 @@ func memberText(s *importer.Store, id, path, pointer string) (string, bool) {
 	if !ok || r.Defect != "" || r.Controller != answerer.ID(id) {
 		return "", false
 	}
-	f, err := redfish.Fields(r.Body, pointer)
+	f, err := rfbody.Fields(r.Body, pointer)
 	return f[pointer].Text, err == nil && f[pointer].Count == 1 && f[pointer].IsText && len(f[pointer].Text) <= imageBytes
 }
 

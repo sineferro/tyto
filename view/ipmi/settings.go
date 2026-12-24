@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/rmcp"
 )
@@ -39,7 +40,7 @@ type settings struct {
 	ran         func(Ran)
 	ended       func() uint64
 	table       func(may func() error) Table // nil for none
-	device      ipmi.Device
+	device      ipmitable.Device
 	repository  repository
 	invalid     InvalidSensor
 	mostRead    int

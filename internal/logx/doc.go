@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Package logx builds the loggers tyto's tools write to, so that no secret reaches a log by way of a value. A logger is
+// Package logx builds the loggers the tools write to, so that no secret reaches a log by way of a value. A logger is
 // a log/slog logger that writes JSON lines, one per record, and every line carries ts (UTC, from an injected clock),
 // level (lower case), msg, and the mode, node and component the logger was made for.
 //

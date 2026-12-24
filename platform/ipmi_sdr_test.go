@@ -120,9 +120,9 @@ var sdrCases = []struct {
 	{"a reading on another channel", "{id: 1, full: {channel: 1, " + analog + "1}, reading: {source: \"q:a.b\"}}",
 		"0/reading: a sensor of another owner than the controller, 0x20 on channel 0"},
 	{"a reading of an event-only record", "{id: 1, eventOnly: {" + discrete + "1}, reading: {value: 1}}",
-		"0/reading: a record of no sensor that tyto reads"},
+		"0/reading: a record of no sensor that this build reads"},
 	{"a reading of a record that is not read", "{raw: " + squeezed(bcdRecord) + ", reading: {value: 1}}",
-		"0/reading: a record of no sensor that tyto reads"},
+		"0/reading: a record of no sensor that this build reads"},
 	{"a null", "{id: 1, full: ~}", "null"},
 }
 

@@ -5,8 +5,13 @@ package version
 
 import "runtime/debug"
 
-// stamped is set from git at build time, by -ldflags -X; see scripts/version.sh.
 var stamped string
+
+// Set makes stamp, unless it is empty, the version of this build. A program calls it once, before anything reads the
+// version, with a variable of its own main package, which -ldflags -X sets from git at build time; see scripts/version.sh.
+// The variable is not here because -X drops the name of one that is not there without a word, as this package's would
+// be once a program of another module uses it.
+func Set(stamp string) { stamped = stamp }
 
 // String is the version of this build: its stamp, else what Go's build information gives.
 func String() string {

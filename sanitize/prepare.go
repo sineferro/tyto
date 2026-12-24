@@ -4,7 +4,6 @@ package sanitize
 
 import (
 	"context"
-	"io"
 	"path/filepath"
 
 	"github.com/sineferro/tyto/clock"
@@ -28,8 +27,8 @@ type Plan struct {
 }
 
 // Prepare makes every check of the settings that needs no input, so a command can refuse before it does anything
-// else, and makes nothing. The run's words go to stdout and stderr.
-func Prepare(stdout, stderr io.Writer, st Settings) (*Plan, error) {
+// else, and makes nothing. The run's words go to env's outputs.
+func Prepare(env Env, st Settings) (*Plan, error) {
 	lim, err := ceilings(maxInputDefault, maxBodyDefault)
 	if err != nil {
 		return nil, err
@@ -43,7 +42,7 @@ func Prepare(stdout, stderr io.Writer, st Settings) (*Plan, error) {
 	if err := checkWhere(s); err != nil {
 		return nil, err
 	}
-	return &Plan{env: Env{Stdout: stdout, Stderr: stderr}, s: s, opts: o}, nil
+	return &Plan{env: env, s: s, opts: o}, nil
 }
 
 // checkWhere refuses an output that cannot go where the settings say: an --out that is there or that git would not
@@ -70,7 +69,7 @@ func checkWhere(s *settings) error {
 // own. A run whose context is done stops at its next body, takes away what it made and returns a usage error that
 // wraps the context's.
 func (p *Plan) Run(ctx context.Context, in string, held bool) error {
-	r := &runner{env: p.env, name: captureSanitize, ctx: ctx, clk: runClock(clock.Real()), held: held}
+	r := &runner{env: p.env, name: p.env.Program.Words(captureSanitize), ctx: ctx, clk: runClock(clock.Real()), held: held}
 	s := *p.s
 	s.in = in
 	return r.execute(func() error { return r.capture(&s, p.opts) })

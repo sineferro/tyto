@@ -24,6 +24,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
@@ -583,7 +584,7 @@ func (h *hosted) chassis(command uint8, data ...byte) []byte {
 	if _, err := s.Command(ctx, ipmi.NetFnApp, 0x3b, operator); err != nil {
 		h.t.Fatalf("the session's privilege: %v", err)
 	}
-	m, err := s.Command(ctx, ipmi.NetFnChassis, command, data...)
+	m, err := s.Command(ctx, ipmitable.NetFnChassis, command, data...)
 	if err != nil {
 		h.t.Fatalf("chassis command %#x: %v", command, err)
 	}

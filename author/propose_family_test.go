@@ -30,8 +30,8 @@ func TestFamilyVoters(t *testing.T) {
 		}
 		was := verifyReport
 		t.Cleanup(func() { verifyReport = was })
-		verifyReport = func(_ sanitize.Env, flags map[string]string) error {
-			if filepath.Base(flags["in"]) == "two" && flags["waivers"] != given {
+		verifyReport = func(o sanitize.Output) error {
+			if filepath.Base(o.In) == "two" && o.Waivers != given {
 				return errors.New("a finding the roost's waivers do not waive")
 			}
 			return nil

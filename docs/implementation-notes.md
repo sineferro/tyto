@@ -9,7 +9,8 @@ to, and wins where the two differ.
 ## Time: the clock
 
 **Guarantee.** No logic reads the wall clock. An advance, of a test's `Driven` clock or a node's `Scaled` one, steps
-through every instant a timer falls due on its way. See [package clock](../clock/doc.go).
+through every instant a timer falls due on its way. See [package clock](../clock/doc.go) and, for `Scaled`,
+[package nodeclock](../internal/nodeclock/doc.go).
 
 **Why.** Stepping makes an outcome independent of how finely time is advanced: a flash, a boot or a cut lands at its
 own instant whether the operator advances an hour once or a minute sixty times. Jumping straight to the target was
@@ -56,7 +57,7 @@ connection.
 
 **Guarantee.** Each kind of input has one reader, bounded by bytes and by count: hand-written YAML through
 [internal/yamlread](../internal/yamlread/doc.go); BMC bodies through the strict decoders of
-[internal/redfish](../internal/redfish/doc.go), which refuse a name given twice or count it for the caller to refuse;
+[internal/redfish](../internal/redfish/doc.go) and [internal/rfbody](../internal/rfbody/doc.go), which refuse a name given twice or count it for the caller to refuse;
 tyto's own JSON, such as a snapshot,
 through [internal/jsonwalk](../internal/jsonwalk/jsonwalk.go) within the bounds its caller names.
 
@@ -247,7 +248,7 @@ with. Two carriers would let one pass while the other fails.
 
 ## Test layout
 
-**Guarantee.** `x_test.go` tests `x.go`. Composition and end-to-end tests live in a test-only `<package>/e2e`, named
+**Guarantee.** `x_test.go` and `x_<aspect>_test.go` test `x.go`. Composition and end-to-end tests live in a test-only `<package>/e2e`, named
 for the behaviour they pin (`node/e2e`, `controller/e2e`, `capture/e2e` and others). Helpers both sides need live once
 in a node-free `<package>test` package, such as [node/nodetest](../node/nodetest/doc.go).
 

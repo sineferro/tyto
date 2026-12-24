@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi/sel"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/null"
@@ -70,14 +70,14 @@ func told(i IPMITable) string {
 	log := i.EventLog()
 	of := func(r sel.Record) string { at, _ := r.Time(); return fmt.Sprintf("%d@%d", r.ID(), at.Unix()) }
 	var out []string
-	for id, more := sel.First, true; more && id != sel.Last; {
+	for id, more := ipmitable.FirstEvent, true; more && id != ipmitable.LastEvent; {
 		var r sel.Record
 		if r, id, more = log.Entry(id); more {
 			out = append(out, of(r))
 		}
 	}
 	last := "none"
-	if r, _, ok := log.Entry(sel.Last); ok {
+	if r, _, ok := log.Entry(ipmitable.LastEvent); ok {
 		last = of(r)
 	}
 	return fmt.Sprintf("%s; last %s, added %d", strings.Join(out, " "), last, log.Info().Added.Unix())
@@ -210,13 +210,13 @@ func TestLogGates(t *testing.T) {
 		shut func(s *Sim, i *IPMITable)
 		want error
 	}{
-		"a lockdown": {func(s *Sim, _ *IPMITable) { s.locked = true }, ipmi.ErrState},
+		"a lockdown": {func(s *Sim, _ *IPMITable) { s.locked = true }, ipmitable.ErrState},
 		"an update's lock": {func(s *Sim, _ *IPMITable) {
 			s.updates = &updating{flights: 1}
 			s.writeRules.Update = &Update{Phases: &Phases{LockWrites: true}, Busy: "busy",
 				Refusals: map[string]UpdateRefusal{"busy": {Now: &profile.Refusal{Status: 409, Form: profile.Empty}}}}
-		}, ipmi.ErrBusy},
-		"its standing": {func(_ *Sim, i *IPMITable) { i.may = func() error { return ipmi.ErrLevel } }, ipmi.ErrLevel},
+		}, ipmitable.ErrBusy},
+		"its standing": {func(_ *Sim, i *IPMITable) { i.may = func() error { return ipmitable.ErrLevel } }, ipmitable.ErrLevel},
 	} {
 		s, i, _ := logKeeper(t, 8, entryAt("1", 10))
 		c.shut(s, &i)

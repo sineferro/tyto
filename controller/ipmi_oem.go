@@ -14,7 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
@@ -221,14 +221,14 @@ func (s *Sim) oemText(f OEMField, values map[Place]json.RawMessage, snap machine
 	return f.Text(s.ownText(f.Key, v.Text, snap)), ok && v.Validity == machine.Valid
 }
 
-// RunOEM does what a command does: an act as Control does one, refused with ipmi.ErrGuard while the host is in the other state,
-// or a write of the setting that value says, by the PATCH that would.
+// RunOEM does what a command does: an act as Control does one, refused with ipmitable.ErrGuard while the host is in the other
+// state, or a write of the setting that value says, by the PATCH that would.
 func (i IPMITable) RunOEM(row int, value []byte) error {
 	s, c := i.s, i.s.oem[row]
 	if c.Act != "" {
 		return i.act(c.Act, func(power string) error {
 			if c.Guard != "" && isOn(power) != (c.Guard == profile.HostOn) {
-				return ipmi.ErrGuard
+				return ipmitable.ErrGuard
 			}
 			return nil
 		})
@@ -239,11 +239,11 @@ func (i IPMITable) RunOEM(row int, value []byte) error {
 	}
 	return gate(func() error {
 		if s.writesLocked(false) {
-			return ipmi.ErrBusy
+			return ipmitable.ErrBusy
 		}
 		text, ok := oemValue(c.Form, value)
 		if !ok {
-			return ipmi.ErrField
+			return ipmitable.ErrField
 		}
 		held, _ := s.capturedAt([]Place{c.Set})
 		return s.setAt([]Place{c.Set}, []json.RawMessage{literalAs(held[0], text)}, s.m.View())

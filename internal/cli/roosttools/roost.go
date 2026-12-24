@@ -24,7 +24,7 @@ var RoostExits = []exit.Row{
 const roostInitLong = `Make DIR a roost. DIR, absent or empty, gains roost.yaml, the .gitignore and the families and
 platforms directories; its parent must exist. init never runs git.`
 
-// Init is tyto roost init.
+// Init is the init command of a roost.
 func Init() cli.Tool {
 	return cli.Tool{Use: "init DIR", Short: "Make a directory a roost", Long: roostInitLong, Exits: RoostExits, Args: 1,
 		Run: func(_ context.Context, _ config.Env, _ map[string]string, args []string) error {

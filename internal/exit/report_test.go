@@ -24,7 +24,7 @@ func TestReport(t *testing.T) {
 		{"an untyped error is Internal, its text hidden", fmt.Errorf("wrapped: %w", errors.New("HUNTER2")), 5,
 			"tyto x: internal error\n"},
 		{"a usage error prints its words", Usagef("--max-body is a size"), 2, "tyto x: --max-body is a size\n"},
-		{"a tool's own kind prints its words", &Error{Kind: Tool(10), Err: errors.New("stopped: signal")}, 10,
+		{"a tool's own kind prints its words", &Error{Kind: 10, Err: errors.New("stopped: signal")}, 10,
 			"tyto x: stopped: signal\n"},
 		{"a wrapped typed error prints the outermost's words", fmt.Errorf("ctx: %w", Usagef("a fixed refusal")), 2,
 			"tyto x: a fixed refusal\n"},
@@ -42,7 +42,7 @@ func TestReport(t *testing.T) {
 }
 
 func TestBlock(t *testing.T) {
-	rows := []Row{{OK, "done"}, {Usage, "a bad flag,\nor a bad file"}, {Tool(10), "partial"}, {-1, "the child's own"}}
+	rows := []Row{{OK, "done"}, {Usage, "a bad flag,\nor a bad file"}, {10, "partial"}, {-1, "the child's own"}}
 	const want = "Exit codes:\n  0   done\n  2   a bad flag,\n      or a bad file\n  10  partial\n  else the child's own"
 	if got := Block(rows); got != want {
 		t.Errorf("Block =\n%s\nwant\n%s", got, want)

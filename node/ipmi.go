@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/machine"
@@ -110,8 +111,8 @@ func suiteIDs(p profile.IPMI) []uint8 {
 }
 
 // ipmiDevice is d as IPMI tells of it.
-func ipmiDevice(d profile.IPMIDevice) proto.Device {
-	out := proto.Device{ID: d.ID, Revision: d.Revision, Manufacturer: d.Manufacturer, Product: d.Product}
+func ipmiDevice(d profile.IPMIDevice) ipmitable.Device {
+	out := ipmitable.Device{ID: d.ID, Revision: d.Revision, Manufacturer: d.Manufacturer, Product: d.Product}
 	for _, s := range d.Support {
 		out.Support |= 1 << s
 	}
@@ -217,17 +218,17 @@ func ipmiLevels(p profile.IPMI) map[string]proto.Privilege {
 
 // ipmiChannel is how the IPMI channel may be used until it is set, at the model's level: always, without alerts, which tyto
 // does not send, and as the family's profile p says of its logins. It is none where the level serves no IPMI.
-func (mo *model) ipmiChannel(p profile.IPMI) proto.ChannelAccess {
+func (mo *model) ipmiChannel(p profile.IPMI) ipmitable.ChannelAccess {
 	set := mo.ipmi()
 	if set == nil {
-		return proto.ChannelAccess{}
+		return ipmitable.ChannelAccess{}
 	}
-	mode := proto.ModeNoAlerts | proto.ModeAlwaysAvailable
+	mode := ipmitable.ModeNoAlerts | ipmitable.ModeAlwaysAvailable
 	for _, l := range p.Authentication.V.Login {
-		mode |= 1 << l & (proto.ModeNoUserAuth | proto.ModeNoMessageAuth)
+		mode |= 1 << l & (ipmitable.ModeNoUserAuth | ipmitable.ModeNoMessageAuth)
 	}
 	_, limit := set.Channel.InEffect()
-	return proto.ChannelAccess{Mode: mode, Limit: limit.Privilege()}
+	return ipmitable.ChannelAccess{Mode: mode, Limit: limit.Privilege()}
 }
 
 // lanSwitch is the place that turns the BMC's IPMI over LAN on and off at the model's level, none where nothing does.
@@ -318,7 +319,7 @@ func (mo *model) ipmiChassis(p profile.IPMI) (controller.Chassis, error) {
 	if err != nil {
 		return controller.Chassis{}, err
 	}
-	c := controller.Chassis{Computer: mo.computer, Acts: map[proto.ChassisControl]platform.ResetAct{},
+	c := controller.Chassis{Computer: mo.computer, Acts: map[ipmitable.ChassisControl]platform.ResetAct{},
 		Version: version, Restore: placeOf(set.RestorePolicyAt), Boot: controller.BootStore{Lasting: !p.BootFlagsExpire.V}}
 	if b := set.Boot; b != nil {
 		c.Boot.Split, c.Boot.Redfish = b.Store == platform.BootSplit, b.Consumes == platform.BootRedfish
@@ -327,7 +328,7 @@ func (mo *model) ipmiChassis(p profile.IPMI) (controller.Chassis, error) {
 		c.Boot.Unserved |= 1 << o
 	}
 	for n, r := range set.Control.Rows() {
-		c.Acts[proto.ChassisControl(n)] = r.Act //nolint:gosec // there are six
+		c.Acts[ipmitable.ChassisControl(n)] = r.Act //nolint:gosec // there are six
 	}
 	if d := set.Identify; d != nil {
 		c.Identify, c.Lit, c.Off = placeOf(&d.At), string(d.Lit), string(d.Off)

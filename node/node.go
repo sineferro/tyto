@@ -27,7 +27,8 @@ import (
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
-	"github.com/sineferro/tyto/internal/identity"
+	"github.com/sineferro/tyto/internal/framing"
+	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/machine/vm"
@@ -104,7 +105,7 @@ type Node struct {
 	unserved       *surf.Surface // what the IPMI socket suits at a level that serves none
 	cert           tls.Certificate
 	token          string
-	clk            *clock.Scaled
+	clk            *nodeclock.Scaled
 	cfg            Config
 	index          int
 	faults         *fault.Table       // kept across lives, as the operator set them
@@ -215,8 +216,8 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 			return nil, ErrConfig
 		}
 	}
-	n := &Node{clk: clock.NewScaled(clk), token: cfg.AdminToken, cfg: cfg, res: r, index: max(cfg.Index, 1), tree: treeOf(r, cfg),
-		ledger: controller.NewLedger()}
+	n := &Node{clk: nodeclock.NewScaled(clk), token: cfg.AdminToken, cfg: cfg, res: r, index: max(cfg.Index, 1),
+		tree: treeOf(r, cfg), ledger: controller.NewLedger()}
 	n.bmc = &simBMC{n}
 	n.att = attestation{ca: cfg.TestCA, node: max(cfg.Index, 1), armed: capability.NewArmed()}
 	n.pins = pins.NewPins(n.clk.Now)
@@ -292,7 +293,7 @@ func wantsIPMI(r *admission.Resolved, cfg Config) bool {
 // lifeSeed is the seed of the node's life number: its own for each node and life, so no two hand out one session's token.
 func (n *Node) lifeSeed(number int) []byte {
 	h := hmac.New(sha256.New, n.cfg.Seed)
-	h.Write(identity.Message("node", strconv.Itoa(n.index), strconv.Itoa(number)))
+	h.Write(framing.Message("node", strconv.Itoa(n.index), strconv.Itoa(number)))
 	return h.Sum(nil)
 }
 
@@ -310,7 +311,7 @@ func faultSeed(seed []byte, index int) []byte { return seedOf(seed, "faults", st
 // seedOf is the seed for the draws named by words, taken from the node's seed.
 func seedOf(seed []byte, words ...string) []byte {
 	h := hmac.New(sha256.New, seed)
-	h.Write(identity.Message(words...))
+	h.Write(framing.Message(words...))
 	return h.Sum(nil)
 }
 

@@ -45,7 +45,7 @@ func (b *builder) captureDir(pl *plan, dir atrest.Dir, platform string, passes b
 	defer srv.Close()
 	run := &capture.Run{
 		Target: b.targetURL(), Auth: capture.Auth{User: m.account, Password: tracePassword},
-		Limits: captureLimits(b.pass2Changes), Clock: clk, Out: dir, Platform: platform, Role: "bmc", Probes: passes,
+		Limits: captureLimits(b.pass2Changes), Clock: clk, Out: capture.Dir(dir), Platform: platform, Role: "bmc", Probes: passes,
 		Dial: m.dial, Resolver: m.resolver(), Insecure: true,
 	}
 	if passes {

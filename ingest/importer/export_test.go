@@ -9,6 +9,9 @@ func DirBounds(c capdir.Capture, lim Limits) capdir.Bounds { return dirBounds(c,
 
 const AnswerCost = answerCost
 
+// RootLinks and RootLinkBytes are the importer's own caps on the service root's links.
+const RootLinks, RootLinkBytes = linkCap, linkByteCap
+
 // StrictBody is the check of one body against the fault a declaration that covers it names, if any.
 var StrictBody = strictBody
 

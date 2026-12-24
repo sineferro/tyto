@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
@@ -110,7 +110,7 @@ func TestSecretsHeldBack(t *testing.T) {
 		r.Auth.Basic = true
 		clean(t, complete(t, r))
 		holdsNone(t, "the raw capture", r.Out.Path, forms(password))
-		if lines := readOut(t, atrest.Dir{Path: r.Out.Path}).Requests; len(lines) == 0 || lines[0].URL != "/redfish/v1/" {
+		if lines := readOut(t, capture.Dir{Path: r.Out.Path}).Requests; len(lines) == 0 || lines[0].URL != "/redfish/v1/" {
 			t.Errorf("the lines begin %+v, want the service root's", lines[:min(1, len(lines))])
 		}
 	})

@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated/ssif"
+	"github.com/sineferro/tyto/internal/nodeclock"
 )
 
 const (
@@ -105,7 +105,7 @@ func (h *ssifHost) exchange(ctx context.Context, body []byte) ([]byte, error) {
 				return nil, ErrStalled
 			}
 		}
-		_ = clock.Wait(ctx, c.cfg.Clock, wait)
+		_ = nodeclock.Wait(ctx, c.cfg.Clock, wait)
 	}
 }
 

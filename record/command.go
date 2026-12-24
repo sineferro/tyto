@@ -23,7 +23,7 @@ import (
 // maxFile bounds a file the command reads: rules and certificates are small.
 const maxFile = 1 << 20
 
-// Flags are tyto record's, read from the command line and the --config file, but for those of the file alone, those
+// Flags are the record command's, read from the command line and the --config file, but for those of the file alone, those
 // that are no setting, and --insecure-upstream, which the command line alone may give.
 var Flags = []config.Flag{
 	{Name: "upstream", Help: "https://host[:port] of the BMC; required"},
@@ -45,7 +45,7 @@ var Flags = []config.Flag{
 // Env is what the commands take from their process.
 type Env = config.Env
 
-// Main is tyto record, given the flags set, by name. Its error carries the run's exit code (exit.Code).
+// Main is the record command, given the flags set, by name. Its error carries the run's exit code (exit.Code).
 func Main(ctx context.Context, env Env, set map[string]string) error {
 	ctx, cut, abort, stop := signals(ctx)
 	defer stop()

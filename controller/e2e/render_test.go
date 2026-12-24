@@ -17,7 +17,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -379,7 +379,7 @@ func (reader) Conditional(path, tag string) (controller.Resource, bool) {
 func reads(r reader) controller.Option {
 	served := profile.Value[profile.Rule]{V: profile.Rule{Support: profile.Served}}
 	return controller.WithQueries(controller.Reads{From: r,
-		Bounds: redfish.Bounds{Bodies: 64, Bytes: 1 << 20}, Bounded: func() {},
+		Bounds: rfbody.Bounds{Bodies: 64, Bytes: 1 << 20}, Bounded: func() {},
 		Queries: profile.Queries{Expand: map[string]profile.Value[profile.Expansion]{"": {V: profile.Expansion{Levels: 2}}},
 			Select: served, Only: served}})
 }

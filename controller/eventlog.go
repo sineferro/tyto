@@ -20,6 +20,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/ipmi/sel"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
@@ -119,7 +120,7 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 	b := &logbook{m: s.m, clk: s.clk, clock: s.clock, seq: snap.Seq(), rtc: s.clock.offset(snap), unpowered: unpowered(snap)}
 	for _, l := range w.Logs {
 		res, ok := s.src.Captured(l.Entries)
-		if !ok || res.Status/100 != 2 || !redfish.Object(res.Body) {
+		if !ok || res.Status/100 != 2 || !rfbody.Object(res.Body) {
 			return nil, ErrLog
 		}
 		items, paged := s.chain(l.Entries)
@@ -133,7 +134,7 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 		}
 		g := &grown{EventLog: l, head: untagged(res.Header), shell: withoutMember(res.Body, linkName), captured: items}
 		if svc, ok := s.src.Captured(l.Service); ok && svc.Status/100 == 2 {
-			if v, err := redfish.Locate(svc.Body, "/DateTime"); err == nil {
+			if v, err := rfbody.Locate(svc.Body, "/DateTime"); err == nil {
 				g.dated = svc.Body[v.Start:v.End]
 			}
 		}
@@ -578,7 +579,7 @@ func withMembers(body []byte, items [][]byte) []byte {
 	}
 	var at []redfish.Entry
 	for _, name := range []string{"Members", "Members@odata.count"} {
-		if i := redfish.Index(members, name); i >= 0 {
+		if i := rfbody.Index(members, name); i >= 0 {
 			at = append(at, members[i])
 		}
 	}

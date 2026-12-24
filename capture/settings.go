@@ -27,6 +27,7 @@ import (
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/credential"
+	"github.com/sineferro/tyto/internal/dirlock"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/logx"
@@ -47,7 +48,7 @@ const ExitUnsanitized exit.Kind = 13
 // before an output that stays marked or is taken away, which leaves nothing unsafe.
 var processOrder = append(slices.Clone(precedence), ExitUnsanitized, exit.Findings)
 
-// Exits are the exit codes of tyto capture, as its help lists them.
+// Exits are the exit codes of the capture command, as its help lists them.
 var Exits = []exit.Row{
 	{Kind: exit.OK, Words: "complete and sanitized clean; the session deleted"},
 	{Kind: exit.Findings, Words: "complete, but the sanitized output has residual findings: it stays marked, see the report"},
@@ -63,7 +64,8 @@ var Exits = []exit.Row{
 		Words: "authentication failed: the login answered 401 or 403, a resource read before came to answer 401, " +
 			"or none could be read"},
 	{Kind: ExitLogout, Words: "complete, but the logout failed: a session may be left on the BMC"},
-	{Kind: ExitUnsanitized, Words: "complete, but sanitizing did not finish: the raw capture is kept; run tyto capture sanitize"},
+	{Kind: ExitUnsanitized,
+		Words: "complete, but sanitizing did not finish: the raw capture is kept; run {program} capture sanitize"},
 }
 
 // Env is what a run takes from its process: the terminal the credentials are asked on, standard input and error
@@ -74,7 +76,7 @@ func logger(env Env) *slog.Logger {
 	return logx.New(env.Stderr, clock.Real(), "capture", "local", "capture", redacted)
 }
 
-// Main is tyto capture, given the flags set, by name. Its error carries the run's exit code (exit.Code).
+// Main is the capture command, given the flags set, by name. Its error carries the run's exit code (exit.Code).
 func Main(ctx context.Context, env Env, set map[string]string) error {
 	ctx, abandon, stop := signals(ctx)
 	defer stop()
@@ -123,7 +125,7 @@ func Main(ctx context.Context, env Env, set map[string]string) error {
 	case sum.Stop != capdir.StopComplete:
 		log.Error("not sanitized: the capture is partial", "hint", "resume it, and it is sanitized once complete")
 	default:
-		phase = sanitized(ctx, plan, run.Out.Path, log)
+		phase = sanitized(ctx, env.Program, plan, run.Out.Path, log)
 	}
 	switch k := exit.Resolve(processOrder, exit.Kind(sum.Exit), phase); k {
 	case exit.OK:
@@ -141,9 +143,10 @@ func Main(ctx context.Context, env Env, set map[string]string) error {
 
 // sanitized is the sanitize phase of a complete capture at raw, which the run still holds, and the exit it ends with.
 // A failure the operator can fix leaves the raw capture to sanitize again.
-func sanitized(ctx context.Context, plan *sanitize.Plan, raw string, log *slog.Logger) exit.Kind {
+func sanitized(ctx context.Context, program config.Program, plan *sanitize.Plan, raw string, log *slog.Logger) exit.Kind {
 	phaseHook()
 	err := plan.Run(ctx, raw, true)
+	kept := program.Words("the raw capture is kept: run {program} capture sanitize on it")
 	switch k := exit.Kind(exit.Code(err)); k {
 	case exit.OK:
 		log.Info("sanitized")
@@ -152,10 +155,10 @@ func sanitized(ctx context.Context, plan *sanitize.Plan, raw string, log *slog.L
 		log.Warn("sanitized with residual findings: the output stays marked", "hint", "see the report")
 		return k
 	case exit.Internal:
-		log.Error("not sanitized: an internal error", "hint", "the raw capture is kept: run tyto capture sanitize on it")
+		log.Error("not sanitized: an internal error", "hint", kept)
 		return k
 	default:
-		log.Error("not sanitized", "error", err.Error(), "hint", "the raw capture is kept: run tyto capture sanitize on it")
+		log.Error("not sanitized", "error", err.Error(), "hint", kept)
 		return ExitUnsanitized
 	}
 }
@@ -188,7 +191,7 @@ func signals(parent context.Context) (ctx context.Context, second <-chan struct{
 // credentials, and makes the output directory last, so a usage error leaves nothing behind; only then does it dump the
 // settings, so a refused value is never shown.
 func configure(ctx context.Context, env Env, set map[string]string, log *slog.Logger) (*Run, *sanitize.Plan, error) {
-	eff, err := config.Settings(Flags, set, env.Getenv)
+	eff, err := env.Settings(Flags, set)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -238,16 +241,18 @@ func configure(ctx context.Context, env Env, set map[string]string, log *slog.Lo
 	}
 	stdin, _ := env.Stdin.(*os.File)
 	stderr, _ := env.Stderr.(*os.File)
-	if run.Auth.User, run.Auth.Password, err = Credentials(ctx, eff["user"], eff["password"], stdin, stderr); err != nil {
+	if run.Auth.User, run.Auth.Password, err = Credentials(ctx, env.Program, eff["user"], eff["password"], stdin,
+		stderr); err != nil {
 		return nil, nil, err
 	}
-	run.Out, err = atrest.Open(eff["roost"].Val, out, run.Platform, run.Clock.Now())
+	dir, err := atrest.Open(eff["roost"].Val, out, run.Platform, run.Clock.Now())
 	if errors.Is(err, atrest.ErrExists) && out != "" && capdir.Unbegun(out) {
-		run.Out, err = atrest.Retake(out)
+		dir, err = atrest.Retake(out)
 	}
 	if err != nil {
 		return nil, nil, err
 	}
+	run.Out = Dir(dir)
 	log.Info("config", "settings", dump(eff, "", rawSet, insecure))
 	if plan != nil && eff["key"].Val == "" {
 		log.Info(sanitize.OwnKey)
@@ -271,7 +276,7 @@ func sanitizing(env Env, eff config.Effective, raw bool, family []string) (*sani
 	if v := eff["rules"].Val; v != "" {
 		named = append(slices.Clone(family), v)
 	}
-	return sanitize.Prepare(env.Stdout, env.Stderr, sanitize.Settings{Key: eff["key"].Val, Rules: strings.Join(named, ","),
+	return sanitize.Prepare(env, sanitize.Settings{Key: eff["key"].Val, Rules: strings.Join(named, ","),
 		Denylist: eff["denylist"].Val, Waivers: eff["waivers"].Val, Out: eff["out"].Val, Roost: eff["roost"].Val})
 }
 
@@ -292,7 +297,7 @@ func settled(eff config.Effective, table profile.Table) (*Run, error) {
 	return run, nil
 }
 
-// families are tyto's baselines and the families of the roost the setting names, if any: one not
+// families are the built-in baselines and the families of the roost the setting names, if any: one not
 // there is a usage error, and one that is not a roost is refused.
 func families(v config.Value) (profile.Table, error) {
 	t, err := roost.FamilyTable(v.Val)
@@ -314,7 +319,7 @@ func (r *Run) named(t profile.Table, name string) error {
 		return nil
 	}
 	if !t.Has(name) {
-		return exit.Usagef("--family names no family tyto or the roost has")
+		return exit.Usagef("--family names no family this build or the roost has")
 	}
 	r.Family, r.Relay = t.Rules[name].Seeds, t.Rules[name].RelayName()
 	return nil
@@ -345,7 +350,8 @@ func resumed(ctx context.Context, env Env, log *slog.Logger, eff config.Effectiv
 	log.Info("resuming", "target", run.Target.String(), "auth", run.Auth.name(), "leafSha256", pin)
 	stdin, _ := env.Stdin.(*os.File)
 	stderr, _ := env.Stderr.(*os.File)
-	if run.Auth.User, run.Auth.Password, err = Credentials(ctx, eff["user"], eff["password"], stdin, stderr); err != nil {
+	if run.Auth.User, run.Auth.Password, err = Credentials(ctx, env.Program, eff["user"], eff["password"], stdin,
+		stderr); err != nil {
 		return nil, nil, err
 	}
 	inForce := effective(run.resume.j.Settings)
@@ -511,8 +517,8 @@ func parseSize(s string) (int64, bool) {
 // Credentials are the user and the password as the settings resolved them, from the environment alone, prompting on
 // prompt for one unset when stdin and prompt are both terminals, the password without echo. One unset otherwise is a
 // usage error, as is ctx ending at the prompt, which puts the terminal back as it found it.
-func Credentials(ctx context.Context, userSetting, passwordSetting config.Value, stdin, prompt *os.File) (user, password string,
-	err error) {
+func Credentials(ctx context.Context, program config.Program, userSetting, passwordSetting config.Value,
+	stdin, prompt *os.File) (user, password string, err error) {
 	user, password = userSetting.Val, passwordSetting.Val
 	haveUser, havePassword := userSetting.From != "", passwordSetting.From != ""
 	if haveUser && havePassword {
@@ -521,7 +527,7 @@ func Credentials(ctx context.Context, userSetting, passwordSetting config.Value,
 	fd := int(stdin.Fd()) // a nil file's is -1, which is no terminal
 	saved, err := term.GetState(fd)
 	if err != nil || !term.IsTerminal(int(prompt.Fd())) {
-		return "", "", errNoTerminal
+		return "", "", exit.Usagef("%s", program.Words(noTerminal))
 	}
 	type typed struct {
 		user, password string
@@ -541,8 +547,7 @@ func Credentials(ctx context.Context, userSetting, passwordSetting config.Value,
 	}
 }
 
-var errNoTerminal = exit.Usagef(
-	"TYTO_USER and TYTO_PASSWORD are not both set, and standard input and error are not both terminals")
+const noTerminal = "{env}USER and {env}PASSWORD are not both set, and standard input and error are not both terminals"
 
 // ask prompts for whichever of the user and the password is not had.
 func ask(stdin *os.File, prompt io.Writer, user, password string, haveUser, havePassword bool) (string, string, error) {
@@ -580,7 +585,7 @@ func readLine(r io.Reader) (string, error) {
 	}
 }
 
-// TagFlags are tyto capture tag's, read from the command line alone.
+// TagFlags are the capture tag command's, read from the command line alone.
 var TagFlags = []config.Flag{
 	{Name: "in", Help: "the capture directory, raw or sanitized, which must be complete; required"},
 	{Name: "state", Help: "the states the capture shows, comma-separated, in place of any it records"},
@@ -588,8 +593,8 @@ var TagFlags = []config.Flag{
 	{Name: "family", Help: "the family the capture is read as, in place of any it records"},
 }
 
-// Tag is tyto capture tag, given the flags set, by name: it records the states, the unit and the family the capture
-// directory --in shows, as a run given --state, --unit and --family records them; a flag not given leaves what the
+// Tag is the capture tag command, given the flags set, by name: it records the states, the unit and the family the
+// capture directory --in shows, as a run given --state, --unit and --family records them; a flag not given leaves what the
 // capture records. With no roost to look in, a family is held to the form of a family's name alone. Its error carries the
 // exit code (exit.Code).
 func Tag(set map[string]string) error {
@@ -607,11 +612,11 @@ func Tag(set map[string]string) error {
 		return exit.Usagef("--state is at most 8 different ids, each of lower-case words joined by hyphens")
 	case unit != "" && !capdir.ValidUnit(unit):
 		return exit.Usagef("--unit is a lower-case label of at most 32 characters")
-	case family != "" && !roost.ValidID(family):
+	case family != "" && !capdir.ValidFamily(family):
 		return exit.Usagef("--family is a family's name: a letter or digit, then at most 127 letters, digits, dots, " +
 			"underscores and hyphens")
 	}
-	lock, err := atrest.Lock(clockHook(clock.Real()), in, true)
+	lock, err := dirlock.Lock(clockHook(clock.Real()), in, true)
 	if err != nil {
 		return exit.Usagef("--in is no capture directory, or is locked by another run")
 	}

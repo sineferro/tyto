@@ -671,8 +671,8 @@ func hostileDraws(t *testing.T) {
 				t.Errorf("%q and %q make one message", p[0], p[1])
 			}
 		}
-		if !bytes.Equal(identity.Message("ip", "10.0.0.1"), identity.Message("ip", "10.0.0.1")) {
-			t.Error("one list of fields made two messages")
+		if got := string(identity.Message("ip", "", "2001:db8::1")); got != "2:ip0:11:2001:db8::1" {
+			t.Errorf("the message is %q", got)
 		}
 	})
 	t.Run("a serial's letters of any script become ASCII letters of their case, digits ASCII digits", func(t *testing.T) {

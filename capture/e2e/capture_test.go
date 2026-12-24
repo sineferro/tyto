@@ -38,10 +38,10 @@ import (
 
 	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
 	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/testing/clocktest"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -144,7 +144,7 @@ func serveBare(t *testing.T, edit func(*stubbmc.Script)) *bmc {
 		// The bubble's clock read as epoch from the moment the stub is served, so a run that read the wall clock's time in
 		// place of its clock's would be seen to. Its timers are the bubble's own, so a run that armed a wall-clock timer in
 		// place of its clock's would not be: inStepped runs catch that.
-		b := &bmc{runClock: clock.Shifted(clock.Real(), time.Until(epoch)), delays: delays, pipes: new(stubbmc.Pipes)}
+		b := &bmc{runClock: clocktest.Shifted(clock.Real(), time.Until(epoch)), delays: delays, pipes: new(stubbmc.Pipes)}
 		if stepped.(bool) {
 			b.clk = clock.NewDriven(epoch)
 			b.runClock = b.clk
@@ -236,7 +236,7 @@ func (d *dials) addrs() []string {
 
 func newRun(t *testing.T, b *bmc) (*capture.Run, *dials) {
 	t.Helper()
-	out, err := atrest.Open("", filepath.Join(t.TempDir(), "out"), "plat", epoch)
+	out, err := capture.MakeDir(filepath.Join(t.TempDir(), "out"), "plat", epoch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +515,7 @@ func reqs(steps []step) []stubbmc.Req {
 	return out
 }
 
-func readOut(t *testing.T, out atrest.Dir) *capdir.Dir {
+func readOut(t *testing.T, out capture.Dir) *capdir.Dir {
 	t.Helper()
 	d, err := capdir.Open(out.Path)
 	if err != nil {

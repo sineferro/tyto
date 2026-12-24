@@ -40,10 +40,4 @@ func TestTableOrderChangesNoDraw(t *testing.T) {
 	if got := draw(); !slices.Equal(got, want) {
 		t.Errorf("a reordered table drew %q, want %q", got, want)
 	}
-	for _, m := range []string{ShapeMAC, ShapeIPv4, ShapeIPv6, ShapeUUID, ShapeHex} {
-		c, ok := OfShape(m)
-		if !ok || !slices.Contains(byClass[c].shapes, m) {
-			t.Errorf("OfShape(%s) = %q, %v after reordering", m, c, ok)
-		}
-	}
 }

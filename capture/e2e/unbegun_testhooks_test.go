@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/format/capdir"
+	"github.com/sineferro/tyto/capture/journal"
 	"github.com/sineferro/tyto/internal/marker"
 )
 
@@ -51,7 +51,7 @@ func TestStoppedAtTheStart(t *testing.T) {
 	for n := range len(order) + 1 {
 		t.Run("with "+asText(order[:n]), func(t *testing.T) {
 			dir := cut(t, n)
-			if _, err := capdir.ReadJournal(dir); err == nil {
+			if _, err := journal.Read(dir); err == nil {
 				t.Fatal("the directory has a journal")
 			}
 			res := asGiven(t, "--resume", dir, "--target", "https://"+b.Addr())

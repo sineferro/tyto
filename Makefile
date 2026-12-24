@@ -23,9 +23,9 @@ SHARD        = $(GO) run ./internal/dev/shard -go '$(GO)' $(SHARDS) -times $(TIM
 # RACEALSO, or race does not start. testing/fixtures: its goroutines are the stub BMC's, which testing/stubbmc keeps under
 # the detector. ingest/importer, ingest/recorded, ingest/generate and platform/profile start none of their own, and their
 # tests run one at a time (generate's one goroutine only stands in for a failing test); the memo profile shares is
-# internal/clone's, which runs under the detector. author starts none and shares nothing; internal/cli/command races the
+# internal/clone's, which runs under the detector. author starts none and shares nothing; internal/command races the
 # interrupt that ends a scaffold. platform and scenario start none either, and the only goroutine their binaries hold is
-# internal/atrest's wait for a lock, which runs under the detector; testing/roostrun races whole scenarios run at once.
+# internal/dirlock's wait for a lock, which runs under the detector; testing/roostrun races whole scenarios run at once.
 # author/e2e: its nodes only answer a test beside them, and node, node/e2e, serve and compare race them. capture/e2e: the
 # capture's goroutines (the abandon watcher, the signal handler, the prompt reader) only hand off by channel or cancel,
 # and capture's own tests abandon a run in flight under the detector. sanitize/e2e: the sanitizer is single-threaded but
@@ -33,15 +33,15 @@ SHARD        = $(GO) run ./internal/dev/shard -go '$(GO)' $(SHARDS) -times $(TIM
 RACESKIP     = ./testing/fixtures ./ingest/importer ./ingest/recorded ./ingest/generate ./platform/profile ./author \
 	./platform ./scenario ./author/e2e ./capture/e2e ./sanitize/e2e
 # The packages race runs though it would not choose them. First those whose test binaries hold no go statement of the
-# module's: their tests exist for the detector, and start goroutines themselves or through AfterFunc. clock: its clocks
-# are safe to read while driven. view/life: every method of a surface is safe from any goroutine. view/ipmi: sessions
-# ended and counted while datagrams come. internal/atrest: parallel opens of one directory. internal/wire:
-# clients against servers on goroutines of the tests. Then the e2e packages whose tests exercise
-# concurrency themselves. node/e2e: clients and operators at once on a node whose machine moves, resets and changes level
-# under them. controller/e2e: many clients beside log reads and clock steps, and writes queued behind one held.
-# record/e2e: requests in flight through the proxy as it cuts, drains and stops, which no test of record's own starts
-# whole.
-RACEALSO     = ./clock ./view/life ./view/ipmi ./internal/atrest ./internal/wire ./node/e2e \
+# module's: their tests exist for the detector, and start goroutines themselves or through AfterFunc. clock and
+# internal/nodeclock: their clocks are safe to read while driven. view/life: every method of a surface is safe from
+# any goroutine. view/ipmi: sessions ended and counted while datagrams come. internal/atrest: parallel opens of one
+# directory. internal/wire: clients against servers on goroutines of the tests. Then the e2e packages whose tests
+# exercise concurrency themselves. node/e2e: clients and operators at once on a node whose machine moves, resets and
+# changes level under them. controller/e2e: many clients beside log reads and clock steps, and writes queued behind
+# one held. record/e2e: requests in flight through the proxy as it cuts, drains and stops, which no test of record's
+# own starts whole.
+RACEALSO     = ./clock ./internal/nodeclock ./view/life ./view/ipmi ./internal/atrest ./internal/wire ./node/e2e \
 	./controller/e2e ./record/e2e
 # The untagged pass runs the tests the tag leaves out of the build, which -untagged-only finds, and these besides: a
 # file only the release build compiles (built !testhooks) is exercised by no tagged test, and with the release-only
@@ -69,7 +69,7 @@ ROOST_REVISION = $(shell top=$$(git -C '$(1)' rev-parse --show-toplevel 2>/dev/n
 # The version stamp, read from git when a target uses it; empty outside a work tree, which leaves the
 # version to Go's build information.
 VERSION      = $(shell scripts/version.sh 2>/dev/null)
-LDFLAGS      = -X github.com/sineferro/tyto/internal/version.stamped=$(VERSION)
+LDFLAGS      = -X main.stamped=$(VERSION)
 # The gate checker. A gates file names the packages its Go cases run in and the scenarios its case lines are carried by:
 # gatecheck -names lists those scenarios, and it judges a run of the suites and a run of the scenarios.
 GATECHECK    = $(GO) run -ldflags '$(LDFLAGS)' ./internal/dev/gatecheck

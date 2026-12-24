@@ -5,7 +5,10 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/sineferro/tyto/internal/exit"
 )
 
 func TestSettings(t *testing.T) {
@@ -40,4 +43,25 @@ func TestSettings(t *testing.T) {
 			wantUsage(t, name, err)
 		}
 	})
+}
+
+// An environment is read by the program's own names alone: a caller that names no prefix has no variable read as its own.
+func TestEnvSettings(t *testing.T) {
+	flags := []Flag{{Name: "password", Env: "{env}PASSWORD", Secret: true}}
+	var asked []string
+	env := Env{Program: Program{Name: "nest"}, Getenv: func(name string) (string, bool) {
+		asked = append(asked, name)
+		return "p", true
+	}}
+	if e, err := env.Settings(flags, nil); exit.Code(err) != int(exit.Internal) || len(asked) != 0 {
+		t.Errorf("no prefix: Settings = %v, %v with %q read, want it refused as internal and nothing read", e, err, asked)
+	}
+	env.Program.Env = "NEST_"
+	if e, err := env.Settings(flags, nil); err != nil || e["password"].Val != "p" ||
+		!slices.Equal(asked, []string{"NEST_PASSWORD"}) {
+		t.Errorf("a prefix: Settings = %v, %v with %q read, want NEST_PASSWORD's value", e, err, asked)
+	}
+	if e, err := (Env{}).Settings(flags, nil); err != nil || len(e) != 0 {
+		t.Errorf("no environment: Settings = %v, %v, want nothing set", e, err)
+	}
 }

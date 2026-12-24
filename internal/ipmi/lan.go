@@ -38,24 +38,8 @@ const (
 	LANBadPasswords     uint8 = 26
 )
 
-// What LANProgress may be set to. A commit ends no setting.
-const (
-	LANComplete  byte = 0
-	LANSetting   byte = 1
-	LANCommitted byte = 2
-)
-
 // LANSourceDHCP is the LANSource of an address that DHCP gives.
 const LANSourceDHCP byte = 2
-
-// LANParameter is the data of a parameter, and whether a Set may change it.
-type LANParameter struct {
-	Data     []byte
-	Settable bool
-}
-
-// LANParameters are parameters by their numbers.
-type LANParameters map[uint8]LANParameter
 
 // lanForm is how the data of a parameter is written as JSON: as one value, or a VLAN's id and whether it is on.
 type lanForm struct {

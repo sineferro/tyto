@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/yamlread"
 )
 
@@ -35,7 +36,7 @@ var (
 // ErrDigest is a roost whose tracked content passes the bounds of its digest.
 var ErrDigest = errors.New("roost: the tracked content passes the bounds of its digest")
 
-// digestDomain begins what is hashed, so that no other hash of tyto's is ever this one.
+// digestDomain begins what is hashed, so that no hash made for another end is ever this one.
 const digestDomain = "tyto roost digest v1\x00"
 
 // Digest is the roost's content digest: sha256: and the SHA-256, in hex, of its tracked content, the marker and every
@@ -45,7 +46,7 @@ const digestDomain = "tyto roost digest v1\x00"
 // owner's exec bit of a file of a tool's source, which its build keeps; a directory with nothing in it counts for
 // nothing. Names are taken as the bytes they are, whatever their encoding: the marker and the kinds in a fixed order, and
 // each directory's entries in the byte order of their names. So the digest is the same for the same content wherever
-// the roost is, and moves with any change to it. tyto runs nothing to compute it. A special file is refused, as is
+// the roost is, and moves with any change to it. Computing it runs nothing. A special file is refused, as is
 // content past the bounds.
 func (r *Roost) Digest() (string, error) {
 	w := &walk{root: r.root, sum: sha256.New(), entries: maxDigestEntries, bytes: maxDigestBytes}
@@ -225,7 +226,7 @@ func (w *walk) frame(kind byte, name string, body []byte) {
 const maxRevision = 128
 
 // ValidRevision says whether label may stand beside a roost's digest as its revision label: at most 128 bytes of
-// printable ASCII, with no space. The empty label is none. tyto reads nothing into it.
+// printable ASCII, with no space. The empty label is none. Nothing is read into it.
 func ValidRevision(label string) bool {
 	return len(label) <= maxRevision && !strings.ContainsFunc(label, func(c rune) bool { return c <= ' ' || c > '~' })
 }
@@ -253,7 +254,7 @@ var (
 // A link or any other entry that is no file or directory is refused, as is a capture past the bounds an import reads
 // within.
 func (r *Roost) CaptureDigest(name string) (string, error) {
-	if !ValidID(name) {
+	if !capdir.ValidFamily(name) {
 		return "", refused(SanitizedDir, ErrLayout)
 	}
 	dir := SanitizedDir + "/" + name

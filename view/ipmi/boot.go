@@ -2,12 +2,15 @@
 
 package ipmi
 
-import "github.com/sineferro/tyto/internal/ipmi"
+import (
+	"github.com/sineferro/tyto/controller/ipmitable"
+	"github.com/sineferro/tyto/internal/ipmi"
+)
 
 // Boot is the boot options of the chassis, as Set and Get System Boot Options write and read them.
 type Boot interface {
-	BootOptions() ipmi.BootOptions
-	SetBootOption(c ipmi.BootChange) error
+	BootOptions() ipmitable.BootOptions
+	SetBootOption(c ipmitable.BootChange) error
 }
 
 // The completion codes that IPMI fixes for the boot commands. Of its third, for a parameter that can only be read, no
@@ -24,49 +27,49 @@ const commitWrite = 2
 const parameterMarked = 1 << 7
 
 var bootCommands = map[Command]entry{
-	{ipmi.NetFnChassis, 0x08}: {ipmi.PrivilegeOperator, (*call).setBootOptions},
-	{ipmi.NetFnChassis, 0x09}: {ipmi.PrivilegeOperator, (*call).bootOptions},
+	{ipmitable.NetFnChassis, 0x08}: {ipmi.PrivilegeOperator, (*call).setBootOptions},
+	{ipmitable.NetFnChassis, 0x09}: {ipmi.PrivilegeOperator, (*call).bootOptions},
 }
 
 // bootOption is how the data of a parameter is read and written: its size, and what of the value it is. read says whether
 // the value may be set so.
 type bootOption struct {
 	size  int
-	read  func(data []byte, c *ipmi.BootChange) bool
-	write func(o ipmi.BootOptions) []byte
+	read  func(data []byte, c *ipmitable.BootChange) bool
+	write func(o ipmitable.BootOptions) []byte
 }
 
 var bootForms = map[uint8]bootOption{
-	ipmi.BootProgress: {1, func(data []byte, c *ipmi.BootChange) bool {
+	ipmi.BootProgress: {1, func(data []byte, c *ipmitable.BootChange) bool {
 		c.Value.InProgress = data[0] == 1
 		return data[0] <= 1
-	}, func(o ipmi.BootOptions) []byte {
+	}, func(o ipmitable.BootOptions) []byte {
 		if o.InProgress {
 			return []byte{1}
 		}
 		return []byte{0}
 	}},
-	ipmi.BootClearing: {1, func(data []byte, c *ipmi.BootChange) bool {
+	ipmi.BootClearing: {1, func(data []byte, c *ipmitable.BootChange) bool {
 		c.Value.Clearing = data[0]
 		return data[0] < 1<<5
-	}, func(o ipmi.BootOptions) []byte { return []byte{o.Clearing} }},
-	ipmi.BootAcknowledge: {2, func(data []byte, c *ipmi.BootChange) bool {
+	}, func(o ipmitable.BootOptions) []byte { return []byte{o.Clearing} }},
+	ipmi.BootAcknowledge: {2, func(data []byte, c *ipmitable.BootChange) bool {
 		c.Mask, c.Value.Acknowledged = data[0], data[1]
 		return true
-	}, func(o ipmi.BootOptions) []byte { return []byte{0, o.Acknowledged} }},
-	ipmi.BootFlagsOption: {ipmi.BootFlagsSize, func(data []byte, c *ipmi.BootChange) bool {
-		f, ok := ipmi.DecodeBootFlags([ipmi.BootFlagsSize]byte(data))
+	}, func(o ipmitable.BootOptions) []byte { return []byte{0, o.Acknowledged} }},
+	ipmi.BootFlagsOption: {ipmitable.BootFlagsSize, func(data []byte, c *ipmitable.BootChange) bool {
+		f, ok := ipmitable.DecodeBootFlags([ipmitable.BootFlagsSize]byte(data))
 		c.Value.Flags = f
 		return ok
-	}, func(o ipmi.BootOptions) []byte {
+	}, func(o ipmitable.BootOptions) []byte {
 		b := o.Flags.Bytes()
 		return b[:]
 	}},
 }
 
 // options are the boot options, or the code that refuses a parameter that is none of them.
-func (c *call) options(s *session, parameter uint8) (ipmi.BootOptions, uint8) {
-	var o ipmi.BootOptions
+func (c *call) options(s *session, parameter uint8) (ipmitable.BootOptions, uint8) {
+	var o ipmitable.BootOptions
 	if code := c.ask(s, func(t Table) error { o = t.BootOptions(); return nil }); code != 0 {
 		return o, code
 	}
@@ -101,7 +104,7 @@ func (c *call) setBootOptions(s *session, data []byte) (uint8, []byte) {
 	if len(data) == 0 {
 		return c.e.cfg.codes.Length, nil
 	}
-	change := ipmi.BootChange{Parameter: data[0] &^ parameterMarked, Invalid: data[0]&parameterMarked != 0}
+	change := ipmitable.BootChange{Parameter: data[0] &^ parameterMarked, Invalid: data[0]&parameterMarked != 0}
 	if _, code := c.options(s, change.Parameter); code != 0 {
 		return code, nil
 	}
@@ -114,7 +117,7 @@ func (c *call) setBootOptions(s *session, data []byte) (uint8, []byte) {
 		if change.Parameter == ipmi.BootProgress && data[0] == commitWrite {
 			return settingAlready, nil
 		}
-		change.Value = &ipmi.BootOptions{}
+		change.Value = &ipmitable.BootOptions{}
 		if !form.read(data, &change) {
 			return c.e.cfg.codes.Field, nil
 		}

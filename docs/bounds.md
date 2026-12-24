@@ -69,20 +69,20 @@ fixed (see `tyto capture --help`).
 - One link: 2 KiB (`redfish.MaxLink`). A longer link is skipped with rule `outside`.
 - Where a link sits: a JSON pointer of at most 1 KiB (`redfish.maxPointer`), at most 64 levels deep
   (`redfish.maxDepth`). A body past either gives no links, and the run goes on.
-- Links held: `max-links`, 500000 (`redfish.DefaultMaxLinks`).
-- Bytes of link text (pointers, raw forms and keys): `max-link-bytes`, 256 MiB (`redfish.DefaultMaxLinkBytes`).
+- Links held: `max-links`, 500000 (`capture.DefaultMaxLinks`).
+- Bytes of link text (pointers, raw forms and keys): `max-link-bytes`, 256 MiB (`capture.DefaultMaxLinkBytes`).
   Past either bound, the stop is `max-links`, exit 10. The links held so far are written. Zero for `max-links`, `max-link-bytes`
   or `max-body` is refused: a run that holds nothing cannot finish.
 
 ### Collections and requests
 
 - Members followed per collection, apart from log entry collections, Registries and JsonSchemas: `max-members`, 2000
-  (`redfish.DefaultMaxMembers`).
+  (`capture.DefaultMaxMembers`).
 - Log entry collections: `log-pages`, 2 pages after the first; `log-entries`, 20 entry resources.
 
   Past these, the crawl reads no further members and lists the collection under `caps` in `capture.json`.
 - Systems the host phase reads: 256 (`capture.maxSystems`). Past it, no more are read.
-- Changes the second pass keeps per resource: `pass2-changes`, 10000 (`redfish.DefaultPass2Changes`). Past it, the
+- Changes the second pass keeps per resource: `pass2-changes`, 10000 (`capture.DefaultPass2Changes`). Past it, the
   entry is marked `capped`.
 - Requests: `--max-requests`, 50000. Past it, the stop is `max-requests`, exit 10.
 - A session token: 16 bytes to 4 KiB (`capture.minToken`, `capture.maxToken`). Outside that range, the stop is
@@ -93,9 +93,9 @@ fixed (see `tyto capture --help`).
 - One line of `requests.jsonl`: 1 MiB (`capdir.MaxLine`). Past it, the stop is `max-line`, exit 10, and the capture
   cannot be resumed.
 - `requests.jsonl` in all: 256 MiB (`capdir.MaxLines`). Past it, the stop is `max-log`, exit 10.
-- The journal: 64 KiB (`capdir.MaxJournal`).
-  - It holds at most 4 undeleted sessions (`capdir.MaxSessions`), counting the rest in `sessionsDropped`.
-  - It holds digests of at most 8 tokens (`capdir.MaxSecrets`), counting the rest in `secretsDropped`.
+- The journal: 64 KiB (`journal.MaxBytes`).
+  - It holds at most 4 undeleted sessions (`journal.MaxSessions`), counting the rest in `sessionsDropped`.
+  - It holds digests of at most 8 tokens (`journal.MaxSecrets`), counting the rest in `secretsDropped`.
 - Runs of one capture: 101 (`capture.maxRuns`), the first and 100 resumes. Another resume exits 2.
 
 The layout is in [the capture format](reference/capture-format.md).

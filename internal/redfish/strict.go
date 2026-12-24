@@ -11,8 +11,8 @@ import (
 	"io"
 )
 
-// ErrStrict is a body that is not the one JSON value asked for within its cap.
-var ErrStrict = errors.New("redfish: the body does not decode as asked")
+// errStrict is a body that is not the one JSON value asked for within its cap.
+var errStrict = errors.New("redfish: the body does not decode as asked")
 
 // Strict decodes body, which must be one JSON value of at most most bytes and nothing else, into v. Bounding the
 // bytes held is the caller's: a caller that reads a body through a bounded reader passes the length it holds, and
@@ -21,7 +21,7 @@ var ErrStrict = errors.New("redfish: the body does not decode as asked")
 // members the caller has no use for. The error is fixed and quotes nothing of the body.
 func Strict(body []byte, most int, v any) error {
 	if len(body) > most || json.Unmarshal(body, v) != nil {
-		return ErrStrict
+		return errStrict
 	}
 	return nil
 }
@@ -37,25 +37,9 @@ const (
 	InvalidText Fault = "invalid-text"
 )
 
-// StrictFault is the fault of a body that decodes only once one allowance is made, and says whether there is one. A
-// body that is strict, that passes only under both allowances, that is not JSON at all, or that is over most bytes,
-// has none. It decodes to classify and reads no value out of the body.
-func StrictFault(body []byte, most int) (Fault, bool) {
-	if len(body) > most || decodes(body) {
-		return "", false
-	}
-	switch {
-	case decodes(body, jsontext.AllowDuplicateNames(true)):
-		return DuplicateName, true
-	case decodes(body, jsontext.AllowInvalidUTF8(true)):
-		return InvalidText, true
-	}
-	return "", false
-}
-
-// decodes says whether body is one JSON value and nothing else, under opts, reading it in place and holding none of it.
-func decodes(body []byte, opts ...jsontext.Options) bool {
-	d := jsontext.NewDecoder(bytes.NewBuffer(body), opts...)
+// decodes says whether body is one JSON value and nothing else, reading it in place and holding none of it.
+func decodes(body []byte) bool {
+	d := jsontext.NewDecoder(bytes.NewBuffer(body))
 	if d.SkipValue() != nil {
 		return false
 	}

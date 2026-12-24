@@ -13,6 +13,7 @@ import (
 	"github.com/sineferro/tyto/controller/literal"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/internal/format/capdir"
 	machinesignal "github.com/sineferro/tyto/machine/signal"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
@@ -75,7 +76,7 @@ func shapeOf(o *opened, req Request) (*shape, error) {
 	sh := &shape{name: o.name, tree: req.Platform, family: s.Family(), level: "L1"}
 	if img, ok := s.Image(); ok {
 		sh.image = img
-		if roost.ValidID(img.Version) {
+		if capdir.ValidFamily(img.Version) {
 			sh.level = img.Version
 		}
 	}
@@ -131,7 +132,7 @@ func relaysOf(o *opened, answers []importer.Resource) ([]relay, error) {
 		if shown == importer.Absent {
 			continue
 		}
-		if !roost.ValidID(id) {
+		if !capdir.ValidFamily(id) {
 			return nil, ErrCapture
 		}
 		// A relay that answered is at the level its family's key reads, the one a tree's entry must give it.

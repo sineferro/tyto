@@ -23,6 +23,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/tyto/capture/journal"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/credential"
@@ -55,6 +56,15 @@ func (a Auth) name() string {
 	}
 	return "session"
 }
+
+// The defaults of the bounds on the links a crawl holds, on the members it follows per collection that is not a log, and
+// on the changes its second pass keeps per resource, which the fixture builder applies as well.
+const (
+	DefaultMaxLinks     = 500000
+	DefaultMaxLinkBytes = 256 << 20
+	DefaultMaxMembers   = 2000
+	DefaultPass2Changes = 10000
+)
 
 // Limits are the load-contract settings.
 type Limits struct {
@@ -105,13 +115,24 @@ func (p Pass2) String() string {
 	return "none"
 }
 
+// Dir is a directory that a capture is written into, as MakeDir makes one.
+type Dir struct{ Path string }
+
+// MakeDir makes the directory out for a capture, new and private to its owner. A git work tree that holds it must ignore
+// it, as what a BMC answers is not to be committed by accident. An empty out names captures/raw/<label>-<now> at the root of
+// the work tree that holds the working directory, else in the working directory itself.
+func MakeDir(out, label string, now time.Time) (Dir, error) {
+	dir, err := atrest.Open("", out, label, now)
+	return Dir(dir), err
+}
+
 // Run is one capture of the service at Target into Out, which holds nothing yet.
 type Run struct {
 	Target *url.URL
 	Auth   Auth
 	Limits Limits
 	Clock  clock.Clock
-	Out    atrest.Dir
+	Out    Dir
 	// Dial opens every connection the run makes, and Resolver looks up a target given by name.
 	Dial     func(ctx context.Context, network, addr string) (net.Conn, error)
 	Resolver *net.Resolver
@@ -212,7 +233,7 @@ type state struct {
 	vol        *capdir.Volatile // volatile.json as it will end, once the second pass was reached
 
 	lockF     *os.File
-	j         capdir.Journal                // the journal as last written, but for what the state above keeps
+	j         journal.Journal               // the journal as last written, but for what the state above keeps
 	pin       []byte                        // the leaf every handshake must present; nil pins nothing
 	lastLine  int                           // the last line written
 	pending   bool                          // a line was written since the journal last was
@@ -231,12 +252,12 @@ type state struct {
 	tookHeld  string                        // the session a held login made
 	salt      []byte                        // the capture's, which the key to the runs' secrets is drawn from
 	key       credential.Key
-	pw        credential.Scrub  // the password's forms alone, which no digest the journal holds may be of
-	issued    [][]capdir.Digest // the digests of the tokens the runs issued, oldest first, for the journal
-	issuedOut int               // tokens dropped from issued to bound it
-	hidden    []capdir.Digest   // the digests of sessions earlier runs left whose paths hold a secret
-	refusal   error             // why a resume was refused once its root was read
-	tookUp    bool              // takeUp ran
+	pw        credential.Scrub   // the password's forms alone, which no digest the journal holds may be of
+	issued    [][]journal.Digest // the digests of the tokens the runs issued, oldest first, for the journal
+	issuedOut int                // tokens dropped from issued to bound it
+	hidden    []journal.Digest   // the digests of sessions earlier runs left whose paths hold a secret
+	refusal   error              // why a resume was refused once its root was read
+	tookUp    bool               // takeUp ran
 	// scrub replaces the run's own secrets, the password, the Basic credential and each token issued, wherever the
 	// BMC echoes them, in everything the run writes of what the BMC sent.
 	scrub   credential.Scrub
@@ -326,7 +347,7 @@ func (r *Run) Do(ctx context.Context) (Summary, error) {
 	}
 	if n := s.droppedNow(); n > 0 {
 		lerr = errors.Join(lerr, fmt.Errorf("%d sessions possibly left: dropped from the journal before their DELETE", n))
-		s.dropped, s.undeleted = 0, s.undeleted[:min(len(s.undeleted), capdir.MaxSessions)]
+		s.dropped, s.undeleted = 0, s.undeleted[:min(len(s.undeleted), journal.MaxSessions)]
 	}
 	if lerr != nil {
 		kinds = append(kinds, ExitLogout)

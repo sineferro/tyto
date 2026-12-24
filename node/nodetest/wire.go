@@ -23,7 +23,6 @@ import (
 	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/operator"
@@ -89,7 +88,7 @@ func CrawlAt(t *testing.T, addr string, a controller.Account) (*capdir.Dir, []ca
 // probes is set, and returns the capture.
 func CrawlRun(t *testing.T, addr string, auth capture.Auth, probes bool) *capdir.Dir {
 	t.Helper()
-	out, err := atrest.Open("", filepath.Join(t.TempDir(), "recrawl"), "replay", Epoch)
+	out, err := capture.MakeDir(filepath.Join(t.TempDir(), "recrawl"), "replay", Epoch)
 	testkit.Must(t, err)
 	run := &capture.Run{
 		Target: &url.URL{Scheme: "https", Host: addr}, Auth: auth, Probes: probes, Insecure: true,

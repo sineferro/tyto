@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/rmcp"
 )
@@ -62,7 +63,7 @@ func (s *Sim) IPMIUser(name string) (IPMIUser, bool) {
 	}
 	limit := s.users.limitOf(a)
 	return IPMIUser{ID: a.user, Name: a.name, Limit: limit, Key: a.password.key,
-		Shut: a.shut(s.users.now()) || a.access&ipmi.AccessMessaging == 0,
+		Shut: a.shut(s.users.now()) || a.access&ipmitable.AccessMessaging == 0,
 		was:  &account{id: a.id, name: a.name, password: secret{d: a.password.d}, changes: a.changes}}, true
 }
 
@@ -94,7 +95,7 @@ func (t *table) levelOf(a *account) ipmi.Privilege {
 // limitOf is the highest level that a may have over a LAN, which is no callback connection. It requires t.mu held.
 func (t *table) limitOf(a *account) ipmi.Privilege {
 	limit := t.levelOf(a)
-	if a.access&ipmi.AccessCallback != 0 {
+	if a.access&ipmitable.AccessCallback != 0 {
 		return min(limit, ipmi.PrivilegeCallback)
 	}
 	return limit
@@ -110,7 +111,7 @@ func (s *Sim) IPMIStanding(u IPMIUser) ipmi.Privilege {
 	s.users.mu.Lock()
 	defer s.users.mu.Unlock()
 	a := s.users.unchanged(u.was)
-	if a == nil || !a.enabled || a.access&ipmi.AccessMessaging == 0 {
+	if a == nil || !a.enabled || a.access&ipmitable.AccessMessaging == 0 {
 		return 0
 	}
 	return s.users.limitOf(a)
@@ -384,7 +385,7 @@ func (t *table) accessOf(c Created) uint8 {
 
 // keepsIPMI says whether what c keeps of its use over IPMI is what a controller could have saved.
 func (c Created) keepsIPMI() bool {
-	return (c.Size == 0 || c.Size == 16 || c.Size == 20) && (c.Access == nil || *c.Access&^ipmi.AccessBits == 0)
+	return (c.Size == 0 || c.Size == 16 || c.Size == 20) && (c.Access == nil || *c.Access&^ipmitable.AccessBits == 0)
 }
 
 // takeKeys takes the IPMI keys of the accounts of from that t has too, each with the same password.

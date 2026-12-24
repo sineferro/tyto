@@ -18,7 +18,9 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform/profile"
@@ -48,7 +50,7 @@ type Queried struct {
 type Reads struct {
 	Queries profile.Queries
 	From    Reader
-	Bounds  redfish.Bounds
+	Bounds  rfbody.Bounds
 	Bounded func() // called for an answer refused at Bounds or for want of a token
 	// Expanding holds a token for each answer to a query built at once, from before it is built until it is written,
 	// so that what they hold together stays bounded.
@@ -97,7 +99,7 @@ func (s *Sim) unreadQuery(ctx context.Context, r *Request) (Answer, bool) {
 		return Answer{}, false
 	}
 	if d := s.reads.Queries.AllAfter.V; d > 0 {
-		_ = clock.Wait(ctx, s.clk, d)
+		_ = nodeclock.Wait(ctx, s.clk, d)
 		if s.Down() {
 			return s.booting(r), true
 		}
@@ -219,7 +221,7 @@ func (s *Sim) read(ctx context.Context, r *Request, res Resource, pinned []strin
 			return answerOf(s.rendered(r.Path, c, snap)), false
 		}
 	}
-	q, err := redfish.ParseQuery(r.RawQuery)
+	q, err := rfbody.ParseQuery(r.RawQuery)
 	switch {
 	case err != nil:
 		return s.queryRefusal(rd.Queries.Malformed.V, r, plain), false
@@ -232,7 +234,7 @@ func (s *Sim) read(ctx context.Context, r *Request, res Resource, pinned []strin
 	}
 	typ := ""
 	if !res.Defect {
-		typ = redfish.TypeOf(res.Body)
+		typ = rfbody.TypeNamespace(res.Body)
 	}
 	if r.RawQuery == "" && rd.Queries.PerPage[typ].V == 0 {
 		return plain, false
@@ -276,7 +278,7 @@ func (s *Sim) only(ctx context.Context, r *Request, res Resource, plain Answer, 
 		return plain, false
 	}
 	members, err := redfish.Members(res.Body)
-	i := redfish.Index(members, "Members")
+	i := rfbody.Index(members, "Members")
 	switch {
 	case err != nil:
 		return plain, false
@@ -284,12 +286,12 @@ func (s *Sim) only(ctx context.Context, r *Request, res Resource, plain Answer, 
 		return s.queryRefusal(rule.Refusal, r, plain), false
 	}
 	array := res.Body[members[i].Value.Start:members[i].Value.End]
-	spans, err := redfish.Elements(array)
+	spans, err := rfbody.Elements(array)
 	if err != nil || len(spans) != 1 {
 		return plain, false
 	}
 	member := array[spans[0].Start:spans[0].End]
-	path, ok := redfish.Reference(member)
+	path, ok := rfbody.Reference(member)
 	if !ok {
 		return s.derived(r.Path, plain, member), false
 	}
@@ -334,7 +336,7 @@ func (s *Sim) derived(path string, plain Answer, body []byte) Answer {
 
 // derive applies the parameters of q, each by its rule in the profile, to the resource res of type typ. A body the
 // readers refuse, a name given twice in it say, is answered as captured.
-func (s *Sim) derive(r *Request, res Resource, plain Answer, pinned []string, q redfish.Query,
+func (s *Sim) derive(r *Request, res Resource, plain Answer, pinned []string, q rfbody.Query,
 	typ string, snap machine.Instant) Answer {
 	rules := s.reads.Queries
 	ex := expansion(rules, typ)
@@ -357,7 +359,7 @@ func (s *Sim) derive(r *Request, res Resource, plain Answer, pinned []string, q 
 	if err != nil {
 		return plain
 	}
-	if windowed && redfish.Index(members, "Members") < 0 {
+	if windowed && rfbody.Index(members, "Members") < 0 {
 		return s.queryRefusal(ts.Refusal, r, plain)
 	}
 	body, applied, next := res.Body, windowed, -1 // next is where the next page starts, or -1 for none
@@ -395,7 +397,7 @@ func (s *Sim) derive(r *Request, res Resource, plain Answer, pinned []string, q 
 }
 
 // expanded is the answer to the expand e of body, a resource of type typ, written in parts.
-func (s *Sim) expanded(r *Request, plain Answer, body []byte, e redfish.Expand, typ string, ex profile.Expansion,
+func (s *Sim) expanded(r *Request, plain Answer, body []byte, e rfbody.Expand, typ string, ex profile.Expansion,
 	snap machine.Instant) Answer {
 	if ex.Checked && !s.checked(typ) {
 		return s.queryRefusal(ex.Refusal, r, plain)
@@ -405,7 +407,7 @@ func (s *Sim) expanded(r *Request, plain Answer, body []byte, e redfish.Expand, 
 	}
 	parts, inlined, err := s.inline(body, e, typ, ex.Checked, snap)
 	switch {
-	case errors.Is(err, redfish.ErrBounds):
+	case errors.Is(err, rfbody.ErrBounds):
 		s.reads.Bounded()
 		return s.queryRefusal(ex.Refusal, r, plain)
 	case errors.Is(err, errUnresolved):
@@ -452,11 +454,11 @@ func (s *Sim) takeToken(ctx context.Context) (func(), bool) {
 // reference taken must name a captured object. Where there is a view each body inlined is as the pins and then
 // the machine as of snap make it, and pinned says whether a pin applied to any; a resource a relay owns is inlined
 // in that relay's not-ready form while it is shut.
-func (s *Sim) inline(body []byte, e redfish.Expand, typ string, checked bool, snap machine.Instant) (parts [][]byte,
+func (s *Sim) inline(body []byte, e rfbody.Expand, typ string, checked bool, snap machine.Instant) (parts [][]byte,
 	pinned bool, err error) {
 	rd := s.reads
 	unresolved := false
-	parts, err = redfish.InlineAt(body, e, func(path string, _ int) ([]byte, int, bool) {
+	parts, err = rfbody.InlineAt(body, e, func(path string, _ int) ([]byte, int, bool) {
 		rl := s.relayOf(path)
 		if snap != nil && rl != nil && !rl.Open(snap) {
 			return s.notReady(rl, snap).Body, 0, true
@@ -478,7 +480,7 @@ func (s *Sim) inline(body []byte, e redfish.Expand, typ string, checked bool, sn
 			pinned = pinned || len(touched) > 0
 		}
 		switch {
-		case checked && (!ok || !redfish.Object(res.Body)):
+		case checked && (!ok || !rfbody.Object(res.Body)):
 			unresolved = true
 			return nil, 0, false
 		case !ok:
@@ -539,15 +541,16 @@ func (s *Sim) rebuilt(typ string) bool {
 	held := 0
 	for _, c := range s.reads.From.Expands() {
 		res, ok := s.reads.From.Resource(c.Path)
-		q, err := redfish.ParseQuery(c.Query)
-		if !ok || res.Defect || c.Answer.Status/100 != 2 || redfish.TypeOf(res.Body) != typ || err != nil || q.Expand == nil {
+		q, err := rfbody.ParseQuery(c.Query)
+		if !ok || res.Defect || c.Answer.Status/100 != 2 || rfbody.TypeNamespace(res.Body) != typ || err != nil ||
+			q.Expand == nil {
 			continue
 		}
 		parts, _, err := s.inline(res.Body, *q.Expand, typ, true, nil) // the bodies as captured, as the expand was
-		if errors.Is(err, redfish.ErrBounds) {
+		if errors.Is(err, rfbody.ErrBounds) {
 			s.reads.Bounded()
 		}
-		if err != nil || !redfish.Reproduces(slices.Concat(parts...), c.Answer.Body) {
+		if err != nil || !rfbody.Reproduces(slices.Concat(parts...), c.Answer.Body) {
 			return false
 		}
 		held++
@@ -560,14 +563,14 @@ func (s *Sim) rebuilt(typ string) bool {
 // it pages the collection, those left out as of snap left out of them. It gives where the next page starts when the
 // page size left members out, else -1, and whether it changed the body or took a window. A skip past the end of a
 // paged collection leaves its last member.
-func (s *Sim) window(r *Request, body []byte, members []redfish.Entry, q redfish.Query, windowed bool,
+func (s *Sim) window(r *Request, body []byte, members []redfish.Entry, q rfbody.Query, windowed bool,
 	page int, snap machine.Instant) ([]byte, int, bool) {
-	i := redfish.Index(members, "Members")
+	i := rfbody.Index(members, "Members")
 	if i < 0 {
 		return body, -1, false
 	}
 	array := members[i].Value
-	spans, err := redfish.Elements(body[array.Start:array.End])
+	spans, err := rfbody.Elements(body[array.Start:array.End])
 	if err != nil || len(spans) == 0 {
 		return body, -1, false
 	}
@@ -575,7 +578,7 @@ func (s *Sim) window(r *Request, body []byte, members []redfish.Entry, q redfish
 	for k, sp := range spans {
 		items[k] = body[array.Start+sp.Start : array.Start+sp.End]
 	}
-	if l := redfish.Index(members, linkName); windowed && l >= 0 {
+	if l := rfbody.Index(members, linkName); windowed && l >= 0 {
 		// The link counts the members captured before it, those the binding left out of this page among them.
 		before := len(items)
 		if c, ok := s.src.Captured(r.Path); ok && s.binding != nil && s.binding.Drops {
@@ -645,7 +648,7 @@ func (s *Sim) pages(path, own string, link []byte, items [][]byte, before int) [
 			break
 		}
 		target, raw, _ := strings.Cut(tok.String(), "?")
-		q, err := redfish.ParseQuery(raw)
+		q, err := rfbody.ParseQuery(raw)
 		if strings.TrimSuffix(target, "/") != strings.TrimSuffix(own, "/") || err != nil || q.Skip == nil ||
 			*q.Skip != before || strings.Contains(raw, "&") {
 			break
@@ -691,7 +694,7 @@ func (s *Sim) chain(path string) ([][]byte, bool) {
 
 // own is the path a collection names itself by, which its next-page link starts with.
 func own(body []byte, path string) string {
-	if f, err := redfish.Fields(body, "/@odata.id"); err == nil && f["/@odata.id"].Count == 1 &&
+	if f, err := rfbody.Fields(body, "/@odata.id"); err == nil && f["/@odata.id"].Count == 1 &&
 		strings.HasPrefix(f["/@odata.id"].Text, "/") {
 		return f["/@odata.id"].Text
 	}
@@ -709,13 +712,13 @@ func linked(body []byte, path string, next int) []byte {
 	if err != nil {
 		return body
 	}
-	if i := redfish.Index(members, linkName); i >= 0 {
+	if i := rfbody.Index(members, linkName); i >= 0 {
 		v := members[i].Value
 		return slices.Concat(body[:v.Start], link, body[v.End:])
 	}
-	i := redfish.Index(members, "Members@odata.count")
+	i := rfbody.Index(members, "Members@odata.count")
 	if i < 0 {
-		i = redfish.Index(members, "Members")
+		i = rfbody.Index(members, "Members")
 	}
 	if i < 0 {
 		return body
@@ -727,7 +730,7 @@ func linked(body []byte, path string, next int) []byte {
 // withoutMember is body without its top-level member name, where it has one, and the comma that set it off.
 func withoutMember(body []byte, name string) []byte {
 	members, err := redfish.Members(body)
-	i := redfish.Index(members, name)
+	i := rfbody.Index(members, name)
 	if err != nil || i < 0 {
 		return body
 	}

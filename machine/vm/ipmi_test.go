@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/internal/ipmi/bmcext"
+	"github.com/sineferro/tyto/internal/bmcext"
 )
 
 func TestIPMIArgs(t *testing.T) {

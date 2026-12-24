@@ -11,16 +11,18 @@ import (
 	"testing/fstest"
 	"time"
 
-	"go.yaml.in/yaml/v3"
-
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 	"github.com/sineferro/tyto/view/ipmi"
+	"go.yaml.in/yaml/v3"
 )
 
 // nobody is the accounts of an engine that no one logs in to.
@@ -71,7 +73,7 @@ func TestIPMIConfig(t *testing.T) {
 		MostRead: 24,
 		Levels: map[ipmi.Command]proto.Privilege{{NetFn: 0x06, Number: 0x3d}: proto.PrivilegeOperator,
 			{NetFn: 0x00, Number: 0x01}: proto.PrivilegeCallback},
-		Device: proto.Device{ID: 0x21, Revision: 3, Support: 0x8f, Manufacturer: 0x0a0b0c, Product: 0x0d0e,
+		Device: ipmitable.Device{ID: 0x21, Revision: 3, Support: 0x8f, Manufacturer: 0x0a0b0c, Product: 0x0d0e,
 			Auxiliary: &[4]byte{1, 2, 3, 4}},
 		InvalidSensor: &ipmi.InvalidSensor{Raw: 0x7f, Unavailable: true}, WarmReset: true, SEL: true,
 		OEM: []ipmi.OEMCommand{
@@ -105,7 +107,7 @@ func TestIPMIConfig(t *testing.T) {
 	if !reflect.DeepEqual(counted, whole) {
 		t.Errorf("counted: %+v, want %+v", counted, whole)
 	}
-	defaults := settled(t, ipmi.Config{Device: proto.Device{Support: 0x81}}) // which the engine leaves to the family
+	defaults := settled(t, ipmi.Config{Device: ipmitable.Device{Support: 0x81}}) // which the engine leaves to the family
 	if got := settled(t, of("surface")); got != defaults {
 		t.Errorf("the baseline's defaults set an engine up with\n%s\nwant its own,\n%s", got, defaults)
 	}
@@ -219,7 +221,7 @@ func TestIPMILimitInValidity(t *testing.T) {
 		}
 		set := func(level proto.Privilege) {
 			testkit.Must(t, n.current().IPMITable(t.Context(), func() error { return nil }).SetChannel(
-				func(active, kept *proto.ChannelAccess) bool {
+				func(active, kept *ipmitable.ChannelAccess) bool {
 					active.Limit, kept.Limit = level, proto.PrivilegeCallback
 					return true
 				}))
@@ -269,7 +271,7 @@ func FuzzIPMIConfig(f *testing.F) {
 }
 
 func TestSOLSettings(t *testing.T) {
-	for keys, want := range map[string]proto.SOLSettings{
+	for keys, want := range map[string]ipmitable.SOLSettings{
 		"{}": {Enabled: true, Level: proto.PrivilegeUser, Accumulate: 20, Threshold: 1, Retries: 7, RetryInterval: 10},
 		"{enabled: false, level: operator, accumulate: 50ms, sendThreshold: 96, retries: 2, retryInterval: 500ms, " +
 			"bitRate: 115200}": {Level: proto.PrivilegeOperator, Accumulate: 10, Threshold: 96, Retries: 2, RetryInterval: 50},
@@ -321,5 +323,49 @@ func TestRevisionsOf(t *testing.T) {
 		if got := form(version); got != want {
 			t.Errorf("%q is %+v, want %+v", version, got, want)
 		}
+	}
+}
+
+// The desync machine, whose family and set state nothing of IPMI, has every default, which must not move unnoticed.
+func TestIPMIUnstated(t *testing.T) {
+	t.Parallel()
+	cfg := levelRig(t, "desync")
+	cfg.Accounts = append(cfg.Accounts, ipmiOperator)
+	r := modelServed(t, cfg)
+	for name, value := range map[string]string{"users": "joined", "unknown users hidden": "false",
+		"failed logins count to lockout": "false", "logins held to suite limits": "false",
+		"bad password threshold served": "false", "boot flags expire": "false", "boot store": "joined",
+		"cipher suites": "3, 17"} {
+		if !sourcedRow(r.n, operator.Sourced{Controller: "bmc", Name: "IPMI " + name, Value: value, From: "provisional"}) {
+			t.Errorf("the status does not list %s as %s by default", name, value)
+		}
+	}
+	l := lanOf(t, r)
+	unknown := rakp(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName)
+	l.wantRefused("an unknown user", controller.Account{UserName: "stranger", Password: "stranger-pw-01"}, unknown, nil)
+	wrong := named(ipmiOperator, "not-the-password")
+	for range 3 {
+		l.wantRefused("a wrong password", wrong, rmcp.ErrIntegrity, rakp(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue))
+	}
+	if got := r.redfish(t, ipmiOperator); got != 200 {
+		t.Errorf("wrong passwords over IPMI leave Redfish answering %d, want 200", got)
+	}
+	for range 3 {
+		r.redfish(t, wrong)
+	}
+	l.wantRefused("an account that Redfish locked", ipmiOperator, unknown, nil)
+
+	s := l.as(replayAccount, proto.PrivilegeAdministrator)
+	l.answers("the threshold of bad passwords", s, 0x80, ipmitable.NetFnTransport, getLAN, 0x0e, 26, 0, 0)
+	l.setsFlags("PXE once", s, onceUEFI, toPXE)
+	l.chassis("what clears the flags", s, 0, setBootOptions, clearing, 0)
+	advanced(t, r.n, "2m")
+	r.n.current().Reset()
+	booted(t, r.n)
+	operated(t, r.n, "ac-cycle", `{"computer":"host"}`)
+	booted(t, r.n)
+	l.wantFlags("after two minutes, a reset and a loss of AC", l.operates(), spent, toNone)
+	if got := consumed(t, r); got != "Pxe" {
+		t.Errorf("the boot after them took %q, want Pxe", got)
 	}
 }

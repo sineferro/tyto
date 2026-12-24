@@ -69,7 +69,7 @@ func (i *IPMI) checkSEL(c *Capabilities) error {
 // IPMI writes what is not told. An event that a record cannot hold is refused by its key.
 func (v *LogEvent) Record() (sel.Record, error) {
 	e := sel.Event{SensorNumber: uint8(v.SensorNumber), EventType: uint8(v.EventType), //nolint:gosec // both checked
-		Deassert: v.Direction == LogDirections[1], Data: [3]byte{0xff, 0xff, 0xff}}
+		Deassert: v.Direction == logDirections[1], Data: [3]byte{0xff, 0xff, 0xff}}
 	generator, ok := sel.Hex(v.Generator, 2)
 	if !ok {
 		return sel.Record{}, errors.New("generator: not two bytes in hex, as 0x0020, which a record of the log of IPMI holds")

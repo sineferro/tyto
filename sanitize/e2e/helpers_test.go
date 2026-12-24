@@ -32,6 +32,7 @@ import (
 
 	"github.com/sineferro/tyto/internal/cli"
 	"github.com/sineferro/tyto/internal/cli/roosttools"
+	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/identity"
@@ -379,12 +380,15 @@ func invoked(env sanitize.Env, argv ...string) error {
 		func(f string) bool { return flagValue(argv, f) != "" }):
 		path = []string{"record", "sanitize"}
 	}
-	root := cli.New("", roosttools.Tools(), os.Environ())
+	root := cli.New(tyto, "", roosttools.Tools(), os.Environ())
 	if code := cli.Run(context.Background(), root, append(path, argv...), nil, env.Stdout, env.Stderr); code != 0 {
 		return exit.Child(code, nil)
 	}
 	return nil
 }
+
+// tyto is the program that the commands are run in.
+var tyto = config.Program{Name: "tyto", Env: "TYTO_"}
 
 func runCommand(t *testing.T, args ...string) ran {
 	t.Helper()

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
@@ -385,7 +386,7 @@ func capture(r *roost.Roost, table profile.Table, c *Capture, req Request, kind 
 // which it is charged what the import read, and never past the bound serve reads one capture within. A name that is no
 // id is refused unopened.
 func sanitized(r *roost.Roost, name string, opts importer.Options, at string) (*importer.Store, importer.Report, error) {
-	if !roost.ValidID(name) {
+	if !capdir.ValidFamily(name) {
 		return nil, importer.Report{}, refuse(KindCapture, at, nil)
 	}
 	room, bounded := r.CaptureRoom()

@@ -7,7 +7,7 @@
 // and a message it writes holds exactly the lines it was given, adding nothing: a caller that wants a Date or a
 // Content-Length writes it.
 //
-// Every read is bounded: a line, a head and the count of headers have fixed caps (docs/bounds.md lists them), the
+// Every read is bounded: a line, a head and the count of headers have fixed caps, the
 // interim answers before a final one are counted, and no length a peer sends sizes memory; a body is read through a
 // reader that ends at its framing, under a cap the caller sets. A request framed by Transfer-Encoding is refused rather
 // than half understood, since misframing one desynchronises the connection. The answer to a HEAD, and a 204 or 304, has

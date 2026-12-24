@@ -49,18 +49,18 @@ var toolUses = uses{
 		"internal/redfish", "internal/rules", "internal/yamlread"),
 	{"roost", true}: pkgs("internal/dev/tagdump", "internal/identity", "internal/ipmi", "internal/rules",
 		"internal/yamlread"),
-	{"capture", false}: pkgs("clock", "internal/atrest", "internal/config", "internal/credential", "internal/exit",
-		"internal/format/capdir", "internal/logx", "internal/marker", "internal/redfish",
-		"internal/version", "internal/wire"),
-	{"capture", true}: pkgs("clock", "internal/atrest", "internal/cli", "internal/config", "internal/credential",
+	{"capture", false}: pkgs("clock", "internal/atrest", "internal/config", "internal/credential", "internal/dirlock",
+		"internal/exit", "internal/format/capdir", "internal/format/strictjson", "internal/logx", "internal/marker",
+		"internal/redfish", "internal/version", "internal/wire"),
+	{"capture", true}: pkgs("clock", "internal/cli", "internal/config", "internal/credential", "internal/dirlock",
 		"internal/exit", "internal/format/capdir", "internal/logx", "internal/marker", "internal/redfish",
-		"internal/version", "internal/wire", "testing/stubbmc", "testing/testkit"),
-	{"sanitize", false}: pkgs("clock", "internal/atrest", "internal/config", "internal/credential", "internal/exit",
-		"internal/format/capdir", "internal/format/trace", "internal/identity",
+		"internal/version", "internal/wire", "testing/clocktest", "testing/stubbmc", "testing/testkit"),
+	{"sanitize", false}: pkgs("clock", "internal/atrest", "internal/config", "internal/credential", "internal/dirlock",
+		"internal/exit", "internal/format/capdir", "internal/format/trace", "internal/identity", "internal/identity/facts",
 		"internal/logx", "internal/marker", "internal/redfish", "internal/rules",
 		"internal/scan", "internal/version", "internal/yamlread"),
 	{"sanitize", true}: pkgs("clock", "internal/atrest", "internal/cli", "internal/config",
-		"internal/credential", "internal/exit", "internal/format/capdir", "internal/format/trace",
+		"internal/credential", "internal/dirlock", "internal/exit", "internal/format/capdir", "internal/format/trace",
 		"internal/identity", "internal/marker", "internal/rules", "internal/scan", "internal/version",
 		"testing/fixtures", "testing/testkit"),
 	{"record", false}: pkgs("clock", "internal/atrest", "internal/config", "internal/credential", "internal/exit",
@@ -70,6 +70,7 @@ var toolUses = uses{
 		"internal/credential", "internal/exit", "internal/format/trace", "internal/logx", "internal/marker",
 		"internal/scan", "internal/version", "internal/wire", "testing/stubbmc", "testing/testkit"),
 	{"internal/cli/roosttools", false}: pkgs("internal/cli", "internal/config", "internal/exit"),
+	{"internal/cli/roosttools", true}:  pkgs("internal/cli", "internal/config", "internal/exit", "testing/testkit"),
 	{"platform", false}: pkgs("internal/clone", "internal/format/capdir", "internal/ipmi", "internal/ipmi/records",
 		"internal/ipmi/sel", "internal/redfish", "internal/rules", "internal/yamlread"),
 	{"platform", true}: pkgs("internal/dev/tagdump", "internal/format/capdir", "internal/ipmi",
@@ -79,12 +80,16 @@ var toolUses = uses{
 // toolOnly are the packages that the trees need and the rest of the module should not, each with the packages of the rest that
 // still import it, test files included. A package that a code list names is none of those: it stands under the trees itself.
 var toolOnly = map[string]map[string]bool{
-	"internal/clone":        pkgs(),
-	"internal/credential":   pkgs(),
-	"internal/format/trace": pkgs("testing/fixtures"),
-	"internal/logx":         pkgs(),
-	"internal/rules":        pkgs("internal/dev/vocabgen"),
-	"internal/scan":         pkgs(),
+	"capture/journal":            pkgs(),
+	"internal/atrest":            pkgs("testing/fixtures"),
+	"internal/clone":             pkgs(),
+	"internal/credential":        pkgs(),
+	"internal/format/strictjson": pkgs(),
+	"internal/format/trace":      pkgs("testing/fixtures"),
+	"internal/identity/facts":    pkgs(),
+	"internal/logx":              pkgs(),
+	"internal/rules":             pkgs("internal/dev/vocabgen"),
+	"internal/scan":              pkgs(),
 }
 
 // edge is an import of one of the module's packages by a file of another.
@@ -184,7 +189,8 @@ func leaks(all []edge, listed uses) []string {
 }
 
 // simulator is what the trees and their tests link nothing of.
-var simulator = []string{"node", "serve", "controller", "machine", "view", "emulated"}
+var simulator = []string{"node", "serve", "controller", "machine", "view", "emulated", "internal/rfbody",
+	"internal/nodeclock", "internal/framing"}
 
 // linked lists each package of the simulator that a tree's code or its tests link, through whatever test support.
 func linked(all []edge) []string {
@@ -382,6 +388,9 @@ func TestToolTreesLinkNoSimulator(t *testing.T) {
 			{"testing/b", "view/https", false}}, []string{"the trees or their tests link view/https, of the simulator"}},
 		{"through the commands", []edge{{"internal/cli/roosttools", "serve", false}},
 			[]string{"the trees or their tests link serve, of the simulator"}},
+		{"through a package under the trees", []edge{{"capture", "internal/redfish", false},
+			{"internal/redfish", "internal/rfbody", false}},
+			[]string{"the trees or their tests link internal/rfbody, of the simulator"}},
 		{"a test of the support alone", []edge{{"capture/e2e", "testing/a", true}, {"testing/a", "node", true}}, nil},
 		{"the other way", []edge{{"node", "roost", false}, {"roost", "clock", false}}, nil},
 	} {

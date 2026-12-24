@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
@@ -59,9 +60,9 @@ func (c staleConsole) Output(after uint64) ([]byte, uint64, <-chan struct{}) {
 func (c staleConsole) Running() (bool, <-chan struct{}) { return c.on, nil }
 
 // solSettings are the settings that s starts with, each a default where the set does not state it.
-func solSettings(s *platform.IPMISOL) proto.SOLSettings {
-	out := proto.SOLSettings{Enabled: s.Enabled == nil || *s.Enabled, Level: proto.PrivilegeUser, Accumulate: 20, Threshold: 1,
-		Retries: 7, RetryInterval: 10}
+func solSettings(s *platform.IPMISOL) ipmitable.SOLSettings {
+	out := ipmitable.SOLSettings{Enabled: s.Enabled == nil || *s.Enabled, Level: proto.PrivilegeUser, Accumulate: 20,
+		Threshold: 1, Retries: 7, RetryInterval: 10}
 	if s.Level != 0 {
 		out.Level = s.Level.Privilege()
 	}
@@ -95,7 +96,7 @@ func consoleOf(p *platform.Platform, controller string, i *platform.IPMI) string
 }
 
 // sol is the IPMI set's serial over LAN as its controller is told of it, nil where the level serves none.
-func (mo *model) sol() *proto.SOLSettings {
+func (mo *model) sol() *ipmitable.SOLSettings {
 	set := mo.ipmi()
 	if set == nil || set.SOL == nil {
 		return nil
@@ -168,7 +169,7 @@ func (n *Node) stream(ctx context.Context, l *life) (next time.Time, on wakes, s
 
 // solRows say which computer's console serial over LAN is, its bit rate, and what is in force of what a client may set: now,
 // with a client as its source where that is not as the set s has it.
-func solRows(s *platform.IPMISOL, computer string, now proto.SOLSettings) []profile.Sourced {
+func solRows(s *platform.IPMISOL, computer string, now ipmitable.SOLSettings) []profile.Sourced {
 	was := solSettings(s)
 	rate := "not told"
 	if s.BitRate != nil {

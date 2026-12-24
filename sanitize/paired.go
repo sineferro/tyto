@@ -139,7 +139,7 @@ func (j *job) writePaired(pr *paired, s *settings) error {
 }
 
 // metricsFormat is the format a metrics output's marker records: the exporter's text, which has no format of
-// tyto's.
+// its own.
 const metricsFormat = 0
 
 // unmark takes the marker off the metrics output of a clean run, if it wrote one, and has the run put it back if it

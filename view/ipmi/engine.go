@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 )
 
@@ -62,7 +63,7 @@ type call struct {
 	from     netip.AddrPort
 	datagram []byte
 	now      time.Time // as the lock was last taken
-	access   ipmi.ChannelAccess
+	access   ipmitable.ChannelAccess
 	needs    ipmi.Privilege // the level of the command under way
 	lun      uint8          // the logical unit that it is for
 	silent   bool           // which is not answered, as its session ended before it was carried out
@@ -82,9 +83,9 @@ func (e *Engine) Handle(from netip.AddrPort, datagram []byte) []byte {
 }
 
 // channel is how the channel may be used now. The lock is not held.
-func (e *Engine) channel() ipmi.ChannelAccess {
+func (e *Engine) channel() ipmitable.ChannelAccess {
 	if e.cfg.table == nil {
-		return ipmi.ChannelAccess{Mode: ipmi.ModeAlwaysAvailable | e.cfg.login&modeOfLogin, Limit: e.cfg.limit}
+		return ipmitable.ChannelAccess{Mode: ipmitable.ModeAlwaysAvailable | e.cfg.login&modeOfLogin, Limit: e.cfg.limit}
 	}
 	active, _ := e.cfg.table(nil).Channel()
 	return active

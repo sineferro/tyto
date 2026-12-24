@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/internal/rmcp"
@@ -27,7 +28,7 @@ var roomy = policyA.with("MinPasswordLength", 1, "MaxPasswordLength", 64)
 var (
 	levelsA = map[string]ipmi.Privilege{"Administrator": ipmi.PrivilegeAdministrator, "Operator": ipmi.PrivilegeOperator,
 		"ReadOnly": ipmi.PrivilegeUser}
-	channelA = ipmi.ChannelAccess{Mode: 0x22, Limit: ipmi.PrivilegeAdministrator}
+	channelA = ipmitable.ChannelAccess{Mode: 0x22, Limit: ipmi.PrivilegeAdministrator}
 )
 
 // ipmiRig is an account rig whose controller serves IPMI, with more accounts configured after the rig's own.

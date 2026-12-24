@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
 )
@@ -262,7 +263,7 @@ func (b *builder) named() map[string]map[string]bool {
 
 func read(r Resource, want map[string]bool) (*body, bool) {
 	bd := &body{path: r.Path, at: map[string]literal{}}
-	err := redfish.VisitScalars(r.Body, maxScalars, func(p []byte, kind byte, at redfish.Span) error {
+	err := rfbody.VisitScalars(r.Body, maxScalars, func(p []byte, kind byte, at redfish.Span) error {
 		if !kept(p) && !want[string(p)] {
 			return nil
 		}
@@ -387,7 +388,7 @@ func (b *builder) states(bd *body) {
 		case states[p]:
 			place.Rule = StateRule
 			b.add(place, Enum, lit.text)
-		case partSerial.MatchString(p) && parts[redfish.Namespace(bd.typ)] && serial(lit.text):
+		case partSerial.MatchString(p) && parts[rfbody.Namespace(bd.typ)] && serial(lit.text):
 			place.Rule = IdentityRule
 			b.serials[lit.text] = append(b.serials[lit.text], place)
 		case strings.HasPrefix(bd.typ, "#MetricReportDefinition.") && wildcardValue.MatchString(p):

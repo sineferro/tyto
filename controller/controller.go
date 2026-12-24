@@ -21,8 +21,10 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/nodeclock"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
@@ -188,9 +190,9 @@ type Sessions struct {
 	// Levels are the highest level over IPMI of an account of each role. A role not named has no access.
 	Levels map[string]ipmi.Privilege
 	// Channel is how the IPMI channel may be used until it is set.
-	Channel ipmi.ChannelAccess
+	Channel ipmitable.ChannelAccess
 	// SOL is how serial over LAN is served until that is set, nil where it is not.
-	SOL *ipmi.SOLSettings
+	SOL *ipmitable.SOLSettings
 	// Chassis is what IPMI's device and chassis commands are of, zero where the controller serves no IPMI at this level.
 	Chassis Chassis
 	// Sensors are the sensors of IPMI that have a reading, each of an id of its own.
@@ -400,7 +402,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	s := &Sim{src: src, captured: captured, errs: errs, m: m, route: set.route, reads: set.reads, binding: set.binding,
 		tagSeed: set.tagSeed, pins: set.pins, pinWrites: set.pinWrites, writeRules: set.writes, reports: set.reports,
 		priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted,
-		guard: set.guard, clk: clock.Guarded(clk, set.guard),
+		guard: set.guard, clk: nodeclock.Guarded(clk, set.guard),
 		clock: &wallClock{m: m, of: set.clockOf}, acCycle: set.acCycle}
 	s.reports.goBy(s.clock)
 	if set.binding != nil {
@@ -709,7 +711,7 @@ func (s *Sim) pin(r *Request) bool {
 // within the bound, no name given twice, that sets a property and no OData annotation, which describes a resource
 // and is never one of its properties.
 func patched(body []byte) ([]Property, bool) {
-	if !redfish.Object(body) {
+	if !rfbody.Object(body) {
 		return nil, false
 	}
 	dec := jsontext.NewDecoder(bytes.NewReader(body))
@@ -779,7 +781,7 @@ func (s *Sim) notFound(path string) Answer {
 	member := strings.TrimSuffix(path, "/")
 	if i := strings.LastIndexByte(member, '/'); len(s.errs.Members) > 0 && i > 0 && i < len(member)-1 {
 		if res, ok := s.src.Captured(member[:i]); ok && res.Status/100 == 2 {
-			if f := s.errs.Members[redfish.TypeOf(res.Body)].V; f != 0 {
+			if f := s.errs.Members[rfbody.TypeNamespace(res.Body)].V; f != 0 {
 				form = f
 			}
 		}

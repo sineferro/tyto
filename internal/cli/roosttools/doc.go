@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // Package roosttools is the commands that need no node: capture, record, their children and roost init. It reaches nothing
-// of the simulator, so that a command line of these alone links none of it; tyto's own adds the rest to them.
+// of a simulator, so that a command line of these alone links none; a program that has one adds its own to them.
 package roosttools
 
 import "github.com/sineferro/tyto/internal/cli"

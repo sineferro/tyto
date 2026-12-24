@@ -14,8 +14,8 @@ import (
 	"github.com/sineferro/tyto/internal/rules"
 )
 
-// MaxList is the most bytes a denylist or a waiver file holds.
-const MaxList = 1 << 20
+// maxList is the most bytes a denylist or a waiver file holds.
+const maxList = 1 << 20
 
 // Waiver is one entry of a waiver file: the finding it waives, by its place (file, pointer, offset in the value and
 // matcher), and why. A credential finding's waiver also gives the member name the value is under and its length,
@@ -42,7 +42,7 @@ func decodeStrict(line []byte, v any) error {
 
 // ParseWaivers reads a waiver file: its version line, then one waiver a line.
 func ParseWaivers(data []byte) ([]Waiver, error) {
-	if len(data) > MaxList {
+	if len(data) > maxList {
 		return nil, errList
 	}
 	var out []Waiver
@@ -75,7 +75,7 @@ func ParseWaivers(data []byte) ([]Waiver, error) {
 
 // ParseDenylist reads a denylist: one word a line.
 func ParseDenylist(data []byte) ([]string, error) {
-	if len(data) > MaxList {
+	if len(data) > maxList {
 		return nil, errList
 	}
 	var out []string

@@ -9,6 +9,7 @@ import (
 
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
@@ -212,7 +213,7 @@ func (p *proposer) fitting() []capSet {
 	var out []capSet
 	for _, c := range p.o.sets.lists {
 		topology := p.doc("platforms/" + c.tree + "/topology.yaml")
-		if text(nodeAt(topology, "/controllers/"+escaped(c.controller)+"/family")) != s.Family() {
+		if text(nodeAt(topology, "/controllers/"+redfish.Escape(c.controller)+"/family")) != s.Family() {
 			continue
 		}
 		k := c.set.Key

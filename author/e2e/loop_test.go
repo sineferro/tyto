@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/cli/command"
+	"github.com/sineferro/tyto/internal/command"
 	"github.com/sineferro/tyto/testing/testkit"
 )
 

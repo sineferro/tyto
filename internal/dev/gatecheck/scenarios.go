@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/testing/roostrun"
@@ -209,7 +210,7 @@ func capturesOf(v json.RawMessage) ([]operator.Captured, error) {
 		c := &out[i]
 		// A field it lacks is nil, which does not unmarshal.
 		if len(keys) != 2 || json.Unmarshal(keys["name"], &c.Name) != nil ||
-			json.Unmarshal(keys["digest"], &c.Digest) != nil || !roost.ValidID(c.Name) || !digestForm.MatchString(c.Digest) {
+			json.Unmarshal(keys["digest"], &c.Digest) != nil || !capdir.ValidFamily(c.Name) || !digestForm.MatchString(c.Digest) {
 			return nil, errCaptures
 		}
 		if i > 0 && cmp.Or(strings.Compare(out[i-1].Name, c.Name), strings.Compare(out[i-1].Digest, c.Digest)) >= 0 {

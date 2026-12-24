@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -103,7 +104,7 @@ func (s *schedule) hold(now time.Time, after time.Duration, act string, body []b
 		return nil, s.n.hostTime()
 	case s.stopped:
 		return nil, operator.ErrUnavailable
-	case due.After(clock.Last):
+	case due.After(nodeclock.Last):
 		return nil, errTooLate
 	case s.pending >= maxPending:
 		return nil, operator.Conflict("schedule-full")

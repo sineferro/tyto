@@ -13,17 +13,17 @@ import (
 	"github.com/sineferro/tyto/internal/yamlread"
 )
 
-// Sources in precedence order: flags, TYTO_* environment, YAML file, defaults.
-type Sources struct {
+// sources, in precedence order: flags, environment, YAML file, defaults.
+type sources struct {
 	Flags    map[string]string           // set flags only, by flag name, e.g. "max-auth-failures"
 	Env      func(string) (string, bool) // os.LookupEnv; nil reads no environment
 	File     []byte                      // YAML mapping keyed by flag name; nil if no --config
 	Defaults map[string]string
 }
 
-// Key is one setting; a Secret key comes only from the environment. A key reads the environment only when it names
+// key is one setting; a Secret one comes only from the environment. A key reads the environment only when it names
 // its variable: no name is derived from the key's own.
-type Key struct {
+type key struct {
 	Name   string
 	Env    string
 	Secret bool
@@ -57,10 +57,10 @@ func (v Value) Format(f fmt.State, _ rune) { fmt.Fprint(f, v.String()) }
 // Effective is the resolved configuration. A key nothing sets is absent.
 type Effective map[string]Value
 
-// Resolve returns exit.Usage errors for bad input and exit.Internal for a default given to a
+// resolve returns exit.Usage errors for bad input and exit.Internal for a default given to a
 // secret.
-func Resolve(keys []Key, s Sources) (Effective, error) {
-	known := make(map[string]Key, len(keys))
+func resolve(keys []key, s sources) (Effective, error) {
+	known := make(map[string]key, len(keys))
 	for _, k := range keys {
 		known[k.Name] = k
 		if _, ok := s.Defaults[k.Name]; ok && k.Secret {
@@ -107,7 +107,7 @@ func Resolve(keys []Key, s Sources) (Effective, error) {
 }
 
 // fromEnv is the value of the variable k names, if it names one and it is set.
-func fromEnv(env func(string) (string, bool), k Key) (string, bool) {
+func fromEnv(env func(string) (string, bool), k key) (string, bool) {
 	if k.Env == "" {
 		return "", false
 	}
@@ -119,7 +119,7 @@ var fileLimits = yamlread.Limits{Bytes: 1 << 20, Files: 1, Total: 1 << 20, Nodes
 	KeyWork: 2 * (4 << 10) * (4 << 10)}
 
 // parseFile reads scalars as their YAML text, so "09" and 09 both stay 09 and on stays on.
-func parseFile(data []byte, known map[string]Key) (map[string]string, error) {
+func parseFile(data []byte, known map[string]key) (map[string]string, error) {
 	out := map[string]string{}
 	doc, err := yamlread.New(fileLimits).Parse(data)
 	switch {

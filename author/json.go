@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/platform/profile"
 )
 
@@ -111,7 +112,7 @@ func memberOf(m Map, name string) any {
 
 // textAt is the string a JSON body holds at pointer, and whether it holds one.
 func textAt(body []byte, pointer string) (string, bool) {
-	at, err := redfish.Locate(body, pointer)
+	at, err := rfbody.Locate(body, pointer)
 	var text string
 	if err != nil || body[at.Start] != '"' || redfish.Strict(body[at.Start:at.End], at.End-at.Start, &text) != nil {
 		return "", false

@@ -29,7 +29,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/controllertest"
-	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/view/fault"
 )
@@ -869,7 +869,7 @@ func (h *handedOver) requests() []controller.Request {
 
 // viewWrite is body as the shared parse reads it: what the view must hand over, or nil where it refuses.
 func viewWrite(body string) *controller.Write {
-	sets, ok := rf.Sets([]byte(body))
+	sets, ok := rfbody.Sets([]byte(body))
 	if !ok {
 		return nil
 	}

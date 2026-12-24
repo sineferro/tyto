@@ -991,8 +991,8 @@ func fieldsOutsideBodies(t *testing.T) {
 		}
 	})
 	t.Run("a header or reason that is not UTF-8 is swept as its bytes", func(t *testing.T) {
-		value, _ := capdir.EscapeValue("unit RVSER\xff12345 here")
-		clean, _ := capdir.EscapeValue("unit \xfe here")
+		value, _ := capdir.EscapeNonUTF8("unit RVSER\xff12345 here")
+		clean, _ := capdir.EscapeNonUTF8("unit \xfe here")
 		hs := [][2]string{{"Content-Type", "application/json"}, {"Server", value}, {"X-Other", clean}}
 		req := capdir.Request{Seq: 1, Phase: "crawl", Method: "GET", URL: sys, Status: 200, Reason: value, RawReason: true,
 			ReqHeaders: [][2]string{}, RespHeaders: hs, RawHeaders: []int{1, 2}}

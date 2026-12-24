@@ -231,7 +231,7 @@ func TestMachineRefusals(t *testing.T) {
 	ctl := func(c string) string { return strings.Replace(root, "{c: {}}", "{c: "+c+"}", 1) }
 	const invalid = "is not a valid machine: "
 	const noStatus = invalid + "an answer of no status, or a failure or host off of one that is no error"
-	const unknownFill = "a header value or an error argument written as a fill that tyto does not know"
+	const unknownFill = "a header value or an error argument written as a fill that this build does not know"
 	for _, c := range []struct{ name, body, said string }{
 		{"another kind", strings.Replace(root, "Machine", "Family", 1), "is of another kind"},
 		{"an unknown field", root + "colour: red\n", "has an unknown field"},
@@ -288,11 +288,11 @@ func TestMachineRefusals(t *testing.T) {
 		{"an identity of a class there is none of", root + "identity: [{class: bogus, value: x}]\n",
 			invalid + "an identity value that is not of its class"},
 		{"an encoding tyto does not know", ctl("{encoding: zip}"),
-			invalid + "an encoding tyto does not know, an indent outside one to eight, or a long content type"},
+			invalid + "an encoding this build does not know, an indent outside one to eight, or a long content type"},
 		{"an indent past eight", ctl("{encoding: indented, indent: 9}"),
-			invalid + "an encoding tyto does not know, an indent outside one to eight, or a long content type"},
+			invalid + "an encoding this build does not know, an indent outside one to eight, or a long content type"},
 		{"an indent of none", ctl("{encoding: indented, indent: 0}"),
-			invalid + "an encoding tyto does not know, an indent outside one to eight, or a long content type"},
+			invalid + "an encoding this build does not know, an indent outside one to eight, or a long content type"},
 		{"an indent below none", ctl("{encoding: indented, indent: -1}"),
 			invalid + "/styles/indent: " + yamlread.ErrNumber.Error()},
 		{"an ETag of no digits", ctl("{etag: {digits: 0}}"),
@@ -744,7 +744,7 @@ func TestCheckMachines(t *testing.T) {
 		said  string
 	}{
 		{"a family neither has", map[string]string{"machines/m1.yaml": root},
-			"roost: machines/m1.yaml names a family the roost and tyto do not have"},
+			"roost: machines/m1.yaml names a family the roost and this build do not have"},
 		{"a platform tree the roost lacks", map[string]string{"machines/m1.yaml": strings.Replace(root, "plain", "dmtf", 1) +
 			"platform: p1\n"}, "roost: machines/m1.yaml names a platform tree the roost does not have"},
 		{"a machine refused", map[string]string{"machines/m1.yaml": "HUNTER2"},

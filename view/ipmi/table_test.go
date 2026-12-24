@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
@@ -31,8 +32,8 @@ const (
 
 // desk is a Table that holds what a test gives it, and tells what it was asked to write.
 type desk struct {
-	users        ipmi.UserTable
-	active, kept ipmi.ChannelAccess
+	users        ipmitable.UserTable
+	active, kept ipmitable.ChannelAccess
 	asked        []string
 	err          error // what each write is refused with
 	// turn is what goes on as a write waits for its turn, after which may is asked; nil for no wait.
@@ -40,14 +41,14 @@ type desk struct {
 	may  func() error
 
 	revision ipmi.Revision
-	chassis  ipmi.ChassisState
-	boot     ipmi.BootOptions
-	booted   *ipmi.BootChange // the last that it was asked for
-	readings ipmi.SensorReadings
+	chassis  ipmitable.ChassisState
+	boot     ipmitable.BootOptions
+	booted   *ipmitable.BootChange // the last that it was asked for
+	readings ipmitable.SensorReadings
 	devices  map[uint8][]byte
-	lan      ipmi.LANParameters
+	lan      ipmitable.LANParameters
 	log      logDesk
-	sol      ipmi.SOLSettings
+	sol      ipmitable.SOLSettings
 	oem      [][]byte // by the row
 }
 
@@ -62,10 +63,10 @@ func (d *desk) ask(format string, args ...any) error {
 	return d.err
 }
 
-func (d *desk) Users() ipmi.UserTable                 { return d.users }
-func (d *desk) SetName(id uint8, name string) error   { return d.ask("name %d %q", id, name) }
-func (d *desk) Enable(id uint8, on bool) error        { return d.ask("enable %d %v", id, on) }
-func (d *desk) Channel() (a, kept ipmi.ChannelAccess) { return d.active, d.kept }
+func (d *desk) Users() ipmitable.UserTable                 { return d.users }
+func (d *desk) SetName(id uint8, name string) error        { return d.ask("name %d %q", id, name) }
+func (d *desk) Enable(id uint8, on bool) error             { return d.ask("enable %d %v", id, on) }
+func (d *desk) Channel() (a, kept ipmitable.ChannelAccess) { return d.active, d.kept }
 
 func (d *desk) SetPassword(id uint8, password string, wide bool) error {
 	return d.ask("password %d %q %v", id, password, wide)
@@ -83,7 +84,7 @@ func (d *desk) SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error {
 	return d.ask("access %d %s %d", id, given, limit)
 }
 
-func (d *desk) SetChannel(change func(active, kept *ipmi.ChannelAccess) bool) (ipmi.ChannelAccess, error) {
+func (d *desk) SetChannel(change func(active, kept *ipmitable.ChannelAccess) bool) (ipmitable.ChannelAccess, error) {
 	keeps := d.err == nil && change(&d.active, &d.kept)
 	word := "kept"
 	if keeps {
@@ -93,12 +94,12 @@ func (d *desk) SetChannel(change func(active, kept *ipmi.ChannelAccess) bool) (i
 }
 
 // open is how a channel is used that nothing was set for: always available, without alerts.
-var open = ipmi.ChannelAccess{Mode: 0x22, Limit: administrator}
+var open = ipmitable.ChannelAccess{Mode: 0x22, Limit: administrator}
 
 // deskOf is a desk of three users, the first of a fixed name and the second disabled.
 func deskOf() *desk {
-	return &desk{active: open, kept: open, boot: ipmi.BootOptions{Served: bootServed},
-		users: ipmi.UserTable{Max: 17, Users: []ipmi.UserEntry{
+	return &desk{active: open, kept: open, boot: ipmitable.BootOptions{Served: bootServed},
+		users: ipmitable.UserTable{Max: 17, Users: []ipmitable.UserEntry{
 			{ID: 2, Name: "root", Enabled: true, Fixed: true, Access: 0x10, Limit: administrator},
 			{ID: 3, Name: "oper", Access: 0x70, Limit: operator},
 			{ID: 5, Name: "a-name-of-over-16-bytes", Enabled: true}}}}
@@ -329,9 +330,9 @@ func TestTableRefusals(t *testing.T) {
 		err             error
 		default_, given uint8
 	}{
-		{ipmi.ErrBusy, 0xc0, 0xe2}, {ipmi.ErrState, 0xd5, 0xe3}, {ipmi.ErrRange, 0xc9, 0xe4}, {ipmi.ErrNoUser, 0xcb, 0xe5},
-		{ipmi.ErrField, 0xcc, 0xe1}, {ipmi.ErrSamePassword, 0, 0xe6}, {ipmi.ErrPassword, 0x80, 0x80},
-		{ipmi.ErrPasswordSize, 0x81, 0x81}, {errors.New("another"), 0xff, 0xff},
+		{ipmitable.ErrBusy, 0xc0, 0xe2}, {ipmitable.ErrState, 0xd5, 0xe3}, {ipmitable.ErrRange, 0xc9, 0xe4},
+		{ipmitable.ErrNoUser, 0xcb, 0xe5}, {ipmitable.ErrField, 0xcc, 0xe1}, {ipmitable.ErrSamePassword, 0, 0xe6},
+		{ipmitable.ErrPassword, 0x80, 0x80}, {ipmitable.ErrPasswordSize, 0x81, 0x81}, {errors.New("another"), 0xff, 0xff},
 	} {
 		t.Run(c.err.Error(), func(t *testing.T) {
 			for _, codes := range []view.Codes{{}, stated} {
@@ -492,7 +493,7 @@ func TestChannelLimitPutBack(t *testing.T) {
 		want ipmi.Privilege
 	}{
 		{"kept alone", []byte{1, 0, 0x42}, nil, administrator},
-		{"refused", []byte{1, 0, 0x82}, ipmi.ErrState, administrator},
+		{"refused", []byte{1, 0, 0x82}, ipmitable.ErrState, administrator},
 		{"set", []byte{1, 0, 0x83}, nil, operator},
 	} {
 		d.err = c.err
@@ -586,7 +587,7 @@ func (s *strict) SetPassword(id uint8, password string, wide bool) error {
 }
 
 func (s *strict) SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error {
-	if id > 63 || limit > oem || bits != nil && *bits&^ipmi.AccessBits != 0 {
+	if id > 63 || limit > oem || bits != nil && *bits&^ipmitable.AccessBits != 0 {
 		s.t.Errorf("a level of %d for the id %d", limit, id)
 	}
 	return s.desk.SetAccess(id, bits, limit)

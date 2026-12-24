@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/capture"
-	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
 	"github.com/sineferro/tyto/testing/stubbmc"
@@ -70,7 +69,7 @@ func TestResumeWhatIsSent(t *testing.T) {
 			if res := resumedAt(t, b, out); res.sum.Exit != 0 {
 				t.Fatalf("the resume = %v, want exit 0", res)
 			}
-			d := readOut(t, atrest.Dir{Path: out})
+			d := readOut(t, capture.Dir{Path: out})
 			odata := linesOf(d, "GET", "/redfish/v1/odata")
 			if count(b.Log(), "GET", "/redfish/v1/odata") != 2 || len(odata) != 1 || odata[0].Seq != len(lines)+4 {
 				t.Errorf("odata sent %d times, its lines %d; want it sent again, one line, seq %d after the resume's root "+
@@ -114,7 +113,7 @@ func TestResumeWhatIsSent(t *testing.T) {
 			if res := resumedAt(t, b, out); res.sum.Exit != 0 {
 				t.Fatalf("the resume = %v, want exit 0", res)
 			}
-			d := readOut(t, atrest.Dir{Path: out})
+			d := readOut(t, capture.Dir{Path: out})
 			var sentFirst []string
 			for _, p := range d.Probes {
 				switch {
@@ -249,7 +248,7 @@ func TestResumeWhatIsSent(t *testing.T) {
 					t.Fatalf("the probe has lines %v, want two: the attempt never sent and the one sent", tries)
 				}
 				clean(t, resumedSends(t, b, dir, nil))
-				probes := readOut(t, atrest.Dir{Path: dir}).Probes
+				probes := readOut(t, capture.Dir{Path: dir}).Probes
 				only := slices.IndexFunc(probes, func(p capdir.Probe) bool { return p.ID == "only" })
 				if p := probes[only]; p.Outcome != "sent" || p.Seq == nil || *p.Seq != tries[1] {
 					t.Errorf("probes.jsonl has %+v, want only sent at %d, the attempt that went out", p, tries[1])
@@ -274,7 +273,7 @@ func TestResumeWhatIsSent(t *testing.T) {
 		// wholeLines holds when every line of dir reads back with its body, and seqs rise by one from 1.
 		wholeLines := func(t *testing.T, dir string) *capdir.Dir {
 			t.Helper()
-			d := readOut(t, atrest.Dir{Path: dir})
+			d := readOut(t, capture.Dir{Path: dir})
 			for i, l := range d.Requests {
 				if l.Seq != i+1 {
 					t.Errorf("line %d has seq %d", i+1, l.Seq)
@@ -358,7 +357,7 @@ func TestResumeWhatIsSent(t *testing.T) {
 			r.Limits.MaxRequests = 12
 			dir := killRun(t, r, "journal", 7)
 			dir = killRun(t, resumeRun(t, b, dir), "line", 10) // its root GET, login, then the stale DELETE
-			if l := readOut(t, atrest.Dir{Path: dir}).Requests[9]; l.Method != "DELETE" || l.URL != session1 {
+			if l := readOut(t, capture.Dir{Path: dir}).Requests[9]; l.Method != "DELETE" || l.URL != session1 {
 				t.Fatalf("line 10 %s %s, want the stale DELETE of %s", l.Method, l.URL, session1)
 			}
 			n := len(b.Log())

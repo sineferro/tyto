@@ -9,6 +9,7 @@ import (
 
 	"github.com/sineferro/tyto/internal/credential"
 	"github.com/sineferro/tyto/internal/identity"
+	"github.com/sineferro/tyto/internal/identity/facts"
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/rules"
 )
@@ -68,7 +69,7 @@ func (s *sweeper) add(text string, p pattern) {
 	if _, ok := s.first[low]; !ok {
 		s.first[low] = len(s.pats)
 	}
-	if c, err := identity.Parse(p.class); err != nil || !c.Named() {
+	if c, err := identity.Parse(p.class); err != nil || !facts.Named(c) {
 		s.shaped[low] = true
 	}
 	if _, ok := s.secrets[low]; !ok && p.class == string(identity.Secret) {

@@ -27,7 +27,7 @@ const (
 )
 
 // shimWords are the words of ipmitool's sub-commands as its manual lists them, but for the commands named for a
-// vendor, which tyto names none of: a call to one logs no words. No value of a call is among them unless it is
+// vendor, which are not named here: a call to one logs no words. No value of a call is among them unless it is
 // also a keyword.
 var shimWords = map[string]bool{}
 
@@ -103,13 +103,13 @@ func shimLine(args []string) (verbs, options []string) {
 	return verbs, options
 }
 
-// ShimFlags are tyto record ipmi's.
+// ShimFlags are the record ipmi command's.
 var ShimFlags = []config.Flag{
 	{Name: "log", Help: "the file each call is logged to; required"},
 	{Name: "ipmitool", Default: "ipmitool", Help: "the ipmitool to run"},
 }
 
-// Shim is tyto record ipmi, given the flags set, by name, and ipmitool's arguments.
+// Shim is the record ipmi command, given the flags set, by name, and ipmitool's arguments.
 func Shim(env Env, set map[string]string, args []string) error {
 	log, tool := set["log"], config.Setting(ShimFlags, set, "ipmitool")
 	total := 0
@@ -143,7 +143,7 @@ func Shim(env Env, set map[string]string, args []string) error {
 	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
 		// A program killed by a signal exits as a shell reports it, 128 and the signal's number.
 		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-			fmt.Fprintf(env.Stderr, "tyto record ipmi: ipmitool was killed by signal %d\n", int(ws.Signal()))
+			fmt.Fprintf(env.Stderr, "%s record ipmi: ipmitool was killed by signal %d\n", env.Program.Name, int(ws.Signal()))
 			return exit.Child(128+int(ws.Signal()), errors.New("ipmitool was killed by a signal"))
 		}
 		return exit.Child(ee.ExitCode(), errors.New("ipmitool failed"))

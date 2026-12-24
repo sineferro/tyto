@@ -202,14 +202,14 @@ func (c *checker) ipmiCommand(s *IPMI) error {
 // bytes checks a value that is bytes in hexadecimal, and gives how many it has beside those of its placeholders.
 func (c *checker) bytes(v any) (int, error) {
 	s, ok := v.(string)
-	b, err := hex.DecodeString(Placeholder.ReplaceAllString(s, ""))
+	b, err := hex.DecodeString(braced.ReplaceAllString(s, ""))
 	if !ok || err != nil || s == "" {
 		return 0, bad("bytes that are not a text of hexadecimal digits, two for each")
 	}
 	if err := c.tmpl(s, false, false); err != nil {
 		return 0, err
 	}
-	for _, m := range Placeholder.FindAllStringSubmatch(s, -1) {
+	for _, m := range braced.FindAllStringSubmatch(s, -1) {
 		if !strings.HasPrefix(m[1], "$") && !c.fillsBytes(m[1]) {
 			return 0, bad("a placeholder in bytes whose value is not a text of hexadecimal digits, two for each")
 		}

@@ -14,13 +14,11 @@ import (
 	"slices"
 
 	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/internal/format/strictjson"
 	"github.com/sineferro/tyto/internal/marker"
 )
 
-// MaxMarker is the most bytes a marker line holds.
-const MaxMarker = marker.MaxLine
-
-// ReadMarker reads the marker of the capture directory at dir: a regular file, at most MaxMarker bytes, of one
+// ReadMarker reads the marker of the capture directory at dir: a regular file, at most marker.MaxLine bytes, of one
 // marker line.
 func ReadMarker(dir string) ([]byte, error) {
 	root, err := os.OpenRoot(dir)
@@ -38,7 +36,7 @@ func ReadMarkerIn(root *os.Root) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	line, err := io.ReadAll(io.LimitReader(f, MaxMarker+1))
+	line, err := io.ReadAll(io.LimitReader(f, marker.MaxLine+1))
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +111,7 @@ func (d *Dir) EachLink(f func(Link) error) error {
 		}
 		if len(line) > 0 {
 			var l Link
-			if derr := decode(line, &l); derr != nil {
+			if derr := strictjson.Decode(line, &l); derr != nil {
 				return &Place{File: "links.jsonl", Line: n, Err: derr}
 			}
 			if cerr := checkLink(l); cerr != nil {
@@ -167,7 +165,7 @@ func (d *Dir) read() error {
 	if err := entriesWithin(data); err != nil {
 		return in("volatile.json", err)
 	}
-	if err := decode(data, &d.Volatile); err != nil {
+	if err := strictjson.Decode(data, &d.Volatile); err != nil {
 		return in("volatile.json", err)
 	}
 	if err := checkVolatile(d.Volatile); err != nil {
@@ -182,7 +180,7 @@ func parseCapture(data []byte) (Capture, error) {
 	if err := checkFormat(data); err != nil {
 		return Capture{}, in("capture.json", err)
 	}
-	if err := decode(data, &c); err != nil {
+	if err := strictjson.Decode(data, &c); err != nil {
 		return Capture{}, in("capture.json", err)
 	}
 	if err := checkCapture(c); err != nil {
@@ -235,7 +233,7 @@ func (d *Dir) readRequests() ([]Request, error) {
 		}
 		if len(line) > 0 {
 			var req Request
-			if derr := decode(line, &req); derr != nil {
+			if derr := strictjson.Decode(line, &req); derr != nil {
 				return nil, &Place{File: name, Line: n, Err: derr}
 			}
 			if k := len(out); k > 0 && req.Seq <= out[k-1].Seq {

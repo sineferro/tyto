@@ -14,7 +14,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	rf "github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/wire"
 )
 
@@ -53,7 +53,7 @@ func request(req *wire.Request, body []byte, whole bool) *controller.Request {
 	r := &controller.Request{Method: req.Method, Path: path, RawQuery: query, Header: req.Headers, Body: body}
 	switch req.Method {
 	case http.MethodPatch, http.MethodPut, http.MethodPost, http.MethodDelete:
-		if sets, ok := rf.Sets(body); ok && whole {
+		if sets, ok := rfbody.Sets(body); ok && whole {
 			r.Write = &controller.Write{Props: sets}
 		}
 	}

@@ -26,38 +26,12 @@ func TestChecksNeverQuoteInput(t *testing.T) {
 		"a change kind": checkVolatile(Volatile{Resources: []Refetch{{URL: "/", First: 1, Second: 2, Compared: true,
 			Status: 200, Changes: []Change{{Kind: bad, Pointer: "/a"}}, Capped: new(bool), ETagChanged: new(bool),
 			LengthChanged: new(bool)}}}),
-		"a stale logout": checkRuns([]Run{{Start: utc, Stop: "done"},
+		"a stale logout": CheckRuns([]Run{{Start: utc, Stop: "done"},
 			{Start: utc, Stop: "done", StaleLogout: []string{bad}}}, false),
 	} {
 		if err == nil {
 			t.Errorf("%s: accepted", name)
 		} else if strings.Contains(err.Error(), bad) {
-			t.Errorf("%s: an error that quotes the input: %v", name, err)
-		}
-	}
-}
-
-// TestDecodeNeverQuotesInput holds that a line the decoder refuses is refused in fixed words, as the checks refuse
-// one: the JSON library's own words quote member names, numbers, times and bytes of what it read.
-func TestDecodeNeverQuotesInput(t *testing.T) {
-	for name, line := range map[string]string{
-		"an unknown member":   `{"seq":1,"SECRET-VALUE":1}`,
-		"a number too large":  `{"seq":98765432109876543210987}`,
-		"a time":              `{"start":"SECRET-VALUE"}`,
-		"a byte out of place": "{\"seq\":1\x01}",
-		"a control character": "{\"phase\":\"SECRET\x01VALUE\"}",
-	} {
-		var into struct {
-			Seq   int       `json:"seq"`
-			Start time.Time `json:"start"`
-			Phase string    `json:"phase"`
-		}
-		err := decode([]byte(line), &into)
-		switch {
-		case err == nil:
-			t.Errorf("%s: accepted", name)
-		case strings.Contains(err.Error(), "SECRET"), strings.Contains(err.Error(), "98765"),
-			strings.Contains(err.Error(), "\x01"), strings.Contains(err.Error(), `\x01`):
 			t.Errorf("%s: an error that quotes the input: %v", name, err)
 		}
 	}

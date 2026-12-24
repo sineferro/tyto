@@ -12,18 +12,20 @@ import (
 	"github.com/sineferro/tyto/internal/exit"
 )
 
-// MaxFile is the most bytes a settings file holds.
-const MaxFile = 1 << 20
+// maxFile is the most bytes a settings file holds.
+const maxFile = 1 << 20
 
-// ErrFile is the refusal of a --config that names anything but a regular file of at most MaxFile bytes, read without
+// ErrFile is the refusal of a --config that names anything but a regular file of at most 1 MiB, read without
 // waiting on it. Its words name no path.
 var ErrFile = errors.New("--config names no regular file of at most 1 MiB that can be read")
 
 // Env is what a command takes from its process.
 type Env struct {
+	// Program is the program the command is of.
+	Program        Program
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
-	// Getenv reads the environment; nil reads none.
+	// Getenv reads the environment, which needs a Program whose Env is not empty; nil reads none.
 	Getenv func(string) (string, bool)
 }
 
@@ -62,7 +64,8 @@ type Flag struct {
 	Type string
 	// Bare is the value of a Text flag given alone; empty when it takes a value.
 	Bare string
-	// Env is the one environment variable the setting reads, if any; none is derived from the name.
+	// Env is the one environment variable the setting reads, if any; none is derived from the name. A table that more
+	// than one program has begins it with {env}, which Program.Flags fills.
 	Env string
 	// Secret is a setting from the environment alone, never on the command line or in the file.
 	Secret bool
@@ -76,11 +79,11 @@ func Settings(flags []Flag, set map[string]string, env func(string) (string, boo
 	hasFile := slices.ContainsFunc(flags, func(f Flag) bool { return f.Name == "config" && f.Where == Alone })
 	if path, ok := set["config"]; ok && hasFile {
 		var err error
-		if file, err = atrest.ReadFile(path, MaxFile); err != nil {
+		if file, err = atrest.ReadFile(path, maxFile); err != nil {
 			return nil, &exit.Error{Kind: exit.Usage, Err: ErrFile}
 		}
 	}
-	keys := make([]Key, 0, len(flags))
+	keys := make([]key, 0, len(flags))
 	given := maps.Clone(set)
 	defaults := map[string]string{}
 	var fixed []Flag
@@ -96,12 +99,12 @@ func Settings(flags []Flag, set map[string]string, env func(string) (string, boo
 			fixed = append(fixed, f)
 			continue
 		}
-		keys = append(keys, Key{Name: f.Name, Env: f.Env, Secret: f.Secret})
+		keys = append(keys, key{Name: f.Name, Env: f.Env, Secret: f.Secret})
 		if f.Default != "" {
 			defaults[f.Name] = f.Default
 		}
 	}
-	eff, err := Resolve(keys, Sources{Flags: given, Env: env, File: file, Defaults: defaults})
+	eff, err := resolve(keys, sources{Flags: given, Env: env, File: file, Defaults: defaults})
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +112,16 @@ func Settings(flags []Flag, set map[string]string, env func(string) (string, boo
 		eff[f.Name] = Value{Val: f.Default, From: "default"}
 	}
 	return eff, nil
+}
+
+// Settings resolves flags, as the program has them, from the given ones and the environment of e. It refuses an environment
+// to read with no prefix for the program's own variables: a table's {env}PASSWORD would be any program's $PASSWORD.
+func (e Env) Settings(flags []Flag, set map[string]string) (Effective, error) {
+	if e.Getenv != nil && e.Program.Env == "" {
+		return nil, &exit.Error{Kind: exit.Internal,
+			Err: errors.New("an environment is given, and nothing that the program's own variables begin with")}
+	}
+	return Settings(e.Program.Flags(flags), set, e.Getenv)
 }
 
 // Setting is the value of the flag name of flags as set, else its default. A command that reads no environment or file

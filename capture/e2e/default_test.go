@@ -62,7 +62,7 @@ func startDefault(t *testing.T, ctx context.Context, args ...string) <-chan defa
 	done := make(chan defaulted, 1)
 	go func() {
 		var stdout, stderr bytes.Buffer
-		root := cli.New("", roosttools.Tools(), os.Environ())
+		root := cli.New(tyto, "", roosttools.Tools(), os.Environ())
 		code := cli.Run(ctx, root, append([]string{"capture"}, args...), stdin, &stdout, &stderr)
 		done <- defaulted{code, stdout.String(), stderr.String()}
 	}()

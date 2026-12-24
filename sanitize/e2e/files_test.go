@@ -25,7 +25,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/internal/dirlock"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/testing/fixtures"
 )
@@ -213,7 +213,7 @@ func TestCaptureFiles(t *testing.T) {
 			writtenFile(t, filepath.Join(torn, "requests.jsonl"), lines[:len(lines)-40])
 			refused(t, "a torn last line", "--in", torn, "--out", filepath.Join(t.TempDir(), "out"), "--key", key)
 			locked := copyTree(t, in)
-			f, err := atrest.Lock(clock.Real(), locked, true)
+			f, err := dirlock.Lock(clock.Real(), locked, true)
 			if err != nil {
 				t.Fatal(err)
 			}

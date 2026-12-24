@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"time"
 
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/ipmi"
 )
 
@@ -15,8 +16,8 @@ type Chassis interface {
 	Revision() ipmi.Revision
 	// Reset resets the controller, which ends the session that asks for it too.
 	Reset() error
-	Chassis() ipmi.ChassisState
-	Control(c ipmi.ChassisControl) error
+	Chassis() ipmitable.ChassisState
+	Control(c ipmitable.ChassisControl) error
 	// Identify has the chassis show itself or not: for lasts, or until it is told otherwise where that is zero.
 	Identify(on bool, lasts time.Duration) error
 }
@@ -31,9 +32,9 @@ var deviceCommands = map[Command]entry{
 }
 
 var chassisCommands = map[Command]entry{
-	{ipmi.NetFnChassis, 0x01}: {ipmi.PrivilegeUser, (*call).chassisStatus},
-	{ipmi.NetFnChassis, 0x02}: {ipmi.PrivilegeOperator, (*call).chassisControl},
-	{ipmi.NetFnChassis, 0x04}: {ipmi.PrivilegeOperator, (*call).chassisIdentify},
+	{ipmitable.NetFnChassis, 0x01}: {ipmi.PrivilegeUser, (*call).chassisStatus},
+	{ipmitable.NetFnChassis, 0x02}: {ipmi.PrivilegeOperator, (*call).chassisControl},
+	{ipmitable.NetFnChassis, 0x04}: {ipmi.PrivilegeOperator, (*call).chassisIdentify},
 }
 
 // deviceID is Get Device ID.
@@ -73,15 +74,15 @@ func (c *call) watchdog(_ *session, data []byte) (uint8, []byte) {
 }
 
 // restoreBits are the restore policies as Get Chassis Status writes them.
-var restoreBits = map[ipmi.RestorePolicy]byte{ipmi.RestoreOff: 0, ipmi.RestoreLast: 1 << 5, ipmi.RestoreOn: 2 << 5,
-	ipmi.RestoreUnknown: 3 << 5}
+var restoreBits = map[ipmitable.RestorePolicy]byte{ipmitable.RestoreOff: 0, ipmitable.RestoreLast: 1 << 5,
+	ipmitable.RestoreOn: 2 << 5, ipmitable.RestoreUnknown: 3 << 5}
 
 // chassisStatus is Get Chassis Status. It tells of no fault, no intrusion and no button of the front panel turned off.
 func (c *call) chassisStatus(s *session, data []byte) (uint8, []byte) {
 	if len(data) != 0 {
 		return c.e.cfg.codes.Length, nil
 	}
-	var st ipmi.ChassisState
+	var st ipmitable.ChassisState
 	if code := c.ask(s, func(t Table) error { st = t.Chassis(); return nil }); code != 0 {
 		return code, nil
 	}
@@ -101,8 +102,8 @@ func (c *call) chassisControl(s *session, data []byte) (uint8, []byte) {
 	if len(data) != 1 {
 		return c.e.cfg.codes.Length, nil
 	}
-	control := ipmi.ChassisControl(data[0])
-	if control > ipmi.SoftShutdown {
+	control := ipmitable.ChassisControl(data[0])
+	if control > ipmitable.SoftShutdown {
 		return c.e.cfg.codes.Field, nil
 	}
 	return c.ask(s, func(t Table) error { return t.Control(control) }), nil
