@@ -15,6 +15,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/jsonwalk"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -86,10 +87,10 @@ func (w *wrig) wantKey(what, name, password string) {
 		}
 		return
 	}
-	want, err := ipmi.NewKey([]byte(password))
+	want, err := rmcp.NewKey([]byte(password))
 	testkit.Must(w.t, err)
 	s, _ := ipmi.LookupSuite(17)
-	h := ipmi.Handshake{Suite: s, ConsoleID: 1, SystemID: 2, Role: 4, User: "u"}
+	h := rmcp.Handshake{Suite: s, ConsoleID: 1, SystemID: 2, Role: 4, User: "u"}
 	code, err := h.RAKP2Code(want)
 	testkit.Must(w.t, err)
 	if got.IsZero() || h.VerifyRAKP2(code, got) != nil {
@@ -532,12 +533,12 @@ func TestIPMIConcurrent(t *testing.T) {
 	at := w.enrolled("busy", "pw-busy-0", "Operator")
 	const turns = 200
 	s, _ := ipmi.LookupSuite(17)
-	h := ipmi.Handshake{Suite: s, ConsoleID: 1, SystemID: 2, Role: 4, User: "busy"}
+	h := rmcp.Handshake{Suite: s, ConsoleID: 1, SystemID: 2, Role: 4, User: "busy"}
 	codes := map[string]bool{}
 	var changes []*controller.Request
 	for i := range 4 {
 		password := fmt.Sprintf("pw-busy-%d", i)
-		key, err := ipmi.NewKey([]byte(password))
+		key, err := rmcp.NewKey([]byte(password))
 		testkit.Must(t, err)
 		code, err := h.RAKP2Code(key)
 		testkit.Must(t, err)

@@ -189,12 +189,12 @@ func (s *Sim) Unmodelled() []Unmodelled {
 // Storable is how many places the controller's write rules let it keep in its configuration store: none for a
 // controller that judges no writes.
 func (s *Sim) Storable() int {
-	if s.w == nil {
+	if s.writeRules == nil {
 		return 0
 	}
-	places := slices.Collect(maps.Keys(s.w.Properties))
+	places := slices.Collect(maps.Keys(s.writeRules.Properties))
 	for pl := range ranges {
-		if _, ok := s.w.Properties[pl]; !ok {
+		if _, ok := s.writeRules.Properties[pl]; !ok {
 			places = append(places, pl)
 		}
 	}
@@ -227,9 +227,9 @@ const (
 	maxPerRequest = 64
 )
 
-// written is what w sets: every property of its body but the annotations, of the resource or of a property, which
+// setProps is what w sets: every property of its body but the annotations, of the resource or of a property, which
 // describe one and are never one of its properties.
-func written(w *Write) []Property {
+func setProps(w *Write) []Property {
 	if w == nil {
 		return nil
 	}
@@ -265,7 +265,7 @@ func annotated(pointer string) bool {
 // identifyOnly says whether r is a PATCH of the identify indicator alone, of a resource of the controller's own, or of the
 // place alone that IPMI's Chassis Identify shows at.
 func (s *Sim) identifyOnly(r *Request) bool {
-	props := written(r.Write)
+	props := setProps(r.Write)
 	if r.Method != http.MethodPatch || len(props) == 0 || s.relayOf(r.Path) != nil {
 		return false
 	}
@@ -284,10 +284,10 @@ func (s *Sim) identifying(at Place) bool {
 
 // gate answers a write the controller refuses before it is routed: while it boots, in lockdown, and unread.
 func (s *Sim) gate(r *Request, snap machine.Instant) (Answer, bool) {
-	if s.w == nil {
+	if s.writeRules == nil {
 		if r.Unread {
-			if s.t != nil {
-				return s.form(s.t.rules.Malformed, r.Path, snap.Now()), true
+			if s.table != nil {
+				return s.form(s.table.rules.Malformed, r.Path, snap.Now()), true
 			}
 			return Answer{Status: http.StatusBadRequest}, true
 		}
@@ -297,7 +297,7 @@ func (s *Sim) gate(r *Request, snap machine.Instant) (Answer, bool) {
 		return Answer{}, false
 	}
 	now := snap.Now()
-	f := s.w.Forms
+	f := s.writeRules.Forms
 	s.wmu.Lock()
 	locked := s.locked
 	s.wmu.Unlock()
@@ -306,7 +306,7 @@ func (s *Sim) gate(r *Request, snap machine.Instant) (Answer, bool) {
 		return s.reply(f.Lockdown.V, now, ""), true
 	}
 	if r.Unread {
-		if r.Method == http.MethodPost && s.upd != nil && (s.isPush(r.Path) || s.isFormURI(r.Path)) {
+		if r.Method == http.MethodPost && s.updates != nil && (s.isPush(r.Path) || s.isFormURI(r.Path)) {
 			return s.image(context.Background(), r, snap), true
 		}
 		if r.Method == http.MethodPost && s.fetches(r.Path) {
@@ -327,7 +327,7 @@ func (s *Sim) gate(r *Request, snap machine.Instant) (Answer, bool) {
 // takes, which the capture then answers.
 func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 	now := snap.Now()
-	f := s.w.Forms
+	f := s.writeRules.Forms
 	sys, isReset := s.resetTarget(r)
 	if a, ok := s.subscriptions(r, now); ok {
 		return a, true
@@ -341,7 +341,7 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 		return s.reply(f.Unsupported.V, now, "", action(r.Path)), true
 	case isReset:
 		return s.reset(r, sys, snap), true
-	case r.Method == http.MethodPost && s.w.Manager != "" && r.Path == s.w.Manager+"/Actions/Manager.Reset":
+	case r.Method == http.MethodPost && s.writeRules.Manager != "" && r.Path == s.writeRules.Manager+"/Actions/Manager.Reset":
 		return s.managerReset(r, now), true
 	case r.Method == http.MethodPost && s.acts(r.Path):
 		if !s.advertised(r.Path) {
@@ -356,9 +356,7 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 		s.record(r.Method, r.Path, "")
 		return s.reply(f.Unsupported.V, now, "", action(r.Path)), true
 	case s.acts(r.Path) && !s.advertised(r.Path):
-		a := s.notFound(r.Path)
-		a.Header = s.dated(a.Header, now)
-		return a, true
+		return s.missing(r.Path, now), true
 	case r.Method != http.MethodPatch:
 		if res, ok := s.src.Captured(r.Path); ok && res.Status/100 == 2 {
 			s.record(r.Method, r.Path, "")
@@ -366,7 +364,7 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 		return Answer{}, false
 	}
 	target := r.Path
-	if st, ok := s.w.Settings[r.Path]; ok {
+	if st, ok := s.writeRules.Settings[r.Path]; ok {
 		target = st
 	}
 	res, ok := s.src.Captured(target)
@@ -374,7 +372,7 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 		return Answer{}, false
 	}
 	if !Allows(res.Header, r.Method) {
-		a := s.refused(r.Method, res)
+		a := s.notAllowed(r.Method, res)
 		a.Header = s.dated(a.Header, now)
 		return a, true
 	}
@@ -382,7 +380,7 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 		!s.current(r.Path, tags, snap) {
 		return s.reply(f.Precondition.V, now, ""), true
 	}
-	props := written(r.Write)
+	props := setProps(r.Write)
 	if !wellFormed(props) {
 		return s.reply(f.Malformed.V, now, ""), true
 	}
@@ -407,7 +405,7 @@ type denied struct {
 // patch judges props as a PATCH of the resource at target, captured as res, and lands them, or gives the refusal of them all.
 // It holds the writer turn. An object without a member asks for nothing, so that a PATCH of no more is done and changes nothing.
 func (s *Sim) patch(target string, res Resource, body []Property, snap machine.Instant) *denied {
-	f := s.w.Forms
+	f := s.writeRules.Forms
 	props, held := asked(res.Body, body)
 	rules := make([]WriteRule, len(props))
 	settings := make([]bool, len(props))
@@ -431,11 +429,11 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 	}
 	// A resource holding state only an action sets, such as a certificate, may be sent what that action takes, a
 	// private key among it: no refusal of a write to it quotes a value.
-	secret := slices.ContainsFunc(slices.Collect(maps.Keys(s.w.Properties)), func(pl Place) bool {
-		return pl.Path == target && s.w.Properties[pl].Class == WriteActed
+	secret := slices.ContainsFunc(slices.Collect(maps.Keys(s.writeRules.Properties)), func(pl Place) bool {
+		return pl.Path == target && s.writeRules.Properties[pl].Class == WriteActed
 	})
 	for i, p := range props {
-		bad := s.refuses(Place{target, p.Pointer}, p, held[i], rules[i].Class, settings[i], snap)
+		bad := s.writeRefusal(Place{target, p.Pointer}, p, held[i], rules[i].Class, settings[i], snap)
 		arg := argOf(p.Value)
 		if settings[i] || secret {
 			arg = ""
@@ -460,7 +458,7 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 	}
 	var bound, stored []Property
 	for i, p := range props {
-		if kind(p.Value) == '{' {
+		if JSONKind(p.Value) == '{' {
 			continue // one the capture has no object for, which has no member to write
 		}
 		switch rules[i].Class {
@@ -470,7 +468,7 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 			stored = append(stored, p)
 		}
 	}
-	if len(bound) > 0 && !s.bind(target, bound, snap, false) {
+	if len(bound) > 0 && !s.enactProps(target, bound, snap, false) {
 		return &denied{form: f.Machine.V, machine: true}
 	}
 	ks := make([]Kept, len(stored))
@@ -481,12 +479,12 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 	return nil
 }
 
-// refuses is the family's refusal of p, a write at pl of class: what its code says of a bound property, and else what the capture
-// holds for it, c, does; nil where it passes.
-func (s *Sim) refuses(pl Place, p Property, c onCapture, class WriteClass, setting bool,
+// writeRefusal is the family's refusal of p, a write at pl of class: what its code says of a bound property, and else what
+// the capture holds for it, c, does; nil where it passes.
+func (s *Sim) writeRefusal(pl Place, p Property, c onCapture, class WriteClass, setting bool,
 	snap machine.Instant) *profile.Refusal {
-	if s.w.Behaviour != nil && class == WriteBound {
-		if v := s.w.Behaviour.Check(pl.Path, p, snap); v != Unjudged {
+	if s.writeRules.Behaviour != nil && class == WriteBound {
+		if v := s.writeRules.Behaviour.Check(pl.Path, p, snap); v != Unjudged {
 			return s.verdict(v)
 		}
 	}
@@ -495,7 +493,7 @@ func (s *Sim) refuses(pl Place, p Property, c onCapture, class WriteClass, setti
 
 // verdict is the family's answer to a value or an action its code refuses; nil for one it passes or leaves.
 func (s *Sim) verdict(v Verdict) *profile.Refusal {
-	f := s.w.Forms
+	f := s.writeRules.Forms
 	switch v {
 	case NotInList:
 		return &f.NotInList.V
@@ -512,7 +510,7 @@ func (s *Sim) verdict(v Verdict) *profile.Refusal {
 // act carries out an advertised action by the family's code, and says whether the code took it: the machine act it
 // gives, then the values it keeps, or the family's refusal.
 func (s *Sim) act(r *Request, snap machine.Instant) (Answer, bool) {
-	return s.actBy(s.w.Behaviour, r, snap)
+	return s.actBy(s.writeRules.Behaviour, r, snap)
 }
 
 // actBy is act by fam's code; nil takes nothing.
@@ -523,7 +521,7 @@ func (s *Sim) actBy(fam Behaviour, r *Request, snap machine.Instant) (Answer, bo
 	now := snap.Now()
 	props := parameters(r.Write)
 	if r.Write == nil && len(bytes.TrimSpace(r.Body)) > 0 || len(props) > 0 && !wellFormed(props) {
-		return s.reply(s.w.Forms.Malformed.V, now, ""), true
+		return s.reply(s.writeRules.Forms.Malformed.V, now, ""), true
 	}
 	acted := fam.Action(r.Path, props, snap)
 	if acted.Verdict == Unjudged {
@@ -535,9 +533,9 @@ func (s *Sim) actBy(fam Behaviour, r *Request, snap machine.Instant) (Answer, bo
 // stated carries out a form the family's code states that is neither a POST of an action nor a PATCH of a resource, and
 // says whether the code took it; one it does not state, or with a body it cannot read, is left as where none is stated.
 func (s *Sim) stated(r *Request, snap machine.Instant) (Answer, bool) {
-	fa, ok := s.w.Behaviour.(FormActor)
+	fa, ok := s.writeRules.Behaviour.(FormActor)
 	action := strings.Contains(r.Path, "/Actions/")
-	props := written(r.Write)
+	props := setProps(r.Write)
 	if !ok || (r.Method != http.MethodPatch || !action) && (r.Method != http.MethodPost || action) || !wellFormed(props) {
 		return Answer{}, false
 	}
@@ -567,13 +565,13 @@ func (s *Sim) carryOut(acted Acted, props []Property, now time.Time) Answer {
 		return s.reply(*bad, now, acted.Property, arg, acted.Property)
 	}
 	if acted.Act != nil && !s.actOn(acted.Act) {
-		return s.reply(s.w.Forms.Machine.V, now, "")
+		return s.reply(s.writeRules.Forms.Machine.V, now, "")
 	}
 	s.land(acted.Keep, acted.Serve)
 	if acted.Body != nil {
 		return Answer{Status: http.StatusOK, Header: s.dated(typed(s.src.Head(), profile.Redfish), now), Body: acted.Body}
 	}
-	return s.reply(s.w.Forms.Done.V, now, "")
+	return s.reply(s.writeRules.Forms.Done.V, now, "")
 }
 
 func wellFormed(props []Property) bool {
@@ -630,9 +628,9 @@ type onCapture struct {
 	isValue, isAllowed bool
 }
 
-// holds is what body holds for each of props, read in one pass however many there are. A body the reader
+// capturedFor is what body holds for each of props, read in one pass however many there are. A body the reader
 // refuses holds nothing.
-func holds(body []byte, props []Property) []onCapture {
+func capturedFor(body []byte, props []Property) []onCapture {
 	as := make([]redfish.Address, 0, 2*len(props))
 	for _, p := range props {
 		as = append(as, redfish.Address{Pointer: p.Pointer}, redfish.Address{Pointer: p.Pointer + "@Redfish.AllowableValues"})
@@ -654,25 +652,20 @@ func holds(body []byte, props []Property) []onCapture {
 // asked is props but for each object without a member where body has an object, which it leaves as it is, with what body holds
 // for each.
 func asked(body []byte, props []Property) (out []Property, held []onCapture) {
-	for i, c := range holds(body, props) {
-		if kind(props[i].Value) != '{' || kind(c.value) != '{' {
+	for i, c := range capturedFor(body, props) {
+		if JSONKind(props[i].Value) != '{' || JSONKind(c.value) != '{' {
 			out, held = append(out, props[i]), append(held, c)
 		}
 	}
 	return out, held
 }
 
-// refusal is the family's refusal of p against what the capture holds for it, or nil if p passes the value checks.
-func (s *Sim) refusal(p Property, c onCapture) *profile.Refusal {
-	return s.verdict(c.takes(p.Value))
-}
-
 // takes judges v by what the capture holds for a property: Unjudged for a value that the property could hold.
 func (c onCapture) takes(v json.RawMessage) Verdict {
-	if len(v) > MaxValue {
+	if len(v) > maxValue {
 		return FormatError
 	}
-	if c.isValue && kind(c.value) != 'n' && kind(c.value) != kind(v) {
+	if c.isValue && JSONKind(c.value) != 'n' && JSONKind(c.value) != JSONKind(v) {
 		return TypeError
 	}
 	if c.isAllowed {
@@ -685,7 +678,8 @@ func (c onCapture) takes(v json.RawMessage) Verdict {
 	return Unjudged
 }
 
-func kind(v json.RawMessage) byte {
+// JSONKind is the kind of the value v holds: 'b' for a boolean, '0' for a number, else its first byte, and 0 for none.
+func JSONKind(v json.RawMessage) byte {
 	v = json.RawMessage(strings.TrimSpace(string(v)))
 	if len(v) == 0 {
 		return 0
@@ -753,7 +747,7 @@ func (s *Sim) record(method, path string, props ...string) {
 }
 
 func (s *Sim) upload(path string) bool {
-	return path != "" && (path == s.up.push || path == s.up.form || path == s.up.simple)
+	return path != "" && (path == s.uploads.push || path == s.uploads.form || path == s.uploads.simple)
 }
 
 // updateService is where a capture holds the update service.
@@ -787,7 +781,7 @@ func (s *Sim) current(path, tags string, snap machine.Instant) bool {
 	if !ok {
 		return true
 	}
-	res, _, _, _ = s.bound(path, res, snap)
+	res, _, _, _ = s.asServed(path, res, snap)
 	tag, _ := header(res.Header, "ETag")
 	if tag == "" {
 		return true
@@ -811,7 +805,7 @@ func (s *Sim) reply(ref profile.Refusal, now time.Time, prop string, args ...str
 	switch {
 	case ref.Form == profile.Empty:
 		a.Header = s.dated(typed(s.src.Head(), profile.Empty), now)
-	case prop != "" && s.w.Forms.Annotated.V:
+	case prop != "" && s.writeRules.Forms.Annotated.V:
 		var d struct {
 			Error map[string]json.RawMessage `json:"error"`
 		}
@@ -825,8 +819,8 @@ func (s *Sim) reply(ref profile.Refusal, now time.Time, prop string, args ...str
 
 const ws = " \t\r\n"
 
-// MaxValue is the most bytes of one value a write may set.
-const MaxValue = 4 << 10
+// maxValue is the most bytes of one value a write may set.
+const maxValue = 4 << 10
 
 // lands says whether a value stored at pointer is served in body: in place of the one there, or as a new member of
 // the object that would hold it.
@@ -869,11 +863,11 @@ func heldAt(store []Kept, path string) []Kept {
 // spliced into their places, and whether that changed it.
 func (s *Sim) stored(path string, body []byte, ks []Kept, pinned []string, snap machine.Instant) ([]byte, bool) {
 	out, changed := spliced(body, ks, pinned)
-	if s.w == nil || s.w.Behaviour == nil {
+	if s.writeRules == nil || s.writeRules.Behaviour == nil {
 		return out, changed
 	}
 	var shown []Kept
-	for _, p := range s.w.Behaviour.Shown(path, body, s.storeOf(path, snap, false)) {
+	for _, p := range s.writeRules.Behaviour.Shown(path, body, s.storeOf(path, snap, false)) {
 		shown = append(shown, Kept{Place: Place{path, p.Pointer}, Value: p.Value})
 	}
 	out, more := spliced(out, shown, pinned)
@@ -883,17 +877,10 @@ func (s *Sim) stored(path string, body []byte, ks []Kept, pinned []string, snap 
 // spliced is body with each of ks spliced into its place, a place the body lacks added to its object, and whether
 // that changed it. A place at or above or below a pinned pointer is the pin's. Nothing else in body changes.
 func spliced(body []byte, ks []Kept, pinned []string) ([]byte, bool) {
-	var mine []Kept
-	for _, k := range ks {
-		meets := func(p string) bool { return under(k.Pointer, p) || under(p, k.Pointer) }
-		if !slices.ContainsFunc(pinned, meets) {
-			mine = append(mine, k)
-		}
-	}
+	mine := slices.DeleteFunc(slices.Clone(ks), func(k Kept) bool { return meets(k.Pointer, pinned) })
 	if len(mine) == 0 {
 		return body, false
 	}
-	// A place and the object holding it are read apart, since a read takes no place below one it takes.
 	at := make([]redfish.Address, len(mine))
 	in := make([]redfish.Address, len(mine))
 	for i, k := range mine {
@@ -910,15 +897,11 @@ func spliced(body []byte, ks []Kept, pinned []string) ([]byte, bool) {
 			return body, false
 		}
 	}
-	type cut struct {
-		at   redfish.Span
-		text []byte
-	}
-	var cuts []cut
+	var cuts []overwrite
 	adds := map[int]int{} // the cut adding members to the object that ends at each offset
 	for i, k := range mine {
 		if found[i] {
-			cuts = append(cuts, cut{spans[i], k.Value})
+			cuts = append(cuts, overwrite{at: spans[i], text: k.Value})
 			continue
 		}
 		obj := redfish.Span{Start: len(body) - len(bytes.TrimLeft(body, ws)), End: len(bytes.TrimRight(body, ws))}
@@ -946,18 +929,8 @@ func spliced(body []byte, ks []Kept, pinned []string) ([]byte, bool) {
 			member = slices.Concat([]byte(","), member)
 		}
 		adds[end] = len(cuts)
-		cuts = append(cuts, cut{redfish.Span{Start: end, End: end}, member})
+		cuts = append(cuts, overwrite{at: redfish.Span{Start: end, End: end}, text: member})
 	}
-	slices.SortStableFunc(cuts, func(a, b cut) int { return a.at.Start - b.at.Start })
-	out := make([]byte, 0, len(body))
-	from := 0
-	for _, c := range cuts {
-		if c.at.Start < from {
-			continue
-		}
-		out = append(append(out, body[from:c.at.Start]...), c.text...)
-		from = c.at.End
-	}
-	out = append(out, body[from:]...)
+	out := splice(body, cuts)
 	return out, !bytes.Equal(out, body)
 }

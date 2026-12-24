@@ -25,7 +25,6 @@ import (
 	"github.com/sineferro/tyto/internal/credential"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/transport"
 	"github.com/sineferro/tyto/internal/wire"
 )
 
@@ -38,6 +37,9 @@ var errCoding = errors.New("a content coding not read")
 // errRedacted is a request a resume never sends: its target, read back from a body as written, holds a redaction,
 // and so names no path on the BMC.
 var errRedacted = errors.New("its target holds a redaction")
+
+// cancelled are the words of a request the run's own stop cut.
+const cancelled = "cancelled"
 
 var errEventStream = errors.New("event stream")
 
@@ -54,6 +56,7 @@ type call struct {
 	once                 bool          // never sent again on a new connection: a resend may make a second session
 	timeout              time.Duration // in place of --timeout, when above zero
 	alive                bool          // a re-login answers it, so it is not sent again after one
+	witness              bool          // asks whether the credentials are still taken, so a 401 is its answer
 	unpaced              bool          // the recovery wait before it stands in for its pacing
 	stale                bool          // a DELETE of an earlier run's session, which counts toward nothing
 	probeID              capdir.ProbeID
@@ -149,7 +152,7 @@ func (s *state) do(ctx context.Context, c call) (reply, *stop) {
 		// The scrub reads a body decoded, so it never rewrites a compressed stream; one it cannot decode is
 		// never written, nor read.
 		var readable bool
-		if coding, readable = contentCoding(resp.Headers); !readable && !stream {
+		if coding, readable = capdir.ContentCoding(wire.Values(resp.Headers, "Content-Encoding")); !readable && !stream {
 			codingErr = errCoding
 			_, werr = io.Copy(io.Discard, body)
 			return werr
@@ -163,15 +166,15 @@ func (s *state) do(ctx context.Context, c call) (reply, *stop) {
 		switch {
 		case stream:
 			body = http.NoBody
-		case c.keep || s.holding || c.links && gives(resp):
+		case c.keep || s.holding || c.links && mayLink(resp):
 			body = io.TeeReader(body, &kept)
 		}
 		if s.holding {
-			head = transport.Record(resp.Headers)
+			head = recordHeaders(resp.Headers)
 			_, werr = io.Copy(io.Discard, &ended{r: body, cut: &cut})
 		} else {
 			var past bool
-			if file, past, werr = s.bodyFile(seq, transport.Record(resp.Headers), body, &cut, coding != ""); file != nil {
+			if file, past, werr = s.bodyFile(seq, recordHeaders(resp.Headers), body, &cut, coding != ""); file != nil {
 				file.Coding = coding
 			}
 			if past {
@@ -205,7 +208,7 @@ func (s *state) do(ctx context.Context, c call) (reply, *stop) {
 		err = cmp.Or(codingErr, over)
 	}
 	if resp != nil {
-		resp.Body = kept.Bytes()
+		resp.Body = withoutBOM(kept.Bytes())
 	}
 	if fields == nil && ex.Head != nil {
 		fields = ex.Head.Headers // a head cut short has no trailer
@@ -356,7 +359,7 @@ func (s *state) record(c call, seq int, req *wire.Request, rep reply, ex wire.Ex
 }
 
 // recorded is headers as a line records them, with the run's secrets scrubbed from each name and value before
-// transport.Record redacts the credentials, so no redaction it writes is scrubbed again. A credential's value is
+// recordHeaders redacts the credentials, so no redaction it writes is scrubbed again. A credential's value is
 // redacted whole, and is not scrubbed first: its length is the value's own.
 func (s *state) recorded(headers []wire.Header) [][2]string {
 	raw := slices.Clone(headers)
@@ -368,7 +371,7 @@ func (s *state) recorded(headers []wire.Header) [][2]string {
 			raw[i].Value = s.scrub.String(h.Value)
 		}
 	}
-	out := transport.Record(raw)
+	out := recordHeaders(raw)
 	for i := range out {
 		out[i][0] = s.scrub.String(out[i][0])
 	}
@@ -378,17 +381,11 @@ func (s *state) recorded(headers []wire.Header) [][2]string {
 // aboutToProbe records in the journal the probe about to be sent, before it is: each attempt, so the
 // line of one that never went out stays listed.
 func (s *state) aboutToProbe(id capdir.ProbeID) *stop {
-	if s.writeErr != nil {
-		return s.writeErr
+	if s.writeErr == nil {
+		s.j.Probes = append(s.j.Probes, capdir.SentProbe{ID: id})
+		s.save("probe")
 	}
-	s.j.Probes = append(s.j.Probes, capdir.SentProbe{ID: id})
-	s.pending = false
-	if s.w.Journal(s.journal()) != nil {
-		s.writeFailed()
-		return s.writeErr
-	}
-	killHook("probe", s.lastLine)
-	return nil
+	return s.writeErr
 }
 
 // told are the errors the run's decisions tell apart, by the fixed words a line carries for each, which
@@ -453,7 +450,7 @@ func describe(err error, maxBody int64) string {
 	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
 		return "EOF"
 	case errors.Is(err, context.Canceled):
-		return "cancelled"
+		return cancelled
 	}
 	return "connection failed"
 }
@@ -482,11 +479,14 @@ func (s *state) commit() (*capdir.Body, bool) {
 }
 
 // writeFailed holds the output's failure as the run's stop: a partial capture once the run has logged
-// in, and an internal error before.
+// in, and an internal error before. A failure held already stands.
 func (s *state) writeFailed() {
+	if s.writeErr != nil {
+		return
+	}
 	kind := exit.Internal
 	if s.loggedIn {
-		kind = capdir.StopWriteError.Exit()
+		kind = exitOf(capdir.StopWriteError)
 	}
 	s.writeErr = &stop{capdir.StopWriteError, kind}
 }
@@ -544,32 +544,84 @@ func (s *state) get(ctx context.Context, c call) (reply, *stop) {
 	}
 }
 
-// attempt sends c once, logging in again on a 401 to credentials as the window allows. With a stop it
-// returns the last reply sent.
+// attempt sends c once, logging in again on a 401 to credentials as the window allows. A 401 the session outlives, or
+// that comes again straight after a login the BMC took, is the resource's own answer; one that goes with a 401 to what
+// the run has read before ends it, as does one under Basic auth before anything was read. With a stop it returns the
+// last reply sent.
 func (s *state) attempt(ctx context.Context, c call) (reply, *stop) {
 	rep, st := s.do(ctx, c)
-	if st != nil || !c.creds || rep.resp == nil || rep.resp.Status != http.StatusUnauthorized {
+	if st != nil || !c.creds || c.witness || rep.resp == nil {
 		return rep, st
 	}
-	if s.r.Auth.Basic || s.inWindow() {
-		return rep, stopped(capdir.StopAuth)
+	if rep.resp.Status != http.StatusUnauthorized {
+		if s.witness == "" && rep.err == nil && rep.resp.Status/100 == 2 && !loginless(c.target) {
+			s.witness = c.target
+		}
+		return rep, nil
 	}
-	if st := s.relogin(ctx); st != nil {
-		return rep, st
+	stands := false
+	if s.r.Auth.Basic || s.inWindow() || s.refusing && s.witness != "" {
+		if stands, st = s.stands(ctx, c.target); st != nil {
+			return rep, st
+		}
 	}
-	if c.alive {
-		return reply{}, nil
+	if !stands {
+		if s.r.Auth.Basic || s.inWindow() {
+			return rep, stopped(capdir.StopAuth)
+		}
+		if st := s.relogin(ctx); st != nil {
+			return rep, st
+		}
+		if c.alive {
+			return reply{}, nil
+		}
+		again, st := s.do(ctx, c)
+		switch {
+		case st != nil && again.seq == 0:
+			return rep, st
+		case st != nil:
+			return again, st
+		case again.resp == nil || again.resp.Status != http.StatusUnauthorized:
+			return again, nil
+		}
+		rep = again
+		if stands, st = s.stands(ctx, c.target); st != nil {
+			return rep, st
+		}
+		if !stands {
+			return rep, stopped(capdir.StopAuth)
+		}
 	}
-	again, st := s.do(ctx, c)
-	switch {
-	case st != nil && again.seq == 0:
-		return rep, st
-	case st != nil:
-		return again, st
-	case again.resp != nil && again.resp.Status == http.StatusUnauthorized:
-		return again, stopped(capdir.StopAuth)
+	s.refusing = true
+	if s.r.Log != nil {
+		s.r.Log.Warn("a resource was refused with a 401, and the run goes on without it", "url", s.scrub.String(c.target),
+			"seq", rep.seq)
 	}
-	return again, nil
+	return rep, nil
+}
+
+// stands says whether the BMC still takes the run's credentials, a 401 to target aside: it asks again for the first
+// resource it read that needs them, once. With none read yet nothing says it does not, but for Basic auth, whose first
+// request is its login.
+func (s *state) stands(ctx context.Context, target string) (bool, *stop) {
+	switch s.witness {
+	case "":
+		return !s.r.Auth.Basic, nil
+	case target:
+		return false, nil
+	}
+	rep, st := s.get(ctx, call{phase: capdir.PhaseHealth, target: s.witness, witness: true})
+	return rep.resp == nil || rep.resp.Status != http.StatusUnauthorized, st
+}
+
+// loginless says whether target is one of those the Redfish standard has a BMC answer without a login, so that its answer
+// says nothing of the run's credentials.
+func loginless(target string) bool {
+	switch strings.TrimRight(target, "/") {
+	case "/redfish", "/redfish/v1", "/redfish/v1/$metadata", "/redfish/v1/odata":
+		return true
+	}
+	return false
 }
 
 // inWindow reports whether the last re-login is too recent for another.
@@ -615,36 +667,11 @@ func (s *state) redacted(target string) bool {
 	return s.prior != nil && credential.Holds(target)
 }
 
-// contentCoding is a response's one content coding, gzip or deflate, empty for none; false for one the run cannot
-// decode, or for more than one.
-func contentCoding(headers []wire.Header) (string, bool) {
-	var all []string
-	for _, h := range headers {
-		if !strings.EqualFold(h.Name, "Content-Encoding") {
-			continue
-		}
-		for c := range strings.SplitSeq(h.Value, ",") {
-			if c = strings.ToLower(strings.TrimSpace(c)); c != "" && c != "identity" {
-				all = append(all, c)
-			}
-		}
-	}
-	switch {
-	case len(all) == 0:
-		return "", true
-	case len(all) == 1 && (all[0] == "gzip" || all[0] == "x-gzip"):
-		return "gzip", true
-	case len(all) == 1 && all[0] == "deflate":
-		return "deflate", true
-	}
-	return "", false
-}
-
 // Decoded is body as a capture writes it from an answer with head, and the content coding it was decoded from: gzip or
 // deflate, decoded whole to no more than limit bytes. A body that is not so decoded, being of no bytes, of no coding or
 // of one a capture does not read, or not decoding whole within limit, is as it came, its coding none.
 func Decoded(head []wire.Header, body []byte, limit int64) (string, []byte) {
-	coding, ok := contentCoding(head)
+	coding, ok := capdir.ContentCoding(wire.Values(head, "Content-Encoding"))
 	if !ok || coding == "" || len(body) == 0 {
 		return "", body
 	}
@@ -659,14 +686,15 @@ func Decoded(head []wire.Header, body []byte, limit int64) (string, []byte) {
 // do not decode, or past the bound, it ends, and err says why.
 type decoded struct {
 	r    io.Reader
+	src  io.Reader // the body as sent
 	left int64
 	err  error
 }
 
 // decodedOf is body decoded from coding, gzip or deflate, which a server sends zlib-wrapped or raw.
 func decodedOf(coding string, body io.Reader, limit int64) *decoded {
-	d := &decoded{left: limit}
 	br := bufio.NewReader(body)
+	d := &decoded{src: br, left: limit}
 	var err error
 	switch h, _ := br.Peek(2); {
 	case len(h) == 0:
@@ -702,6 +730,10 @@ func (d *decoded) Read(p []byte) (int, error) {
 	case err != nil && err != io.EOF:
 		d.err = errCoding
 		return n, nil
+	case err == io.EOF:
+		// A deflate stream ends before the body does, and a body not read to its end costs the connection. What its
+		// reading meets there is the exchange's to tell.
+		_, _ = io.Copy(io.Discard, d.src)
 	}
 	return n, err
 }

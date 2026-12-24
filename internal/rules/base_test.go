@@ -16,13 +16,13 @@ func hitLines(t *testing.T, s *rules.Set, bodies []string) []string {
 	t.Helper()
 	var out []string
 	for i, b := range bodies {
-		_, err := s.WalkAll([]byte(b), func(h rules.Hit) {
+		_, err := s.Scan([]byte(b), true, func(h rules.Hit) {
 			o := h.Original
 			out = append(out, fmt.Sprintf("%d kind=%d at=%d class=%s value=%q prefix=%q domain=%t image=%t fb=%t num=%t "+
 				"names=%s plain=%q",
 				i, h.Kind, h.Offset, o.Class, o.Value, o.Prefix, o.Domain, o.Image, h.Fallback, o.Number,
 				strings.Join(h.Names, "/"), h.Value))
-		})
+		}, nil)
 		if err != nil {
 			t.Fatalf("Walk body %d: %v", i, err)
 		}

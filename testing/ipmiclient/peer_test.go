@@ -14,6 +14,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
@@ -37,15 +38,15 @@ type peer struct {
 	t         *testing.T
 	conn      net.Conn
 	suite     ipmi.Suite
-	user, bmc ipmi.Key
+	user, bmc rmcp.Key
 	records   []byte // of its cipher suites
 
-	hand   ipmi.Handshake
+	hand   rmcp.Handshake
 	level  ipmi.Privilege
-	cipher ipmi.Cipher
-	window ipmi.Window
+	cipher rmcp.Cipher
+	window rmcp.Window
 	sent   uint32
-	last   ipmi.Message // the response made last
+	last   rmcp.Message // the response made last
 
 	seen     chan []byte   // every datagram that came
 	answered chan struct{} // one for each of them, once the client's side of the pipe has taken every answer to it
@@ -64,9 +65,9 @@ func suite(id uint8) ipmi.Suite {
 	return s
 }
 
-func mustKey(t *testing.T, secret string) ipmi.Key {
+func mustKey(t *testing.T, secret string) rmcp.Key {
 	t.Helper()
-	k, err := ipmi.NewKey([]byte(secret))
+	k, err := rmcp.NewKey([]byte(secret))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +91,7 @@ func connectedBy(t *testing.T, near, far net.Conn, l ipmiclient.Login, seed stri
 	context.Context) {
 	t.Helper()
 	p := &peer{t: t, conn: far, suite: l.Suite, user: mustKey(t, l.Password), bmc: mustKey(t, l.BMCKey),
-		hand: ipmi.Handshake{User: l.User, SystemRandom: [16]byte([]byte("system's random.")),
+		hand: rmcp.Handshake{User: l.User, SystemRandom: [16]byte([]byte("system's random.")),
 			SystemGUID: [16]byte([]byte("the system's id."))},
 		seen: make(chan []byte, 1024), answered: make(chan struct{}, 1024)}
 	served := make(chan struct{})
@@ -171,29 +172,29 @@ func (p *peer) must(b []byte, err error) []byte {
 }
 
 func (p *peer) packet(kind uint8, m interface{ MarshalBinary() ([]byte, error) }) []byte {
-	return p.must(ipmi.Encode(ipmi.Packet{Type: kind, Payload: p.must(m.MarshalBinary())}))
+	return p.must(rmcp.Encode(rmcp.Packet{Type: kind, Payload: p.must(m.MarshalBinary())}))
 }
 
 // answer is the datagram that answers b, or nil for one to be dropped.
 func (p *peer) answer(b []byte) []byte {
-	d, err := ipmi.Decode(b, 1024)
+	d, err := rmcp.Decode(b, 1024)
 	if err != nil {
 		return nil
 	}
 	switch d := d.(type) {
-	case ipmi.Ping:
-		return p.must(ipmi.Encode(ipmi.Pong{Tag: d.Tag, Enterprise: ipmi.ASFEnterprise, Entities: ipmi.EntitiesIPMI}))
-	case ipmi.Legacy:
-		return p.must(ipmi.Encode(ipmi.Legacy{Payload: p.runs(d.Payload)}))
-	case ipmi.Packet:
+	case rmcp.Ping:
+		return p.must(rmcp.Encode(rmcp.Pong{Tag: d.Tag, Enterprise: rmcp.ASFEnterprise, Entities: rmcp.EntitiesIPMI}))
+	case rmcp.Legacy:
+		return p.must(rmcp.Encode(rmcp.Legacy{Payload: p.runs(d.Payload)}))
+	case rmcp.Packet:
 		switch {
-		case d.SessionID == 0 && d.Type == ipmi.PayloadIPMI:
-			return p.must(ipmi.Encode(ipmi.Packet{Payload: p.runs(d.Payload)}))
+		case d.SessionID == 0 && d.Type == rmcp.PayloadIPMI:
+			return p.must(rmcp.Encode(rmcp.Packet{Payload: p.runs(d.Payload)}))
 		case d.SessionID == 0:
 			return p.sets(d)
 		case d.SessionID == p.hand.SystemID:
 			payload, err := p.cipher.Open(d, &p.window)
-			if err != nil || d.Type != ipmi.PayloadIPMI {
+			if err != nil || d.Type != rmcp.PayloadIPMI {
 				return nil
 			}
 			p.sent++
@@ -204,68 +205,68 @@ func (p *peer) answer(b []byte) []byte {
 }
 
 func (p *peer) seal(sequence uint32, payload []byte) []byte {
-	return p.must(p.cipher.Seal(ipmi.Packet{SessionID: p.hand.ConsoleID, Sequence: sequence, Payload: payload},
+	return p.must(p.cipher.Seal(rmcp.Packet{SessionID: p.hand.ConsoleID, Sequence: sequence, Payload: payload},
 		[16]byte{byte(sequence)}))
 }
 
 // sets answers a message of a session setup.
-func (p *peer) sets(d ipmi.Packet) []byte {
+func (p *peer) sets(d rmcp.Packet) []byte {
 	switch d.Type {
-	case ipmi.PayloadOpenRequest:
-		m, err := ipmi.ParseOpenRequest(d.Payload)
-		rsp := ipmi.OpenResponse{Tag: m.Tag, ConsoleID: m.ConsoleID, Privilege: m.Privilege, SystemID: systemID,
+	case rmcp.PayloadOpenRequest:
+		m, err := rmcp.ParseOpenRequest(d.Payload)
+		rsp := rmcp.OpenResponse{Tag: m.Tag, ConsoleID: m.ConsoleID, Privilege: m.Privilege, SystemID: systemID,
 			Authentication: p.suite.Authentication, Integrity: p.suite.Integrity, Confidentiality: p.suite.Confidentiality}
 		if err != nil || !slices.Equal(m.Authentication, []ipmi.Authentication{p.suite.Authentication}) ||
 			!slices.Equal(m.Integrity, []ipmi.Integrity{p.suite.Integrity}) ||
 			!slices.Equal(m.Confidentiality, []ipmi.Confidentiality{p.suite.Confidentiality}) {
-			rsp.Status = ipmi.StatusNoSuiteMatch
+			rsp.Status = rmcp.StatusNoSuiteMatch
 		} else {
 			p.hand.Suite, p.hand.ConsoleID, p.hand.SystemID = p.suite, m.ConsoleID, systemID
 		}
-		return p.packet(ipmi.PayloadOpenResponse, rsp)
-	case ipmi.PayloadRAKP1:
-		m, err := ipmi.ParseRAKP1(d.Payload)
-		rsp := ipmi.RAKP2{Tag: m.Tag, ConsoleID: p.hand.ConsoleID, SystemRandom: p.hand.SystemRandom,
+		return p.packet(rmcp.PayloadOpenResponse, rsp)
+	case rmcp.PayloadRAKP1:
+		m, err := rmcp.ParseRAKP1(d.Payload)
+		rsp := rmcp.RAKP2{Tag: m.Tag, ConsoleID: p.hand.ConsoleID, SystemRandom: p.hand.SystemRandom,
 			SystemGUID: p.hand.SystemGUID}
 		switch {
 		case err != nil:
-			rsp.Status = ipmi.StatusIllegalParameter
+			rsp.Status = rmcp.StatusIllegalParameter
 		case m.SystemID != p.hand.SystemID:
-			rsp.Status, rsp.ConsoleID = ipmi.StatusInvalidSessionID, 0 // whose session it was to be is not known
+			rsp.Status, rsp.ConsoleID = rmcp.StatusInvalidSessionID, 0 // whose session it was to be is not known
 		case m.User != p.hand.User:
-			rsp.Status = ipmi.StatusUnauthorizedName
+			rsp.Status = rmcp.StatusUnauthorizedName
 		default:
 			p.hand.ConsoleRandom, p.hand.Role = m.ConsoleRandom, m.Role
 			rsp.Code = p.must(p.hand.RAKP2Code(p.user))
 		}
-		return p.packet(ipmi.PayloadRAKP2, rsp)
-	case ipmi.PayloadRAKP3:
-		m, err := ipmi.ParseRAKP3(d.Payload)
-		if m.Status != ipmi.StatusOK {
+		return p.packet(rmcp.PayloadRAKP2, rsp)
+	case rmcp.PayloadRAKP3:
+		m, err := rmcp.ParseRAKP3(d.Payload)
+		if m.Status != rmcp.StatusOK {
 			return nil
 		}
-		rsp := ipmi.RAKP4{Tag: m.Tag, ConsoleID: p.hand.ConsoleID}
+		rsp := rmcp.RAKP4{Tag: m.Tag, ConsoleID: p.hand.ConsoleID}
 		if err != nil || m.SystemID != p.hand.SystemID || p.hand.VerifyRAKP3(m.Code, p.user) != nil {
-			rsp.Status = ipmi.StatusInvalidCheckValue
-			return p.packet(ipmi.PayloadRAKP4, rsp)
+			rsp.Status = rmcp.StatusInvalidCheckValue
+			return p.packet(rmcp.PayloadRAKP4, rsp)
 		}
 		rsp.Code = p.must(p.hand.RAKP4Code(p.user, p.bmc))
 		if p.cipher, err = p.hand.Cipher(p.user, p.bmc); err != nil {
 			p.t.Error(err)
 		}
-		p.window, p.sent, p.level = ipmi.Window{}, 0, ipmi.PrivilegeUser
-		return p.packet(ipmi.PayloadRAKP4, rsp)
+		p.window, p.sent, p.level = rmcp.Window{}, 0, ipmi.PrivilegeUser
+		return p.packet(rmcp.PayloadRAKP4, rsp)
 	}
 	return nil
 }
 
 // runs is the response to a request.
 func (p *peer) runs(payload []byte) []byte {
-	m, err := ipmi.ParseMessage(payload)
+	m, err := rmcp.ParseMessage(payload)
 	if err != nil || m.To != 0x20 || m.From != 0x81 {
 		p.t.Errorf("a request from %#x to %#x: %v", m.From, m.To, err)
 	}
-	rsp := ipmi.Message{To: m.From, From: m.To, NetFn: m.NetFn | 1, Sequence: m.Sequence, Command: m.Command}
+	rsp := rmcp.Message{To: m.From, From: m.To, NetFn: m.NetFn | 1, Sequence: m.Sequence, Command: m.Command}
 	switch {
 	case m.NetFn != app:
 		rsp.Completion, rsp.Data = 0xc1, m.Data

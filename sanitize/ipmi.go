@@ -9,13 +9,12 @@ import (
 
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/credential"
-	"github.com/sineferro/tyto/internal/format/ipmi"
 	"github.com/sineferro/tyto/internal/identity"
 )
 
 // ipmiOriginal is the original a field of an IPMI dump holds, by its name, when it holds one.
 func (c *collector) ipmiOriginal(name, value string) (identity.Original, bool) {
-	class, _ := ipmi.Class(name)
+	class, _ := ipmiClass(name)
 	o := identity.Original{Class: class, Value: value}
 	switch class {
 	case identity.Serial:
@@ -27,33 +26,31 @@ func (c *collector) ipmiOriginal(name, value string) (identity.Original, bool) {
 	return o, class.Known() && class.Admits(value)
 }
 
-// ipmi collects the originals the fields of the dumps hold, and the shapes the event log's and the tables' rows
-// hold, in file order.
+// ipmi collects the originals the fields of the dumps hold, and the shapes the tables' rows hold, in file order.
 func (c *collector) ipmi(files []ipmiFile) error {
 	for _, f := range files {
-		table := slices.Contains(ipmi.Tables, f.name)
+		table := slices.Contains(ipmiTables, f.name)
 		for line := range strings.SplitSeq(f.text, "\n") {
-			var found []identity.Original
-			switch name, value, ok := ipmi.Field(line); {
-			case f.name == "sel" || table:
-				found = freeText(line)
+			if table {
 				if err := c.shapes(line, false, true); err != nil {
 					return err
 				}
-			case ok:
+				for _, o := range freeText(line) {
+					if err := c.addUnskipped(o); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if name, value, ok := ipmiField(line); ok {
 				if o, isOriginal := c.ipmiOriginal(name, value); isOriginal {
-					found = append(found, o)
+					if err := c.addUnskipped(o); err != nil {
+						return err
+					}
 				}
 			}
-			for _, o := range found {
-				if err := c.addUnskipped(o); err != nil {
-					return err
-				}
-			}
-			if f.name != "sel" && !table {
-				if err := c.shapes(line, false, false); err != nil {
-					return err
-				}
+			if err := c.shapes(line, false, false); err != nil {
+				return err
 			}
 		}
 	}
@@ -65,11 +62,11 @@ func (c *collector) ipmi(files []ipmiFile) error {
 func writeIPMI(dir string, files []ipmiFile, p *plan, w *written) ([]ipmiFile, error) {
 	var out []ipmiFile
 	for _, f := range files {
-		table := slices.Contains(ipmi.Tables, f.name)
+		table := slices.Contains(ipmiTables, f.name)
 		lines := strings.Split(f.text, "\n")
 		for i, l := range lines {
-			if name, value, ok := ipmi.Field(l); ok && !table && value != "" && !credential.Marked(value) {
-				if class, _ := ipmi.Class(name); class == identity.Secret {
+			if name, value, ok := ipmiField(l); ok && !table && value != "" && !credential.Marked(value) {
+				if class, _ := ipmiClass(name); class == identity.Secret {
 					pos := strings.IndexByte(l, ':') + 1
 					pos += strings.Index(l[pos:], value)
 					l = l[:pos] + redaction(len(value)) + l[pos+len(value):]
@@ -94,11 +91,11 @@ func scanIPMI(files []ipmiFile, deny []string, waivers []Waiver, opts scanOption
 		return nil, err
 	}
 	for _, f := range files {
-		table := slices.Contains(ipmi.Tables, f.name)
+		table := slices.Contains(ipmiTables, f.name)
 		for i, line := range strings.Split(f.text, "\n") {
 			w := where{file: f.name, path: []string{at(i)}}
-			if name, _, ok := ipmi.Field(line); ok && !table {
-				if _, known := ipmi.Class(name); !known {
+			if name, _, ok := ipmiField(line); ok && !table {
+				if _, known := ipmiClass(name); !known {
 					if err := s.add(w.file, w.path, nil, 0, 0, "field", kindNotice,
 						"the field is not one known to hold no identifier: review it"); err != nil {
 						return nil, err

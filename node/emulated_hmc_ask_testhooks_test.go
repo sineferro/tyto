@@ -22,7 +22,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/machines"
@@ -210,9 +210,7 @@ func TestEmulatedHMCRefused(t *testing.T) {
 			e, _ := hmcUp(t, cfg, p, 1)
 			got, root := hmcFirmware(t, e.n)
 			hmcAnswers(t, e, root)
-			e.n.mu.Lock()
-			l := e.n.life
-			e.n.mu.Unlock()
+			l := e.n.lifeNow()
 			l.relays[hmcID].halt()
 			addr := e.n.RedfishAddr().String()
 			if code, body := nodetest.GetWith(t, addr, hmcPath, nodetest.LoginAt(t, addr, replayAccount)); code != 200 ||
@@ -228,7 +226,7 @@ func TestEmulatedHMCLinkToBMC(t *testing.T) {
 	t.Run("an emulated HMC reaches its BMC", func(t *testing.T) {
 		t.Run("from an emulated HMC to the simulated BMC, which answers on the stream as any client, its login included",
 			func(t *testing.T) {
-				p := vmtest.NewProgram(t)
+				p := qemutest.NewProgram(t)
 				img := filepath.Join(t.TempDir(), "image")
 				testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 				sum := sha256.Sum256(emutest.Image())
@@ -262,7 +260,7 @@ func TestEmulatedHMCLinkToBMC(t *testing.T) {
 
 func TestEmulatedLinkPanic(t *testing.T) {
 	t.Run("a panic of the simulated BMC as it answers a link is its life's crash, and the node carries on", func(t *testing.T) {
-		p := vmtest.NewProgram(t)
+		p := qemutest.NewProgram(t)
 		img := filepath.Join(t.TempDir(), "image")
 		testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 		sum := sha256.Sum256(emutest.Image())
@@ -338,7 +336,7 @@ func TestEmulatedHMCHeldWrite(t *testing.T) {
 			nodetest.Within(t, done) // the clock stands, so the request's own bound never ends it
 			_, _ = c.Read(make([]byte, 1))
 			free := make(chan struct{})
-			go func() { defer close(free); e.n.serving().Pause()() }()
+			go func() { defer close(free); e.n.current().Pause()() }()
 			nodetest.Within(t, free) // the write has given the BMC's turn back
 		})
 	}

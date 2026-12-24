@@ -10,7 +10,6 @@ import (
 	"errors"
 	"hash"
 	"io"
-	"io/fs"
 	"os"
 	"syscall"
 
@@ -46,6 +45,15 @@ func (x *headHash) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// sum is the hash of all that was written.
+func (x *headHash) sum() []byte {
+	if !x.done {
+		x.h.Write(unstamped(x.head))
+		x.head, x.done = nil, true
+	}
+	return x.h.Sum(nil)
+}
+
 // unstamped is a trace's header line without its stamp; a line that is no header is left as it is, for the reader
 // refuses it.
 func unstamped(line []byte) []byte {
@@ -74,45 +82,6 @@ func treeSum(sums map[string][sha256.Size]byte) string {
 	return hashLines(lines)
 }
 
-// outputSum is the hash of the trace output at dir: every file but the root marker, the header without a stamp.
-func outputSum(dir string) (string, error) {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return "", err
-	}
-	defer root.Close()
-	sums := map[string][sha256.Size]byte{}
-	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || rel == marker.Name {
-			return err
-		}
-		f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		h := sha256.New()
-		var w io.Writer = h
-		if rel == trace.File {
-			w = &headHash{h: h}
-		}
-		if _, err := io.Copy(w, f); err != nil {
-			return err
-		}
-		if hh, ok := w.(*headHash); ok && !hh.done {
-			h.Write(unstamped(hh.head))
-		}
-		var s [sha256.Size]byte
-		copy(s[:], h.Sum(nil))
-		sums[rel] = s
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	return treeSum(sums), nil
-}
-
 // stampTrace rewrites the header of the trace output at dir with the stamp of a clean run: this build, the rule
 // files, the output's hash and the hash of the report at reportPath. It is the last thing a clean run writes.
 func stampTrace(dir, reportPath string, set *rules.Set) error {
@@ -120,12 +89,12 @@ func stampTrace(dir, reportPath string, set *rules.Set) error {
 	if err != nil {
 		return err
 	}
-	output, err := outputSum(dir)
+	lines, err := treeLines(dir, "", func(name string) bool { return name == marker.Name })
 	if err != nil {
 		return err
 	}
 	sum := sha256.Sum256(rep)
-	z := &trace.Sanitized{Sanitizer: version.String(), Rules: []trace.RuleFile{}, Output: output,
+	z := &trace.Sanitized{Sanitizer: version.String(), Rules: []trace.RuleFile{}, Output: hashLines(lines),
 		Report: hex.EncodeToString(sum[:])}
 	for _, f := range set.Files() {
 		z.Rules = append(z.Rules, trace.RuleFile{Name: f.Name, Version: f.Version, SHA256: f.SHA256})

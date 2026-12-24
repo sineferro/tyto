@@ -3,6 +3,7 @@
 package generate
 
 import (
+	"bytes"
 	"cmp"
 	"maps"
 	"regexp"
@@ -102,14 +103,9 @@ func Generate(rs []Resource, stated []platform.StatedRow, aliases profile.Aliase
 		if !valued(q) || !isKey {
 			continue
 		}
-		value, err := controller.MachineWord(k, q.Value)
-		if err != nil {
-			return Binding{}, rowErr(over[q.ID()].index, ErrWord)
+		if err := b.set(k, q.Value, over[q.ID()].index); err != nil {
+			return Binding{}, err
 		}
-		if was, set := b.State[k]; set && was != value {
-			return Binding{}, rowErr(over[q.ID()].index, ErrQuantity)
-		}
-		b.State[k] = value
 	}
 	controllers := map[string]string{}
 	for _, r := range rs {
@@ -144,23 +140,36 @@ func Generate(rs []Resource, stated []platform.StatedRow, aliases profile.Aliase
 		s.Form = cmp.Or(s.Form, AsCaptured)
 		s.Kind = cmp.Or(kinds[s.Source], map[byte]Kind{'"': Enum, 't': Bool, 'f': Bool}[s.lit.kind], Gauge)
 		if k, isKey := s.Source.Key(); isKey && k.Class() != machine.QuantityKey && s.lit.kind != 'n' {
-			value, err := controller.MachineWord(k, s.lit.text)
-			if err != nil {
-				return Binding{}, rowErr(s.index, ErrWord)
+			if err := b.set(k, s.lit.text, s.index); err != nil {
+				return Binding{}, err
 			}
-			if was, set := b.State[k]; set && was != value {
-				return Binding{}, rowErr(s.index, ErrQuantity)
-			}
-			b.State[k] = value
 		}
 		b.Rows = append(b.Rows, s.Row)
 	}
-	byPlace := func(x, y Row) int {
-		return cmp.Or(strings.Compare(x.Path, y.Path), strings.Compare(x.Pointer, y.Pointer))
-	}
-	slices.SortFunc(b.Rows, byPlace)
-	slices.SortFunc(b.Overridden, byPlace)
+	b.sort()
 	return b, nil
+}
+
+// sort puts the rows in order of their places.
+func (b *Binding) sort() {
+	for _, rows := range [][]Row{b.Rows, b.Overridden} {
+		slices.SortFunc(rows, func(x, y Row) int {
+			return cmp.Or(strings.Compare(x.Path, y.Path), strings.Compare(x.Pointer, y.Pointer))
+		})
+	}
+}
+
+// set gives the machine key k the captured value, for the stated row at index, which gives no key two values.
+func (b *Binding) set(k machine.Key, captured string, index int) error {
+	value, err := controller.MachineWord(k, captured)
+	if err != nil {
+		return rowErr(index, ErrWord)
+	}
+	if was, set := b.State[k]; set && was != value {
+		return rowErr(index, ErrQuantity)
+	}
+	b.State[k] = value
+	return nil
 }
 
 // valued says whether q's authoritative value is one the machine can hold: a measure or a state number only as
@@ -235,17 +244,26 @@ func intervals(rs []Resource) map[string]time.Duration {
 	}
 	out := map[string]time.Duration{}
 	for _, r := range rs {
+		if !mayHold(r.Body, "#MetricReport.") {
+			continue
+		}
 		f, err := redfish.Fields(r.Body, "/@odata.type", "/MetricReportDefinition/@odata.id")
 		typ, def := f["/@odata.type"], f["/MetricReportDefinition/@odata.id"]
 		if err != nil || !typ.IsText || !strings.HasPrefix(typ.Text, "#MetricReport.") || !def.IsText {
 			continue
 		}
-		g, err := redfish.Fields(bodies[def.Text], "/Schedule/RecurrenceInterval")
+		g, err := redfish.Fields(bodies[linked(bodies, def.Text)], "/Schedule/RecurrenceInterval")
 		if every, ok := seconds(g["/Schedule/RecurrenceInterval"].Text); err == nil && ok {
 			out[r.Path] = every
 		}
 	}
 	return out
+}
+
+// mayHold says whether a string of the JSON body may hold text, of ASCII and no slash, quote or backslash: it does only as
+// written or behind a \u escape. It spares the bodies of every other type a walk.
+func mayHold(body []byte, text string) bool {
+	return bytes.Contains(body, []byte(text)) || bytes.Contains(body, []byte(`\u`))
 }
 
 // maxInterval bounds an interval, well within what a duration holds.
@@ -273,10 +291,6 @@ func seconds(d string) (time.Duration, bool) {
 }
 
 var interval = regexp.MustCompile(`^P(?:([0-9]+)D)?(?:T(?:([0-9]+)H)?(?:([0-9]+)M)?(?:([0-9]+)S)?)?$`)
-
-// surfaces name the surfaces whose form the family profile gives.
-var surfaces = map[profile.Surface]string{profile.SensorReading: "sensor-reading", profile.Legacy: "legacy",
-	profile.Listed: "listed", profile.Report: "report"}
 
 // Bounds are the rows by path as a controller writes them: each value in the number form p gives the surface of
 // the row's controller, or the row's own, floored where it says so. A

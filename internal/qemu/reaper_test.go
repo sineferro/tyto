@@ -422,3 +422,21 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+// A shell set up for capture holds a BMC's credentials, which the program is not to inherit.
+func TestEnvironment(t *testing.T) {
+	t.Setenv("TYTO_PASSWORD", "fake-pass")
+	t.Setenv("QEMU_TEST_KEPT", "1")
+	p, children := New(os.Args[0], []string{"idle"}, io.Discard)
+	t.Cleanup(p.HangUp)
+	for _, f := range children {
+		f.Close()
+	}
+	env := strings.Join(p.Cmd.Environ(), "\n") + "\n"
+	if strings.Contains(env, "TYTO_") {
+		t.Error("the program inherits a TYTO_ variable")
+	}
+	if !strings.Contains(env, "QEMU_TEST_KEPT=1\n") {
+		t.Error("the program does not inherit the rest of the environment")
+	}
+}

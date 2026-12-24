@@ -17,6 +17,7 @@ import (
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
+	"github.com/sineferro/tyto/internal/format/trace"
 	"github.com/sineferro/tyto/internal/identity"
 	"github.com/sineferro/tyto/internal/marker"
 	"github.com/sineferro/tyto/internal/rules"
@@ -112,7 +113,7 @@ func (j *job) draw() error {
 		p, err = draw()
 	}
 	if p != nil {
-		p.versions = c.guards.versions
+		p.versions, p.common = c.guards.versions, c.common
 	}
 	switch {
 	case errors.Is(err, errTooMany):
@@ -137,7 +138,7 @@ func (j *job) write(out string) error {
 		if err != nil {
 			return refusal(atrest.Kind(err), "the output could not be written")
 		}
-		j.scanned, err = scanIPMI(files, j.deny, j.waivers, j.scanOptions())
+		j.scanned, err = scanIPMI(files, j.deny, j.waivers, j.scanOptions(j.written))
 		return j.scanFailed(err)
 	}
 	e := &etagDrop{}
@@ -159,7 +160,7 @@ func (j *job) write(out string) error {
 		return refusal(atrest.Kind(err), "the output could not be written")
 	}
 	j.written = w
-	j.scanned, err = scanTree(out, j.lim, "output", j.set, j.deny, j.waivers, j.scanOptions())
+	j.scanned, err = scanTree(out, j.lim, "output", j.set, j.deny, j.waivers, j.scanOptions(j.written))
 	return j.scanFailed(err)
 }
 
@@ -175,9 +176,9 @@ func (j *job) scanFailed(err error) error {
 	return nil
 }
 
-func (j *job) scanOptions() scanOptions {
-	return scanOptions{originals: j.plan.sw.spans, regenerated: j.plan.regenerated, kept: j.written.kept,
-		words: j.written.words, opaque: j.written.opaque, pages: j.written.pages, live: j.c.liveSet()}
+func (j *job) scanOptions(w *written) scanOptions {
+	return scanOptions{originals: j.plan.sw.spans, regenerated: j.plan.regenerated, kept: w.kept, words: w.words,
+		opaque: w.opaque, pages: w.pages, live: j.c.liveSet()}
 }
 
 // report writes the report and returns the unwaived findings. An output that will lose its marker is hashed
@@ -190,19 +191,15 @@ func (j *job) report(out, reportPath string) (int, error) {
 			open++
 		}
 	}
-	unmarked := func(name string) bool { return name == marker.Name }
+	isMarker := func(name string) bool { return name == marker.Name }
 	var lines []string
 	var err error
 	switch {
 	case out == "":
 	case j.fileOut:
-		var line string
-		line, err = fileLine(out, filepath.Base(out))
-		lines = []string{line}
-	case open == 0:
-		lines, err = treeLines(out, "", unmarked)
+		lines, err = fileLine(out, filepath.Base(out))
 	default:
-		lines, err = treeLines(out, "", nil)
+		lines, err = treeLines(out, "", func(name string) bool { return open == 0 && isMarker(name) })
 	}
 	for _, o := range j.also {
 		if err != nil {
@@ -210,11 +207,9 @@ func (j *job) report(out, reportPath string) (int, error) {
 		}
 		var more []string
 		if info, serr := os.Stat(o); serr == nil && info.IsDir() {
-			more, err = treeLines(o, "trace/", unmarked)
+			more, err = treeLines(o, "trace/", isMarker)
 		} else {
-			var line string
-			line, err = fileLine(o, "metrics.prom")
-			more = []string{line}
+			more, err = fileLine(o, "metrics.prom")
 		}
 		lines = append(lines, more...)
 	}
@@ -223,9 +218,18 @@ func (j *job) report(out, reportPath string) (int, error) {
 		return 0, refusal(exit.Internal, "the output could not be hashed")
 	}
 	p, w, c := j.plan, j.written, j.c
-	doc := reportDoc{Report: 2, Findings: j.scanned.findings, UnusedWaivers: unused(j.waivers, j.scanned.used),
-		Rules: j.set.Files(), OutputSHA256: sum, Review: j.scanned.review, Ignored: j.ignored, Drops: []map[string]string{},
-		DroppedETags: []map[string]string{}}
+	masked := func(urls []string) []map[string]string {
+		out := []map[string]string{}
+		for _, u := range urls {
+			out = append(out, map[string]string{"url": maskWith(p.sw.masks, u)})
+		}
+		return out
+	}
+	// A list of nothing is written empty, never null.
+	doc := reportDoc{Report: 2, Findings: append([]finding{}, j.scanned.findings...),
+		UnusedWaivers: append([]Waiver{}, unused(j.waivers, j.scanned.used)...), Rules: j.set.Files(), OutputSHA256: sum,
+		Review: append([]reviewEntry{}, j.scanned.review...), Ignored: j.ignored, Drops: masked(w.drops),
+		DroppedETags: masked(w.etags)}
 	doc.Counts.Classes, doc.Counts.Types = map[string]int{}, map[string]int{}
 	doc.Counts.Redacted, doc.Counts.ErrorPages = w.redacted, w.errorPages
 	for t, n := range w.types {
@@ -243,21 +247,6 @@ func (j *job) report(out, reportPath string) (int, error) {
 		}
 	}
 	doc.Counts.Fallbacks = len(c.fallbacks)
-	for _, u := range w.etags {
-		doc.DroppedETags = append(doc.DroppedETags, map[string]string{"url": maskWith(p.sw.masks, u)})
-	}
-	for _, u := range w.drops {
-		doc.Drops = append(doc.Drops, map[string]string{"url": maskWith(p.sw.masks, u)})
-	}
-	if doc.Findings == nil {
-		doc.Findings = []finding{}
-	}
-	if doc.UnusedWaivers == nil {
-		doc.UnusedWaivers = []Waiver{}
-	}
-	if doc.Review == nil {
-		doc.Review = []reviewEntry{}
-	}
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return 0, refusal(exit.Internal, "the report could not be made")
@@ -273,25 +262,25 @@ func (j *job) report(out, reportPath string) (int, error) {
 	return open, nil
 }
 
-// fileLine is the line of an output's hash for the file at path, by name.
-func fileLine(path, name string) (string, error) {
+// fileLine is the one line of an output's hash for the file at path, by name.
+func fileLine(path, name string) ([]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer f.Close()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return "", err
+		return nil, err
 	}
-	return sumLine(name, h.Sum(nil)), nil
+	return []string{sumLine(name, h.Sum(nil))}, nil
 }
 
 // sumLine is a file's line of an output's hash: its name, a NUL, its SHA-256 in hex and a newline.
 func sumLine(name string, sum []byte) string { return name + "\x00" + hex.EncodeToString(sum) + "\n" }
 
 // treeLines are the lines of an output's hash for each regular file of the directory, each path after prefix. A
-// file skip names is left out.
+// file skip names is left out, and a trace's header is read without its stamp.
 func treeLines(dir, prefix string, skip func(name string) bool) ([]string, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -300,7 +289,7 @@ func treeLines(dir, prefix string, skip func(name string) bool) ([]string, error
 	defer root.Close()
 	var names []string
 	err = fs.WalkDir(root.FS(), ".", func(p string, e fs.DirEntry, err error) error {
-		if err == nil && e.Type().IsRegular() && (skip == nil || !skip(p)) {
+		if err == nil && e.Type().IsRegular() && !skip(p) {
 			names = append(names, p)
 		}
 		return err
@@ -309,18 +298,19 @@ func treeLines(dir, prefix string, skip func(name string) bool) ([]string, error
 		return nil, err
 	}
 	var lines []string
+	buf := make([]byte, 32<<10)
 	for _, name := range names {
 		f, err := root.Open(name)
 		if err != nil {
 			return nil, err
 		}
-		h := sha256.New()
-		_, err = io.Copy(h, f)
+		h := &headHash{h: sha256.New(), done: name != trace.File}
+		_, err = io.CopyBuffer(h, struct{ io.Reader }{f}, buf) // the file alone would make a buffer of its own
 		f.Close()
 		if err != nil {
 			return nil, err
 		}
-		lines = append(lines, sumLine(prefix+name, h.Sum(nil)))
+		lines = append(lines, sumLine(prefix+name, h.sum()))
 	}
 	return lines, nil
 }

@@ -386,6 +386,26 @@ func TestPseudonyms(t *testing.T) {
 				t.Errorf("the address became %q, the MAC %q; want the interface ID the MAC's pseudonym gives", got[1], got[0])
 			}
 		})
+		t.Run("an EUI-64 address of a collected MAC has one pseudonym, whichever form comes first", func(t *testing.T) {
+			const bare, long = "2001:db8:8000::ff:fea1:b2c3", "2001:db8:8000::ff:fea1:b2c3/64"
+			mac := identity.Original{Class: identity.MAC, Value: "02:00:00:A1:B2:C3"}
+			for _, in := range [][]string{{bare, long, bare}, {long, bare, long}} {
+				got := plain(t, append(of(identity.IP, in...), mac)...)
+				first, _, _ := strings.Cut(got[0], "/")
+				a, err := netip.ParseAddr(first)
+				if err != nil {
+					t.Fatalf("%q became %q", in[0], got[0])
+				}
+				if b := a.As16(); string(b[8:]) != string(eui64(got[3])) {
+					t.Errorf("%q became %q, the MAC %q; want the interface ID the MAC's pseudonym gives", in[0], got[0], got[3])
+				}
+				for i, p := range got[:3] {
+					if want := strings.Replace(in[i], bare, first, 1); p != want {
+						t.Errorf("%q, after %q, became %q; want %q", in[i], in[:i], p, want)
+					}
+				}
+			}
+		})
 		t.Run("zero, loopback, broadcast and multicast addresses and masks are kept", func(t *testing.T) {
 			in := []string{"0.0.0.0", "127.0.0.1", "255.255.255.255", "224.0.0.251", "255.255.252.0", "::", "::1", "ff02::1"}
 			for i, p := range plain(t, of(identity.IP, in...)...) {

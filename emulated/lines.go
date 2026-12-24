@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/machine/vm/qmp"
+	"github.com/sineferro/tyto/internal/qemu/qmp"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -124,12 +124,7 @@ func (c *Controller) Press(key string, d time.Duration) {
 	c.nudgeLines()
 }
 
-func (c *Controller) nudgeLines() {
-	select {
-	case c.nudge <- struct{}{}:
-	default:
-	}
-}
+func (c *Controller) nudgeLines() { signal(c.nudge) }
 
 // want is whether the line key is asserted as it is to be set: a button while a press is shown, an input as it was last set.
 func (w *wire) want(key string) bool {
@@ -172,14 +167,14 @@ func (w *wire) put(key string, asserted bool) error {
 // rest did not follow is thrown away.
 func (w *wire) rest() error {
 	w.rested = w.r.client.Seen(resetName)
-	w.stopHold()
+	stopTimer(&w.hold)
 	w.c.lm.Lock()
 	for _, p := range w.c.shown {
 		p.timer.Stop()
 	}
 	clear(w.c.shown)
 	w.c.lm.Unlock()
-	w.stopStep()
+	stopTimer(&w.step)
 	clear(w.level)
 	clear(w.was)
 	for _, key := range w.keys {
@@ -229,11 +224,20 @@ func (w *wire) delay(key string, asserted bool) time.Duration {
 	return d.Deassert
 }
 
-func (w *wire) stopStep() {
-	if w.step != nil {
-		w.step.Stop()
-		w.step = nil
+// stopTimer stops the timer at t, if one is armed there, and leaves none.
+func stopTimer(t *clock.Timer) {
+	if *t != nil {
+		(*t).Stop()
+		*t = nil
 	}
+}
+
+// firing is the channel of t, one that never fires for none.
+func firing(t clock.Timer) <-chan time.Time {
+	if t == nil {
+		return nil
+	}
+	return t.C()
 }
 
 // reading is what a read of an output gave: a level to go by, none because the emulator would not say, or a level that a
@@ -301,19 +305,12 @@ func (w *wire) edge(key string, asserted bool) {
 	}
 	switch {
 	case !asserted && key == "power-out":
-		w.stopHold()
+		stopTimer(&w.hold)
 	case asserted && key == "power-out":
 		w.hold = w.c.cfg.Clock.NewTimer(holdLimit)
 	}
 	if asserted {
 		w.c.tell(Word{Kind: outputs[key], Run: w.r.number})
-	}
-}
-
-func (w *wire) stopHold() {
-	if w.hold != nil {
-		w.hold.Stop()
-		w.hold = nil
 	}
 }
 
@@ -336,11 +333,9 @@ func (w *wire) held() error {
 func (c *Controller) watch(r *run, w *wire) {
 	var tick clock.Timer
 	defer func() {
-		if tick != nil {
-			tick.Stop()
-		}
-		w.stopHold()
-		w.stopStep()
+		stopTimer(&tick)
+		stopTimer(&w.hold)
+		stopTimer(&w.step)
 	}()
 	for {
 		if r.client.Seen(resetName) > w.rested {
@@ -351,13 +346,6 @@ func (c *Controller) watch(r *run, w *wire) {
 		}
 		if tick == nil { // armed once the poll before it is done, so that the clock's next tick is not before it
 			tick = c.cfg.Clock.NewTimer(linesEvery)
-		}
-		var hold, step <-chan time.Time
-		if w.hold != nil {
-			hold = w.hold.C()
-		}
-		if w.step != nil {
-			step = w.step.C()
 		}
 		var err error
 		select {
@@ -370,10 +358,10 @@ func (c *Controller) watch(r *run, w *wire) {
 			if err = w.apply(""); err == nil {
 				err = w.poll()
 			}
-		case <-step:
+		case <-firing(w.step):
 			w.step = nil
 			err = w.apply(w.stepFor)
-		case <-hold:
+		case <-firing(w.hold):
 			err = w.held()
 			c.hookHeld()
 		}

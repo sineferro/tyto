@@ -53,7 +53,7 @@ func commandLine(goos, code, vars string, disks []drive, memory, processors int,
 	}
 	if sandboxed {
 		// Nothing the program is given spawns: a tap is opened with no script.
-		args = append(args, "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny")
+		args = append(args, "-sandbox", qemu.Sandbox)
 	}
 	for i, d := range disks {
 		id := "disk" + strconv.Itoa(i)

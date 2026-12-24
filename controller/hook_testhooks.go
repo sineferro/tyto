@@ -21,17 +21,29 @@ var (
 	lastAgainst atomic.Value // []byte
 )
 
-// waiting is what waits calls.
-var waiting atomic.Pointer[func()]
+// hook is a func that a test may have called at one step.
+type hook struct{ atomic.Pointer[func()] }
 
-func waits() {
-	if f := waiting.Load(); f != nil {
+func (h *hook) call() {
+	if f := h.Load(); f != nil {
 		(*f)()
 	}
 }
 
-// moving is what moved calls.
-var moving atomic.Pointer[func()]
+func (h *hook) on(f func()) func() {
+	h.Store(&f)
+	return func() { h.Store(nil) }
+}
+
+// The hooks, each with the step that calls it below.
+var waiting, moving, ending, taking, looking, writeWaiting hook
+
+func waits()      { waiting.call() }
+func moved()      { moving.call() }
+func runEnded()   { ending.call() }
+func unlanding()  { taking.call() }
+func looked()     { looking.call() }
+func writeWaits() { writeWaiting.call() }
 
 // watchers are the update watchers running.
 var watchers sync.WaitGroup
@@ -45,58 +57,19 @@ func watching() func() {
 // is done call no hook of the next.
 func Unwatched() { watchers.Wait() }
 
-func moved() {
-	if f := moving.Load(); f != nil {
-		(*f)()
-	}
-}
-
 // OnMove has f called each time an update moves on in its phases or ends, until the returned func is called.
-func OnMove(f func()) func() {
-	moving.Store(&f)
-	return func() { moving.Store(nil) }
-}
-
-// ending is what runEnded calls.
-var ending atomic.Pointer[func()]
-
-func runEnded() {
-	if f := ending.Load(); f != nil {
-		(*f)()
-	}
-}
+func OnMove(f func()) func() { return moving.on(f) }
 
 // OnEnd has f called each time the ledger shows a run ended, until the returned func is called. An update that ends in
 // its phases calls f with the controller's update state locked, so f must not wait there on anything that needs it.
-func OnEnd(f func()) func() {
-	ending.Store(&f)
-	return func() { ending.Store(nil) }
-}
-
-// taking is what unlanding calls.
-var taking atomic.Pointer[func()]
-
-func unlanding() {
-	if f := taking.Load(); f != nil {
-		(*f)()
-	}
-}
+func OnEnd(f func()) func() { return ending.on(f) }
 
 // OnUnland has f called, with the controller's update state locked, each time a reset or a move is about to take from
 // the controller an update nothing of which has reached the machine, until the returned func is called.
-func OnUnland(f func()) func() {
-	taking.Store(&f)
-	return func() { taking.Store(nil) }
-}
+func OnUnland(f func()) func() { return taking.on(f) }
 
-// writeWaiting is what writeWaits calls.
-var writeWaiting atomic.Pointer[func()]
-
-func writeWaits() {
-	if f := writeWaiting.Load(); f != nil {
-		(*f)()
-	}
-}
+// onLook has f called for each report entry a refresh looks at, until the returned func is called.
+func onLook(f func()) func() { return looking.on(f) }
 
 func compared(held secret) {
 	comparisons.Add(1)
@@ -104,16 +77,10 @@ func compared(held secret) {
 }
 
 // OnWait has f called each time an operator's call waits for a write under way, until the returned func is called.
-func OnWait(f func()) func() {
-	waiting.Store(&f)
-	return func() { waiting.Store(nil) }
-}
+func OnWait(f func()) func() { return waiting.on(f) }
 
 // OnWriteWait has f called each time a write waits for its turn, until the returned func is called.
-func OnWriteWait(f func()) func() {
-	writeWaiting.Store(&f)
-	return func() { writeWaiting.Store(nil) }
-}
+func OnWriteWait(f func()) func() { return writeWaiting.on(f) }
 
 // posts are the functions posted calls, by destination.
 var posts sync.Map

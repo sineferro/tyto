@@ -46,7 +46,7 @@ const (
 // Neither is decoded, so that each names the answer as the wire carried it.
 func Split(target string) (path, query string, queried bool) { return strings.Cut(target, "?") }
 
-// Resource is one answer as captured. What a store hands out is a copy.
+// Resource is one answer as captured. What a store hands out is a copy, but for what it lends.
 type Resource struct {
 	Path    string
 	Query   string // the exact query string after "?" of a query's answer
@@ -158,11 +158,13 @@ type Limits struct {
 }
 
 // Body is the capture tool's --max-body ceiling, so any body a run may keep imports, and no larger one.
-var defaults = Limits{Bytes: 4 << 30, Records: 1 << 20, Body: capdir.MaxBody, Headers: 1 << 10, Header: 64 << 10,
-	AllHeaders: 1 << 20, Entries: 1 << 21, Held: 1 << 30}
+func stated() Limits {
+	return Limits{Bytes: 4 << 30, Records: 1 << 20, Body: capdir.MaxBody, Headers: 1 << 10, Header: 64 << 10,
+		AllHeaders: 1 << 20, Entries: 1 << 21, Held: 1 << 30}
+}
 
 // DefaultLimits are the bounds of an import whose Limits leave a field zero.
-func DefaultLimits() Limits { return defaults }
+func DefaultLimits() Limits { return defaults() }
 
 // Options are an import's settings. Family names the family whose rules read the capture, and Families holds it; none
 // held, only tyto's baselines stand, and a family none holds reads nothing. Label is the operator's platform

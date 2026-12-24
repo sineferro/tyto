@@ -116,8 +116,11 @@ func Shim(env Env, set map[string]string, args []string) error {
 	for _, a := range args {
 		total += len(a)
 	}
-	if log == "" || len(args) > maxShimArgs || total > maxShimBytes {
-		return exit.Usagef("--log is required, and the arguments are at most 1024 and 64 KiB")
+	if log == "" {
+		return exit.Usagef("--log is required")
+	}
+	if len(args) > maxShimArgs || total > maxShimBytes {
+		return exit.Usagef("the arguments are at most 1024 and 64 KiB")
 	}
 	path, err := exec.LookPath(tool)
 	if err != nil {

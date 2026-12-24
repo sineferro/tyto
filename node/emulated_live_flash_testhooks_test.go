@@ -225,7 +225,7 @@ func TestEmulatedLiveClockAndFlash(t *testing.T) {
 		f.follows(t, "the update", "Off")
 		f.reset(t, "On")
 		f.follows(t, "On", "On")
-		until(t, f.e, "the host on", powerIs(machine.PowerOn))
+		f.shows(t, "the host on", powerIs(machine.PowerOn))
 	})
 	t.Run("T-EMUC-042", func(t *testing.T) {
 		f := boot(t)

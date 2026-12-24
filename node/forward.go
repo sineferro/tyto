@@ -68,44 +68,31 @@ func (e *emulatedBMC) hold(ctx context.Context, c net.Conn, id int) {
 
 // serveTCP takes the connections of g to the firmware until ctx ends.
 func (e *emulatedBMC) serveTCP(ctx context.Context, g *gate) error {
-	d := g.door(e.n.index).(*door)
-	defer context.AfterFunc(ctx, func() { d.Close() })()
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	for {
-		c, err := d.Accept()
-		switch {
-		case errors.Is(err, net.ErrClosed):
-			return nil
-		case errors.Is(err, ErrListen):
-			return err
-		case err != nil:
-			if !pause(ctx, livesClock(), readPause) {
-				return nil
-			}
-			continue
-		}
-		if ctx.Err() != nil {
-			d.Return(c)
-			return nil
-		}
+	return e.accepts(ctx, g, func(c net.Conn) {
 		done, ok := e.fw.conns.Add(c)
 		if !ok {
 			forward.Abort(c)
-			continue
+			return
 		}
 		wg.Go(func() {
 			defer done()
 			e.carry(ctx, c)
 		})
-	}
+	})
 }
 
 // servePackets takes the datagrams of g to the firmware until ctx ends.
 func (e *emulatedBMC) servePackets(ctx context.Context, g *gate) error {
+	defer e.fw.delayed.stop()
+	return e.accepts(ctx, g, func(c net.Conn) { e.packet(c.(*datagram)) })
+}
+
+// accepts gives take each thing that comes to g, until ctx ends or the socket is lost.
+func (e *emulatedBMC) accepts(ctx context.Context, g *gate, take func(net.Conn)) error {
 	d := g.door(e.n.index).(*door)
 	defer context.AfterFunc(ctx, func() { d.Close() })()
-	defer e.fw.delayed.stop()
 	for {
 		c, err := d.Accept()
 		switch {
@@ -123,7 +110,7 @@ func (e *emulatedBMC) servePackets(ctx context.Context, g *gate) error {
 			d.Return(c)
 			return nil
 		}
-		e.packet(c.(*datagram))
+		take(c)
 	}
 }
 
@@ -146,8 +133,14 @@ func (e *emulatedBMC) packet(in *datagram) {
 	}
 }
 
-// serve takes what comes on the gates, the Redfish one first, to the firmware until ctx ends.
-func (e *emulatedBMC) serve(ctx context.Context, gates []*gate) error {
+// The sockets of a node that emulates its BMC follow its firmware.
+func (e *emulatedBMC) surfaces() (redfish, ipmi func() *surf.Surface) {
+	now := func() *surf.Surface { return e.sf }
+	return now, now
+}
+
+// serve takes what comes on the gates to the firmware: the life serves nothing on these sockets.
+func (e *emulatedBMC) serve(ctx context.Context, _ *life, gates []*gate, _ https.Limits) error {
 	var (
 		wg      sync.WaitGroup
 		pktsErr error

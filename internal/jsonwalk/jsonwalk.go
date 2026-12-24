@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"time"
 )
 
 var (
@@ -180,6 +181,19 @@ func (w *Walk) Int(most int) (int, error) {
 	}
 	n, err := strconv.Atoi(s)
 	return n, shape(err)
+}
+
+// Instant reads a string of at most 64 bytes, longer than any instant is written, as an instant of RFC 3339.
+func (w *Walk) Instant() (time.Time, error) {
+	s, err := w.Text(64)
+	if err != nil {
+		return time.Time{}, err
+	}
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return time.Time{}, ErrShape
+	}
+	return t, nil
 }
 
 // Bool reads true or false.

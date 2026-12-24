@@ -157,6 +157,9 @@ func TestRun(t *testing.T) {
 			"capture with an argument":      {[]string{"capture", "bogus"}, captureMalformed},
 			"capture after --version":       {[]string{"--version", "capture"}, captureMalformed},
 			"serve with a bad flag":         {[]string{"serve", "--bogus"}, "tyto serve: a flag or an argument is unknown"},
+			"roost with an argument":        {[]string{"roost", "bogus"}, "tyto roost: a flag or an argument is unknown"},
+			"fw with an argument":           {[]string{"fw", "bogus"}, "tyto fw: a flag or an argument is unknown"},
+			"fw with two arguments":         {[]string{"fw", "a", "b"}, "tyto fw: a flag or an argument is unknown"},
 		} {
 			var stdout, stderr bytes.Buffer
 			if code := Main(c.args, &stdout, &stderr); code != 2 || stdout.Len() != 0 ||
@@ -176,7 +179,7 @@ func TestHelpFalse(t *testing.T) {
 			want    string
 		}{
 			{[]string{"capture", "--help=false"}, nil, "--target is required"},
-			{[]string{"record", "--help=false"}, nil, "--intent is read-only or write"},
+			{[]string{"record", "--help=false"}, nil, "--intent is required: read-only or write"},
 			{[]string{"capture", "sanitize", "--help=false"}, nil, "--in is required"},
 			{[]string{"capture", "verify", "--help=false"}, nil, "--in is required"},
 			{[]string{"record", "sanitize", "--help=false"}, nil, "--trace or --metrics is required"},

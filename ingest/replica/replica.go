@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/json/jsontext"
 	"errors"
+	"iter"
 	"slices"
 	"strconv"
 	"strings"
@@ -172,9 +173,6 @@ func bodies(s recorded.Store) [][]byte {
 	}
 	return out
 }
-
-// draw draws pseudonyms; a test may stand in for it.
-var draw = identity.Pseudonyms
 
 // Draw is n views of s, view i serving the identity of node i of deployment in place of the capture's own: its identity
 // depends on the deployment and i alone, never on n. an error where they cannot be told apart.
@@ -425,16 +423,23 @@ func texts(body []byte) (_ []text, ok bool) {
 	return out, true
 }
 
-// decoded is a JSON string's text as written between its quotes, escapes decoded when escaped, and for each byte
-// of it, and one more for its end, the offset in raw of the text it came from.
-func decoded(raw []byte, escaped bool) (string, []int) {
-	off := make([]int, 0, len(raw)+1)
-	if !escaped || !bytes.ContainsRune(raw, '\\') {
-		for i := range raw {
-			off = append(off, i)
-		}
-		return string(raw), append(off, len(raw))
+// offsets are, for each byte of a string as decoded and one more for its end, where in its raw text it came from; nil
+// where nothing was escaped, so every byte is where it was written.
+type offsets []int
+
+func (o offsets) at(i int) int {
+	if o == nil {
+		return i
 	}
+	return o[i]
+}
+
+// decoded is a JSON string's text as written between its quotes, escapes decoded when escaped, and its offsets in raw.
+func decoded(raw []byte, escaped bool) (string, offsets) {
+	if !escaped || bytes.IndexByte(raw, '\\') < 0 {
+		return string(raw), nil
+	}
+	off := make(offsets, 0, len(raw)+1)
 	var b []byte
 	for i := 0; i < len(raw); {
 		at := i
@@ -517,9 +522,9 @@ func (r *replica) sweep(body []byte) []byte {
 				if !hit || n < short && n != len(dec) && !r.members[t.member] && !atHost {
 					continue
 				}
-				out = append(out, body[at:t.start+off[i]]...)
-				out = append(out, written(styled(found, to), dec[i:i+n], raw, off[i:i+n+1])...)
-				at = t.start + off[i+n]
+				out = append(out, body[at:t.start+off.at(i)]...)
+				out = append(out, written(styled(found, to), found, raw, off, i)...)
+				at = t.start + off.at(i+n)
 				i += n - 1
 				break
 			}
@@ -531,12 +536,12 @@ func (r *replica) sweep(body []byte) []byte {
 	return append(out, body[at:]...)
 }
 
-// written is to as it is written in place of found, whose bytes raw holds from off[0] to off[len(found)]: each
+// written is to as it is written in place of found, which stands at i of the text decoded from raw at off: each
 // character to keeps of found, where to keeps found's length, written as found writes it, escapes and all; else a
 // slash escaped if found escapes one.
-func written(to, found string, raw []byte, off []int) []byte {
+func written(to, found string, raw []byte, off offsets, i int) []byte {
 	if len(to) != len(found) {
-		if bytes.Contains(raw[off[0]:off[len(found)]], []byte(`\/`)) {
+		if bytes.Contains(raw[off.at(i):off.at(i+len(found))], []byte(`\/`)) {
 			to = strings.ReplaceAll(to, "/", `\/`)
 		}
 		return []byte(to)
@@ -544,7 +549,7 @@ func written(to, found string, raw []byte, off []int) []byte {
 	var out []byte
 	for j := range len(to) {
 		if to[j] == found[j] {
-			out = append(out, raw[off[j]:off[j+1]]...)
+			out = append(out, raw[off.at(i+j):off.at(i+j+1)]...)
 		} else {
 			out = append(out, to[j])
 		}
@@ -574,6 +579,16 @@ func (s served) one(r importer.Resource, ok bool) (importer.Resource, bool) {
 }
 
 func (s served) Resources() []importer.Resource { return s.swept(s.Store.Resources()) }
+
+func (s served) Lent() iter.Seq[importer.Resource] {
+	return func(yield func(importer.Resource) bool) {
+		for r := range s.Store.Lent() {
+			if r, _ = s.one(r, true); !yield(r) {
+				return
+			}
+		}
+	}
+}
 
 func (s served) Resource(path string) (importer.Resource, bool) {
 	return s.one(s.Store.Resource(path))

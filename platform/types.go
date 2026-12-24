@@ -312,6 +312,16 @@ type Capture struct {
 	Defects   []Defect          `yaml:"defects,omitempty"`
 }
 
+// StartsAt says whether the bundle has the relays at the levels c shows.
+func (c Capture) StartsAt(b *Bundle) bool {
+	for id, level := range c.Levels {
+		if b.Controllers[id] != level {
+			return false
+		}
+	}
+	return true
+}
+
 // The serial ports a host's console may be on: its first and its second.
 const (
 	FirstPort  = "ttyS0"

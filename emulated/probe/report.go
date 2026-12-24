@@ -20,33 +20,33 @@ import (
 
 // Report is what a probe saw.
 type Report struct {
-	Reached                 []Reached // in the order of the stages
-	End                     Stage     // the stage at the end, since the last restart
-	Wrote                   bool      // the console wrote something, so that Silent says how long ago
-	Silent                  time.Duration
-	Stopped                 string   // why the run ended, or why it did not start
+	reached                 []Reached // in the order of the stages
+	end                     Stage     // the stage at the end, since the last restart
+	wrote                   bool      // the console wrote something, so that silent says how long ago
+	silent                  time.Duration
+	stopped                 string   // why the run ended, or why it did not start
 	Interrupted             bool     // a signal ended the run
-	Restarts                int      // resets the firmware made of itself
-	Failed, Missing         []string // units that failed to start, and GPIO lines not found
-	MoreFailed, MoreMissing bool
-	StartedAgain            []string // units started a second time with no stop between
-	MoreStartedAgain        bool
-	StartedCut              bool         // more units were started than are kept, so the list may leave some out
-	Named                   []Controller // the controllers of lines the image's device trees name lines of
-	MoreNamed               bool
-	Watched                 []string // the main controller's pins the firmware has as inputs that interrupt
-	WatchedUnknown          string   // why those are not known
-	Pins                    []Pin
-	MorePins                bool
-	PinsUnknown             string // why the pins are not known; empty where a sweep was whole
-	NAKs                    []Address
-	NAKsKnown               bool     // whether the emulator could say which addresses nothing answered
-	Clients                 []Client // the parts the console says a driver took, which name the driver at an address
-	MoreNAKs, TraceCut      bool
-	Unparsed                int    // lines of the trace that were not understood
-	Emulator                []byte // the emulator's own last words, as capped, where it ended or did not start
-	Inband                  Inband
-	Ignored                 []string // the parts of the recipe left out of the run, as they are told
+	restarts                int      // resets the firmware made of itself
+	failed, missing         []string // units that failed to start, and GPIO lines not found
+	moreFailed, moreMissing bool
+	startedAgain            []string // units started a second time with no stop between
+	moreStartedAgain        bool
+	startedCut              bool         // more units were started than are kept, so the list may leave some out
+	named                   []Controller // the controllers of lines the image's device trees name lines of
+	moreNamed               bool
+	watched                 []string // the main controller's pins the firmware has as inputs that interrupt
+	watchedUnknown          string   // why those are not known
+	pins                    []Pin
+	morePins                bool
+	pinsUnknown             string // why the pins are not known; empty where a sweep was whole
+	naks                    []Address
+	naksKnown               bool     // whether the emulator could say which addresses nothing answered
+	clients                 []Client // the parts the console says a driver took, which name the driver at an address
+	moreNAKs, traceCut      bool
+	unparsed                int    // lines of the trace that were not understood
+	emulator                []byte // the emulator's own last words, as capped, where it ended or did not start
+	inband                  Inband
+	ignored                 []string // the parts of the recipe left out of the run, as they are told
 
 	recipe  platform.Recipe
 	noTrace string // why there is no list of addresses, where it is not the emulator's lack of a trace
@@ -54,10 +54,10 @@ type Report struct {
 
 // Furthest is the furthest stage reached.
 func (r *Report) Furthest() Stage {
-	if len(r.Reached) == 0 {
+	if len(r.reached) == 0 {
 		return StageNone
 	}
-	return r.Reached[len(r.Reached)-1].Stage
+	return r.reached[len(r.reached)-1].Stage
 }
 
 // Answered says that the service root answered.
@@ -65,18 +65,18 @@ func (r *Report) Answered() bool { return r.Furthest() == StageRedfish }
 
 func (r *Report) unstarted(why string, cfg Config, log *bytes.Buffer) (*Report, error) {
 	r.lastWords(cfg, log)
-	r.Reached, r.End = []Reached{{Stage: StageQEMU}}, StageQEMU
-	r.Stopped = why
-	r.PinsUnknown, r.WatchedUnknown = "the emulator did not start", "the emulator did not start"
+	r.reached, r.end = []Reached{{Stage: StageQEMU}}, StageQEMU
+	r.stopped = why
+	r.pinsUnknown, r.watchedUnknown = "the emulator did not start", "the emulator did not start"
 	r.noTrace = "not available: the emulator did not start"
 	return r, nil
 }
 
 // lastWords keeps the emulator's own messages and tells them to the log.
 func (r *Report) lastWords(cfg Config, log *bytes.Buffer) {
-	r.Emulator = bytes.Clone(log.Bytes())
+	r.emulator = bytes.Clone(log.Bytes())
 	if cfg.Log != nil {
-		_, _ = cfg.Log.Write(r.Emulator)
+		_, _ = cfg.Log.Write(r.emulator)
 	}
 }
 
@@ -92,16 +92,16 @@ func (r *Report) addresses(path string) {
 	}
 	defer f.Close()
 	t := readTrace(f)
-	r.NAKsKnown, r.NAKs, r.MoreNAKs, r.TraceCut, r.Unparsed = true, t.asked, t.more, t.cut, t.unparsed
+	r.naksKnown, r.naks, r.moreNAKs, r.traceCut, r.unparsed = true, t.asked, t.more, t.cut, t.unparsed
 }
 
 // bound sets the ready bound of the file to print: room over what an answer took, or else the bound the run used.
 func (r *Report) bound(used time.Duration) {
 	r.recipe.Ready.Within = used
-	for _, x := range r.Reached {
+	for _, x := range r.reached {
 		if x.Stage == StageRedfish {
 			minutes := (boundFactor*x.At + time.Minute - 1) / time.Minute
-			r.recipe.Ready.Within = min(max(minutes, 1)*time.Minute, maxReady)
+			r.recipe.Ready.Within = min(max(minutes, 1)*time.Minute, MaxWithin)
 		}
 	}
 }
@@ -114,7 +114,7 @@ func level(b bool) int {
 }
 
 func list(w io.Writer, what string, names []string, more bool) {
-	if len(names) == 0 {
+	if len(names) == 0 && !more {
 		fmt.Fprintf(w, "%s: none\n", what)
 		return
 	}
@@ -128,7 +128,7 @@ func list(w io.Writer, what string, names []string, more bool) {
 }
 
 func (r *Report) pinLines() (out []string) {
-	for _, p := range r.Pins {
+	for _, p := range r.pins {
 		line := fmt.Sprintf("%s: rest %d, last %d, changes seen %d", p.Name, level(p.Rest), level(p.Last), p.Changes)
 		if n := r.nameOf(p.Name); n != "" {
 			line += ", named " + n
@@ -140,7 +140,7 @@ func (r *Report) pinLines() (out []string) {
 
 // nameOf is the device tree's name of the main controller's pin.
 func (r *Report) nameOf(pin string) string {
-	for _, c := range r.Named {
+	for _, c := range r.named {
 		for _, n := range c.Names {
 			if c.Kind == KindMain && n.Pin == pin {
 				return n.Name
@@ -151,7 +151,7 @@ func (r *Report) nameOf(pin string) string {
 }
 
 func (r *Report) watchedLines() (out []string) {
-	for _, p := range r.Watched {
+	for _, p := range r.watched {
 		if n := r.nameOf(p); n != "" {
 			p += ", named " + n
 		}
@@ -162,7 +162,7 @@ func (r *Report) watchedLines() (out []string) {
 
 // namedLines is the named lines under the controller of each, by pin on the main one and by offset on the others.
 func (r *Report) namedLines() (out []string) {
-	for _, c := range r.Named {
+	for _, c := range r.named {
 		out = append(out, c.Node+", "+c.Kind+":")
 		for _, n := range c.Names {
 			out = append(out, fmt.Sprintf("  %s %s", cmp.Or(n.Pin, strconv.Itoa(n.Index)), n.Name))
@@ -176,11 +176,11 @@ func (r *Report) namedLines() (out []string) {
 
 // againLines is the units started again, and what the list leaves out.
 func (r *Report) againLines() []string {
-	out := slices.Clone(r.StartedAgain)
-	if r.MoreStartedAgain {
+	out := slices.Clone(r.startedAgain)
+	if r.moreStartedAgain {
 		out = append(out, "and more, not listed")
 	}
-	if r.StartedCut {
+	if r.startedCut {
 		out = append(out, startedCut)
 	}
 	return out
@@ -189,7 +189,7 @@ func (r *Report) againLines() []string {
 // addressLines is the addresses under the bus of each, and what the list leaves out.
 func (r *Report) addressLines() (out []string) {
 	bus := ""
-	for _, a := range r.NAKs {
+	for _, a := range r.naks {
 		if a.Bus != bus {
 			bus = a.Bus
 			out = append(out, bus+":")
@@ -216,26 +216,13 @@ func (r *Report) driverAt(a Address) string {
 	if i < 0 || err != nil || strings.TrimLeft(n, "0123456789") != "" {
 		return ""
 	}
-	for _, c := range r.Clients {
+	for _, c := range r.clients {
 		if c.Bus == bus && c.Addr == a.Addr {
 			return "driver " + c.Driver
 		}
 	}
 	return noDriver
 }
-
-func (r *Report) traceNotes() (out []string) {
-	if r.TraceCut {
-		out = append(out, "the trace was longer than is read: later starts are not counted")
-	}
-	if r.Unparsed > 0 {
-		out = append(out, fmt.Sprintf("lines of the trace not understood: %d", r.Unparsed))
-	}
-	return out
-}
-
-// noAddresses is why there is no list of them.
-func (r *Report) noAddresses() string { return cmp.Or(r.noTrace, unavailable) }
 
 const (
 	drove         = "pins of the main gpio controller the firmware drove"
@@ -252,85 +239,75 @@ const (
 
 // Write prints the report.
 func (r *Report) Write(w io.Writer) {
-	if len(r.Ignored) > 0 {
-		list(w, ignoredHead, r.Ignored, false)
+	if len(r.ignored) > 0 {
+		list(w, ignoredHead, r.ignored, false)
 	}
 	fmt.Fprintln(w, "stages reached:")
-	for _, x := range r.Reached {
+	for _, x := range r.reached {
 		if x.Stage == StageQEMU {
 			fmt.Fprintf(w, "  %-8s did not start\n", x.Stage)
 			continue
 		}
 		fmt.Fprintf(w, "  %-8s %.1fs\n", x.Stage, x.At.Seconds())
 	}
-	fmt.Fprintf(w, "furthest stage: %s\nstage at the end: %s\nstopped: %s\nrestarts: %d\n", r.Furthest(), r.End, r.Stopped,
-		r.Restarts)
-	if r.Wrote {
-		fmt.Fprintf(w, "console silent at the end: %.1fs\n", r.Silent.Seconds())
-		if r.End == StageLoader && r.Silent >= loaderQuiet {
+	fmt.Fprintf(w, "furthest stage: %s\nstage at the end: %s\nstopped: %s\nrestarts: %d\n", r.Furthest(), r.end, r.stopped,
+		r.restarts)
+	if r.wrote {
+		fmt.Fprintf(w, "console silent at the end: %.1fs\n", r.silent.Seconds())
+		if r.end == StageLoader && r.silent >= loaderQuiet {
 			fmt.Fprintln(w, loaderStopped)
 		}
 	}
-	list(w, "units that failed to start", r.Failed, r.MoreFailed)
+	list(w, "units that failed to start", r.failed, r.moreFailed)
 	list(w, startedAgain, r.againLines(), false)
-	list(w, "gpio lines not found", r.Missing, r.MoreMissing)
-	list(w, "gpio lines the image's device tree names", r.namedLines(), r.MoreNamed)
-	if r.WatchedUnknown != "" {
-		fmt.Fprintf(w, "%s: not known: %s\n", watches, r.WatchedUnknown)
+	list(w, "gpio lines not found", r.missing, r.moreMissing)
+	list(w, "gpio lines the image's device tree names", r.namedLines(), r.moreNamed)
+	if r.watchedUnknown != "" {
+		fmt.Fprintf(w, "%s: not known: %s\n", watches, r.watchedUnknown)
 	} else {
 		list(w, watches, r.watchedLines(), false)
 	}
-	if r.PinsUnknown != "" {
-		fmt.Fprintf(w, "%s: not known: %s\n", drove, r.PinsUnknown)
-	} else {
-		list(w, drove, r.pinLines(), r.MorePins)
+	r.writePins(w, r.morePins)
+	r.writeAddresses(w)
+	r.inband.write(w)
+}
+
+// writePins writes the pins the firmware drove, and with more that there were others.
+func (r *Report) writePins(w io.Writer, more bool) {
+	if r.pinsUnknown != "" {
+		fmt.Fprintf(w, "%s: not known: %s\n", drove, r.pinsUnknown)
+		return
 	}
-	if !r.NAKsKnown {
-		fmt.Fprintf(w, "%s: %s\n", askedFor, r.noAddresses())
-	} else {
-		list(w, askedFor, r.addressLines(), r.MoreNAKs)
-		for _, n := range r.traceNotes() {
-			fmt.Fprintf(w, "  %s\n", n)
-		}
+	list(w, drove, r.pinLines(), more)
+}
+
+func (r *Report) writeAddresses(w io.Writer) {
+	if !r.naksKnown {
+		fmt.Fprintf(w, "%s: %s\n", askedFor, cmp.Or(r.noTrace, unavailable))
+		return
 	}
-	r.Inband.write(w)
+	list(w, askedFor, r.addressLines(), r.moreNAKs)
+	if r.traceCut {
+		fmt.Fprintln(w, "  the trace was longer than is read: later starts are not counted")
+	}
+	if r.unparsed > 0 {
+		fmt.Fprintf(w, "  lines of the trace not understood: %d\n", r.unparsed)
+	}
 }
 
 // File is an emulation file as far as the run tells: what the image was run with, and as comments what it drove and asked
 // for.
 func (r *Report) File() []byte {
-	var b bytes.Buffer
+	var b, said bytes.Buffer
 	b.WriteString("# What tyto fw probe ran the image with. Lines, parts and what only the board says are left to write.\n")
-	comment := func(what string, lines []string) {
-		if len(lines) == 0 {
-			fmt.Fprintf(&b, "# %s: none\n", what)
-			return
-		}
-		fmt.Fprintf(&b, "# %s:\n", what)
-		for _, l := range lines {
-			fmt.Fprintf(&b, "#   %s\n", l)
-		}
-	}
 	if !r.Answered() {
 		fmt.Fprintf(&b, "# The service root did not answer within the %v this run had: the bound below is that, and may be "+
 			"too short.\n", r.recipe.Ready.Within)
 	}
-	if r.PinsUnknown != "" {
-		fmt.Fprintf(&b, "# %s: not known: %s\n", drove, r.PinsUnknown)
-	} else {
-		comment(drove, r.pinLines())
-	}
-	if r.NAKsKnown {
-		lines := r.addressLines()
-		if r.MoreNAKs {
-			lines = append(lines, "and more, not listed")
-		}
-		comment(askedFor, lines)
-		for _, n := range r.traceNotes() {
-			fmt.Fprintf(&b, "#   %s\n", n)
-		}
-	} else {
-		fmt.Fprintf(&b, "# %s: %s\n", askedFor, r.noAddresses())
+	r.writePins(&said, false)
+	r.writeAddresses(&said)
+	for l := range strings.Lines(said.String()) {
+		b.WriteString("# " + l)
 	}
 	out, err := yaml.Marshal(emulationOf(r.recipe))
 	if err != nil {

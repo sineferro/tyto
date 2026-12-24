@@ -235,8 +235,63 @@ func RelayedAs(id string) []Change {
 // change that cannot be made fails the test.
 func Crafted(t testing.TB, changes ...Change) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "roost")
-	if err := os.CopyFS(dir, os.DirFS(Own(t))); err != nil {
+	return crafted(t, func(string) bool { return true }, changes)
+}
+
+// CraftedNamed is the machine Named, of a copy of tyto's own test roost with the changes made, where any are given. The copy
+// holds the machine's platform tree and the machines of that alone, and every family, so that a case about one machine
+// neither reads nor checks the rest. A change to a file it leaves out cannot be made: it needs Crafted.
+func CraftedNamed(t testing.TB, name string, changes ...Change) *M {
+	t.Helper()
+	own := Named(t, name)
+	if len(changes) == 0 {
+		return own
+	}
+	ms, err := Of(crafted(t, func(file string) bool {
+		kind, rest, _ := strings.Cut(file, "/")
+		entry, _, _ := strings.Cut(rest, "/")
+		switch kind {
+		case "machines":
+			entry = strings.TrimSuffix(entry, ".yaml")
+			return entry == name || own.Machine.Platform != "" && Named(t, entry).Machine.Platform == own.Machine.Platform
+		case "platforms":
+			return entry == own.Machine.Platform
+		}
+		return kind == "families" || kind == "roost.yaml"
+	}, changes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(ms, func(m *M) bool { return m.Name == name })
+	if i < 0 {
+		t.Fatalf("machines: the changes leave no machine %s", name)
+	}
+	return ms[i]
+}
+
+// crafted is a copy of the files of tyto's own test roost that keep takes, with the changes made.
+func crafted(t testing.TB, keep func(file string) bool, changes []Change) string {
+	t.Helper()
+	dir, from := filepath.Join(t.TempDir(), "roost"), os.DirFS(Own(t))
+	err := fs.WalkDir(from, ".", func(file string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !keep(file) {
+			return err
+		}
+		data, err := fs.ReadFile(from, file)
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		to := filepath.Join(dir, file)
+		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(to, data, info.Mode().Perm()|0o600)
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	for i, c := range changes {

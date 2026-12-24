@@ -113,9 +113,10 @@ type AsideBoot struct{ Enabled, Target, Mode, Next string }
 
 // newBootOptions finds the system whose override the flags are, after s.chassis and the writes are set.
 func (s *Sim) newBootOptions() error {
-	if s.w != nil && s.w.Behaviour != nil && s.chassis.Computer != "" {
-		for _, system := range slices.Sorted(maps.Keys(s.w.Systems)) {
-			if s.w.Systems[system] == s.chassis.Computer && s.rule(Place{system, overrideEnabled}, false).Class == WriteBound {
+	if s.writeRules != nil && s.writeRules.Behaviour != nil && s.chassis.Computer != "" {
+		for _, system := range slices.Sorted(maps.Keys(s.writeRules.Systems)) {
+			if s.writeRules.Systems[system] == s.chassis.Computer &&
+				s.rule(Place{system, overrideEnabled}, false).Class == WriteBound {
 				s.options.system = system
 				break
 			}
@@ -210,17 +211,17 @@ func (b *bootOptions) moreOf(words AsideBoot) ipmi.BootMore {
 	return ipmi.BootMore{}
 }
 
-// bind has the machine carry out a write of the bound properties props at path, or the controller the part of it that is of the
-// store held aside, and says whether that was done. An override that Redfish wrote is no longer the flags that IPMI set, so
-// that nothing counts down to its end, nor is there more that it asks for.
-func (s *Sim) bind(path string, props []Property, snap machine.Instant, overIPMI bool) bool {
-	if s.w.Behaviour == nil {
+// enactProps has the machine carry out a write of the bound properties props at path, or the controller the part of it that
+// is of the store held aside, and says whether that was done. An override that Redfish wrote is no longer the flags that IPMI
+// set, so that nothing counts down to its end, nor is there more that it asks for.
+func (s *Sim) enactProps(path string, props []Property, snap machine.Instant, overIPMI bool) bool {
+	if s.writeRules.Behaviour == nil {
 		return false
 	}
-	return s.enact(path, s.w.Behaviour.Act(path, props, s.storeOf(path, snap, overIPMI)), overIPMI)
+	return s.enact(path, s.writeRules.Behaviour.Act(path, props, s.storeOf(path, snap, overIPMI)), overIPMI)
 }
 
-// enact is bind of the act that the write asks for.
+// enact is enactProps of the act that the write asks for.
 func (s *Sim) enact(path string, act machine.Act, overIPMI bool) bool {
 	b, boots := act.(machine.Boot)
 	switch {
@@ -260,10 +261,10 @@ func asideOfBoot(b machine.Boot) *AsideBoot {
 func (s *Sim) flags(snap machine.Instant) ipmi.BootFlags {
 	system := s.options.system
 	res, _ := s.src.Captured(system)
-	held := holds(res.Body, []Property{{Pointer: overrideEnabled}, {Pointer: overrideTarget}, {Pointer: overrideMode}})
+	held := capturedFor(res.Body, []Property{{Pointer: overrideEnabled}, {Pointer: overrideTarget}, {Pointer: overrideMode}})
 	said := map[string]json.RawMessage{overrideEnabled: held[0].value, overrideTarget: held[1].value,
 		overrideMode: held[2].value}
-	for _, p := range s.w.Behaviour.Shown(system, nil, s.storeOf(system, snap, true)) {
+	for _, p := range s.writeRules.Behaviour.Shown(system, nil, s.storeOf(system, snap, true)) {
 		said[p.Pointer] = p.Value
 	}
 	text := func(pointer string) (out string) {
@@ -309,11 +310,8 @@ func (b *bootOptions) working(resets string) ipmi.BootOptions {
 // refused with ipmi.ErrField where the override does not take them. Those that are not valid disable it, and leave the
 // rest of it as it was where it does not take theirs.
 func (i IPMITable) SetBootOption(c ipmi.BootChange) error {
-	return i.write(func() error {
+	return i.writeIdle(false, func() error {
 		s := i.s
-		if _, refused := s.lockedOut(false, s.clk.Now()); refused {
-			return ipmi.ErrBusy
-		}
 		snap := s.m.View()
 		if c.Value != nil && c.Parameter == ipmi.BootFlagsOption {
 			if err := s.setFlags(c.Value.Flags, snap); err != nil {
@@ -362,7 +360,7 @@ func (s *Sim) setFlags(f ipmi.BootFlags, snap machine.Instant) error {
 		written = []Property{prop(overrideEnabled, overrideDisabled)}
 	}
 	system := s.options.system
-	act := s.w.Behaviour.Act(system, written, s.storeOf(system, snap, true))
+	act := s.writeRules.Behaviour.Act(system, written, s.storeOf(system, snap, true))
 	if !s.enact(system, act, true) {
 		return ipmi.ErrState
 	}
@@ -419,9 +417,9 @@ func (s *Sim) override(f ipmi.BootFlags, snap machine.Instant) []Property {
 func (s *Sim) overrides(props []Property, snap machine.Instant) bool {
 	system := s.options.system
 	res, _ := s.src.Captured(system)
-	held := holds(res.Body, props)
+	held := capturedFor(res.Body, props)
 	for i, p := range props {
-		if s.refuses(Place{system, p.Pointer}, p, held[i], WriteBound, false, snap) != nil {
+		if s.writeRefusal(Place{system, p.Pointer}, p, held[i], WriteBound, false, snap) != nil {
 			return false
 		}
 	}
@@ -501,7 +499,7 @@ func (s *Sim) invalidate(count *BootCount) {
 // lapse clears the valid bit of the flags that IPMI set, as the controller's own act. It holds the writer turn.
 func (s *Sim) lapse(snap machine.Instant) {
 	system := s.options.system
-	b, _ := s.w.Behaviour.Act(system, []Property{prop(overrideEnabled, overrideDisabled)},
+	b, _ := s.writeRules.Behaviour.Act(system, []Property{prop(overrideEnabled, overrideDisabled)},
 		s.storeOf(system, snap, true)).(machine.Boot)
 	b.Lapses = true
 	s.enact(system, b, true)
@@ -514,16 +512,16 @@ func (s *Sim) lapse(snap machine.Instant) {
 // it. It leaves what a boot that takes one does: no target, but where the system keeps it, and the mode as it was. It holds the
 // writer turn.
 func (s *Sim) disarm() {
-	if s.w == nil || s.w.Behaviour == nil {
+	if s.writeRules == nil || s.writeRules.Behaviour == nil {
 		return
 	}
-	for _, system := range slices.Sorted(maps.Keys(s.w.Systems)) {
+	for _, system := range slices.Sorted(maps.Keys(s.writeRules.Systems)) {
 		if s.rule(Place{system, overrideEnabled}, false).Class == WriteBound {
-			computer, snap := s.w.Systems[system], s.m.View()
+			computer, snap := s.writeRules.Systems[system], s.m.View()
 			if _, stands := snap.Value(machine.Region(computer, machine.BootEnabled)); stands {
 				mode, _ := snap.Value(machine.Region(computer, machine.BootMode))
 				target := overrideNone
-				if s.w.BootTargetStays {
+				if s.writeRules.BootTargetStays {
 					held, _ := snap.Value(machine.Region(computer, machine.BootTarget))
 					target = held.Text
 				}

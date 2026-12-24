@@ -45,14 +45,14 @@ func FuzzRuleFile(f *testing.F) {
 	seen := func(s *rules.Set) (identified, other map[string]bool) {
 		identified, other = map[string]bool{}, map[string]bool{}
 		for i, b := range bodies {
-			if _, err := s.WalkAll([]byte(b), func(h rules.Hit) {
+			if _, err := s.Scan([]byte(b), true, func(h rules.Hit) {
 				key := fmt.Sprintf("%d %d %d %s %q", i, h.Kind, h.Offset, h.Original.Class, h.Original.Value)
 				if h.Kind == rules.Identify {
 					identified[key] = true
 				} else if h.Kind != rules.Review {
 					other[key] = true
 				}
-			}); err != nil {
+			}, nil); err != nil {
 				f.Fatalf("a body is refused: %v", err)
 			}
 		}

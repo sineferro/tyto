@@ -3,6 +3,7 @@
 package operator
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
@@ -170,6 +171,9 @@ func (faultBody) Schema(r huma.Registry) *huma.Schema {
 	for _, sh := range faultShapes {
 		ref := r.Schema(sh.of, true, "")
 		out.OneOf = append(out.OneOf, ref)
+		shape := r.SchemaFromRef(ref.Ref)
+		shape.Properties["kind"].Enum = sh.kinds
+		shape.PrecomputeMessages() // which name the kinds
 		for _, k := range sh.kinds {
 			out.Discriminator.Mapping[k.(string)] = ref.Ref
 		}
@@ -177,40 +181,9 @@ func (faultBody) Schema(r huma.Registry) *huma.Schema {
 	return out
 }
 
-func (s faultLatency) TransformSchema(r huma.Registry, sc *huma.Schema) *huma.Schema {
-	return kindEnum(sc, s)
-}
-func (s faultStatus) TransformSchema(r huma.Registry, sc *huma.Schema) *huma.Schema {
-	sc.Properties["body"].Enum = words2any(https.StatusBodies())
-	return kindEnum(sc, s)
-}
-func (s faultBytes) TransformSchema(r huma.Registry, sc *huma.Schema) *huma.Schema {
-	return kindEnum(sc, s)
-}
-func (s faultPlain) TransformSchema(r huma.Registry, sc *huma.Schema) *huma.Schema {
-	return kindEnum(sc, s)
-}
-func (s ipmiLatency) TransformSchema(r huma.Registry, sc *huma.Schema) *huma.Schema {
-	return kindEnum(sc, s)
-}
-func (s ipmiCode) TransformSchema(r huma.Registry, sc *huma.Schema) *huma.Schema {
-	return kindEnum(sc, s)
-}
-func (s ipmiBytes) TransformSchema(r huma.Registry, sc *huma.Schema) *huma.Schema {
-	return kindEnum(sc, s)
-}
-func (s ipmiPlain) TransformSchema(r huma.Registry, sc *huma.Schema) *huma.Schema {
-	return kindEnum(sc, s)
-}
-
-// kindEnum sets the kinds of the shape v is as its kind member's words.
-func kindEnum(sc *huma.Schema, v any) *huma.Schema {
-	for _, sh := range faultShapes {
-		if sh.of == reflect.TypeOf(v) {
-			sc.Properties["kind"].Enum = sh.kinds
-		}
-	}
-	return sc
+func (faultStatus) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+	s.Properties["body"].Enum = words2any(https.StatusBodies())
+	return s
 }
 
 func words2any[T ~string](ws []T) []any {
@@ -233,36 +206,35 @@ func duration(s string) (time.Duration, error) {
 	return d, nil
 }
 
+// or is what p points at, or other where the body left the member out.
+func or[T any](p *T, other T) T {
+	if p == nil {
+		return other
+	}
+	return *p
+}
+
+// read is when w opens and how long it lasts, both zero where the body left it out.
+func (w *windowBody) read() (after, span time.Duration, err error) {
+	if w == nil {
+		return 0, 0, nil
+	}
+	if after, err = duration(or(w.After, "")); err == nil {
+		span, err = duration(or(w.For, ""))
+	}
+	return after, span, err
+}
+
 // rule is when the fault b asks for applies, and its delay.
 func (b faultBody) rule() (r fault.Rule, delay time.Duration, err error) {
-	r.Probability = 1
-	if b.Probability != nil {
-		r.Probability = *b.Probability
-	}
-	if b.Count != nil {
-		r.Count = *b.Count
-	}
 	if b.Delay != nil {
 		if delay, err = duration(*b.Delay); err != nil || delay == 0 {
 			return r, 0, ErrBody
 		}
 	}
-	if b.Window != nil {
-		var after, span string
-		if b.Window.After != nil {
-			after = *b.Window.After
-		}
-		if b.Window.For != nil {
-			span = *b.Window.For
-		}
-		errA, errF := error(nil), error(nil)
-		r.After, errA = duration(after)
-		r.For, errF = duration(span)
-		if errA != nil || errF != nil {
-			return r, 0, ErrBody
-		}
-	}
-	return r, delay, nil
+	r = fault.Rule{Probability: or(b.Probability, 1), Count: or(b.Count, 0)}
+	r.After, r.For, err = b.Window.read()
+	return r, delay, err
 }
 
 // fault is the fault b asks for: its members read, each in range, and only its own kind's set.
@@ -284,24 +256,13 @@ func (b faultBody) fault() (fault.Fault, error) {
 }
 
 func (b faultBody) ipmiFault(r fault.Rule, delay time.Duration) ipmi.Fault {
-	f := ipmi.Fault{Kind: ipmi.FaultKind(b.Kind), NetFn: b.NetFn, Command: b.Command, Rule: r, Delay: delay}
-	if b.Code != nil {
-		f.Code = *b.Code
-	}
-	if b.Bytes != nil {
-		f.Bytes = *b.Bytes
-	}
-	return f
+	return ipmi.Fault{Kind: ipmi.FaultKind(b.Kind), NetFn: b.NetFn, Command: b.Command, Rule: r, Delay: delay,
+		Code: or(b.Code, 0), Bytes: or(b.Bytes, 0)}
 }
 
 func (b faultBody) redfishFault(r fault.Rule, delay time.Duration) https.Fault {
-	f := https.Fault{Kind: https.Kind(b.Kind), Method: b.Method, Path: b.Path, Rule: r, Delay: delay}
-	if b.Status != nil {
-		f.Code = *b.Status
-	}
-	if b.RetryAfter != nil {
-		f.RetryAfter = *b.RetryAfter
-	}
+	f := https.Fault{Kind: https.Kind(b.Kind), Method: b.Method, Path: b.Path, Rule: r, Delay: delay,
+		Code: or(b.Status, 0), RetryAfter: or(b.RetryAfter, "")}
 	if f.Kind == https.Status {
 		f.Body = https.ErrorBody
 	}
@@ -339,6 +300,27 @@ type (
 func (clearBody) Schema(r huma.Registry) *huma.Schema {
 	return &huma.Schema{OneOf: []*huma.Schema{r.Schema(reflect.TypeFor[clearByID](), true, ""),
 		r.Schema(reflect.TypeFor[clearByAll](), true, "")}}
+}
+
+// clears registers the route that drops one of a table's rows by its id, or all of them.
+func clears(bl *builder, op huma.Operation, all func() error, one func(int) error) {
+	add(bl, op, maxActBytes, func(_ context.Context, in *named[clearBody]) (*ack, error) {
+		switch {
+		case in.Body.All != nil:
+			return nil, all()
+		case in.Body.ID != nil:
+			return nil, one(*in.Body.ID)
+		}
+		return nil, ErrBody
+	})
+}
+
+// cannotFail is f as a clear of every row that has no error to give.
+func cannotFail(f func()) func() error {
+	return func() error {
+		f()
+		return nil
+	}
 }
 
 // listed is each fault as the API lists it.

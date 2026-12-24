@@ -17,8 +17,7 @@ import (
 
 const (
 	ipmiSocket = "ipmi.sock"
-	// maxSocket is the longest path of a unix socket that the program can listen at.
-	maxSocket = 107
+	maxSocket  = qemu.MaxSocket
 	// guestWait is how long a request of the guest is left to be answered. The program answers the guest with a timeout after
 	// 4 s, and a request that is still asked then only holds up the next, whoever asks it.
 	guestWait = 3500 * time.Millisecond

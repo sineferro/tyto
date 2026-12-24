@@ -185,3 +185,32 @@ func TestRowsLeft(t *testing.T) {
 		t.Errorf("RowsLeft of a system's power row = %d, want the bound less it and the two rows it may derive", left)
 	}
 }
+
+// A system captured, and its power row written, with a closing slash derives its boot progress rows as any other does.
+func TestDeriveProgressOfASlashedSystem(t *testing.T) {
+	const system = "/redfish/v1/Systems/1/"
+	power := stated(system+"#/PowerState", "host.power")
+	pl := hosted(nil, 0)
+	pl.Sets = map[string]*platform.Set{"bmc": {ID: "bmc/L1", ControllerSet: platform.ControllerSet{
+		Stated: []platform.StatedRow{power}}}}
+	d, err := generate.Derive(generate.Inputs{Platform: pl, Resources: resources(map[string]string{system: `{"PowerState":"On",` +
+		`"BootProgress":{"LastState":"OSRunning","LastStateTime":"2026-01-01T00:00:00Z"}}`}, nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Systems[system] == "" || d.Systems[strings.TrimSuffix(system, "/")] != d.Systems[system] {
+		t.Errorf("systems %v, want %s under either slash form", d.Systems, system)
+	}
+	var places []string
+	for _, r := range d.Binding.Rows {
+		places = append(places, r.Path+"#"+r.Pointer)
+	}
+	for _, want := range []string{"#/BootProgress/LastState", "#/BootProgress/LastStateTime"} {
+		if !slices.Contains(places, system+want) {
+			t.Errorf("places %q, want %s%s among them", places, system, want)
+		}
+	}
+	if left := generate.RowsLeft([]platform.StatedRow{power}); left != 1<<15-3 {
+		t.Errorf("RowsLeft = %d, want the bound less the row and the two it may derive", left)
+	}
+}

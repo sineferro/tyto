@@ -339,7 +339,7 @@ func FuzzWriterLimit(f *testing.F) {
 				t.Fatal(err)
 			}
 		}
-		head, err := encodeHeader(limitsHeader())
+		head, err := HeaderLine(limitsHeader())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -382,7 +382,7 @@ func stored(t *testing.T, body, extra int64) (*Writer, string) {
 	t.Helper()
 	w, dir := writerUnder(t)
 	t.Cleanup(func() { w.Close() })
-	head, err := encodeHeader(limitsHeader())
+	head, err := HeaderLine(limitsHeader())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestWriterLimitStored(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		head, _ := encodeHeader(limitsHeader())
+		head, _ := HeaderLine(limitsHeader())
 		if most := int64(len(head)) + lastRoom.Bytes + 100; int64(len(data))+side.Size() > most {
 			t.Errorf("the trace and its sidecar hold %d bytes, past the limit's %d", int64(len(data))+side.Size(), most)
 		}

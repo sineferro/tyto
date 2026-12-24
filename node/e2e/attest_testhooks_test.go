@@ -6,7 +6,6 @@ package e2e_test
 
 import (
 	"bytes"
-	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
@@ -369,13 +368,7 @@ func caReplicas(t *testing.T, cfg rig, deployment string, ca *testca.CA) []*repl
 	testkit.Must(t, err)
 	var out []*replay
 	for _, n := range nodes {
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- n.Serve(ctx) }()
-		t.Cleanup(func() {
-			cancel()
-			nodetest.Within(t, done)
-		})
+		nodetest.Serving(t, n)
 		out = append(out, &replay{n: n, clk: clk, store: cfg.Capture, client: wireClient(t, n.RedfishAddr().String()),
 			account: replayAccount})
 	}

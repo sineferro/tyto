@@ -5,7 +5,6 @@ package sanitize
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -54,10 +53,14 @@ func scanDir(d *capdir.Dir, set *rules.Set, deny []string, waivers []Waiver, opt
 		data := ob.plain
 		json := validJSON(data)
 		var leaves []func(rules.Leaf) error
+		typ, _ := rules.TypeOf(data)
 		if json && !ob.opaque {
-			typ, _ := rules.TypeOf(data)
 			leaves = append(leaves, s.guards.leaf(typ, data), oemLeaf(s.oem, data))
-			s.attributes(typ, r.Body.File, r.URL, data)
+		}
+		if !ob.opaque {
+			if err := s.learn(typ, r.Body.File, r.URL, data); err != nil {
+				return nil, err
+			}
 		}
 		if s.opts.live == nil && !verbatimURL(r.URL) {
 			if json && !ob.opaque {
@@ -87,46 +90,33 @@ func scanDir(d *capdir.Dir, set *rules.Set, deny []string, waivers []Waiver, opt
 	} else if err := liveFields(s.live, d); err != nil {
 		return nil, err
 	}
-	marshal := func(v any) ([]byte, error) { return json.Marshal(v, jsontext.AllowInvalidUTF8(true)) }
-	one := func(file string, v any) error {
-		data, err := marshal(v)
+	one := func(file string, v any, prefix ...string) error {
+		data, err := json.Marshal(v, jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			return err
 		}
-		return (&jsonScan{s: s, file: file}).run(data)
-	}
-	lines := func(file string, n int, at func(i int) any) error {
-		for i := range n {
-			data, err := marshal(at(i))
-			if err != nil {
-				return err
-			}
-			if err := (&jsonScan{s: s, file: file, prefix: []string{strconv.Itoa(i)}}).run(data); err != nil {
-				return err
-			}
-		}
-		return nil
+		return (&jsonScan{s: s, file: file, prefix: prefix}).run(data)
 	}
 	if err := one("capture.json", d.Capture); err != nil {
 		return nil, err
 	}
-	if err := lines("requests.jsonl", len(d.Requests), func(i int) any { return d.Requests[i] }); err != nil {
-		return nil, err
+	for i, r := range d.Requests {
+		if err := one("requests.jsonl", r, at(i)); err != nil {
+			return nil, err
+		}
 	}
 	n := 0
 	err = d.EachLink(func(l capdir.Link) error {
-		data, err := marshal(l)
-		if err != nil {
-			return err
-		}
 		n++
-		return (&jsonScan{s: s, file: "links.jsonl", prefix: []string{strconv.Itoa(n - 1)}}).run(data)
+		return one("links.jsonl", l, at(n-1))
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := lines("probes.jsonl", len(d.Probes), func(i int) any { return d.Probes[i] }); err != nil {
-		return nil, err
+	for i, p := range d.Probes {
+		if err := one("probes.jsonl", p, at(i)); err != nil {
+			return nil, err
+		}
 	}
 	if err := one("volatile.json", d.Volatile); err != nil {
 		return nil, err
@@ -152,10 +142,11 @@ func scanDir(d *capdir.Dir, set *rules.Set, deny []string, waivers []Waiver, opt
 // scanBody scans one body of an output, decoded as read, in a capture directory or a trace alike: resp says it is an
 // answer, to a request for url with status and headers. One left coded is noticed and not read. One that is not JSON
 // is swept as text, or as its bytes, and noticed unless it is a small error page. A JSON one is read for embedded
-// JSON; a registry served outside the registries, or a body naming its JSON Schema outside the schemas, is noticed.
+// JSON; a registry served as one that is not JSON to its end, one served outside the registries, or a body naming its
+// JSON Schema outside the schemas, is noticed.
 // set is the rules of a capture's body, whose keep and review rules exempt what they name, and whose schemas and
 // registries, served where they are, are read as verbatim documents; a trace's body, read with none, has nothing
-// exempt, but its answer is read for credentials by the scanner's creds as a capture's body is by set.
+// exempt, but it is read for credentials by the scanner's creds as a capture's body is by set.
 func (s *scanner) scanBody(file, url string, status int, headers [][2]string, ob opened, set *rules.Set, resp bool) error {
 	if unread, err := s.coded(file, ob, s.opts.opaque[file]); err != nil || unread {
 		return err
@@ -164,13 +155,19 @@ func (s *scanner) scanBody(file, url string, status int, headers [][2]string, ob
 	verb := set != nil && resp && verbatimURL(url)
 	if !validJSON(data) {
 		// A page the input read as none was swept with the notice the input gives it.
-		page := resp && errorPageOf(status, headers, len(data)) && (s.opts.pages == nil || s.opts.pages[file])
+		page := resp && errorPage(status, headers, len(data)) && (s.opts.pages == nil || s.opts.pages[file])
 		if !verb && len(data) > 0 && !page {
 			note := "the body is not JSON: swept as text"
 			if !utf8.Valid(data) {
 				note = "the body is not text: swept as its bytes"
 			}
 			if err := s.notice(file, "not-json", note); err != nil {
+				return err
+			}
+		}
+		if verb && registryPath(url) && len(data) > 0 && status < 400 {
+			if err := s.notice(file, "registry", "the registry could not be read to its end: an attribute it types "+
+				"Password may be unknown"); err != nil {
 				return err
 			}
 		}
@@ -194,13 +191,13 @@ func (s *scanner) scanBody(file, url string, status int, headers [][2]string, ob
 	}
 	// A verbatim JSON document is written as read, a trace's too, so a shape in a pseudonym's form there is an original.
 	raw := resp && verbatimBody(url, data)
-	j := &jsonScan{s: s, file: file, body: true, verbatim: verbatim, registry: verb, raw: raw}
+	j := &jsonScan{s: s, file: file, body: true, verbatim: verbatim, registry: verb, raw: raw, request: !resp}
 	switch {
 	case set != nil:
 		j.set = set.For(url, s.oem)
 		j.cred = j.set
 		_, j.bios = s.attrFiles[file]
-	case resp && s.opts.creds != nil:
+	case s.opts.creds != nil:
 		j.cred = s.opts.creds.For(url, s.oem)
 	}
 	return j.run(data)
@@ -276,8 +273,7 @@ func newScanner(opts scanOptions, deny []string) (*scanner, error) {
 	}
 	s := &scanner{opts: opts, vocab: vocab, props: props, prints: map[string]bool{}, live: map[string]bool{},
 		oem: map[string]bool{}, seen: map[rawKey]bool{}, guards: newGuards(), budget: newBudget(),
-		byID: map[string][]int{}, byURL: map[string][]int{}, locations: map[string][]string{}, attrFiles: map[string]string{},
-		attrLeft: maxAttrBytes}
+		attrIndex: newAttrIndex()}
 	if len(deny) > 0 {
 		words := make([]string, len(deny))
 		for i, w := range deny {
@@ -336,8 +332,7 @@ func (s *scanner) done(waivers []Waiver) (*scanResult, error) {
 		}
 	}
 	for _, p := range s.opts.words {
-		at, _, shown := s.place(p.file, p.path, p.index)
-		s.review = append(s.review, reviewEntry{at, pointerOf(shown)})
+		s.review = append(s.review, reviewEntry{p.file, pointerOf(s.show(p.file, p.path, p.index))})
 	}
 	findings, used := s.result(waivers)
 	return &scanResult{findings: findings, used: used, review: s.review}, nil

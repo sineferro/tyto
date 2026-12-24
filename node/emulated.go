@@ -74,10 +74,8 @@ type emulatedBMC struct {
 	i2c  []platform.RecipeI2C
 	// within is the recipe's bound for the service to answer.
 	within time.Duration
-	// given is what each of the i2c parts was last given. A configuration port's is under cpld, the rest the feed's alone.
-	given []image
-	cpld  sync.Mutex
-	lines map[string]platform.Line
+	given  []image // what each of the i2c parts was last given, the feed's alone
+	lines  map[string]platform.Line
 	// user and password are the account the BMC logs in to it with, where it is relayed to: none where user is empty.
 	user, password string
 	// stopFeed ends the goroutine that keeps the controller's parts at what the machine holds, and fed waits for it.
@@ -103,7 +101,7 @@ func (e *emulatedBMC) begin() {
 			e.fed.Go(func() { e.followConsole(ctx) })
 		}
 		// Only the BMC is wired to the host; else the host has no one to wait for.
-		if mo := e.n.modelNow(); e.id == answerer.BMC && mo != nil && mo.hosted && e.n.hostIPMI() != nil {
+		if mo := e.n.modelNow(); e.id == answerer.BMC && mo != nil && mo.hosted && e.hostIPMI() != nil {
 			_ = mo.m.AttachBIOS(mo.computer, e)
 		}
 	}
@@ -129,19 +127,15 @@ func (e *emulatedBMC) around(cuts, cycles bool, act func() machine.Result) machi
 func (e *emulatedBMC) followAC(cycles bool, act func() machine.Result) machine.Result {
 	off := e.n.acOff()
 	r := act()
-	switch on := !e.n.acOff(); {
-	case on && (off || cycles && r.Outcome == machine.Applied):
-		if !off {
-			e.c.Stop()
-			e.cut()
-			e.unpower()
-		}
-		e.run = e.c.Start()
-	case !on && !off:
+	on, cycled := !e.n.acOff(), cycles && r.Outcome == machine.Applied
+	if !off && (!on || cycled) {
 		e.c.Stop()
 		e.run = 0 // a word of the stopped run that was on its way is of no run the node has
 		e.cut()
 		e.unpower()
+	}
+	if on && (off || cycled) {
+		e.run = e.c.Start()
 	}
 	return r
 }
@@ -197,6 +191,9 @@ func (e *emulatedBMC) realise() {
 }
 
 func (e *emulatedBMC) reset(factory bool) error {
+	if e.c.Lost() {
+		return errLost
+	}
 	e.realise() // before the firmware starts again and asks its parts what they run
 	if factory {
 		e.late = 0
@@ -212,7 +209,7 @@ func (e *emulatedBMC) reset(factory bool) error {
 	return nil
 }
 
-func (e *emulatedBMC) addr() net.Addr { return e.n.redfish.Addr() }
+func (e *emulatedBMC) usbSockets() []string { return e.c.USBSockets() }
 
 func (e *emulatedBMC) close() {
 	if e.stopFeed != nil {
@@ -248,41 +245,32 @@ func (n *Node) openEmulated(clk clock.Clock) error {
 		if recipes[id] == nil {
 			continue
 		}
-		c, err := n.openController(id, asked[id], recipes[id], linkPorts(recipes, id), clk)
+		c, err := n.openController(id, asked[id], recipes[id], forwardPorts(recipes, id, asked[id].forwards), clk)
 		if err != nil {
 			return &EmulationError{string(id), err}
 		}
 		if id == answerer.BMC {
 			n.bmc = c
 		} else {
-			n.hmc = c
+			n.behind = c
 		}
 	}
 	return nil
 }
 
-// linkPorts are the ports other than 443 that the links of the recipes name toward the controller id.
-func linkPorts(recipes map[answerer.ID]*platform.Recipe, id answerer.ID) []int {
-	var out []int
+// forwardPorts are the ports other than 443 that the links of the recipes name toward the controller id, and those more asks
+// for, each once.
+func forwardPorts(recipes map[answerer.ID]*platform.Recipe, id answerer.ID, more []int) []int {
+	out := slices.Clone(more)
 	for _, r := range recipes {
 		for _, l := range r.Links {
-			if answerer.ID(l.To) == id && l.Port != 443 && !slices.Contains(out, l.Port) {
+			if answerer.ID(l.To) == id && l.Port != 443 {
 				out = append(out, l.Port)
 			}
 		}
 	}
-	return out
-}
-
-// forwardPorts are the ports linked and those more asks for, each once.
-func forwardPorts(linked, more []int) []int {
-	out := slices.Clone(linked)
-	for _, p := range more {
-		if !slices.Contains(out, p) {
-			out = append(out, p)
-		}
-	}
-	return out
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // recipeFor is the recipe of the emulation file of the controller id for its level.
@@ -305,8 +293,8 @@ func (n *Node) recipeFor(id answerer.ID) (*platform.Recipe, error) {
 }
 
 // openController opens the emulator of the controller id as its recipe and the settings e say, with a forward of each of
-// the firmware's TCP ports linked.
-func (n *Node) openController(id answerer.ID, e *EmulatedBMC, recipe *platform.Recipe, linked []int,
+// the firmware's TCP ports.
+func (n *Node) openController(id answerer.ID, e *EmulatedBMC, recipe *platform.Recipe, ports []int,
 	clk clock.Clock) (*emulatedBMC, error) {
 	dir := filepath.Join(e.Directory, "node-"+strconv.Itoa(n.index), string(id))
 	b := &emulatedBMC{n: n, id: id, clk: clk, sf: surf.New(n.clk, platform.Surface{}, nil, nil),
@@ -317,7 +305,7 @@ func (n *Node) openController(id answerer.ID, e *EmulatedBMC, recipe *platform.R
 		console: recipe.Console != "", moved: make(chan struct{}, 1), user: e.User, password: e.Password}
 	_ = b.sf.Set(surf.Crashed, 0) // until the firmware answers
 	cfg := emulated.Config{QEMU: e.QEMU, NoSandbox: e.NoSandbox, Directory: dir, Image: e.Image, Recipe: recipe,
-		Links: n.linkPeers(recipe, clk), Forwards: forwardPorts(linked, e.forwards), Clock: clk, Log: n.cfg.Log, Time: b.date,
+		Links: n.linkPeers(recipe, clk), Forwards: ports, Clock: clk, Log: n.cfg.Log, Time: b.date,
 		Console: e.record, Tell: b.word, Version: n.activeVersion}
 	if id == answerer.BMC {
 		// Only the BMC's firmware sets the controller's clock that the node shows; another's setting stays its own.
@@ -387,6 +375,7 @@ func (e *emulatedBMC) word(w emulated.Word) {
 			n.failedAs(operator.KindController, string(e.id)), e.name())
 	case emulated.Restarted:
 		if w.Run == e.run {
+			e.owed.Store(false) // as drop does: the firmware that starts holds no line yet
 			e.realise()
 		}
 		restartTaken()
@@ -435,11 +424,7 @@ func bmcMACs(t *recorded.Tree, index int, ports []platform.RecipePort) map[strin
 	for _, m := range members[:min(len(members), maxLinks)] {
 		at := linkOf(m)
 		nic := objectAt(t, at)
-		mac, ok := addressOf(nic, "MACAddress")
-		if !ok {
-			mac, ok = addressOf(nic, "PermanentMACAddress")
-		}
-		if ok {
+		if mac, ok := addressOf(nic); ok {
 			have[idOf(nic, at)] = mac
 		}
 	}

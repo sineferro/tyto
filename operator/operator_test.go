@@ -451,7 +451,7 @@ func watched(called *int) operator.Backend {
 		Log:            func(string, string, string) error { *called++; return nil },
 		ApplyFails:     func(string, string) error { *called++; return nil },
 		Desync:         &tallied{called: called},
-		Updates:        &counting{called: called},
+		Updates:        countingUpdates(called),
 		Surfaces:       &surfacing{n: called},
 		Snapshot:       func() ([]byte, error) { *called++; return []byte(`{}`), nil },
 		Restore:        func([]byte) error { *called++; return nil },
@@ -484,20 +484,20 @@ func (n *tallied) Clear(int) error                     { *n.called++; return nil
 func (n *tallied) ClearAll()                           { *n.called++ }
 func (n *tallied) Report() []belief.Report             { *n.called++; return nil }
 
-// counting is a node's updates that count each call into them and hold nothing.
-type counting struct{ called *int }
+// counting is a table of a node's updates that counts each call into it and holds nothing.
+type counting[A any] struct{ called *int }
 
-func (n *counting) Expect(controller.Expectation) (int, error) { *n.called++; return 1, nil }
-func (n *counting) ClearExpect(int) error                      { *n.called++; return nil }
-func (n *counting) ClearExpects() error                        { *n.called++; return nil }
-func (n *counting) Refuse(controller.Arming) (int, error)      { *n.called++; return 1, nil }
-func (n *counting) ClearRefuse(int) error                      { *n.called++; return nil }
-func (n *counting) ClearRefuses() error                        { *n.called++; return nil }
-func (n *counting) Stall(controller.Stalling) (int, error)     { *n.called++; return 1, nil }
-func (n *counting) ClearStall(int) error                       { *n.called++; return nil }
-func (n *counting) ClearStalls() error                         { *n.called++; return nil }
-func (n *counting) Report() controller.UpdateReport            { *n.called++; return controller.UpdateReport{} }
-func (n *counting) Counts() controller.UpdateCounts            { *n.called++; return controller.UpdateCounts{} }
+func (n counting[A]) Arm(A) (int, error) { *n.called++; return 1, nil }
+func (n counting[A]) Clear(int) error    { *n.called++; return nil }
+func (n counting[A]) ClearAll() error    { *n.called++; return nil }
+
+// countingUpdates is a node's updates that count each call into them and hold nothing.
+func countingUpdates(called *int) *operator.Updates {
+	return &operator.Updates{Expected: counting[controller.Expectation]{called},
+		Refusals: counting[controller.Arming]{called}, Stalls: counting[controller.Stalling]{called},
+		Report: func() controller.UpdateReport { *called++; return controller.UpdateReport{} },
+		Counts: func() controller.UpdateCounts { *called++; return controller.UpdateCounts{} }}
+}
 
 // attested is a node's attestation that counts each arm and clear and gives a root it was built with.
 type attested struct{ called *int }

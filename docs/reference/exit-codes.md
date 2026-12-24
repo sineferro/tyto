@@ -18,7 +18,7 @@ A command's `--help` lists the same codes.
 | 4 | refused by policy: the safety guard tripped, a bug; or a --roost that is no roost |
 | 5 | internal error |
 | 10 | partial, not sanitized: stopped by the load contract, a request, runtime, log, body or line cap, a signal, or a write error |
-| 11 | authentication failed: the login answered 401 or 403 |
+| 11 | authentication failed: the login answered 401 or 403, a resource read before came to answer 401, or none could be read |
 | 12 | complete, but the logout failed: a session may be left on the BMC |
 | 13 | complete, but sanitizing did not finish: the raw capture is kept; run tyto capture sanitize |
 
@@ -62,7 +62,7 @@ A command's `--help` lists the same codes.
 | 0 | done: the image's service root answered |
 | 1 | the service root did not answer, the emulator did not start, the run was interrupted, or a file of --out could not be written at the end; the report is printed |
 | 2 | usage error: a bad flag or file, or a directory that cannot be used |
-| 5 | internal error |
+| 5 | internal error, or the report could not be written to standard output |
 
 ## `tyto record`
 
@@ -139,7 +139,7 @@ A command's `--help` lists the same codes.
 | 5 | internal error |
 | 10 | a set serves other than its capture holds |
 | 11 | a set was not compared: its capture is not in this checkout, or no bundle serves it; no set compared differs |
-| 12 | the capture of a served set stopped before it completed; no set compared differs |
+| 12 | the capture of a served set stopped before it completed, or a read of its node failed; no set compared differs |
 | 13 | a signal ended the run; the sets compared before it are reported |
 
 ## `tyto roost gaps`

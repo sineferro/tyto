@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,6 +51,7 @@ func foldRune(r rune) rune {
 func fold(s string) (out string, off []int32) {
 	b := make([]byte, 0, len(s))
 	for i, r := range s {
+		n := len(b) // RuneLen does not say what is appended for a byte that is not UTF-8
 		f, size := r, utf8.RuneLen(r)
 		if r == utf8.RuneError && !strings.HasPrefix(s[i:], string(utf8.RuneError)) {
 			b, size = append(b, s[i]), 1
@@ -59,7 +61,7 @@ func fold(s string) (out string, off []int32) {
 		}
 		if off == nil && (utf8.RuneLen(f) != size || len(b) != i+size) {
 			off = make([]int32, 0, len(s)+1)
-			for k := range len(b) - utf8.RuneLen(f) {
+			for k := range n {
 				off = append(off, i32(k))
 			}
 		}
@@ -227,7 +229,7 @@ type scanOptions struct {
 	// decided them. The output's reading decides as verify's does, and where the input decided otherwise the
 	// input's notice is given too.
 	opaque, pages map[string]bool
-	// creds are the rules a trace's answers are read by for credentials alone: what they rule is no finding of a
+	// creds are the rules a trace's bodies are read by for credentials alone: what they rule is no finding of a
 	// credential, though none of them exempts anything else.
 	creds *rules.Set
 }
@@ -257,21 +259,12 @@ type scanner struct {
 	deny   *matcher
 	prints map[string]bool
 	// live are the shapes the output holds outside its registries and schemas, by shapeKey.
-	live   map[string]bool
-	oem    map[string]bool // the tree's OEM namespace names
-	raw    []rawFinding
-	seen   map[rawKey]bool
-	review []reviewEntry
-	// registries, byID, byURL, locations and attrFiles are what the first pass read of the attribute registries,
-	// registry files and Bios bodies, by which a Bios attribute's enumerated value is told from a credential;
-	// attrLeft is what more the first pass may keep, in bytes, and attrOver says it has passed its bound.
-	registries []attrRegistry
-	byID       map[string][]int
-	byURL      map[string][]int
-	locations  map[string][]string
-	attrFiles  map[string]string
-	attrLeft   int
-	attrOver   bool
+	live       map[string]bool
+	oem        map[string]bool // the tree's OEM namespace names
+	raw        []rawFinding
+	seen       map[rawKey]bool
+	review     []reviewEntry
+	*attrIndex // of the capture, or of the trace
 }
 
 // visible is a member name as a displayed pointer shows it: only a name the shipped vocabulary lists whole, actions
@@ -314,8 +307,7 @@ func (s *scanner) add(file string, path []string, index []bool, offset, length i
 		return errTooFindings
 	}
 	s.seen[key] = true
-	at, written, shown := s.place(file, path, index)
-	s.raw = append(s.raw, rawFinding{file: at, written: pointerOf(written), shown: shown,
+	s.raw = append(s.raw, rawFinding{file: file, written: key.written, shown: s.show(file, path, index),
 		offset: offset, length: length, matcher: matcher, kind: kind, context: context})
 	return nil
 }
@@ -337,21 +329,16 @@ func (s *scanner) coded(file string, ob opened, leftCoded bool) (bool, error) {
 	return false, nil
 }
 
-// ordinal is segs with n added to its last hidden segment; false when none is hidden.
-func ordinal(segs []string, n int) ([]string, bool) {
+// ordinal is segs with n added to its last hidden segment, if one is hidden.
+func ordinal(segs []string, n int) []string {
 	for j := len(segs) - 1; j >= 0; j-- {
 		if segs[j] == hidden {
 			segs = slices.Clone(segs)
 			segs[j] = hidden + "#" + strconv.Itoa(n)
-			return segs, true
+			return segs
 		}
 	}
-	return segs, false
-}
-
-// place is a place as the report names it: its file, its path as written and as shown.
-func (s *scanner) place(file string, path []string, index []bool) (string, []string, []string) {
-	return file, path, s.show(file, path, index)
+	return segs
 }
 
 // twin says whether a scan matcher finds the shape of a kept original's class.
@@ -367,27 +354,21 @@ func twin(kept, scanned string) bool {
 // verify reports the twin alone, a kept finding's waiver waives a twin no waiver of its own waives. It says which
 // waivers it used.
 func (s *scanner) result(waivers []Waiver) ([]finding, []bool) {
-	type group struct{ total, next int }
 	keyOf := func(i int) rawKey {
 		r := s.raw[i]
 		return rawKey{r.file, pointerOf(r.shown), r.offset, r.matcher, r.kind}
 	}
 	// Ordinals are told over every finding, twins included, as verify, which keeps them, tells them.
-	groups := map[rawKey]*group{}
+	total, told := map[rawKey]int{}, map[rawKey]int{}
 	for i := range s.raw {
-		k := keyOf(i)
-		if groups[k] == nil {
-			groups[k] = &group{}
-		}
-		groups[k].total++
+		total[keyOf(i)]++
 	}
 	pointers := make([]string, len(s.raw))
 	for i, r := range s.raw {
-		g := groups[keyOf(i)]
-		g.next++
-		shown := r.shown
-		if g.total > 1 {
-			shown, _ = ordinal(shown, g.next)
+		k, shown := keyOf(i), r.shown
+		told[k]++
+		if total[k] > 1 {
+			shown = ordinal(shown, told[k])
 		}
 		pointers[i] = pointerOf(shown)
 	}
@@ -460,6 +441,21 @@ func (s *scanner) result(waivers []Waiver) ([]finding, []bool) {
 // every run of hex digits that could be part of an identifier, every URL credential and query value, the hits,
 // and, in sanitize, each original wherever it stands; sorted and merged.
 func (s *scanner) hiddenSpans(t string, path bool, hits []scan.Found) [][2]int {
+	spans := shapeSpans(t, path)
+	for _, m := range hits {
+		spans = append(spans, [2]int{m.At, m.At + len(m.Text)})
+	}
+	for _, m := range longHex.FindAllStringIndex(t, -1) {
+		spans = append(spans, [2]int{m[0], m[1]})
+	}
+	if s.opts.originals != nil {
+		spans = append(spans, s.opts.originals(t, false)...)
+	}
+	return merged(spans)
+}
+
+// urlSecrets are the spans in t of the credentials and query values of its URLs.
+func urlSecrets(t string) [][2]int {
 	var spans [][2]int
 	_ = urlParts(t, func(p urlPart) error {
 		if p.kind != partHost {
@@ -467,52 +463,21 @@ func (s *scanner) hiddenSpans(t string, path bool, hits []scan.Found) [][2]int {
 		}
 		return nil
 	})
+	return spans
+}
+
+// shapeSpans are the spans in t of every shape the scan knows, and of every URL credential and query value.
+func shapeSpans(t string, path bool) [][2]int {
+	spans := urlSecrets(t)
 	for _, m := range scan.Text(t, path) {
 		spans = append(spans, [2]int{m.At, m.At + len(m.Text)})
 	}
-	for _, m := range hits {
-		spans = append(spans, [2]int{m.At, m.At + len(m.Text)})
-	}
-	spans = append(spans, hexSpans(t)...)
-	if s.opts.originals != nil {
-		spans = append(spans, s.opts.originals(t, false)...)
-	}
-	return merged(spans)
+	return spans
 }
 
-func isHexChar(c byte) bool {
-	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
-}
-
-// hexSpans are the runs of hex digits, joined by single separators, of twelve digits or more: any of them may be
-// part of an identifier a window cuts.
-func hexSpans(t string) [][2]int {
-	var out [][2]int
-	for i := 0; i < len(t); {
-		if !isHexChar(t[i]) {
-			i++
-			continue
-		}
-		j, digits := i, 0
-		for j < len(t) {
-			switch {
-			case isHexChar(t[j]):
-				digits++
-				j++
-				continue
-			case (t[j] == ':' || t[j] == '-' || t[j] == '.') && j+1 < len(t) && isHexChar(t[j+1]) && j > i:
-				j++
-				continue
-			}
-			break
-		}
-		if digits >= 12 {
-			out = append(out, [2]int{i, j})
-		}
-		i = j
-	}
-	return out
-}
+// longHex is a run of hex digits, joined by single separators, of twelve digits or more: any may be part of an
+// identifier a window cuts.
+var longHex = regexp.MustCompile(`[0-9A-Fa-f](?:[:.-]?[0-9A-Fa-f]){11,}`)
 
 // merged is spans sorted, those that meet joined.
 func merged(spans [][2]int) [][2]int {
@@ -528,21 +493,10 @@ func merged(spans [][2]int) [][2]int {
 	return out
 }
 
-func (s *scanner) mask(t string) string { return maskWith(s.opts.originals, t) }
-
 // maskWith is a name the report shows, a type, a URL or a pointer, with each match the scan makes in it, and
 // each original where the sweep would take it, hidden.
 func maskWith(originals func(string, bool) [][2]int, t string) string {
-	var spans [][2]int
-	for _, m := range scan.Text(t, strings.HasPrefix(t, "/")) {
-		spans = append(spans, [2]int{m.At, m.At + len(m.Text)})
-	}
-	_ = urlParts(t, func(p urlPart) error {
-		if p.kind != partHost {
-			spans = append(spans, [2]int{p.at, p.end})
-		}
-		return nil
-	})
+	spans := shapeSpans(t, strings.HasPrefix(t, "/"))
 	if originals != nil {
 		spans = append(spans, originals(t, true)...)
 	}
@@ -650,12 +604,13 @@ type jsonScan struct {
 	file     string
 	prefix   []string
 	set      *rules.Set // the rules of a body, whose kept and review properties are exempt, or nil
-	cred     *rules.Set // the rules that say which credentials are ruled, a body's set or a trace answer's, or nil
+	cred     *rules.Set // the rules that say which credentials are ruled, a body's set or a trace body's, or nil
 	body     bool       // a body, not a line of a file of fixed fields
 	verbatim bool
 	registry bool
+	request  bool // a request's body
 	raw      bool // a verbatim document's, whatever its rule set
-	bios     bool // a Bios body, whose attributes' values its registry may list
+	bios     bool // a capture's Bios body, whose attributes' values its registry may list
 }
 
 func (j *jsonScan) run(data []byte) error {
@@ -673,17 +628,16 @@ func (j *jsonScan) run(data []byte) error {
 			if h.Offset >= 0 {
 				reviewedAt = h.Offset
 			}
-			at, _, shown := j.s.place(j.file, h.Names, h.Index)
-			j.s.review = append(j.s.review, reviewEntry{at, pointerOf(shown)})
+			j.s.review = append(j.s.review, reviewEntry{j.file, pointerOf(j.s.show(j.file, h.Names, h.Index))})
 		}
 	}
 	walk := j.set
 	if walk == nil {
 		walk = j.cred
 	}
-	var pw map[int]bool
+	var beside map[int]told
 	if j.cred != nil {
-		pw = passwordValues(data)
+		beside = j.s.told(data, j.raw, j.request)
 	}
 	_, err := walk.Scan(data, false, hit, func(js rules.Leaf) error {
 		w := where{j.file, js.Names, js.Index}
@@ -693,11 +647,9 @@ func (j *jsonScan) run(data []byte) error {
 		}
 		if js.Number {
 			raw := string(data[js.Start:js.End])
-			if j.cred != nil && !j.raw && !js.Ruled {
-				if name, ok := j.s.credential(js.Names, js.Index); ok && secretNumber(name, raw) {
-					if err := j.s.addCred(w, name, len(raw), credNote(true, len(raw), false)); err != nil {
-						return err
-					}
+			if j.cred != nil && !js.Ruled {
+				if err := j.numberAt(w, js, raw, beside[js.Start], 0); err != nil {
+					return err
 				}
 			}
 			// The shapes are a string's; a number is read for the denylist's words alone.
@@ -724,7 +676,11 @@ func (j *jsonScan) run(data []byte) error {
 			last = js.Names[len(js.Names)-1]
 		}
 		if j.cred != nil && !js.Ruled && v != "" {
-			if err := j.credentialAt(w, js, v, pw[js.Start]); err != nil {
+			found, err := j.credentialAt(w, js, v, beside[js.Start], 0)
+			if err == nil && !found && !j.raw {
+				err = j.embedded(w, js, v, 0, func(n int) int { return n })
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -735,10 +691,7 @@ func (j *jsonScan) run(data []byte) error {
 		if !j.body {
 			field = lineField(j.prefix, js.Names)
 			if j.file == "capture.json" || headerItem(field) {
-				full = "/" + strings.Join(j.prefix, "/") + pointerOf(js.Names)
-				if len(j.prefix) == 0 {
-					full = pointerOf(js.Names)
-				}
+				full = pointerOf(w.path)
 			}
 		}
 		switch {
@@ -780,35 +733,82 @@ func headerItem(field []string) bool {
 }
 
 // digits says whether s is a run of ASCII digits.
-func digits(s string) bool {
-	for i := range len(s) {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return s != ""
-}
+func digits(s string) bool { return s != "" && strings.Trim(s, "0123456789") == "" }
 
-// credentialAt records a credential finding of string v: one a registry gives as a password's value, or, outside a
-// verbatim document, whose own words a member's name is not, one a credential's name holds that is no redaction.
-func (j *jsonScan) credentialAt(w where, js rules.Leaf, v string, password bool) error {
+// credentialAt records a credential finding of string v at an offset in the string at w, and says whether it is one: one
+// a registry gives as a password's value, or, outside a verbatim document, whose own words a member's name is not, one
+// that is no redaction and that a credential's name holds, or an attribute of a Bios body that a registry types Password,
+// or that is paired with a credential's name. beside is what the members beside v tell of it.
+func (j *jsonScan) credentialAt(w where, js rules.Leaf, v string, beside told, at int) (bool, error) {
 	name, ok := j.s.credential(js.Names, js.Index)
+	note := ""
 	switch {
-	case password:
-		return j.s.addCred(w, js.Names[len(js.Names)-1], len(v), credNote(false, len(v), true))
-	case ok && !j.raw && secretLike(v) && !credential.Marked(v):
-		note := credNote(false, len(v), false)
+	case beside == toldPassword:
+		name, note = js.Names[len(js.Names)-1], credNote(false, len(v), true)
+	case j.raw || credential.Marked(v):
+		return false, nil
+	case ok && secretLike(v):
+		note = credNote(false, len(v), false)
 		// A value the registry lists is a setting's word, not a credential; a reviewer is told why any other stood.
 		if j.bios && len(js.Names) == 2 && js.Names[0] == "Attributes" && !js.Index[1] {
 			why := j.s.unlisted(j.file, js.Names[1], v)
 			if why == "" {
-				return nil
+				return false, nil
 			}
 			note += "; " + why
 		}
-		return j.s.addCred(w, name, len(v), note)
+	case (beside == toldTyped || beside == toldUnder) && holdsWritten(v, 1):
+		note = typedNote(false, len(v))
+	case beside == toldPair && secretLike(v):
+		note = pairNote(len(v))
+	default:
+		return false, nil
+	}
+	return true, j.s.addCred(w, name, at, len(v), note)
+}
+
+// numberAt is credentialAt for a number, as written; one of a password's attribute is a credential unless it is zero.
+func (j *jsonScan) numberAt(w where, js rules.Leaf, raw string, beside told, at int) error {
+	name, ok := j.s.credential(js.Names, js.Index)
+	switch {
+	case j.raw:
+	case ok && secretNumber(name, raw):
+		return j.s.addCred(w, name, at, len(raw), credNote(true, len(raw), false))
+	case (beside == toldTyped || beside == toldUnder) && strings.ContainsAny(raw, "123456789"):
+		return j.s.addCred(w, name, at, len(raw), typedNote(true, len(raw)))
 	}
 	return nil
+}
+
+// embedded records the credentials in the JSON document that v, the string outer in the string at w, holds, as deep as
+// the sweep reads one: each value judged by its path in the document below outer's. at gives the offset in w's string of
+// one in v.
+func (j *jsonScan) embedded(w where, outer rules.Leaf, v string, depth int, at func(int) int) error {
+	if depth >= maxEmbedded {
+		return nil
+	}
+	doc, ok := embeddedJSON(v)
+	if !ok {
+		return nil
+	}
+	beside := j.s.told(doc, false, false)
+	_, err := j.cred.Scan(doc, false, nil, func(js rules.Leaf) error {
+		if js.Name || js.Ruled {
+			return nil
+		}
+		raw, start := doc[js.Start:js.End], js.Start
+		js.Names, js.Index = slices.Concat(outer.Names, js.Names), slices.Concat(outer.Index, js.Index)
+		if js.Number {
+			return j.numberAt(w, js, string(raw), beside[start], at(start))
+		}
+		in, inner := rules.Unquote(raw), offsets{raw: raw}
+		found, err := j.credentialAt(w, js, in, beside[start], at(start+1))
+		if err != nil || found {
+			return err
+		}
+		return j.embedded(w, js, in, depth+1, func(n int) int { return at(start + inner.of(n)) })
+	})
+	return err
 }
 
 // unread is why a string that starts as JSON is not read as the sweep reads it: not JSON, or holding JSON
@@ -817,7 +817,9 @@ func unread(v string, depth int) string {
 	if !startsJSON(v) {
 		return ""
 	}
-	n := depthOf([]byte(v))
+	// One copy for the whole document: a conversion for each of its strings takes quadratic time.
+	b := []byte(v)
+	n := depthOf(b)
 	if n < 0 {
 		return "the string starts as JSON but is not JSON: swept as text"
 	}
@@ -825,9 +827,9 @@ func unread(v string, depth int) string {
 		return "the string holds JSON deeper than is read: swept as text"
 	}
 	note := ""
-	_ = eachJSONString([]byte(v), func(s rules.Leaf) error {
+	_ = eachJSONString(b, func(s rules.Leaf) error {
 		if note == "" && !s.Name && !s.Number {
-			note = unread(rules.Unquote([]byte(v)[s.Start:s.End]), depth+1)
+			note = unread(rules.Unquote(b[s.Start:s.End]), depth+1)
 		}
 		return nil
 	})

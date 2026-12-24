@@ -24,7 +24,7 @@ func TestTagShapes(t *testing.T) {
 			}
 			return h
 		}
-		stated := map[string]profile.Marks{"bmc": {ETag: ptr(16)}, "far": {ETag: ptr(8)}, "none": {Bare: true}}
+		stated := map[string]profile.Marks{"bmc": {ETag: new(16)}, "far": {ETag: new(8)}, "none": {Bare: true}}
 		for _, c := range []struct {
 			name, want string
 			tags       []string
@@ -84,7 +84,7 @@ func FuzzTagShapes(f *testing.F) {
 		`, which no marks state))$`)
 	f.Fuzz(func(t *testing.T, tag string) {
 		head := []answerer.Header{{Name: "ETag", Value: tag}}
-		if got := tagShapes([][]answerer.Header{head}, map[string]profile.Marks{"bmc": {ETag: ptr(16)}}); !said.MatchString(got) {
+		if got := tagShapes([][]answerer.Header{head}, map[string]profile.Marks{"bmc": {ETag: new(16)}}); !said.MatchString(got) {
 			t.Fatalf("a tag is told as %q, which is no shape of one", got)
 		}
 	})
@@ -95,9 +95,9 @@ func FuzzTagShapes(f *testing.F) {
 func TestUnnamed(t *testing.T) {
 	t.Run("T-ROOST-144", func(t *testing.T) {
 		const web, satellite, bmc = `"1a2b-3c4d"`, `"0123456789"`, `"0123456789abcdef"`
-		marks := map[string]profile.Marks{"bmc": {ETag: ptr(16), Pragma: ptr(false)},
-			"satellite": {ETag: ptr(10), Pragma: ptr(true)},
-			"untagged":  {Bare: true, Pragma: ptr(true)}}
+		marks := map[string]profile.Marks{"bmc": {ETag: new(16), Pragma: new(false)},
+			"satellite": {ETag: new(10), Pragma: new(true)},
+			"untagged":  {Bare: true, Pragma: new(true)}}
 		for _, c := range []struct {
 			path, tag string
 			known     bool

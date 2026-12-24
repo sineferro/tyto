@@ -202,15 +202,7 @@ func servedOf(t *testing.T, res *admission.Resolved, replicas int) []*replay {
 	}
 	var out []*replay
 	for _, n := range nodes {
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- n.Serve(ctx) }()
-		t.Cleanup(func() {
-			cancel()
-			if err := nodetest.Within(t, done); err != nil {
-				t.Errorf("Serve = %v after its context ended", err)
-			}
-		})
+		nodetest.Serving(t, n)
 		out = append(out, &replay{n: n, client: wireClient(t, n.RedfishAddr().String()), account: replayAccount})
 	}
 	return out
@@ -265,16 +257,7 @@ func qryEdited(t *testing.T, edit func([]answerer.Record) []answerer.Record) *im
 func fanned(t *testing.T, target string, n, pad, size int) *importer.Store {
 	t.Helper()
 	return qryEdited(t, func(recs []answerer.Record) []answerer.Record {
-		if size > 0 {
-			i := recordAt(t, recs, target)
-			grow := `"TytoGrow":"` + strings.Repeat("g", max(size-len(recs[i].Body)-14, 0)) + `",`
-			recs[i].Body = slices.Concat([]byte("{"), []byte(grow), recs[i].Body[1:])
-		}
-		i := recordAt(t, recs, qrySystem)
-		refs := strings.TrimSuffix(strings.Repeat(`{"@odata.id":"`+target+`"},`, n), ",")
-		fan := `"TytoPad":"` + strings.Repeat("p", pad) + `","TytoFan":[` + refs + "],"
-		recs[i].Body = slices.Concat([]byte("{"), []byte(fan), recs[i].Body[1:])
-		return recs
+		return nodetest.Fanned(t, recs, qrySystem, target, n, pad, size)
 	})
 }
 
@@ -423,15 +406,7 @@ var relayIDs = []string{"zz1", "aa1"}
 // relayedAt is the relay machine of a roost crafted to name its relayed controller id.
 func relayedAt(t *testing.T, id string) *machines.M {
 	t.Helper()
-	ms, err := machines.Of(machines.Crafted(t, machines.RelayedAs(id)...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	i := slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "relay" })
-	if i < 0 {
-		t.Fatal("no relay machine")
-	}
-	return ms[i]
+	return machines.CraftedNamed(t, "relay", machines.RelayedAs(id)...)
 }
 
 func requestLog(t *testing.T, n served) []operator.Request {
@@ -506,12 +481,7 @@ func imageOf(t *testing.T, r *replay) string {
 // changes made, where any are given.
 func levelRig(t *testing.T, name string, changes ...machines.Change) rig {
 	t.Helper()
-	m := machines.Named(t, name)
-	if len(changes) > 0 {
-		ms, err := machines.Of(machines.Crafted(t, changes...))
-		testkit.Must(t, err)
-		m = ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == name })]
-	}
+	m := machines.CraftedNamed(t, name, changes...)
 	cfg := modelledCfg(t, m, "b1")
 	cfg.Level = admitted.LevelIn(t, m.Roost, admission.Request{Platform: m.Machine.Platform})
 	cfg.Seed = []byte("level")

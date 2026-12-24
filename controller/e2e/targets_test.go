@@ -51,12 +51,6 @@ func targeting(t *testing.T, honour bool) controller.Update {
 	return u
 }
 
-// targetsJSON is targets as the JSON a client sends, none where targets is nil.
-func targetsJSON(targets []string) string {
-	b, _ := json.Marshal(targets)
-	return string(b)
-}
-
 // sent is an update of the image that sets the gpu and the board, naming targets, as a multipart push or a SimpleUpdate
 // from srv.
 func sent(w *wrig, srv *site, fetch bool, targets []string) controller.Answer {

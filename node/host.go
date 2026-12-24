@@ -57,20 +57,12 @@ func (n *Node) openHost() error {
 	v, err := openVM(h.Settings, hostConfig(vm.Config{Directory: filepath.Join(h.Directory, "node-"+strconv.Itoa(n.index)),
 		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: id, Disks: disks,
 		Cards: hostCards(n.tree, n.model.system(), n.index), Network: h.network(n.index),
-		Options: options, Order: order, RTC: n.rtc, Redirects: n.redirects(), IPMI: n.hostIPMI(),
+		Options: options, Order: order, RTC: n.rtc, Redirects: n.bmc.usbSockets(), IPMI: n.bmc.hostIPMI(),
 		SecondPort: n.model.pl.Hardware.Hosts[n.model.computer].ConsolePort == platform.SecondPort}, n.index))
 	if err != nil {
 		return errors.Join(ErrHost, err)
 	}
 	n.vm, n.hostDisks = v, len(disks)
-	return nil
-}
-
-// redirects are the sockets of the USB ports that the node's emulated BMC exports, none for a simulated one.
-func (n *Node) redirects() []string {
-	if e, ok := n.bmc.(*emulatedBMC); ok {
-		return e.c.USBSockets()
-	}
 	return nil
 }
 
@@ -157,6 +149,7 @@ func (n *Node) holdsHost(img *machine.Image) bool {
 
 // Settled says whether the machine the node serves has come to rest, as machine.Core.Settled does, and gives a channel that
 // closes at its next change. A node with no model is always at rest.
+// The scenario runner waits on it.
 func (n *Node) Settled() (bool, <-chan struct{}) {
 	if mo := n.modelNow(); mo != nil {
 		return mo.m.Settled()
@@ -165,4 +158,5 @@ func (n *Node) Settled() (bool, <-chan struct{}) {
 }
 
 // HostDisks is how many drives the node's VM was given, as the capture it serves showed them; none for a node with no VM.
+// The scenario runner reads it.
 func (n *Node) HostDisks() int { return n.hostDisks }

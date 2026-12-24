@@ -112,6 +112,7 @@ profile and `ipmi` in a controller set. [The IPMI guide](../guides/ipmi.md) says
 | checks of one expect | 64: each pointer of its `at`, each of its `excludes` and each of its `headers`, and one for each of `outcome`, `status`, `exit`, `captured`, `contains` and `golden` that is given |
 | platform trees | 256, with 256 bundles each, and 256 MiB read by one check in all |
 | entries of one platform tree | 4096, its dotfiles not counted |
+| dotfiles beside families, scenarios, machines, goldens, bundles or platform trees | not counted in their limit; 4096 past it are read, and more is refused as too many |
 | a platform tree file | 32 MiB, and 2 Mi YAML nodes |
 | sanitizer rule files | 64 files of 256 KiB each, and 16 named by one family |
 | starts one check admits | 1024 |
@@ -366,7 +367,7 @@ A refusal is a fixed answer. Its status is 200 to 599.
 | Key | Holds |
 |---|---|
 | `conns` | the most open connections, over 0; the listener's default where left out. A zero or a negative cap is refused |
-| `guard` | how long a socket may wait on its client, over 0; the listener's default where left out. A zero is refused |
+| `guard` | how long a socket may wait on its client, over 0; the listener's default, 10 s, where left out. A zero is refused. It is renewed for each part of an answer, but an answer that a level move or a restore waits for has one in all |
 
 The `dmtf` baseline gives every write form but `precondition` and `annotated`, the standard Base messages, as
 `provisional`, and the run's status lists them as such. A family gives a form only to differ from them, and one it gives
@@ -2602,7 +2603,7 @@ step keeps its `name`, and a step has `request` or `session`, never both. A `req
 |---|---|
 | `method` | `GET`, `POST`, `PATCH`, `PUT` or `DELETE` |
 | `path` | the path, placeholders allowed, with one query after it if the request needs one, as `/redfish/v1/Systems?$top=2` |
-| `body` | a JSON body |
+| `body` | a JSON body; written as `null`, `~` or nothing after the colon, it sends a JSON `null`, and left out, no body |
 | `match` | send `If-Match` with the ETag last read: `true` for its own path, or a path |
 | `expect` | what the answer must be |
 | `save` | what it keeps of the answer |

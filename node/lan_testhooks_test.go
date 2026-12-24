@@ -18,6 +18,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	"github.com/sineferro/tyto/testing/machines"
@@ -223,15 +224,15 @@ func playedLogin(t *testing.T, r *replay, tape [][]byte) (out, in [][]byte) {
 // opens says whether the last answer of a login is one that opens a session.
 func opens(t *testing.T, in [][]byte) bool {
 	t.Helper()
-	d, err := ipmi.Decode(in[len(in)-1], len(in[len(in)-1]))
+	d, err := rmcp.Decode(in[len(in)-1], len(in[len(in)-1]))
 	testkit.Must(t, err)
-	p, ok := d.(ipmi.Packet)
-	if !ok || p.Type != ipmi.PayloadRAKP4 {
+	p, ok := d.(rmcp.Packet)
+	if !ok || p.Type != rmcp.PayloadRAKP4 {
 		t.Fatalf("the last answer is %T, want a RAKP Message 4", d)
 	}
-	m, err := ipmi.ParseRAKP4(p.Payload)
+	m, err := rmcp.ParseRAKP4(p.Payload)
 	testkit.Must(t, err)
-	return m.Status == ipmi.StatusOK
+	return m.Status == rmcp.StatusOK
 }
 
 // history is something that happens to a node, after which its IPMI takes no login recorded before.

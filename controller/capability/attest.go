@@ -3,6 +3,7 @@
 package capability
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
@@ -236,7 +237,7 @@ func (b *building) measured(hw *platform.Hardware, p platform.AttestedPart) (*me
 		cert:   in.SPDM.IdentityAuthentication.ResponderAuthentication.ComponentCertificate.ID,
 		action: in.Actions["#ComponentIntegrity.SPDMGetSignedMeasurements"].Target}
 	for _, f := range c.Firmware {
-		m.recovery = append(m.recovery, cmpOr(fw.Rule(hw, p.Part, f).Recovery, "recovery"))
+		m.recovery = append(m.recovery, cmp.Or(fw.Rule(hw, p.Part, f).Recovery, "recovery"))
 	}
 	if err := m.measurements(in.SPDM.MeasurementSet); err != nil {
 		return nil, &shapeError{err}
@@ -413,7 +414,7 @@ func (a *attest) claims() []controller.Place {
 			out = append(out, controller.Place{Path: m.integrity, Pointer: m.summary.pointer})
 		}
 		if m.cert != "" {
-			out = append(out, controller.Place{Path: m.cert, Pointer: certAt})
+			out = append(out, controller.Place{Path: m.cert, Pointer: certificateString})
 		}
 		for _, p := range certMembers {
 			if m.cert != "" && a.at.CA != nil {
@@ -431,8 +432,6 @@ func (a *attest) claims() []controller.Place {
 }
 
 func (*attest) properties(map[controller.Place]controller.WriteRule) {}
-
-const certAt = "/CertificateString"
 
 // certMembers are the members of a certificate resource that describe the certificate, which the test CA's answer for.
 var certMembers = []string{"/CertificateType", "/Issuer", "/Subject", "/ValidNotBefore", "/ValidNotAfter",
@@ -474,6 +473,9 @@ func colonHex(b []byte) string {
 func (a *attest) shown(path string, snap machine.Instant) []controller.Property {
 	at := map[string]any{}
 	for _, m := range a.parts {
+		if path != m.integrity && path != m.cert && !slices.ContainsFunc(m.shows, func(f form) bool { return f.path == path }) {
+			continue
+		}
 		r := a.read(m, snap)
 		if path == m.integrity && !r.asCaptured {
 			ms, sum := m.digests(r)
@@ -487,9 +489,9 @@ func (a *attest) shown(path string, snap machine.Instant) []controller.Property 
 		if path == m.cert && m.cert != "" {
 			switch {
 			case r.missing:
-				at[certAt] = ""
+				at[certificateString] = ""
 			case a.at.CA != nil:
-				at[certAt] = string(a.device(m, r.serial).Chain())
+				at[certificateString] = string(a.device(m, r.serial).Chain())
 			}
 			if a.at.CA != nil {
 				maps.Copy(at, described(a.device(m, r.serial)))
@@ -540,12 +542,8 @@ func parseSigned(props []controller.Property) (signedRequest, controller.Acted) 
 	}
 	for _, p := range props {
 		name := strings.TrimPrefix(p.Pointer, "/")
-		null := string(p.Value) == "null"
-		switch name {
-		case "Nonce", "SlotId", "MeasurementIndices":
-			if null {
-				return refused(controller.TypeError, name)
-			}
+		if string(p.Value) == "null" && slices.Contains([]string{"Nonce", "SlotId", "MeasurementIndices"}, name) {
+			return refused(controller.TypeError, name)
 		}
 		switch name {
 		case "Nonce":

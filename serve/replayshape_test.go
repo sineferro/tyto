@@ -76,7 +76,7 @@ func TestReplayNamesADirectory(t *testing.T) {
 		for _, key := range []string{"mockup", "mockup-auth"} {
 			conf := filepath.Join(t.TempDir(), "serve.yml")
 			testkit.Must(t, os.WriteFile(conf, []byte(key+": x\n"), 0o600))
-			refusedWithCode(t, "", 2, "a setting or the settings file is not as required", "--config", conf)
+			refusedWithCode(t, "", 2, "config file: line 1: an unknown key", "--config", conf)
 		}
 	})
 	t.Run("a capture named by nothing is refused, exit 2", func(t *testing.T) {

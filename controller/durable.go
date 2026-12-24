@@ -4,6 +4,7 @@ package controller
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -76,7 +78,7 @@ type Created struct {
 	// User is the account's IPMI user id, 0 from a controller that gives none.
 	User uint8
 	// Key is the password as IPMI needs it. A snapshot keeps no more of it than HadKey, from which no key is ever made.
-	Key    ipmi.Key
+	Key    rmcp.Key
 	HadKey bool // it holds a key, or lost the one it had
 	// Size is the bytes, 16 or 20, that the password was given in over IPMI, 0 where it was not.
 	Size   uint8
@@ -107,9 +109,7 @@ var ErrDurable = errors.New("controller: durable state this controller could not
 // Save is the controller's durable state.
 func (s *Sim) Save() Durable {
 	d := Durable{Saved: s.clk.Now()}
-	if s.rep != nil {
-		d.Reports = s.rep.Held()
-	}
+	d.Reports = s.reports.Held()
 	d.Moved = s.apart.held()
 	d.Logs = s.book.kept()
 	d.ClockAhead, d.Dated = s.clock.kept(s.m.View(), s.datedKeys())
@@ -117,8 +117,8 @@ func (s *Sim) Save() Durable {
 	d.SOL = s.serial.held()
 	d.Sensors = s.sensors.held()
 	// The accounts are read first: a request holds the table while it lists an unmodelled write, which takes wmu.
-	if s.t != nil {
-		d.Accounts, d.NextAccount = s.t.saved()
+	if s.table != nil {
+		d.Accounts, d.NextAccount = s.table.saved()
 	}
 	if s.split() {
 		d.IPMIUsers = &IPMIUsers{}
@@ -200,7 +200,7 @@ type Prepared struct {
 // Prepare checks d as Restore does, changing nothing: a restored controller is ready, so a state refused here
 // never ends a boot. Commit lands what it returns.
 func (s *Sim) Prepare(d Durable) (Prepared, error) {
-	if s.w == nil && (len(d.Store) > 0 || d.Lockdown) || s.rep == nil && len(d.Reports) > 0 {
+	if s.writeRules == nil && (len(d.Store) > 0 || d.Lockdown) || s.reports == nil && len(d.Reports) > 0 {
 		return Prepared{}, ErrDurable
 	}
 	// The clock owns its place, where a level without one may have had a client's value stored.
@@ -212,11 +212,12 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	if err != nil {
 		return Prepared{}, err
 	}
-	var since time.Duration
-	if !d.Saved.IsZero() {
-		since = s.clk.Now().Sub(d.Saved)
+	now, saved := s.clk.Now(), d.Saved
+	if saved.IsZero() {
+		saved = now
 	}
-	accounts, next, err := s.restorableAccounts(s.t, d.Accounts, d.NextAccount, since)
+	since := now.Sub(saved)
+	accounts, next, err := s.restorableAccounts(s.table, d.Accounts, d.NextAccount, since)
 	if err != nil {
 		return Prepared{}, err
 	}
@@ -231,37 +232,11 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 			return Prepared{}, err
 		}
 	}
-	if s.rep != nil {
-		if err := s.rep.prepare(d.Reports); err != nil {
-			return Prepared{}, err
-		}
-	}
-	if err := s.apart.check(d.Moved); err != nil {
+	if err := cmp.Or(s.reports.prepare(d.Reports), s.apart.check(d.Moved), s.book.check(d.Logs), s.channel.check(d.Channel),
+		s.serial.check(d.SOL), s.sensors.check(d.Sensors)); err != nil {
 		return Prepared{}, err
 	}
-	if err := s.book.check(d.Logs); err != nil {
-		return Prepared{}, err
-	}
-	if d.ClockAhead != 0 && s.book.sel() == nil || !s.datable(d.Dated) {
-		return Prepared{}, ErrDurable
-	}
-	if err := s.channel.check(d.Channel); err != nil {
-		return Prepared{}, err
-	}
-	if err := s.serial.check(d.SOL); err != nil {
-		return Prepared{}, err
-	}
-	if !s.takesLevels(d.Suites) {
-		return Prepared{}, ErrDurable
-	}
-	if err := s.sensors.check(d.Sensors); err != nil {
-		return Prepared{}, err
-	}
-	saved := d.Saved
-	if saved.IsZero() {
-		saved = s.clk.Now()
-	}
-	if !s.keeps(d.Boot, saved) {
+	if d.ClockAhead != 0 && s.book.sel() == nil || !s.datable(d.Dated) || !s.takesLevels(d.Suites) || !s.keeps(d.Boot, saved) {
 		return Prepared{}, ErrDurable
 	}
 	var left time.Duration
@@ -283,16 +258,14 @@ func (s *Sim) Commit(p Prepared) {
 		p.clock.ahead, p.clock.ref = 0, true
 	}
 	s.clock.now.Store(&p.clock)
-	if s.rep != nil {
-		s.rep.commit(p.reports)
-	}
+	s.reports.commit(p.reports)
 	s.apart.commit(p.moved)
 	s.book.commit(p.logs)
 	s.channel.restore(p.channel)
 	s.serial.restore(p.sol)
 	s.sensors.set(p.sensors, time.Time{})
 	if p.accounts != nil {
-		s.t.restore(p.accounts, p.next)
+		s.table.restore(p.accounts, p.next)
 	}
 	if p.users != nil {
 		s.users.restore(p.users, p.nextUser)
@@ -317,8 +290,8 @@ func (s *Sim) Commit(p Prepared) {
 // presents one, and its chain kept where the certificate reads back; a chain kept there needs its pair.
 func (s *Sim) servedOf(pemPair []byte, store []Kept) (*Served, error) {
 	at := -1
-	if s.w != nil {
-		at = slices.IndexFunc(store, func(k Kept) bool { return k.Place == s.w.Certificate })
+	if s.writeRules != nil {
+		at = slices.IndexFunc(store, func(k Kept) bool { return k.Place == s.writeRules.Certificate })
 	}
 	if pemPair == nil {
 		if at >= 0 {
@@ -361,16 +334,16 @@ func (s *Sim) restorable(ks []Kept) ([]Kept, error) {
 		res, held := s.src.Captured(k.Path)
 		kept := p.Class == WriteStored || p.Class == WriteActed
 		if !kept || p.ReadOnly || seen[k.Place] || !held || res.Status/100 != 2 ||
-			p.Class == WriteStored && !Allows(res.Header, http.MethodPatch) || len(k.Value) > MaxValue ||
+			p.Class == WriteStored && !Allows(res.Header, http.MethodPatch) || len(k.Value) > maxValue ||
 			len(bytes.Trim(k.Value, ws)) != len(k.Value) || !redfish.Settable(k.Value) || !lands(res.Body, k.Pointer) {
 			return nil, ErrDurable
 		}
 		prop := Property{Pointer: k.Pointer, Value: k.Value}
-		if s.weighed(k.Place, prop, holds(res.Body, []Property{prop})[0], setting) != nil {
+		if s.weighed(k.Place, prop, capturedFor(res.Body, []Property{prop})[0], setting) != nil {
 			return nil, ErrDurable
 		}
 		seen[k.Place] = true
-		if kind(k.Value) == '{' {
+		if JSONKind(k.Value) == '{' {
 			members, _ := redfish.Sets(k.Value)
 			for _, m := range members {
 				ks = append(ks, Kept{Place{k.Path, k.Pointer + m.Pointer}, m.Value})

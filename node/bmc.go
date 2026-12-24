@@ -3,10 +3,16 @@
 package node
 
 import (
-	"net"
+	"context"
+	"errors"
+	"sync"
 
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/vm"
+	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/view/https"
+	surf "github.com/sineferro/tyto/view/life"
 )
 
 // bmc is how the node drives the controller that answers as its BMC.
@@ -18,8 +24,25 @@ type bmc interface {
 	around(cuts, cycles bool, act func() machine.Result) machine.Result
 	// reset is the operator's reset of the controller; factory clears its state too.
 	reset(factory bool) error
-	addr() net.Addr // where its Redfish service listens
 	close()
+	// serve takes what comes on gates, the Redfish one first, until ctx ends or a socket is lost, for the life l, whose
+	// Redfish service is bounded by lim.
+	serve(ctx context.Context, l *life, gates []*gate, lim https.Limits) error
+	// surfaces give what the Redfish socket suits and what the IPMI one does, each as it is now.
+	surfaces() (redfish, ipmi func() *surf.Surface)
+	// pressed shows the controller the operator's act a, which the machine carries out: a press on its button lines. It
+	// requires opmu held.
+	pressed(a machine.Act)
+	// rehome tells the controller that the node's machine was replaced.
+	rehome()
+	// usbSockets are the sockets of the USB ports the controller exports to the host.
+	usbSockets() []string
+	// hostIPMI is the controller's IPMI interface to the host's VM, nil for none.
+	hostIPMI() *vm.IPMI
+	// holdsPower says whether the controller holds its power line.
+	holdsPower() bool
+	// refuse has b refuse by name the operator's calls that the controller cannot take.
+	refuse(b *operator.Backend)
 }
 
 // simBMC is the simulated controller of the node's life as the BMC.
@@ -44,16 +67,16 @@ func (s *simBMC) around(cuts, cycles bool, act func() machine.Result) machine.Re
 // set, and reboots them by AC where AC went or came back, or an applied cycle took and returned it.
 func (n *Node) acHeld(bmc, cycles bool, act func() machine.Result) machine.Result {
 	off := n.acOff()
-	release := n.holdControllers(bmc)
+	release, by := n.lifeNow().hold(bmc), ""
+	// Deferred, as a panic in act must not leave the turn of the controllers taken: the next act would wait for it for ever.
+	defer func() { release(by) }()
 	r := act()
 	// A cycle of a machine that had AC returns it in the same instant, so AC reads the same after but the controllers
 	// lost their power.
 	cycledOn := cycles && r.Outcome == machine.Applied && !off
-	by := ""
 	if n.acOff() != off || cycledOn {
 		by = controller.ByAC
 	}
-	release(by)
 	return r
 }
 
@@ -67,5 +90,49 @@ func (s *simBMC) reset(factory bool) error {
 	return nil
 }
 
-func (s *simBMC) addr() net.Addr { return s.n.redfish.Addr() }
-func (*simBMC) close()           {}
+func (s *simBMC) serve(ctx context.Context, l *life, gates []*gate, lim https.Limits) (err error) {
+	n := s.n
+	opts := []https.Option{https.WithFaults(n.faults)}
+	if l.surface != nil {
+		opts = append(opts, https.WithSurface(l.surface))
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	var (
+		wg      sync.WaitGroup
+		ipmiErr error
+	)
+	defer func() {
+		cancel()
+		wg.Wait()
+		err = errors.Join(err, ipmiErr)
+	}()
+	if l.ipmi != nil {
+		wg.Go(func() {
+			if ipmiErr = n.answerIPMI(ctx, gates[1], l); ipmiErr != nil {
+				cancel()
+			}
+		})
+	}
+	return https.Serve(ctx, gates[0].door(n.index), n.cert, hooked{l.ctl, n.index, l.door, n.current, l.surface, l.loads, n.clk},
+		lim, func() { n.crash(l, "redfish") }, opts...)
+}
+
+func (s *simBMC) surfaces() (redfish, ipmi func() *surf.Surface) {
+	return s.n.surfaceNow, s.n.ipmiSurfaceNow
+}
+
+func (*simBMC) close()                   {}
+func (*simBMC) pressed(machine.Act)      {}
+func (*simBMC) rehome()                  {}
+func (*simBMC) usbSockets() []string     { return nil }
+func (*simBMC) hostIPMI() *vm.IPMI       { return nil }
+func (*simBMC) holdsPower() bool         { return false }
+func (*simBMC) refuse(*operator.Backend) {}
+
+// around carries out act with each emulated controller of the node, and the BMC, down across it where its power goes.
+func (n *Node) around(cuts, cycles bool, act func() machine.Result) machine.Result {
+	if n.behind == nil {
+		return n.bmc.around(cuts, cycles, act)
+	}
+	return n.behind.around(cuts, cycles, func() machine.Result { return n.bmc.around(cuts, cycles, act) })
+}

@@ -4,8 +4,7 @@ package capdir
 
 import (
 	"slices"
-
-	"github.com/sineferro/tyto/internal/exit"
+	"strings"
 )
 
 // Phase is what a request line was sent for.
@@ -16,7 +15,7 @@ const (
 	PhaseHost    Phase = "host"    // the host's power state
 	PhaseCrawl   Phase = "crawl"
 	PhaseProbe   Phase = "probe"
-	PhaseHealth  Phase = "health" // the service root, read to learn whether the BMC is well
+	PhaseHealth  Phase = "health" // a read to learn whether the BMC is well, or still takes the credentials
 	PhasePass2   Phase = "pass2"  // the second pass
 )
 
@@ -115,42 +114,35 @@ const (
 )
 
 // StopKilled marks, in a journal's run list, a run that never wrote its stop. No run gives it, so capture.json
-// never holds it and its exit is Internal.
+// never holds it.
 const StopKilled Stop = "killed"
 
-// The exit codes a capture adds to the shared ones (package exit).
-const (
-	ExitPartial exit.Kind = 10 // the capture stopped before it was whole, for any stop but those below
-	ExitAuth    exit.Kind = 11 // the BMC refused the credentials
-	ExitLogout  exit.Kind = 12 // a session was left behind, or its logout was not confirmed
-)
-
-// stopExit is the one table from a stop to the exit code it gives. A run whose output cannot be written before its
-// login ends Internal, not as write-error says.
-var stopExit = map[Stop]exit.Kind{
-	StopComplete: exit.OK, StopMaxRequests: ExitPartial, StopMaxRuntime: ExitPartial, StopSignal: ExitPartial,
-	StopWriteError: ExitPartial, StopMaxLinks: ExitPartial, StopMaxLog: ExitPartial, StopMaxBodies: ExitPartial,
-	StopMaxLine: ExitPartial, StopUnreachable: exit.Unreachable, StopPin: exit.Unreachable, StopAuth: ExitAuth,
-	StopPolicy: exit.Policy, StopUnhealthy: ExitPartial, StopUnhealthyTime: ExitPartial,
-}
-
-// stopOrder lists the stops as the format lists them.
-var stopOrder = []Stop{StopComplete, StopMaxRequests, StopMaxRuntime, StopSignal, StopWriteError, StopMaxLinks, StopMaxLog,
+// stops are in the order the format lists them.
+var stops = []Stop{StopComplete, StopMaxRequests, StopMaxRuntime, StopSignal, StopWriteError, StopMaxLinks, StopMaxLog,
 	StopMaxBodies, StopMaxLine, StopUnreachable, StopPin, StopAuth, StopPolicy, StopUnhealthy, StopUnhealthyTime}
 
 // Stops lists every stop a run gives.
-func Stops() []Stop { return slices.Clone(stopOrder) }
+func Stops() []Stop { return slices.Clone(stops) }
 
 // known says whether s is a stop a run gives.
-func (s Stop) known() bool {
-	_, ok := stopExit[s]
-	return ok
-}
+func (s Stop) known() bool { return slices.Contains(stops, s) }
 
-// Exit is the exit code of a run that stopped as s says. A word that is no stop is Internal.
-func (s Stop) Exit() exit.Kind {
-	if k, ok := stopExit[s]; ok {
-		return k
+// ContentCoding is the one content coding a response's Content-Encoding values name, gzip or deflate, empty for none or
+// identity. It says false for a coding that is not read and for more than one.
+func ContentCoding(values []string) (string, bool) {
+	var all []string
+	for c := range strings.SplitSeq(strings.Join(values, ","), ",") {
+		if c = strings.ToLower(strings.TrimSpace(c)); c != "" && c != "identity" {
+			all = append(all, c)
+		}
 	}
-	return exit.Internal
+	switch {
+	case len(all) == 0:
+		return "", true
+	case len(all) == 1 && (all[0] == "gzip" || all[0] == "x-gzip"):
+		return "gzip", true
+	case len(all) == 1 && all[0] == "deflate":
+		return "deflate", true
+	}
+	return "", false
 }

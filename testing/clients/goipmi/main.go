@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // Command goipmi prints whole IPMI over LAN exchanges as go-ipmi writes them, from fixed inputs, for the tests of
-// internal/ipmi: their expected bytes then come from an implementation that shares no code with it. The output is
+// internal/rmcp: their expected bytes then come from an implementation that shares no code with it. The output is
 // committed, so that those tests need no network:
 //
-//	go run . >../../../internal/ipmi/testdata/goipmi.jsonl
+//	go run . >../../../internal/rmcp/testdata/goipmi.jsonl
 //
 // The tests of this module fail when the committed file is not what it prints, run go-ipmi's own client against a
-// managed system that speaks through internal/ipmi and against view/ipmi, and a console that speaks through internal/ipmi
+// managed system that speaks through internal/rmcp and against view/ipmi, and a console that speaks through internal/rmcp
 // against go-ipmi's own managed system. It is a module of its own so that tyto does not depend on go-ipmi.
 package main
 

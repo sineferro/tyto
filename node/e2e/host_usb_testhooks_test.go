@@ -7,8 +7,10 @@ package e2e_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -253,17 +255,40 @@ func TestHostRedirectedMedia(t *testing.T) {
 	addr := h.n.RedfishAddr().String()
 	client := &http.Client{Timeout: time.Minute, Transport: &http.Transport{DisableKeepAlives: true,
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} //nolint:gosec // the firmware's own certificate
-	call := func(method, path, body string) int {
-		req, err := http.NewRequest(method, "https://"+addr+path, strings.NewReader(body))
+	ask := func(ctx context.Context, method, path, body string) (int, []byte) {
+		req, err := http.NewRequestWithContext(ctx, method, "https://"+addr+path, strings.NewReader(body))
 		testkit.Must(t, err)
 		req.SetBasicAuth("root", "0penBmc")
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := client.Do(req)
 		if err != nil {
-			return 0
+			return 0, nil
 		}
-		resp.Body.Close()
-		return resp.StatusCode
+		defer resp.Body.Close()
+		got, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return 0, nil
+		}
+		return resp.StatusCode, got
+	}
+	call := func(method, path, body string) int {
+		code, _ := ask(t.Context(), method, path, body)
+		return code
+	}
+	// booted is when the firmware says it last started: the zero time where it does not answer, or leaves the time out, as a
+	// service still starting may.
+	booted := func() time.Time {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		code, body := ask(ctx, "GET", "/redfish/v1/Managers/bmc", "")
+		if code != http.StatusOK {
+			return time.Time{}
+		}
+		var m struct{ LastResetTime time.Time }
+		if json.Unmarshal(body, &m) != nil {
+			return time.Time{}
+		}
+		return m.LastResetTime
 	}
 	answers := func() {
 		t.Helper()
@@ -297,19 +322,24 @@ func TestHostRedirectedMedia(t *testing.T) {
 		usb("remove")
 		insert(t, addr, media)
 		usb("add")
+		before := booted()
+		if before.IsZero() {
+			t.Fatal("the firmware tells no time of its last start before its reset")
+		}
 		const reset = "/redfish/v1/Managers/bmc/Actions/Manager.Reset"
 		if code := call("POST", reset, `{"ResetType":"GracefulRestart"}`); code/100 != 2 {
 			t.Fatalf("the reset = %d", code)
 		}
 		usb("remove")
 		// The firmware's media does not outlive its reset: the client gives it again, and the drive is back.
-		for deadline := time.Now().Add(mediaBound); call("GET", "/redfish/v1/Managers", "") == http.StatusOK; {
+		// Its service being gone may not show: the guest can report the drive's removal late in the reset, and a request sent
+		// meanwhile may be held until the service is back. The seconds leave room for how the firmware rounds the time.
+		for deadline := time.Now().Add(mediaBound); booted().Before(before.Add(5 * time.Second)); {
 			if time.Now().After(deadline) {
-				t.Fatal("the firmware never went")
+				t.Fatal("the firmware never started again")
 			}
 			time.Sleep(time.Second)
 		}
-		answers()
 		insert(t, addr, media)
 		usb("add")
 		// An AC cycle ends the controller's emulator, and the host's power with it; once both are back the host joins the

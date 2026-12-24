@@ -3,13 +3,11 @@
 package sanitize
 
 import (
-	"cmp"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
-	"time"
 
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/exit"
@@ -30,47 +28,30 @@ type made struct {
 // nothing. The output is written and scanned where it is made, and loses its marker only on a clean run, before a
 // default output moves to its destination.
 func (r *runner) makeOutput(s *settings, in *input, pl *placement) (*made, error) {
-	now := r.clk.Now()
-	m := &made{report: pl.repR}
-	if pl.explicit {
-		if err := r.makeExplicit(s, m, now); err != nil {
-			return nil, err
-		}
-	} else {
-		dir, err := atrest.Open("", pl.staged, "sanitized", now)
-		if err != nil {
-			return nil, err
-		}
-		m.staged, m.out = dir.Path, dir.Path
-		r.undo = append(r.undo, removing(m.staged))
+	now, path := r.clk.Now(), s.out
+	if !pl.explicit {
+		path = pl.staged
 	}
+	dir, err := atrest.Open("", path, "sanitized", now)
+	if err != nil {
+		return nil, err
+	}
+	m := &made{out: dir.Path, marked: filepath.Join(dir.Path, marker.Name), report: pl.repR}
+	if !pl.explicit {
+		m.staged = m.out
+	}
+	r.undo = append(r.undo, removing(m.out))
 	if err := reserve(m.report); err != nil {
 		return nil, err
 	}
 	r.undo = append(r.undo, func() { os.Remove(m.report) })
-	step("output", cmp.Or(m.staged, m.out))
+	step("output", m.out)
 	if in.form != formCapture {
-		dir := cmp.Or(m.staged, m.out)
-		m.marked = filepath.Join(dir, marker.Name)
-		if err := marker.Create(dir, marker.Sanitize, capdir.Format, now); err != nil {
+		if err := marker.Create(m.out, marker.Sanitize, capdir.Format, now); err != nil {
 			return nil, refusal(atrest.Kind(err), "the output's marker could not be made")
 		}
 	}
-	if in.form == formCapture {
-		m.marked = filepath.Join(m.out, marker.Name)
-	}
 	return m, nil
-}
-
-// makeExplicit makes the output --out names.
-func (r *runner) makeExplicit(s *settings, m *made, now time.Time) error {
-	dir, err := atrest.Open("", s.out, "sanitized", now)
-	if err != nil {
-		return err
-	}
-	m.out = dir.Path
-	r.undo = append(r.undo, removing(m.out))
-	return nil
 }
 
 // promote moves staged to dest, which it makes first so one that appeared since is never replaced, and the report,

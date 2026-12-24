@@ -10,9 +10,13 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/testing/admitted"
+	"github.com/sineferro/tyto/testing/local"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -310,5 +314,34 @@ func TestUnvalidatedKeyPositions(t *testing.T) {
 		if sel := res.Profile(); sel.Why == "" || sel.Key != c.want {
 			t.Errorf("pattern %s: the unvalidated key is %q (%q), want %q", c.pattern, sel.Key, sel.Why, c.want)
 		}
+	}
+}
+
+// A closing slash, on the captured path or the row's, decides nothing about the host's power.
+func TestHostOff(t *testing.T) {
+	const system = "/redfish/v1/Systems/1"
+	table := local.TestRoost(t)
+	on := func(row string, systems map[string]string) bool {
+		t.Helper()
+		recs := []answerer.Record{{Path: "/redfish/v1", Status: 200, Body: []byte(`{"@odata.id":"/redfish/v1"}`)}}
+		for path, power := range systems {
+			recs = append(recs, answerer.Record{Path: path, Status: 200, Body: []byte(`{"PowerState":"` + power + `"}`)})
+		}
+		s, _, err := importer.ImportRecords(recs, importer.Options{Family: "plain", Families: table})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return admission.HostOff(&platform.Platform{Sets: map[string]*platform.Set{"bmc": {ControllerSet: platform.ControllerSet{
+			Stated: []platform.StatedRow{{At: row + "#/PowerState", Source: "host.power"}}}}}}, s)
+	}
+	for _, captured := range []string{system, system + "/"} {
+		for _, row := range []string{system, system + "/"} {
+			if !on(row, map[string]string{captured: "Off"}) || on(row, map[string]string{captured: "On"}) {
+				t.Errorf("row %s, captured %s: want the host off only where it reads Off", row, captured)
+			}
+		}
+	}
+	if on(system, map[string]string{system: "On", system + "/": "Off"}) {
+		t.Error("where both forms were captured, the one without the slash is not the one read")
 	}
 }

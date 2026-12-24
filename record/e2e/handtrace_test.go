@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"maps"
@@ -201,17 +200,6 @@ func reheaded(t *testing.T, dir, member string) {
 	first, rest, _ := strings.Cut(string(data), "\n")
 	first = strings.TrimSuffix(first, "}") + "," + member + "}"
 	testkit.Must(t, os.WriteFile(p, []byte(first+"\n"+rest), 0o600))
-}
-
-// headerMembers is the trace's first line at dir, decoded.
-func headerMembers(t *testing.T, dir string) map[string]json.RawMessage {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dir, trace.File))
-	testkit.Must(t, err)
-	first, _, _ := strings.Cut(string(data), "\n")
-	var h map[string]json.RawMessage
-	testkit.Must(t, json.Unmarshal([]byte(first), &h))
-	return h
 }
 
 // treeSum is the hash of the directory at dir as the sanitizer's report defines an output's: the sha256 of one line

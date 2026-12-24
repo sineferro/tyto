@@ -462,3 +462,27 @@ func FuzzAttestationCapture(f *testing.F) {
 		}
 	})
 }
+
+// counted is a view that counts the keys read of it.
+type counted struct {
+	machine.Instant
+	reads *int
+}
+
+func (c counted) Value(k machine.Key) (machine.Value, bool) {
+	*c.reads++
+	return c.Instant.Value(k)
+}
+
+// A read of a path at which no part shows anything reads no part of the machine.
+func TestAttestationShownElsewhereReadsNothing(t *testing.T) {
+	t.Parallel()
+	s := built(t, attesting(sha384Pair(), caOf(t, "deploy-n")), attestCaps())
+	for path, want := range map[string]bool{integrityAt: true, certAt: true, sysAt: false} {
+		reads := 0
+		s.Shown(path, nil, counted{snapOf(stateOf("S1", "1.0")), &reads})
+		if (reads > 0) != want {
+			t.Errorf("%s: %d keys read", path, reads)
+		}
+	}
+}

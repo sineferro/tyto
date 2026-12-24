@@ -58,6 +58,12 @@ type Derived struct {
 	Boot profile.Sourced
 }
 
+// BootState says whether the machine may hold state as the boot progress of computer, as it may not a surface's form of one of
+// its own words.
+func BootState(computer, state string) bool {
+	return controller.Own(machine.Region(computer, machine.BootProgress), state) == nil
+}
+
 // Derive is the binding of in's capture, the values its machine starts at, and the hosts and defaults it runs on.
 func Derive(in Inputs) (Derived, error) {
 	pl := in.Platform
@@ -120,7 +126,7 @@ func Derive(in Inputs) (Derived, error) {
 			h.Failures, h.FailureEmpties = slices.Clone(f.Messages), f.Settings == "emptied"
 		}
 		for _, s := range slices.Concat(h.Post, []machine.Step{{State: h.Complete}, {State: cmp.Or(h.NoBoot, h.Complete)}}) {
-			if controller.Own(machine.Region(c, machine.BootProgress), s.State) != nil || s.State == h.NoBoot &&
+			if !BootState(c, s.State) || s.State == h.NoBoot &&
 				slices.ContainsFunc(h.Post, func(p machine.Step) bool { return p.State == h.NoBoot }) {
 				return Derived{}, ErrHost
 			}
@@ -133,9 +139,11 @@ func Derive(in Inputs) (Derived, error) {
 		sys, ok := strings.CutPrefix(r.Path, "/redfish/v1/Systems/")
 		k, _ := r.Source.Key()
 		_, owned := pl.Hardware.Computers[k.Owner()]
+		sys = strings.TrimSuffix(sys, "/")
 		if power := k.Class() == machine.RegionKey && k.Name() == machine.PowerRegion; ok && power && owned && sys != "" &&
 			!strings.Contains(sys, "/") {
-			d.Systems[r.Path] = k.Owner()
+			// An action's path is cut from the system's unslashed form, whichever form was captured.
+			d.Systems[r.Path], d.Systems["/redfish/v1/Systems/"+sys] = k.Owner(), k.Owner()
 		}
 	}
 	d.Rows = append(rowsOf(pl, computer, d.Hosts, len(b.Entries()) > 0, gated), skipped...)
@@ -279,6 +287,7 @@ func progressing(r platform.StatedRow) bool {
 	sys, power := strings.CutSuffix(r.At, "#/PowerState")
 	k, _ := machine.ParseKey(r.Source)
 	id, system := strings.CutPrefix(sys, "/redfish/v1/Systems/")
+	id = strings.TrimSuffix(id, "/")
 	return power && system && id != "" && !strings.Contains(id, "/") && k.Class() == machine.RegionKey &&
 		k.Name() == machine.PowerRegion
 }

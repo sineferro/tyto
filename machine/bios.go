@@ -5,6 +5,8 @@ package machine
 import (
 	"slices"
 	"time"
+
+	"github.com/sineferro/tyto/machine/backend"
 )
 
 // BIOSWait is how long a host's start is held for its BIOS to ask its controller what to boot. A real BIOS waits in POST for the
@@ -37,10 +39,10 @@ func (m *Core) AttachBIOS(computer string, b BIOS) error {
 	err := ErrConfig
 	if !m.submit(func() {
 		m.drain(m.now())
-		if _, hosted := m.hosts[computer]; b == nil || !hosted || m.bios[computer] != nil {
+		if _, hosted := m.hosts[computer]; b == nil || !hosted || m.computers[computer].bios != nil {
 			return
 		}
-		m.bios[computer] = b
+		m.computers[computer].bios = b
 		err = nil
 	}) {
 		return ErrStopped
@@ -48,25 +50,18 @@ func (m *Core) AttachBIOS(computer string, b BIOS) error {
 	return err
 }
 
-// starts is a computer's power coming on: its host starts, after the wait for its BIOS where it has one.
-func (m *Core) starts(tx *txn, at time.Time, computer string) {
-	if !m.holdFor(tx, at, computer) {
-		m.runners[computer].start(tx, at, computer)
+// starts is a computer's power coming on, or a host reset of it ending, by op: its POST begins, after the wait for its BIOS
+// where it has one, as a BIOS reads its controller's boot request at every POST.
+func (m *Core) starts(tx *txn, at time.Time, computer string, op backend.Op) {
+	if !m.awaitBIOS(tx, at, computer) {
+		m.boots(tx, at, computer, op)
 	}
 }
 
-// restarts is a host reset of a computer ending: its POST begins again, after the wait for its BIOS where it has one, as a
-// BIOS reads its controller's boot request at every POST.
-func (m *Core) restarts(tx *txn, at time.Time, computer string) {
-	if !m.holdFor(tx, at, computer) {
-		m.runners[computer].reset(tx, at, computer)
-	}
-}
-
-// holdFor has a computer's start wait for its BIOS, and says whether it has one. A held host has not begun its POST, so
+// awaitBIOS has a computer's start wait for its BIOS, and says whether it has one. A held host has not begun its POST, so
 // a last boot's progress that a start state kept is gone from the hold's start.
-func (m *Core) holdFor(tx *txn, at time.Time, computer string) bool {
-	if m.bios[computer] == nil {
+func (m *Core) awaitBIOS(tx *txn, at time.Time, computer string) bool {
+	if m.computers[computer].bios == nil {
 		return false
 	}
 	if _, hasBoot := tx.get(Region(computer, BootProgress)); hasBoot {
@@ -79,27 +74,21 @@ func (m *Core) holdFor(tx *txn, at time.Time, computer string) bool {
 
 // letStart starts the host whose hold ended: a guest that runs still, as one does through a reset's hold, is reset.
 func (m *Core) letStart(tx *txn, at time.Time, computer string) {
-	if a, backed := m.backed[computer]; backed && a.running {
-		m.runners[computer].reset(tx, at, computer)
-		return
+	op := backend.Start
+	if a := m.computers[computer].att; a != nil && a.running {
+		op = backend.Reset
 	}
-	m.runners[computer].start(tx, at, computer)
+	m.boots(tx, at, computer, op)
 }
 
-// holding says whether a computer's start waits for its BIOS, and for how long.
-func (tx *txn) holding(computer string) (pending, bool) {
-	i := slices.IndexFunc(tx.sched, func(p pending) bool { return p.Target == computer && p.Event == evAsk })
-	if i < 0 {
-		return pending{}, false
-	}
-	return tx.sched[i], true
-}
+// waiting says whether a computer's start waits for its BIOS.
+func (tx *txn) waiting(computer string) bool { return tx.scheduled(computer, evAsk) >= 0 }
 
 // answered takes the end of the hold that the controller's answer a is of, and says whether there was one: an answer to a hold
 // that is over, or of an earlier start, is of none.
 func (m *Core) answered(tx *txn, a Boot) bool {
-	i := slices.IndexFunc(tx.sched, func(p pending) bool { return p.Target == a.Computer && p.Event == evAsk })
-	if i < 0 || m.asked[a.Computer] != a.Ask {
+	i := tx.scheduled(a.Computer, evAsk)
+	if i < 0 || m.computers[a.Computer].open != a.Ask {
 		return false
 	}
 	tx.sched = slices.Delete(tx.sched, i, i+1)
@@ -114,10 +103,10 @@ func (m *Core) unasked(tx *txn, at time.Time, computer string) {
 	m.letStart(tx, at, computer)
 }
 
-// holds numbers the holds that tx began, and takes those it ended, as the commit of it.
-func (m *Core) holds(tx *txn) {
+// numberAsks numbers the holds that tx began, and takes those it ended, as the commit of it.
+func (m *Core) numberAsks(tx *txn) {
 	for _, c := range tx.answered {
-		delete(m.asked, c)
+		m.computers[c].open = 0
 	}
 	for _, c := range tx.asking {
 		m.askBIOS(c)
@@ -126,16 +115,17 @@ func (m *Core) holds(tx *txn) {
 
 // askBIOS numbers a hold of computer and has its BIOS asked of it.
 func (m *Core) askBIOS(computer string) {
-	m.asks[computer]++
-	m.asked[computer] = m.asks[computer]
-	m.toAsk = append(m.toAsk, askOf{computer, m.asks[computer]})
+	c := m.computers[computer]
+	c.asks++
+	c.open = c.asks
+	m.toTell = append(m.toTell, askOf{computer, c.asks})
 }
 
 // reask numbers anew each hold that an install leaves where the computer has a BIOS, and has it asked: an answer of before the
 // install is to a hold that is no more.
 func (m *Core) reask() {
-	for _, p := range m.sched {
-		if p.Event == evAsk && m.bios[p.Target] != nil {
+	for _, p := range m.sched.due {
+		if p.Event == evAsk && m.computers[p.Target].bios != nil {
 			m.askBIOS(p.Target)
 		}
 	}
@@ -143,8 +133,8 @@ func (m *Core) reask() {
 
 // tellBIOS has each BIOS of this step's holds asked, which is not waited for.
 func (m *Core) tellBIOS() {
-	for _, a := range m.toAsk {
-		go m.bios[a.computer].Ask(a.computer, a.ask)
+	for _, a := range m.toTell {
+		go m.computers[a.computer].bios.Ask(a.computer, a.ask)
 	}
-	m.toAsk = m.toAsk[:0]
+	m.toTell = m.toTell[:0]
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/format/capdir"
+	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
@@ -229,7 +230,7 @@ func (p *proposer) moved(g Gap, name string) {
 		if cs == nil || cs.Kind != yaml.MappingNode {
 			continue
 		}
-		for k, v := range pairs(cs) {
+		for k, v := range yamlread.Pairs(cs) {
 			if text(nodeAt(v, "/family")) == p.o.store.Family() {
 				f := g.fragment(file, "/controllers/"+escaped(k.Value)+"/family")
 				f.Replace, f.Value = true, name

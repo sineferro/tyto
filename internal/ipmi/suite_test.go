@@ -4,6 +4,8 @@ package ipmi
 
 import (
 	"bytes"
+	"encoding/hex"
+	"strings"
 	"testing"
 )
 
@@ -22,6 +24,15 @@ var suites = map[uint8]struct {
 	15: {Suite{15, AuthenticationHMACSHA256, IntegrityNone, ConfidentialityNone}, "c00f 03 40 80"},
 	16: {Suite{16, AuthenticationHMACSHA256, IntegrityHMACSHA256, ConfidentialityNone}, "c010 03 44 80"},
 	17: {Suite{17, AuthenticationHMACSHA256, IntegrityHMACSHA256, ConfidentialityAESCBC128}, "c011 03 44 81"},
+}
+
+// fromHex is the bytes that s spells in hexadecimal, spaces aside.
+func fromHex(s string) []byte {
+	b, err := hex.DecodeString(strings.ReplaceAll(s, " ", ""))
+	if err != nil {
+		panic(err)
+	}
+	return b
 }
 
 func TestSuites(t *testing.T) {

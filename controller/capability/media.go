@@ -39,19 +39,8 @@ type media struct {
 
 func buildMedia(s *Set, b *building, caps platform.Capabilities) error {
 	c := caps.VirtualMedia
-	collection, err := b.resolved(c.Collection)
-	if c.Collection == "" {
-		var sys *systemBody
-		sys, err = b.systemOf()
-		if sys != nil {
-			collection = sys.VirtualMedia.ID
-		}
-	}
+	paths, err := b.collected(c.Collection, func(sys *systemBody) ref { return sys.VirtualMedia })
 	if err != nil || b.ctx.Computer == "" {
-		return ErrConfig
-	}
-	paths, ok := members(b.ctx.Source, collection)
-	if !ok {
 		return ErrConfig
 	}
 	m := &media{computer: b.ctx.Computer, protocols: c.Protocols, optional: c.ProtocolOptional, keepImage: c.EjectKeepsImage,
@@ -147,7 +136,7 @@ func (m *media) action(path string, props []controller.Property) controller.Acte
 		case !slices.Contains(insertParams, p.Pointer):
 			return controller.Acted{Verdict: controller.Malformed}
 		case p.Pointer == "/Inserted" || p.Pointer == "/WriteProtected":
-			if kind(p.Value) != 'b' {
+			if controller.JSONKind(p.Value) != 'b' {
 				return controller.Acted{Verdict: controller.Malformed}
 			}
 		case !isString:

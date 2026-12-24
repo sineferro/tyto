@@ -148,7 +148,7 @@ func FuzzSweepText(f *testing.F) {
 		quiet := true
 		// An original may hold a redaction, so the text as its query values are redacted is read too.
 		for _, v := range []view{unescapedView(text), {text, nil}, unescapedView(inPlace(text)), {inPlace(text), nil}} {
-			quiet = quiet && len(p.sw.runs(v.text, nil)) == 0
+			quiet = quiet && len(p.sw.runs(v.text, nil, false)) == 0
 		}
 		if quiet && !strings.Contains(text, keyLabel) {
 			if !strings.Contains(text, "/") && r.text != text || !redactedFrom(text, r.text) {
@@ -163,7 +163,7 @@ func FuzzSweepText(f *testing.F) {
 			t.Fatalf("%q, the word whole, became %q, listed %v", text, r.text, r.word)
 		}
 		for _, v := range []view{unescapedView(r.text), {r.text, nil}} {
-			for _, h := range hitsOf(p.sw.runs(v.text, nil)) {
+			for _, h := range hitsOf(p.sw.runs(v.text, nil, false)) {
 				found := v.text[h.at:h.end]
 				if p.sw.pats[h.pat].whole && (h.at == 0 && h.end == len(v.text) || inLink(v.text, h.at, h.end)) {
 					if !r.word {
@@ -338,7 +338,7 @@ func TestMatcher(t *testing.T) {
 			s := sweeperOf(set.texts, set.ips)
 			every(5, func(text string) {
 				want := wantHits(set.texts, set.ips, text)
-				if got := hitsOf(s.runs(text, nil)); !slices.Equal(got, want) {
+				if got := hitsOf(s.runs(text, nil, false)); !slices.Equal(got, want) {
 					t.Fatalf("patterns %q in %q: %+v, want %+v", set.texts, text, got, want)
 				}
 			})
@@ -347,7 +347,7 @@ func TestMatcher(t *testing.T) {
 	t.Run("a text matched nowhere in the string is taken nowhere", func(t *testing.T) {
 		s := sweeperOf([]string{"S-PLANTED-0001"}, []int{0})
 		for _, text := range []string{"", "S-PLANTED-0002", "xS-PLANTED-0001", "S-PLANTED-00011", "S-PLANTED-000"} {
-			if got := hitsOf(s.runs(text, nil)); len(got) > 0 {
+			if got := hitsOf(s.runs(text, nil, false)); len(got) > 0 {
 				t.Errorf("%q: %+v", text, got)
 			}
 		}
@@ -377,7 +377,8 @@ func FuzzMatcher(f *testing.F) {
 		for i := range ips {
 			ips[i] = []int{0, 4, 6}[(len(kinds)+i)%3]
 		}
-		if got, want := hitsOf(sweeperOf(texts, ips).runs(text, nil)), wantHits(texts, ips, text); !slices.Equal(got, want) {
+		got, want := hitsOf(sweeperOf(texts, ips).runs(text, nil, false)), wantHits(texts, ips, text)
+		if !slices.Equal(got, want) {
 			t.Fatalf("patterns %q in %q: %+v, want %+v", texts, text, got, want)
 		}
 		if got, want := gotAll(texts, text), wantAll(texts, text); !slices.Equal(got, want) {

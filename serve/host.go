@@ -165,17 +165,29 @@ func keyed(m *yaml.Node, key string) bool {
 	return false
 }
 
+// step is an error a start may end in, and what a user is told of it.
+type step struct {
+	err error
+	why string
+}
+
+// reason is the why of the first of steps that err is, or otherwise.
+func reason(err error, otherwise string, steps []step) string {
+	for _, s := range steps {
+		if errors.Is(err, s.err) {
+			return s.why
+		}
+	}
+	return otherwise
+}
+
 // hostRefused is the exit a node whose host could not be run in a virtual machine takes, naming the step, and the flag that
 // turns the sandbox off where it was on.
 func hostRefused(err error, sandboxed bool) error {
 	if tap, ok := errors.AsType[*vm.TapError](err); ok {
 		return exit.Usagef("--vm: the tap %q cannot be opened: it must be there, made for this user, with no script", tap.Name)
 	}
-	why := "the virtual machine did not open"
-	for _, s := range []struct {
-		err error
-		why string
-	}{
+	return exit.Usagef("--vm: %s", reason(err, "the virtual machine did not open", []step{
 		{vm.ErrNoQEMU, "the program in qemu is not found or cannot be run"},
 		{vm.ErrFirmware, "the firmware files in code and vars, or beside the program, are not readable"},
 		{vm.ErrVariables, "the variables in vars, or the directory's copy of them, cannot be read as a variable store"},
@@ -186,23 +198,13 @@ func hostRefused(err error, sandboxed bool) error {
 		{node.ErrStorage, "the computer's storage lists more than the node follows to find its drives"},
 		{vm.ErrStart, "the program did not start as the file gives it" + unsandboxedHint(sandboxed)},
 		{vm.ErrSettings, "the settings of the file cannot be used"},
-	} {
-		if errors.Is(err, s.err) {
-			why = s.why
-			break
-		}
-	}
-	return exit.Usagef("--vm: %s", why)
+	}))
 }
 
 // emulatedRefused is the exit a node whose controller id could not be run from its image takes, naming the controller and the
 // step, and the flag that turns the sandbox off where it was on.
 func emulatedRefused(id string, err error, sandboxed bool) error {
-	why := "the emulator did not open"
-	for _, s := range []struct {
-		err error
-		why string
-	}{
+	return exit.Usagef("--emulate %s: %s", id, reason(err, "the emulator did not open", []step{
 		{emulated.ErrNoQEMU, "the program in emulator is not found or cannot be run"},
 		{emulated.ErrDirectory, "the directory cannot be made, or it or a file in it cannot be read or written"},
 		{emulated.ErrInUse, "the directory is in use by another node or process"},
@@ -214,13 +216,7 @@ func emulatedRefused(id string, err error, sandboxed bool) error {
 		{emulated.ErrForward, "the program could not forward the IPMI service from a loopback port, on any port it was given"},
 		{emulated.ErrDefaults, "the image holds no boot loader variables where the recipe in the emulation file says"},
 		{emulated.ErrVersion, "a part's flash cannot hold the version the machine has"},
-	} {
-		if errors.Is(err, s.err) {
-			why = s.why
-			break
-		}
-	}
-	return exit.Usagef("--emulate %s: %s", id, why)
+	}))
 }
 
 // unsandboxedHint tells of --no-sandbox, after why a program did not start, where it ran in the sandbox.

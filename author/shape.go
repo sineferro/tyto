@@ -10,10 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/literal"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/machine"
 	machinesignal "github.com/sineferro/tyto/machine/signal"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
@@ -160,9 +159,8 @@ func systemsOf(rs []generate.Resource) []system {
 		sys := system{path: r.Path, controller: r.Controller}
 		// A boot completes at the last state only where the host is on and past its POST: a host that is off shows the
 		// state it was left at, and one mid-POST a stage its boot goes through.
-		boot := machine.Region("host", machine.BootProgress)
 		b, ok := textAt(r.Body, "/BootProgress/LastState")
-		if ok && power == "On" && controller.Own(boot, b) == nil && !slices.Contains(postStages, b) {
+		if ok && power == "On" && generate.BootState("host", b) && !slices.Contains(postStages, b) {
 			sys.boot = b
 		}
 		out = append(out, sys)
@@ -248,7 +246,7 @@ func signalValue(text string, quoted bool) (string, string) {
 	case !strings.ContainsAny(text, "eE"):
 		return "", tooWide
 	}
-	if v, ok := controller.Plain(text); ok && !quoted {
+	if v, ok := literal.Plain(text); ok && !quoted {
 		if number.MatchString(v) {
 			return v, ""
 		}

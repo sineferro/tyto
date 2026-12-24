@@ -46,7 +46,7 @@ func sampledAfter(g *signal.Graph, seed uint64, tick int64, live, on func(string
 		}
 	}
 	out := map[string]string{}
-	for i, text := range g.Sample(seed, tick, alive, on, holds, nil, nil, was) {
+	for i, text := range g.Sample(signal.Sampling{Seed: seed, At: tick, Live: alive, On: on, Held: holds, Last: was}) {
 		if text != "" {
 			out[order[i]] = text
 		}
@@ -232,7 +232,8 @@ func TestFixed(t *testing.T) {
 				t.Errorf("held at %s it reads %q", held, got)
 			}
 		}
-		got := g.Sample(1, 5, []bool{true}, dark, nil, nil, map[int]string{0: "1"}, []string{"2.5e+300"})
+		got := g.Sample(signal.Sampling{Seed: 1, At: 5, Live: []bool{true}, On: dark, Offset: map[int]string{0: "1"},
+			Last: []string{"2.5e+300"}})
 		if !slices.Equal(got, []string{"1.5e-254"}) {
 			t.Errorf("offset by 1, and last read held, it reads %v, want its own text", got)
 		}

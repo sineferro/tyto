@@ -596,6 +596,21 @@ func untilReadable(t *testing.T, conn net.Conn) {
 	}
 }
 
+// gather is a connection that, once on, holds what is written to it, so the test sends it all in one write.
+type gather struct {
+	net.Conn
+	on   bool
+	held []byte
+}
+
+func (g *gather) Write(b []byte) (int, error) {
+	if !g.on {
+		return g.Conn.Write(b)
+	}
+	g.held = append(g.held, b...)
+	return len(b), nil
+}
+
 // writeSignal closes writing when the client first writes to it.
 // closeAfterRead is a connection whose close waits until something was read from it.
 type closeAfterRead struct {
@@ -1107,6 +1122,128 @@ func TestClientConnection(t *testing.T) {
 		}
 	})
 
+	past := "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n{" // of the two bytes "{}"
+	t.Run("bytes that arrive past an answer's end: the next request on a new connection alone", func(t *testing.T) {
+		for name, answer := range map[string]string{"a short Content-Length": past,
+			"a 204 with a body": "HTTP/1.1 204 No Content\r\n\r\n"} {
+			for _, once := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, sent once %v", name, once), func(t *testing.T) {
+					p, _, c := rig(t)
+					var raw net.Conn
+					dial := c.Dial
+					c.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+						conn, err := dial(ctx, network, addr)
+						raw = conn
+						return conn, err
+					}
+					o, conn, _ := answered(t, p, c, getOf("/redfish/v1/"), answer)
+					if o.err != nil {
+						t.Fatal(o.err)
+					}
+					peerSends(t, conn, "}")
+					untilReadable(t, raw)
+					next := getOf("/redfish/v1/Systems")
+					next.Once = once
+					o, _, _ = answered(t, p, c, next, plainOK)
+					if o.err != nil || string(o.body) != "{}" || o.ex.Reused || o.ex.Resent {
+						t.Fatalf("Do = %+v, %q, %v; want its own answer over a new connection, sent there alone",
+							o.ex, o.body, o.err)
+					}
+					p.noMore(t)
+				})
+			}
+		}
+	})
+
+	t.Run("bytes past an answer's end read off the socket with it, in a TLS record of their own", func(t *testing.T) {
+		p, _, c := rig(t)
+		c.TLS = &tls.Config{InsecureSkipVerify: true} // the peer's certificate is made for this test
+		conf := &tls.Config{Certificates: []tls.Certificate{selfSigned(t)}}
+		done := inBackground(t.Context(), c, getOf("/redfish/v1/"))
+		socket, _ := p.next(t, done)
+		gathered := &gather{Conn: socket}
+		conn := tls.Server(gathered, conf)
+		receive(t, bufio.NewReader(conn))
+		gathered.on = true
+		peerSends(t, conn, past)
+		peerSends(t, conn, "}")
+		if _, err := socket.Write(gathered.held); err != nil {
+			t.Fatal(err)
+		}
+		if o := await(t, done); o.err != nil {
+			t.Fatal(o.err)
+		}
+		done = inBackground(t.Context(), c, getOf("/redfish/v1/Systems"))
+		socket, _ = p.next(t, done)
+		conn = tls.Server(socket, conf)
+		receive(t, bufio.NewReader(conn))
+		peerSends(t, conn, plainOK)
+		if o := await(t, done); o.err != nil || string(o.body) != "{}" || o.ex.Reused || o.ex.Resent {
+			t.Fatalf("Do = %+v, %q, %v; want its own answer over a new connection", o.ex, o.body, o.err)
+		}
+	})
+
+	t.Run("a TLS connection that is quiet is kept", func(t *testing.T) {
+		p := newPeer(t, &tls.Config{Certificates: []tls.Certificate{selfSigned(t)}})
+		c := newClient(p, clock.NewDriven(epoch))
+		c.TLS = &tls.Config{InsecureSkipVerify: true} // the peer's certificate is made for this test
+		o, conn, br := answered(t, p, c, getOf("/redfish/v1/"), plainOK)
+		if o.err != nil {
+			t.Fatal(o.err)
+		}
+		for range 3 {
+			if o := answeredOn(t, c, conn, br, getOf("/redfish/v1/Systems"), plainOK); o.err != nil || !o.ex.Reused {
+				t.Fatalf("Do = %+v, %v; want the answer over the kept connection", o.ex, o.err)
+			}
+		}
+		p.noMore(t)
+	})
+
+	// strayed is a reused connection that takes the request and answers it with bytes past the last answer's end.
+	strayed := func(t *testing.T, once bool) (*peer, <-chan outcome) {
+		t.Helper()
+		p, _, c := rig(t)
+		o, conn, br := answered(t, p, c, getOf("/redfish/v1/"), past)
+		if o.err != nil {
+			t.Fatal(o.err)
+		}
+		r := getOf("/redfish/v1/Systems")
+		r.Once = once
+		done := inBackground(t.Context(), c, r)
+		receive(t, br)
+		peerSends(t, conn, "}\r\n"+plainOK)
+		return p, done
+	}
+	t.Run("a reused connection whose first line is no status line is replaced once", func(t *testing.T) {
+		p, done := strayed(t, false)
+		conn, br := p.next(t, done)
+		if got := receive(t, br); got.Target != "/redfish/v1/Systems" {
+			t.Fatalf("the replacement carried %s, want the request again", got.Target)
+		}
+		peerSends(t, conn, plainOK)
+		if o := await(t, done); o.err != nil || string(o.body) != "{}" || o.ex.Reused || !o.ex.Resent || !o.ex.Answered {
+			t.Fatalf("Do = %+v, %q, %v; want the answer over the new connection, the request resent", o.ex, o.body, o.err)
+		}
+		p.noMore(t)
+	})
+	t.Run("a replacement whose first line is no status line is the error, with no third connection", func(t *testing.T) {
+		p, done := strayed(t, false)
+		conn, br := p.next(t, done)
+		receive(t, br)
+		peerSends(t, conn, "}\r\n")
+		if o := await(t, done); !errors.Is(o.err, ErrMalformed) || o.resp != nil || !o.ex.Resent {
+			t.Fatalf("Do = %+v, %v; want ErrMalformed, the request resent", o.ex, o.err)
+		}
+		p.noMore(t)
+	})
+	t.Run("a request to send once is not sent again after a first line that is no status line", func(t *testing.T) {
+		p, done := strayed(t, true)
+		if o := await(t, done); !errors.Is(o.err, ErrMalformed) || o.resp != nil || !o.ex.Answered || o.ex.Resent {
+			t.Fatalf("Do = %+v, %v; want ErrMalformed, the request sent once", o.ex, o.err)
+		}
+		p.noMore(t)
+	})
+
 	// failing is a reused connection that takes the second request and ends before any byte of its
 	// answer, by close or by reset.
 	failing := func(t *testing.T, c *Client, p *peer, r *Request, reset bool) (<-chan outcome, *Request) {
@@ -1278,8 +1415,10 @@ func TestClientConnection(t *testing.T) {
 
 	t.Run("a reused connection that fails after an answer byte is not replaced", func(t *testing.T) {
 		for name, partial := range map[string]string{
-			"cut in the head": "HTTP/1.1 200",
-			"malformed":       "HTTP/1.1 2000 OK\r\n\r\n",
+			"cut in its first line":                   "HTTP/1.1 200",
+			"malformed past its first line":           "HTTP/1.1 200 OK\r\nno colon\r\n\r\n",
+			"malformed after an interim response":     "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 2000 OK\r\n\r\n",
+			"malformed in too many interim responses": strings.Repeat("HTTP/1.1 100 Continue\r\n\r\n", maxInterim+1),
 		} {
 			t.Run(name, func(t *testing.T) {
 				p, _, c := rig(t)

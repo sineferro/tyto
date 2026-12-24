@@ -14,8 +14,8 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -132,17 +132,17 @@ func TestHostSettings(t *testing.T) {
 }
 
 // hosted is the settings file of a VM run by the fake program, which the file names relative to itself.
-func hosted(t *testing.T, p *vmtest.Program) string {
+func hosted(t *testing.T, p *qemutest.Program) string {
 	t.Helper()
 	return vmFile(t, "qemu: "+p.Path+"\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+filepath.Join(p.Root, "vms")+"\n")
 }
 
 // vmLine is --vm with the settings file of a VM run by the fake program, the sandbox off where the system has none, and
 // extra after it.
-func vmLine(t *testing.T, p *vmtest.Program, extra ...string) []string {
+func vmLine(t *testing.T, p *qemutest.Program, extra ...string) []string {
 	t.Helper()
 	line := []string{"--vm", hosted(t, p)}
-	if vmtest.NoSandbox {
+	if qemutest.NoSandbox {
 		line = append(line, "--no-sandbox")
 	}
 	return append(line, extra...)
@@ -157,7 +157,7 @@ func levels(t *testing.T, extra ...string) []string {
 }
 
 // gone fails the test, once the run has ended, for any process of the program that is still alive.
-func gone(t *testing.T, p *vmtest.Program) {
+func gone(t *testing.T, p *qemutest.Program) {
 	t.Helper()
 	t.Cleanup(func() {
 		for len(p.Procs) > 0 {
@@ -170,18 +170,18 @@ func gone(t *testing.T, p *vmtest.Program) {
 
 func TestServeHost(t *testing.T) {
 	t.Run("a node run with --vm runs its host in the program, and ends it with the node", func(t *testing.T) {
-		p := vmtest.NewProgram(t)
+		p := qemutest.NewProgram(t)
 		gone(t, p)
 		launched(t, "", levels(t, vmLine(t, p)...)...)
 		if proof := p.Next(); proof.Alive() {
 			t.Error("the proof of the settings left its process")
 		}
-		if host := p.Next(); !host.Alive() || slices.Contains(host.Args, "-sandbox") == vmtest.NoSandbox {
+		if host := p.Next(); !host.Alive() || slices.Contains(host.Args, "-sandbox") == qemutest.NoSandbox {
 			t.Errorf("the host does not run, sandboxed: alive %v, args %q", host.Alive(), host.Args)
 		}
 	})
 	t.Run("with --no-sandbox the host runs outside the sandbox", func(t *testing.T) {
-		p := vmtest.NewProgram(t)
+		p := qemutest.NewProgram(t)
 		gone(t, p)
 		launched(t, "", levels(t, "--vm", hosted(t, p), "--no-sandbox")...)
 		for _, what := range []string{"the proof of the settings", "the host"} {
@@ -191,7 +191,7 @@ func TestServeHost(t *testing.T) {
 		}
 	})
 	t.Run("every node of a count has a directory of its own", func(t *testing.T) {
-		p := vmtest.NewProgram(t)
+		p := qemutest.NewProgram(t)
 		gone(t, p)
 		launchedNodes(t, "", 2, levels(t, vmLine(t, p, "--count", "2")...)...)
 		for _, d := range []string{"node-1", "node-2"} {
@@ -201,7 +201,7 @@ func TestServeHost(t *testing.T) {
 		}
 	})
 	t.Run("a signal that comes as the settings are proved ends the node, and the host with it", func(t *testing.T) {
-		p := vmtest.NewProgram(t)
+		p := qemutest.NewProgram(t)
 		gone(t, p)
 		script := filepath.Join(p.Root, "signals")
 		line := "#!/bin/sh\nkill -TERM " + strconv.Itoa(os.Getpid()) + "\nexec " + p.Path + " \"$@\"\n"
@@ -216,7 +216,7 @@ func TestServeHost(t *testing.T) {
 		}
 	})
 	t.Run("a start the node refuses after its host runs ends the host", func(t *testing.T) {
-		p := vmtest.NewProgram(t)
+		p := qemutest.NewProgram(t)
 		gone(t, p)
 		dir := machines.Crafted(t, machines.Write("scenarios/far.yaml", scheduled("{after: 721h, act: clock-scale, "+
 			"body: {scale: 2}}")))
@@ -228,41 +228,41 @@ func TestServeHost(t *testing.T) {
 		}
 	})
 	t.Run("without --vm nothing of a VM is made", func(t *testing.T) {
-		p := vmtest.NewProgram(t)
+		p := qemutest.NewProgram(t)
 		launched(t, "", levels(t)...)
 		if len(p.Procs) != 0 {
 			t.Error("a process ran")
 		}
 	})
 	for name, c := range map[string]struct {
-		line func(t *testing.T, p *vmtest.Program) []string
+		line func(t *testing.T, p *qemutest.Program) []string
 		want string
 	}{
-		"a capture that is replayed, not modelled": {func(t *testing.T, p *vmtest.Program) []string {
+		"a capture that is replayed, not modelled": {func(t *testing.T, p *qemutest.Program) []string {
 			return append(modelledFrom(t, machines.Named(t, "levels")).line(), vmLine(t, p)...)
 		}, "--vm runs the host of a modelled node"},
-		"a program that is not there": {func(t *testing.T, p *vmtest.Program) []string {
+		"a program that is not there": {func(t *testing.T, p *qemutest.Program) []string {
 			return levels(t, "--vm", vmFile(t, "qemu: /absent/qemu\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+
 				filepath.Join(p.Root, "vms")+"\n"))
 		}, "the program in qemu is not found"},
-		"firmware that is not there": {func(t *testing.T, p *vmtest.Program) []string {
+		"firmware that is not there": {func(t *testing.T, p *qemutest.Program) []string {
 			return levels(t, "--vm", vmFile(t, "qemu: "+p.Path+"\ncode: /absent/c\nvars: /absent/v\ndirectory: "+
 				filepath.Join(p.Root, "vms")+"\n"))
 		}, "the firmware files"},
-		"a directory the program cannot use": {func(t *testing.T, p *vmtest.Program) []string {
+		"a directory the program cannot use": {func(t *testing.T, p *qemutest.Program) []string {
 			line := []string{"--vm", vmFile(t, "qemu: "+p.Path+"\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+
 				filepath.Join(p.Code, "inside")+"\n")}
-			if vmtest.NoSandbox {
+			if qemutest.NoSandbox {
 				line = append(line, "--no-sandbox")
 			}
 			return levels(t, line...)
 		}, "the directory cannot be made"},
-		"a file that does not read": {func(t *testing.T, p *vmtest.Program) []string {
+		"a file that does not read": {func(t *testing.T, p *qemutest.Program) []string {
 			return levels(t, "--vm", vmFile(t, "speed: 3\n"))
 		}, "--vm: the file holds a key it does not take"},
 	} {
 		t.Run(name+" refuses the start, naming it", func(t *testing.T) {
-			p := vmtest.NewProgram(t)
+			p := qemutest.NewProgram(t)
 			gone(t, p)
 			t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
 			code, stdout, stderr := ranServe(t, "", c.line(t, p)...)
@@ -272,7 +272,7 @@ func TestServeHost(t *testing.T) {
 		})
 	}
 	t.Run("a node whose BMC powers no computer that has a host refuses the start", func(t *testing.T) {
-		p := vmtest.NewProgram(t)
+		p := qemutest.NewProgram(t)
 		gone(t, p)
 		dir := machines.Crafted(t, machines.Replace("platforms/levels/hardware.yaml", "regions: [power, boot-progress]",
 			"regions: [power]"))
@@ -352,12 +352,12 @@ func TestServeNoSandbox(t *testing.T) {
 		}
 	})
 	t.Run("a host that does not start is told of the flag where it ran in the sandbox, and only then", func(t *testing.T) {
-		p := vmtest.NewProgram(t)
+		p := qemutest.NewProgram(t)
 		bad := filepath.Join(p.Root, "exits")
 		testkit.Must(t, os.WriteFile(bad, []byte("#!/bin/sh\nexit 1\n"), 0o700))
 		file := vmFile(t, "qemu: "+bad+"\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+filepath.Join(p.Root, "vms")+"\n")
 		for _, off := range []bool{false, true} {
-			if vmtest.NoSandbox && !off {
+			if qemutest.NoSandbox && !off {
 				continue // the sandbox is refused here before anything starts
 			}
 			line := levels(t, "--vm", file)

@@ -96,23 +96,25 @@ func (s *Sim) source() machine.Source { return machine.Source{Kind: machine.Cont
 // reset takes before it ends. An armed stall that applies to it is taken here, and holds it once it reaches the stall's
 // phase.
 func (s *Sim) phased(id int, digest string, writes []machine.WriteSlot, now time.Time) Answer {
-	u := s.w.Update
+	u := s.writeRules.Update
 	f := &flight{run: id, task: u.Ledger.task(s.id), phase: PhaseTransfer, cfg: u}
 	for _, w := range writes {
 		f.slots = append(f.slots, slotRun{component: w.Component, firmware: w.Firmware, version: w.Version})
 	}
 	f.stallID, f.stall = u.Ledger.stalled(s.id, componentsOf(writes), s.clk.Now())
 	t := task{id: f.task, running: true, start: s.clock.tell(now), messages: slices.Clone(u.Phases.Transfer)}
-	s.upd.begin(f, t)
+	s.updates.begin(f, t)
 	u.Ledger.move(id, func(run *Run) {
 		run.SHA256, run.Phase, run.Sets, run.Task = digest, PhaseTransfer, slotVersions(writes), taskPath(u.Collection, f.task)
 	})
-	s.upd.mu.Lock()
-	if !s.stalls(s.upd, f, PhaseTransfer) {
-		s.verify(s.upd, f)
-	}
-	s.upd.mu.Unlock()
-	return s.accepted(s.upd.current(t), now)
+	func() {
+		s.updates.mu.Lock()
+		defer s.updates.mu.Unlock() // a node that recovers a panic here saves the updates next
+		if !s.stalls(s.updates, f, PhaseTransfer) {
+			s.verify(s.updates, f)
+		}
+	}()
+	return s.accepted(s.updates.current(t), now)
 }
 
 // verify begins the verify of f, which ends when the node clock reaches its time; the controller is held.
@@ -160,7 +162,7 @@ func (s *Sim) wake() {
 	if s.crashed.Load() {
 		return
 	}
-	u := s.upd
+	u := s.updates
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	for _, run := range slices.Sorted(maps.Keys(u.flying)) {
@@ -194,7 +196,7 @@ func (s *Sim) resume(u *updating, f *flight) {
 // when the last phase it ran ends: a refusal in the transfer at once, in the verify or in the apply, which it never
 // begins, as the verify ends, and in the activate once the apply's time has passed too. It flashes nothing.
 func (s *Sim) refusedInPhases(id int, digest, by string, end TaskEnd, writes []machine.WriteSlot, now time.Time) Answer {
-	u := s.w.Update
+	u := s.writeRules.Update
 	if end.Phase == PhaseTransfer {
 		t := s.finishedTask(true, slices.Concat(u.Phases.Transfer, end.Messages), now)
 		s.end(id, s.clk.Now(), func(run *Run) {
@@ -212,16 +214,16 @@ func (s *Sim) refusedInPhases(id int, digest, by string, end TaskEnd, writes []m
 	}
 	t := task{id: f.task, running: true, percent: 25, start: s.clock.tell(now),
 		messages: slices.Concat(u.Phases.Transfer, u.Phases.Verify.Messages)}
-	s.upd.begin(f, t)
+	s.updates.begin(f, t)
 	u.Ledger.move(id, func(run *Run) { run.SHA256, run.Phase, run.Task = digest, PhaseVerify, taskPath(u.Collection, f.task) })
 	s.refuseAfter(f, u.Phases.Verify.For, end.Phase == PhaseActivate)
-	return s.accepted(s.upd.current(t), now)
+	return s.accepted(s.updates.current(t), now)
 }
 
 // refuseAfter has the refused update f move on once d has passed on the node clock: into the apply it shows, or to its end.
 func (s *Sim) refuseAfter(f *flight, d time.Duration, applying bool) {
 	if d > 0 {
-		s.upd.arm(f, s.clk.AfterFunc(d, func() { s.refusing(f, applying) }))
+		s.updates.arm(f, s.clk.AfterFunc(d, func() { s.refusing(f, applying) }))
 		return
 	}
 	s.refusing(f, applying)
@@ -229,32 +231,44 @@ func (s *Sim) refuseAfter(f *flight, d time.Duration, applying bool) {
 
 // refusing moves the refused update f on: into the apply it shows without flashing, or to its exception.
 func (s *Sim) refusing(f *flight, applying bool) {
-	u := s.upd
-	u.mu.Lock()
-	if u.flying[f.run] != f {
-		u.mu.Unlock()
-		return
-	}
-	if applying {
-		u.edit(f.task, func(t *task) { t.messages, t.percent = append(t.messages, f.cfg.Phases.Apply.Messages...), 50 })
-		f.cfg.Ledger.move(f.run, func(run *Run) { run.Phase = PhaseApply })
-		u.mu.Unlock()
+	if s.showsApply(f, applying) {
 		moved()
 		s.refuseAfter(f, f.applyFor, false)
-		return
+	}
+}
+
+// showsApply has the refused update f show its apply, where applying, or end in its exception, and says whether it applies.
+func (s *Sim) showsApply(f *flight, applying bool) bool {
+	u := s.updates
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	switch {
+	case u.flying[f.run] != f:
+		return false
+	case applying:
+		u.edit(f.task, func(t *task) { t.messages, t.percent = append(t.messages, f.cfg.Phases.Apply.Messages...), 50 })
+		f.cfg.Ledger.move(f.run, func(run *Run) { run.Phase = PhaseApply })
+		return true
 	}
 	u.edit(f.task, func(t *task) { t.messages = append(t.messages, f.refusal.Messages...) })
 	s.finish(u, f, RunRefused, f.refusal.Phase, nil)
-	u.mu.Unlock()
+	return false
+}
+
+// held is a copy of the Tasks, none where u is nil.
+func (u *updating) held() []task {
+	if u == nil {
+		return nil
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.Clone(u.tasks)
 }
 
 // begin holds the flight f and its Task t; one past its transfer counts among the flights.
 func (u *updating) begin(f *flight, t task) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.flying == nil {
-		u.flying = map[int]*flight{}
-	}
 	u.flying[f.run] = f
 	if f.phase != PhaseTransfer {
 		u.flights++
@@ -304,7 +318,7 @@ func (u *updating) edit(id int, set func(*task)) {
 // verified ends the verify of f: its images are flashed in one act, which the machine takes whole or refuses whole. The
 // clock runs it at the verify's end however far an advance goes, so the apply counts from there.
 func (s *Sim) verified(f *flight) {
-	u := s.upd
+	u := s.updates
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	s.verifiedHeld(u, f)
@@ -321,7 +335,7 @@ func (s *Sim) verifiedHeld(u *updating, f *flight) {
 // applying has the Task and the run of f show its apply.
 func (s *Sim) applying(f *flight) {
 	f.phase = PhaseApply
-	s.upd.edit(f.task, func(t *task) { t.messages, t.percent = append(t.messages, f.cfg.Phases.Apply.Messages...), 50 })
+	s.updates.edit(f.task, func(t *task) { t.messages, t.percent = append(t.messages, f.cfg.Phases.Apply.Messages...), 50 })
 	f.cfg.Ledger.move(f.run, func(run *Run) { run.Phase = PhaseApply })
 }
 
@@ -427,43 +441,40 @@ func (f *flight) judge() {
 	}
 }
 
-// watch follows the machine's batches for f until the update ends. Where the machine dropped batches it never read, it
-// reads the machine as it stands.
 // goWatch has a watcher follow f.
 func (s *Sim) goWatch(u *updating, f *flight) {
 	done := watching()
-	go func() {
+	go s.guard(func() {
 		defer done()
-		s.watch(u, f)
-	}()
+		for more := s.watch(u, f); more != nil; more = s.watch(u, f) {
+			<-more
+		}
+	})
 }
 
-func (s *Sim) watch(u *updating, f *flight) {
-	for {
-		u.mu.Lock()
-		if u.flying[f.run] != f {
-			u.mu.Unlock()
-			return
-		}
-		batches, more, whole := s.m.Events(f.seq)
-		if whole {
-			for _, b := range batches {
-				f.take(b)
-			}
-		} else {
-			f.follow(s.m.View())
-		}
-		done := s.step(u, f)
-		if !done && more == nil {
-			s.finish(u, f, RunAbandoned, f.phase, nil)
-			done = true
-		}
-		u.mu.Unlock()
-		if done {
-			return
-		}
-		<-more
+// watch takes the machine's batches for f so far, and gives the channel the machine closes once it has more, nil once the
+// update has ended. Where the machine dropped batches it never read, it reads the machine as it stands.
+func (s *Sim) watch(u *updating, f *flight) <-chan struct{} {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.flying[f.run] != f {
+		return nil
 	}
+	batches, more, whole := s.m.Events(f.seq)
+	if whole {
+		for _, b := range batches {
+			f.take(b)
+		}
+	} else {
+		f.follow(s.m.View())
+	}
+	if s.step(u, f) {
+		return nil
+	}
+	if more == nil {
+		s.finish(u, f, RunAbandoned, f.phase, nil)
+	}
+	return more
 }
 
 // step moves f on as far as its images have come, and says whether the update has ended or is no longer this
@@ -553,11 +564,11 @@ func (s *Sim) abandon(fs []*flight) {
 // state the move carried over. Those that were verifying are abandoned, with their Tasks. A controller that takes no
 // updates still follows them to their end, holding no Task of them.
 func (s *Sim) carryUpdates(from *Sim) {
-	old := cmp.Or(from.upd, from.carried)
+	old := cmp.Or(from.updates, from.carried)
 	if old == nil {
 		return
 	}
-	u := s.upd
+	u := s.updates
 	if u == nil {
 		// Kept, so that a controller that replaces this one in turn finds them.
 		if s.carried == nil {
@@ -598,9 +609,6 @@ func (s *Sim) carryUpdates(from *Sim) {
 		if f.held != "" {
 			f.cfg.Ledger.move(f.run, func(run *Run) { run.Stalled = false })
 			moved()
-		}
-		if u.flying == nil {
-			u.flying = map[int]*flight{}
 		}
 		u.flying[g.run] = g
 		if g.phase == PhaseApply {

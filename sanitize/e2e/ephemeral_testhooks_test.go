@@ -14,15 +14,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/sanitize"
 )
 
 // drawn records each key a run draws, and returns them with what stops the recording.
 func drawn(t *testing.T) *[][]byte {
 	t.Helper()
 	var keys [][]byte
-	hooks.OnSanitizeKey(func(k []byte) { keys = append(keys, bytes.Clone(k)) })
-	t.Cleanup(func() { hooks.OnSanitizeKey(nil) })
+	sanitize.OnKey(func(k []byte) { keys = append(keys, bytes.Clone(k)) })
+	t.Cleanup(func() { sanitize.OnKey(nil) })
 	return &keys
 }
 
@@ -51,8 +51,8 @@ func TestEphemeralKeyHooks(t *testing.T) {
 	})
 
 	t.Run("the key a run draws is the key it sanitizes with", func(t *testing.T) {
-		hooks.OnSanitizeKey(func(k []byte) { copy(k, testKey) })
-		t.Cleanup(func() { hooks.OnSanitizeKey(nil) })
+		sanitize.OnKey(func(k []byte) { copy(k, testKey) })
+		t.Cleanup(func() { sanitize.OnKey(nil) })
 		a, _ := unkeyed(t, in, "--keep-logs")
 		b, _ := sanitized(t, in, testKey, "--keep-logs")
 		if !maps.EqualFunc(files(t, a), files(t, b), bytes.Equal) {
@@ -86,7 +86,7 @@ func TestEphemeralKeyHooks(t *testing.T) {
 		if left := entries(t, tmp); len(left) != 0 {
 			t.Errorf("the run left %q in the temporary directory", left)
 		}
-		after := snapshot(t, repo)
+		after := wholeSnapshot(t, repo)
 		for name, e := range after {
 			_, old := before[name]
 			if !old && e.mode.IsRegular() && !strings.HasPrefix(name, filepath.Join("captures", "sanitized")) {

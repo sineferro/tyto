@@ -9,6 +9,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -54,7 +55,7 @@ func TestConfig(t *testing.T) {
 	} {
 		e, err := view.New(c.cfg, &roster{}, clock.NewDriven(time.Unix(0, 0)))
 		switch {
-		case c.ok && (err != nil || e.Handle(address(1), sealed(ipmi.Encode(ipmi.Ping{Tag: 1}))) == nil):
+		case c.ok && (err != nil || e.Handle(address(1), sealed(rmcp.Encode(rmcp.Ping{Tag: 1}))) == nil):
 			t.Errorf("%s: %v, want an engine that answers", c.name, err)
 		case !c.ok && (!errors.Is(err, view.ErrConfig) || e != nil):
 			t.Errorf("%s: %v, want it refused with %v", c.name, err, view.ErrConfig)

@@ -244,7 +244,7 @@ func TestAnswers(t *testing.T) {
 			Log:            func(string, string, string) error { return err },
 			ApplyFails:     func(string, string) error { return err },
 			Desync:         &desyncing{err: err},
-			Updates:        &updating{err: err},
+			Updates:        (&updating{err: err}).backend().Updates,
 			Surfaces:       &surfacing{err: err},
 			Snapshot:       func() ([]byte, error) { return nil, err },
 			Restore:        func([]byte) error { return err },

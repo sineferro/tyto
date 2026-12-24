@@ -185,13 +185,7 @@ func (c *checker) step(st Step, require bool) error {
 	if st.Name != "" && !stepName.MatchString(st.Name) {
 		return bad("a step name that is not a name")
 	}
-	kinds := 0
-	for _, given := range []bool{st.Session != nil, st.Client != nil, st.Operator != nil, st.Wait != nil, st.Bundle != nil,
-		st.IPMI != nil} {
-		if given {
-			kinds++
-		}
-	}
+	kinds := given(st.Session != nil, st.Client != nil, st.Operator != nil, st.Wait != nil, st.Bundle != nil, st.IPMI != nil)
 	switch {
 	case kinds != 1:
 		return bad("a step of no kind, or of more than one")
@@ -446,13 +440,8 @@ func (c *checker) expect(e *Expect, as answer, item bool) error {
 	if e == nil {
 		return nil
 	}
-	checks := len(e.At) + len(e.Excludes) + len(e.Headers)
-	for _, given := range []bool{e.Outcome != "", e.Status != nil, e.Exit != "", e.Captured != nil, len(e.Contains) > 0,
-		e.Golden != "", e.Code != nil, e.Length != nil, e.Login != ""} {
-		if given {
-			checks++
-		}
-	}
+	checks := len(e.At) + len(e.Excludes) + len(e.Headers) + given(e.Outcome != "", e.Status != nil, e.Exit != "",
+		e.Captured != nil, len(e.Contains) > 0, e.Golden != "", e.Code != nil, e.Length != nil, e.Login != "")
 	switch {
 	case checks == 0 || checks > maxChecks:
 		return bad("an expect of no checks, or more than allowed")
@@ -606,19 +595,11 @@ func (c *checker) operand(o Operand, item bool) error {
 // answer whole, and at most so many names in all.
 func (c *checker) saves(list []Save, as answer) error {
 	for _, sv := range list {
-		forms := 0
-		for _, given := range []bool{sv.At != "", sv.Header != "", sv.Answer} {
-			if given {
-				forms++
-			}
-		}
+		forms := given(sv.At != "", sv.Header != "", sv.Answer)
 		switch {
 		case !name.MatchString(sv.Name) || c.used[sv.Name] || len(c.used) >= maxSaves:
 			return bad("a saved name that is no name, or taken, or more names than allowed")
 		case as == ofIPMI:
-			if err := numbers(sv.Length); err != nil {
-				return err
-			}
 			if !ipmiSave(sv) {
 				return bad("a save that is not of bytes the answer of an ipmi command can hold")
 			}
@@ -804,4 +785,9 @@ func (c *checker) bundle(b *BundleStep) error {
 		return bad("a bundle that is no id")
 	}
 	return c.tmpl(b.Bundle, false, false)
+}
+
+// given is how many of what a file may state are stated.
+func given(stated ...bool) int {
+	return len(slices.DeleteFunc(stated, func(on bool) bool { return !on }))
 }

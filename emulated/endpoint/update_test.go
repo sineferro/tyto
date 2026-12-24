@@ -188,42 +188,7 @@ func TestStateMachine(t *testing.T) {
 	})
 }
 
-func TestDiscard(t *testing.T) {
-	t.Run("a download given up is asked for no more", func(t *testing.T) {
-		u := newUpdater(t)
-		first := u.to(3, 100)
-		u.e.Discard()
-		u.respond(first, pldm.Success, chunk(first, image(100)))
-		if cur, prev, reason := u.status(); cur != 0 || prev != 3 || reason != 0 || u.e.dropped(errUnasked) != 1 {
-			t.Errorf("state %d from %d for %d", cur, prev, reason)
-		}
-		u.to(3, 100) // and the next begins
-	})
-	t.Run("an apply under way tells nothing when the machine changes", func(t *testing.T) {
-		u := newUpdater(t)
-		u.to(5, 100)
-		u.part.state.Applying = false
-		u.e.Discard()
-		u.e.changed(u.now)
-		if r := u.sort(u.got()); len(r.then) != 0 {
-			t.Errorf("sent %+v", r.then)
-		}
-		if cur, _, _ := u.status(); cur != 0 {
-			t.Errorf("state %d", cur)
-		}
-	})
-	t.Run("a flash that a restore comes before writes nothing and tells nothing", func(t *testing.T) {
-		u := newUpdater(t)
-		s := u.to(4, 100)
-		u.part.before = u.e.Discard
-		r := u.respond(s, pldm.Success, nil)
-		if len(u.part.flashed) != 0 || len(r.then) != 0 {
-			t.Errorf("flashed %q, sent %+v", u.part.flashed, r.then)
-		}
-		if cur, _, _ := u.status(); cur != 0 {
-			t.Errorf("state %d", cur)
-		}
-	})
+func TestPowerLostAtFlash(t *testing.T) {
 	t.Run("a flash that the power's loss comes before writes nothing and tells nothing", func(t *testing.T) {
 		u := newUpdater(t)
 		s := u.to(4, 100)
@@ -231,17 +196,6 @@ func TestDiscard(t *testing.T) {
 		r := u.respond(s, pldm.Success, nil)
 		if len(u.part.flashed) != 0 || len(r.then) != 0 {
 			t.Errorf("flashed %q, sent %+v", u.part.flashed, r.then)
-		}
-	})
-	t.Run("an activated update is still told after one given up in IDLE", func(t *testing.T) {
-		u := newUpdater(t)
-		u.to(5, 100)
-		u.applied()
-		u.update(pldm.CmdActivateFirmware, []byte{0})
-		u.e.Discard()
-		r := u.update(pldm.CmdGetFirmwareParameters, nil)
-		if !bytes.Equal(r.data, wantParams(t, "1.0", "2.0", 4)) {
-			t.Errorf("parameters = %x", r.data)
 		}
 	})
 }

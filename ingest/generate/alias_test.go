@@ -208,29 +208,6 @@ func TestAliases(t *testing.T) {
 			t.Errorf("the listed reading of the unread sensor: %+v, want a gauge of its own, at its one place", w)
 		}
 	})
-	t.Run("the totals bound the scalars kept of every body, by count and by bytes, the first paths kept", func(t *testing.T) {
-		bodies := map[string]string{
-			c1 + "/Sensors/A": sensor("A", "Temperature", "Cel", "50", 0),
-			c1 + "/Sensors/B": sensor("B", "Temperature", "Cel", "51", 0),
-		}
-		n, size := generate.Kept(generate.Resource{Path: c1 + "/Sensors/A", Body: []byte(bodies[c1+"/Sensors/A"])})
-		if n <= 0 || size <= 0 {
-			t.Fatalf("a sensor body keeps %d scalars of %d bytes", n, size)
-		}
-		for _, c := range []struct {
-			scalars, bytes, want int
-		}{{2 * n, 2 * size, 2}, {2*n - 1, 2 * size, 1}, {2 * n, 2*size - 1, 1}} {
-			restore := generate.SetTotals(c.scalars, c.bytes)
-			for seed := range uint64(8) {
-				got := tableOf(generate.Aliases(resources(bodies, rand.New(rand.NewPCG(seed, 2))), nums))
-				if _, first := got[c1+"/Sensors/A#/Reading"]; len(got) != c.want || !first {
-					t.Errorf("bounds %d, %d, order %d: %v, want %d quantities, the first path's among them", c.scalars,
-						c.bytes, seed, got, c.want)
-				}
-			}
-			restore()
-		}
-	})
 	t.Run("a body built to cost what its size does not, by deep names or unread scalars, costs little", func(t *testing.T) {
 		name := strings.Repeat("n", 1000)
 		deep := strings.Repeat(`{"`+name+`":`, 60) + "[" + strings.Repeat("0,", 30000) + "0]" + strings.Repeat("}", 60)

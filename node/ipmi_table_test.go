@@ -14,6 +14,7 @@ import (
 
 	"github.com/sineferro/tyto/controller"
 	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
@@ -92,7 +93,7 @@ func joinedUsers(t *testing.T) {
 		t.Errorf("Redfish answers the password set %d and the one before %d, want 200 and 401", a, b)
 	}
 	l.works("the password set", l.in(after))
-	l.wantRefused("the password before", made, proto.ErrIntegrity, rakp(proto.PayloadRAKP4, proto.StatusInvalidCheckValue))
+	l.wantRefused("the password before", made, rmcp.ErrIntegrity, rakp(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue))
 	l.runs("the same password", admin, 0, setUserPassword, setting(3, after.Password)...)
 	l.runs("a password of 21 bytes", admin, 0xcc, setUserPassword, append(setting(3, after.Password), 'x')...)
 	wrong := setting(3, "wrong-pw-0123")
@@ -191,8 +192,8 @@ func usersSplit(t *testing.T) {
 	r := modelServed(t, cfg)
 	l := lanOf(t, r)
 	admin := l.as(replayAccount, proto.PrivilegeAdministrator)
-	unknown := rakp(proto.PayloadRAKP2, proto.StatusUnauthorizedName)
-	wrong := rakp(proto.PayloadRAKP4, proto.StatusInvalidCheckValue)
+	unknown := rakp(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName)
+	wrong := rakp(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue)
 	both := func(what string, here *lan, redfish, ipmi controller.Account) {
 		t.Helper()
 		if a, b := r.redfish(t, redfish), r.redfish(t, ipmi); a != 200 || b != 401 {
@@ -207,7 +208,7 @@ func usersSplit(t *testing.T) {
 	ours := named(made, "ours-pw-0123")
 	l.enrols(admin, 4, ours)
 	both("one name on both surfaces", l, made, ours)
-	l.wantRefused("the Redfish password of the name", made, proto.ErrIntegrity, wrong)
+	l.wantRefused("the Redfish password of the name", made, rmcp.ErrIntegrity, wrong)
 
 	first := l.in(ipmiOperator)
 	changed := named(ipmiOperator, "changed-pw-012")
@@ -224,7 +225,7 @@ func usersSplit(t *testing.T) {
 	l.runs("a password of 21 bytes", admin, 0xcc, setUserPassword, append(setting(3, after.Password), 'x')...)
 	l.runs("another level of a configured user", admin, 0xd5, setUserAccess, 0x01, 3, 2)
 	for range 3 {
-		l.wantRefused("a wrong password", named(after, "wrong-pw-0123"), proto.ErrIntegrity, wrong)
+		l.wantRefused("a wrong password", named(after, "wrong-pw-0123"), rmcp.ErrIntegrity, wrong)
 	}
 	l.wantRefused("locked", after, unknown, nil)
 	if got := r.redfish(t, changed); got != 200 {

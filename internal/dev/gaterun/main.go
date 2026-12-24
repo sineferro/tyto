@@ -89,12 +89,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	setup := fs.String("emulation", "", "the directory of the settings of a run with -emulate")
 	revision := fs.String("roost-revision", "", "an opaque label of the roost's revision, shown beside its digest")
 	limit := fs.Duration("timeout", 0, "how long the run may last; no bound where zero")
+	fail := func(code int, why ...any) int {
+		fmt.Fprintln(stderr, append([]any{"gaterun:"}, why...)...)
+		return code
+	}
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if *limit < 0 {
-		fmt.Fprintln(stderr, "gaterun: -timeout is a duration of no less than zero")
-		return 2
+		return fail(2, "-timeout is a duration of no less than zero")
 	}
 	if *limit > 0 {
 		var cancel context.CancelFunc
@@ -102,40 +105,33 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		defer cancel()
 	}
 	if *dir == "" {
-		fmt.Fprintln(stderr, "gaterun: -roost names the roost to run")
-		return 2
+		return fail(2, "-roost names the roost to run")
 	}
 	emulated := flagGiven(fs, "emulate") || flagGiven(fs, "image") || flagGiven(fs, "emulation")
 	switch {
 	case !emulated:
 	case *emulate == "" || *image == "" || *setup == "" || flagGiven(fs, "vm"):
-		fmt.Fprintln(stderr, "gaterun: -emulate, -image and -emulation are given together, and not with -vm")
-		return 2
+		return fail(2, "-emulate, -image and -emulation are given together, and not with -vm")
 	case !executable(*emulate):
-		fmt.Fprintln(stderr, "gaterun: -emulate names the program of QEMU, an executable file")
-		return 2
+		return fail(2, "-emulate names the program of QEMU, an executable file")
 	default:
 		if info, err := os.Stat(*image); err != nil || !info.Mode().IsRegular() {
-			fmt.Fprintln(stderr, "gaterun: -image names the firmware image, a file")
-			return 2
+			return fail(2, "-image names the firmware image, a file")
 		}
 	}
 	var vmHost *roostrun.VMHost
 	if flagGiven(fs, "vm") {
 		if !executable(*qemu) {
-			fmt.Fprintln(stderr, "gaterun: -vm names the program of QEMU, an executable file")
-			return 2
+			return fail(2, "-vm names the program of QEMU, an executable file")
 		}
 		vmHost = &roostrun.VMHost{QEMU: *qemu}
 	}
 	if !roost.ValidRevision(*revision) {
-		fmt.Fprintln(stderr, "gaterun: -roost-revision is at most 128 bytes of printable ASCII, with no space")
-		return 2
+		return fail(2, "-roost-revision is at most 128 bytes of printable ASCII, with no space")
 	}
 	for _, n := range fs.Args() {
 		if !name.MatchString(n) {
-			fmt.Fprintln(stderr, "gaterun: a scenario name is letters, digits, dots, dashes and underscores")
-			return 2
+			return fail(2, "a scenario name is letters, digits, dots, dashes and underscores")
 		}
 	}
 	var only []string
@@ -144,19 +140,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	digest, err := roost.DigestOf(*dir)
 	if err != nil {
-		fmt.Fprintln(stderr, "gaterun: the roost does not open, or its content cannot be digested:", err)
-		return 2
+		return fail(2, "the roost does not open, or its content cannot be digested:", err)
 	}
 	served, err := machines.Prepare(*dir)
 	if err != nil {
-		fmt.Fprintf(stderr, "gaterun: the test roost's generated machine could not be made: %v\n", err)
-		return 1
+		return fail(1, "the test roost's generated machine could not be made:", err)
 	}
 	if vmHost != nil {
 		img, err := guest.Build(ctx, platform.FirstPort, stderr)
 		if err != nil {
-			fmt.Fprintf(stderr, "gaterun: the guest could not be built: %v\n", err)
-			return 1
+			return fail(1, "the guest could not be built:", err)
 		}
 		vmHost.Image = img
 	}
@@ -164,24 +157,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var ran string // what an emulated run ran besides the roost, which its header names
 	if emulated {
 		if served == *dir {
-			fmt.Fprintln(stderr, "gaterun: -emulate runs only on tyto's test roost, testing/roost")
-			return 2
+			return fail(2, "-emulate runs only on tyto's test roost, testing/roost")
 		}
 		var composed string
 		if composed, emu, err = emulationOf(os.TempDir(), served, *setup); err != nil {
-			fmt.Fprintln(stderr, "gaterun:", err)
-			return 2
+			return fail(2, err)
 		}
 		defer func() { _ = os.RemoveAll(composed) }()
 		overlay, err := roost.DigestOf(composed)
 		if err != nil {
-			fmt.Fprintln(stderr, "gaterun: the roost with the files over it cannot be digested:", err)
-			return 2
+			return fail(2, "the roost with the files over it cannot be digested:", err)
 		}
 		sum, err := fileSum(*image)
 		if err != nil {
-			fmt.Fprintln(stderr, "gaterun: the firmware image cannot be read")
-			return 2
+			return fail(2, "the firmware image cannot be read")
 		}
 		ran = " image sha256:" + sum + " overlay " + overlay
 		served = composed
@@ -205,20 +194,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	switch {
 	case errors.Is(err, errTooMany):
-		fmt.Fprintln(stderr, "gaterun:", err)
-		return 1
+		return fail(1, err)
 	case errors.Is(err, roostrun.ErrRoost):
-		fmt.Fprintln(stderr, "gaterun:", err)
-		return 2
+		return fail(2, err)
 	case errors.Is(err, context.DeadlineExceeded):
-		fmt.Fprintln(stderr, "gaterun: the run outlasted -timeout")
-		return 1
+		return fail(1, "the run outlasted -timeout")
 	case err != nil:
-		fmt.Fprintln(stderr, "gaterun: the run could not go on")
-		return 1
+		return fail(1, "the run could not go on")
 	case out.err != nil:
-		fmt.Fprintln(stderr, "gaterun: the results could not be written")
-		return 1
+		return fail(1, "the results could not be written")
 	case !*asJSON && out.unsound:
 		return 2
 	}

@@ -57,10 +57,11 @@ const pushWall = 5 * time.Minute
 type sender struct {
 	svc      *Events
 	clk      clock.Clock
-	shell    []byte   // the subscription collection as captured
-	listed   [][]byte // its members as captured
-	captured [][]byte // those of them the controller still holds, which it lists, serves as captured and never pushes to
-	gone     []string // the paths of those captured, at any level, that a client deleted or whose id one of its own took
+	guard    func(f func()) // runs each worker
+	shell    []byte         // the subscription collection as captured
+	listed   [][]byte       // its members as captured
+	captured [][]byte       // those of them the controller still holds, which it lists, serves as captured and never pushes to
+	gone     []string       // the paths of those captured, at any level, that a client deleted or whose id one of its own took
 	client   *http.Client
 	ctx      context.Context // what ends the workers; nil until the controller follows its machine
 	subs     []*subscription
@@ -92,9 +93,9 @@ type stream struct {
 }
 
 func newSender(s *Sim, e *Events) *sender {
-	snd := &sender{svc: e, clk: s.clk, nextSub: 1, nextID: 1}
+	snd := &sender{svc: e, clk: s.clk, guard: s.guard, nextSub: 1, nextID: 1}
 	if res, ok := s.src.Captured(e.Subscriptions); ok && res.Status/100 == 2 && wholeObject(res.Body) {
-		snd.shell, snd.listed = unlinked(res.Body), memberItems(res.Body)
+		snd.shell, snd.listed = withoutMember(res.Body, linkName), memberItems(res.Body)
 		snd.captured = slices.Clone(snd.listed)
 		snd.nextSub = highestID(snd.listed, nil) + 1
 	}
@@ -139,7 +140,8 @@ func (snd *sender) run(sub *subscription) {
 	}
 	ctx, stop := context.WithCancel(snd.ctx)
 	sub.w = &worker{stop: stop, done: make(chan struct{})}
-	go snd.push(ctx, sub, sub.w.done)
+	done := sub.w.done
+	go snd.guard(func() { snd.push(ctx, sub, done) })
 }
 
 // idle ends sub's worker and waits for it, so that what it held is sub's again.
@@ -243,17 +245,14 @@ func (snd *sender) push(ctx context.Context, sub *subscription, done chan struct
 				next.Stop()
 				break
 			}
-			if ctx.Err() != nil {
-				next.Stop()
-				sub.pending = ev
-				return
-			}
 			select {
 			case <-ctx.Done():
-				next.Stop()
+			case <-next.C():
+			}
+			next.Stop()
+			if ctx.Err() != nil {
 				sub.pending = ev
 				return
-			case <-next.C():
 			}
 		}
 		ev = nil
@@ -335,7 +334,7 @@ func (s *Sim) subscriptions(r *Request, now time.Time) (Answer, bool) {
 	if b == nil || b.sent == nil {
 		return Answer{}, false
 	}
-	snd, f := b.sent, s.w.Forms
+	snd, f := b.sent, s.writeRules.Forms
 	coll := strings.TrimSuffix(r.Path, "/") == snd.svc.Subscriptions
 	id, member := snd.member(r.Path)
 	switch {
@@ -354,13 +353,11 @@ func (s *Sim) subscriptions(r *Request, now time.Time) (Answer, bool) {
 			snd.gone = append(snd.gone, memberID(snd.captured[c]))
 			snd.captured = slices.Delete(snd.captured, c, c+1)
 		default:
-			nf := s.notFound(r.Path)
-			nf.Header = s.dated(nf.Header, now)
-			return nf, true
+			return s.missing(r.Path, now), true
 		}
 		return s.reply(f.Done.V, now, ""), true
 	case coll || member:
-		a := s.refused(r.Method, Resource{})
+		a := s.notAllowed(r.Method, Resource{})
 		a.Header = s.dated(a.Header, now)
 		return a, true
 	default:
@@ -424,7 +421,13 @@ func (s *Sim) eventRead(r *Request, snap machine.Instant) (Answer, bool) {
 	if b == nil || b.sent == nil || r.Method != http.MethodGet {
 		return Answer{}, false
 	}
-	snd, now := b.sent, snap.Now()
+	snd, p := b.sent, strings.TrimSuffix(r.Path, "/")
+	id, member := snd.member(r.Path)
+	collection, streamed := p == snd.svc.Subscriptions && snd.shell != nil, snd.svc.Stream != "" && p == snd.svc.Stream
+	if !collection && !member && !streamed {
+		return Answer{}, false
+	}
+	now := snap.Now()
 	head := s.dated(typed(s.src.Head(), profile.Redfish), now)
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -433,8 +436,7 @@ func (s *Sim) eventRead(r *Request, snap machine.Instant) (Answer, bool) {
 	if m := s.remembered(snap); m != nil {
 		subs, captured = m.subs, m.captured
 	}
-	p := strings.TrimSuffix(r.Path, "/")
-	if p == snd.svc.Subscriptions && snd.shell != nil {
+	if collection {
 		if len(subs) == 0 && len(captured) == len(snd.listed) {
 			return Answer{}, false // as captured
 		}
@@ -447,7 +449,7 @@ func (s *Sim) eventRead(r *Request, snap machine.Instant) (Answer, bool) {
 			withMembers(snd.shell, items), snap)
 		return Answer{Status: http.StatusOK, Header: s.dated(res.Header, now), Body: res.Body}, true
 	}
-	if id, ok := snd.member(r.Path); ok {
+	if member {
 		for _, sub := range subs {
 			if strconv.Itoa(sub.id) == id {
 				return Answer{Status: http.StatusOK, Header: head, Body: snd.destination(sub)}, true
@@ -456,12 +458,7 @@ func (s *Sim) eventRead(r *Request, snap machine.Instant) (Answer, bool) {
 		if capturedAt(captured, p) >= 0 {
 			return Answer{}, false // as captured
 		}
-		nf := s.notFound(r.Path)
-		nf.Header = s.dated(nf.Header, now)
-		return nf, true
-	}
-	if snd.svc.Stream == "" || p != snd.svc.Stream {
-		return Answer{}, false
+		return s.missing(r.Path, now), true
 	}
 	if len(snd.streams) >= snd.svc.Streams {
 		return Answer{Status: http.StatusServiceUnavailable, Header: s.dated(s.errorHead(), now),

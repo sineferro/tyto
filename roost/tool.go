@@ -114,17 +114,8 @@ func ReadTool(data []byte) (*Tool, error) {
 
 // readTool is ReadTool charging the file's nodes to shared, when given.
 func readTool(data []byte, shared *yamlread.Reader) (*Tool, error) {
-	doc, err := yamlread.New(yamlread.Limits{Bytes: maxToolFile, Nodes: maxToolNodes, Width: maxToolWidth,
-		Depth: maxToolDepth, KeyWork: 2 * maxToolWidth * maxToolWidth}).Parse(data)
-	if err != nil {
-		return nil, err
-	}
-	if shared != nil {
-		if err := shared.Walk(doc); err != nil {
-			return nil, err
-		}
-	}
-	if err := yamlread.Header(doc, yamlread.APIVersion, "Tool"); err != nil {
+	if _, err := document(data, "Tool", yamlread.Limits{Bytes: maxToolFile, Nodes: maxToolNodes, Width: maxToolWidth,
+		Depth: maxToolDepth, KeyWork: 2 * maxToolWidth * maxToolWidth}, shared); err != nil {
 		return nil, err
 	}
 	var t Tool
@@ -139,30 +130,13 @@ func readTool(data []byte, shared *yamlread.Reader) (*Tool, error) {
 
 // Tool is the tool named name, read from its file.
 func (r *Roost) Tool(name string) (*Tool, error) {
-	label := tools + "/" + name + ".yaml"
 	if !toolFile.MatchString(name + ".yaml") {
 		return nil, refused(tools, yamlread.ErrMissing)
 	}
-	switch ok, err := kind(r.root, tools, tools); {
-	case err != nil:
+	if _, err := kind(r.root, tools, tools); err != nil {
 		return nil, err
-	case !ok:
-		return nil, refused(label, yamlread.ErrMissing)
 	}
-	d, err := r.root.OpenRoot(tools)
-	if err != nil {
-		return nil, refused(label, yamlread.ErrMissing)
-	}
-	defer d.Close()
-	data, err := yamlread.New(yamlread.Limits{Bytes: maxToolFile, Files: 1, Total: maxToolFile}).File(d.FS(), name+".yaml")
-	if err != nil {
-		return nil, refused(label, err)
-	}
-	t, err := ReadTool(data)
-	if err != nil {
-		return nil, refused(label, err)
-	}
-	return t, nil
+	return one(r, tools, name, maxToolFile, ReadTool)
 }
 
 // EachTool reads the roost's tools one at a time, in name order, giving each to f, which may keep it or let it go. Their

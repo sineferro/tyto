@@ -68,19 +68,15 @@ func (c *collector) collect(d *capdir.Dir, read func(capdir.Request) ([]byte, er
 		if err := c.protectPath(r.URL); err != nil {
 			return err
 		}
-		for _, s := range []string{r.URL, r.From} {
-			if err := c.field(s); err != nil {
-				return err
-			}
+		if err := c.field(r.URL, r.From); err != nil {
+			return err
 		}
 		for _, hs := range [][][2]string{r.ReqHeaders, r.RespHeaders} {
 			for _, h := range hs {
 				if err := c.header(h[0], h[1]); err != nil {
 					return err
 				}
-				if err := c.credential(h[0], h[1]); err != nil {
-					return err
-				}
+				c.credential(h[0], h[1])
 			}
 		}
 		switch {
@@ -107,12 +103,7 @@ func (c *collector) collect(d *capdir.Dir, read func(capdir.Request) ([]byte, er
 		if err := c.sessions(l.Pointer); err != nil {
 			return err
 		}
-		for _, s := range []string{l.From, l.Raw, l.Key} {
-			if err := c.field(s); err != nil {
-				return err
-			}
-		}
-		return nil
+		return c.field(l.From, l.Raw, l.Key)
 	})
 	if err != nil {
 		return err
@@ -154,9 +145,9 @@ func (c *collector) liveSet() map[string]bool {
 }
 
 // first is the first pass over the bodies, in reading order: it settles which coded bodies are decoded, and finds
-// the guards and the resources the log entry collections name as members. The guards are what the output keeps,
-// so a log entry that truncation drops gives none, nor do the members it clears; a body with no type is a dropped
-// entry only once every collection is read, so its guards wait until then.
+// the guards, the attributes a registry types Password and the resources the log entry collections name as members. The
+// guards are what the output keeps, so a log entry that truncation drops gives none, nor do the members it clears; a
+// body with no type is a dropped entry only once every collection is read, so its guards wait until then.
 func (c *collector) first(d *capdir.Dir, read func(capdir.Request) ([]byte, error), dropLogs bool) (map[string]bool, error) {
 	members := map[string]bool{}
 	type untyped struct {
@@ -174,11 +165,18 @@ func (c *collector) first(d *capdir.Dir, read func(capdir.Request) ([]byte, erro
 		}
 		o := c.budget.first(i, r.RespHeaders, data)
 		body := o.plain
-		if o.opaque || !validJSON(body) {
+		if o.opaque {
+			continue
+		}
+		t, _ := rules.TypeOf(body)
+		if err := c.learn(t, r.Body.File, r.URL, body); err != nil {
+			return nil, err
+		}
+		if !validJSON(body) {
 			continue
 		}
 		oem := oemLeaf(c.oem, body)
-		switch t, _ := rules.TypeOf(body); {
+		switch {
 		case dropLogs && t == typeEntry:
 			_ = eachJSONString(body, oem)
 		case dropLogs && t == typeEntries:

@@ -299,6 +299,15 @@ func (f *liveBMC) follows(t *testing.T, what, state string) {
 	}
 }
 
+// shows returns once the machine shows want. The firmware brings it about in its own time, after it has accepted the
+// request, so the wait is a live one and not that of a node in one process.
+func (f *liveBMC) shows(t *testing.T, what string, want func(machine.Instant) bool) {
+	t.Helper()
+	if m := f.e.n.Machine(); !waited(liveSettle, func() bool { return want(m.View()) }) {
+		f.fail(t, "the machine never showed "+what)
+	}
+}
+
 // powerName is a PowerState the firmware gave, named in fixed words: a failure quotes no byte of the firmware's.
 func powerName(s string) string {
 	switch s {
@@ -315,7 +324,7 @@ func powerName(s string) string {
 func (f *liveBMC) off(t *testing.T, what string) {
 	t.Helper()
 	f.follows(t, what, "Off")
-	until(t, f.e, "the host off", powerIs(machine.PowerOff))
+	f.shows(t, "the host off", powerIs(machine.PowerOff))
 	f.await(t, "the firmware's power line released after "+what, liveSettle, func() bool {
 		on, err := f.e.n.bmc.(*emulatedBMC).c.LineLevel("power-out")
 		return err == nil && !on
@@ -454,7 +463,7 @@ func (f *liveBMC) logged(text string) int {
 // booted returns once the host has reached the end of its boot, from which its OS answers a press of the button.
 func (f *liveBMC) booted(t *testing.T) {
 	t.Helper()
-	until(t, f.e, "the host booted", func(v machine.Instant) bool { return machine.BootComplete(v, "host", "OSRunning") })
+	f.shows(t, "the host booted", func(v machine.Instant) bool { return machine.BootComplete(v, "host", "OSRunning") })
 }
 
 // wentOff says whether the host's power went off after the machine's event seq.
@@ -505,7 +514,7 @@ func TestEmulatedLive(t *testing.T) {
 		m(f).Do(machine.Command{From: byOperator(), Act: machine.OS{Computer: "host", Response: machine.OSHonours}})
 		f.reset(t, "On")
 		f.follows(t, "On", "On")
-		until(t, f.e, "the host on", powerIs(machine.PowerOn))
+		f.shows(t, "the host on", powerIs(machine.PowerOn))
 		if n := f.orders(press); n != 1 {
 			t.Errorf("the machine was pressed %d times for On, want once", n)
 		}
@@ -524,7 +533,7 @@ func TestEmulatedLive(t *testing.T) {
 		f.reset(t, "PowerCycle")
 		f.await(t, "the machine off for the power cycle", liveSettle, func() bool { return f.wentOff(seq) })
 		f.follows(t, "PowerCycle", "On")
-		until(t, f.e, "the host on", powerIs(machine.PowerOn))
+		f.shows(t, "the host on", powerIs(machine.PowerOn))
 		f.booted(t)
 		f.reset(t, "GracefulShutdown")
 		f.off(t, "GracefulShutdown")
@@ -558,7 +567,7 @@ func TestEmulatedLive(t *testing.T) {
 		f := boot(t)
 		m(f).Do(machine.Command{From: byOperator(), Act: machine.OS{Computer: "host", Response: machine.OSHonours}})
 		adminWant(t, f.e.n, 204, "POST", "/admin/v1/machine/button-hold", hostBody)
-		until(t, f.e, "the host off", powerIs(machine.PowerOff))
+		f.shows(t, "the host off", powerIs(machine.PowerOff))
 		f.follows(t, "the hold", "Off")
 		// a press while the hold is shown is the same press to the firmware
 		f.await(t, "the hold's line released", emulated.Held+liveSettle, func() bool {
@@ -587,7 +596,7 @@ func TestEmulatedLive(t *testing.T) {
 		adminWant(t, f.e.n, 204, "POST", "/admin/v1/machine/reset-button", hostBody)
 		f.await(t, "the firmware's log of the reset button", liveSettle,
 			func() bool { return f.logged("Reset Button Pressed") > resets })
-		until(t, f.e, "the host reset", func(machine.Instant) bool {
+		f.shows(t, "the host reset", func(machine.Instant) bool {
 			batches, _, _ := m(f).Events(seq)
 			return slices.ContainsFunc(batches, func(b machine.Batch) bool { return b.Cause.From.Kind == machine.Operator })
 		})
@@ -695,7 +704,7 @@ func TestEmulatedLive(t *testing.T) {
 			cat.reset(t, "On")
 			cat.follows(t, "On", "On")
 		}
-		until(t, cat.e, "the host on", powerIs(machine.PowerOn))
+		cat.shows(t, "the host on", powerIs(machine.PowerOn))
 		cat.booted(t)
 		resets := cat.orders(machine.Reset{Target: "host", Class: machine.HostReset})
 		cat.reset(t, "ForceRestart")
@@ -703,8 +712,9 @@ func TestEmulatedLive(t *testing.T) {
 			return cat.orders(machine.Reset{Target: "host", Class: machine.HostReset}) > resets
 		})
 		cat.follows(t, "ForceRestart", "On")
+		cat.booted(t)
 		cat.reset(t, "GracefulShutdown")
-		cat.follows(t, "GracefulShutdown", "Off")
+		cat.off(t, "GracefulShutdown")
 		if n := cat.orders(machine.Power{Computer: "host", Op: machine.ButtonHold}); n != 0 {
 			t.Errorf("the press the firmware held for the host ready line was taken for a hold %d times", n)
 		}
@@ -727,7 +737,7 @@ func TestEmulatedLive(t *testing.T) {
 		f.follows(t, "On", "On")
 		f.booted(t)
 		f.inband(t, 0, 0x02, []byte{5}, 0) // Chassis Control: soft shutdown
-		until(t, f.e, "the host off", powerIs(machine.PowerOff))
+		f.off(t, "the soft shutdown")
 	})
 	t.Run("T-EMUC-122", func(t *testing.T) {
 		f := second(t)

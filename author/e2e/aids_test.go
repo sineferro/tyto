@@ -34,6 +34,7 @@ func request(extra ...func(*author.Request)) author.Request {
 }
 
 func TestScaffoldGuards(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-015", func(t *testing.T) {
 		scaffold := func(dir string, extra ...func(*author.Request)) error {
 			_, err := author.Scaffold(t.Context(), request(append(extra, func(r *author.Request) { r.Roost = dir })...))
@@ -325,6 +326,7 @@ func cmpEmpty(p, dir string) string {
 // A capture that records no family the roost holds is read by neither aid until the family is tagged on it, and the tag
 // leaves its report verifying.
 func TestTaggedFamily(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-041", func(t *testing.T) {
 		for name, recorded := range map[string]string{"none": "", "a family the roost lacks": "gone"} {
 			t.Run(name, func(t *testing.T) {

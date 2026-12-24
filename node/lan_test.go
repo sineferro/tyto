@@ -26,6 +26,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -489,8 +490,8 @@ func TestIPMIRequestLog(t *testing.T) {
 	cfg.Accounts = append(cfg.Accounts, ipmiOperator)
 	r := modelServed(t, cfg)
 	l := lanOf(t, r)
-	l.wantRefused("a wrong password", named(ipmiOperator, "not-the-password"), proto.ErrIntegrity,
-		rakp(proto.PayloadRAKP4, proto.StatusInvalidCheckValue))
+	l.wantRefused("a wrong password", named(ipmiOperator, "not-the-password"), rmcp.ErrIntegrity,
+		rakp(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue))
 	s := l.in(ipmiOperator)
 	var rows []operator.IPMILogged
 	read := func(path string, into any) string {
@@ -616,7 +617,7 @@ func TestIPMIListener(t *testing.T) {
 	t.Parallel()
 	surface := levelRig(t, "surface")
 	// begun serves a node of the surface machine until the func it gives is called, which gives what Serve returned.
-	begun := func(t *testing.T, edit func(*Node)) (*replay, func() error) {
+	begun := func(t *testing.T, edit func(*Node)) (*replay, func()) {
 		t.Helper()
 		n, err := surface.New(t, clock.NewDriven(epoch))
 		testkit.Must(t, err)
@@ -625,21 +626,14 @@ func TestIPMIListener(t *testing.T) {
 			t.Fatal("the node has no address for IPMI")
 		}
 		edit(n)
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- n.Serve(ctx) }()
-		stop := func() error {
-			cancel()
-			return nodetest.Within(t, done)
-		}
-		t.Cleanup(cancel)
+		stop := nodetest.Serving(t, n)
 		return &replay{n: n, client: wireClient(t, n.RedfishAddr().String()), account: replayAccount}, stop
 	}
 	t.Run("a read that fails ends nothing", func(t *testing.T) {
 		r, stop := begun(t, func(n *Node) { n.ipmi = &failing{n.ipmi, 3} })
 		l := lanOf(t, r)
 		l.works("after three failed reads", l.in(replayAccount))
-		testkit.Must(t, stop())
+		stop()
 	})
 	t.Run("a node that ends lets go of its port, during traffic too", func(t *testing.T) {
 		r, stop := begun(t, func(*Node) {})
@@ -656,12 +650,9 @@ func TestIPMIListener(t *testing.T) {
 				_, _ = c.Write([]byte{6, 0, 0xff, 7})
 			}
 		}()
-		err := stop()
+		stop()
 		cancel()
 		<-sent
-		if err != nil {
-			t.Errorf("Serve = %v", err)
-		}
 		pc, err := net.ListenPacket("udp", at)
 		if err != nil {
 			t.Fatalf("the port is still bound: %v", err)

@@ -21,6 +21,11 @@ func behaving(t *testing.T, f family, b controller.Behaviour) *wrig {
 	ws := writesWith(f.forms, nil)
 	ws.Properties, ws.Behaviour = familyProps, b
 	w := writeRigOn(t, f, familyTree(), controller.WithWrites(ws))
+	return w.takingMedia()
+}
+
+// takingMedia has the machine attach what a media act names as well.
+func (w *wrig) takingMedia() *wrig {
 	w.m.Script(func(c machine.Command, s machine.Instant) (machine.Result, []machine.Change) {
 		if a, isMedia := c.Act.(machine.Media); isMedia && w.outcome == machine.Applied {
 			return machine.Result{Outcome: machine.Applied},

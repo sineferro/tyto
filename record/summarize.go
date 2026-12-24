@@ -415,17 +415,19 @@ func (s *survey) finish() {
 	r.Endpoints, r.Cadence, r.Actions, r.Patched = []endpoint{}, []cadence{}, []counted{}, []patchedPath{}
 	r.Errors, r.Slow, r.Protocol.AbsoluteLinks = []errorCount{}, []slowPath{}, []counted{}
 	slices.SortStableFunc(s.arrivals, func(a, b arrival) int { return cmp.Or(cmp.Compare(a.t, b.t), cmp.Compare(a.seq, b.seq)) })
-	times := make([][]float64, len(s.eps))
+	times, actions := make([][]float64, len(s.eps)), map[int]int{}
 	for _, a := range s.arrivals {
 		times[a.ep] = append(times[a.ep], a.t)
-	}
-	actions := map[int]int{}
-	for _, a := range s.arrivals {
 		if a.kind == kindAction {
 			actions[a.ep]++
 		}
 	}
-	for i, e := range s.eps {
+	byPath := slices.SortedFunc(maps.Values(s.index), func(a, b int) int {
+		x, y := s.eps[a], s.eps[b]
+		return cmp.Or(strings.Compare(x.path, y.path), strings.Compare(x.method, y.method))
+	})
+	for _, i := range byPath {
+		e := s.eps[i]
 		r.Endpoints = append(r.Endpoints, endpoint{e.method, e.path, e.count, e.status, spreadOf(e.ttfb), spreadOf(e.dur)})
 		if t := times[i]; len(t) > 1 {
 			iv := make([]float64, len(t)-1)
@@ -438,10 +440,9 @@ func (s *survey) finish() {
 			r.Actions = append(r.Actions, counted{e.method, e.path, n})
 		}
 		if e.patches > 0 {
-			r.Patched = append(r.Patched, patchedPath{e.path, e.patches, slices.Sorted(maps.Keys(e.props))})
-			if r.Patched[len(r.Patched)-1].Properties == nil {
-				r.Patched[len(r.Patched)-1].Properties = []string{}
-			}
+			props := slices.AppendSeq([]string{}, maps.Keys(e.props))
+			slices.Sort(props)
+			r.Patched = append(r.Patched, patchedPath{e.path, e.patches, props})
 		}
 		if e.abs > 0 {
 			r.Protocol.AbsoluteLinks = append(r.Protocol.AbsoluteLinks, counted{e.method, e.path, e.abs})
@@ -450,13 +451,6 @@ func (s *survey) finish() {
 			r.Slow = append(r.Slow, slowPath{e.method, e.path, e.maxDur})
 		}
 	}
-	byKey := func(m1, p1, m2, p2 string) int { return cmp.Or(strings.Compare(p1, p2), strings.Compare(m1, m2)) }
-	slices.SortFunc(r.Endpoints, func(a, b endpoint) int { return byKey(a.Method, a.Path, b.Method, b.Path) })
-	slices.SortFunc(r.Cadence, func(a, b cadence) int { return byKey(a.Method, a.Path, b.Method, b.Path) })
-	slices.SortFunc(r.Actions, func(a, b counted) int { return byKey(a.Method, a.Path, b.Method, b.Path) })
-	slices.SortFunc(r.Patched, func(a, b patchedPath) int { return strings.Compare(a.Path, b.Path) })
-	slices.SortFunc(r.Protocol.AbsoluteLinks, func(a, b counted) int { return byKey(a.Method, a.Path, b.Method, b.Path) })
-	slices.SortFunc(r.Slow, func(a, b slowPath) int { return byKey(a.Method, a.Path, b.Method, b.Path) })
 	for e, n := range s.errs {
 		e.Count = n
 		r.Errors = append(r.Errors, e)

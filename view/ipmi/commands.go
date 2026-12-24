@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // The completion codes that IPMI fixes, as against those that a configuration may state.
@@ -69,7 +70,7 @@ func (c *call) cipherSuites(_ *session, data []byte) (uint8, []byte) {
 		return cfg.codes.Length, nil
 	case !c.e.thisChannel(data[0]):
 		return cfg.codes.Field, nil
-	case data[1]&0x3f > ipmi.PayloadSOL:
+	case data[1]&0x3f > rmcp.PayloadSOL:
 		return payloadUnserved, nil
 	}
 	list := cfg.algorithms

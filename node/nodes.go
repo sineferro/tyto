@@ -54,7 +54,7 @@ func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]
 		if c.RedfishAddr, err = nth(cfg.RedfishAddr, c.Index); err == nil {
 			c.AdminAddr, err = nth(cfg.AdminAddr, c.Index)
 		}
-		if err == nil && (servesIPMI(r) || cfg.Emulate != nil && cfg.IPMIAddr != "") {
+		if err == nil && wantsIPMI(r, cfg) {
 			c.IPMIAddr, err = nth(cfg.IPMIAddr, c.Index)
 		}
 		if err != nil {

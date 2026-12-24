@@ -152,21 +152,6 @@ func ReadJournal(dir string) (Journal, error) {
 	return j, nil
 }
 
-func readCapture(root *os.Root) (Capture, error) {
-	var c Capture
-	data, err := atrest.ReadRegular(root, "capture.json", MaxLine)
-	if err != nil {
-		return c, err
-	}
-	if err := decode(data, &c); err != nil {
-		return c, fmt.Errorf("capdir: capture.json: %w", err)
-	}
-	if c.Format != Format {
-		return c, fmt.Errorf("capdir: format %d, want %d", c.Format, Format)
-	}
-	return c, checkCapture(c)
-}
-
 // sizedRegular checks name under root is a regular file with one link, of at most most bytes, reading none, and
 // returns its size.
 func sizedRegular(root *os.Root, name string, most int64) (int64, error) {
@@ -184,20 +169,12 @@ func sizedRegular(root *os.Root, name string, most int64) (int64, error) {
 	return info.Size(), errors.Join(err, f.Close())
 }
 
-// ReadRegular is atrest.ReadRegular.
-func ReadRegular(root *os.Root, name string, most int64) ([]byte, error) {
-	return atrest.ReadRegular(root, name, most)
-}
-
 // Journal replaces the journal with j, renaming a new file over it, so it is never seen part-written.
 // It refuses, writing nothing, what ReadJournal would refuse.
 func (w *Writer) Journal(j Journal) error {
-	if err := checkJournal(j); err != nil {
-		return fmt.Errorf("capdir: journal: %w", err)
-	}
-	line, err := jsonLine(j)
+	line, err := checkedLine("journal", j, checkJournal)
 	if err != nil {
-		return fmt.Errorf("capdir: journal: %w", err)
+		return err
 	}
 	if len(line) > MaxJournal {
 		return fmt.Errorf("capdir: journal over %d bytes", MaxJournal)
@@ -295,19 +272,13 @@ func checkRuns(runs []Run, running bool) error {
 	return nil
 }
 
-// fingerprint is empty, or a SHA-256 in lower-case hex.
 func lowerHex(s string) bool {
 	_, err := hex.DecodeString(s)
 	return err == nil && strings.ToLower(s) == s
 }
 
-func fingerprint(s string) bool {
-	if s == "" {
-		return true
-	}
-	b, err := hex.DecodeString(s)
-	return err == nil && len(b) == 32 && strings.ToLower(s) == s
-}
+// fingerprint is empty, or a SHA-256 in lower-case hex.
+func fingerprint(s string) bool { return s == "" || len(s) == 2*sha256.Size && lowerHex(s) }
 
 // Resumed is a capture directory checked to go on with it, and what a kill left in it to repair.
 type Resumed struct {
@@ -336,7 +307,7 @@ func Check(dir string, most int, maxBody int64) (*Resumed, error) {
 	}
 	defer root.Close()
 	r := &Resumed{}
-	if r.Capture, err = readCapture(root); err != nil {
+	if r.Capture, err = ReadCapture(root); err != nil {
 		return nil, err
 	}
 	if r.Requests, r.whole, r.torn, err = readBounded(root, most); err != nil {
@@ -347,7 +318,7 @@ func Check(dir string, most int, maxBody int64) (*Resumed, error) {
 	} else if r.Probes, err = parseLines[Probe](data, "probes.jsonl"); err != nil {
 		return nil, err
 	}
-	named := map[string]bool{}
+	named, held := map[string]bool{}, int64(0)
 	for i, req := range r.Requests {
 		if req.Seq != i+1 {
 			return nil, fmt.Errorf("capdir: requests.jsonl line %d has seq %d", i+1, req.Seq)
@@ -365,6 +336,7 @@ func Check(dir string, most int, maxBody int64) (*Resumed, error) {
 			return nil, err
 		}
 		named[req.Body.File] = true
+		held += int64(req.Body.Len)
 	}
 	top, err := list(root, ".", maxTop)
 	if err != nil {
@@ -409,12 +381,7 @@ func Check(dir string, most int, maxBody int64) (*Resumed, error) {
 	if n := len(r.Requests); n > 0 {
 		last = r.Requests[n-1].Seq
 	}
-	r.Writer = &Writer{dir: dir, last: last}
-	for _, req := range r.Requests {
-		if req.Body != nil {
-			r.bodies += int64(req.Body.Len)
-		}
-	}
+	r.Writer = &Writer{dir: dir, last: last, bodies: held}
 	return r, nil
 }
 

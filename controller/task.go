@@ -74,15 +74,15 @@ func taskPath(collection string, id int) string { return collection + "/" + strc
 
 // taskAnswer answers a GET of the Task collection or a member of it as of snap, and reports whether the path is one of those.
 func (s *Sim) taskAnswer(r *Request, snap machine.Instant) (Answer, bool) {
-	u := s.w.Update
+	u := s.writeRules.Update
 	rest, below := strings.CutPrefix(r.Path, u.Collection)
 	if !below || rest != "" && !strings.HasPrefix(rest, "/") {
 		return Answer{}, false
 	}
 	head := s.dated(typed(s.src.Head(), profile.Redfish), snap.Now())
-	s.upd.mu.Lock()
-	defer s.upd.mu.Unlock()
-	tasks := s.upd.tasks
+	s.updates.mu.Lock()
+	defer s.updates.mu.Unlock()
+	tasks := s.updates.tasks
 	if m := s.remembered(snap); m != nil {
 		tasks = m.tasks
 	}
@@ -100,12 +100,12 @@ func (s *Sim) taskAnswer(r *Request, snap machine.Instant) (Answer, bool) {
 			return Answer{Status: 200, Header: head, Body: t.view(r.Path, u.Type)}, true
 		}
 	}
-	return s.notFound(r.Path), true
+	return s.missing(r.Path, snap.Now()), true
 }
 
 // accepted is the answer to an update that made a Task: 202, naming the Task and holding it.
 func (s *Sim) accepted(t task, now time.Time) Answer {
-	path := taskPath(s.w.Update.Collection, t.id)
+	path := taskPath(s.writeRules.Update.Collection, t.id)
 	head := append(s.dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: path})
-	return Answer{Status: 202, Header: head, Body: t.view(path, s.w.Update.Type)}
+	return Answer{Status: 202, Header: head, Body: t.view(path, s.writeRules.Update.Type)}
 }

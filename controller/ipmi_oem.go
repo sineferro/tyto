@@ -69,7 +69,7 @@ var (
 		"which Redfish does not show as captured")
 	ErrOEMValue = errors.New("a source whose captured value the form cannot say")
 	ErrOEMSet   = errors.New("a place whose value no PATCH changes")
-	ErrOEMForm  = errors.New("a form whose values are not of the kind that the place holds")
+	errOEMForm  = errors.New("a form whose values are not of the kind that the place holds")
 )
 
 // newOEM takes the commands, whose places it judges by the capture.
@@ -101,7 +101,7 @@ func (s *Sim) tabled(at Place) bool {
 		return collection != "" && (at.Path == collection || strings.HasPrefix(at.Path, collection+"/"))
 	}
 	if strings.HasSuffix(at.Pointer, "@odata.etag") || within(s.accts) || InSessions(at.Path, s.sessions) ||
-		s.upd != nil && within(s.w.Update.Collection) {
+		s.updates != nil && within(s.writeRules.Update.Collection) {
 		return true
 	}
 	if s.book == nil {
@@ -139,20 +139,20 @@ func (s *Sim) oemSettable(c OEMCommand) error {
 	if !s.patchable(c.Set) {
 		return ErrOEMSet
 	}
-	fits := kind(held) == '"' || c.Form.Text == nil
+	fits := JSONKind(held) == '"' || c.Form.Text == nil
 	for word := range c.Form.Words {
 		v := literalAs(held, word)
-		fits = fits && json.Valid(v) && kind(v) == kind(held)
+		fits = fits && json.Valid(v) && JSONKind(v) == JSONKind(held)
 	}
 	if !fits {
-		return ErrOEMForm
+		return errOEMForm
 	}
 	return nil
 }
 
 // scalar is the text of a JSON string, number or boolean.
 func scalar(v json.RawMessage) (string, bool) {
-	switch kind(v) {
+	switch JSONKind(v) {
 	case '"':
 		var text string
 		return text, json.Unmarshal(v, &text) == nil
@@ -164,7 +164,7 @@ func scalar(v json.RawMessage) (string, bool) {
 
 // literalAs is a text as a JSON value of the kind of held.
 func literalAs(held json.RawMessage, text string) json.RawMessage {
-	if kind(held) != '"' {
+	if JSONKind(held) != '"' {
 		return json.RawMessage(text)
 	}
 	b, _ := jsontext.AppendQuote(nil, text) // a text of a request is valid UTF-8, and a word of a file is too
@@ -238,7 +238,7 @@ func (i IPMITable) RunOEM(row int, value []byte) error {
 		gate = i.turn
 	}
 	return gate(func() error {
-		if _, refused := s.lockedOut(false, s.clk.Now()); refused {
+		if s.writesLocked(false) {
 			return ipmi.ErrBusy
 		}
 		text, ok := oemValue(c.Form, value)

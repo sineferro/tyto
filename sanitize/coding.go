@@ -9,6 +9,8 @@ import (
 	"compress/zlib"
 	"io"
 	"strings"
+
+	"github.com/sineferro/tyto/internal/format/capdir"
 )
 
 // maxDecoded is the most bytes a body decodes to.
@@ -32,29 +34,15 @@ func (o opened) unmarked() opened {
 	return o
 }
 
-// codingOf is a response's one content coding in lower case: empty for none or identity. It says false for a
-// coding that is not read and for more than one.
+// codingOf is a response's one content coding, as capdir.ContentCoding reads it.
 func codingOf(headers [][2]string) (string, bool) {
-	var all []string
+	var values []string
 	for _, h := range headers {
-		if !strings.EqualFold(h[0], "Content-Encoding") {
-			continue
-		}
-		for c := range strings.SplitSeq(h[1], ",") {
-			if c = strings.ToLower(strings.TrimSpace(c)); c != "" && c != "identity" {
-				all = append(all, c)
-			}
+		if strings.EqualFold(h[0], "Content-Encoding") {
+			values = append(values, h[1])
 		}
 	}
-	switch {
-	case len(all) == 0:
-		return "", true
-	case len(all) == 1 && (all[0] == "gzip" || all[0] == "x-gzip"):
-		return "gzip", true
-	case len(all) == 1 && all[0] == "deflate":
-		return "deflate", true
-	}
-	return "", false
+	return capdir.ContentCoding(values)
 }
 
 // budget settles which coded bodies a run decodes, in reading order: each within the cap and within what is left

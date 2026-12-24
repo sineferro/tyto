@@ -202,7 +202,7 @@ func TestServedNormalised(t *testing.T) {
 
 // A snapshot reads a pair kept as PEM up to the most its quoting can take, and no more.
 func TestServedRead(t *testing.T) {
-	most := MaxServed + MaxServed/16 - 2
+	most := maxServed + maxServed/16 - 2
 	for n, ok := range map[int]bool{most: true, most + 1: false} {
 		form := `{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":1,"served":"` +
 			strings.Repeat("A", n) + `"}`
@@ -224,7 +224,7 @@ func TestServedRefused(t *testing.T) {
 		"no certificate":         key,
 		"no key":                 cert,
 		"a key of another":       cert + other,
-		"past the bound":         cert + key + strings.Repeat(" ", MaxServed),
+		"past the bound":         cert + key + strings.Repeat(" ", maxServed),
 		"a chain past the read":  cert + strings.Repeat(long, 3) + key,
 		"no PEM":                 "certificate",
 		"a junk chain block":     cert + junk + key,
@@ -263,7 +263,7 @@ func FuzzCertificatePair(f *testing.F) {
 			return
 		}
 		quoted, _ := json.Marshal(s.Certs)
-		if len(quoted) > MaxValue || strings.Contains(s.Certs, "PRIVATE KEY") || len(s.PEM) > MaxServed {
+		if len(quoted) > maxValue || strings.Contains(s.Certs, "PRIVATE KEY") || len(s.PEM) > maxServed {
 			t.Fatalf("kept %q reading back %q", s.PEM, s.Certs)
 		}
 		for _, c := range s.PEM {

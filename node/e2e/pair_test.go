@@ -127,17 +127,13 @@ func TestPairCheck(t *testing.T) {
 	if err := modelledCfg(t, m, m.Bundles(t)[0]).Check(t); err != nil {
 		t.Errorf("Check = %v, want the pair admitted", err)
 	}
-	ms, err := machines.Of(machines.Crafted(t,
+	lone := machines.CraftedNamed(t, "pair",
 		machines.Replace("platforms/pair/topology.yaml", "  - {from: bmc, to: far, mode: redirect, readiness: always}\n", ""),
 		machines.Replace("platforms/pair/topology.yaml", "far: {exposed: []", "far: {family: pair, exposed: [oob]"),
 		machines.Replace("platforms/pair/controllers/bmc/L1.yaml", "levels: {near: L1, far: L1}", "levels: {near: L1}"),
 		machines.Replace("platforms/pair/controllers/far/L1.yaml", "capturedIn: bmc/L1",
-			"captures: [{machine: pair}]")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lone := ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "pair" })]
-	err = modelledCfg(t, lone, lone.Bundles(t)[0]).Check(t)
+			"captures: [{machine: pair}]"))
+	err := modelledCfg(t, lone, lone.Bundles(t)[0]).Check(t)
 	var ref *admission.Refusal
 	if !errors.As(err, &ref) || ref.Kind != admission.KindRelays || ref.Where != "platforms/pair" {
 		t.Errorf("Check of a relay no join reaches = %v, want the relays refused at platforms/pair", err)

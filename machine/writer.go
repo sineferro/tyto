@@ -16,7 +16,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/machine/signal"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -36,6 +35,7 @@ var _ Machine = (*Core)(nil)
 // component, which then holds an applying slot, and no other does. Restore refuses a transition not due after the
 // snapshot's instant: a save never holds one.
 type Core struct {
+	// What the machine is built from, which nothing changes once it is built.
 	clk     clock.Clock
 	id      string
 	hw      *platform.Hardware
@@ -43,59 +43,79 @@ type Core struct {
 	delays  map[string]Delays
 	hosts   map[string]Host
 	maxHist int
+	seed    uint64
 
+	w   writerLoop // writer.go
+	pub published  // writer.go: all that readers see but what computers holds
+
+	// The writer's step (writer.go): the state as of the last batch, which the next step builds on, the batches that readers
+	// see once it ends, and the slot cells of a committed txn, cleared, for the next to take: a tick sets every signal.
+	head    *view
+	unshown []unshownBatch
+	spare   []slotCell
+
+	sched schedule // writer.go
+	hooks hookSet  // writer.go
+	sig   signals  // tick.go
+
+	computers map[string]*computer // every one of the hardware's
+	given     []hostOrder          // the orders of this step, which the backends get once readers see it
+	again     []string             // the computers a restart powers on, once the commit that ended their power-off is done
+	toTell    []askOf              // the waits of this step, which the BIOS get once readers see it
+}
+
+// computer is what the machine keeps of one computer beside its state.
+type computer struct {
+	att     *attachment // its backend, where one runs its host in place of the timers
+	ordered bool        // whether its boot order was written since its last boot was given one
+	bios    BIOS        // what its host's start waits for, if it waits
+	asks    uint64      // how many such waits it has had
+	open    uint64      // the number of the wait that is open, 0 for none
+	typed   []byte      // what was typed to its console that its host has not read
+
+	// What readers are shown of it, guarded by published.mu.
+	out *output
+	run *hostRun
+}
+
+// writerLoop is how work reaches the writer goroutine and how it is stopped.
+type writerLoop struct {
 	jobs chan *job
 	quit chan struct{}
 	done chan struct{}
 	stop sync.Once
+}
 
-	cur atomic.Pointer[view] // the state as readers see it: as of the end of the writer's last step
-
-	mu       sync.Mutex // the history, and with it the publishing of a view; the consoles' output and which hosts run
+// published is what the writer has shown of the machine. mu guards the history and with it the publishing of a view, and
+// the consoles' output and which hosts run.
+type published struct {
+	cur      atomic.Pointer[view] // the state as readers see it: as of the end of the writer's last step
+	mu       sync.Mutex
 	hist     []Batch
 	events   int    // in hist
 	bytes    int    // of the keys and texts in hist
 	dropped  uint64 // the last sequence number dropped from hist
 	clocks   ClockHistory
 	more     chan struct{}
-	rest     bool                // whether the machine, as last shown, has come to rest
-	restMore chan struct{}       // closed at the next change shown or of rest, which may come with nothing shown
-	outputs  map[string]*output  // by computer
-	hostRuns map[string]*hostRun // by computer
+	rest     bool          // whether the machine, as last shown, has come to rest
+	restMore chan struct{} // closed at the next change shown or of rest, which may come with nothing shown
+}
 
-	// Owned by the writer.
-	head   *view       // the state as of the last batch, which the writer's next step builds on
-	held   []heldBatch // the batches of this step, which readers see once it ends
-	seed   uint64
-	sched  []pending // by due time, then computer
+// schedule is the transitions and ticks to come, and the timers armed for them. The writer owns it.
+type schedule struct {
+	due    []pending // by due time, then computer
 	timers []clock.Timer
 	drains bool      // whether a drain runs, which arms the timers once it ends rather than as each commit reschedules
 	stale  bool      // whether the schedule changed in the drain, since the timers were armed
 	next   time.Time // the next tick, when the machine has anything to sample
 	still  time.Time // the instant a machine at rest stands still at; zero while it runs
 	ticker clock.Timer
-	typed  map[string][]byte // by computer, what was typed to its console that its host has not read
+}
 
-	runners map[string]hostRunner  // by computer
-	backed  map[string]*attachment // by computer, those whose host a backend runs
-	ordered map[string]bool        // the computers whose boot order was written since their last boot was given one
-	hooks   map[string]Hook        // by controller
-	given   []hostOrder            // the orders of this step, which the backends get once readers see it
-	bios    map[string]BIOS        // by computer, those whose start waits for a BIOS
-	asks    map[string]uint64      // by computer, how many holds for a BIOS it has had
-	asked   map[string]uint64      // by computer, the number of the hold that waits
-	toAsk   []askOf                // the holds of this step, which the BIOS get once readers see it
-	again   []string               // the computers a restart powers on, once the commit that ended their power-off is done
-	depth   int                    // how deep in a cascade of hooks' landings the writer is
-
-	graph  *signal.Graph
-	order  []string       // the signals, in the order they are evaluated
-	sigIx  map[string]int // by signal, its place in order
-	sigs   []sigPlan      // by place in order
-	parts  []partPlan
-	lay    *layout // the slots: each signal's quantity at its place in order, its hold after them all, then its offset
-	counts []countPlan
-	spare  []slotCell // a committed txn's slot cells, cleared, for the next to take: a tick sets every signal
+// hookSet is the hooks that run beside the machine. The writer owns it.
+type hookSet struct {
+	by    map[string]Hook // by controller
+	depth int             // how deep in a cascade of hooks' landings the writer is
 }
 
 // pending is a scheduled transition: the end of the request named by Event, of one computer.
@@ -142,24 +162,23 @@ func newCore(cfg Config) (*Core, error) {
 		hosts[id] = h
 	}
 	m := &Core{clk: cfg.Clock, id: cfg.SKU, hw: cfg.Hardware, delays: delays, hosts: hosts, maxHist: cfg.History,
-		seed: cfg.Seed, outputs: map[string]*output{}, hostRuns: map[string]*hostRun{},
-		runners: map[string]hostRunner{}, backed: map[string]*attachment{}, ordered: map[string]bool{},
-		typed: map[string][]byte{}, bios: map[string]BIOS{}, asks: map[string]uint64{}, asked: map[string]uint64{},
-		jobs: make(chan *job), quit: make(chan struct{}), done: make(chan struct{}), more: make(chan struct{}),
-		restMore: make(chan struct{})}
+		seed:      cfg.Seed,
+		w:         writerLoop{jobs: make(chan *job), quit: make(chan struct{}), done: make(chan struct{})},
+		pub:       published{more: make(chan struct{}), restMore: make(chan struct{})},
+		computers: map[string]*computer{}}
 	if !m.build() || !savable(cfg.SKU) {
 		return nil, ErrConfig
 	}
 	for id := range m.hw.Computers {
-		m.outputs[id] = &output{more: make(chan struct{})}
+		m.computers[id] = &computer{out: &output{more: make(chan struct{})}}
 	}
 	for _, id := range cfg.Supplied {
 		if _, known := m.hw.Components[id]; !known {
 			return nil, ErrConfig
 		}
-		m.pl.held[Region(id, Supplies)] = struct{}{}
+		m.pl.known[Region(id, Supplies)] = struct{}{}
 	}
-	for k := range m.pl.held {
+	for k := range m.pl.known {
 		if !savable(string(k)) {
 			return nil, ErrConfig
 		}
@@ -198,12 +217,13 @@ func newCore(cfg Config) (*Core, error) {
 	}
 	quantities := 0
 	for k, v := range vals {
-		if k.Class() == 0 || !savable(v.Text) || k.Class() == FaultKey && (k.Name() == FaultDark || k.Name() == FaultFallback) {
+		p := k.parts()
+		if p.class == 0 || !savable(v.Text) || p.class == FaultKey && (p.name == FaultDark || p.name == FaultFallback) {
 			return nil, ErrConfig
 		}
-		if k.Class() == QuantityKey {
+		if p.class == QuantityKey {
 			quantities++
-			m.pl.held[k] = struct{}{}
+			m.pl.known[k] = struct{}{}
 		}
 	}
 	if quantities > maxQuantities || len(vals)+len(m.hw.Computers) > maxEntries || !m.check(vals, nil) ||
@@ -213,12 +233,11 @@ func newCore(cfg Config) (*Core, error) {
 	if !m.replaceable(vals) {
 		return nil, fmt.Errorf("%w: %w", ErrConfig, ErrUnreplaceable)
 	}
-	m.head = m.lay.view(0, vals)
-	m.cur.Store(m.head)
-	m.rest = m.atRest()
-	for id := range m.hw.Computers {
-		m.hostRuns[id] = &hostRun{m.running(id), make(chan struct{})}
-		m.runners[id] = postTimers{m}
+	m.head = m.sig.lay.view(0, vals)
+	m.pub.cur.Store(m.head)
+	m.pub.rest = m.atRest()
+	for id, c := range m.computers {
+		c.run = &hostRun{m.running(id), make(chan struct{})}
 	}
 	return m, nil
 }
@@ -232,11 +251,11 @@ type stamped struct {
 func (s stamped) Now() time.Time { return s.now }
 
 // View is the machine now: the current view, dated by the clock at this read and not by its last batch.
-func (m *Core) View() Instant { return stamped{m.cur.Load(), m.clk.Now()} }
+func (m *Core) View() Instant { return stamped{m.pub.cur.Load(), m.clk.Now()} }
 
 // State is the machine now, as View is, and every key it holds, in order.
 func (m *Core) State() (Instant, []Change) {
-	now := stamped{m.cur.Load(), m.clk.Now()}
+	now := stamped{m.pub.cur.Load(), m.clk.Now()}
 	var held []Change
 	for k, v := range now.all() {
 		held = append(held, Change{Key: k, Value: v})
@@ -307,56 +326,53 @@ type Hook interface {
 // Hook has h run beside the machine for the controller id, before any command of the controller's it takes after.
 func (m *Core) Hook(id string, h Hook) {
 	m.submit(func() {
-		if m.hooks == nil {
-			m.hooks = map[string]Hook{}
+		if m.hooks.by == nil {
+			m.hooks.by = map[string]Hook{}
 		}
-		m.hooks[id] = h
+		m.hooks.by[id] = h
 	})
 }
 
 // Events follows Machine; a batch read is a copy.
 func (m *Core) Events(after uint64) ([]Batch, <-chan struct{}, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	i, _ := slices.BinarySearchFunc(m.hist, after, func(b Batch, seq uint64) int {
+	m.pub.mu.Lock()
+	defer m.pub.mu.Unlock()
+	i, _ := slices.BinarySearchFunc(m.pub.hist, after, func(b Batch, seq uint64) int {
 		if lastSeq(b) <= seq {
 			return -1
 		}
 		return 1
 	})
-	out := slices.Clone(m.hist[i:])
+	out := slices.Clone(m.pub.hist[i:])
 	for j := range out {
 		out[j].Cause = owned(out[j].Cause)
 		out[j].Events = slices.Clone(out[j].Events)
 	}
-	return out, m.more, m.dropped <= after
+	return out, m.pub.more, m.pub.dropped <= after
 }
 
 // ClockAt follows Machine.
 func (m *Core) ClockAt(computer string, at time.Time) time.Duration {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.clocks.At(computer, at, stamped{view: m.cur.Load()})
+	m.pub.mu.Lock()
+	defer m.pub.mu.Unlock()
+	return m.pub.clocks.At(computer, at, stamped{view: m.pub.cur.Load()})
 }
 
 // Stop stops the writer: every later command and restore is refused, no transition is applied, no host runs, every
 // channel Events, Output, Running and Settled handed out is closed, and they hand out none.
 func (m *Core) Stop() {
-	m.stop.Do(func() { close(m.quit) })
-	<-m.done
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.more != nil {
-		close(m.more)
-		close(m.restMore)
-		m.more, m.restMore = nil, nil
-		for _, o := range m.outputs {
-			close(o.more)
-			o.more = nil
-		}
-		for _, r := range m.hostRuns {
-			close(r.changed)
-			r.on, r.changed = false, nil
+	m.w.stop.Do(func() { close(m.w.quit) })
+	<-m.w.done
+	m.pub.mu.Lock()
+	defer m.pub.mu.Unlock()
+	if m.pub.more != nil {
+		close(m.pub.more)
+		close(m.pub.restMore)
+		m.pub.more, m.pub.restMore = nil, nil
+		for _, c := range m.computers {
+			close(c.out.more)
+			close(c.run.changed)
+			c.out.more, c.run.on, c.run.changed = nil, false, nil
 		}
 	}
 }
@@ -376,26 +392,26 @@ func lastSeq(b Batch) uint64 { return b.Events[len(b.Events)-1].Seq }
 func (m *Core) submit(f func()) bool {
 	j := &job{run: f, done: make(chan struct{})}
 	select {
-	case m.jobs <- j:
+	case m.w.jobs <- j:
 		<-j.done
 		return true
-	case <-m.quit:
+	case <-m.w.quit:
 		return false
 	}
 }
 
 func (m *Core) loop() {
-	defer close(m.done)
+	defer close(m.w.done)
 	for {
 		select {
-		case j := <-m.jobs:
+		case j := <-m.w.jobs:
 			j.run()
 			m.flush()
 			close(j.done)
-		case <-m.quit:
+		case <-m.w.quit:
 			m.disarm()
-			if m.ticker != nil {
-				m.ticker.Stop()
+			if m.sched.ticker != nil {
+				m.sched.ticker.Stop()
 			}
 			return
 		}
@@ -407,8 +423,8 @@ func savable(text string) bool { return len(text) <= maxText && utf8.ValidString
 
 // now is the machine's instant: the clock's, or the one it stands still at while at rest.
 func (m *Core) now() time.Time {
-	if !m.still.IsZero() {
-		return m.still
+	if !m.sched.still.IsZero() {
+		return m.sched.still
 	}
 	return m.clk.Now()
 }
@@ -416,7 +432,7 @@ func (m *Core) now() time.Time {
 // fire is every timer's callback. At rest it does nothing, since what ends the rest catches up.
 func (m *Core) fire() {
 	m.submit(func() {
-		if m.still.IsZero() {
+		if m.sched.still.IsZero() {
 			m.catchUp()
 		}
 	})
@@ -424,7 +440,7 @@ func (m *Core) fire() {
 
 // catchUp applies every transition and tick due by now, then arms the timers again, so one that fired early is not lost.
 func (m *Core) catchUp() {
-	m.stale = true
+	m.sched.stale = true
 	m.drain(m.clk.Now())
 	if m.ticking() {
 		m.armTick()
@@ -435,24 +451,24 @@ func (m *Core) catchUp() {
 // applied now, each at its own instant. A machine that is not at rest goes on as it was.
 func (m *Core) Resume() {
 	m.submit(func() {
-		m.still = time.Time{}
+		m.sched.still = time.Time{}
 		m.catchUp()
 	})
 }
 
 func (m *Core) disarm() {
-	for _, t := range m.timers {
+	for _, t := range m.sched.timers {
 		t.Stop()
 	}
-	m.timers = nil
+	m.sched.timers = nil
 }
 
 // arm replaces the timers with one per scheduled transition. It runs on the writer, so fire must never run inside the
 // arming, even for a transition already due: it would wait on the writer from the writer.
 func (m *Core) arm() {
 	m.disarm()
-	for _, p := range m.sched {
-		m.timers = append(m.timers, m.clk.AfterFuncAt(p.Due, m.fire))
+	for _, p := range m.sched.due {
+		m.sched.timers = append(m.sched.timers, m.clk.AfterFuncAt(p.Due, m.fire))
 	}
 }
 
@@ -460,43 +476,43 @@ func (m *Core) arm() {
 // transition due at a tick's instant applies first, so the tick samples what it left. It arms the timers for the
 // schedule it leaves as it returns, so none is ever armed for a transition it applies itself.
 func (m *Core) drain(now time.Time) {
-	next, drains := m.next, m.drains
-	m.drains = true
+	next, drains := m.sched.next, m.sched.drains
+	m.sched.drains = true
 	defer func() {
-		m.drains = drains
-		if !drains && m.stale {
-			m.stale = false
+		m.sched.drains = drains
+		if !drains && m.sched.stale {
+			m.sched.stale = false
 			m.arm()
 		}
-		if !m.next.Equal(next) {
+		if !m.sched.next.Equal(next) {
 			m.armTick()
 		}
 	}()
 	for {
-		due := len(m.sched) > 0 && !m.sched[0].Due.After(now)
-		if m.ticking() && !m.next.After(now) && (!due || m.next.Before(m.sched[0].Due)) {
-			m.tick(m.next, now)
-			m.next = m.next.Add(time.Second)
+		due := len(m.sched.due) > 0 && !m.sched.due[0].Due.After(now)
+		if m.ticking() && !m.sched.next.After(now) && (!due || m.sched.next.Before(m.sched.due[0].Due)) {
+			m.tick(m.sched.next, now)
+			m.sched.next = m.sched.next.Add(time.Second)
 			continue
 		}
 		if !due {
 			return
 		}
-		p := m.sched[0]
+		p := m.sched.due[0]
 		tx := m.begin(p.Due)
-		tx.sched = slices.Clone(m.sched[1:])
+		tx.sched = slices.Clone(m.sched.due[1:])
 		cause := Command{From: Source{Kind: Scheduler}, Act: Power{Computer: p.Target, Op: On}}
 		guest := Source{Kind: Computer, ID: p.Target}
 		switch p.Event {
 		case evProgress:
 			cause = Command{From: guest, Act: Progress{Computer: p.Target, State: m.step(tx, p.Due, p.Target)}}
 		case evShutdown, evRestart:
-			cause = m.runners[p.Target].due(tx, p.Due, p.Target, p.Event)
+			cause = m.requestDue(tx, p.Due, p.Target, p.Event)
 		case evAsk: // the BIOS's own act: it boots with no request
 			m.unasked(tx, p.Due, p.Target)
 			cause = Command{From: guest, Act: Boot{Computer: p.Target}}
 		case evApplyDone:
-			m.applied(tx, p.Target)
+			m.flashed(tx, p.Target)
 			cause.Act = Flash{Images: []FlashImage{{Component: p.Target}}}
 		case "power-off":
 			m.end(tx, p.Due, p.Target, p.Event)
@@ -529,8 +545,8 @@ func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
 	m.reschedule(tx.sched)
 	m.console(tx)
 	m.number(tx)
-	m.holds(tx)
-	if len(m.hooks) > 0 {
+	m.numberAsks(tx)
+	if len(m.hooks.by) > 0 {
 		apply := func(c Command) Result {
 			c = owned(c)
 			tx, r := m.run(c, at)
@@ -539,11 +555,11 @@ func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
 			}
 			return r
 		}
-		m.depth++
-		for _, id := range slices.Sorted(maps.Keys(m.hooks)) {
-			m.hooks[id].Took(cause, at, tx.order, stamped{m.head, at}, apply)
+		m.hooks.depth++
+		for _, id := range slices.Sorted(maps.Keys(m.hooks.by)) {
+			m.hooks.by[id].Took(cause, at, tx.order, stamped{m.head, at}, apply)
 		}
-		m.depth--
+		m.hooks.depth--
 	}
 	for len(m.again) > 0 {
 		c := m.again[0]
@@ -551,7 +567,7 @@ func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
 		m.restart(c, at, now)
 	}
 	// Readers see a commit once what lands at it has landed, and no later: a step of many commits is held no longer.
-	if m.depth == 0 {
+	if m.hooks.depth == 0 {
 		m.flush()
 	}
 	m.release(tx)
@@ -570,14 +586,8 @@ func (m *Core) release(tx *txn) {
 	m.spare, tx.slots = tx.slots, nil
 }
 
-// delta is what tx changes of the view old, in the order it set the keys, once the validity of the signals is taken
-// again for what it changed.
-func (m *Core) delta(tx *txn, old *view) []Change {
-	changes, _ := m.diff(tx, old)
-	return changes
-}
-
-// diff is delta, and the slot of each change, or -1 for a key outside them.
+// diff is what tx changes of the view old, in the order it set the keys, once the validity of the signals is taken
+// again for what it changed, and the slot of each change, or -1 for a key outside them.
 func (m *Core) diff(tx *txn, old *view) ([]Change, []int) {
 	m.revalidate(tx)
 	n := 0
@@ -619,10 +629,10 @@ func (t *txn) change(i int, old *view) (Change, bool) {
 
 func (m *Core) reschedule(sched []pending) {
 	slices.SortFunc(sched, pending.compare)
-	if !slices.EqualFunc(m.sched, sched, pending.same) {
-		m.sched = sched
-		if m.drains {
-			m.stale = true // a timer for a transition the drain goes on to apply would fire off it
+	if !slices.EqualFunc(m.sched.due, sched, pending.same) {
+		m.sched.due = sched
+		if m.sched.drains {
+			m.sched.stale = true // a timer for a transition the drain goes on to apply would fire off it
 		} else {
 			m.arm()
 		}
@@ -632,13 +642,7 @@ func (m *Core) reschedule(sched []pending) {
 // compare orders transitions by due time, then computer, then a fixed rank of their events: a POST step, then a
 // power request or reset, then the OS acting on a graceful request.
 func (p pending) compare(o pending) int {
-	if c := p.Due.Compare(o.Due); c != 0 {
-		return c
-	}
-	if c := strings.Compare(p.Target, o.Target); c != 0 {
-		return c
-	}
-	return rank(p.Event) - rank(o.Event)
+	return cmp.Or(p.Due.Compare(o.Due), strings.Compare(p.Target, o.Target), rank(p.Event)-rank(o.Event))
 }
 
 func rank(ev string) int {
@@ -655,37 +659,35 @@ func (p pending) same(o pending) bool {
 	return p.Due.Equal(o.Due) && p.Target == o.Target && p.Event == o.Event
 }
 
-// heldBatch is a batch of a step and the machine before it, which the clock history takes the batch against.
-type heldBatch struct {
+// unshownBatch is a batch of a step and the machine before it, which the clock history takes the batch against.
+type unshownBatch struct {
 	Batch
 	before *view
 }
 
 // publish makes v the machine's state and b its last batch, for the writer alone; flush shows both to readers.
 func (m *Core) publish(b Batch, v *view) {
-	m.held = append(m.held, heldBatch{b, m.head})
+	m.unshown = append(m.unshown, unshownBatch{b, m.head})
 	m.head = v
 }
 
 // flush shows readers what the writer published and which hosts run, then the hooks what they hold of it, and then gives
 // the backends their orders, so that one which reads the machine sees what its order came of.
 func (m *Core) flush() {
-	if len(m.held) > 0 {
+	if len(m.unshown) > 0 {
 		m.show()
-	} else if rest := m.atRest(); rest != m.rest {
+	} else if rest := m.atRest(); rest != m.pub.rest {
 		// A rest that begins or ends with nothing to show is still the change Settled promised its waiters, though no
 		// reader of the events is told of it.
-		m.mu.Lock()
-		m.rest = rest
-		close(m.restMore)
-		m.restMore = make(chan struct{})
-		m.mu.Unlock()
+		m.pub.mu.Lock()
+		m.pub.rest = rest
+		close(m.pub.restMore)
+		m.pub.restMore = make(chan struct{})
+		m.pub.mu.Unlock()
 	}
 	m.turned()
-	if len(m.hooks) > 0 {
-		for _, id := range slices.Sorted(maps.Keys(m.hooks)) {
-			m.hooks[id].Shown()
-		}
+	for _, id := range slices.Sorted(maps.Keys(m.hooks.by)) {
+		m.hooks.by[id].Shown()
 	}
 	m.dispatch()
 }
@@ -694,30 +696,33 @@ func (m *Core) flush() {
 // watchers: a reader sees an event and what lands at it never apart. The history drops its oldest batches while it is
 // over a limit, but always keeps the last.
 func (m *Core) show() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, h := range m.held {
+	m.pub.mu.Lock()
+	defer m.pub.mu.Unlock()
+	for _, h := range m.unshown {
 		b := h.Batch
-		m.clocks.Take(b, stamped{view: h.before})
-		m.hist = append(m.hist, b)
-		m.events, m.bytes = m.events+len(b.Events), m.bytes+weight(b)
+		m.pub.clocks.Take(b, stamped{view: h.before})
+		m.pub.hist = append(m.pub.hist, b)
+		m.pub.events, m.pub.bytes = m.pub.events+len(b.Events), m.pub.bytes+weight(b)
 		n := 0
-		for ; n < len(m.hist)-1 && (len(m.hist)-n > m.maxHist || m.events > maxHistEvents || m.bytes > maxHistBytes); n++ {
-			m.events, m.bytes = m.events-len(m.hist[n].Events), m.bytes-weight(m.hist[n])
+		over := func() bool {
+			return len(m.pub.hist)-n > m.maxHist || m.pub.events > maxHistEvents || m.pub.bytes > maxHistBytes
+		}
+		for ; n < len(m.pub.hist)-1 && over(); n++ {
+			m.pub.events, m.pub.bytes = m.pub.events-len(m.pub.hist[n].Events), m.pub.bytes-weight(m.pub.hist[n])
 		}
 		if n > 0 {
-			m.dropped = lastSeq(m.hist[n-1])
-			clear(m.hist[:n])
-			m.hist = m.hist[n:]
+			m.pub.dropped = lastSeq(m.pub.hist[n-1])
+			clear(m.pub.hist[:n])
+			m.pub.hist = m.pub.hist[n:]
 		}
 	}
-	clear(m.held)
-	m.held = m.held[:0]
-	m.cur.Store(m.head)
-	m.rest = m.atRest()
-	close(m.more)
-	close(m.restMore)
-	m.more, m.restMore = make(chan struct{}), make(chan struct{})
+	clear(m.unshown)
+	m.unshown = m.unshown[:0]
+	m.pub.cur.Store(m.head)
+	m.pub.rest = m.atRest()
+	close(m.pub.more)
+	close(m.pub.restMore)
+	m.pub.more, m.pub.restMore = make(chan struct{}), make(chan struct{})
 }
 
 // txn is one command's working copy: nothing reaches the machine until it commits.
@@ -751,7 +756,7 @@ type slotCell struct {
 }
 
 func (m *Core) begin(at time.Time) *txn {
-	tx := &txn{at: at, base: m.head, slots: m.spare, sched: slices.Clone(m.sched)}
+	tx := &txn{at: at, base: m.head, slots: m.spare, sched: slices.Clone(m.sched.due)}
 	m.spare = nil
 	return tx
 }
@@ -807,10 +812,39 @@ func (t *txn) put(k Key, text string) { t.set(k, cell{v: Value{Text: text, Valid
 
 func (t *txn) drop(k Key) { t.set(k, cell{gone: true}) }
 
+// putOrDrop has k hold text, or nothing where that is empty.
+func (t *txn) putOrDrop(k Key, text string) {
+	if text == "" {
+		t.drop(k)
+	} else {
+		t.put(k, text)
+	}
+}
+
+// clear drops k where it is held: a key dropped is one that the transaction set, whether it was held or not.
+func (t *txn) clear(k Key) {
+	if _, ok := t.get(k); ok {
+		t.drop(k)
+	}
+}
+
+// scheduled is where the transition ev of target is in the schedule, -1 where it has none.
+func (t *txn) scheduled(target, ev string) int {
+	return slices.IndexFunc(t.sched, func(p pending) bool { return p.Target == target && p.Event == ev })
+}
+
+// cancel takes the transition ev of target off the schedule.
+func (t *txn) cancel(target, ev string) {
+	t.sched = slices.DeleteFunc(t.sched, func(p pending) bool { return p.Target == target && p.Event == ev })
+}
+
 // keys are the keys of one class that owner holds, sorted.
 func (t *txn) keys(class KeyClass, owner string) []Key {
 	var out []Key
-	of := func(k Key) bool { return k.Class() == class && k.Owner() == owner }
+	of := func(k Key) bool {
+		p := k.parts()
+		return p.class == class && p.owner == owner
+	}
 	// Every caller lists a class before it sets any key of it, but a key the txn has set must still come from what it
 	// set, once, and not at all once dropped, or keys would answer differently by where in a command it is called.
 	for k := range t.base.all() {
@@ -844,7 +878,7 @@ func (m *Core) save(w io.Writer, with func(), rest bool) error {
 		now := m.now()
 		m.drain(now)
 		if rest {
-			m.still = now
+			m.sched.still = now
 		}
 		b, err = m.encode(now)
 		if with != nil {

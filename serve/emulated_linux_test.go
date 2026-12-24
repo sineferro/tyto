@@ -18,7 +18,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -29,7 +29,7 @@ const emuFile = "platforms/levels/emulation/bmc.yaml"
 // emuSetup is what a run of serve that emulates the BMC is given: a roost whose levels platform has the emulation file, the
 // image, the fake program, and the settings file that names it as the emulator.
 type emuSetup struct {
-	prog         *vmtest.Program
+	prog         *qemutest.Program
 	roost, image string
 	settings     string
 	noFile       string
@@ -39,7 +39,7 @@ func emulating(t *testing.T, listed bool) emuSetup {
 	t.Helper()
 	t.Setenv("TYTO_TEST_FAMILY", "")
 	t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	gone(t, p)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))

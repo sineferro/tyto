@@ -614,3 +614,46 @@ func TestNumbers(t *testing.T) {
 		}
 	})
 }
+
+// A directory's dotfiles are neither listed nor counted toward its bound, though a listing reads no more of them than a
+// bound of its own.
+func TestEntries(t *testing.T) {
+	list := func(files, dots, most int) (int, error) {
+		t.Helper()
+		fsys := fstest.MapFS{}
+		for i := range files {
+			fsys["f"+strconv.Itoa(i)] = &fstest.MapFile{}
+		}
+		for i := range dots {
+			fsys["."+strconv.Itoa(i)] = &fstest.MapFile{}
+		}
+		d, err := fsys.Open(".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		es, err := yamlread.Entries(d, most)
+		return len(es), err
+	}
+	for _, c := range []struct {
+		files, dots, most int
+		refused           error
+	}{
+		{3, 4096, 3, nil},
+		{600, 9, 600, nil},
+		{4, 1, 3, yamlread.ErrEntries},
+		{0, 4096, 0, nil},
+		{0, 4097, 0, yamlread.ErrEntries},
+	} {
+		n, err := list(c.files, c.dots, c.most)
+		if !errors.Is(err, c.refused) || err == nil && n != c.files {
+			t.Errorf("%d files and %d dotfiles of at most %d: %d listed, %v; want %v", c.files, c.dots, c.most, n, err, c.refused)
+		}
+	}
+	d, err := fstest.MapFS{"f": &fstest.MapFile{}}.Open("f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := yamlread.Entries(d, 1); !errors.Is(err, yamlread.ErrRead) {
+		t.Errorf("a file listed as a directory: %v, want ErrRead", err)
+	}
+}

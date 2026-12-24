@@ -21,7 +21,6 @@ import (
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -348,14 +347,15 @@ func TestResumeSessions(t *testing.T) {
 		t.Run("(h) the re-login window runs from the resume's login", inBubble(func(t *testing.T) {
 			for _, c := range []struct {
 				interval time.Duration
-				stop     capdir.Stop
-			}{{0, "auth"}, {time.Minute, "complete"}} {
+				logins   int
+			}{{0, 2}, {time.Minute, 3}} {
 				b := serve(t, addRules(answer("GET", "/redfish/v1/$metadata", 1, 401, nil, "")))
 				r := killable(t, b)
 				r.Limits.ReloginWindow, r.Limits.Interval = 90*time.Second, c.interval
 				dir := killRun(t, r, "journal", 6)
-				if res := resumeIn(t, b, dir, nil); res.sum.Stop != c.stop {
-					t.Errorf("a 401 %v after each send: the resume = %v, want stop %s", c.interval, res, c.stop)
+				clean(t, resumeIn(t, b, dir, nil))
+				if n := count(b.Log(), "POST", coll); n != c.logins {
+					t.Errorf("a 401 %v after each send: %d logins, want %d", c.interval, n, c.logins)
 				}
 			}
 		}))
@@ -457,14 +457,14 @@ func TestResumeSessions(t *testing.T) {
 			b := serve(t, nil)
 			refusedResume(t, b, stoppedBy(t, b, "complete", nil), nil)
 			refusedResume(t, b, stoppedBy(t, serve(t, addRules(answer("POST", coll, 0, 401, nil, ""))), "auth", nil), nil)
-			hooks.OnCaptureSend(func(m, target string) (string, string) {
+			capture.OnSend(func(m, target string) (string, string) {
 				if target == "/redfish/v1/odata" {
 					return "PATCH", target
 				}
 				return m, target
 			})
 			policy := stoppedBy(t, b, "policy", nil)
-			hooks.OnCaptureSend(nil)
+			capture.OnSend(nil)
 			refusedResume(t, b, policy, nil)
 			// Refused at its first connection, a run leaves no capture; refused on a later one, it leaves one that ended.
 			swapped := serve(t, func(sc *stubbmc.Script) {

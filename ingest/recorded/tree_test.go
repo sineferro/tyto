@@ -3,11 +3,16 @@
 package recorded
 
 import (
+	"iter"
 	"path"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/fixtures"
@@ -114,6 +119,54 @@ func (d deflated) Failures() []importer.Resource {
 		fs[i].Coding = "deflate"
 	}
 	return fs
+}
+
+// counted is a capture that counts how often its resources are read whole.
+type counted struct {
+	*importer.Store
+	reads int
+}
+
+func (c *counted) Lent() iter.Seq[importer.Resource] {
+	c.reads++
+	return c.Store.Lent()
+}
+
+// Each read of a replica's resources rewrites every body, so a tree reads them once however many controllers it serves.
+func TestHeads(t *testing.T) {
+	machines.Each(t, []string{"relay"}, func(t *testing.T, m *machines.M) {
+		s := &counted{Store: withFailures(t, m)}
+		tr := New(s)
+		for _, c := range []answerer.ID{answerer.BMC, relayIDOf(t, m), "no-such-controller"} {
+			var held []string
+			var head []wire.Header
+			for _, r := range s.Resources() {
+				if tr.Owner(r.Path) != c {
+					continue
+				}
+				held = append(held, r.Path)
+				if head == nil && isJSON(r.Headers) {
+					head = generate.General(generate.Headers(r.Headers))
+				}
+			}
+			if known := c != "no-such-controller"; known != (head != nil) || known != (held != nil) {
+				t.Fatalf("%s answers for %d resources, with head %v", c, len(held), head)
+			}
+			src := tr.Source(c)
+			if !reflect.DeepEqual(src.Head(), head) || !slices.Equal(tr.Held(c), held) {
+				t.Errorf("%s has head %v and holds %q; want %v and %q", c, src.Head(), tr.Held(c), head, held)
+			}
+			if head != nil {
+				src.Head()[0].Value, tr.Held(c)[0] = "edited", "edited"
+				if tr.Source(c).Head()[0].Value == "edited" || tr.Held(c)[0] == "edited" {
+					t.Errorf("%s: an edit of one caller's head or paths reaches the next", c)
+				}
+			}
+		}
+		if s.reads != 1 {
+			t.Errorf("the capture's resources were read whole %d times, want once", s.reads)
+		}
+	})
 }
 
 func TestSlashPair(t *testing.T) {

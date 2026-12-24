@@ -15,7 +15,10 @@ Build tyto first, from the repository root, with `go build`. The commands below 
   no file, tyto generates one Administrator and writes its password only to the file `--inventory` names.
   A node whose BMC is [emulated](#run-the-bmc-from-its-firmware-image) generates none: its firmware has its own.
 - **An operator token.** `TYTO_ADMIN_TOKEN` holds at least 16 bytes. It is read from the environment alone, never
-  from a flag or a file. Without it `serve` exits 2.
+  from a flag or a file. Without it, where `--admin-addr` is a loopback address written as one (`127.0.0.1`, the default,
+  or `::1`; not a name) or `unix:<path>`, `serve` draws a token from the system's random source and prints it once on
+  standard output, as `token <value>` after the addresses; it is in no log, status or file that `serve` writes, but
+  whoever reads that output, or a file it is redirected to, has it. On any other address `serve` exits 2 without it.
 - **Something to serve.** `--replay` names a sanitized capture directory, or `--platform` names a platform tree of the
   roost `--roost` names.
 
@@ -25,9 +28,6 @@ The examples use these, and the test roost, `testing/roost/`, which holds no cap
 (umask 077; echo 'admin:example-password-1:Administrator' > accounts)
 export TYTO_ADMIN_TOKEN=$(head -c 24 /dev/urandom | base64)
 ```
-
-The token stays exported in that shell, and any other tyto command run there refuses it as a variable it does not
-read: run the others from another shell, or `unset TYTO_ADMIN_TOKEN` first.
 
 ## Replay a sanitized capture
 
@@ -329,6 +329,12 @@ firmware's console is never in the log: when it is not ready in time, at first o
 console's last text (64 KiB at most) is written to `console.log` in the controller's
 directory, and the log says where. Each start removes the file of the start before.
 
+A controller that is lost stays so until an AC cycle, or AC lost and restored, starts it again: its process ended, its monitor
+broke, it could not be started, or its storage could not be built again. Until then a reset of it changes nothing, whoever asks. The operator's `controller-reset` and
+`controller-factory-default`, made by a scenario or the schedule too, are refused with 409 and the reason `controller-lost`. A
+lost BMC refuses each Redfish connection and answers no IPMI datagram. What a client asks of a lost HMC through a simulated BMC
+gets the BMC's own not-ready answer.
+
 `--emulate hmc` runs the controller behind the BMC from its own image in the same way, in `node-i/hmc`, and a simulated BMC relays to
 it what its clients ask of it. The settings file's `hmc-user` and `hmc-password` give the account the BMC logs in to it with, by
 Basic authentication on each request it relays; the client's own login never reaches it. Without them, it is asked with no
@@ -426,15 +432,16 @@ aborts what is left of it. Over SMBus a request that gets no answer is sent agai
 before the host is told it failed. A firmware that refuses to be read over SMBus, as one on the register set that takes writes
 alone does, is refused by name once, in the log, and each request of the host is then answered with an error.
 
-When the host's power comes on, the node plays its BIOS. It asks the firmware for the system's boot options, takes the answer as the
-host's boot request (a request that is not valid, or names no device, is none), and clears a request for one boot alone in the
-firmware once the machine has it. The host's start waits for the answer, for at most 10 seconds: POST does not begin and the
-host's virtual machine does not launch before. A firmware that answers late, refuses, or restarts leaves the host to start after
-the wait with no boot request, whatever one an earlier start left, and the node logs it once for the start. The clear has a
-bound of its own, 15 seconds, so an answer that comes late in the wait is cleared all the same, and a clear the firmware refuses
-is logged. A move to another level, a snapshot and a restore are refused on such a node, so none comes during the wait. Only a
-start by power coming on is held, and only on a node that emulates its BMC; a simulated controller's start is never held, and
-neither is a reset of the host by itself.
+When the host's power comes on, the node plays its BIOS. It asks the firmware for the system's boot options, takes the
+answer as the host's boot request (a request that is not valid, or names no device, is none), and clears a request for one
+boot alone in the firmware once the machine has it. The host's start waits for the answer, for at most 10 seconds: POST does
+not begin and the host's virtual machine does not launch before. A firmware that answers late, refuses, or restarts leaves
+the host to start after the wait with no boot request, whatever one an earlier start left, and the node logs it once for the
+start. The clear has a bound of its own, 15 seconds, so an answer that comes late in the wait is cleared all the same, and a
+clear the firmware refuses is logged. The operator's level move, a snapshot and a restore are refused on such a node. Where
+the node moves itself to the level of new firmware during the wait, the start goes on waiting for the same answer. Only a
+start by power coming on is held, and only on a node that emulates its BMC; a simulated controller's start is never held,
+and neither is a reset of the host by itself.
 
 What the host writes to its serial console is typed at the firmware's port, and what the firmware writes to the port reaches the
 host as typed text, from the moment the node serves. Each direction holds a bounded amount, and the text that comes past it
@@ -553,6 +560,10 @@ The `source` list holds only values no capture supplied, so a value the capture 
 - `provisional`: nothing the roost holds says what this machine does, so tyto chose a default. It may differ from the
   real machine.
 - `client`: a client set it while the node ran, as the IPMI channel's limit or a setting of serial over LAN.
+
+A node with an emulated BMC lists the platform's IPMI rows too, as those of serial over LAN, since it still composes the
+BMC that the platform describes. They say nothing of what a client gets over IPMI, which is
+[the firmware's](#what-an-emulated-bmc-serves).
 
 A `provisional` row is the one to read. The `boot` platform of the test roost lists, for the BMC, a controller boot of
 `30s` and a host power delay of `2s`, both `provisional`: a test that depends on how long a real controller takes to

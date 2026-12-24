@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sineferro/tyto/machine"
@@ -200,4 +201,29 @@ func TestDocumentIsStable(t *testing.T) {
 			refusedAs(t, p, send(handler(secret, fullBackend(new(int))), "GET", p, ""), 404)
 		}
 	})
+}
+
+// It counts the documents made, which a case running beside it could add to: it runs alone.
+func TestDocumentMadeWhenAsked(t *testing.T) {
+	hs, documentOf := operator.Undescribed(secret, fullBackend(new(int)), 2)
+	send(hs[0], "GET", "/admin/v1/status", "")
+	if n := operator.Documents(); n != 0 {
+		t.Fatalf("%d documents made for APIs nobody asked for one", n)
+	}
+	got := make([][]byte, 16)
+	var wg sync.WaitGroup
+	for i := range got {
+		wg.Go(func() { got[i] = documentOf[i%2]() })
+	}
+	wg.Wait()
+	for i := range got {
+		if &got[i][0] != &got[0][0] {
+			t.Errorf("request %d, at once with the first, made a document of its own", i+1)
+		}
+	}
+	if w := send(hs[1], "GET", "/admin/v1/openapi.json", ""); !bytes.Equal(w.Body.Bytes(), got[0]) ||
+		operator.Documents() != 1 {
+		t.Errorf("the API served %d bytes of %d, with %d documents made, want the one", w.Body.Len(), len(got[0]),
+			operator.Documents())
+	}
 }

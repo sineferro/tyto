@@ -15,13 +15,14 @@ import (
 	"testing"
 )
 
-// toolTrees are the roost, what fills it (capture, record, sanitize) and what reads its platform data. They stand on as little
-// of the rest of the module as they can: each lists the packages its files still import, and the list only gets shorter.
-var toolTrees = []string{"roost", "capture", "sanitize", "record", "platform"}
+// toolTrees are the roost, what fills it (capture, record, sanitize), what reads its platform data, and the commands of these.
+// They stand on as little of the rest of the module as they can: each lists the packages its files still import, and the list
+// only gets shorter.
+var toolTrees = []string{"roost", "capture", "sanitize", "record", "platform", "internal/cli/roosttools"}
 
 // useList names one of a tree's two lists: what its code files import, or what its test files import. Test imports are
 // listed apart because a tree's tests stand and fall with its code, while test code never reaches a release. A code file that
-// only the hooks' tag compiles is a code file here, so testing/hooks stands in the code lists, though no release links it.
+// only the hooks' tag compiles is a code file here, though no release links it.
 type useList struct {
 	tree string
 	test bool
@@ -38,51 +39,52 @@ func pkgs(p ...string) map[string]bool {
 	return set
 }
 
-// toolUses are the listed imports. Imports between the five trees are not listed.
+// support is the list of what the test support on the trees' test lists brings them in turn, and no tree's file imports.
+var support = useList{test: true}
+
+// toolUses are the listed imports. Imports between the trees are not listed.
 var toolUses = uses{
+	support: pkgs("testing/build"),
 	{"roost", false}: pkgs("internal/atrest", "internal/clone", "internal/format/capdir", "internal/identity", "internal/ipmi",
 		"internal/redfish", "internal/rules", "internal/yamlread"),
 	{"roost", true}: pkgs("internal/dev/tagdump", "internal/identity", "internal/ipmi", "internal/rules",
 		"internal/yamlread"),
 	{"capture", false}: pkgs("clock", "internal/atrest", "internal/config", "internal/credential", "internal/exit",
-		"internal/format/capdir", "internal/logx", "internal/marker", "internal/redfish", "internal/transport",
-		"internal/version", "internal/wire", "testing/hooks"),
-	{"capture", true}: pkgs("admission", "clock", "ingest/importer", "internal/atrest", "internal/cli/command",
-		"internal/config", "internal/credential", "internal/exit", "internal/format/capdir", "internal/logx",
-		"internal/marker", "internal/redfish", "internal/wire", "testing/admitted", "testing/hooks",
-		"testing/hooks/stamp", "testing/machines", "testing/stubbmc", "testing/testkit"),
+		"internal/format/capdir", "internal/logx", "internal/marker", "internal/redfish",
+		"internal/version", "internal/wire"),
+	{"capture", true}: pkgs("clock", "internal/atrest", "internal/cli", "internal/config", "internal/credential",
+		"internal/exit", "internal/format/capdir", "internal/logx", "internal/marker", "internal/redfish",
+		"internal/version", "internal/wire", "testing/stubbmc", "testing/testkit"),
 	{"sanitize", false}: pkgs("clock", "internal/atrest", "internal/config", "internal/credential", "internal/exit",
-		"internal/format/capdir", "internal/format/ipmi", "internal/format/trace", "internal/identity",
-		"internal/logx", "internal/marker", "internal/marker/unmark", "internal/redfish", "internal/rules",
-		"internal/scan", "internal/version", "internal/yamlread", "testing/hooks"),
-	{"sanitize", true}: pkgs("clock", "internal/atrest", "internal/cli", "internal/cli/command", "internal/config",
+		"internal/format/capdir", "internal/format/trace", "internal/identity",
+		"internal/logx", "internal/marker", "internal/redfish", "internal/rules",
+		"internal/scan", "internal/version", "internal/yamlread"),
+	{"sanitize", true}: pkgs("clock", "internal/atrest", "internal/cli", "internal/config",
 		"internal/credential", "internal/exit", "internal/format/capdir", "internal/format/trace",
 		"internal/identity", "internal/marker", "internal/rules", "internal/scan", "internal/version",
-		"testing/fixtures", "testing/hooks", "testing/testkit"),
+		"testing/fixtures", "testing/testkit"),
 	{"record", false}: pkgs("clock", "internal/atrest", "internal/config", "internal/credential", "internal/exit",
 		"internal/format/trace", "internal/logx", "internal/marker", "internal/redfish", "internal/tlscert",
-		"internal/version", "internal/wire", "internal/yamlread", "testing/hooks"),
-	{"record", true}: pkgs("clock", "internal/atrest", "internal/cli", "internal/cli/command", "internal/config",
+		"internal/version", "internal/wire", "internal/yamlread"),
+	{"record", true}: pkgs("clock", "internal/atrest", "internal/cli", "internal/config",
 		"internal/credential", "internal/exit", "internal/format/trace", "internal/logx", "internal/marker",
-		"internal/scan", "internal/version", "internal/wire", "testing/hooks", "testing/stubbmc", "testing/testkit"),
+		"internal/scan", "internal/version", "internal/wire", "testing/stubbmc", "testing/testkit"),
+	{"internal/cli/roosttools", false}: pkgs("internal/cli", "internal/config", "internal/exit"),
 	{"platform", false}: pkgs("internal/clone", "internal/format/capdir", "internal/ipmi", "internal/ipmi/records",
 		"internal/ipmi/sel", "internal/redfish", "internal/rules", "internal/yamlread"),
 	{"platform", true}: pkgs("internal/dev/tagdump", "internal/format/capdir", "internal/ipmi",
-		"internal/ipmi/records", "internal/redfish", "internal/rules", "internal/yamlread", "testing/machines"),
+		"internal/ipmi/records", "internal/redfish", "internal/rules", "internal/yamlread"),
 }
 
 // toolOnly are the packages that the trees need and the rest of the module should not, each with the packages of the rest that
 // still import it, test files included. A package that a code list names is none of those: it stands under the trees itself.
 var toolOnly = map[string]map[string]bool{
-	"internal/clone":         pkgs(),
-	"internal/credential":    pkgs(),
-	"internal/format/ipmi":   pkgs(),
-	"internal/format/trace":  pkgs("testing/fixtures"),
-	"internal/logx":          pkgs(),
-	"internal/marker/unmark": pkgs(),
-	"internal/rules":         pkgs("internal/dev/vocabgen"),
-	"internal/scan":          pkgs(),
-	"internal/transport":     pkgs(),
+	"internal/clone":        pkgs(),
+	"internal/credential":   pkgs(),
+	"internal/format/trace": pkgs("testing/fixtures"),
+	"internal/logx":         pkgs(),
+	"internal/rules":        pkgs("internal/dev/vocabgen"),
+	"internal/scan":         pkgs(),
 }
 
 // edge is an import of one of the module's packages by a file of another.
@@ -121,7 +123,7 @@ func edges(root string) ([]edge, error) {
 	return out, err
 }
 
-// foundUses is what each tree imports from outside its own tree and the other four.
+// foundUses is what each tree imports from outside the trees.
 func foundUses(all []edge) uses {
 	found := uses{}
 	for _, e := range all {
@@ -137,37 +139,85 @@ func foundUses(all []edge) uses {
 	return found
 }
 
-// under is every package that a code list names: what the trees' code stands on.
-func under(listed uses) map[string]bool {
+// under is every package that a code list names: what the trees' code stands on. With tests, it is what a test list names too.
+func under(listed uses, tests bool) map[string]bool {
 	out := pkgs()
 	for list, names := range listed {
-		if !list.test {
+		if tests || !list.test {
 			maps.Copy(out, names)
 		}
 	}
 	return out
 }
 
-// leaks lists each import by which a package under the trees would bring them one that no code list names. The hooks' own
-// imports are no release's, so test code is left out on either side.
+// leaks lists each import by which a package under the trees would bring them one that no code list names, the shared test
+// support under testing among them: what moves may not rest on it unseen. Its tests may import what a list of tests names too.
+// So may the code of a package that only a list of tests names, and what support lists is held to that in turn.
 func leaks(all []edge, listed uses) []string {
-	names := under(listed)
+	names, tested := under(listed, false), under(listed, true)
 	var out []string
+	brought := pkgs()
 	for _, e := range all {
-		if e.test || within(e.from, "testing") || within(e.to, "testing") {
-			continue
+		if !e.test && tested[e.from] && !names[e.from] && treeOf(e.to) == "" {
+			brought[e.to] = true
+			if !tested[e.to] {
+				out = append(out, fmt.Sprintf("%s, which the trees' tests stand on, imports %s, which no list names", e.from,
+					e.to))
+			}
 		}
-		if names[e.from] && !names[e.to] && treeOf(e.to) == "" {
+		switch {
+		case !names[e.from] || treeOf(e.to) != "":
+		case !e.test && !names[e.to]:
 			out = append(out, fmt.Sprintf("%s, which the trees stand on, imports %s, which no code list names", e.from, e.to))
+		case e.test && !tested[e.to]:
+			out = append(out, fmt.Sprintf("a test of %s, which the trees stand on, imports %s, which no list names", e.from,
+				e.to))
+		}
+	}
+	for pkg := range listed[support] {
+		if !brought[pkg] {
+			out = append(out, fmt.Sprintf("the support list names %s, which no test support imports", pkg))
 		}
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
 }
 
+// simulator is what the trees and their tests link nothing of.
+var simulator = []string{"node", "serve", "controller", "machine", "view", "emulated"}
+
+// linked lists each package of the simulator that a tree's code or its tests link, through whatever test support.
+func linked(all []edge) []string {
+	code := map[string][]string{}
+	var next, out []string
+	for _, e := range all {
+		if !e.test {
+			code[e.from] = append(code[e.from], e.to)
+		}
+		if treeOf(e.from) != "" {
+			next = append(next, e.to)
+		}
+	}
+	for seen := pkgs(); len(next) > 0; {
+		pkg := next[0]
+		next = next[1:]
+		if seen[pkg] {
+			continue
+		}
+		seen[pkg] = true
+		if slices.ContainsFunc(simulator, func(layer string) bool { return within(pkg, layer) }) {
+			out = append(out, "the trees or their tests link "+pkg+", of the simulator")
+			continue
+		}
+		next = append(next, code[pkg]...)
+	}
+	slices.Sort(out)
+	return out
+}
+
 // strays lists each package of the rest of the module that imports a tool-only one unlisted, and each listed that does not.
 func strays(all []edge, listed uses, only map[string]map[string]bool) []string {
-	names := under(listed)
+	names := under(listed, false)
 	found := map[edge]bool{}
 	var out []string
 	for _, e := range all {
@@ -219,7 +269,8 @@ func TestToolTreesImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range slices.Concat(faults(foundUses(all), toolUses), leaks(all, toolUses), strays(all, toolUses, toolOnly)) {
+	for _, fault := range slices.Concat(faults(foundUses(all), toolUses), leaks(all, toolUses), strays(all, toolUses, toolOnly),
+		linked(all)) {
 		t.Error(fault)
 	}
 }
@@ -262,8 +313,28 @@ func TestToolTreesPlanted(t *testing.T) {
 			[]string{"internal/exit, which the trees stand on, imports machine/signal, which no code list names"}},
 		{"imports under the trees of a listed package, of a tree and by a test", map[string]string{"roost/a.go": "internal/exit",
 			"capture/a.go": "clock", "internal/exit/a.go": "clock", "internal/exit/b.go": "platform",
-			"internal/exit/a_test.go": "serve", "internal/exit/c.go": "testing/hooks", "testing/hooks/a.go": "node"},
-			uses{{"roost", false}: pkgs("internal/exit"), {"capture", false}: pkgs("clock")}, nil, nil},
+			"internal/exit/a_test.go": "testing/testkit", "capture/a_test.go": "testing/testkit"},
+			uses{{"roost", false}: pkgs("internal/exit"), {"capture", false}: pkgs("clock"),
+				{"capture", true}: pkgs("testing/testkit")}, nil, nil},
+		{"what a test of a package under the trees brings them", map[string]string{"roost/a.go": "internal/exit",
+			"internal/exit/a_test.go": "serve"}, uses{{"roost", false}: pkgs("internal/exit")}, nil,
+			[]string{"a test of internal/exit, which the trees stand on, imports serve, which no list names"}},
+		{"test support that a package under the trees brings them, and what it brings", map[string]string{
+			"roost/a.go": "internal/exit", "internal/exit/a.go": "testing/stamp", "testing/stamp/a.go": "node"},
+			uses{{"roost", false}: pkgs("internal/exit")}, nil,
+			[]string{"internal/exit, which the trees stand on, imports testing/stamp, which no code list names"}},
+		{"what listed test support brings them", map[string]string{"roost/a.go": "testing/stamp", "testing/stamp/a.go": "node"},
+			uses{{"roost", false}: pkgs("testing/stamp")}, nil,
+			[]string{"testing/stamp, which the trees stand on, imports node, which no code list names"}},
+		{"what test support on a test list brings them", map[string]string{"roost/a_test.go": "testing/stamp",
+			"testing/stamp/a.go": "serve"}, uses{{"roost", true}: pkgs("testing/stamp")}, nil,
+			[]string{"testing/stamp, which the trees' tests stand on, imports serve, which no list names"}},
+		{"what the support list names, what that brings, and what nothing brings", map[string]string{
+			"roost/a_test.go": "testing/stamp", "testing/stamp/a.go": "testing/build", "testing/build/a.go": "serve",
+			"testing/stamp/a_test.go": "node"},
+			uses{{"roost", true}: pkgs("testing/stamp"), support: pkgs("testing/build", "clock")}, nil,
+			[]string{"testing/build, which the trees' tests stand on, imports serve, which no list names",
+				"the support list names clock, which no test support imports"}},
 		{"a new user of a tool-only package, in code and in a test",
 			map[string]string{"node/a.go": "internal/scan", "serve/a_test.go": "internal/scan"}, uses{},
 			map[string]map[string]bool{"internal/scan": pkgs()},
@@ -295,6 +366,28 @@ func TestToolTreesPlanted(t *testing.T) {
 			if got := slices.Concat(faults(foundUses(all), c.listed), leaks(all, c.listed),
 				strays(all, c.listed, c.only)); !slices.Equal(got, c.want) {
 				t.Errorf("faults %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// A tree's test that links the simulator through its support is found, and the simulator's own use of a tree is none.
+func TestToolTreesLinkNoSimulator(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		all  []edge
+		want []string
+	}{
+		{"through test support", []edge{{"capture/e2e", "testing/a", true}, {"testing/a", "testing/b", false},
+			{"testing/b", "view/https", false}}, []string{"the trees or their tests link view/https, of the simulator"}},
+		{"through the commands", []edge{{"internal/cli/roosttools", "serve", false}},
+			[]string{"the trees or their tests link serve, of the simulator"}},
+		{"a test of the support alone", []edge{{"capture/e2e", "testing/a", true}, {"testing/a", "node", true}}, nil},
+		{"the other way", []edge{{"node", "roost", false}, {"roost", "clock", false}}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := linked(c.all); !slices.Equal(got, c.want) {
+				t.Errorf("linked %q, want %q", got, c.want)
 			}
 		})
 	}

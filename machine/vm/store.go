@@ -168,13 +168,9 @@ func (v *VM) Unmet() []string {
 
 // mediaPort is the port of the image that d stands for, the k-th of its kind by port.
 func (s *store) mediaPort(d device) (int, bool) {
-	k := 0
 	for _, m := range s.media {
-		if m.cd == (d.kind == DeviceCD) {
-			if k == d.index {
-				return m.port, true
-			}
-			k++
+		if at, _ := s.mediaAt(m.port); at == d {
+			return m.port, true
 		}
 	}
 	return 0, false
@@ -182,16 +178,16 @@ func (s *store) mediaPort(d device) (int, bool) {
 
 // mediaAt is the device that the image at port is: the k-th of its kind by port.
 func (s *store) mediaAt(port int) (device, bool) {
-	k := [2]int{}
+	before := map[Device]int{}
 	for _, m := range s.media {
-		i := 0
+		kind := DeviceUSB
 		if m.cd {
-			i = 1
+			kind = DeviceCD
 		}
 		if m.port == port {
-			return device{[]Device{DeviceUSB, DeviceCD}[i], k[i]}, true
+			return device{kind, before[kind]}, true
 		}
-		k[i]++
+		before[kind]++
 	}
 	return device{}, false
 }

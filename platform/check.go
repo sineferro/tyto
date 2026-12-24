@@ -39,12 +39,12 @@ func IsName(s string) bool { return name.MatchString(s) }
 func checkTopology(t *Topology) error {
 	const name = "topology.yaml"
 	if len(t.Controllers) == 0 {
-		return fmt.Errorf("platform: %s %w: no controllers", name, ErrMalformed)
+		return refusal(name, ErrMalformed, "no controllers")
 	}
 	for _, c := range slices.Sorted(maps.Keys(t.Controllers)) {
 		ctl := t.Controllers[c]
 		if !id.MatchString(c) || len(ctl.Levels) == 0 {
-			return fmt.Errorf("platform: %s %w: a controller needs an id and levels", name, ErrMalformed)
+			return refusal(name, ErrMalformed, "a controller needs an id and levels")
 		}
 		if (ctl.Family == "") != (len(ctl.Exposed) == 0) {
 			return fmt.Errorf("platform: %s %w: controller %s is exposed with no family, or is not exposed and names one", name,
@@ -67,23 +67,22 @@ func checkTopology(t *Topology) error {
 	joined := map[string]bool{}
 	for _, j := range t.Joins {
 		if !slices.Contains(joinModes, j.Mode) {
-			return fmt.Errorf("platform: %s %w: an unknown join mode", name, ErrMalformed)
+			return refusal(name, ErrMalformed, "an unknown join mode")
 		}
 		if !slices.Contains(readinesses, j.Readiness) {
-			return fmt.Errorf("platform: %s %w: a join with no known readiness", name, ErrMalformed)
+			return refusal(name, ErrMalformed, "a join with no known readiness")
 		}
 		_, from := t.Controllers[j.From]
 		_, to := t.Controllers[j.To]
 		if !from || !to || j.From == j.To {
-			return fmt.Errorf("platform: %s %w: a join between controllers that are not two of its own", name, ErrReference)
+			return refusal(name, ErrReference, "a join between controllers that are not two of its own")
 		}
 		if joined[j.To] {
-			return fmt.Errorf("platform: %s %w: a controller joined more than once", name, ErrReference)
+			return refusal(name, ErrReference, "a controller joined more than once")
 		}
 		joined[j.To] = true
 		if len(t.Controllers[j.From].Exposed) == 0 || len(t.Controllers[j.To].Exposed) > 0 {
-			return fmt.Errorf("platform: %s %w: a join that is not from an exposed controller to an unexposed one", name,
-				ErrReference)
+			return refusal(name, ErrReference, "a join that is not from an exposed controller to an unexposed one")
 		}
 	}
 	return nil
@@ -92,8 +91,7 @@ func checkTopology(t *Topology) error {
 func checkDivergences(d *Divergences) error {
 	for _, k := range slices.Sorted(maps.Keys(d.Entries)) {
 		if !name.MatchString(k) || !slices.Contains(FromWords, d.Entries[k].From) {
-			return fmt.Errorf("platform: divergences.yaml %w: a difference with an id that is no name, or from no known source",
-				ErrMalformed)
+			return refusal("divergences.yaml", ErrMalformed, "a difference with an id that is no name, or from no known source")
 		}
 	}
 	return nil
@@ -101,11 +99,11 @@ func checkDivergences(d *Divergences) error {
 
 func checkStates(s *States) error {
 	if len(s.Entries) > maxStates {
-		return fmt.Errorf("platform: states.yaml %w: more states than a tree declares", ErrMalformed)
+		return refusal("states.yaml", ErrMalformed, "more states than a tree declares")
 	}
 	for _, k := range slices.Sorted(maps.Keys(s.Entries)) {
 		if !capdir.ValidState(k) {
-			return fmt.Errorf("platform: states.yaml %w: a state that is no id of words joined by hyphens", ErrMalformed)
+			return refusal("states.yaml", ErrMalformed, "a state that is no id of words joined by hyphens")
 		}
 	}
 	return nil
@@ -116,17 +114,16 @@ const stepsFile = "firmware-steps.yaml"
 // checkSteps holds each bundle's list to ids, none twice and none the bundle itself, and the refusal to a name.
 func checkSteps(s *Steps) error {
 	if s.Refusal != "" && (!name.MatchString(s.Refusal) || len(s.Refusal) > maxCapValue) {
-		return fmt.Errorf("platform: %s %w: a refusal that is no name, or too long", stepsFile, ErrMalformed)
+		return refusal(stepsFile, ErrMalformed, "a refusal that is no name, or too long")
 	}
 	for _, from := range slices.Sorted(maps.Keys(s.Next)) {
 		list := s.Next[from]
 		if !id.MatchString(from) {
-			return fmt.Errorf("platform: %s %w: a bundle that is not an id", stepsFile, ErrMalformed)
+			return refusal(stepsFile, ErrMalformed, "a bundle that is not an id")
 		}
 		for i, to := range list {
 			if !id.MatchString(to) || to == from || slices.Contains(list[:i], to) {
-				return fmt.Errorf("platform: %s %w: a bundle listed that is not an id, is its own, or is listed twice", stepsFile,
-					ErrMalformed)
+				return refusal(stepsFile, ErrMalformed, "a bundle listed that is not an id, is its own, or is listed twice")
 			}
 		}
 	}
@@ -158,8 +155,7 @@ func checkImages(c *Images, h *Hardware) error {
 		seen[im.SHA256] = true
 		for k, v := range im.Sets {
 			if !firmwareOf(h, k) || !value(v) {
-				return fmt.Errorf("platform: images.yaml %w: a version for no component's firmware, or one out of bounds",
-					ErrReference)
+				return refusal("images.yaml", ErrReference, "a version for no component's firmware, or one out of bounds")
 			}
 		}
 	}
@@ -175,7 +171,7 @@ func checkStepsBundles(s *Steps, bundles []string) error {
 	if len(s.Next) != len(bundles) || slices.ContainsFunc(bundles, func(from string) bool {
 		return slices.ContainsFunc(s.Next[from], func(to string) bool { return !slices.Contains(bundles, to) })
 	}) {
-		return fmt.Errorf("platform: %s %w: a key or a listed name that is no bundle of the tree", stepsFile, ErrReference)
+		return refusal(stepsFile, ErrReference, "a key or a listed name that is no bundle of the tree")
 	}
 	return nil
 }
@@ -189,11 +185,10 @@ func checkStepsRefusal(s *Steps, sets map[string]*Set) error {
 			continue
 		}
 		if s.Refusal == "" {
-			return fmt.Errorf("platform: %s %w: no refusal, where a set takes firmware updates", stepsFile, ErrMalformed)
+			return refusal(stepsFile, ErrMalformed, "no refusal, where a set takes firmware updates")
 		}
 		if _, stated := fu.Refusals[s.Refusal]; !stated {
-			return fmt.Errorf("platform: %s %w: a refusal that a set taking firmware updates does not state", stepsFile,
-				ErrReference)
+			return refusal(stepsFile, ErrReference, "a refusal that a set taking firmware updates does not state")
 		}
 	}
 	return nil
@@ -206,7 +201,7 @@ func checkStepsRead(pls []*Platform) error {
 			return set.Capabilities.FirmwareUpdate != nil
 		})
 	}) {
-		return fmt.Errorf("platform: %s %w: a refusal, where no set takes firmware updates", stepsFile, ErrMalformed)
+		return refusal(stepsFile, ErrMalformed, "a refusal, where no set takes firmware updates")
 	}
 	return nil
 }
@@ -215,11 +210,11 @@ func checkBundle(name string, b *Bundle, t *Topology) error {
 	for _, c := range slices.Sorted(maps.Keys(b.Controllers)) {
 		level := b.Controllers[c]
 		if !id.MatchString(level) {
-			return fmt.Errorf("platform: %s %w: a level that is not an id", name, ErrMalformed)
+			return refusal(name, ErrMalformed, "a level that is not an id")
 		}
 		ctl, ok := t.Controllers[c]
 		if !ok || !slices.Contains(ctl.Levels, level) {
-			return fmt.Errorf("platform: %s %w: a controller or level the topology does not list", name, ErrReference)
+			return refusal(name, ErrReference, "a controller or level the topology does not list")
 		}
 	}
 	for _, c := range slices.Sorted(maps.Keys(t.Controllers)) {
@@ -356,32 +351,32 @@ func checkWiring(h *Hardware, t *Topology) error {
 	comps := slices.Sorted(maps.Keys(h.Components))
 	matching := func(pattern string) ([]string, error) {
 		if _, err := path.Match(pattern, ""); err != nil || strings.ContainsAny(pattern, "/.") {
-			return nil, fmt.Errorf("platform: %s %w: a wiring pattern that is not one", file, ErrMalformed)
+			return nil, refusal(file, ErrMalformed, "a wiring pattern that is not one")
 		}
 		m := slices.DeleteFunc(slices.Clone(comps), func(c string) bool { ok, _ := path.Match(pattern, c); return !ok })
 		if len(m) == 0 {
-			return nil, fmt.Errorf("platform: %s %w: a wiring pattern that matches no component", file, ErrReference)
+			return nil, refusal(file, ErrReference, "a wiring pattern that matches no component")
 		}
 		return m, nil
 	}
 	for _, c := range slices.Sorted(maps.Keys(t.Controllers)) {
 		if _, ok := h.Wiring[c]; !ok {
-			return fmt.Errorf("platform: %s %w: a controller the wiring does not name", file, ErrReference)
+			return refusal(file, ErrReference, "a controller the wiring does not name")
 		}
 	}
 	flashedBy := map[string]string{}
 	for _, ctl := range slices.Sorted(maps.Keys(h.Wiring)) {
 		w := h.Wiring[ctl]
 		if _, ok := t.Controllers[ctl]; !ok {
-			return fmt.Errorf("platform: %s %w: wiring for a controller the topology does not list", file, ErrReference)
+			return refusal(file, ErrReference, "wiring for a controller the topology does not list")
 		}
 		if _, ok := h.Computers[w.Power]; w.Power != "" && !ok {
-			return fmt.Errorf("platform: %s %w: power wired to something that is not a computer", file, ErrReference)
+			return refusal(file, ErrReference, "power wired to something that is not a computer")
 		}
 		for _, s := range w.Sensors {
 			comp, sig, _ := strings.Cut(s, ".")
 			if _, err := path.Match(sig, ""); err != nil {
-				return fmt.Errorf("platform: %s %w: a wiring pattern that is not one", file, ErrMalformed)
+				return refusal(file, ErrMalformed, "a wiring pattern that is not one")
 			}
 			if _, err := matching(comp); err != nil {
 				return err
@@ -394,7 +389,7 @@ func checkWiring(h *Hardware, t *Topology) error {
 			}
 			for _, c := range m {
 				if other, ok := flashedBy[c]; ok && other != ctl {
-					return fmt.Errorf("platform: %s %w: a flash two controllers write", file, ErrMalformed)
+					return refusal(file, ErrMalformed, "a flash two controllers write")
 				}
 				flashedBy[c] = ctl
 			}
@@ -414,44 +409,41 @@ func checkCounters(h *Hardware, t *Topology) error {
 		_, ctl := t.Controllers[r.Lives]
 		switch {
 		case !ctl && r.Lives != InMachine:
-			return fmt.Errorf("platform: %s %w: a counter living neither in the machine nor in a controller", file,
-				ErrReference)
+			return refusal(file, ErrReference, "a counter living neither in the machine nor in a controller")
 		case ctl && r.Lives == InMachine:
-			return fmt.Errorf("platform: %s %w: a counter living in the machine, which a controller is named", file,
-				ErrMalformed)
+			return refusal(file, ErrMalformed, "a counter living in the machine, which a controller is named")
 		}
 		seen := map[string]bool{}
 		for _, ev := range r.ResetOn {
 			if !slices.Contains(Events, ev) || seen[ev] {
-				return fmt.Errorf("platform: %s %w: a reset event no part goes through, or one named twice", file, ErrMalformed)
+				return refusal(file, ErrMalformed, "a reset event no part goes through, or one named twice")
 			}
 			seen[ev] = true
 		}
 		if len(r.Signals) == 0 {
-			return fmt.Errorf("platform: %s %w: a counter row holding no signals", file, ErrMalformed)
+			return refusal(file, ErrMalformed, "a counter row holding no signals")
 		}
 		mine := map[string]bool{} // what this row holds; one pattern of it may overlap another
 		for _, p := range r.Signals {
 			if _, err := path.Match(p, ""); err != nil {
-				return fmt.Errorf("platform: %s %w: a counter pattern that is not one", file, ErrMalformed)
+				return refusal(file, ErrMalformed, "a counter pattern that is not one")
 			}
 			matched := false
 			for sig := range h.Signals {
 				if ok, _ := path.Match(p, sig); ok {
 					matched, mine[sig] = true, true
 					if !strings.HasPrefix(strings.TrimSpace(h.Signals[sig].From), "counter(") {
-						return fmt.Errorf("platform: %s %w: a counter pattern matching a signal that is not a counter", file,
-							ErrMalformed)
+						return refusal(file, ErrMalformed, "a counter pattern matching a signal that is not a counter")
 					}
 				}
 			}
 			if !matched {
-				return fmt.Errorf("platform: %s %w: a counter pattern that matches no signal", file, ErrReference)
+				return refusal(file, ErrReference, "a counter pattern that matches no signal")
 			}
 		}
 		for sig := range mine {
 			if held[sig] {
-				return fmt.Errorf("platform: %s %w: a signal two counter rows hold", file, ErrMalformed)
+				return refusal(file, ErrMalformed, "a signal two counter rows hold")
 			}
 			held[sig] = true
 		}
@@ -471,13 +463,13 @@ func checkCharts(h *Hardware) error {
 		_, parentComponent := h.Components[chart.Parent]
 		switch {
 		case !isComputer && !isComponent, chart.Parent != "" && !parentComputer && !parentComponent:
-			return fmt.Errorf("platform: %s %w: a statechart for something the model does not hold", file, ErrReference)
+			return refusal(file, ErrReference, "a statechart for something the model does not hold")
 		case isComputer && chart.Parent != "", chart.Parent == c:
-			return fmt.Errorf("platform: %s %w: a statechart parent out of order", file, ErrMalformed)
+			return refusal(file, ErrMalformed, "a statechart parent out of order")
 		}
 		for p, seen := chart.Parent, 0; p != ""; p, seen = h.Statechart[p].Parent, seen+1 {
 			if p == c || seen > len(h.Statechart) {
-				return fmt.Errorf("platform: %s %w: a statechart parent cycle", file, ErrMalformed)
+				return refusal(file, ErrMalformed, "a statechart parent cycle")
 			}
 		}
 	}
@@ -495,28 +487,27 @@ func firmwareOf(h *Hardware, key string) bool {
 
 func checkSet(file string, s *ControllerSet) error {
 	if err := s.Capabilities.check(); err != nil {
-		return fmt.Errorf("platform: %s %w: %s", file, ErrMalformed, err.Error())
+		return refusal(file, ErrMalformed, err.Error())
 	}
 	if s.IPMI != nil {
 		if err := s.IPMI.check(); err != nil {
-			return fmt.Errorf("platform: %s %w: %s", file, ErrMalformed, err.Error())
+			return refusal(file, ErrMalformed, err.Error())
 		}
 		if s.IPMI.Boot != nil && s.Capabilities.BootOverride == nil {
-			return fmt.Errorf("platform: %s %w: /ipmi/boot: a store for a set without the boot-override capability", file,
-				ErrMalformed)
+			return refusal(file, ErrMalformed, "/ipmi/boot: a store for a set without the boot-override capability")
 		}
 		if err := s.IPMI.checkSEL(&s.Capabilities); err != nil {
-			return fmt.Errorf("platform: %s %w: %s", file, ErrMalformed, err.Error())
+			return refusal(file, ErrMalformed, err.Error())
 		}
 	}
 	at := map[string]bool{}
 	for _, r := range s.Stated {
 		if r.At == "" || at[r.At] {
-			return fmt.Errorf("platform: %s %w: a stated row unplaced or repeated", file, ErrMalformed)
+			return refusal(file, ErrMalformed, "a stated row unplaced or repeated")
 		}
 		badForm := r.Form != "" && !slices.Contains(statedForms, r.Form)
 		if badForm || r.Transform != "" && !slices.Contains(statedTransforms, r.Transform) {
-			return fmt.Errorf("platform: %s %w: a stated row of a form or transform no row has", file, ErrMalformed)
+			return refusal(file, ErrMalformed, "a stated row of a form or transform no row has")
 		}
 		at[r.At] = true
 	}
@@ -539,7 +530,7 @@ func checkHosts(h *Hardware) error {
 	for _, c := range slices.Sorted(maps.Keys(h.Hosts)) {
 		host := h.Hosts[c]
 		if _, ok := h.Computers[c]; !ok {
-			return fmt.Errorf("platform: hardware.yaml %w: a host for something that is not a computer", ErrReference)
+			return refusal("hardware.yaml", ErrReference, "a host for something that is not a computer")
 		}
 		if len(host.Post) > maxPost || !stated(host.ShutdownTime) || !stated(host.PowerTime) {
 			return malformed("a host timing out of bounds")
@@ -558,7 +549,7 @@ func checkHosts(h *Hardware) error {
 			return malformed("a no-boot state that is a POST state")
 		}
 		if s := host.Settings; s != nil && !slices.Contains(h.Components[s.Part].Firmware, s.Firmware) {
-			return fmt.Errorf("platform: hardware.yaml %w: settings held by no firmware of a part", ErrReference)
+			return refusal("hardware.yaml", ErrReference, "settings held by no firmware of a part")
 		}
 	}
 	for _, w := range h.Wiring {

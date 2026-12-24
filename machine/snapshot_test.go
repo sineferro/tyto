@@ -371,25 +371,11 @@ func TestSnapshotLimits(t *testing.T) {
 	_, _, blob := restoreRig(t)
 	canon := mutate(t, blob, nil)
 	big := 1 << 30
-	try := func(t *testing.T, data []byte, want error) {
-		t.Helper()
-		m, _, _ := restoreRig(t)
-		mustDo(t, m, stageImage("gpu1", "9.9"), machine.Applied)
-		before, seq := saved(t, m), m.View().Seq()
-		err := m.Restore(bytes.NewReader(data))
-		if want == nil {
-			if err != nil {
-				t.Errorf("Restore within the limit: %v", err)
-			}
-			return
-		}
-		refused(t, m, err, before, seq, want)
-	}
 	t.Run("bytes", func(t *testing.T) {
 		defer machine.SetLimits(len(canon), big, big)()
-		try(t, canon, nil)
+		tryRestore(t, canon)
 		defer machine.SetLimits(len(canon)-1, big, big)()
-		try(t, canon, machine.ErrTooLarge)
+		tryRestore(t, canon, machine.ErrTooLarge)
 	})
 	t.Run("a snapshot that never ends is read only to the limit", func(t *testing.T) {
 		const limit = 1 << 16
@@ -409,18 +395,18 @@ func TestSnapshotLimits(t *testing.T) {
 		}
 		n := len(stateOf(v)) + len(v["scheduled"].([]any))
 		defer machine.SetLimits(big, n, big)()
-		try(t, canon, nil)
+		tryRestore(t, canon)
 		defer machine.SetLimits(big, n-1, big)()
-		try(t, canon, machine.ErrTooLarge)
+		tryRestore(t, canon, machine.ErrTooLarge)
 	})
 	t.Run("one text", func(t *testing.T) {
 		long := mutate(t, blob, func(v map[string]any) {
 			stateOf(v)["q:big"] = map[string]any{"text": strings.Repeat("9", 64), "validity": "valid"}
 		})
 		defer machine.SetLimits(big, big, 64)()
-		try(t, long, nil)
+		tryRestore(t, long)
 		defer machine.SetLimits(big, big, 63)()
-		try(t, long, machine.ErrTooLarge)
+		tryRestore(t, long, machine.ErrTooLarge)
 	})
 	t.Run("one text is bounded as decoded, not as written", func(t *testing.T) {
 		escaped := mutate(t, blob, func(v map[string]any) {
@@ -430,9 +416,9 @@ func TestSnapshotLimits(t *testing.T) {
 			t.Fatal("the text is not written escaped, so its written length is its decoded length")
 		}
 		defer machine.SetLimits(big, big, 64)()
-		try(t, escaped, nil)
+		tryRestore(t, escaped)
 		defer machine.SetLimits(big, big, 63)()
-		try(t, escaped, machine.ErrTooLarge)
+		tryRestore(t, escaped, machine.ErrTooLarge)
 	})
 	t.Run("another version's snapshot is of another version before it is too large", func(t *testing.T) {
 		other := mutate(t, blob, func(v map[string]any) {
@@ -440,7 +426,7 @@ func TestSnapshotLimits(t *testing.T) {
 			stateOf(v)["q:big"] = map[string]any{"text": strings.Repeat("9", 64), "validity": "valid"}
 		})
 		defer machine.SetLimits(big, big, 63)()
-		try(t, other, machine.ErrFormat)
+		tryRestore(t, other, machine.ErrFormat)
 	})
 	t.Run("one key", func(t *testing.T) {
 		key := "q:" + strings.Repeat("k", 70)
@@ -448,9 +434,9 @@ func TestSnapshotLimits(t *testing.T) {
 			stateOf(v)[key] = map[string]any{"text": "1", "validity": "valid"}
 		})
 		defer machine.SetLimits(big, big, len(key))()
-		try(t, long, nil)
+		tryRestore(t, long)
 		defer machine.SetLimits(big, big, len(key)-1)()
-		try(t, long, machine.ErrTooLarge)
+		tryRestore(t, long, machine.ErrTooLarge)
 	})
 	t.Run("one key is bounded as decoded, not as written", func(t *testing.T) {
 		key := "q:" + strings.Repeat("k", 70)
@@ -462,9 +448,9 @@ func TestSnapshotLimits(t *testing.T) {
 			t.Fatal("the key is not in the snapshot to write escaped")
 		}
 		defer machine.SetLimits(big, big, len(key))()
-		try(t, escaped, nil)
+		tryRestore(t, escaped)
 		defer machine.SetLimits(big, big, len(key)-1)()
-		try(t, escaped, machine.ErrTooLarge)
+		tryRestore(t, escaped, machine.ErrTooLarge)
 	})
 	t.Run("a text out of place is bounded as decoded, not as written", func(t *testing.T) {
 		stray := mutate(t, blob, func(v map[string]any) { v["stray"] = strings.Repeat("<", 64) })
@@ -472,9 +458,9 @@ func TestSnapshotLimits(t *testing.T) {
 			t.Fatal("the text is not written escaped, so its written length is its decoded length")
 		}
 		defer machine.SetLimits(big, big, 64)()
-		try(t, stray, machine.ErrSnapshot)
+		tryRestore(t, stray, machine.ErrSnapshot)
 		defer machine.SetLimits(big, big, 63)()
-		try(t, stray, machine.ErrTooLarge)
+		tryRestore(t, stray, machine.ErrTooLarge)
 	})
 }
 

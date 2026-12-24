@@ -99,7 +99,7 @@ type model struct {
 // inputsOf is what a start r, its capture as t serves it, gives a modelled node to derive its machine from.
 func inputsOf(r *admission.Resolved, t *recorded.Tree) generate.Inputs {
 	var rs []generate.Resource
-	for _, r := range t.Store().Resources() {
+	for r := range t.Store().Lent() {
 		if r.Defect != "" {
 			continue
 		}
@@ -232,11 +232,8 @@ func (mo *model) dark(id answerer.ID) bool {
 // machineFor is the machine controller id reads: the node's as the controller believes it where its set desyncs, else
 // m, which is the node's machine, or its stand-in where the node has no model.
 func (mo *model) machineFor(id answerer.ID, m machine.Machine) machine.Machine {
-	if mo == nil {
-		return m
-	}
-	if b, ok := mo.beliefs[id]; ok {
-		return b
+	if mo != nil && mo.beliefs[id] != nil {
+		return mo.beliefs[id]
 	}
 	return m
 }
@@ -244,11 +241,8 @@ func (mo *model) machineFor(id answerer.ID, m machine.Machine) machine.Machine {
 // viewFor is the view relayed controller id answers on, given the exposing controller's: the truth beneath it, or the
 // controller's own view where its set desyncs.
 func (mo *model) viewFor(id answerer.ID) func(machine.Instant) machine.Instant {
-	if mo == nil {
-		return belief.Truth
-	}
-	if b, ok := mo.beliefs[id]; ok {
-		return func(machine.Instant) machine.Instant { return b.View() }
+	if mo != nil && mo.beliefs[id] != nil {
+		return func(machine.Instant) machine.Instant { return mo.beliefs[id].View() }
 	}
 	return belief.Truth
 }
@@ -566,16 +560,22 @@ func uncalibrated(p profile.Profile) []operator.Uncalibrated {
 	return []operator.Uncalibrated{{Controller: string(answerer.BMC), Values: vals}}
 }
 
-// refuses says whether a controller of the node that takes firmware updates states the refusal name.
-func (mo *model) refuses(name string) bool { return mo.refusesAs("", name) }
+// updaters are the controllers that take firmware updates, or the one named alone where it does, each as its set states it.
+func (mo *model) updaters(controller string) map[string]*platform.FirmwareUpdate {
+	out := map[string]*platform.FirmwareUpdate{}
+	for id, s := range mo.pl.Sets {
+		if u := s.Capabilities.FirmwareUpdate; u != nil && (controller == "" || id == controller) {
+			out[id] = u
+		}
+	}
+	return out
+}
 
 // refusesAs says whether the controller, or any controller where none is named, states the refusal name.
 func (mo *model) refusesAs(controller, name string) bool {
-	for id, s := range mo.pl.Sets {
-		if u := s.Capabilities.FirmwareUpdate; u != nil && (controller == "" || id == controller) {
-			if _, ok := u.Refusals[name]; ok {
-				return true
-			}
+	for _, u := range mo.updaters(controller) {
+		if _, ok := u.Refusals[name]; ok {
+			return true
 		}
 	}
 	return false
@@ -583,10 +583,7 @@ func (mo *model) refusesAs(controller, name string) bool {
 
 // flashes says whether the controller, or any controller where none is named, takes updates and flashes the component.
 func (mo *model) flashes(controller, component string) bool {
-	for id, s := range mo.pl.Sets {
-		if s.Capabilities.FirmwareUpdate == nil || controller != "" && id != controller {
-			continue
-		}
+	for id := range mo.updaters(controller) {
 		if slices.ContainsFunc(fw.Reported(&mo.pl.Hardware, id), func(sl fw.Slot) bool { return sl.Component == component }) {
 			return true
 		}
@@ -596,8 +593,8 @@ func (mo *model) flashes(controller, component string) bool {
 
 // phased says whether the controller, or any controller where none is named, takes firmware updates in phases.
 func (mo *model) phased(controller string) bool {
-	for id, s := range mo.pl.Sets {
-		if u := s.Capabilities.FirmwareUpdate; u != nil && u.Phases != nil && (controller == "" || id == controller) {
+	for _, u := range mo.updaters(controller) {
+		if u.Phases != nil {
 			return true
 		}
 	}
@@ -605,11 +602,4 @@ func (mo *model) phased(controller string) bool {
 }
 
 // updates says whether any controller of the node takes firmware updates.
-func (mo *model) updates() bool {
-	for _, s := range mo.pl.Sets {
-		if s.Capabilities.FirmwareUpdate != nil {
-			return true
-		}
-	}
-	return false
-}
+func (mo *model) updates() bool { return len(mo.updaters("")) > 0 }

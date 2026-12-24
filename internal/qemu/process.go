@@ -15,10 +15,13 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/sineferro/tyto/clock"
 )
 
 // MaxStderr bounds what is kept of a program's standard error: it is for finding why one did not start.
@@ -27,6 +30,25 @@ const MaxStderr = 8 << 10
 // stragglers bounds, on the wall clock, the wait for what still holds a program's standard error once it has ended: a process
 // that left the program's group, which nothing of ours ends.
 const stragglers = time.Second
+
+// lastWords bounds the wait for the rest of a console whose program has ended.
+const lastWords = time.Second
+
+// LastWords waits for drained, which is to be closed once a program's console has been read to its end, and gives up after
+// a bound on clk: the end comes with the program's, unless a process it left elsewhere holds the console open. It is for a
+// program that has gone or been killed, before our end of the console is closed and what was not yet read is lost.
+func LastWords(clk clock.Clock, drained <-chan struct{}) {
+	t := clk.NewTimer(lastWords)
+	defer t.Stop()
+	select {
+	case <-drained:
+	case <-t.C():
+	}
+}
+
+// Sandbox is what the program's -sandbox option is given to run it under seccomp, which only Linux's program has: no
+// obsolete system call, no new privilege, no child and no change of its own scheduling.
+const Sandbox = "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"
 
 // reaperWait bounds, on the wall clock, the wait of a kill for a reaper to end its program and itself, and then for a program
 // whose reaper did not to be taken by whoever adopted it. The reaper's own work is a kill and a wait, so the bound is what
@@ -63,6 +85,8 @@ func New(path string, args []string, stderr io.Writer) (*Process, []*os.File) {
 func build(path string, args []string, stderr io.Writer, reap bool) (*Process, []*os.File) {
 	cmd := exec.Command(path, args...) //nolint:gosec // the program is the one the user named
 	cmd.Stderr = stderr
+	// A shell set up for capture holds a BMC's credentials in these, which are no business of the program's.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "TYTO_") })
 	cmd.SysProcAttr = attrs(reap)
 	cmd.WaitDelay = stragglers
 	p := &Process{Cmd: cmd, Started: make(chan struct{}), killed: make(chan struct{}), Exited: make(chan struct{})}

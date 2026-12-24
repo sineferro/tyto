@@ -61,8 +61,8 @@ drain cut a request in flight; the rest are in [exit-codes.md](../reference/exit
 `--debug` writes a debug log into the output directory. `path-rules`, a key of the `--config` file, names a YAML list
 of patterns, each templating a path segment in the trace beside the default ones.
 
-`tyto record` reads no environment variable, and like every tyto command it refuses, with exit 2, a `TYTO_` variable
-it does not read: unset `TYTO_USER`, `TYTO_KEY` and the like before you start it.
+`tyto record` reads no environment variable. Like every tyto command but `record ipmi` it leaves alone a variable that
+another command reads, and refuses, with exit 2, a `TYTO_` variable that no command reads.
 
 ## Summarize
 
@@ -91,6 +91,15 @@ file the same way, in the same run, with the same mapping. `--rules`, `--report`
 of the `--config` file are those of `tyto capture sanitize`, but for `drop-etags`. Inside a git work tree each output
 must be git-ignored, as a capture's output must, or the run is refused; a metrics output is
 a file, so a pattern for directories alone, such as `metrics/`, does not count for it.
+
+In a request, the value of a member, a form field or a header whose name reads as a credential's, as
+[the report's page](../reference/sanitize-report.md) lists them for an answer, is redacted where it stands. So is every
+query value but those of Redfish's own parameters.
+
+A BIOS setting that an attribute registry in the trace declares a password is redacted whatever its name is, in an answer's
+`Bios` resource and in a request that sets it, and swept from the rest. Without that registry in the trace the sanitizer
+cannot know such a setting by a name that says nothing, such as `SETUP001`: it is neither redacted nor found. So have the
+client read the BIOS attribute registry while you record.
 
 The sanitized trace keeps its marker. When its scan finds nothing, `record sanitize` stamps it, and a clean
 `record verify` of the stamped trace then removes the marker. A metrics output is one file, so its marker stands

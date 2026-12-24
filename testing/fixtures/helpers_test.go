@@ -226,18 +226,6 @@ func recordLine(t *testing.T, d *crawl, p string) int {
 	return i + 1
 }
 
-// byPath is a dump's records less its fragment and trailing-slash repeats, by path.
-func byPath(d *crawl) map[string]answerer.Record {
-	out := map[string]answerer.Record{}
-	for _, r := range d.Records {
-		if strings.Contains(r.Path, "#") || strings.HasSuffix(r.Path, "/") {
-			continue
-		}
-		out[r.Path] = r
-	}
-	return out
-}
-
 // requestIndex maps each request's URL to its line in requests.jsonl and its body file, and
 // gives the opened directory.
 func requestIndex(t *testing.T, out string) (map[string]int, map[string]string, *capdir.Dir) {

@@ -12,3 +12,6 @@ func stepHook(context.Context, string) {}
 
 // signalBound is the most signals a scaffold binds.
 func signalBound() int { return maxSignals }
+
+// decodeBody is object, whose calls a test counts.
+func decodeBody(body []byte) (Map, bool) { return object(body) }

@@ -4,6 +4,7 @@ package https
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -24,8 +25,12 @@ func (saying) Do(_ context.Context, r *controller.Request) controller.Answer {
 	if r.Path == "/gone" {
 		return controller.Answer{Unanswered: true}
 	}
-	return controller.Answer{Status: http.StatusOK, Header: []wire.Header{{Name: "X-CaSe", Value: "kept"}},
-		Body: []byte(r.Method + " " + r.Path + " " + r.RawQuery + " " + string(r.Body))}
+	said := r.Method + " " + r.Path + " " + r.RawQuery + " " + string(r.Body)
+	if r.Stream != nil {
+		streamed, _ := io.ReadAll(r.Stream)
+		said += fmt.Sprintf(" streamed %d %q", r.Length, streamed)
+	}
+	return controller.Answer{Status: http.StatusOK, Header: []wire.Header{{Name: "X-CaSe", Value: "kept"}}, Body: []byte(said)}
 }
 
 func TestServeStream(t *testing.T) {
@@ -50,7 +55,7 @@ func TestServeStream(t *testing.T) {
 		}
 		got := serve(t, "GET /a?q=1 HTTP/1.1\r\nHost: h\r\n\r\nPOST /b HTTP/1.1\r\nContent-Length: 2\r\n\r\nhi"+
 			"GET /c HTTP/1.1\r\nConnection: close\r\n\r\nGET /d HTTP/1.1\r\n\r\n")
-		for _, want := range []string{"X-CaSe: kept", "GET /a q=1 ", "POST /b  hi", "GET /c  "} {
+		for _, want := range []string{"X-CaSe: kept", "GET /a q=1 ", `POST /b  hi streamed 2 "hi"`, "GET /c  "} {
 			if !strings.Contains(got, want) {
 				t.Errorf("the stream answered without %q: %q", want, got)
 			}

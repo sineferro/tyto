@@ -53,8 +53,8 @@ given in the file is one of 1, t, T, TRUE, true, True, 0, f, F, FALSE, false or 
 The credentials come from TYTO_USER and TYTO_PASSWORD. One unset is asked for when standard input and
 standard error are both terminals, and is a usage error otherwise.
 
-Any other TYTO_ variable that is set is refused, naming it, so that none is dropped without a word;
-those that begin TYTO_TEST_ belong to the tests and are not.
+A TYTO_ variable that no command of tyto reads is refused, naming it, so that a misspelt one is not
+dropped without a word; those that begin TYTO_TEST_ belong to the tests and are not.
 
 Exit codes:
   0   complete and sanitized clean; the session deleted
@@ -64,7 +64,7 @@ Exit codes:
   4   refused by policy: the safety guard tripped, a bug; or a --roost that is no roost
   5   internal error
   10  partial, not sanitized: stopped by the load contract, a request, runtime, log, body or line cap, a signal, or a write error
-  11  authentication failed: the login answered 401 or 403
+  11  authentication failed: the login answered 401 or 403, a resource read before came to answer 401, or none could be read
   12  complete, but the logout failed: a session may be left on the BMC
   13  complete, but sanitizing did not finish: the raw capture is kept; run tyto capture sanitize
 
@@ -324,7 +324,7 @@ Exit codes:
   0   done: the image's service root answered
   1   the service root did not answer, the emulator did not start, the run was interrupted, or a file of --out could not be written at the end; the report is printed
   2   usage error: a bad flag or file, or a directory that cannot be used
-  5   internal error
+  5   internal error, or the report could not be written to standard output
 
 Usage:
   tyto fw probe [flags]
@@ -354,8 +354,9 @@ A flag can also be set under its name in the --config YAML file, and a flag beat
 file alone, with no flag: path-rules, ca. These limits are fixed and no setting: max-auth-failures, drain. --insecure-upstream is a flag alone. No
 environment variable is read.
 
-Any TYTO_ variable that is set is refused, naming it, so that none is dropped without a word; those that begin
-TYTO_TEST_ belong to the tests and are not. tyto record ipmi refuses none: it passes the environment to ipmitool.
+A TYTO_ variable that no command of tyto reads is refused, naming it, so that a misspelt one is not dropped without a
+word; those that begin TYTO_TEST_ belong to the tests and are not. tyto record ipmi refuses none: it passes the
+environment to ipmitool.
 
 Exit codes:
   0   stopped cleanly
@@ -604,6 +605,9 @@ capture of the served node stopped, and the reason it stopped; or its difference
 at most 200: the resource's path and query, the class and, for a header, its name, for a body, a JSON pointer. No value
 of either side is shown.
 
+  failed     a read got no whole answer: the crawl's, and three more of it by its path. Nothing is held to it, so
+             it says nothing of what is served. What only its links reach is read by its path, and is missing where that
+             answers 404 and the capture holds another status
   missing    the capture holds an answer that another links, a page's included, and the crawl never read it
   extra      the crawl read a path the capture never held, and was answered other than 404
   query      the crawl read a query of a path the capture holds, and the capture never held that query
@@ -624,7 +628,7 @@ Exit codes:
   5   internal error
   10  a set serves other than its capture holds
   11  a set was not compared: its capture is not in this checkout, or no bundle serves it; no set compared differs
-  12  the capture of a served set stopped before it completed; no set compared differs
+  12  the capture of a served set stopped before it completed, or a read of its node failed; no set compared differs
   13  a signal ended the run; the sets compared before it are reported
 
 Usage:
@@ -881,9 +885,8 @@ roost (see tyto roost --help): its families load beside tyto's own, and one with
 --platform names a platform tree of the --roost, and --bundle the bundle in it the node runs, which may be left out
 when the tree has one: the capture --replay names is then modelled on the tree, served through the platform's
 machine, its bound values moving with the machine's state, and the BMC judges writes as the family does, refusing
-and listing in status each write no model stands behind. The operator API gains the machine's physical acts
-(POST /admin/v1/machine/button, button-hold, reset-button, nmi-button, ac-loss, ac-restore, ac-cycle, reseat, replace,
-firmware, hold and release), how a
+and listing in status each write no model stands behind. The operator API gains the machine's physical acts, under
+POST /admin/v1/machine/ (GET /admin/v1/openapi.json lists every route the node answers), how a
 computer's OS answers a graceful request (POST /admin/v1/machine/os {"computer", "response": honours, ignores or
 delays, and "delay" with delays}), the controllers' reset, factory-default, lockdown and unlock
 (POST /admin/v1/controller/...), and GET /admin/v1/snapshot
@@ -924,7 +927,9 @@ from); network: {} is the user network alone. The snapshot and restore of the op
 is on or changing its power. A host that vanishes unbidden turns the computer off and is listed in status's failures.
 The flag needs a modelled node whose computer has a host.
 
-The operator API's token is read from TYTO_ADMIN_TOKEN only, and holds at least 16 bytes. Keep the operator
+The operator API's token is read from TYTO_ADMIN_TOKEN only, and holds at least 16 bytes. Where it is not set and
+--admin-addr is a loopback address (127.0.0.1 or ::1, not a name) or unix:<path>, one is drawn for the run and printed
+once on standard output, as "token <value>" after the addresses; on any other address it must be set. Keep the operator
 listener off any network the tool under test can reach: loopback (the default) or unix:<path>; status reports
 exposure otherwise. It speaks plain HTTP, not TLS. A clock advance steps at most 24 hours.
 

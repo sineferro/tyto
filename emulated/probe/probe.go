@@ -32,7 +32,8 @@ const (
 	consoleCap  = 4 << 20
 	maxFlash    = 4 << 30
 	boundFactor = 2
-	maxReady    = 30 * time.Minute
+	// MaxWithin is the longest Config.Within.
+	MaxWithin = 30 * time.Minute
 	// loaderQuiet is how long a console at the loader's stage is silent before the report tells it: a loader writes as it
 	// counts down, loads and hands over, so a minute of nothing is more than a slow loader takes.
 	loaderQuiet = time.Minute
@@ -91,8 +92,8 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 			default:
 			}
 		}})
-	report := &Report{recipe: *rec, Ignored: ignored(rec)}
-	report.Named, report.MoreNamed = imageLines(cfg.Image)
+	report := &Report{recipe: *rec, ignored: ignored(rec)}
+	report.named, report.moreNamed = imageLines(cfg.Image)
 	switch {
 	case errors.Is(err, emulated.ErrNoQEMU):
 		return report.unstarted("the emulator program is not found or cannot be run", cfg, &log)
@@ -115,28 +116,28 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	}
 	var lost bool
 	var answered int // the restarts there were when the service first answered, or -1 where it never did
-	report.Stopped, lost, answered = follow(ctx, cfg, c, s, p, w, words)
-	report.Watched, report.WatchedUnknown = watched(c, report.Named)
+	report.stopped, lost, answered = follow(ctx, cfg, c, s, p, w, words)
+	report.watched, report.watchedUnknown = watched(c, report.named)
 	if w.stop(c) != nil {
-		report.Inband = Inband{Not: "the trace could not be turned off"}
+		report.inband = Inband{Not: "the trace could not be turned off"}
 	} else {
-		report.Inband = askInband(ctx, cfg, c, s, &run, lost)
-		report.Inband.Restarted = answered >= 0 && c.Restarts() > answered
+		report.inband = askInband(ctx, cfg, c, s, &run, lost)
+		report.inband.Restarted = answered >= 0 && c.Restarts() > answered
 	}
 	end := cfg.Clock.Now()
 	stopRun(c)
 	report.Interrupted = ctx.Err() != nil
-	report.Reached, report.End = s.p.reached(), s.p.end()
-	report.Silent, report.Wrote = s.silence(end)
-	report.Restarts = c.Restarts()
-	report.Failed, report.MoreFailed = s.p.failed, s.p.moreFailed
-	report.StartedAgain, report.MoreStartedAgain, report.StartedCut = s.p.again, s.p.moreAgain, s.p.startedCut
-	report.Missing, report.MoreMissing = s.p.missing, s.p.moreMissing
-	report.Clients = s.p.clients
-	report.Pins, report.MorePins, report.PinsUnknown = p.driven()
+	report.reached, report.end = s.p.reached(), s.p.end()
+	report.silent, report.wrote = s.silence(end)
+	report.restarts = c.Restarts()
+	report.failed, report.moreFailed = s.p.failed, s.p.moreFailed
+	report.startedAgain, report.moreStartedAgain, report.startedCut = s.p.again, s.p.moreAgain, s.p.startedCut
+	report.missing, report.moreMissing = s.p.missing, s.p.moreMissing
+	report.clients = s.p.clients
+	report.pins, report.morePins, report.pinsUnknown = p.driven()
 	if traced {
 		report.addresses(w.path)
-		report.TraceCut = report.TraceCut || w.off
+		report.traceCut = report.traceCut || w.off
 	}
 	if lost {
 		report.lastWords(cfg, &log)
@@ -194,8 +195,8 @@ func follow(ctx context.Context, cfg Config, c *emulated.Controller, s *sink, p 
 
 // recipe is what the run uses, held to the rules an emulation file is.
 func recipe(cfg Config) (*platform.Recipe, error) {
-	if cfg.Within <= 0 || cfg.Within > maxReady {
-		return nil, fmt.Errorf("%w: a bound that is not above 0 and within %v", emulated.ErrSettings, maxReady)
+	if cfg.Within <= 0 || cfg.Within > MaxWithin {
+		return nil, fmt.Errorf("%w: a bound that is not above 0 and within %v", emulated.ErrSettings, MaxWithin)
 	}
 	st, err := os.Stat(cfg.Image)
 	if err != nil || !st.Mode().IsRegular() {
@@ -249,11 +250,6 @@ func emulationOf(r platform.Recipe) platform.Emulation {
 		Recipes: []platform.Recipe{r}}
 }
 
-var (
-	open    = emulated.Open
-	stopRun = (*emulated.Controller).Close
-)
-
 // sink takes the console as it is read: it parses it and keeps its first bytes.
 type sink struct {
 	mu    sync.Mutex
@@ -304,17 +300,12 @@ type traceWatch struct {
 }
 
 func (w *traceWatch) check(c *emulated.Controller) error {
-	if w.path == "" || w.off {
-		return nil
-	}
 	if st, err := os.Stat(w.path); err != nil || st.Size() <= traceBytes {
 		return nil
 	}
+	err := w.stop(c)
 	w.off = true
-	if err := c.Untrace(); err != nil && !errors.Is(err, emulated.ErrIdle) {
-		return err
-	}
-	return nil
+	return err
 }
 
 // stop turns the trace off before the in-band interfaces are asked, keeping what it holds: the host's own starts on the

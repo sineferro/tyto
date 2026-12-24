@@ -42,11 +42,7 @@ func (n *Node) Bundle() string {
 }
 
 // Lives is how many lives the node has had after its first.
-func (n *Node) Lives() int {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.life.number
-}
+func (n *Node) Lives() int { return n.lifeNow().number }
 
 // Rows are the rows of the binding the node serves now, none for a replay.
 func (n *Node) Rows() []generate.Row {
@@ -58,13 +54,7 @@ func (n *Node) Rows() []generate.Row {
 
 // TapHosts has the VM of node i of every node opened afterwards record by the tap f gives it, nil for none; a nil f
 // undoes it.
-func TapHosts(f func(index int) *vm.Tap) {
-	if f == nil {
-		tapping.Store(nil)
-		return
-	}
-	tapping.Store(&f)
-}
+func TapHosts(f func(index int) *vm.Tap) { tapping.set(f) }
 
 // Host is the virtual machine that runs the node's host, nil where none does.
 func (n *Node) Host() *vm.VM {

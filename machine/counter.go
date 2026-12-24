@@ -39,11 +39,11 @@ func (m *Core) counters() error {
 		} else if _, ok := m.hw.Wiring[lives]; !ok {
 			return ErrConfig
 		}
-		for i, id := range m.order {
+		for i, id := range m.sig.order {
 			if !slices.ContainsFunc(r.Signals, func(p string) bool { ok, _ := path.Match(p, id); return ok }) {
 				continue
 			}
-			zero, ok := m.graph.Zero(id)
+			zero, ok := m.sig.graph.Zero(id)
 			if !ok || held[id] {
 				return ErrConfig
 			}
@@ -52,7 +52,8 @@ func (m *Core) counters() error {
 			if slices.ContainsFunc(r.ResetOn, func(ev string) bool { return !slices.Contains(m.through(part), ev) }) {
 				return fmt.Errorf("%w: %w", ErrConfig, ErrNeverReset)
 			}
-			m.counts = append(m.counts, countPlan{id: id, at: i, part: part, zero: zero, resetOn: r.ResetOn, lives: lives})
+			count := countPlan{id: id, at: i, part: part, zero: zero, resetOn: r.ResetOn, lives: lives}
+			m.sig.counts = append(m.sig.counts, count)
 		}
 	}
 	return nil
@@ -97,24 +98,13 @@ func (m *Core) taken(part string, depth int) []string {
 			sent = slices.Concat(sent, hostWords, []string{string(ACCycle)})
 		}
 	}
-	var out []string
-	for _, ev := range sent {
-		act, ok := ch.ParentEvents[ev]
-		if !ok {
-			continue
-		}
-		if act != propagateWord {
-			ev = act
-		}
-		out = append(out, ev)
-	}
-	return out
+	return passedOn(ch.ParentEvents, sent)
 }
 
 // undergo is part, or every part where part is "", going through evs: each of its counters whose row names one resets,
 // and its condition and the health it keeps end where the platform says one of them ends them.
 func (m *Core) undergo(tx *txn, part string, evs ...string) {
-	for _, c := range m.counts {
+	for _, c := range m.sig.counts {
 		named := slices.ContainsFunc(evs, func(ev string) bool { return slices.Contains(c.resetOn, ev) })
 		if (part == "" || c.part == part) && named {
 			c.reset(tx)
@@ -149,7 +139,7 @@ func (m *Core) clearings(vals map[Key]Value) error {
 
 // booted resets each counter living in controller, which its boot clears.
 func (m *Core) booted(tx *txn, controller string) {
-	for _, c := range m.counts {
+	for _, c := range m.sig.counts {
 		if c.lives == controller {
 			c.reset(tx)
 		}

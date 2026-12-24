@@ -111,7 +111,7 @@ func SetSettleSteps(n int) func() {
 // Restore replaces the machine's state with a snapshot's, as one batch, or changes nothing.
 func (m *Core) Restore(r io.Reader) error {
 	select {
-	case <-m.quit:
+	case <-m.w.quit:
 		return ErrStopped
 	default:
 	}

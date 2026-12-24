@@ -33,8 +33,8 @@ func FuzzBodyTag(f *testing.F) {
 			}
 		}
 		var gone, tagged map[string]any
-		if err := json.Unmarshal(withoutTag([]byte(body)), &gone); err != nil || !reflect.DeepEqual(gone, want) {
-			t.Fatalf("withoutTag(%q) = %v (%v), want %v", body, gone, err, want)
+		if err := json.Unmarshal(withoutMember([]byte(body), tagName), &gone); err != nil || !reflect.DeepEqual(gone, want) {
+			t.Fatalf("withoutMember(%q) = %v (%v), want %v", body, gone, err, want)
 		}
 		if err := json.Unmarshal(repeated([]byte(body), fresh), &tagged); err != nil {
 			t.Fatalf("repeated(%q) is no JSON: %v", body, err)

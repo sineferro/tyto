@@ -130,6 +130,22 @@ func TestRefused(t *testing.T) {
 	}
 }
 
+// A strict body is told without a string made of each of its names.
+func TestRefusedAllocates(t *testing.T) {
+	var b strings.Builder
+	for i := range 10000 {
+		b.WriteString(`,{"Name` + strconv.Itoa(i) + `":0,"Other` + strconv.Itoa(i) + `":0}`)
+	}
+	body := []byte("[" + b.String()[1:] + "]")
+	if n := testing.AllocsPerRun(5, func() {
+		if redfish.Refused(body) {
+			t.Fatal("a strict body is refused")
+		}
+	}); n > 1000 {
+		t.Errorf("checking a body of 20000 names allocates %v times", n)
+	}
+}
+
 // FuzzRefused holds the strict check to the strict reader's own view of a value: what a tolerant reader takes is
 // refused exactly when the strict one finds it no valid value.
 func FuzzRefused(f *testing.F) {

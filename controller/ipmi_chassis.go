@@ -73,7 +73,7 @@ func (s *Sim) newChassis(c Chassis) (chassis, error) {
 	if err := s.identifies(c); err != nil {
 		return chassis{}, err
 	}
-	out.stores = s.w != nil && !slices.ContainsFunc([]string{c.Lit, c.Off}, func(v string) bool {
+	out.stores = s.writeRules != nil && !slices.ContainsFunc([]string{c.Lit, c.Off}, func(v string) bool {
 		_, err := s.restorable([]Kept{{c.Identify, json.RawMessage(v)}})
 		return err != nil
 	})
@@ -87,7 +87,7 @@ func (s *Sim) identifies(c Chassis) error {
 		return ErrIdentifyPlace
 	}
 	res, _ := s.src.Captured(at.Path)
-	held := holds(res.Body, []Property{{Pointer: at.Pointer}})[0]
+	held := capturedFor(res.Body, []Property{{Pointer: at.Pointer}})[0]
 	for _, v := range []string{c.Lit, c.Off} {
 		if held.takes(json.RawMessage(v)) != Unjudged {
 			return ErrIdentifyValue
@@ -99,8 +99,8 @@ func (s *Sim) identifies(c Chassis) error {
 // unbound says whether at is a place of a setting, which nothing but the configuration store shows a value at.
 func (s *Sim) unbound(at Place) bool {
 	var taken []Place
-	if s.w != nil {
-		taken = s.w.Claimed
+	if s.writeRules != nil {
+		taken = s.writeRules.Claimed
 	}
 	if s.binding != nil && s.binding.At != nil {
 		for _, b := range s.binding.At(at.Path) {
@@ -120,7 +120,7 @@ func (s *Sim) valueAt(pl Place, snap machine.Instant) (json.RawMessage, bool) {
 
 // valueWith is valueAt with ks as what the controller holds for the resource.
 func (s *Sim) valueWith(pl Place, ks []Kept, snap machine.Instant) (json.RawMessage, bool) {
-	c := holds(s.unpinned(pl.Path, ks, snap), []Property{{Pointer: pl.Pointer}})[0]
+	c := capturedFor(s.unpinned(pl.Path, ks, snap), []Property{{Pointer: pl.Pointer}})[0]
 	return c.value, c.isValue
 }
 
@@ -132,7 +132,7 @@ func (s *Sim) unpinned(path string, ks []Kept, snap machine.Instant) []byte {
 		return nil
 	}
 	body, _ := s.stored(path, res.Body, ks, nil, snap)
-	return s.run(path, s.written(path, body, snap, nil), nil, snap)
+	return s.run(path, s.withReadings(path, body, snap, nil), nil, snap)
 }
 
 // foundAt is the body of the resource at path as the controller has it as of snap, nil where the family drops it for now.
@@ -195,7 +195,7 @@ func (c *chassis) power(snap machine.Instant) string {
 // isOn says whether a computer in a state of its power is on: one that is being shut down still is.
 func isOn(power string) bool { return power == machine.PowerOn || power == machine.PoweringOff }
 
-// over has ks, the store's values at path, hold what Chassis Identify shows there at now and the store does not.
+// over is ks, the store's values at path, with what Chassis Identify shows there at now and the store does not.
 func (c *chassis) over(path string, ks []Kept, now time.Time) []Kept {
 	timed := now.Before(c.until)
 	if c.Identify == (Place{}) || path != c.Identify.Path || !timed && !c.held {
@@ -208,9 +208,9 @@ func (c *chassis) over(path string, ks []Kept, now time.Time) []Kept {
 	return with(ks, []Kept{{c.Identify, json.RawMessage(v)}})
 }
 
-// with is ks with each of over in the place of what it holds there.
+// with is ks with each of over in the place of what it holds there, ks itself left as it is.
 func with(ks, over []Kept) []Kept {
-	return append(slices.DeleteFunc(ks, func(k Kept) bool {
+	return append(slices.DeleteFunc(slices.Clone(ks), func(k Kept) bool {
 		return slices.ContainsFunc(over, func(o Kept) bool { return o.Place == k.Place })
 	}), over...)
 }
@@ -252,10 +252,10 @@ func (i IPMITable) Version() string {
 	if v, ok := snap.Value(s.chassis.Version); ok && v.Validity == machine.Valid {
 		return v.Text
 	}
-	if s.w == nil || s.w.Manager == "" {
+	if s.writeRules == nil || s.writeRules.Manager == "" {
 		return ""
 	}
-	return s.textAt(Place{s.w.Manager, "/FirmwareVersion"}, snap)
+	return s.textAt(Place{s.writeRules.Manager, "/FirmwareVersion"}, snap)
 }
 
 // Chassis is the state of the chassis, as the controller has it now.
@@ -278,10 +278,7 @@ func (i IPMITable) Chassis() ipmi.ChassisState {
 // lockdown's among them, and ends what that does. It ends a load's last state as the operator's reset does, which a Redfish one
 // could not reach.
 func (i IPMITable) Reset() error {
-	return i.write(func() error {
-		if _, refused := i.s.lockedOut(true, i.s.clk.Now()); refused {
-			return ipmi.ErrBusy
-		}
+	return i.writeIdle(true, func() error {
 		i.s.reboot(false, true, ByControllerReset)
 		return nil
 	})
@@ -303,7 +300,7 @@ func (i IPMITable) Control(control ipmi.ChassisControl) error {
 func (i IPMITable) act(word platform.ResetAct, judged func(power string) error) error {
 	return i.turn(func() error {
 		s := i.s
-		if _, refused := s.lockedOut(false, s.clk.Now()); refused {
+		if s.writesLocked(false) {
 			return ipmi.ErrBusy
 		}
 		c := &s.chassis
@@ -338,7 +335,7 @@ func (i IPMITable) Identify(on bool, lasts time.Duration) error {
 	return i.turn(func() error {
 		s := i.s
 		now := s.clk.Now()
-		if _, refused := s.lockedOut(false, now); refused {
+		if s.writesLocked(false) {
 			return ipmi.ErrBusy
 		}
 		c, stays := &s.chassis, on && lasts == 0

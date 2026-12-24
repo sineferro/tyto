@@ -7,6 +7,7 @@ import (
 
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
 )
 
@@ -61,6 +62,14 @@ func (e *emulatedBMC) pressed(a machine.Act) {
 	if key != "" && computer == e.n.model.computer {
 		e.c.Press(key, d)
 	}
+}
+
+func (e *emulatedBMC) holdsPower() bool {
+	if l, ok := e.lines["power-out"]; !ok || l.Mode == platform.LineLevel {
+		return false
+	}
+	on, err := e.c.LineLevel("power-out")
+	return err == nil && on
 }
 
 // line is the machine's part in an order the firmware gave on a line, from the BMC and on the machine as it is now: the act it

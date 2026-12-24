@@ -27,8 +27,9 @@ quick restarts, expand slots) stay on the wall clock on purpose: a node clock ma
 
 **Guarantee.** A test waits on an event, never on time. Where the code has no event to wait on, a hook supplies one,
 compiled in only under the `testhooks` build tag: an untagged `hook.go` holds the no-op the release links, and a tagged
-`hook_testhooks.go` forwards to [testing/hooks](../testing/hooks/doc.go). `release_test.go` fails if a hook symbol
-reaches the untagged binary.
+`hook_testhooks.go` holds the hook and the exported setter that other packages' tests call. A function or a
+bound that only the package's own tests replace is declared the same way: plain in `hook.go`, a variable in
+`hook_testhooks.go`. `release_test.go` fails if a hook symbol reaches the untagged binary.
 
 **Why.** A sleep is either too short on a loaded machine or wasted on an idle one; an event is exact. A hook in the
 release build would be a seam into timing and state that users run but no user needs.
@@ -104,6 +105,10 @@ Sessions and pins are lost; what carries across is listed in
 
 **Why.** A client must never read an answer of one level on a connection of the other. Counting a request done when
 its handler returned, rather than when its answer was out, let a move cut an answer mid-write.
+
+**Trap.** A client that takes one part of a long answer within each guard would hold the move for the parts times the
+guard. So the door, as it closes, hurries every answer being written: what is left of it has one guard in all, and a
+client that has not read it by then is cut.
 
 **Trap.** The operator API stays open while a move drains, because a draining request may wait on node time that only
 `clock/advance` moves; holding the operator lock through the drain deadlocks. It is held only while the state is taken

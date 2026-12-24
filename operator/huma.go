@@ -3,6 +3,7 @@
 package operator
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -108,11 +109,15 @@ var nullOnlyRaw = jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(func(dec *jso
 // marshal writes v as json.Marshal of v1 would, and a newline: the same bytes the API always sent. A refusal is its
 // reason, or nothing where it gives none.
 func marshal(w io.Writer, v any) error {
-	if r, ok := v.(refusal); ok {
-		if r.word == "" {
+	switch v := v.(type) {
+	case encoded:
+		_, err := w.Write(v)
+		return err
+	case refusal:
+		if v.word == "" {
 			return nil
 		}
-		_, err := io.WriteString(w, `{"reason":"`+r.word+"\"}\n")
+		_, err := io.WriteString(w, `{"reason":"`+v.word+"\"}\n")
 		return err
 	}
 	if err := jsonv2.MarshalWrite(w, v, json.DefaultOptionsV1()); err != nil {
@@ -120,6 +125,20 @@ func marshal(w io.Writer, v any) error {
 	}
 	_, err := w.Write([]byte{'\n'})
 	return err
+}
+
+// encoded is a body that encode has already written out.
+type encoded []byte
+
+// encode encodes a body whole before its status is written, so that a value that cannot be is a 500, never half a 200.
+// The status written first is the one that stands: statusOnly drops the success Huma writes after it.
+func encode(ctx huma.Context, _ string, v any) (any, error) {
+	var b bytes.Buffer
+	if marshal(&b, v) != nil {
+		ctx.SetStatus(http.StatusInternalServerError)
+		return encoded(nil), nil
+	}
+	return encoded(b.Bytes()), nil
 }
 
 func unmarshal(data []byte, v any) error {
@@ -140,6 +159,8 @@ type builder struct {
 type route struct {
 	method string
 	max    int64 // the most body bytes it reads; 0 when it reads none
+	// alone is an act a schedule entry may not name, as one would fire inside what fires it.
+	alone bool
 }
 
 func newBuilder(b Backend) *builder {
@@ -156,6 +177,7 @@ func newBuilder(b Backend) *builder {
 		},
 		Formats:       map[string]huma.Format{"application/json": format},
 		DefaultFormat: "application/json",
+		Transformers:  []huma.Transformer{encode},
 	}
 	cfg.OnAddOperation = append(cfg.OnAddOperation, documented)
 	return &builder{api: humago.New(mux, cfg), mux: mux, b: b, table: map[string]route{}}
@@ -183,6 +205,9 @@ func documented(oapi *huma.OpenAPI, op *huma.Operation) {
 	}
 }
 
+// unschedulable is the metadata that marks an operation as one a schedule entry may not name.
+const unschedulable = "unschedulable"
+
 // add registers one operation behind the mapper, so no plain error reaches Huma, and notes it on the list. An
 // operation that takes a body reads it to max bytes, within the backend's read guard.
 func add[I, O any](bl *builder, op huma.Operation, max int64, h func(context.Context, *I) (*O, error)) {
@@ -198,22 +223,16 @@ func add[I, O any](bl *builder, op huma.Operation, max int64, h func(context.Con
 			panic("operator: a held part takes a body and Backend.ReadGuard is not positive")
 		}
 	}
+	alone := op.Metadata[unschedulable] == true
 	if op.Method != http.MethodGet {
 		refusals = append(refusals, http.StatusConflict)
 	}
 	op.Metadata = map[string]any{"refusals": refusals}
-	bl.table[op.Path] = route{method: op.Method, max: max}
+	bl.table[op.Path] = route{method: op.Method, max: max, alone: alone}
 	huma.Register(bl.api, op, func(ctx context.Context, in *I) (*O, error) {
 		out, err := h(ctx, in)
 		if err != nil {
 			return nil, answer(err)
-		}
-		if out != nil {
-			// Encoded whole before anything is written, so a value that cannot be is a 500, never half a 200.
-			if f := reflect.ValueOf(out).Elem().FieldByName("Body"); f.IsValid() && f.Kind() != reflect.Func &&
-				marshal(io.Discard, f.Interface()) != nil {
-				return nil, refuse(http.StatusInternalServerError, "")
-			}
 		}
 		return out, nil
 	})

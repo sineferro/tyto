@@ -65,17 +65,17 @@ func patchProps(s *Sim, props ...Property) Answer {
 
 func TestStoreValueBound(t *testing.T) {
 	text := func(n int) json.RawMessage { return json.RawMessage(`"` + strings.Repeat("a", n-2) + `"`) }
-	if got := patchProps(boundsSim(t), Property{Pointer: "/Note", Value: text(MaxValue)}); got.Status != 204 {
-		t.Errorf("a stored value of %d bytes = %d %q, want it applied", MaxValue, got.Status, got.Body)
+	if got := patchProps(boundsSim(t), Property{Pointer: "/Note", Value: text(maxValue)}); got.Status != 204 {
+		t.Errorf("a stored value of %d bytes = %d %q, want it applied", maxValue, got.Status, got.Body)
 	}
 	s := boundsSim(t)
-	if got := patchProps(s, Property{Pointer: "/Note", Value: text(MaxValue + 1)}); got.Status != 413 {
-		t.Errorf("a stored value of %d bytes = %d %q, want the format refusal", MaxValue+1, got.Status, got.Body)
+	if got := patchProps(s, Property{Pointer: "/Note", Value: text(maxValue + 1)}); got.Status != 413 {
+		t.Errorf("a stored value of %d bytes = %d %q, want the format refusal", maxValue+1, got.Status, got.Body)
 	}
 	if d := s.Save(); len(d.Store) != 0 {
 		t.Errorf("after the refused value the store holds %+v", d.Store)
 	}
-	over := Durable{Store: []Kept{{Place: Place{Path: boundsPath, Pointer: "/Note"}, Value: text(MaxValue + 1)}}}
+	over := Durable{Store: []Kept{{Place: Place{Path: boundsPath, Pointer: "/Note"}, Value: text(maxValue + 1)}}}
 	if err := s.Restore(over); !errors.Is(err, ErrDurable) {
 		t.Errorf("restore of a value over the bound = %v, want ErrDurable", err)
 	}

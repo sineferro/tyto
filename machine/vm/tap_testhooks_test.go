@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/backend"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 )
 
 // play opens a VM whose program plays the recording, and gives the VM the start.
@@ -35,18 +35,18 @@ func TestTapRecordsWhatWasPlayed(t *testing.T) {
 	r := newRig(t)
 	var out bytes.Buffer
 	console := newSaid(t)
-	v, f := play(t, r, vmtest.MadeUp, &Tap{Out: &out, Guest: "made up", Console: console.write})
+	v, f := play(t, r, qemutest.MadeUp, &Tap{Out: &out, Guest: "made up", Console: console.write})
 	r.wantTold(v, off(1))
 	console.until("bye\r\n") // the console is played apart from the monitor, so it may come after the word
 	v.Close()
 	if f.Mismatch() != "" {
 		t.Fatalf("the VM sent what was not recorded: %s", f.Mismatch())
 	}
-	want, err := vmtest.ReadRecording(strings.NewReader(vmtest.MadeUp))
+	want, err := qemutest.ReadRecording(strings.NewReader(qemutest.MadeUp))
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := vmtest.ReadRecording(&out)
+	got, err := qemutest.ReadRecording(&out)
 	if err != nil {
 		t.Fatalf("what the tap wrote: %v\n%s", err, out.String())
 	}
@@ -54,7 +54,7 @@ func TestTapRecordsWhatWasPlayed(t *testing.T) {
 		t.Errorf("head %q %q, want %q %q", got.QEMU, got.Guest, want.QEMU, want.Guest)
 	}
 	// The console and the monitor are two streams, so only each one's order is kept.
-	split := func(steps []vmtest.Step) (messages []vmtest.Step, text string) {
+	split := func(steps []qemutest.Step) (messages []qemutest.Step, text string) {
 		for _, s := range steps {
 			if s.Console != "" {
 				text += s.Console
@@ -94,7 +94,7 @@ func TestTapSkipsTheProof(t *testing.T) {
 // What the scripted program does not find next in the recording, it says, and it goes.
 func TestScriptedProgramRequiresTheRecording(t *testing.T) {
 	r := newRig(t)
-	running := vmtest.MadeUp[:strings.LastIndex(strings.TrimSpace(vmtest.MadeUp), "\n")+1]
+	running := qemutest.MadeUp[:strings.LastIndex(strings.TrimSpace(qemutest.MadeUp), "\n")+1]
 	v, f := play(t, r, running, nil)
 	f.Sync()
 	v.Do(order(backend.Press, 1))

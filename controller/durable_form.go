@@ -178,13 +178,12 @@ type ipmiForm struct {
 	NoSOL  bool   `json:"noSOL,omitzero"`
 }
 
-// The most bytes of a field of the form as written, quotes included: a string, a number, and an instant. A value in
-// a store is bounded as a write's is.
+// The most bytes of a field of the form as written, quotes included: a string and a number. A value in a store is
+// bounded as a write's is.
 const (
-	maxField   = 8 << 10
-	maxNumber  = 32
-	maxInstant = 64
-	maxMoved   = 1 << 12 // keys, past what a restore checks against the controller's own
+	maxField  = 8 << 10
+	maxNumber = 32
+	maxMoved  = 1 << 12 // keys, past what a restore checks against the controller's own
 )
 
 // Encode is d in the form a snapshot keeps it.
@@ -270,10 +269,10 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 			return w.Elements(store, func() error {
 				var k Kept
 				err := w.Object(map[string]func() error{
-					"path":    func() (err error) { k.Path, err = w.Text(maxField); return err },
-					"pointer": func() (err error) { k.Pointer, err = w.Text(maxField); return err },
+					"path":    textTo(w, maxField, &k.Path),
+					"pointer": textTo(w, maxField, &k.Pointer),
 					"value": func() error {
-						v, err := w.Raw(MaxValue)
+						v, err := w.Raw(maxValue)
 						if err == nil && !jsontext.Value(v).IsValid() {
 							err = jsonwalk.ErrShape
 						}
@@ -288,21 +287,19 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 		"reports": func() error {
 			return w.Elements(reports, func() error {
 				var h Held
-				var validity string
 				err := w.ObjectWith(map[string]func() error{
-					"id":       func() (err error) { h.ID, err = w.Text(maxField); return err },
-					"text":     func() (err error) { h.Value.Text, err = w.Text(maxField); return err },
-					"validity": func() (err error) { validity, err = w.Text(maxNumber); return err },
-					"at":       func() (err error) { h.At, err = instant(w); return err },
-				}, map[string]func() error{"shown": func() (err error) { h.Shown, err = instant(w); return err }})
-				h.Value.Validity = machine.Validity(validity)
+					"id":       textTo(w, maxField, &h.ID),
+					"text":     textTo(w, maxField, &h.Value.Text),
+					"validity": textTo(w, maxNumber, &h.Value.Validity),
+					"at":       instantTo(w, &h.At),
+				}, map[string]func() error{"shown": instantTo(w, &h.Shown)})
 				d.Reports = append(d.Reports, h)
 				return err
 			})
 		},
-		"lockdown":    func() (err error) { d.Lockdown, err = w.Bool(); return err },
+		"lockdown":    boolTo(w, &d.Lockdown),
 		"accounts":    func() (err error) { d.Accounts, err = readAccounts(w); return err },
-		"nextAccount": func() (err error) { d.NextAccount, err = w.Int(maxNumber); return err },
+		"nextAccount": intTo(w, &d.NextAccount),
 	}, map[string]func() error{
 		"moved": func() error {
 			return w.Elements(maxMoved, func() error {
@@ -321,8 +318,8 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 		"served": func() error {
 			// The pair is kept as PEM, each newline quoting as two bytes: the key's lines are full, a newline in 65 bytes,
 			// and the chain, real certificates only, is held to a stored value's bound, so the newlines add under
-			// MaxServed/32 and this bound leaves as much again to spare.
-			s, err := w.Text(MaxServed + MaxServed/16)
+			// maxServed/32 and this bound leaves as much again to spare.
+			s, err := w.Text(maxServed + maxServed/16)
 			d.Served = []byte(s)
 			return err
 		},
@@ -330,19 +327,12 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 			d.IPMIUsers = &IPMIUsers{}
 			return w.Object(map[string]func() error{
 				"users": func() (err error) { d.IPMIUsers.Users, err = readAccounts(w); return err },
-				"next":  func() (err error) { d.IPMIUsers.Next, err = w.Int(maxNumber); return err },
+				"next":  intTo(w, &d.IPMIUsers.Next),
 			})
 		},
 		"ipmiChannel": func() error {
 			d.Channel = &ipmi.ChannelAccess{}
-			return w.Object(map[string]func() error{
-				"mode": func() (err error) { d.Channel.Mode, err = octet(w); return err },
-				"limit": func() error {
-					limit, err := octet(w)
-					d.Channel.Limit = ipmi.Privilege(limit)
-					return err
-				},
-			})
+			return w.Object(map[string]func() error{"mode": octetTo(w, &d.Channel.Mode), "limit": octetTo(w, &d.Channel.Limit)})
 		},
 		"clockAhead": func() error {
 			n, err := w.Int(maxNumber)
@@ -352,11 +342,8 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 		"dated": func() error {
 			return w.Elements(maxMoved, func() error {
 				var x Dating
-				err := w.Object(map[string]func() error{
-					"key":   func() error { k, err := w.Text(maxField); x.Key = machine.Key(k); return err },
-					"at":    func() (err error) { x.At, err = instant(w); return err },
-					"shown": func() (err error) { x.Shown, err = instant(w); return err },
-				})
+				err := w.Object(map[string]func() error{"key": textTo(w, maxField, &x.Key), "at": instantTo(w, &x.At),
+					"shown": instantTo(w, &x.Shown)})
 				d.Dated = append(d.Dated, x)
 				return err
 			})
@@ -364,16 +351,12 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 		"ipmiSOL": func() error {
 			d.SOL = &ipmi.SOLSettings{}
 			return w.Object(map[string]func() error{
-				"enabled": func() (err error) { d.SOL.Enabled, err = w.Bool(); return err },
-				"level": func() error {
-					level, err := octet(w)
-					d.SOL.Level = ipmi.Privilege(level)
-					return err
-				},
-				"accumulate":    func() (err error) { d.SOL.Accumulate, err = octet(w); return err },
-				"threshold":     func() (err error) { d.SOL.Threshold, err = octet(w); return err },
-				"retries":       func() (err error) { d.SOL.Retries, err = octet(w); return err },
-				"retryInterval": func() (err error) { d.SOL.RetryInterval, err = octet(w); return err },
+				"enabled":       boolTo(w, &d.SOL.Enabled),
+				"level":         octetTo(w, &d.SOL.Level),
+				"accumulate":    octetTo(w, &d.SOL.Accumulate),
+				"threshold":     octetTo(w, &d.SOL.Threshold),
+				"retries":       octetTo(w, &d.SOL.Retries),
+				"retryInterval": octetTo(w, &d.SOL.RetryInterval),
 			})
 		},
 		"ipmiSuites": func() error {
@@ -393,11 +376,8 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 		"ipmiSensors": func() error {
 			return w.Elements(platform.MaxSDRs, func() error {
 				var s SensorStatus
-				err := w.Object(map[string]func() error{
-					"lun":    func() (err error) { s.ID.LUN, err = octet(w); return err },
-					"number": func() (err error) { s.ID.Number, err = octet(w); return err },
-					"status": func() (err error) { s.Status, err = octet(w); return err },
-				})
+				err := w.Object(map[string]func() error{"lun": octetTo(w, &s.ID.LUN), "number": octetTo(w, &s.ID.Number),
+					"status": octetTo(w, &s.Status)})
 				d.Sensors = append(d.Sensors, s)
 				return err
 			})
@@ -411,9 +391,7 @@ func readBoot(w *jsonwalk.Walk) (*BootKept, error) {
 	return &b, w.ObjectWith(nil, map[string]func() error{
 		"aside": func() error {
 			b.Aside = &AsideBoot{}
-			text := func(to *string) func() error {
-				return func() (err error) { *to, err = w.Text(maxField); return err }
-			}
+			text := func(to *string) func() error { return textTo(w, maxField, to) }
 			var of string
 			err := w.Object(map[string]func() error{"of": text(&of), "enabled": text(&b.Aside.Enabled),
 				"target": text(&b.Aside.Target), "mode": text(&b.Aside.Mode), "next": text(&b.Aside.Next)})
@@ -426,13 +404,11 @@ func readBoot(w *jsonwalk.Walk) (*BootKept, error) {
 		"count": func() error {
 			b.Count = &BootCount{}
 			return w.ObjectWith(map[string]func() error{
-				"off":    func() (err error) { b.Count.Off, err = w.Bool(); return err },
-				"resets": func() (err error) { b.Count.Resets, err = w.Text(maxNumber); return err },
-			}, map[string]func() error{
-				"until": func() (err error) { b.Count.Until, err = instant(w); return err },
-			})
+				"off":    boolTo(w, &b.Count.Off),
+				"resets": textTo(w, maxNumber, &b.Count.Resets),
+			}, map[string]func() error{"until": instantTo(w, &b.Count.Until)})
 		},
-		"clearCMOS": func() (err error) { b.ClearCMOS, err = w.Bool(); return err },
+		"clearCMOS": boolTo(w, &b.ClearCMOS),
 	})
 }
 
@@ -441,16 +417,16 @@ func readLog(w *jsonwalk.Walk, left *int) (LogKept, error) {
 	var l LogKept
 	var h LogHistory
 	err := w.ObjectWith(map[string]func() error{
-		"name":     func() (err error) { l.Name, err = w.Text(maxField); return err },
-		"captured": func() (err error) { l.Captured, err = w.Int(maxNumber); return err },
-		"next":     func() (err error) { l.Next, err = w.Int(maxNumber); return err },
+		"name":     textTo(w, maxField, &l.Name),
+		"captured": intTo(w, &l.Captured),
+		"next":     intTo(w, &l.Next),
 		"entries": func() error {
 			err := w.Elements(*left, func() error {
 				var e Appended
 				err := w.ObjectWith(map[string]func() error{
-					"id":    func() (err error) { e.ID, err = w.Int(maxNumber); return err },
-					"entry": func() (err error) { e.Entry, err = w.Text(maxField); return err },
-					"at":    func() (err error) { e.At, err = instant(w); return err },
+					"id":    intTo(w, &e.ID),
+					"entry": textTo(w, maxField, &e.Entry),
+					"at":    instantTo(w, &e.At),
 				}, map[string]func() error{
 					"record": func() (err error) { e.Record, err = record(w); return err },
 				})
@@ -461,9 +437,9 @@ func readLog(w *jsonwalk.Walk, left *int) (LogKept, error) {
 			return err
 		},
 	}, map[string]func() error{
-		"added":    func() (err error) { h.Added, err = instant(w); return err },
-		"erased":   func() (err error) { h.Erased, err = instant(w); return err },
-		"overflow": func() (err error) { h.Overflow, err = w.Bool(); return err },
+		"added":    instantTo(w, &h.Added),
+		"erased":   instantTo(w, &h.Erased),
+		"overflow": boolTo(w, &h.Overflow),
 	})
 	if h != (LogHistory{}) {
 		l.History = &h
@@ -499,39 +475,33 @@ func readAccount(w *jsonwalk.Walk) (Created, error) {
 	var a Created
 	var digest string
 	err := w.ObjectWith(map[string]func() error{
-		"id":          func() (err error) { a.ID, err = w.Text(maxField); return err },
-		"userName":    func() (err error) { a.UserName, err = w.Text(maxField); return err },
-		"roleId":      func() (err error) { a.RoleID, err = w.Text(maxField); return err },
-		"configured":  func() (err error) { a.Configured, err = w.Bool(); return err },
-		"enabled":     func() (err error) { a.Enabled, err = w.Bool(); return err },
-		"digest":      func() (err error) { digest, err = w.Text(2*sha256.Size + 2); return err },
-		"failures":    func() (err error) { a.Failures, err = w.Int(maxNumber); return err },
-		"failed":      func() (err error) { a.Failed, err = instant(w); return err },
-		"lockedUntil": func() (err error) { a.LockedUntil, err = instant(w); return err },
+		"id":          textTo(w, maxField, &a.ID),
+		"userName":    textTo(w, maxField, &a.UserName),
+		"roleId":      textTo(w, maxField, &a.RoleID),
+		"configured":  boolTo(w, &a.Configured),
+		"enabled":     boolTo(w, &a.Enabled),
+		"digest":      textTo(w, 2*sha256.Size+2, &digest),
+		"failures":    intTo(w, &a.Failures),
+		"failed":      instantTo(w, &a.Failed),
+		"lockedUntil": instantTo(w, &a.LockedUntil),
 	}, map[string]func() error{
 		"ipmi": func() error {
 			return w.ObjectWith(map[string]func() error{
 				"user": func() error {
-					id, err := octet(w)
-					if err == nil && (id < firstUser || id > lastUser) {
+					err := octetTo(w, &a.User)()
+					if err == nil && (a.User < firstUser || a.User > lastUser) {
 						err = jsonwalk.ErrShape
 					}
-					a.User = id
 					return err
 				},
-				"hadKey": func() (err error) { a.HadKey, err = w.Bool(); return err },
+				"hadKey": boolTo(w, &a.HadKey),
 			}, map[string]func() error{
-				"size":  func() (err error) { a.Size, err = octet(w); return err },
-				"noSOL": func() (err error) { a.NoSOL, err = w.Bool(); return err },
-				"level": func() error {
-					level, err := octet(w)
-					a.Level = ipmi.Privilege(level)
-					return err
-				},
+				"size":  octetTo(w, &a.Size),
+				"noSOL": boolTo(w, &a.NoSOL),
+				"level": octetTo(w, &a.Level),
 				"access": func() error {
-					access, err := octet(w)
-					a.Access = &access
-					return err
+					a.Access = new(uint8)
+					return octetTo(w, a.Access)()
 				},
 			})
 		},
@@ -545,26 +515,37 @@ func readAccount(w *jsonwalk.Walk) (Created, error) {
 	return a, nil
 }
 
-// octet reads a number of one byte.
-func octet(w *jsonwalk.Walk) (uint8, error) {
-	n, err := w.Int(maxNumber)
-	if err != nil {
-		return 0, err
+// textTo and those below it each give the reader of a member into to.
+func textTo[T ~string](w *jsonwalk.Walk, most int, to *T) func() error {
+	return func() error {
+		s, err := w.Text(most)
+		*to = T(s)
+		return err
 	}
-	if n < 0 || n > math.MaxUint8 {
-		return 0, jsonwalk.ErrShape
-	}
-	return uint8(n), nil
 }
 
-func instant(w *jsonwalk.Walk) (time.Time, error) {
-	s, err := w.Text(maxInstant)
-	if err != nil {
-		return time.Time{}, err
+func intTo(w *jsonwalk.Walk, to *int) func() error {
+	return func() (err error) { *to, err = w.Int(maxNumber); return err }
+}
+
+func boolTo(w *jsonwalk.Walk, to *bool) func() error {
+	return func() (err error) { *to, err = w.Bool(); return err }
+}
+
+func instantTo(w *jsonwalk.Walk, to *time.Time) func() error {
+	return func() (err error) { *to, err = w.Instant(); return err }
+}
+
+func octetTo[T ~uint8](w *jsonwalk.Walk, to *T) func() error {
+	return func() error {
+		n, err := w.Int(maxNumber)
+		if err != nil {
+			return err
+		}
+		if n < 0 || n > math.MaxUint8 {
+			return jsonwalk.ErrShape
+		}
+		*to = T(n)
+		return nil
 	}
-	t, err := time.Parse(time.RFC3339Nano, s)
-	if err != nil {
-		return time.Time{}, jsonwalk.ErrShape
-	}
-	return t, nil
 }

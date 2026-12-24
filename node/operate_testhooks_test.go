@@ -93,17 +93,8 @@ func TestACActsBootRelayed(t *testing.T) {
 	t.Parallel()
 	t.Run("T-MODEL-298", func(t *testing.T) {
 		const wiring = `satellite: {power: host, flash: ["accel*", relayctl]}`
-		ms, err := machines.Of(machines.Crafted(t, machines.Replace("platforms/relay/hardware.yaml", wiring,
-			strings.TrimSuffix(wiring, "}")+", boot: 3m}")))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var m *machines.M
-		for _, c := range ms {
-			if c.Name == "relay" {
-				m = c
-			}
-		}
+		m := machines.CraftedNamed(t, "relay", machines.Replace("platforms/relay/hardware.yaml", wiring,
+			strings.TrimSuffix(wiring, "}")+", boot: 3m}"))
 		relayed, behind := m.RelayID(t), m.Path("PortMetrics", 0)
 		bmcBoot, own := bootOf(t, m, answerer.BMC), bootOf(t, m, m.RelayAnswerer(t))
 		if own <= bmcBoot {
@@ -201,6 +192,45 @@ func TestACActsKeepPanicHalted(t *testing.T) {
 			}
 		})
 	})
+}
+
+// A panic in an act that holds the controllers leaves none of them held: an act that comes before the restart is carried
+// out, and the node restarts.
+func TestActPanicReleases(t *testing.T) {
+	for _, c := range []struct {
+		what, act, body string
+		bricked         bool
+	}{
+		{what: "an AC cycle", act: "ac-cycle", body: `{"computer":"host"}`},
+		{what: "a replacement of a dark BMC", act: "replace", body: `{"component":"bmc","serial":"SN-0002"}`, bricked: true},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			r := replaceable(t)
+			if c.bricked {
+				brick(t, r)
+			}
+			restarting, goOn := make(chan struct{}), make(chan struct{})
+			var once atomic.Bool
+			faulting(t, func(_ int, unit string) {
+				switch {
+				case unit == "act" && once.CompareAndSwap(false, true):
+					panic("a bug in the act")
+				case unit == "restart":
+					close(restarting)
+					<-goOn
+				}
+			})
+			if code, _, err := nodetest.AdminSent(r.n, "POST", "/admin/v1/machine/"+c.act, c.body); err == nil {
+				t.Fatalf("the act that panicked = %d, want a connection closed", code)
+			}
+			nodetest.Within(t, restarting)
+			second := make(chan func(string), 1)
+			go func() { second <- r.n.current().Hold() }()
+			nodetest.Within(t, second)("")
+			close(goOn)
+			servingAgain(t, r.n.RedfishAddr().String())
+		})
+	}
 }
 
 // TestOperatorErrors holds each way the node refuses or fails an operator request to the status the operator answers

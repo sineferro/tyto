@@ -5,7 +5,6 @@ package command
 import (
 	"bytes"
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -16,15 +15,10 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 
-	"github.com/sineferro/tyto/capture"
-	"github.com/sineferro/tyto/compare"
+	"github.com/sineferro/tyto/internal/cli"
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/record"
-	"github.com/sineferro/tyto/sanitize"
-	"github.com/sineferro/tyto/serve"
 )
 
 var update = flag.Bool("update", false, "rewrite the generated references in docs/reference")
@@ -38,25 +32,17 @@ type documented struct {
 	flags []config.Flag
 }
 
-var documentedCommands = []documented{
-	{"tyto capture", capture.Exits, capture.Flags},
-	{"tyto capture sanitize", sanitizeExits, sanitize.Flags},
-	{"tyto capture tag", tagExits, capture.TagFlags},
-	{"tyto capture verify", verifyExits, sanitize.VerifyFlags},
-	{"tyto fw", fwExits, nil},
-	{"tyto fw probe", probeExits, probeFlags},
-	{"tyto record", recordExits, record.Flags},
-	{"tyto record ipmi", recordShimExits, record.ShimFlags},
-	{"tyto record sanitize", recordSanitizeExits, sanitize.PairedFlags},
-	{"tyto record summarize", recordSummarizeExits, nil},
-	{"tyto record verify", recordVerifyExits, record.VerifyFlags},
-	{"tyto roost", roostExits, nil},
-	{"tyto roost check", roostExits, checkFlags},
-	{"tyto roost compare", compare.Exits, compareFlags},
-	{"tyto roost gaps", gapsExits, gapsFlags},
-	{"tyto roost init", roostExits, nil},
-	{"tyto roost scaffold", scaffoldExits, scaffoldFlag},
-	{"tyto serve", serveExits, serve.Flags},
+var documentedCommands = documentedIn("tyto", tools())
+
+// documentedIn is each command of tools, under the command at parent, in the order of their paths.
+func documentedIn(parent string, tools []cli.Tool) (out []documented) {
+	for _, t := range tools {
+		name, _, _ := strings.Cut(t.Use, " ")
+		path := parent + " " + name
+		out = append(append(out, documented{path, t.Exits, t.Flags}), documentedIn(path, t.Sub)...)
+	}
+	slices.SortFunc(out, func(a, b documented) int { return strings.Compare(a.path, b.path) })
+	return out
 }
 
 // commands is every command of the tree a user can run, in the order its help lists them.
@@ -70,78 +56,8 @@ func commands(cmd *cobra.Command) []*cobra.Command {
 	return out
 }
 
-// checkDocumented says how docs and the tree under root disagree: a command whose help has an exit block that docs
-// lacks, or the reverse, or a pairing whose rows or flags are not the ones the command's help is drawn from.
-func checkDocumented(root *cobra.Command, docs []documented) error {
-	var errs []error
-	seen := map[string]bool{}
-	for _, cmd := range commands(root) {
-		path := cmd.CommandPath()
-		i := slices.IndexFunc(docs, func(d documented) bool { return d.path == path })
-		hasBlock := strings.Contains(cmd.Long, "\n\nExit codes:")
-		if i < 0 {
-			if hasBlock {
-				errs = append(errs, fmt.Errorf("%s has an exit block and is not documented", path))
-			}
-			continue
-		}
-		d := docs[i]
-		seen[path] = true
-		if !strings.HasSuffix(cmd.Long, "\n\n"+exit.Block(d.exits)) {
-			errs = append(errs, fmt.Errorf("%s: its help's exit block is not drawn from the rows paired with it", path))
-		}
-		var bound, want []string
-		cmd.LocalFlags().VisitAll(func(f *pflag.Flag) {
-			if f.Name != "help" {
-				bound = append(bound, f.Name)
-			}
-		})
-		for _, f := range d.flags {
-			if onCommandLine(f) {
-				want = append(want, f.Name)
-			}
-		}
-		slices.Sort(bound)
-		slices.Sort(want)
-		if !slices.Equal(bound, want) {
-			errs = append(errs, fmt.Errorf("%s: its flags %v are not the table paired with it, %v", path, bound, want))
-		}
-	}
-	for _, d := range docs {
-		if !seen[d.path] {
-			errs = append(errs, fmt.Errorf("%s is documented and is no command of the tree", d.path))
-		}
-	}
-	return errors.Join(errs...)
-}
-
 func onCommandLine(f config.Flag) bool {
 	return !f.Secret && (f.Where == config.Anywhere || f.Where == config.Alone)
-}
-
-func TestDocumentedCommands(t *testing.T) {
-	if err := checkDocumented(newRoot(nil), documentedCommands); err != nil {
-		t.Error(err)
-	}
-	t.Run("a wrong pairing is caught", func(t *testing.T) {
-		for name, docs := range map[string][]documented{
-			"rows":    swap(func(d *documented) { d.exits = sanitizeExits }),
-			"flags":   swap(func(d *documented) { d.flags = sanitize.Flags }),
-			"missing": documentedCommands[1:],
-			"extra":   append(slices.Clone(documentedCommands), documented{path: "tyto nothing"}),
-		} {
-			if checkDocumented(newRoot(nil), docs) == nil {
-				t.Errorf("%s: a wrong pairing passes", name)
-			}
-		}
-	})
-}
-
-// swap is documentedCommands with change made to capture's pairing.
-func swap(change func(*documented)) []documented {
-	docs := slices.Clone(documentedCommands)
-	change(&docs[0])
-	return docs
 }
 
 func header(title, intro string) string {
@@ -232,8 +148,8 @@ func exitReference(root *cobra.Command, docs []documented) string {
 const configIntro = `Each setting of a command, and where it may be given. A value is taken from the command line first,
 then the environment, then the ` + "`--config`" + ` file, then the default. The file is one YAML mapping of setting names
 to values, at most 1 MiB, and an unknown or repeated key is refused. A credential is read from the environment alone.
-A fixed setting is no setting: its default always stands. Any ` + "`TYTO_`" + ` variable a command does not read is
-refused, naming it, except those that begin ` + "`TYTO_TEST_`" + `, which belong to the tests.`
+A fixed setting is no setting: its default always stands. A ` + "`TYTO_`" + ` variable whose name no command
+reads is refused, naming it, except those that begin ` + "`TYTO_TEST_`" + `, which belong to the tests.`
 
 // sources are where a command whose table is flags reads f from.
 func sources(f config.Flag, flags []config.Flag) string {

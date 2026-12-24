@@ -15,10 +15,11 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/tyto/view/https"
 )
 
 // sensorEntry is the report entry of a sensor, as served: its value and stamp, its stale mark, "none" where it holds none,
@@ -214,7 +215,7 @@ func TestHungController(t *testing.T) {
 			var hs <-chan error
 			runsOn(t, r, func() {
 				wantSet(t, r.n, "stuck", "")
-				held := heldOn(t, hooks.OnNodeAccepted, r.n.RedfishAddr())
+				held := heldOn(t, node.OnAccepted, r.n.RedfishAddr())
 				hs = startedTLS(t, r.n)
 				received(t, held, "the stuck surface holds no handshake made under it")
 			}, func() {
@@ -235,7 +236,7 @@ func TestHungController(t *testing.T) {
 			var hung *tls.Conn
 			runsOn(t, r, func() {
 				adminWant(t, r.n, 200, "POST", "/admin/v1/protocol/faults/add", `{"kind":"hang"}`)
-				held := heldOn(t, hooks.OnHTTPSHeld, r.n.RedfishAddr())
+				held := heldOn(t, https.OnHeld, r.n.RedfishAddr())
 				hung, _ = sent(t, r.n.RedfishAddr().String(), report, "")
 				received(t, held, "the hang holds no request made under it")
 			}, func() {

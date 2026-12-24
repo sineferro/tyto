@@ -358,7 +358,7 @@ func Kinds(files map[string]string) ([]string, error) {
 				switch callee(n) {
 				case "yamlread.Header":
 					at = 2
-				case "header", "decode", "decodeJSON":
+				case "header", "decode", "decodeJSON", "document":
 				default:
 					return true
 				}

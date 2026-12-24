@@ -55,14 +55,14 @@ func (v *VM) prepare() error {
 var halfWritten = regexp.MustCompile(`^(` + regexp.QuoteMeta(varsFile) + `|` + regexp.QuoteMeta(noneFile) +
 	`|disk[0-9]+\.raw)` + regexp.QuoteMeta(partInfix) + `[0-9]+$`)
 
-// sweep removes what a VM that was killed in the middle of replace left, by the form of its names.
-func sweep(dir string) error {
+// sweep removes the files of dir that a VM which was killed left behind, by the form of their names.
+func sweep(dir string, names *regexp.Regexp) error {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, e := range ents {
-		if e.Type().IsRegular() && halfWritten.MatchString(e.Name()) {
+		if e.Type().IsRegular() && names.MatchString(e.Name()) {
 			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
 				return err
 			}
@@ -72,10 +72,10 @@ func sweep(dir string) error {
 }
 
 func (v *VM) fill(dir string) error {
-	if err := sweep(dir); err != nil {
+	if err := sweep(dir, halfWritten); err != nil {
 		return err
 	}
-	if err := sweepImages(dir); err != nil {
+	if err := sweep(dir, leftover); err != nil {
 		return err
 	}
 	v.vars = filepath.Join(dir, varsFile)

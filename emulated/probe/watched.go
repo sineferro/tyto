@@ -3,6 +3,8 @@
 package probe
 
 import (
+	"slices"
+
 	"github.com/sineferro/tyto/emulated"
 )
 
@@ -14,15 +16,10 @@ var banks = [...][2]uint32{{0x004, 0x008}, {0x024, 0x028}, {0x074, 0x098}, {0x07
 // watched is the pins of the main controller that the firmware has as inputs with their interrupt on, as a service that waits
 // for a line's edges has them, or why they are not known. An input the firmware only reads looks as one it never asked for.
 func watched(c *emulated.Controller, named []Controller) (out []string, unknown string) {
-	i := -1
-	for j := range named {
-		if named[j].Kind == KindMain {
-			i = j
-		}
-	}
+	i := slices.IndexFunc(named, func(c Controller) bool { return c.Kind == KindMain })
 	switch {
 	case i < 0:
-		return nil, "the image's device tree names no main gpio controller"
+		return nil, "the image's device tree names no line of the main gpio controller"
 	case !named[i].banked || named[i].addr > 1<<32-0x200:
 		return nil, "its registers are not laid out as this probe reads them"
 	}

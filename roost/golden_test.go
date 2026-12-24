@@ -52,7 +52,7 @@ func TestGoldensChecked(t *testing.T) {
 	})
 	t.Run("more goldens than allowed are refused, and exactly so many are not", func(t *testing.T) {
 		defer roost.SetGoldenLimits(8, 3, 64)()
-		if err := checks(naming(t, map[string]string{"g": "", "h": "", "i": ""})); err != nil {
+		if err := checks(naming(t, map[string]string{"g": "", "h": "", "i": "", ".DS_Store": ""})); err != nil {
 			t.Errorf("Check of 3 goldens = %v", err)
 		}
 		if err := checks(naming(t, map[string]string{"g": "", "h": "", "i": "", "j": ""})); !errors.Is(err, roost.ErrTooMany) {

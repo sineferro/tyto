@@ -67,6 +67,10 @@ type Place struct {
 	Apart bool
 }
 
+func byPlace(x, y Place) int {
+	return cmp.Or(strings.Compare(x.Path, y.Path), strings.Compare(x.Pointer, y.Pointer))
+}
+
 // Quantity is one physical quantity and every place the capture shows it.
 type Quantity struct {
 	Kind   Kind
@@ -82,11 +86,11 @@ type Table struct {
 	Quantities []Quantity
 }
 
-// maxScalars bounds the scalars of one body the table reads; maxTotal and maxTotalBytes bound, by count and by
+// maxScalars bounds the scalars of one body the table reads; totalBound and totalByteBound bound, by count and by
 // bytes, those it keeps of every body.
 const maxScalars = 1 << 16
 
-var maxTotal, maxTotalBytes = 1 << 20, 64 << 20
+const totalBound, totalByteBound = 1 << 20, 64 << 20
 
 // The readings the legacy Thermal and Power resources, and ThermalMetrics, give: each array member stands at its
 // index.
@@ -126,8 +130,11 @@ var (
 )
 
 func kept(p []byte) bool {
-	return ruled[string(p[bytes.LastIndexByte(p, '/')+1:])] || topRuled[string(p)] || memberRef.Match(p) ||
-		wildcardValue.Match(p) || partSerial.Match(p)
+	name := p[bytes.LastIndexByte(p, '/')+1:]
+	// Each pattern is tried only at a pointer that can match it, as this is asked of every scalar of a capture.
+	return ruled[string(name)] || topRuled[string(p)] || string(name) == "@odata.id" && memberRef.Match(p) ||
+		string(name) == "SerialNumber" && partSerial.Match(p) ||
+		bytes.HasPrefix(p, []byte("/Wildcards/")) && wildcardValue.Match(p)
 }
 
 // literal is one scalar of a body: its kind as jsontext names it, and its text, a string's unquoted.
@@ -221,9 +228,7 @@ func Aliases(rs []Resource, rules profile.Aliases) Table {
 	var t Table
 	for _, id := range slices.Sorted(maps.Keys(b.qs)) {
 		q := b.qs[id]
-		slices.SortFunc(q.Places[1:], func(x, y Place) int {
-			return cmp.Or(strings.Compare(x.Path, y.Path), strings.Compare(x.Pointer, y.Pointer))
-		})
+		slices.SortFunc(q.Places[1:], byPlace)
 		t.Quantities = append(t.Quantities, *q)
 	}
 	return t
@@ -239,6 +244,7 @@ func (b *builder) named() map[string]map[string]bool {
 		for _, p := range bd.pointers {
 			prop := bd.at[p]
 			path, pointer, ok := strings.Cut(prop.text, "#")
+			path = linked(b.bodies, path)
 			target, held := b.bodies[path]
 			if !reportEntry.MatchString(p) || prop.kind != '"' || !ok || !held {
 				continue
@@ -351,7 +357,7 @@ func (b *builder) readings(bd *body) {
 		case strings.HasSuffix(p, "/DataSourceUri") && lit.kind == '"':
 			sibling := strings.TrimSuffix(p, "/DataSourceUri") + "/Reading"
 			r, ok := bd.at[sibling]
-			id, sensed := b.of[lit.text+"#/Reading"]
+			id, sensed := b.of[linked(b.bodies, lit.text)+"#/Reading"]
 			if !ok || r.kind != '0' && r.kind != '"' {
 				continue
 			}
@@ -396,9 +402,7 @@ func (b *builder) states(bd *body) {
 func (b *builder) identities() {
 	for _, text := range slices.Sorted(maps.Keys(b.serials)) {
 		places := b.serials[text]
-		slices.SortFunc(places, func(x, y Place) int {
-			return cmp.Or(strings.Compare(x.Path, y.Path), strings.Compare(x.Pointer, y.Pointer))
-		})
+		slices.SortFunc(places, byPlace)
 		members := map[string]string{}
 		one := true
 		for _, p := range places {
@@ -442,10 +446,25 @@ func (b *builder) members(bd *body) {
 		if !memberRef.MatchString(p) || lit.kind != '"' {
 			continue
 		}
-		if id, ok := b.of[lit.text+"#/Status/State"]; ok {
+		if id, ok := b.of[linked(b.bodies, lit.text)+"#/Status/State"]; ok {
 			b.join(id, Place{Path: bd.path, Pointer: strings.TrimSuffix(p, "/@odata.id"), Rule: MemberRule})
 		}
 	}
+}
+
+// linked is the path held keeps what link names under: the link's own, else its other slash form, since a service
+// answers both alike.
+func linked[V any](held map[string]V, link string) string {
+	if _, ok := held[link]; ok {
+		return link
+	}
+	bare := strings.TrimRight(link, "/")
+	for _, path := range []string{bare, bare + "/"} {
+		if _, ok := held[path]; ok {
+			return path
+		}
+	}
+	return link
 }
 
 // entries joins each report entry to the quantity at its property, or makes that property one.
@@ -461,6 +480,7 @@ func (b *builder) entries(bd *body) {
 		entry := strings.TrimSuffix(p, "/MetricProperty")
 		value, stamp := bd.at[entry+"/MetricValue"], bd.at[entry+"/Timestamp"]
 		path, pointer, ok := strings.Cut(prop.text, "#")
+		path = linked(b.bodies, path)
 		if value.kind != '"' {
 			continue
 		}

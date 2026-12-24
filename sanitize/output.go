@@ -43,12 +43,9 @@ type written struct {
 	opaque, pages map[string]bool
 }
 
-// errorPage says whether a response that is not JSON is a small error page, which is swept and scanned as text with
-// no notice: a 4xx or 5xx status, a text type or none, and at most 4096 bytes decoded.
-func errorPage(r capdir.Request, n int) bool { return errorPageOf(r.Status, r.RespHeaders, n) }
-
-// errorPageOf is errorPage for an answer's status and headers.
-func errorPageOf(status int, headers [][2]string, n int) bool {
+// errorPage says whether an answer of n bytes decoded that is not JSON is a small error page, which is swept and scanned as
+// text with no notice: a 4xx or 5xx status, a text type or none, and at most 4096 bytes.
+func errorPage(status int, headers [][2]string, n int) bool {
 	media, typed := "", false
 	for _, h := range headers {
 		if strings.EqualFold(h[0], "Content-Type") {
@@ -152,11 +149,8 @@ func emptyMembers(body []byte) []byte {
 	if tok, err := d.ReadToken(); err != nil || tok.Kind() != '{' {
 		return body
 	}
-	type span struct {
-		start, end int
-		with       string
-	}
-	var spans []span
+	var out []byte
+	last := 0
 	for d.PeekKind() != '}' {
 		name, err := d.ReadToken()
 		if err != nil {
@@ -180,25 +174,19 @@ func emptyMembers(body []byte) []byte {
 			return body
 		}
 		end := int(d.InputOffset())
-		spans = append(spans, span{end - len(v), end, with})
-	}
-	var out []byte
-	last := 0
-	for _, sp := range spans {
-		out = append(out, body[last:sp.start]...)
-		out = append(out, sp.with...)
-		last = sp.end
+		out = append(append(out, body[last:end-len(v)]...), with...)
+		last = end
 	}
 	return append(out, body[last:]...)
 }
 
-func setLength(hs [][2]string, was, now int) {
-	for i, h := range hs {
-		// A length written with a sign or leading zeros counts as the number it reads as.
-		if n, err := strconv.Atoi(h[1]); strings.EqualFold(h[0], "Content-Length") && err == nil && n == was {
-			hs[i][1] = strconv.Itoa(now)
-		}
+// lengthNow is the value v of a header once its body of was bytes takes now. A length written with a sign or leading
+// zeros counts as the number it reads as.
+func lengthNow(name, v string, was, now int64) string {
+	if n, err := strconv.ParseInt(v, 10, 64); strings.EqualFold(name, "Content-Length") && err == nil && n == was {
+		return strconv.FormatInt(now, 10)
 	}
+	return v
 }
 
 // headers is a line's headers swept, with the indexes of the values still escaped. Each original in a header
@@ -289,21 +277,16 @@ func (p *plan) capture(c capdir.Capture, w *written) capdir.Capture {
 		}
 	}
 	for _, f := range []struct {
-		name string
+		path []string
 		v    *string
-	}{{"target", &c.Target}, {"note", &c.Note}, {"platformId", &c.PlatformID}, {"role", &c.Role}, {"family", &c.Family},
-		{"tool", &c.Tool}, {"auth", &c.Auth}} {
-		*f.v = p.field(w, "capture.json", []string{f.name}, *f.v, false)
+	}{{[]string{"target"}, &c.Target}, {[]string{"note"}, &c.Note}, {[]string{"platformId"}, &c.PlatformID},
+		{[]string{"role"}, &c.Role}, {[]string{"family"}, &c.Family}, {[]string{"tool"}, &c.Tool}, {[]string{"auth"}, &c.Auth},
+		{[]string{"tls", "version"}, &c.TLS.Version}, {[]string{"tls", "cipher"}, &c.TLS.Cipher}} {
+		*f.v = p.field(w, "capture.json", f.path, *f.v, false)
 	}
 	// The note is an operator's free text, which no rule reads.
 	if w != nil && c.Note != "" {
 		w.words = append(w.words, placeRef{file: "capture.json", path: []string{"note"}})
-	}
-	for _, f := range []struct {
-		name string
-		v    *string
-	}{{"version", &c.TLS.Version}, {"cipher", &c.TLS.Cipher}} {
-		*f.v = p.field(w, "capture.json", []string{"tls", f.name}, *f.v, false)
 	}
 	c.States = slices.Clone(c.States)
 	for i := range c.States {
@@ -315,14 +298,13 @@ func (p *plan) capture(c capdir.Capture, w *written) capdir.Capture {
 	for i := range c.Caps {
 		c.Caps[i].Collection = p.field(w, "capture.json", []string{"caps", at(i), "collection"}, c.Caps[i].Collection, false)
 	}
-	switch {
-	case p.leaf == "":
+	if p.leaf != "" && p.subject != "" {
+		c.TLS.Subject, c.TLS.Issuer = p.subject, p.issuer
+	} else {
 		c.TLS.Subject, c.TLS.Issuer = p.dn(w, "subject", c.TLS.Subject), p.dn(w, "issuer", c.TLS.Issuer)
-	case p.subject != "":
-		c.TLS.LeafSHA256, c.TLS.Subject, c.TLS.Issuer = p.leaf, p.subject, p.issuer
-	default:
+	}
+	if p.leaf != "" {
 		c.TLS.LeafSHA256 = p.leaf
-		c.TLS.Subject, c.TLS.Issuer = p.dn(w, "subject", c.TLS.Subject), p.dn(w, "issuer", c.TLS.Issuer)
 	}
 	return c
 }
@@ -333,18 +315,19 @@ func resource(url string) string { return strings.TrimSuffix(pathOf(url), "/") }
 // sweepJSON is a JSON body with every string value and number swept. The body's member names and the type
 // annotations, which name the schema, are never rewritten; each original in one, or in a path segment that names
 // a member, or left after the sweep, is noted. A number swept to what is no number stays, and is noted; so does
-// every number of a verbatim document, which is never rewritten. A word is replaced where a rule classed it alone,
-// and a string that holds JSON, two documents deep, is swept value by value and name by name.
+// every number of a verbatim document, which is never rewritten. An original inside a longer number is noted
+// as one glued in a string is. A word is replaced where a rule classed it alone, and a string that holds JSON, two
+// documents deep, is swept value by value and name by name.
 // sweepJSON sweeps a body; placed are the originals collected at its classed strings, by offset, each of which the
-// sweep must replace there, or it is kept. registry says the body is a registry or schema served where they are, whose
-// prose is swept as prose.
+// sweep must replace there, or it is kept; passwords are the offsets of strings redacted whole. registry
+// says the body is a registry or schema served where they are, whose prose is swept as prose.
 func (p *plan) sweepJSON(w *written, set *rules.Set, file string, body []byte, verbatim, registry bool,
-	placed map[int][]identity.Original) ([]byte, int, error) {
-	return p.sweepDoc(w, set, file, body, verbatim, registry, 0, nil, nil, placed)
+	placed map[int][]identity.Original, passwords map[int]bool) ([]byte, int, error) {
+	return p.sweepDoc(w, set, file, body, verbatim, registry, 0, nil, nil, placed, passwords)
 }
 
 func (p *plan) sweepDoc(w *written, set *rules.Set, file string, body []byte, verbatim, registry bool, depth int,
-	outer []string, outerIndex []bool, placed map[int][]identity.Original) ([]byte, int, error) {
+	outer []string, outerIndex []bool, placed map[int][]identity.Original, passwords map[int]bool) ([]byte, int, error) {
 	// A hit comes before the string it is at, so the last one read is the only one a string can have.
 	var hit func(rules.Hit)
 	var read *rules.Set // the rules, when a hit is wanted
@@ -363,6 +346,7 @@ func (p *plan) sweepDoc(w *written, set *rules.Set, file string, body []byte, ve
 		}
 	}
 	return rewriteStrings(body, read, hit, func(v string, path []string, index []bool, at int, num bool) string {
+		common := !num && !verbatim && p.common[strings.ToLower(v)] && credMember(memberOf(path, index))
 		if depth > 0 {
 			path, index = outer, outerIndex
 		}
@@ -380,6 +364,10 @@ func (p *plan) sweepDoc(w *written, set *rules.Set, file string, body []byte, ve
 		if n := len(path); n > 0 && path[n-1] == "Model" && !num && p.vendor != nil && p.vendor(strings.ToLower(v)) {
 			return v
 		}
+		if passwords[at] || common {
+			w.redacted++
+			return redaction(len(v))
+		}
 		if at == classedAt && !num {
 			w.words = append(w.words, placeRef{file, slices.Clone(path), slices.Clone(index)})
 			return classedTo
@@ -393,7 +381,7 @@ func (p *plan) sweepDoc(w *written, set *rules.Set, file string, body []byte, ve
 				// What the document keeps is noted where it stands in the string, by the string's own sweep where the
 				// document spells it as it is.
 				in := &written{}
-				if out, _, err := p.sweepDoc(in, set, file, inner, false, false, depth+1, path, index, nil); err == nil {
+				if out, _, err := p.sweepDoc(in, set, file, inner, false, false, depth+1, path, index, nil, nil); err == nil {
 					r := p.sw.sweep(string(out), false)
 					w.redacted += in.redacted + r.redacted
 					w.words = append(w.words, in.words...)
@@ -411,17 +399,14 @@ func (p *plan) sweepDoc(w *written, set *rules.Set, file string, body []byte, ve
 			}
 		}
 		if num && !p.numbers[v] {
-			if p.tokens[v] {
-				w.note(file, path, index, []leftover{{v, string(identity.Serial), 0, nil}})
+			left := []leftover{{v, string(identity.Serial), 0, nil}}
+			if !p.tokens[v] {
+				left = p.sw.gluedIn(v)
 			}
+			w.note(file, path, index, left)
 			return v
 		}
-		var r swept
-		if registry && depth == 0 && !num && staticText(path, index) {
-			r = p.sw.sweepProse(v)
-		} else {
-			r = p.sw.sweepURLs(v, false, !num)
-		}
+		r := p.sw.sweepIn(v, false, !num, registry && depth == 0 && !num && staticText(path, index))
 		w.redacted += r.redacted
 		if num && r.text != v && (verbatim || !number.MatchString(r.text)) {
 			w.note(file, path, index, []leftover{{v, string(identity.Serial), 0, nil}})
@@ -480,8 +465,9 @@ func (p *plan) held(text string, depth int) ([]leftover, bool) {
 			deeper, _ := p.held(v, depth+1)
 			left = append(left, deeper...)
 		}
+		in := offsets{raw: raw}
 		for _, l := range left {
-			l.at = s.Start + rawAt(raw, l.at)
+			l.at = s.Start + in.of(l.at)
 			out = append(out, l)
 		}
 		return nil
@@ -489,25 +475,35 @@ func (p *plan) held(text string, depth int) ([]leftover, bool) {
 	return out, err == nil
 }
 
-// rawAt is the offset in raw, a JSON string with its quotes, of what stands n bytes into the string it reads as.
-func rawAt(raw []byte, n int) int {
-	at := 1
-	for n > 0 && at < len(raw)-1 {
+// offsets gives where in raw, a JSON string with its quotes, what stands n bytes into the string it reads as is. It goes on
+// from the last place asked for, so asking for each in turn reads raw once.
+type offsets struct {
+	raw   []byte
+	at, n int
+}
+
+func (o *offsets) of(n int) int {
+	if o.at == 0 || n < o.n {
+		o.at, o.n = 1, 0
+	}
+	from := o.at
+	for o.n < n && o.at < len(o.raw)-1 {
 		size, read := 1, 1
-		if raw[at] == '\\' {
+		if o.raw[o.at] == '\\' {
 			size = 2
-			if raw[at+1] == 'u' {
+			if o.raw[o.at+1] == 'u' {
 				size = 6
-				if r, err := strconv.ParseUint(string(raw[at+2:at+6]), 16, 32); err == nil && r >= 0xd800 && r < 0xdc00 &&
-					bytes.HasPrefix(raw[at+6:], []byte(`\u`)) {
+				if r, err := strconv.ParseUint(string(o.raw[o.at+2:o.at+6]), 16, 32); err == nil && r >= 0xd800 && r < 0xdc00 &&
+					bytes.HasPrefix(o.raw[o.at+6:], []byte(`\u`)) {
 					size = 12
 				}
-				read = len(rules.Unquote(slices.Concat([]byte{'"'}, raw[at:at+size], []byte{'"'})))
+				read = len(rules.Unquote(slices.Concat([]byte{'"'}, o.raw[o.at:o.at+size], []byte{'"'})))
 			}
 		}
-		at, n = at+size, n-read
+		o.at, o.n = o.at+size, o.n+read
 	}
-	return at
+	counted("offsets", o.at-from)
+	return o.at
 }
 
 // withoutETags is doc with each @odata.etag member, by its name read and case aside, that drop takes left out, in
@@ -703,7 +699,8 @@ func (p *plan) sweptBody(res *written, c *collector, i int, r capdir.Request, da
 		b = emptyMembers(b)
 	}
 	set := c.set.For(r.URL, c.oem)
-	nb, changed, err := p.sweepJSON(res, set, r.Body.File, b, c.verbatim[i], c.verbatim[i] && verbatimURL(r.URL), c.placed[i])
+	nb, changed, err := p.sweepJSON(res, set, r.Body.File, b, c.verbatim[i], c.verbatim[i] && verbatimURL(r.URL), c.placed[i],
+		c.passwords[i])
 	if err != nil {
 		return nil, ob, err
 	}
@@ -771,13 +768,15 @@ func write(ctx context.Context, out string, marker []byte, d *capdir.Dir, c *col
 			if nb, ob, err = p.sweptBody(res, c, i, r, data); err != nil {
 				return nil, err
 			}
-			if page = !ob.opaque && !validJSON(ob.plain) && errorPage(r, len(ob.plain)); page {
+			if page = !ob.opaque && !validJSON(ob.plain) && errorPage(r.Status, r.RespHeaders, len(ob.plain)); page {
 				res.errorPages++
 			}
 			opaque = ob.opaque
 			nb, drops, members = e.body(i, ob.opaque, ob.plain, nb)
 			if nb = ob.out(data, nb); !bytes.Equal(nb, data) {
-				setLength(n.RespHeaders, len(data), len(nb))
+				for k, h := range n.RespHeaders {
+					n.RespHeaders[k][1] = lengthNow(h[0], h[1], int64(len(data)), int64(len(nb)))
+				}
 			}
 		}
 		if e.on {

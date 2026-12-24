@@ -62,15 +62,7 @@ func levelledIn(t *testing.T, dir, platform string, through func(to leveller) le
 	clk := clock.NewDriven(epoch)
 	n, err := node.New(res, cfg.config(), clk)
 	testkit.Must(t, err)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- n.Serve(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := nodetest.Within(t, done); err != nil {
-			t.Errorf("Serve = %v after its context ended, want nil", err)
-		}
-	})
+	nodetest.Serving(t, n)
 	return &replay{n: n, clk: clk, store: res.Store(), client: wireClient(t, n.RedfishAddr().String()),
 		account: replayAccount}
 }

@@ -67,7 +67,9 @@ func FuzzCounter(f *testing.F) {
 		wholeRate := !strings.Contains(zero, ".") // a counter's zero is written in its rate's decimals
 		for tick := range int64(3) {
 			was := texts[c]
-			texts = g.Sample(1, tick, []bool{true, true, true}, func(string) bool { return on }, nil, nil, offset, texts)
+			live := []bool{true, true, true}
+			texts = g.Sample(signal.Sampling{Seed: 1, At: tick, Live: live, On: func(string) bool { return on },
+				Offset: offset, Last: texts})
 			if texts[c] == "" {
 				t.Fatalf("from %q the counter is left out", was)
 			}

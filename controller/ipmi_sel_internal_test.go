@@ -212,8 +212,8 @@ func TestLogGates(t *testing.T) {
 	}{
 		"a lockdown": {func(s *Sim, _ *IPMITable) { s.locked = true }, ipmi.ErrState},
 		"an update's lock": {func(s *Sim, _ *IPMITable) {
-			s.upd = &updating{flights: 1}
-			s.w.Update = &Update{Phases: &Phases{LockWrites: true}, Busy: "busy",
+			s.updates = &updating{flights: 1}
+			s.writeRules.Update = &Update{Phases: &Phases{LockWrites: true}, Busy: "busy",
 				Refusals: map[string]UpdateRefusal{"busy": {Now: &profile.Refusal{Status: 409, Form: profile.Empty}}}}
 		}, ipmi.ErrBusy},
 		"its standing": {func(_ *Sim, i *IPMITable) { i.may = func() error { return ipmi.ErrLevel } }, ipmi.ErrLevel},
@@ -431,7 +431,7 @@ func beforeTheLog(at time.Time) *Sim {
 	out := machine.Batch{At: at, Events: []machine.Event{{Seq: 1, Change: machine.Change{Key: "f:p.absent"}}}}
 	m := &history{batches: []machine.Batch{out}, whole: true}
 	own := &wallClock{}
-	return &Sim{w: &Writes{}, m: m, clk: clk, clock: own, shows: shownClock{at: Place{"/m", "/DateTime"}},
+	return &Sim{writeRules: &Writes{}, m: m, clk: clk, clock: own, shows: shownClock{at: Place{"/m", "/DateTime"}},
 		book: &logbook{m: m, clk: clk, clock: own, logs: []*grown{g}}}
 }
 

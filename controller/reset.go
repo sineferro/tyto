@@ -27,10 +27,7 @@ func (s *Sim) Lockdown(on bool) {
 // or the controller's reset or restore, has them refresh again from the first refresh due after it. A controller that
 // holds no entry answers ErrNoReports.
 func (s *Sim) StopReports(stop bool) error {
-	if s.rep == nil {
-		return ErrNoReports
-	}
-	return s.rep.stop(stop)
+	return s.reports.stop(stop)
 }
 
 // Reset is the controller's own reset. It must not be called from within a request, which resets by reboot.
@@ -85,18 +82,18 @@ func (s *Sim) Pause() func() { return s.operate() }
 // users of IPMI that both hold, and boots for what is left of from's boot. from must answer no more requests. It must not be
 // called from within a request.
 func (s *Sim) Continue(from *Sim) {
-	if s.t != nil && from.t != nil {
-		from.t.mu.Lock()
-		log := make([]*logged, len(from.t.log))
-		for i, e := range from.t.log {
+	if s.table != nil && from.table != nil {
+		from.table.mu.Lock()
+		log := make([]*logged, len(from.table.log))
+		for i, e := range from.table.log {
 			c := *e
 			log[i] = &c
 		}
-		size, dropped, arrivals := from.t.logBytes, from.t.dropped, from.t.arrivals
-		from.t.mu.Unlock()
-		s.t.mu.Lock()
-		s.t.log, s.t.logBytes, s.t.dropped, s.t.arrivals = log, size, dropped, arrivals
-		s.t.mu.Unlock()
+		size, dropped, arrivals := from.table.logBytes, from.table.dropped, from.table.arrivals
+		from.table.mu.Unlock()
+		s.table.mu.Lock()
+		s.table.log, s.table.logBytes, s.table.dropped, s.table.arrivals = log, size, dropped, arrivals
+		s.table.mu.Unlock()
 		s.users.takeKeys(from.users)
 	}
 	rows, gone := from.ipmiLog.held()
@@ -112,8 +109,9 @@ func (s *Sim) Continue(from *Sim) {
 	if !until.After(s.clk.Now()) {
 		return
 	}
-	if s.rep != nil {
-		s.rep.pause(until)
+	s.reports.pause(until)
+	if from.book == nil {
+		s.book.boots(until) // there was no log to carry the boot from
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
@@ -124,11 +122,11 @@ func (s *Sim) Continue(from *Sim) {
 // those of a platform that keeps them across a reset, where the reset is clean: one its service exits by itself for.
 func (s *Sim) reboot(factory, clean bool, by string) {
 	s.lose()
-	if s.t != nil {
-		if !clean || s.w == nil || !s.w.ResetKeepsSessions {
-			s.t.mu.Lock()
-			s.t.clear()
-			s.t.mu.Unlock()
+	if s.table != nil {
+		if !clean || s.writeRules == nil || !s.writeRules.ResetKeepsSessions {
+			s.table.mu.Lock()
+			s.table.clear()
+			s.table.mu.Unlock()
 		}
 		if factory {
 			s.factoryAccounts()
@@ -136,9 +134,7 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	}
 	s.lives.Add(1)
 	until := s.clk.Now().Add(s.boot)
-	if s.rep != nil {
-		s.rep.pause(until)
-	}
+	s.reports.pause(until)
 	if factory { // before the boot's own entries are dated
 		s.ntpClock(nil, s.m.View())
 	}
@@ -189,7 +185,7 @@ func (s *Sim) resetTarget(r *Request) (string, bool) {
 	if !ok || r.Method != http.MethodPost {
 		return "", false
 	}
-	_, ok = s.w.Systems[sys]
+	_, ok = s.writeRules.Systems[sys]
 	return sys, ok
 }
 
@@ -197,8 +193,8 @@ func (s *Sim) resetTarget(r *Request) (string, bool) {
 // its ActionInfo, or the family's refusal: a body naming anything but one ResetType, one not a string, or one not
 // advertised. A resource that advertises none takes those of fallback.
 func (s *Sim) resetType(r *Request, owner, action string, fallback []string, now time.Time) (string, *Answer) {
-	f := s.w.Forms
-	props := written(r.Write)
+	f := s.writeRules.Forms
+	props := setProps(r.Write)
 	if !wellFormed(props) || len(props) != 1 || props[0].Pointer != "/ResetType" {
 		a := s.reply(f.Malformed.V, now, "")
 		return "", &a
@@ -226,11 +222,11 @@ func (s *Sim) reset(r *Request, sys string, snap machine.Instant) Answer {
 	if _, refused := s.resetType(r, sys, "ComputerSystem.Reset", nil, snap.Now()); refused != nil {
 		return *refused
 	}
-	if a, acted := s.actBy(s.w.Resets, r, snap); acted {
+	if a, acted := s.actBy(s.writeRules.Resets, r, snap); acted {
 		return a
 	}
 	s.record(r.Method, r.Path, "ResetType")
-	return s.reply(s.w.Forms.Unsupported.V, snap.Now(), "", "ComputerSystem.Reset")
+	return s.reply(s.writeRules.Forms.Unsupported.V, snap.Now(), "", "ComputerSystem.Reset")
 }
 
 // managerResets are the manager reset types that restart a controller.
@@ -241,8 +237,8 @@ var managerResets = []string{"GracefulRestart", "ForceRestart"}
 // the manager does not advertise is refused as not in its list, and an advertised type that is no restart as
 // unsupported and listed.
 func (s *Sim) managerReset(r *Request, now time.Time) Answer {
-	f := s.w.Forms
-	rt, refused := s.resetType(r, s.w.Manager, "Manager.Reset", managerResets, now)
+	f := s.writeRules.Forms
+	rt, refused := s.resetType(r, s.writeRules.Manager, "Manager.Reset", managerResets, now)
 	switch {
 	case refused != nil:
 		return *refused
@@ -251,7 +247,7 @@ func (s *Sim) managerReset(r *Request, now time.Time) Answer {
 		return s.reply(f.Unsupported.V, now, "", "Manager.Reset")
 	}
 	a := s.reply(f.Done.V, now, "")
-	s.reboot(false, rt != "ForceRestart", ByManagerReset)
+	s.reboot(false, rt != "ForceRestart", byManagerReset)
 	return a
 }
 

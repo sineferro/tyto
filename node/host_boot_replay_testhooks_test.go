@@ -12,10 +12,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -33,12 +33,12 @@ func (c *carried) Unmet() []string { return c.v.Unmet() }
 type bootReplay struct {
 	t     *testing.T
 	r     *replay
-	prog  *vmtest.Program
+	prog  *qemutest.Program
 	path  string
 	vars  string
 	host  *carried
 	run   int
-	proc  *vmtest.Proc
+	proc  *qemutest.Proc
 	mu    sync.Mutex
 	said  strings.Builder
 	read  int
@@ -73,7 +73,7 @@ func replayedBoots(t *testing.T) *bootReplay {
 // plays has the next process be the nth of the recording.
 func (b *bootReplay) plays(n int) {
 	b.run = n
-	b.prog.Configure(b.prog.Path, vmtest.Conf{Recording: b.path, Run: n})
+	b.prog.Configure(b.prog.Path, qemutest.Conf{Recording: b.path, Run: n})
 }
 
 func (b *bootReplay) begun() {
@@ -176,11 +176,11 @@ func (b *bootReplay) first(name string) []byte {
 	b.t.Helper()
 	img, err := os.ReadFile(b.vars)
 	testkit.Must(b.t, err)
-	numbers := vmtest.Numbers(vmtest.NVStanding(img, name))
+	numbers := qemutest.Numbers(qemutest.NVStanding(img, name))
 	if len(numbers) == 0 {
 		return nil
 	}
-	return vmtest.NVStanding(img, vmtest.EntryName(numbers[0]))
+	return qemutest.NVStanding(img, qemutest.EntryName(numbers[0]))
 }
 
 var replayBMC = machine.Source{Kind: machine.Controller, ID: "bmc"}

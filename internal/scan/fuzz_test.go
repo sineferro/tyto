@@ -25,7 +25,8 @@ func FuzzScan(f *testing.F) {
 		"2001:db8:8000::99", "0123456789abcdef0123456789abcdef", "<redacted:9> 0E:11:22:33:44:57",
 		"a_b/3F2A9C1D_8B7E_4D2A_9C1B_0A1B2C3D4E5F", "'/redfish/v1/A/B_1/" + strings.Repeat("zQ7", 14) + "'",
 		"max_idle_ns: 440795210634 ns", "eth0 mac: 0a1b2c3d4e5f", "0e11.225a.4455", "0E11225A4455",
-		"5a5a5a5a0123456789abcdef0123456789abcdef+Zz9"} {
+		"5a5a5a5a0123456789abcdef0123456789abcdef+Zz9", "$6$rounds=5000$rvsalt$" + strings.Repeat("rvPlanted0", 9),
+		"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJydiJ9." + strings.Repeat("rv-Planted_", 4), "$1$$2$$"} {
 		f.Add(s, uint8(0), false)
 		f.Add(s, uint8(5), true)
 	}

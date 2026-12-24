@@ -15,8 +15,8 @@ import (
 
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/serve"
 	"github.com/sineferro/tyto/testing/machines"
 )
 
@@ -74,7 +74,7 @@ func TestRoost(t *testing.T) {
 			{[]string{"roost", "init", held}, "tyto roost init: the directory is not empty\n"},
 			{[]string{"roost", "init", filepath.Join(t.TempDir(), "HUNTER2", "r")},
 				"tyto roost init: the directory cannot be made\n"},
-			{[]string{"roost", "init"}, args("roost init")},
+			{[]string{"roost", "init"}, "tyto roost init: init takes one directory\n"},
 			{[]string{"roost", "init", "a", "b"}, args("roost init")},
 			{[]string{"roost", "check", "a", "b"}, args("roost check")},
 			{[]string{"roost", "HUNTER2"}, args("roost")},
@@ -293,25 +293,13 @@ func TestRoostExit(t *testing.T) {
 		{"a refusal of no known kind is internal", fmt.Errorf("roost: x %w", admission.Refuse("other", nil)), 5},
 		{"a directory the caller must fix is a usage error", fmt.Errorf("roost: %w", roost.ErrNoDir), 2},
 		{"anything else the roost refused is policy", errors.New("roost: a file is not valid"), 4},
-		{"a check that failed of itself is internal", fmt.Errorf("x: %w", serve.ErrInternal), 5},
+		{"a check that failed of itself is internal", fmt.Errorf("x: %w", roostcheck.ErrInternal), 5},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := exit.Code(roostExit(c.err)); got != c.want {
 				t.Errorf("exit %d for %v, want %d", got, c.err, c.want)
 			}
 		})
-	}
-}
-
-// A check that fails of itself ends the command as an internal error, in fixed words that quote nothing of the failure.
-func TestRoostCheckInternal(t *testing.T) {
-	was := checkRoost
-	t.Cleanup(func() { checkRoost = was })
-	checkRoost = func(string) ([]string, error) { return nil, serve.ErrInternal }
-	var out, errs bytes.Buffer
-	if code := Main([]string{"roost", "check", t.TempDir()}, &out, &errs); code != 5 || out.String() != "" ||
-		errs.String() != "tyto roost check: internal error\n" {
-		t.Errorf("exit %d, stdout %q, stderr %q; want 5 and the fixed words", code, out.String(), errs.String())
 	}
 }
 

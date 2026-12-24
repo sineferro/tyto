@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // OEM is what Config.OEM reads and does, each command by its place there.
@@ -28,7 +29,7 @@ type OEMCommand struct {
 }
 
 // oem is the command of Config.OEM that takes a request.
-func (c *call) oem(m ipmi.Message) (e entry, ok bool) {
+func (c *call) oem(m rmcp.Message) (e entry, ok bool) {
 	rows := c.e.cfg.oem
 	n := slices.IndexFunc(rows, func(r OEMCommand) bool { return r.Takes(m.NetFn, m.Command, m.Data) })
 	if n < 0 {

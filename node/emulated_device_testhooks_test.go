@@ -19,9 +19,8 @@ import (
 	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/emulated/mctp"
-	"github.com/sineferro/tyto/emulated/pldm"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -55,40 +54,23 @@ func TestEmulatedDevicePart(t *testing.T) {
 				t.Errorf("the flash taken %t leaves %+v", took, got)
 			}
 		})
-		t.Run("a restore gives up the update under way", func(t *testing.T) {
-			e, _, d, got := deviceNode(t)
-			if eid := controlled(t, d, got, mctp.CmdSetEID, 0, 9); eid[1] != 9 {
-				t.Fatalf("the endpoint ID was not set: %x", eid)
-			}
-			// 4096 bytes at a time, one component, one request outstanding, the set's version "v".
-			begin := []byte{0, 0x10, 0, 0, 1, 0, 1, 0, 0, pldm.StringASCII, 1, 'v'}
-			if r := asked(t, d, got, pldm.CmdRequestUpdate, begin); r[0] != pldm.Success {
-				t.Fatalf("RequestUpdate = %x", r)
-			}
-			snap, err := e.n.snapshot()
-			testkit.Must(t, err)
-			testkit.Must(t, e.n.restore(snap))
-			if r := asked(t, d, got, pldm.CmdGetStatus, nil); r[0] != pldm.Success || r[1] != 0 {
-				t.Errorf("GetStatus after the restore = %x, want the state idle", r)
-			}
-		})
 		for _, row := range []struct {
 			name string
-			act  func(t *testing.T, e *emuNode, f *vmtest.Proc)
+			act  func(t *testing.T, e *emuNode, f *qemutest.Proc)
 			eid  byte
 		}{
-			{"an AC loss takes the device's endpoint ID", func(t *testing.T, e *emuNode, f *vmtest.Proc) {
+			{"an AC loss takes the device's endpoint ID", func(t *testing.T, e *emuNode, f *qemutest.Proc) {
 				operated(t, e.n, "ac-loss", feedA)
 				gone(t, f)
 				operated(t, e.n, "ac-restore", feedA)
 				e.run(t)
 			}, 0},
-			{"an AC cycle takes it", func(t *testing.T, e *emuNode, f *vmtest.Proc) {
+			{"an AC cycle takes it", func(t *testing.T, e *emuNode, f *qemutest.Proc) {
 				operated(t, e.n, "ac-cycle", hostBody)
 				gone(t, f)
 				e.run(t)
 			}, 0},
-			{"a reset of the BMC leaves it", func(t *testing.T, e *emuNode, f *vmtest.Proc) {
+			{"a reset of the BMC leaves it", func(t *testing.T, e *emuNode, f *qemutest.Proc) {
 				adminWant(t, e.n, 204, "POST", "/admin/v1/controller/reset", bmcBody)
 				f.Await("system_reset")
 			}, 9},
@@ -108,9 +90,9 @@ func TestEmulatedDevicePart(t *testing.T) {
 }
 
 // deviceNode is the counted machine with a firmware device of card1 on a bus of its BMC, and what the device writes.
-func deviceNode(t *testing.T) (*emuNode, *vmtest.Proc, i2c.Device, <-chan []byte) {
+func deviceNode(t *testing.T) (*emuNode, *qemutest.Proc, i2c.Device, <-chan []byte) {
 	t.Helper()
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 	sum := sha256.Sum256(emutest.Image())
@@ -166,17 +148,6 @@ func controllerBus(t *testing.T, path string) <-chan []byte {
 		}
 	}()
 	return got
-}
-
-// asked writes the device a request of firmware update and gives its answer from the completion code on.
-func asked(t *testing.T, d i2c.Device, got <-chan []byte, cmd byte, data []byte) []byte {
-	t.Helper()
-	h := pldm.Header{Instance: cmd & 0x1f, Request: true, Type: pldm.TypeUpdate, Command: cmd}
-	out := exchanged(t, d, got, mctp.Message{SrcEID: 8, DestEID: 9, TagOwner: true, Type: mctp.TypePLDM,
-		Body: append(h.Append(nil), data...)})
-	_, answer, err := pldm.Decode(out.Body)
-	testkit.Must(t, err)
-	return answer
 }
 
 // controlled writes the device a control request and gives its answer's data.

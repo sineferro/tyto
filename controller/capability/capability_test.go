@@ -595,6 +595,45 @@ func TestMirroredBootOrder(t *testing.T) {
 	}
 }
 
+// A PATCH of some of the entries puts those first as asked and the rest after them as they were shown, whatever the
+// captured boot order lacks; the staged system order names every option the entries do.
+func TestMirroredBootOrderOfSomeEntries(t *testing.T) {
+	for _, c := range []struct {
+		name, captured, entries, held, asked string
+		staged, system                       string
+	}{
+		{"no captured boot order", ``, `["Net:Card","Disk:Two","Shell"]`, ``, `["Disk:Two"]`,
+			`["Disk:Two","Net:Card","Shell"]`, `["B2","B1"]`},
+		{"one that lacks the other option", `,"BootOrder":["B2"]`, `["Net:Card","Disk:Two","Shell"]`, ``, `["Disk:Two"]`,
+			`["Disk:Two","Net:Card","Shell"]`, `["B2","B1"]`},
+		{"the rest as shown", `,"BootOrder":["B1","B2"]`, `["Net:Card","Shell","Disk:Two"]`, `["B2","B1"]`, `["Net:Card"]`,
+			`["Net:Card","Disk:Two","Shell"]`, `["B1","B2"]`},
+		{"one that holds an option twice", `,"BootOrder":["B1","B2","B2"]`, `["Disk:Two","Net:Card","Shell"]`, ``, `["Net:Card"]`,
+			`["Net:Card","Disk:Two","Shell"]`, `["B1","B2"]`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			src := capture()
+			src[sysAt] = strings.Replace(src[sysAt], `,"BootOrder":["B1","B2"]`, c.captured, 1)
+			src[orderAt] = `{"Order":` + c.entries + `,"Mode":"UEFI"}`
+			s := built(t, over(src), platform.Capabilities{MirroredBootOrder: full().MirroredBootOrder})
+			state := map[machine.Key]string{}
+			if c.held != "" {
+				state[machine.Region("host", machine.BootEntries)] = c.held
+			}
+			act := s.Act(orderAt, []controller.Property{prop("/Order", c.asked)}, snapOf(state)).(machine.Stage)
+			if act.Settings["Order/Order"] != c.staged || act.Settings[machine.BootEntries] != c.system {
+				t.Fatalf("stages %v, want the entries %s and the options %s", act.Settings, c.staged, c.system)
+			}
+			got := shownAt(s, orderAt, snapOf(map[machine.Key]string{
+				machine.Region("host", machine.BootEntries): act.Settings[machine.BootEntries],
+				machine.Setting("host", "Order/Order"):      act.Settings["Order/Order"]}))
+			if c.staged != c.entries && got["/Order"] != c.staged {
+				t.Errorf("then shows %s, want %s", got["/Order"], c.staged)
+			}
+		})
+	}
+}
+
 // The staged settings' switches, each in both positions: a write of the current settings staged or refused; the
 // settings object showing the changes alone or every attribute; and the changes applied at the next POST or at once.
 func TestStagedSwitches(t *testing.T) {
@@ -645,7 +684,8 @@ func TestStagedSettings(t *testing.T) {
 		{"/Attributes/Mode", `"Slow"`, controller.Passed}, {"/Attributes/Mode", `"Off"`, controller.NotInList},
 		{"/Attributes/Mode", `1`, controller.TypeError}, {"/Attributes/Count", `"-4"`, controller.Passed},
 		{"/Attributes/Count", `1.5`, controller.TypeError}, {"/Attributes/Ratio", `"2.5"`, controller.Passed},
-		{"/Attributes/Ratio", `"x"`, controller.TypeError}, {"/Attributes/Flag", `"false"`, controller.Passed},
+		{"/Attributes/Ratio", `"x"`, controller.TypeError}, {"/Attributes/Ratio", `" 2.5"`, controller.TypeError},
+		{"/Attributes/Flag", `"false"`, controller.Passed},
 		{"/Attributes/Flag", `"no"`, controller.TypeError}, {"/Attributes/Opt", `null`, controller.Passed},
 		{"/Attributes/Opt", `"y"`, controller.Passed},
 		{"/Attributes/Opt", `3`, controller.TypeError}, {"/Attributes", `{}`, controller.Unjudged},

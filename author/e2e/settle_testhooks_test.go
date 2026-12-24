@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/author/authortest"
-	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/testing/machines"
 )
 
@@ -17,8 +17,8 @@ import (
 func pastRows(t *testing.T) int {
 	t.Helper()
 	n := bindable(t)
-	hooks.OnStatedRows(n + 16)
-	t.Cleanup(func() { hooks.OnStatedRows(0) })
+	generate.OnRowBound(n + 16)
+	t.Cleanup(func() { generate.OnRowBound(0) })
 	return n + 40
 }
 

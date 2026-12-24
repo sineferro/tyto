@@ -22,8 +22,8 @@ func wording(message string) worded {
 // A family may word a refusal in a Base message other than the usual one, and the refusal fills its arguments.
 func TestFormWords(t *testing.T) {
 	s := boundsSim(t)
-	s.w.Forms.NotWritable, s.w.Forms.Malformed = wording("PropertyUnknown"), wording("EmptyJSON")
-	if !s.w.complete() {
+	s.writeRules.Forms.NotWritable, s.writeRules.Forms.Malformed = wording("PropertyUnknown"), wording("EmptyJSON")
+	if !s.writeRules.complete() {
 		t.Fatal("the forms are refused")
 	}
 	wants := func(what string, a Answer, parts ...string) {

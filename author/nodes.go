@@ -3,11 +3,12 @@
 package author
 
 import (
-	"iter"
 	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/sineferro/tyto/internal/yamlread"
 )
 
 // nodeAt is the node at a JSON Pointer under n, a document or not, nil where there is none.
@@ -26,7 +27,7 @@ func nodeAt(n *yaml.Node, pointer string) *yaml.Node {
 		switch n.Kind {
 		case yaml.MappingNode:
 			var next *yaml.Node
-			for k, v := range pairs(n) {
+			for k, v := range yamlread.Pairs(n) {
 				if k.Value == seg {
 					next = v
 				}
@@ -61,17 +62,6 @@ func escaped(s string) string { return strings.NewReplacer("~", "~0", "/", "~1")
 
 // unescaped is a segment of a JSON Pointer as the key it names.
 func unescaped(seg string) string { return strings.NewReplacer("~1", "/", "~0", "~").Replace(seg) }
-
-// pairs are the keys and values of the mapping node n, in the order written.
-func pairs(n *yaml.Node) iter.Seq2[*yaml.Node, *yaml.Node] {
-	return func(yield func(k, v *yaml.Node) bool) {
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			if !yield(n.Content[i], n.Content[i+1]) {
-				return
-			}
-		}
-	}
-}
 
 // applied is doc with f applied; doc is changed in place where it is there.
 func applied(doc *yaml.Node, f Fragment) *yaml.Node {

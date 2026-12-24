@@ -300,7 +300,7 @@ func (w *waited) Do(ctx context.Context, _ *controller.Request) controller.Answe
 
 // stalledAnswer serves the answer made with a done hook, on a fresh listener under lim, to a client that sends req and
 // never reads, and returns once the answer is done, with the connection the server took and the listener's address.
-func stalledAnswer(t *testing.T, lim limits, req string, answer func(done func()) controller.Answer) (*watched, string) {
+func stalledAnswer(t *testing.T, lim Limits, req string, answer func(done func()) controller.Answer) (*watched, string) {
 	t.Helper()
 	var (
 		w    *watched
@@ -323,7 +323,7 @@ func stalledAnswer(t *testing.T, lim limits, req string, answer func(done func()
 
 func TestServeGuards(t *testing.T) {
 	answer := controller.Answer{Status: 200, Body: []byte("ok")}
-	short := limits{conns: defaults.conns, guard: 50 * time.Millisecond}
+	short := Limits{Conns: defaults.Conns, Guard: 50 * time.Millisecond}
 	t.Run("a client that stops reading an answer is cut off, and the answer is done", func(t *testing.T) {
 		part := make([]byte, 64<<10)
 		big := func(done func()) controller.Answer {
@@ -336,7 +336,7 @@ func TestServeGuards(t *testing.T) {
 		stalledAnswer(t, short, "GET /x HTTP/1.1\r\n\r\n", big)
 		// A client that keeps reading, under a guard it never stalls past, gets the answer whole.
 		read := make(chan struct{})
-		steady := limits{conns: defaults.conns, guard: 5 * time.Second}
+		steady := Limits{Conns: defaults.Conns, Guard: 5 * time.Second}
 		c2 := tlsDial(t, startedWith(t, &scripted{answer: big(func() { close(read) })}, listening(t), clock.NewDriven(epoch),
 			steady))
 		send(t, c2, "GET /x HTTP/1.1\r\n\r\n")
@@ -358,7 +358,7 @@ func TestServeGuards(t *testing.T) {
 		} {
 			t.Run(name, func(t *testing.T) {
 				cut := func(done func()) controller.Answer { return controller.Answer{Status: 200, Parts: parts, Done: done} }
-				w, addr := stalledAnswer(t, limits{conns: 1, guard: 50 * time.Millisecond}, req, cut)
+				w, addr := stalledAnswer(t, Limits{Conns: 1, Guard: 50 * time.Millisecond}, req, cut)
 				<-w.closed
 				// A close_notify to a peer that is not reading waits out crypto/tls's own five second write
 				// deadline, holding the slot. It is a write after the failed one, so none may come before the close.
@@ -503,7 +503,7 @@ func TestServeGuards(t *testing.T) {
 		})
 	})
 	t.Run("connections over the cap are closed at once and the rest keep serving", func(t *testing.T) {
-		capped := limits{conns: 2, guard: time.Hour}
+		capped := Limits{Conns: 2, Guard: time.Hour}
 		addr := startedWith(t, &scripted{answer: answer}, listening(t), clock.NewDriven(epoch), capped)
 		var kept []*tls.Conn
 		for range 2 {
@@ -801,16 +801,16 @@ func TestLimits(t *testing.T) {
 	t.Run("the given limits are used, and a zero field takes the default", func(t *testing.T) {
 		for _, c := range []struct {
 			given Limits
-			want  limits
+			want  Limits
 		}{
-			{Limits{}, limits{conns: 256, guard: 10 * time.Second}},
-			{Limits{Conns: 3}, limits{conns: 3, guard: 10 * time.Second}},
-			{Limits{Guard: 2 * time.Second}, limits{conns: 256, guard: 2 * time.Second}},
-			{Limits{Conns: 1000, Guard: time.Minute}, limits{conns: 1000, guard: time.Minute}},
-			{Limits{Conns: -1, Guard: -time.Second}, limits{conns: 256, guard: 10 * time.Second}},
-			{Limits{Conns: MaxConns, Guard: maxGuard}, limits{conns: MaxConns, guard: maxGuard}},
-			{Limits{Conns: MaxConns + 1, Guard: maxGuard + 1}, limits{conns: MaxConns, guard: maxGuard}},
-			{Limits{Conns: 1 << 62, Guard: 1 << 62}, limits{conns: MaxConns, guard: maxGuard}},
+			{Limits{}, Limits{Conns: 256, Guard: 10 * time.Second}},
+			{Limits{Conns: 3}, Limits{Conns: 3, Guard: 10 * time.Second}},
+			{Limits{Guard: 2 * time.Second}, Limits{Conns: 256, Guard: 2 * time.Second}},
+			{Limits{Conns: 1000, Guard: time.Minute}, Limits{Conns: 1000, Guard: time.Minute}},
+			{Limits{Conns: -1, Guard: -time.Second}, Limits{Conns: 256, Guard: 10 * time.Second}},
+			{Limits{Conns: MaxConns, Guard: maxGuard}, Limits{Conns: MaxConns, Guard: maxGuard}},
+			{Limits{Conns: MaxConns + 1, Guard: maxGuard + 1}, Limits{Conns: MaxConns, Guard: maxGuard}},
+			{Limits{Conns: 1 << 62, Guard: 1 << 62}, Limits{Conns: MaxConns, Guard: maxGuard}},
 		} {
 			if got := c.given.resolved(); got != c.want {
 				t.Errorf("%+v resolves to %+v, want %+v", c.given, got, c.want)

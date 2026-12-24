@@ -9,7 +9,6 @@ import (
 
 	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -17,7 +16,7 @@ import (
 func rewrite(t *testing.T, method, target string, nth int) {
 	t.Helper()
 	seen := 0
-	hooks.OnCaptureSend(func(m, tg string) (string, string) {
+	capture.OnSend(func(m, tg string) (string, string) {
 		if m == method && tg == target {
 			if seen++; seen >= nth {
 				return "PATCH", tg
@@ -25,7 +24,7 @@ func rewrite(t *testing.T, method, target string, nth int) {
 		}
 		return m, tg
 	})
-	t.Cleanup(func() { hooks.OnCaptureSend(nil) })
+	t.Cleanup(func() { capture.OnSend(nil) })
 }
 
 func refused(t *testing.T, b *bmc, r *capture.Run) result {
@@ -59,8 +58,9 @@ func init() {
 			recordedStop(t, r.Out.Path, 4, "max-requests")
 		}},
 		trip{"a guard trip in the logout after an auth stop: 4 over 11", func(t *testing.T) {
-			b := serve(t, addRules(answer("GET", "/redfish/v1/Systems", 0, 401,
-				[]wire.Header{{Name: "Content-Length", Value: "0"}}, "")))
+			noBody := []wire.Header{{Name: "Content-Length", Value: "0"}}
+			b := serve(t, addRules(answer("GET", "/redfish/v1/Systems", 0, 401, noBody, ""),
+				answer("GET", coll, 2, 401, noBody, "")))
 			r, _ := newRun(t, b)
 			rewrite(t, "DELETE", coll+"/2", 1)
 			refused(t, b, r)

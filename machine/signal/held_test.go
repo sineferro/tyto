@@ -72,6 +72,7 @@ func TestTakes(t *testing.T) {
 			[]string{"9223372036854775808", "+1", "1e3", "", "007", "-07", "00.5"}},
 		{"a.f", numbers, []string{"1234567890", "9223372036854775807", "007"}},
 		{"a.x", []string{"007"}, []string{"1.5e-254"}},
+		{"a.none", nil, numbers},
 		{"a.e", append(numbers, "1.5e-254", "-2.50E+07"), []string{"", "12e3", " 1.5e-254", "1.5e-254 ", "1e401", "0e0"}},
 	} {
 		for _, s := range c.takes {
@@ -100,7 +101,8 @@ func TestGiven(t *testing.T) {
 		"given one and offset":      {given: at("3100.5"), offset: at("0.25"), load: "3100.75", total: "3151"},
 		"given one offset past all": {given: at("999999999"), offset: at("1")},
 	} {
-		got := g.Sample(1, 5, []bool{true, true}, dark, c.held, c.given, c.offset, make([]string, 2))
+		got := g.Sample(signal.Sampling{Seed: 1, At: 5, Live: []bool{true, true}, On: dark, Held: c.held, Given: c.given,
+			Offset: c.offset, Last: make([]string, 2)})
 		if got[0] != c.load || got[1] != c.total {
 			t.Errorf("%s: Sample = %q; want %q and its sum %q", what, got, c.load, c.total)
 		}
@@ -122,7 +124,8 @@ func TestOffset(t *testing.T) {
 			}
 		}
 		out := map[string]string{}
-		for i, text := range g.Sample(1, 5, alive, dark, holds, nil, offsets, make([]string, len(order))) {
+		for i, text := range g.Sample(signal.Sampling{Seed: 1, At: 5, Live: alive, On: dark, Held: holds, Offset: offsets,
+			Last: make([]string, len(order))}) {
 			if text != "" {
 				out[order[i]] = text
 			}

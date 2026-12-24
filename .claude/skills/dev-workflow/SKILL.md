@@ -47,16 +47,16 @@ What needs QEMU runs apart from `make test`, and `make help` says what each targ
 emulator or an image skips without it, so a green `make test` says nothing of these:
 
 - `make journeys`: the host journeys, with `TYTO_TEST_QEMU` naming an x86-64 QEMU; judged against `host-vm.txt`.
-- `make emulation [JOURNEY=sdk|catalina|two]`: the live tests of a controller run from its own firmware, with
-  `TYTO_TEST_QEMU_ARM` naming the project's QEMU build (`docs/guides/emulate.md`) and `TYTO_TEST_BMC_IMAGE`,
-  `TYTO_TEST_CATALINA_IMAGE` the public images; judged against `emulated-live.txt`, then `make scenarios EMULATE=bmc`.
+- `make emulation [JOURNEY=sdk|catalina|romulus|gb200nvl|cpld]`: the live tests of a controller run from its own firmware,
+  with `TYTO_TEST_QEMU_ARM` naming the project's QEMU build (`docs/guides/emulate.md`) and each journey's variable
+  (`make help`) its public image; judged against `emulated-live.txt`, then, for `sdk`, `make scenarios EMULATE=bmc`.
 
 Run the lane a change touches; without its emulator or image, say it was not run.
 
 ## The testhooks tag, both ways
 
-- Tests run with `-tags testhooks`. Hooks live in `testing/hooks` (`//go:build testhooks`); each package's release side
-  is a `hook.go` (`//go:build !testhooks`) whose functions do nothing.
+- Tests run with `-tags testhooks`. Each package holds its own hooks: `hook_testhooks.go` (`//go:build testhooks`) with
+  the setters tests call, beside `hook.go` (`//go:build !testhooks`), whose functions do nothing.
 - The untagged build is the release build. Run the untagged tests too, and vet and lint both tag sets
   (`make lint` does). A test that needs a hook goes in a file tagged `testhooks`; one named `*_release_test.go` holds
   what only the release build does.

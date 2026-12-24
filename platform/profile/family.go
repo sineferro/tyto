@@ -7,7 +7,6 @@ import (
 	"embed"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"math"
@@ -119,7 +118,7 @@ func Families(fsys ...fs.FS) (Table, error) {
 
 // families holds the tables decoded so far by what they were decoded of: a roost opened again, or another with the same
 // families, decodes none of them.
-var families = &clone.Memo[Table]{Most: 4, Bytes: 32 << 20}
+var families = &clone.Memo[Table]{Most: 32, Bytes: 32 << 20}
 
 // familyDir is the family files of a directory as read, in name order, and the refusal that stopped the reading.
 type familyDir struct {
@@ -158,10 +157,11 @@ func baselined() (*loading, error) {
 	}
 	l := &loading{t: Table{Defaults: map[string]Profile{}, Images: map[Key]Profile{}, Rules: map[string]CaptureRules{},
 		Origins: map[string]string{}}}
-	if err := l.dir(embedded{sub}, false, decoder(builtInDecoded)); err != nil {
+	d := readDir(embedded{sub})
+	if err := l.decode(d, false, decoder(builtInDecoded)); err != nil {
 		return nil, err
 	}
-	return l, nil
+	return l, d.err
 }
 
 // builtInDecoded bounds the baselines' directory, though it is fixed.
@@ -176,16 +176,6 @@ func decoder(nodes int) *yamlread.Reader {
 type embedded struct{ fs.FS }
 
 func (e embedded) Stat(name string) (fs.FileInfo, error) { return fs.Stat(e.FS, name) }
-
-// dir adds the families of dir to l, each decoded within budget; given, they are held to a source on every value.
-// While l holds no baselines, dir's files are the baselines.
-func (l *loading) dir(dir fs.FS, given bool, budget *yamlread.Reader) error {
-	d := readDir(dir)
-	if err := l.decode(d, given, budget); err != nil {
-		return err
-	}
-	return d.err
-}
 
 // readDir reads dir's family files, within the bounds, up to the first it is refused.
 func readDir(dir fs.FS) familyDir {
@@ -206,7 +196,8 @@ func readDir(dir fs.FS) familyDir {
 	return d
 }
 
-// decode adds the families of the files read in d to l, as dir does.
+// decode adds the families of the files read in d to l, each decoded within budget; given, they are held to a source on
+// every value. While l holds no baselines, the files are the baselines.
 func (l *loading) decode(d familyDir, given bool, budget *yamlread.Reader) error {
 	baselines := l.base == nil
 	defaults := map[string]*yaml.Node{}
@@ -254,26 +245,19 @@ func listed(dir fs.FS) ([]string, error) {
 		return nil, fmt.Errorf("profile: the families directory %w", yamlread.ErrRead)
 	}
 	defer d.Close()
-	rd, ok := d.(fs.ReadDirFile)
-	if !ok {
-		return nil, fmt.Errorf("profile: the families directory %w", yamlread.ErrRead)
-	}
-	entries, err := rd.ReadDir(maxFiles + 1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("profile: the families directory %w", yamlread.ErrRead)
-	}
-	if len(entries) > maxFiles {
+	entries, err := yamlread.Entries(d, maxFiles)
+	switch {
+	case errors.Is(err, yamlread.ErrEntries):
 		return nil, fmt.Errorf("profile: the families directory %w", ErrTooMany)
+	case err != nil:
+		return nil, fmt.Errorf("profile: the families directory %w", err)
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
-		switch {
-		case strings.HasPrefix(e.Name(), "."):
-		case !familyName.MatchString(e.Name()):
+		if !familyName.MatchString(e.Name()) {
 			return nil, fmt.Errorf("profile: the families directory %w", ErrStray)
-		default:
-			names = append(names, e.Name())
 		}
+		names = append(names, e.Name())
 	}
 	slices.Sort(names)
 	return names, nil
@@ -359,14 +343,14 @@ func valuesOf(t reflect.Type, n *yaml.Node, at string, mark func(at string, n *y
 	if n.Kind != yaml.MappingNode {
 		return
 	}
-	for i := 0; i+1 < len(n.Content); i += 2 {
+	for k, v := range yamlread.Pairs(n) {
 		switch t.Kind() {
 		case reflect.Map:
-			valuesOf(t.Elem(), n.Content[i+1], at, mark)
+			valuesOf(t.Elem(), v, at, mark)
 		case reflect.Struct:
 			for j := range t.NumField() {
-				if name, _, _ := strings.Cut(t.Field(j).Tag.Get("yaml"), ","); name == n.Content[i].Value {
-					valuesOf(t.Field(j).Type, n.Content[i+1], at+"/"+name, mark)
+				if name, _, _ := strings.Cut(t.Field(j).Tag.Get("yaml"), ","); name == k.Value {
+					valuesOf(t.Field(j).Type, v, at+"/"+name, mark)
 				}
 			}
 		}
@@ -379,8 +363,8 @@ func keysOf(n *yaml.Node) []string {
 		return nil
 	}
 	keys := make([]string, 0, len(n.Content)/2)
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		keys = append(keys, n.Content[i].Value)
+	for k := range yamlread.Pairs(n) {
+		keys = append(keys, k.Value)
 	}
 	return keys
 }
@@ -485,9 +469,9 @@ func invalid(says string) error { return fmt.Errorf("%w: %s", ErrInvalid, says) 
 // check refuses a profile the node could not serve, holding it to what the controller takes of its sessions: a final
 // status outside 200 to 599, or none where an answer is always given; an unauthorised answer that is no client error,
 // or a logout that is no success; no session cap, timeout or resource name, or a session collection that is not one
-// JSON object; a header that would break the head or sets the raw line; a page or body over maxBody; a negative
-// connection cap; a duration given that is not over zero and at most a day; a report entry's invalid value that is
-// not printable text of at most 64 bytes, or stale mark that is no pointer or falls on the entry's value;
+// JSON object; a header that would break the head or sets the raw line; a page or body over maxBody; a connection cap
+// or socket guard written as zero; a duration given that is not over zero and at most a day; a report entry's invalid
+// value that is not printable text of at most 64 bytes, or stale mark that is no pointer or falls on the entry's value;
 // a seeded tag that is kept or not of 1 to 64 digits; an error head of over 64 headers, or stating one the node frames
 // or that names one resource; and a session token too guessable or longer than any client expects.
 func (p Profile) check() error {
@@ -572,8 +556,6 @@ func (p Profile) check() error {
 		}
 	}
 	switch {
-	case p.Listener.Conns.V < 0:
-		return invalid("a negative connection cap")
 	case p.Listener.Conns.From != "" && p.Listener.Conns.V == 0 || p.Listener.Guard.From != "" && p.Listener.Guard.V == 0:
 		return invalid("a connection cap or socket guard written as zero")
 	case s.Unauthorized.V.Status/100 != 4:
@@ -629,12 +611,12 @@ func outOfBounds(d Value[time.Duration]) bool {
 // maxHead is the most headers an error head holds.
 const maxHead = 64
 
-// framedHeaders are the headers an error head may not state: the node frames the answer itself, and an error answer
+// FramedHeaders are the headers an error head may not state: the node frames the answer itself, and an error answer
 // names no one resource.
-var framedHeaders = map[string]bool{"transfer-encoding": true, "etag": true, "allow": true, "link": true}
+var FramedHeaders = map[string]bool{"transfer-encoding": true, "etag": true, "allow": true, "link": true}
 
 // checkHead refuses an error head of more than maxHead headers, one that is not a name and a value on one line, and
-// one framedHeaders names.
+// one FramedHeaders names.
 func checkHead(head [][]string) error {
 	if len(head) > maxHead {
 		return invalid("an error head of over 64 headers, or with one the node frames or that names one resource")
@@ -643,7 +625,7 @@ func checkHead(head [][]string) error {
 		if len(h) != 2 || !headerName.MatchString(h[0]) || strings.ContainsAny(h[1], "\r\n\x00") {
 			return invalid("a header that is not a name and a value on one line")
 		}
-		if framedHeaders[strings.ToLower(h[0])] {
+		if FramedHeaders[strings.ToLower(h[0])] {
 			return invalid("an error head of over 64 headers, or with one the node frames or that names one resource")
 		}
 	}

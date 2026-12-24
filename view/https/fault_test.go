@@ -98,7 +98,7 @@ type rig struct {
 	stop func() error // ends the listener and returns what serve did
 }
 
-func rigged(t *testing.T, seed string, lim limits) *rig {
+func rigged(t *testing.T, seed string, lim Limits) *rig {
 	t.Helper()
 	clk := clock.NewDriven(epoch)
 	fs, err := fault.New(clk, []byte(seed))
@@ -492,7 +492,7 @@ func faultKinds(t *testing.T) {
 			}
 		})
 		t.Run("latency ends when its client goes, and frees its connection at once", func(t *testing.T) {
-			r := rigged(t, "seed", limits{conns: 1, guard: time.Hour})
+			r := rigged(t, "seed", Limits{Conns: 1, Guard: time.Hour})
 			r.add(t, Fault{Kind: Latency, Path: "/slow", Rule: fault.Rule{Probability: 1, Count: 1}, Delay: time.Hour})
 			held, _ := r.ask(t, "GET", "/slow")
 			if err := r.clk.BlockUntil(1, failsafe); err != nil {
@@ -662,7 +662,7 @@ func faultKinds(t *testing.T) {
 			}
 		})
 		t.Run("a hang ends when its client goes, and frees its connection", func(t *testing.T) {
-			r := rigged(t, "seed", limits{conns: 1, guard: time.Hour})
+			r := rigged(t, "seed", Limits{Conns: 1, Guard: time.Hour})
 			r.add(t, Fault{Kind: Hang, Path: "/s", Rule: fault.Rule{Probability: 1, Count: 1}, Bytes: -1})
 			hung, _ := r.ask(t, "GET", "/s")
 			eventually(t, func() bool { return len(r.c.seen()) != 0 }, "the hung request was never taken")

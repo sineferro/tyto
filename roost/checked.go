@@ -308,7 +308,5 @@ func starting(pls []*platform.Platform, holder string, c platform.Capture) int {
 // takes says whether p is at the levels c shows, with its exposing set taking its templates from the set holder.
 func takes(p *platform.Platform, holder string, c platform.Capture) bool {
 	_, set := p.Exposing()
-	return set.CaptureSet == holder && !slices.ContainsFunc(slices.Collect(maps.Keys(c.Levels)), func(k string) bool {
-		return p.Bundle.Controllers[k] != c.Levels[k]
-	})
+	return set.CaptureSet == holder && c.StartsAt(&p.Bundle)
 }

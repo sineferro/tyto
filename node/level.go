@@ -84,9 +84,7 @@ func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 	if err != nil {
 		return err
 	}
-	n.mu.Lock()
-	old := n.life
-	n.mu.Unlock()
+	old := n.lifeNow()
 	number := old.number + 1
 	l, lim, v, err := n.compose(res, tree, mo, number)
 	if err != nil {
@@ -98,9 +96,7 @@ func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 		mo.m.Stop()
 		return err
 	}
-	n.mu.Lock()
-	caps := capturesWith(n.captures, c)
-	n.mu.Unlock()
+	caps := capturesWith(n.Served(), c)
 	open := old.door.close(func() { n.draining(true) })
 	n.draining(false)
 	defer open(false)
@@ -134,18 +130,12 @@ func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 // taking of its state the machine replaced is at rest, so that what falls due meanwhile happens once: on mo's, or on it
 // where the move fails.
 func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()) (*model, bool, error) {
-	n.mu.Lock()
-	gone, timeout, ended := n.life != old || old.crashed, n.timeout, n.served != nil && n.served.Err() != nil
-	n.mu.Unlock()
-	switch {
-	case ended:
-		return nil, false, errShutdown
-	case gone:
-		return nil, false, errCrashed
+	if _, err := n.serves(old); err != nil {
+		return nil, false, err
 	}
 	crashPoint(n.index, "swapping")
-	if timeout > 0 {
-		if err := l.ctl.SetTimeout(timeout); err != nil {
+	if n.timeout > 0 { // which the operator's lock holds still
+		if err := l.ctl.SetTimeout(n.timeout); err != nil {
 			return nil, false, err
 		}
 	}
@@ -170,14 +160,12 @@ func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()
 	was := n.model
 	set()
 	n.model, n.dark = mo, dark
-	n.life, n.carried, n.unlisted = l.begin(number, n.index), carried, over
+	n.life, n.carried, n.unlisted = l.begin(number), carried, over
 	old.left = true
 	served := old.serving
 	n.mu.Unlock()
 	n.dropPins()
-	if e, ok := n.bmc.(*emulatedBMC); ok {
-		e.rehome()
-	}
+	n.bmc.rehome()
 	old.stopSurfaces()
 	n.poke()
 	return was, served, nil
@@ -240,7 +228,7 @@ func bounded(l *life, dark map[string]darkState) map[string]bounds {
 
 // barrier is a life's door to its controllers, which a move to another level or a restore closes: the requests past it
 // end before the state is taken, and those that come meanwhile wait at it, refused once the node has moved and let in
-// where the move failed or after a restore.
+// where the move failed or after a restore. A client that is slow to send or to read is cut rather than waited for.
 type barrier struct {
 	index int // the node's, for the test's hooks
 
@@ -251,16 +239,22 @@ type barrier struct {
 	moved bool
 	// failed is the life's crash, which ends every request past the door: none of them leaves.
 	failed bool
-	// aborts end the bodies still streaming in to requests past the door, by the request, so that a move never waits on
-	// a slow client.
-	aborts map[int]func()
-	nextID int
+	// closing is what each request past the door has called as the door closes, by the request, so that a move never waits
+	// long on a slow client: it ends the body still streaming in, or hurries the answer being written.
+	closing map[int]func()
+	nextID  int
 }
 
 // enter lets a request through the door, or refuses it where it comes once the node has moved. One let through
 // leaves, by what enter gives, once it has its answer; abort, where given, ends the body it still streams in should a
 // move close the door first.
 func (b *barrier) enter(abort func()) (leave func(), ok bool) {
+	id, ok := b.pass(abort)
+	return func() { b.leave(id) }, ok
+}
+
+// pass is enter by the request's id, which leave and waited take.
+func (b *barrier) pass(abort func()) (id int, ok bool) {
 	b.mu.Lock()
 	for b.shut != nil {
 		shut := b.shut
@@ -271,19 +265,36 @@ func (b *barrier) enter(abort func()) (leave func(), ok bool) {
 	}
 	defer b.mu.Unlock()
 	if b.moved {
-		return nil, false
+		return 0, false
 	}
 	b.in++
-	id := 0
+	b.nextID++
 	if abort != nil {
-		b.nextID++
-		id = b.nextID
-		if b.aborts == nil {
-			b.aborts = map[int]func(){}
-		}
-		b.aborts[id] = abort
+		b.onClose(b.nextID, abort)
 	}
-	return func() { b.leave(id) }, true
+	return b.nextID, true
+}
+
+// onClose has f called as the door closes, in place of what the request id had called. The caller holds b.mu.
+func (b *barrier) onClose(id int, f func()) {
+	if b.closing == nil {
+		b.closing = map[int]func(){}
+	}
+	b.closing[id] = f
+}
+
+// waited has hurry called once a move waits for the answer to the request id, which is being written: at once where one
+// does already. The request has not left.
+func (b *barrier) waited(id int, hurry func()) {
+	b.mu.Lock()
+	waits := b.shut != nil
+	if !waits {
+		b.onClose(id, hurry)
+	}
+	b.mu.Unlock()
+	if waits {
+		hurry()
+	}
 }
 
 // record lets through what a fault records of a request, or refuses it once the node has moved, as enter does; but it
@@ -304,11 +315,11 @@ func (b *barrier) record() bool {
 	return true
 }
 
-// leave lets out the request entered as id, 0 for one that streams nothing in.
+// leave lets out the request entered as id, 0 for one that only records.
 func (b *barrier) leave(id int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.aborts, id)
+	delete(b.closing, id)
 	if b.in--; b.in == 0 && b.idle != nil {
 		close(b.idle)
 		b.idle = nil
@@ -339,10 +350,10 @@ func (b *barrier) close(waiting func()) func(moved bool) {
 		idle = make(chan struct{})
 		b.idle = idle
 	}
-	aborts := slices.Collect(maps.Values(b.aborts))
+	closing := slices.Collect(maps.Values(b.closing))
 	b.mu.Unlock()
-	for _, abort := range aborts {
-		abort()
+	for _, f := range closing {
+		f()
 	}
 	if idle != nil {
 		waiting()

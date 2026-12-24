@@ -100,33 +100,9 @@ func TestEventsAcrossLives(t *testing.T) {
 		}
 	})
 	t.Run("a relayed controller's crash ends what follows the machine for it, and its revival follows anew", func(t *testing.T) {
-		const (
-			mgr    = "/redfish/v1/Managers/Board_0"
-			sel    = mgr + "/LogServices/SEL"
-			events = mgr + "/EventService"
-			subs   = events + "/Subscriptions"
-		)
-		r := modelServed(t, levelRig(t, "relay", machines.Replace("machines/relay.yaml",
-			"    body: {Name: Board_0, ManagerType: BMC, FirmwareVersion: SAT-L1}\n",
-			"    body: {Name: Board_0, ManagerType: BMC, FirmwareVersion: SAT-L1, Oem: {Synthetic: {Log: {\"@odata.id\": "+
-				sel+"}, Events: {\"@odata.id\": "+events+"}}}}\n"+
-				relayed(sel, "LogService", "{Name: SEL, Entries: {\"@odata.id\": "+sel+"/Entries}}")+
-				"  - when: [\"!early\"]\n    path: "+sel+"/Entries\n    style: relay\n    allow: GET\n"+
-				"    collection: {type: LogEntryCollection, name: Entries}\n"+
-				relayed(events, "EventService", "{Name: Events, DeliveryRetryAttempts: 0, DeliveryRetryIntervalSeconds: 30, "+
-					"Subscriptions: {\"@odata.id\": "+subs+"}}")+
-				"  - when: [\"!early\"]\n    path: "+subs+"\n    style: relay\n    allow: GET, POST\n"+
-				"    collection: {type: EventDestinationCollection, name: Subscriptions}\n"),
-			machines.Replace("platforms/relay/controllers/satellite/L1.yaml", "capabilities:\n", "capabilities:\n"+
-				"  event-log:\n    logs:\n      sel:\n        service: "+sel+"\n        capacity: 8\n        full: wrap\n"+
-				"        entries:\n"+
-				"          psu-out: {on: [{key: \"f:psu2.absent\"}], entryType: Event, severity: Warning, "+
-				"message: PSU out}\n"+
-				"          psu-in: {on: [{key: \"f:psu2.absent\", gone: true}], entryType: Event, severity: OK, "+
-				"message: PSU in}\n"+
-				"  event-service: {service: "+events+", subscriptions: 2, streams: 1, timeout: 5s}\n")))
+		r := relayLogged(t)
 		old, revived := newSink(t, accepting), newSink(t, accepting)
-		subscribeAt(t, r, subs, old.URL)
+		subscribeAt(t, r, boardSubs, old.URL)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/machine/remove", `{"component":"psu2"}`)
 		if p := deliveredOf(t, nodetest.Within(t, old.got)); p.Events[0].Message != "PSU out" {
 			t.Fatalf("the relayed controller sent %+v, want the removal", p)
@@ -138,7 +114,7 @@ func TestEventsAcrossLives(t *testing.T) {
 			}
 		})
 		armed.Store(true)
-		if got := r.fetch(t, "GET", mgr); got.Status != 503 {
+		if got := r.fetch(t, "GET", boardMgr); got.Status != 503 {
 			t.Fatalf("the request the relayed controller panicked in = %d, want 503", got.Status)
 		}
 		adminWant(t, r.n, 204, "POST", "/admin/v1/machine/reseat", `{"component":"psu2"}`)
@@ -146,16 +122,48 @@ func TestEventsAcrossLives(t *testing.T) {
 			"not-logged")
 		adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"satellite"}`)
 		r.clk.Advance(10 * time.Minute)
-		subscribeAt(t, r, subs, revived.URL)
+		subscribeAt(t, r, boardSubs, revived.URL)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/machine/remove", `{"component":"psu2"}`)
 		if p := deliveredOf(t, nodetest.Within(t, revived.got)); p.Events[0].Message != "PSU out" {
 			t.Errorf("the revived controller sent %+v, want the second removal", p)
 		}
 		// The reseat while it was down is no entry of it: the crashed controller took no event after its crash.
-		if got := entriesAt(t, r, sel+"/Entries"); !slices.Equal(got, []string{sel + "/Entries/1", sel + "/Entries/2"}) {
+		if got := entriesAt(t, r, boardSEL+"/Entries"); !slices.Equal(got, []string{boardSEL + "/Entries/1",
+			boardSEL + "/Entries/2"}) {
 			t.Errorf("the revived controller's log lists %q, want the two removals alone", got)
 		}
 	})
+}
+
+const (
+	boardMgr    = "/redfish/v1/Managers/Board_0"
+	boardSEL    = boardMgr + "/LogServices/SEL"
+	boardEvents = boardMgr + "/EventService"
+	boardSubs   = boardEvents + "/Subscriptions"
+)
+
+// relayLogged serves the relay machine, its relayed controller with an event log and an event service.
+func relayLogged(t *testing.T) *replay {
+	t.Helper()
+	return modelServed(t, levelRig(t, "relay", machines.Replace("machines/relay.yaml",
+		"    body: {Name: Board_0, ManagerType: BMC, FirmwareVersion: SAT-L1}\n",
+		"    body: {Name: Board_0, ManagerType: BMC, FirmwareVersion: SAT-L1, Oem: {Synthetic: {Log: {\"@odata.id\": "+
+			boardSEL+"}, Events: {\"@odata.id\": "+boardEvents+"}}}}\n"+
+			relayed(boardSEL, "LogService", "{Name: SEL, Entries: {\"@odata.id\": "+boardSEL+"/Entries}}")+
+			"  - when: [\"!early\"]\n    path: "+boardSEL+"/Entries\n    style: relay\n    allow: GET\n"+
+			"    collection: {type: LogEntryCollection, name: Entries}\n"+
+			relayed(boardEvents, "EventService", "{Name: Events, DeliveryRetryAttempts: 0, DeliveryRetryIntervalSeconds: 30, "+
+				"Subscriptions: {\"@odata.id\": "+boardSubs+"}}")+
+			"  - when: [\"!early\"]\n    path: "+boardSubs+"\n    style: relay\n    allow: GET, POST\n"+
+			"    collection: {type: EventDestinationCollection, name: Subscriptions}\n"),
+		machines.Replace("platforms/relay/controllers/satellite/L1.yaml", "capabilities:\n", "capabilities:\n"+
+			"  event-log:\n    logs:\n      sel:\n        service: "+boardSEL+"\n        capacity: 8\n        full: wrap\n"+
+			"        entries:\n"+
+			"          psu-out: {on: [{key: \"f:psu2.absent\"}], entryType: Event, severity: Warning, "+
+			"message: PSU out}\n"+
+			"          psu-in: {on: [{key: \"f:psu2.absent\", gone: true}], entryType: Event, severity: OK, "+
+			"message: PSU in}\n"+
+			"  event-service: {service: "+boardEvents+", subscriptions: 2, streams: 1, timeout: 5s}\n")))
 }
 
 // relayed is a resource of the relayed controller of the relay machine at path, of type build, with body.

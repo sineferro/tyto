@@ -35,7 +35,7 @@ func (r *reader) stray(controllers map[string]Controller) error {
 		}
 		switch {
 		case errors.Is(err, errEntries):
-			return fmt.Errorf("platform: %s %w: more entries than allowed", name, ErrTooLarge)
+			return refusal(name, ErrTooLarge, "more entries than allowed")
 		case err != nil:
 			return fmt.Errorf("platform: %s %w", name, ErrRead)
 		case name == ".":
@@ -44,9 +44,9 @@ func (r *reader) stray(controllers map[string]Controller) error {
 				return fs.SkipDir
 			}
 		case !named(path, d.IsDir()):
-			return fmt.Errorf("platform: %s %w: an entry outside the layout", name, ErrMalformed)
+			return refusal(name, ErrMalformed, "an entry outside the layout")
 		case !listed:
-			return fmt.Errorf("platform: %s %w: a controller the topology does not list", name, ErrMalformed)
+			return refusal(name, ErrMalformed, "a controller the topology does not list")
 		}
 		return nil
 	})

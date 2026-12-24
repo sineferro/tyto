@@ -38,7 +38,7 @@ var writers = map[string]bool{administrator: true, "Operator": true}
 
 // writing says whether r is a write this controller takes: a PATCH it pins, or any write it judges, read or not.
 func (s *Sim) writing(r *Request) bool {
-	return s.pinWrites && r.Method == http.MethodPatch || s.w != nil && (writes[r.Method] || r.Unread)
+	return s.pinWrites && r.Method == http.MethodPatch || s.writeRules != nil && (writes[r.Method] || r.Unread)
 }
 
 // open are the paths a GET may read without credentials.
@@ -235,15 +235,11 @@ func CapturedTimeout(src Recorded) (time.Duration, bool) {
 	if !ok || res.Status/100 != 2 || len(res.Body) > maxService {
 		return 0, false
 	}
-	ms, err := redfish.Members(res.Body)
-	if err != nil {
+	text, ok := topLevel(res.Body, "SessionTimeout")
+	if !ok {
 		return 0, false
 	}
-	i := redfish.Index(ms, "SessionTimeout")
-	if i < 0 {
-		return 0, false
-	}
-	n, err := strconv.ParseInt(string(res.Body[ms[i].Value.Start:ms[i].Value.End]), 10, 64)
+	n, err := strconv.ParseInt(string(text), 10, 64)
 	if err != nil || n <= 0 || n > math.MaxInt64/int64(time.Second) {
 		return 0, false
 	}
@@ -266,13 +262,7 @@ func (t *table) timeout() time.Duration {
 // expire drops every session idle for the timeout. It requires t.mu held.
 func (t *table) expire(now time.Time) {
 	d := t.timeout()
-	t.live = slices.DeleteFunc(t.live, func(s *session) bool {
-		if now.Sub(s.last) < d {
-			return false
-		}
-		delete(t.byKey, s.key)
-		return true
-	})
+	t.drop(func(x *session) bool { return now.Sub(x.last) >= d })
 }
 
 func (t *table) setTimeout(d time.Duration) error {
@@ -356,11 +346,7 @@ func (t *table) login(user, password string) (principal, bool) {
 }
 
 func (t *table) named(user string) *account {
-	i := slices.IndexFunc(t.accounts, func(a *account) bool { return a.name == user })
-	if i < 0 {
-		return nil
-	}
-	return t.accounts[i]
+	return first(t.accounts, func(a *account) bool { return a.name == user })
 }
 
 // shut says whether the account lets no login in, whatever its password.
@@ -496,29 +482,44 @@ func (t *table) clear() {
 }
 
 func (t *table) find(id string) *session {
-	i := slices.IndexFunc(t.live, func(s *session) bool { return s.id == id })
-	if i < 0 {
-		return nil
-	}
-	return t.live[i]
+	return first(t.live, func(x *session) bool { return x.id == id })
 }
 
-func (t *table) remove(s *session) {
-	t.live = slices.DeleteFunc(t.live, func(x *session) bool { return x == s })
-	delete(t.byKey, s.key)
+// drop ends every session gone says. It requires t.mu held.
+func (t *table) drop(gone func(*session) bool) {
+	t.live = slices.DeleteFunc(t.live, func(x *session) bool {
+		if gone(x) {
+			delete(t.byKey, x.key)
+			return true
+		}
+		return false
+	})
+}
+
+func (t *table) remove(s *session) { t.drop(func(x *session) bool { return x == s }) }
+
+// dropOf ends every session of a. It requires t.mu held.
+func (t *table) dropOf(a *account) { t.drop(func(x *session) bool { return x.user == a.name }) }
+
+// first is the first of list that is says, nil for none.
+func first[T any](list []*T, is func(*T) bool) *T {
+	if i := slices.IndexFunc(list, is); i >= 0 {
+		return list[i]
+	}
+	return nil
 }
 
 // EndSessions ends every session, as the process that held them has lost what it held lost times in all. A count it was
 // given before, or one below it, ends nothing, and a login its process read before the last loss opens no session.
 func (s *Sim) EndSessions(lost int) {
-	if s.t == nil {
+	if s.table == nil {
 		return
 	}
-	s.t.mu.Lock()
-	defer s.t.mu.Unlock()
-	if lost > s.t.lost {
-		s.t.lost = lost
-		s.t.clear()
+	s.table.mu.Lock()
+	defer s.table.mu.Unlock()
+	if lost > s.table.lost {
+		s.table.lost = lost
+		s.table.clear()
 	}
 }
 
@@ -569,7 +570,7 @@ func InSessions(path, collection string) bool {
 
 // live is what the session table reads as at path, its collection or one of its sessions, as a GET answers it.
 func (s *Sim) live(path string) ([]byte, bool) {
-	t := s.t
+	t := s.table
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.expire(t.now())
@@ -588,9 +589,9 @@ func (s *Sim) live(path string) ([]byte, bool) {
 	return sessionBody(found, t.rules.Session, s.sessions), true
 }
 
-// listed is the head and body of the session collection's listing. It requires s.t.mu held.
+// listed is the head and body of the session collection's listing. It requires s.table.mu held.
 func (s *Sim) listed() ([]wire.Header, []byte) {
-	t := s.t
+	t := s.table
 	ids := make([]string, len(t.live))
 	for i, x := range t.live {
 		ids[i] = s.sessions + "/" + x.id
@@ -661,7 +662,7 @@ func listing(captured, family []byte, collection string, members []string, tag [
 		case "Members@odata.count":
 			put(p.key, []byte(count))
 			counted = true
-		case "@odata.etag":
+		case tagName:
 			if tag != nil {
 				put(p.key, tag)
 				tagged = true
@@ -678,7 +679,7 @@ func listing(captured, family []byte, collection string, members []string, tag [
 		put("Members@odata.count", []byte(count))
 	}
 	if tag != nil && !tagged {
-		put("@odata.etag", tag)
+		put(tagName, tag)
 	}
 	b.WriteByte('}')
 	return b.Bytes()
@@ -713,7 +714,7 @@ func wholeObject(body []byte) bool {
 // serveSessions answers a request that bears credentials and may reach the session table. It reports false when
 // the request is not the table's to answer.
 func (s *Sim) serveSessions(r *Request, c credentials) (Answer, bool, principal) {
-	t := s.t
+	t := s.table
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if r.Method == http.MethodPost && s.collection(r.Path) {
@@ -781,9 +782,7 @@ func (t *table) unauthorised(s *Sim, path string, now time.Time) Answer {
 // not found is the controller's own.
 func (s *Sim) form(a Answer, path string, now time.Time) Answer {
 	if a.Status == 0 {
-		nf := s.notFound(path)
-		nf.Header = s.dated(nf.Header, now)
-		return nf
+		return s.missing(path, now)
 	}
 	h := slices.Clone(a.Header)
 	for i, x := range h {

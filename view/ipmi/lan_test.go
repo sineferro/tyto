@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -139,7 +140,7 @@ func TestLANLevels(t *testing.T) {
 	for level, want := range map[ipmi.Privilege][2]error{
 		user: {code(0xd4), code(0xd4)}, operator: {nil, code(0xd4)}, administrator: {nil, nil},
 	} {
-		s := r.raised(r.console(uint16(level)), asking(ipmi.Role(0x10|level), as("root")), level)
+		s := r.raised(r.console(uint16(level)), asking(rmcp.Role(0x10|level), as("root")), level)
 		_, err := s.Command(r.ctx, transport, getLAN, 0x0e, 3, 0, 0)
 		wantErr(t, fmt.Sprintf("a read at level %d", level), err, want[0])
 		_, err = s.Command(r.ctx, transport, setLAN, 0x0e, 3, 0, 0, 0, 0)

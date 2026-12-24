@@ -13,9 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/internal/qemu"
+	"github.com/sineferro/tyto/internal/qemu/qmp"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
-	"github.com/sineferro/tyto/machine/vm/qmp"
 )
 
 const bootLine = "BdsDxe: starting Boot0001 \"UEFI disk\" from PciRoot(0x0)/Pci(0x4,0x0)/NVMe(0x1,00-00)\r\n"
@@ -272,7 +273,7 @@ func TestLastWords(t *testing.T) {
 // stranded is a process with a console that nothing reads or writes but the test, at its other end.
 func stranded(t *testing.T) (*proc, *os.File) {
 	t.Helper()
-	conn, theirs, err := pair()
+	conn, theirs, err := qemu.Pair()
 	if err != nil {
 		t.Fatal(err)
 	}

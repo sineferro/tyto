@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -31,8 +31,8 @@ func TestCommandEndOverPipes(t *testing.T) {
 			sc.Sessions.Delete = stubbmc.DeleteFail
 			sc.Rules = append(sc.Rules, delayed(jsonAnswer("GET", "/redfish/v1/odata", 1, "{}"), time.Second))
 		})
-		hooks.OnCaptureDial(b.dial)
-		t.Cleanup(func() { hooks.OnCaptureDial(nil) })
+		capture.OnDial(b.dial)
+		t.Cleanup(func() { capture.OnDial(nil) })
 		out := filepath.Join(t.TempDir(), "out")
 		var stderr bytes.Buffer
 		stdin := devNull(t)
@@ -49,8 +49,11 @@ func TestCommandEndOverPipes(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := <-done
-		if code := exit.Code(err); code != int(exit.Internal) {
-			t.Fatalf("command exited %d, want %d (stderr %q)", code, exit.Internal, stderr.String())
+		if code := exit.Code(err); code != 10 {
+			t.Fatalf("command exited %d, want %d (stderr %q)", code, 10, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "the output could not be written") {
+			t.Errorf("stderr %q does not say that the output could not be written", stderr.String())
 		}
 		if !slices.ContainsFunc(logLines(t, stderr.String()), func(l map[string]any) bool {
 			return l["msg"] == "logout failed" && !mentions(l, session1) && mentions(l, "the capture's request log names it")
@@ -127,11 +130,14 @@ func TestCommandTrust(t *testing.T) {
 	t.Run("by default a leaf a CA of the ca file issued for the target is taken, with no warning", func(t *testing.T) {
 		withCredentials(t)
 		cert, ca := loopbackCertificate(t, wallValid)
-		b := serve(t, withCertificate(cert))
-		hooks.OnCaptureDial(func(ctx context.Context, network, _ string) (net.Conn, error) {
+		b := serve(t, func(sc *stubbmc.Script) {
+			withCertificate(cert)(sc)
+			sc.Rules = append(sc.Rules, linkedRoot)
+		})
+		capture.OnDial(func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return b.dial(ctx, network, b.Addr())
 		})
-		t.Cleanup(func() { hooks.OnCaptureDial(nil) })
+		t.Cleanup(func() { capture.OnDial(nil) })
 		_, port, err := net.SplitHostPort(b.Addr())
 		if err != nil {
 			t.Fatal(err)
@@ -193,14 +199,14 @@ func TestCommandTrust(t *testing.T) {
 			t.Fatal(err)
 		}
 		target := "https://" + net.JoinHostPort("127.0.0.1", port)
-		hooks.OnCaptureDial(func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("no route") })
-		t.Cleanup(func() { hooks.OnCaptureDial(nil) })
+		capture.OnDial(func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("no route") })
+		t.Cleanup(func() { capture.OnDial(nil) })
 		out := filepath.Join(t.TempDir(), "out")
 		if first := command(t, fileArgs(t, []string{"--target", target, "--label", "plat", "--out", out, "--no-probes"},
 			true)...); first.code != 3 {
 			t.Fatalf("the unreachable first run exited %d, want 3 (stderr %q)", first.code, first.stderr)
 		}
-		hooks.OnCaptureDial(func(ctx context.Context, network, _ string) (net.Conn, error) {
+		capture.OnDial(func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return b.dial(ctx, network, b.Addr())
 		})
 		for _, c := range []struct {

@@ -3,9 +3,7 @@
 package node
 
 import (
-	"bufio"
 	"context"
-	"crypto/tls"
 	"errors"
 	"net"
 	"runtime"
@@ -139,23 +137,6 @@ func TestSurfaceCrashedServed(t *testing.T) {
 				})
 		}
 	})
-}
-
-// requestOn sends request on a new connection to the node and gives what reads of it: the answer's status line, or what
-// ended the connection.
-func requestOn(t *testing.T, r *replay, path string) (string, error) {
-	t.Helper()
-	c, err := tls.Dial("tcp", r.n.RedfishAddr().String(), &tls.Config{InsecureSkipVerify: true})
-	if err != nil {
-		return "", err
-	}
-	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(surfaceWait))
-	if _, err := c.Write([]byte("GET " + path + " HTTP/1.1\r\nHost: bmc\r\n\r\n")); err != nil {
-		return "", err
-	}
-	line, err := bufio.NewReader(c).ReadString('\n')
-	return strings.TrimSpace(line), err
 }
 
 func TestBindRedfish(t *testing.T) {

@@ -15,6 +15,18 @@ import (
 	"github.com/sineferro/tyto/platform"
 )
 
+// watch runs the self-levelling until ctx ends. A panic in it is the crash of the life the node is in, and it goes on from
+// where the node then stands: paced as the lives are, where it panics again and again.
+func (n *Node) watch(ctx context.Context) {
+	run := func() {
+		defer caught(func() { n.crashNow("watch") })
+		n.selfLevelling(ctx)
+	}
+	for quick := 0; pause(ctx, livesClock(), restartPause(quick)) && ctx.Err() == nil; quick++ {
+		run()
+	}
+}
+
 // selfLevelling follows the machine's batches and, whenever a firmware slot becomes active, takes the node to the one
 // bundle of its tree whose stated versions are the machine's, as a firmware image that takes effect leaves it. It follows
 // the machine of each level in turn, takes again a move a crash failed once the controllers restart, and ends with ctx.
@@ -35,29 +47,25 @@ func (n *Node) selfLevelling(ctx context.Context) {
 		if changed {
 			n.selfLevel()
 		}
-		if more == nil {
-			// The machine has stopped: a move stops the one it left only once the node runs the next, and only the end of
-			// the node stops the one it runs.
-			if cur := n.modelNow(); cur != mo {
-				mo, seq = cur, cur.m.View().Seq()
+		if more != nil {
+			crashPoint(n.index, "watching")
+			select {
+			case <-ctx.Done():
+				return
+			case <-n.retry:
 				n.selfLevel()
-				continue
+			case <-more:
 			}
-			<-ctx.Done()
-			return
-		}
-		crashPoint(n.index, "watching")
-		select {
-		case <-ctx.Done():
-			return
-		case <-n.retry:
-			n.selfLevel()
-		case <-more:
 		}
 		if cur := n.modelNow(); cur != mo {
 			// A change that landed in the old machine while a move drained is in the state the move carried over.
 			mo, seq = cur, cur.m.View().Seq()
 			n.selfLevel()
+		} else if more == nil {
+			// The machine has stopped: a move stops the one it left only once the node runs the next, and only the end of
+			// the node stops the one it runs.
+			<-ctx.Done()
+			return
 		}
 	}
 }
@@ -254,12 +262,8 @@ func (n *Node) stays(row *operator.Unvalidated) {
 
 // restarted wakes the watch after a restart, to take again a move a crash failed.
 func (n *Node) restarted() {
-	if !n.levels {
-		return
-	}
-	select {
-	case n.retry <- struct{}{}:
-	default:
+	if n.levels {
+		nudge(n.retry)
 	}
 }
 

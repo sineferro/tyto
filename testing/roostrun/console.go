@@ -10,6 +10,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 )
@@ -43,7 +44,7 @@ func (o *console) Open(ctx context.Context, l scenario.IPMILogin) (scenario.IPMI
 		// A reset takes the node down with the pong unsent.
 		o.c.Fence, o.c.Prompt = o.fenced, o.fenced
 	}
-	s, err := o.c.Login(ctx, ipmiclient.Login{Suite: l.Suite, Role: ipmi.Role(byName | l.Level), User: l.User,
+	s, err := o.c.Login(ctx, ipmiclient.Login{Suite: l.Suite, Role: rmcp.Role(byName | l.Level), User: l.User,
 		Password: l.Password})
 	if err != nil {
 		return nil, judged(err)
@@ -61,10 +62,10 @@ func (o *console) Open(ctx context.Context, l scenario.IPMILogin) (scenario.IPMI
 // Session Privilege Level, a level that the user or the channel does not have. The rest tell of the node, as a session table
 // that is full does, or of a setup gone wrong.
 var (
-	refusals = []ipmi.Status{ipmi.StatusInvalidRole, ipmi.StatusUnauthorizedRole, ipmi.StatusInvalidNameLength,
-		ipmi.StatusUnauthorizedName, ipmi.StatusInvalidCheckValue, ipmi.StatusInvalidAuthentication, ipmi.StatusInvalidIntegrity,
-		ipmi.StatusInvalidConfidentiality, ipmi.StatusNoMatchingAuthentication, ipmi.StatusNoMatchingIntegrity,
-		ipmi.StatusNoSuiteMatch}
+	refusals = []rmcp.Status{rmcp.StatusInvalidRole, rmcp.StatusUnauthorizedRole, rmcp.StatusInvalidNameLength,
+		rmcp.StatusUnauthorizedName, rmcp.StatusInvalidCheckValue, rmcp.StatusInvalidAuthentication, rmcp.StatusInvalidIntegrity,
+		rmcp.StatusInvalidConfidentiality, rmcp.StatusNoMatchingAuthentication, rmcp.StatusNoMatchingIntegrity,
+		rmcp.StatusNoSuiteMatch}
 	levelRefusals = []ipmiclient.CompletionError{0x80, 0x81}
 )
 
@@ -73,11 +74,11 @@ func judged(err error) error {
 	var status ipmiclient.StatusError
 	var code ipmiclient.CompletionError
 	switch {
-	case errors.Is(err, ipmi.ErrIntegrity), // the node does not hold the password
+	case errors.Is(err, rmcp.ErrIntegrity), // the node does not hold the password
 		errors.As(err, &status) && slices.Contains(refusals, status.Status),
 		errors.As(err, &code) && slices.Contains(levelRefusals, code):
 		return scenario.ErrRefused
-	case status.Status != ipmi.StatusOK, code != 0:
+	case status.Status != rmcp.StatusOK, code != 0:
 		return scenario.ErrUnopened
 	}
 	return err

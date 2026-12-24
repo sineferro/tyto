@@ -131,7 +131,7 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 		if newestFirst(items) {
 			slices.Reverse(items)
 		}
-		g := &grown{EventLog: l, head: untagged(res.Header), shell: unlinked(res.Body), captured: items}
+		g := &grown{EventLog: l, head: untagged(res.Header), shell: withoutMember(res.Body, linkName), captured: items}
 		if svc, ok := s.src.Captured(l.Service); ok && svc.Status/100 == 2 {
 			if v, err := redfish.Locate(svc.Body, "/DateTime"); err == nil {
 				g.dated = svc.Body[v.Start:v.End]
@@ -263,13 +263,24 @@ func (b *logbook) rebooted(until time.Time) {
 		return
 	}
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.sync()
 	b.booting, b.until = true, until
 	b.halt()
 	// Woken before it looks, so that an until that passes between the two is not missed.
 	b.wakeAt(until)
 	b.up(b.clk.Now())
+}
+
+// boots has the logs be of a controller that is booting until until, as one already under way.
+func (b *logbook) boots(until time.Time) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.booting, b.until = true, until
 	b.mu.Unlock()
+	b.wakeAt(until)
 }
 
 // wakeAt has the logs look at the machine once the node clock reaches at, so that a controller that comes up then
@@ -591,11 +602,11 @@ func (s *Sim) clearsLog(r *Request, now time.Time) (Answer, bool) {
 	if !ok || s.book == nil || !slices.ContainsFunc(s.book.logs, func(g *grown) bool { return g.Service == svc }) {
 		return Answer{}, false
 	}
-	if len(written(r.Write)) > 0 || r.Write == nil && len(strings.TrimSpace(string(r.Body))) > 0 {
-		return s.reply(s.w.Forms.Malformed.V, now, ""), true
+	if len(setProps(r.Write)) > 0 || r.Write == nil && len(strings.TrimSpace(string(r.Body))) > 0 {
+		return s.reply(s.writeRules.Forms.Malformed.V, now, ""), true
 	}
 	s.book.clear(svc)
-	return s.reply(s.w.Forms.Done.V, now, ""), true
+	return s.reply(s.writeRules.Forms.Done.V, now, ""), true
 }
 
 // kept is each log as a snapshot keeps it, in the order the controller holds them.
@@ -643,11 +654,7 @@ func (b *logbook) named(name string) *grown {
 	if b == nil {
 		return nil
 	}
-	i := slices.IndexFunc(b.logs, func(g *grown) bool { return g.Name == name })
-	if i < 0 {
-		return nil
-	}
-	return b.logs[i]
+	return first(b.logs, func(g *grown) bool { return g.Name == name })
 }
 
 // commit makes ks, which check took, the logs, which then take the machine's events from those after its present, the
@@ -727,22 +734,21 @@ func (s *Sim) Follow(ctx context.Context) {
 		s.book.sent.start(ctx, !s.book.down())
 	}
 	s.book.mu.Unlock()
-	go func() {
+	look := func() <-chan struct{} {
+		s.book.mu.Lock()
+		defer s.book.mu.Unlock()
+		return s.book.sync()
+	}
+	go s.guard(func() {
 		defer cancel()
-		for {
-			s.book.mu.Lock()
-			more := s.book.sync()
-			s.book.mu.Unlock()
-			if more == nil {
-				return
-			}
+		for more := look(); more != nil; more = look() {
 			select {
 			case <-more:
 			case <-ctx.Done():
 				return
 			}
 		}
-	}()
+	})
 }
 
 // Stop ends what follows the machine for the controller, its pushes and its streams, as its crash does: it is down for

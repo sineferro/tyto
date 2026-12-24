@@ -26,8 +26,7 @@ type world struct {
 	r        *roost.Roost
 	table    profile.Table
 	machines []*machine
-	vm       *VMHost   // where not nil, each node's host is a virtual machine
-	emu      *Emulated // where not nil, each node's BMC is an emulated one
+	bench    bench // how the run's nodes are made
 }
 
 // machine is one machine of the roost, with its platform tree, what it offers a scenario and the roles of its family. Its
@@ -88,7 +87,7 @@ func open(r *roost.Roost) (*world, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: its families do not load", ErrRoost)
 	}
-	w := &world{r: r, table: table}
+	w := &world{r: r, table: table, bench: driven{}}
 	err = r.EachMachine(func(name string, o *roost.Oracle) error {
 		offers, err := r.Offered(o, table)
 		if err != nil {
@@ -174,10 +173,7 @@ func (w *world) run(ctx context.Context, tools *Registry, name string, s *roost.
 		res.Status, res.Why = Fail, whyInstalling
 		return res, nil
 	}
-	if w.emu != nil {
-		return w.emulate(ctx, s, m, l, rs, made, own, res)
-	}
-	return play(ctx, w, s, m, rs, made, own, res)
+	return play(ctx, w, s, m, l, rs, made, own, res)
 }
 
 // dataNode is a machine's capture alone, which is all a scenario's require asks of its node.

@@ -42,6 +42,7 @@ type schedule struct {
 	idle    *sync.Cond // signalled when an entry has answered or the firing ends
 	next    int
 	rows    []*entry // by id: those pending, those being fired and those finished
+	pending int      // the rows that have not answered
 	dropped int      // the finished entries given up for newer ones
 	failed  int
 	firing  bool // a goroutine is making the entries that fall due
@@ -104,13 +105,14 @@ func (s *schedule) hold(now time.Time, after time.Duration, act string, body []b
 		return nil, operator.ErrUnavailable
 	case due.After(clock.Last):
 		return nil, errTooLate
-	case s.pending() >= maxPending:
+	case s.pending >= maxPending:
 		return nil, operator.Conflict("schedule-full")
 	}
 	s.next++
 	e := &entry{Entry: operator.Entry{ID: s.next, Act: act, Body: slices.Clone(body), Due: due, State: operator.StatePending}}
 	e.timer = s.n.clk.AfterFuncAt(due, s.wake)
 	s.rows = append(s.rows, e)
+	s.pending++
 	return e, nil
 }
 
@@ -122,11 +124,6 @@ func (s *schedule) join(e *entry) {
 	for e.State == operator.StatePending && !s.stopped {
 		s.idle.Wait()
 	}
-}
-
-// pending is how many entries are held that have not answered. It requires s.mu held.
-func (s *schedule) pending() int {
-	return len(slices.DeleteFunc(slices.Clone(s.rows), func(e *entry) bool { return e.State != operator.StatePending }))
 }
 
 // Cancel clears the entry id, which must be pending and not being fired.
@@ -160,11 +157,12 @@ func (s *schedule) CancelAll() {
 func (s *schedule) cancel(e *entry) {
 	e.timer.Stop()
 	e.State = operator.StateCancelled
+	s.pending--
 }
 
 // trim gives up the oldest finished entries beyond what the schedule keeps. It requires s.mu held.
 func (s *schedule) trim() {
-	for finished := len(s.rows) - s.pending(); finished > maxKept; finished-- {
+	for finished := len(s.rows) - s.pending; finished > maxKept; finished-- {
 		i := slices.IndexFunc(s.rows, func(e *entry) bool { return e.State != operator.StatePending })
 		s.rows = slices.Delete(s.rows, i, i+1)
 		s.dropped++
@@ -209,7 +207,10 @@ func (s *schedule) after(now time.Time) (time.Time, bool) {
 // wake is what the clock calls when an entry falls due of itself: by the base clock reaching it.
 func (s *schedule) wake() {
 	if s.advancing.Load() == 0 {
-		go s.fire()
+		go func() {
+			defer caught(func() { s.n.crashNow("schedule") })
+			s.fire()
+		}()
 	}
 }
 
@@ -302,6 +303,7 @@ func (s *schedule) finish(e *entry, status int, reason string) {
 		e.State = operator.StateFailed
 		s.failed++
 	}
+	s.pending--
 	s.trim()
 	s.idle.Broadcast()
 	s.mu.Unlock()
@@ -326,11 +328,7 @@ func (s *schedule) stop() {
 // make is the status the node's own operator API answers act with body with, and the reason it gives where it refuses
 // with one. An act that panics is the node's crash, which its API has noted, and an entry that failed.
 func (n *Node) make(act string, body []byte) (status int, reason string) {
-	defer func() {
-		if recover() != nil {
-			status, reason = http.StatusInternalServerError, ""
-		}
-	}()
+	defer caught(func() { status, reason = http.StatusInternalServerError, "" })
 	status, reason, err := operator.Do(n.handler(), n.token, act, body)
 	if err != nil {
 		return http.StatusInternalServerError, ""

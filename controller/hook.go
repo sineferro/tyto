@@ -24,6 +24,9 @@ func unlanding() {}
 // watching is called as an update's watcher starts, and what it returns as the watcher ends.
 func watching() func() { return func() {} }
 
+// looked is called for each report entry a refresh looks at.
+func looked() {}
+
 // writeWaits is called when a write waits for the turn of one under way or of an operator's call.
 func writeWaits() {}
 

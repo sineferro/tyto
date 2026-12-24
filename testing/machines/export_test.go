@@ -2,5 +2,5 @@
 
 package machines
 
-// SkewOf is skew, for the tests of the package's own helpers.
-var SkewOf = skew
+// SkewOf is skew, and Rackmount is rackmount, for the tests of the package's own helpers.
+var SkewOf, Rackmount = skew, rackmount

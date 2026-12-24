@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -300,7 +301,7 @@ func TestTableLevels(t *testing.T) {
 			d := deskOf()
 			r := tabled(t, d, view.Config{Levels: map[view.Command]ipmi.Privilege{{NetFn: app, Number: setLevel}: callback}})
 			for _, level := range []ipmi.Privilege{c.level - 1, c.level} {
-				role := ipmi.Role(0x10 | level)
+				role := rmcp.Role(0x10 | level)
 				s := r.raised(r.console(uint16(level)), asking(role, as("root")), level)
 				d.asked = nil
 				_, err := s.Command(r.ctx, app, command, c.data...)
@@ -439,15 +440,15 @@ func TestChannelDisabled(t *testing.T) {
 		t.Errorf("a login: %v, want silence", err)
 	}
 	for what, b := range map[string][]byte{
-		"a request of IPMI 1.5": sealed(ipmi.Encode(ipmi.Legacy{Payload: message(app, 0x38, 1, 4)})),
-		"a request of RMCP+":    sealed(ipmi.Encode(ipmi.Packet{Payload: message(app, 0x38, 1, 4)})),
+		"a request of IPMI 1.5": sealed(rmcp.Encode(rmcp.Legacy{Payload: message(app, 0x38, 1, 4)})),
+		"a request of RMCP+":    sealed(rmcp.Encode(rmcp.Packet{Payload: message(app, 0x38, 1, 4)})),
 	} {
 		before := r.engine.Counts().Dropped.Unserved
 		if answer := r.engine.Handle(address(3), b); answer != nil || r.engine.Counts().Dropped.Unserved != before+1 {
 			t.Errorf("%s is answered with %x, or not counted as dropped", what, answer)
 		}
 	}
-	if r.engine.Handle(address(3), sealed(ipmi.Encode(ipmi.Ping{Tag: 1}))) == nil {
+	if r.engine.Handle(address(3), sealed(rmcp.Encode(rmcp.Ping{Tag: 1}))) == nil {
 		t.Error("a ping is not answered")
 	}
 	if m, err := s.Command(r.ctx, app, getChannelAccess, 1, 0x80); err != nil || !bytes.Equal(m.Data, []byte{0, 4}) {
@@ -512,9 +513,9 @@ func TestChannelModeShown(t *testing.T) {
 	d := deskOf()
 	r := tabled(t, d, view.Config{Capabilities: &view.Capabilities{Login: 0x14}})
 	login := func() byte {
-		caps := payloadOf(t, ipmi.PayloadIPMI, r.engine.Handle(address(1),
-			sealed(ipmi.Encode(ipmi.Packet{Payload: message(app, 0x38, 1, 4)}))))
-		m, err := ipmi.ParseMessage(caps)
+		caps := payloadOf(t, rmcp.PayloadIPMI, r.engine.Handle(address(1),
+			sealed(rmcp.Encode(rmcp.Packet{Payload: message(app, 0x38, 1, 4)}))))
+		m, err := rmcp.ParseMessage(caps)
 		if err != nil || len(m.Data) < 3 {
 			t.Fatalf("%x, %v", m.Data, err)
 		}

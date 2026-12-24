@@ -20,16 +20,9 @@ type iface struct {
 
 // interfaces are the interfaces of the members of collection, the system's EthernetInterfaces where it is empty.
 func (b *building) interfaces(collection string) ([]iface, error) {
-	collection, err := b.resolved(collection)
-	if err == nil && collection == "" {
-		var sys *systemBody
-		if sys, err = b.systemOf(); err == nil {
-			collection = sys.EthernetInterfaces.ID
-		}
-	}
-	paths, ok := members(b.ctx.Source, collection)
-	if err != nil || !ok {
-		return nil, ErrConfig
+	paths, err := b.collected(collection, func(sys *systemBody) ref { return sys.EthernetInterfaces })
+	if err != nil {
+		return nil, err
 	}
 	out := make([]iface, len(paths))
 	for i, p := range paths {

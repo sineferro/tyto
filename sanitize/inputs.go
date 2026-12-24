@@ -159,23 +159,6 @@ func readInput(s *settings, o *options) (*input, error) {
 	return &input{options: *o, abs: abs, resolved: inR, form: frm, carried: carried}, nil
 }
 
-// readCapped reads a regular file of at most most bytes.
-func readCapped(path string, most int) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, errInput
-	}
-	defer f.Close()
-	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
-		return nil, errInput
-	}
-	data, err := io.ReadAll(io.LimitReader(f, int64(most)+1))
-	if err != nil || len(data) > most {
-		return nil, errInput
-	}
-	return data, nil
-}
-
 var formatNames = map[string]bool{"UNSANITIZED": true, "capture.json": true, "requests.jsonl": true, "links.jsonl": true,
 	"probes.jsonl": true, "volatile.json": true, "bodies": true}
 

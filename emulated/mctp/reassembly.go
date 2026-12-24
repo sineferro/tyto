@@ -92,16 +92,13 @@ type Reassembler struct{ open []*assembly }
 // message under way, and may name more than one (errors.Is finds each); a message can be completed beside it.
 func (r *Reassembler) Add(f Frame, now time.Time) (Message, bool, error) {
 	var drops []error
-	kept := r.open[:0]
-	for _, a := range r.open {
-		if now.Sub(a.last) >= idle {
+	r.open = slices.DeleteFunc(r.open, func(a *assembly) bool {
+		late := now.Sub(a.last) >= idle
+		if late {
 			drops = append(drops, ErrIdle)
-			continue
 		}
-		kept = append(kept, a)
-	}
-	clear(r.open[len(kept):])
-	r.open = kept
+		return late
+	})
 	m, done, err := r.add(f, now)
 	return m, done, errors.Join(append(drops, err)...)
 }
@@ -112,12 +109,7 @@ func (r *Reassembler) add(f Frame, now time.Time) (Message, bool, error) {
 	if p.SrcEID == 0 {
 		k.addr = f.Src
 	}
-	at := -1
-	for i, a := range r.open {
-		if a.key == k {
-			at = i
-		}
-	}
+	at := slices.IndexFunc(r.open, func(a *assembly) bool { return a.key == k })
 	if p.SOM {
 		var restart error
 		if at >= 0 {

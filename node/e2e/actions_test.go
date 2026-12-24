@@ -43,17 +43,7 @@ func mappedMachine(t *testing.T, acts string, more ...machines.Change) *machines
 		changes = append(changes, machines.Replace(phasedSet, "  password-keeps-sessions: {}\n",
 			"  password-keeps-sessions: {}\n  machine-acts:\n    acts:\n"+acts))
 	}
-	ms, err := machines.Of(machines.Crafted(t, append(changes, more...)...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range ms {
-		if m.Name == "update" {
-			return m
-		}
-	}
-	t.Fatal("no update machine")
-	return nil
+	return machines.CraftedNamed(t, "update", append(changes, more...)...)
 }
 
 // mapped are the forms of a set that maps to an AC cycle its OEM reset by POST and its mains property by PATCH, each by

@@ -5,7 +5,6 @@
 package node
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -19,8 +18,9 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 	surf "github.com/sineferro/tyto/view/life"
@@ -47,21 +47,21 @@ const (
 
 // linesRig is a node of the platform that runs the emulator of its BMC, whose file names the lines above, and the process it
 // ran, once the lines are at rest.
-func linesRig(t *testing.T, platform, machine string, changes ...machines.Change) (*emuNode, *vmtest.Proc) {
+func linesRig(t *testing.T, platform, machine string, changes ...machines.Change) (*emuNode, *qemutest.Proc) {
 	t.Helper()
 	return linesRigWith(t, platform, machine, "", changes...)
 }
 
 // linesRigWith is linesRig with more keys at the end of the recipe.
-func linesRigWith(t *testing.T, platform, machine, extra string, changes ...machines.Change) (*emuNode, *vmtest.Proc) {
+func linesRigWith(t *testing.T, platform, machine, extra string, changes ...machines.Change) (*emuNode, *qemutest.Proc) {
 	t.Helper()
 	return linesRigOf(t, platform, machine, linesFile+extra, changes...)
 }
 
 // linesRigOf is linesRig whose recipe ends with tail, which names the lines.
-func linesRigOf(t *testing.T, platform, machine, tail string, changes ...machines.Change) (*emuNode, *vmtest.Proc) {
+func linesRigOf(t *testing.T, platform, machine, tail string, changes ...machines.Change) (*emuNode, *qemutest.Proc) {
 	t.Helper()
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 	sum := sha256.Sum256(emutest.Image())
@@ -242,7 +242,7 @@ func poll(t *testing.T, e *emuNode) {
 // its limit: a poll that began before the pin was set, or one a nudge brought on, may not have seen the press. It returns once
 // the node has taken this press, which words logs: a clock moved on before then would time the hold from a press the machine
 // has not had.
-func pressUntilHeld(t *testing.T, e *emuNode, f *vmtest.Proc, words *lineLog) {
+func pressUntilHeld(t *testing.T, e *emuNode, f *qemutest.Proc, words *lineLog) {
 	t.Helper()
 	before := words.count(emulated.PowerOut)
 	f.SetPin(pinPowerOut, false)
@@ -566,10 +566,7 @@ func TestFrontPanelActs(t *testing.T) {
 	clk := emutest.NewSpy(epoch)
 	n, err := cfg.New(t, clk)
 	testkit.Must(t, err)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- n.Serve(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	nodetest.Serving(t, n)
 	m := n.Machine()
 	bmc := machine.Source{Kind: machine.Controller, ID: "bmc"}
 	reset := machine.Reset{Target: "host", Class: machine.HostReset}

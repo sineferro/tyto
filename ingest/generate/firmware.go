@@ -3,7 +3,6 @@
 package generate
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -38,6 +37,9 @@ const (
 func entries(rs []Resource) []entry {
 	var out []entry
 	for _, r := range rs {
+		if !mayHold(r.Body, "#SoftwareInventory.") {
+			continue
+		}
 		f, err := redfish.Fields(r.Body, "/@odata.type", versionAt, "/RelatedItem", related0, related1)
 		typ, v, rel := f["/@odata.type"], f[versionAt], f[related0]
 		if err != nil || !strings.HasPrefix(typ.Text, "#SoftwareInventory.") || !v.IsText || v.Count != 1 ||
@@ -106,10 +108,10 @@ func (b *Binding) firmware(hw *platform.Hardware, es []entry) error {
 	}
 	relating := map[string]int{} // by part, the entries relating to it
 	for _, e := range es {
-		relating[parts[e.related]]++
+		relating[parts[linked(parts, e.related)]]++
 	}
 	for _, e := range es {
-		part := parts[e.related]
+		part := parts[linked(parts, e.related)]
 		kinds := hw.Components[part].Firmware
 		if len(kinds) != 1 || relating[part] != 1 {
 			continue
@@ -132,11 +134,7 @@ func (b *Binding) firmware(hw *platform.Hardware, es []entry) error {
 		b.Rows = append(b.Rows, r)
 		b.State[key] = e.version
 	}
-	byPlace := func(x, y Row) int {
-		return cmp.Or(strings.Compare(x.Path, y.Path), strings.Compare(x.Pointer, y.Pointer))
-	}
-	slices.SortFunc(b.Rows, byPlace)
-	slices.SortFunc(b.Overridden, byPlace)
+	b.sort()
 	flasher := map[machine.Key]string{}
 	for ctl := range hw.Wiring {
 		for _, s := range fw.Reported(hw, ctl) {

@@ -58,9 +58,14 @@ func fromHost(hw *platform.Hardware, part string, depth int) []string {
 	if _, computer := hw.Computers[ch.Parent]; !computer {
 		sent = fromHost(hw, ch.Parent, depth+1)
 	}
+	return passedOn(ch.ParentEvents, sent)
+}
+
+// passedOn is what a part makes of the events in sent, as its chart maps those it takes from its parent.
+func passedOn(acts map[string]string, sent []string) []string {
 	var out []string
 	for _, ev := range sent {
-		act, ok := ch.ParentEvents[ev]
+		act, ok := acts[ev]
 		if !ok {
 			continue
 		}

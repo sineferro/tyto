@@ -99,6 +99,77 @@ func TestMetricValue(t *testing.T) {
 	})
 }
 
+// Addresses that lie inside one another are each located, as each is when asked for alone.
+func TestLocateAll(t *testing.T) {
+	t.Run("a value and what lies inside it, asked for at once, are each located", func(t *testing.T) {
+		var as []redfish.Address
+		for _, c := range locatedAt {
+			as = append(as, redfish.Address{Pointer: c.pointer})
+		}
+		spans, found, err := redfish.LocateAll([]byte(pointed), as)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, c := range locatedAt {
+			if !found[i] || pointed[spans[i].Start:spans[i].End] != c.want {
+				t.Errorf("%q = %+v %v, want %q", c.pointer, spans[i], found[i], c.want)
+			}
+		}
+	})
+	t.Run("an entry's value and places in the list of entries, asked for at once, are each located", func(t *testing.T) {
+		as := []redfish.Address{{Pointer: "/MetricValues"}, {Pointer: "/MetricValues/1/MetricValue"}, {Property: "/p#/a"}}
+		spans, found, err := redfish.LocateAll([]byte(report), as)
+		if err != nil {
+			t.Fatal(err)
+		}
+		whole := report[strings.IndexByte(report, '[') : len(report)-1]
+		for i, want := range []string{whole, `"2"`, `"1"`} {
+			if !found[i] || report[spans[i].Start:spans[i].End] != want {
+				t.Errorf("%+v = %+v %v, want %q", as[i], spans[i], found[i], want)
+			}
+		}
+	})
+}
+
+// FuzzLocateAll holds that whatever is asked for at once, each address is answered as when it is asked for alone.
+func FuzzLocateAll(f *testing.F) {
+	f.Add([]byte(pointed), "/A", "/A/d~0e", "/A/d~0e/1/F", "")
+	f.Add([]byte(pointed), "/A/d~0e/1", "/A/b~1c", "/A/d~0e/2", "")
+	f.Add([]byte(pointed), "/H", "/H//i", "/G/0", "")
+	f.Add([]byte(report), "/MetricValues", "/MetricValues/1/MetricValue", "/Id", "/p#/a")
+	f.Add([]byte(`{"A":{"B":[{"C":{}}]}}`), "/A", "/A/B/0", "/A/B/0/C", "")
+	f.Add([]byte(`{"A":{"B":1,"B":2}}`), "/A", "/A/B", "", "")
+	f.Add([]byte(`{"A":[{"B":1}`), "/A", "/A/0/B", "", "")
+	f.Add([]byte(`{"A":`+strings.Repeat("[", 80)+strings.Repeat("]", 80)+`}`), "/A", "/A/0/0", "/A/0/0/0", "")
+	f.Fuzz(func(t *testing.T, body []byte, one, two, three, property string) {
+		parent := one[:max(strings.LastIndexByte(one, '/'), 0)]
+		as := []redfish.Address{{Pointer: one}, {Pointer: two}, {Pointer: three}, {Pointer: parent}, {Property: property}}
+		spans, found, err := redfish.LocateAll(body, as)
+		for i, a := range as {
+			var alone redfish.Span
+			var e error
+			switch {
+			case a.Property != "":
+				alone, e = redfish.MetricValue(body, a.Property, "")
+			default:
+				alone, e = redfish.Locate(body, a.Pointer)
+			}
+			switch {
+			case err != nil:
+				if e == nil || errors.Is(e, redfish.ErrPointer) {
+					t.Fatalf("%+v alone = %v, and refused among others: %v", a, e, err)
+				}
+			case e == nil:
+				if !found[i] || spans[i] != alone {
+					t.Fatalf("%+v = %+v %v among others, %+v alone", a, spans[i], found[i], alone)
+				}
+			case !errors.Is(e, redfish.ErrPointer) || found[i]:
+				t.Fatalf("%+v = %v among others, %v alone", a, found[i], e)
+			}
+		}
+	})
+}
+
 // FuzzLocate holds that whatever the body and pointer, a located span lies within the body and holds one JSON value.
 func FuzzLocate(f *testing.F) {
 	for _, c := range locatedAt {

@@ -9,13 +9,11 @@ import (
 	"github.com/sineferro/tyto/internal/wire"
 )
 
-const sessionsPath = "/redfish/v1/SessionService/Sessions"
-
 // isCreate says whether a request is a session create: a POST to the sessions path, whatever its query, trailing
 // slash, empty or dot segments.
 func isCreate(method, rawPath string) bool {
 	p, _, _ := strings.Cut(rawPath, "?")
-	return method == "POST" && path.Clean(p) == sessionsPath
+	return method == "POST" && path.Clean(p) == sessionPath
 }
 
 // credentialed says whether a request carries credentials: it creates a session or has an Authorization header.

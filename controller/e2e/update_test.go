@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -1082,4 +1083,21 @@ func wantArgs(t *testing.T, what string, a controller.Answer, args ...string) {
 		!slices.Equal(body.Error.Info[0].MessageArgs, args) {
 		t.Errorf("%s: the answer %s, want one message of the arguments %q", what, a.Body, args)
 	}
+}
+
+// The 404 of an unknown Task is dated as any other answer is, at the time it is made.
+func TestUnknownTaskIsDated(t *testing.T) {
+	eachUpdate(t, updated, func(_ family, w *wrig, _ *controller.Ledger) {
+		w.after(time.Hour)
+		a := w.do("GET", tasks+"/99", "", basicFor(admin))
+		var dates []string
+		for _, h := range a.Header {
+			if h.Name == "Date" {
+				dates = append(dates, h.Value)
+			}
+		}
+		if want := w.clk.Now().UTC().Format(http.TimeFormat); a.Status != 404 || !slices.Equal(dates, []string{want}) {
+			t.Errorf("an unknown Task = %d dated %q, want 404 dated %q", a.Status, dates, want)
+		}
+	})
 }

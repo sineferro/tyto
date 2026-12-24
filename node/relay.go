@@ -126,12 +126,7 @@ func (r *relay) guard(path string, snap machine.Instant, ask func(*controller.Si
 	if down || rc.Down() {
 		return r.bmc.Shut(path, snap)
 	}
-	defer func() {
-		if recover() != nil {
-			r.crashed(rc)
-			a = r.bmc.Shut(path, snap)
-		}
-	}()
+	defer caught(func() { r.crashed(rc); a = r.bmc.Shut(path, snap) })
 	crashPoint(r.n.index, string(r.id))
 	if a = dated(); a.Unanswered {
 		return r.bmc.Shut(path, snap)

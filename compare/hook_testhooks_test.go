@@ -11,7 +11,6 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/machines"
 )
 
@@ -19,8 +18,8 @@ import (
 func TestRunInterruptedOnceCompared(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	hooks.OnCompareSet(func(string) { cancel() })
-	defer hooks.OnCompareSet(nil)
+	OnCompared(func(string) { cancel() })
+	defer OnCompared(nil)
 	var out strings.Builder
 	err := Run(ctx, machines.Own(t), []string{"boot/bmc/L1"}, &out, clock.Real())
 	if code := exit.Code(err); code != int(ExitInterrupted) || out.String() != "boot/bmc/L1: same\n" {

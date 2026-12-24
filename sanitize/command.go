@@ -5,7 +5,6 @@ package sanitize
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -13,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
@@ -97,11 +97,7 @@ var VerifyFlags = []config.Flag{
 }
 
 // Env is what the commands take from their process.
-type Env struct {
-	Stdout, Stderr io.Writer
-	// Getenv reads the environment; nil reads none.
-	Getenv func(string) (string, bool)
-}
+type Env = config.Env
 
 // Main is tyto capture sanitize, the run on a capture directory, given the flags set, by name. Its error carries the
 // exit code (exit.Code).
@@ -210,25 +206,26 @@ func resolveFile(name string, held fs.FS) (rules.File, error) {
 
 // lists reads the denylist and the waivers, when given.
 func lists(denylist, waiverFile string) (deny []string, waivers []Waiver, err error) {
-	if p := denylist; p != "" {
-		data, err := readCapped(p, MaxList)
-		if err != nil {
-			return nil, nil, exit.Usagef("the denylist cannot be read")
-		}
-		if deny, err = ParseDenylist(data); err != nil {
-			return nil, nil, exit.Usagef("the denylist is not as required")
-		}
+	if deny, err = list(denylist, "denylist", ParseDenylist); err != nil {
+		return nil, nil, err
 	}
-	if p := waiverFile; p != "" {
-		data, err := readCapped(p, MaxList)
-		if err != nil {
-			return nil, nil, exit.Usagef("the waiver file cannot be read")
-		}
-		if waivers, err = ParseWaivers(data); err != nil {
-			return nil, nil, exit.Usagef("the waiver file is not as required")
-		}
+	waivers, err = list(waiverFile, "waiver file", ParseWaivers)
+	return deny, waivers, err
+}
+
+func list[T any](path, what string, parse func([]byte) ([]T, error)) ([]T, error) {
+	if path == "" {
+		return nil, nil
 	}
-	return deny, waivers, nil
+	data, err := atrest.ReadFile(path, MaxList)
+	if err != nil {
+		return nil, exit.Usagef("the %s cannot be read", what)
+	}
+	out, err := parse(data)
+	if err != nil {
+		return nil, exit.Usagef("the %s is not as required", what)
+	}
+	return out, nil
 }
 
 func verify(env Env, flags map[string]string) (err error) {

@@ -24,7 +24,7 @@ import (
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/cli"
 	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/fixtures"
@@ -33,7 +33,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	vmtest.Main()
+	qemutest.Main()
 	os.Exit(testkit.Isolated(m.Run))
 }
 

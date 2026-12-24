@@ -153,9 +153,9 @@ func TestFormat(t *testing.T) {
 			"{property: BoardFirmware, action: keep}", "{property: BoardNote, action: review}",
 			"{property: BoardName, action: vocabulary}"))
 		var got []string
-		if _, err := setOf(t, f).WalkAll([]byte(body), func(h rules.Hit) {
+		if _, err := setOf(t, f).Scan([]byte(body), true, func(h rules.Hit) {
 			got = append(got, fmt.Sprintf("%d %s %s", h.Kind, h.Original.Class, h.Value))
-		}); err != nil {
+		}, nil); err != nil {
 			t.Fatal(err)
 		}
 		want := []string{fmt.Sprintf("%d secret ", rules.Identify), fmt.Sprintf("%d  ", rules.Keep),

@@ -68,9 +68,6 @@ func (p *Pins) Set(body []byte, pins ...Pin) error {
 		return ErrFull
 	}
 	kept := make([]Pin, len(pins))
-	if _, found, err := located(body, pins); err != nil || slices.Contains(found, false) {
-		return errPin
-	}
 	for i, pin := range pins {
 		if pin.Controller == "" || pin.Path == "" || pin.Controller != pins[0].Controller || pin.Path != pins[0].Path {
 			return errPin
@@ -80,6 +77,9 @@ func (p *Pins) Set(body []byte, pins ...Pin) error {
 			return errPin
 		}
 		kept[i] = Pin{Target: pin.Target, Value: json.RawMessage(v)}
+	}
+	if _, found, err := located(body, pins); err != nil || slices.Contains(found, false) {
+		return errPin
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -15,6 +15,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/ipmiclient"
@@ -108,7 +109,7 @@ func (l *lan) refused(a controller.Account) (rakp1, rakp3 error) {
 		l.t.Fatalf("Open Session: %v", err)
 	}
 	_, rakp1 = u.RAKP1(l.ctx)
-	if errors.Is(rakp1, proto.ErrIntegrity) {
+	if errors.Is(rakp1, rmcp.ErrIntegrity) {
 		_, rakp3 = u.RAKP3(l.ctx)
 	}
 	return rakp1, rakp3
@@ -141,7 +142,7 @@ func surfaceAccounts(t *testing.T, more ...controller.Account) *replay {
 	return modelServed(t, cfg)
 }
 
-func rakp(answer uint8, s proto.Status) error {
+func rakp(answer uint8, s rmcp.Status) error {
 	return ipmiclient.StatusError{Answer: answer, Status: s}
 }
 
@@ -247,7 +248,7 @@ func TestIPMIAccountsMoved(t *testing.T) {
 		l := lanOf(t, r)
 		for _, a := range []controller.Account{made, changed, named(made, ""), named(changed, ""),
 			named(changed, replayAccount.Password)} {
-			l.wantRefused(what+": "+a.UserName, a, rakp(proto.PayloadRAKP2, proto.StatusUnauthorizedName), nil)
+			l.wantRefused(what+": "+a.UserName, a, rakp(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName), nil)
 		}
 		for _, a := range []controller.Account{made, changed} {
 			if got := r.redfish(t, a); got != 200 {
@@ -319,7 +320,7 @@ func TestIPMIAccountsThroughALevelWithout(t *testing.T) {
 	adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
 	l = lanOf(t, r)
 	for _, a := range []controller.Account{changed, made, there} {
-		l.wantRefused("restored where no IPMI is served", a, rakp(proto.PayloadRAKP2, proto.StatusUnauthorizedName), nil)
+		l.wantRefused("restored where no IPMI is served", a, rakp(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName), nil)
 	}
 	if got, want := lostKeys(r.n), slices.Concat(paths, wide, []string{accountsPath + "/4"}); !slices.Equal(got, want) {
 		t.Errorf("after a restore where no IPMI is served the status lists %q, want %q", got, want)

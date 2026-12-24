@@ -4,6 +4,8 @@ package vm
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,9 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/internal/qemu/qmp"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
-	"github.com/sineferro/tyto/machine/vm/qmp"
 )
 
 // noneLeft requires that no goroutine of the VM or of its monitor client is left. A goroutine is counted out a moment
@@ -369,11 +371,24 @@ func TestClose(t *testing.T) {
 			t.Error("the process is left")
 		}
 		close(release)
-		v.Close() // a later Close returns once the Tell has
+		v.Close() // a later Close, which need not wait for the Tell either
 		noneLeft(t)
 		r.wantTold(v, off(1))
 		v.Do(order(backend.Press, 1))
 		r.wantTold(v)
+	})
+	t.Run("takes away the socket the killed program listened at", func(t *testing.T) {
+		r := newRig(t)
+		v := r.open()
+		r.start(v, 1)
+		path := filepath.Join(v.cfg.Directory, ipmiSocket)
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		v.Close()
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Close left the socket (%v)", err)
+		}
 	})
 	t.Run("twice, and at once", func(t *testing.T) {
 		r := newRig(t)

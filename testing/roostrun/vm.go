@@ -3,13 +3,19 @@
 package roostrun
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
+	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/guest"
 )
 
@@ -41,6 +47,40 @@ func onFirstPort(pl *platform.Platform) bool {
 		}
 	}
 	return true
+}
+
+// serve judges what a VM cannot run before the node is made, and removes the node's directory once the node is closed,
+// which the node's VM uses until then.
+func (v *VMHost) serve(ctx context.Context, e *engine, s *roost.Scenario, _ roost.Launch, rs *admission.Resolved) (
+	Status, string, error) {
+	if rep, ok := scenario.Unoffered(s, unoffered); ok {
+		return NotApplicable, rep.Failure.String(), nil
+	}
+	if !onFirstPort(rs.Platform()) {
+		return NotApplicable, whyConsole, nil
+	}
+	var n *served
+	h, err := v.host()
+	if err == nil {
+		e.cleanup = append(e.cleanup, h.remove)
+		n, err = serveOn(ctx, rs, clock.Real(), e.w.levelTo(e.m), func(c *node.Config) { c.Host = h.host })
+	}
+	if status, why := unserved(err); status != 0 {
+		return status, why, nil
+	}
+	e.hold(n)
+	if n.n.HostDisks() == 0 {
+		return NotApplicable, whyNoDrive, nil
+	}
+	e.advance = vmAdvance(clock.Real(), n.n)
+	status, why := e.schedule(s)
+	return status, why, nil
+}
+
+// vmAdvance is the clock's advance on a node with a VM, where a wait's poll waits for the machine to come to rest, for no
+// longer than its length.
+func vmAdvance(clk clock.Clock, rest settler) func(context.Context, []byte, bool) (int, string, error) {
+	return onClock(clk, func(ctx context.Context, by time.Duration) error { return waitSettled(ctx, clk, rest, by) })
 }
 
 // hosting is a node's VM directory, removed once the node is done with it.

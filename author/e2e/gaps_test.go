@@ -82,6 +82,7 @@ func machineSetGaps(t *testing.T, m string) {
 }
 
 func TestGaps(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-005", func(t *testing.T) {
 		t.Run("a capture the roost says everything of has no gaps", func(t *testing.T) {
 			dir, _ := scaffolded(t, "plain")
@@ -349,6 +350,7 @@ func edited(t *testing.T, dir, file, old, new string) {
 // answered nothing, dark or absent, has no level to read. A proposal draws a relay's rule from the member the relay
 // answered with its level, where the family has none.
 func TestUnkeyed(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-081", func(t *testing.T) {
 		const (
 			family = "families/relayed.yaml"
@@ -490,6 +492,7 @@ func stopped(t *testing.T, dir, name string) {
 // Over every capture of a roost, a capture the aids cannot read is judged alone, by name and in the words of its refusal,
 // and the rest are read; named alone, it is still refused.
 func TestJudgedAlone(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-088", func(t *testing.T) {
 		const (
 			family = "the capture is of a family the roost and tyto do not have"
@@ -632,6 +635,7 @@ func TestJudgedAlone(t *testing.T) {
 // the family gives: the family's own pattern with its version widened where that cuts them, else the word of the name that
 // reads as a level, the one that differs between the captures where one does. Once the pattern is in, the capture scaffolds.
 func TestRelayPattern(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-092", func(t *testing.T) {
 		const (
 			family = "families/relayed.yaml"

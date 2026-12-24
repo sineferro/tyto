@@ -3,7 +3,6 @@
 package node
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -145,12 +144,9 @@ func TestScheduleStops(t *testing.T) {
 			clk := clock.NewDriven(epoch)
 			n, err := rootCfg(t, testkit.Loopback()).New(t, clk)
 			testkit.Must(t, err)
-			ctx, cancel := context.WithCancel(context.Background())
-			done := make(chan error, 1)
-			go func() { done <- n.Serve(ctx) }()
+			stop := nodetest.Serving(t, n)
 			id := scheduled(t, n, "1m", "clock-scale", scaleAct(2))
-			cancel()
-			testkit.Must(t, nodetest.Within(t, done))
+			stop()
 			clk.Advance(time.Minute)
 			n.sched.fire()
 			var got operator.Entry

@@ -4,6 +4,7 @@ package importer
 
 import (
 	"bytes"
+	"iter"
 	"maps"
 	"slices"
 	"strings"
@@ -35,8 +36,7 @@ type Store struct {
 func (r Resource) copied() Resource {
 	r.Headers, r.Body, r.Escaped = slices.Clone(r.Headers), bytes.Clone(r.Body), slices.Clone(r.Escaped)
 	if r.Timing != nil {
-		t := *r.Timing
-		r.Timing = &t
+		r.Timing = new(*r.Timing)
 	}
 	return r
 }
@@ -59,6 +59,10 @@ func find(list []Resource, path string) (Resource, bool) {
 
 // Resources are the 2xx answers kept, by path.
 func (s *Store) Resources() []Resource { return copies(s.resources) }
+
+// Lent are the 2xx answers kept, by path, not copied: each shares its headers, body and timing with the store, for a
+// caller that changes none of them, so that reading a whole capture does not hold it twice.
+func (s *Store) Lent() iter.Seq[Resource] { return slices.Values(s.resources) }
 
 // Resource is the resource kept at path. A bare path captured in no form of its own, as an answer, a failure or an
 // alias, finds its slashed form when only that one was captured, since a service answers both alike.
@@ -101,18 +105,6 @@ func (s *Store) Queries() []Resource {
 		out = append(out, s.queries[k].copied())
 	}
 	return out
-}
-
-// WithoutQueries is a copy of s less the query answers drop names, by path and query, and less the probes whose
-// answers they are.
-func (s *Store) WithoutQueries(drop func(path, query string) bool) *Store {
-	c := *s
-	c.queries = maps.Clone(s.queries)
-	maps.DeleteFunc(c.queries, func(k queryKey, _ Resource) bool { return drop(k.path, k.query) })
-	c.probes = slices.DeleteFunc(slices.Clone(s.probes), func(p Probe) bool {
-		return p.Answer != nil && p.Answer.Query != "" && drop(p.Answer.Path, p.Answer.Query)
-	})
-	return &c
 }
 
 // Probes are a capture directory's probes, in its order.
@@ -169,6 +161,5 @@ func cloned(b *bool) *bool {
 	if b == nil {
 		return nil
 	}
-	c := *b
-	return &c
+	return new(*b)
 }

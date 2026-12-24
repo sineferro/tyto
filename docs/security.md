@@ -46,7 +46,9 @@ it protects, against what, and where the lines are drawn. Read it before you cap
 - **Inventory file.** `serve --inventory` writes, for each node, its address, the first Administrator's user and
   password, and the serials, UUIDs and MACs it serves, to a file at mode 0600.
 - **Operator token.** The operator API's token is read from `TYTO_ADMIN_TOKEN` only, never from a flag or a file, and
-  must hold at least 16 bytes.
+  must hold at least 16 bytes. Where it is not set and the operator listener is a loopback address or a unix socket,
+  `serve` draws one and prints it once on standard output, never to a log: keep that output, and any file it is
+  redirected to, to those who may steer the node. On any other address the token must be set.
 - **Operator listener.** It binds loopback by default, or a unix socket (`unix:<path>`). Keep it off any network the
   tool under test can reach; the run's status reports exposure when it is not.
 - **Raw output is marked.** An `UNSANITIZED` file marks it, and it comes off only as [data-path.md](data-path.md)
@@ -83,7 +85,10 @@ not.
    `--key` only when you need the same pseudonyms across runs.
 5. Search the output for your own site's names, domains and hostnames, which no generic rule can know; give the sanitizer
    a denylist of them.
-6. Share only what you have reviewed. A clean scan means no known shape was found, not that none is there.
+6. Read the free text yourself. The sanitizer knows a credential by the member that holds it, by a name paired with it in an
+   object, or by its own shape. One written in a log's message, in a command line, in a `name=value` text or in a list of
+   arguments such as `MessageArgs` is not found, unless the same value also stands where it is known.
+7. Share only what you have reviewed. A clean scan means no known shape was found, not that none is there.
 
 A machine file that `tyto roost scaffold --machine` writes holds bodies copied from a sanitized capture, out of reach of
 its report and of `capture verify`. Review it as you review the capture before you commit or share it.

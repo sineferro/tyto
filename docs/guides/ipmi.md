@@ -840,6 +840,9 @@ curl -s -H "$AUTH" -d '{"computer": "host", "text": "login: "}' $O/machine/conso
 curl -s -H "$AUTH" -d '{"computer": "host"}' $O/machine/console
 ```
 
+The console is the computer's serial port, a stream and no state of the BMC, so serial over LAN reads it and types at it
+directly.
+
 | Command | What it does |
 |---|---|
 | Activate Payload | gives the session the console, at the port of IPMI over LAN. 80h while it is active, in the same session too; 81h where it, the user's access to it or the channel is disabled; 84h where the request does without the encryption that the session has |

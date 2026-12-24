@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 )
 
 // netMAC is the address of the guest's network device.
@@ -64,39 +64,39 @@ func (r *bootRig) file() []byte {
 }
 
 // edit has a firmware or a guest change its store while its process runs: f is given what stands.
-func (r *bootRig) edit(f func(vars []vmtest.NVVar) []vmtest.NVVar) {
+func (r *bootRig) edit(f func(vars []qemutest.NVVar) []qemutest.NVVar) {
 	r.t.Helper()
 	must(r.t, os.WriteFile(filepath.Join(r.dir, varsFile), edited(r.file(), f), 0o600))
 }
 
-func edited(img []byte, f func(vars []vmtest.NVVar) []vmtest.NVVar) []byte {
-	var live []vmtest.NVVar
-	for _, v := range vmtest.ReadNVRAM(img) {
-		if v.State == vmtest.NVLive {
+func edited(img []byte, f func(vars []qemutest.NVVar) []qemutest.NVVar) []byte {
+	var live []qemutest.NVVar
+	for _, v := range qemutest.ReadNVRAM(img) {
+		if v.State == qemutest.NVLive {
 			live = append(live, v)
 		}
 	}
-	return vmtest.NVRAM(f(live)...)
+	return qemutest.NVRAM(f(live)...)
 }
 
 // without is vars without the one of the boot namespace named, and with given after it where that has data.
-func without(vars []vmtest.NVVar, name string, data []byte) []vmtest.NVVar {
-	vars = slices.DeleteFunc(slices.Clone(vars), func(v vmtest.NVVar) bool {
-		return v.GUID == vmtest.GlobalGUID && v.Name == name
+func without(vars []qemutest.NVVar, name string, data []byte) []qemutest.NVVar {
+	vars = slices.DeleteFunc(slices.Clone(vars), func(v qemutest.NVVar) bool {
+		return v.GUID == qemutest.GlobalGUID && v.Name == name
 	})
 	if data != nil {
-		vars = append(vars, vmtest.Global(name, data))
+		vars = append(vars, qemutest.Global(name, data))
 	}
 	return vars
 }
 
 // sets is a change that gives name data, or takes it away where there is none.
-func sets(name string, data []byte) func([]vmtest.NVVar) []vmtest.NVVar {
-	return func(vars []vmtest.NVVar) []vmtest.NVVar { return without(vars, name, data) }
+func sets(name string, data []byte) func([]qemutest.NVVar) []qemutest.NVVar {
+	return func(vars []qemutest.NVVar) []qemutest.NVVar { return without(vars, name, data) }
 }
 
-func (r *bootRig) standing(name string) []byte { return vmtest.NVStanding(r.file(), name) }
-func (r *bootRig) order() []uint16             { return vmtest.Numbers(r.standing("BootOrder")) }
+func (r *bootRig) standing(name string) []byte { return qemutest.NVStanding(r.file(), name) }
+func (r *bootRig) order() []uint16             { return qemutest.Numbers(r.standing("BootOrder")) }
 
 func (r *bootRig) wantOrder(what string, want ...uint16) {
 	r.t.Helper()
@@ -129,28 +129,28 @@ const (
 )
 
 func firmwareStore() []byte {
-	return vmtest.NVRAM(
-		vmtest.Global("Timeout", []byte{0, 0}),
-		vmtest.Global("Boot0000", vmtest.LoadOption("UEFI PXEv4", vmtest.FilePath(false))),
-		vmtest.Global("Boot0001", vmtest.LoadOption("EFI Internal Shell", vmtest.DiskPath(0x11, 0, 5), 'a')),
-		vmtest.Global("Boot0002", vmtest.LoadOption("the first disk", vmtest.DiskPath(0x11, 1, 5), 'a')),
-		vmtest.Global("Boot0003", vmtest.LoadOption("UEFI HTTPv4", vmtest.PXEPath(0x10, netMAC), 'a')),
-		vmtest.Global("Boot0004", vmtest.LoadOption("UEFI PXEv4", vmtest.PXE6Path(0x10, netMAC), 'a')),
-		vmtest.Global("Boot0005", vmtest.LoadOption("UEFI HARDDRIVE", vmtest.HTTPPath(0x10, netMAC), 'a')),
-		vmtest.Global("Boot0006", vmtest.LoadOption("USB HARDDRIVE", vmtest.USBPath(0x1d), 'a')),
-		vmtest.Global("Boot0007", vmtest.LoadOption("UEFI QEMU NVMe Ctrl", vmtest.FilePath(true))),
-		vmtest.Global("Boot0008", vmtest.LoadOption("UEFI PXEv4", vmtest.OSPath())),
-		vmtest.Global("BootOrder", vmtest.NVOrder(firmwareOrder...)), known(firmwareOrder...))
+	return qemutest.NVRAM(
+		qemutest.Global("Timeout", []byte{0, 0}),
+		qemutest.Global("Boot0000", qemutest.LoadOption("UEFI PXEv4", qemutest.FilePath(false))),
+		qemutest.Global("Boot0001", qemutest.LoadOption("EFI Internal Shell", qemutest.DiskPath(0x11, 0, 5), 'a')),
+		qemutest.Global("Boot0002", qemutest.LoadOption("the first disk", qemutest.DiskPath(0x11, 1, 5), 'a')),
+		qemutest.Global("Boot0003", qemutest.LoadOption("UEFI HTTPv4", qemutest.PXEPath(0x10, netMAC), 'a')),
+		qemutest.Global("Boot0004", qemutest.LoadOption("UEFI PXEv4", qemutest.PXE6Path(0x10, netMAC), 'a')),
+		qemutest.Global("Boot0005", qemutest.LoadOption("UEFI HARDDRIVE", qemutest.HTTPPath(0x10, netMAC), 'a')),
+		qemutest.Global("Boot0006", qemutest.LoadOption("USB HARDDRIVE", qemutest.USBPath(0x1d), 'a')),
+		qemutest.Global("Boot0007", qemutest.LoadOption("UEFI QEMU NVMe Ctrl", qemutest.FilePath(true))),
+		qemutest.Global("Boot0008", qemutest.LoadOption("UEFI PXEv4", qemutest.OSPath())),
+		qemutest.Global("BootOrder", qemutest.NVOrder(firmwareOrder...)), known(firmwareOrder...))
 }
 
 // known is what a launch before left in a store: the order that it saw, and nothing asked.
-func known(order ...uint16) vmtest.NVVar {
-	return vmtest.NVVar{Attrs: 3, GUID: markGUID, Name: markName, Data: append(make([]byte, 3), vmtest.NVOrder(order...)...)}
+func known(order ...uint16) qemutest.NVVar {
+	return qemutest.NVVar{Attrs: 3, GUID: markGUID, Name: markName, Data: append(make([]byte, 3), qemutest.NVOrder(order...)...)}
 }
 
 // unmarked is vars as a launch that left nothing there has them.
-func unmarked(vars []vmtest.NVVar) []vmtest.NVVar {
-	return slices.DeleteFunc(vars, func(v vmtest.NVVar) bool { return v.Name == markName })
+func unmarked(vars []qemutest.NVVar) []qemutest.NVVar {
+	return slices.DeleteFunc(vars, func(v qemutest.NVVar) bool { return v.Name == markName })
 }
 
 // handed has the firmware of f start an entry, and returns once that was told.
@@ -174,8 +174,8 @@ var firmwareOrder = []uint16{setupNo, osNo, diskNo, secondNo, pxeNo, pxe6No, htt
 // entries are the boot entries that stand in img, by name.
 func entries(img []byte) map[string]string {
 	out := map[string]string{}
-	for _, v := range vmtest.ReadNVRAM(img) {
-		if v.State == vmtest.NVLive && v.GUID == vmtest.GlobalGUID && len(v.Name) == 8 && strings.HasPrefix(v.Name, "Boot") &&
+	for _, v := range qemutest.ReadNVRAM(img) {
+		if v.State == qemutest.NVLive && v.GUID == qemutest.GlobalGUID && len(v.Name) == 8 && strings.HasPrefix(v.Name, "Boot") &&
 			v.Name != "BootNext" {
 			out[v.Name] = string(v.Data)
 		}
@@ -209,7 +209,7 @@ func TestBootTargets(t *testing.T) {
 			t.Run(c.boot.Target+" "+c.boot.Next+" finds its own entry", func(t *testing.T) {
 				r := newBootRig(t, firmwareStore())
 				r.begin(1, c.boot)
-				if got := vmtest.Numbers(r.standing("BootNext")); !slices.Equal(got, []uint16{c.want}) {
+				if got := qemutest.Numbers(r.standing("BootNext")); !slices.Equal(got, []uint16{c.want}) {
 					t.Errorf("BootNext is %04x, want %04x", got, c.want)
 				}
 				if !sameEntries(entries(r.file()), entries(firmwareStore())) {
@@ -241,14 +241,14 @@ func TestBootTargets(t *testing.T) {
 		}
 	})
 	t.Run("entries of devices the machine does not have are no target's", func(t *testing.T) {
-		img := vmtest.NVRAM(
-			vmtest.Global("Boot0001", vmtest.LoadOption("a disk gone", vmtest.DiskPath(0x12, 0, 0))),
-			vmtest.Global("Boot0002", vmtest.LoadOption("another address", vmtest.PXEPath(0x10, [6]byte{2}))),
-			vmtest.Global("Boot0003", vmtest.LoadOption("another slot", vmtest.PXEPath(0x0f, netMAC))),
-			vmtest.Global("Boot0004", vmtest.LoadOption("another protocol", vmtest.PXE6Path(0x10, netMAC))),
-			vmtest.Global("BootOrder", vmtest.NVOrder(1, 2, 3, 4)))
-		for target, path := range map[string][]byte{"Hdd": vmtest.DiskPath(0x11, 0, 0), "Pxe": vmtest.PXEPath(0x10, netMAC),
-			"UefiHttp": vmtest.HTTPPath(0x10, netMAC)} {
+		img := qemutest.NVRAM(
+			qemutest.Global("Boot0001", qemutest.LoadOption("a disk gone", qemutest.DiskPath(0x12, 0, 0))),
+			qemutest.Global("Boot0002", qemutest.LoadOption("another address", qemutest.PXEPath(0x10, [6]byte{2}))),
+			qemutest.Global("Boot0003", qemutest.LoadOption("another slot", qemutest.PXEPath(0x0f, netMAC))),
+			qemutest.Global("Boot0004", qemutest.LoadOption("another protocol", qemutest.PXE6Path(0x10, netMAC))),
+			qemutest.Global("BootOrder", qemutest.NVOrder(1, 2, 3, 4)))
+		for target, path := range map[string][]byte{"Hdd": qemutest.DiskPath(0x11, 0, 0), "Pxe": qemutest.PXEPath(0x10, netMAC),
+			"UefiHttp": qemutest.HTTPPath(0x10, netMAC)} {
 			r := newBootRig(t, img)
 			r.begin(1, backend.Boot{Target: target})
 			r.wantMade(target, 0, path)
@@ -268,32 +268,32 @@ func TestBootTargets(t *testing.T) {
 		}
 	})
 	t.Run("an entry that is not active is no request's, and an order has it where there is no other", func(t *testing.T) {
-		off := vmtest.LoadOption("off", vmtest.PXEPath(0x10, netMAC))
+		off := qemutest.LoadOption("off", qemutest.PXEPath(0x10, netMAC))
 		off[0] = 0
-		vars := []vmtest.NVVar{vmtest.Global("Boot0001", off), vmtest.Global("Boot0002", vmtest.LoadOption("d",
-			vmtest.DiskPath(0x11, 0, 0))), vmtest.Global("BootOrder", vmtest.NVOrder(1, 2))}
-		on := vmtest.Global("Boot0003", vmtest.LoadOption("on", vmtest.PXEPath(0x10, netMAC)))
+		vars := []qemutest.NVVar{qemutest.Global("Boot0001", off), qemutest.Global("Boot0002", qemutest.LoadOption("d",
+			qemutest.DiskPath(0x11, 0, 0))), qemutest.Global("BootOrder", qemutest.NVOrder(1, 2))}
+		on := qemutest.Global("Boot0003", qemutest.LoadOption("on", qemutest.PXEPath(0x10, netMAC)))
 		for _, c := range []struct {
 			name string
 			img  []byte
 			boot backend.Boot
 			want []uint16
 		}{
-			{"none is, and an order is written", vmtest.NVRAM(vars...),
+			{"none is, and an order is written", qemutest.NVRAM(vars...),
 				backend.Boot{Entries: `["Boot000B","Boot000A"]`, Written: 1}, []uint16{2, 1}},
-			{"one out of the order is, and an order is written", vmtest.NVRAM(append(vars, on)...),
+			{"one out of the order is, and an order is written", qemutest.NVRAM(append(vars, on)...),
 				backend.Boot{Entries: `["Boot000B","Boot000A"]`, Written: 1}, []uint16{2, 3, 1}},
 		} {
 			r := newBootRig(t, c.img)
 			r.begin(1, c.boot)
 			r.wantOrder(c.name, c.want...)
 		}
-		for want, img := range map[uint16][]byte{3: vmtest.NVRAM(append(vars, on)...), 0: vmtest.NVRAM(vars...)} {
+		for want, img := range map[uint16][]byte{3: qemutest.NVRAM(append(vars, on)...), 0: qemutest.NVRAM(vars...)} {
 			r := newBootRig(t, img)
 			r.begin(1, backend.Boot{Target: "Pxe"})
-			r.wantMade("Pxe", want, vmtest.PXEPath(0x10, netMAC))
+			r.wantMade("Pxe", want, qemutest.PXEPath(0x10, netMAC))
 		}
-		r := newBootRig(t, vmtest.NVRAM(vars[0], vars[1], vmtest.Global("BootOrder", vmtest.NVOrder(2, 1))))
+		r := newBootRig(t, qemutest.NVRAM(vars[0], vars[1], qemutest.Global("BootOrder", qemutest.NVOrder(2, 1))))
 		r.begin(1, backend.Boot{})
 		r.wantTold(r.v, bootOrdered(1, 0, captured)) // the network has no rank, as the firmware passes its entry over
 	})
@@ -308,16 +308,16 @@ func TestBootTargets(t *testing.T) {
 		}
 	})
 	t.Run("an entry that is out of the boot order is the target's still", func(t *testing.T) {
-		r := newBootRig(t, edited(firmwareStore(), sets("BootOrder", vmtest.NVOrder(diskNo))))
+		r := newBootRig(t, edited(firmwareStore(), sets("BootOrder", qemutest.NVOrder(diskNo))))
 		r.begin(1, backend.Boot{Target: "Pxe"})
-		if got := vmtest.Numbers(r.standing("BootNext")); !slices.Equal(got, []uint16{pxeNo}) {
+		if got := qemutest.Numbers(r.standing("BootNext")); !slices.Equal(got, []uint16{pxeNo}) {
 			t.Errorf("BootNext is %04x", got)
 		}
 	})
 	t.Run("a store never booted is given the target's entry, beside the one that the firmware will add", func(t *testing.T) {
 		r := newBootRig(t, nil)
 		r.begin(1, backend.Boot{Target: "Pxe"})
-		r.wantMade("Pxe", 0, vmtest.PXEPath(0x10, netMAC))
+		r.wantMade("Pxe", 0, qemutest.PXEPath(0x10, netMAC))
 		if r.standing("BootOrder") != nil {
 			t.Error("an order was written")
 		}
@@ -327,7 +327,7 @@ func TestBootTargets(t *testing.T) {
 // wantMade requires an entry of ours of the number and path, which the next boot is to take.
 func (r *bootRig) wantMade(what string, number uint16, path []byte) {
 	r.t.Helper()
-	if next := vmtest.Numbers(r.standing("BootNext")); !slices.Equal(next, []uint16{number}) {
+	if next := qemutest.Numbers(r.standing("BootNext")); !slices.Equal(next, []uint16{number}) {
 		r.t.Errorf("%s: BootNext is %04x, want %04x", what, next, number)
 	}
 	e := entries(r.file())["Boot000"+string('0'+rune(number))]
@@ -394,7 +394,7 @@ func TestOneTimeBoot(t *testing.T) {
 		}
 	})
 	t.Run("the guest asks for the same again once the firmware took it", func(t *testing.T) {
-		for target, ask := range map[string]func([]vmtest.NVVar) []vmtest.NVVar{
+		for target, ask := range map[string]func([]qemutest.NVVar) []qemutest.NVVar{
 			"Pxe": sets("BootNext", []byte{pxeNo, 0}), "BiosSetup": sets("OsIndications", []byte{1, 0, 0, 0, 0, 0, 0, 0}),
 		} {
 			r := newBootRig(t, firmwareStore())
@@ -406,8 +406,8 @@ func TestOneTimeBoot(t *testing.T) {
 			r.begin(2, backend.Boot{Nothing: true})
 			b, err := os.ReadFile(filepath.Join(r.dir, noneFile))
 			must(t, err)
-			if !bytes.Equal(vmtest.NVStanding(b, "BootNext"), want[0]) ||
-				!bytes.Equal(vmtest.NVStanding(b, "OsIndications"), want[1]) {
+			if !bytes.Equal(qemutest.NVStanding(b, "BootNext"), want[0]) ||
+				!bytes.Equal(qemutest.NVStanding(b, "OsIndications"), want[1]) {
 				t.Errorf("%s: the copy for a boot that finds nothing is without it", target)
 			}
 			r.kill(2)
@@ -448,7 +448,7 @@ func TestOneTimeBoot(t *testing.T) {
 // A continuous request is the next boot of every launch while it stands, and the guest's own order is never changed for it.
 func TestContinuousBoot(t *testing.T) {
 	always := backend.Boot{Target: "Pxe"}
-	next := func(r *bootRig) []uint16 { return vmtest.Numbers(r.standing("BootNext")) }
+	next := func(r *bootRig) []uint16 { return qemutest.Numbers(r.standing("BootNext")) }
 	taken := func(r *bootRig, f *fake) { // as the firmware does
 		r.t.Helper()
 		r.edit(sets("BootNext", nil))
@@ -488,7 +488,7 @@ func TestContinuousBoot(t *testing.T) {
 			f := r.begin(1, always)
 			r.wantOrder(name+": before", firmwareOrder...)
 			taken(r, f)
-			r.edit(sets("BootOrder", vmtest.NVOrder(order...)))
+			r.edit(sets("BootOrder", qemutest.NVOrder(order...)))
 			r.kill(1)
 			r.begin(2, always)
 			r.wantOrder(name+": with it", order...)
@@ -499,10 +499,10 @@ func TestContinuousBoot(t *testing.T) {
 		}
 	})
 	t.Run("an entry that is made for it is in no order", func(t *testing.T) {
-		r := newBootRig(t, vmtest.NVRAM(vmtest.Global("Boot0001", vmtest.LoadOption("d", vmtest.DiskPath(0x11, 0, 0))),
-			vmtest.Global("BootOrder", vmtest.NVOrder(1))))
+		r := newBootRig(t, qemutest.NVRAM(qemutest.Global("Boot0001", qemutest.LoadOption("d", qemutest.DiskPath(0x11, 0, 0))),
+			qemutest.Global("BootOrder", qemutest.NVOrder(1))))
 		r.begin(1, always)
-		r.wantMade("Pxe", 0, vmtest.PXEPath(0x10, netMAC))
+		r.wantMade("Pxe", 0, qemutest.PXEPath(0x10, netMAC))
 		r.wantOrder("with it", 1)
 	})
 	t.Run("the next boot that the guest asks for under it is lost, and one asked for at its end is kept", func(t *testing.T) {
@@ -548,12 +548,12 @@ func TestBootOrderWritten(t *testing.T) {
 		r.wantTold(r.v, bootOrdered(1, 0, asFirmware)) // what was there, as of no order written; what is there now was asked for
 		// The guest puts its OS's entry first, which no option stands for: the next boot leaves it there.
 		guest := []uint16{osNo, secondNo, pxeNo, diskNo, setupNo, shellNo}
-		r.edit(sets("BootOrder", vmtest.NVOrder(guest...)))
+		r.edit(sets("BootOrder", qemutest.NVOrder(guest...)))
 		r.kill(1)
 		r.begin(2, backend.Boot{Entries: asked, Written: 1})
 		r.wantOrder("the same order again", guest...)
 		r.none(r.v)
-		r.edit(sets("BootOrder", vmtest.NVOrder(shellNo, diskNo, secondNo, pxeNo)))
+		r.edit(sets("BootOrder", qemutest.NVOrder(shellNo, diskNo, secondNo, pxeNo)))
 		r.kill(2)
 		r.wantTold(r.v, bootOrdered(2, 1, `["Boot000B","Boot000C","Boot000D","Boot000A"]`))
 		r.begin(3, backend.Boot{Entries: asked, Written: 1})
@@ -564,7 +564,8 @@ func TestBootOrderWritten(t *testing.T) {
 		r.begin(1, backend.Boot{Entries: asked, Written: 1})
 		r.wantOrder("written", 0, 1, 2)
 		got := entries(r.file())
-		for i, path := range [][]byte{vmtest.DiskPath(0x11, 1, 0), vmtest.PXEPath(0x10, netMAC), vmtest.DiskPath(0x11, 0, 0)} {
+		for i, path := range [][]byte{qemutest.DiskPath(0x11, 1, 0), qemutest.PXEPath(0x10, netMAC),
+			qemutest.DiskPath(0x11, 0, 0)} {
 			if e := got["Boot000"+string('0'+rune(i))]; !strings.HasSuffix(e, string(path)) {
 				t.Errorf("entry %d is % x", i, e)
 			}
@@ -585,7 +586,7 @@ func TestBootOrderWritten(t *testing.T) {
 			{[]uint16{setupNo, shellNo, pxeNo, osNo, diskNo}, []uint16{setupNo, pxeNo, osNo, diskNo, shellNo}},
 			{[]uint16{shellNo, setupNo, diskNo}, []uint16{diskNo, shellNo, setupNo}},
 		} {
-			r := newBootRig(t, edited(edited(firmwareStore(), unmarked), sets("BootOrder", vmtest.NVOrder(c.was...))))
+			r := newBootRig(t, edited(edited(firmwareStore(), unmarked), sets("BootOrder", qemutest.NVOrder(c.was...))))
 			r.begin(1, backend.Boot{})
 			r.wantOrder("no order", c.want...)
 		}
@@ -593,15 +594,15 @@ func TestBootOrderWritten(t *testing.T) {
 	t.Run("an entry that the firmware adds behind the shell is put ahead of it, and one that the guest put there is left",
 		func(t *testing.T) {
 			r := newBootRig(t, nil)
-			img := edited(firmwareStore(), sets("BootOrder", vmtest.NVOrder(setupNo, diskNo, shellNo)))
+			img := edited(firmwareStore(), sets("BootOrder", qemutest.NVOrder(setupNo, diskNo, shellNo)))
 			must(t, os.WriteFile(filepath.Join(r.dir, varsFile), img, 0o600))
 			r.begin(1, backend.Boot{})
-			r.edit(sets("BootOrder", vmtest.NVOrder(setupNo, diskNo, shellNo, pxeNo)))
+			r.edit(sets("BootOrder", qemutest.NVOrder(setupNo, diskNo, shellNo, pxeNo)))
 			r.v.Close()
 			r.v = r.openWith(r.bootConfig())
 			r.begin(1, backend.Boot{})
 			r.wantOrder("the firmware's addition", setupNo, diskNo, pxeNo, shellNo)
-			r.edit(sets("BootOrder", vmtest.NVOrder(shellNo, diskNo, pxeNo, setupNo)))
+			r.edit(sets("BootOrder", qemutest.NVOrder(shellNo, diskNo, pxeNo, setupNo)))
 			r.kill(1)
 			r.begin(2, backend.Boot{})
 			r.wantOrder("the guest's order", shellNo, diskNo, pxeNo, setupNo)
@@ -627,7 +628,7 @@ func TestBootOrderWritten(t *testing.T) {
 }
 
 func TestBootOrderReadBack(t *testing.T) {
-	turned := vmtest.NVOrder(osNo, secondNo, diskNo, pxeNo, shellNo)
+	turned := qemutest.NVOrder(osNo, secondNo, diskNo, pxeNo, shellNo)
 	const told = `["Boot000D","Boot000B","Boot000C","Boot000A"]`
 	// begun is a rig whose machine has heard the order that the store had at the start.
 	begun := func(t *testing.T) (*bootRig, *fake) {
@@ -706,7 +707,7 @@ func TestBootOrderReadBack(t *testing.T) {
 		b.edit(sets("BootOrder", turned))
 		f.GuestReset()
 		waitQueued(b.v, 2)
-		b.edit(sets("BootOrder", vmtest.NVOrder(pxeNo, secondNo, osNo, diskNo, shellNo)))
+		b.edit(sets("BootOrder", qemutest.NVOrder(pxeNo, secondNo, osNo, diskNo, shellNo)))
 		f.GuestReset()
 		waitQueued(b.v, 3)
 		close(held)
@@ -732,7 +733,7 @@ func TestBootOrderReadBack(t *testing.T) {
 		b.wantTold(b.v, bootOrdered(1, 0, `["Boot000C","Boot000D","Boot00FF","Boot000A"]`))
 		b.kill(1)
 		b.begin(2, backend.Boot{Entries: `["Boot00FE","Boot000A","Boot000B"]`, Written: 1})
-		b.edit(sets("BootOrder", vmtest.NVOrder(diskNo, pxeNo)))
+		b.edit(sets("BootOrder", qemutest.NVOrder(diskNo, pxeNo)))
 		b.kill(2)
 		b.wantTold(b.v, bootOrdered(2, 1, `["Boot00FE","Boot000B","Boot000A"]`))
 	})
@@ -832,7 +833,7 @@ func TestNothingFound(t *testing.T) {
 	if b, err := os.ReadFile(path); err != nil || !bytes.Equal(b, firmwareStore()) {
 		t.Errorf("the process's variables are no copy of the machine's: %v", err)
 	}
-	must(t, os.WriteFile(path, vmtest.NVRAM(), 0o600))
+	must(t, os.WriteFile(path, qemutest.NVRAM(), 0o600))
 	t.Run("what was asked of a boot before is not asked of it", func(t *testing.T) {
 		for _, asked := range []backend.Boot{{Target: "BiosSetup"}, {Target: "Pxe"}} {
 			r := newBootRig(t, firmwareStore())
@@ -841,8 +842,9 @@ func TestNothingFound(t *testing.T) {
 			r.begin(2, backend.Boot{Nothing: true})
 			b, err := os.ReadFile(filepath.Join(r.dir, noneFile))
 			must(t, err)
-			if w := vmtest.NVStanding(b, "OsIndications"); len(w) > 0 && w[0] != 0 || vmtest.NVStanding(b, "BootNext") != nil ||
-				!slices.Equal(vmtest.Numbers(vmtest.NVStanding(b, "BootOrder")), firmwareOrder) {
+			if w := qemutest.NVStanding(b, "OsIndications"); len(w) > 0 && w[0] != 0 ||
+				qemutest.NVStanding(b, "BootNext") != nil ||
+				!slices.Equal(qemutest.Numbers(qemutest.NVStanding(b, "BootOrder")), firmwareOrder) {
 				t.Errorf("%+v stands in the copy", asked)
 			}
 		}
@@ -875,7 +877,7 @@ func TestStoreUnusable(t *testing.T) {
 		want string
 	}{
 		"broken":  {[]byte("no store"), NoStore},
-		"pending": {vmtest.NVPending(firmwareStore(), false), StorePending},
+		"pending": {qemutest.NVPending(firmwareStore(), false), StorePending},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newBootRig(t, firmwareStore())
@@ -897,14 +899,14 @@ func TestStoreUnusable(t *testing.T) {
 			must(t, os.WriteFile(path, firmwareStore(), 0o600))
 			r.kill(1)
 			r.begin(2, ask)
-			if got := r.order(); got[0] != pxeNo || !slices.Equal(vmtest.Numbers(r.standing("BootNext")), []uint16{pxeNo}) {
+			if got := r.order(); got[0] != pxeNo || !slices.Equal(qemutest.Numbers(r.standing("BootNext")), []uint16{pxeNo}) {
 				t.Errorf("a store that can be used again was not given the order: %04x", got)
 			}
 		})
 	}
 	t.Run("full", func(t *testing.T) {
-		room := vmtest.NVEnd - vmtest.NVFirst
-		img := vmtest.NVRAM(vmtest.Global("big", make([]byte, room-60-8-40)))
+		room := qemutest.NVEnd - qemutest.NVFirst
+		img := qemutest.NVRAM(qemutest.Global("big", make([]byte, room-60-8-40)))
 		r := newBootRig(t, img)
 		f := r.begin(1, backend.Boot{Target: "Pxe"})
 		if got := r.v.Unmet(); !bytes.Equal(r.file(), img) || !slices.Equal(got, []string{NoStore}) {
@@ -1010,8 +1012,8 @@ func TestOpenVariables(t *testing.T) {
 		want            error
 	}{
 		"a template that is none": {[]byte("variables"), nil, ErrVariables},
-		"a store that is none":    {vmtest.NVRAM(), []byte("variables"), ErrVariables},
-		"a write pending":         {vmtest.NVRAM(), vmtest.NVPending(vmtest.NVRAM(), false), nil},
+		"a store that is none":    {qemutest.NVRAM(), []byte("variables"), ErrVariables},
+		"a write pending":         {qemutest.NVRAM(), qemutest.NVPending(qemutest.NVRAM(), false), nil},
 	} {
 		r := newRig(t)
 		must(t, os.WriteFile(r.vars, c.template, 0o600))

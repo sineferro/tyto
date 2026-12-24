@@ -23,9 +23,15 @@ import (
 	"github.com/sineferro/tyto/roost"
 )
 
+// notDecoded is the part of the case that watches the decoder, which only the tagged build can do.
+var notDecoded func(*testing.T)
+
 func TestProposedForms(t *testing.T) {
 	t.Run("T-ROOST-061", func(t *testing.T) {
 		droppedCases(t)
+		if notDecoded != nil {
+			t.Run("a body over 4 KiB is judged before it is decoded", notDecoded)
+		}
 		t.Run("a header's value is proposed where it is a form, and blank or cut where it is not", func(t *testing.T) {
 			for _, c := range []struct {
 				name, value, want string
@@ -87,14 +93,6 @@ func TestProposedForms(t *testing.T) {
 					t.Errorf("%s: %q, %v, want %q", c.name, got, notes, c.want)
 				}
 			}
-			calls := 0
-			was := decodeBody
-			t.Cleanup(func() { decodeBody = was })
-			decodeBody = func(b []byte) (Map, bool) { calls++; return was(b) }
-			if _, notes := formedBody([]byte(`{"a":"` + strings.Repeat("x", 4<<10) + `"}`)); len(notes) != 1 || calls != 0 {
-				t.Errorf("a body over 4 KiB: %v after %d decodes, want judged before any", notes, calls)
-			}
-			decodeBody = was
 			long := strings.Repeat("Lab", 22)
 			if got, notes := formedBody([]byte(`{"a":{"` + long + `":"x"}}`)); got != "" || len(notes) != 1 ||
 				strings.Contains(notes[0], long) {

@@ -132,16 +132,6 @@ func sweepFields(p *plan, w *written, t *traceIn, c *collector, file string, fs 
 	return out
 }
 
-func setFieldLength(fs []trace.Field, was, now int64) {
-	for i, f := range fs {
-		// A length written with a sign or leading zeros counts as the number it reads as.
-		if n, err := strconv.ParseInt(string(f.Value), 10, 64); strings.EqualFold(string(f.Name), "Content-Length") &&
-			err == nil && n == was {
-			fs[i].Value = trace.Text(strconv.FormatInt(now, 10))
-		}
-	}
-}
-
 // settle blanks a body's secrets once the sweep is done: any one where it is a whole JSON string or number, and
 // those own matches anywhere, member names and numbers included; another echo of a weak secret is listed for
 // review. A body that is not text is matched, and listed, as its bytes.
@@ -204,7 +194,8 @@ func sweepSide(p *plan, w *written, c *collector, t *traceIn, k int, l *trace.Li
 		}
 		// An answer served where registries and schemas are is one, whose prose is swept as prose.
 		registry := sd.resp && verbatimURL(string(l.RawPath))
-		if out, _, err = p.sweepJSON(w, p.set, name, data, false, registry, c.placed[t.idx[sd.file]]); err != nil {
+		if out, _, err = p.sweepJSON(w, p.set, name, data, false, registry, c.placed[t.idx[sd.file]],
+			c.passwords[t.idx[sd.file]]); err != nil {
 			return nil, err
 		}
 	case !sd.resp && credService(string(l.RawPath), string(l.Path)):
@@ -216,7 +207,7 @@ func sweepSide(p *plan, w *written, c *collector, t *traceIn, k int, l *trace.Li
 			}
 		}
 		out = []byte(p.field(w, name, nil, string(data), false))
-		if sd.resp && errorPageOf(l.Status.Code, fieldPairs(sd.headers), len(data)) {
+		if sd.resp && errorPage(l.Status.Code, fieldPairs(sd.headers), len(data)) {
 			w.pages[name] = true
 			w.errorPages++
 		}
@@ -349,12 +340,9 @@ func writeTraceLine(p *plan, w *written, c *collector, t *traceIn, tw *trace.Wri
 	l.ReqHeaderList = sweepFields(p, w, t, c, tf, l.ReqHeaderList, nil)
 	l.RespHeaderList = sweepFields(p, w, t, c, tf, l.RespHeaderList, own)
 	l.Trailers = sweepFields(p, w, t, c, tf, l.Trailers, own)
-	in := make([]trace.Interim, len(l.Interim))
+	l.Interim = slices.Clone(l.Interim)
 	for i, x := range l.Interim {
-		in[i] = trace.Interim{Status: x.Status, Headers: sweepFields(p, w, t, c, tf, x.Headers, own)}
-	}
-	if l.Interim != nil {
-		l.Interim = in
+		l.Interim[i].Headers = sweepFields(p, w, t, c, tf, x.Headers, own)
 	}
 	l.ReqHeaders.ContentType = sw(l.ReqHeaders.ContentType)
 	l.RespHeaders.Location, l.RespHeaders.RetryAfter = answer(l.RespHeaders.Location), answer(l.RespHeaders.RetryAfter)
@@ -363,14 +351,14 @@ func writeTraceLine(p *plan, w *written, c *collector, t *traceIn, tw *trace.Wri
 			continue
 		}
 		b := **bp
-		parts := make([]trace.Part, len(b.Parts))
-		for i, pt := range b.Parts {
-			pt.Headers = sweepFields(p, w, t, c, tf, pt.Headers, nil)
-			pt.SHA256 = zeroSum
-			parts[i] = pt
+		var echo *matcher // an answer's part may echo its request's secrets, as its headers may
+		if s == 1 {
+			echo = own
 		}
-		if b.Parts != nil {
-			b.Parts = parts
+		b.Parts = slices.Clone(b.Parts)
+		for i, pt := range b.Parts {
+			b.Parts[i].Headers = sweepFields(p, w, t, c, tf, pt.Headers, echo)
+			b.Parts[i].SHA256 = zeroSum
 		}
 		if b.Reason != "" {
 			b.SHA256 = zeroSum
@@ -403,7 +391,9 @@ func writeTraceLine(p *plan, w *written, c *collector, t *traceIn, tw *trace.Wri
 			b, hs, n = l.RespBody, l.RespHeaderList, &l.RespBytes
 		}
 		delta := nb.Len - b.Stored
-		setFieldLength(hs, b.Len, b.Len+delta)
+		for i, f := range hs {
+			hs[i].Value = trace.Text(lengthNow(string(f.Name), string(f.Value), b.Len, b.Len+delta))
+		}
 		*n += delta
 		if b.Truncated {
 			b.Len, b.Stored, b.SHA256 = b.Len+delta, nb.Len, zeroSum

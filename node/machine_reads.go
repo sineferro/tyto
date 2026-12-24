@@ -65,10 +65,7 @@ func valueOf(c machine.Change) operator.MachineValue {
 
 // controllerClocks is the time on the clock of each controller the node simulates, by name, for the operator.
 func (n *Node) controllerClocks() []operator.ControllerClock {
-	n.mu.Lock()
-	l := n.life
-	n.mu.Unlock()
-	sims := l.controllers()
+	sims := n.lifeNow().controllers()
 	var rows []operator.ControllerClock
 	for _, id := range slices.Sorted(maps.Keys(sims)) {
 		if n.emulatedOf(answerer.ID(id)) == nil {

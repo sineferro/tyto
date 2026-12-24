@@ -5,7 +5,6 @@
 package node
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -25,8 +24,8 @@ import (
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/ubootenv"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/fixtures"
@@ -73,9 +72,9 @@ func emuManager() []machines.Change {
 
 // emuRig is the levels machine with an emulation file for its BMC that lists the image it writes, run by the fake program;
 // the node's own Redfish and IPMI addresses are any free ones.
-func emuRig(t *testing.T, listed bool, more ...machines.Change) (rig, *vmtest.Program) {
+func emuRig(t *testing.T, listed bool, more ...machines.Change) (rig, *qemutest.Program) {
 	t.Helper()
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 	sum := sha256.Sum256(emutest.Image())
@@ -93,7 +92,7 @@ func emuRig(t *testing.T, listed bool, more ...machines.Change) (rig, *vmtest.Pr
 // emuNode is a node that emulates its BMC, served until stop is called or the test ends.
 type emuNode struct {
 	n    *Node
-	p    *vmtest.Program
+	p    *qemutest.Program
 	clk  *emutest.Spy
 	stop func()
 	// polls gets a value as the readiness poll of an emulated HMC waits for its next try, where hmcUp served the node.
@@ -102,7 +101,7 @@ type emuNode struct {
 
 // emuServed serves the node of cfg on a clock of its own, once its emulator's proof has run and gone. A node that opened
 // no emulator at all fails the test at once.
-func emuServed(t *testing.T, cfg rig, p *vmtest.Program) *emuNode {
+func emuServed(t *testing.T, cfg rig, p *qemutest.Program) *emuNode {
 	t.Helper()
 	clk := emutest.NewSpy(epoch)
 	n, err := cfg.New(t, clk)
@@ -116,26 +115,11 @@ func emuServed(t *testing.T, cfg rig, p *vmtest.Program) *emuNode {
 	if proof := p.Next(); proof.Alive() {
 		t.Error("the proof of the command line left its process")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- n.Serve(ctx) }()
-	e := &emuNode{n: n, p: p, clk: clk}
-	stopped := false
-	e.stop = func() {
-		if !stopped {
-			stopped = true
-			cancel()
-			if err := nodetest.Within(t, done); err != nil {
-				t.Errorf("Serve = %v", err)
-			}
-		}
-	}
-	t.Cleanup(e.stop)
-	return e
+	return &emuNode{n: n, p: p, clk: clk, stop: nodetest.Serving(t, n)}
 }
 
 // run is the next process of the emulator, once it has been told to run.
-func (e *emuNode) run(t *testing.T) *vmtest.Proc {
+func (e *emuNode) run(t *testing.T) *qemutest.Proc {
 	t.Helper()
 	f := e.p.Next()
 	f.Await("cont")
@@ -144,7 +128,7 @@ func (e *emuNode) run(t *testing.T) *vmtest.Proc {
 }
 
 // up serves cfg and takes the process it runs.
-func emuUp(t *testing.T, cfg rig, p *vmtest.Program) (*emuNode, *vmtest.Proc) {
+func emuUp(t *testing.T, cfg rig, p *qemutest.Program) (*emuNode, *qemutest.Proc) {
 	t.Helper()
 	e := emuServed(t, cfg, p)
 	return e, e.run(t)
@@ -190,7 +174,7 @@ func awaitLog(t *testing.T, log *guardedBuffer, text string) {
 }
 
 // gone fails the test unless the process ends.
-func gone(t *testing.T, f *vmtest.Proc) {
+func gone(t *testing.T, f *qemutest.Proc) {
 	t.Helper()
 	select {
 	case <-f.Gone:
@@ -216,7 +200,7 @@ func TestEmulatedStart(t *testing.T) {
 			}
 		})
 		t.Run("a level that no recipe holds for refuses the start", func(t *testing.T) {
-			p := vmtest.NewProgram(t)
+			p := qemutest.NewProgram(t)
 			m := craftedNamed(t, "levels", machines.Write(emuFile, emutest.Recipe(strings.Repeat("0", 64))))
 			cfg := modelledCfg(t, m, "b2")
 			cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: t.TempDir(), Image: "image"}
@@ -422,7 +406,7 @@ func TestEmulatedWords(t *testing.T) {
 		t.Run("a monitor that hangs during the operator's reset holds no act, read or tick, and is lost after its bound",
 			func(t *testing.T) {
 				cfg, p := emuRig(t, true)
-				p.Configure(p.Path, vmtest.Conf{Hang: "system_reset"})
+				p.Configure(p.Path, qemutest.Conf{Hang: "system_reset"})
 				e, f := emuUp(t, cfg, p)
 				before := e.clk.Armed(emuBound)
 				code := resetLater(t, e.n)
@@ -651,7 +635,7 @@ func emuDir(cfg rig, index int) string {
 }
 
 // emuReplicas binds two replicas of cfg and serves them, until the test ends; each has run its emulator once it returns.
-func emuReplicas(t *testing.T, cfg rig, p *vmtest.Program) []*Node {
+func emuReplicas(t *testing.T, cfg rig, p *qemutest.Program) []*Node {
 	t.Helper()
 	nodes, err := cfg.Bind(t, Replicas{Count: 2, Deployment: "lab", Deployed: true}, clock.NewDriven(epoch))
 	if err != nil {
@@ -665,13 +649,7 @@ func emuReplicas(t *testing.T, cfg rig, p *vmtest.Program) []*Node {
 		p.Next() // each node's proof
 	}
 	for _, n := range nodes {
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- n.Serve(ctx) }()
-		t.Cleanup(func() {
-			cancel()
-			nodetest.Within(t, done)
-		})
+		nodetest.Serving(t, n)
 	}
 	for range nodes {
 		f := p.Next()

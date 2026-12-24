@@ -9,7 +9,6 @@ import (
 	"maps"
 	"math"
 	"os"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -22,7 +21,6 @@ import (
 
 	"github.com/sineferro/tyto/internal/rules"
 	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 const head = "apiVersion: tyto/v1\nkind: Family\nbaseline: dmtf\n"
@@ -69,7 +67,6 @@ var vocabulary = []string{
 	"is not a valid family: a header that is not a name and a value on one line",
 	"is not a valid family: a page or body over 64 KiB",
 	"is not a valid family: a duration not over zero and at most a day",
-	"is not a valid family: a negative connection cap",
 	"is not a valid family: a connection cap or socket guard written as zero",
 	"is not a valid family: a token alphabet that is not distinct printable characters",
 	"is not a valid family: more relayed controllers or member forms than allowed",
@@ -562,6 +559,7 @@ func TestFamilyBounds(t *testing.T) {
 			t.Errorf("257 families: %v, want the directory refused for its files", err)
 		}
 		delete(files, "f256.yaml")
+		files[".DS_Store"] = ""
 		if table, err := profile.Families(dirOf(files)); err != nil || !table.Has("f255") {
 			t.Errorf("256 families: %v", err)
 		}
@@ -993,29 +991,16 @@ func FuzzFamily(f *testing.F) {
 	})
 }
 
-// ownFamilies is the test roost's families, each file with tail added.
-func ownFamilies(t *testing.T, tail string) fstest.MapFS {
-	t.Helper()
-	dir := filepath.Join(machines.Own(t), "families")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := fstest.MapFS{}
-	for _, e := range entries {
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		out[e.Name()] = &fstest.MapFile{Data: append(data, tail...), Mode: 0o600}
-	}
-	return out
+// severalFamilies is a directory of families, each file with tail added.
+func severalFamilies(tail string) fstest.MapFS {
+	return dirOf(map[string]string{"keyed.yaml": keyedFam + tail, "level.yaml": levelFam + tail,
+		"relayed.yaml": relayed("{sat: {role: fw, pointer: /V, pattern: '^SAT-(?P<version>L[0-9]+)$'}}") + tail})
 }
 
 // Families read again are read as their files are now, and each reading is the caller's own.
 func TestFamiliesReadAgain(t *testing.T) {
 	t.Parallel()
-	fsys := ownFamilies(t, "\n# read first by "+t.Name()+"\n") // so that this reading decodes them
+	fsys := severalFamilies("\n# read first by " + t.Name() + "\n") // so that this reading decodes them
 	first, err := profile.Families(fsys)
 	if err != nil {
 		t.Fatal(err)
@@ -1025,7 +1010,7 @@ func TestFamiliesReadAgain(t *testing.T) {
 	}
 	clear(first.Defaults)
 	again, err := profile.Families(fsys)
-	if want, werr := profile.Families(ownFamilies(t, "\n# read apart\n")); err != nil || werr != nil ||
+	if want, werr := profile.Families(severalFamilies("\n# read apart\n")); err != nil || werr != nil ||
 		!reflect.DeepEqual(again, want) {
 		t.Errorf("families read again (%v) differ from a reading of their own (%v), after another reading was changed",
 			err, werr)
@@ -1043,7 +1028,7 @@ func TestFamiliesReadAgain(t *testing.T) {
 
 // Families read before are decoded within the bounds as they are now.
 func TestFamiliesReadAgainWithinBounds(t *testing.T) {
-	fsys := ownFamilies(t, "")
+	fsys := severalFamilies("")
 	if _, err := profile.Families(fsys); err != nil {
 		t.Fatal(err)
 	}

@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/sanitize"
 )
 
 func TestPlanStoppedMidRun(t *testing.T) {
@@ -23,7 +23,7 @@ func TestPlanStoppedMidRun(t *testing.T) {
 		defer cancel()
 		var staged string
 		writes := 0
-		hooks.OnSanitizeStep(func(step, path string) {
+		sanitize.OnStep(func(step, path string) {
 			switch step {
 			case "output":
 				staged = path
@@ -32,7 +32,7 @@ func TestPlanStoppedMidRun(t *testing.T) {
 				cancel()
 			}
 		})
-		t.Cleanup(func() { hooks.OnSanitizeStep(nil) })
+		t.Cleanup(func() { sanitize.OnStep(nil) })
 		p, _, _ := prepared(t, settingsIn(t, r))
 		err := p.Run(ctx, in, false)
 		if staged == "" {

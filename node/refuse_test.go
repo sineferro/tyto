@@ -13,9 +13,9 @@ import (
 	"github.com/sineferro/tyto/platform"
 )
 
-// refusing is a node of three controllers: one that takes updates, states the refusal a and flashes gpu1, one that takes
+// threeControllers is a node of three controllers: one that takes updates, states the refusal a and flashes gpu1, one that takes
 // them and states b and flashes nothing, and one that takes none, which would flash nic1. board1 nothing flashes.
-func refusing() updates {
+func threeControllers() *Node {
 	takes := func(form string) *platform.Set {
 		set := &platform.Set{}
 		set.Capabilities.FirmwareUpdate = &platform.FirmwareUpdate{Refusals: map[string]platform.UpdateRefusal{form: {}}}
@@ -25,8 +25,7 @@ func refusing() updates {
 	fwOf := platform.Component{Firmware: []string{"fw"}}
 	pl.Hardware.Components = map[string]platform.Component{"gpu1": fwOf, "nic1": fwOf, "board1": fwOf}
 	pl.Hardware.Wiring = map[string]platform.Wiring{"one": {Flash: []string{"gpu*"}}, "none": {Flash: []string{"nic1"}}}
-	n := &Node{model: &model{pl: pl}, ledger: controller.NewLedger(), clk: clock.NewScaled(clock.NewDriven(time.Unix(0, 0)))}
-	return updates{n}
+	return &Node{model: &model{pl: pl}, ledger: controller.NewLedger(), clk: clock.NewScaled(clock.NewDriven(time.Unix(0, 0)))}
 }
 
 func TestRefuseArming(t *testing.T) {
@@ -53,32 +52,32 @@ func TestRefuseArming(t *testing.T) {
 		{"a count below none", controller.Arming{Form: "a", Count: -1}, controller.ErrArming},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			u := refusing()
-			if _, err := u.Refuse(c.arm); !errors.Is(err, c.want) {
+			n := threeControllers()
+			if _, err := n.updates().Refusals.Arm(c.arm); !errors.Is(err, c.want) {
 				t.Errorf("Refuse(%+v) = %v, want %v", c.arm, err, c.want)
 			}
-			if got := u.Report().Armed; (len(got) == 1) != (c.want == nil) {
+			if got := n.updates().Report().Armed; (len(got) == 1) != (c.want == nil) {
 				t.Errorf("Refuse(%+v) left %+v armed", c.arm, got)
 			}
 		})
 	}
 	t.Run("a node whose controllers take no update arms nothing and clears nothing", func(t *testing.T) {
-		u := refusing()
-		u.n.model.pl.Sets = map[string]*platform.Set{"none": {}}
-		if _, err := u.Refuse(controller.Arming{Form: "a"}); !errors.Is(err, operator.ErrConflict) {
+		n := threeControllers()
+		n.model.pl.Sets = map[string]*platform.Set{"none": {}}
+		if _, err := n.updates().Refusals.Arm(controller.Arming{Form: "a"}); !errors.Is(err, operator.ErrConflict) {
 			t.Errorf("Refuse = %v, want a conflict", err)
 		}
-		if err := u.ClearRefuse(1); !errors.Is(err, operator.ErrConflict) {
+		if err := n.updates().Refusals.Clear(1); !errors.Is(err, operator.ErrConflict) {
 			t.Errorf("ClearRefuse = %v, want a conflict", err)
 		}
-		if err := u.ClearRefuses(); !errors.Is(err, operator.ErrConflict) {
+		if err := n.updates().Refusals.ClearAll(); !errors.Is(err, operator.ErrConflict) {
 			t.Errorf("ClearRefuses = %v, want a conflict", err)
 		}
 	})
 	t.Run("a controller named that does not do it is told from a node none of whose controllers does", func(t *testing.T) {
-		u := refusing()
-		u.n.model.pl.Sets["one"].Capabilities.FirmwareUpdate.Phases = &platform.PhaseSet{}
-		h := operator.Handler("tok", operator.Backend{Updates: u, ReadGuard: time.Minute})
+		n := threeControllers()
+		n.model.pl.Sets["one"].Capabilities.FirmwareUpdate.Phases = &platform.PhaseSet{}
+		h := operator.Handler("tok", operator.Backend{Updates: n.updates(), ReadGuard: time.Minute})
 		for _, c := range []struct{ act, body, want string }{
 			{"update-refuse", `{"form":"a","controller":"none"}`, "no-capability"},
 			{"update-stall", `{"phase":"verify","controller":"none"}`, "no-phases"},

@@ -16,6 +16,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 var (
@@ -26,11 +27,11 @@ var (
 	ErrAnswer = errors.New("ipmiclient: not an answer to the request")
 )
 
-// StatusError is a status other than ipmi.StatusOK in the answer to a message of a session setup.
+// StatusError is a status other than rmcp.StatusOK in the answer to a message of a session setup.
 type StatusError struct {
-	// Answer is the payload type of the answer: ipmi.PayloadOpenResponse, PayloadRAKP2 or PayloadRAKP4.
+	// Answer is the payload type of the answer: rmcp.PayloadOpenResponse, PayloadRAKP2 or PayloadRAKP4.
 	Answer uint8
-	Status ipmi.Status
+	Status rmcp.Status
 }
 
 func (e StatusError) Error() string {
@@ -239,12 +240,12 @@ func (c *Client) outgoing(datagram []byte) [][]byte {
 // exchange sends a request and has take judge each datagram that comes, until one answers it or is wrong. take reports
 // whether a datagram answers the request, and what is wrong with it or with the answer. With a fence all that comes before
 // the pong is judged, and the first that is wrong is told.
-func (c *Client) exchange(ctx context.Context, request []byte, take func(ipmi.Datagram) (bool, error)) error {
+func (c *Client) exchange(ctx context.Context, request []byte, take func(rmcp.Datagram) (bool, error)) error {
 	out := c.outgoing(request)
-	var fence ipmi.Ping
+	var fence rmcp.Ping
 	if c.Fence {
 		fence.Tag = c.tag()
-		b, err := ipmi.Encode(fence)
+		b, err := rmcp.Encode(fence)
 		if err != nil {
 			return err
 		}
@@ -268,8 +269,8 @@ func (c *Client) exchange(ctx context.Context, request []byte, take func(ipmi.Da
 		if err != nil {
 			return err
 		}
-		d, err := ipmi.Decode(b, len(b))
-		if p, ok := d.(ipmi.Pong); ok && c.Fence {
+		d, err := rmcp.Decode(b, len(b))
+		if p, ok := d.(rmcp.Pong); ok && c.Fence {
 			if p.Tag == fence.Tag {
 				return verdict
 			}
@@ -305,15 +306,15 @@ func (c *Client) exchange(ctx context.Context, request []byte, take func(ipmi.Da
 }
 
 // Ping sends an ASF Presence Ping and gives the Pong of its tag.
-func (c *Client) Ping(ctx context.Context) (ipmi.Pong, error) {
-	ping := ipmi.Ping{Tag: c.tag()}
-	b, err := ipmi.Encode(ping)
+func (c *Client) Ping(ctx context.Context) (rmcp.Pong, error) {
+	ping := rmcp.Ping{Tag: c.tag()}
+	b, err := rmcp.Encode(ping)
 	if err != nil {
-		return ipmi.Pong{}, err
+		return rmcp.Pong{}, err
 	}
-	var pong ipmi.Pong
-	err = c.exchange(ctx, b, func(d ipmi.Datagram) (bool, error) {
-		p, ok := d.(ipmi.Pong)
+	var pong rmcp.Pong
+	err = c.exchange(ctx, b, func(d rmcp.Datagram) (bool, error) {
+		p, ok := d.(rmcp.Pong)
 		if !ok || p.Tag != ping.Tag {
 			return false, nil
 		}
@@ -332,24 +333,24 @@ const (
 // command sends a request in what seal makes of it and gives its response. open gives the message of a datagram, or
 // nil where the datagram is not one of seal's kind.
 func (c *Client) command(ctx context.Context, netFn, command uint8, data []byte, seal func([]byte) ([]byte, error),
-	open func(ipmi.Datagram) ([]byte, error)) (ipmi.Message, error) {
-	m := ipmi.Message{To: systemAddress, ToLUN: c.LUN, From: consoleAddress, NetFn: netFn, Sequence: c.tag() & 0x3f,
+	open func(rmcp.Datagram) ([]byte, error)) (rmcp.Message, error) {
+	m := rmcp.Message{To: systemAddress, ToLUN: c.LUN, From: consoleAddress, NetFn: netFn, Sequence: c.tag() & 0x3f,
 		Command: command, Data: data}
 	request, err := m.MarshalBinary()
 	if err != nil {
-		return ipmi.Message{}, err
+		return rmcp.Message{}, err
 	}
 	sealed, err := seal(request)
 	if err != nil {
-		return ipmi.Message{}, err
+		return rmcp.Message{}, err
 	}
-	var response ipmi.Message
-	err = c.exchange(ctx, sealed, func(d ipmi.Datagram) (bool, error) {
+	var response rmcp.Message
+	err = c.exchange(ctx, sealed, func(d rmcp.Datagram) (bool, error) {
 		b, err := open(d)
 		if b == nil || err != nil {
 			return false, err
 		}
-		r, err := ipmi.ParseMessage(b)
+		r, err := rmcp.ParseMessage(b)
 		if err != nil {
 			return false, err
 		}
@@ -368,11 +369,11 @@ func (c *Client) command(ctx context.Context, netFn, command uint8, data []byte,
 
 // Command runs a command outside a session, in RMCP+ framing. As in every command, the response comes beside a
 // CompletionError when its code is not zero, and its addresses are the caller's to judge.
-func (c *Client) Command(ctx context.Context, netFn, command uint8, data ...byte) (ipmi.Message, error) {
+func (c *Client) Command(ctx context.Context, netFn, command uint8, data ...byte) (rmcp.Message, error) {
 	return c.command(ctx, netFn, command, data,
-		func(b []byte) ([]byte, error) { return ipmi.Encode(ipmi.Packet{Payload: b}) },
-		func(d ipmi.Datagram) ([]byte, error) {
-			if p, ok := d.(ipmi.Packet); ok && p.SessionID == 0 && p.Type == ipmi.PayloadIPMI {
+		func(b []byte) ([]byte, error) { return rmcp.Encode(rmcp.Packet{Payload: b}) },
+		func(d rmcp.Datagram) ([]byte, error) {
+			if p, ok := d.(rmcp.Packet); ok && p.SessionID == 0 && p.Type == rmcp.PayloadIPMI {
 				return p.Payload, nil
 			}
 			return nil, nil
@@ -380,11 +381,11 @@ func (c *Client) Command(ctx context.Context, netFn, command uint8, data ...byte
 }
 
 // LegacyCommand runs a command outside a session as Command does, in IPMI 1.5 framing.
-func (c *Client) LegacyCommand(ctx context.Context, netFn, command uint8, data ...byte) (ipmi.Message, error) {
+func (c *Client) LegacyCommand(ctx context.Context, netFn, command uint8, data ...byte) (rmcp.Message, error) {
 	return c.command(ctx, netFn, command, data,
-		func(b []byte) ([]byte, error) { return ipmi.Encode(ipmi.Legacy{Payload: b}) },
-		func(d ipmi.Datagram) ([]byte, error) {
-			l, _ := d.(ipmi.Legacy)
+		func(b []byte) ([]byte, error) { return rmcp.Encode(rmcp.Legacy{Payload: b}) },
+		func(d rmcp.Datagram) ([]byte, error) {
+			l, _ := d.(rmcp.Legacy)
 			return l.Payload, nil
 		})
 }
@@ -414,7 +415,7 @@ func (c *Client) CipherSuites(ctx context.Context) ([]byte, error) {
 	const most, lists = 16, 64 // record bytes in an answer, and answers
 	var records []byte
 	for i := range byte(lists) {
-		m, err := c.Command(ctx, netFnApp, getChannelCipherSuites, thisChannel, ipmi.PayloadIPMI, 0x80|i)
+		m, err := c.Command(ctx, netFnApp, getChannelCipherSuites, thisChannel, rmcp.PayloadIPMI, 0x80|i)
 		if err != nil {
 			return nil, err
 		}

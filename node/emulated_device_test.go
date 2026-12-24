@@ -22,7 +22,7 @@ func deviceRig(t *testing.T, rule string) (*replay, devicePart) {
 	return r, devicePart{n: r.n, id: answerer.BMC, x: platform.RecipeI2C{Of: "bios", Firmware: "fw"}}
 }
 
-// stillWanted is the answer of a device that no restore has had give its update up.
+// stillWanted is the answer of a device that has not had to give its update up.
 func stillWanted() bool { return true }
 
 func TestEmulatedFirmwareDevice(t *testing.T) {

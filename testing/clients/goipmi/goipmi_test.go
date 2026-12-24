@@ -15,6 +15,7 @@ import (
 	"github.com/bougou/go-ipmi/pkg/client"
 	"github.com/bougou/go-ipmi/pkg/types"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 func TestCommittedExchanges(t *testing.T) {
@@ -22,7 +23,7 @@ func TestCommittedExchanges(t *testing.T) {
 	if err := write(&out); err != nil {
 		t.Fatal(err)
 	}
-	committed, err := os.ReadFile("../../../internal/ipmi/testdata/goipmi.jsonl")
+	committed, err := os.ReadFile("../../../internal/rmcp/testdata/goipmi.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,12 +33,12 @@ func TestCommittedExchanges(t *testing.T) {
 }
 
 // system is the managed system's end of one session, as little of it as go-ipmi's client asks for, spoken through
-// internal/ipmi alone.
+// internal/rmcp alone.
 type system struct {
-	user, bmc ipmi.Key
-	hand      ipmi.Handshake
-	cipher    ipmi.Cipher
-	window    ipmi.Window
+	user, bmc rmcp.Key
+	hand      rmcp.Handshake
+	cipher    rmcp.Cipher
+	window    rmcp.Window
 	sent      uint32
 	commands  []uint8
 }
@@ -53,24 +54,24 @@ const (
 
 // answer is the datagram that answers b.
 func (s *system) answer(b []byte) ([]byte, error) {
-	d, err := ipmi.Decode(b, 1024)
+	d, err := rmcp.Decode(b, 1024)
 	if err != nil {
 		return nil, err
 	}
 	switch d := d.(type) {
-	case ipmi.Legacy:
+	case rmcp.Legacy:
 		rsp, err := s.command(d.Payload)
 		if err != nil {
 			return nil, err
 		}
-		return ipmi.Encode(ipmi.Legacy{Payload: rsp})
-	case ipmi.Packet:
+		return rmcp.Encode(rmcp.Legacy{Payload: rsp})
+	case rmcp.Packet:
 		if d.SessionID == 0 {
 			kind, rsp, err := s.setup(d)
 			if err != nil {
 				return nil, err
 			}
-			return ipmi.Encode(ipmi.Packet{Type: kind, Payload: rsp})
+			return rmcp.Encode(rmcp.Packet{Type: kind, Payload: rsp})
 		}
 		payload, err := s.cipher.Open(d, &s.window)
 		if err != nil {
@@ -81,19 +82,19 @@ func (s *system) answer(b []byte) ([]byte, error) {
 			return nil, err
 		}
 		s.sent++
-		return s.cipher.Seal(ipmi.Packet{Type: d.Type, SessionID: s.hand.ConsoleID, Sequence: s.sent, Payload: rsp},
+		return s.cipher.Seal(rmcp.Packet{Type: d.Type, SessionID: s.hand.ConsoleID, Sequence: s.sent, Payload: rsp},
 			[16]byte{byte(s.sent)})
 	}
 	return nil, fmt.Errorf("a %T", d)
 }
 
 func (s *system) command(b []byte) ([]byte, error) {
-	m, err := ipmi.ParseMessage(b)
+	m, err := rmcp.ParseMessage(b)
 	if err != nil {
 		return nil, err
 	}
 	s.commands = append(s.commands, m.Command)
-	rsp := ipmi.Message{To: m.From, ToLUN: m.FromLUN, From: m.To, FromLUN: m.ToLUN, NetFn: m.NetFn | 1, Sequence: m.Sequence,
+	rsp := rmcp.Message{To: m.From, ToLUN: m.FromLUN, From: m.To, FromLUN: m.ToLUN, NetFn: m.NetFn | 1, Sequence: m.Sequence,
 		Command: m.Command}
 	switch m.Command {
 	case getAuthCap:
@@ -106,11 +107,11 @@ func (s *system) command(b []byte) ([]byte, error) {
 	return rsp.MarshalBinary()
 }
 
-func (s *system) setup(p ipmi.Packet) (uint8, []byte, error) {
+func (s *system) setup(p rmcp.Packet) (uint8, []byte, error) {
 	suite := s.hand.Suite
 	switch p.Type {
-	case ipmi.PayloadOpenRequest:
-		m, err := ipmi.ParseOpenRequest(p.Payload)
+	case rmcp.PayloadOpenRequest:
+		m, err := rmcp.ParseOpenRequest(p.Payload)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -120,12 +121,12 @@ func (s *system) setup(p ipmi.Packet) (uint8, []byte, error) {
 			return 0, nil, fmt.Errorf("proposed %+v", m)
 		}
 		s.hand.ConsoleID = m.ConsoleID
-		b, err := ipmi.OpenResponse{Tag: m.Tag, Privilege: ipmi.PrivilegeAdministrator, ConsoleID: m.ConsoleID,
+		b, err := rmcp.OpenResponse{Tag: m.Tag, Privilege: ipmi.PrivilegeAdministrator, ConsoleID: m.ConsoleID,
 			SystemID: systemID, Authentication: suite.Authentication, Integrity: suite.Integrity,
 			Confidentiality: suite.Confidentiality}.MarshalBinary()
-		return ipmi.PayloadOpenResponse, b, err
-	case ipmi.PayloadRAKP1:
-		m, err := ipmi.ParseRAKP1(p.Payload)
+		return rmcp.PayloadOpenResponse, b, err
+	case rmcp.PayloadRAKP1:
+		m, err := rmcp.ParseRAKP1(p.Payload)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -134,11 +135,11 @@ func (s *system) setup(p ipmi.Packet) (uint8, []byte, error) {
 		if err != nil {
 			return 0, nil, err
 		}
-		b, err := ipmi.RAKP2{Tag: m.Tag, ConsoleID: s.hand.ConsoleID, SystemRandom: s.hand.SystemRandom,
+		b, err := rmcp.RAKP2{Tag: m.Tag, ConsoleID: s.hand.ConsoleID, SystemRandom: s.hand.SystemRandom,
 			SystemGUID: s.hand.SystemGUID, Code: code}.MarshalBinary()
-		return ipmi.PayloadRAKP2, b, err
-	case ipmi.PayloadRAKP3:
-		m, err := ipmi.ParseRAKP3(p.Payload)
+		return rmcp.PayloadRAKP2, b, err
+	case rmcp.PayloadRAKP3:
+		m, err := rmcp.ParseRAKP3(p.Payload)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -152,8 +153,8 @@ func (s *system) setup(p ipmi.Packet) (uint8, []byte, error) {
 		if s.cipher, err = s.hand.Cipher(s.user, s.bmc); err != nil {
 			return 0, nil, err
 		}
-		b, err := ipmi.RAKP4{Tag: m.Tag, ConsoleID: s.hand.ConsoleID, Code: code}.MarshalBinary()
-		return ipmi.PayloadRAKP4, b, err
+		b, err := rmcp.RAKP4{Tag: m.Tag, ConsoleID: s.hand.ConsoleID, Code: code}.MarshalBinary()
+		return rmcp.PayloadRAKP4, b, err
 	}
 	return 0, nil, fmt.Errorf("payload type %#x", p.Type)
 }
@@ -171,14 +172,14 @@ func TestClient(t *testing.T) {
 		}
 		for _, twoKey := range []bool{false, true} {
 			t.Run(fmt.Sprintf("suite %d two-key %v", id, twoKey), func(t *testing.T) {
-				s := &system{hand: ipmi.Handshake{Suite: suite, SystemID: systemID, SystemRandom: [16]byte(fill("system", 16)),
+				s := &system{hand: rmcp.Handshake{Suite: suite, SystemID: systemID, SystemRandom: [16]byte(fill("system", 16)),
 					SystemGUID: [16]byte(fill("guid", 16))}}
 				var err error
-				if s.user, err = ipmi.NewKey(password); err != nil {
+				if s.user, err = rmcp.NewKey(password); err != nil {
 					t.Fatal(err)
 				}
 				if twoKey {
-					if s.bmc, err = ipmi.NewKey(bmcKey); err != nil {
+					if s.bmc, err = rmcp.NewKey(bmcKey); err != nil {
 						t.Fatal(err)
 					}
 				}

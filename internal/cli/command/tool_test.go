@@ -12,6 +12,7 @@ import (
 
 	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 var toolPaths = [][]string{{"capture"}, {"record"}, {"record", "verify"}, {"record", "ipmi"}, {"record", "sanitize"},
@@ -111,4 +112,42 @@ func TestCaptureHelpIsPinned(t *testing.T) {
 			t.Errorf("tyto capture sanitize --help exited %d, or reads as tyto capture's", code)
 		}
 	})
+}
+
+func TestRefusalsSayWhatIsMissing(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "conf")
+	testkit.Must(t, os.WriteFile(conf, []byte("a: 1\n"), 0o600))
+	record := []string{"record", "--intent", "write", "--upstream", "https://127.0.0.1:1"}
+	long := []string{"record", "ipmi", "--log", filepath.Join(dir, "log"), "--"}
+	for name, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"scaffold with nothing":       {[]string{"roost", "scaffold"}, "--capture and --platform are required"},
+		"scaffold with a capture":     {[]string{"roost", "scaffold", "--capture", "c"}, "--capture and --platform are required"},
+		"init with nothing":           {[]string{"roost", "init"}, "init takes one directory"},
+		"record with nothing":         {[]string{"record"}, "--intent is required: read-only or write"},
+		"record with an intent":       {record[:3], "--upstream is required: https://host[:port]"},
+		"record with no label":        {record, "--label is required"},
+		"record ipmi with no log":     {[]string{"record", "ipmi"}, "--log is required"},
+		"record ipmi with a long run": {append(long, strings.Repeat("a", 65<<10)), "the arguments are at most 1024 and 64 KiB"},
+		"serve with a bad file":       {[]string{"serve", "--config", conf}, "config file: line 1: an unknown key"},
+		"record with a bad file":      {[]string{"record", "--config", conf}, "config file: line 1: an unknown key"},
+		"probe past its bound": {[]string{"fw", "probe", "--machine", "m", "--image", "i", "--within", "2h"},
+			"--within is above 0 and at most 30m"},
+		"probe with no time": {[]string{"fw", "probe", "--machine", "m", "--image", "i", "--within", "0s"},
+			"--within is above 0 and at most 30m"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, stderr := runWith(t, nil, c.args...)
+			path := "tyto " + c.args[0]
+			if len(c.args) > 1 && !strings.HasPrefix(c.args[1], "-") {
+				path += " " + c.args[1]
+			}
+			if want := path + ": " + c.want + "\n"; code != 2 || stderr != want {
+				t.Errorf("exit %d, stderr %q; want 2 and %q", code, stderr, want)
+			}
+		})
+	}
 }

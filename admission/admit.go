@@ -13,8 +13,6 @@ import (
 	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/view/https"
-	"github.com/sineferro/tyto/view/ipmi"
 )
 
 // admit holds the capture to the tree it is modelled on: it is the capture the set of the exposing controller is keyed by,
@@ -27,7 +25,7 @@ func (r *Resolved) admit(rt *roost.Roost, tree, exposing string, set *platform.S
 	pl, s := r.pl, r.store
 	bad := func(k Kind) error { return refuse(k, "", nil) }
 	answered := map[string]bool{}
-	for _, res := range s.Resources() {
+	for res := range s.Lent() {
 		answered[string(cmp.Or(res.Controller, answerer.BMC))] = true
 	}
 	if set == nil {
@@ -82,7 +80,7 @@ func (r *Resolved) admit(rt *roost.Roost, tree, exposing string, set *platform.S
 // connectionsPastCap says whether a connections trigger of the surface life, or a step of the load ladder, waits for
 // more connections than the listener holds open, which it could never see, given the profile's cap, or none.
 func connectionsPastCap(c platform.Capabilities, conns int) bool {
-	conns = min(https.MaxConns, cmp.Or(conns, https.DefaultConns))
+	conns = min(platform.MaxConns, cmp.Or(conns, platform.DefaultConns))
 	past := func(w *platform.SurfaceWhen) bool { return w != nil && w.Connections != nil && *w.Connections >= conns }
 	if sl := c.SurfaceLife; sl != nil && sl.Redfish != nil &&
 		slices.ContainsFunc(sl.Redfish.Triggers, func(t platform.SurfaceTrigger) bool { return past(t.When) }) {
@@ -99,7 +97,7 @@ func connectionsPastCap(c platform.Capabilities, conns int) bool {
 func sessionsPastCap(c platform.Capabilities, most int) bool {
 	sl := c.SurfaceLife
 	return sl != nil && sl.IPMI != nil && slices.ContainsFunc(sl.IPMI.Triggers, func(t platform.SurfaceTrigger) bool {
-		return t.When.Sessions != nil && *t.When.Sessions >= cmp.Or(most, ipmi.DefaultSessions)
+		return t.When.Sessions != nil && *t.When.Sessions >= cmp.Or(most, platform.DefaultSessions)
 	})
 }
 
@@ -134,7 +132,13 @@ func HostOff(pl *platform.Platform, s *importer.Store) bool {
 			if row.Source != hostPowerSource {
 				continue
 			}
-			if off = state[strings.TrimSuffix(path, "/")] == "Off"; !off {
+			// The capture keeps a path as the service linked it, so either side may close with a slash.
+			path = strings.TrimSuffix(path, "/")
+			held, ok := state[path]
+			if !ok {
+				held = state[path+"/"]
+			}
+			if off = held == "Off"; !off {
 				return false
 			}
 		}

@@ -174,13 +174,11 @@ func TestUpdateAcrossLevels(t *testing.T) {
 	update := func(t *testing.T) *replay { return levelledOf(t, machines.Named(t, "uplevels"), nil) }
 	t.Run("a move abandons an upload under way rather than wait for it", func(t *testing.T) {
 		r := update(t)
-		c, err := tls.Dial("tcp", r.n.RedfishAddr().String(), &tls.Config{InsecureSkipVerify: true})
-		testkit.Must(t, err)
-		defer c.Close()
+		c, _ := raw(t, r.n)
 		req := r.request("POST", pushURI, r.extra)
 		req.Headers = append(req.Headers, wire.Header{Name: "Content-Length", Value: "1000"})
 		testkit.Must(t, wire.WriteRequestHead(c, req))
-		_, err = io.WriteString(c, "0123456789") // and then nothing: a client stalled mid-image
+		_, err := io.WriteString(c, "0123456789") // and then nothing: a client stalled mid-image
 		testkit.Must(t, err)
 		running(t, r)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`) // within the failsafe: the upload stalls past it
@@ -194,13 +192,11 @@ func TestUpdateAcrossLevels(t *testing.T) {
 	t.Run("a scheduled move fired by a lone advance abandons an upload under way rather than wait for it", func(t *testing.T) {
 		r := update(t)
 		adminWant(t, r.n, 200, "POST", "/admin/v1/schedule/add", `{"after":"1m","act":"level","body":{"bundle":"b2"}}`)
-		c, err := tls.Dial("tcp", r.n.RedfishAddr().String(), &tls.Config{InsecureSkipVerify: true})
-		testkit.Must(t, err)
-		defer c.Close()
+		c, _ := raw(t, r.n)
 		req := r.request("POST", pushURI, r.extra)
 		req.Headers = append(req.Headers, wire.Header{Name: "Content-Length", Value: "1000"})
 		testkit.Must(t, wire.WriteRequestHead(c, req))
-		_, err = io.WriteString(c, "0123456789")
+		_, err := io.WriteString(c, "0123456789")
 		testkit.Must(t, err)
 		running(t, r)
 		adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"2m"}`)
@@ -355,13 +351,11 @@ func stalledFetch(t *testing.T, r *replay) (c *tls.Conn, entered, gone chan stru
 		<-req.Context().Done()
 		close(gone)
 	})
-	c, err := tls.Dial("tcp", r.n.RedfishAddr().String(), &tls.Config{InsecureSkipVerify: true})
-	testkit.Must(t, err)
-	t.Cleanup(func() { c.Close() })
+	c, _ = raw(t, r.n)
 	body := simpleBody(srv, "image")
 	req := r.request("POST", simpleOf(t, r), r.extra, body)
 	testkit.Must(t, wire.WriteRequestHead(c, req))
-	_, err = io.WriteString(c, body)
+	_, err := io.WriteString(c, body)
 	testkit.Must(t, err)
 	select {
 	case <-entered:
@@ -431,11 +425,10 @@ func TestSimpleUpdateClientGone(t *testing.T) {
 			close(gone)
 		}
 	})
-	c, err := tls.Dial("tcp", r.n.RedfishAddr().String(), &tls.Config{InsecureSkipVerify: true})
-	testkit.Must(t, err)
+	c, _ := raw(t, r.n)
 	body := simpleBody(srv, "stalled")
 	testkit.Must(t, wire.WriteRequestHead(c, r.request("POST", simpleOf(t, r), r.extra, body)))
-	_, err = io.WriteString(c, body)
+	_, err := io.WriteString(c, body)
 	testkit.Must(t, err)
 	select {
 	case <-entered:

@@ -44,30 +44,17 @@ type IPMI struct {
 	Save    []Save    `yaml:"save"`
 }
 
-// Num is a whole number from zero up, written in decimal digits with no zero before them, or as 0x and hexadecimal digits. Of
-// the other forms that YAML has, some are another number to a reader, as 010 is, so one reads as a Num that the check of the
-// scenario refuses by the step.
+// Num is a whole number from zero up, written as yamlread.Whole has it: any other number is refused at its place before
+// the scenario is decoded.
 type Num int
 
-const misread Num = -1
-
-// UnmarshalYAML reads a number however YAML writes one.
+// UnmarshalYAML reads a number, and takes no other kind of value.
 func (v *Num) UnmarshalYAML(n *yaml.Node) error {
 	if tag := n.ShortTag(); tag != "!!int" && tag != "!!float" {
 		return errUnion
 	}
-	*v = misread
-	if i, ok := yamlread.Whole(n); ok {
-		*v = Num(i)
-	}
-	return nil
-}
-
-// numbers refuses those that are not written as a Num is. One that is not given is nil.
-func numbers(list ...*Num) error {
-	if slices.ContainsFunc(list, func(v *Num) bool { return v != nil && *v == misread }) {
-		return bad(yamlread.ErrNumber.Error())
-	}
+	i, _ := yamlread.Whole(n)
+	*v = Num(i)
 	return nil
 }
 
@@ -140,9 +127,6 @@ func (st *Step) overIPMI() bool { return st.IPMI != nil || st.Wait != nil && st.
 
 // ipmi checks a step that sends a command over IPMI.
 func (c *checker) ipmi(s *IPMI) error {
-	if err := numbers(s.Suite, s.NetFn, s.Command); err != nil {
-		return err
-	}
 	if err := c.ipmiLogin(s); err != nil {
 		return err
 	}
@@ -258,9 +242,6 @@ func (c *checker) ipmiExpect(e *Expect) error {
 	if e == nil {
 		return nil
 	}
-	if err := numbers(e.Code, e.Length); err != nil {
-		return err
-	}
 	most := Num(MaxIPMIData)
 	switch {
 	case e.answered() || e.Login != "":
@@ -269,7 +250,7 @@ func (c *checker) ipmiExpect(e *Expect) error {
 		return bad("an expect of no checks, or more than allowed")
 	case e.Code != nil && !isByte(*e.Code):
 		return bad("a completion code outside 0x00 to 0xff")
-	case e.Length != nil && (*e.Length < 0 || *e.Length > most):
+	case e.Length != nil && *e.Length > most:
 		return bad("a length outside 0 to 512")
 	case e.Length != nil:
 		most = *e.Length

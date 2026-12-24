@@ -5,7 +5,6 @@
 package node
 
 import (
-	"context"
 	"sync/atomic"
 	"testing"
 
@@ -15,7 +14,6 @@ import (
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/admitted"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/testkit"
 )
 
@@ -36,8 +34,8 @@ func assembled(t testing.TB, c rig, from origin) (*admission.Resolved, error) {
 // withClasses lands the BMC's writes where classes say, in every node the test starts.
 func withClasses(t testing.TB, classes map[controller.Place]controller.WriteRule) {
 	t.Helper()
-	hooks.OnNodeWriteClasses(classes)
-	t.Cleanup(func() { hooks.OnNodeWriteClasses(nil) })
+	OnWriteClasses(classes)
+	t.Cleanup(func() { OnWriteClasses(nil) })
 }
 
 // stoppable serves cfg on clk until stop is called or the test ends.
@@ -47,20 +45,7 @@ func stoppable(t *testing.T, cfg rig, clk clock.Clock) (*replay, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- n.Serve(ctx) }()
-	stopped := false
-	stop := func() {
-		if !stopped {
-			stopped = true
-			cancel()
-			if err := nodetest.Within(t, done); err != nil {
-				t.Errorf("Serve = %v", err)
-			}
-		}
-	}
-	t.Cleanup(stop)
+	stop := nodetest.Serving(t, n)
 	return &replay{n: n, client: wireClient(t, n.RedfishAddr().String()), account: replayAccount}, stop
 }
 

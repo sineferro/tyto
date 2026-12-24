@@ -252,42 +252,51 @@ func (n *node) reads(region string) bool {
 	return n.fn == "on" && n.ref == region || slices.ContainsFunc(n.args, func(a *node) bool { return a.reads(region) })
 }
 
-// Sample evaluates, in order, every signal live says may be sampled, at one tick of one seed, as decimal text, with on
-// saying which regions are on, and last the texts the signals last read, which a counter counts on from, or from zero
-// where it read nothing. live, held, given, offset, last and the texts it returns are by place in Order. A signal held
-// reads its held text, a number as Number reads one, and every signal reading it reads that value. A signal of a plain
-// number may be given another, which it reads in place of its own, written in the finer of their decimals. A signal not
-// held, and no counter, with an offset, a number as Shifts takes one, reads the model's value and the offset, written in
-// the finer of their decimals. One fixed in exponent form reads its text, or held, its held text. A counter that last
-// read what it cannot count from reads that text again, and a whole count past the range of a number is written as it
-// is; no signal can read either. A signal is left out, with no text, when it is not live, reads one left out or one no
-// signal can read, or would be written, rounded to its decimals, past the range a number can be written in, which only a
-// held or given value, or offsets on the signals it reads, can drive it to. No definition is long enough for a sum of
-// values within that range to overflow.
-func (g *Graph) Sample(seed uint64, tick int64, live []bool, on func(region string) bool, held, given, offset map[int]string,
-	last []string) []string {
+// Sampling is what Sample reads at one tick of one seed. Live, Held, Given, Offset and Last are by place in Order.
+type Sampling struct {
+	Seed   uint64
+	At     int64
+	Live   []bool                   // which signals may be sampled
+	On     func(region string) bool // which regions are on
+	Held   map[int]string
+	Given  map[int]string
+	Offset map[int]string
+	Last   []string // the texts the signals last read, which a counter counts on from, or from zero where it read nothing
+}
+
+// Sample evaluates, in order, every signal t.Live says may be sampled, as decimal text. The texts it returns are by place
+// in Order. A signal held reads its held text, a number as Number reads one, and every signal reading it reads that
+// value. A signal of a plain number may be given another, which it reads in place of its own, written in the finer of
+// their decimals. A signal not held, and no counter, with an offset, a number as Shifts takes one, reads the model's value
+// and the offset, written in the finer of their decimals. One fixed in exponent form reads its text, or held, its held
+// text. A counter that last read what it cannot count from reads that text again, and a whole count past the range of a
+// number is written as it is; no signal can read either. A signal is left out, with no text, when it is not live, reads
+// one left out or one no signal can read, or would be written, rounded to its decimals, past the range a number can be
+// written in, which only a held or given value, or offsets on the signals it reads, can drive it to. No definition is long
+// enough for a sum of values within that range to overflow.
+func (g *Graph) Sample(t Sampling) []string {
 	vals := make([]int64, len(g.order))
 	out := make([]string, len(g.order))
 	wide := make([]bool, len(g.order)) // a count past the range of a number, which nothing reading it can take
 	for i, id := range g.order {
 		s := g.ordered[i]
-		if !live[i] || slices.ContainsFunc(s.at, func(in int) bool { return out[in] == "" || wide[in] }) {
+		if !t.Live[i] || slices.ContainsFunc(s.at, func(in int) bool { return out[in] == "" || wide[in] }) {
 			continue
 		}
 		if s.fixed != "" {
-			if out[i] = s.fixed; held[i] != "" {
-				out[i] = held[i]
+			if out[i] = s.fixed; t.Held[i] != "" {
+				out[i] = t.Held[i]
 			}
 			continue
 		}
-		if text, ok := held[i]; ok && s.counter && s.scale == 0 {
+		if text, ok := t.Held[i]; ok && s.counter && s.scale == 0 {
 			if n, ok := whole(text); ok {
 				out[i] = text
 				vals[i], wide[i] = counted(n)
 				continue
 			}
 		}
-		if text, ok := held[i]; ok {
+		if text, ok := t.Held[i]; ok {
 			if n, err := literal(text); err == nil {
 				vals[i], out[i] = n.val, text
 			}
@@ -295,34 +304,34 @@ func (g *Graph) Sample(seed uint64, tick int64, live []bool, on func(region stri
 		}
 		var was int64
 		scale := s.scale
-		if s.counter && s.scale == 0 && i < len(last) {
-			if n, ok := whole(last[i]); ok || last[i] == "" {
+		if s.counter && s.scale == 0 && i < len(t.Last) {
+			if n, ok := whole(t.Last[i]); ok || t.Last[i] == "" {
 				// Rounded as any value is written, half away from zero: a held input may be finer than the rate.
-				rate := (max(s.expr.args[0].eval(evaluation{vals, seed, id, tick, on, 0, 0}), 0) + unit/2) / unit
+				rate := (max(s.expr.args[0].eval(evaluation{vals, t.Seed, id, t.At, t.On, 0, 0}), 0) + unit/2) / unit
 				n = min(n, math.MaxInt64-rate) + rate
 				out[i] = strconv.FormatInt(n, 10)
 				vals[i], wide[i] = counted(n)
 				continue
 			}
 		}
-		if s.counter && i < len(last) && last[i] != "" {
-			n, err := literal(last[i])
+		if s.counter && i < len(t.Last) && t.Last[i] != "" {
+			n, err := literal(t.Last[i])
 			if err != nil {
 				// What it cannot count from it reads as it is, as the controller showed it: counting from zero would
 				// show a count that fell, and leaving it out an unreadable count the controller never showed.
-				out[i], wide[i] = last[i], true
+				out[i], wide[i] = t.Last[i], true
 				continue
 			}
 			// Written in its rate's decimals alone, a count read in finer ones would fall.
 			was, scale = max(n.val, 0), max(scale, n.scale)
 		}
-		v := s.expr.eval(evaluation{vals, seed, id, tick, on, was, scale})
-		if text, ok := given[i]; ok {
+		v := s.expr.eval(evaluation{vals, t.Seed, id, t.At, t.On, was, scale})
+		if text, ok := t.Given[i]; ok {
 			if n, err := literal(text); err == nil {
 				v, scale = n.val, max(scale, n.scale)
 			}
 		}
-		if text, ok := offset[i]; ok && !s.counter {
+		if text, ok := t.Offset[i]; ok && !s.counter {
 			if n, err := literal(text); err == nil {
 				v, scale = v+n.val, max(scale, n.scale)
 			}
@@ -415,20 +424,20 @@ func (n *node) decimals(g *Graph) int {
 	return d
 }
 
-// Takes says whether id can be held at text: a number, or for a count of a whole rate, a whole number to 2^63-1. A
-// count is never held at digits led by a zero, which no count is written with. Only a signal fixed in exponent form is held
-// at a number in that form, as one that others read would leave them nothing to read.
+// Takes says whether id, a signal of the graph, can be held at text: a number, or for a count of a whole rate, a whole
+// number to 2^63-1. A count is never held at digits led by a zero, which no count is written with. Only a signal fixed in
+// exponent form is held at a number in that form, as one that others read would leave them nothing to read.
 func (g *Graph) Takes(id, text string) bool {
 	s, ok := g.sigs[id]
-	if ok && s.counter && zeroLed(text) {
+	if !ok || s.counter && zeroLed(text) {
 		return false
 	}
-	if ok && s.counter && s.scale == 0 {
+	if s.counter && s.scale == 0 {
 		if _, ok := whole(text); ok {
 			return true
 		}
 	}
-	if f, exp := Fixed(text); ok && s.fixed != "" && exp {
+	if f, exp := Fixed(text); s.fixed != "" && exp {
 		return f == text
 	}
 	_, err := literal(text)

@@ -5,7 +5,6 @@
 package node
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -205,18 +204,13 @@ func TestHostEnds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- n.Serve(ctx) }()
+		stop := nodetest.Serving(t, n)
 		h := fs.opened()[0]
 		h.Orders(t, 1)
 		if h.closed.Load() != 0 {
 			t.Fatal("the host was closed while the node served")
 		}
-		cancel()
-		if err := nodetest.Within(t, done); err != nil {
-			t.Fatal(err)
-		}
+		stop()
 		if got := h.closed.Load(); got != 1 {
 			t.Errorf("the host was closed %d times", got)
 		}

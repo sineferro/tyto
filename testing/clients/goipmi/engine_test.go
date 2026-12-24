@@ -13,6 +13,7 @@ import (
 	"github.com/bougou/go-ipmi/pkg/types"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -35,7 +36,7 @@ func (o one) User(name string) (view.User, view.Access) {
 // and fail to log in with a wrong password.
 func TestEngine(t *testing.T) {
 	password := fill("password", 20)
-	key, err := ipmi.NewKey(password)
+	key, err := rmcp.NewKey(password)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -61,7 +61,7 @@ func inOrder(delays map[string]platform.LineDelay, keys ...string) *platform.Rec
 }
 
 // setPins is the pins the fake was set, in order, since the last Sync.
-func setPins(f *vmtest.Proc) []string {
+func setPins(f *qemutest.Proc) []string {
 	var pins []string
 	for _, s := range f.SyncFull() {
 		name, args, _ := strings.Cut(s, " ")
@@ -74,7 +74,7 @@ func setPins(f *vmtest.Proc) []string {
 }
 
 // started starts c and returns its process with the commands it was given up to the one that let it run, which is the last.
-func (r *rig) started(c *Controller) (*vmtest.Proc, []string) {
+func (r *rig) started(c *Controller) (*qemutest.Proc, []string) {
 	r.t.Helper()
 	c.Start()
 	f := r.prog.Next()
@@ -162,7 +162,7 @@ func TestLinesAtRest(t *testing.T) {
 	})
 	t.Run("a pin the emulator refuses is logged once by its line's name, and the run goes on", func(t *testing.T) {
 		r := newRig(t)
-		r.prog.Configure(r.prog.Path, vmtest.Conf{RefusePin: "gpioG0"})
+		r.prog.Configure(r.prog.Path, qemutest.Conf{RefusePin: "gpioG0"})
 		c := r.open(withLines("power-out", "reset-out"))
 		f, _ := r.started(c)
 		r.armed()
@@ -224,7 +224,7 @@ func TestLinesPoll(t *testing.T) {
 
 func TestPulses(t *testing.T) {
 	t.Run("T-EMUC-023", func(t *testing.T) {
-		line := func(r *rig) (*Controller, *vmtest.Proc) {
+		line := func(r *rig) (*Controller, *qemutest.Proc) {
 			c := r.open(allLines())
 			f, _ := r.started(c)
 			r.armed()

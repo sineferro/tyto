@@ -18,6 +18,26 @@ type Registered struct {
 	Timeout          time.Duration // what Huma will give the body to arrive, as it holds the operation
 }
 
+// Undescribed is n APIs over b, whose routes no document made so far describes, and what makes the document of each.
+func Undescribed(token string, b Backend, n int) (hs []http.Handler, documentOf []func() []byte) {
+	documents.Clear()
+	for range n {
+		bl := newBuilder(b)
+		for _, r := range bl.steps() {
+			r()
+		}
+		hs, documentOf = append(hs, bl.handler(token)), append(documentOf, bl.document)
+	}
+	return hs, documentOf
+}
+
+// Documents is how many documents have been made.
+func Documents() int {
+	n := 0
+	documents.Range(func(any, any) bool { n++; return true })
+	return n
+}
+
 // Registrations builds the API over b with its registration steps in the order arrange leaves them, and lists its
 // operations by path.
 func Registrations(token string, b Backend, arrange func([]func())) (http.Handler, []Registered) {

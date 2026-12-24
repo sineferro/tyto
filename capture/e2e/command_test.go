@@ -27,7 +27,8 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/capture"
-	tyto "github.com/sineferro/tyto/internal/cli/command"
+	"github.com/sineferro/tyto/internal/cli"
+	"github.com/sineferro/tyto/internal/cli/roosttools"
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
@@ -169,7 +170,8 @@ type ran struct {
 // invoked runs tyto capture --raw with the command line argv, as the binary parses and reports it, on stdin and
 // stderr. Its error carries the exit code.
 func invoked(ctx context.Context, stdin io.Reader, stderr io.Writer, argv ...string) error {
-	if code := tyto.Run(ctx, append([]string{"capture", "--raw"}, argv...), os.Environ(), stdin, io.Discard, stderr); code != 0 {
+	root := cli.New("", roosttools.Tools(), os.Environ())
+	if code := cli.Run(ctx, root, append([]string{"capture", "--raw"}, argv...), stdin, io.Discard, stderr); code != 0 {
 		return exit.Child(code, nil)
 	}
 	return nil
@@ -375,7 +377,7 @@ func TestCommandLine(t *testing.T) {
 		cert, _ := testCertificate(t)
 		b := serve(t, func(sc *stubbmc.Script) {
 			withCertificate(cert)(sc)
-			sc.Rules = append(sc.Rules, closing("/redfish"))
+			sc.Rules = append(sc.Rules, closing("/redfish"), linkedRoot)
 		})
 		args := cliArgs(t, "https://"+b.Addr(), "plat", "--no-probes")
 		got := command(t, append(args, "--out", filepath.Join(t.TempDir(), "out"))...)
@@ -598,7 +600,10 @@ func TestCommandRecordsSettings(t *testing.T) {
 			cert, leaf := testCertificate(t)
 			sum := sha256.Sum256(leaf.Raw)
 			for fp, code := range map[string]int{hex.EncodeToString(sum[:]): 0, fingerprint: 3} {
-				b := serve(t, withCertificate(cert))
+				b := serve(t, func(sc *stubbmc.Script) {
+					withCertificate(cert)(sc)
+					sc.Rules = append(sc.Rules, linkedRoot)
+				})
 				out := filepath.Join(t.TempDir(), "out")
 				args := fileArgs(t, []string{"--target", "https://" + b.Addr(), "--label", "plat", "--out", out,
 					"--tls-fingerprint", fp}, true)

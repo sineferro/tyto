@@ -17,7 +17,6 @@ import (
 )
 
 const (
-	sandbox   = "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"
 	monitorFD = 3
 	consoleFD = 4
 )
@@ -66,7 +65,7 @@ func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, https,
 	args := []string{"-no-user-config", "-display", "none", "-audio", "none", "-S",
 		"-machine", r.Machine.Type + kv(r.Machine.Options)}
 	if sandboxed {
-		args = append([]string{"-sandbox", sandbox}, args...)
+		args = append([]string{"-sandbox", qemu.Sandbox}, args...)
 	}
 	if r.Machine.Memory > 0 {
 		args = append(args, "-m", strconv.FormatInt(int64(r.Machine.Memory)>>20, 10))

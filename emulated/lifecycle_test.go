@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
 
 const monitorBound = 10 * time.Second
@@ -179,7 +179,7 @@ func TestReadiness(t *testing.T) {
 		})
 		t.Run("an emulator that exits at once fails Open with ErrStart, and its message is in the log only", func(t *testing.T) {
 			r := newRig(t)
-			r.prog.Configure(r.prog.Path, vmtest.Conf{Die: "qemu: no such machine type\n"})
+			r.prog.Configure(r.prog.Path, qemutest.Conf{Die: "qemu: no such machine type\n"})
 			_, err := Open(r.config(recipe(within)))
 			if !errors.Is(err, ErrStart) {
 				t.Fatalf("Open: %v", err)
@@ -394,6 +394,26 @@ func TestConsoleFile(t *testing.T) {
 		}
 		r.keptConsole("last words")
 	})
+	t.Run("a process whose console a helper holds is told lost, with its words, once the wait for the last of them is over",
+		func(t *testing.T) {
+			r := newRig(t)
+			c := r.open(recipe(30 * time.Minute))
+			r.prog.Configure(r.prog.Path, qemutest.Conf{Stray: true, StrayHolds: qemutest.ConsoleFD})
+			f := r.running(c)
+			r.prog.Configure(r.prog.Path, qemutest.Conf{})
+			f.Write("last words\n")
+			r.awaitConsole("last words")
+			polls := r.clk.Armed(time.Second)
+			f.Die()
+			r.clk.AwaitArms(t, time.Second, polls+1) // the bound on the wait, as long as the poll's own
+			r.clk.Advance(time.Second)
+			if w := r.word(); w.Kind != Lost {
+				t.Fatalf("told %+v", w.Word)
+			}
+			r.keptConsole("last words")
+			r.start(c)
+			r.quiet(c)
+		})
 	t.Run("a console's file that cannot be removed is logged, and the start goes on", func(t *testing.T) {
 		r := newRig(t)
 		c := r.open(recipe(30 * time.Minute))
@@ -423,12 +443,67 @@ func TestConsoleFile(t *testing.T) {
 	})
 }
 
+// lostAndHeld is a controller, set up further by with, whose run has been lost to a monitor that hangs, and whose loss is
+// held before it has ended the process f until release.
+func lostAndHeld(t *testing.T, with func(*Config)) (r *rig, c *Controller, f *qemutest.Proc, release func()) {
+	t.Helper()
+	r = newRig(t)
+	cfg := r.config(recipe(30 * time.Minute))
+	losing, held := make(chan struct{}), make(chan struct{})
+	cfg.onLosing = sync.OnceFunc(func() {
+		close(losing)
+		<-held
+	})
+	if with != nil {
+		with(&cfg)
+	}
+	release = sync.OnceFunc(func() { close(held) })
+	c = r.openWith(cfg)
+	t.Cleanup(release) // before the controller's Close, which waits for the loss it holds
+	r.prog.Configure(r.prog.Path, qemutest.Conf{Hang: "system_reset"})
+	f = r.start(c)
+	r.prog.Configure(r.prog.Path, qemutest.Conf{})
+	c.Reset()
+	f.Await("system_reset")
+	r.clk.Advance(monitorBound)
+	select {
+	case <-losing:
+	case <-time.After(failsafe):
+		t.Fatal("the hung monitor was not lost")
+	}
+	return r, c, f, release
+}
+
+// awaitWaiting returns once a goroutine is parked waiting for a run's goroutines to end, called from the controller's method
+// of that name, and fails if passed gives something first, which that wait holds back. It reads the goroutines' stacks, as a
+// hook before the wait would not show that anything waits.
+func awaitWaiting[T any](t *testing.T, method string, passed <-chan T) {
+	t.Helper()
+	stacks := make([]byte, 1<<20)
+	for late := time.After(failsafe); ; runtime.Gosched() {
+		select {
+		case <-passed:
+			t.Fatalf("%s went on while the run before it was being lost", method)
+		case <-late:
+			t.Fatalf("%s neither waited nor went on", method)
+		default:
+		}
+		for g := range strings.SplitSeq(string(stacks[:runtime.Stack(stacks, true)]), "\n\n") {
+			_, from, waits := strings.Cut(g, "\nsync.(*WaitGroup).Wait(")
+			if lines := strings.SplitN(from, "\n", 4); waits && len(lines) > 2 &&
+				strings.Contains(lines[2], "/emulated.(*Controller)."+method+"(") {
+				return
+			}
+		}
+	}
+}
+
 func TestLoss(t *testing.T) {
 	t.Run("an emulator whose monitor goes silent is lost", func(t *testing.T) {
 		t.Run("a monitor that hangs during a reset holds no caller, and is lost after its bound", func(t *testing.T) {
 			r := newRig(t)
 			c := r.open(recipe(30 * time.Minute))
-			r.prog.Configure(r.prog.Path, vmtest.Conf{Hang: "system_reset"})
+			r.prog.Configure(r.prog.Path, qemutest.Conf{Hang: "system_reset"})
 			f := r.start(c)
 			returned := make(chan struct{})
 			go func() { c.Reset(); close(returned) }()
@@ -455,36 +530,9 @@ func TestLoss(t *testing.T) {
 		})
 		t.Run("a start while a lost run is still being ended launches only once the run is gone and its loss told",
 			func(t *testing.T) {
-				r := newRig(t)
-				cfg := r.config(recipe(30 * time.Minute))
-				losing, held, awaiting := make(chan struct{}), make(chan struct{}), make(chan struct{})
-				cfg.onLosing = sync.OnceFunc(func() {
-					close(losing)
-					<-held
-				})
-				cfg.onAwaitRun = sync.OnceFunc(func() { close(awaiting) })
-				release := sync.OnceFunc(func() { close(held) })
-				c := r.openWith(cfg)
-				t.Cleanup(release) // before the controller's Close, which waits for the loss it holds
-				r.prog.Configure(r.prog.Path, vmtest.Conf{Hang: "system_reset"})
-				f := r.start(c)
-				r.prog.Configure(r.prog.Path, vmtest.Conf{})
-				c.Reset()
-				f.Await("system_reset")
-				r.clk.Advance(monitorBound)
-				select {
-				case <-losing:
-				case <-time.After(failsafe):
-					t.Fatal("the hung monitor was not lost")
-				}
+				r, c, f, release := lostAndHeld(t, nil)
 				c.Start()
-				select {
-				case <-awaiting:
-				case <-r.prog.Procs:
-					t.Fatal("a start launched while the run before it was being lost")
-				case <-time.After(failsafe):
-					t.Fatal("the start neither launched nor waited")
-				}
+				awaitWaiting(t, "launch", r.prog.Procs) // a process launched is one that did not wait
 				release()
 				if w := r.word(); w.Kind != Lost {
 					t.Fatalf("told %+v", w.Word)
@@ -493,6 +541,45 @@ func TestLoss(t *testing.T) {
 				g.Await("cont")
 				if f.Alive() || !g.Alive() {
 					t.Error("the start did not launch its process once the lost one was gone")
+				}
+				r.quiet(c)
+			})
+		t.Run("the controller is lost from then until a start or a stop is ordered", func(t *testing.T) {
+			for name, order := range map[string]func(*Controller){"a start": func(c *Controller) { c.Start() },
+				"a stop": (*Controller).Stop} {
+				r, c, _, release := lostAndHeld(t, nil)
+				if !c.Lost() {
+					t.Error("the controller is not lost as its run ends")
+				}
+				order(c)
+				if c.Lost() {
+					t.Errorf("the controller is lost after %s", name)
+				}
+				release()
+				r.word()
+			}
+		})
+		t.Run("a reset to factory while a lost run is still being ended builds the storage again only once the run is gone",
+			func(t *testing.T) {
+				rebuilt := make(chan struct{}, 1)
+				r, c, f, release := lostAndHeld(t, func(cfg *Config) { cfg.onRebuilt = func() { rebuilt <- struct{}{} } })
+				flash := filepath.Join(r.dir, "flash1.img")
+				if err := os.WriteFile(flash, []byte("the firmware's own"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				c.Factory()
+				awaitWaiting(t, "rebuild", rebuilt)
+				release()
+				if w := r.word(); w.Kind != Lost {
+					t.Fatalf("told %+v", w.Word)
+				}
+				select {
+				case <-rebuilt:
+				case <-time.After(failsafe):
+					t.Fatal("the storage was not built again")
+				}
+				if f.Alive() || contains(string(readFile(t, flash)), "the firmware's own") {
+					t.Error("the storage was not built again once the lost process was gone")
 				}
 				r.quiet(c)
 			})
@@ -523,9 +610,9 @@ func TestLoss(t *testing.T) {
 			t.Run(way.name+" while the monitor hangs ends the process, with no clock to move", func(t *testing.T) {
 				r := newRig(t)
 				c := r.open(recipe(30 * time.Minute))
-				r.prog.Configure(r.prog.Path, vmtest.Conf{Hang: "system_reset"})
+				r.prog.Configure(r.prog.Path, qemutest.Conf{Hang: "system_reset"})
 				f := r.start(c)
-				r.prog.Configure(r.prog.Path, vmtest.Conf{})
+				r.prog.Configure(r.prog.Path, qemutest.Conf{})
 				c.Reset()
 				f.Await("system_reset")
 				ended := make(chan struct{})
@@ -544,8 +631,8 @@ func TestLoss(t *testing.T) {
 		}
 		for _, way := range []struct {
 			name string
-			conf vmtest.Conf
-		}{{"exits at once", vmtest.Conf{Die: "qemu: gone\n"}}, {"never greets", vmtest.Conf{Hang: "greeting"}}} {
+			conf qemutest.Conf
+		}{{"exits at once", qemutest.Conf{Die: "qemu: gone\n"}}, {"never greets", qemutest.Conf{Hang: "greeting"}}} {
 			t.Run("a later launch that "+way.name+" is lost, and the next start launches another", func(t *testing.T) {
 				r := newRig(t)
 				c := r.open(recipe(30 * time.Minute))
@@ -571,15 +658,15 @@ func TestLoss(t *testing.T) {
 				if w := r.word(); w.Kind != Lost {
 					t.Fatalf("told %+v", w.Word)
 				}
-				r.prog.Configure(r.prog.Path, vmtest.Conf{})
+				r.prog.Configure(r.prog.Path, qemutest.Conf{})
 				r.start(c)
 				r.quiet(c)
 			})
 		}
 		for _, way := range []struct {
 			name string
-			conf vmtest.Conf
-		}{{"hangs at", vmtest.Conf{Hang: "cont"}}, {"refuses", vmtest.Conf{Refuse: "cont"}}} {
+			conf qemutest.Conf
+		}{{"hangs at", qemutest.Conf{Hang: "cont"}}, {"refuses", qemutest.Conf{Refuse: "cont"}}} {
 			t.Run("a monitor that "+way.name+" the order to go is lost once, and the next start launches another",
 				func(t *testing.T) {
 					r := newRig(t)
@@ -600,7 +687,7 @@ func TestLoss(t *testing.T) {
 					if f.Alive() {
 						t.Error("the process that did not go still runs")
 					}
-					r.prog.Configure(r.prog.Path, vmtest.Conf{})
+					r.prog.Configure(r.prog.Path, qemutest.Conf{})
 					r.start(c)
 					r.quiet(c)
 				})
@@ -620,7 +707,7 @@ func TestLoss(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.Start()
-			if w := r.word(); w.Kind != Unstarted {
+			if w := r.word(); w.Kind != Unstarted || !c.Lost() {
 				t.Fatalf("told %+v", w.Word)
 			}
 			if !contains(r.log.String(), "the boot environment could not be written\n") {
@@ -732,8 +819,9 @@ func newGated(t *testing.T, atAwait func(*gated)) *gated {
 	if w := <-calls; w.Kind != Lost {
 		t.Fatalf("told %+v", w)
 	}
+	armed := r.clk.Armed(pollEvery) // the wait for the first's last words is as long as a poll's period
 	second := r.start(g.c)
-	r.clk.AwaitArms(t, pollEvery, 2)
+	r.clk.AwaitArms(t, pollEvery, armed+1)
 	r.clk.Advance(within)
 	r.awaitQueued(2)
 	second.Die()
@@ -869,7 +957,7 @@ func TestTakenPacketPort(t *testing.T) {
 	t.Run("a launch whose UDP port was taken is made again on another, and that one serves", func(t *testing.T) {
 		r := newRig(t)
 		c := r.openWith(withPackets(r))
-		r.prog.Configure(r.prog.Path, vmtest.Conf{Die: refusedRule, Dies: 1})
+		r.prog.Configure(r.prog.Path, qemutest.Conf{Die: refusedRule, Dies: 1})
 		before := c.PacketAddr().(*net.UDPAddr).Port
 		f := r.start(c)
 		after := c.PacketAddr().(*net.UDPAddr).Port
@@ -887,7 +975,7 @@ func TestTakenPacketPort(t *testing.T) {
 		cfg := withPackets(r)
 		cfg.TraceI2C = true
 		c := r.openWith(cfg)
-		r.prog.Configure(r.prog.Path, vmtest.Conf{Die: refusedRule, Dies: 1})
+		r.prog.Configure(r.prog.Path, qemutest.Conf{Die: refusedRule, Dies: 1})
 		f := r.start(c)
 		if !slices.Contains(f.Args, UnansweredEvent+",file="+TraceFile) {
 			t.Errorf("args %q", f.Args)
@@ -898,9 +986,9 @@ func TestTakenPacketPort(t *testing.T) {
 		"a port none of them had", func(t *testing.T) {
 		r := newRig(t)
 		c := r.openWith(withPackets(r))
-		r.prog.Configure(r.prog.Path, vmtest.Conf{Die: refusedRule})
+		r.prog.Configure(r.prog.Path, qemutest.Conf{Die: refusedRule})
 		c.Start()
-		if w := r.word(); w.Kind != Lost {
+		if w := r.word(); w.Kind != Lost || !c.Lost() {
 			t.Fatalf("told %+v", w.Word)
 		}
 		died := r.diedPorts()
@@ -910,7 +998,7 @@ func TestTakenPacketPort(t *testing.T) {
 		if !strings.Contains(r.log.String(), "could not set up the forward of the UDP service") {
 			t.Errorf("the log %q does not say why", r.log.String())
 		}
-		r.prog.Configure(r.prog.Path, vmtest.Conf{})
+		r.prog.Configure(r.prog.Path, qemutest.Conf{})
 		f := r.start(c)
 		if port := udpForward(t, f.Args); slices.Contains(died, port) || c.PacketAddr().(*net.UDPAddr).Port != port {
 			t.Fatalf("the next start has %d, the forward is %v, the starts that died had %v", port, c.PacketAddr(), died)
@@ -923,7 +1011,7 @@ func TestTakenPacketPort(t *testing.T) {
 	})
 	t.Run("an Open whose proof is refused on every port fails with ErrForward after three", func(t *testing.T) {
 		r := newRig(t)
-		r.prog.Configure(r.prog.Path, vmtest.Conf{Die: refusedRule})
+		r.prog.Configure(r.prog.Path, qemutest.Conf{Die: refusedRule})
 		if _, err := Open(withPackets(r)); !errors.Is(err, ErrForward) {
 			t.Errorf("Open: %v", err)
 		}
@@ -933,11 +1021,11 @@ func TestTakenPacketPort(t *testing.T) {
 	})
 	t.Run("a launch that fails for another reason, or on a port the settings fixed, is not made again", func(t *testing.T) {
 		r := newRig(t)
-		r.prog.Configure(r.prog.Path, vmtest.Conf{Die: "qemu-system-arm: something else\n"})
+		r.prog.Configure(r.prog.Path, qemutest.Conf{Die: "qemu-system-arm: something else\n"})
 		if _, err := Open(withPackets(r)); !errors.Is(err, ErrStart) {
 			t.Errorf("Open on another failure: %v", err)
 		}
-		r.prog.Configure(r.prog.Path, vmtest.Conf{Die: refusedRule})
+		r.prog.Configure(r.prog.Path, qemutest.Conf{Die: refusedRule})
 		cfg := withPackets(r)
 		cfg.PacketAddr = "127.0.0.1:8623"
 		if _, err := Open(cfg); !errors.Is(err, ErrForward) {
@@ -988,7 +1076,7 @@ func TestForwardSocket(t *testing.T) {
 }
 
 // rebooted starts a firmware that answers, takes its Ready, and returns its process and the run's number.
-func (r *rig) rebooted(c *Controller) (*vmtest.Proc, uint64) {
+func (r *rig) rebooted(c *Controller) (*qemutest.Proc, uint64) {
 	r.t.Helper()
 	r.svc.status.Store(200)
 	f := r.start(c)
@@ -1005,7 +1093,7 @@ func (r *rig) rebooted(c *Controller) (*vmtest.Proc, uint64) {
 }
 
 // reboot has the firmware reset itself with its service down, and returns once the bound and the next ask are armed.
-func (r *rig) reboot(f *vmtest.Proc, within time.Duration) {
+func (r *rig) reboot(f *qemutest.Proc, within time.Duration) {
 	r.t.Helper()
 	r.svc.status.Store(503)
 	asks, bounds := r.clk.Armed(pollEvery), r.clk.Armed(within)

@@ -6,7 +6,9 @@ name: emulation
 # the URL pinned below, checked by its sha256 and cached by it.
 # Nothing else waits on this run. A run that fails keeps what the journeys recorded, which a developer copies over the
 # committed recordings when the change is meant. The QEMU is a release of the project's QEMU build, pinned below by its
-# archive and the archive's sha256; the archive holds one directory, with bin/ and share/ in it.
+# archive and the archive's sha256; the archive holds one directory, with bin/ and share/ in it. The archive is cached by
+# that sha256, and the packages the test guest is built from by the script that pins theirs; each is checked again on
+# every run.
 on:
   push:
     branches: [main]
@@ -16,6 +18,10 @@ permissions:
 concurrency:
   group: emulation-${{ github.ref }}
   cancel-in-progress: true
+env:
+  QEMU_RELEASE: https://github.com/sineferro/qemu-build/releases/download/11.1.3-sineferro-3
+  QEMU_ARCHIVE: qemu-build-11.1.3-b31be67b45a7-linux-x86_64.tar.xz
+  QEMU_SHA256: f4d5b647439b0f1c1b92e6fe715b7fc7b3facd40c217f7041d7abad6cf0525f3
 jobs:
   journeys:
     runs-on: ubuntu-26.04
@@ -26,16 +32,19 @@ jobs:
         with:
           go-version-file: go.mod
       # The runner has what scripts/guest-kernel.sh and the guest's build call (curl, tar, depmod, flock, objcopy, zstd).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/qemu-archive
+          key: emulation-qemu-${{ env.QEMU_SHA256 }}
       - name: QEMU
-        env:
-          QEMU_RELEASE: https://github.com/sineferro/qemu-build/releases/download/11.1.3-sineferro-3
-          QEMU_ARCHIVE: qemu-build-11.1.3-b31be67b45a7-linux-x86_64.tar.xz
-          QEMU_SHA256: f4d5b647439b0f1c1b92e6fe715b7fc7b3facd40c217f7041d7abad6cf0525f3
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/qemu.tar.xz" "$QEMU_RELEASE/$QEMU_ARCHIVE"
-          echo "$QEMU_SHA256  $RUNNER_TEMP/qemu.tar.xz" | sha256sum -c -
+          got="$RUNNER_TEMP/qemu-archive/$QEMU_ARCHIVE"
+          mkdir -p "$RUNNER_TEMP/qemu-archive"
+          [ -f "$got" ] || curl -fsSL --retry 3 -o "$got" "$QEMU_RELEASE/$QEMU_ARCHIVE"
+          echo "$QEMU_SHA256  $got" | sha256sum -c -
+          echo "KERNELDIR=$RUNNER_TEMP/guest-kernel" >> "$GITHUB_ENV"
           mkdir "$RUNNER_TEMP/qemu"
-          tar -xJf "$RUNNER_TEMP/qemu.tar.xz" -C "$RUNNER_TEMP/qemu" --strip-components=1
+          tar -xJf "$got" -C "$RUNNER_TEMP/qemu" --strip-components=1
           # The release links its libraries statically but for the C library; one the runner lacks fails here, with the
           # loader's own words, not as a guest that never started.
           "$RUNNER_TEMP/qemu/bin/qemu-system-x86_64" -version
@@ -44,6 +53,11 @@ jobs:
       - name: allow KVM
         run: |
           if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
+      # The packages alone, not what the script unpacks: a tree it finds unpacked it does not check again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/guest-kernel/*.deb
+          key: guest-kernel-${{ hashFiles('scripts/guest-kernel.sh') }}
       - name: journeys
         env:
           TYTO_TEST_RECORD: ${{ runner.temp }}/recordings
@@ -81,21 +95,48 @@ jobs:
             download_sha256: ""
             image_sha256: 98d298c42b9141154b8891822f26d69a46ab94b270becda4a786acec6e0d87b9
             variable: TYTO_TEST_CATALINA_IMAGE
+          - journey: romulus
+            timeout: 30
+            url: >-
+              https://github.com/legoater/qemu-aspeed-boot/raw/52451b2472eeb40aa97e131aeea327e9d4a8a78a/images/romulus-bmc/openbmc-20250128071340/obmc-phosphor-image-romulus-20250128071340.static.mtd
+            packing: none
+            download_sha256: ""
+            image_sha256: 6d031376440c82ed9d087d25e9fa76aea75b42f80daa252ec402c0bc3cf6cf5b
+            variable: TYTO_TEST_ROMULUS_IMAGE
+          - journey: gb200nvl
+            timeout: 30
+            url: >-
+              https://github.com/legoater/qemu-aspeed-boot/raw/52451b2472eeb40aa97e131aeea327e9d4a8a78a/images/gb200nvl-bmc/openbmc-20250702182348/obmc-phosphor-image-gb200nvl-obmc-20250702182348.static.mtd.xz
+            packing: xz
+            download_sha256: ""
+            image_sha256: 2b54df16372483f17076ad5167c3b240922986a3b472e7534d9181da7946289a
+            variable: TYTO_TEST_GB200NVL_IMAGE
+          - journey: cpld
+            timeout: 30
+            url: >-
+              https://github.com/legoater/qemu-aspeed-boot/raw/52451b2472eeb40aa97e131aeea327e9d4a8a78a/images/catalina-bmc/openbmc-20251217025154/obmc-phosphor-image-catalina-20251217025154.static.mtd.xz
+            packing: xz
+            download_sha256: ""
+            image_sha256: f398fd49807dfdcaa3bfe9cbdb14929fdba354b18b5106da94683a1ac21f128a
+            variable: TYTO_TEST_CATALINA_CPLD_IMAGE
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/qemu-archive
+          key: emulation-qemu-${{ env.QEMU_SHA256 }}
       - name: QEMU
-        env:
-          QEMU_RELEASE: https://github.com/sineferro/qemu-build/releases/download/11.1.3-sineferro-3
-          QEMU_ARCHIVE: qemu-build-11.1.3-b31be67b45a7-linux-x86_64.tar.xz
-          QEMU_SHA256: f4d5b647439b0f1c1b92e6fe715b7fc7b3facd40c217f7041d7abad6cf0525f3
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/qemu.tar.xz" "$QEMU_RELEASE/$QEMU_ARCHIVE"
-          echo "$QEMU_SHA256  $RUNNER_TEMP/qemu.tar.xz" | sha256sum -c -
+          got="$RUNNER_TEMP/qemu-archive/$QEMU_ARCHIVE"
+          mkdir -p "$RUNNER_TEMP/qemu-archive"
+          [ -f "$got" ] || curl -fsSL --retry 3 -o "$got" "$QEMU_RELEASE/$QEMU_ARCHIVE"
+          echo "$QEMU_SHA256  $got" | sha256sum -c -
+          echo "KERNELDIR=$RUNNER_TEMP/guest-kernel" >> "$GITHUB_ENV"
           mkdir "$RUNNER_TEMP/qemu"
-          tar -xJf "$RUNNER_TEMP/qemu.tar.xz" -C "$RUNNER_TEMP/qemu" --strip-components=1
+          tar -xJf "$got" -C "$RUNNER_TEMP/qemu" --strip-components=1
           # The release links its libraries statically but for the C library; one the runner lacks fails here, with the
           # loader's own words, not as a guest that never started.
           "$RUNNER_TEMP/qemu/bin/qemu-system-arm" -version
@@ -106,6 +147,12 @@ jobs:
         if: matrix.journey == 'sdk'
         run: |
           if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
+      # The packages alone, not what the script unpacks: a tree it finds unpacked it does not check again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.journey == 'sdk'
+        with:
+          path: ${{ runner.temp }}/guest-kernel/*.deb
+          key: guest-kernel-${{ hashFiles('scripts/guest-kernel.sh') }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/download
@@ -127,6 +174,7 @@ jobs:
           case "$PACKING" in
             tar) tar -xzOf "$got" ast2600-default-image/image-bmc > "$image" ;;
             xz) xz -dc "$got" > "$image" ;;
+            none) cp "$got" "$image" ;;
           esac
           if [ -n "$IMAGE_SHA256" ]; then echo "$IMAGE_SHA256  $image" | sha256sum -c -; fi
           echo "$VARIABLE=$image" >> "$GITHUB_ENV"

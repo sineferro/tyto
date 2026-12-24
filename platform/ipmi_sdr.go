@@ -12,6 +12,7 @@ import (
 
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/ipmi/records"
+	"github.com/sineferro/tyto/internal/yamlread"
 )
 
 // IPMIRecord is a sensor data record, by one of its forms.
@@ -40,36 +41,16 @@ func (i *IPMI) thresholdsStated(doc *yaml.Node) {
 	if i == nil {
 		return
 	}
-	sdr := below(doc, "ipmi", "sdr")
+	sdr := yamlread.Below(doc, "ipmi", "sdr")
 	for n := range i.SDR {
 		stated := map[string]bool{}
-		if t := below(sdr.Content[n], "full", "thresholds"); t != nil {
-			for k := 0; k < len(t.Content); k += 2 {
-				stated[t.Content[k].Value] = true
+		if t := yamlread.Below(sdr.Content[n], "full", "thresholds"); t != nil {
+			for k := range yamlread.Pairs(t) {
+				stated[k.Value] = true
 			}
 		}
 		i.SDR[n].thresholds = stated
 	}
-}
-
-// below is the value at the keys, each in the mapping that the one before it holds, or nil.
-func below(n *yaml.Node, keys ...string) *yaml.Node {
-	if n.Kind == yaml.DocumentNode && len(n.Content) > 0 {
-		n = n.Content[0]
-	}
-	for _, key := range keys {
-		var v *yaml.Node
-		for k := 0; k+1 < len(n.Content); k += 2 {
-			if n.Content[k].Value == key {
-				v = n.Content[k+1]
-			}
-		}
-		if v == nil {
-			return nil
-		}
-		n = v
-	}
-	return n
 }
 
 // IPMIReading is what a sensor reads: a source, or a value that never changes.

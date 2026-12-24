@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json/jsontext"
 	"iter"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -31,6 +32,7 @@ type Class string
 // The classes of difference, in the order a report counts them. Value, Type, Presence and Length are the comparison walk's
 // own, at a JSON pointer of the body.
 const (
+	Failed   Class = "failed"   // a read got no whole answer however often it was tried, so nothing is held to it
 	Missing  Class = "missing"  // the capture holds an answer that another links, and the crawl never read it
 	Extra    Class = "extra"    // the crawl read a path the capture never held, and was answered other than 404
 	Query    Class = "query"    // the crawl read a query of a path the capture holds, and the capture never held that query
@@ -49,7 +51,7 @@ const (
 const maxChanges = 64
 
 // Classes are the classes in the order a report counts them.
-var Classes = []Class{Missing, Extra, Query, Unsteady, Status, Header, Value, Type, Presence, Length, More, Form}
+var Classes = []Class{Failed, Missing, Extra, Query, Unsteady, Status, Header, Value, Type, Presence, Length, More, Form}
 
 // Difference is one way a served answer is not the captured one: the resource's path, the header's name or the body's
 // JSON pointer where the class has one, and the class.
@@ -60,13 +62,15 @@ type Difference struct {
 
 // Read is one answer as a crawl read it: the path and the query string after its "?", the status, the head less its
 // Date, and the body. Coding is the content coding a capture decoded the body from, whose Content-Encoding the head no
-// longer gives; a body read as it came gives its coding in its head.
+// longer gives; a body read as it came gives its coding in its head. A read that is Failed got no whole answer, and
+// holds its path and query alone.
 type Read struct {
 	Path, Query string
 	Status      int
 	Head        []string
 	Body        []byte
 	Coding      string
+	Failed      bool
 }
 
 // Live says what of the answer at path is live state, which no capture keeps, past the Date of every answer and the
@@ -170,6 +174,10 @@ func dateForm(s string) string {
 // makes of the path and query read. An answer s holds that no crawl read, a query's included, is missing where another
 // answer s holds links it, and read by get otherwise, since a crawl has no way to it; a read of one of a path's queries
 // is no read of the path. A query a probe asked is no crawl's to read.
+//
+// A read of reads that failed is made again by get, which tries as often as it will: one it gives back as Failed is a
+// difference of that class. What s links only below a read that failed was not the crawl's to reach, so it is read by get
+// too, and is missing only where that answers 404 and s holds another status.
 func Diff(s *importer.Store, reads iter.Seq2[Read, error], get func(path string) (Read, error), live Live,
 	b Bounds) ([]Difference, error) {
 	moving := func(path string) Moving {
@@ -211,11 +219,31 @@ func Diff(s *importer.Store, reads iter.Seq2[Read, error], get func(path string)
 	// A path never held is kept as its first answer's status and digest alone: its body is no capture's, and may be large.
 	absent := map[string]heard{}
 	var order []string
+	var lost []importer.Resource
 	for q, err := range reads {
 		if err != nil {
 			return nil, err
 		}
 		want, ok := held(s, failures, queries, q.Path, q.Query)
+		if q.Failed {
+			if ok {
+				lost = append(lost, want)
+			}
+			again, err := get(targetOf(q.Path, q.Query))
+			switch {
+			case err != nil:
+				return nil, err
+			case again.Failed:
+				if ok {
+					reached[targetOf(want.Path, want.Query)] = true
+				}
+				if !moving(q.Path).Whole {
+					out = append(out, Difference{Path: targetOf(q.Path, q.Query), Class: Failed})
+				}
+				continue
+			}
+			q.Status, q.Head, q.Body, q.Coding, q.Failed = again.Status, again.Head, again.Body, again.Coding, false
+		}
 		if !ok {
 			target := targetOf(q.Path, q.Query)
 			if _, page := held(s, failures, queries, q.Path, ""); page && q.Query != "" {
@@ -249,11 +277,14 @@ func Diff(s *importer.Store, reads iter.Seq2[Read, error], get func(path string)
 		if err != nil {
 			return nil, err
 		}
-		if hear(again) != first {
+		switch {
+		case again.Failed:
+			out = append(out, Difference{Path: p, Class: Failed})
+		case hear(again) != first:
 			out = append(out, Difference{Path: p, Class: Unsteady})
 		}
 	}
-	unread, err := unreadOf(s, reached, get, moving, decode)
+	unread, err := unreadOf(s, reached, lost, get, moving, decode)
 	if err != nil {
 		return nil, err
 	}
@@ -341,9 +372,9 @@ func held(s *importer.Store, failures, queries map[string]importer.Resource, pat
 // unreadOf is what differs of the answers s holds that no read reached, each by its target, a query's answers among
 // them but for those a probe asked. One that another held body links, or that a crawl seeds, should have been crawled.
 // One that nothing links, such as a failure reached from a log entry the sanitizer dropped, is read by get, by its
-// target.
-func unreadOf(s *importer.Store, reached map[string]bool, get func(string) (Read, error), moving func(string) Moving,
-	decode coder) ([]Difference, error) {
+// target. So is one linked below lost, the answers whose reads failed.
+func unreadOf(s *importer.Store, reached map[string]bool, lost []importer.Resource,
+	get func(string) (Read, error), moving func(string) Moving, decode coder) ([]Difference, error) {
 	probed := map[string]bool{}
 	for _, p := range s.Probes() {
 		if p.Answer != nil && p.Answer.Query != "" {
@@ -360,19 +391,39 @@ func unreadOf(s *importer.Store, reached map[string]bool, get func(string) (Read
 	for _, p := range redfish.Seeds {
 		linked[strings.TrimSuffix(p, "/")] = true
 	}
+	byKey := map[string]importer.Resource{}
+	for _, res := range all {
+		byKey[keyOf(res.Path, res.Query)] = res
+	}
+	below := map[string]bool{}
+	for i := 0; i < len(lost); i++ {
+		for key := range linkedIn(lost[i : i+1]) {
+			res, ok := byKey[key]
+			if target := targetOf(res.Path, res.Query); ok && !reached[target] && !below[target] {
+				below[target], lost = true, append(lost, res)
+			}
+		}
+	}
 	var out []Difference
 	for _, res := range all {
 		target := targetOf(res.Path, res.Query)
 		switch {
 		case reached[target], moving(res.Path).Whole:
-		case linked[keyOf(res.Path, res.Query)]:
+		case linked[keyOf(res.Path, res.Query)] && !below[target]:
 			out = append(out, Difference{Path: target, Class: Missing})
 		default:
 			a, err := get(target)
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, answer(a, res, moving(res.Path), decode)...)
+			switch {
+			case a.Failed:
+				out = append(out, Difference{Path: target, Class: Failed})
+			case below[target] && a.Status == 404 && res.Status != 404:
+				out = append(out, Difference{Path: target, Class: Missing})
+			default:
+				out = append(out, answer(a, res, moving(res.Path), decode)...)
+			}
 		}
 	}
 	return out, nil
@@ -469,30 +520,17 @@ func answer(got Read, want importer.Resource, m Moving, decode coder) []Differen
 	}
 	// A moving header is held out of the order and values compared, since a node may give it anew in another place, and
 	// is held only to being given as often.
-	moving := func(name string) int {
-		return slices.IndexFunc(m.Heads, func(h string) bool { return strings.EqualFold(h, name) })
-	}
 	given := make([]int, len(m.Heads))
-	wantHead := make([]string, 0, len(wantLines))
-	for _, h := range wantLines {
-		hn, _, _ := strings.Cut(h, ": ")
-		switch i := moving(hn); {
-		case strings.EqualFold(hn, "Date"):
-		case i >= 0:
-			given[i]++
-		default:
-			wantHead = append(wantHead, h)
-		}
+	still := func(lines []string, count int) []string {
+		return slices.DeleteFunc(slices.Clone(lines), func(line string) bool {
+			i := slices.IndexFunc(m.Heads, func(h string) bool { return named(line, h) })
+			if i >= 0 {
+				given[i] += count
+			}
+			return i >= 0 || named(line, "Date")
+		})
 	}
-	var gotHead []string
-	for _, h := range gotLines {
-		hn, _, _ := strings.Cut(h, ": ")
-		if i := moving(hn); i >= 0 {
-			given[i]--
-		} else {
-			gotHead = append(gotHead, h)
-		}
-	}
+	wantHead, gotHead := still(wantLines, 1), still(gotLines, -1)
 	for i, n := range given {
 		if n != 0 {
 			at(m.Heads[i], Header)
@@ -556,10 +594,7 @@ func uncoded(head []string, body []byte, limit int64) (string, []string, []byte)
 	if coding == "" {
 		return "", head, body
 	}
-	return coding, slices.DeleteFunc(slices.Clone(head), func(h string) bool {
-		name, _, _ := strings.Cut(h, ": ")
-		return strings.EqualFold(name, "Content-Encoding")
-	}), plain
+	return coding, slices.DeleteFunc(slices.Clone(head), func(h string) bool { return named(h, "Content-Encoding") }), plain
 }
 
 // headers are the names of the headers whose values, in order, differ between two heads, each once, sorted.
@@ -573,30 +608,30 @@ func headers(a, b []string) []string {
 		return m
 	}
 	va, vb := values(a), values(b)
-	var names []string
-	for n, x := range va {
-		if !slices.Equal(x, vb[n]) {
-			names = append(names, n)
-		}
-	}
-	for n := range vb {
-		if _, ok := va[n]; !ok {
-			names = append(names, n)
-		}
-	}
+	names := slices.AppendSeq(slices.Collect(maps.Keys(va)), maps.Keys(vb))
 	slices.Sort(names)
-	return names
+	return slices.DeleteFunc(slices.Compact(names), func(n string) bool { return slices.Equal(va[n], vb[n]) })
 }
 
 // Crawled is the reads of the capture directory d: each GET of its crawl, its login and its host reads that was
-// answered, in order, with its query and the coding its body was decoded from, its body read as it is reached.
+// answered, in order, with its query and the coding its body was decoded from, its body read as it is reached. A GET
+// that got no whole answer is a Failed read.
 func Crawled(d *capdir.Dir) iter.Seq2[Read, error] {
 	return func(yield func(Read, error) bool) {
 		for _, q := range d.Requests {
-			if !slices.Contains([]capdir.Phase{"crawl", "session", "host"}, q.Phase) || q.Method != "GET" || q.Status == 0 {
+			if !slices.Contains([]capdir.Phase{"crawl", "session", "host"}, q.Phase) || q.Method != "GET" {
 				continue
 			}
 			path, query, _ := importer.Split(q.URL)
+			if failedRead(q.Error) {
+				if !yield(Read{Path: path, Query: query, Failed: true}, nil) {
+					return
+				}
+				continue
+			}
+			if q.Status == 0 {
+				continue
+			}
 			body := []byte{}
 			if q.Body != nil {
 				var err error
@@ -619,4 +654,14 @@ func Crawled(d *capdir.Dir) iter.Seq2[Read, error] {
 			}
 		}
 	}
+}
+
+// failedRead says whether a capture line's error is of a read that got no whole answer: of the transport, or of bytes
+// that broke the protocol. One of an answer the capture declines, such as an event stream, is the node's answer.
+func failedRead(words string) bool {
+	switch words {
+	case "timeout", "reset", "refused", "EOF", "connection failed", "tls handshake failed":
+		return true
+	}
+	return strings.HasPrefix(words, "wire: malformed ")
 }

@@ -21,7 +21,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/qemu"
-	"github.com/sineferro/tyto/machine/vm/qmp"
+	"github.com/sineferro/tyto/internal/qemu/qmp"
 )
 
 const (
@@ -77,17 +77,23 @@ func (c *Controller) order(o order) uint64 {
 	c.mu.Lock()
 	if !c.closed {
 		c.orders = append(c.orders, o)
+		c.gone = c.gone && o != start && o != stop
 		if o == start || o == factory {
 			c.starts++
 		}
 	}
 	starts := c.starts
 	c.mu.Unlock()
+	signal(c.wake)
+	return starts
+}
+
+// signal has whoever waits on c look again. One that is to look already is told no more.
+func signal(c chan<- struct{}) {
 	select {
-	case c.wake <- struct{}{}:
+	case c <- struct{}{}:
 	default:
 	}
-	return starts
 }
 
 // interrupt makes the run that is under way give up what waits on its monitor, so that an order to end it is not held up by
@@ -195,7 +201,7 @@ func (c *Controller) lose(r *run) {
 	}
 	r.lost = true
 	if c.cur == r {
-		c.cur = nil
+		c.cur, c.gone = nil, true
 	}
 	c.mu.Unlock()
 	c.hookLosing()
@@ -203,7 +209,7 @@ func (c *Controller) lose(r *run) {
 	r.proc.Kill()
 	if r.drained != nil {
 		c.hookDraining()
-		<-r.drained // the console ends once the process has gone, with all it wrote taken
+		qemu.LastWords(c.cfg.Clock, r.drained) // past the bound, finish hangs the console up, which ends its reader
 		c.keepConsole(r)
 	}
 	r.finish()
@@ -253,7 +259,7 @@ func (c *Controller) spawn(console bool, number uint64) (*run, error) {
 		return nil, ErrStart
 	}
 	if console {
-		c.cur, c.last = r, r
+		c.cur, c.last, c.gone = r, r, false
 	}
 	c.mu.Unlock()
 	c.goroutine(r, func() { proc.Run(children) })
@@ -398,6 +404,14 @@ func (c *Controller) classify(r *run, err error) error {
 	return err
 }
 
+// fail tells that the start of the number came to nothing, which leaves the controller lost.
+func (c *Controller) fail(kind Kind, number uint64) {
+	c.mu.Lock()
+	c.gone = true
+	c.mu.Unlock()
+	c.tell(Word{Kind: kind, Run: number})
+}
+
 // launch starts a run, if none is, and lets it go. It first waits for the run before to have ended, with its goroutines, so
 // that no two processes share the storage and every word of that run is queued before this one launches. powered says that
 // this is a start of the controller's power, not a start over or one of storage built again.
@@ -409,7 +423,6 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 		return
 	}
 	if last != nil {
-		c.hookAwaitRun()
 		last.gs.Wait()
 	}
 	switch err := reconcile(c.cfg.Directory, c.cfg.Recipe, c.cfg.MACs, c.defaultsAt); {
@@ -417,7 +430,7 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 		c.logLine("the boot environment of the boot flash holds something unreadable, which was left as it was")
 	case err != nil:
 		c.logLine("the boot environment could not be written")
-		c.tell(Word{Kind: Unstarted, Run: number})
+		c.fail(Unstarted, number)
 		return
 	}
 	if c.freshConsole() != nil {
@@ -426,7 +439,7 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	r, err := c.forwarded(true, number)
 	if errors.Is(err, ErrForward) {
 		c.logLine("the emulator could not set up the forward of the UDP service, on any port it was given")
-		c.tell(Word{Kind: Lost, Run: number})
+		c.fail(Lost, number)
 		return
 	}
 	if r == nil {
@@ -490,14 +503,8 @@ func (c *Controller) event(r *run, e qmp.Event) {
 		c.mu.Unlock()
 		c.tell(Word{Kind: Restarted, Run: r.number})
 	}
-	select {
-	case r.reset <- struct{}{}: // after the count, which a start over carries
-	default:
-	}
-	select {
-	case r.rebooted <- struct{}{}:
-	default:
-	}
+	signal(r.reset) // after the count, which a start over carries
+	signal(r.rebooted)
 	c.hookReset()
 }
 
@@ -507,10 +514,7 @@ func (c *Controller) tell(w Word) {
 	c.words = append(c.words, w)
 	c.mu.Unlock()
 	c.hookQueued(w)
-	select {
-	case c.tellers <- struct{}{}:
-	default:
-	}
+	signal(c.tellers)
 }
 
 // teller tells the words one at a time, until Close. Close waits for it, so that no word is told once Close has returned.
@@ -629,11 +633,7 @@ func dialBacklog(ctx context.Context, clk clock.Clock, path string) (net.Conn, e
 		if !errors.Is(err, syscall.EAGAIN) || tries == backlogTries {
 			return conn, err
 		}
-		t := clk.NewTimer(backlogStep)
-		select {
-		case <-t.C():
-		case <-ctx.Done():
-			t.Stop()
+		if clock.Wait(ctx, clk, backlogStep) != nil {
 			return nil, err
 		}
 	}

@@ -46,6 +46,15 @@ func emulatedRoost(t *testing.T) string {
 	return dir
 }
 
+// dressed is servedOn for an engine set as on an emulated node, whose firmware has the run's own account.
+func dressed(t *testing.T, w *world, name, bundle string) (*Emulated, *engine) {
+	t.Helper()
+	x, e := emulation(), servedOn(t, w, name, bundle)
+	x.User, x.Password = adminUser, adminPass
+	x.dress(e)
+	return x, e
+}
+
 // booted notes each node an emulated run made, and stands a simulated one in for it, with the firmware's account.
 type booted struct {
 	made  []node.Config
@@ -255,12 +264,10 @@ func TestEmulated(t *testing.T) {
 	t.Run("a power line that is never let go fails the start, with no power act", func(t *testing.T) {
 		quickAgree(t)
 		w := worldAt(t, emulatedRoost(t))
-		w.emu = emulation()
-		w.emu.User, w.emu.Password = adminUser, adminPass
-		e := servedOn(t, w, "levels", "b1")
+		x, e := dressed(t, w, "levels", "b1")
 		holding(t, func(*node.Node) bool { return true })
 		on := e.cur.n.Powered()
-		if why := e.start(t.Context(), &boot{s: e.cur, on: !on}); why != whyHeld {
+		if why := x.start(t.Context(), e, &boot{s: e.cur, on: !on}); why != whyHeld {
 			t.Errorf("the start = %q, want %q", why, whyHeld)
 		}
 		if e.cur.n.Powered() != on {
@@ -291,23 +298,19 @@ func TestEmulated(t *testing.T) {
 	t.Run("a start on a machine that does not come to rest fails", func(t *testing.T) {
 		quickAgree(t)
 		w := worldAt(t, emulatedRoost(t))
-		w.emu = emulation()
-		w.emu.User, w.emu.Password = adminUser, adminPass
-		e := servedOn(t, w, "levels", "b1")
+		x, e := dressed(t, w, "levels", "b1")
 		// The node's clock is driven and stands still, so the computer stays on its way down.
 		testkit.Must(t, e.cur.n.Power(false))
-		if why := e.start(t.Context(), &boot{s: e.cur, on: true}); why != whyPowerNot {
+		if why := x.start(t.Context(), e, &boot{s: e.cur, on: true}); why != whyPowerNot {
 			t.Errorf("the start = %q, want %q", why, whyPowerNot)
 		}
 	})
 	t.Run("a start where the power act is not taken fails", func(t *testing.T) {
 		w := worldAt(t, emulatedRoost(t))
-		w.emu = emulation()
-		w.emu.User, w.emu.Password = adminUser, adminPass
-		e := servedOn(t, w, "levels", "b1")
+		x, e := dressed(t, w, "levels", "b1")
 		// The firmware answers, and the machine brought to the start is one with no computer to power.
 		other := servedOn(t, w, "replay", "")
-		if why := e.start(t.Context(), &boot{s: other.cur, on: true}); why != whyPowerNot {
+		if why := x.start(t.Context(), e, &boot{s: other.cur, on: true}); why != whyPowerNot {
 			t.Errorf("the start = %q, want %q", why, whyPowerNot)
 		}
 	})
@@ -343,8 +346,8 @@ func TestEmulated(t *testing.T) {
 	})
 	t.Run("the firmware's paths are over the machine's, which stay as they were", func(t *testing.T) {
 		w := worldAt(t, emulatedRoost(t))
-		w.emu = &Emulated{Roles: map[string]string{"system": "/firmware"}}
 		e := servedOn(t, w, "levels", "b1")
+		(&Emulated{Roles: map[string]string{"system": "/firmware"}}).dress(e)
 		e.m = &machine{roles: map[string]string{"system": "/machine", "manager": "/manager"}}
 		for name, got := range map[string]map[string]string{"the steps": e.target().Roles, "the start": e.roles()} {
 			if !maps.Equal(got, map[string]string{"system": "/firmware", "manager": "/manager"}) {
@@ -362,16 +365,14 @@ func TestEmulated(t *testing.T) {
 	t.Run("a firmware that stops answering its service root is lost: its node is closed, and the scenarios after fail",
 		func(t *testing.T) {
 			w := worldAt(t, emulatedRoost(t))
-			w.emu = emulation()
-			w.emu.User, w.emu.Password = adminUser, adminPass
-			e := servedOn(t, w, "levels", "b1")
+			x, e := dressed(t, w, "levels", "b1")
 			b := &boot{s: e.cur, on: true}
-			if why := e.start(t.Context(), b); why != "" {
+			if why := x.start(t.Context(), e, b); why != "" {
 				t.Fatalf("a firmware that answers did not start: %s", why)
 			}
 			e.cur.close()
-			w.emu.Ready = 100 * time.Millisecond
-			if why := e.start(t.Context(), b); why != whyLost || b.why != whyLost || b.s != nil {
+			x.Ready = 100 * time.Millisecond
+			if why := x.start(t.Context(), e, b); why != whyLost || b.why != whyLost || b.s != nil {
 				t.Errorf("the start = %q, and the boot fails %q with node %v; want both %q and none", why, b.why, b.s, whyLost)
 			}
 		})
@@ -468,9 +469,7 @@ func TestEmulated(t *testing.T) {
 // A booting firmware is asked again after a pause, not at once.
 func TestEmulatedReadyPoll(t *testing.T) {
 	w := worldAt(t, emulatedRoost(t))
-	w.emu = emulation()
-	w.emu.User, w.emu.Password = adminUser, adminPass
-	e := servedOn(t, w, "levels", "b1")
+	_, e := dressed(t, w, "levels", "b1")
 	clk := clock.NewDriven(time.Unix(1000, 0))
 	asked, done := 0, make(chan error, 1)
 	go func() {
@@ -497,7 +496,7 @@ func TestEmulatedPowerState(t *testing.T) {
 // The firmware follows the machine with delays of its own, so a poll waits its whole length, whatever the machine does.
 func TestEmulatedAdvance(t *testing.T) {
 	clk := clock.NewDriven(time.Unix(1000, 0))
-	e := &engine{vmClk: clk}
+	e := &engine{advance: firmwareAdvance(clk)}
 	done := operating(e, scenario.WaitAdvance, `{"by":"10s"}`)
 	testkit.Must(t, clk.BlockUntil(1, 5*time.Second))
 	clk.Advance(10*time.Second - time.Nanosecond)

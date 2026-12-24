@@ -15,6 +15,7 @@ import (
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/roost"
 )
@@ -56,7 +57,7 @@ func (p *proposer) bundles(tree string) []bundleOf {
 			continue
 		}
 		b := bundleOf{file: file, sets: map[string]string{}}
-		for k, v := range pairs(cs) {
+		for k, v := range yamlread.Pairs(cs) {
 			b.sets[k.Value] = tree + "/controllers/" + k.Value + "/" + v.Value + ".yaml"
 		}
 		out = append(out, b)

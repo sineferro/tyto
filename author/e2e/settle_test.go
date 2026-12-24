@@ -379,6 +379,7 @@ func TestProposeRun(t *testing.T) {
 // host off that still shows its last boot running among them. Propose lists a capture only where check would take it
 // listed.
 func TestCheckEntries(t *testing.T) {
+	t.Parallel()
 	const refused = "tyto roost check: platforms/scaf/bundles/b1.yaml with the capture cap is refused: the platform " +
 		"cannot model the capture: "
 	// relayBeside is a tree scaffolded from the relay machine's capture first, and cap, its host off, from from.
@@ -470,6 +471,7 @@ func listedBeside(t *testing.T, dir, first, entry string) {
 // A measure a row of a pattern binds is bound: gaps lists none, propose writes no row of it and no second signal, and
 // roost check takes the tree.
 func TestPatternBound(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-113", func(t *testing.T) {
 		const (
 			set    = "platforms/scaf/controllers/bmc/L1.yaml"

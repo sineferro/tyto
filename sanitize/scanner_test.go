@@ -10,9 +10,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
@@ -114,4 +117,84 @@ func TestLineFields(t *testing.T) {
 			t.Errorf("%s: reported %t at %d, want at %d", p, ok, g, off)
 		}
 	}
+}
+
+// An embedded document is read in memory in proportion to its size, however many strings it holds.
+func TestUnreadAllocation(t *testing.T) {
+	doc := "[" + strings.Repeat(`"abc",`, 8000) + `"abc"]`
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	note := unread(doc, 0)
+	runtime.ReadMemStats(&after)
+	if got := after.TotalAlloc - before.TotalAlloc; note != "" || got > uint64(8*len(doc)) {
+		t.Errorf("note %q, %d bytes allocated for a document of %d", note, got, len(doc))
+	}
+}
+
+// Each byte of a folded string is at the rune it came from, whatever stands after it that is not UTF-8.
+func TestFoldOffsets(t *testing.T) {
+	for in, want := range map[string][]int{
+		"qz\xff":            {0, 1, 2, 3},
+		"a\xffb\xfe":        {0, 1, 2, 3, 4},
+		"\u212a qz\xff x":   {0, 3, 4, 5, 6, 7, 8, 9},
+		"qz\xff\u212ay":     {0, 1, 2, 3, 6, 7},
+		"\u00e9\xff\ufffdz": {0, 1, 2, 3, 3, 3, 6, 7},
+	} {
+		out, off := fold(in)
+		got := make([]int, len(out)+1)
+		for k := range got {
+			got[k] = view{out, off}.at(k)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("fold(%q): offsets %v, want %v", in, got, want)
+		}
+	}
+}
+
+// A denylist word beside a byte that is not UTF-8 is found where it stands and is masked in its context.
+func TestDenylistBesideBadBytes(t *testing.T) {
+	for line, row := range map[string]struct {
+		word, context string
+		offset        int
+	}{
+		"id qz\xff":   {"qz", "id <match>\xff", 3},
+		"id foo \xff": {"foo", "id <match> \xff", 3},
+	} {
+		res, err := scanIPMI([]ipmiFile{{"mc-info.txt", line}}, []string{row.word}, nil, scanOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []finding
+		for _, f := range res.findings {
+			if f.Matcher == "denylist" {
+				got = append(got, f)
+			}
+		}
+		if len(got) != 1 || got[0].Offset != row.offset || got[0].Context != row.context {
+			t.Errorf("%q: %+v, want one finding at %d in %q", line, got, row.offset, row.context)
+		}
+	}
+}
+
+// What a fold holds from any rune on is the fold of the string from the offset given for it, to the end of both.
+func FuzzFold(f *testing.F) {
+	for _, s := range []string{"", "qz\xff", "id foo \xff", "a\xffb\xfe", "\u212a qz\xff x", "qz\xff\u212ay",
+		"\u00e9\xff\ufffdz", "\xef\xbf", "\u017f\x80\u2126"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		out, off := fold(s)
+		v := view{out, off}
+		if v.at(len(out)) != len(s) {
+			t.Fatalf("fold(%q): the end is at %d", s, v.at(len(out)))
+		}
+		for k := 0; k < len(out); k++ {
+			if !utf8.RuneStart(out[k]) {
+				continue
+			}
+			if rest, _ := fold(s[v.at(k):]); rest != out[k:] {
+				t.Fatalf("fold(%q): byte %d is at %d, from which it folds to %q, want %q", s, k, v.at(k), rest, out[k:])
+			}
+		}
+	})
 }

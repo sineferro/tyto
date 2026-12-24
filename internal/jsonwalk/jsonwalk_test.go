@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sineferro/tyto/internal/jsonwalk"
 )
@@ -115,6 +116,18 @@ func TestBool(t *testing.T) {
 	for _, in := range []string{`"true"`, `1`, `null`, ``} {
 		_, err := jsonwalk.New([]byte(in)).Bool()
 		refusal(t, in, err, jsonwalk.ErrShape)
+	}
+}
+
+func TestInstant(t *testing.T) {
+	got, err := jsonwalk.New([]byte(`"2026-01-02T03:04:05.6Z"`)).Instant()
+	if want := time.Date(2026, 1, 2, 3, 4, 5, 6e8, time.UTC); err != nil || !got.Equal(want) {
+		t.Errorf("read %v, %v", got, err)
+	}
+	for in, want := range map[string]error{`"` + canary + `"`: jsonwalk.ErrShape, `1`: jsonwalk.ErrShape,
+		`"2026-01-02T03:04:05.` + strings.Repeat("6", 50) + `Z"`: jsonwalk.ErrBound} {
+		_, err := jsonwalk.New([]byte(in)).Instant()
+		refusal(t, in, err, want)
 	}
 }
 

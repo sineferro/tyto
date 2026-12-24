@@ -29,7 +29,7 @@ const maxEvents = 1 << 20
 func Traces(clk clock.Clock, path, event string, sandboxed bool, within time.Duration) bool {
 	args := []string{"-no-user-config", "-display", "none", "-trace", "help"}
 	if sandboxed {
-		args = append([]string{"-sandbox", sandbox}, args...)
+		args = append([]string{"-sandbox", qemu.Sandbox}, args...)
 	}
 	p, children := qemu.New(path, args, nil)
 	defer p.HangUp()

@@ -10,7 +10,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sineferro/tyto/machine/vm/qmp"
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/qemu/qmp"
 )
 
 const (
@@ -109,13 +110,7 @@ func (h *kcsHost) waitWithin(ctx context.Context, d time.Duration, ok func(uint3
 		if err != nil || ok(s) {
 			return s, err
 		}
-		t := h.c.cfg.Clock.NewTimer(kcsPoll)
-		select {
-		case <-t.C():
-		case <-ctx.Done():
-			t.Stop()
-			return 0, h.c.stalled(h.r)
-		}
+		_ = clock.Wait(ctx, h.c.cfg.Clock, kcsPoll)
 	}
 }
 

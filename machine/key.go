@@ -190,7 +190,8 @@ func decode(s string) (p parts, ok bool) {
 	}
 	word, tail, more := strings.Cut(rest, ".")
 	if !more {
-		return parts{class: RegionKey, owner: owner, name: word}, slices.Contains(slices.Concat(regionWords, itemWords), word)
+		known := slices.Contains(regionWords, word) || slices.Contains(itemWords, word)
+		return parts{class: RegionKey, owner: owner, name: word}, known
 	}
 	switch word {
 	case stagedWord:

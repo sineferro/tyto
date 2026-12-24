@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/qemu"
-	"github.com/sineferro/tyto/machine/vm/qmp"
+	"github.com/sineferro/tyto/internal/qemu/qmp"
 )
 
 // maxStderr bounds what is kept of a program's standard error: it is for finding why one did not start.
@@ -60,6 +60,3 @@ func newProc(path string, args []string, stderr io.Writer, start uint64) (*proc,
 	q, children := qemu.New(path, args, stderr)
 	return &proc{Process: q, start: start, cmd: q.Cmd, qmp: q.Monitor, console: q.Console, theirs: q.Theirs}, children
 }
-
-// pair is a connected pair of stream sockets: one end for us, and one for the child to inherit.
-func pair() (net.Conn, *os.File, error) { return qemu.Pair() }

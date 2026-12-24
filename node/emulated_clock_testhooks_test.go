@@ -19,9 +19,9 @@ import (
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/gdbport"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -43,7 +43,7 @@ func written(t time.Time) []gdbport.Word {
 }
 
 // clockRig is emuRig with a clock in its recipe, and the debug port the emulator of its node is to have.
-func clockRig(t *testing.T) (rig, *vmtest.Program, *emutest.Port) {
+func clockRig(t *testing.T) (rig, *qemutest.Program, *emutest.Port) {
 	t.Helper()
 	const ready = "    ready: {within: 3m}\n"
 	cfg, p := emuRig(t, true, machines.Replace(emuFile, ready, ready+"    clock: {rtc: two-counter, at: 0x1e781000}\n"))
@@ -65,7 +65,7 @@ func wroteNext(t *testing.T, port *emutest.Port, want time.Time, when string) {
 
 // firmwareSets has the registers hold by ahead for the next periodic read and its confirmation, and returns once the
 // controller has taken the set.
-func (e *emuNode) firmwareSets(t *testing.T, f *vmtest.Proc, by time.Duration) {
+func (e *emuNode) firmwareSets(t *testing.T, f *qemutest.Proc, by time.Duration) {
 	t.Helper()
 	answer := func(ahead time.Duration) string {
 		a, b := rtcWords(e.n.clk.Now().Add(ahead + by))
@@ -119,7 +119,7 @@ func TestEmulatedClock(t *testing.T) {
 		t.Run("the machine clock is what the firmware is given, with the controller's own offset from it", func(t *testing.T) {
 			// Only a computer in a virtual machine has a guest that sets its RTC.
 			hosts := hosted(t)
-			p := vmtest.NewProgram(t)
+			p := qemutest.NewProgram(t)
 			img := filepath.Join(t.TempDir(), "image")
 			testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 			sum := sha256.Sum256(emutest.Image())
@@ -173,7 +173,7 @@ func TestEmulatedHMCClock(t *testing.T) {
 			a, b := rtcWords(e.clk.Now().Add(5*time.Second + ahead + by))
 			f.Monitor(fmt.Sprintf("000000001e781000: 0x%08x 0x%08x\r\n", a, b))
 			confirming := make(chan struct{}, 1)
-			e.n.hmc.c.OnConfirm(func() { confirming <- struct{}{} })
+			e.n.behind.c.OnConfirm(func() { confirming <- struct{}{} })
 			armed := e.clk.Armed(5 * time.Second)
 			e.clk.Advance(5 * time.Second)
 			for {

@@ -14,14 +14,14 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/platform"
 )
 
 // A release build has no hooks: a controller refuses a request before its run, runs, is lost and closes as it would with
 // none set.
 func TestReleaseRunsWithoutHooks(t *testing.T) {
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	if err := os.WriteFile(img, emutest.Image(), 0o600); err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestReleaseRunsWithoutHooks(t *testing.T) {
 		if w.Kind != Lost {
 			t.Errorf("told %+v", w)
 		}
-	case <-time.After(vmtest.Failsafe):
+	case <-time.After(qemutest.Failsafe):
 		t.Fatal("no word told")
 	}
 	c.Close()

@@ -19,8 +19,8 @@ import (
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/ffs"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -34,9 +34,9 @@ func levelled(file string) string {
 
 // heldRig is linesRig on the machine whose BMC flashes a BIOS of a stated version, with a flash of the host's in its
 // emulation file, which edit may change, and the place of that flash.
-func heldRig(t *testing.T, edit func(string) string, changes ...machines.Change) (*emuNode, *vmtest.Proc, string) {
+func heldRig(t *testing.T, edit func(string) string, changes ...machines.Change) (*emuNode, *qemutest.Proc, string) {
 	t.Helper()
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 	sum := sha256.Sum256(emutest.Image())
@@ -90,7 +90,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 		}
 	}
 	// set sets the firmware's power line, and returns once it has been read: the first poll may end one begun before.
-	set := func(t *testing.T, e *emuNode, f *vmtest.Proc, level bool) {
+	set := func(t *testing.T, e *emuNode, f *qemutest.Proc, level bool) {
 		t.Helper()
 		f.SetPin(pinPowerOut, level)
 		for range 2 {
@@ -115,7 +115,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 		until(t, e, "the host off", powerIs(machine.PowerOff))
 	}
 	// pressed has the firmware assert its power line and release it, and returns once the node has taken the press.
-	pressed := func(t *testing.T, e *emuNode, f *vmtest.Proc, words *lineLog) {
+	pressed := func(t *testing.T, e *emuNode, f *qemutest.Proc, words *lineLog) {
 		t.Helper()
 		before := words.count(emulated.PowerOut)
 		set(t, e, f, false)
@@ -308,7 +308,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			e.n.modelNow().m.Takes(machine.Command{From: byOperator(), Act: press})
 		}
 		// raised has the level line raised and the computer on its way on.
-		raised := func(t *testing.T, e *emuNode, f *vmtest.Proc, words *lineLog) {
+		raised := func(t *testing.T, e *emuNode, f *qemutest.Proc, words *lineLog) {
 			t.Helper()
 			started(t, e, words)
 			set(t, e, f, false)
@@ -365,82 +365,31 @@ func TestEmulatedHeldFlash(t *testing.T) {
 				t.Errorf("%d orders to power off on the new machine, want the one owed", n)
 			}
 		})
-		t.Run("a restore drops the order that the line was owed", func(t *testing.T) {
-			e, f, _ := heldRig(t, levelled)
-			words := logLines(t)
-			raised(t, e, f, words)
-			took := countTaken(e) // the line's first reading orders the host off at the start
-			snap, err := e.n.snapshot()
-			testkit.Must(t, err)
-			set(t, e, f, true)
-			words.await(t, emulated.PowerDropped)
-			testkit.Must(t, e.n.restore(snap))
-			through(t, e)
-			until(t, e, "the host on", powerIs(machine.PowerOn))
-			// Two pushes of the feed's, each after a batch of the test's, so that one began after the power on had ended.
-			for _, health := range []string{machine.HealthWarning, machine.HealthCritical} {
-				fedAfter(t, e, machine.Condition{Component: "board", Health: health})
-			}
-			if n := took.of(machine.Power{Computer: "host", Op: machine.Off}); n != 0 {
-				t.Errorf("%d orders to power off were taken, want none", n)
-			}
-		})
-		t.Run("a restore takes what the flash holds then as read, until it is written again", func(t *testing.T) {
-			e, f, path := heldRig(t, nil)
-			words, took := logLines(t), countTaken(e)
-			off(t, e)
-			was := active(e)
-			snap, err := e.n.snapshot()
-			testkit.Must(t, err)
-			before, err := os.ReadFile(path)
-			testkit.Must(t, err)
-			write(t, path, "9.9.9")
-			testkit.Must(t, e.n.restore(snap))
-			takes := func(want machine.Value) {
-				t.Helper()
-				pressed(t, e, f, words)
-				if got := active(e); got != want {
-					t.Errorf("the active BIOS = %+v at the power on, want %+v", got, want)
+		for name, reset := range map[string]func(*testing.T, *emuNode, *qemutest.Proc){
+			"the operator's reset of the firmware": func(t *testing.T, e *emuNode, _ *qemutest.Proc) {
+				adminWant(t, e.n, 204, "POST", "/admin/v1/controller/reset", bmcBody)
+			},
+			"the firmware's own reset": ownReset,
+		} {
+			t.Run(name+" drops the order that its line was owed", func(t *testing.T) {
+				e, f, _ := heldRig(t, levelled)
+				words := logLines(t)
+				raised(t, e, f, words)
+				took := countTaken(e)
+				set(t, e, f, true)
+				words.awaitPast(t, emulated.PowerDropped, 1)
+				reset(t, e, f)
+				through(t, e)
+				until(t, e, "the host on", powerIs(machine.PowerOn))
+				// Two pushes of the feed's, each after a batch of the test's, so that one began after the power on had ended.
+				for _, health := range []string{machine.HealthWarning, machine.HealthCritical} {
+					fedAfter(t, e, machine.Condition{Component: "board", Health: health})
 				}
-				off(t, e)
-			}
-			takes(was)
-			takes(was) // and at the next one
-			// A read that fails says nothing of the flash, and leaves it as taken.
-			testkit.Must(t, os.Rename(path, path+".gone"))
-			takes(was)
-			testkit.Must(t, os.Rename(path+".gone", path))
-			takes(was)
-			// What was there before the restore is other bytes than it read, so a write.
-			testkit.Must(t, os.WriteFile(path, before, 0o600))
-			takes(was)
-			again := machine.Found{Component: "bios", Firmware: "fw", Version: was.Text, Valid: true, Rewritten: true}
-			if n := took.of(again); n != 1 {
-				t.Errorf("the machine took %+v %d times, want once", again, n)
-			}
-			write(t, path, "8.8.8")
-			takes(machine.Value{Text: "8.8.8", Validity: machine.Valid})
-			write(t, path, "9.9.9") // the bytes that the restore discarded, written anew
-			takes(machine.Value{Text: "9.9.9", Validity: machine.Valid})
-		})
-		t.Run("a reset of the firmware drops the order that its line was owed", func(t *testing.T) {
-			e, f, _ := heldRig(t, levelled)
-			words := logLines(t)
-			raised(t, e, f, words)
-			took := countTaken(e)
-			set(t, e, f, true)
-			words.awaitPast(t, emulated.PowerDropped, 1)
-			adminWant(t, e.n, 204, "POST", "/admin/v1/controller/reset", bmcBody)
-			through(t, e)
-			until(t, e, "the host on", powerIs(machine.PowerOn))
-			// Two pushes of the feed's, each after a batch of the test's, so that one began after the power on had ended.
-			for _, health := range []string{machine.HealthWarning, machine.HealthCritical} {
-				fedAfter(t, e, machine.Condition{Component: "board", Health: health})
-			}
-			if n := took.of(machine.Power{Computer: "host", Op: machine.Off}); n != 0 {
-				t.Errorf("%d orders to power off were taken, want none", n)
-			}
-		})
+				if n := took.of(machine.Power{Computer: "host", Op: machine.Off}); n != 0 {
+					t.Errorf("%d orders to power off were taken, want none", n)
+				}
+			})
+		}
 		// running has the computer of a level line on while the line stands released, as a firmware that is up may leave it.
 		running := func(t *testing.T, e *emuNode, words *lineLog) {
 			t.Helper()
@@ -451,7 +400,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 		}
 		// unordered has the lines of f read and requires that the released power line told and ordered nothing more. The NMI
 		// line is read after the power line, so its word is taken after any that the power line told.
-		unordered := func(t *testing.T, e *emuNode, f *vmtest.Proc, words *lineLog) {
+		unordered := func(t *testing.T, e *emuNode, f *qemutest.Proc, words *lineLog) {
 			t.Helper()
 			f.SetPin(pinNMIOut, true)
 			for range 2 {

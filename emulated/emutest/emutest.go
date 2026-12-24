@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
 
 // Spy is a driven clock that says what timers were armed, by their duration, so that a test advances it only once the
@@ -88,7 +88,7 @@ func (s *Spy) AwaitArms(t testing.TB, d time.Duration, n int) {
 		}
 		select {
 		case <-sig:
-		case <-time.After(vmtest.Failsafe):
+		case <-time.After(qemutest.Failsafe):
 			t.Fatalf("%d timers of %v were armed, not %d", have, d, n)
 		}
 	}

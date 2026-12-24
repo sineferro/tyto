@@ -42,7 +42,7 @@ func TestJudgeWorkSources(t *testing.T) {
 	n.status = `{"runValidity":{"source":[` + strings.Join(rows, ",") + `],` + strings.Join(pointers, ",") + `}}`
 	e := expectOf(t, strings.Join(checks, ", "))
 	body := []byte(n.status[len(`{"runValidity":`) : len(n.status)-1])
-	why, _, work := scenario.JudgeWorked(e, 200, 0, false, body, n)
+	why, _, work := scenario.JudgeWorked(e, 200, 0, body, n)
 	t.Logf("4096 sources over %d KiB: %d bytes judged (%s)", len(n.status)>>10, work, why)
 	if why != "" {
 		t.Errorf("judged %q, want every check met", why)
@@ -64,7 +64,7 @@ func TestJudgeWorkHas(t *testing.T) {
 	want := strings.Repeat("x", 61<<10)
 	e := expectOf(t, "/arr: {has: \""+want+"\"}")
 	body := []byte(`{"arr":[` + strings.Join(els, ",") + `]}`)
-	why, _, work := scenario.JudgeWorked(e, 200, 0, false, body, newSCNode())
+	why, _, work := scenario.JudgeWorked(e, 200, 0, body, newSCNode())
 	t.Logf("has of 61 KB over 4096 elements: %d bytes judged (%s)", work, why)
 	if why != "has" {
 		t.Errorf("judged %q, want has", why)
@@ -107,7 +107,9 @@ func TestJudgeSpentBudget(t *testing.T) {
 			}
 		})
 	}
-	if allocs["not: "] > allocs["equal: "] {
+	// Under the race detector a sync.Pool drops entries at random, so the counts wander by some dozens; comparing the
+	// 2000 members costs at least one allocation for each.
+	if allocs["not: "] > allocs["equal: "]+1000 {
 		t.Errorf("a not past the budget made %v allocations, an equal %v: it compared before it charged", allocs["not: "],
 			allocs["equal: "])
 	}

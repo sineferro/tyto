@@ -4,7 +4,6 @@ package node
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,15 +94,7 @@ func servedOf(t *testing.T, res *admission.Resolved, replicas int) []*replay {
 	}
 	var out []*replay
 	for _, n := range nodes {
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- n.Serve(ctx) }()
-		t.Cleanup(func() {
-			cancel()
-			if err := nodetest.Within(t, done); err != nil {
-				t.Errorf("Serve = %v after its context ended", err)
-			}
-		})
+		nodetest.Serving(t, n)
 		out = append(out, &replay{n: n, client: wireClient(t, n.RedfishAddr().String()), account: replayAccount})
 	}
 	return out

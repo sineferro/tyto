@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/testing/testkit"
 )
 
@@ -16,8 +16,8 @@ import (
 func nodeStarts(t *testing.T) func() int32 {
 	t.Helper()
 	var n atomic.Int32
-	hooks.OnNodeStart(func() error { n.Add(1); return nil })
-	t.Cleanup(func() { hooks.OnNodeStart(nil) })
+	node.OnStart(func() error { n.Add(1); return nil })
+	t.Cleanup(func() { node.OnStart(nil) })
 	return n.Load
 }
 

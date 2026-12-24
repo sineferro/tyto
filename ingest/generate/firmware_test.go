@@ -152,6 +152,15 @@ func TestFirmwareRows(t *testing.T) {
 			t.Errorf("two parts: rows %v, %v; want none", firmwareRows(b), err)
 		}
 	})
+	t.Run("an entry that relates to a resource with a closing slash its path lacks binds it", func(t *testing.T) {
+		rs := slices.Clone(inventoryResources(relayID)[:2])
+		rs = append(rs, generate.Resource{Path: inventory + "/GPU1",
+			Body: []byte(entryBody("GPU1", "9.1", cpus+"GPU_1/")), Controller: relayID})
+		b, err := bound(t, rs, gpuParts, inventoryParts())
+		if err != nil || firmwareRows(b)[inventory+"/GPU1#/Version"] != "gpu1.fw.active" {
+			t.Errorf("rows %v, %v; want gpu1's", firmwareRows(b), err)
+		}
+	})
 	t.Run("entries that relate to one part bind none of them", func(t *testing.T) {
 		rs := append(inventoryResources(relayID), generate.Resource{Path: inventory + "/DUP",
 			Body: []byte(entryBody("DUP", "9.1", cpus+"GPU_1")), Controller: relayID})

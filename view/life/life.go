@@ -81,8 +81,8 @@ type Status struct {
 	Step     *platform.LadderStep
 }
 
-// ErrSet is a state set that is none of the states, or an end that ends nothing or is out of bounds.
-var ErrSet = errors.New("life: a state or an end that cannot be set")
+// errSet is a state set that is none of the states, or an end that ends nothing or is out of bounds.
+var errSet = errors.New("life: a state or an end that cannot be set")
 
 // phase is a state from an instant.
 type phase struct {
@@ -206,12 +206,12 @@ func (s *Surface) Copy() (any, bool) {
 // restart time alone.
 func (s *Surface) Set(state State, end time.Duration) error {
 	if end < 0 || end > platform.MaxSurfaceFor || end > 0 && (state == Up || state == Restarting) {
-		return ErrSet
+		return errSet
 	}
 	switch state {
 	case Up, Stuck, Crashed, Restarting, Stale:
 	default:
-		return ErrSet
+		return errSet
 	}
 	s.mu.Lock()
 	defer s.release()

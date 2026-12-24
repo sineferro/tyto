@@ -8,8 +8,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sineferro/tyto/testing/hooks"
-
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/node"
@@ -23,8 +21,8 @@ func TestForcedStartRefusal(t *testing.T) {
 	if err := cfg.Check(t); err != nil {
 		t.Fatalf("Check with no hook = %v", err)
 	}
-	hooks.OnNodeStart(func() error { return admission.Refuse(admission.KindModel, cause) })
-	t.Cleanup(func() { hooks.OnNodeStart(nil) })
+	node.OnStart(func() error { return admission.Refuse(admission.KindModel, cause) })
+	t.Cleanup(func() { node.OnStart(nil) })
 	_, started := cfg.New(t, clock.NewDriven(epoch))
 	_, bound := cfg.Bind(t, node.Replicas{Count: 1}, clock.NewDriven(epoch))
 	for name, err := range map[string]error{"New": started, "Bind": bound, "Check": cfg.Check(t)} {

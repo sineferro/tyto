@@ -35,23 +35,8 @@ type Remembering interface {
 // Memory is what the controller holds now. What a reader of it then reads of the machine is no older.
 func (s *Sim) Memory() *Memory {
 	m := &Memory{moved: s.apart.held(), tagKey: s.tagKey()}
-	if b := s.book; b != nil {
-		b.mu.Lock()
-		b.sync()
-		for _, g := range b.logs {
-			c := *g // the entries added are appended to and cut, never changed in place
-			m.logs = append(m.logs, &c)
-		}
-		if b.sent != nil {
-			m.subs, m.captured = slices.Clone(b.sent.subs), slices.Clone(b.sent.captured)
-		}
-		b.mu.Unlock()
-	}
-	if s.upd != nil {
-		s.upd.mu.Lock()
-		m.tasks = slices.Clone(s.upd.tasks)
-		s.upd.mu.Unlock()
-	}
+	s.book.remember(m)
+	m.tasks = s.updates.held()
 	now := s.clk.Now()
 	m.clock = s.clock.at(now)
 	m.at = m.clock.tell(now)
@@ -69,4 +54,21 @@ func (s *Sim) remembered(snap machine.Instant) *Memory {
 		return v.Memory(s.id)
 	}
 	return nil
+}
+
+// remember has m hold the logs and the subscriptions as they are now.
+func (b *logbook) remember(m *Memory) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sync()
+	for _, g := range b.logs {
+		c := *g // the entries added are appended to and cut, never changed in place
+		m.logs = append(m.logs, &c)
+	}
+	if b.sent != nil {
+		m.subs, m.captured = slices.Clone(b.sent.subs), slices.Clone(b.sent.captured)
+	}
 }

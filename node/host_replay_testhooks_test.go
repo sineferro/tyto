@@ -10,9 +10,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -26,7 +26,7 @@ func TestHostReplay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p.Configure(p.Path, vmtest.Conf{Recording: recording})
+		p.Configure(p.Path, qemutest.Conf{Recording: recording})
 		var mu sync.Mutex
 		var said strings.Builder
 		more := make(chan struct{}, 1)
@@ -98,7 +98,7 @@ func TestHostNMIReplay(t *testing.T) {
 		cfg, p := runnable(t)
 		recording, err := filepath.Abs(filepath.Join("..", "machine", "vm", "testdata", "nmi.rec"))
 		testkit.Must(t, err)
-		p.Configure(p.Path, vmtest.Conf{Recording: recording})
+		p.Configure(p.Path, qemutest.Conf{Recording: recording})
 		var mu sync.Mutex
 		var said strings.Builder
 		more := make(chan struct{}, 1)

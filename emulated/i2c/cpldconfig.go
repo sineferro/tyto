@@ -73,11 +73,13 @@ var forms = map[byte]form{
 	cmdSetFeature: {12, 12}, cmdSetFEABits: {6, 6}, cmdOTP: {4, 12},
 }
 
-// cpldChips are the parts that can be played: the identity each answers and its pages of configuration and of user flash.
-var cpldChips = map[string]struct {
+type cpldChip struct {
 	id      uint32
 	cf, ufm int
-}{
+}
+
+// cpldChips are the parts that can be played: the identity each answers and its pages of configuration and of user flash.
+var cpldChips = map[string]cpldChip{
 	"lcmxo2-4000hc":  {0x012bc043, 5758, 767},
 	"lcmxo3lf-4300c": {0x612bc043, 5758, 767},
 }
@@ -102,11 +104,8 @@ type cpldFlash struct {
 // the part next configures itself: at a power cycle or when told to. A design whose flash is not whole leaves the part with
 // none, its port still answering. No design is interpreted.
 type CPLDConfig struct {
-	mu   sync.Mutex
-	chip struct {
-		id      uint32
-		cf, ufm int
-	}
+	mu           sync.Mutex
+	chip         cpldChip
 	flash        cpldFlash
 	usercode     uint32 // of the design in force
 	valid        bool
@@ -226,12 +225,7 @@ func (c *CPLDConfig) Write(b byte) bool {
 func (c *CPLDConfig) Read() byte {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.answer) == 0 {
-		return idle
-	}
-	b := c.answer[0]
-	c.answer = c.answer[1:]
-	return b
+	return next(&c.answer)
 }
 
 // Stop ends the command of the transfer and what was left of its answer.

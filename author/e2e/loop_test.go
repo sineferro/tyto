@@ -31,6 +31,7 @@ var guide = filepath.Join(root, "docs", "guides", "characterize.md")
 // shows, so that the guide and the tools cannot drift apart. It proves that the steps compose; each tool's own behaviour
 // is its own tests'.
 func TestLoop(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ROOST-039", func(t *testing.T) {
 		data, err := os.ReadFile(guide)
 		if err != nil {

@@ -196,15 +196,7 @@ func TestNodeSupervisor(t *testing.T) {
 			t.Fatal(err)
 		}
 		n.crash(n.life, "admin")
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- n.Serve(ctx) }()
-		defer func() {
-			cancel()
-			if err := nodetest.Within(t, done); err != nil {
-				t.Errorf("Serve = %v", err)
-			}
-		}()
+		nodetest.Serving(t, n)
 		servingAgain(t, n.RedfishAddr().String())
 		token := loginToken(t, n)
 		panicsOnce(t, 2, "redfish")

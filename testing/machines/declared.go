@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/roost"
@@ -286,7 +285,7 @@ func Replaceables(pl *platform.Platform) (component, at string) {
 		for _, set := range pl.Sets {
 			for _, row := range set.Stated {
 				re := regexp.MustCompile(`^` + holes.ReplaceAllString(regexp.QuoteMeta(row.Source), `(?P<$1>[^.]+)`) + `$`)
-				g := re.FindStringSubmatch(machine.Serial(name).String())
+				g := re.FindStringSubmatch("q:" + name + ".serial")
 				if g == nil {
 					continue
 				}

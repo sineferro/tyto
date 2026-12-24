@@ -12,6 +12,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -29,6 +30,9 @@ import (
 )
 
 // Request is one protocol request as a view hands it over: the path and query undecoded, the body read in full.
+// Three hands fill it, in the order of its fields: the view sets those down to Lost, the node that serves the view sets
+// Stale, and the controller keeps what is unexported.
+//
 // Write is the body of a PATCH, PUT, POST or DELETE as the view parsed it; nil for any other method, and for a
 // body that is not one JSON object within the view's bounds. Unread marks a request whose declared body was over
 // the view's cap: its body was never read, and the view closes the connection once it is answered.
@@ -40,18 +44,21 @@ type Request struct {
 	Unread                 bool
 	Fault                  string // the protocol fault the view applies to it, which the log marks; "" for none
 	// Stream is the body of a request the controller reads itself, exactly Length bytes: Body, Write and Unread are
-	// then not set. A body left unread closes the connection once the request is answered.
+	// then not set, but by a view that had read the body before it knew how it would be taken. A body left unread closes
+	// the connection once the request is answered.
 	Stream io.Reader
 	Length int64
 	// Abort ends the reads of Stream at once, as a client that went away would, so that nothing waits on a slow one.
 	Abort func()
+	// Lost is how many times the surface had lost the sessions it held as it handed the request over, as EndSessions
+	// counts them; 0 for a surface that never does.
+	Lost int
+
 	// Stale gives what a stale surface froze, or nil while it is not stale: a read answers on it in place of the machine.
 	// It is asked as the read takes its view, after any wait, and set for reads alone: a write is judged on the machine
 	// as it stands.
 	Stale func() *Frozen
-	// Lost is how many times the surface had lost the sessions it held as it handed the request over, as EndSessions
-	// counts them; 0 for a surface that never does.
-	Lost   int
+
 	frozen *Frozen // what Stale gave as the read last took its view
 	by     string  // the id of the account it was authenticated as
 }
@@ -88,8 +95,11 @@ type Answer struct {
 	Parts  [][]byte // a body built in parts, written after Body
 	// Feed is a body that goes on: each part sent on it is written as it comes, after Body and Parts and with no length,
 	// until it is closed, the client goes or the life of the answer's controller ends.
-	Feed   <-chan []byte
-	Done   func() // when set, called once the answer is written or dropped
+	Feed <-chan []byte
+	Done func() // when set, called once the answer is written or dropped
+	// Waited, when set, is called by a listener as it begins to write the answer. It has hurry called when a move or a
+	// restore begins to wait for the answer to be written, at once where one does already.
+	Waited func(hurry func())
 	Pinned bool   // an operator's pin changed it, or it set one
 	Coding string // the content coding the view sends the body in, gzip or deflate; empty for none
 	// Unanswered is no answer at all: the controller is down, and the view drops the connection.
@@ -224,11 +234,11 @@ type Sim struct {
 	tagSeed   []byte        // the key a seeded tag is drawn under in the controller's first life
 	lives     atomic.Uint64 // the reboots since, each a life of its own tags
 	checks    checks
-	t         *table      // nil for a controller that answers any client, as one reached only through a relay does
-	users     *table      // the users of IPMI: t, or a table of their own, which has no session and no request
+	table     *table      // nil for a controller that answers any client, as one reached only through a relay does
+	users     *table      // the users of IPMI: table, or a table of their own, which has no session and no request
 	sessions  string      // the session collection the capture names
-	up        uploadURIs  // the update service's upload targets
-	upd       *updating   // what it holds of its updates; nil where it takes none
+	uploads   uploadURIs  // the update service's upload targets
+	updates   *updating   // what it holds of its updates; nil where it takes none
 	carried   *updating   // where it takes none, the updates of a controller it replaced that it follows to their end
 	crashed   atomic.Bool // set by a crash: a Crashed that panicked may leave an update held, which no clear may wake
 	priv      *privileges // what the captured privilege map says writes need; nil where it holds none
@@ -249,30 +259,31 @@ type Sim struct {
 	ntpAt     Place
 	writer    turn // held by the one write under way
 
-	w         *Writes
-	rep       *Reports
-	apart     *apart
-	wmu       sync.Mutex // guards the fields below
-	locked    bool
-	downUntil time.Time // the end of the boot that follows a reset, until when the controller answers nothing
-	lan       lanSwitch
-	chassis   chassis
-	options   bootOptions
-	params    lanParameters
-	holding   bool   // down with no end, until Hold's release
-	cycling   bool   // down for an AC cycle it handed on, until the cycle is over
-	cycle     string // the computer of the AC cycle a request hands on once it gives its turn
-	acCycle   func(computer string)
-	boot      time.Duration
-	id        string          // the controller's platform id on the machine; "" for one that does not boot on it
-	own       []string        // the parts that hold the controller's own image, which it answers nothing while one is dark
-	rebooted  func(by string) // is called as each reboot ends, whether or not the machine took a reset of it
-	clk       clock.Clock     // the node's clock, which all that it measures runs on, and its own clock refers to
-	store     []Kept
-	served    *Served // the certificate and key its service presents in place of the node's own; nil for none
-	unmod     []Unmodelled
-	unlisted  int
-	book      *logbook // the logs it grows and the events it sends; nil for none
+	writeRules *Writes
+	reports    *Reports
+	apart      *apart
+	wmu        sync.Mutex // guards the fields below
+	locked     bool
+	downUntil  time.Time // the end of the boot that follows a reset, until when the controller answers nothing
+	lan        lanSwitch
+	chassis    chassis
+	options    bootOptions
+	params     lanParameters
+	holding    bool   // down with no end, until Hold's release
+	cycling    bool   // down for an AC cycle it handed on, until the cycle is over
+	cycle      string // the computer of the AC cycle a request hands on once it gives its turn
+	acCycle    func(computer string)
+	boot       time.Duration
+	id         string          // the controller's platform id on the machine; "" for one that does not boot on it
+	own        []string        // the parts that hold the controller's own image, which it answers nothing while one is dark
+	rebooted   func(by string) // is called as each reboot ends, whether or not the machine took a reset of it
+	guard      func(f func())  // runs each of its goroutines
+	clk        clock.Clock     // the node's clock, which all that it measures runs on, and its own clock refers to
+	store      []Kept
+	served     *Served // the certificate and key its service presents in place of the node's own; nil for none
+	unmod      []Unmodelled
+	unlisted   int
+	book       *logbook // the logs it grows and the events it sends; nil for none
 	// presented is served as a handshake takes it, read with no lock held, so that a handshake waits on no write.
 	presented atomic.Pointer[tls.Certificate]
 }
@@ -296,6 +307,7 @@ type settings struct {
 	acCycle   func(computer string)
 	tagSeed   []byte
 	clockOf   string
+	guard     func(f func())
 }
 
 // WithBootTime makes the controller the machine's controller id: after each reset it boots for boot, answering nothing
@@ -318,7 +330,7 @@ func WithImage(parts ...string) Option {
 // operator, one with AC, each by the word a load ladder clears by, and a restart of the controller that recovered from
 // its load by itself or had the part that holds its image replaced.
 const (
-	ByManagerReset    = platform.ClearManager
+	byManagerReset    = platform.ClearManager
 	ByControllerReset = platform.ClearController
 	ByAC              = platform.ClearAC
 	ByRecovery        = "recovered"
@@ -361,6 +373,11 @@ func WithTagSeed(seed []byte) Option { return func(s *settings) { s.tagSeed = sl
 // WithSessions has the controller authenticate its clients and keep their sessions and a log of their requests.
 func WithSessions(ss Sessions) Option { return func(s *settings) { s.sessions = &ss } }
 
+// WithGuard has guard run what the controller runs of itself, off any request: each of its goroutines, and each function its
+// clock runs. guard runs f once and takes a panic in it, by when f holds no lock of the controller's. Without it, such a
+// panic ends the process.
+func WithGuard(guard func(f func())) Option { return func(s *settings) { s.guard = guard } }
+
 // New returns a controller answering from src, in the error forms errs, whose sessions and boot run on clk, the
 // node's clock, which m shares, as does the controller's own clock until it is set. It refuses no clock, sessions whose cap or
 // timeout is not positive, and writes with a form it cannot answer.
@@ -368,7 +385,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	if clk == nil {
 		return nil, errClock
 	}
-	var set settings
+	set := settings{guard: func(f func()) { f() }}
 	for _, o := range opts {
 		o(&set)
 	}
@@ -381,20 +398,19 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	captured := src
 	src = Opaque(src)
 	s := &Sim{src: src, captured: captured, errs: errs, m: m, route: set.route, reads: set.reads, binding: set.binding,
-		tagSeed: set.tagSeed, pins: set.pins, pinWrites: set.pinWrites, w: set.writes, rep: set.reports,
-		priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted, clk: clk,
+		tagSeed: set.tagSeed, pins: set.pins, pinWrites: set.pinWrites, writeRules: set.writes, reports: set.reports,
+		priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted,
+		guard: set.guard, clk: clock.Guarded(clk, set.guard),
 		clock: &wallClock{m: m, of: set.clockOf}, acCycle: set.acCycle}
-	if s.rep != nil {
-		s.rep.goBy(s.clock)
-	}
+	s.reports.goBy(s.clock)
 	if set.binding != nil {
 		s.apart = newApart(m, set.binding.Apart)
 	}
 	s.accts, s.roles = readLinks(src)
 	s.sessions = SessionCollection(src)
-	s.up = uploadsOf(src)
+	s.uploads = uploadsOf(src)
 	if set.writes != nil && set.writes.Update != nil {
-		s.upd = newUpdating()
+		s.updates = newUpdating()
 	}
 	if set.sessions != nil {
 		t, err := newTable(*set.sessions, src, clk.Now)
@@ -402,16 +418,16 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 			return nil, err
 		}
 		t.kept = s.storeNow
-		s.t, s.users = t, t.usersOf(*set.sessions)
+		s.table, s.users = t, t.usersOf(*set.sessions)
 		if s.lan, err = lanOf(set.sessions.LAN, src); err != nil {
 			return nil, err
 		}
 		if s.users.ipmi {
-			var systems map[string]string
-			if s.w != nil {
-				systems = s.w.Systems
+			access := set.sessions.Channel
+			s.channel = &channel{m: m, stated: access, active: access, kept: access}
+			if s.writeRules != nil {
+				s.channel.computers = slices.Sorted(maps.Values(s.writeRules.Systems))
 			}
-			s.channel = newChannel(m, systems, set.sessions.Channel)
 			if sol := set.sessions.SOL; sol != nil {
 				s.serial = &serial{stated: *sol, now: *sol}
 			}
@@ -462,8 +478,15 @@ func (s *Sim) Do(ctx context.Context, r *Request) Answer {
 	if s.Down() {
 		return s.booting(r)
 	}
-	// An image takes its turn once it is read, which may be long.
-	if writes[r.Method] && r.Stream == nil {
+	// An image takes its turn once it is read, which may be long, and so does what else is streamed here. A SimpleUpdate
+	// handed over with no stream is an ordinary write.
+	_, own := s.Streams(r.Method, r.Path)
+	if !own && r.Body != nil && r.Stream != nil {
+		read := *r // a relayed controller is handed what the view read, as it is over HTTPS
+		read.Stream, read.Length = nil, 0
+		r = &read
+	}
+	if writes[r.Method] && (!own || r.Stream == nil && s.fetches(r.Path)) {
 		if !s.writer.take(ctx, writeWaits) {
 			return Answer{Unanswered: true}
 		}
@@ -475,16 +498,16 @@ func (s *Sim) Do(ctx context.Context, r *Request) Answer {
 		}
 	}
 	snap := s.view(r)
-	if s.t == nil {
+	if s.table == nil {
 		if a, refused := s.gate(r, snap); refused {
 			return a
 		}
 		return s.dispatch(ctx, r, snap)
 	}
 	c := presented(r.Header)
-	e := s.t.arrive(r, c.kind)
+	e := s.table.arrive(r, c.kind)
 	a := s.authorised(ctx, r, c, snap)
-	s.t.finish(e, a.Status, a.Pinned)
+	s.table.finish(e, a.Status, a.Pinned)
 	return a
 }
 
@@ -494,10 +517,10 @@ func (s *Sim) booting(r *Request) Answer {
 	s.wmu.Lock()
 	held := s.holding || s.cycling
 	s.wmu.Unlock()
-	if snap := s.m.View(); s.w == nil || !writes[r.Method] || held || unpowered(snap) || s.bricked(snap) {
+	if snap := s.m.View(); s.writeRules == nil || !writes[r.Method] || held || unpowered(snap) || s.bricked(snap) {
 		return Answer{Unanswered: true}
 	}
-	return s.reply(s.w.Forms.NotReady.V, s.clk.Now(), "")
+	return s.reply(s.writeRules.Forms.NotReady.V, s.clk.Now(), "")
 }
 
 func (s *Sim) authorised(ctx context.Context, r *Request, c credentials, snap machine.Instant) Answer {
@@ -525,14 +548,14 @@ func (s *Sim) authorised(ctx context.Context, r *Request, c credentials, snap ma
 }
 
 func (s *Sim) known(c credentials) bool {
-	s.t.mu.Lock()
-	defer s.t.mu.Unlock()
-	_, ok := s.t.authenticate(c)
+	s.table.mu.Lock()
+	defer s.table.mu.Unlock()
+	_, ok := s.table.authenticate(c)
 	return ok
 }
 
 func (s *Sim) dispatch(ctx context.Context, r *Request, snap machine.Instant) Answer {
-	if a, ok := s.unread(ctx, r); ok {
+	if a, ok := s.unreadQuery(ctx, r); ok {
 		return a
 	}
 	rl := s.relayOf(r.Path)
@@ -542,21 +565,21 @@ func (s *Sim) dispatch(ctx context.Context, r *Request, snap machine.Instant) An
 	case rl.Open(snap):
 		return rl.Relay(ctx, r, snap)
 	}
-	return s.shut(rl, snap)
+	return s.notReady(rl, snap)
 }
 
 // Relays says whether the controller would relay r rather than answer it itself: it is up, a relay owns r's path, and
 // where it keeps sessions, r's credentials are known to it, as it checks them before it relays.
 func (s *Sim) Relays(r *Request) bool {
-	return !s.Down() && s.relayOf(r.Path) != nil && (s.t == nil || s.recognised(presented(r.Header)))
+	return !s.Down() && s.relayOf(r.Path) != nil && (s.table == nil || s.recognised(presented(r.Header)))
 }
 
 // recognised is known without its effects, for a question asked before the request is answered: the answer then
 // authenticates once.
 func (s *Sim) recognised(c credentials) bool {
-	s.t.mu.Lock()
-	defer s.t.mu.Unlock()
-	return s.t.recognises(c)
+	s.table.mu.Lock()
+	defer s.table.mu.Unlock()
+	return s.table.recognises(c)
 }
 
 // relayOf is the relay that answers path, or nil where the controller answers it itself.
@@ -568,11 +591,13 @@ func (s *Sim) relayOf(path string) Relayer {
 }
 
 // Shut is the answer to path while the relay that owns it is shut, as of snap.
-func (s *Sim) Shut(path string, snap machine.Instant) Answer { return s.shut(s.relayOf(path), snap) }
+func (s *Sim) Shut(path string, snap machine.Instant) Answer {
+	return s.notReady(s.relayOf(path), snap)
+}
 
-// shut is the answer to a path rl owns while it is shut: 503 on this controller's own head, in the relay's
+// notReady is the answer to a path rl owns while it is shut: 503 on this controller's own head, in the relay's
 // not-ready form, or this controller's general error where the relay gives none.
-func (s *Sim) shut(rl Relayer, snap machine.Instant) Answer {
+func (s *Sim) notReady(rl Relayer, snap machine.Instant) Answer {
 	var body []byte
 	if rl != nil {
 		body = rl.NotReady()
@@ -591,7 +616,7 @@ func (s *Sim) shut(rl Relayer, snap machine.Instant) Answer {
 // Reset or Restore of this controller and may land in the middle of one. Only a caller that already holds the
 // requester's own turn and credentials, as a relay answering for its owner does, may use it.
 func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answer {
-	if s.upd != nil {
+	if s.updates != nil {
 		switch {
 		case r.Method == http.MethodPost && (s.isPush(r.Path) || s.isFormURI(r.Path)):
 			return s.image(ctx, r, snap)
@@ -603,8 +628,8 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 			}
 		}
 	}
-	if s.w != nil && writes[r.Method] {
-		reset := s.w.Manager != "" && r.Path == s.w.Manager+"/Actions/Manager.Reset"
+	if s.writeRules != nil && writes[r.Method] {
+		reset := s.writeRules.Manager != "" && r.Path == s.writeRules.Manager+"/Actions/Manager.Reset"
 		if a, refused := s.lockedOut(reset, snap.Now()); refused {
 			return a
 		}
@@ -635,7 +660,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 	if grown {
 		kept, changed = true, true
 	} else if ok && !gone && r.Method == http.MethodGet && res.Status/100 == 2 {
-		res, pinned, kept, changed = s.bound(r.Path, res, snap)
+		res, pinned, kept, changed = s.asServed(r.Path, res, snap)
 	}
 	var a Answer
 	switch {
@@ -644,14 +669,14 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 	case gone:
 		a = s.notFound(r.Path)
 	case !ok && r.Method != http.MethodGet && s.acts(r.Path):
-		a = s.refused(r.Method, Resource{})
+		a = s.notAllowed(r.Method, Resource{})
 	case !ok && r.Method == http.MethodGet && r.RawQuery != "" && s.reads != nil && !InSessions(r.Path, s.sessions):
 		c, held := s.src.Query(r.Path, r.RawQuery)
 		if !held {
 			a = s.notFound(r.Path)
 			break
 		}
-		c, pinned, _, _ := s.bound(r.Path, c, snap)
+		c, pinned, _, _ := s.asServed(r.Path, c, snap)
 		a = answerOf(c)
 		a.Pinned = len(pinned) > 0
 	case !ok:
@@ -667,7 +692,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 	case r.Method == http.MethodPatch && s.pinWrites && s.pin(r):
 		a = Answer{Status: http.StatusNoContent, Header: typed(s.src.Head(), profile.Empty), Pinned: true}
 	default:
-		a = s.refused(r.Method, res)
+		a = s.notAllowed(r.Method, res)
 	}
 	a.Header = Dated(firstDate(a.Header), s.Time(snap))
 	return a
@@ -762,6 +787,13 @@ func (s *Sim) notFound(path string) Answer {
 	return s.absent(form, path)
 }
 
+// missing is notFound dated at now on the reference.
+func (s *Sim) missing(path string, now time.Time) Answer {
+	a := s.notFound(path)
+	a.Header = s.dated(a.Header, now)
+	return a
+}
+
 // absent is the 404 of a path the capture holds none of, in form.
 func (s *Sim) absent(form profile.Form, path string) Answer {
 	a := Answer{Status: http.StatusNotFound, Header: s.errorHeadOf(form)}
@@ -822,7 +854,7 @@ func segments(path string) (parent, name string) {
 	return parent, name
 }
 
-func (s *Sim) refused(method string, res Resource) Answer {
+func (s *Sim) notAllowed(method string, res Resource) Answer {
 	msg := s.errs.NotAllowed.V
 	if method == http.MethodDelete {
 		msg = "ResourceCannotBeDeleted"
@@ -887,10 +919,10 @@ func Dated(head []wire.Header, at time.Time) []wire.Header {
 // Taken logs r, marked with its fault, as answered with status by a fault in this controller's place, 0 for a request
 // the client got no answer to. Nothing else of the controller sees it.
 func (s *Sim) Taken(r *Request, status int) {
-	if s.t == nil {
+	if s.table == nil {
 		return
 	}
-	s.t.finish(s.t.arrive(r, presented(r.Header).kind), status, false)
+	s.table.finish(s.table.arrive(r, presented(r.Header).kind), status, false)
 }
 
 // Failure is the error answer at status to path, in the error form of the controller that answers path: this one's,
@@ -900,7 +932,7 @@ func (s *Sim) Failure(path string, status int) Answer {
 	snap := s.m.View()
 	if rl := s.relayOf(path); rl != nil {
 		if !rl.Open(snap) {
-			return s.shut(rl, snap)
+			return s.notReady(rl, snap)
 		}
 		return rl.Failure(path, status, snap)
 	}
@@ -921,51 +953,51 @@ func (s *Sim) Clock() time.Time { return s.clock.tell(s.clk.Now()) }
 // Expire ends the session r's token names, as its idle timeout would, when a token alone is what r presents.
 func (s *Sim) Expire(r *Request) {
 	c := presented(r.Header)
-	if s.t == nil || c.tokens != 1 || c.authorizations != 0 || len(c.token) > maxCredential {
+	if s.table == nil || c.tokens != 1 || c.authorizations != 0 || len(c.token) > maxCredential {
 		return
 	}
-	s.t.mu.Lock()
-	defer s.t.mu.Unlock()
-	if sess, ok := s.t.byKey[sha256.Sum256([]byte(c.token))]; ok {
-		s.t.remove(sess)
+	s.table.mu.Lock()
+	defer s.table.mu.Unlock()
+	if sess, ok := s.table.byKey[sha256.Sum256([]byte(c.token))]; ok {
+		s.table.remove(sess)
 	}
 }
 
 // Sessions is how many sessions the table holds live now, those past their timeout expired first.
 func (s *Sim) Sessions() int {
-	if s.t == nil {
+	if s.table == nil {
 		return 0
 	}
-	s.t.mu.Lock()
-	defer s.t.mu.Unlock()
-	s.t.expire(s.t.now())
-	return len(s.t.live)
+	s.table.mu.Lock()
+	defer s.table.mu.Unlock()
+	s.table.expire(s.table.now())
+	return len(s.table.live)
 }
 
 // Log is the log of the requests over Redfish, oldest first: those answered, in the order they arrived.
 func (s *Sim) Log() []LogEntry {
-	if s.t == nil {
+	if s.table == nil {
 		return nil
 	}
-	return s.t.entries()
+	return s.table.entries()
 }
 
 // Dropped is how many entries the request log gave way to newer ones, so holds no longer.
 func (s *Sim) Dropped() int {
-	if s.t == nil {
+	if s.table == nil {
 		return 0
 	}
-	s.t.mu.Lock()
-	defer s.t.mu.Unlock()
-	return s.t.dropped
+	s.table.mu.Lock()
+	defer s.table.mu.Unlock()
+	return s.table.dropped
 }
 
 var errNoSessions = errors.New("controller: keeps no sessions")
 
 // SetTimeout overrides this unit's session idle timeout, for sessions live and to come.
 func (s *Sim) SetTimeout(d time.Duration) error {
-	if s.t == nil {
+	if s.table == nil {
 		return errNoSessions
 	}
-	return s.t.setTimeout(d)
+	return s.table.setTimeout(d)
 }

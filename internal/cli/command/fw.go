@@ -3,23 +3,20 @@
 package command
 
 import (
-	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
 
-	"github.com/spf13/cobra"
-
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/probe"
+	"github.com/sineferro/tyto/internal/cli"
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/platform"
@@ -36,7 +33,7 @@ var probeExits = []exit.Row{
 	{Kind: exit.Findings, Words: "the service root did not answer, the emulator did not start, the run was interrupted, or " +
 		"a file of --out could not be written at the end; the report is printed"},
 	{Kind: exit.Usage, Words: "usage error: a bad flag or file, or a directory that cannot be used"},
-	{Kind: exit.Internal, Words: "internal error"},
+	{Kind: exit.Internal, Words: "internal error, or the report could not be written to standard output"},
 }
 
 var probeFlags = []config.Flag{
@@ -85,26 +82,13 @@ file that puts it on an eMMC drive, after a blank boot flash of the board's flas
 a given emulation file that need the platform tree around them, its pmbus, pldm and cpld-config parts and its held flashes,
 and the report lists each by kind and place; the printed file still holds them.`
 
-// The files a probe leaves in --out.
-const (
-	probeConsole = "console.log"
-	probeReport  = "report.txt"
-	probeFile    = "emulation.yaml"
-)
-
-var probeFiles = []string{probeConsole, probeReport, probeFile}
-
-// probeRun runs a probe, which a test replaces.
-var probeRun = probe.Run
-
-func fwCommand(environ []string) *cobra.Command {
-	cmd := tool{use: "fw", short: "Work with a controller's firmware image", long: fwLong, exits: fwExits}.command(environ)
-	cmd.AddCommand(tool{use: "probe", short: "Boot a firmware image and report what it wanted", long: fwProbeLong,
-		exits: probeExits, flags: probeFlags, noArgs: true,
-		run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
-			return runProbe(cmd, environ, set)
-		}}.command(environ))
-	return cmd
+func fwTool() cli.Tool {
+	return cli.Tool{Use: "fw", Short: "Work with a controller's firmware image", Long: fwLong, Exits: fwExits,
+		Sub: []cli.Tool{{Use: "probe", Short: "Boot a firmware image and report what it wanted", Long: fwProbeLong,
+			Exits: probeExits, Flags: probeFlags,
+			Run: func(ctx context.Context, env config.Env, set map[string]string, _ []string) error {
+				return runProbe(ctx, env, set)
+			}}}}
 }
 
 // probeSandbox refuses a sandboxed run where the emulator has no sandbox.
@@ -115,18 +99,21 @@ func probeSandbox(goos string, unsandboxed bool) error {
 	return nil
 }
 
-func probeConfig(cmd *cobra.Command, environ []string, set map[string]string) (probe.Config, string, error) {
-	eff, err := config.Settings(probeFlags, set, lookup(environ))
+func probeConfig(env config.Env, set map[string]string) (probe.Config, string, error) {
+	eff, err := config.Settings(probeFlags, set, env.Getenv)
 	if err != nil {
 		return probe.Config{}, "", err
 	}
 	cfg := probe.Config{QEMU: eff["emulator"].Val, Image: eff["image"].Val, Machine: eff["machine"].Val, Clock: clock.Real(),
-		Log: cmd.ErrOrStderr()}
+		Log: env.Stderr}
 	if cfg.Machine == "" || cfg.Image == "" {
 		return cfg, "", exit.Usagef("--machine and --image are required")
 	}
 	if cfg.Within, err = time.ParseDuration(eff["within"].Val); err != nil {
 		return cfg, "", exit.Usagef("--within is no duration")
+	}
+	if cfg.Within <= 0 || cfg.Within > probe.MaxWithin {
+		return cfg, "", exit.Usagef("--within is above 0 and at most 30m")
 	}
 	switch eff["no-sandbox"].Val {
 	case "true":
@@ -205,71 +192,35 @@ func probeFailed(err error) error {
 	return &exit.Error{Kind: exit.Internal, Err: err}
 }
 
-func runProbe(cmd *cobra.Command, environ []string, set map[string]string) (err error) {
-	cfg, out, err := probeConfig(cmd, environ, set)
+func runProbe(ctx context.Context, env config.Env, set map[string]string) (err error) {
+	cfg, out, err := probeConfig(env, set)
 	if err != nil {
 		return err
 	}
-	cannot := exit.Usagef("--out: the directory or a file in it cannot be written")
+	var o *probe.Out
 	if out != "" {
-		if err := os.MkdirAll(out, 0o700); err != nil { //nolint:gosec // the user named it
-			return cannot
+		switch o, err = probe.OpenOut(out); {
+		case errors.Is(err, probe.ErrOutHeld):
+			return exit.Usagef("--out already holds a probe's files, or cannot be read")
+		case err != nil:
+			return exit.Usagef("--out: the directory or a file in it cannot be written")
 		}
-		for _, name := range probeFiles {
-			if _, err := os.Lstat(filepath.Join(out, name)); !errors.Is(err, fs.ErrNotExist) { //nolint:gosec // the user named it
-				return exit.Usagef("--out already holds a probe's files, or cannot be read")
-			}
-		}
-		//nolint:gosec // the user named it
-		console, err := os.OpenFile(filepath.Join(out, probeConsole), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return cannot
-		}
-		defer console.Close()
-		cfg.Console, cfg.Dir = console, out
+		defer o.Close()
+		o.Attach(&cfg)
 	}
-	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	r, err := probeRun(ctx, cfg)
 	if err != nil {
-		// A run that was refused leaves no file behind that would have the next one refused.
-		if out != "" {
-			os.Remove(filepath.Join(out, probeConsole)) //nolint:gosec // the user named it
+		if o != nil {
+			o.Discard()
 		}
 		return probeFailed(err)
 	}
-	var text bytes.Buffer
-	r.Write(&text)
-	if out != "" {
-		fmt.Fprintf(&text, "console: %s\n", filepath.Join(out, probeConsole))
+	stdout := &written{w: env.Stdout}
+	if r.Leave(stdout, o) != nil {
+		return stdout.or(&exit.Error{Kind: exit.Findings, Err: errors.New("--out: a file could not be written; " +
+			"the report is printed")})
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "%s\nemulation file:\n%s", text.String(), r.File())
-	if out != "" {
-		if len(r.Emulator) > 0 {
-			fmt.Fprintf(&text, "the emulator's last messages:\n%s", r.Emulator)
-		}
-		if keepProbe(out, text.Bytes(), r.File()) != nil {
-			return &exit.Error{Kind: exit.Findings, Err: errors.New("--out: a file could not be written; the report is printed")}
-		}
-	}
-	return probeExit(r)
-}
-
-// keepProbe writes the report and the file into out, each made new.
-func keepProbe(out string, report, file []byte) error {
-	for _, f := range []struct {
-		name string
-		b    []byte
-	}{{probeReport, report}, {probeFile, file}} {
-		//nolint:gosec // the user named it
-		w, err := os.OpenFile(filepath.Join(out, f.name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return err
-		}
-		_, err = w.Write(f.b)
-		if err := errors.Join(err, w.Close()); err != nil {
-			return err
-		}
-	}
-	return nil
+	return stdout.or(probeExit(r))
 }

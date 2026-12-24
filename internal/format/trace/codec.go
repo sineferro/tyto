@@ -32,11 +32,8 @@ func bad(what string) error { return &rule{ErrMalformed, what} }
 func over(what string) error { return &rule{ErrOver, what} }
 
 func jsonString(s string) []byte {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(s)
-	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
+	b, _ := encode(s)
+	return bytes.TrimSuffix(b, []byte("\n"))
 }
 
 func (t Text) MarshalJSON() ([]byte, error) {
@@ -58,9 +55,7 @@ func (t *Text) UnmarshalJSON(b []byte) error {
 		var o struct {
 			Base64 string `json:"base64"`
 		}
-		dec := json.NewDecoder(bytes.NewReader(b))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&o); err != nil {
+		if err := decode(b, &o); err != nil {
 			return err
 		}
 		raw, err := base64.StdEncoding.Strict().DecodeString(o.Base64)
@@ -175,11 +170,8 @@ func decode(b []byte, v any) error {
 }
 
 func isHash(s string) bool {
-	if len(s) != 64 {
-		return false
-	}
 	_, err := hex.DecodeString(s)
-	return err == nil && strings.ToLower(s) == s
+	return err == nil && len(s) == 64 && strings.ToLower(s) == s
 }
 
 func canonical(s string) (int, bool) {
@@ -209,12 +201,7 @@ func sidecarName(name string) (seq int, side string, part int, ok bool) {
 }
 
 func plain(ss ...string) bool {
-	for _, s := range ss {
-		if !utf8.ValidString(s) {
-			return false
-		}
-	}
-	return true
+	return !slices.ContainsFunc(ss, func(s string) bool { return !utf8.ValidString(s) })
 }
 
 func validHeader(h Header) error {
@@ -245,7 +232,8 @@ func validHeader(h Header) error {
 	return nil
 }
 
-func encodeHeader(h Header) ([]byte, error) {
+// HeaderLine is the line the writer writes for h, its newline included.
+func HeaderLine(h Header) ([]byte, error) {
 	if err := validHeader(h); err != nil {
 		return nil, err
 	}
@@ -253,20 +241,23 @@ func encodeHeader(h Header) ([]byte, error) {
 	return encode(h)
 }
 
-func parseHeader(b []byte) (Header, error) {
-	var h Header
-	if err := decode(b, &h); err != nil {
-		return h, err
+// reread reads one value from b, refusing one that encode does not write back as b.
+func reread[T any](b []byte, encode func(T) ([]byte, error)) (T, error) {
+	var v T
+	if err := decode(b, &v); err != nil {
+		return v, err
 	}
-	enc, err := encodeHeader(h)
+	enc, err := encode(v)
 	if err != nil {
-		return h, err
+		return v, err
 	}
 	if !bytes.Equal(enc[:len(enc)-1], b) {
-		return h, bad("not as written")
+		return v, bad("not as written")
 	}
-	return h, nil
+	return v, nil
 }
+
+func parseHeader(b []byte) (Header, error) { return reread(b, HeaderLine) }
 
 func validBody(b *Body, seq int, side string) error {
 	file := "bodies/" + strconv.Itoa(seq) + "." + side
@@ -442,21 +433,10 @@ func listsWithin(b []byte, most int) bool {
 }
 
 func parseLine(b []byte) (Line, error) {
-	var l Line
 	if !listsWithin(b, max(MaxFields, MaxParams)) {
-		return l, over("list")
+		return Line{}, over("list")
 	}
-	if err := decode(b, &l); err != nil {
-		return l, err
-	}
-	enc, err := encodeLine(l)
-	if err != nil {
-		return l, err
-	}
-	if !bytes.Equal(enc[:len(enc)-1], b) {
-		return l, bad("not as written")
-	}
-	return l, nil
+	return reread(b, encodeLine)
 }
 
 func lineErr(n int, err error) error { return fmt.Errorf("line %d: %w", n, err) }
@@ -469,7 +449,7 @@ type record struct {
 }
 
 func validRole(s string) error {
-	if len(s) < 1 || len(s) > MaxRole || !utf8.ValidString(s) || strings.IndexFunc(s, unicode.IsControl) >= 0 {
+	if len(s) < 1 || len(s) > MaxRole || !printable(s) {
 		return bad("role")
 	}
 	return nil
@@ -525,21 +505,10 @@ func encodeRecord(r record) ([]byte, error) {
 }
 
 func parseRecord(b []byte) (record, error) {
-	var r record
 	if !listsWithin(b, MaxCut) {
-		return r, over("list")
+		return record{}, over("list")
 	}
-	if err := decode(b, &r); err != nil {
-		return r, err
-	}
-	enc, err := encodeRecord(r)
-	if err != nil {
-		return r, err
-	}
-	if !bytes.Equal(enc[:len(enc)-1], b) {
-		return r, bad("not as written")
-	}
-	return r, nil
+	return reread(b, encodeRecord)
 }
 
 // ValidRole says whether s is a role the trace can record.
@@ -549,6 +518,3 @@ func ValidRole(s string) bool { return validRole(s) == nil }
 func printable(s string) bool {
 	return utf8.ValidString(s) && !strings.ContainsFunc(s, unicode.IsControl)
 }
-
-// HeaderLine is the line the writer writes for h, its newline included.
-func HeaderLine(h Header) ([]byte, error) { return encodeHeader(h) }

@@ -25,7 +25,6 @@ import (
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/sanitize"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -199,15 +198,15 @@ func denylisted(t *testing.T, word string) []string {
 // phaseAt runs f as the sanitize phase begins, until the test ends.
 func phaseAt(t *testing.T, f func()) {
 	t.Helper()
-	hooks.OnCapturePhase(f)
-	t.Cleanup(func() { hooks.OnCapturePhase(nil) })
+	capture.OnPhase(f)
+	t.Cleanup(func() { capture.OnPhase(nil) })
 }
 
 // stepAt runs f at each sanitize step, until the test ends.
 func stepAt(t *testing.T, f func(step, path string)) {
 	t.Helper()
-	hooks.OnSanitizeStep(f)
-	t.Cleanup(func() { hooks.OnSanitizeStep(nil) })
+	sanitize.OnStep(f)
+	t.Cleanup(func() { sanitize.OnStep(nil) })
 }
 
 // loggedMsg holds when a log line's message holds msg.
@@ -295,8 +294,8 @@ func TestDefaultCapture(t *testing.T) {
 		t.Run("no key draws one fresh key, which the run uses and writes nowhere", func(t *testing.T) {
 			withCredentials(t)
 			var keys [][]byte
-			hooks.OnSanitizeKey(func(k []byte) { keys = append(keys, bytes.Clone(k)) })
-			t.Cleanup(func() { hooks.OnSanitizeKey(nil) })
+			sanitize.OnKey(func(k []byte) { keys = append(keys, bytes.Clone(k)) })
+			t.Cleanup(func() { sanitize.OnKey(nil) })
 			b := serve(t, nil)
 			r := gitRoost(t)
 			args := sanitizingArgs(t, "https://"+b.Addr(), "--roost", r)
@@ -456,14 +455,14 @@ func TestDefaultCapture(t *testing.T) {
 			t.Fatal(err)
 		}
 		drawn := 0
-		hooks.OnSanitizeKey(func(k []byte) { drawn++; copy(k, pinned) })
-		t.Cleanup(func() { hooks.OnSanitizeKey(nil) })
+		sanitize.OnKey(func(k []byte) { drawn++; copy(k, pinned) })
+		t.Cleanup(func() { sanitize.OnKey(nil) })
 		got = asDefault(t, t.Context(), "--resume", keyless, "--target", tgt, "--out", fixed, "--max-requests", "50000")
 		if got.code != 0 || drawn != 1 || !loggedMsg(t, got.stderr, ownKey) {
 			t.Fatalf("a resume with no key: exit %d, %d keys drawn; want 0, one and the words (stderr %q)", got.code, drawn,
 				got.stderr)
 		}
-		hooks.OnSanitizeKey(nil)
+		sanitize.OnKey(nil)
 		sanitizedOut(t, rawKept(t, keyless), fixed)
 		whole := filepath.Join(t.TempDir(), "whole")
 		var stderr bytes.Buffer

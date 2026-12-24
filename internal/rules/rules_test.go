@@ -216,8 +216,8 @@ func TestRules(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			extra := shipped(t, "v", fileHead+"properties: []\ncredentialHeaders: [X-Test-Credential]\n")
-			if got := setOf(t, base, extra).CredentialHeaders(); !slices.Equal(got, []string{"X-Test-Credential"}) {
+			extra := shipped(t, "v", fileHead+"properties: []\ncredentialHeaders: [X-Test-Ticket]\n")
+			if got := setOf(t, base, extra).CredentialHeaders(); !slices.Equal(got, []string{"X-Test-Ticket"}) {
 				t.Errorf("with the test file: %q", got)
 			}
 		})

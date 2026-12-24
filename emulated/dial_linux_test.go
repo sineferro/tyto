@@ -13,13 +13,14 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // fullBacklog is a socket listening with a backlog of one, as the emulator's HTTPS forward does, filled with connections
 // that it has not accepted, so that a dial to it is refused at once.
 func fullBacklog(t *testing.T) (string, net.Listener) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "s")
+	path := filepath.Join(testkit.SocketDir(t), "s")
 	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)

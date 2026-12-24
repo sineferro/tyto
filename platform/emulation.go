@@ -404,12 +404,12 @@ func (e *EnvSet) UnmarshalYAML(n *yaml.Node) error {
 		return errEnvValue
 	}
 	out := make(EnvSet, 0, len(n.Content)/2)
-	for i := 0; i+1 < len(n.Content); i += 2 {
+	for name, value := range yamlread.Pairs(n) {
 		var v EnvValue
-		if err := n.Content[i+1].Decode(&v); err != nil {
+		if err := value.Decode(&v); err != nil {
 			return err
 		}
-		out = append(out, EnvVar{Name: n.Content[i].Value, Value: v})
+		out = append(out, EnvVar{Name: name.Value, Value: v})
 	}
 	*e = out
 	return nil
@@ -494,14 +494,14 @@ func printable(s string) bool {
 
 // lineOrder notes the order the file gives each recipe's lines in.
 func (e *Emulation) lineOrder(doc *yaml.Node) {
-	recipes := below(doc, "recipes")
+	recipes := yamlread.Below(doc, "recipes")
 	for i := range e.Recipes {
-		lines := below(recipes.Content[i], "lines")
+		lines := yamlread.Below(recipes.Content[i], "lines")
 		if lines == nil {
 			continue
 		}
-		for j := 0; j < len(lines.Content); j += 2 {
-			e.Recipes[i].LineOrder = append(e.Recipes[i].LineOrder, lines.Content[j].Value)
+		for name := range yamlread.Pairs(lines) {
+			e.Recipes[i].LineOrder = append(e.Recipes[i].LineOrder, name.Value)
 		}
 	}
 }
@@ -509,14 +509,14 @@ func (e *Emulation) lineOrder(doc *yaml.Node) {
 // defaultReady is the readiness bound of each recipe that does not state one, and the port of each of its links that does
 // not; a bound or a port stated as nothing is left to refuse.
 func (e *Emulation) defaultReady(doc *yaml.Node) {
-	recipes := below(doc, "recipes")
+	recipes := yamlread.Below(doc, "recipes")
 	for i := range e.Recipes {
-		if below(recipes.Content[i], "ready", "within") == nil {
+		if yamlread.Below(recipes.Content[i], "ready", "within") == nil {
 			e.Recipes[i].Ready.Within = defaultReady
 		}
-		if links := below(recipes.Content[i], "links"); links != nil {
+		if links := yamlread.Below(recipes.Content[i], "links"); links != nil {
 			for j := range e.Recipes[i].Links {
-				if below(links.Content[j], "port") == nil {
+				if yamlread.Below(links.Content[j], "port") == nil {
 					e.Recipes[i].Links[j].Port = defaultLinkPort
 				}
 			}
@@ -526,10 +526,7 @@ func (e *Emulation) defaultReady(doc *yaml.Node) {
 
 // emulationFault finds where the decoder refused doc, as a place and fixed words for why; a place of "" if it cannot.
 func emulationFault(doc *yaml.Node) (string, error) {
-	root := doc
-	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
-		root = root.Content[0]
-	}
+	root := yamlread.Below(doc)
 	if at := unknownKey(reflect.TypeFor[Emulation](), root, ""); at != "" {
 		return at, yamlread.ErrUnknownField
 	}
@@ -552,20 +549,20 @@ func unknownKey(t reflect.Type, n *yaml.Node, at string) string {
 			}
 		}
 	case t.Kind() == reflect.Map && n.Kind == yaml.MappingNode:
-		for i := 1; i < len(n.Content); i += 2 {
-			if where := unknownKey(t.Elem(), n.Content[i], at); where != "" {
+		for _, v := range yamlread.Pairs(n) {
+			if where := unknownKey(t.Elem(), v, at); where != "" {
 				return where
 			}
 		}
 	case t.Kind() == reflect.Struct && n.Kind == yaml.MappingNode:
 		fields := map[string]reflect.Type{}
 		fieldTypes(t, fields)
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			ft, ok := fields[n.Content[i].Value]
+		for k, v := range yamlread.Pairs(n) {
+			ft, ok := fields[k.Value]
 			if !ok {
 				return cmp.Or(at, "/")
 			}
-			if where := unknownKey(ft, n.Content[i+1], at+"/"+n.Content[i].Value); where != "" {
+			if where := unknownKey(ft, v, at+"/"+k.Value); where != "" {
 				return where
 			}
 		}

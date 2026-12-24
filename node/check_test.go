@@ -5,6 +5,7 @@ package node
 import (
 	"errors"
 	"fmt"
+	"net"
 	"reflect"
 	"runtime"
 	"slices"
@@ -17,6 +18,8 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/ingest/recorded"
+	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/testing/admitted"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -227,6 +230,45 @@ func TestCheckCaptured(t *testing.T) {
 	})
 }
 
+// A modelled node that New refuses late, its machine made and its first life begun or not, leaves nothing running.
+func TestNewRefusedStops(t *testing.T) {
+	taken, err := net.Listen("tcp", testkit.Loopback())
+	testkit.Must(t, err)
+	defer taken.Close()
+	ca, err := testca.New("deploy-a")
+	testkit.Must(t, err)
+	m := machines.Named(t, "uplevels")
+	for name, c := range map[string]struct {
+		edit func(*Config)
+		want error
+	}{
+		"a test CA for a node that attests nothing": {func(c *Config) { c.TestCA = ca }, ErrTestCA},
+		"a Redfish address that is taken":           {func(c *Config) { c.RedfishAddr = taken.Addr().String() }, ErrListen},
+		"an admin address that is taken":            {func(c *Config) { c.AdminAddr = taken.Addr().String() }, ErrListen},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := modelledCfg(t, m, m.Bundles(t)[0])
+			res, err := r.resolved(t)
+			testkit.Must(t, err)
+			cfg := r.config()
+			c.edit(&cfg)
+			before := runtime.NumGoroutine()
+			for range 10 {
+				if n, err := New(res, cfg, clock.NewDriven(epoch)); n != nil || !errors.Is(err, c.want) {
+					t.Fatalf("New = %v, %v; want %v", n, err, c.want)
+				}
+			}
+			for late := time.After(failsafe); runtime.NumGoroutine() > before; runtime.Gosched() {
+				select {
+				case <-late:
+					t.Fatalf("%d goroutines left running by 10 refused nodes", runtime.NumGoroutine()-before)
+				default:
+				}
+			}
+		})
+	}
+}
+
 // A capture the relayed controller's head tells from the BMC's, a family whose relays are missing, and a model that
 // would refuse: the relay is refused first, as a node refuses it.
 func TestCheckRefusesTheRelayFirst(t *testing.T) {
@@ -235,11 +277,7 @@ func TestCheckRefusesTheRelayFirst(t *testing.T) {
 		if !strings.Contains(c.Name, "the relay is refused first") {
 			continue
 		}
-		ms, err := machines.Of(machines.Crafted(t, c.Changes...))
-		if err != nil {
-			t.Fatal(err)
-		}
-		m := ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == c.Machine })]
+		m := machines.CraftedNamed(t, c.Machine, c.Changes...)
 		if err := checkErr(t, m, m.Bundles(t)[0]); refusalKind(err) != admission.KindRelays {
 			t.Errorf("Check = %v, want the relays refused and not the model", err)
 		}
@@ -301,11 +339,7 @@ func pointedRelay(t *testing.T) (*machines.M, string) {
 // craftedRelay is the relay machine of a test roost made with changes.
 func craftedRelay(t *testing.T, changes ...machines.Change) *machines.M {
 	t.Helper()
-	ms, err := machines.Of(machines.Crafted(t, changes...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ms[slices.IndexFunc(ms, func(m *machines.M) bool { return m.Name == "relay" })]
+	return machines.CraftedNamed(t, "relay", changes...)
 }
 
 // Only a family that gives no form for a write is the writes refusal: any other failure of a controller to build is no
@@ -331,5 +365,28 @@ func TestControllerFailureIsNoRefusal(t *testing.T) {
 	}
 	if err := started(controller.MaxAccounts + 1); err == nil || refusalKind(err) != "other" {
 		t.Errorf("New with %d accounts = %v, want an error that is no refusal", controller.MaxAccounts+1, err)
+	}
+}
+
+// A model reads the bodies the capture holds, not copies of them, so that a start of a large capture holds it once.
+func TestInputsShareTheCapture(t *testing.T) {
+	t.Parallel()
+	m := machines.Named(t, "relay")
+	res, err := modelledCfg(t, m, m.Bundles(t)[0]).resolved(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := map[string]*byte{}
+	for r := range res.Store().Lent() {
+		held[r.Path] = &r.Body[0]
+	}
+	in := inputsOf(res, recorded.New(res.Store())).Resources
+	if len(in) == 0 {
+		t.Fatal("the model reads nothing: the case below tests nothing")
+	}
+	for _, r := range in {
+		if &r.Body[0] != held[r.Path] {
+			t.Errorf("%s: the model reads a copy of the body", r.Path)
+		}
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -23,7 +23,7 @@ func altered(b []byte, i int, mask byte) []byte {
 
 // elsewhere is a request to a controller behind this one.
 func elsewhere(netFn, command uint8, data ...byte) []byte {
-	return sealed(ipmi.Message{To: 0x24, From: 0x81, NetFn: netFn, Command: command, Data: data}.MarshalBinary())
+	return sealed(rmcp.Message{To: 0x24, From: 0x81, NetFn: netFn, Command: command, Data: data}.MarshalBinary())
 }
 
 // noise is the datagrams that are dropped, each made in a session of cipher suite 17 that ran one command, and of no use
@@ -36,76 +36,76 @@ var noise = []struct {
 	{"nothing", func(*ipmiclient.Session) []byte { return []byte{} }, view.Dropped{Malformed: 1}},
 	{"no RMCP", func(*ipmiclient.Session) []byte { return []byte("GET / HTTP/1.1\r\n\r\n") }, view.Dropped{Malformed: 1}},
 	{"a ping with data", func(*ipmiclient.Session) []byte {
-		return append(altered(sealed(ipmi.Encode(ipmi.Ping{})), -1, 1), 0)
+		return append(altered(sealed(rmcp.Encode(rmcp.Ping{})), -1, 1), 0)
 	}, view.Dropped{Malformed: 1}},
 	{"a message of a wrong checksum", func(*ipmiclient.Session) []byte {
-		return altered(sealed(ipmi.Encode(ipmi.Packet{Payload: message(app, getCapabilities, 0x8e, 4)})), -1, 1)
+		return altered(sealed(rmcp.Encode(rmcp.Packet{Payload: message(app, getCapabilities, 0x8e, 4)})), -1, 1)
 	}, view.Dropped{Malformed: 1}},
 	{"a 1.5 message of a wrong checksum", func(*ipmiclient.Session) []byte {
-		return altered(sealed(ipmi.Encode(ipmi.Legacy{Payload: message(app, getCapabilities, 0x8e, 4)})), -1, 1)
+		return altered(sealed(rmcp.Encode(rmcp.Legacy{Payload: message(app, getCapabilities, 0x8e, 4)})), -1, 1)
 	}, view.Dropped{Malformed: 1}},
 	{"a message of a wrong checksum in a session", func(s *ipmiclient.Session) []byte {
-		return sealed(s.Seal(ipmi.PayloadIPMI, altered(message(probes, 1), -1, 1)))
+		return sealed(s.Seal(rmcp.PayloadIPMI, altered(message(probes, 1), -1, 1)))
 	}, view.Dropped{Malformed: 1}},
 	{"a response", func(s *ipmiclient.Session) []byte {
-		return sealed(s.Seal(ipmi.PayloadIPMI, message(probes|1, 1, 0)))
+		return sealed(s.Seal(rmcp.PayloadIPMI, message(probes|1, 1, 0)))
 	}, view.Dropped{Malformed: 1}},
 	{"a response outside a session", func(*ipmiclient.Session) []byte {
-		return sealed(ipmi.Encode(ipmi.Legacy{Payload: message(app|1, getCapabilities, 0)}))
+		return sealed(rmcp.Encode(rmcp.Legacy{Payload: message(app|1, getCapabilities, 0)}))
 	}, view.Dropped{Malformed: 1}},
 	{"half an Open Session Request", func(*ipmiclient.Session) []byte {
-		return sealed(ipmi.Encode(ipmi.Packet{Type: ipmi.PayloadOpenRequest, Payload: make([]byte, 20)}))
+		return sealed(rmcp.Encode(rmcp.Packet{Type: rmcp.PayloadOpenRequest, Payload: make([]byte, 20)}))
 	}, view.Dropped{Malformed: 1}},
 	{"half a RAKP Message 1", func(s *ipmiclient.Session) []byte {
-		return sealed(ipmi.Encode(ipmi.Packet{Type: ipmi.PayloadRAKP1, Payload: append(make([]byte, 4), le32(s.ID)...)}))
+		return sealed(rmcp.Encode(rmcp.Packet{Type: rmcp.PayloadRAKP1, Payload: append(make([]byte, 4), le32(s.ID)...)}))
 	}, view.Dropped{Malformed: 1}},
 	{"half a RAKP Message 3", func(*ipmiclient.Session) []byte {
-		return sealed(ipmi.Encode(ipmi.Packet{Type: ipmi.PayloadRAKP3, Payload: make([]byte, 7)}))
+		return sealed(rmcp.Encode(rmcp.Packet{Type: rmcp.PayloadRAKP3, Payload: make([]byte, 7)}))
 	}, view.Dropped{Malformed: 1}},
 
 	{"an RMCP acknowledgement", func(*ipmiclient.Session) []byte { return []byte{6, 0, 1, 0x86} }, view.Dropped{Unserved: 1}},
 	{"an RMCP class of an OEM", func(*ipmiclient.Session) []byte { return []byte{6, 0, 0xff, 8, 1} }, view.Dropped{Unserved: 1}},
 	{"an IPMI 1.5 session", func(*ipmiclient.Session) []byte {
-		return altered(sealed(ipmi.Encode(ipmi.Legacy{Payload: message(app, activateSession)})), 9, 1)
+		return altered(sealed(rmcp.Encode(rmcp.Legacy{Payload: message(app, activateSession)})), 9, 1)
 	}, view.Dropped{Unserved: 1}},
-	{"an ASF pong", func(*ipmiclient.Session) []byte { return sealed(ipmi.Encode(ipmi.Pong{Tag: 1})) },
+	{"an ASF pong", func(*ipmiclient.Session) []byte { return sealed(rmcp.Encode(rmcp.Pong{Tag: 1})) },
 		view.Dropped{Unserved: 1}},
 	{"a payload type that is not served", func(s *ipmiclient.Session) []byte {
-		return altered(sealed(s.Seal(ipmi.PayloadIPMI, message(probes, 1))), 5, 2)
+		return altered(sealed(s.Seal(rmcp.PayloadIPMI, message(probes, 1))), 5, 2)
 	}, view.Dropped{Unserved: 1}},
 	{"Serial over LAN", func(s *ipmiclient.Session) []byte {
-		return sealed(s.Seal(ipmi.PayloadSOL, []byte{1, 0, 0, 0, 'x'}))
+		return sealed(s.Seal(rmcp.PayloadSOL, []byte{1, 0, 0, 0, 'x'}))
 	}, view.Dropped{Unserved: 1}},
 	{"Serial over LAN of no session", func(s *ipmiclient.Session) []byte {
 		s.ID ^= 1
 		defer func() { s.ID ^= 1 }()
-		return sealed(s.Seal(ipmi.PayloadSOL, []byte{1, 0, 0, 0}))
+		return sealed(s.Seal(rmcp.PayloadSOL, []byte{1, 0, 0, 0}))
 	}, view.Dropped{Unserved: 1}},
 	{"an Open Session Response", func(*ipmiclient.Session) []byte {
-		return packet(ipmi.PayloadOpenResponse, ipmi.OpenResponse{Status: ipmi.StatusNoResources, ConsoleID: 1})
+		return packet(rmcp.PayloadOpenResponse, rmcp.OpenResponse{Status: rmcp.StatusNoResources, ConsoleID: 1})
 	}, view.Dropped{Unserved: 1}},
-	{"a RAKP Message 2", func(*ipmiclient.Session) []byte { return packet(ipmi.PayloadRAKP2, ipmi.RAKP2{ConsoleID: 1}) },
+	{"a RAKP Message 2", func(*ipmiclient.Session) []byte { return packet(rmcp.PayloadRAKP2, rmcp.RAKP2{ConsoleID: 1}) },
 		view.Dropped{Unserved: 1}},
-	{"a RAKP Message 4", func(*ipmiclient.Session) []byte { return packet(ipmi.PayloadRAKP4, ipmi.RAKP4{ConsoleID: 1}) },
+	{"a RAKP Message 4", func(*ipmiclient.Session) []byte { return packet(rmcp.PayloadRAKP4, rmcp.RAKP4{ConsoleID: 1}) },
 		view.Dropped{Unserved: 1}},
 	{"a command for another responder", func(*ipmiclient.Session) []byte {
-		return sealed(ipmi.Encode(ipmi.Legacy{Payload: elsewhere(app, getCapabilities, 0x8e, 4)}))
+		return sealed(rmcp.Encode(rmcp.Legacy{Payload: elsewhere(app, getCapabilities, 0x8e, 4)}))
 	}, view.Dropped{Unserved: 1}},
 	{"a command for another responder in a session", func(s *ipmiclient.Session) []byte {
-		return sealed(s.Seal(ipmi.PayloadIPMI, elsewhere(probes, 1)))
+		return sealed(s.Seal(rmcp.PayloadIPMI, elsewhere(probes, 1)))
 	}, view.Dropped{Unserved: 1}},
 
 	{"a session id of none", func(s *ipmiclient.Session) []byte {
 		s.ID ^= 1
 		defer func() { s.ID ^= 1 }()
-		return sealed(s.Seal(ipmi.PayloadIPMI, message(probes, 1)))
+		return sealed(s.Seal(rmcp.PayloadIPMI, message(probes, 1)))
 	}, view.Dropped{Session: 1}},
 
 	{"a wrong authentication code", func(s *ipmiclient.Session) []byte {
-		return altered(sealed(s.Seal(ipmi.PayloadIPMI, message(probes, 1))), -1, 1)
+		return altered(sealed(s.Seal(rmcp.PayloadIPMI, message(probes, 1))), -1, 1)
 	}, view.Dropped{Integrity: 1}},
 	{"another payload under its code", func(s *ipmiclient.Session) []byte {
-		return altered(sealed(s.Seal(ipmi.PayloadIPMI, message(probes, 1))), 20, 1)
+		return altered(sealed(s.Seal(rmcp.PayloadIPMI, message(probes, 1))), 20, 1)
 	}, view.Dropped{Integrity: 1}},
 	{"a packet without the session's protection", func(s *ipmiclient.Session) []byte {
 		m := message(probes, 1)
@@ -115,13 +115,13 @@ var noise = []struct {
 
 	{"the last number again", func(s *ipmiclient.Session) []byte {
 		s.Sequence--
-		return sealed(s.Seal(ipmi.PayloadIPMI, message(probes, 1)))
+		return sealed(s.Seal(rmcp.PayloadIPMI, message(probes, 1)))
 	}, view.Dropped{Sequence: 1}},
 	{"a number 16 ahead", func(s *ipmiclient.Session) []byte {
 		next := s.Sequence
 		s.Sequence = next + 15
 		defer func() { s.Sequence = next }()
-		return sealed(s.Seal(ipmi.PayloadIPMI, message(probes, 1)))
+		return sealed(s.Seal(rmcp.PayloadIPMI, message(probes, 1)))
 	}, view.Dropped{Sequence: 1}},
 }
 
@@ -151,7 +151,7 @@ func TestDropped(t *testing.T) {
 			s := r.login(con, as("root"))
 			r.works(s)
 			// Under a number of its own, so that what is cut is what is refused.
-			whole := append(slices.Clone(sent.out[:4]), sealed(s.Seal(ipmi.PayloadIPMI, message(probes, 1))))
+			whole := append(slices.Clone(sent.out[:4]), sealed(s.Seal(rmcp.PayloadIPMI, message(probes, 1))))
 			cut := 0
 			for _, b := range whole {
 				for n := range b {
@@ -178,7 +178,7 @@ func TestDropped(t *testing.T) {
 				answered bool
 				dropped  view.Dropped
 			}{{1024, true, view.Dropped{}}, {1025, false, view.Dropped{Malformed: 1}}} {
-				b := sealed(s.Seal(ipmi.PayloadIPMI, message(probes, 1, make([]byte, c.size-overhead)...)))
+				b := sealed(s.Seal(rmcp.PayloadIPMI, message(probes, 1, make([]byte, c.size-overhead)...)))
 				if len(b) != c.size {
 					t.Fatalf("a datagram of %d bytes, want %d", len(b), c.size)
 				}

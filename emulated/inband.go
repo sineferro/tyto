@@ -38,10 +38,9 @@ const (
 	maxMessage = 300
 )
 
-// messageBound is how long a request may take on the controller's clock, whatever its interface does with the time: a firmware
-// that stops answering fails a KCS message in three of its steps' waits, 15 s, and this ends one that is slow at every byte. A
-// variable so that a test need not advance the clock by all of it, which would time out the monitor's own commands.
-var messageBound = 30 * time.Second
+// fullBound is how long a request may take on the controller's clock, whatever its interface does with the time: a firmware
+// that stops answering fails a KCS message in three of its steps' waits, 15 s, and this ends one that is slow at every byte.
+const fullBound = 30 * time.Second
 
 // Request is an IPMI request, as the host sends it.
 type Request struct {
@@ -66,11 +65,11 @@ func (c *Controller) Ask(ctx context.Context, rq Request) (Reply, error) {
 	if c.cfg.Recipe.KCS == 0 && c.cfg.Recipe.SSIF == nil {
 		return Reply{Code: CodeUnavailable}, ErrNoInband
 	}
-	return c.ask(ctx, rq, messageBound, func(ctx context.Context, r *run, body []byte) ([]byte, error) {
+	return c.ask(ctx, rq, messageBound(), func(ctx context.Context, r *run, body []byte) ([]byte, error) {
 		if c.cfg.Recipe.KCS != 0 {
 			return c.kcs(ctx, r, body)
 		}
-		return c.ssifExchange(ctx, r, body)
+		return c.newSSIFHost(r).exchange(ctx, body)
 	})
 }
 

@@ -179,12 +179,5 @@ func (u *uploadScanner) found(key, value string) {
 	}
 }
 
-// AbsoluteLinks counts the links a JSON answer names in absolute form, as a line's absIds does.
-func AbsoluteLinks(body []byte) int {
-	u := uploadScanner{noTargets: true}
-	_, _ = u.Write(body)
-	return u.abs
-}
-
 // Paths are the upload targets found, as paths, at most MaxUploadURIs.
 func (u *uploadScanner) Paths() []string { return u.paths }

@@ -18,7 +18,6 @@ import (
 
 	"github.com/sineferro/tyto/internal/format/trace"
 	"github.com/sineferro/tyto/record"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/stubbmc"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -28,7 +27,7 @@ import (
 func atRoleRequest(t *testing.T, path string, ended bool) (entered chan struct{}, release chan struct{}) {
 	t.Helper()
 	entered, release = make(chan struct{}, 1), make(chan struct{})
-	hooks.OnRecordRoleRequest(func(p string, poll func() (bool, <-chan struct{})) {
+	record.OnRoleRequest(func(p string, poll func() (bool, <-chan struct{})) {
 		if p != path {
 			return
 		}
@@ -46,7 +45,7 @@ func atRoleRequest(t *testing.T, path string, ended bool) (entered chan struct{}
 			}
 		}
 	})
-	t.Cleanup(func() { hooks.OnRecordRoleRequest(nil) })
+	t.Cleanup(func() { record.OnRoleRequest(nil) })
 	return entered, release
 }
 
@@ -160,21 +159,21 @@ func TestRoleReadOrder(t *testing.T) {
 		// The client's GET is seq 1, and the role read's collection and member 2 and 3.
 		const member = 3
 		written := make(chan struct{})
-		hooks.OnRecordWrite(func(seq int) {
+		record.OnWrite(func(seq int) {
 			if seq == member {
 				close(written)
 			}
 		})
-		t.Cleanup(func() { hooks.OnRecordWrite(nil) })
+		t.Cleanup(func() { record.OnWrite(nil) })
 		// Held until the role read is on the disk, the request's line comes after it unless its place came first.
-		hooks.OnRecordRoleStart(func() {
+		record.OnRoleStart(func() {
 			select {
 			case <-written:
 			case <-time.After(failsafe):
 				t.Error("the role read's member line was never written")
 			}
 		})
-		t.Cleanup(func() { hooks.OnRecordRoleStart(nil) })
+		t.Cleanup(func() { record.OnRoleStart(nil) })
 		r := newRig(t, authScript(accounts(accountsPath+"/1"), account(accountsPath+"/1", acctUser, acctRole)), nil)
 		answered(t, r, get(system, r.run.Addr(), basic(acctUser, acctPassword)), 200)
 		tr := r.finish()

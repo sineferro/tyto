@@ -18,6 +18,9 @@ func scheduled(entries ...string) string {
 		"\n" + steps
 }
 
+// pastBound declares a list parameter of 64 KiB: two uses of it take a body past the bound of one as encoded.
+var pastBound = "with: {l: [" + strings.TrimSuffix(strings.Repeat(strings.Repeat("x", 1<<10)+", ", 64), ", ") + "]}\n"
+
 func TestServeSchedule(t *testing.T) {
 	t.Setenv("TYTO_TEST_FAMILY", "")
 	t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)

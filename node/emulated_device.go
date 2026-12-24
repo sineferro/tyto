@@ -39,9 +39,7 @@ func (d devicePart) State() endpoint.State {
 	s.Pending, _ = held(machine.Slot(d.x.Of, d.x.Firmware, machine.Pending))
 	_, s.Applying = view.Value(machine.Slot(d.x.Of, d.x.Firmware, machine.Applying))
 	_, s.FellBack = view.Value(machine.Faulted(d.x.Of, machine.FaultFallback))
-	_, absent := view.Value(machine.Faulted(d.x.Of, machine.FaultAbsent))
-	_, dark := view.Value(machine.Faulted(d.x.Of, machine.FaultDark))
-	s.Gone = absent || dark
+	s.Gone = absentOrDark(view, d.x.Of)
 	return s
 }
 
@@ -59,7 +57,7 @@ func (d devicePart) Allowed(version string) bool {
 
 // Flash has the machine write the version into the part, as the part's firmware rule says.
 func (d devicePart) Flash(version string, wanted func() bool) bool {
-	// Held so that a level move or a restore cannot take the state between the machine's being read and written.
+	// Held so that a level move cannot take the state between the machine's being read and written.
 	d.n.opmu.Lock()
 	defer d.n.opmu.Unlock()
 	mo := d.n.modelNow()

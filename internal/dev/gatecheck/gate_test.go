@@ -144,11 +144,11 @@ func TestParseGates(t *testing.T) {
 			c[135] != "T-CAP-273" {
 			t.Errorf("CAP = %v, want 136 cases from T-CAP-001 to T-CAP-273", c)
 		}
-		// 001..012, 020..023, 030..036, 040..051, 060..064, 066..067, 208, 210..245 and 247..285.
+		// 001..012, 020..023, 030..036, 040..051, 060..064, 066..067, 208, 210..245 and 247..292.
 		trace := []string{"T-SAN-037", "T-SAN-065", "T-SAN-200", "T-SAN-207"}
-		if s := got["SAN"]; len(s) != 120 || s[0] != "T-SAN-001" || !slices.Contains(s, "T-SAN-022") || s[119] != "T-SAN-287" ||
+		if s := got["SAN"]; len(s) != 125 || s[0] != "T-SAN-001" || !slices.Contains(s, "T-SAN-022") || s[124] != "T-SAN-292" ||
 			slices.ContainsFunc(trace, func(c string) bool { return slices.Contains(s, c) }) {
-			t.Errorf("SAN = %v, want 120 cases from T-SAN-001 to T-SAN-287 without the trace cases", s)
+			t.Errorf("SAN = %v, want 125 cases from T-SAN-001 to T-SAN-292 without the trace cases", s)
 		}
 		// 001..029, 031..145.
 		if r := got["ROOSTKIT"]; len(r) != 144 || r[0] != "T-ROOST-001" || slices.Contains(r, "T-ROOST-030") ||
@@ -376,12 +376,15 @@ func TestParseGates(t *testing.T) {
 			"SDK": {ids("T-EMUC", 10, 13, 21, 22, 24, 30, 31, 32, 40, 41, 42, 43, 50, 52, 53, 60, 95),
 				[]string{"./emulated", "./emulated/probe", "./node"}},
 			"CATALINA": {ids("T-EMUC", 27, 36, 55, 58, 122), []string{"./node"}},
+			"ROMULUS":  {ids("T-EMUC", 101, 102, 103), []string{"./node"}},
+			"GB200NVL": {ids("T-EMUC", 130), []string{"./node"}},
+			"CPLD":     {ids("T-EMUC", 168), []string{"./node"}},
 		} {
 			if got := live[name]; !slices.Equal(got.IDs, s.ids) || !slices.Equal(got.Dirs, s.dirs) || len(got.Cases) != 0 {
 				t.Errorf("suite %s is %+v, want %v in %v, with no case lines", name, got, s.ids, s.dirs)
 			}
 		}
-		if len(live) != 2 {
+		if len(live) != 5 {
 			t.Errorf("%d suites of live cases, want one for each journey that has a case", len(live))
 		}
 	})

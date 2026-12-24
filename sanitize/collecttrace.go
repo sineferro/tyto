@@ -100,27 +100,22 @@ func collectHeader(c *collector, t *traceIn, k int, f trace.Field) error {
 	return nil
 }
 
-// member is the member name a JSON value stands under, past any array indexes.
-func member(js rules.Leaf) string {
-	for i := len(js.Names) - 1; i >= 0; i-- {
-		if i >= len(js.Index) || !js.Index[i] {
-			return js.Names[i]
-		}
-	}
-	return ""
-}
+// credField says whether a member or a form field of a request's body is a credential's by its name: as an answer's member
+// would be, or by a word that only a request's is read for.
+func credField(name string) bool { return credential.Named(credential.Field, name) || credMember(name) }
 
-// creds is a JSON request body with every value under a credential name blanked, strings and numbers, in arrays
-// too, as far as it reads as JSON: a body cut short is read up to its cut. With a collector, each string so blanked
-// is noted as line k's secret, and each UserName collected as an account; a number is never a secret.
+// creds is a JSON request body with every value under a credential name, or paired with one, blanked, strings and
+// numbers, in arrays too, as far as it reads as JSON: a body cut short is read up to its cut. With a collector, each
+// string so blanked is noted as line k's secret, and each UserName collected as an account; a number is never a secret.
 func (t *traceIn) creds(c *collector, k int, body []byte) ([]byte, error) {
 	var spans []span
 	var noted error
+	told := t.attrs.told(body, false, true)
 	_ = eachJSONString(body, func(js rules.Leaf) error {
 		if noted != nil {
 			return noted
 		}
-		noted = t.credAt(c, k, body, js, &spans)
+		noted = t.credAt(c, k, body, js, told[js.Start], &spans)
 		return noted
 	})
 	if noted != nil {
@@ -129,23 +124,27 @@ func (t *traceIn) creds(c *collector, k int, body []byte) ([]byte, error) {
 	return blanked(body, spans), nil
 }
 
-// credAt is creds for one string or number of body.
-func (t *traceIn) credAt(c *collector, k int, body []byte, js rules.Leaf, spans *[]span) error {
+// credAt is creds for one string or number of body. An attribute a registry types Password is a credential's there, too.
+func (t *traceIn) credAt(c *collector, k int, body []byte, js rules.Leaf, beside told, spans *[]span) error {
 	if js.Name || len(js.Names) == 0 {
 		return nil
 	}
-	name := member(js)
+	name := memberOf(js.Names, js.Index)
 	v := string(body[js.Start:js.End])
 	if !js.Number {
 		v = rules.Unquote(body[js.Start:js.End])
 	}
 	switch {
-	case credName(name):
+	case credField(name), beside != 0:
 		if credential.Marked(v) {
 			return nil
 		}
 		*spans = append(*spans, span{js.Start, js.End, len(v)})
-		if c != nil && !js.Number {
+		switch {
+		case c == nil || js.Number:
+		case !credField(name) && beside != toldPair:
+			return c.echoes(v)
+		default:
 			return t.note(c, k, v)
 		}
 	case c != nil && strings.EqualFold(name, "UserName") && !js.Number:
@@ -209,7 +208,7 @@ func (t *traceIn) formCreds(c *collector, k int, typ string, data []byte) error 
 	}
 	field := func(name, v string) error {
 		switch {
-		case credName(name):
+		case credField(name):
 			return t.note(c, k, v)
 		case userName(name):
 			return account(c, v)
@@ -324,7 +323,7 @@ func collectSide(c *collector, set *rules.Set, t *traceIn, k int, l *trace.Line,
 	return c.field(string(data))
 }
 
-// lineTexts are a line's text fields and its header lists.
+// lineTexts are a line's text fields and its header lists, the request's first.
 func lineTexts(l *trace.Line) ([]trace.Text, [][]trace.Field) {
 	texts := []trace.Text{l.Method, l.RawPath, l.RawQuery, l.Path, l.RespHeaders.Location, l.RespHeaders.RetryAfter,
 		l.ReqHeaders.ContentType, trace.Text(l.Label)}
@@ -349,9 +348,10 @@ func lineTexts(l *trace.Line) ([]trace.Text, [][]trace.Field) {
 	return texts, lists
 }
 
-// first is the first pass over the trace's sidecars, in reading order: it settles which coded ones are decoded, and
-// with dropLogs finds the log entries as a capture's are, by their answers' types. An entry's line is dropped, as is
-// the line of an untyped answer a log entry collection names as a member, and a collection keeps no member.
+// first is the first pass over the trace's sidecars, in reading order: it settles which coded ones are decoded, reads
+// the attributes a registry answered types Password, and with dropLogs finds the log entries as a capture's are, by
+// their answers' types. An entry's line is dropped, as is the line of an untyped answer a log entry collection names as
+// a member, and a collection keeps no member.
 func (t *traceIn) first(c *collector, dropLogs bool) error {
 	members := map[string]bool{}
 	var untyped []int
@@ -365,10 +365,15 @@ func (t *traceIn) first(c *collector, dropLogs bool) error {
 				return err
 			}
 			ob := c.budget.first(t.idx[sd.file], fieldPairs(sd.headers), raw)
-			if !dropLogs || !sd.resp || sd.part > 0 || ob.opaque || !validJSON(ob.plain) {
+			if !sd.resp || sd.part > 0 || ob.opaque {
 				return nil
 			}
-			switch typ, _ := rules.TypeOf(ob.plain); typ {
+			typ, _ := rules.TypeOf(ob.plain)
+			err = c.learn(typ, "trace/"+sd.file, string(rec.Line.RawPath), ob.plain)
+			if err != nil || !dropLogs || !validJSON(ob.plain) {
+				return err
+			}
+			switch typ {
 			case typeEntry:
 				t.dropped[k] = true
 			case typeEntries:
@@ -394,17 +399,15 @@ func (t *traceIn) first(c *collector, dropLogs bool) error {
 
 func collectTrace(c *collector, set *rules.Set, t *traceIn, dropLogs bool) error {
 	t.weak, t.own, t.owned, t.all = map[string]bool{}, map[int][]string{}, map[ownKey]bool{}, map[string]bool{}
-	t.dropped, t.cleared = map[int]bool{}, map[int]bool{}
+	t.dropped, t.cleared, t.attrs = map[int]bool{}, map[int]bool{}, c.attrIndex
 	if err := t.first(c, dropLogs); err != nil {
 		return err
 	}
 	if err := c.host(t.header.Upstream); err != nil {
 		return err
 	}
-	for _, s := range []string{t.header.Label, t.header.Proxy} {
-		if err := c.field(s); err != nil {
-			return err
-		}
+	if err := c.field(t.header.Label, t.header.Proxy); err != nil {
+		return err
 	}
 	for k, rec := range t.recs {
 		if rec.Role != "" {

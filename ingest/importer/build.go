@@ -68,9 +68,7 @@ func (a answer) headers() []answerer.Header {
 }
 
 // merged says whether a header arrived more than once.
-func (a answer) merged(headers []answerer.Header) bool { return repeated(headers) }
-
-func repeated(headers []answerer.Header) bool {
+func merged(headers []answerer.Header) bool {
 	seen := make(map[string]bool, len(headers))
 	for _, h := range headers {
 		name := strings.ToLower(h.Name)
@@ -259,9 +257,6 @@ func (b *builder) index() (last map[string]answer, queries map[queryKey]answer, 
 	return last, queries, nil
 }
 
-// maxPath is the longest path an answer may be kept under.
-const maxPath = 1024
-
 // sessions are the collections whose direct children are the sessions the crawler made: the standard one, and the one
 // the root's Links.Sessions names as redfish.NamedSessions judges it.
 func (b *builder) sessions(last map[string]answer) ([]string, error) {
@@ -340,11 +335,8 @@ func (b *builder) pair(last map[string]answer, aliases map[string]string) error 
 	return nil
 }
 
-// rootCaps are the importer's own caps on the service root's links, and the bytes of them it holds.
-var rootCaps = struct {
-	links int
-	bytes int64
-}{redfish.DefaultMaxLinks, redfish.DefaultMaxLinkBytes}
+// The importer's own caps on the service root's links, and the bytes of them it holds.
+const linkCap, linkByteCap = redfish.DefaultMaxLinks, int64(redfish.DefaultMaxLinkBytes)
 
 // rootLinks are the targets the service root links, by whether it writes each with a trailing slash. The root's own
 // @odata.id is no link of it. A link to another service names no path here, so needs no test. The root is read under
@@ -361,7 +353,7 @@ func (b *builder) rootLinks(last map[string]answer) (slashed, unslashed map[stri
 	if err != nil {
 		return nil, nil, err
 	}
-	most, room := rootCaps.links, rootCaps.bytes
+	most, room := maxRootLinks, maxRootBytes
 	if b.dir != nil {
 		// The caps a capture records never raise the importer's own, which bound what it holds of the root.
 		recorded := b.dir.Capture.Limits
@@ -405,7 +397,7 @@ func (b *builder) resource(a answer) (Resource, error) {
 			return Resource{}, placed(ErrHeader, a.place())
 		}
 	}
-	r.Merged = a.merged(r.Headers)
+	r.Merged = merged(r.Headers)
 	switch {
 	case a.rec != nil:
 		r.Body = a.rec.Body

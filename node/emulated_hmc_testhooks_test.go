@@ -6,7 +6,6 @@ package node
 
 import (
 	"bufio"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -26,8 +25,9 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 	surf "github.com/sineferro/tyto/view/life"
@@ -37,14 +37,13 @@ const (
 	hmcPath = "/redfish/v1/Systems/Board_0" // the relay machine's HMC answers it
 	hmcSaid = `{"Name":"the firmware of the HMC"}`
 	hmcBody = `{"controller":"hmc"}`
-	linkLog = "one connection at a time"
 )
 
 // hmcRig is the relay machine with its relayed controller named hmc, emulated by the fake program, and where bmc is true
 // the BMC emulated too, with a link to it. The changes of more are made to the machine after those.
-func hmcRig(t *testing.T, bmc bool, more ...machines.Change) (rig, *vmtest.Program) {
+func hmcRig(t *testing.T, bmc bool, more ...machines.Change) (rig, *qemutest.Program) {
 	t.Helper()
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 	sum := sha256.Sum256(emutest.Image())
@@ -64,7 +63,7 @@ func hmcRig(t *testing.T, bmc bool, more ...machines.Change) (rig, *vmtest.Progr
 }
 
 // hmcUp serves the node of cfg and gives the processes it runs, by the controller whose directory each was started in.
-func hmcUp(t *testing.T, cfg rig, p *vmtest.Program, count int) (*emuNode, map[string]*vmtest.Proc) {
+func hmcUp(t *testing.T, cfg rig, p *qemutest.Program, count int) (*emuNode, map[string]*qemutest.Proc) {
 	t.Helper()
 	clk := emutest.NewSpy(epoch)
 	n, err := cfg.New(t, clk)
@@ -72,8 +71,8 @@ func hmcUp(t *testing.T, cfg rig, p *vmtest.Program, count int) (*emuNode, map[s
 		t.Fatal(err)
 	}
 	polls := make(chan struct{}, 1)
-	if n.hmc != nil {
-		n.hmc.c.OnPollWait(func() {
+	if n.behind != nil {
+		n.behind.c.OnPollWait(func() {
 			select {
 			case polls <- struct{}{}:
 			default: // one waiting is enough: the poll waits again only once it is taken
@@ -85,22 +84,14 @@ func hmcUp(t *testing.T, cfg rig, p *vmtest.Program, count int) (*emuNode, map[s
 			t.Fatal("a proof of a command line left its process")
 		}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- n.Serve(ctx) }()
 	e := &emuNode{n: n, p: p, clk: clk, polls: polls}
-	t.Cleanup(func() {
-		cancel()
-		if err := nodetest.Within(t, done); err != nil {
-			t.Errorf("Serve = %v", err)
-		}
-	})
+	nodetest.Serving(t, n)
 	return e, processes(t, e, count)
 }
 
-func processes(t *testing.T, e *emuNode, count int) map[string]*vmtest.Proc {
+func processes(t *testing.T, e *emuNode, count int) map[string]*qemutest.Proc {
 	t.Helper()
-	out := map[string]*vmtest.Proc{}
+	out := map[string]*qemutest.Proc{}
 	for range count {
 		f := e.run(t)
 		out[filepath.Base(f.Dir)] = f
@@ -158,7 +149,7 @@ func hmcAnswers(t *testing.T, e *emuNode, root <-chan struct{}) {
 		case <-e.polls:
 			e.clk.Advance(tick)
 		case <-root:
-			for e.n.hmc.sf.Status().State != surf.Up {
+			for e.n.behind.sf.Status().State != surf.Up {
 				select {
 				case <-deadline:
 					t.Fatal("the HMC answered and the node did not take it")
@@ -176,9 +167,9 @@ func hmcAnswers(t *testing.T, e *emuNode, root <-chan struct{}) {
 // hmcReady has the HMC's firmware answer, as its controller tells when the service of the run the node started last does.
 func hmcReady(e *emuNode) {
 	e.n.opmu.Lock()
-	run := e.n.hmc.run
+	run := e.n.behind.run
 	e.n.opmu.Unlock()
-	e.n.hmc.word(emulated.Word{Kind: emulated.Ready, Run: run})
+	e.n.behind.word(emulated.Word{Kind: emulated.Ready, Run: run})
 }
 
 // dropping closes the first connection it accepts, as a firmware that is not yet serving does.
@@ -294,6 +285,43 @@ func TestEmulatedHMCRelay(t *testing.T) {
 	})
 }
 
+// An emulated controller that is lost runs nothing to reset: whoever asks is refused, and power brings it back.
+func TestEmulatedLostReset(t *testing.T) {
+	for id, bmc := range map[string]bool{"bmc": true, "hmc": false} {
+		t.Run(id, func(t *testing.T) {
+			body, count := `{"controller":"`+id+`"}`, 1
+			cfg, p := hmcRig(t, bmc)
+			if bmc {
+				count = 2
+			}
+			e, procs := hmcUp(t, cfg, p, count)
+			procs[id].Die()
+			awaitFailures(t, e.n, 1)
+			seq := e.n.Machine().View().Seq()
+			for _, act := range []string{"reset", "factory-default"} {
+				adminWant(t, e.n, 409, "POST", "/admin/v1/controller/"+act, body, "controller-lost")
+				adminWant(t, e.n, 200, "POST", "/admin/v1/schedule/add",
+					`{"after":"0s","act":"controller-`+act+`","body":`+body+`}`)
+				rows := e.n.sched.List().Entries
+				if last := rows[len(rows)-1]; last.State != operator.StateFailed || last.Reason != "controller-lost" {
+					t.Errorf("the scheduled %s is %s for %q, want failed for controller-lost", act, last.State, last.Reason)
+				}
+			}
+			if now := e.n.Machine().View().Seq(); now != seq {
+				t.Error("a reset refused changed the machine")
+			}
+			operated(t, e.n, "ac-cycle", hostBody)
+			for range count {
+				if f := e.run(t); filepath.Base(f.Dir) == id {
+					procs[id] = f
+				}
+			}
+			adminWant(t, e.n, 204, "POST", "/admin/v1/controller/reset", body)
+			procs[id].Await("system_reset")
+		})
+	}
+}
+
 func TestEmulatedHMCActs(t *testing.T) {
 	t.Run("T-EMUC-068", func(t *testing.T) {
 		t.Run("a reset of one leaves the other running", func(t *testing.T) {
@@ -355,11 +383,12 @@ func TestEmulatedHMCActs(t *testing.T) {
 				t.Error("the simulated HMC did not reboot with the AC cycle")
 			}
 		})
-		t.Run("with the HMC alone emulated, no snapshot or restore of its simulated one", func(t *testing.T) {
+		t.Run("with the HMC alone emulated, no snapshot, restore or level move of its simulated one", func(t *testing.T) {
 			cfg, p := hmcRig(t, false)
 			e, _ := hmcUp(t, cfg, p, 1)
 			adminWant(t, e.n, 409, "GET", "/admin/v1/snapshot", "", "hmc-emulated-simulated")
 			adminWant(t, e.n, 409, "POST", "/admin/v1/restore", `{}`, "hmc-emulated-simulated")
+			adminWant(t, e.n, 409, "POST", "/admin/v1/level", `{"bundle":"b2"}`, "hmc-emulated-simulated")
 		})
 		t.Run("the clock is not moved beside either", func(t *testing.T) {
 			cfg, p := hmcRig(t, false)
@@ -370,7 +399,7 @@ func TestEmulatedHMCActs(t *testing.T) {
 }
 
 func TestEmulatedHMCLink(t *testing.T) {
-	linked := func(t *testing.T, p *vmtest.Program) (net.Conn, *bufio.Reader) {
+	linked := func(t *testing.T, p *qemutest.Program) (net.Conn, *bufio.Reader) {
 		t.Helper()
 		c, err := net.Dial("unix", filepath.Join(p.Root, "e", "node-1", "bmc", "link0.sock"))
 		testkit.Must(t, err)

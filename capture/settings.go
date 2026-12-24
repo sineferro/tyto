@@ -56,31 +56,26 @@ var Exits = []exit.Row{
 		Words: "target unreachable, a login answered with no 2xx, 401 or 403, or its leaf certificate not pinned or not trusted"},
 	{Kind: exit.Policy, Words: "refused by policy: the safety guard tripped, a bug; or a --roost that is no roost"},
 	{Kind: exit.Internal, Words: "internal error"},
-	{Kind: capdir.ExitPartial,
+	{Kind: ExitPartial,
 		Words: "partial, not sanitized: stopped by the load contract, a request, runtime, log, body or line cap, a signal, " +
 			"or a write error"},
-	{Kind: capdir.ExitAuth, Words: "authentication failed: the login answered 401 or 403"},
-	{Kind: capdir.ExitLogout, Words: "complete, but the logout failed: a session may be left on the BMC"},
+	{Kind: ExitAuth,
+		Words: "authentication failed: the login answered 401 or 403, a resource read before came to answer 401, " +
+			"or none could be read"},
+	{Kind: ExitLogout, Words: "complete, but the logout failed: a session may be left on the BMC"},
 	{Kind: ExitUnsanitized, Words: "complete, but sanitizing did not finish: the raw capture is kept; run tyto capture sanitize"},
 }
 
 // Env is what a run takes from its process: the terminal the credentials are asked on, standard input and error
 // both, the log, standard error, and the sanitize phase's words, standard output.
-type Env struct {
-	Stdin          io.Reader
-	Stdout, Stderr io.Writer
-	// Getenv reads the environment; nil reads none.
-	Getenv func(string) (string, bool)
-}
-
-// Main is tyto capture, given the flags set, by name. Its error carries the run's exit code (exit.Code).
-func Main(ctx context.Context, env Env, set map[string]string) error { return execute(ctx, env, set) }
+type Env = config.Env
 
 func logger(env Env) *slog.Logger {
 	return logx.New(env.Stderr, clock.Real(), "capture", "local", "capture", redacted)
 }
 
-func execute(ctx context.Context, env Env, set map[string]string) error {
+// Main is tyto capture, given the flags set, by name. Its error carries the run's exit code (exit.Code).
+func Main(ctx context.Context, env Env, set map[string]string) error {
 	ctx, abandon, stop := signals(ctx)
 	defer stop()
 	log := logger(env)
@@ -103,6 +98,10 @@ func execute(ctx context.Context, env Env, set map[string]string) error {
 			attrs = append(attrs, "leafSha256", sum.Leaf)
 		}
 		log.Log(ctx, level, "run ended", attrs...)
+	}
+	if sum.Stop == capdir.StopWriteError || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+		log.Error("the output could not be written", "hint",
+			"see that its disk has room, then resume the capture, or start again if it made no request")
 	}
 	if sum.Logout != nil {
 		log.Error("logout failed", "error", sum.Logout.Error(), "hint",
@@ -242,7 +241,11 @@ func configure(ctx context.Context, env Env, set map[string]string, log *slog.Lo
 	if run.Auth.User, run.Auth.Password, err = Credentials(ctx, eff["user"], eff["password"], stdin, stderr); err != nil {
 		return nil, nil, err
 	}
-	if run.Out, err = atrest.Open(eff["roost"].Val, out, run.Platform, run.Clock.Now()); err != nil {
+	run.Out, err = atrest.Open(eff["roost"].Val, out, run.Platform, run.Clock.Now())
+	if errors.Is(err, atrest.ErrExists) && out != "" && capdir.Unbegun(out) {
+		run.Out, err = atrest.Retake(out)
+	}
+	if err != nil {
 		return nil, nil, err
 	}
 	log.Info("config", "settings", dump(eff, "", rawSet, insecure))

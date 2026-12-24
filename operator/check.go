@@ -44,7 +44,19 @@ type variant struct{ props, required []string }
 // checkToken is what Check bears: any one, as the empty one is refused.
 const checkToken = "check"
 
-var vocab = sync.OnceValue(func() *vocabulary {
+// built holds the vocabulary once vocab has built it. The registration list reaches vocab, so a variable that its
+// builder initialised would be an initialisation cycle.
+var built struct {
+	once sync.Once
+	v    *vocabulary
+}
+
+func vocab() *vocabulary {
+	built.once.Do(buildVocabulary)
+	return built.v
+}
+
+func buildVocabulary() {
 	bl := newBuilder(accepting())
 	for _, r := range bl.steps() {
 		r()
@@ -73,8 +85,8 @@ var vocab = sync.OnceValue(func() *vocabulary {
 		}
 	}
 	sort.Slice(v.acts, func(i, j int) bool { return v.acts[i].Name < v.acts[j].Name })
-	return v
-})
+	built.v = v
+}
 
 // variants are the shapes of a schema, the one-ofs and the references followed.
 func variants(reg huma.Registry, s *huma.Schema) []variant {
@@ -128,12 +140,13 @@ func accepting() Backend {
 		Log:            func(string, string, string) error { return nil },
 		ApplyFails:     func(string, string) error { return nil },
 		Desync:         unarmed{},
-		Updates:        unexpecting{},
-		Surfaces:       unsurfaced{},
-		Level:          func(string) error { return nil },
-		Schedule:       unscheduled{},
-		Attestation:    unattested{},
-		ReadGuard:      time.Minute,
+		Updates: &Updates{Expected: takes[controller.Expectation]{}, Refusals: takes[controller.Arming]{},
+			Stalls: takes[controller.Stalling]{}},
+		Surfaces:    unsurfaced{},
+		Level:       func(string) error { return nil },
+		Schedule:    unscheduled{},
+		Attestation: unattested{},
+		ReadGuard:   time.Minute,
 	}
 }
 
@@ -145,20 +158,12 @@ func (unarmed) Clear(int) error                     { return nil }
 func (unarmed) ClearAll()                           {}
 func (unarmed) Report() []belief.Report             { return nil }
 
-// unexpecting is a node's updates that take every call and hold nothing.
-type unexpecting struct{}
+// takes is a table that takes every entry and clear, and holds nothing.
+type takes[A any] struct{}
 
-func (unexpecting) Expect(controller.Expectation) (int, error) { return 1, nil }
-func (unexpecting) ClearExpect(int) error                      { return nil }
-func (unexpecting) ClearExpects() error                        { return nil }
-func (unexpecting) Refuse(controller.Arming) (int, error)      { return 1, nil }
-func (unexpecting) ClearRefuse(int) error                      { return nil }
-func (unexpecting) ClearRefuses() error                        { return nil }
-func (unexpecting) Stall(controller.Stalling) (int, error)     { return 0, nil }
-func (unexpecting) ClearStall(int) error                       { return nil }
-func (unexpecting) ClearStalls() error                         { return nil }
-func (unexpecting) Report() controller.UpdateReport            { return controller.UpdateReport{} }
-func (unexpecting) Counts() controller.UpdateCounts            { return controller.UpdateCounts{} }
+func (takes[A]) Arm(A) (int, error) { return 1, nil }
+func (takes[A]) Clear(int) error    { return nil }
+func (takes[A]) ClearAll() error    { return nil }
 
 // unattested is a node's attestation that takes every arm and clear, and runs no test CA.
 type unattested struct{}

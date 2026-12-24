@@ -33,44 +33,11 @@ func (in *Incoming) Trailers() []Header {
 // line and trailer only once read whole, and body bytes as Body is read. A head it refuses writes
 // nothing, and wraps ErrMalformed without quoting the bytes. No length the peer sends sizes memory.
 func RelayResponse(br *bufio.Reader, raw io.Writer, method string) (*Incoming, error) {
-	in, err := relay(br, raw, method)
-	return in, inResponse(err)
-}
-
-func relay(br *bufio.Reader, raw io.Writer, method string) (*Incoming, error) {
-	var interim []*Response
-	for n := 0; ; n++ {
-		line, err := readLine(br, n == 0)
-		if err != nil {
-			return nil, err
-		}
-		resp, proto, err := parseStatusLine(line)
-		if err != nil {
-			return nil, err
-		}
-		if resp.Headers, err = readFields(br, maxHead-len(line), nil); err != nil {
-			return nil, err
-		}
-		head := rawLines(resp.Headers, line)
-		if resp.Status < 200 {
-			if n == maxInterim {
-				return nil, malformed("more than %d interim responses", maxInterim)
-			}
-			if _, err := raw.Write(head); err != nil {
-				return nil, err
-			}
-			interim = append(interim, resp)
-			continue
-		}
-		framed, err := frame(br, resp, proto, method, raw)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := raw.Write(head); err != nil {
-			return nil, err
-		}
-		return &Incoming{Interim: interim, Head: resp, Body: framed.body, Close: framed.close, chunk: framed.chunk}, nil
+	in, interim, err := readFinal(br, raw, method)
+	if err != nil {
+		return nil, inResponse(err)
 	}
+	return &Incoming{Interim: interim, Head: in.resp, Body: in.body, Close: in.close, chunk: in.chunk}, nil
 }
 
 // WriteRequestHead writes r's request line, exactly its headers (Raw when set) and the blank line,

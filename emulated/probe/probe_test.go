@@ -26,7 +26,7 @@ import (
 
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -35,7 +35,7 @@ var epoch = time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 const within = 10 * time.Minute
 
 func TestMain(m *testing.M) {
-	vmtest.Main()
+	qemutest.Main()
 	os.Exit(m.Run())
 }
 
@@ -66,7 +66,7 @@ func (s *seenConsole) await(t *testing.T, text string) {
 		}
 		select {
 		case <-sig:
-		case <-time.After(vmtest.Failsafe):
+		case <-time.After(qemutest.Failsafe):
 			t.Fatalf("the console never held %q", text)
 		}
 	}
@@ -75,13 +75,13 @@ func (s *seenConsole) await(t *testing.T, text string) {
 // bench is a probe's surroundings, and the probe running on them.
 type bench struct {
 	t      *testing.T
-	prog   *vmtest.Program
+	prog   *qemutest.Program
 	clk    *emutest.Spy
 	status atomic.Int32
 	svc    *httptest.Server
 	seen   *seenConsole
 	cfg    Config
-	proc   *vmtest.Proc
+	proc   *qemutest.Proc
 	done   chan struct{}
 	report *Report
 	err    error
@@ -91,7 +91,7 @@ type bench struct {
 
 func newBench(t *testing.T) *bench {
 	t.Helper()
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	b := &bench{t: t, prog: p, clk: emutest.NewSpy(epoch), seen: &seenConsole{sig: make(chan struct{})},
 		done: make(chan struct{})}
 	b.status.Store(http.StatusServiceUnavailable)
@@ -109,7 +109,7 @@ func newBench(t *testing.T) *bench {
 		t.Fatal(err)
 	}
 	b.cfg = Config{QEMU: p.Path, Image: image, Machine: "ast2600-evb", Within: within, Dir: out,
-		Clock: b.clk, Console: b.seen, NoSandbox: vmtest.NoSandbox}
+		Clock: b.clk, Console: b.seen, NoSandbox: qemutest.NoSandbox}
 	return b
 }
 
@@ -195,14 +195,14 @@ func (b *bench) expire() *Report {
 // the clock may move far. It refuses every write of a register too, so that the in-band interfaces it asks end at once.
 func (b *bench) noPins() {
 	b.t.Helper()
-	b.prog.Configure(b.prog.Path, vmtest.Conf{RefusePin: "*", Refuse: "qom-set"})
+	b.prog.Configure(b.prog.Path, qemutest.Conf{RefusePin: "*", Refuse: "qom-set"})
 }
 
 func (b *bench) wait() *Report {
 	b.t.Helper()
 	select {
 	case <-b.done:
-	case <-time.After(vmtest.Failsafe):
+	case <-time.After(qemutest.Failsafe):
 		b.t.Fatal("the probe did not end")
 	}
 	if b.err != nil {
@@ -235,8 +235,8 @@ func TestRun(t *testing.T) {
 			answered := 2*time.Second + pinsEvery
 			want := []Reached{{StageLoader, pinsEvery}, {StageRedfish, answered}, {StageLogin, answered}}
 			slices.SortFunc(want, func(a, z Reached) int { return int(a.Stage - z.Stage) })
-			if !slices.Equal(r.Reached, want) || r.Furthest() != StageRedfish || !r.Answered() || r.End != StageRedfish {
-				t.Errorf("reached %v, last %v, answered %t", r.Reached, r.Furthest(), r.Answered())
+			if !slices.Equal(r.reached, want) || r.Furthest() != StageRedfish || !r.Answered() || r.end != StageRedfish {
+				t.Errorf("reached %v, last %v, answered %t", r.reached, r.Furthest(), r.Answered())
 			}
 			if out := text(r); !strings.Contains(out, "stopped: 1m0s after the service root first answered") ||
 				!strings.Contains(out, "redfish  2.1s") {
@@ -256,41 +256,13 @@ func TestRun(t *testing.T) {
 			b.clk.Advance(within - pinsEvery - later)
 			r := b.wait()
 			silent := within - pinsEvery - later
-			if !r.Wrote || r.Silent != silent {
-				t.Errorf("wrote %t, silent %v, want %v", r.Wrote, r.Silent, silent)
+			if !r.wrote || r.silent != silent {
+				t.Errorf("wrote %t, silent %v, want %v", r.wrote, r.silent, silent)
 			}
 			if out := text(r); !strings.Contains(out, "stage at the end: loader\n") ||
 				!strings.Contains(out, "console silent at the end: 149.9s\nthe console has been silent for a minute or more "+
 					"at the loader's stage: the boot stopped there, or its kernel writes to another console\n") {
 				t.Errorf("the report:\n%s", out)
-			}
-		})
-		t.Run("the silence is told as of the end, not of the emulator's stop", func(t *testing.T) {
-			was := stopRun
-			t.Cleanup(func() { stopRun = was })
-			for _, c := range []struct {
-				name string
-				stop func(b *bench)
-				want time.Duration
-			}{
-				{"a stop that takes time", func(b *bench) { b.clk.Advance(2 * time.Second) }, short},
-				{"bytes the console writes as it stops", func(b *bench) {
-					b.clk.Advance(time.Second)
-					b.write("stopping")
-				}, 0},
-			} {
-				b := newBench(t)
-				b.cfg.Within = short
-				b.noPins()
-				b.start()
-				b.write(banner)
-				stopRun = func(ctl *emulated.Controller) {
-					c.stop(b)
-					was(ctl)
-				}
-				if r := b.expire(); !r.Wrote || r.Silent != c.want {
-					t.Errorf("%s: wrote %t, silent %v, want %v", c.name, r.Wrote, r.Silent, c.want)
-				}
 			}
 		})
 		t.Run("only a loader silent past the bound is told as one", func(t *testing.T) {
@@ -299,10 +271,10 @@ func TestRun(t *testing.T) {
 				r              Report
 				silence, quiet bool
 			}{
-				{"a loader silent for the bound", Report{End: StageLoader, Wrote: true, Silent: loaderQuiet}, true, true},
-				{"a loader silent a little less", Report{End: StageLoader, Wrote: true, Silent: loaderQuiet - time.Millisecond},
+				{"a loader silent for the bound", Report{end: StageLoader, wrote: true, silent: loaderQuiet}, true, true},
+				{"a loader silent a little less", Report{end: StageLoader, wrote: true, silent: loaderQuiet - time.Millisecond},
 					true, false},
-				{"a kernel silent for long", Report{End: StageKernel, Wrote: true, Silent: time.Hour}, true, false},
+				{"a kernel silent for long", Report{end: StageKernel, wrote: true, silent: time.Hour}, true, false},
 				{"a console that wrote nothing", Report{}, false, false},
 			} {
 				out := text(&c.r)
@@ -324,9 +296,9 @@ func TestRun(t *testing.T) {
 			b.sweep()
 			r := b.expire()
 			out := text(r)
-			if r.Restarts != 2 || r.Answered() || r.Furthest() != StageKernel || !strings.Contains(out, "stopped: the bound") ||
+			if r.restarts != 2 || r.Answered() || r.Furthest() != StageKernel || !strings.Contains(out, "stopped: the bound") ||
 				!strings.Contains(out, "furthest stage: kernel\nstage at the end: kernel\n") {
-				t.Errorf("restarts %d, furthest %v:\n%s", r.Restarts, r.Furthest(), out)
+				t.Errorf("restarts %d, furthest %v:\n%s", r.restarts, r.Furthest(), out)
 			}
 		})
 		t.Run("the units and lines the console names are in the report, at most 64 of each", func(t *testing.T) {
@@ -346,7 +318,7 @@ func TestRun(t *testing.T) {
 					t.Errorf("no %q in:\n%s", want, out)
 				}
 			}
-			for _, r := range []*Report{{StartedCut: true}, {StartedAgain: []string{"a"}, StartedCut: true}} {
+			for _, r := range []*Report{{startedCut: true}, {startedAgain: []string{"a"}, startedCut: true}} {
 				out := text(r)
 				if strings.Contains(out, startedAgain+": none") || strings.Contains(out, "and more, not listed") ||
 					!strings.Contains(out, startedAgain+":\n") || !strings.Contains(out, "  "+startedCut+"\n") {
@@ -356,7 +328,7 @@ func TestRun(t *testing.T) {
 			if out := text(&Report{}); !strings.Contains(out, startedAgain+": none\n") || strings.Contains(out, startedCut) {
 				t.Errorf("no unit started again:\n%s", out)
 			}
-			one := &Report{Missing: []string{"a"}, MoreMissing: true}
+			one := &Report{missing: []string{"a"}, moreMissing: true}
 			if out := text(one); !strings.Contains(out, "gpio lines not found:\n  a\n  and more, not listed\n") {
 				t.Errorf("lines alone left out:\n%s", out)
 			}
@@ -372,9 +344,9 @@ func TestRun(t *testing.T) {
 			if r.Answered() || !strings.Contains(text(r), "stopped: the emulator ended") {
 				t.Errorf("the report:\n%s", text(r))
 			}
-			if !strings.Contains(string(r.Emulator), "qemu: hardware error") ||
+			if !strings.Contains(string(r.emulator), "qemu: hardware error") ||
 				!strings.Contains(log.String(), "hardware error") || strings.Contains(text(r), "hardware error") {
-				t.Errorf("kept %q, told %q:\n%s", r.Emulator, log.String(), text(r))
+				t.Errorf("kept %q, told %q:\n%s", r.emulator, log.String(), text(r))
 			}
 		})
 		t.Run("an emulator the probe stopped leaves no last words", func(t *testing.T) {
@@ -382,8 +354,8 @@ func TestRun(t *testing.T) {
 			b.start()
 			b.proc.Tell(map[string]any{"stderr": "qemu: a warning\n"})
 			b.proc.Sync()
-			if r := b.finish(); r.Emulator != nil {
-				t.Errorf("kept %q", r.Emulator)
+			if r := b.finish(); r.emulator != nil {
+				t.Errorf("kept %q", r.emulator)
 			}
 		})
 		t.Run("an interrupt stops the run with its own word", func(t *testing.T) {
@@ -499,7 +471,7 @@ func TestPins(t *testing.T) {
 	t.Run("T-EMUC-092", func(t *testing.T) {
 		t.Run("the pins that changed have their levels at rest and last, and a refused pin is passed over", func(t *testing.T) {
 			b := newBench(t)
-			b.prog.Configure(b.prog.Path, vmtest.Conf{RefusePin: "gpioA0"})
+			b.prog.Configure(b.prog.Path, qemutest.Conf{RefusePin: "gpioA0"})
 			b.cfg.Recipe = &platform.Recipe{Storage: []platform.RecipeStorage{{As: "flash", Size: 32 << 10,
 				Pieces: []platform.RecipePiece{{}}}}, Network: []platform.RecipePort{{Port: "eth0", Serves: true}},
 				Lines: map[string]platform.Line{"power-good": {Pin: "gpioC0", Active: "low"},
@@ -521,11 +493,11 @@ func TestPins(t *testing.T) {
 			want := []Pin{{"gpioB2", false, true, 1}, {"gpioD0", true, false, 1}, {"gpioD1", true, false, 1},
 				{"gpioD2", true, false, 1}, {"gpioZ7", false, true, 1}, {"gpioAA0", false, true, 1}, {"gpioAB0", false, true, 1},
 				{"gpioAC7", false, false, 2}}
-			if r.PinsUnknown != "" {
-				t.Errorf("not known: %s", r.PinsUnknown)
+			if r.pinsUnknown != "" {
+				t.Errorf("not known: %s", r.pinsUnknown)
 			}
-			if !slices.Equal(r.Pins, want) {
-				t.Errorf("pins %v, want %v", r.Pins, want)
+			if !slices.Equal(r.pins, want) {
+				t.Errorf("pins %v, want %v", r.pins, want)
 			}
 			if out := text(r); !strings.Contains(out, "gpioB2: rest 0, last 1, changes seen 1\n") {
 				t.Errorf("the report:\n%s", out)
@@ -564,15 +536,15 @@ func TestPins(t *testing.T) {
 		})
 		t.Run("a monitor that stops answering a sweep leaves the pins not known", func(t *testing.T) {
 			b := newBench(t)
-			b.prog.Configure(b.prog.Path, vmtest.Conf{Hang: "qom-get"})
+			b.prog.Configure(b.prog.Path, qemutest.Conf{Hang: "qom-get"})
 			b.start()
 			timeouts := b.clk.Armed(10 * time.Second)
 			b.clk.Advance(pinsEvery)
 			b.clk.AwaitArms(t, 10*time.Second, timeouts+1)
 			b.clk.Advance(10 * time.Second)
 			r := b.wait()
-			if len(r.Pins) != 0 || !strings.Contains(text(r), "drove: not known: the monitor stopped answering\n") {
-				t.Errorf("pins %v:\n%s", r.Pins, text(r))
+			if len(r.pins) != 0 || !strings.Contains(text(r), "drove: not known: the monitor stopped answering\n") {
+				t.Errorf("pins %v:\n%s", r.pins, text(r))
 			}
 		})
 		t.Run("a reading that a reset came before is thrown away", func(t *testing.T) {
@@ -586,8 +558,8 @@ func TestPins(t *testing.T) {
 			b.sweep()
 			b.proc.SetPin("gpioB0", true)
 			b.sweep()
-			if r := b.finish(); !slices.Equal(r.Pins, []Pin{{"gpioB0", false, true, 1}}) {
-				t.Errorf("pins %v", r.Pins)
+			if r := b.finish(); !slices.Equal(r.pins, []Pin{{"gpioB0", false, true, 1}}) {
+				t.Errorf("pins %v", r.pins)
 			}
 		})
 		t.Run("at most 64 of the pins are listed, and said", func(t *testing.T) {
@@ -631,7 +603,7 @@ func TestPins(t *testing.T) {
 				t.Errorf("the trace: %v", err)
 			}
 		})
-		unanswered := vmtest.Conf{Events: "i2c_recv\n" + emulated.UnansweredEvent + "\ni2c_send\n"}
+		unanswered := qemutest.Conf{Events: "i2c_recv\n" + emulated.UnansweredEvent + "\ni2c_send\n"}
 		asked := []string{"-trace", "i2c_start_unanswered,file=i2c.trace"}
 		for _, c := range []struct {
 			name   string
@@ -643,14 +615,14 @@ func TestPins(t *testing.T) {
 		} {
 			t.Run("an emulator that "+c.name+" is not asked to trace, and the list is not available", func(t *testing.T) {
 				b := newBench(t)
-				b.prog.Configure(b.prog.Path, vmtest.Conf{Events: c.events})
+				b.prog.Configure(b.prog.Path, qemutest.Conf{Events: c.events})
 				b.start()
 				if slices.Contains(b.proc.Args, "-trace") {
 					t.Errorf("args %q", b.proc.Args)
 				}
 				r := b.finish()
 				want := "i2c addresses asked for and not answered: not available: this emulator has no trace of them"
-				if r.NAKsKnown || !strings.Contains(text(r), want) || !strings.Contains(string(r.File()), "# "+want) {
+				if r.naksKnown || !strings.Contains(text(r), want) || !strings.Contains(string(r.File()), "# "+want) {
 					t.Errorf("the report:\n%s", text(r))
 				}
 			})
@@ -674,7 +646,7 @@ func TestPins(t *testing.T) {
 				if err != nil {
 					t.Fatalf("the events were not asked for: %v", err)
 				}
-				if got := strings.Contains(string(help), `"-sandbox","on,`); got == vmtest.NoSandbox {
+				if got := strings.Contains(string(help), `"-sandbox","on,`); got == qemutest.NoSandbox {
 					t.Errorf("asked with %s", help)
 				}
 				if i := slices.Index(b.proc.Args, "-trace"); i < 0 || !slices.Equal(b.proc.Args[i:i+2], asked) {
@@ -687,7 +659,7 @@ func TestPins(t *testing.T) {
 			})
 		t.Run("an emulator that does not end its list is passed over at the bound", func(t *testing.T) {
 			b := newBench(t)
-			b.prog.Configure(b.prog.Path, vmtest.Conf{Events: unanswered.Events, Hang: "trace"})
+			b.prog.Configure(b.prog.Path, qemutest.Conf{Events: unanswered.Events, Hang: "trace"})
 			b.launch()
 			b.clk.AwaitArms(t, traceWait, 1)
 			b.clk.Advance(traceWait)
@@ -705,8 +677,8 @@ func TestPins(t *testing.T) {
 				line("i2c.4", 0x4a, 0))
 			r := b.finish()
 			want := []Address{{"i2c.11", 0x0b, true, 1}, {"i2c.4", 0x0b, false, 1}, {"i2c.4", 0x4a, false, 2}}
-			if !r.NAKsKnown || !slices.Equal(r.NAKs, want) || r.Unparsed != 1 || r.MoreNAKs || r.TraceCut {
-				t.Errorf("known %t, %v, unparsed %d", r.NAKsKnown, r.NAKs, r.Unparsed)
+			if !r.naksKnown || !slices.Equal(r.naks, want) || r.unparsed != 1 || r.moreNAKs || r.traceCut {
+				t.Errorf("known %t, %v, unparsed %d", r.naksKnown, r.naks, r.unparsed)
 			}
 			none := ", no driver on the console\n"
 			list := "  i2c.11:\n    0x0b receive, times: 1" + none + "  i2c.4:\n    0x0b send, times: 1" + none +
@@ -750,13 +722,13 @@ func TestPins(t *testing.T) {
 				t.Errorf("turned off again: %q", saw)
 			}
 			r := b.finish()
-			if !r.TraceCut || !strings.Contains(text(r), "the trace was longer than is read") {
+			if !r.traceCut || !strings.Contains(text(r), "the trace was longer than is read") {
 				t.Errorf("the report:\n%s", text(r))
 			}
 		})
 		t.Run("a trace the monitor will not turn off stops the run", func(t *testing.T) {
 			b := newBench(t)
-			b.prog.Configure(b.prog.Path, vmtest.Conf{Events: unanswered.Events, Refuse: "trace-event-set-state"})
+			b.prog.Configure(b.prog.Path, qemutest.Conf{Events: unanswered.Events, Refuse: "trace-event-set-state"})
 			b.start()
 			b.trace("")
 			if err := os.Truncate(filepath.Join(b.proc.Dir, emulated.TraceFile), traceBytes+1); err != nil {
@@ -773,7 +745,7 @@ func TestPins(t *testing.T) {
 			b.start()
 			b.trace("")
 			r := b.finish()
-			if out := text(r); !r.NAKsKnown || !strings.Contains(out, "not answered: none\n") ||
+			if out := text(r); !r.naksKnown || !strings.Contains(out, "not answered: none\n") ||
 				strings.Contains(out, "not understood") {
 				t.Errorf("the report:\n%s", out)
 			}
@@ -783,7 +755,7 @@ func TestPins(t *testing.T) {
 			b.prog.Configure(b.prog.Path, unanswered)
 			b.start()
 			r := b.finish()
-			if r.NAKsKnown || !strings.Contains(text(r), "not available: the trace could not be read") {
+			if r.naksKnown || !strings.Contains(text(r), "not available: the trace could not be read") {
 				t.Errorf("the report:\n%s", text(r))
 			}
 		})
@@ -818,8 +790,8 @@ func TestPins(t *testing.T) {
 			b.sweep()
 			r := b.finish()
 			want := []Pin{{"gpioP7", false, true, 5}, {"gpioZ0", false, true, 1}}
-			if !slices.Equal(r.Pins, want) || !strings.Contains(text(r), "gpioP7: rest 0, last 1, changes seen 5\n") {
-				t.Errorf("pins %v:\n%s", r.Pins, text(r))
+			if !slices.Equal(r.pins, want) || !strings.Contains(text(r), "gpioP7: rest 0, last 1, changes seen 5\n") {
+				t.Errorf("pins %v:\n%s", r.pins, text(r))
 			}
 		})
 		t.Run("a level a reset put back to rest is not a change of the firmware's", func(t *testing.T) {
@@ -832,8 +804,8 @@ func TestPins(t *testing.T) {
 			b.sweep()
 			b.proc.SetPin("gpioZ0", true)
 			b.sweep()
-			if r := b.finish(); !slices.Equal(r.Pins, []Pin{{"gpioZ0", false, true, 1}}) {
-				t.Errorf("pins %v", r.Pins)
+			if r := b.finish(); !slices.Equal(r.pins, []Pin{{"gpioZ0", false, true, 1}}) {
+				t.Errorf("pins %v", r.pins)
 			}
 		})
 		t.Run("a pin seen back at rest after each restart counts only the firmware driving it again", func(t *testing.T) {
@@ -851,8 +823,8 @@ func TestPins(t *testing.T) {
 				b.proc.SetPin("gpioZ0", true)
 				b.sweep()
 			}
-			if r := b.finish(); !slices.Equal(r.Pins, []Pin{{"gpioZ0", false, true, 4}}) {
-				t.Errorf("pins %v", r.Pins)
+			if r := b.finish(); !slices.Equal(r.pins, []Pin{{"gpioZ0", false, true, 4}}) {
+				t.Errorf("pins %v", r.pins)
 			}
 		})
 	})
@@ -916,15 +888,15 @@ func TestPrintedFile(t *testing.T) {
 		})
 		t.Run("the bound has room over the answer's time, within 30 minutes", func(t *testing.T) {
 			for at, want := range map[time.Duration]time.Duration{0: time.Minute, 30 * time.Second: time.Minute,
-				100 * time.Second: 4 * time.Minute, 20 * time.Minute: maxReady} {
-				r := &Report{Reached: []Reached{{StageRedfish, at}}}
+				100 * time.Second: 4 * time.Minute, 20 * time.Minute: MaxWithin} {
+				r := &Report{reached: []Reached{{StageRedfish, at}}}
 				if r.bound(within); r.recipe.Ready.Within != want {
 					t.Errorf("an answer at %v: %v, want %v", at, r.recipe.Ready.Within, want)
 				}
 			}
 		})
 		t.Run("what the lists leave out is said in the file too, and an empty one says none", func(t *testing.T) {
-			r := &Report{NAKsKnown: true, MoreNAKs: true, TraceCut: true}
+			r := &Report{naksKnown: true, moreNAKs: true, traceCut: true}
 			file := string(r.File())
 			for _, want := range []string{"the firmware drove: none\n", "#   and more, not listed\n",
 				"#   the trace was longer than is read"} {
@@ -1071,7 +1043,7 @@ func TestNotStarted(t *testing.T) {
 		}{
 			{"an emulator that is missing", func(b *bench) { b.cfg.QEMU += "-nothing" }, "cannot be run"},
 			{"an emulator that dies at once", func(b *bench) {
-				b.prog.Configure(b.prog.Path, vmtest.Conf{Die: "qemu: secret words\n"})
+				b.prog.Configure(b.prog.Path, qemutest.Conf{Die: "qemu: secret words\n"})
 			}, "did not start"},
 		} {
 			t.Run(c.name+" is the stage qemu, with a word and a file", func(t *testing.T) {
@@ -1087,8 +1059,8 @@ func TestNotStarted(t *testing.T) {
 					t.Errorf("last %v:\n%s", r.Furthest(), text(r))
 				}
 				loads(t, "boot", r.File())
-				if r.End != StageQEMU || !strings.Contains(text(r), "drove: not known: the emulator did not start\n") {
-					t.Errorf("at the end %v:\n%s", r.End, text(r))
+				if r.end != StageQEMU || !strings.Contains(text(r), "drove: not known: the emulator did not start\n") {
+					t.Errorf("at the end %v:\n%s", r.end, text(r))
 				}
 				if !strings.Contains(text(r), "not answered: not available: the emulator did not start") {
 					t.Errorf("the report:\n%s", text(r))
@@ -1106,31 +1078,31 @@ func TestNotStarted(t *testing.T) {
 					words       string
 					hint        bool
 				}{
-					{"built without one", vmtest.NoSandbox, "qemu: -sandbox on: not enabled\n", !vmtest.NoSandbox},
-					{"refused by the kernel", vmtest.NoSandbox, "qemu: seccomp filter not loaded\n", !vmtest.NoSandbox},
-					{"a flash too small", vmtest.NoSandbox, "qemu: secret words: requires 2 bytes, provides 1\n", false},
+					{"built without one", qemutest.NoSandbox, "qemu: -sandbox on: not enabled\n", !qemutest.NoSandbox},
+					{"refused by the kernel", qemutest.NoSandbox, "qemu: seccomp filter not loaded\n", !qemutest.NoSandbox},
+					{"a flash too small", qemutest.NoSandbox, "qemu: secret words: requires 2 bytes, provides 1\n", false},
 					{"run outside it", true, "qemu: -sandbox on: not enabled\n", false},
 				} {
 					b := newBench(t)
 					var log bytes.Buffer
 					b.cfg.Log, b.cfg.NoSandbox = &log, c.unsandboxed
-					b.prog.Configure(b.prog.Path, vmtest.Conf{Die: c.words})
+					b.prog.Configure(b.prog.Path, qemutest.Conf{Die: c.words})
 					r, err := Run(context.Background(), b.cfg)
 					if err != nil {
 						t.Fatalf("%s: Run: %v", c.name, err)
 					}
-					if !bytes.Equal(r.Emulator, []byte(c.words)) || log.String() != c.words {
-						t.Errorf("%s: kept %q, told %q", c.name, r.Emulator, log.String())
+					if !bytes.Equal(r.emulator, []byte(c.words)) || log.String() != c.words {
+						t.Errorf("%s: kept %q, told %q", c.name, r.emulator, log.String())
 					}
-					if !strings.HasPrefix(r.Stopped, "the emulator did not start as the recipe gives it") ||
-						strings.Contains(r.Stopped, "--no-sandbox") != c.hint || strings.Contains(r.Stopped, "qemu") {
-						t.Errorf("%s: %q", c.name, r.Stopped)
+					if !strings.HasPrefix(r.stopped, "the emulator did not start as the recipe gives it") ||
+						strings.Contains(r.stopped, "--no-sandbox") != c.hint || strings.Contains(r.stopped, "qemu") {
+						t.Errorf("%s: %q", c.name, r.stopped)
 					}
 				}
 			})
 		t.Run("the largest bound and flash are taken", func(t *testing.T) {
 			b := newBench(t)
-			b.cfg.Within = maxReady
+			b.cfg.Within = MaxWithin
 			if err := os.Truncate(b.cfg.Image, maxFlash); err != nil {
 				t.Fatal(err)
 			}
@@ -1173,7 +1145,7 @@ func TestNotStarted(t *testing.T) {
 }
 
 func TestDriversAtAddresses(t *testing.T) {
-	traced := vmtest.Conf{Events: emulated.UnansweredEvent + "\n"}
+	traced := qemutest.Conf{Events: emulated.UnansweredEvent + "\n"}
 	t.Run("T-EMUC-182", func(t *testing.T) {
 		t.Run("an unanswered address has the driver the console bound there, by the bus's number", func(t *testing.T) {
 			b := newBench(t)
@@ -1271,8 +1243,8 @@ func TestWatchedInputs(t *testing.T) {
 			}
 			r := b.finish()
 			want := watches + ":\n  gpioB1\n  gpioN7, named HEARTBEAT_N\n"
-			if !slices.Equal(r.Watched, []string{"gpioB1", "gpioN7"}) || !strings.Contains(text(r), want) {
-				t.Errorf("watched %q:\n%s", r.Watched, text(r))
+			if !slices.Equal(r.watched, []string{"gpioB1", "gpioN7"}) || !strings.Contains(text(r), want) {
+				t.Errorf("watched %q:\n%s", r.watched, text(r))
 			}
 		})
 		t.Run("an answer of the monitor that is no word leaves them not known", func(t *testing.T) {
@@ -1280,16 +1252,17 @@ func TestWatchedInputs(t *testing.T) {
 			b.boardImage()
 			b.start()
 			b.proc.Monitor("Cannot access memory\r\n")
-			if r := b.finish(); len(r.Watched) != 0 ||
+			if r := b.finish(); len(r.watched) != 0 ||
 				!strings.Contains(text(r), watches+": not known: the monitor did not read the controller's registers\n") {
-				t.Errorf("watched %q:\n%s", r.Watched, text(r))
+				t.Errorf("watched %q:\n%s", r.watched, text(r))
 			}
 		})
 		t.Run("an image with no main controller does not have them asked", func(t *testing.T) {
 			b := newBench(t)
 			b.start()
 			r := b.finish()
-			if !strings.Contains(text(r), watches+": not known: the image's device tree names no main gpio controller\n") {
+			why := "the image's device tree names no line of the main gpio controller"
+			if !strings.Contains(text(r), watches+": not known: "+why+"\n") {
 				t.Errorf("the report:\n%s", text(r))
 			}
 		})

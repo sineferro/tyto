@@ -8,13 +8,11 @@ import (
 
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/ipmi/records"
+	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // ErrConfig refuses a Config that no engine can serve. It names the rule broken in fixed words.
 var ErrConfig = errors.New("ipmi: config cannot be served")
-
-// DefaultSessions is Config.Sessions where it is not set.
-const DefaultSessions = 15
 
 // Config is what the surface is told. A field left at its zero value has the default it names.
 type Config struct {
@@ -69,8 +67,8 @@ type Config struct {
 	// InvalidSensor is how a sensor without a valid reading answers. The default is a raw value of zero, with the reading
 	// unavailable and the sensor scanned.
 	InvalidSensor *InvalidSensor
-	// MostRead is the most bytes of a FRU inventory device that a read gives. The default is the most there may be,
-	// DefaultMostRead.
+	// MostRead is the most bytes of a FRU inventory device that a read gives. The default is the most there may be, which
+	// is what an answer holds beside their count.
 	MostRead int
 	// WarmReset serves Warm Reset, as the reset that Cold Reset is.
 	WarmReset bool
@@ -141,14 +139,14 @@ type Capabilities struct {
 
 // Statuses are the status codes that refuse a session setup, by what is wrong.
 type Statuses struct {
-	NoSuite     ipmi.Status // no offered suite is proposed, or none at the level asked for: ipmi.StatusNoSuiteMatch
-	NoResources ipmi.Status // every session is taken: ipmi.StatusNoResources
-	Level       ipmi.Status // an Open Session Request for a level there is not: ipmi.StatusInvalidRole
-	UnknownUser ipmi.Status // no such user, or not of the level it is looked up with: ipmi.StatusUnauthorizedName
-	Disabled    ipmi.Status // AccessDisabled, or User.Login refused: ipmi.StatusUnauthorizedName
-	NameLength  ipmi.Status // a name over 16 bytes, or padded: ipmi.StatusInvalidNameLength
-	Privilege   ipmi.Status // RAKP Message 1 for a level there is not, or of a user with no access: ipmi.StatusUnauthorizedRole
-	Integrity   ipmi.Status // the console does not hold the password: ipmi.StatusInvalidCheckValue
+	NoSuite     rmcp.Status // no offered suite is proposed, or none at the level asked for: rmcp.StatusNoSuiteMatch
+	NoResources rmcp.Status // every session is taken: rmcp.StatusNoResources
+	Level       rmcp.Status // an Open Session Request for a level there is not: rmcp.StatusInvalidRole
+	UnknownUser rmcp.Status // no such user, or not of the level it is looked up with: rmcp.StatusUnauthorizedName
+	Disabled    rmcp.Status // AccessDisabled, or User.Login refused: rmcp.StatusUnauthorizedName
+	NameLength  rmcp.Status // a name over 16 bytes, or padded: rmcp.StatusInvalidNameLength
+	Privilege   rmcp.Status // RAKP Message 1 for a level there is not, or of a user with no access: rmcp.StatusUnauthorizedRole
+	Integrity   rmcp.Status // the console does not hold the password: rmcp.StatusInvalidCheckValue
 }
 
 // Codes are the completion codes that refuse a command, by what is wrong.
@@ -190,7 +188,7 @@ const (
 // User is an account as IPMI sees it.
 type User struct {
 	ID    uint8 // the user id, up to 63
-	Key   ipmi.Key
+	Key   rmcp.Key
 	Limit ipmi.Privilege // the highest level it may have, zero being no access
 	// Login is told of the login that the user was looked up for, once: whether the console proved that it holds the
 	// password. What it returns is whether the user is let in. Where it is not though the password was right, since its

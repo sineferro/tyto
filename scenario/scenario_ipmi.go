@@ -124,7 +124,7 @@ func (r *play) ipmi(ctx context.Context, st *roost.IPMI) Failure {
 		return f
 	}
 	if why, idx := r.judgeIPMI(st.Expect, a); why != "" {
-		return Failure{Request: -1, Check: idx, Why: why}
+		return failed(why, idx)
 	}
 	return r.saveIPMI(st.Save, a.data)
 }

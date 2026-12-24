@@ -117,12 +117,10 @@ func servesIPMI(r *admission.Resolved) bool {
 // ipmiSurfaceNow is the surface the IPMI socket suits: that of the life the node serves now or, at a level that serves no
 // IPMI, one that stays crashed, so that the socket's port is kept and refuses.
 func (n *Node) ipmiSurfaceNow() *surf.Surface {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.life.ipmi == nil {
-		return n.unserved
+	if v := n.lifeNow().ipmi; v != nil {
+		return v.surface
 	}
-	return n.life.ipmi.surface
+	return n.unserved
 }
 
 // packets is a UDP socket as a gate takes one: what it accepts is the next datagram.
@@ -177,12 +175,7 @@ const readPause = 5 * time.Millisecond
 // answerIPMI answers the datagrams that come while l is served, one at a time, until ctx ends or the socket is lost. A panic
 // in it is l's crash.
 func (n *Node) answerIPMI(ctx context.Context, g *gate, l *life) (err error) {
-	defer func() {
-		if recover() != nil {
-			n.crash(l, ipmiSurface)
-			err = nil
-		}
-	}()
+	defer caught(func() { n.crash(l, ipmiSurface); err = nil })
 	d := g.door(n.index).(*door)
 	defer context.AfterFunc(ctx, func() { d.Close() })()
 	l.ipmi.serving = ctx

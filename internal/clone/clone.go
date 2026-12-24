@@ -12,47 +12,77 @@ import (
 // callers, and none may see another's edits. Unexported fields stay shared, and nothing outside a type's package can
 // edit them. Arrays and interfaces are shared too: no value kept holds one.
 func Of[T any](v T) T {
-	return copyOf(reflect.ValueOf(&v).Elem()).Interface().(T)
+	own(reflect.ValueOf(&v).Elem())
+	return v
 }
 
-func copyOf(v reflect.Value) reflect.Value {
+// own gives v, a copy that shares everything it reaches, its own of what its exported fields reach.
+func own(v reflect.Value) {
+	if v.Kind() == reflect.Struct {
+		for _, i := range deep(v.Type()) {
+			own(v.Field(i))
+		}
+		return
+	}
+	if flat(v.Type()) || v.IsNil() {
+		return
+	}
 	switch v.Kind() {
 	case reflect.Map:
-		if v.IsNil() {
-			return v
-		}
 		out := reflect.MakeMapWithSize(v.Type(), v.Len())
+		key, elem := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
 		for it := v.MapRange(); it.Next(); {
-			out.SetMapIndex(copyOf(it.Key()), copyOf(it.Value()))
+			key.SetIterKey(it)
+			elem.SetIterValue(it)
+			own(key)
+			own(elem)
+			out.SetMapIndex(key, elem)
 		}
-		return out
+		v.Set(out)
 	case reflect.Slice:
-		if v.IsNil() {
-			return v
-		}
 		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
-		for i := range v.Len() {
-			out.Index(i).Set(copyOf(v.Index(i)))
-		}
-		return out
-	case reflect.Pointer:
-		if v.IsNil() {
-			return v
-		}
-		out := reflect.New(v.Type().Elem())
-		out.Elem().Set(copyOf(v.Elem()))
-		return out
-	case reflect.Struct:
-		out := reflect.New(v.Type()).Elem()
-		out.Set(v)
-		for i := range v.NumField() {
-			if v.Type().Field(i).IsExported() {
-				out.Field(i).Set(copyOf(v.Field(i)))
+		reflect.Copy(out, v)
+		if !flat(v.Type().Elem()) {
+			for i := range out.Len() {
+				own(out.Index(i))
 			}
 		}
-		return out
+		v.Set(out)
+	case reflect.Pointer:
+		out := reflect.New(v.Type().Elem())
+		out.Elem().Set(v.Elem())
+		own(out.Elem())
+		v.Set(out)
 	}
-	return v
+}
+
+// flat says whether a copy of a value of type t shares nothing that Of copies.
+func flat(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Map, reflect.Slice, reflect.Pointer:
+		return false
+	case reflect.Struct:
+		return len(deep(t)) == 0
+	}
+	return true
+}
+
+// deeps holds what deep answered for each struct type: asking reflect for a type's fields costs more than copying them.
+var deeps sync.Map
+
+// deep is the exported fields of the struct type t that are not flat.
+func deep(t reflect.Type) []int {
+	if is, ok := deeps.Load(t); ok {
+		return is.([]int)
+	}
+	var is []int
+	for i := range t.NumField() {
+		if f := t.Field(i); f.IsExported() && !flat(f.Type) {
+			is = append(is, i)
+		}
+	}
+	deeps.Store(t, is)
+	return is
 }
 
 // Memo keeps values by key, within Most of them and Bytes of memory as Size measures them, the oldest let go first;

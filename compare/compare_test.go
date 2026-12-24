@@ -7,9 +7,16 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,9 +29,11 @@ import (
 	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -610,4 +619,162 @@ func TestRunRelayedLogs(t *testing.T) {
 			t.Errorf("Run = %v, out %q; want the set the same", err, out.String())
 		}
 	})
+}
+
+// diffedStandIn captures a stand-in that serves served, as a compare captures its node, and diffs it against a store of
+// held. The stand-in drops the reads of one path, or cuts them short in the body, during the capture, and after it too
+// where it stays broken.
+func diffedStandIn(t *testing.T, held, served map[string]string, broken string, cut, stays bool) []Difference {
+	t.Helper()
+	// The capture scrubs both from what it records, so neither may be a part of a head.
+	const user, password = "stand-in-user", "stand-in-secret"
+	var recs []answerer.Record
+	for p, b := range held {
+		recs = append(recs, answerer.Record{Path: p, Status: 200, Body: []byte(b), Headers: []answerer.Header{
+			{Name: "Content-Length", Value: strconv.Itoa(len(b))}, {Name: "Content-Type", Value: "application/json"}}})
+	}
+	s, _, err := importer.ImportRecords(recs, importer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failing atomic.Bool
+	failing.Store(true)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, ok := served[strings.TrimSuffix(r.URL.Path, "/")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		drop := failing.Load() && r.URL.Path == broken
+		if drop && !cut {
+			panic(http.ErrAbortHandler)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+		if drop {
+			_, _ = w.Write([]byte(b[:len(b)/2]))
+			_ = http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		}
+		_, _ = w.Write([]byte(b))
+	}))
+	t.Cleanup(srv.Close)
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lim := limitsFor(nil, len(recs))
+	dir, err := atrest.Open("", filepath.Join(t.TempDir(), "capture"), "compare", clock.Real().Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &capture.Run{Target: target, Auth: capture.Auth{Basic: true, User: user, Password: password}, Limits: lim,
+		Clock: clock.Real(), Out: dir, Dial: (&net.Dialer{}).DialContext, Resolver: &net.Resolver{}, Platform: "compare",
+		Role: "bmc", Insecure: true}
+	if err := ended(run.Do(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	failing.Store(stays)
+	d, err := capdir.OpenCapture(dir.Path, capdir.DefaultTotal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	c := &wire.Client{Addr: target.Host, Dial: (&net.Dialer{}).DialContext, Clock: clock.Real(), Timeout: lim.Timeout,
+		MaxBody: lim.MaxBody,
+		//nolint:gosec // the test's own stand-in
+		TLS: &tls.Config{InsecureSkipVerify: true}}
+	t.Cleanup(func() { c.Close() })
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+password))
+	diffs, err := Diff(s, Crawled(d), reader(context.Background(), c, target.Host, basic), nil,
+		Bounds{Body: lim.MaxBody, Total: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return diffs
+}
+
+func TestDiffFailedReads(t *testing.T) {
+	t.Parallel()
+	const (
+		one = "/redfish/v1/Systems/1"
+		two = "/redfish/v1/Systems/2"
+		sub = one + "/Sub"
+	)
+	held := map[string]string{
+		"/redfish/v1":         `{"@odata.id": "/redfish/v1", "Systems": {"@odata.id": "/redfish/v1/Systems"}}`,
+		"/redfish/v1/Systems": `{"Members": [{"@odata.id": "` + one + `"}, {"@odata.id": "` + two + `"}]}`,
+		one:                   `{"Sub": {"@odata.id": "` + sub + `"}}`,
+		two:                   `{"Name": "two"}`,
+		sub:                   `{"Name": "sub"}`,
+	}
+	// less serves one link fewer and not what lies below one.
+	less := maps.Clone(held)
+	less["/redfish/v1/Systems"] = `{"Members": [{"@odata.id": "` + one + `"}]}`
+	delete(less, sub)
+	for _, c := range []struct {
+		name       string
+		served     map[string]string
+		cut, stays bool
+		want       []Difference
+	}{
+		{name: "a read dropped once is read again, and what it links with it", served: held},
+		{name: "a read always dropped is failed, and what it links is compared", served: held, stays: true,
+			want: []Difference{{one, "", Failed}}},
+		{name: "a read always cut in its body is failed", served: held, cut: true, stays: true,
+			want: []Difference{{one, "", Failed}}},
+		{name: "beside a failed read, what is not served is missing", served: less, stays: true,
+			want: []Difference{{"/redfish/v1/Systems", "/Members", Length}, {"/redfish/v1/Systems", "Content-Length", Header},
+				{one, "", Failed}, {sub, "", Missing}, {two, "", Missing}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := diffedStandIn(t, held, c.served, one, c.cut, c.stays); !slices.Equal(got, c.want) {
+				t.Errorf("Diff = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestRetried(t *testing.T) {
+	t.Parallel()
+	dropped := errors.New("dropped")
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, c := range []struct {
+		name  string
+		ctx   context.Context
+		fails int
+		calls int
+		want  Read
+		err   error
+	}{
+		{"a read that fails short of the tries is given", context.Background(), 2, 3, Read{Status: 200}, nil},
+		{"one that fails them all is a failed read", context.Background(), 3, 3, Read{Failed: true}, nil},
+		{"one once the run has ended is its error", ended, 3, 1, Read{}, dropped},
+	} {
+		calls := 0
+		got, err := retried(c.ctx, 3, func() (Read, error) {
+			if calls++; calls <= c.fails {
+				return Read{}, dropped
+			}
+			return Read{Status: 200}, nil
+		})
+		if !errors.Is(err, c.err) || calls != c.calls || got.Status != c.want.Status || got.Failed != c.want.Failed {
+			t.Errorf("%s: retried = %+v, %v in %d calls, want %+v, %v in %d", c.name, got, err, calls, c.want, c.err, c.calls)
+		}
+	}
+}
+
+func TestEndOf(t *testing.T) {
+	t.Parallel()
+	failed, differs := Difference{Class: Failed}, Difference{Class: Missing}
+	for _, c := range []struct {
+		diffs []Difference
+		want  exit.Kind
+	}{{nil, exit.OK}, {[]Difference{failed}, ExitStopped}, {[]Difference{failed, differs}, ExitDiffers}} {
+		if got := endOf(c.diffs); got != c.want {
+			t.Errorf("endOf(%v) = %d, want %d", c.diffs, got, c.want)
+		}
+	}
 }

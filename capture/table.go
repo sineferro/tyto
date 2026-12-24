@@ -221,7 +221,7 @@ var settings = slices.Concat([]row{
 		func(l *Limits) *int { return &l.MaxRequests }).resumeAs(resumeRaised),
 	duration("max-runtime", "2h", "time after which the run stops", durationOrMore, "",
 		func(l *Limits) *time.Duration { return &l.MaxRuntime }).resumeAs(resumeRaised),
-	duration("relogin-window", "60s", "time within which a second 401 stops the run", durationOrMore, "",
+	duration("relogin-window", "60s", "time after a login within which a 401 sets off no other", durationOrMore, "",
 		func(l *Limits) *time.Duration { return &l.ReloginWindow }).fixed(),
 	count("latency-factor", "1", "times the previous request's time to wait after its end; 0 turns it off", 0,
 		func(l *Limits) *int { return &l.LatencyFactor }).fixed(),

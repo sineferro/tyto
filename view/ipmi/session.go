@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // session is an open session. Everything of it is its own: its keys, its window of the console's sequence numbers, and the
@@ -20,8 +21,8 @@ type session struct {
 	level, limit ipmi.Privilege
 	from         netip.AddrPort // of the console's last packet, which may move
 	last         time.Time      // of that packet
-	cipher       ipmi.Cipher
-	window       ipmi.Window
+	cipher       rmcp.Cipher
+	window       rmcp.Window
 	answered     uint32 // the last sequence number it answered with
 	standing     func() ipmi.Privilege
 }
@@ -36,9 +37,9 @@ func (e *Engine) sessionOf(id uint32) *session {
 }
 
 // inSession answers a command of a session. The packet is judged before anything of the session moves.
-func (c *call) inSession(p ipmi.Packet) []byte {
+func (c *call) inSession(p rmcp.Packet) []byte {
 	e := c.e
-	if p.Type == ipmi.PayloadSOL && e.cfg.sol == nil {
+	if p.Type == rmcp.PayloadSOL && e.cfg.sol == nil {
 		return c.drop(&e.dropped.Unserved)
 	}
 	s := e.sessionOf(p.SessionID)
@@ -47,30 +48,30 @@ func (c *call) inSession(p ipmi.Packet) []byte {
 	}
 	payload, err := s.cipher.Open(p, &s.window)
 	switch {
-	case errors.Is(err, ipmi.ErrSequence):
+	case errors.Is(err, rmcp.ErrSequence):
 		return c.drop(&e.dropped.Sequence)
-	case errors.Is(err, ipmi.ErrProtection), errors.Is(err, ipmi.ErrIntegrity):
+	case errors.Is(err, rmcp.ErrProtection), errors.Is(err, rmcp.ErrIntegrity):
 		return c.drop(&e.dropped.Integrity)
 	case err != nil:
 		return c.drop(&e.dropped.Malformed)
 	}
 	// The packet is the console's own, so it keeps the session open and moves it, whatever the message in it is.
 	s.last, s.from = c.now, c.from
-	if p.Type == ipmi.PayloadSOL {
+	if p.Type == rmcp.PayloadSOL {
 		return c.serial(s, payload)
 	}
 	m, wrong := c.request(payload)
 	if wrong != nil {
 		return c.drop(wrong)
 	}
-	return c.answer(s, m, func(b []byte) []byte { return e.seal(s, ipmi.PayloadIPMI, b) })
+	return c.answer(s, m, func(b []byte) []byte { return e.seal(s, rmcp.PayloadIPMI, b) })
 }
 
 // seal is the packet that carries a payload to the console of the session. It works for a session that has ended since, and
 // does not fail: the console's id was checked as the setup began, and the number is never zero.
 func (e *Engine) seal(s *session, kind uint8, payload []byte) []byte {
 	s.answered = max(1, s.answered+1) // zero is no sequence number
-	p := ipmi.Packet{Type: kind, SessionID: s.console, Sequence: s.answered, Payload: payload}
+	p := rmcp.Packet{Type: kind, SessionID: s.console, Sequence: s.answered, Payload: payload}
 	return bytesOf(s.cipher.Seal(p, e.rand.block()))
 }
 

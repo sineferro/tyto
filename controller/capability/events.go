@@ -53,17 +53,14 @@ func buildEvents(s *Set, b *building, caps platform.Capabilities) error {
 		return nil
 	}
 	var root struct{ EventService ref }
-	at := svc.Service
-	switch {
-	case at != "":
-		r, err := b.resolved(at)
-		if err != nil {
-			return err
+	at, err := b.resolved(svc.Service)
+	if err != nil {
+		return err
+	}
+	if at == "" {
+		if !body(b.ctx.Source, "/redfish/v1", &root) {
+			return ErrConfig
 		}
-		at = r
-	case !body(b.ctx.Source, "/redfish/v1", &root):
-		return ErrConfig
-	default:
 		at = root.EventService.ID
 	}
 	var es struct {

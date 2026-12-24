@@ -88,6 +88,7 @@ A step has exactly one of seven kinds: the six below, and `request`, a `session`
 
 **`session`** logs in, sends requests and logs out on every way out. `login` is `admin` or `{user, password}`. Each request
 has a `method` and a `path`, and may have a `body`, `match` (send `If-Match` with the ETag last read), `expect` and `save`.
+A `body` written as `null` sends a JSON `null`, as `~` and `body:` with nothing after it do; leave the key out to send none.
 A request with `each: {in: <saved list>}` repeats once per element, as `{item}`; see `boot-override.yaml` for it, patching
 the boot override once for each target the machine listed.
 

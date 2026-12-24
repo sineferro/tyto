@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"strings"
 	"syscall"
 
 	"github.com/sineferro/tyto/internal/exit"
@@ -43,24 +42,12 @@ type traceIn struct {
 	// dropped are the records whose lines are log entries, left out; cleared those whose answers are log entry
 	// collections, which keep no member.
 	dropped, cleared map[int]bool
+	attrs            *attrIndex // what the registries tell of attributes
 }
 
 type ownKey struct {
 	line  int
 	value string
-}
-
-func secretName(name string) bool {
-	n := strings.ToLower(name)
-	return strings.Contains(n, "token") || strings.Contains(n, "auth") || strings.Contains(n, "cookie") ||
-		strings.Contains(n, "session")
-}
-
-func credName(name string) bool {
-	n := strings.ToLower(name)
-	return strings.Contains(n, "password") || strings.Contains(n, "secret") || strings.Contains(n, "token") ||
-		strings.Contains(n, "key") || strings.Contains(n, "pwd") || strings.Contains(n, "passwd") ||
-		strings.Contains(n, "passphrase") || strings.Contains(n, "community") || n == "pass"
 }
 
 var (
@@ -144,7 +131,7 @@ func readTraceRoot(root *os.Root, dir string, lim limits, cost int64, hooked, ma
 	if at, err := f.Stat(); err != nil || !os.SameFile(ti, at) {
 		return nil, errTraceChanged
 	}
-	copy(t.whole[:], hh.h.Sum(nil))
+	copy(t.whole[:], hh.sum())
 	spent := ti.Size()
 	for k, rec := range t.recs {
 		if rec.Line == nil {

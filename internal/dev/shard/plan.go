@@ -21,9 +21,22 @@ import (
 // its test cache.
 func Plan(names []string, times map[string]float64, k int) [][]string {
 	k = max(1, min(k, len(names)))
-	known := make([]float64, 0, len(names))
-	for _, n := range names {
-		if w, ok := times[n]; ok {
+	sets := make([][]string, 0, k)
+	for _, part := range partition(weighed(names, func(n string) (float64, bool) { w, ok := times[n]; return w, ok }), k) {
+		var set []string
+		for _, it := range part {
+			set = append(set, it.key)
+		}
+		sets = append(sets, set)
+	}
+	return slices.DeleteFunc(sets, func(s []string) bool { return len(s) == 0 })
+}
+
+// weighed is an item for each key, of its recorded time, or where it has none of the median of the others', or 1.
+func weighed(keys []string, recorded func(key string) (float64, bool)) []item {
+	var known []float64
+	for _, k := range keys {
+		if w, ok := recorded(k); ok {
 			known = append(known, w)
 		}
 	}
@@ -32,35 +45,15 @@ func Plan(names []string, times map[string]float64, k int) [][]string {
 		slices.Sort(known)
 		unknown = known[len(known)/2]
 	}
-	weight := func(n string) float64 {
-		if w, ok := times[n]; ok {
-			return w
+	items := make([]item, len(keys))
+	for i, k := range keys {
+		w, ok := recorded(k)
+		if !ok {
+			w = unknown
 		}
-		return unknown
+		items[i] = item{w: w, key: k}
 	}
-	sorted := slices.Clone(names)
-	slices.SortFunc(sorted, func(a, b string) int {
-		if wa, wb := weight(a), weight(b); wa != wb {
-			if wa > wb {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a, b)
-	})
-	shards := make([][]string, k)
-	load := make([]float64, k)
-	for _, n := range sorted {
-		lightest := 0
-		for i := range load {
-			if load[i] < load[lightest] {
-				lightest = i
-			}
-		}
-		shards[lightest] = append(shards[lightest], n)
-		load[lightest] += weight(n)
-	}
-	return slices.DeleteFunc(shards, func(s []string) bool { return len(s) == 0 })
+	return items
 }
 
 // Pattern is the -run expression that selects exactly the named top-level tests.

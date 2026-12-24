@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/internal/format/trace"
-	"github.com/sineferro/tyto/testing/hooks"
 )
 
 func TestHeldLinesLost(t *testing.T) {
@@ -55,13 +54,13 @@ func TestHeldLinesLost(t *testing.T) {
 		s.q.mu.Unlock()
 		var fail atomic.Bool
 		fail.Store(true)
-		hooks.OnTraceWrite(func(file string, n int) (int, error) {
+		trace.OnWrite(func(file string, n int) (int, error) {
 			if file == trace.File && fail.CompareAndSwap(true, false) {
 				return 0, errors.New("the disk refused it")
 			}
 			return n, nil
 		})
-		t.Cleanup(func() { hooks.OnTraceWrite(nil) })
+		t.Cleanup(func() { trace.OnWrite(nil) })
 		s.q.push(testLine(2))
 		end()
 		tr, disk := readTrace(t, dir)
@@ -78,11 +77,13 @@ func TestPlaceSize(t *testing.T) {
 	t.Run("an upload's place, with its parts and its answer's body, is sized for the line put in it", func(t *testing.T) {
 		s, _, _ := limitedServer(t, 1<<20, nil, io.Discard, nil)
 		sized := make(chan bool, 1)
-		hooks.OnRecordWrite(func(int) {
-			it := s.q.current()
+		OnWrite(func(int) {
+			s.q.mu.Lock()
+			it := s.q.holding
+			s.q.mu.Unlock()
 			sized <- it.size == size(it.line)
 		})
-		t.Cleanup(func() { hooks.OnRecordWrite(nil) })
+		t.Cleanup(func() { OnWrite(nil) })
 		const ct = "multipart/form-data; boundary=b"
 		body := "--b\r\nContent-Disposition: form-data; name=\"p\"\r\nContent-Type: application/json\r\n\r\n{}\r\n" +
 			"--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"f.bin\"\r\n\r\nfirmware\r\n--b--\r\n"
@@ -126,13 +127,13 @@ func TestLostLineBodies(t *testing.T) {
 	failTrace := func(t *testing.T) {
 		var fail atomic.Bool
 		fail.Store(true)
-		hooks.OnTraceWrite(func(file string, n int) (int, error) {
+		trace.OnWrite(func(file string, n int) (int, error) {
 			if file == trace.File && fail.CompareAndSwap(true, false) {
 				return 0, errors.New("the disk refused it")
 			}
 			return n, nil
 		})
-		t.Cleanup(func() { hooks.OnTraceWrite(nil) })
+		t.Cleanup(func() { trace.OnWrite(nil) })
 	}
 	t.Run("a line lost with the gap before it to a disk fault removes its stored body and gives back its bytes",
 		func(t *testing.T) {

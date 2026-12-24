@@ -11,13 +11,14 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
 // message is a request as a console writes it.
 func message(netFn, command uint8, data ...byte) []byte {
-	return sealed(ipmi.Message{To: 0x20, From: 0x81, NetFn: netFn, Sequence: 5, Command: command, Data: data}.MarshalBinary())
+	return sealed(rmcp.Message{To: 0x20, From: 0x81, NetFn: netFn, Sequence: 5, Command: command, Data: data}.MarshalBinary())
 }
 
 // raised is a session of the login at a level, or at the level it starts with where that is lower still.
@@ -203,7 +204,7 @@ func TestCommandData(t *testing.T) {
 			legacy, _ := con.LegacyCommand(r.ctx, app, c.command, c.data...)
 			outside, _ := con.Command(r.ctx, app, c.command, c.data...)
 			inside, _ := s.Command(r.ctx, app, c.command, c.data...)
-			for i, m := range []ipmi.Message{legacy, outside, inside} {
+			for i, m := range []rmcp.Message{legacy, outside, inside} {
 				if m.Completion != c.code || !bytes.Equal(m.Data, c.want) {
 					t.Errorf("framing %d: %#x %x, want %#x %x", i, m.Completion, m.Data, c.code, c.want)
 				}
@@ -253,25 +254,25 @@ func TestHandlers(t *testing.T) {
 	within := view.Session{ID: s.ID, User: "root", Level: operator}
 	for _, c := range []struct {
 		name  string
-		send  func(netFn uint8) (ipmi.Message, error)
+		send  func(netFn uint8) (rmcp.Message, error)
 		netFn uint8
 		code  uint8
 		data  []byte
 		seen  []view.Request
 	}{
-		{"in a session", func(n uint8) (ipmi.Message, error) { return s.Command(r.ctx, n, 0x2d, 7, 8) }, 0x04, 0, []byte{1, 2},
+		{"in a session", func(n uint8) (rmcp.Message, error) { return s.Command(r.ctx, n, 0x2d, 7, 8) }, 0x04, 0, []byte{1, 2},
 			[]view.Request{{Channel: 4, Session: within, Data: []byte{7, 8}}}},
-		{"the number in another function", func(n uint8) (ipmi.Message, error) { return s.Command(r.ctx, n, 0x2d) }, 0x06, 0xcb,
+		{"the number in another function", func(n uint8) (rmcp.Message, error) { return s.Command(r.ctx, n, 0x2d) }, 0x06, 0xcb,
 			[]byte{3}, []view.Request{{Channel: 4, Session: within}}},
-		{"outside a session", func(n uint8) (ipmi.Message, error) { return con.Command(r.ctx, n, 0x2d) }, 0x06, 0xcb, []byte{3},
+		{"outside a session", func(n uint8) (rmcp.Message, error) { return con.Command(r.ctx, n, 0x2d) }, 0x06, 0xcb, []byte{3},
 			[]view.Request{{Channel: 4}}},
-		{"outside a session, in 1.5 framing", func(n uint8) (ipmi.Message, error) { return con.LegacyCommand(r.ctx, n, 0x2d) },
+		{"outside a session, in 1.5 framing", func(n uint8) (rmcp.Message, error) { return con.LegacyCommand(r.ctx, n, 0x2d) },
 			0x06, 0xcb, []byte{3}, []view.Request{{Channel: 4}}},
-		{"a command for a session outside one", func(n uint8) (ipmi.Message, error) { return con.Command(r.ctx, n, 0x2d) },
+		{"a command for a session outside one", func(n uint8) (rmcp.Message, error) { return con.Command(r.ctx, n, 0x2d) },
 			0x04, 0xd4, nil, nil},
-		{"one not served, in a session", func(n uint8) (ipmi.Message, error) { return s.Command(r.ctx, n, 0x2d) }, 0x0a, 0xc1,
+		{"one not served, in a session", func(n uint8) (rmcp.Message, error) { return s.Command(r.ctx, n, 0x2d) }, 0x0a, 0xc1,
 			nil, nil},
-		{"one not served, outside a session", func(n uint8) (ipmi.Message, error) { return con.Command(r.ctx, n, 0x2d, 7, 8, 9) },
+		{"one not served, outside a session", func(n uint8) (rmcp.Message, error) { return con.Command(r.ctx, n, 0x2d, 7, 8, 9) },
 			0x2e, 0xc1, []byte{7, 8, 9}, nil},
 	} {
 		seen = nil
@@ -310,17 +311,17 @@ func TestLevelsOfSessionCommands(t *testing.T) {
 // An answer goes from the address and the logical unit asked to those that asked, under the number they gave.
 func TestAnswerAddresses(t *testing.T) {
 	r := serving(t, view.Config{})
-	ask := ipmi.Message{To: 0x20, ToLUN: 1, From: 0x83, FromLUN: 2, NetFn: app, Sequence: 0x2a, Command: getCapabilities,
+	ask := rmcp.Message{To: 0x20, ToLUN: 1, From: 0x83, FromLUN: 2, NetFn: app, Sequence: 0x2a, Command: getCapabilities,
 		Data: []byte{0x8e, 4}}
-	b := r.engine.Handle(address(1), sealed(ipmi.Encode(ipmi.Legacy{Payload: sealed(ask.MarshalBinary())})))
-	d, err := ipmi.Decode(b, len(b))
-	answer, ok := d.(ipmi.Legacy)
+	b := r.engine.Handle(address(1), sealed(rmcp.Encode(rmcp.Legacy{Payload: sealed(ask.MarshalBinary())})))
+	d, err := rmcp.Decode(b, len(b))
+	answer, ok := d.(rmcp.Legacy)
 	if err != nil || !ok {
 		t.Fatalf("the answer is a %T, %v", d, err)
 	}
-	got, err := ipmi.ParseMessage(answer.Payload)
+	got, err := rmcp.ParseMessage(answer.Payload)
 	got.Data = nil
-	if want := (ipmi.Message{To: 0x83, ToLUN: 2, From: 0x20, FromLUN: 1, NetFn: app | 1, Sequence: 0x2a,
+	if want := (rmcp.Message{To: 0x83, ToLUN: 2, From: 0x20, FromLUN: 1, NetFn: app | 1, Sequence: 0x2a,
 		Command: getCapabilities}); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("the answer is %+v, %v, want %+v", got, err, want)
 	}
@@ -333,10 +334,10 @@ func TestLongAnswers(t *testing.T) {
 			Run: func(view.Request) (uint8, []byte) { return 0, make([]byte, n) }}}})
 		con := r.console(1)
 		s := r.login(con, as("root"))
-		for framing, send := range map[string]func() (ipmi.Message, error){
-			"1.5":     func() (ipmi.Message, error) { return con.LegacyCommand(r.ctx, probes, 1) },
-			"RMCP+":   func() (ipmi.Message, error) { return con.Command(r.ctx, probes, 1) },
-			"session": func() (ipmi.Message, error) { return s.Command(r.ctx, probes, 1) },
+		for framing, send := range map[string]func() (rmcp.Message, error){
+			"1.5":     func() (rmcp.Message, error) { return con.LegacyCommand(r.ctx, probes, 1) },
+			"RMCP+":   func() (rmcp.Message, error) { return con.Command(r.ctx, probes, 1) },
+			"session": func() (rmcp.Message, error) { return s.Command(r.ctx, probes, 1) },
 		} {
 			m, err := send()
 			if want == 0 && (err != nil || len(m.Data) != n) || want != 0 && (!errors.Is(err, code(want)) || len(m.Data) != 0) {

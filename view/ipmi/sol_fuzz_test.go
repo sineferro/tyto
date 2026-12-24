@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -57,7 +57,7 @@ func FuzzSOL(f *testing.F) {
 			n := min(int(steps[3]), len(steps)-4)
 			payload := steps[4 : 4+n]
 			steps = steps[4+n:]
-			if m, err := ipmi.ParseSOL(payload); err == nil {
+			if m, err := rmcp.ParseSOL(payload); err == nil {
 				given += len(m.Data)
 				if err := p.Send(r.ctx, m); err != nil {
 					t.Fatal(err)

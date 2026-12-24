@@ -3,17 +3,19 @@
 package credential
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
 	"slices"
+	"sync"
 
 	"golang.org/x/crypto/scrypt"
 )
 
 // Key is what a resume knows an earlier run's secrets by without holding them: stretched from the password, which
 // the operator gives again, and a capture's salt.
-type Key struct{ mac []byte }
+type Key struct{ mac func() []byte }
 
 // Digest is a secret's form as a key knows it: its length and a MAC, and nothing a guess at the password could be
 // tested against without the form itself.
@@ -22,14 +24,22 @@ type Digest struct {
 	MAC [16]byte
 }
 
-// NewKey is the key stretched from password and salt, at a cost that makes each guess at the password dear.
+// NewKey is the key stretched from password and salt, at a cost that makes each guess at the password dear: paid once,
+// by Make or by the key's first use.
 func NewKey(password string, salt []byte) Key {
-	k, err := scrypt.Key([]byte(password), salt, scryptCost, 8, 1, 32)
-	if err != nil {
-		panic(err) // only parameters out of scrypt's range fail, and these are fixed within it
-	}
-	return Key{mac: k}
+	salt = bytes.Clone(salt)
+	return Key{mac: sync.OnceValue(func() []byte {
+		stretched()
+		k, err := scrypt.Key([]byte(password), salt, scryptCost, 8, 1, 32)
+		if err != nil {
+			panic(err) // only parameters out of scrypt's range fail, and these are fixed within it
+		}
+		return k
+	})}
 }
+
+// Make stretches k now, for a caller about to handle what only k can record.
+func (k Key) Make() { k.mac() }
 
 // scryptCost is scrypt's N: a testhooks build lowers it, so each of a test's many runs is not a key's full cost.
 var scryptCost = 1 << 15
@@ -40,7 +50,7 @@ func (k Key) Digest(v string) Digest {
 }
 
 func (k Key) sum(v string) [16]byte {
-	m := hmac.New(sha256.New, k.mac)
+	m := hmac.New(sha256.New, k.mac())
 	m.Write([]byte(v))
 	return [16]byte(m.Sum(nil))
 }
@@ -75,6 +85,7 @@ func (s *Scrub) Recall(k Key, ds []Digest) {
 	}
 	for _, d := range ds {
 		if d.Len > 0 {
+			k.Make()
 			s.recalled[d.Len] = append(s.recalled[d.Len], d.MAC)
 			s.longest = max(s.longest, maxEscaped*d.Len+2)
 		}

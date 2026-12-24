@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	"github.com/sineferro/tyto/testing/machines"
 )
@@ -148,7 +149,7 @@ func TestIPMISuiteLevelsHeld(t *testing.T) {
 			open := l.as(replayAccount, proto.PrivilegeAdministrator)
 			l.sets("none, an operator's, and over the limit of the third", open, 0, 24, levelsOf(0x30, 4)...)
 			login := func(suite uint8, level proto.Privilege) error {
-				_, err := l.c.Login(l.ctx, ipmiclient.Login{Suite: cipherSuite(suite), Role: proto.Role(0x10 | level),
+				_, err := l.c.Login(l.ctx, ipmiclient.Login{Suite: cipherSuite(suite), Role: rmcp.Role(0x10 | level),
 					User: replayAccount.UserName, Password: replayAccount.Password})
 				return err
 			}

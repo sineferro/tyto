@@ -26,7 +26,6 @@ import (
 	"github.com/sineferro/tyto/internal/format/trace"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/record"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/stubbmc"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -65,7 +64,7 @@ func onDiskWrites(t *testing.T) *diskWrites {
 	t.Helper()
 	d := &diskWrites{ch: make(chan string, 4096), stalled: make(chan struct{}, 1), halved: make(chan struct{}, 1),
 		release: make(chan struct{})}
-	hooks.OnTraceWrite(func(file string, n int) (int, error) {
+	trace.OnWrite(func(file string, n int) (int, error) {
 		full := d.full.Load()
 		select {
 		case d.ch <- fmt.Sprint(full, " ", file):
@@ -88,7 +87,7 @@ func onDiskWrites(t *testing.T) *diskWrites {
 	})
 	t.Cleanup(func() {
 		close(d.release)
-		hooks.OnTraceWrite(nil)
+		trace.OnWrite(nil)
 	})
 	return d
 }
@@ -154,7 +153,7 @@ func stallWriter(t *testing.T) (entered <-chan struct{}, release func()) {
 	var once sync.Once
 	release = func() { once.Do(func() { close(gate) }) }
 	var first atomic.Bool
-	hooks.OnRecordWrite(func(int) {
+	record.OnWrite(func(int) {
 		if first.CompareAndSwap(false, true) {
 			in <- struct{}{}
 			<-gate
@@ -162,7 +161,7 @@ func stallWriter(t *testing.T) (entered <-chan struct{}, release func()) {
 	})
 	t.Cleanup(func() {
 		release()
-		hooks.OnRecordWrite(nil)
+		record.OnWrite(nil)
 	})
 	return in, release
 }
@@ -218,8 +217,8 @@ func TestContainment(t *testing.T) {
 			stamps := onStamp(t)
 			r := newRig(t, script(timed), nil)
 			if overhead > 0 {
-				hooks.OnRecordOverhead(func(int) { r.clk.Advance(overhead) })
-				t.Cleanup(func() { hooks.OnRecordOverhead(nil) })
+				record.OnOverhead(func(int) { r.clk.Advance(overhead) })
+				t.Cleanup(func() { record.OnOverhead(nil) })
 			}
 			c := r.sent(get("/redfish/v1/Timed", r.run.Addr()))
 			seen := reading(c)
@@ -338,13 +337,13 @@ func TestContainment(t *testing.T) {
 				}
 			})
 		t.Run("a body's sidecar alone failing: the body cut, no gap line, exit 10", func(t *testing.T) {
-			hooks.OnTraceWrite(func(file string, n int) (int, error) {
+			trace.OnWrite(func(file string, n int) (int, error) {
 				if strings.HasPrefix(file, "bodies/") {
 					return 0, syscall.ENOSPC
 				}
 				return n, nil
 			})
-			t.Cleanup(func() { hooks.OnTraceWrite(nil) })
+			t.Cleanup(func() { trace.OnWrite(nil) })
 			r := newRig(t, script(), nil)
 			okExchange(t, r, get("/redfish/v1/", r.run.Addr()))
 			tr, e := r.stop()

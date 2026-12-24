@@ -2,31 +2,15 @@
 
 package ipmi
 
-import (
-	"errors"
-	"fmt"
-)
+import "errors"
 
-// What is wrong with a datagram, or with the values and keys that one is made of.
+// What is wrong with bytes read, or with a value to be written, here and in internal/rmcp.
 var (
-	// ErrTooLong refuses a datagram longer than the limit it is read under.
-	ErrTooLong = errors.New("ipmi: datagram over the limit")
 	// ErrMalformed refuses bytes that break a rule of their format.
 	ErrMalformed = errors.New("ipmi: malformed")
-	// ErrUnserved refuses what the specification defines, or leaves to others to define, and this package does not speak:
+	// ErrUnserved refuses what the specification defines, or leaves to others to define, and tyto does not speak:
 	// an RMCP class or acknowledgement, an ASF message, an IPMI 1.5 session, a payload type or an algorithm.
 	ErrUnserved = errors.New("ipmi: not served")
-	// ErrNameLength refuses a user name longer than the specification allows, or than the length stated for it.
-	ErrNameLength = errors.New("ipmi: user name length")
-	// ErrKeyLength refuses a password or BMC key longer than the specification allows.
-	ErrKeyLength = errors.New("ipmi: key too long")
-	// ErrProtection refuses a packet that is not authenticated and encrypted exactly as its session's cipher suite says.
-	ErrProtection = errors.New("ipmi: packet not protected as its session")
-	// ErrIntegrity refuses an authentication code that is not the one the keys give.
-	ErrIntegrity = errors.New("ipmi: authentication code does not match")
-	// ErrSequence refuses a session sequence number that is outside the window, was seen before, is zero, or has no
-	// window to be judged by.
-	ErrSequence = errors.New("ipmi: sequence number refused")
 	// ErrValue refuses to write a value that its field or a datagram cannot carry, or that is not the caller's to set.
 	ErrValue = errors.New("ipmi: value does not fit its field")
 )
@@ -50,8 +34,3 @@ var (
 	// ErrGuard refuses an act of an OEM command while the host is not as the command needs it.
 	ErrGuard = errors.New("ipmi: the host is not in the state that the command is for")
 )
-
-// malformed and unserved name the rule broken, in fixed words that never come from the input.
-func malformed(rule string) error { return fmt.Errorf("%w: %s", ErrMalformed, rule) }
-
-func unserved(what string) error { return fmt.Errorf("%w: %s", ErrUnserved, what) }

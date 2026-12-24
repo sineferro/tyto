@@ -6,6 +6,8 @@ package node
 
 import (
 	"context"
+	"crypto/tls"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,6 +28,9 @@ const (
 	liveHMC = "TYTO_TEST_HMC_IMAGE"
 	// liveHMCAccount is user:password, the HMC firmware's account, which the BMC logs in to it with; optional.
 	liveHMCAccount = "TYTO_TEST_HMC_ACCOUNT"
+	// liveHMCAsks, where 1, runs the boot that waits for the second board's firmware to ask its peer, which the image
+	// named never does under its recipe.
+	liveHMCAsks = "TYTO_TEST_HMC_ASKS"
 )
 
 // liveEnv is the values of the variables named, or a skip that says which is not set.
@@ -106,6 +111,11 @@ func firmwareUp(t *testing.T, e *emuNode, c *emulatedBMC) {
 
 func TestLiveHMC(t *testing.T) {
 	t.Run("T-EMUC-064", func(t *testing.T) {
+		// This image configures no aggregation source under the recipe and asks its peer nothing, prompted or not.
+		const pending = "PENDING: the firmware asks nothing over its link within a boot; the recipe gives it no peer to aggregate"
+		if os.Getenv(liveHMCAsks) != "1" {
+			t.Skip(pending + " (" + liveHMCAsks + "=1 boots it and waits)")
+		}
 		env := liveEnv(t, liveQEMU, liveCatalina)
 		asked := make(chan string, 1)
 		note := func(path string) {
@@ -114,8 +124,8 @@ func TestLiveHMC(t *testing.T) {
 			default:
 			}
 		}
-		askingLinks.Store(&note)
-		defer askingLinks.Store(nil)
+		askingLinks.set(note)
+		defer askingLinks.set(nil)
 		recipe := liveRecipe(t, "catalina.yaml", "i2c")
 		e := liveNode(t, env[0], map[string]string{"bmc": recipe}, map[string]string{"bmc": env[1]})
 		// The link is dark while the host is off or booting, as the relayed controller is on the host's power.
@@ -126,13 +136,14 @@ func TestLiveHMC(t *testing.T) {
 			t.Fatalf("the host's power on was %v", got.Outcome)
 		}
 		complete := e.n.modelNow().host.Complete
-		until(t, e, "the host booted", func(v machine.Instant) bool { return machine.BootComplete(v, "host", complete) })
+		// The firmware is not up yet, so the host's BIOS waits out its ask, which alone takes machine.BIOSWait.
+		(&liveBMC{e: e}).shows(t, "the host booted",
+			func(v machine.Instant) bool { return machine.BootComplete(v, "host", complete) })
 		select {
 		case path := <-asked:
 			t.Logf("the firmware asked %s over its link", path)
 		case <-time.After(liveBoot):
-			// This image configures no aggregation source under the recipe and asks its peer nothing, prompted or not.
-			t.Skip("PENDING: the firmware asked nothing over its link within a boot; the recipe gives it no peer to aggregate")
+			t.Skip(pending)
 		}
 	})
 	t.Run("T-EMUC-069", func(t *testing.T) {
@@ -142,9 +153,20 @@ func TestLiveHMC(t *testing.T) {
 			env := liveEnv(t, liveQEMU, liveHMC)
 			e := liveNode(t, env[0], map[string]string{"hmc": liveRecipe(t, "gb200nvl.yaml", "")},
 				map[string]string{"hmc": env[1]})
-			firmwareUp(t, e, e.n.hmc)
+			firmwareUp(t, e, e.n.behind)
 			addr := e.n.RedfishAddr().String()
-			code, body := nodetest.GetWith(t, addr, hmcPath, nodetest.LoginAt(t, addr, replayAccount))
+			// The BMC gives the firmware askBound to answer, longer than nodetest.GetWith waits.
+			req, err := http.NewRequest("GET", "https://"+addr+hmcPath, http.NoBody)
+			testkit.Must(t, err)
+			req.Header.Set("X-Auth-Token", nodetest.LoginAt(t, addr, replayAccount))
+			client := &http.Client{Timeout: 2 * askBound, Transport: &http.Transport{DisableKeepAlives: true,
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} //nolint:gosec // the node's own certificate
+			resp, err := client.Do(req)
+			testkit.Must(t, err)
+			defer resp.Body.Close()
+			raw, err := io.ReadAll(resp.Body)
+			testkit.Must(t, err)
+			code, body := resp.StatusCode, string(raw)
 			switch {
 			case code == http.StatusServiceUnavailable:
 				t.Errorf("relayed = %d %q, the BMC's own word for a silent HMC", code, body)
@@ -166,12 +188,12 @@ func TestLiveHMC(t *testing.T) {
 					default:
 					}
 				}
-				splicingLinks.Store(&note)
-				defer splicingLinks.Store(nil)
+				splicingLinks.set(note)
+				defer splicingLinks.set(nil)
 				e := liveNode(t, env[0], map[string]string{"bmc": liveRecipe(t, "catalina.yaml", "i2c"),
 					"hmc": liveRecipe(t, "gb200nvl.yaml", "")}, map[string]string{"bmc": env[1], "hmc": env[2]})
 				firmwareUp(t, e, e.n.bmc.(*emulatedBMC))
-				firmwareUp(t, e, e.n.hmc)
+				firmwareUp(t, e, e.n.behind)
 				select {
 				case port := <-spliced:
 					if port != 80 {

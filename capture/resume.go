@@ -18,7 +18,6 @@ import (
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/internal/transport"
 	"github.com/sineferro/tyto/internal/version"
 	"github.com/sineferro/tyto/internal/wire"
 )
@@ -57,6 +56,10 @@ type opened struct {
 // the network, and may raise the request and runtime caps and name the leaf to pin.
 func Resume(dir string) (*Run, error) {
 	const unresumable = "--resume names no capture that can be resumed: its %s cannot be read"
+	if capdir.Unbegun(dir) {
+		return nil, exit.Usagef("--resume names a directory whose run was stopped before it sent anything: it holds nothing " +
+			"to resume, so capture again; it can be removed")
+	}
 	line, err := capdir.ReadMarker(dir)
 	if err != nil {
 		return nil, exit.Usagef(unresumable, "marker")
@@ -124,6 +127,9 @@ func (s *state) begun() error {
 		return err
 	}
 	s.lockF = f
+	if err := capdir.Clear(s.r.Out.Path); err != nil {
+		return err
+	}
 	if s.w, err = capdir.Create(s.r.Out.Path, marker.Capture, s.c); err != nil {
 		return err
 	}
@@ -211,6 +217,15 @@ func (s *state) reopen() error {
 	if s.prior, err = s.byStep(re.Requests); err != nil {
 		return err
 	}
+	for _, l := range re.Requests {
+		if l.Method == "GET" && l.Status/100 == 2 && l.Error == "" && !loginless(l.URL) && l.Phase != capdir.PhaseProbe {
+			s.witness = l.URL // as the run that read it had it
+			break
+		}
+	}
+	s.refusing = s.witness == "" && slices.ContainsFunc(re.Requests, func(l capdir.Request) bool {
+		return l.Method == "GET" && l.Status == http.StatusUnauthorized
+	})
 	if err := s.rehearse(); err != nil {
 		return err
 	}
@@ -293,7 +308,7 @@ func (s *state) rehearse() error {
 	if p.members != nil {
 		// Read back alone, these send nothing.
 		ids, _ := s.members(context.Background(), p.members)
-		if !slices.ContainsFunc(ids, func(id string) bool { return transport.PlainPath(id) && p.startHost[id] == nil }) {
+		if !slices.ContainsFunc(ids, func(id string) bool { return plainPath(id) && p.startHost[id] == nil }) {
 			s.ids = ids
 			s.c.HostState.Start, s.relays, _ = s.powerStates(context.Background(), ids, p.startHost)
 		}
@@ -311,7 +326,7 @@ func (s *state) rehearse() error {
 		return exit.Usagef("crawl lines with a system unread before them")
 	}
 	s.cr.picks.relays = s.relays
-	st, err := s.replay(p.crawl)
+	st, err := s.replay(p.crawl, p.unanswered)
 	if err != nil || st != nil && st.reason != capdir.StopMaxLinks {
 		return exit.Usagef("the crawl lines do not replay as a run wrote them")
 	}
@@ -379,7 +394,7 @@ func (s *state) advance(lines []capdir.Request) error {
 			s.took(p)
 		}
 	case l.Method == "DELETE", l.Phase == capdir.PhaseSession && l.URL == serviceRoot:
-	case l.Phase == capdir.PhaseHealth:
+	case l.Phase == capdir.PhaseHealth && l.URL == serviceRoot:
 		if !ok || failure(rep) {
 			s.backoff()
 			s.c.Guards.Backoff++
@@ -471,15 +486,19 @@ func (s *state) droppedNow() int {
 
 // flush writes the journal once a line was written since it last was.
 func (s *state) flush() {
-	if !s.pending || s.writeErr != nil {
-		return
+	if s.pending && s.writeErr == nil {
+		s.save("journal")
 	}
+}
+
+// save writes the journal as the run stands, and is a point, named at, where a test may kill the run.
+func (s *state) save(at string) {
 	s.pending = false
 	if s.w.Journal(s.journal()) != nil {
 		s.writeFailed()
 		return
 	}
-	killHook("journal", s.lastLine)
+	killHook(at, s.lastLine)
 }
 
 // ended writes the journal as the run ends it, or removes it once the capture cannot be resumed.
@@ -515,7 +534,7 @@ func (s *state) replyOf(l *capdir.Request) (reply, error) {
 		if err != nil {
 			return reply{}, err
 		}
-		resp.Body = body
+		resp.Body = withoutBOM(body)
 	}
 	rep.resp = resp
 	return rep, nil
@@ -534,11 +553,49 @@ type prior struct {
 	endHost   map[string]*reply
 	endSnap   *reply
 	sessions  []string // the sessions earlier logins took
+	// unanswered are the lines, by seq, that a run was stopped at before it had their answer.
+	unanswered map[int]bool
+}
+
+// unanswered are the GETs of what a run was stopped at before it had its answer, by seq: the last cut by the run's own
+// cancel, or answered a 401 that the run had yet to settle, and its tries before. Such lines tell nothing of the
+// BMC, so a resume asks again. A run that asked for another resource had its answer. A probe is never sent again.
+func unanswered(lines []capdir.Request) map[int]bool {
+	out := map[int]bool{}
+	var tries []*capdir.Request // of the resource last asked for
+	stopped := func() {
+		if n := len(tries); n > 0 && (tries[n-1].Error == cancelled || tries[n-1].Status == http.StatusUnauthorized) {
+			for _, l := range tries {
+				out[l.Seq] = true
+			}
+		}
+		tries = nil
+	}
+	for i := range lines {
+		l := &lines[i]
+		if l.Phase == capdir.PhaseHealth && l.URL != serviceRoot && l.Status/100 == 2 && l.Error == "" {
+			tries = nil // the credentials were still taken, so a 401 before it is the resource's own
+		}
+		if l.Method != "GET" || l.Phase == capdir.PhaseHealth {
+			continue
+		}
+		if l.Phase == capdir.PhaseSession && l.URL == serviceRoot { // a run's first request
+			stopped()
+		}
+		if len(tries) > 0 && (tries[0].Phase != l.Phase || tries[0].URL != l.URL) {
+			tries = nil
+		}
+		if l.Phase != capdir.PhaseProbe {
+			tries = append(tries, l)
+		}
+	}
+	stopped()
+	return out
 }
 
 func (s *state) byStep(lines []capdir.Request) (*prior, error) {
 	p := &prior{startHost: map[string]*reply{}, probes: map[int]*capdir.Request{},
-		pass2: map[string]*capdir.Request{}, endHost: map[string]*reply{}}
+		pass2: map[string]*capdir.Request{}, endHost: map[string]*reply{}, unanswered: unanswered(lines)}
 	var errs []error
 	read := func(l *capdir.Request) *reply {
 		rep, err := s.replyOf(l)
@@ -554,7 +611,8 @@ func (s *state) byStep(lines []capdir.Request) (*prior, error) {
 		return rep
 	}
 	for i := range lines {
-		if l := &lines[i]; l.Phase == capdir.PhaseSession && l.Method == "GET" && l.URL == serviceRoot && l.Status != 0 {
+		if l := &lines[i]; l.Phase == capdir.PhaseSession && l.Method == "GET" && l.URL == serviceRoot && l.Status != 0 &&
+			!p.unanswered[l.Seq] {
 			p.root = read(l)
 			break
 		}
@@ -571,10 +629,12 @@ func (s *state) byStep(lines []capdir.Request) (*prior, error) {
 		switch {
 		case l.Phase == capdir.PhaseCrawl:
 			after = true
-			p.crawl = append(p.crawl, *l)
+			p.crawl = append(p.crawl, *l) // an unanswered one too: replay holds its place
 		case l.Phase == capdir.PhaseProbe:
 			after = true
 			p.probes[l.Seq] = l
+		case p.unanswered[l.Seq]:
+			after = after || l.Phase == capdir.PhasePass2
 		case l.Phase == capdir.PhasePass2:
 			after = true
 			p.pass2[l.URL] = l
@@ -600,8 +660,8 @@ func (s *state) byStep(lines []capdir.Request) (*prior, error) {
 	return p, nil
 }
 
-// snapshotOf is the snapshot a read of the session collection records, own if it lists an earlier
-// login's session.
+// snapshotOf is the snapshot a read of the session collection records, own if it lists one of sessions, none of them
+// the empty path of a run with no session.
 func (s *state) snapshotOf(rep reply, sessions []string) *capdir.SessionCount {
 	if !readBack(rep) {
 		return &capdir.SessionCount{}
@@ -610,7 +670,7 @@ func (s *state) snapshotOf(rep reply, sessions []string) *capdir.SessionCount {
 	if count != nil {
 		n = *count
 	}
-	own := slices.ContainsFunc(ids, func(id string) bool { return slices.Contains(sessions, id) })
+	own := slices.ContainsFunc(ids, func(id string) bool { return id != "" && slices.Contains(sessions, id) })
 	return &capdir.SessionCount{Count: n, Own: own}
 }
 

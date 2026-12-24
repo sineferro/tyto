@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -35,7 +35,7 @@ const (
 // answer to a request. A byte that stallAt names, counted from 1 over all the host writes, is taken by no one, once, until
 // catchUp; one that strayAt names is taken into the error state, as by a firmware that lost its place.
 type kcsBMC struct {
-	f      *vmtest.Proc
+	f      *qemutest.Proc
 	handle func(req []byte) []byte
 	stall  chan struct{} // gets a value as the firmware holds back what it does next
 	settle chan chan struct{}
@@ -61,7 +61,7 @@ type kcsBMC struct {
 	strayAt int
 }
 
-func (r *rig) playKCS(f *vmtest.Proc, handle func([]byte) []byte) *kcsBMC {
+func (r *rig) playKCS(f *qemutest.Proc, handle func([]byte) []byte) *kcsBMC {
 	b := &kcsBMC{f: f, handle: handle, stall: make(chan struct{}, 8), settle: make(chan chan struct{})}
 	go func() {
 		for {
@@ -153,7 +153,7 @@ func (b *kcsBMC) written() []byte {
 // say takes the byte the host wrote and gives odr in the firmware's state.
 func (b *kcsBMC) say(odr uint32) { b.f.LPCReply("3", true, b.state<<kcsStateOf, &odr) }
 
-func (b *kcsBMC) react(w vmtest.LPCWrite) {
+func (b *kcsBMC) react(w qemutest.LPCWrite) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.writes++
@@ -198,7 +198,7 @@ func (b *kcsBMC) give(held *bool, odr uint32) {
 	b.stall <- struct{}{}
 }
 
-func (b *kcsBMC) apply(w vmtest.LPCWrite) {
+func (b *kcsBMC) apply(w qemutest.LPCWrite) {
 	if b.giving {
 		if !w.Command && w.Byte == kcsRead {
 			b.early++
@@ -291,7 +291,7 @@ func (r *rig) held(done <-chan struct{}, bmc *kcsBMC, late time.Duration) {
 			case stalled && n > after && !bmc.dead && late < kcsStep:
 				// The wait's bound is not reached: the firmware gives its byte once the host has polled again.
 				r.clk.Advance(late)
-				r.polledAgain(done, n)
+				r.armedPast(kcsPoll, done, n)
 				bmc.catchUp()
 				stalled = false
 			case stalled && n > after && !bmc.dead:
@@ -299,7 +299,7 @@ func (r *rig) held(done <-chan struct{}, bmc *kcsBMC, late time.Duration) {
 				// host has seen the bound: a new wait is. A byte the firmware gives so late races the abort's writes.
 				began := r.clk.Armed(kcsStep)
 				r.clk.Advance(late)
-				r.waitBegun(done, began)
+				r.armedPast(kcsStep, done, began)
 				bmc.catchUp()
 				stalled = false
 			default:
@@ -320,11 +320,11 @@ func (r *rig) held(done <-chan struct{}, bmc *kcsBMC, late time.Duration) {
 	}
 }
 
-// waitBegun returns once the host has begun a wait for a step past the n-th, or its request is done.
-func (r *rig) waitBegun(done <-chan struct{}, n int) {
+// armedPast returns once the host has armed a wait of d past the n-th, or its request is done.
+func (r *rig) armedPast(d time.Duration, done <-chan struct{}, n int) {
 	r.t.Helper()
 	for {
-		have, sig := r.clk.Seen(kcsStep)
+		have, sig := r.clk.Seen(d)
 		if have > n {
 			return
 		}
@@ -333,25 +333,7 @@ func (r *rig) waitBegun(done <-chan struct{}, n int) {
 			return
 		case <-sig:
 		case <-time.After(failsafe):
-			r.t.Fatal("the host never began a new wait")
-		}
-	}
-}
-
-// polledAgain returns once the host has armed a poll past the n-th, or its request is done.
-func (r *rig) polledAgain(done <-chan struct{}, n int) {
-	r.t.Helper()
-	for {
-		have, sig := r.clk.Seen(kcsPoll)
-		if have > n {
-			return
-		}
-		select {
-		case <-done:
-			return
-		case <-sig:
-		case <-time.After(failsafe):
-			r.t.Fatal("the host never polled again")
+			r.t.Fatalf("the host never armed a new wait of %v", d)
 		}
 	}
 }
@@ -525,8 +507,8 @@ func TestKCS(t *testing.T) {
 			}
 		})
 		t.Run("the message's bound ends a wait that is not at its own end", func(t *testing.T) {
-			defer func(was time.Duration) { messageBound = was }(messageBound)
-			messageBound = time.Second // under the wait for a byte, which a stall would end first
+			defer lowered.Store(0)
+			lowered.Store(int64(time.Second)) // under the wait for a byte, which a stall would end first
 			r := newRig(t)
 			c := r.open(withKCS())
 			f := r.running(c)
@@ -539,8 +521,8 @@ func TestKCS(t *testing.T) {
 				close(done)
 			}()
 			<-bmc.stall
-			r.clk.AwaitArms(t, messageBound, 1)
-			r.clk.Advance(messageBound)
+			r.clk.AwaitArms(t, messageBound(), 1)
+			r.clk.Advance(messageBound())
 			bmc.catchUp()
 			r.drive(done, nil)
 			got := <-out
@@ -698,7 +680,7 @@ func TestKCSBounds(t *testing.T) {
 		if codes := bmc.written(); !bytes.Equal(codes, want) {
 			t.Errorf("the host wrote the codes %x, want %x", codes, want)
 		}
-		if took := r.clk.Now().Sub(start); took < 3*step || took >= 4*step || took >= messageBound {
+		if took := r.clk.Now().Sub(start); took < 3*step || took >= 4*step || took >= messageBound() {
 			t.Errorf("the request ended %v after it began, not after three steps' waits", took)
 		}
 	})
@@ -823,7 +805,7 @@ func TestAsk(t *testing.T) {
 	t.Run("a request while the emulator's monitor is still being brought up is refused, as of no run", func(t *testing.T) {
 		r := newRig(t)
 		c := r.open(withKCS())
-		r.prog.Configure(r.prog.Path, vmtest.Conf{Hang: "greeting"})
+		r.prog.Configure(r.prog.Path, qemutest.Conf{Hang: "greeting"})
 		armed := r.clk.Armed(monitorBound)
 		c.Start()
 		f := r.prog.Next()

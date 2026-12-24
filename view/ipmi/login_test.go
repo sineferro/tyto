@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -25,14 +26,14 @@ func TestLogin(t *testing.T) {
 			capabilities []byte
 			suites       []uint8
 			unoffered    uint8
-			noSuite      ipmi.Status
+			noSuite      rmcp.Status
 			unserved     uint8
 		}{
 			{"stated", view.Config{Channel: 3, Suites: []view.Suite{{ID: 16}, {ID: 1}, {ID: 8}, {ID: 2}},
 				Capabilities: &view.Capabilities{Types: 0x15},
-				Statuses:     view.Statuses{NoSuite: ipmi.StatusNoMatchingIntegrity}, Codes: view.Codes{Unserved: 0xc2}},
-				[]byte{3, 0x95, 0, 2, 0, 0, 0, 0}, []uint8{16, 1, 8, 2}, 17, ipmi.StatusNoMatchingIntegrity, 0xc2},
-			{"default", view.Config{}, []byte{1, 0x80, 4, 2, 0, 0, 0, 0}, []uint8{3, 17}, 8, ipmi.StatusNoSuiteMatch, 0xc1},
+				Statuses:     view.Statuses{NoSuite: rmcp.StatusNoMatchingIntegrity}, Codes: view.Codes{Unserved: 0xc2}},
+				[]byte{3, 0x95, 0, 2, 0, 0, 0, 0}, []uint8{16, 1, 8, 2}, 17, rmcp.StatusNoMatchingIntegrity, 0xc2},
+			{"default", view.Config{}, []byte{1, 0x80, 4, 2, 0, 0, 0, 0}, []uint8{3, 17}, 8, rmcp.StatusNoSuiteMatch, 0xc1},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				r := serving(t, c.cfg)
@@ -55,7 +56,7 @@ func TestLogin(t *testing.T) {
 					}
 				}
 				_, err := con.Login(r.ctx, under(c.unoffered, as("root")))
-				wantErr(t, "a suite not offered", err, status(ipmi.PayloadOpenResponse, c.noSuite))
+				wantErr(t, "a suite not offered", err, status(rmcp.PayloadOpenResponse, c.noSuite))
 				_, err = con.LegacyCommand(r.ctx, app, getChallenge, append([]byte{0}, make([]byte, 16)...)...)
 				wantErr(t, "Get Session Challenge", err, code(c.unserved))
 				_, err = con.LegacyCommand(r.ctx, app, activateSession, append([]byte{0, 4}, make([]byte, 20)...)...)
@@ -69,11 +70,11 @@ func TestLogin(t *testing.T) {
 func TestPing(t *testing.T) {
 	r := serving(t, view.Config{})
 	pong, err := r.console(1).Ping(r.ctx)
-	want := ipmi.Pong{Tag: pong.Tag, Enterprise: ipmi.ASFEnterprise, Entities: ipmi.EntitiesIPMI}
+	want := rmcp.Pong{Tag: pong.Tag, Enterprise: rmcp.ASFEnterprise, Entities: rmcp.EntitiesIPMI}
 	if err != nil || pong != want {
 		t.Errorf("a ping is answered with %+v, %v", pong, err)
 	}
-	if b := r.engine.Handle(address(1), sealed(ipmi.Encode(ipmi.Ping{Tag: 0xff}))); b != nil {
+	if b := r.engine.Handle(address(1), sealed(rmcp.Encode(rmcp.Ping{Tag: 0xff}))); b != nil {
 		t.Errorf("a ping that asks for no answer is given %d bytes", len(b))
 	}
 	r.dropped(view.Dropped{})
@@ -83,16 +84,16 @@ func TestPing(t *testing.T) {
 var stated = view.Statuses{NoSuite: 0x31, NoResources: 0x32, UnknownUser: 0x33, NameLength: 0x34, Privilege: 0x35,
 	Integrity: 0x36, Level: 0x37, Disabled: 0x38}
 
-var defaults = view.Statuses{NoSuite: ipmi.StatusNoSuiteMatch, NoResources: ipmi.StatusNoResources,
-	UnknownUser: ipmi.StatusUnauthorizedName, NameLength: ipmi.StatusInvalidNameLength, Privilege: ipmi.StatusUnauthorizedRole,
-	Integrity: ipmi.StatusInvalidCheckValue, Level: ipmi.StatusInvalidRole, Disabled: ipmi.StatusUnauthorizedName}
+var defaults = view.Statuses{NoSuite: rmcp.StatusNoSuiteMatch, NoResources: rmcp.StatusNoResources,
+	UnknownUser: rmcp.StatusUnauthorizedName, NameLength: rmcp.StatusInvalidNameLength, Privilege: rmcp.StatusUnauthorizedRole,
+	Integrity: rmcp.StatusInvalidCheckValue, Level: rmcp.StatusInvalidRole, Disabled: rmcp.StatusUnauthorizedName}
 
 // named has a console send RAKP Message 1 with another name field, which starts with the byte of its length.
 func named(c *ipmiclient.Client, field string) {
 	c.Outgoing = func(b []byte) [][]byte {
-		d, err := ipmi.Decode(b, len(b))
-		if p, ok := d.(ipmi.Packet); err == nil && ok && p.Type == ipmi.PayloadRAKP1 {
-			b = sealed(ipmi.Encode(ipmi.Packet{Type: p.Type, Payload: append(slices.Clone(p.Payload[:27]), field...)}))
+		d, err := rmcp.Decode(b, len(b))
+		if p, ok := d.(rmcp.Packet); err == nil && ok && p.Type == rmcp.PayloadRAKP1 {
+			b = sealed(rmcp.Encode(rmcp.Packet{Type: p.Type, Payload: append(slices.Clone(p.Payload[:27]), field...)}))
 		}
 		return [][]byte{b}
 	}
@@ -101,36 +102,36 @@ func named(c *ipmiclient.Client, field string) {
 // Each refusal of a login has its own status, in the message that answers the one that is refused. None opens a session, and
 // the accounts hear of a wrong password alone.
 func TestRefusedLogins(t *testing.T) {
-	const rakp2, rakp4 = ipmi.PayloadRAKP2, ipmi.PayloadRAKP4
+	const rakp2, rakp4 = rmcp.PayloadRAKP2, rmcp.PayloadRAKP4
 	for _, c := range []struct {
 		name   string
 		login  ipmiclient.Login
 		field  string // of the name, where not the login's
 		answer uint8
-		status func(view.Statuses) ipmi.Status
+		status func(view.Statuses) rmcp.Status
 		told   []string
 	}{
-		{"an unknown user", as("nobody"), "", rakp2, func(s view.Statuses) ipmi.Status { return s.UnknownUser }, nil},
-		{"the null user", as(""), "", rakp2, func(s view.Statuses) ipmi.Status { return s.UnknownUser }, nil},
-		{"a user that is disabled", as("barred"), "", rakp2, func(s view.Statuses) ipmi.Status { return s.Disabled }, nil},
+		{"an unknown user", as("nobody"), "", rakp2, func(s view.Statuses) rmcp.Status { return s.UnknownUser }, nil},
+		{"the null user", as(""), "", rakp2, func(s view.Statuses) rmcp.Status { return s.UnknownUser }, nil},
+		{"a user that is disabled", as("barred"), "", rakp2, func(s view.Statuses) rmcp.Status { return s.Disabled }, nil},
 		{"a user of an access that there is not", as("odd"), "", rakp2,
-			func(s view.Statuses) ipmi.Status { return s.UnknownUser }, nil},
+			func(s view.Statuses) rmcp.Status { return s.UnknownUser }, nil},
 		{"a user that has no key, with the null password", ipmiclient.Login{Suite: suite(17), Role: 0x14, User: "keyless"}, "",
-			rakp2, func(s view.Statuses) ipmi.Status { return s.UnknownUser }, nil},
+			rakp2, func(s view.Statuses) rmcp.Status { return s.UnknownUser }, nil},
 		{"a name looked up with a level not its user's", asking(0x04, as("oper")), "", rakp2,
-			func(s view.Statuses) ipmi.Status { return s.UnknownUser }, nil},
+			func(s view.Statuses) rmcp.Status { return s.UnknownUser }, nil},
 		{"a name looked up with a level below its user's", asking(0x03, as("root")), "", rakp2,
-			func(s view.Statuses) ipmi.Status { return s.UnknownUser }, nil},
+			func(s view.Statuses) rmcp.Status { return s.UnknownUser }, nil},
 		{"a name padded past its length", as("root"), "\x04root\x00\x00", rakp2,
-			func(s view.Statuses) ipmi.Status { return s.NameLength }, nil},
+			func(s view.Statuses) rmcp.Status { return s.NameLength }, nil},
 		{"a name of 17 bytes", as("root"), "\x11root-------------", rakp2,
-			func(s view.Statuses) ipmi.Status { return s.NameLength }, nil},
-		{"a user of no access", as("none"), "", rakp2, func(s view.Statuses) ipmi.Status { return s.Privilege }, nil},
+			func(s view.Statuses) rmcp.Status { return s.NameLength }, nil},
+		{"a user of no access", as("none"), "", rakp2, func(s view.Statuses) rmcp.Status { return s.Privilege }, nil},
 		{"a level over any there is", asking(0x16, as("root")), "", rakp2,
-			func(s view.Statuses) ipmi.Status { return s.Privilege }, nil},
-		{"no level", asking(0x10, as("root")), "", rakp2, func(s view.Statuses) ipmi.Status { return s.Privilege }, nil},
+			func(s view.Statuses) rmcp.Status { return s.Privilege }, nil},
+		{"no level", asking(0x10, as("root")), "", rakp2, func(s view.Statuses) rmcp.Status { return s.Privilege }, nil},
 		{"a wrong password", ipmiclient.Login{Suite: suite(3), Role: 0x14, User: "root", Password: "guess"}, "", rakp4,
-			func(s view.Statuses) ipmi.Status { return s.Integrity }, []string{"root false"}},
+			func(s view.Statuses) rmcp.Status { return s.Integrity }, []string{"root false"}},
 	} {
 		for name, s := range map[string]view.Statuses{"default": {}, "stated": stated} {
 			t.Run(c.name+" "+name, func(t *testing.T) {
@@ -152,7 +153,7 @@ func TestRefusedLogins(t *testing.T) {
 				_, err := u.RAKP1(r.ctx)
 				unfinished := 1
 				if c.answer == rakp4 {
-					wantErr(t, "RAKP Message 2", err, ipmi.ErrIntegrity)
+					wantErr(t, "RAKP Message 2", err, rmcp.ErrIntegrity)
 					_, err = u.RAKP3(r.ctx)
 					unfinished = 0
 				}
@@ -172,7 +173,7 @@ func TestSuiteLimitsNotHeld(t *testing.T) {
 	r := serving(t, view.Config{Suites: []view.Suite{{ID: 8, Limit: user}, {ID: 17, Limit: user}}})
 	over := proposing(17)
 	over.Privilege = administrator
-	for want, m := range map[uint8]ipmi.OpenRequest{17: over, 8: {Tag: 9, ConsoleID: 1}} {
+	for want, m := range map[uint8]rmcp.OpenRequest{17: over, 8: {Tag: 9, ConsoleID: 1}} {
 		got := r.opens(1, m)
 		if got.Status != 0 || got.Privilege != administrator || got.Authentication != suite(want).Authentication {
 			t.Errorf("a request of level %d is answered %+v, want suite %d at the administrator's", m.Privilege, got, want)
@@ -189,66 +190,66 @@ func TestOpenSession(t *testing.T) {
 		name   string
 		suites []view.Suite
 		limit  ipmi.Privilege          // of the channel
-		alter  func(*ipmi.OpenRequest) // of a request that proposes suite 17 and no level
+		alter  func(*rmcp.OpenRequest) // of a request that proposes suite 17 and no level
 		suite  uint8                   // of the answer, where its status is zero
 		level  ipmi.Privilege
-		status ipmi.Status
+		status rmcp.Status
 	}{
-		{"the highest level, of a suite that has no limit", nil, 0, func(*ipmi.OpenRequest) {}, 17, administrator, 0},
-		{"the highest level, of a suite limited to one", []view.Suite{{ID: 17, Limit: operator}}, 0, func(*ipmi.OpenRequest) {},
+		{"the highest level, of a suite that has no limit", nil, 0, func(*rmcp.OpenRequest) {}, 17, administrator, 0},
+		{"the highest level, of a suite limited to one", []view.Suite{{ID: 17, Limit: operator}}, 0, func(*rmcp.OpenRequest) {},
 			17, operator, 0},
-		{"the highest level, of the channel where it is lower", []view.Suite{{ID: 17}}, operator, func(*ipmi.OpenRequest) {},
+		{"the highest level, of the channel where it is lower", []view.Suite{{ID: 17}}, operator, func(*rmcp.OpenRequest) {},
 			17, operator, 0},
 		{"the highest level, of the suite that has it", []view.Suite{{ID: 8, Limit: user}, {ID: 17}, {ID: 3}}, 0,
-			func(m *ipmi.OpenRequest) { *m = ipmi.OpenRequest{Tag: 9, ConsoleID: 1} }, 17, administrator, 0},
+			func(m *rmcp.OpenRequest) { *m = rmcp.OpenRequest{Tag: 9, ConsoleID: 1} }, 17, administrator, 0},
 		{"the highest level, of the first suite the channel has it for", []view.Suite{{ID: 8, Limit: operator}, {ID: 17}},
-			operator, func(m *ipmi.OpenRequest) { *m = ipmi.OpenRequest{Tag: 9, ConsoleID: 1} }, 8, operator, 0},
-		{"the highest level, of the suites proposed", []view.Suite{{ID: 8}, {ID: 17, Limit: user}}, 0, func(*ipmi.OpenRequest) {},
+			operator, func(m *rmcp.OpenRequest) { *m = rmcp.OpenRequest{Tag: 9, ConsoleID: 1} }, 8, operator, 0},
+		{"the highest level, of the suites proposed", []view.Suite{{ID: 8}, {ID: 17, Limit: user}}, 0, func(*rmcp.OpenRequest) {},
 			17, user, 0},
 		{"the top level, of a suite that has no limit", nil, ipmi.PrivilegeOEM,
-			func(m *ipmi.OpenRequest) { m.Privilege = ipmi.PrivilegeOEM }, 17, ipmi.PrivilegeOEM, 0},
-		{"a level", nil, 0, func(m *ipmi.OpenRequest) { m.Privilege = user }, 17, user, 0},
-		{"a level over the channel's", nil, operator, func(m *ipmi.OpenRequest) { m.Privilege = administrator }, 17, operator, 0},
+			func(m *rmcp.OpenRequest) { m.Privilege = ipmi.PrivilegeOEM }, 17, ipmi.PrivilegeOEM, 0},
+		{"a level", nil, 0, func(m *rmcp.OpenRequest) { m.Privilege = user }, 17, user, 0},
+		{"a level over the channel's", nil, operator, func(m *rmcp.OpenRequest) { m.Privilege = administrator }, 17, operator, 0},
 		{"a level the suite is limited to", []view.Suite{{ID: 17, Limit: operator}}, 0,
-			func(m *ipmi.OpenRequest) { m.Privilege = operator }, 17, operator, 0},
+			func(m *rmcp.OpenRequest) { m.Privilege = operator }, 17, operator, 0},
 		{"a level over the suite's", []view.Suite{{ID: 17, Limit: operator}}, 0,
-			func(m *ipmi.OpenRequest) { m.Privilege = administrator }, 0, 0, stated.NoSuite},
-		{"a level only a later suite allows", []view.Suite{{ID: 17, Limit: operator}, {ID: 3}}, 0, func(m *ipmi.OpenRequest) {
-			*m = ipmi.OpenRequest{Tag: 9, ConsoleID: 1, Privilege: administrator}
+			func(m *rmcp.OpenRequest) { m.Privilege = administrator }, 0, 0, stated.NoSuite},
+		{"a level only a later suite allows", []view.Suite{{ID: 17, Limit: operator}, {ID: 3}}, 0, func(m *rmcp.OpenRequest) {
+			*m = rmcp.OpenRequest{Tag: 9, ConsoleID: 1, Privilege: administrator}
 		}, 3, administrator, 0},
 		{"every algorithm left to the system", []view.Suite{{ID: 8}, {ID: 17}}, 0,
-			func(m *ipmi.OpenRequest) { *m = ipmi.OpenRequest{Tag: 9, ConsoleID: 1} }, 8, administrator, 0},
+			func(m *rmcp.OpenRequest) { *m = rmcp.OpenRequest{Tag: 9, ConsoleID: 1} }, 8, administrator, 0},
 		{"every algorithm left to a system that offers suite 0", []view.Suite{{ID: 0}, {ID: 3}}, 0,
-			func(m *ipmi.OpenRequest) { *m = ipmi.OpenRequest{Tag: 9, ConsoleID: 1} }, 3, administrator, 0},
-		{"suite 0 by name", []view.Suite{{ID: 3}, {ID: 0}}, 0, func(m *ipmi.OpenRequest) { *m = proposing(0) }, 0,
+			func(m *rmcp.OpenRequest) { *m = rmcp.OpenRequest{Tag: 9, ConsoleID: 1} }, 3, administrator, 0},
+		{"suite 0 by name", []view.Suite{{ID: 3}, {ID: 0}}, 0, func(m *rmcp.OpenRequest) { *m = proposing(0) }, 0,
 			administrator, 0},
 		{"suite 0 but for the authentication", []view.Suite{{ID: 0}}, 0,
-			func(m *ipmi.OpenRequest) { *m = proposing(0); m.Authentication = nil }, 0, 0, stated.NoSuite},
+			func(m *rmcp.OpenRequest) { *m = proposing(0); m.Authentication = nil }, 0, 0, stated.NoSuite},
 		{"suite 0 but for the integrity", []view.Suite{{ID: 0}}, 0,
-			func(m *ipmi.OpenRequest) { *m = proposing(0); m.Integrity = nil }, 0, 0, stated.NoSuite},
+			func(m *rmcp.OpenRequest) { *m = proposing(0); m.Integrity = nil }, 0, 0, stated.NoSuite},
 		{"suite 0 but for the confidentiality", []view.Suite{{ID: 0}}, 0,
-			func(m *ipmi.OpenRequest) { *m = proposing(0); m.Confidentiality = nil }, 0, 0, stated.NoSuite},
-		{"one algorithm left to the system", nil, 0, func(m *ipmi.OpenRequest) { m.Integrity = nil }, 17, administrator, 0},
-		{"several, the first offered last", []view.Suite{{ID: 3}, {ID: 17}}, 0, func(m *ipmi.OpenRequest) {
+			func(m *rmcp.OpenRequest) { *m = proposing(0); m.Confidentiality = nil }, 0, 0, stated.NoSuite},
+		{"one algorithm left to the system", nil, 0, func(m *rmcp.OpenRequest) { m.Integrity = nil }, 17, administrator, 0},
+		{"several, the first offered last", []view.Suite{{ID: 3}, {ID: 17}}, 0, func(m *rmcp.OpenRequest) {
 			m.Authentication = authentications{ipmi.AuthenticationHMACSHA256, ipmi.AuthenticationHMACSHA1}
 			m.Integrity = integrities{ipmi.IntegrityHMACSHA256, ipmi.IntegrityHMACSHA1}
 		}, 3, administrator, 0},
-		{"algorithms of two suites", nil, 0, func(m *ipmi.OpenRequest) { m.Integrity = integrities{ipmi.IntegrityHMACSHA1} },
+		{"algorithms of two suites", nil, 0, func(m *rmcp.OpenRequest) { m.Integrity = integrities{ipmi.IntegrityHMACSHA1} },
 			0, 0, stated.NoSuite},
 		{"no encryption where it is offered", nil, 0,
-			func(m *ipmi.OpenRequest) { m.Confidentiality = confidentialities{ipmi.ConfidentialityNone} }, 0, 0, stated.NoSuite},
-		{"an algorithm no suite has", nil, 0, func(m *ipmi.OpenRequest) { m.Authentication = authentications{0x3f} }, 0, 0,
+			func(m *rmcp.OpenRequest) { m.Confidentiality = confidentialities{ipmi.ConfidentialityNone} }, 0, 0, stated.NoSuite},
+		{"an algorithm no suite has", nil, 0, func(m *rmcp.OpenRequest) { m.Authentication = authentications{0x3f} }, 0, 0,
 			stated.NoSuite},
-		{"a level over any there is", nil, 0, func(m *ipmi.OpenRequest) { m.Privilege = 6 }, 0, 0, stated.Level},
+		{"a level over any there is", nil, 0, func(m *rmcp.OpenRequest) { m.Privilege = 6 }, 0, 0, stated.Level},
 		// Nothing can be sent to a console under the id of no session.
-		{"no console id", nil, 0, func(m *ipmi.OpenRequest) { m.ConsoleID = 0 }, 0, 0, ipmi.StatusInvalidSessionID},
+		{"no console id", nil, 0, func(m *rmcp.OpenRequest) { m.ConsoleID = 0 }, 0, 0, rmcp.StatusInvalidSessionID},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := serving(t, view.Config{Suites: c.suites, SuiteLimits: true, Limit: c.limit, Statuses: stated})
 			m := proposing(17)
 			c.alter(&m)
 			got := r.opens(1, m)
-			want := ipmi.OpenResponse{Tag: m.Tag, Status: c.status, ConsoleID: m.ConsoleID}
+			want := rmcp.OpenResponse{Tag: m.Tag, Status: c.status, ConsoleID: m.ConsoleID}
 			setups := 0
 			if c.status == 0 {
 				s := suite(c.suite)
@@ -277,9 +278,9 @@ func TestHiddenUsers(t *testing.T) {
 				u := r.begun(r.console(1), under(id, l), 1)
 				a, err := u.RAKP1(r.ctx)
 				if id != 0 {
-					wantErr(t, "RAKP Message 2", err, ipmi.ErrIntegrity)
-					wantErr(t, "RAKP Message 2 under no password", u.Hand.VerifyRAKP2(a.Code, ipmi.Key{}), ipmi.ErrIntegrity)
-					want, _ := u.Hand.RAKP2Code(ipmi.Key{})
+					wantErr(t, "RAKP Message 2", err, rmcp.ErrIntegrity)
+					wantErr(t, "RAKP Message 2 under no password", u.Hand.VerifyRAKP2(a.Code, rmcp.Key{}), rmcp.ErrIntegrity)
+					want, _ := u.Hand.RAKP2Code(rmcp.Key{})
 					if len(a.Code) != len(want) {
 						t.Errorf("a code of %d bytes, want %d", len(a.Code), len(want))
 					}
@@ -290,13 +291,13 @@ func TestHiddenUsers(t *testing.T) {
 					t.Errorf("RAKP Message 2 is not whole: %+v", a)
 				}
 				_, err = u.RAKP3(r.ctx)
-				wantErr(t, "RAKP Message 4", err, status(ipmi.PayloadRAKP4, stated.Integrity))
+				wantErr(t, "RAKP Message 4", err, status(rmcp.PayloadRAKP4, stated.Integrity))
 				r.holds(0, 0)
 				// Nor does what follows tell them apart.
 				_, err = u.RAKP3(r.ctx)
-				wantErr(t, "another RAKP Message 3", err, status(ipmi.PayloadRAKP4, ipmi.StatusInvalidSessionID))
+				wantErr(t, "another RAKP Message 3", err, status(rmcp.PayloadRAKP4, rmcp.StatusInvalidSessionID))
 				_, err = u.RAKP1(r.ctx)
-				wantErr(t, "another RAKP Message 1", err, status(ipmi.PayloadRAKP2, ipmi.StatusInvalidSessionID))
+				wantErr(t, "another RAKP Message 1", err, status(rmcp.PayloadRAKP2, rmcp.StatusInvalidSessionID))
 				if l.User == "root" {
 					r.told("root false")
 				} else {
@@ -310,7 +311,7 @@ func TestHiddenUsers(t *testing.T) {
 		u := r.begun(r.console(1), as("root"), 1)
 		u.Hand.User = "nobody"
 		_, err := u.RAKP1(r.ctx)
-		wantErr(t, "RAKP Message 2 for an unknown user", err, ipmi.ErrIntegrity)
+		wantErr(t, "RAKP Message 2 for an unknown user", err, rmcp.ErrIntegrity)
 		u.Hand.User = "root"
 		if _, err := u.RAKP1(r.ctx); err != nil {
 			t.Fatal(err)
@@ -321,9 +322,9 @@ func TestHiddenUsers(t *testing.T) {
 	// What is wrong with the message itself says nothing of a user.
 	for _, c := range []struct {
 		name  string
-		role  ipmi.Role
+		role  rmcp.Role
 		field string
-		want  ipmi.Status
+		want  rmcp.Status
 	}{
 		{"a padded name", 0x14, "\x04root\x00", stated.NameLength},
 		{"a name of 17 bytes", 0x14, "\x11root-------------", stated.NameLength},
@@ -337,7 +338,7 @@ func TestHiddenUsers(t *testing.T) {
 			named(con, c.field)
 			u.Hand.Role = c.role
 			_, err := u.RAKP1(r.ctx)
-			wantErr(t, "RAKP Message 2", err, status(ipmi.PayloadRAKP2, c.want))
+			wantErr(t, "RAKP Message 2", err, status(rmcp.PayloadRAKP2, c.want))
 		})
 	}
 }
@@ -363,13 +364,13 @@ func TestAccountChangesDuringLogin(t *testing.T) {
 	for _, c := range []struct {
 		name         string
 		change       func(*roster)
-		role         ipmi.Role
-		want, hidden ipmi.Status
+		role         rmcp.Role
+		want, hidden rmcp.Status
 		told         []string
 	}{
 		{"gone", func(a *roster) { delete(a.users, "root") }, 0x14, stated.UnknownUser, stated.Integrity, nil},
 		{"locked out", func(a *roster) { a.access["root"] = view.AccessDisabled }, 0x14, stated.Disabled, stated.Integrity, nil},
-		{"of no key", change(func(u *view.User) { u.Key = ipmi.Key{} }), 0x14, stated.UnknownUser, stated.Integrity, nil},
+		{"of no key", change(func(u *view.User) { u.Key = rmcp.Key{} }), 0x14, stated.UnknownUser, stated.Integrity, nil},
 		{"of no login to tell", func(a *roster) { a.untold = true }, 0x14, stated.UnknownUser, stated.Integrity, nil},
 		{"of no standing to ask for", func(a *roster) { a.unstood = true }, 0x14, stated.UnknownUser, stated.Integrity, nil},
 		{"of no access", change(func(u *view.User) { u.Limit = 0 }), 0x14, stated.Privilege, stated.Integrity, nil},
@@ -388,7 +389,7 @@ func TestAccountChangesDuringLogin(t *testing.T) {
 					want = c.hidden
 				}
 				_, err := u.RAKP3(r.ctx)
-				wantErr(t, "RAKP Message 4", err, status(ipmi.PayloadRAKP4, want))
+				wantErr(t, "RAKP Message 4", err, status(rmcp.PayloadRAKP4, want))
 				r.holds(0, 0)
 				r.told(c.told...)
 			})
@@ -396,14 +397,14 @@ func TestAccountChangesDuringLogin(t *testing.T) {
 	}
 	for _, c := range []struct {
 		hide bool
-		want ipmi.Status
+		want rmcp.Status
 	}{{false, stated.Disabled}, {true, stated.Integrity}} {
 		t.Run(fmt.Sprintf("shut as the login is told of, hidden %v", c.hide), func(t *testing.T) {
 			r := serving(t, view.Config{Statuses: stated, HideUsers: c.hide})
 			u := r.begun(r.console(1), as("root"), 2)
 			r.users.shut = true
 			_, err := u.RAKP3(r.ctx)
-			wantErr(t, "RAKP Message 4", err, status(ipmi.PayloadRAKP4, c.want))
+			wantErr(t, "RAKP Message 4", err, status(rmcp.PayloadRAKP4, c.want))
 			r.holds(0, 0)
 			r.told("root true")
 		})
@@ -412,10 +413,10 @@ func TestAccountChangesDuringLogin(t *testing.T) {
 		r := serving(t, view.Config{HideUsers: true})
 		u := r.begun(r.console(1), as("barred"), 1)
 		_, err := u.RAKP1(r.ctx)
-		wantErr(t, "RAKP Message 2", err, ipmi.ErrIntegrity)
+		wantErr(t, "RAKP Message 2", err, rmcp.ErrIntegrity)
 		delete(r.users.access, "barred")
 		_, err = u.RAKP3(r.ctx)
-		wantErr(t, "RAKP Message 4", err, status(ipmi.PayloadRAKP4, ipmi.StatusInvalidCheckValue))
+		wantErr(t, "RAKP Message 4", err, status(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue))
 		r.holds(0, 0)
 		r.told()
 	})
@@ -442,8 +443,8 @@ func TestStepsOutOfOrder(t *testing.T) {
 		if err != nil {
 			r.t.Fatal(err)
 		}
-		b := r.engine.Handle(address(1), packet(ipmi.PayloadRAKP3, ipmi.RAKP3{Tag: 5, SystemID: u.Hand.SystemID, Code: code}))
-		a, err := ipmi.ParseRAKP4(payloadOf(r.t, ipmi.PayloadRAKP4, b))
+		b := r.engine.Handle(address(1), packet(rmcp.PayloadRAKP3, rmcp.RAKP3{Tag: 5, SystemID: u.Hand.SystemID, Code: code}))
+		a, err := rmcp.ParseRAKP4(payloadOf(r.t, rmcp.PayloadRAKP4, b))
 		if err != nil || a.Tag != 5 || a.Status != stated.Integrity || a.ConsoleID != u.Hand.ConsoleID {
 			r.t.Errorf("%s: %+v, %v, want status %#x for console %#x", what, a, err, uint8(stated.Integrity), u.Hand.ConsoleID)
 		}
@@ -502,11 +503,11 @@ func TestConsoleRefusesSystem(t *testing.T) {
 			r := serving(t, view.Config{Suites: []view.Suite{{ID: 17}, {ID: 0}}, HideUsers: true})
 			u := r.begun(r.console(1), under(c.suite, c.login), 1)
 			if c.steps > 1 {
-				if _, err := u.RAKP1(r.ctx); err != nil && !errors.Is(err, ipmi.ErrIntegrity) {
+				if _, err := u.RAKP1(r.ctx); err != nil && !errors.Is(err, rmcp.ErrIntegrity) {
 					t.Fatal(err)
 				}
 			}
-			refusal := append([]byte{7, byte(ipmi.StatusInvalidCheckValue), 0, 0}, le32(u.Hand.SystemID)...)
+			refusal := append([]byte{7, byte(rmcp.StatusInvalidCheckValue), 0, 0}, le32(u.Hand.SystemID)...)
 			if c.code {
 				right, err := u.Hand.RAKP3Code(mustKey(t, passwordOf("root")))
 				if err != nil {
@@ -515,7 +516,7 @@ func TestConsoleRefusesSystem(t *testing.T) {
 				refusal = append(refusal, right...)
 			}
 			for range 2 {
-				b := r.engine.Handle(address(1), sealed(ipmi.Encode(ipmi.Packet{Type: ipmi.PayloadRAKP3, Payload: refusal})))
+				b := r.engine.Handle(address(1), sealed(rmcp.Encode(rmcp.Packet{Type: rmcp.PayloadRAKP3, Payload: refusal})))
 				if b != nil {
 					t.Errorf("it is answered with %d bytes", len(b))
 				}
@@ -524,9 +525,9 @@ func TestConsoleRefusesSystem(t *testing.T) {
 			}
 			r.dropped(view.Dropped{})
 			_, err := u.RAKP3(r.ctx)
-			wantErr(t, "the right RAKP Message 3 after it", err, status(ipmi.PayloadRAKP4, ipmi.StatusInvalidSessionID))
+			wantErr(t, "the right RAKP Message 3 after it", err, status(rmcp.PayloadRAKP4, rmcp.StatusInvalidSessionID))
 			_, err = u.RAKP1(r.ctx)
-			wantErr(t, "RAKP Message 1 after it", err, status(ipmi.PayloadRAKP2, ipmi.StatusInvalidSessionID))
+			wantErr(t, "RAKP Message 1 after it", err, status(rmcp.PayloadRAKP2, rmcp.StatusInvalidSessionID))
 		})
 	}
 }
@@ -581,9 +582,9 @@ func TestRepeatedMessages(t *testing.T) {
 		wrong.Password = "guess"
 		u := r.begun(con, wrong, 1)
 		_, err := u.RAKP1(r.ctx)
-		wantErr(t, "RAKP Message 2", err, ipmi.ErrIntegrity)
+		wantErr(t, "RAKP Message 2", err, rmcp.ErrIntegrity)
 		_, err = u.RAKP3(r.ctx)
-		wantErr(t, "RAKP Message 4", err, status(ipmi.PayloadRAKP4, ipmi.StatusInvalidCheckValue))
+		wantErr(t, "RAKP Message 4", err, status(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue))
 		r.again(steps[2], 1, sent.out[2], sent.in[2])
 		r.told("root false")
 		// The setup is over, so the next guess takes another.
@@ -591,14 +592,14 @@ func TestRepeatedMessages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		b := r.engine.Handle(address(1), packet(ipmi.PayloadRAKP3, ipmi.RAKP3{Tag: 7, SystemID: u.Hand.SystemID, Code: good}))
-		a, err := ipmi.ParseRAKP4(payloadOf(t, ipmi.PayloadRAKP4, b))
-		if want := (ipmi.RAKP4{Tag: 7, Status: ipmi.StatusInvalidSessionID}); err != nil || a.Status != want.Status ||
+		b := r.engine.Handle(address(1), packet(rmcp.PayloadRAKP3, rmcp.RAKP3{Tag: 7, SystemID: u.Hand.SystemID, Code: good}))
+		a, err := rmcp.ParseRAKP4(payloadOf(t, rmcp.PayloadRAKP4, b))
+		if want := (rmcp.RAKP4{Tag: 7, Status: rmcp.StatusInvalidSessionID}); err != nil || a.Status != want.Status ||
 			a.Tag != want.Tag || a.ConsoleID != 0 {
 			t.Errorf("the right code after a wrong one is answered with %+v, %v", a, err)
 		}
 		_, err = u.RAKP1(r.ctx)
-		wantErr(t, "RAKP Message 1 after a wrong code", err, status(ipmi.PayloadRAKP2, ipmi.StatusInvalidSessionID))
+		wantErr(t, "RAKP Message 1 after a wrong code", err, status(rmcp.PayloadRAKP2, rmcp.StatusInvalidSessionID))
 		r.told("root false")
 		r.holds(0, 0)
 	})
@@ -608,7 +609,7 @@ func TestRepeatedMessages(t *testing.T) {
 		sent := taped(con)
 		u := r.begun(con, as("nobody"), 1)
 		_, err := u.RAKP1(r.ctx)
-		wantErr(t, "RAKP Message 1", err, status(ipmi.PayloadRAKP2, ipmi.StatusUnauthorizedName))
+		wantErr(t, "RAKP Message 1", err, status(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName))
 		r.users.users["nobody"] = r.users.users["root"]
 		r.again(steps[1], 1, sent.out[1], sent.in[1])
 	})
@@ -625,8 +626,8 @@ func TestLoginBegunAgain(t *testing.T) {
 		r.again("Open Session Request", 1, sent.out[0], sent.in[0])
 		// The console's random number starts 8 bytes into the payload, which starts at 16.
 		other := r.engine.Handle(address(1), altered(sent.out[1], 24, 1))
-		a, err := ipmi.ParseRAKP2(payloadOf(t, ipmi.PayloadRAKP2, other))
-		if err != nil || a.Status != ipmi.StatusOK || a.SystemRandom == u.Hand.SystemRandom {
+		a, err := rmcp.ParseRAKP2(payloadOf(t, rmcp.PayloadRAKP2, other))
+		if err != nil || a.Status != rmcp.StatusOK || a.SystemRandom == u.Hand.SystemRandom {
 			t.Errorf("another RAKP Message 1 under the same tag is answered with %+v, %v", a, err)
 		}
 		u.Hand.ConsoleRandom[0] ^= 1
@@ -646,8 +647,8 @@ func TestLoginBegunAgain(t *testing.T) {
 		sent := taped(con)
 		first := r.login(con, as("root"))
 		b := r.engine.Handle(address(1), sent.out[0])
-		a, err := ipmi.ParseOpenResponse(payloadOf(t, ipmi.PayloadOpenResponse, b))
-		if err != nil || a.Status != ipmi.StatusOK || a.SystemID == first.ID {
+		a, err := rmcp.ParseOpenResponse(payloadOf(t, rmcp.PayloadOpenResponse, b))
+		if err != nil || a.Status != rmcp.StatusOK || a.SystemID == first.ID {
 			t.Errorf("it is answered with %+v, %v, want another id than %#x", a, err, first.ID)
 		}
 		r.holds(1, 1)
@@ -687,16 +688,16 @@ func TestConsolesAlike(t *testing.T) {
 
 // No message reaches a setup from an address that did not begin it, and none reaches a session that is open.
 func TestSetupsOfOthers(t *testing.T) {
-	gone := func(answer uint8) error { return status(answer, ipmi.StatusInvalidSessionID) }
+	gone := func(answer uint8) error { return status(answer, rmcp.StatusInvalidSessionID) }
 	t.Run("from another address", func(t *testing.T) {
 		r := serving(t, view.Config{})
 		u, other := r.begun(r.console(1), as("root"), 2), r.begun(r.console(2), as("root"), 0)
 		mine := u.Hand
 		other.Hand = mine
 		_, err := other.RAKP3(r.ctx)
-		wantErr(t, "RAKP Message 3", err, gone(ipmi.PayloadRAKP4))
+		wantErr(t, "RAKP Message 3", err, gone(rmcp.PayloadRAKP4))
 		_, err = other.RAKP1(r.ctx)
-		wantErr(t, "RAKP Message 1", err, gone(ipmi.PayloadRAKP2))
+		wantErr(t, "RAKP Message 1", err, gone(rmcp.PayloadRAKP2))
 		r.works(r.finished(u))
 		r.told("root true")
 	})
@@ -706,9 +707,9 @@ func TestSetupsOfOthers(t *testing.T) {
 		u := r.begun(con, as("root"), 2)
 		s := r.finished(u)
 		_, err := u.RAKP3(r.ctx) // under another tag than the one that opened it
-		wantErr(t, "RAKP Message 3", err, gone(ipmi.PayloadRAKP4))
+		wantErr(t, "RAKP Message 3", err, gone(rmcp.PayloadRAKP4))
 		_, err = u.RAKP1(r.ctx)
-		wantErr(t, "RAKP Message 1", err, gone(ipmi.PayloadRAKP2))
+		wantErr(t, "RAKP Message 1", err, gone(rmcp.PayloadRAKP2))
 		r.works(s)
 		r.told("root true")
 		r.holds(1, 0)
@@ -718,9 +719,9 @@ func TestSetupsOfOthers(t *testing.T) {
 		u := r.begun(r.console(1), as("root"), 1)
 		u.Hand.SystemID ^= 1
 		_, err := u.RAKP1(r.ctx)
-		wantErr(t, "RAKP Message 1", err, gone(ipmi.PayloadRAKP2))
+		wantErr(t, "RAKP Message 1", err, gone(rmcp.PayloadRAKP2))
 		_, err = u.RAKP3(r.ctx)
-		wantErr(t, "RAKP Message 3", err, gone(ipmi.PayloadRAKP4))
+		wantErr(t, "RAKP Message 3", err, gone(rmcp.PayloadRAKP4))
 	})
 }
 
@@ -731,8 +732,8 @@ func TestReplays(t *testing.T) {
 		con := r.console(1)
 		sent := taped(con)
 		r.works(r.login(con, under(1, as("root"))))
-		a, err := ipmi.ParseOpenResponse(payloadOf(t, ipmi.PayloadOpenResponse, r.engine.Handle(address(2), sent.out[0])))
-		if err != nil || a.Status != ipmi.StatusOK {
+		a, err := rmcp.ParseOpenResponse(payloadOf(t, rmcp.PayloadOpenResponse, r.engine.Handle(address(2), sent.out[0])))
+		if err != nil || a.Status != rmcp.StatusOK {
 			t.Fatalf("Open Session Response %+v, %v", a, err)
 		}
 		// Both messages have the system's id 4 bytes into the payload, which starts at 16.
@@ -742,8 +743,8 @@ func TestReplays(t *testing.T) {
 			copy(b[20:], le32(a.SystemID))
 			last = r.engine.Handle(address(2), b)
 		}
-		four, err := ipmi.ParseRAKP4(payloadOf(t, ipmi.PayloadRAKP4, last))
-		if err != nil || four.Status != ipmi.StatusInvalidCheckValue {
+		four, err := rmcp.ParseRAKP4(payloadOf(t, rmcp.PayloadRAKP4, last))
+		if err != nil || four.Status != rmcp.StatusInvalidCheckValue {
 			t.Errorf("RAKP Message 4 %+v, %v", four, err)
 		}
 		r.holds(1, 0)
@@ -784,7 +785,7 @@ func TestUnfinishedLogins(t *testing.T) {
 		done := r.login(r.console(2), as("root"))
 		open := func(port uint16) {
 			t.Helper()
-			if a := r.opens(port, proposing(17)); a.Status != ipmi.StatusOK {
+			if a := r.opens(port, proposing(17)); a.Status != rmcp.StatusOK {
 				t.Fatalf("the setup from port %d is refused with %#x", port, uint8(a.Status))
 			}
 		}
@@ -797,7 +798,7 @@ func TestUnfinishedLogins(t *testing.T) {
 		}
 		open(1000)
 		_, err := first.RAKP3(r.ctx)
-		wantErr(t, "the oldest setup, once there is another", err, status(ipmi.PayloadRAKP4, ipmi.StatusInvalidSessionID))
+		wantErr(t, "the oldest setup, once there is another", err, status(rmcp.PayloadRAKP4, rmcp.StatusInvalidSessionID))
 		r.holds(1, most)
 		r.works(done)
 		r.works(r.login(r.console(3), as("root")))
@@ -815,7 +816,7 @@ func TestUnfinishedLogins(t *testing.T) {
 		r.clk.Advance(1)
 		r.holds(1, 0)
 		_, err := lost.RAKP3(r.ctx)
-		wantErr(t, "a setup at the timeout", err, status(ipmi.PayloadRAKP4, ipmi.StatusInvalidSessionID))
+		wantErr(t, "a setup at the timeout", err, status(rmcp.PayloadRAKP4, rmcp.StatusInvalidSessionID))
 	})
 }
 

@@ -92,13 +92,16 @@ func (e *Endpoint) heard(now time.Time) {
 
 // firmware answers a command of firmware update, and gives what the device does once the answer is on its way.
 func (e *Endpoint) firmware(cmd uint8, data []byte, now time.Time) (uint8, []byte, func()) {
+	if readOnly(pldm.TypeUpdate, cmd) && len(data) != 0 {
+		return pldm.InvalidLength, nil, nil
+	}
 	switch cmd {
 	case pldm.CmdQueryDeviceIdentifiers:
-		return e.identifiers(data)
+		return e.identifiers()
 	case pldm.CmdGetFirmwareParameters:
-		return e.parameters(data)
+		return e.parameters()
 	case pldm.CmdGetStatus:
-		return e.getStatus(data)
+		return e.getStatus()
 	case pldm.CmdRequestUpdate:
 		return e.requestUpdate(data)
 	case pldm.CmdPassComponentTable, pldm.CmdUpdateComponent, pldm.CmdActivateFirmware, pldm.CmdCancelUpdateComponent,
@@ -128,10 +131,7 @@ func (e *Endpoint) firmware(cmd uint8, data []byte, now time.Time) (uint8, []byt
 	return pldm.Success, pldm.CancelUpdateData(false, 0), nil
 }
 
-func (e *Endpoint) identifiers(data []byte) (uint8, []byte, func()) {
-	if len(data) != 0 {
-		return pldm.InvalidLength, nil, nil
-	}
+func (e *Endpoint) identifiers() (uint8, []byte, func()) {
 	out, err := pldm.IdentifiersData([]pldm.Descriptor{
 		{Type: pldm.DescriptorIANA, Value: binary.LittleEndian.AppendUint32(nil, e.cfg.IANA)},
 		{Type: pldm.DescriptorUUID, Value: e.cfg.UUID[:]},
@@ -143,10 +143,7 @@ func (e *Endpoint) identifiers(data []byte) (uint8, []byte, func()) {
 }
 
 // parameters tells the versions the machine holds, the pending one only once the agent has activated it.
-func (e *Endpoint) parameters(data []byte) (uint8, []byte, func()) {
-	if len(data) != 0 {
-		return pldm.InvalidLength, nil, nil
-	}
+func (e *Endpoint) parameters() (uint8, []byte, func()) {
 	s := e.look()
 	pending := pldm.String{}
 	if e.activated && s.Pending != "" {
@@ -161,10 +158,7 @@ func (e *Endpoint) parameters(data []byte) (uint8, []byte, func()) {
 	return pldm.Success, out, nil
 }
 
-func (e *Endpoint) getStatus(data []byte) (uint8, []byte, func()) {
-	if len(data) != 0 {
-		return pldm.InvalidLength, nil, nil
-	}
+func (e *Endpoint) getStatus() (uint8, []byte, func()) {
 	s := pldm.Status{Current: e.state, Previous: e.previous, Aux: 3, Progress: progressUnknown}
 	switch {
 	case e.state == idle:
@@ -287,13 +281,13 @@ func (e *Endpoint) transferred(result uint8, now time.Time) {
 	e.request(pldm.CmdTransferComplete, []byte{result}, result, now)
 }
 
-// again asks for the same data once more, or gives the transfer up.
-func (e *Endpoint) again(now time.Time) {
+// again counts a bad answer, and says whether the same data is to be asked for once more; if not, the transfer is given up.
+func (e *Endpoint) again(now time.Time) bool {
 	if e.bad++; e.bad > retries {
 		e.transferred(resultGeneric, now)
-		return
+		return false
 	}
-	e.askData(now)
+	return true
 }
 
 // answer takes the agent's answer to the device's request.
@@ -335,14 +329,14 @@ func (e *Endpoint) answer(m mctp.Message, h pldm.Header, data []byte, now time.T
 func (e *Endpoint) data(code uint8, data []byte, now time.Time) {
 	switch {
 	case code == pldm.RetryData:
-		if e.bad++; e.bad > retries {
-			e.transferred(resultGeneric, now)
-			return
+		if e.again(now) {
+			e.delayUntil = now.Add(retryAfter)
 		}
-		e.delayUntil = now.Add(retryAfter)
 	case code == pldm.CancelPending: // the cancel is coming
 	case code != pldm.Success || len(data) != int(e.want()):
-		e.again(now)
+		if e.again(now) {
+			e.askData(now)
+		}
 	default:
 		n := min(e.want(), e.size-e.offset)
 		_, _ = e.digest.Write(data[:n])
@@ -357,10 +351,9 @@ func (e *Endpoint) data(code uint8, data []byte, now time.Time) {
 
 // write hands the version to the machine, on the way into APPLY.
 func (e *Endpoint) write(now time.Time) {
-	wanted := func() bool { return !e.cut.Load() && e.discards.Load() == e.discarded }
+	wanted := func() bool { return !e.cut.Load() }
 	if e.part == nil || !e.part.Flash(e.version, wanted) {
 		if !wanted() {
-			e.discard()
 			return
 		}
 		e.request(pldm.CmdApplyComplete, pldm.ApplyCompleteRequest(resultFailed, 0), resultFailed, now)
@@ -373,7 +366,6 @@ func (e *Endpoint) write(now time.Time) {
 
 // changed looks at the machine again, where the device waits for it.
 func (e *Endpoint) changed(now time.Time) {
-	e.discard()
 	s := e.look()
 	if !e.waiting || s.Gone || s.Applying {
 		return
@@ -389,7 +381,6 @@ func (e *Endpoint) changed(now time.Time) {
 
 // expire does what is due at now.
 func (e *Endpoint) expire(now time.Time) {
-	e.discard()
 	due := func(t time.Time) bool { return !t.IsZero() && !now.Before(t) }
 	if due(e.idleAt) {
 		why := e.state + 2

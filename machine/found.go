@@ -12,4 +12,27 @@ type Found struct {
 	Valid, Rewritten             bool
 }
 
-func (Found) act() {}
+func (a Found) form(m *Core, from Source) (scope, bool) {
+	return scope{flash: []string{a.Component}}, m.holds(a.Component, a.Firmware) && a.Valid == (a.Version != "") &&
+		savable(a.Version) && from.Kind == Controller
+}
+
+// do takes what a part's reader found in its flash. An image that is what the slot holds, on a flash not written again,
+// changes nothing.
+func (a Found) do(m *Core, tx *txn, _ Source) Result {
+	k := Slot(a.Component, a.Firmware, Active)
+	was, ok := tx.get(k)
+	if a.Rewritten {
+		m.emptySettings(tx, a.Component, a.Firmware)
+	}
+	switch {
+	case a.Valid:
+		if !ok || was.Text != a.Version || was.Validity != Valid {
+			m.activate(tx, a.Component, a.Firmware, a.Version)
+		}
+	case !ok || was.Validity != Failed:
+		m.emptySettings(tx, a.Component, a.Firmware)
+		tx.set(k, cell{v: Value{Text: was.Text, Validity: Failed}})
+	}
+	return Result{}
+}

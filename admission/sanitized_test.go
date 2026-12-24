@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -219,5 +220,26 @@ func TestSanitizedDefectPath(t *testing.T) {
 				t.Errorf("Resolve = %v (resolved %v), want the declaration refused unread at %s", err, res != nil, stageSet)
 			}
 		})
+	}
+}
+
+// A start reads who answered each resource without a copy of the capture: a body adds what reading it from its file takes
+// and no more of its size.
+func TestResolveCopiesNoBody(t *testing.T) {
+	const size = 16 << 20
+	dir := heldRoost(t)
+	spent := func() uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if _, err := resolveBounded(t, dir, admission.Request{Platform: "stage"}); err != nil {
+			t.Fatal(err)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	bare := spent()
+	grow(t, dir, capName, "/redfish/v1/Oem/Large", `{"Name":"`+strings.Repeat("x", size)+`"}`)
+	if with := spent(); with > bare+3*size/2 {
+		t.Errorf("a start allocates %d MiB more for a body of %d MiB", (with-bare)>>20, size>>20)
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/sineferro/tyto/controller"
 	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/operator"
@@ -145,10 +146,10 @@ func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 		InvalidSensor: &ipmi.InvalidSensor{Code: p.InvalidSensor.V.Code, Raw: p.InvalidSensor.V.Raw,
 			Unavailable: p.InvalidSensor.V.Unavailable, Scanning: p.InvalidSensor.V.Scanning},
 		WarmReset: p.WarmReset.V == profile.ResetsController,
-		Statuses: ipmi.Statuses{NoSuite: proto.Status(st.NoSuite.V), NoResources: proto.Status(st.NoResources.V),
-			Level: proto.Status(st.NoSuchLevel.V), UnknownUser: proto.Status(st.UnknownUser.V),
-			Disabled: proto.Status(st.Disabled.V), NameLength: proto.Status(st.NameLength.V),
-			Privilege: proto.Status(st.LevelRefused.V), Integrity: proto.Status(st.Integrity.V)},
+		Statuses: ipmi.Statuses{NoSuite: rmcp.Status(st.NoSuite.V), NoResources: rmcp.Status(st.NoResources.V),
+			Level: rmcp.Status(st.NoSuchLevel.V), UnknownUser: rmcp.Status(st.UnknownUser.V),
+			Disabled: rmcp.Status(st.Disabled.V), NameLength: rmcp.Status(st.NameLength.V),
+			Privilege: rmcp.Status(st.LevelRefused.V), Integrity: rmcp.Status(st.Integrity.V)},
 		Codes: ipmi.Codes{Unserved: co.Unserved.V, Privilege: co.Level.V, Length: co.Length.V, Field: co.Field.V,
 			Busy: co.Busy.V, State: co.State.V, Range: co.Range.V, Absent: co.Absent.V, SamePassword: co.SamePassword.V,
 			NoDevice: co.NoDevice.V, Full: co.Full.V},

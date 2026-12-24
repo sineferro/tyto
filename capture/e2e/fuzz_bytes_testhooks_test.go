@@ -21,10 +21,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -472,8 +472,8 @@ func bytesRun(t *testing.T, plan, raw []byte) capdir.Stop {
 		scripted(session1, run.rules()...)(sc)
 		sc.Connections = run.connections()
 	})
-	hooks.OnCaptureDial((&refusing{b: b, dials: run.dials}).dial)
-	t.Cleanup(func() { hooks.OnCaptureDial(nil) })
+	capture.OnDial((&refusing{b: b, dials: run.dials}).dial)
+	t.Cleanup(func() { capture.OnDial(nil) })
 	out := filepath.Join(t.TempDir(), "out")
 	var stderr bytes.Buffer
 	ctx, cancel := context.WithCancel(t.Context())

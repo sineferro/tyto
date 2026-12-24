@@ -9,13 +9,6 @@ func SetLimits(file, total, files, width, nodes int) func() {
 	return func() { maxFile, maxTotal, maxFiles, maxWidth, maxNodes = f, t, n, w, d }
 }
 
-// SetFileNodes sets the most nodes of one file until the function it returns restores it.
-func SetFileNodes(n int) func() {
-	was := maxFileNodes
-	maxFileNodes = n
-	return func() { maxFileNodes = was }
-}
-
 // SetEntries sets the most entries a tree holds until the function it returns restores it.
 func SetEntries(n int) func() {
 	was := maxEntries

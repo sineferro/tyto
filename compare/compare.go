@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -32,11 +31,10 @@ import (
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/serve"
 )
 
 // The exits of a run past the shared ones.
@@ -57,7 +55,8 @@ var Exits = []exit.Row{
 	{Kind: ExitDiffers, Words: "a set serves other than its capture holds"},
 	{Kind: ExitNotCompared, Words: "a set was not compared: its capture is not in this checkout, or no bundle serves it; " +
 		"no set compared differs"},
-	{Kind: ExitStopped, Words: "the capture of a served set stopped before it completed; no set compared differs"},
+	{Kind: ExitStopped, Words: "the capture of a served set stopped before it completed, or a read of its node failed; " +
+		"no set compared differs"},
 	{Kind: ExitInterrupted, Words: "a signal ended the run; the sets compared before it are reported"},
 }
 
@@ -96,7 +95,7 @@ func Run(ctx context.Context, dir string, names []string, out io.Writer, clk clo
 	// A signal ends the capture under way, so that its directory is removed on the way out.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if _, err := serve.CheckRoost(dir); err != nil {
+	if _, err := roostcheck.CheckRoost(dir); err != nil {
 		return err
 	}
 	r, err := roost.Open(dir)
@@ -125,6 +124,7 @@ func Run(ctx context.Context, dir string, names []string, out io.Writer, clk clo
 		}
 	}
 	var ends []exit.Kind
+	halted := false
 	for _, s := range chosen {
 		if s.bundle == "" {
 			fmt.Fprintf(out, "%s: not compared: no bundle serves it\n", s.name)
@@ -139,9 +139,8 @@ func Run(ctx context.Context, dir string, names []string, out io.Writer, clk clo
 		case err == nil:
 			// A set compared whole is reported though a signal landed after it.
 			report(out, s.name, diffs)
-			if len(diffs) > 0 {
-				ends = append(ends, ExitDiffers)
-			}
+			// A read that failed proves nothing of what is served: it leaves the set's compare incomplete.
+			ends = append(ends, endOf(diffs))
 			if ctx.Err() != nil {
 				return errInterrupted
 			}
@@ -156,7 +155,7 @@ func Run(ctx context.Context, dir string, names []string, out io.Writer, clk clo
 			return err
 		case errors.As(err, &stop):
 			fmt.Fprintf(out, "%s: not compared: the capture of the served node stopped: %s\n", s.name, shown(string(stop.stop)))
-			ends = append(ends, ExitStopped)
+			ends, halted = append(ends, ExitStopped), true
 			continue
 		default:
 			return &exit.Error{Kind: exit.Internal, Err: err}
@@ -168,10 +167,24 @@ func Run(ctx context.Context, dir string, names []string, out io.Writer, clk clo
 	case ExitDiffers:
 		return &exit.Error{Kind: k, Err: errors.New("a set serves other than its capture holds")}
 	case ExitStopped:
+		if !halted {
+			return &exit.Error{Kind: k, Err: errors.New("a read of a served set failed")}
+		}
 		return &exit.Error{Kind: k, Err: errors.New("the capture of a served set stopped before it completed")}
 	default:
 		return &exit.Error{Kind: k, Err: errors.New("a set was not compared")}
 	}
+}
+
+// endOf is how a set compared whole ends the run.
+func endOf(diffs []Difference) exit.Kind {
+	switch {
+	case slices.ContainsFunc(diffs, func(d Difference) bool { return d.Class != Failed }):
+		return ExitDiffers
+	case len(diffs) > 0:
+		return ExitStopped
+	}
+	return exit.OK
 }
 
 // setsOf are the sets of r whose files list captures, by tree and then by set, each with the first start that serves its
@@ -196,18 +209,11 @@ func setsOf(r *roost.Roost) ([]set, error) {
 		}
 		_, s := p.Exposing()
 		i := slices.IndexFunc(out, func(have set) bool { return have.name == l.Tree+"/"+s.CaptureSet })
-		if i >= 0 && out[i].bundle == "" && atLevels(p, s.Primary()) {
+		if i >= 0 && out[i].bundle == "" && s.Primary().StartsAt(&p.Bundle) {
 			out[i].tree, out[i].bundle = l.Tree, l.Bundle
 		}
 	}
 	return out, nil
-}
-
-// atLevels says whether p is at the levels c shows.
-func atLevels(p *platform.Platform, c platform.Capture) bool {
-	return !slices.ContainsFunc(slices.Collect(maps.Keys(c.Levels)), func(k string) bool {
-		return p.Bundle.Controllers[k] != c.Levels[k]
-	})
 }
 
 // compared serves s's primary capture as tyto serve serves its tree at its bundle, captures the node, and diffs the two.
@@ -243,7 +249,7 @@ func compared(ctx context.Context, r *roost.Roost, s set, clk clock.Clock) ([]Di
 	defer os.RemoveAll(tmp)
 	target := &url.URL{Scheme: "https", Host: n.RedfishAddr().String()}
 	auth := capture.Auth{Basic: true, User: account.UserName, Password: password}
-	lim := limitsFor(res.Report().Crawl, len(res.Store().Resources())+len(res.Store().Failures()))
+	lim := limitsFor(res.Report().Crawl, len(slices.Collect(res.Store().Lent()))+len(res.Store().Failures()))
 	d, err := recaptured(ctx, target, auth, res, lim, filepath.Join(tmp, "capture"), clk)
 	if err != nil {
 		return nil, err
@@ -255,9 +261,8 @@ func compared(ctx context.Context, r *roost.Roost, s set, clk clock.Clock) ([]Di
 		TLS: &tls.Config{InsecureSkipVerify: true}}
 	defer client.Close()
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(auth.User+":"+auth.Password))
-	return Diff(res.Store(), Crawled(d), func(path string) (Read, error) {
-		return fetched(ctx, client, target.Host, basic, path)
-	}, Served(n.Running()), Bounds{Body: lim.MaxBody, Total: maxDecoded})
+	return Diff(res.Store(), Crawled(d), reader(ctx, client, target.Host, basic), Served(n.Running()),
+		Bounds{Body: lim.MaxBody, Total: maxDecoded})
 }
 
 // maxDecoded is the most a compare decodes of coded bodies in all, as the sanitizer bounds its own run.
@@ -318,6 +323,32 @@ func ended(sum capture.Summary, err error) error {
 		return errCapture
 	}
 	return nil
+}
+
+// reader is how Diff reads a target of the node: as fetched, retried as often as a capture retries by default.
+func reader(ctx context.Context, c *wire.Client, host, basic string) func(string) (Read, error) {
+	return func(path string) (Read, error) {
+		return retried(ctx, capture.DefaultLimits().Retries, func() (Read, error) {
+			return fetched(ctx, c, host, basic, path)
+		})
+	}
+}
+
+// retried is what read gives, tried again while it fails, tries times in all, past which it is a Failed read. The
+// capture's own retries stay off: they would also retry a failure the node replays, and wait as it says to. An answer
+// past the body's bound, and a read once the run has ended, are errors.
+func retried(ctx context.Context, tries int, read func() (Read, error)) (Read, error) {
+	for left := tries; ; left-- {
+		r, err := read()
+		switch {
+		case err == nil:
+			return r, nil
+		case ctx.Err() != nil || errors.Is(err, wire.ErrBodyOver):
+			return Read{}, err
+		case left <= 1:
+			return Read{Failed: true}, nil
+		}
+	}
 }
 
 // fetched is a GET of path from the node, as the capture sends one, read whole within the capture's bound of one body.
@@ -386,7 +417,7 @@ func shown(s string) string {
 // entry as captured until its next refresh.
 func heldAt(start time.Time, s *importer.Store) time.Time {
 	at := start
-	for _, r := range s.Resources() {
+	for r := range s.Lent() {
 		var report struct {
 			MetricValues []struct{ Timestamp string }
 		}

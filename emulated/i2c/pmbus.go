@@ -3,6 +3,7 @@
 package i2c
 
 import (
+	"maps"
 	"math"
 	"sync"
 )
@@ -223,10 +224,7 @@ func NewPMBus(name string, shunt int, address byte) (*PMBus, bool) {
 	if !ok {
 		return nil, false
 	}
-	p := &PMBus{chip: c, shunt: shunt, address: address, vendor: map[byte]uint16{}, oper: 0x80}
-	for k, v := range c.vendor {
-		p.vendor[k] = v
-	}
+	p := &PMBus{chip: c, shunt: shunt, address: address, vendor: maps.Clone(c.vendor), oper: 0x80}
 	for i, l := range limits {
 		switch l.cmd {
 		case cmdOTWarn:
@@ -303,15 +301,18 @@ func (p *PMBus) compare() {
 	}
 }
 
+// summed are the bits of STATUS_WORD that sum a status register, or the bits of it in mask.
+var summed = []struct {
+	reg  int
+	mask byte
+	bit  int
+}{{statusVout, 0xff, 15}, {statusIout, 0xff, 14}, {statusInput, 0xff, 13}, {statusTemp, 0xff, 2}, {statusCML, 0xff, 1},
+	{statusIout, 0x80, 4}, {statusInput, 0x10, 3}}
+
 // word is STATUS_WORD: what the status registers hold, summed, and what the power says.
 func (p *PMBus) word() uint16 {
 	var w uint16
-	for _, s := range []struct {
-		reg  int
-		mask byte
-		bit  int
-	}{{statusVout, 0xff, 15}, {statusIout, 0xff, 14}, {statusInput, 0xff, 13}, {statusTemp, 0xff, 2}, {statusCML, 0xff, 1},
-		{statusIout, 0x80, 4}, {statusInput, 0x10, 3}} {
+	for _, s := range summed {
 		if p.status[s.reg]&s.mask != 0 {
 			w |= 1 << s.bit
 		}
@@ -321,6 +322,8 @@ func (p *PMBus) word() uint16 {
 	}
 	return w
 }
+
+var readings = map[byte]Reading{cmdReadVin: VIN, cmdReadVout: VOUT, cmdReadIout: IOUT, cmdReadPin: PIN, cmdReadTemp: TEMP}
 
 // command is what the part knows of the command code, nil where it has none such.
 func (p *PMBus) command(code byte) *pmbusCommand {
@@ -338,16 +341,8 @@ func (p *PMBus) command(code byte) *pmbusCommand {
 		c.kind, c.size = regSummary, 2
 	case cmdStatusVout, cmdStatusIout, cmdStatusInput, cmdStatusTemp, cmdStatusCML:
 		c.kind, c.index = regStatusOf, int(code-cmdStatusVout)
-	case cmdReadVin:
-		c.kind, c.index, c.size = regReading, int(VIN), 2
-	case cmdReadVout:
-		c.kind, c.index, c.size = regReading, int(VOUT), 2
-	case cmdReadIout:
-		c.kind, c.index, c.size = regReading, int(IOUT), 2
-	case cmdReadPin:
-		c.kind, c.index, c.size = regReading, int(PIN), 2
-	case cmdReadTemp:
-		c.kind, c.index, c.size = regReading, int(TEMP), 2
+	case cmdReadVin, cmdReadVout, cmdReadIout, cmdReadPin, cmdReadTemp:
+		c.kind, c.index, c.size = regReading, int(readings[code]), 2
 	case cmdMFRID:
 		c.kind, c.size, c.text = regBlock, 0, p.chip.maker
 	case cmdMFRModel:
@@ -366,7 +361,6 @@ func (p *PMBus) command(code byte) *pmbusCommand {
 		if p.chip.writable[code] {
 			c.kind = regKept
 		}
-		return c
 	}
 	return c
 }
@@ -493,11 +487,16 @@ func (p *PMBus) isLimit(code byte) bool {
 func (p *PMBus) Read() byte {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.out) == 0 {
+	return next(&p.out)
+}
+
+// next takes the first byte of what a read has left to give, and is idle past it.
+func next(out *[]byte) byte {
+	if len(*out) == 0 {
 		return idle
 	}
-	b := p.out[0]
-	p.out = p.out[1:]
+	b := (*out)[0]
+	*out = (*out)[1:]
 	return b
 }
 
@@ -545,11 +544,8 @@ func (p *PMBus) take(c *pmbusCommand) {
 
 // clearSummed clears what each set bit of the low byte of a written status summary sums. No driver writes the high byte.
 func (p *PMBus) clearSummed(w byte) {
-	for bit, s := range map[int]struct {
-		reg  int
-		mask byte
-	}{2: {statusTemp, 0xff}, 1: {statusCML, 0xff}, 4: {statusIout, 0x80}, 3: {statusInput, 0x10}} {
-		if w&(1<<bit) != 0 {
+	for _, s := range summed {
+		if uint16(w)&(1<<s.bit) != 0 {
 			p.status[s.reg] &^= s.mask
 		}
 	}

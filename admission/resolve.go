@@ -72,14 +72,9 @@ type Resolved struct {
 	bundle string
 	users  profile.IPMIUsers // whose IPMI's users are, as the platform's bundles that serve it say
 
-	// The roost's sanitized capture the start serves, read from roost at the set file at names it from, and its
-	// digest once taken.
-	roost         *roost.Roost
-	sanitized     string
-	at            string
-	digestOnce    sync.Once
-	digest        string
-	digestRefused error
+	// The roost's sanitized capture the start serves, "" and nil for none, and its digest, taken when first asked for.
+	sanitized string
+	digest    func() (string, error)
 }
 
 // Resolve is what a start is asked to be, resolved against the roost r: nil for tyto's own families and no platform.
@@ -162,7 +157,13 @@ func Resolve(r *roost.Roost, req Request) (*Resolved, error) {
 	}
 	res.bundle, res.users = bundle, users
 	if named != nil && named.Sanitized != "" {
-		res.roost, res.sanitized, res.at = r, named.Sanitized, decl.at
+		res.sanitized, res.digest = named.Sanitized, sync.OnceValues(func() (string, error) {
+			d, err := r.CaptureDigest(named.Sanitized)
+			if err != nil {
+				return "", refuse(KindCapture, decl.at, err)
+			}
+			return d, nil
+		})
 	}
 	return res, nil
 }
@@ -178,17 +179,7 @@ func (r *Resolved) SanitizedDigest() (string, error) {
 	if r.sanitized == "" {
 		return "", nil
 	}
-	r.digestOnce.Do(func() {
-		if d, err := r.roost.CaptureDigest(r.sanitized); err != nil {
-			r.digestRefused = refuse(KindCapture, r.at, err)
-		} else {
-			r.digest = d
-		}
-	})
-	if r.digestRefused != nil {
-		return "", r.digestRefused
-	}
-	return r.digest, nil
+	return r.digest()
 }
 
 // ErrNoBundle is a bundle the platform tree does not hold.
@@ -476,7 +467,7 @@ func relays(p profile.Profile, rules profile.CaptureRules, s *importer.Store, pl
 		return nil, refuse(KindRelays, "", nil)
 	}
 	answered := map[string]bool{}
-	for _, r := range s.Resources() {
+	for r := range s.Lent() {
 		if c := cmp.Or(r.Controller, answerer.BMC); c != answerer.BMC {
 			if _, ok := p.Relays[string(c)]; !ok {
 				return nil, refuse(KindRelays, "", nil)

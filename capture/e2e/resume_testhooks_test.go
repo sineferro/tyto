@@ -21,7 +21,6 @@ import (
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/testing/hooks"
 )
 
 // killRun runs r to the point the kill hook names as event and seq, and takes a copy of its directory
@@ -40,7 +39,7 @@ func killRun(t *testing.T, r *capture.Run, event string, seq int) string {
 	from := r.Out.Path
 	to := filepath.Join(t.TempDir(), "killed")
 	var once sync.Once
-	hooks.OnCaptureKill(func(e string, s int) {
+	capture.OnKill(func(e string, s int) {
 		if e == event && s == seq {
 			once.Do(func() {
 				fired <- copied{to, copyTree(from, to)}
@@ -48,7 +47,7 @@ func killRun(t *testing.T, r *capture.Run, event string, seq int) string {
 			})
 		}
 	})
-	defer hooks.OnCaptureKill(nil)
+	defer capture.OnKill(nil)
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	abandon := make(chan struct{})
 	r.Abandon = abandon
@@ -80,8 +79,8 @@ func killRun(t *testing.T, r *capture.Run, event string, seq int) string {
 // watchRun runs r to its end in the bubble, calling f at each point the kill hook names.
 func watchRun(t *testing.T, r *capture.Run, f func(event string, seq int)) result {
 	t.Helper()
-	hooks.OnCaptureKill(f)
-	defer hooks.OnCaptureKill(nil)
+	capture.OnKill(f)
+	defer capture.OnKill(nil)
 	sum, err := r.Do(t.Context())
 	return result{sum, err}
 }

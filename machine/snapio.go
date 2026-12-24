@@ -48,7 +48,7 @@ func (m *Core) encode(now time.Time) ([]byte, error) {
 	for k, v := range m.head.all() {
 		s.State[k] = snapValue(v)
 	}
-	for _, p := range m.sched {
+	for _, p := range m.sched.due {
 		s.Scheduled = append(s.Scheduled, snapDue{p.Due.UTC(), p.Target, p.Event})
 	}
 	return json.Marshal(s)
@@ -72,9 +72,7 @@ func (img *Image) Powered(computer string) bool {
 
 // poweredIn says whether a computer whose power region reads power, with sched pending, is on or about to change.
 func poweredIn(power string, sched []pending, computer string) bool {
-	return power == PowerOn || slices.ContainsFunc(sched, func(p pending) bool {
-		return p.Target == computer && slices.Contains(requestWords, p.Event)
-	})
+	return power == PowerOn || requestIn(sched, computer) >= 0
 }
 
 // Powered says whether computer is on now, or has a power or reset transition pending: what Image.Powered says of a
@@ -82,7 +80,7 @@ func poweredIn(power string, sched []pending, computer string) bool {
 func (m *Core) Powered(computer string) (on bool) {
 	m.submit(func() {
 		m.drain(m.now())
-		on = poweredIn(m.head.text(Region(computer, PowerRegion)), m.sched, computer)
+		on = poweredIn(m.head.text(Region(computer, PowerRegion)), m.sched.due, computer)
 	})
 	return on
 }
@@ -100,7 +98,7 @@ func (m *Core) Prepare(r io.Reader) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	tx := &txn{base: m.lay.view(0, img.vals)}
+	tx := &txn{base: m.sig.lay.view(0, img.vals)}
 	m.revalidate(tx)
 	for _, k := range tx.order {
 		img.vals[k], _ = tx.get(k)
@@ -119,8 +117,8 @@ func (m *Core) InstallAtRest(img *Image, with func()) error { return m.installWi
 func (m *Core) installWith(img *Image, with func(), rest bool) error {
 	if !m.submit(func() {
 		if rest {
-			m.still = m.clk.Now()
-			m.drain(m.still)
+			m.sched.still = m.clk.Now()
+			m.drain(m.sched.still)
 		}
 		m.install(img, rest)
 		if with != nil {
@@ -157,18 +155,18 @@ func (m *Core) install(img *Image, rest bool) {
 	}
 	if events != nil {
 		m.publish(Batch{Cause: Command{From: Source{Kind: Operator}}, At: now, Events: events},
-			m.lay.view(seq, img.vals))
+			m.sig.lay.view(seq, img.vals))
 	}
 	sched := make([]pending, len(img.sched))
 	for i, p := range img.sched {
 		sched[i] = pending{Due: now.Add(p.Due.Sub(img.now)), Target: p.Target, Event: p.Event}
 	}
 	m.seed = img.seed
-	clear(m.typed)
-	for c := range m.hw.Computers {
-		k := Region(c, BootEntries)
+	for id, c := range m.computers {
+		c.typed = nil
+		k := Region(id, BootEntries)
 		if !rest && (old.text(k) != "" || m.head.text(k) != "") {
-			m.ordered[c] = true
+			c.ordered = true
 		}
 	}
 	m.reschedule(sched)
@@ -188,7 +186,7 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 	case !utf8.Valid(data):
 		return nil, ErrSnapshot
 	}
-	limit := min(maxEntries, len(m.pl.held)+(3+2*maxSettings+maxMedia+maxCables)*len(m.hw.Computers)+maxQuantities)
+	limit := min(maxEntries, len(m.pl.known)+(3+2*maxSettings+maxMedia+maxCables)*len(m.hw.Computers)+maxQuantities)
 	w := walker{w: jsonwalk.New(data), limit: limit}
 	err = w.top()
 	if err == nil {
@@ -307,13 +305,6 @@ func (w *walker) misplaced(depth int) error {
 	return w.skip(depth)
 }
 
-func (w *walker) count() error {
-	if w.entries++; w.entries > w.limit {
-		return jsonwalk.ErrBound
-	}
-	return nil
-}
-
 func (w *walker) top() error {
 	seen := map[string]bool{}
 	return w.members(func(k string) error {
@@ -344,11 +335,8 @@ func (w *walker) top() error {
 			return err
 		case k == "sku" && kind == '"':
 			s, err := w.text()
-			if err != nil {
-				return err
-			}
 			w.sku = &s
-			return nil
+			return err
 		case k == "seed" && kind == '0':
 			n, err := w.number()
 			if err != nil {
@@ -384,8 +372,14 @@ func (w *walker) top() error {
 	})
 }
 
-// fields walks an object of string members, and returns the named ones; each may be there once.
+// fields walks a state entry or a transition, an object of string members, and returns the named ones; each may be there once.
 func (w *walker) fields(names ...string) (map[string]string, error) {
+	if w.entries++; w.entries > w.limit {
+		return nil, jsonwalk.ErrBound
+	}
+	if w.w.Kind() != '{' {
+		return nil, w.misplaced(3)
+	}
 	got := make(map[string]string, len(names))
 	err := w.members(func(k string) error {
 		_, dup := got[k]
@@ -403,18 +397,12 @@ func (w *walker) fields(names ...string) (map[string]string, error) {
 }
 
 func (w *walker) entry(k string) error {
-	if err := w.count(); err != nil {
-		return err
-	}
 	// Restore's check refuses any key the machine does not hold, which no text outside the grammar is.
 	key := Key(k)
 	if key.Class() == QuantityKey {
 		if w.qs++; w.qs > maxQuantities {
 			return jsonwalk.ErrBound
 		}
-	}
-	if w.w.Kind() != '{' {
-		return w.misplaced(3)
 	}
 	f, err := w.fields("text", "validity")
 	if err != nil || w.bad {
@@ -432,12 +420,6 @@ func (w *walker) entry(k string) error {
 }
 
 func (w *walker) transition() error {
-	if err := w.count(); err != nil {
-		return err
-	}
-	if w.w.Kind() != '{' {
-		return w.misplaced(3)
-	}
 	f, err := w.fields("due", "target", "event")
 	if err != nil || w.bad {
 		return err

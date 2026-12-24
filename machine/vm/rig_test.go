@@ -12,22 +12,22 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 )
 
 var epoch = time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
 
-const failsafe = vmtest.Failsafe
+const failsafe = qemutest.Failsafe
 
 type (
-	fake     = vmtest.Proc
-	fakeConf = vmtest.Conf
+	fake     = qemutest.Proc
+	fakeConf = qemutest.Conf
 )
 
 func TestMain(m *testing.M) {
-	vmtest.Main()
+	qemutest.Main()
 	switch filepath.Base(os.Args[0]) {
 	case "holder":
 		holderMain()
@@ -43,7 +43,7 @@ type rig struct {
 	t       *testing.T
 	root    string // short, for it holds a socket's name
 	qemu    string
-	prog    *vmtest.Program
+	prog    *qemutest.Program
 	procs   chan *fake
 	clk     *clock.Driven
 	told    chan machine.Act
@@ -75,7 +75,7 @@ func (l *lockedBuffer) String() string {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	r := &rig{t: t, prog: p, root: p.Root, qemu: p.Path, procs: p.Procs, clk: clock.NewDriven(epoch),
 		told: make(chan machine.Act, 1024), said: make(chan machine.GuestWrote, 1024), dir: filepath.Join(p.Root, "node"),
 		code: p.Code, vars: p.Vars}
@@ -93,7 +93,7 @@ func (r *rig) configure(c fakeConf) {
 func (r *rig) next() *fake { return r.prog.Next() }
 
 func (r *rig) settings() Settings {
-	return Settings{QEMU: r.qemu, Code: r.code, Vars: r.vars, NoSandbox: vmtest.NoSandbox}
+	return Settings{QEMU: r.qemu, Code: r.code, Vars: r.vars, NoSandbox: qemutest.NoSandbox}
 }
 
 func (r *rig) config() Config {

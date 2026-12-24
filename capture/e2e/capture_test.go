@@ -78,41 +78,6 @@ type bmc struct {
 	pipes    *stubbmc.Pipes // nil outside a bubble
 }
 
-// fromEpoch reads the bubble's clock as epoch from the moment the stub is served, so a run that read the
-// wall clock's time in place of its clock's would be seen to. Its timers are the bubble's own, so a run
-// that armed a wall-clock timer in place of its clock's would not be: inStepped runs catch that. A timer
-// armed at an instant is armed at that instant of the bubble's clock.
-type fromEpoch struct {
-	clock.Clock
-	shift time.Duration
-}
-
-func (c fromEpoch) Now() time.Time { return c.Clock.Now().Add(c.shift) }
-
-func (c fromEpoch) NewTimerAt(at time.Time) clock.Timer { return c.Clock.NewTimerAt(at.Add(-c.shift)) }
-
-func (c fromEpoch) AfterFuncAt(at time.Time, f func()) clock.Timer {
-	return c.Clock.AfterFuncAt(at.Add(-c.shift), f)
-}
-
-// A timer armed at an instant read on the shifted clock falls due when that instant comes.
-func TestFromEpochTimers(t *testing.T) {
-	base := clock.NewDriven(time.Unix(0, 0))
-	c := fromEpoch{base, time.Until(epoch)}
-	fired := false
-	c.AfterFuncAt(c.Now().Add(time.Second), func() { fired = true })
-	timer := c.NewTimerAt(c.Now().Add(time.Second))
-	base.Advance(time.Second)
-	if !fired {
-		t.Error("a function armed a second on did not run a second on")
-	}
-	select {
-	case <-timer.C():
-	default:
-		t.Error("a timer armed a second on was not due a second on")
-	}
-}
-
 // bubbles holds the T of each test run in a bubble, and whether its clock is stepped.
 var bubbles sync.Map
 
@@ -152,6 +117,9 @@ func serve(t *testing.T, edit func(*stubbmc.Script)) *bmc {
 	})
 }
 
+// linkedRoot is a root that links the registries, for a run that is to log no warning of one that links nothing.
+var linkedRoot = at("/redfish/v1/", rootLinking("/redfish/v1/Registries"))
+
 // serveMockup is a BMC with a session service serving the whole mockup, as edit leaves it.
 func serveMockup(t *testing.T, edit func(*stubbmc.Script)) *bmc {
 	t.Helper()
@@ -173,7 +141,10 @@ func serveBare(t *testing.T, edit func(*stubbmc.Script)) *bmc {
 	}
 	delays := make(chan time.Duration, 16)
 	if stepped, ok := bubbles.Load(t); ok {
-		b := &bmc{runClock: fromEpoch{clock.Real(), time.Until(epoch)}, delays: delays, pipes: new(stubbmc.Pipes)}
+		// The bubble's clock read as epoch from the moment the stub is served, so a run that read the wall clock's time in
+		// place of its clock's would be seen to. Its timers are the bubble's own, so a run that armed a wall-clock timer in
+		// place of its clock's would not be: inStepped runs catch that.
+		b := &bmc{runClock: clock.Shifted(clock.Real(), time.Until(epoch)), delays: delays, pipes: new(stubbmc.Pipes)}
 		if stepped.(bool) {
 			b.clk = clock.NewDriven(epoch)
 			b.runClock = b.clk
@@ -1035,8 +1006,9 @@ func TestSessions(t *testing.T) {
 			{Name: "Content-Length", Value: "0"}}
 		const window = time.Minute
 		session2, session3 := coll+"/2", coll+"/3"
-		t.Run("a second 401 within the window stops the run", func(t *testing.T) {
-			b := serve(t, addRules(answer("GET", "/redfish/v1/Systems", 0, 401, unauthorised, "")))
+		t.Run("a 401 again after the re-login, and to what the run had read, stops the run", func(t *testing.T) {
+			b := serve(t, addRules(answer("GET", "/redfish/v1/Systems", 0, 401, unauthorised, ""),
+				answer("GET", coll, 2, 401, unauthorised, "")))
 			r, _ := newRun(t, b)
 			ended(t, complete(t, r), r.Out.Path, 11, "auth")
 			lastIs(t, b, "DELETE", session2)
@@ -1052,9 +1024,9 @@ func TestSessions(t *testing.T) {
 			lastIs(t, b, "DELETE", session2)
 			noneLive(t, b)
 		})
-		// Each 401 below is on its own resource, so only the window can stop the run. The clock passes
-		// the window before the first, so a window counted from the run's start would not stop it.
-		t.Run("a 401 on another resource, the clock unmoved since the re-login, stops the run", inBubble(func(t *testing.T) {
+		// Each 401 below is on its own resource, so only the window can keep the run from a login. The clock passes
+		// the window before the first, so a window counted from the run's start would not.
+		t.Run("a 401 on another resource, the clock unmoved since the re-login, sets off no login", inBubble(func(t *testing.T) {
 			b := serve(t, addRules(delayed(answer("GET", "/redfish/v1/Systems", 1, 401, unauthorised, ""), 2*window),
 				answer("GET", "/redfish/v1/odata", 1, 401, unauthorised, "")))
 			r, _ := newRun(t, b)
@@ -1062,7 +1034,10 @@ func TestSessions(t *testing.T) {
 			w := launchWatched(t, t.Context(), r, b)
 			w.reach(t, sent("GET", "/redfish/v1/Systems"))
 			held(t, b, w.done, 2*window)
-			ended(t, w.finish(t), r.Out.Path, 11, "auth")
+			clean(t, w.finish(t))
+			if n := count(b.Log(), "POST", coll); n != 2 {
+				t.Errorf("%d logins, want the first and one re-login", n)
+			}
 			lastIs(t, b, "DELETE", session2)
 		}))
 		for name, after := range map[string]time.Duration{
@@ -1085,8 +1060,8 @@ func TestSessions(t *testing.T) {
 				noneLive(t, b)
 			}))
 		}
-		t.Run("a 401 under Basic auth ends the run", func(t *testing.T) {
-			b := serve(t, addRules(answer("GET", "/redfish/v1/Systems", 1, 401, unauthorised, "")))
+		t.Run("a 401 under Basic auth to the first request with credentials ends the run", func(t *testing.T) {
+			b := serve(t, addRules(answer("GET", coll, 1, 401, unauthorised, "")))
 			r, _ := newRun(t, b)
 			r.Auth.Basic = true
 			ended(t, complete(t, r), r.Out.Path, 11, "auth")

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // The IPMI user ids given. 1 is by convention the null user's, and there is an id for each account a controller holds.
@@ -19,7 +20,7 @@ const (
 	lastUser  = firstUser + MaxAccounts - 1
 )
 
-// usersOf is the table of the users of IPMI: t, or where they are split one that starts as t does, under the same policy.
+// usersOf is the table of the users of IPMI: table, or where they are split one that starts as table does, under the same policy.
 // Being apart, the two share no lockout, and nothing done to a user of one ends a session of the other.
 func (t *table) usersOf(ss Sessions) *table {
 	if !ss.IPMI || !ss.SplitUsers {
@@ -31,7 +32,7 @@ func (t *table) usersOf(ss Sessions) *table {
 }
 
 // split says whether the users of IPMI are a table of their own.
-func (s *Sim) split() bool { return s.users != s.t }
+func (s *Sim) split() bool { return s.users != s.table }
 
 // IPMIUser is an account as IPMI over LAN sees it, as it was when it was asked for.
 type IPMIUser struct {
@@ -42,7 +43,7 @@ type IPMIUser struct {
 	Limit ipmi.Privilege // the highest level it may have over a LAN; zero for none
 	// Key is zero for an account that IPMI may not use: its password is over 20 bytes, or it has none, or a restore lost the
 	// key.
-	Key  ipmi.Key
+	Key  rmcp.Key
 	Shut bool // the account is disabled or locked, or may not use IPMI messaging
 	// was is what same knows the account by: a pointer, so that the digest it leads to shows in no print.
 	was *account
@@ -50,7 +51,7 @@ type IPMIUser struct {
 
 // IPMIUser is the account of the name, where the controller has one.
 func (s *Sim) IPMIUser(name string) (IPMIUser, bool) {
-	if s.t == nil {
+	if s.table == nil {
 		return IPMIUser{}, false
 	}
 	s.users.mu.Lock()
@@ -70,7 +71,7 @@ func (s *Sim) IPMIUser(name string) (IPMIUser, bool) {
 // login neither opens a lock made since u was asked for nor gets past it. The login of an account that is gone, or whose
 // password was set to another since, is refused and counts for nothing.
 func (s *Sim) IPMILogin(u IPMIUser, right bool) bool {
-	if u.was == nil || s.t == nil {
+	if u.was == nil || s.table == nil {
 		return false
 	}
 	s.users.mu.Lock()
@@ -103,7 +104,7 @@ func (t *table) limitOf(a *account) ipmi.Privilege {
 // session may not go on: once the account is gone, renamed or disabled, or may not use IPMI messaging, or once its password
 // was set to another, even where it has the first again. A lock ends no session, as over Redfish.
 func (s *Sim) IPMIStanding(u IPMIUser) ipmi.Privilege {
-	if u.was == nil || s.t == nil {
+	if u.was == nil || s.table == nil {
 		return 0
 	}
 	s.users.mu.Lock()
@@ -151,13 +152,13 @@ func (l *ipmiLog) held() ([]ipmiLogged, int) {
 
 // Arrival is the place of a request that comes now, over a surface other than Redfish, among those of every surface.
 func (s *Sim) Arrival() uint64 {
-	if s.t == nil {
+	if s.table == nil {
 		return 0
 	}
-	s.t.mu.Lock()
-	defer s.t.mu.Unlock()
-	s.t.arrivals++
-	return s.t.arrivals
+	s.table.mu.Lock()
+	defer s.table.mu.Unlock()
+	s.table.arrivals++
+	return s.table.arrivals
 }
 
 // IPMIAnswered logs a request over IPMI that is answered or lost now and whose Arrival was came. Those logged come in that order.
@@ -205,8 +206,8 @@ func (s *Sim) Requests() []Answered {
 			out = append(out, Answered{IPMI: &rows[0].IPMIRequest})
 		}
 	}
-	if s.t != nil {
-		for _, e := range s.t.answered() {
+	if s.table != nil {
+		for _, e := range s.table.answered() {
 			before(e.came)
 			out = append(out, Answered{Redfish: &e.LogEntry})
 		}
@@ -228,7 +229,7 @@ func lanOf(at Place, src Recorded) (lanSwitch, error) {
 		return lanSwitch{}, nil
 	}
 	res, _ := src.Captured(at.Path) // of no body where there is none
-	switch c := holds(res.Body, []Property{{Pointer: at.Pointer}})[0]; string(c.value) {
+	switch c := capturedFor(res.Body, []Property{{Pointer: at.Pointer}})[0]; string(c.value) {
 	case "true":
 		return lanSwitch{at: at, captured: true}, nil
 	case "false":
@@ -276,7 +277,7 @@ const maxIPMIName = 16
 
 // IPMIRefusals are the users of IPMI that cannot log in there, of a controller that holds keys for it.
 func (s *Sim) IPMIRefusals() []IPMIRefusal {
-	if s.t == nil || !s.users.ipmi {
+	if s.table == nil || !s.users.ipmi {
 		return nil
 	}
 	s.users.mu.Lock()
@@ -326,7 +327,7 @@ func (t *table) unchanged(was *account) *account {
 func (t *table) secretOf(password string) secret {
 	s := digested(password)
 	if t.ipmi && credential(password) {
-		s.key, _ = ipmi.NewKey([]byte(password)) // none for one that is too long
+		s.key, _ = rmcp.NewKey([]byte(password)) // none for one that is too long
 	}
 	return s
 }

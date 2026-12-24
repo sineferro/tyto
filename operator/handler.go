@@ -65,11 +65,7 @@ func (bl *builder) reads() {
 	}
 	if b.Power != nil {
 		add(bl, get("machine/power"), 0, func(context.Context, *struct{}) (*reply[[]ComputerPower], error) {
-			rows := b.Power()
-			if rows == nil {
-				rows = []ComputerPower{}
-			}
-			return &reply[[]ComputerPower]{rows}, nil
+			return &reply[[]ComputerPower]{some(b.Power())}, nil
 		})
 	}
 	bl.machineReads()
@@ -81,7 +77,8 @@ func (bl *builder) reads() {
 	}
 	now := func() *reply[clockBody] { return &reply[clockBody]{clockBody{b.Clock.Now(), b.Clock.Scale()}} }
 	add(bl, get("clock"), 0, func(context.Context, *struct{}) (*reply[clockBody], error) { return now(), nil })
-	add(bl, huma.Operation{Method: http.MethodPost, Path: "clock/advance"}, maxActBytes,
+	add(bl, huma.Operation{Method: http.MethodPost, Path: "clock/advance", Metadata: map[string]any{unschedulable: true}},
+		maxActBytes,
 		func(_ context.Context, in *named[advanceBody]) (*reply[clockBody], error) {
 			d, err := time.ParseDuration(in.Body.By)
 			if err != nil || d <= 0 || d > maxAdvance {
@@ -111,9 +108,7 @@ func (bl *builder) machineReads() {
 	if b.Machine != nil {
 		add(bl, get("machine"), 0, func(context.Context, *struct{}) (*reply[MachineState], error) {
 			s := b.Machine()
-			if s.State == nil {
-				s.State = []MachineValue{}
-			}
+			s.State = some(s.State)
 			return &reply[MachineState]{s}, nil
 		})
 	}
@@ -124,19 +119,13 @@ func (bl *builder) machineReads() {
 			After uint64 `query:"after"`
 		}) (*reply[MachineChanges], error) {
 			c := b.Changes(in.After)
-			if c.Changes == nil {
-				c.Changes = []MachineChange{}
-			}
+			c.Changes = some(c.Changes)
 			return &reply[MachineChanges]{c}, nil
 		})
 	}
 	if b.Clocks != nil {
 		add(bl, get("controller/clocks"), 0, func(context.Context, *struct{}) (*reply[[]ControllerClock], error) {
-			rows := b.Clocks()
-			if rows == nil {
-				rows = []ControllerClock{}
-			}
-			return &reply[[]ControllerClock]{rows}, nil
+			return &reply[[]ControllerClock]{some(b.Clocks())}, nil
 		})
 	}
 }
@@ -153,10 +142,7 @@ func lists[T any](bl *builder, path string, read func() ([]T, error)) {
 		if err != nil {
 			return nil, err
 		}
-		if rows == nil {
-			rows = []T{}
-		}
-		return &reply[[]T]{rows}, nil
+		return &reply[[]T]{some(rows)}, nil
 	})
 }
 
@@ -194,17 +180,7 @@ func (bl *builder) faults() {
 			}
 			return &reply[Fault]{listed([]fault.Listed{l})[0]}, nil
 		})
-	add(bl, huma.Operation{Method: http.MethodPost, Path: "protocol/faults/clear", DefaultStatus: 204}, maxActBytes,
-		func(_ context.Context, in *named[clearBody]) (*ack, error) {
-			switch {
-			case in.Body.All != nil:
-				f.ClearAll()
-				return nil, nil
-			case in.Body.ID != nil:
-				return nil, f.Clear(*in.Body.ID)
-			}
-			return nil, ErrBody
-		})
+	clears(bl, post("protocol/faults/clear"), cannotFail(f.ClearAll), f.Clear)
 }
 
 // Handler serves /admin/v1 to requests bearing token. A route whose part of the node b lacks is not found.
@@ -224,18 +200,17 @@ func (bl *builder) steps() []func() {
 
 // handler serves what the steps registered, and the document that describes it.
 func (bl *builder) handler(token string) http.Handler {
-	doc := bl.document()
 	path := apiPrefix + "openapi.json"
 	bl.mux.HandleFunc(http.MethodGet+" "+path, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(doc)
+		_, _ = w.Write(bl.document())
 	})
 	bl.table[path] = route{method: http.MethodGet}
 	return bearer(token, statusOnly(gate(bl.table, bl.mux)))
 }
 
-// documents holds the document of each set of routes described so far, by the routes: it is made of them alone, and
-// describing them costs more than building the rest of the API.
+// documents holds the document of each set of routes asked for so far, by the routes, each a func() []byte that makes it
+// once: it is made of them alone, and describing them costs more than building the rest of the API.
 var documents sync.Map
 
 // document is the document that describes what the steps registered.
@@ -246,16 +221,14 @@ func (bl *builder) document() []byte {
 	}
 	slices.Sort(key)
 	k := strings.Join(key, "\n")
-	if doc, ok := documents.Load(k); ok {
-		return doc.([]byte)
-	}
-	doc, err := bl.api.OpenAPI().MarshalJSON()
-	if err != nil {
-		panic("operator: the API cannot be described")
-	}
-	doc = append(doc, '\n')
-	documents.Store(k, doc)
-	return doc
+	doc, _ := documents.LoadOrStore(k, sync.OnceValue(func() []byte {
+		doc, err := bl.api.OpenAPI().MarshalJSON()
+		if err != nil {
+			panic("operator: the API cannot be described")
+		}
+		return append(doc, '\n')
+	}))
+	return doc.(func() []byte)()
 }
 
 // capturesOf is the captures served, none where the node names none.

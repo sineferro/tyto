@@ -152,13 +152,25 @@ func (r *roleReader) get(path string) (body []byte, ok bool) {
 	}
 	s, ctx := r.s, r.s.roleCtx
 	headers := []wire.Header{{Name: "Host", Value: s.hostHeader}, {Name: r.cred.name, Value: r.cred.value}}
-	l := trace.Line{Seq: int(s.seq.Add(1)), T: s.clk.Now().Sub(s.start).Seconds(), Label: s.p.Label, Method: "GET",
-		Path: trace.Text(s.tm.Path(path)), RawPath: trace.Text(path), Auth: AuthKind(headers), ReqHeaderList: fields(headers),
-		RespHeaderList: []trace.Field{}, Origin: trace.OriginProxy}
 	// Basic credentials go upstream only while the auth-failure limit is not reached.
 	if r.cred.name == "Authorization" && s.limited() {
 		return nil, false
 	}
+	if r.up != nil {
+		// A BMC that closed the connection between answers is dialled again; a request is never sent on it.
+		if ready, _ := r.up.in.poll(); ready || r.up.br.Buffered() > 0 {
+			r.drop()
+		}
+	}
+	// Each request dials at most once, so the read makes at most one connection per request it may send. None is
+	// made once the run stops.
+	if r.up == nil && ctx.Err() != nil {
+		return nil, false
+	}
+	// Numbered only once it is to be sent: every number of the trace's is a line's.
+	l := trace.Line{Seq: int(s.seq.Add(1)), T: s.clk.Now().Sub(s.start).Seconds(), Label: s.p.Label, Method: "GET",
+		Path: trace.Text(s.tm.Path(path)), RawPath: trace.Text(path), Auth: AuthKind(headers), ReqHeaderList: fields(headers),
+		RespHeaderList: []trace.Field{}, Origin: trace.OriginProxy}
 	started := s.clk.Now()
 	fail := func(kind string, sides ...*trace.Sidecar) ([]byte, bool) {
 		l.Status = trace.Status{Failure: kind}
@@ -171,18 +183,7 @@ func (r *roleReader) get(path string) (body []byte, ok bool) {
 		r.drop()
 		return nil, false
 	}
-	if r.up != nil {
-		// A BMC that closed the connection between answers is dialled again; a request is never sent on it.
-		if ready, _ := r.up.in.poll(); ready || r.up.br.Buffered() > 0 {
-			r.drop()
-		}
-	}
-	// Each request dials at most once, so the read makes at most one connection per request it may send. None is
-	// made once the run stops.
 	if r.up == nil {
-		if ctx.Err() != nil {
-			return nil, false
-		}
 		up, kind, _ := s.dialUpstream(ctx, nil)
 		if kind != "" {
 			l.Conn = int(s.connID.Add(1))
@@ -224,7 +225,8 @@ func (r *roleReader) get(path string) (body []byte, ok bool) {
 		s.refusedLogin()
 	}
 	ctype, _ := wire.Get(in.Head.Headers, "Content-Type")
-	rec := s.store("bodies/"+strconv.Itoa(l.Seq)+".resp", s.lim.Body, "")
+	// Stored to the cap, so that the line says an answer over it was cut.
+	rec := s.store("bodies/"+strconv.Itoa(l.Seq)+".resp", min(s.lim.Body, MaxRoleBody), "")
 	data, err := io.ReadAll(io.LimitReader(io.TeeReader(in.Body, rec), MaxRoleBody+1))
 	over := len(data) > MaxRoleBody
 	end := s.clk.Now()

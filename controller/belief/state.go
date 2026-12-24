@@ -15,12 +15,11 @@ import (
 )
 
 // The bounds on a saved state beside those on what a wrapper holds: entries a belief or an act's list holds, and bytes
-// of one text, one number and one instant as written.
+// of one text and one number as written.
 const (
-	maxList    = 1 << 16
-	maxText    = 8 << 10
-	maxNumber  = 32
-	maxInstant = 64
+	maxList   = 1 << 16
+	maxText   = 8 << 10
+	maxNumber = 32
 )
 
 // State is what a wrapper held, as a snapshot saved it, not yet checked against a wrapper's rules.
@@ -148,7 +147,7 @@ func Read(w *jsonwalk.Walk) (*State, error) {
 	s := &State{held: empty()}
 	text := func(to *string) func() error { return func() (err error) { *to, err = w.Text(maxText); return err } }
 	num := func(to *int) func() error { return func() (err error) { *to, err = w.Int(maxNumber); return err } }
-	at := func(to *time.Time) func() error { return func() (err error) { *to, err = instant(w); return err } }
+	at := func(to *time.Time) func() error { return func() (err error) { *to, err = w.Instant(); return err } }
 	err := w.Object(map[string]func() error{
 		"now": at(&s.now),
 		"attempts": func() error {
@@ -220,18 +219,6 @@ func Read(w *jsonwalk.Walk) (*State, error) {
 		return nil, ErrState
 	}
 	return s, nil
-}
-
-func instant(w *jsonwalk.Walk) (time.Time, error) {
-	s, err := w.Text(maxInstant)
-	if err != nil {
-		return time.Time{}, err
-	}
-	t, err := time.Parse(time.RFC3339Nano, s)
-	if err != nil {
-		return time.Time{}, jsonwalk.ErrShape
-	}
-	return t, nil
 }
 
 func key(w *jsonwalk.Walk) (machine.Key, error) {
@@ -332,9 +319,6 @@ func readKind(w *jsonwalk.Walk, kind string) (machine.Act, error) {
 	return nil, jsonwalk.ErrShape
 }
 
-// validities are every validity a value may have.
-var validities = []machine.Validity{machine.Valid, machine.Unpowered, machine.Absent, machine.Failed, machine.NotSampled}
-
 // Check says whether s is a state the wrapper could have saved: of its own rules, every id once, each count in range.
 // It changes nothing.
 func (b *Machine) Check(s *State) error {
@@ -359,7 +343,7 @@ func (b *Machine) Check(s *State) error {
 	for _, r := range s.overlay {
 		c := r.cause
 		bad = bad || r.entry < 0 || !ruled(c.Effect) || c.ID < 0 || c.By != "act" && c.By != "pattern" ||
-			!slices.Contains(validities, r.value.Validity)
+			!slices.Contains(machine.Validities, r.value.Validity)
 	}
 	for _, r := range s.refused {
 		bad = bad || r.ID <= 0 || !ruled(r.Effect)
@@ -386,29 +370,24 @@ func (s *State) Pending() bool {
 	return len(s.armed)+len(s.deferred) > 0
 }
 
-// Clear removes the armed entry id from s.
-func (s *State) Clear(id int) error {
-	n := len(s.armed)
-	s.armed = slices.DeleteFunc(s.armed, func(e *entry) bool { return e.id == id })
-	if len(s.armed) == n {
+// Clear removes the armed entry id.
+func (h *held) Clear(id int) error {
+	n := len(h.armed)
+	h.armed = slices.DeleteFunc(h.armed, func(e *entry) bool { return e.id == id })
+	if len(h.armed) == n {
 		return ErrNoID
 	}
 	return nil
 }
 
-// ClearAll removes every armed entry from s, and its history.
-func (s *State) ClearAll() {
-	s.armed, s.attempts, s.dropped, s.overflow, s.refused = nil, map[string]int{}, 0, 0, nil
+// ClearAll removes every armed entry, and the history.
+func (h *held) ClearAll() {
+	h.armed, h.attempts, h.dropped, h.overflow, h.refused = nil, map[string]int{}, 0, 0, nil
 }
 
 // Report is the report of controller as s holds it, against the machine's truth.
 func (s *State) Report(controller string, truth machine.Instant) Report {
-	overlay := make(map[machine.Key]row, len(s.overlay))
-	for k, r := range s.overlay {
-		overlay[k] = *r
-	}
-	return report(controller, s.armed, shown{deferred: s.deferred, overlay: overlay, dropped: s.dropped,
-		overflow: s.overflow, refused: s.refused}, truth)
+	return report(controller, s.armed, s.asShown(), truth)
 }
 
 // Top is the largest id of an entry s holds, 0 for none.

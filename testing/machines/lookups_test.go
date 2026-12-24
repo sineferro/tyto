@@ -239,8 +239,9 @@ func (f *fatal) Fatalf(string, ...any) {
 }
 
 // fails says whether run fails the test it is given.
-func fails(run func(tb testing.TB)) bool {
-	f := &fatal{}
+func fails(run func(tb testing.TB)) bool { return failsOn(&fatal{}, run) }
+
+func failsOn(f *fatal, run func(tb testing.TB)) bool {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

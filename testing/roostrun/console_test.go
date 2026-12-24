@@ -13,6 +13,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	"github.com/sineferro/tyto/testing/machines"
@@ -243,7 +244,7 @@ func TestIPMIPongFirst(t *testing.T) {
 	t.Parallel()
 	w := worldAt(t, machines.Crafted(t))
 	e := servedOn(t, w, "surface", "b1")
-	w.emu = emulation()
+	emulation().dress(e)
 	tg := e.target()
 	e.lan.at = pongingFirst(t, e.cur.n.IPMIAddr())
 	login := operatorOn(tg)
@@ -282,9 +283,9 @@ func pongingFirst(t *testing.T, node net.Addr) net.Addr {
 			case peer <- from:
 			default:
 			}
-			if d, err := ipmi.Decode(b[:k], k); err == nil {
-				if p, ok := d.(ipmi.Ping); ok {
-					pong, _ := ipmi.Encode(ipmi.Pong{Tag: p.Tag, Enterprise: ipmi.ASFEnterprise, Entities: ipmi.EntitiesIPMI})
+			if d, err := rmcp.Decode(b[:k], k); err == nil {
+				if p, ok := d.(rmcp.Ping); ok {
+					pong, _ := rmcp.Encode(rmcp.Pong{Tag: p.Tag, Enterprise: rmcp.ASFEnterprise, Entities: rmcp.EntitiesIPMI})
 					_, _ = front.WriteTo(pong, from)
 					continue
 				}
@@ -335,9 +336,9 @@ func TestIPMICancelled(t *testing.T) {
 func TestIPMIJudged(t *testing.T) {
 	var statuses, codes []int
 	for i := 1; i <= 0xff; i++ {
-		if errors.Is(judged(ipmiclient.StatusError{Status: ipmi.Status(i)}), scenario.ErrRefused) {
+		if errors.Is(judged(ipmiclient.StatusError{Status: rmcp.Status(i)}), scenario.ErrRefused) {
 			statuses = append(statuses, i)
-		} else if err := judged(ipmiclient.StatusError{Status: ipmi.Status(i)}); !errors.Is(err, scenario.ErrUnopened) {
+		} else if err := judged(ipmiclient.StatusError{Status: rmcp.Status(i)}); !errors.Is(err, scenario.ErrUnopened) {
 			t.Errorf("status %#02x = %v, want %v", i, err, scenario.ErrUnopened)
 		}
 		if errors.Is(judged(ipmiclient.CompletionError(i)), scenario.ErrRefused) {

@@ -43,13 +43,14 @@ type Reports struct {
 	follows map[machine.Key]bool          // the keys of the entries' quantities, and the node's power region
 	sources map[machine.Key]machine.Value // each of them, as of seq
 	seq     uint64
+	seen    time.Time // when the batches were last followed
 	from    time.Time // no refresh at or before it is taken: the start, the last restart, restore or return of AC
 	paused  time.Time // no refresh before it is taken: the controller boots until then, or is halted
 	stopped bool      // no refresh is taken until a resume, a reboot or a restore
 }
 
 // halted is the instant a halt pauses to, which no clock reaches.
-var halted = time.Date(9999, time.December, 31, 0, 0, 0, 0, time.UTC)
+var halted = clock.Last.Add(time.Second)
 
 type entry struct {
 	Entry
@@ -97,6 +98,9 @@ func NewReports(m machine.Machine, clk clock.Clock, entries []Entry) (*Reports, 
 
 // goBy has the refreshes from now on stamped by c.
 func (r *Reports) goBy(c *wallClock) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.clock = c
@@ -104,6 +108,9 @@ func (r *Reports) goBy(c *wallClock) {
 
 // catchUp takes every refresh due by now.
 func (r *Reports) catchUp() {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sync()
@@ -113,11 +120,12 @@ func (r *Reports) catchUp() {
 func (r *Reports) Read(id string) (machine.Value, time.Time, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.sync()
+	r.follow()
 	e, ok := r.entries[id]
 	if !ok {
 		return machine.Value{}, time.Time{}, false
 	}
+	r.take(e, r.clk.Now())
 	return e.val, e.shown, true
 }
 
@@ -142,8 +150,16 @@ func (r *Reports) resync(snap machine.Instant) {
 // tick reads what every batch of that instant left. Where the machine dropped the history since the last sync,
 // the entries refresh from its present state.
 func (r *Reports) sync() {
+	r.follow()
+	r.refresh(r.clk.Now())
+}
+
+// follow takes the machine's batches, refreshing every entry up to each before it. The refreshes due since the
+// last batch are left to the caller.
+func (r *Reports) follow() {
 	batches, _, whole := r.m.Events(r.seq)
 	if !whole {
+		r.refresh(r.seen) // the entries not read since, from what they were last followed to
 		r.resync(r.m.View())
 		batches = nil
 	}
@@ -165,7 +181,7 @@ func (r *Reports) sync() {
 		r.lit(was, b.At)
 		r.seq = b.Events[len(b.Events)-1].Seq
 	}
-	r.refresh(r.clk.Now())
+	r.seen = r.clk.Now()
 }
 
 // dark says whether the machine had no AC as of seq: the controller was unpowered and takes no refresh.
@@ -186,21 +202,29 @@ func (r *Reports) lit(was bool, at time.Time) {
 // the machine has no AC. An entry dated after now, as a restore from a clock that was ahead leaves it, takes the
 // refresh as a set-back clock's. An entry whose quantity the machine no longer holds holds.
 func (r *Reports) refresh(until time.Time) {
+	for _, e := range r.entries {
+		r.take(e, until)
+	}
+}
+
+// take is refresh of one entry.
+func (r *Reports) take(e *entry, until time.Time) {
+	looked()
 	if r.dark() || r.stopped {
 		return
 	}
-	now := r.clk.Now()
-	for _, e := range r.entries {
-		at := lastRefresh(until, e.Every, e.phase)
-		v, held := r.sources[machine.Quantity(e.Of)]
-		if held && at.After(r.from) && !at.Before(r.paused) && (at.After(e.at) || e.at.After(now)) {
-			e.val, e.at, e.shown = v, at, r.clock.tell(at)
-		}
+	at := lastRefresh(until, e.Every, e.phase)
+	v, held := r.sources[machine.Quantity(e.Of)]
+	if held && at.After(r.from) && !at.Before(r.paused) && (at.After(e.at) || e.at.After(r.clk.Now())) {
+		e.val, e.at, e.shown = v, at, r.clock.tell(at)
 	}
 }
 
 // Held is every entry as of its last refresh, in id order.
 func (r *Reports) Held() []Held {
+	if r == nil {
+		return nil
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sync()
@@ -212,15 +236,15 @@ func (r *Reports) Held() []Held {
 	return out
 }
 
-// validities are the reasons a value may hold.
-var validities = []machine.Validity{machine.Valid, machine.Unpowered, machine.Absent, machine.Failed, machine.NotSampled}
-
 // maxHeldText bounds the text of a restored entry's value.
 const maxHeldText = 4 << 10
 
 // pause has the entries miss every refresh due before until, as a controller's reboot does, once they have taken
 // those due by now. A reboot restarts what stopped the refresh, so it ends a stop.
 func (r *Reports) pause(until time.Time) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sync()
@@ -229,6 +253,9 @@ func (r *Reports) pause(until time.Time) {
 
 // stop stops refreshing, or resumes it from the first refresh due after now: the refreshes missed stay missed.
 func (r *Reports) stop(stop bool) error {
+	if r == nil {
+		return ErrNoReports
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.entries) == 0 {
@@ -245,6 +272,9 @@ func (r *Reports) stop(stop bool) error {
 // commit replaces every entry with hs, which prepare took. The entries then refresh from the next refresh due,
 // never from the history the restore replaced. It ends a boot's pause and a stop, and never a halt.
 func (r *Reports) commit(hs []Held) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, h := range hs {
@@ -263,6 +293,9 @@ func (r *Reports) commit(hs []Held) {
 
 // prepare says whether commit would take hs.
 func (r *Reports) prepare(hs []Held) error {
+	if r == nil {
+		return nil
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.check(hs)
@@ -274,7 +307,7 @@ func (r *Reports) check(hs []Held) error {
 	seen := map[string]bool{}
 	for _, h := range hs {
 		e, ok := r.entries[h.ID]
-		if !ok || seen[h.ID] || !slices.Contains(validities, h.Value.Validity) || !utf8.ValidString(h.Value.Text) ||
+		if !ok || seen[h.ID] || !slices.Contains(machine.Validities, h.Value.Validity) || !utf8.ValidString(h.Value.Text) ||
 			len(h.Value.Text) > maxHeldText || h.At.Before(lastRefresh(e.Captured, e.Every, e.phase)) ||
 			!lastRefresh(h.At, e.Every, e.phase).Equal(h.At) && !h.At.Equal(e.Captured) {
 			return ErrDurable

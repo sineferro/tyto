@@ -11,9 +11,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/internal/qemu"
@@ -24,8 +24,7 @@ const (
 	// redialEvery is how long a part waits before it connects again, whatever made it let go: the emulator's socket is not yet
 	// there, or it cut the connection off. It is the bound on how often a part meets an emulator that accepts and closes.
 	redialEvery = 100 * time.Millisecond
-	// maxSocket is the longest path a unix socket has on this system, its end not counted.
-	maxSocket = len(syscall.RawSockaddrUnix{}.Path) - 1
+	maxSocket   = qemu.MaxSocket
 )
 
 // newParts are the parts of r, each as its kind says, in the order of the recipe. A clock chip tells what now says and gives
@@ -155,31 +154,27 @@ func (c *Controller) Parts() []i2c.Device { return c.parts }
 // keepParts has each part connect to the emulator of r and answer it until r ends.
 func (c *Controller) keepParts(r *run) {
 	for i := range c.parts {
-		c.goroutine(r, func() { c.keep(r, i) })
+		c.goroutine(r, func() {
+			c.keep(r, socketPath(c.cfg.Directory, i), func(conn net.Conn) { _ = i2c.Serve(conn, c.parts[i]) })
+		})
 		if d, ok := c.parts[i].(*endpoint.Endpoint); ok {
 			c.goroutine(r, func() { c.speak(r, d, i) })
 		}
 	}
 }
 
-// keep connects part i to its socket and serves the connection until it ends, and again after a pause, until r ends. The
-// emulator listens, takes one connection at a time, and cuts a connection off that answers late, to which the part's own
-// answer then goes nowhere.
-func (c *Controller) keep(r *run, i int) {
-	path := socketPath(c.cfg.Directory, i)
+// keep connects to the socket at path and serves the connection until it ends, and again after a pause, until r ends. The
+// emulator listens, takes one connection at a time, and cuts a part's connection off that answers late, to which the part's
+// own answer then goes nowhere.
+func (c *Controller) keep(r *run, path string, serve func(net.Conn)) {
 	for r.ctx.Err() == nil {
 		if conn, err := new(net.Dialer).DialContext(r.ctx, "unix", path); err == nil {
 			release := context.AfterFunc(r.ctx, func() { conn.Close() })
-			_ = i2c.Serve(conn, c.parts[i])
+			serve(conn)
 			release()
 			conn.Close()
 		}
-		pause := c.cfg.Clock.NewTimer(redialEvery)
-		select {
-		case <-pause.C():
-		case <-r.ctx.Done():
-			pause.Stop()
-		}
+		_ = clock.Wait(r.ctx, c.cfg.Clock, redialEvery)
 	}
 }
 

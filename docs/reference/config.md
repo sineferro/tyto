@@ -5,8 +5,8 @@
 Each setting of a command, and where it may be given. A value is taken from the command line first,
 then the environment, then the `--config` file, then the default. The file is one YAML mapping of setting names
 to values, at most 1 MiB, and an unknown or repeated key is refused. A credential is read from the environment alone.
-A fixed setting is no setting: its default always stands. Any `TYTO_` variable a command does not read is
-refused, naming it, except those that begin `TYTO_TEST_`, which belong to the tests.
+A fixed setting is no setting: its default always stands. A `TYTO_` variable whose name no command
+reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong to the tests.
 
 ## `tyto capture`
 
@@ -31,7 +31,7 @@ refused, naming it, except those that begin `TYTO_TEST_`, which belong to the te
 | `error-run` | fixed | `5` | error answers in a row that set off a back-off wait and a health check |
 | `max-requests` | flag, file | `50000` | requests after which the run stops |
 | `max-runtime` | flag, file | `2h` | time after which the run stops |
-| `relogin-window` | fixed | `60s` | time within which a second 401 stops the run |
+| `relogin-window` | fixed | `60s` | time after a login within which a 401 sets off no other |
 | `latency-factor` | fixed | `1` | times the previous request's time to wait after its end; 0 turns it off |
 | `health-fails` | fixed | `3` | failed health checks in a row that stop the run |
 | `max-unhealthy` | fixed | `10m` | cumulative unhealthy time that stops the run |

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,7 +30,8 @@ import (
 	"testing"
 	"time"
 
-	tyto "github.com/sineferro/tyto/internal/cli/command"
+	"github.com/sineferro/tyto/internal/cli"
+	"github.com/sineferro/tyto/internal/cli/roosttools"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/identity"
@@ -377,7 +379,8 @@ func invoked(env sanitize.Env, argv ...string) error {
 		func(f string) bool { return flagValue(argv, f) != "" }):
 		path = []string{"record", "sanitize"}
 	}
-	if code := tyto.Run(context.Background(), append(path, argv...), os.Environ(), nil, env.Stdout, env.Stderr); code != 0 {
+	root := cli.New("", roosttools.Tools(), os.Environ())
+	if code := cli.Run(context.Background(), root, append(path, argv...), nil, env.Stdout, env.Stderr); code != 0 {
 		return exit.Child(code, nil)
 	}
 	return nil
@@ -406,14 +409,32 @@ func defaultReport(out string) string {
 	return filepath.Join(filepath.Dir(out), filepath.Base(out)+".sanitize-report.json")
 }
 
-// entry is one path of a tree as a run must leave it: its mode, and its bytes or link target.
+// entry is one path of a tree as a run must leave it: its mode, and its bytes or link target. For a file over
+// hashedOver, snapshot keeps the size and digest in place of the bytes.
 type entry struct {
 	mode fs.FileMode
 	data string
+	size int64
+	sum  [sha256.Size]byte
 }
 
-// snapshot is every entry under root, root included; nil when root does not exist.
+// hashedOver is the size past which a tree that is only compared does not hold a file's bytes: an input one byte past a
+// limit of the tool's is gigabytes, and is snapshotted on both sides of a run.
+const hashedOver = 1 << 20
+
+// snapshot is every entry under root, root included, for a comparison; nil when root does not exist.
 func snapshot(t *testing.T, root string) map[string]entry {
+	t.Helper()
+	return snapshotOver(t, root, hashedOver)
+}
+
+// wholeSnapshot is snapshot with the bytes of every file, for a test that searches them.
+func wholeSnapshot(t *testing.T, root string) map[string]entry {
+	t.Helper()
+	return snapshotOver(t, root, math.MaxInt64)
+}
+
+func snapshotOver(t *testing.T, root string, over int64) map[string]entry {
 	t.Helper()
 	if _, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -431,6 +452,8 @@ func snapshot(t *testing.T, root string) map[string]entry {
 		switch {
 		case info.Mode()&fs.ModeSymlink != 0:
 			e.data, err = os.Readlink(p)
+		case info.Mode().IsRegular() && info.Size() > over:
+			e.size, e.sum, err = digest(p)
 		case info.Mode().IsRegular():
 			var b []byte
 			b, err = os.ReadFile(p)
@@ -444,6 +467,21 @@ func snapshot(t *testing.T, root string) map[string]entry {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// digest is the size and SHA-256 of the file at path, read a piece at a time.
+func digest(path string) (size int64, sum [sha256.Size]byte, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, sum, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if size, err = io.Copy(h, f); err != nil {
+		return 0, sum, err
+	}
+	h.Sum(sum[:0])
+	return size, sum, nil
 }
 
 func sameSnapshot(t *testing.T, what string, before, after map[string]entry) {

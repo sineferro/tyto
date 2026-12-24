@@ -536,8 +536,23 @@ func TestStopReason(t *testing.T) {
 	}
 }
 
-// Nothing a store hands out shares memory with it: lists, headers, bodies, timings, probes' answers, host state and the
-// second pass included.
+// What a store lends is what Resources copies, in its order, and costs no copy of a body.
+func TestStoreLends(t *testing.T) {
+	s, _ := imported(t, captureDir(t, probeSpec()), importer.Options{})
+	if lent := slices.Collect(s.Lent()); len(lent) == 0 || !reflect.DeepEqual(lent, s.Resources()) {
+		t.Errorf("lent %d resources, want the %d kept", len(lent), len(s.Resources()))
+	}
+	if n := testing.AllocsPerRun(10, func() {
+		for r := range s.Lent() {
+			_ = r
+		}
+	}); n > 1 {
+		t.Errorf("reading what is lent allocates %v times", n)
+	}
+}
+
+// Nothing a store hands out but what it lends shares memory with it: lists, headers, bodies, timings, probes' answers,
+// host state and the second pass included.
 func TestStoreCopies(t *testing.T) {
 	ds := probeSpec()
 	ds.fetches = append(ds.fetches, fetch{phase: "pass2", url: chassis, answer: native(chassis, `{"Members":[]}`)},

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -159,7 +160,6 @@ const (
 	maxEach        = 256      // elements of an each
 	maxSaved       = 64 << 10 // bytes of one saved value
 	maxSavedAll    = 1 << 20  // bytes saved in all
-	maxPathBytes   = 2 << 10  // a path after substitution
 	maxText        = 256      // a login, an argument or a bundle after substitution
 	maxStatus      = 1 << 20  // the operator status read
 )
@@ -205,20 +205,14 @@ func Require(ctx context.Context, s *roost.Scenario, t Target) (Report, error) {
 	if s == nil || t.Bench == nil {
 		return Report{}, errTarget
 	}
-	r := &play{s: s, t: t, with: map[string]roost.Param{}, saved: map[string]saved{}}
-	for k, p := range s.With {
-		r.with[k] = p
-	}
-	for k, p := range s.Machines[t.Machine].With {
-		r.with[k] = p
-	}
+	r := newPlay(s, t)
 	for i, st := range s.Require {
 		if st.Wait == nil || st.Wait.Request == nil {
-			return Report{Status: Failed, Failure: Failure{Step: i, Request: -1, Check: -1, Why: "unavailable"}}, nil
+			return reportAt(Failed, i, bad("unavailable")), nil
 		}
 		path, ok := r.pathText(st.Wait.Request.Path)
 		if !ok {
-			return Report{Status: Failed, Failure: Failure{Step: i, Request: -1, Check: -1, Why: "substitution"}}, nil
+			return reportAt(Failed, i, bad("substitution")), nil
 		}
 		body, held := t.Bench.Captured(path)
 		a := reply{status: http.StatusOK, body: body}
@@ -227,9 +221,9 @@ func Require(ctx context.Context, s *roost.Scenario, t Target) (Report, error) {
 		}
 		if why, idx := r.judge(ctx, st.Wait.Expect, a, path); why != "" {
 			if why == "bound exceeded" {
-				return Report{Status: Failed, Failure: Failure{Step: i, Request: -1, Check: idx, Why: why}}, nil
+				return reportAt(Failed, i, failed(why, idx)), nil
 			}
-			return Report{Status: NotApplicable, Failure: Failure{Step: i, Request: -1, Check: idx, Why: why}}, nil
+			return reportAt(NotApplicable, i, failed(why, idx)), nil
 		}
 	}
 	return Report{Status: Passed}, nil
@@ -238,31 +232,18 @@ func Require(ctx context.Context, s *roost.Scenario, t Target) (Report, error) {
 // Run runs the scenario's steps against t, in order, stopping at the first that fails. It returns an error only
 // for a run it cannot make or one the context ended; every other failure is in the report, in fixed words.
 func Run(ctx context.Context, s *roost.Scenario, t Target) (Report, error) {
-	if s == nil {
-		return Report{}, errTarget
-	}
-	return execute(ctx, s, t, s.Steps)
-}
-
-func execute(ctx context.Context, s *roost.Scenario, t Target, steps []roost.Step) (Report, error) {
 	if s == nil || t.Client == nil || t.Redfish == "" {
 		return Report{}, errTarget
 	}
-	r := &play{s: s, t: held(t), with: map[string]roost.Param{}, saved: map[string]saved{}}
-	for k, p := range s.With {
-		r.with[k] = p
-	}
-	for k, p := range s.Machines[t.Machine].With {
-		r.with[k] = p
-	}
+	r := newPlay(s, held(t))
 	run, cancel := context.WithTimeout(ctx, maxRunTime)
 	defer cancel()
 	defer r.hangUp(run)
-	for i, st := range steps {
+	for i, st := range s.Steps {
 		f, at := r.step(run, st), i
 		// A step that retries follows one that is no wait, which the roost holds to.
-		for k := 0; st.Wait != nil && f.Why == "wait bound" && k < st.Wait.Retry; k++ {
-			if f, at = r.step(run, steps[i-1]), i-1; f.Why == "" {
+		for k := 0; i > 0 && st.Wait != nil && f.Why == "wait bound" && k < st.Wait.Retry; k++ {
+			if f, at = r.step(run, s.Steps[i-1]), i-1; f.Why == "" {
 				f, at = r.step(run, st), i
 			}
 		}
@@ -273,8 +254,7 @@ func execute(ctx context.Context, s *roost.Scenario, t Target, steps []roost.Ste
 			if run.Err() != nil {
 				f = bad("bound exceeded")
 			}
-			f.Step = at
-			return Report{Status: Failed, Failure: f}, nil
+			return reportAt(Failed, at, f), nil
 		}
 	}
 	return Report{Status: Passed}, nil
@@ -286,7 +266,7 @@ func execute(ctx context.Context, s *roost.Scenario, t Target, steps []roost.Ste
 func Unoffered(s *roost.Scenario, acts []string) (rep Report, ok bool) {
 	refused := func(i int, act string) (Report, bool) {
 		if slices.Contains(acts, act) {
-			return Report{Status: NotApplicable, Failure: Failure{Step: i, Request: -1, Check: -1, Why: "unoffered " + act}}, true
+			return reportAt(NotApplicable, i, bad("unoffered "+act)), true
 		}
 		return Report{}, false
 	}
@@ -308,11 +288,9 @@ func Unoffered(s *roost.Scenario, acts []string) (rep Report, ok bool) {
 // held is t with a client that follows no redirect: an answer that redirects is the answer, so a login and a token
 // never go to a service the scenario did not name.
 func held(t Target) Target {
-	if t.Client != nil {
-		c := *t.Client
-		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		t.Client = &c
-	}
+	c := *t.Client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	t.Client = &c
 	return t
 }
 
@@ -332,14 +310,31 @@ type play struct {
 	consoles []kept  // the sessions of IPMI open now
 }
 
+// newPlay is a run of s on t that has made no step yet, the values of the machine over the scenario's own.
+func newPlay(s *roost.Scenario, t Target) *play {
+	r := &play{s: s, t: t, with: map[string]roost.Param{}, saved: map[string]saved{}}
+	maps.Copy(r.with, s.With)
+	maps.Copy(r.with, s.Machines[t.Machine].With)
+	return r
+}
+
 // saved is what a step kept: a JSON value, or an answer whole.
 type saved struct {
 	raw    []byte
 	answer *reply
 }
 
+// failed is a failure of the check idx that has no request.
+func failed(why string, idx int) Failure { return Failure{Request: -1, Check: idx, Why: why} }
+
 // bad is a failure that has no request and no check.
-func bad(why string) Failure { return Failure{Request: -1, Check: -1, Why: why} }
+func bad(why string) Failure { return failed(why, -1) }
+
+// reportAt is the report of a run that step i ended with f.
+func reportAt(as Status, i int, f Failure) Report {
+	f.Step = i
+	return Report{Status: as, Failure: f}
+}
 
 func (r *play) step(ctx context.Context, st roost.Step) Failure {
 	if st.IPMI == nil { // which may end a session on the node: by its clock, its accounts or what serves it
@@ -370,12 +365,9 @@ func (r *play) operate(ctx context.Context, o *roost.Operator) Failure {
 	case o.Act == WaitAdvance:
 		return bad("act")
 	}
-	body, settled, err := roost.EncodeBody(o.Body.V, r.lookup)
-	switch {
-	case errors.Is(err, roost.ErrBodyBound):
-		return bad("bound exceeded")
-	case !settled:
-		return bad("substitution")
+	body, f := r.filled(o.Body.V)
+	if f.Why != "" {
+		return f
 	}
 	status, reason, err := n.Operate(ctx, o.Act, body)
 	if err != nil {
@@ -414,10 +406,10 @@ func (r *play) wait(ctx context.Context, w *roost.Wait) Failure {
 			return Failure{}
 		}
 		if r.over {
-			return Failure{Request: -1, Check: idx, Why: "bound exceeded"}
+			return failed("bound exceeded", idx)
 		}
 		if k >= w.Polls {
-			return Failure{Request: -1, Check: idx, Why: "wait bound"}
+			return failed("wait bound", idx)
 		}
 		if r.t.Bench == nil {
 			return bad("unavailable")

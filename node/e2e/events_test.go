@@ -5,7 +5,6 @@ package e2e_test
 import (
 	"bufio"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -767,18 +766,13 @@ func TestEventService(t *testing.T) {
 			cfg := levelRig(t, "uplevels")
 			n, err := cfg.New(t, clock.NewDriven(epoch))
 			testkit.Must(t, err)
-			ctx, cancel := context.WithCancel(context.Background())
-			done := make(chan error, 1)
-			go func() { done <- n.Serve(ctx) }()
+			stop := nodetest.Serving(t, n)
 			r := &replay{n: n, client: wireClient(t, n.RedfishAddr().String()), account: replayAccount}
 			d := newSink(t, func(int) int { return 0 })
 			subscribe(t, r, d.URL, "")
 			boardOut(t, r)
 			nodetest.Within(t, d.got)
-			cancel()
-			if err := nodetest.Within(t, done); err != nil {
-				t.Errorf("Serve = %v, want nil", err)
-			}
+			stop()
 			nodetest.Within(t, d.gone)
 		})
 		t.Run("a subscription the service cannot take is refused in the family's form, and none is made", func(t *testing.T) {
@@ -1009,13 +1003,12 @@ func TestEventService(t *testing.T) {
 		})
 		t.Run("a client that sent bytes once its stream opened and then went frees its place", func(t *testing.T) {
 			r := logged(t)
-			conn, err := tls.Dial("tcp", r.n.RedfishAddr().String(), &tls.Config{InsecureSkipVerify: true}) //nolint:gosec
-			testkit.Must(t, err)
+			conn, br := raw(t, r.n)
 			testkit.Must(t, wire.WriteRequestHead(conn, r.request("GET", eventStream, nil)))
-			if line, err := bufio.NewReader(conn).ReadString('\n'); err != nil || !strings.Contains(line, " 200 ") {
+			if line, err := br.ReadString('\n'); err != nil || !strings.Contains(line, " 200 ") {
 				t.Fatalf("the stream answered %q, %v; want 200", line, err)
 			}
-			_, err = conn.Write([]byte("more"))
+			_, err := conn.Write([]byte("more"))
 			testkit.Must(t, err)
 			testkit.Must(t, conn.Close())
 			freed(t, r)
@@ -1048,15 +1041,10 @@ func TestEventService(t *testing.T) {
 			cfg := levelRig(t, "uplevels")
 			n, err := cfg.New(t, clock.NewDriven(epoch))
 			testkit.Must(t, err)
-			ctx, cancel := context.WithCancel(context.Background())
-			done := make(chan error, 1)
-			go func() { done <- n.Serve(ctx) }()
+			stop := nodetest.Serving(t, n)
 			s := streamAt(t, &replay{n: n, account: replayAccount}, eventStream)
 			nodetest.Within(t, s.open)
-			cancel()
-			if err := nodetest.Within(t, done); err != nil {
-				t.Errorf("Serve = %v, want nil", err)
-			}
+			stop()
 			nodetest.Within(t, s.ended)
 		})
 		t.Run("a controller reset ends every stream", func(t *testing.T) {

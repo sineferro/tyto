@@ -13,7 +13,6 @@ import (
 	"github.com/sineferro/tyto/internal/format/trace"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/record"
-	"github.com/sineferro/tyto/testing/hooks"
 )
 
 // limitTrace sets the limits a run's trace is held to, and returns what puts them back.
@@ -36,7 +35,7 @@ func TestStoredLimitWriterBehind(t *testing.T) {
 				gate := make(chan struct{})
 				var once sync.Once
 				var first atomic.Bool
-				hooks.OnTraceWrite(func(file string, n int) (int, error) {
+				trace.OnWrite(func(file string, n int) (int, error) {
 					if strings.HasPrefix(file, "bodies/") && first.CompareAndSwap(false, true) {
 						<-gate
 					}
@@ -45,7 +44,7 @@ func TestStoredLimitWriterBehind(t *testing.T) {
 				release := func() { once.Do(func() { close(gate) }) }
 				t.Cleanup(func() {
 					release()
-					hooks.OnTraceWrite(nil)
+					trace.OnWrite(nil)
 				})
 				return release
 			})
@@ -65,7 +64,7 @@ func TestUploadLineAtLimit(t *testing.T) {
 			answer("GET", "/redfish/v1/", 200, `{"a":"`+strings.Repeat("plain words ", 1<<10)+`"}`)), nil)
 		gate := make(chan struct{})
 		var once sync.Once
-		hooks.OnTraceWrite(func(file string, n int) (int, error) {
+		trace.OnWrite(func(file string, n int) (int, error) {
 			if strings.Contains(file, ".req.") {
 				<-gate
 			}
@@ -74,7 +73,7 @@ func TestUploadLineAtLimit(t *testing.T) {
 		release := func() { once.Do(func() { close(gate) }) }
 		t.Cleanup(func() {
 			release()
-			hooks.OnTraceWrite(nil)
+			trace.OnWrite(nil)
 		})
 		host := r.run.Addr()
 		okExchange(t, r, get("/redfish/v1/UpdateService", host))

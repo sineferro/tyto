@@ -10,8 +10,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
-	"strings"
 
 	"go.yaml.in/yaml/v3"
 
@@ -63,6 +61,11 @@ func (r *reader) file(name string) (data []byte, ok bool, err error) {
 		return nil, false, fmt.Errorf("platform: %s %w", name, said(err))
 	}
 	return data, true, nil
+}
+
+// refusal is the refusal of file as is, with what of it is refused.
+func refusal(file string, is error, what string) error {
+	return fmt.Errorf("platform: %s %w: %s", file, is, what)
 }
 
 // said is a reader's refusal in the tree's words.
@@ -128,14 +131,6 @@ func (r *reader) parse(name string, data []byte) (*yaml.Node, error) {
 	return doc, nil
 }
 
-// walk counts a tree built from parsed ones against the same limits.
-func (r *reader) walk(name string, doc *yaml.Node) error {
-	if err := r.bounded().Walk(doc); err != nil {
-		return fmt.Errorf("platform: %s %w", name, said(err))
-	}
-	return nil
-}
-
 // header refuses a document that is not of kind at this version.
 func header(name, kind string, doc *yaml.Node) error {
 	if err := yamlread.Header(doc, yamlread.APIVersion, kind); err != nil {
@@ -149,22 +144,22 @@ func decodeNode(name, kind string, doc *yaml.Node, data []byte, v any) error {
 		return err
 	}
 	if kind == "ControllerSet" && nulled(doc) {
-		return fmt.Errorf("platform: %s %w: a capability named by a null", name, ErrMalformed)
+		return refusal(name, ErrMalformed, "a capability named by a null")
 	}
-	if kind == "ControllerSet" && nulledIPMI(doc) {
-		return fmt.Errorf("platform: %s %w: /ipmi: a null, which would read as left out", name, ErrMalformed)
+	if kind == "ControllerSet" && anyNull(yamlread.Below(doc, "ipmi")) {
+		return refusal(name, ErrMalformed, "/ipmi: a null, which would read as left out")
 	}
 	if err := yamlread.Numbers(reflect.TypeOf(v).Elem(), doc, ""); err != nil {
 		return fmt.Errorf("platform: %s %w: %w", name, ErrMalformed, err)
 	}
 	if kind == "FirmwareSteps" && unwritten(doc, "refusal") {
-		return fmt.Errorf("platform: %s %w: a refusal written null or empty", name, ErrMalformed)
+		return refusal(name, ErrMalformed, "a refusal written null or empty")
 	}
 	if kind == "FirmwareSteps" && nullStep(doc) {
-		return fmt.Errorf("platform: %s %w: a list or a bundle in one written null", name, ErrMalformed)
+		return refusal(name, ErrMalformed, "a list or a bundle in one written null")
 	}
 	if kind == "Hardware" && emptied(doc) {
-		return fmt.Errorf("platform: %s %w: a value written empty where leaving it out is the default", name, ErrMalformed)
+		return refusal(name, ErrMalformed, "a value written empty where leaving it out is the default")
 	}
 	if err := yamlread.DecodeText(data, v); err != nil {
 		if kind == "Emulation" {
@@ -172,7 +167,7 @@ func decodeNode(name, kind string, doc *yaml.Node, data []byte, v any) error {
 				return fmt.Errorf("platform: %s %w: %s: %w", name, ErrMalformed, at, why)
 			}
 		}
-		if stated := below(doc, "ipmi"); kind == "ControllerSet" && stated != nil && errors.Is(err, yamlread.ErrType) {
+		if stated := yamlread.Below(doc, "ipmi"); kind == "ControllerSet" && stated != nil && errors.Is(err, yamlread.ErrType) {
 			if at, why := misplaced(reflect.TypeFor[IPMI](), stated, "/ipmi"); at != "" {
 				return fmt.Errorf("platform: %s %w: %s: %w", name, ErrMalformed, at, why)
 			}
@@ -203,41 +198,13 @@ func misplaced(t reflect.Type, n *yaml.Node, at string) (string, error) {
 	}
 	p := reflect.PointerTo(t)
 	if !p.Implements(selfRead) && !p.Implements(textRead) {
-		switch {
-		case t.Kind() == reflect.Slice && n.Kind == yaml.SequenceNode:
-			for i, c := range n.Content {
-				if where, why := misplaced(t.Elem(), c, at+"/"+strconv.Itoa(i)); where != "" {
-					return where, why
-				}
-			}
-			return "", nil
-		case t.Kind() == reflect.Map && n.Kind == yaml.MappingNode:
-			for i := 1; i < len(n.Content); i += 2 {
-				if where, why := misplaced(t.Elem(), n.Content[i], at); where != "" {
-					return where, why
-				}
-			}
-			return "", nil
-		case t.Kind() == reflect.Struct && n.Kind == yaml.MappingNode:
-			for i := range t.NumField() {
-				f := t.Field(i)
-				key, options, _ := strings.Cut(f.Tag.Get("yaml"), ",")
-				if options == "inline" {
-					if where, why := misplaced(f.Type, n, at); where != "" {
-						return where, why
-					}
-					continue
-				}
-				for k := 0; k+1 < len(n.Content); k += 2 {
-					if n.Content[k].Value != key {
-						continue
-					}
-					if where, why := misplaced(f.Type, n.Content[k+1], at+"/"+key); where != "" {
-						return where, why
-					}
-				}
-			}
-			return "", nil
+		var where string
+		var why error
+		if yamlread.Parts(t, n, at, func(t reflect.Type, n *yaml.Node, at string) bool {
+			where, why = misplaced(t, n, at)
+			return where == ""
+		}) {
+			return where, why
 		}
 	}
 	err := n.Decode(reflect.New(t).Interface())
@@ -250,138 +217,68 @@ func misplaced(t reflect.Type, n *yaml.Node, at string) (string, error) {
 	return at, yamlread.ErrType
 }
 
-// writtenEmpty says whether a mapping has key as an empty string.
-func writtenEmpty(item *yaml.Node, key string) bool {
-	for j := 0; j+1 < len(item.Content); j += 2 {
-		v := item.Content[j+1]
-		if item.Content[j].Value == key && v.Kind == yaml.ScalarNode && v.Tag == "!!str" && v.Value == "" {
-			return true
-		}
-	}
-	return false
-}
-
 // emptied says whether a hardware document writes an empty string for a host's complete, noBoot or consolePort, a
 // statechart's parent or a constraint's when, each of which reads as leaving it out. The decoder cannot tell the two
 // apart.
 func emptied(doc *yaml.Node) bool {
-	root := doc
-	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
-		root = root.Content[0]
-	}
-	empty := func(group *yaml.Node, key string) bool {
-		for i := 0; i+1 < len(group.Content); i += 2 {
-			if writtenEmpty(group.Content[i+1], key) {
-				return true
-			}
+	empty := func(group *yaml.Node, keys ...string) bool {
+		if group == nil {
+			return false
 		}
-		return false
-	}
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		v := root.Content[i+1]
-		switch root.Content[i].Value {
-		case "hosts":
-			if empty(v, "complete") || empty(v, "noBoot") || empty(v, "consolePort") {
-				return true
-			}
-		case "statechart":
-			if empty(v, "parent") {
-				return true
-			}
-		case "power":
-			for j := 0; j+1 < len(v.Content); j += 2 {
-				if v.Content[j].Value == "constraints" && empty(v.Content[j+1], "when") {
+		for _, item := range yamlread.Pairs(group) {
+			for _, key := range keys {
+				if v := yamlread.Below(item, key); v != nil && v.Kind == yaml.ScalarNode && v.Tag == "!!str" && v.Value == "" {
 					return true
 				}
 			}
 		}
+		return false
 	}
-	return false
+	return empty(yamlread.Below(doc, "hosts"), "complete", "noBoot", "consolePort") ||
+		empty(yamlread.Below(doc, "statechart"), "parent") || empty(yamlread.Below(doc, "power", "constraints"), "when")
 }
+
+// isNull says whether n is there and is a null.
+func isNull(n *yaml.Node) bool { return n != nil && n.Tag == "!!null" }
 
 // nullStep says whether a firmware steps document writes a bundle's list, or a bundle in one, as a null, which would
 // read as an empty list or be dropped from it.
 func nullStep(doc *yaml.Node) bool {
-	root := doc
-	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
-		root = root.Content[0]
+	next := yamlread.Below(doc, "next")
+	if next == nil {
+		return false
 	}
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value != "next" {
-			continue
-		}
-		next := root.Content[i+1].Content
-		for j := 1; j < len(next); j += 2 {
-			isNull := func(n *yaml.Node) bool { return n.Tag == "!!null" }
-			if isNull(next[j]) || slices.ContainsFunc(next[j].Content, isNull) {
-				return true
-			}
+	for _, list := range yamlread.Pairs(next) {
+		if isNull(list) || slices.ContainsFunc(list.Content, isNull) {
+			return true
 		}
 	}
 	return false
 }
 
-// nulled says whether a capabilities document names a capability with a null value, which would read as not named.
+// nulled says whether a capabilities document names a capability with a null value, which would read as not named, or
+// writes a surface's optional end or a firmware update's lock as one, which would read as left out.
 func nulled(doc *yaml.Node) bool {
-	root := doc
-	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
-		root = root.Content[0]
+	caps := yamlread.Below(doc, "capabilities")
+	if caps == nil {
+		return false
 	}
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value != "capabilities" {
-			continue
-		}
-		caps := root.Content[i+1].Content
-		for j := 1; j < len(caps); j += 2 {
-			if caps[j].Tag == "!!null" || caps[j-1].Value == "surface-life" && anyNull(caps[j]) ||
-				caps[j-1].Value == "firmware-update" && nullLock(caps[j]) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// nulledIPMI says whether a set gives its IPMI keys, or one of them, as a null: the first would read as serving none.
-func nulledIPMI(doc *yaml.Node) bool {
-	root := doc
-	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
-		root = root.Content[0]
-	}
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value == "ipmi" && anyNull(root.Content[i+1]) {
+	for name, v := range yamlread.Pairs(caps) {
+		if isNull(v) || name.Value == "surface-life" && anyNull(v) ||
+			name.Value == "firmware-update" && isNull(yamlread.Below(v, "lock")) {
 			return true
 		}
 	}
 	return false
 }
 
-// nullLock says whether a firmware update writes its lock as a null, which would read as no lock.
-func nullLock(n *yaml.Node) bool {
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		if n.Content[i].Value == "lock" && n.Content[i+1].Tag == "!!null" {
-			return true
-		}
-	}
-	return false
-}
-
-// anyNull says whether n or a node below it is a null, which a surface's optional end would read as left out.
+// anyNull says whether n is there and it or a node below it is a null.
 func anyNull(n *yaml.Node) bool {
-	return n.Tag == "!!null" || slices.ContainsFunc(n.Content, anyNull)
+	return isNull(n) || n != nil && slices.ContainsFunc(n.Content, anyNull)
 }
 
 // unwritten says whether a document gives key as a null or an empty string, which the decoder reads as leaving it out.
 func unwritten(doc *yaml.Node, key string) bool {
-	root := doc
-	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
-		root = root.Content[0]
-	}
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		v := root.Content[i+1]
-		if root.Content[i].Value == key && v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "") {
-			return true
-		}
-	}
-	return false
+	v := yamlread.Below(doc, key)
+	return v != nil && v.Kind == yaml.ScalarNode && (isNull(v) || v.Value == "")
 }

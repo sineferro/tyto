@@ -146,7 +146,10 @@ func (d *Dir) read() error {
 	if d.linkSize, err = d.sized("links.jsonl", MaxLinkFile); err != nil {
 		return in("links.jsonl", err)
 	}
-	if d.Probes, err = readLines[Probe](d, "probes.jsonl", MaxLine); err != nil {
+	if data, err = d.file("probes.jsonl", MaxLine); err != nil {
+		return in("probes.jsonl", err)
+	}
+	if d.Probes, err = parseLines[Probe](data, "probes.jsonl"); err != nil {
 		return in("probes.jsonl", err)
 	}
 	for i, p := range d.Probes {
@@ -304,19 +307,11 @@ func (d *Dir) Read() int64 { return d.bounds.Bytes - d.left }
 // within is most, or the budget still left if that is less.
 func (d *Dir) within(most int64) int64 { return min(most, d.left) }
 
-// file is the file name of the directory, read as ReadRegular reads it.
+// file is the file name of the directory, read as atrest.ReadRegular reads it.
 func (d *Dir) file(name string, most int64) ([]byte, error) {
-	data, err := ReadRegular(d.root, name, d.within(most))
+	data, err := atrest.ReadRegular(d.root, name, d.within(most))
 	d.left -= int64(len(data))
 	return data, err
-}
-
-func readLines[T any](d *Dir, name string, most int64) ([]T, error) {
-	data, err := d.file(name, most)
-	if err != nil {
-		return nil, err
-	}
-	return parseLines[T](data, name)
 }
 
 // Body returns r's body, refusing a file whose length or hash differs from r's record of it.
@@ -355,11 +350,17 @@ func readBody(root *os.Root, b Body) ([]byte, error) {
 	if info, err := f.Stat(); err != nil || info.Size() != int64(b.Len) {
 		return nil, errors.Join(errBodyRecord, err, f.Close())
 	}
-	data, err := io.ReadAll(io.LimitReader(f, int64(b.Len)+1))
+	// The file is as long as its record says, so the record's length is no more than there is to read.
+	data := make([]byte, b.Len)
+	n, err := io.ReadFull(f, data)
+	if err == io.EOF || err == io.ErrUnexpectedEOF {
+		err = nil // a file cut since it was measured differs from its record
+	}
+	past, _ := f.Read(make([]byte, 1))
 	if err = errors.Join(err, f.Close()); err != nil {
 		return nil, err
 	}
-	if sum := sha256.Sum256(data); !b.matches(int64(len(data)), sum[:]) {
+	if sum := sha256.Sum256(data); !b.matches(int64(n+past), sum[:]) {
 		return nil, errBodyRecord
 	}
 	return data, nil

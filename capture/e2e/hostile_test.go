@@ -575,12 +575,13 @@ func TestRunBranches(t *testing.T) {
 		}
 	})
 
-	t.Run("a 401 right after the re-login's retry ends the run there", func(t *testing.T) {
-		b := serve(t, addRules(answer("GET", "/redfish/v1/Systems", 0, 401, unauthorised, "")))
+	t.Run("a 401 to the re-login's retry, then to what the run had read, ends the run there", func(t *testing.T) {
+		b := serve(t, addRules(answer("GET", "/redfish/v1/Systems", 0, 401, unauthorised, ""),
+			answer("GET", coll, 2, 401, unauthorised, "")))
 		r, _ := newRun(t, b)
 		ended(t, complete(t, r), r.Out.Path, 11, "auth")
 		onlyRequests(t, b, get("/redfish/v1/"), post(coll), get(coll), get("/redfish/v1/Systems"), post(coll),
-			remove(session1), get("/redfish/v1/Systems"), remove(session2))
+			remove(session1), get("/redfish/v1/Systems"), get(coll), remove(session2))
 	})
 
 	t.Run("the request cap reached at the re-login's retry", func(t *testing.T) {

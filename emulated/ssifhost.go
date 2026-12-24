@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated/ssif"
 )
 
@@ -71,11 +72,7 @@ func (c *Controller) newSSIFHost(r *run) *ssifHost {
 	return &ssifHost{c: c, r: r, addr: byte(c.cfg.Recipe.SSIF.Address)} //nolint:gosec // 0x08 to 0x77, as the file is checked
 }
 
-// ssifExchange sends body over the bus and returns the answer, sending it again after a pause where the firmware gave none.
-func (c *Controller) ssifExchange(ctx context.Context, r *run, body []byte) ([]byte, error) {
-	return c.newSSIFHost(r).exchange(ctx, body)
-}
-
+// exchange sends body over the bus and returns the answer, sending it again after a pause where the firmware gave none.
 func (h *ssifHost) exchange(ctx context.Context, body []byte) ([]byte, error) {
 	c, r := h.c, h.r
 	if r.noSSIF && r.client.Seen(resetName) == r.noSSIFIn {
@@ -108,12 +105,7 @@ func (h *ssifHost) exchange(ctx context.Context, body []byte) ([]byte, error) {
 				return nil, ErrStalled
 			}
 		}
-		t := c.cfg.Clock.NewTimer(wait)
-		select {
-		case <-t.C():
-		case <-ctx.Done():
-			t.Stop()
-		}
+		_ = clock.Wait(ctx, c.cfg.Clock, wait)
 	}
 }
 

@@ -409,23 +409,22 @@ func (r *Roost) Checked() (*Checked, error) {
 		}
 	}
 	var ms []*seen
-	err = each(r, machines, maxMachines, maxMachineFile, maxMachineTotal, maxMachineRoostNodes, maxMachineWidth,
-		maxMachineDepth, readMachine, func(name string, m *Oracle) error {
-			switch {
-			case !table.Has(m.Family):
-				return refused(machines+"/"+name+".yaml", ErrNoFamily)
-			case m.Platform != "" && trees[m.Platform] == nil:
-				return refused(machines+"/"+name+".yaml", ErrNoTree)
-			}
-			s := &seen{name: name, family: m.Family, platform: m.Platform, switches: m.Switches}
-			var tree []string
-			if t := trees[m.Platform]; t != nil {
-				tree, s.bundles = t.caps, t.bundles
-			}
-			s.offers = Offers(m, table, tree)
-			ms = append(ms, s)
-			return nil
-		})
+	err = r.EachMachine(func(name string, m *Oracle) error {
+		switch {
+		case !table.Has(m.Family):
+			return refused(machines+"/"+name+".yaml", ErrNoFamily)
+		case m.Platform != "" && trees[m.Platform] == nil:
+			return refused(machines+"/"+name+".yaml", ErrNoTree)
+		}
+		s := &seen{name: name, family: m.Family, platform: m.Platform, switches: m.Switches}
+		var tree []string
+		if t := trees[m.Platform]; t != nil {
+			tree, s.bundles = t.caps, t.bundles
+		}
+		s.offers = Offers(m, table, tree)
+		ms = append(ms, s)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -487,9 +486,6 @@ type loaded struct {
 // Platform is the platform tree at bundle. A tree is read for all its bundles at once and once, however many starts
 // name it, its bytes charged to the roost's budget as a check charges them.
 func (r *Roost) Platform(tree, bundle string) (*platform.Platform, error) {
-	if !ValidID(tree) {
-		return nil, refused(platforms, ErrNoTree)
-	}
 	l, err := r.tree(tree)
 	if err != nil {
 		return nil, err
@@ -557,9 +553,6 @@ func (r *Roost) captureSets(name string) ([]string, error) {
 
 // Owns are the sets of controller that hold a capture of their own, among those the bundles of the tree select.
 func (r *Roost) Owns(tree, controller string) ([]string, error) {
-	if !ValidID(tree) {
-		return nil, refused(platforms, ErrNoTree)
-	}
 	l, err := r.tree(tree)
 	if err != nil {
 		return nil, err
@@ -575,8 +568,11 @@ func (r *Roost) Owns(tree, controller string) ([]string, error) {
 }
 
 // tree is the platform tree name loaded for each of its bundles, its reads charged to the roost's, the first time it is
-// asked for.
+// asked for. A name that is no id is refused unread.
 func (r *Roost) tree(name string) (*loaded, error) {
+	if !ValidID(name) {
+		return nil, refused(platforms, ErrNoTree)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if t, ok := r.trees[name]; ok {
@@ -629,18 +625,12 @@ func entries(root *os.Root, dir, label string, most int, dirs bool) ([]string, e
 		return nil, refused(label, yamlread.ErrRead)
 	}
 	defer d.Close()
-	es, err := d.ReadDir(most + 1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, refused(label, yamlread.ErrRead)
-	}
-	if len(es) > most {
-		return nil, refused(label, ErrTooMany)
+	es, err := listing(d, label, most)
+	if err != nil {
+		return nil, err
 	}
 	names := make([]string, 0, len(es))
 	for _, e := range es {
-		if strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
 		name, yaml := strings.CutSuffix(e.Name(), ".yaml")
 		if dirs {
 			name, yaml = e.Name(), false
@@ -652,6 +642,18 @@ func entries(root *os.Root, dir, label string, most int, dirs bool) ([]string, e
 	}
 	slices.Sort(names)
 	return names, nil
+}
+
+// listing is the entries of the directory d, called label in errors, but for its dotfiles, at most most of them.
+func listing(d fs.File, label string, most int) ([]fs.DirEntry, error) {
+	es, err := yamlread.Entries(d, most)
+	switch {
+	case errors.Is(err, yamlread.ErrEntries):
+		return nil, refused(label, ErrTooMany)
+	case err != nil:
+		return nil, refused(label, yamlread.ErrRead)
+	}
+	return es, nil
 }
 
 // budget is what a check may still read.
@@ -705,9 +707,6 @@ func PlatformBytes() int { return maxPlatformBytes }
 // selects, and the needs that derivedNeeds adds, sorted: read with the tree, once and charged to the roost's budget, as
 // its platforms are.
 func (r *Roost) Capabilities(name string) ([]string, error) {
-	if !ValidID(name) {
-		return nil, refused(platforms, ErrNoTree)
-	}
 	l, err := r.tree(name)
 	if err != nil {
 		return nil, err

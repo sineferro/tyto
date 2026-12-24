@@ -59,6 +59,8 @@ ExecStart=/bin/sh -c 'mctp link set mctpi2c1 up && mctp addr add 8 dev mctpi2c1'
 WantedBy=multi-user.target
 `
 
+const reactorUnit = "xyz.openbmc_project.mctpreactor.service"
+
 // listEndpoints writes a line for each endpoint of the MCTP daemon, under either of the names it has had: its path and its
 // message types.
 const listEndpoints = "for s in au.com.codeconstruct.MCTP1 xyz.openbmc_project.MCTP; do " +
@@ -175,8 +177,8 @@ func TestPLDMJourneyParts(t *testing.T) {
 	})
 	t.Run("the journey's machine takes its version into the device's part, active at the part's reset", func(t *testing.T) {
 		r := modelServed(t, journeyRig(t))
-		recipe, ok := r.n.recipeOf()
-		if !ok || !slices.ContainsFunc(recipe.I2C, func(x platform.RecipeI2C) bool {
+		recipe, err := r.n.recipeFor(answerer.BMC)
+		if err != nil || !slices.ContainsFunc(recipe.I2C, func(x platform.RecipeI2C) bool {
 			return x.Kind == platform.PartPLDM && x.Of == "bios"
 		}) {
 			t.Fatal("the node's recipe has no device of the part")
@@ -258,7 +260,8 @@ func TestEmulatedLivePLDM(t *testing.T) {
 				if !t.Failed() {
 					return
 				}
-				journal, err := try("journalctl --no-pager -b | tail -c 60000; mctp link; mctp addr", nil)
+				journal, err := try("journalctl --no-pager -b | tail -c 60000; systemctl --failed --no-pager; "+
+					"mctp link; mctp addr", nil)
 				if err == nil {
 					err = os.WriteFile(filepath.Join(record, "pldm-journal.txt"), journal, 0o600)
 				}
@@ -280,9 +283,13 @@ func TestEmulatedLivePLDM(t *testing.T) {
 		run("the inventory record",
 			"mkdir -p /etc/entity-manager/configurations && cat > /etc/entity-manager/configurations/tyto.json",
 			[]byte(endpointRecord))
-		// The MCTP daemon is up by now, and is started again behind the link, as the unit has it at the next boot.
+		// The MCTP daemon is up by now, and is started again behind the link, as the unit has it at the next boot. The
+		// reactor, which has the daemon set up the inventory's endpoints, needs both services: a restart of either restarts
+		// it, and systemd refuses its third start in 30 seconds, the boot's included. So it is stopped first and started once.
 		run("the binding", "systemctl daemon-reload && systemctl enable --now tyto-mctp.service && "+
-			"systemctl restart mctpd.service && systemctl restart xyz.openbmc_project.EntityManager.service", nil)
+			"systemctl stop "+reactorUnit+" && systemctl restart mctpd.service && "+
+			"systemctl restart xyz.openbmc_project.EntityManager.service && "+
+			"systemctl reset-failed "+reactorUnit+" && systemctl start "+reactorUnit, nil)
 		f.await(t, "the endpoint, listed with PLDM", liveSettle*3, func() bool {
 			out, err := try(listEndpoints, nil)
 			return err == nil && endpointOfType(out, mctp.TypePLDM)
@@ -300,7 +307,7 @@ func TestEmulatedLivePLDM(t *testing.T) {
 			return err == nil
 		})
 		had := software()
-		x, _ := n.recipeOf()
+		x, _ := n.recipeFor(answerer.BMC)
 		at := slices.IndexFunc(x.I2C, func(p platform.RecipeI2C) bool { return p.Kind == platform.PartPLDM })
 		device := devicePart{n: n, id: answerer.BMC, x: x.I2C[at]}
 		if got := device.State(); got.Active == journeyVersion || got.Pending != "" {

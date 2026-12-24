@@ -24,9 +24,8 @@
 // # Vocabularies
 //
 // The closed words of the format are typed constants owned here: Phase, Action, Rule, Outcome, ProbeID and Stop. Their words
-// on disk never change, and nothing outside the package spells one as a literal. Stop.Exit is the code a stop alone
-// gives, the one table from stop to exit; a run resolves its stops and its logout by capture's precedence. A capture adds
-// the codes ExitPartial, ExitAuth and ExitLogout to the shared ones of package exit.
+// on disk never change, and nothing outside the package spells one as a literal. The exit code that a
+// stop gives is package capture's to say.
 //
 // # Evolution
 //

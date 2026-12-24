@@ -17,6 +17,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
@@ -40,18 +41,18 @@ func TestErrorText(t *testing.T) {
 	}
 }
 
-func decoded(t *testing.T, b []byte) ipmi.Datagram {
+func decoded(t *testing.T, b []byte) rmcp.Datagram {
 	t.Helper()
-	d, err := ipmi.Decode(b, 1024)
+	d, err := rmcp.Decode(b, 1024)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return d
 }
 
-func packetOf(t *testing.T, b []byte) ipmi.Packet {
+func packetOf(t *testing.T, b []byte) rmcp.Packet {
 	t.Helper()
-	p, ok := decoded(t, b).(ipmi.Packet)
+	p, ok := decoded(t, b).(rmcp.Packet)
 	if !ok {
 		t.Fatal("not an RMCP+ packet")
 	}
@@ -155,12 +156,12 @@ func TestLoginMessages(t *testing.T) {
 		t.Errorf("RAKP Message 4 %+v, %v", four, err)
 	}
 	all := p.took(3)
-	request, err := ipmi.ParseOpenRequest(packetOf(t, all[0]).Payload)
+	request, err := rmcp.ParseOpenRequest(packetOf(t, all[0]).Payload)
 	if err != nil || request.Privilege != ipmi.PrivilegeOperator || request.ConsoleID == 0 ||
 		request.ConsoleID != u.Hand.ConsoleID {
 		t.Errorf("Open Session Request %+v, %v", request, err)
 	}
-	one, err := ipmi.ParseRAKP1(packetOf(t, all[1]).Payload)
+	one, err := rmcp.ParseRAKP1(packetOf(t, all[1]).Payload)
 	if err != nil || one.Role != 0x13 || one.User != "console" || one.ConsoleRandom == [16]byte{} ||
 		one.ConsoleRandom != u.Hand.ConsoleRandom || one.Tag == request.Tag ||
 		binary.LittleEndian.Uint32(one.ConsoleRandom[:]) == request.ConsoleID {
@@ -176,7 +177,7 @@ func TestLongKeyRefused(t *testing.T) {
 	c, _, _, ctx := connected(t, rightLogin)
 	for _, l := range []ipmiclient.Login{{Password: strings.Repeat("p", 21)}, {BMCKey: strings.Repeat("k", 21)}} {
 		_, err := c.Login(ctx, l)
-		wantErr(t, "a key of 21 bytes", err, ipmi.ErrKeyLength)
+		wantErr(t, "a key of 21 bytes", err, rmcp.ErrKeyLength)
 	}
 }
 
@@ -185,7 +186,7 @@ func TestOutsideSession(t *testing.T) {
 	if got, err := c.Capabilities(ctx, ipmi.PrivilegeOperator); err != nil || !bytes.Equal(got, capabilities) {
 		t.Errorf("capabilities %x, %v", got, err)
 	}
-	if _, ok := decoded(t, p.took(1)[0]).(ipmi.Legacy); !ok {
+	if _, ok := decoded(t, p.took(1)[0]).(rmcp.Legacy); !ok {
 		t.Error("the capabilities are not asked for in IPMI 1.5 framing")
 	}
 	_, err := c.Capabilities(ctx, ipmi.PrivilegeUser)
@@ -203,7 +204,7 @@ func TestOutsideSession(t *testing.T) {
 		!bytes.Equal(m.Data, []byte{5}) {
 		t.Errorf("a command outside a session answered with %+v, %v", m, err)
 	}
-	if d := packetOf(t, p.took(1)[0]); d.SessionID != 0 || d.Type != ipmi.PayloadIPMI {
+	if d := packetOf(t, p.took(1)[0]); d.SessionID != 0 || d.Type != rmcp.PayloadIPMI {
 		t.Errorf("a command outside a session sent as %+v", d)
 	}
 }
@@ -230,10 +231,10 @@ func TestPing(t *testing.T) {
 	tags := map[uint8]bool{}
 	for range 300 {
 		pong, err := c.Ping(ctx)
-		if err != nil || pong.Entities != ipmi.EntitiesIPMI {
+		if err != nil || pong.Entities != rmcp.EntitiesIPMI {
 			t.Fatalf("a ping answered with %+v, %v", pong, err)
 		}
-		ping, ok := decoded(t, p.took(1)[0]).(ipmi.Ping)
+		ping, ok := decoded(t, p.took(1)[0]).(rmcp.Ping)
 		if !ok || ping.Tag != pong.Tag {
 			t.Fatalf("the answer to %+v is %+v", ping, pong)
 		}
@@ -291,11 +292,11 @@ func TestRefusedLogin(t *testing.T) {
 		after int // the datagrams sent by then
 	}{
 		{"suite", func(l *ipmiclient.Login) { l.Suite = suite(3) },
-			ipmiclient.StatusError{Answer: ipmi.PayloadOpenResponse, Status: ipmi.StatusNoSuiteMatch}, 1},
+			ipmiclient.StatusError{Answer: rmcp.PayloadOpenResponse, Status: rmcp.StatusNoSuiteMatch}, 1},
 		{"user name", func(l *ipmiclient.Login) { l.User = "nobody" },
-			ipmiclient.StatusError{Answer: ipmi.PayloadRAKP2, Status: ipmi.StatusUnauthorizedName}, 2},
-		{"password", func(l *ipmiclient.Login) { l.Password = "wrong" }, ipmi.ErrIntegrity, 3},
-		{"BMC key", func(l *ipmiclient.Login) { l.BMCKey = "wrong" }, ipmi.ErrIntegrity, 3},
+			ipmiclient.StatusError{Answer: rmcp.PayloadRAKP2, Status: rmcp.StatusUnauthorizedName}, 2},
+		{"password", func(l *ipmiclient.Login) { l.Password = "wrong" }, rmcp.ErrIntegrity, 3},
+		{"BMC key", func(l *ipmiclient.Login) { l.BMCKey = "wrong" }, rmcp.ErrIntegrity, 3},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			client, p, _, ctx := connected(t, rightLogin)
@@ -318,12 +319,12 @@ func TestWrongPasswordTold(t *testing.T) {
 		l := rightLogin
 		l.Password = "wrong"
 		_, err := c.Login(ctx, l)
-		wantErr(t, "login", err, ipmi.ErrIntegrity)
+		wantErr(t, "login", err, rmcp.ErrIntegrity)
 		if errors.Is(err, ipmiclient.ErrSilent) || out != 3 {
 			t.Errorf("fenced %v: Outgoing saw %d messages, want 3, and the login gave %v", fenced, out, err)
 		}
-		m, err := ipmi.ParseRAKP3(packetOf(t, p.took(n)[2*n/3]).Payload)
-		if err != nil || m.Status != ipmi.StatusInvalidCheckValue || m.SystemID != systemID || len(m.Code) != 0 {
+		m, err := rmcp.ParseRAKP3(packetOf(t, p.took(n)[2*n/3]).Payload)
+		if err != nil || m.Status != rmcp.StatusInvalidCheckValue || m.SystemID != systemID || len(m.Code) != 0 {
 			t.Errorf("fenced %v: RAKP Message 3 has status %#02x of session %#x, %v", fenced, m.Status, m.SystemID, err)
 		}
 	}
@@ -344,14 +345,14 @@ func TestSetupSteps(t *testing.T) {
 			t.Fatal(err)
 		}
 		two, err := u.RAKP1(ctx)
-		wantErr(t, "RAKP Message 2", err, ipmi.ErrIntegrity)
-		if two.Status != ipmi.StatusOK || len(two.Code) == 0 {
+		wantErr(t, "RAKP Message 2", err, rmcp.ErrIntegrity)
+		if two.Status != rmcp.StatusOK || len(two.Code) == 0 {
 			t.Errorf("RAKP Message 2 is not given beside the error: %+v", two)
 		}
 		four, err := u.RAKP3(ctx)
 		wantErr(t, "RAKP Message 4", err,
-			ipmiclient.StatusError{Answer: ipmi.PayloadRAKP4, Status: ipmi.StatusInvalidCheckValue})
-		if four.Status != ipmi.StatusInvalidCheckValue {
+			ipmiclient.StatusError{Answer: rmcp.PayloadRAKP4, Status: rmcp.StatusInvalidCheckValue})
+		if four.Status != rmcp.StatusInvalidCheckValue {
 			t.Errorf("RAKP Message 4 is not given beside the error: %+v", four)
 		}
 	})
@@ -391,13 +392,13 @@ func TestSetupSteps(t *testing.T) {
 		}
 		open, err := u.Open(ctx)
 		wantErr(t, "a suite that is not served", err,
-			ipmiclient.StatusError{Answer: ipmi.PayloadOpenResponse, Status: ipmi.StatusNoSuiteMatch})
-		if open.Status != ipmi.StatusNoSuiteMatch || open.ConsoleID != u.Hand.ConsoleID {
+			ipmiclient.StatusError{Answer: rmcp.PayloadOpenResponse, Status: rmcp.StatusNoSuiteMatch})
+		if open.Status != rmcp.StatusNoSuiteMatch || open.ConsoleID != u.Hand.ConsoleID {
 			t.Errorf("the Open Session Response is not given beside the error: %+v", open)
 		}
 		p.alters(func(answer []byte) [][]byte {
-			m := ipmi.OpenResponse{Tag: answer[16], ConsoleID: u.Hand.ConsoleID, SystemID: 7, Authentication: 2}
-			return [][]byte{p.packet(ipmi.PayloadOpenResponse, m)}
+			m := rmcp.OpenResponse{Tag: answer[16], ConsoleID: u.Hand.ConsoleID, SystemID: 7, Authentication: 2}
+			return [][]byte{p.packet(rmcp.PayloadOpenResponse, m)}
 		})
 		open, err = u.Open(ctx)
 		wantErr(t, "algorithms not proposed", err, ipmiclient.ErrAnswer)
@@ -407,8 +408,8 @@ func TestSetupSteps(t *testing.T) {
 		p.alters(nil)
 		two, err := u.RAKP1(ctx)
 		wantErr(t, "a message 1 to no session", err,
-			ipmiclient.StatusError{Answer: ipmi.PayloadRAKP2, Status: ipmi.StatusInvalidSessionID})
-		if two.Status != ipmi.StatusInvalidSessionID {
+			ipmiclient.StatusError{Answer: rmcp.PayloadRAKP2, Status: rmcp.StatusInvalidSessionID})
+		if two.Status != rmcp.StatusInvalidSessionID {
 			t.Errorf("RAKP Message 2 is not given beside the error: %+v", two)
 		}
 	})
@@ -421,15 +422,15 @@ func TestSetupSteps(t *testing.T) {
 		u.Hand.SystemID = 0x01020304
 		_, err = u.RAKP1(ctx)
 		wantErr(t, "a message 1 to no session", err,
-			ipmiclient.StatusError{Answer: ipmi.PayloadRAKP2, Status: ipmi.StatusInvalidSessionID})
-		one, err := ipmi.ParseRAKP1(packetOf(t, p.took(1)[0]).Payload)
+			ipmiclient.StatusError{Answer: rmcp.PayloadRAKP2, Status: rmcp.StatusInvalidSessionID})
+		one, err := rmcp.ParseRAKP1(packetOf(t, p.took(1)[0]).Payload)
 		if err != nil || one.SystemID != 0x01020304 {
 			t.Errorf("RAKP Message 1 %+v, %v", one, err)
 		}
 		_, err = u.RAKP3(ctx)
 		wantErr(t, "a message 3 to no session", err,
-			ipmiclient.StatusError{Answer: ipmi.PayloadRAKP4, Status: ipmi.StatusInvalidCheckValue})
-		three, err := ipmi.ParseRAKP3(packetOf(t, p.took(1)[0]).Payload)
+			ipmiclient.StatusError{Answer: rmcp.PayloadRAKP4, Status: rmcp.StatusInvalidCheckValue})
+		three, err := rmcp.ParseRAKP3(packetOf(t, p.took(1)[0]).Payload)
 		if err != nil || three.SystemID != 0x01020304 {
 			t.Errorf("RAKP Message 3 %+v, %v", three, err)
 		}
@@ -481,8 +482,8 @@ func second[T any](_ T, err error) error { return err }
 
 // Datagrams that answer something else are passed over, and told from silence when no answer follows.
 func TestOtherAnswers(t *testing.T) {
-	message := func(b []byte, change func(*ipmi.Message)) []byte {
-		m, err := ipmi.ParseMessage(b)
+	message := func(b []byte, change func(*rmcp.Message)) []byte {
+		m, err := rmcp.ParseMessage(b)
 		if err != nil {
 			panic(err)
 		}
@@ -521,10 +522,10 @@ func TestOtherAnswers(t *testing.T) {
 			}[step]()
 		}
 	}
-	legacy := func(change func(*ipmi.Message)) func(*peer, []byte) []byte {
+	legacy := func(change func(*rmcp.Message)) func(*peer, []byte) []byte {
 		return func(p *peer, b []byte) []byte {
-			d, _ := ipmi.Decode(b, 1024)
-			return p.must(ipmi.Encode(ipmi.Legacy{Payload: message(d.(ipmi.Legacy).Payload, change)}))
+			d, _ := rmcp.Decode(b, 1024)
+			return p.must(rmcp.Encode(rmcp.Legacy{Payload: message(d.(rmcp.Legacy).Payload, change)}))
 		}
 	}
 	outside := func(ctx context.Context, c *ipmiclient.Client) error { return second(c.Command(ctx, app, getDevice)) }
@@ -536,11 +537,11 @@ func TestOtherAnswers(t *testing.T) {
 	}{
 		{"pong tag", 0, func(_ *peer, b []byte) []byte { b = slices.Clone(b); b[9]++; return b },
 			func(ctx context.Context, c *ipmiclient.Client) error { return second(c.Ping(ctx)) }},
-		{"pong for a message", 0, func(p *peer, _ []byte) []byte { return p.must(ipmi.Encode(ipmi.Pong{})) }, login(0)},
+		{"pong for a message", 0, func(p *peer, _ []byte) []byte { return p.must(rmcp.Encode(rmcp.Pong{})) }, login(0)},
 		{"open tag", 0, func(_ *peer, b []byte) []byte { return setupOf(b) }, login(0)},
 		{"open console", 0, func(_ *peer, b []byte) []byte { return console(b) }, login(0)},
 		{"refusal to another console", 0, func(p *peer, b []byte) []byte {
-			return p.packet(ipmi.PayloadOpenResponse, ipmi.OpenResponse{Tag: b[16], Status: ipmi.StatusNoResources, ConsoleID: 1})
+			return p.packet(rmcp.PayloadOpenResponse, rmcp.OpenResponse{Tag: b[16], Status: rmcp.StatusNoResources, ConsoleID: 1})
 		}, login(0)},
 		{"session of no console", 0, func(_ *peer, b []byte) []byte {
 			return slices.Concat(b[:20], []byte{0, 0, 0, 0}, b[24:])
@@ -550,18 +551,18 @@ func TestOtherAnswers(t *testing.T) {
 		{"RAKP 4 tag", 2, func(_ *peer, b []byte) []byte { return setupOf(b) }, login(2)},
 		{"RAKP 4 console", 2, func(_ *peer, b []byte) []byte { return console(b) }, login(2)},
 		{"setup type", 0, func(p *peer, b []byte) []byte {
-			d, _ := ipmi.Decode(b, 1024)
-			return p.must(ipmi.Encode(ipmi.Packet{Type: ipmi.PayloadRAKP4, Payload: d.(ipmi.Packet).Payload}))
+			d, _ := rmcp.Decode(b, 1024)
+			return p.must(rmcp.Encode(rmcp.Packet{Type: rmcp.PayloadRAKP4, Payload: d.(rmcp.Packet).Payload}))
 		}, login(0)},
-		{"command", 0, legacy(func(m *ipmi.Message) { m.Command++ }), capabilitiesOf},
-		{"function", 0, legacy(func(m *ipmi.Message) { m.NetFn += 2 }), capabilitiesOf},
-		{"message sequence", 0, legacy(func(m *ipmi.Message) { m.Sequence ^= 1 }), capabilitiesOf},
+		{"command", 0, legacy(func(m *rmcp.Message) { m.Command++ }), capabilitiesOf},
+		{"function", 0, legacy(func(m *rmcp.Message) { m.NetFn += 2 }), capabilitiesOf},
+		{"message sequence", 0, legacy(func(m *rmcp.Message) { m.Sequence ^= 1 }), capabilitiesOf},
 		{"framing", 0, func(p *peer, b []byte) []byte {
-			d, _ := ipmi.Decode(b, 1024)
-			return p.must(ipmi.Encode(ipmi.Packet{Payload: d.(ipmi.Legacy).Payload}))
+			d, _ := rmcp.Decode(b, 1024)
+			return p.must(rmcp.Encode(rmcp.Packet{Payload: d.(rmcp.Legacy).Payload}))
 		}, capabilitiesOf},
 		{"session", 0, func(_ *peer, b []byte) []byte { b = slices.Clone(b); b[6]++; return b }, outside},
-		{"payload type", 0, func(_ *peer, b []byte) []byte { b = slices.Clone(b); b[5] = ipmi.PayloadRAKP4; return b }, outside},
+		{"payload type", 0, func(_ *peer, b []byte) []byte { b = slices.Clone(b); b[5] = rmcp.PayloadRAKP4; return b }, outside},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, follows := range []bool{true, false} {
@@ -606,8 +607,8 @@ func TestSessionAnswers(t *testing.T) {
 	p.alters(func(answer []byte) [][]byte {
 		other := slices.Clone(answer)
 		other[6]++ // the session id
-		outside := p.must(ipmi.Encode(ipmi.Packet{Payload: []byte{1}}))
-		console := p.must(p.cipher.Seal(ipmi.Packet{Type: ipmi.PayloadSOL, SessionID: p.hand.ConsoleID, Sequence: 9,
+		outside := p.must(rmcp.Encode(rmcp.Packet{Payload: []byte{1}}))
+		console := p.must(p.cipher.Seal(rmcp.Packet{Type: rmcp.PayloadSOL, SessionID: p.hand.ConsoleID, Sequence: 9,
 			Payload: []byte{1}}, [16]byte{}))
 		return [][]byte{other, outside, console, answer}
 	})
@@ -621,24 +622,24 @@ func TestSessionAnswers(t *testing.T) {
 		forged[len(forged)-1]++
 		return [][]byte{forged}
 	})
-	wantErr(t, "a forged answer", run(), ipmi.ErrIntegrity)
+	wantErr(t, "a forged answer", run(), rmcp.ErrIntegrity)
 	// The forged answer used up no sequence number, so its original is let in once, as a late answer, then refused.
 	p.alters(func(answer []byte) [][]byte { return [][]byte{last, answer} })
 	if err := run(); err != nil {
 		t.Errorf("the answer after a late one: %v", err)
 	}
 	p.alters(func([]byte) [][]byte { return [][]byte{last} })
-	wantErr(t, "a repeated answer", run(), ipmi.ErrSequence)
+	wantErr(t, "a repeated answer", run(), rmcp.ErrSequence)
 }
 
 // An answer that breaks the protocol ends the call at once.
 func TestBadAnswers(t *testing.T) {
 	payload := func(f func([]byte) []byte) func(*peer, []byte) []byte {
 		return func(p *peer, b []byte) []byte {
-			d, _ := ipmi.Decode(b, 1024)
-			m, _ := ipmi.ParseMessage(d.(ipmi.Packet).Payload)
+			d, _ := rmcp.Decode(b, 1024)
+			m, _ := rmcp.ParseMessage(d.(rmcp.Packet).Payload)
 			m.Data = f(m.Data)
-			return p.must(ipmi.Encode(ipmi.Packet{Payload: p.must(m.MarshalBinary())}))
+			return p.must(rmcp.Encode(rmcp.Packet{Payload: p.must(m.MarshalBinary())}))
 		}
 	}
 	algorithm := func(at int) func(*peer, []byte) []byte {
@@ -656,7 +657,7 @@ func TestBadAnswers(t *testing.T) {
 		{"checksum", func(_ *peer, b []byte) []byte { b = slices.Clone(b); b[len(b)-1]++; return b }, capabilitiesOf,
 			ipmi.ErrMalformed},
 		{"setup message", func(_ *peer, _ []byte) []byte {
-			b, _ := ipmi.Encode(ipmi.Packet{Type: ipmi.PayloadOpenResponse, Payload: []byte{0}})
+			b, _ := rmcp.Encode(rmcp.Packet{Type: rmcp.PayloadOpenResponse, Payload: []byte{0}})
 			return b
 		}, open, ipmi.ErrMalformed},
 		{"authentication not proposed", algorithm(32), open, ipmiclient.ErrAnswer},
@@ -717,7 +718,7 @@ func TestOutgoing(t *testing.T) {
 // What must be dropped is sealed or sent as it is, and the pong that comes next shows that it was.
 func TestDropped(t *testing.T) {
 	c, s, p, _, ctx := loggedIn(t)
-	request, err := ipmi.Message{To: 0x20, From: 0x81, NetFn: app, Command: getDevice}.MarshalBinary()
+	request, err := rmcp.Message{To: 0x20, From: 0x81, NetFn: app, Command: getDevice}.MarshalBinary()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -732,8 +733,8 @@ func TestDropped(t *testing.T) {
 		}
 		return b
 	}
-	answered := func(b []byte) ipmi.Datagram {
-		ping, err := ipmi.Encode(ipmi.Ping{Tag: 5})
+	answered := func(b []byte) rmcp.Datagram {
+		ping, err := rmcp.Encode(rmcp.Ping{Tag: 5})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -746,32 +747,32 @@ func TestDropped(t *testing.T) {
 		}
 		return decoded(t, got)
 	}
-	pong := ipmi.Pong{Tag: 5, Enterprise: ipmi.ASFEnterprise, Entities: ipmi.EntitiesIPMI}
+	pong := rmcp.Pong{Tag: 5, Enterprise: rmcp.ASFEnterprise, Entities: rmcp.EntitiesIPMI}
 	c.Outgoing = func([]byte) [][]byte { t.Error("Outgoing is given what Send sends"); return nil }
-	if d, ok := answered(seal(systemID, 20, ipmi.PayloadIPMI)).(ipmi.Packet); !ok || d.SessionID == 0 {
+	if d, ok := answered(seal(systemID, 20, rmcp.PayloadIPMI)).(rmcp.Packet); !ok || d.SessionID == 0 {
 		t.Errorf("a request that is right is answered with %+v", d)
 	}
 	var taken []byte
 	c.Incoming = func(b []byte) { taken = b }
-	if b, err := c.Receive(ctx); err != nil || decoded(t, b) != ipmi.Datagram(pong) || !bytes.Equal(taken, b) {
+	if b, err := c.Receive(ctx); err != nil || decoded(t, b) != rmcp.Datagram(pong) || !bytes.Equal(taken, b) {
 		t.Errorf("then %x, %v", b, err)
 	}
 	for _, drop := range []struct {
 		name     string
 		datagram []byte
 	}{
-		{"a number used before", seal(systemID, 20, ipmi.PayloadIPMI)},
-		{"a number out of the window", seal(systemID, 100, ipmi.PayloadIPMI)},
-		{"an unknown session", seal(systemID+1, 21, ipmi.PayloadIPMI)},
-		{"a payload that is not served", seal(systemID, 22, ipmi.PayloadSOL)},
+		{"a number used before", seal(systemID, 20, rmcp.PayloadIPMI)},
+		{"a number out of the window", seal(systemID, 100, rmcp.PayloadIPMI)},
+		{"an unknown session", seal(systemID+1, 21, rmcp.PayloadIPMI)},
+		{"a payload that is not served", seal(systemID, 22, rmcp.PayloadSOL)},
 		{"no datagram of RMCP", []byte("?")},
 	} {
-		if d := answered(drop.datagram); d != ipmi.Datagram(pong) {
+		if d := answered(drop.datagram); d != rmcp.Datagram(pong) {
 			t.Errorf("%s is answered with %+v", drop.name, d)
 		}
 	}
 	p.took(12)
-	if seal(systemID, 0xffffffff, ipmi.PayloadIPMI); s.Sequence != 1 {
+	if seal(systemID, 0xffffffff, rmcp.PayloadIPMI); s.Sequence != 1 {
 		t.Errorf("the number after the last is %d", s.Sequence)
 	}
 }
@@ -780,7 +781,7 @@ func TestDropped(t *testing.T) {
 func TestReceive(t *testing.T) {
 	c, p, clk, ctx := connected(t, rightLogin)
 	p.alters(func([]byte) [][]byte { return [][]byte{[]byte("?"), bytes.Repeat([]byte("x"), 65507)} })
-	ping, err := ipmi.Encode(ipmi.Ping{})
+	ping, err := rmcp.Encode(rmcp.Ping{})
 	if err != nil {
 		t.Fatal(err)
 	}

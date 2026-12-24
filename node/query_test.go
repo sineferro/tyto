@@ -9,8 +9,6 @@ import (
 	"io"
 	"runtime"
 	"runtime/metrics"
-	"slices"
-	"strings"
 	"sync"
 	"testing"
 
@@ -120,16 +118,7 @@ func qryEdited(t *testing.T, edit func([]answerer.Record) []answerer.Record) *im
 func fanned(t *testing.T, target string, n, pad, size int) *importer.Store {
 	t.Helper()
 	return qryEdited(t, func(recs []answerer.Record) []answerer.Record {
-		if size > 0 {
-			i := recordAt(t, recs, target)
-			grow := `"TytoGrow":"` + strings.Repeat("g", max(size-len(recs[i].Body)-14, 0)) + `",`
-			recs[i].Body = slices.Concat([]byte("{"), []byte(grow), recs[i].Body[1:])
-		}
-		i := recordAt(t, recs, qrySystem)
-		refs := strings.TrimSuffix(strings.Repeat(`{"@odata.id":"`+target+`"},`, n), ",")
-		fan := `"TytoPad":"` + strings.Repeat("p", pad) + `","TytoFan":[` + refs + "],"
-		recs[i].Body = slices.Concat([]byte("{"), []byte(fan), recs[i].Body[1:])
-		return recs
+		return nodetest.Fanned(t, recs, qrySystem, target, n, pad, size)
 	})
 }
 

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // wiped says whether the boot environment no longer holds the file's variables, so that a start would write it. One that is
@@ -78,7 +79,7 @@ func (c *Controller) rebuild(number uint64) {
 	}
 	if err := c.fresh(); err != nil {
 		c.logLine("the storage of the emulator could not be built again from the image")
-		c.tell(Word{Kind: Unbuilt, Run: number})
+		c.fail(Unbuilt, number)
 		return
 	}
 	if running {
@@ -116,34 +117,43 @@ func (c *Controller) fresh() error {
 	return nil
 }
 
-// swap puts the files of names in from in their places in to. The old files are moved aside into from first, and on a
-// failure every one is put back, so that the storage is never part new and part old; only a failure of a rename back,
-// in the same directory as the one that worked, leaves it mixed.
+// asideDir is where swap keeps the old files, in the directory it takes the new ones from, until every new one is in place.
+const asideDir = "aside"
+
+// swapSteps is the renames that put the files of names in from in their places in to, in order: each old file aside, each new
+// one in its place, and last the aside directory renamed, until when a swap that was killed is taken back.
+func swapSteps(from, to string, names []string) [][2]string {
+	aside := filepath.Join(from, asideDir)
+	var steps [][2]string
+	for _, n := range names {
+		steps = append(steps, [2]string{filepath.Join(to, n), filepath.Join(aside, n)})
+	}
+	for _, n := range names {
+		steps = append(steps, [2]string{filepath.Join(from, n), filepath.Join(to, n)})
+	}
+	return append(steps, [2]string{aside, filepath.Join(from, "replaced")})
+}
+
+// swap puts the files of names in from, a directory of to's that sweep takes, in their places in to. On a failure every step
+// is taken back, and after a kill the next sweep puts the old files back, so that the storage is never part new and part old;
+// only a failure of a rename back, in the same directory as the one that worked, leaves it mixed.
 func swap(from, to string, names []string) error {
-	var aside, placed []string
-	undo := func(err error) error {
-		for _, n := range placed {
-			err = errors.Join(err, os.Rename(filepath.Join(to, n), filepath.Join(from, n)))
-		}
-		for _, n := range aside {
-			err = errors.Join(err, os.Rename(filepath.Join(from, n+".old"), filepath.Join(to, n)))
-		}
+	if err := os.Mkdir(filepath.Join(from, asideDir), 0o700); err != nil {
 		return err
 	}
-	for _, n := range names {
-		err := os.Rename(filepath.Join(to, n), filepath.Join(from, n+".old"))
+	var made [][2]string
+	for _, s := range swapSteps(from, to, names) {
+		err := os.Rename(s[0], s[1])
 		switch {
 		case err == nil:
-			aside = append(aside, n)
-		case !errors.Is(err, fs.ErrNotExist):
-			return undo(err)
+			made = append(made, s)
+		case errors.Is(err, fs.ErrNotExist) && filepath.Dir(s[0]) == to: // there is no old file
+		default:
+			for _, m := range slices.Backward(made) {
+				err = errors.Join(err, os.Rename(m[1], m[0]))
+			}
+			return err
 		}
-	}
-	for _, n := range names {
-		if err := os.Rename(filepath.Join(from, n), filepath.Join(to, n)); err != nil {
-			return undo(err)
-		}
-		placed = append(placed, n)
 	}
 	return nil
 }

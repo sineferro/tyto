@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/author/authortest"
-	"github.com/sineferro/tyto/testing/hooks"
 )
 
 func TestScaffoldInterruptedBeforeWrite(t *testing.T) {
@@ -31,7 +30,7 @@ func TestScaffoldInterruptedBeforeWrite(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			seen := false
-			hooks.OnScaffoldStep(func(_ context.Context, step string) {
+			OnStep(func(_ context.Context, step string) {
 				switch {
 				case seen:
 					t.Errorf("the scaffold went on to %s once its context ended", step)
@@ -40,7 +39,7 @@ func TestScaffoldInterruptedBeforeWrite(t *testing.T) {
 					cancel()
 				}
 			})
-			t.Cleanup(func() { hooks.OnScaffoldStep(nil) })
+			t.Cleanup(func() { OnStep(nil) })
 			_, err := Scaffold(ctx, Request{Roost: dir, Capture: "cap", Platform: "scaf", Machine: "mach"})
 			if !seen || !errors.Is(err, ErrInterrupted) {
 				t.Errorf("a scaffold whose context ended once %s (reached %v) = %v, want %v", at, seen, err, ErrInterrupted)

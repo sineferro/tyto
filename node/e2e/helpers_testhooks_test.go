@@ -13,7 +13,6 @@ import (
 
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/hooks"
 	surf "github.com/sineferro/tyto/view/life"
 
 	"github.com/sineferro/tyto/clock"
@@ -124,20 +123,7 @@ func stoppable(t *testing.T, cfg rig, clk clock.Clock) (*replay, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- n.Serve(ctx) }()
-	stopped := false
-	stop := func() {
-		if !stopped {
-			stopped = true
-			cancel()
-			if err := nodetest.Within(t, done); err != nil {
-				t.Errorf("Serve = %v", err)
-			}
-		}
-	}
-	t.Cleanup(stop)
+	stop := nodetest.Serving(t, n)
 	return &replay{n: n, client: wireClient(t, n.RedfishAddr().String()), account: replayAccount}, stop
 }
 
@@ -225,8 +211,8 @@ func supervisedConfig(t *testing.T, index int) rig {
 // withClasses lands the BMC's writes where classes say, in every node the test starts.
 func withClasses(t testing.TB, classes map[controller.Place]controller.WriteRule) {
 	t.Helper()
-	hooks.OnNodeWriteClasses(classes)
-	t.Cleanup(func() { hooks.OnNodeWriteClasses(nil) })
+	node.OnWriteClasses(classes)
+	t.Cleanup(func() { node.OnWriteClasses(nil) })
 }
 
 // operatedBatches is operated, returning the batches the act published.

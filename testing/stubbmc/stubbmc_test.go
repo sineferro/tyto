@@ -224,16 +224,14 @@ func TestStub(t *testing.T) {
 	})
 
 	t.Run("T-STUB-205", func(t *testing.T) {
-		at := func(s int) time.Time { return epoch.Add(time.Duration(s) * time.Second) }
 		log := []stubbmc.Entry{
-			{Method: "GET", Target: "/redfish/v1/a", Arrived: at(0)},
-			{Method: "GET", Target: "/redfish/v1/b", Arrived: at(1)},
-			{Method: "DELETE", Target: "/redfish/v1/s/1", Arrived: at(3)},
-			{Method: "GET", Target: "/redfish/v1/a?x=1", Arrived: at(4)},
+			{Method: "GET", Target: "/redfish/v1/a"},
+			{Method: "GET", Target: "/redfish/v1/b"},
+			{Method: "DELETE", Target: "/redfish/v1/s/1"},
+			{Method: "GET", Target: "/redfish/v1/a?x=1"},
 		}
 		all := []stubbmc.Req{{"GET", "/redfish/v1/a"}, {"GET", "/redfish/v1/b"}, {"DELETE", "/redfish/v1/s/1"},
 			{"GET", "/redfish/v1/a?x=1"}}
-		twoDeletes := append(append([]stubbmc.Entry(nil), log...), log[2])
 		mustHold(t, "Exactly all", stubbmc.Exactly(log, all))
 		mustBreak(t, "Exactly, one missing", stubbmc.Exactly(log[:3], all), "/redfish/v1/a?x=1")
 		mustBreak(t, "Exactly, one extra", stubbmc.Exactly(log, all[:3]), "/redfish/v1/a?x=1")
@@ -244,51 +242,21 @@ func TestStub(t *testing.T) {
 
 		bad := stubbmc.Match{Path: "/redfish/v1/[s"}
 		mustBreak(t, "NoneMatched, malformed pattern", stubbmc.NoneMatched(log, bad), "syntax error in pattern")
-		mustBreak(t, "AtMostOne, malformed pattern", stubbmc.AtMostOne(log, bad), "syntax error in pattern")
-		mustBreak(t, "MinGap, malformed pattern", stubbmc.MinGap(log, bad, time.Second), "syntax error in pattern")
 
 		mustHold(t, "NoneMatched PATCH", stubbmc.NoneMatched(log, stubbmc.Match{Method: "PATCH"}))
 		probed := []stubbmc.Entry{{Method: "GET", Target: "/redfish/v1/a", Headers: []wire.Header{{Name: "x-probe", Value: "a"}}}}
 		probe := stubbmc.Match{Path: "/redfish/v1/a", Headers: []wire.Header{{Name: "X-Probe", Value: "a"}}}
 		mustHold(t, "NoneMatched with a header the log lacks", stubbmc.NoneMatched(log, probe))
 		mustBreak(t, "NoneMatched with a header the log has", stubbmc.NoneMatched(probed, probe), "/redfish/v1/a")
-		twice := append(append([]stubbmc.Entry(nil), probed...), stubbmc.Entry{Method: "GET", Target: "/redfish/v1/a"}, probed[0])
-		mustHold(t, "AtMostOne counts only requests with the header", stubbmc.AtMostOne(twice[:2], probe))
-		mustBreak(t, "AtMostOne with the header twice", stubbmc.AtMostOne(twice, probe), "/redfish/v1/a")
-		gapped := []stubbmc.Entry{
-			{Method: "GET", Target: "/redfish/v1/a", Headers: probed[0].Headers, Arrived: at(0)},
-			{Method: "GET", Target: "/redfish/v1/a", Arrived: at(1)},
-			{Method: "GET", Target: "/redfish/v1/a", Headers: probed[0].Headers, Arrived: at(3)},
-		}
-		mustHold(t, "MinGap over requests with the header", stubbmc.MinGap(gapped, probe, 3*time.Second))
-		mustBreak(t, "MinGap over all requests", stubbmc.MinGap(gapped, stubbmc.Match{Path: "/redfish/v1/a"}, 3*time.Second),
-			"/redfish/v1/a")
 		mustBreak(t, "NoneMatched DELETE /s/*",
 			stubbmc.NoneMatched(log, stubbmc.Match{Method: "DELETE", Path: "/redfish/v1/s/*"}),
 			"/redfish/v1/s/1")
 
-		mustHold(t, "AtMostOne DELETE", stubbmc.AtMostOne(log, stubbmc.Match{Method: "DELETE"}))
-		mustBreak(t, "AtMostOne DELETE, repeated", stubbmc.AtMostOne(twoDeletes, stubbmc.Match{Method: "DELETE"}),
-			"/redfish/v1/s/1")
-		mustHold(t, "AtMostOne /a?x=1", stubbmc.AtMostOne(log, stubbmc.Match{Path: "/redfish/v1/a", Query: "x=1"}))
-		mustBreak(t, "AtMostOne /a, any query", stubbmc.AtMostOne(log, stubbmc.Match{Path: "/redfish/v1/a"}), "/redfish/v1/a")
-		mustHold(t, "AtMostOne ignores Ordinal", stubbmc.AtMostOne(log, stubbmc.Match{Path: "/redfish/v1/b", Ordinal: 5}))
-
-		mustHold(t, "MinGap GET 1s", stubbmc.MinGap(log, stubbmc.Match{Method: "GET"}, time.Second))
-		mustBreak(t, "MinGap GET 2s", stubbmc.MinGap(log, stubbmc.Match{Method: "GET"}, 2*time.Second), "/redfish/v1/b")
-		mustHold(t, "MinGap, one match", stubbmc.MinGap(log, stubbmc.Match{Method: "DELETE"}, time.Hour))
-		spaced := []stubbmc.Entry{{Method: "GET", Target: "/x", Arrived: at(0)}, {Method: "GET", Target: "/y", Arrived: at(2)},
-			{Method: "GET", Target: "/z", Arrived: at(3)}}
-		mustBreak(t, "MinGap compares neighbours, not the first", stubbmc.MinGap(spaced, stubbmc.Match{}, 2*time.Second), "/z")
-
-		s, d := start(t, mockupScript())
+		s, _ := start(t, mockupScript())
 		exchange(t, s.Addr(), get("/redfish/v1"))
-		d.Advance(2 * time.Second)
 		exchange(t, s.Addr(), get("/redfish/v1/Systems"))
 		mustHold(t, "Exactly on a live log",
 			stubbmc.Exactly(s.Log(), []stubbmc.Req{{"GET", "/redfish/v1"}, {"GET", "/redfish/v1/Systems"}}))
-		mustHold(t, "MinGap 2s on a live log", stubbmc.MinGap(s.Log(), stubbmc.Match{}, 2*time.Second))
-		mustBreak(t, "MinGap 3s on a live log", stubbmc.MinGap(s.Log(), stubbmc.Match{}, 3*time.Second), "/redfish/v1/Systems")
 	})
 
 	t.Run("T-STUB-206", func(t *testing.T) {

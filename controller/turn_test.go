@@ -74,4 +74,18 @@ func TestTurn(t *testing.T) {
 			t.Fatalf("a canceled waiter stayed in line: %d", len(tu.waiters))
 		}
 	})
+	t.Run("a turn handed over as the waiter's context ends is not lost", func(t *testing.T) {
+		// Which of the two the waiter sees first is left to the runtime, so it is tried many times.
+		for range 200 {
+			var tu turn
+			tu.take(bg, noop)
+			ctx, cancel := context.WithCancel(bg)
+			if tu.take(ctx, func() { tu.give(); cancel() }) {
+				tu.give()
+			}
+			if tu.held {
+				t.Fatal("the turn is held by nobody")
+			}
+		}
+	})
 }
