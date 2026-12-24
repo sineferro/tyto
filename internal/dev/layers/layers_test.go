@@ -197,7 +197,7 @@ func TestScenarioLayerRules(t *testing.T) {
 		{"internal/jsonwalk", "internal/jsonwalk", "jsonwalk_test.go", false},
 		{"machine", "internal/jsonwalk", "snapio.go", false},
 		{"controller", "internal/jsonwalk", "durable_form.go", false},
-		{"node", "internal/jsonwalk", "operate.go", false},
+		{"node", "internal/jsonwalk", "snapshot.go", false},
 		{"machine", "platform/registry", "machine.go", true},
 		{"controller", "platform/registry", "errors.go", false},
 		{"controller", "platform/answerer", "pins.go", true},

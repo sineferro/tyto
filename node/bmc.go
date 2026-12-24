@@ -128,3 +128,11 @@ func (*simBMC) usbSockets() []string     { return nil }
 func (*simBMC) hostIPMI() *vm.IPMI       { return nil }
 func (*simBMC) holdsPower() bool         { return false }
 func (*simBMC) refuse(*operator.Backend) {}
+
+// around carries out act with each emulated controller of the node, and the BMC, down across it where its power goes.
+func (n *Node) around(cuts, cycles bool, act func() machine.Result) machine.Result {
+	if n.behind == nil {
+		return n.bmc.around(cuts, cycles, act)
+	}
+	return n.behind.around(cuts, cycles, func() machine.Result { return n.bmc.around(cuts, cycles, act) })
+}

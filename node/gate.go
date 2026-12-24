@@ -7,6 +7,7 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/sineferro/tyto/view/https"
 	surf "github.com/sineferro/tyto/view/life"
@@ -288,3 +289,66 @@ func (g *gate) run(ln net.Listener) {
 		}
 	}
 }
+
+// door is one life's listener on a gate: closing it ends that life's accepts, not the socket.
+func (g *gate) door(index int) net.Listener {
+	return &door{g: g, index: index, shut: make(chan struct{})}
+}
+
+type door struct {
+	g     *gate
+	index int
+	shut  chan struct{}
+	once  sync.Once
+	took  accepted // the last that Accept gave
+}
+
+// errDue is what next gives where a word comes first.
+var errDue = errors.New("node: due before a connection came")
+
+func (d *door) Accept() (net.Conn, error) { return d.next(nil, wakes{}) }
+
+// next is Accept until a word comes on due or one of on, of which each may be nil.
+func (d *door) next(due <-chan time.Time, on wakes) (net.Conn, error) {
+	crashPoint(d.index, d.g.hook+"accept")
+	select {
+	case a := <-d.g.conns:
+		crashPoint(d.index, d.g.hook+"handed")
+		d.took = a
+		return a.c, a.err
+	case <-due:
+		return nil, errDue
+	case <-on[0]:
+		return nil, errDue
+	case <-on[1]:
+		return nil, errDue
+	case <-on[2]:
+		return nil, errDue
+	case <-on[3]:
+		return nil, errDue
+	case <-on[4]:
+		return nil, errDue
+	case <-d.shut:
+		return nil, net.ErrClosed
+	}
+}
+
+func (d *door) Took() (https.Surface, int) { return d.took.of, d.took.restarts }
+
+// Return hands a connection the life took but never served back to the gate, for the next life to answer.
+func (d *door) Return(c net.Conn) {
+	go func() {
+		select {
+		case d.g.conns <- accepted{c: c}:
+		case <-d.g.shut:
+			c.Close()
+		}
+	}()
+}
+
+func (d *door) Close() error {
+	d.once.Do(func() { close(d.shut) })
+	return nil
+}
+
+func (d *door) Addr() net.Addr { return d.g.addr }
