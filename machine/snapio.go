@@ -133,6 +133,7 @@ func (m *Core) installWith(img *Image, with func(), rest bool) error {
 // install makes img the machine's state. At rest it is the state of a machine that this one replaces, and otherwise one that an
 // operator puts back, whose boot orders are written with it.
 func (m *Core) install(img *Image, rest bool) {
+	m.samples.same = false
 	now := m.now()
 	old := m.head
 	keys := slices.Collect(maps.Keys(img.vals))

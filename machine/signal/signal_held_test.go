@@ -101,8 +101,8 @@ func TestGiven(t *testing.T) {
 		"given one and offset":      {given: at("3100.5"), offset: at("0.25"), load: "3100.75", total: "3151"},
 		"given one offset past all": {given: at("999999999"), offset: at("1")},
 	} {
-		got := g.Sample(signal.Sampling{Seed: 1, At: 5, Live: []bool{true, true}, On: dark, Held: c.held, Given: c.given,
-			Offset: c.offset, Last: make([]string, 2)})
+		got := g.Sampler().Sample(signal.Sampling{Seed: 1, At: 5, Live: []bool{true, true}, On: dark, Held: c.held,
+			Given: c.given, Offset: c.offset, Last: make([]string, 2)})
 		if got[0] != c.load || got[1] != c.total {
 			t.Errorf("%s: Sample = %q; want %q and its sum %q", what, got, c.load, c.total)
 		}
@@ -124,8 +124,8 @@ func TestOffset(t *testing.T) {
 			}
 		}
 		out := map[string]string{}
-		for i, text := range g.Sample(signal.Sampling{Seed: 1, At: 5, Live: alive, On: dark, Held: holds, Offset: offsets,
-			Last: make([]string, len(order))}) {
+		for i, text := range g.Sampler().Sample(signal.Sampling{Seed: 1, At: 5, Live: alive, On: dark, Held: holds,
+			Offset: offsets, Last: make([]string, len(order))}) {
 			if text != "" {
 				out[order[i]] = text
 			}

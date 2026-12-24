@@ -3,11 +3,15 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/admission"
@@ -32,17 +36,20 @@ var (
 )
 
 // Bind binds reps.Count nodes of the start r and cfg, node i on the addresses nth gives, each serving its own identity when
-// there are several or a deployment was named. A node that cannot be bound closes those before it.
+// there are several or a deployment was named. A node that cannot be bound closes them all.
 func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]*Node, error) {
 	if !made(r) {
 		return nil, ErrConfig
 	}
+	var captured *recorded.Tree // which the nodes serve under their own identities; nil for one that serves it as it is
 	var views []recorded.Store
 	if reps.Count > 1 || reps.Deployed {
 		var err error
 		if views, err = replica.Draw(r.Store(), reps.Deployment, reps.Count); err != nil {
 			return nil, ErrIdentities
 		}
+		captured = recorded.New(r.Store())
+		cfg.blueprint = sync.OnceValues(func() (*blueprint, error) { return blueprintOf(r, captured) })
 	}
 	// Every replica's addresses are settled before any is bound, so a range past the last port fails the same way
 	// whatever holds the first.
@@ -60,23 +67,42 @@ func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]
 		if err != nil {
 			return nil, err
 		}
-		if views != nil {
-			c.view = views[i]
+		if captured != nil {
+			c.view = captured.Under(views[i])
 		}
 		cfgs[i] = c
 	}
-	var nodes []*Node
-	for _, c := range cfgs {
-		n, err := New(r, c, clk)
-		if err != nil {
-			for _, n := range nodes {
-				n.Close()
-			}
-			return nil, err
+	nodes, err := built(r, cfgs, clk)
+	for _, n := range nodes {
+		if err == nil {
+			err = n.open(clk)
 		}
-		nodes = append(nodes, n)
+	}
+	if err != nil {
+		for _, n := range nodes {
+			n.Close()
+		}
+		return nil, err
 	}
 	return nodes, nil
+}
+
+// built are the nodes of cfgs that could be built, side by side as each is work for a processor alone, and the error of the
+// first that could not.
+func built(r *admission.Resolved, cfgs []Config, clk clock.Clock) ([]*Node, error) {
+	nodes, errs := make([]*Node, len(cfgs)), make([]error, len(cfgs))
+	slots := make(chan struct{}, runtime.GOMAXPROCS(0))
+	var wg sync.WaitGroup
+	for i, c := range cfgs {
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			nodes[i], errs[i] = unopened(r, c, clk)
+		})
+	}
+	wg.Wait()
+	nodes = slices.DeleteFunc(nodes, func(n *Node) bool { return n == nil })
+	return nodes, cmp.Or(errs...)
 }
 
 // nth is the address of node i, given node 1's: the port i-1 past it, any free one for port 0, or for a unix

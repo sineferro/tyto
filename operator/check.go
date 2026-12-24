@@ -61,9 +61,10 @@ func buildVocabulary() {
 	for _, r := range bl.steps() {
 		r()
 	}
-	v := &vocabulary{handler: bl.handler(checkToken), bodies: map[string][]variant{}}
-	reg := bl.api.OpenAPI().Components.Schemas
-	for path, item := range bl.api.OpenAPI().Paths {
+	h, api := bl.handler(checkToken)
+	v := &vocabulary{handler: h, bodies: map[string][]variant{}}
+	reg := api.OpenAPI().Components.Schemas
+	for path, item := range api.OpenAPI().Paths {
 		for _, op := range []*huma.Operation{item.Post, item.Put} {
 			if op == nil {
 				continue

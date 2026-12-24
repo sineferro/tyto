@@ -3,6 +3,7 @@
 package operator
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"net/http"
@@ -92,7 +93,7 @@ func (w *bareWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 // gate answers what the registration list says no operation serves, before the mux and before a body byte is read:
 // 404 for a path it does not hold, an escaped one included, 405 with Allow for another method (HEAD too), and 413 for
 // a declared length over the route's cap. A body route takes any Content-Type, as it always did, and its body is
-// read as JSON whatever the header says.
+// read as JSON whatever the header says. It hands on the node's handler of the route, in the request's context.
 func gate(table map[string]route, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rt, ok := table[r.URL.Path]
@@ -111,6 +112,10 @@ func gate(table map[string]route, next http.Handler) http.Handler {
 		if rt.max > 0 {
 			r.Header.Del("Content-Type")
 		}
-		next.ServeHTTP(w, r)
+		if rt.turn != nil {
+			rt.turn.Lock()
+			defer rt.turn.Unlock()
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), handleKey{}, rt.handle)))
 	})
 }

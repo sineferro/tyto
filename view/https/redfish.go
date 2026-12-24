@@ -313,9 +313,11 @@ func transient(err error) bool {
 
 // connection is one connection the listener serves.
 type connection struct {
-	raw   net.Conn // the socket under conn
-	conn  *tls.Conn
-	br    *bufio.Reader // reads conn, once its handshake is done
+	raw  net.Conn // the socket under conn
+	conn *tls.Conn
+	br   *bufio.Reader // reads conn, once its handshake is done
+	// bw writes conn, from the first answer on. An answer that fails ends the connection, so bw is empty before the next.
+	bw    *bufio.Writer
 	c     Controller
 	fl    *faulting // nil for a listener with no faults
 	lv    lived
@@ -649,7 +651,10 @@ func (cn *connection) respond(ctx context.Context, r *controller.Request) error 
 	if a.Waited != nil {
 		a.Waited(wr.hurry)
 	}
-	w := bufio.NewWriterSize(cn.conn, 16<<10)
+	if cn.bw == nil {
+		cn.bw = bufio.NewWriterSize(cn.conn, 16<<10)
+	}
+	w := cn.bw
 	parts := append([][]byte{a.Body}, a.Parts...)
 	if r.Method == http.MethodHead {
 		parts = nil

@@ -20,13 +20,14 @@ type Registered struct {
 
 // Undescribed is n APIs over b, whose routes no document made so far describes, and what makes the document of each.
 func Undescribed(token string, b Backend, n int) (hs []http.Handler, documentOf []func() []byte) {
-	documents.Clear()
+	apis.Clear()
 	for range n {
 		bl := newBuilder(b)
 		for _, r := range bl.steps() {
 			r()
 		}
-		hs, documentOf = append(hs, bl.handler(token)), append(documentOf, bl.document)
+		h, a := bl.handler(token)
+		hs, documentOf = append(hs, h), append(documentOf, a.document)
 	}
 	return hs, documentOf
 }
@@ -34,7 +35,12 @@ func Undescribed(token string, b Backend, n int) (hs []http.Handler, documentOf 
 // Documents is how many documents have been made.
 func Documents() int {
 	n := 0
-	documents.Range(func(any, any) bool { n++; return true })
+	apis.Range(func(_, a any) bool {
+		if a.(func() *api)().doc != nil {
+			n++
+		}
+		return true
+	})
 	return n
 }
 
@@ -47,10 +53,10 @@ func Registrations(token string, b Backend, arrange func([]func())) (http.Handle
 	for _, r := range steps {
 		r()
 	}
-	documents.Clear() // described afresh, so the order the steps ran in is what the document is made of
-	h := bl.handler(token)
+	apis.Clear() // registered afresh, so the order the steps ran in is what the document is made of
+	h, a := bl.handler(token)
 	var out []Registered
-	for path, item := range bl.api.OpenAPI().Paths {
+	for path, item := range a.OpenAPI().Paths {
 		for _, op := range []*huma.Operation{item.Get, item.Post, item.Put} {
 			if op != nil {
 				out = append(out, Registered{op.OperationID, op.Method, path, bl.table[path].max, op.BodyReadTimeout})

@@ -68,7 +68,7 @@ func FuzzCounter(f *testing.F) {
 		for tick := range int64(3) {
 			was := texts[c]
 			live := []bool{true, true, true}
-			texts = g.Sample(signal.Sampling{Seed: 1, At: tick, Live: live, On: func(string) bool { return on },
+			texts = g.Sampler().Sample(signal.Sampling{Seed: 1, At: tick, Live: live, On: func(string) bool { return on },
 				Offset: offset, Last: texts})
 			if texts[c] == "" {
 				t.Fatalf("from %q the counter is left out", was)

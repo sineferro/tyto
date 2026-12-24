@@ -24,7 +24,17 @@ const maxPointer = 1 << 10
 // gives a name twice; with ErrTooMany, one holding more than most scalars or a pointer longer than maxPointer; and
 // with visit's own error, one visit refuses.
 func VisitScalars(body []byte, most int, visit func(pointer []byte, kind byte, at redfish.Span) error) error {
-	dec := jsontext.NewDecoder(bytes.NewReader(body))
+	return visitScalars(jsontext.NewDecoder(bytes.NewReader(body)), body, most, visit)
+}
+
+// VisitStrict is VisitScalars of a body already known to give no name twice, which it does not look for again: a captured
+// body that is no declared defect, or one written from it. Never a client's.
+func VisitStrict(body []byte, most int, visit func(pointer []byte, kind byte, at redfish.Span) error) error {
+	return visitScalars(jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowDuplicateNames(true)), body, most, visit)
+}
+
+func visitScalars(dec *jsontext.Decoder, body []byte, most int,
+	visit func(pointer []byte, kind byte, at redfish.Span) error) error {
 	var ptr, seg []byte // the pointer of the container open, and the segment naming the next value in it
 	var opened []int    // each open container's pointer's length
 	count := 0
@@ -98,7 +108,7 @@ func escaped(seg, name []byte) ([]byte, error) {
 	if err != nil {
 		return seg, err
 	}
-	if bytes.ContainsAny(seg[start:], "~/") {
+	if bytes.IndexByte(seg[start:], '~') >= 0 || bytes.IndexByte(seg[start:], '/') >= 0 {
 		raw := string(seg[start:])
 		seg = seg[:start]
 		for i := range len(raw) {

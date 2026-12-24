@@ -46,7 +46,7 @@ func sampledAfter(g *signal.Graph, seed uint64, tick int64, live, on func(string
 		}
 	}
 	out := map[string]string{}
-	for i, text := range g.Sample(signal.Sampling{Seed: seed, At: tick, Live: alive, On: on, Held: holds, Last: was}) {
+	for i, text := range g.Sampler().Sample(signal.Sampling{Seed: seed, At: tick, Live: alive, On: on, Held: holds, Last: was}) {
 		if text != "" {
 			out[order[i]] = text
 		}
@@ -232,7 +232,7 @@ func TestFixed(t *testing.T) {
 				t.Errorf("held at %s it reads %q", held, got)
 			}
 		}
-		got := g.Sample(signal.Sampling{Seed: 1, At: 5, Live: []bool{true}, On: dark, Offset: map[int]string{0: "1"},
+		got := g.Sampler().Sample(signal.Sampling{Seed: 1, At: 5, Live: []bool{true}, On: dark, Offset: map[int]string{0: "1"},
 			Last: []string{"2.5e+300"}})
 		if !slices.Equal(got, []string{"1.5e-254"}) {
 			t.Errorf("offset by 1, and last read held, it reads %v, want its own text", got)
@@ -331,6 +331,21 @@ func TestGated(t *testing.T) {
 			t.Errorf("Gated = %v, want the fan alone, none of the host's", got)
 		}
 	})
+}
+
+func TestMoving(t *testing.T) {
+	g := compiled(t, map[string]string{"a.level": "4", "a.sum": "sum(a.level, 1)", "a.on": "on(host.power, a.sum, 0)",
+		"a.fixed": "1.5e-9", "b.draw": "noise(a.level, 1)", "b.reader": "sum(b.draw, a.level)",
+		"b.branch": "on(host.power, 0, noise(1, 1))", "b.count": "counter(0)", "b.last": "b.reader"})
+	order := g.Order()
+	var got []string
+	for _, i := range g.Moving() {
+		got = append(got, order[i])
+	}
+	slices.Sort(got)
+	if want := []string{"b.branch", "b.count", "b.draw", "b.last", "b.reader"}; !slices.Equal(got, want) {
+		t.Errorf("the signals that move are %v, want those that draw or count and what reads them, %v", got, want)
+	}
 }
 
 func TestSample(t *testing.T) {

@@ -77,6 +77,58 @@ func TestModelReplicas(t *testing.T) {
 	})
 }
 
+// Replicas share what their platform and capture say, and neither an identity nor an act on one is another's.
+func TestReplicasApart(t *testing.T) {
+	t.Parallel()
+	machines.Each(t, []string{machines.Platform, "relay"}, func(t *testing.T, m *machines.M) {
+		part, serialAt := machines.Replaceable(t, m.PlatformAt(t, m.Bundles(t)[0]))
+		nodes := replicasOf(t, identified(t, m), "lab")
+		one, other := nodes[0], nodes[1]
+		for i, r := range nodes {
+			d, err := generate.Derive(inputsOf(r.n.res, r.n.tree))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mo := r.n.model; !maps.Equal(mo.b.State, d.Binding.State) || !slices.Equal(mo.b.Entries(), d.Binding.Entries()) {
+				t.Errorf("replica %d does not start as its own bodies say", i+1)
+			}
+		}
+		was, others := identityOf(t, m, one), identityOf(t, m, other)
+		if len(was) == 0 || was[serialAt] == others[serialAt] {
+			t.Fatalf("both replicas show the serial %s at the part, want each its own", was[serialAt])
+		}
+		const last = "SN-REPLACED-LAST"
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for i := range 200 {
+				serial := last
+				if i < 199 {
+					serial = fmt.Sprintf("SN-REPLACED-%d", i)
+				}
+				if got := one.n.model.m.Do(machine.Command{From: machine.Source{Kind: machine.Operator},
+					Act: machine.Replace{Component: part, Serial: serial}}); got.Outcome != machine.Applied {
+					t.Errorf("Replace = %+v", got)
+				}
+			}
+		}()
+		for changing := true; changing; {
+			select {
+			case <-done:
+				changing = false
+			default:
+			}
+			if got := identityOf(t, m, other); !maps.Equal(got, others) {
+				t.Fatalf("beside a first replica that changed, the second shows %v, want its own %v", got, others)
+			}
+		}
+		was[serialAt] = `"` + last + `"`
+		if got := identityOf(t, m, one); !maps.Equal(got, was) {
+			t.Errorf("after its part is replaced the first replica shows %v, want %v", got, was)
+		}
+	})
+}
+
 func TestModelListeners(t *testing.T) {
 	t.Run("T-MODEL-074", func(t *testing.T) {
 		machines.Each(t, []string{machines.Platform, "relay"}, func(t *testing.T, m *machines.M) {
@@ -327,11 +379,11 @@ func TestShownKeys(t *testing.T) {
 	t.Run("each controller compares the keys its own bodies show, and the absent and dark faults of each part shown",
 		func(t *testing.T) {
 			power, temp := machine.Region("host", machine.PowerRegion), machine.Quantity("temp")
-			mo := &model{b: generate.Binding{Rows: []generate.Row{
+			mo := &blueprint{derived: generate.Derived{Binding: generate.Binding{Rows: []generate.Row{
 				{Controller: "bmc", Source: generate.Source(power.String())},
 				{Controller: "bmc", Source: "c:fan1"},
 				{Controller: "sat", Source: generate.Source(temp.String())},
-			}}}
+			}}}}
 			want := []machine.Key{machine.Faulted("fan1", machine.FaultAbsent), machine.Faulted("fan1", machine.FaultDark), power}
 			slices.SortFunc(want, cmp.Compare[machine.Key])
 			if got := mo.shownKeys("bmc"); !slices.Equal(got, want) {

@@ -32,19 +32,20 @@ func noised(i int) string { return fmt.Sprintf("noise(%d, 3)", 40+i%20) }
 
 func constant(i int) string { return fmt.Sprintf("%d", 40+i%20) }
 
-// BenchmarkAdvanceLong is a 4 h advance over 500 signals: noise changes nearly every signal at every tick, and still
-// changes none once the first tick has sampled them.
+// BenchmarkAdvanceLong is an hour's advance over 2,000 signals: noise changes most signals at every tick, and still only
+// the few of the signal rig that draw.
 func BenchmarkAdvanceLong(b *testing.B) {
 	for _, name := range []string{"noise", "still"} {
 		form := map[string]func(int) string{"noise": noised, "still": constant}[name]
 		b.Run(name, func(b *testing.B) {
-			hw := manyHardware(500-len(sigHardware().Signals), form)
+			b.ReportAllocs()
+			hw := manyHardware(2000-len(sigHardware().Signals), form)
 			for range b.N {
 				b.StopTimer()
 				clk := clock.NewDriven(epoch)
 				m := build(b, rigOpts{hw: hw, state: sigOn(), clk: clk})
 				b.StartTimer()
-				clk.Advance(4 * time.Hour)
+				clk.Advance(time.Hour)
 				b.StopTimer()
 				m.Stop()
 				b.StartTimer()

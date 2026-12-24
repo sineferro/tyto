@@ -121,3 +121,8 @@ func (m *Core) Restore(r io.Reader) error {
 	}
 	return m.Install(img, nil)
 }
+
+// SampleAnew has the next tick sample every signal, with nothing kept of the ticks before.
+func (m *Core) SampleAnew() {
+	m.submit(func() { m.samples.by, m.samples.same, m.spare = m.sig.graph.Sampler(), false, scratch{} })
+}

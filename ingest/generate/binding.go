@@ -5,6 +5,7 @@ package generate
 import (
 	"bytes"
 	"cmp"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -71,7 +72,23 @@ type Binding struct {
 	keys    map[string]Source        // each quantity's machine key, by ID
 	every   map[string]time.Duration // each metric report's interval, by path, where its definition gives one
 	entries []entry                  // the firmware entries Firmware may bind
+	// readings are what State was read from, as captured, in the order it was read; held are the values of report entries, by
+	// place, that a node shows in place of the captured ones.
+	readings []reading
+	held     map[string]string
 }
+
+// reading is one place of a body that gives a machine key its value.
+type reading struct {
+	key           machine.Key
+	path, pointer string
+	text          string
+	decimal       bool // the key holds it only where it is decimal text
+	index         int  // the stated row that a refusal of it names, or firmwareRow
+}
+
+// firmwareRow is the index of a reading no stated row gives, but a firmware entry.
+const firmwareRow = -1
 
 // Generate binds rs: a row for each place of each quantity of its alias table, and over them the stated rows, each
 // expanded to the captured places it matches. A quantity's machine key is its authoritative place's, or the name a
@@ -100,10 +117,11 @@ func Generate(rs []Resource, stated []platform.StatedRow, aliases profile.Aliase
 		}
 		b.keys[q.ID()] = key
 		k, isKey := key.Key()
-		if !valued(q) || !isKey {
+		if !isKey {
 			continue
 		}
-		if err := b.set(k, q.Value, over[q.ID()].index); err != nil {
+		if err := b.read(reading{key: k, path: q.Places[0].Path, pointer: q.Places[0].Pointer, text: q.Value,
+			decimal: measured(q.Kind), index: over[q.ID()].index}); err != nil {
 			return Binding{}, err
 		}
 	}
@@ -140,7 +158,7 @@ func Generate(rs []Resource, stated []platform.StatedRow, aliases profile.Aliase
 		s.Form = cmp.Or(s.Form, AsCaptured)
 		s.Kind = cmp.Or(kinds[s.Source], map[byte]Kind{'"': Enum, 't': Bool, 'f': Bool}[s.lit.kind], Gauge)
 		if k, isKey := s.Source.Key(); isKey && k.Class() != machine.QuantityKey && s.lit.kind != 'n' {
-			if err := b.set(k, s.lit.text, s.index); err != nil {
+			if err := b.read(reading{key: k, path: s.Path, pointer: s.Pointer, text: s.lit.text, index: s.index}); err != nil {
 				return Binding{}, err
 			}
 		}
@@ -159,27 +177,80 @@ func (b *Binding) sort() {
 	}
 }
 
-// set gives the machine key k the captured value, for the stated row at index, which gives no key two values.
-func (b *Binding) set(k machine.Key, captured string, index int) error {
-	value, err := controller.MachineWord(k, captured)
+// read takes x into the state and keeps it as one of the readings.
+func (b *Binding) read(x reading) error {
+	b.readings = append(b.readings, x)
+	return b.set(x)
+}
+
+// set gives x's key its value, unless the machine cannot hold it; no two readings give a key two values.
+func (b *Binding) set(x reading) error {
+	if x.decimal && !platform.Decimal.MatchString(x.text) {
+		return nil
+	}
+	refused := func(err error) error {
+		if x.index == firmwareRow {
+			return fmt.Errorf("generate: a firmware row %w", err)
+		}
+		return rowErr(x.index, err)
+	}
+	value, err := controller.MachineWord(x.key, x.text)
 	if err != nil {
-		return rowErr(index, ErrWord)
+		return refused(ErrWord)
 	}
-	if was, set := b.State[k]; set && was != value {
-		return rowErr(index, ErrQuantity)
+	if was, set := b.State[x.key]; set && was != value {
+		return refused(ErrQuantity)
 	}
-	b.State[k] = value
+	b.State[x.key] = value
 	return nil
 }
 
-// valued says whether q's authoritative value is one the machine can hold: a measure or a state number only as
-// decimal text.
-func valued(q Quantity) bool {
-	switch q.Kind {
-	case Enum, Bool, Duration:
-		return true
+// measured says whether a quantity of kind k is a measure or a state number, which the machine holds only as decimal text.
+func measured(k Kind) bool { return k != Enum && k != Bool && k != Duration }
+
+// with is b for a node that serves the bodies own in place of the captured ones of their paths: State and what Entries
+// holds are as they show them, and the rest is b's own, shared. Which places show one quantity stays as the capture says,
+// for a node's identity changes no more than texts.
+func (b Binding) with(own []Resource) (Binding, error) {
+	want := map[string]map[string]bool{}
+	for _, r := range own {
+		want[r.Path] = map[string]bool{}
 	}
-	return platform.Decimal.MatchString(q.Value)
+	for _, x := range b.readings {
+		if w := want[x.path]; w != nil {
+			w[x.pointer] = true
+		}
+	}
+	for _, r := range b.Rows {
+		if w := want[r.Path]; w != nil && r.Surface == profile.Report {
+			w[r.Pointer] = true
+		}
+	}
+	texts := map[string]map[string]literal{}
+	for _, r := range own {
+		if len(want[r.Path]) == 0 {
+			continue
+		}
+		if bd, ok := read(r, want[r.Path]); ok {
+			texts[r.Path] = bd.at
+		}
+	}
+	next := b
+	next.State, next.held = make(map[machine.Key]string, len(b.State)), map[string]string{}
+	for _, x := range b.readings {
+		if lit, ok := texts[x.path][x.pointer]; ok {
+			x.text = lit.text
+		}
+		if err := next.set(x); err != nil {
+			return Binding{}, err
+		}
+	}
+	for _, r := range b.Rows {
+		if lit, ok := texts[r.Path][r.Pointer]; ok && r.Surface == profile.Report && lit.text != r.Held {
+			next.held[r.Place()] = lit.text
+		}
+	}
+	return next, nil
 }
 
 // Entries are the metric report entries the rows show whose quantities have a value: each named by its place, of
@@ -195,7 +266,12 @@ func (b Binding) Entries() []controller.Entry {
 			continue
 		}
 		e := controller.Entry{ID: r.Place(), Of: k.Name(), Every: cmp.Or(b.every[r.Path], time.Second), Captured: at}
-		if word, err := controller.MachineWord(k, r.Held); err == nil && valued(Quantity{Kind: r.Kind, Value: r.Held}) {
+		shown := r.Held
+		if own, ok := b.held[r.Place()]; ok {
+			shown = own
+		}
+		word, err := controller.MachineWord(k, shown)
+		if err == nil && (!measured(r.Kind) || platform.Decimal.MatchString(shown)) {
 			e.Held = machine.Value{Text: word, Validity: machine.Valid}
 		}
 		out = append(out, e)

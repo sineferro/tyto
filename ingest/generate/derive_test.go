@@ -5,6 +5,7 @@ package generate_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -213,4 +214,75 @@ func TestDeriveProgressOfASlashedSystem(t *testing.T) {
 	if left := generate.RowsLeft([]platform.StatedRow{power}); left != 1<<15-3 {
 		t.Errorf("RowsLeft = %d, want the bound less the row and the two it may derive", left)
 	}
+}
+
+// A node of an identity of its own starts as the bodies it serves say, wherever the capture's texts that the machine holds
+// stand, and leaves what the nodes share as it was.
+func TestDerivedWith(t *testing.T) {
+	const (
+		asset   = "/redfish/v1/Chassis/Own"
+		reports = "/redfish/v1/TelemetryService/MetricReports/Own"
+	)
+	board := func(serial, tag string) string {
+		return fmt.Sprintf(`{"@odata.type":"#Chassis.v1_22_0.Chassis","SerialNumber":%q,"AssetTag":%q,"Tag":"T1"}`, serial, tag)
+	}
+	served := func(serial, tag, version string) []generate.Resource {
+		rs := inventoryResources(relayID)
+		i := slices.IndexFunc(rs, func(r generate.Resource) bool { return r.Path == inventory+"/GPU1" })
+		rs[i].Body = []byte(entryBody("GPU1", version, cpus+"GPU_1"))
+		return append(rs, generate.Resource{Path: asset, Body: []byte(board(serial, tag)), Controller: "bmc"},
+			generate.Resource{Path: reports, Controller: "bmc", Body: []byte(`{"@odata.type":"#MetricReport.v1_5_2.` +
+				`MetricReport","MetricValues":[` + entry(asset+"#/SerialNumber", serial, stampA) + `]}`)})
+	}
+	platformOf := func(rows ...platform.StatedRow) *platform.Platform {
+		pl := hosted(nil, 0)
+		hw := inventoryParts()
+		pl.Hardware.Components, pl.Hardware.Wiring = hw.Components, hw.Wiring
+		pl.Sets = map[string]*platform.Set{"bmc": {ID: "bmc/L1", ControllerSet: platform.ControllerSet{
+			Stated: append(slices.Clone(gpuParts), rows...)}}}
+		return pl
+	}
+	derive := func(t *testing.T, rs []generate.Resource, pl *platform.Platform) generate.Derived {
+		t.Helper()
+		d, err := generate.Derive(generate.Inputs{Resources: rs, Platform: pl})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	changed := func(from, to []generate.Resource) []generate.Resource {
+		return slices.DeleteFunc(slices.Clone(to), func(r generate.Resource) bool {
+			return slices.ContainsFunc(from, func(x generate.Resource) bool {
+				return x.Path == r.Path && string(x.Body) == string(r.Body)
+			})
+		})
+	}
+	captured, own := served("CAP00001", "T1", "9.1"), served("OWN00002", "T2", "10.4")
+	t.Run("as its own bodies derive", func(t *testing.T) {
+		pl := platformOf(stated(asset+"#/AssetTag", "host.setting.tag"))
+		shared, want := derive(t, captured, pl), derive(t, own, pl)
+		if maps.Equal(shared.Values, want.Values) || slices.Equal(shared.Binding.Entries(), want.Binding.Entries()) {
+			t.Fatal("the two captures start alike, so the case shows nothing")
+		}
+		values, state, entries := maps.Clone(shared.Values), maps.Clone(shared.Binding.State), shared.Binding.Entries()
+		got, err := shared.With(changed(captured, own))
+		if err != nil || !maps.Equal(got.Values, want.Values) || !maps.Equal(got.Binding.State, want.Binding.State) ||
+			!slices.Equal(got.Binding.Entries(), want.Binding.Entries()) {
+			t.Errorf("With = %v, %v and entries %+v; want %v and %+v", got.Values, err, got.Binding.Entries(), want.Values,
+				want.Binding.Entries())
+		}
+		if !maps.Equal(values, shared.Values) || !maps.Equal(state, shared.Binding.State) ||
+			!slices.Equal(entries, shared.Binding.Entries()) {
+			t.Error("With changed what it was called on")
+		}
+	})
+	t.Run("two places of one key that no longer agree are refused, by the stated row", func(t *testing.T) {
+		shared := derive(t, captured, platformOf(stated(asset+"#/AssetTag", "host.setting.tag"),
+			stated(asset+"#/Tag", "host.setting.tag")))
+		_, err := shared.With(changed(captured, own))
+		at, ok := errors.AsType[*generate.StatedError](err)
+		if !ok || at.Set != "bmc/L1" || !errors.Is(err, generate.ErrQuantity) {
+			t.Errorf("With = %v, want the set's row refused for a second value", err)
+		}
+	})
 }

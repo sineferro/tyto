@@ -80,7 +80,11 @@ var errShutdown = errors.New("node: the node was shut down while it waited for t
 // leaves them; a move the slots made finds them so already.
 func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 	tree := treeOf(res, n.cfg)
-	mo, err := modelOf(res, tree, n.clk, n.index, n.cfg.Seed, n.ledger, n.att)
+	bp, err := blueprintOf(res, tree)
+	if err != nil {
+		return err
+	}
+	mo, err := modelOf(bp, res, tree, n.clk, n.index, n.cfg.Seed, n.ledger, n.att)
 	if err != nil {
 		return err
 	}

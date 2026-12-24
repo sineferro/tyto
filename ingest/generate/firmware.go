@@ -71,9 +71,15 @@ func (b Binding) Initial(hw *platform.Hardware, bundle map[string]string) (Bindi
 	}
 	next := b
 	next.Rows, next.Overridden, next.State = slices.Clone(b.Rows), slices.Clone(b.Overridden), maps.Clone(b.State)
+	next.readings = slices.Clip(b.readings)
 	if err := next.firmware(hw, b.entries); err != nil {
 		return Binding{}, nil, err
 	}
+	return next, next.initial(hw, bundle), nil
+}
+
+// initial is the state a machine of hw starts at under the versions bundle gives.
+func (b Binding) initial(hw *platform.Hardware, bundle map[string]string) map[machine.Key]string {
 	slots := map[machine.Key]bool{}
 	for id, c := range hw.Components {
 		for _, f := range c.Firmware {
@@ -86,13 +92,13 @@ func (b Binding) Initial(hw *platform.Hardware, bundle map[string]string) (Bindi
 			out[k] = v
 		}
 	}
-	for k, v := range next.State {
+	for k, v := range b.State {
 		put(k, v)
 	}
 	for s, v := range fw.Versions(hw, bundle) {
 		put(machine.Slot(s.Component, s.Firmware, machine.Active), v)
 	}
-	return next, out, nil
+	return out
 }
 
 func (b *Binding) firmware(hw *platform.Hardware, es []entry) error {
@@ -128,11 +134,10 @@ func (b *Binding) firmware(hw *platform.Hardware, es []entry) error {
 		case taken:
 			continue
 		}
-		if was, set := b.State[key]; set && was != e.version {
-			return fmt.Errorf("generate: a firmware row %w", ErrQuantity)
+		if err := b.read(reading{key: key, path: e.path, pointer: versionAt, text: e.version, index: firmwareRow}); err != nil {
+			return err
 		}
 		b.Rows = append(b.Rows, r)
-		b.State[key] = e.version
 	}
 	b.sort()
 	flasher := map[machine.Key]string{}

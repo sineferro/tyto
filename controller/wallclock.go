@@ -399,13 +399,26 @@ func (s *Sim) Running() []Place {
 	return out
 }
 
+// mayRun says whether body, the answer at path, could hold a place that shows a clock, this controller's or a relayed one's:
+// not where it names none of their resources. A name may be written with escapes.
+func (s *Sim) mayRun(path string, body []byte) bool {
+	if s.route != nil && len(s.relays) == 0 {
+		return true
+	}
+	named := func(c shownClock) bool {
+		return c.at.Path == path || bytes.Contains(body, []byte(c.at.Path)) || bytes.IndexByte(body, '\\') >= 0
+	}
+	return slices.ContainsFunc(s.running, named) || slices.ContainsFunc(s.relays, func(r Relayer) bool {
+		o := r.Owner()
+		return o != nil && slices.ContainsFunc(o.running, named)
+	})
+}
+
 // run is body, the answer at path as of snap, with the time in each place that shows the clock of the controller that the
 // resource there is of, in its own resource and in each that it holds whole, but in what one of pinned holds. It comes after
 // the entity tag is drawn, which leaves the time out.
 func (s *Sim) run(path string, body []byte, pinned []string, snap machine.Instant) []byte {
-	if s.route == nil && !slices.ContainsFunc(s.running, func(c shownClock) bool {
-		return c.at.Path == path || bytes.Contains(body, []byte(c.at.Path))
-	}) {
+	if !s.mayRun(path, body) {
 		return body
 	}
 	var shown []Property
@@ -424,7 +437,7 @@ func (s *Sim) run(path string, body []byte, pinned []string, snap machine.Instan
 		}
 	}
 	shows("", path)
-	if err := rfbody.VisitScalars(body, maxScalars, func(pointer []byte, _ byte, at redfish.Span) error {
+	if err := rfbody.VisitStrict(body, maxScalars, func(pointer []byte, _ byte, at redfish.Span) error {
 		if prefix, ok := strings.CutSuffix(string(pointer), idSuffix); ok {
 			if id, err := jsontext.AppendUnquote(nil, body[at.Start:at.End]); err == nil {
 				shows(prefix, string(id))

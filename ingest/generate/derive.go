@@ -44,7 +44,8 @@ type Inputs struct {
 	Dark []string
 }
 
-// Derived is what a capture and a platform give a node before its machine is built.
+// Derived is what a capture and a platform give a node before its machine is built. Nothing changes it once it is made, so
+// nodes share it.
 type Derived struct {
 	Binding Binding
 	Values  map[machine.Key]machine.Value // the machine's initial state, as the capture holds it
@@ -56,6 +57,41 @@ type Derived struct {
 	Rows []profile.Sourced
 	// Boot says where the BMC's boot time came from; it follows the rows of the start the node settles.
 	Boot profile.Sourced
+
+	pl     *platform.Platform
+	stated []string // the set each stated row is of, by its index
+}
+
+// With is d for a node that serves the bodies own in place of the captured ones of their paths, as one of an identity of its
+// own does: Values, and the state and the report entries of Binding, are as they show them, and the rest is d's, shared.
+func (d Derived) With(own []Resource) (Derived, error) {
+	if len(own) == 0 {
+		return d, nil
+	}
+	b, err := d.Binding.with(own)
+	if err != nil {
+		return Derived{}, d.refused(err)
+	}
+	d.Binding = b
+	d.Values = valuesOf(b.initial(&d.pl.Hardware, d.pl.Bundle.Components))
+	return d, nil
+}
+
+// refused is err as the error of the set whose stated row it names, where it names one.
+func (d Derived) refused(err error) error {
+	at, ok := errors.AsType[*indexed](err)
+	if !ok || at.index >= len(d.stated) {
+		return err
+	}
+	return &StatedError{Set: d.stated[at.index], Row: at.index - slices.Index(d.stated, d.stated[at.index]), Err: at.err}
+}
+
+func valuesOf(initial map[machine.Key]string) map[machine.Key]machine.Value {
+	out := make(map[machine.Key]machine.Value, len(initial))
+	for k, v := range initial {
+		out[k] = machine.Value{Text: v, Validity: machine.Valid}
+	}
+	return out
 }
 
 // BootState says whether the machine may hold state as the boot progress of computer, as it may not a surface's form of one of
@@ -81,12 +117,12 @@ func Derive(in Inputs) (Derived, error) {
 	}
 	var stated []platform.StatedRow
 	var skipped []profile.Sourced
-	var from []string // the set each stated row is of, by its index
+	d := Derived{Systems: map[string]string{}, Hosts: map[string]machine.Host{}, Delays: map[string]machine.Delays{}, pl: pl}
 	for _, id := range slices.Sorted(maps.Keys(pl.Sets)) {
 		set := pl.Sets[id]
 		if !slices.Contains(in.Dark, id) || len(set.Stated) == 0 || heldBy(set.Stated) {
 			stated = append(stated, set.Stated...)
-			from = append(from, slices.Repeat([]string{set.ID}, len(set.Stated))...)
+			d.stated = append(d.stated, slices.Repeat([]string{set.ID}, len(set.Stated))...)
 			continue
 		}
 		skipped = append(skipped, profile.Sourced{Name: "stated rows skipped",
@@ -94,22 +130,14 @@ func Derive(in Inputs) (Derived, error) {
 	}
 	stated = append(stated, progressRows(in.Resources, pl, stated)...)
 	b, err := Generate(in.Resources, stated, in.Aliases)
-	if at, ok := errors.AsType[*indexed](err); ok && at.index < len(from) {
-		first := slices.Index(from, from[at.index])
-		return Derived{}, &StatedError{Set: from[at.index], Row: at.index - first, Err: at.err}
-	}
 	if err != nil {
-		return Derived{}, err
+		return Derived{}, d.refused(err)
 	}
 	b, initial, err := b.Initial(&pl.Hardware, pl.Bundle.Components)
 	if err != nil {
 		return Derived{}, err
 	}
-	d := Derived{Binding: b, Values: map[machine.Key]machine.Value{}, Systems: map[string]string{},
-		Hosts: map[string]machine.Host{}, Delays: map[string]machine.Delays{}}
-	for k, v := range initial {
-		d.Values[k] = machine.Value{Text: v, Validity: machine.Valid}
-	}
+	d.Binding, d.Values = b, valuesOf(initial)
 	computer := pl.Hardware.Wiring[string(answerer.BMC)].Power
 	gated, err := hostOff(pl.Hardware.Signals, computer)
 	if err != nil {

@@ -4,12 +4,8 @@ package operator
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"net/http"
-	"slices"
-	"strings"
-	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -189,7 +185,8 @@ func Handler(token string, b Backend) http.Handler {
 	for _, r := range bl.steps() {
 		r()
 	}
-	return bl.handler(token)
+	h, _ := bl.handler(token)
+	return h
 }
 
 // steps register the API's operations, each group of them once.
@@ -198,37 +195,12 @@ func (bl *builder) steps() []func() {
 		bl.schedule}
 }
 
-// handler serves what the steps registered, and the document that describes it.
-func (bl *builder) handler(token string) http.Handler {
-	path := apiPrefix + "openapi.json"
-	bl.mux.HandleFunc(http.MethodGet+" "+path, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(bl.document())
-	})
-	bl.table[path] = route{method: http.MethodGet}
-	return bearer(token, statusOnly(gate(bl.table, bl.mux)))
-}
-
-// documents holds the document of each set of routes asked for so far, by the routes, each a func() []byte that makes it
-// once: it is made of them alone, and describing them costs more than building the rest of the API.
-var documents sync.Map
-
-// document is the document that describes what the steps registered.
-func (bl *builder) document() []byte {
-	key := make([]string, 0, len(bl.table))
-	for path, r := range bl.table {
-		key = append(key, fmt.Sprintf("%s %s %d", r.method, path, r.max))
-	}
-	slices.Sort(key)
-	k := strings.Join(key, "\n")
-	doc, _ := documents.LoadOrStore(k, sync.OnceValue(func() []byte {
-		doc, err := bl.api.OpenAPI().MarshalJSON()
-		if err != nil {
-			panic("operator: the API cannot be described")
-		}
-		return append(doc, '\n')
-	}))
-	return doc.(func() []byte)()
+// handler serves what the steps registered, and the document that describes it, through the api it gives.
+func (bl *builder) handler(token string) (http.Handler, *api) {
+	a := bl.api()
+	bl.register = nil // the node's handlers hold bl for as long as it runs
+	bl.table[documentPath] = route{method: http.MethodGet}
+	return bearer(token, statusOnly(gate(bl.table, a.mux))), a
 }
 
 // capturesOf is the captures served, none where the node names none.

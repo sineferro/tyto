@@ -3,6 +3,7 @@
 package node
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
@@ -64,39 +65,45 @@ func modelRefused(step string, cause error) error {
 	return admission.Refuse(admission.KindModel, &Unmodelled{Step: step, Err: cause})
 }
 
-// model is what a modelled node keeps across its lives: its machine, which is the hardware and outlives every crash
-// of a controller, the binding its controllers write through, and the host whose boot complete opens a gated relay.
-type model struct {
-	m        *machine.Core
-	ids      atomic.Int64                    // the ids of the armed and deferred entries of every controller
-	beliefs  map[answerer.ID]*belief.Machine // the controllers that desync, each over the machine as it believes it
-	b        generate.Binding
-	keysOnce sync.Once
-	keys     map[answerer.ID][]machine.Key // by the controller whose bodies show them
+// blueprint is what a platform and its capture give every node of a start alike. Nothing changes it once it is made, so the
+// nodes share it.
+type blueprint struct {
 	pl       *platform.Platform
-	computer string            // the computer the BMC powers; "" for none
-	unset    []profile.Sourced // the regions the node starts at their chart's start, no event or capture having set them
-	host     machine.Host      // the computer the BMC powers, as the machine runs it
-	hosted   bool              // that computer has a host, which a backend may run
-	systems  map[string]string // the computer each system resource stands for, by its path
-	ports    []string          // the ids of the network interfaces its system lists, whose cables may be pulled
+	bundle   string             // the bundle of the platform tree the start is at
+	derived  generate.Derived   // from the capture as it was captured, under no node's identity
+	writing  controller.Binding // what the binding writes, on the profile's forms
+	computer string             // the computer the BMC powers; "" for none
+	host     machine.Host       // the computer the BMC powers, as the machine runs it
+	hosted   bool               // that computer has a host, which a backend may run
+	systems  map[string]string  // the computer each system resource stands for, by its path
 	classes  map[controller.Place]controller.WriteRule
-	rows     []profile.Sourced // where the host's timings, the reports' phase and the host-off readings came from
-	bootRow  profile.Sourced   // where the BMC's boot time came from
 	// hostPower is the computer's power as the capture showed it, rendered as a request names it; taken is when the capture
 	// was taken.
 	hostPower string
 	taken     time.Time
-	ledger    *controller.Ledger // the node's firmware updates, which outlive the model
-	bundle    string             // the bundle of the platform tree the node is at
-	att       attestation        // what its controllers attest with, which outlives the model
+	keysOnce  sync.Once
+	keys      map[answerer.ID][]machine.Key // by the controller whose bodies show them
+}
+
+// model is what a modelled node keeps across its lives: its machine, which is the hardware and outlives every crash
+// of a controller, the binding its controllers write through, and the host whose boot complete opens a gated relay.
+type model struct {
+	*blueprint
+	b       generate.Binding // the blueprint's, under the node's own identity
+	m       *machine.Core
+	ids     atomic.Int64                    // the ids of the armed and deferred entries of every controller
+	beliefs map[answerer.ID]*belief.Machine // the controllers that desync, each over the machine as it believes it
+	unset   []profile.Sourced               // the regions at their chart's start, no event or capture having set them
+	ports   []string                        // the ids of the network interfaces its system lists, whose cables may be pulled
+	ledger  *controller.Ledger              // the node's firmware updates, which outlive the model
+	att     attestation                     // what its controllers attest with, which outlives the model
 
 	start map[machine.Key]string // the machine's state as the level starts it, which no later level's is
 
 	remarks []Remark // what the controllers' sets state that the capture makes no thing of
 }
 
-// inputsOf is what a start r, its capture as t serves it, gives a modelled node to derive its machine from.
+// inputsOf is what a start r, its capture as t serves it, gives to derive a machine from.
 func inputsOf(r *admission.Resolved, t *recorded.Tree) generate.Inputs {
 	var rs []generate.Resource
 	for r := range t.Store().Lent() {
@@ -115,10 +122,8 @@ func inputsOf(r *admission.Resolved, t *recorded.Tree) generate.Inputs {
 		Dark: dark}
 }
 
-// modelOf builds a modelled node's machine and binding from the start r, its capture as t serves it, so that a replica's
-// own identity is the state its machine starts in.
-func modelOf(r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int, seed []byte,
-	ledger *controller.Ledger, att attestation) (*model, error) {
+// blueprintOf derives the blueprint of the start r, whose capture t is as it was captured.
+func blueprintOf(r *admission.Resolved, t *recorded.Tree) (*blueprint, error) {
 	pl := r.Platform()
 	if _, ok := pl.Sets[string(answerer.BMC)]; !ok || slices.ContainsFunc(answeredRelays(r), func(x admission.Relay) bool {
 		return pl.Sets[x.ID] == nil
@@ -129,14 +134,46 @@ func modelOf(r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int
 	if err != nil {
 		return nil, modelRefused(stepDerive, err)
 	}
-	mo := &model{b: d.Binding, pl: pl, computer: pl.Hardware.Wiring[string(answerer.BMC)].Power,
-		host: d.Hosts[pl.Hardware.Wiring[string(answerer.BMC)].Power], systems: d.Systems, classes: writeClasses(),
-		taken: r.Taken(), rows: d.Rows, bootRow: d.Boot, ledger: ledger, bundle: r.Bundle(), att: att}
-	_, mo.hosted = d.Hosts[mo.computer]
-	mo.b.Rows = slices.DeleteFunc(mo.b.Rows, func(r generate.Row) bool { return mo.identifies(t, r) })
-	if key := machine.Region(mo.computer, machine.PowerRegion); mo.computer != "" {
-		mo.hostPower = controller.Rendered(key, d.Values[key].Text)
+	identify := pl.Sets[string(answerer.BMC)].IPMI
+	d.Binding.Rows = slices.DeleteFunc(d.Binding.Rows, func(r generate.Row) bool { return identifies(identify, t, r) })
+	computer := pl.Hardware.Wiring[string(answerer.BMC)].Power
+	bp := &blueprint{pl: pl, bundle: r.Bundle(), derived: d, computer: computer, systems: d.Systems, classes: writeClasses(),
+		taken:   r.Taken(),
+		writing: d.Binding.Bind(r.Profile().Profile, func(path string) string { return string(t.Owner(path)) })}
+	bp.host, bp.hosted = d.Hosts[computer]
+	if key := machine.Region(computer, machine.PowerRegion); computer != "" {
+		bp.hostPower = controller.Rendered(key, d.Values[key].Text)
 	}
+	return bp, nil
+}
+
+// ownOf are the resources of the start r whose bodies t serves under an identity of its own.
+func ownOf(r *admission.Resolved, t *recorded.Tree) []generate.Resource {
+	if t.Store() == recorded.Store(r.Store()) {
+		return nil
+	}
+	captured := slices.Collect(r.Store().Lent())
+	var own []generate.Resource
+	i := 0
+	for x := range t.Store().Lent() { // the capture's, in its order
+		if !bytes.Equal(x.Body, captured[i].Body) {
+			own = append(own, generate.Resource{Path: x.Path, Body: x.Body, Controller: string(x.Controller)})
+		}
+		i++
+	}
+	return own
+}
+
+// modelOf builds the machine and binding of a node of the blueprint bp and the start r, its capture as t serves it, so that a
+// replica's own identity is the state its machine starts in.
+func modelOf(bp *blueprint, r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int, seed []byte,
+	ledger *controller.Ledger, att attestation) (*model, error) {
+	pl := bp.pl
+	d, err := bp.derived.With(ownOf(r, t))
+	if err != nil {
+		return nil, modelRefused(stepDerive, err)
+	}
+	mo := &model{blueprint: bp, b: d.Binding, ledger: ledger, att: att}
 	cfg := machine.Config{SKU: pl.Hardware.SKU, Hardware: &pl.Hardware, State: d.Values, Clock: clk,
 		Seed: machineSeed(seed, index), Hosts: d.Hosts, Delays: d.Delays, History: 1 << 12, Supplied: supplied(pl)}
 	var untouched []machine.Key
@@ -303,10 +340,10 @@ func (mo *model) freeze(clk clock.Clock, reps map[answerer.ID]*controller.Report
 
 // shownKeys are the machine keys the bodies of controller id show, which the rows of a stale surface compare for it: each
 // row's key, and the absent and dark faults of each part a row shows the presence of.
-func (mo *model) shownKeys(id answerer.ID) []machine.Key {
-	mo.keysOnce.Do(func() {
+func (bp *blueprint) shownKeys(id answerer.ID) []machine.Key {
+	bp.keysOnce.Do(func() {
 		sets := map[answerer.ID]map[machine.Key]bool{}
-		for _, r := range mo.b.Rows {
+		for _, r := range bp.derived.Binding.Rows {
 			c := answerer.ID(r.Controller)
 			set := sets[c]
 			if set == nil {
@@ -319,12 +356,12 @@ func (mo *model) shownKeys(id answerer.ID) []machine.Key {
 				set[k] = true
 			}
 		}
-		mo.keys = map[answerer.ID][]machine.Key{}
+		bp.keys = map[answerer.ID][]machine.Key{}
 		for c, set := range sets {
-			mo.keys[c] = slices.Sorted(maps.Keys(set))
+			bp.keys[c] = slices.Sorted(maps.Keys(set))
 		}
 	})
-	return mo.keys[id]
+	return bp.keys[id]
 }
 
 // raise makes every id handed out after past top, as one restored entry holds.
@@ -350,7 +387,7 @@ func machineSeed(seed []byte, index int) uint64 {
 // sourced are the values a modelled node runs on that no capture supplied: the host's and the BMC's timings as
 // the platform states them, or by default, and the regions nothing set.
 func (mo *model) sourced() []profile.Sourced {
-	return slices.Concat(mo.rows, mo.unset, []profile.Sourced{mo.bootRow})
+	return slices.Concat(mo.derived.Rows, mo.unset, []profile.Sourced{mo.derived.Boot})
 }
 
 // unvalidated is the row that says no capture covers the combination the node runs, with the host as it is, or nil when
@@ -424,12 +461,11 @@ func (mo *model) reports(t *recorded.Tree, relays []admission.Relay, clk clock.C
 	return out, nil
 }
 
-// binding is the controllers' binding on profile p: each path's rows found under its kept form, and each report
-// entry read from the reports of the controller that owns it.
-func (mo *model) binding(t *recorded.Tree, p profile.Profile, reps map[answerer.ID]*controller.Reports) controller.Binding {
-	b := mo.b.Bind(p, func(path string) string { return string(t.Owner(path)) })
-	at := b.At
-	b.At = func(path string) []controller.Bound { return at(t.Kept(path)) }
+// binding is the controllers' binding: each path's rows found under its kept form, and each report entry read from the
+// reports of the controller that owns it.
+func (mo *model) binding(t *recorded.Tree, reps map[answerer.ID]*controller.Reports) controller.Binding {
+	b := mo.writing
+	b.At = func(path string) []controller.Bound { return mo.writing.At(t.Kept(path)) }
 	b.Report = func(id string) (machine.Value, time.Time, bool) {
 		path, _, _ := strings.Cut(id, "#")
 		return reps[t.Owner(path)].Read(id)
@@ -437,10 +473,9 @@ func (mo *model) binding(t *recorded.Tree, p profile.Profile, reps map[answerer.
 	return b
 }
 
-// identifies says whether r is the state that the capture alone gives an indicator at the place where the set has IPMI show
-// the identify state, which takes that row's place.
-func (mo *model) identifies(t *recorded.Tree, r generate.Row) bool {
-	set := mo.ipmi()
+// identifies says whether r is the state that the capture alone gives an indicator at the place where set, the BMC's, has IPMI
+// show the identify state, which takes that row's place.
+func identifies(set *platform.IPMI, t *recorded.Tree, r generate.Row) bool {
 	if set == nil || set.Identify == nil || r.Rule != generate.StateRule || r.Pointer != "/IndicatorLED" {
 		return false
 	}

@@ -146,7 +146,7 @@ func (c *composition) learn() (unauthorised string, err error) {
 	if c.reps, err = c.mo.reports(c.t, c.answered, c.n.clk); err != nil {
 		return "", err
 	}
-	c.m, c.binding = c.mo.m, c.mo.binding(c.t, p, c.reps)
+	c.m, c.binding = c.mo.m, c.mo.binding(c.t, c.reps)
 	c.sourced = append(c.sourced, c.mo.sourced()...)
 	if set := c.mo.ipmi(); set != nil {
 		p.IPMI.Device.V = claimed(p.IPMI.Device.V, set)
@@ -235,6 +235,7 @@ func (c *composition) unsupplied() []profile.Sourced {
 func (c *composition) relays(l *life, clk clock.Clock) (controller.Option, error) {
 	n, mo := c.n, c.mo
 	relayed := map[answerer.ID]*relay{}
+	var all []controller.Relayer
 	for _, ar := range c.answered {
 		id, rl := answerer.ID(ar.ID), c.p.Relays[ar.ID]
 		opts := []controller.Option{c.reads(id, rl.Queries), c.pinned, controller.WithBinding(c.binding)}
@@ -284,13 +285,16 @@ func (c *composition) relays(l *life, clk clock.Clock) (controller.Option, error
 			r.rebuild = build
 			l.relays[id] = r
 		}
-		relayed[id] = r
+		relayed[id], all = r, append(all, r)
 	}
 	l.loads = func(path string) *surf.Surface {
 		if r, ok := relayed[c.t.Owner(path)]; ok {
 			return r.load
 		}
 		return nil
+	}
+	if len(relayed) == 0 {
+		return controller.WithRelays(nil), nil
 	}
 	return controller.WithRelays(func(path string) controller.Relayer {
 		if r, ok := relayed[c.t.Owner(path)]; ok {
@@ -300,7 +304,7 @@ func (c *composition) relays(l *life, clk clock.Clock) (controller.Option, error
 			return r
 		}
 		return nil
-	}), nil
+	}, all...), nil
 }
 
 // validity is what status says of the life whose BMC is ctl.

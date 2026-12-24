@@ -231,6 +231,7 @@ type Sim struct {
 	errs      profile.Errors
 	m         machine.Machine
 	route     func(path string) Relayer
+	relays    []Relayer // every one that route may name; none where that is not known
 	reads     *Reads
 	binding   *Binding
 	tagSeed   []byte        // the key a seeded tag is drawn under in the controller's first life
@@ -295,6 +296,7 @@ type Option func(*settings)
 
 type settings struct {
 	route     func(path string) Relayer
+	relays    []Relayer // every one that route may name; none where that is not known
 	reads     *Reads
 	sessions  *Sessions
 	binding   *Binding
@@ -348,9 +350,10 @@ func WithRebooted(fn func(by string)) Option { return func(s *settings) { s.rebo
 func WithACCycle(fn func(computer string)) Option { return func(s *settings) { s.acCycle = fn } }
 
 // WithRelays has the controller relay each request to the relay route names for its path, which answers it; a nil
-// answer is a path of the controller's own.
-func WithRelays(route func(path string) Relayer) Option {
-	return func(s *settings) { s.route = route }
+// answer is a path of the controller's own. all, where given, is every relay that route may name, so that a body which none
+// of their controllers, nor this one, could show its clock in is not read for the places that do.
+func WithRelays(route func(path string) Relayer, all ...Relayer) Option {
+	return func(s *settings) { s.route, s.relays = route, all }
 }
 
 // Pins are an operator's pins on what a controller answers, which bypass what it holds.
@@ -399,9 +402,9 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	}
 	captured := src
 	src = Opaque(src)
-	s := &Sim{src: src, captured: captured, errs: errs, m: m, route: set.route, reads: set.reads, binding: set.binding,
-		tagSeed: set.tagSeed, pins: set.pins, pinWrites: set.pinWrites, writeRules: set.writes, reports: set.reports,
-		priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted,
+	s := &Sim{src: src, captured: captured, errs: errs, m: m, route: set.route, relays: set.relays, reads: set.reads,
+		binding: set.binding, tagSeed: set.tagSeed, pins: set.pins, pinWrites: set.pinWrites, writeRules: set.writes,
+		reports: set.reports, priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted,
 		guard: set.guard, clk: nodeclock.Guarded(clk, set.guard),
 		clock: &wallClock{m: m, of: set.clockOf}, acCycle: set.acCycle}
 	s.reports.goBy(s.clock)

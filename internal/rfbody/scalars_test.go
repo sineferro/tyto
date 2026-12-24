@@ -35,9 +35,16 @@ var unreadScalars = []string{
 	strings.Repeat("[", 65) + strings.Repeat("]", 65), `{"a":` + strings.Repeat("[", 100000),
 }
 
+// visitor is VisitScalars or VisitStrict.
+type visitor func(body []byte, most int, visit func(p []byte, kind byte, at redfish.Span) error) error
+
 func scalarsOf(body string, most int) ([]string, error) {
+	return visitedBy(rfbody.VisitScalars, body, most)
+}
+
+func visitedBy(v visitor, body string, most int) ([]string, error) {
 	var out []string
-	err := rfbody.VisitScalars([]byte(body), most, func(p []byte, kind byte, at redfish.Span) error {
+	err := v([]byte(body), most, func(p []byte, kind byte, at redfish.Span) error {
 		out = append(out, string(p)+"|"+string(kind)+"|"+body[at.Start:at.End])
 		return nil
 	})
@@ -49,6 +56,21 @@ func TestVisitScalars(t *testing.T) {
 		for _, c := range scalarBodies {
 			if got, err := scalarsOf(c.body, 64); err != nil || !slices.Equal(got, c.want) {
 				t.Errorf("VisitScalars(%s) = %q, %v; want %q", c.body, got, err, c.want)
+			}
+		}
+	})
+	t.Run("a body of names given once is read, or refused, alike where that is known", func(t *testing.T) {
+		for _, c := range scalarBodies {
+			if got, err := visitedBy(rfbody.VisitStrict, c.body, 64); err != nil || !slices.Equal(got, c.want) {
+				t.Errorf("VisitStrict(%s) = %q, %v; want %q", c.body, got, err, c.want)
+			}
+		}
+		for _, b := range unreadScalars {
+			if strings.Count(b, `"a":`) == 2 {
+				continue // a name given twice, which its caller says there is none of
+			}
+			if got, err := visitedBy(rfbody.VisitStrict, b, 64); !errors.Is(err, redfish.ErrShape) {
+				t.Errorf("VisitStrict(%.40q) = %v, %v; want ErrShape", b, got, err)
 			}
 		}
 	})
@@ -155,6 +177,10 @@ func FuzzVisitScalars(f *testing.F) {
 		}
 		if want := referencePointers(body); !slices.Equal(got, want) {
 			t.Fatalf("pointers %q, want jsontext's %q", got, want)
+		}
+		scalars, _ := scalarsOf(string(body), 1<<10)
+		if strict, err := visitedBy(rfbody.VisitStrict, string(body), 1<<10); err != nil || !slices.Equal(strict, scalars) {
+			t.Fatalf("VisitStrict reads %q, %v; want %q", strict, err, scalars)
 		}
 	})
 }

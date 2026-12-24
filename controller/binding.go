@@ -81,7 +81,7 @@ const maxScalars = 1 << 20
 // asServed is res, captured at path, as the pins, the store and what the family shows, then the binding as of snap
 // make it, with the pointers of the pins applied, whether the store or the family changed it, and whether anything but the
 // clock did. A pin wins over the store, the family and the binding at its place and below it. A body changed is tagged by the
-// rule of the controller that owns it, once.
+// rule of the controller that owns it, once. A defect is as captured, since nothing reads it.
 func (s *Sim) asServed(path string, res Resource, snap machine.Instant) (_ Resource, pinned []string, kept, changed bool) {
 	if m := s.remembered(snap); m != nil {
 		return s.asServedWith(path, res, heldAt(m.store, path), snap)
@@ -93,6 +93,9 @@ func (s *Sim) asServed(path string, res Resource, snap machine.Instant) (_ Resou
 // asServedWith is asServed with ks as what the controller holds for path.
 func (s *Sim) asServedWith(path string, res Resource, ks []Kept, snap machine.Instant) (_ Resource, pinned []string,
 	kept, changed bool) {
+	if res.Defect {
+		return res, nil, false, false
+	}
 	was := res.Body
 	if s.pins != nil {
 		res.Body, pinned = s.pins.Over(path, res.Body)
@@ -105,8 +108,11 @@ func (s *Sim) asServedWith(path string, res Resource, ks []Kept, snap machine.In
 }
 
 // rendered is res, the capture's answer at path to a query, with the binding written as of snap into the resource
-// and into every object within it that names a bound resource, tagged once where that changed it.
+// and into every object within it that names a bound resource, tagged once where that changed it. A defect is as captured.
 func (s *Sim) rendered(path string, res Resource, snap machine.Instant) Resource {
+	if res.Defect {
+		return res
+	}
 	res = s.tagged(path, res, res.Body, s.withReadings(path, res.Body, snap, nil), snap)
 	res.Body = s.run(path, res.Body, nil, snap)
 	return res
@@ -190,13 +196,20 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	}
 	own := places(path)
 	named := map[string]string{} // the resource each object below the top names, by the object's pointer
-	err := rfbody.VisitScalars(body, maxScalars, func(pointer []byte, kind byte, at redfish.Span) error {
-		prefix, ok := bytes.CutSuffix(pointer, []byte(idSuffix))
-		if !ok || len(prefix) == 0 || kind != '"' {
+	type scalar struct {
+		pointer string
+		at      redfish.Span
+	}
+	var scalars []scalar
+	err := rfbody.VisitStrict(body, maxScalars, func(raw []byte, kind byte, at redfish.Span) error {
+		pointer := string(raw)
+		scalars = append(scalars, scalar{pointer, at})
+		prefix, ok := strings.CutSuffix(pointer, idSuffix)
+		if !ok || prefix == "" || kind != '"' {
 			return nil
 		}
 		if id, err := jsontext.AppendUnquote(nil, body[at.Start:at.End]); err == nil {
-			named[string(prefix)] = string(id)
+			named[prefix] = string(id)
 		}
 		return nil
 	})
@@ -212,8 +225,8 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	words := map[string]string{}       // each Status's State and Health to write, by pointer
 	var omit []string                  // the places whose member is left out
 	var listed []Bound                 // members left out of their arrays: of parts absent, or holding a reading dropped
-	err = rfbody.VisitScalars(body, maxScalars, func(raw []byte, _ byte, at redfish.Span) error {
-		pointer := string(raw)
+	for _, sc := range scalars {
+		pointer, at := sc.pointer, sc.at
 		lit := body[at.Start:at.End]
 		if strings.HasSuffix(pointer, "/Timestamp") || strings.HasSuffix(pointer, "/Status/State") ||
 			strings.HasSuffix(pointer, "/Status/Health") {
@@ -241,13 +254,13 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 			}
 		}
 		if !found || b.Kind == Member || slices.ContainsFunc(pinned, func(p string) bool { return under(pointer, p) }) {
-			return nil
+			continue
 		}
 		v, ok := snap.Value(b.Key)
 		if b.Entry != "" && report != nil {
 			entry := pointer[:max(strings.LastIndexByte(pointer, '/'), 0)]
 			if meets(entry, pinned) {
-				return nil
+				continue
 			}
 			if ev, t, known := report(b.Entry); known {
 				v, ok = ev, true
@@ -272,17 +285,13 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 			}
 			if b.Invalid.Reading == profile.Omitted {
 				omit = append(omit, pointer)
-				return nil
+				continue
 			}
 		}
 		v.Text = s.shownText(of, b.Key, lit, v.Text, snap)
 		if text, written := s.placed(b, lit, v, ok, snap); written {
 			cuts = append(cuts, overwrite{at, text, b.Part != ""})
 		}
-		return nil
-	})
-	if err != nil {
-		return body
 	}
 	for p, t := range stamps {
 		if at, ok := spans[p]; ok {
@@ -444,7 +453,7 @@ func omitted(body []byte, pointers []string) []byte {
 		return body
 	}
 	var at []redfish.Span
-	err := rfbody.VisitScalars(body, maxScalars, func(p []byte, _ byte, span redfish.Span) error {
+	err := rfbody.VisitStrict(body, maxScalars, func(p []byte, _ byte, span redfish.Span) error {
 		if slices.Contains(pointers, string(p)) {
 			at = append(at, span)
 		}

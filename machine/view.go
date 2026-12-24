@@ -9,10 +9,10 @@ import (
 
 // view is the machine as of one batch; it is never changed once published.
 //
-// A tick sets every signal's quantity and nothing else, so a view that copied its whole state on each commit made a
-// long advance cost ticks times keys. The keys the signal graph fixes, each signal's quantity, hold and offset, sit
-// instead in slots, in chunks a view shares with the one before it; the rest sit in a map, shared the same way. A
-// commit copies only the chunks it changes, and the map only when it changes a key there.
+// A tick sets signals' quantities, at most all of them, and nothing else, so a view that copied its whole state on
+// each commit made a long advance cost ticks times keys. The keys the signal graph fixes, each signal's quantity,
+// hold and offset, sit instead in slots, in chunks a view shares with the one before it; the rest sit in a map,
+// shared the same way. A commit copies only the chunks it changes, and the map only when it changes a key there.
 type view struct {
 	seq   uint64
 	vals  map[Key]Value // every key outside the slots

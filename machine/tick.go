@@ -3,6 +3,7 @@
 package machine
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -28,13 +29,14 @@ func (m *Core) signals(vals map[Key]Value) bool {
 			return false
 		}
 	}
-	m.sig.graph, m.sig.order = g, g.Order()
+	m.sig.graph, m.sig.order, m.sig.moving = g, g.Order(), g.Moving()
 	n := len(m.sig.order)
-	m.sig.ix, m.sig.plans = make(map[string]int, n), make([]sigPlan, n)
+	m.samples = samples{by: g.Sampler(), of: signal.Sampling{Live: make([]bool, n), Last: make([]string, n), On: m.lit}}
+	m.sig.ix, m.sig.plans, m.sig.every = make(map[string]int, n), make([]sigPlan, n), make([]int, n)
 	m.sig.lay = &layout{ix: make(map[Key]int, 3*n), keys: make([]Key, 3*n)}
 	partIx := map[string]int{}
 	for i, id := range m.sig.order {
-		m.sig.ix[id] = i
+		m.sig.ix[id], m.sig.every[i] = i, i
 		hold := Held(id)
 		if hold.Class() == 0 {
 			return false
@@ -82,9 +84,19 @@ type signals struct {
 	order  []string       // the signals, in the order they are evaluated
 	ix     map[string]int // by signal, its place in order
 	plans  []sigPlan      // by place in order
+	every  []int          // the places in order
+	moving []int          // the places of the signals that can read anew with nothing but the tick changed
 	parts  []partPlan
 	lay    *layout // the slots: each signal's quantity at its place in order, its hold after them all, then its offset
 	counts []countPlan
+}
+
+// samples is how the writer samples the signals, tick after tick.
+type samples struct {
+	by *signal.Sampler
+	of signal.Sampling // what the last tick sampled from
+	// same says whether the machine has done nothing since that tick, so that but for what moves the next samples as it did.
+	same bool
 }
 
 // sigPlan is what a tick needs of one signal: its part, the places of the signals it reads, and where the value it is given
@@ -110,60 +122,59 @@ func (m *Core) armTick() {
 	m.sched.ticker = m.clk.AfterFuncAt(m.sched.next, m.fire)
 }
 
+// lit says whether region, one a signal names, is on.
+func (m *Core) lit(region string) bool {
+	t := m.head.text(Key(region)) // signals has parsed every region a signal names
+	return t == PowerOn || t == Main
+}
+
 // tick samples every signal that may be sampled at the tick at, as one batch; commit takes the validity of
-// the rest.
+// the rest. Straight after another tick it leaves out those that would read as they do.
 func (m *Core) tick(at, now time.Time) {
 	tx := m.begin(at)
-	tx.order, tx.place = make([]Key, 0, len(m.sig.order)), make([]int, 0, len(m.sig.order))
-	valid := m.validities(tx, false)
-	var held, given, offset map[int]string
-	n := len(m.sig.order)
-	for i := range n {
-		if v, ok := tx.slot(n + i); ok {
-			if held == nil {
-				held = map[int]string{}
-			}
-			held[i] = v.Text
-		}
-		if v, ok := tx.slot(2*n + i); ok {
-			if offset == nil {
-				offset = map[int]string{}
-			}
-			offset[i] = v.Text
-		}
-		if k := m.sig.plans[i].given; k != "" {
-			if v, ok := tx.get(k); ok {
-				if given == nil {
-					given = map[int]string{}
-				}
-				given[i] = v.Text
-			}
-		}
+	of, places := &m.samples.of, m.sig.moving
+	if tx.again = m.samples.same; !tx.again {
+		m.takeStock(tx)
+		places = m.sig.every
 	}
-	live, last := make([]bool, n), make([]string, n)
-	for i, v := range valid {
-		live[i] = v == Valid
+	for _, i := range places {
 		was, _ := tx.slot(i)
-		last[i] = was.Text
+		of.Last[i] = was.Text
 	}
-	on := func(region string) bool {
-		t := tx.text(Key(region)) // signals has parsed every region a signal names
-		return t == PowerOn || t == Main
-	}
-	texts := m.sig.graph.Sample(signal.Sampling{Seed: m.seed, At: at.Unix(), Live: live, On: on, Held: held, Given: given,
-		Offset: offset, Last: last})
-	for i, text := range texts {
-		if valid[i] != Valid {
+	of.Seed, of.At, of.Again = m.seed, at.Unix(), tx.again
+	texts := m.samples.by.Sample(*of)
+	for _, i := range places {
+		if !of.Live[i] {
 			continue
 		}
-		if text != "" {
-			tx.setSlot(i, cell{v: Value{Text: text, Validity: Valid}})
+		if texts[i] != "" {
+			tx.setSlot(i, cell{v: Value{Text: texts[i], Validity: Valid}})
 		} else {
-			v, _ := tx.slot(i)
-			tx.setSlot(i, cell{v: Value{Text: v.Text, Validity: NotSampled}})
+			tx.setSlot(i, cell{v: Value{Text: of.Last[i], Validity: NotSampled}})
 		}
 	}
 	m.commit(tx, tickCause, at, now)
+}
+
+// takeStock takes from tx what a tick samples from but for the tick itself: which signals may be sampled, and which are
+// held, given or offset.
+func (m *Core) takeStock(tx *txn) {
+	of, n := &m.samples.of, len(m.sig.order)
+	of.Held, of.Given, of.Offset = map[int]string{}, map[int]string{}, map[int]string{}
+	for i, v := range m.validities(tx, false) {
+		of.Live[i] = v == Valid
+		if v, ok := tx.slot(n + i); ok {
+			of.Held[i] = v.Text
+		}
+		if v, ok := tx.slot(2*n + i); ok {
+			of.Offset[i] = v.Text
+		}
+		if k := m.sig.plans[i].given; k != "" {
+			if v, ok := tx.get(k); ok {
+				of.Given[i] = v.Text
+			}
+		}
+	}
 }
 
 // revalidate takes again the validity of every signal, as of what tx holds. A reading is sampled only at a
@@ -179,24 +190,28 @@ func (m *Core) revalidate(tx *txn) {
 
 // validities is, by place in order, why a signal cannot be sampled, or Valid when it can: its part is absent or unpowered, or
 // it reads a signal that cannot be sampled. Between ticks a signal not valid already cannot become so.
+// The slice is tx's, until it takes them again.
 func (m *Core) validities(tx *txn, between bool) []Validity {
-	own := make([]Validity, len(m.sig.parts))
+	own := tx.own[:0]
 	for p := range m.sig.parts {
-		own[p] = m.own(tx, p)
+		own = append(own, m.own(tx, p))
 	}
-	out := make([]Validity, len(m.sig.order))
-	for i, s := range m.sig.plans {
+	out := slices.Grow(tx.valid[:0], len(m.sig.order))
+	for _, s := range m.sig.plans {
 		r := own[s.part]
 		for _, in := range s.inputs {
 			if r == Valid && out[in] != Valid {
 				r = out[in]
 			}
 		}
-		if v, _ := tx.slot(i); between && r == Valid && v.Validity != Valid {
-			r = NotSampled
+		if between && r == Valid {
+			if v, _ := tx.slot(len(out)); v.Validity != Valid {
+				r = NotSampled
+			}
 		}
-		out[i] = r
+		out = append(out, r)
 	}
+	tx.own, tx.valid = own, out
 	return out
 }
 

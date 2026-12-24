@@ -19,20 +19,27 @@ import (
 // Tree is a capture as a node's controllers answer from it, each record owned by one controller.
 type Tree struct {
 	store    Store
+	examples []importer.Resource // the probes' answers, then the failures
+	queried  queries
+	*layout
+}
+
+// layout is what a capture's paths and heads say, which no identity it is served under changes. Nothing changes it once it
+// is made.
+type layout struct {
 	owners   map[string]answerer.ID        // each 2xx resource's controller, by its path without a trailing slash
 	depth    int                           // the most segments of any of those paths
 	forms    map[string][]string           // the captured paths, resources and failures, by their path without a slash
 	failedBy map[string]answerer.ID        // the failures whose head names the controller that answered
-	examples []importer.Resource           // the probes' answers, then the failures
 	held     map[answerer.ID][]string      // the resources each controller answers for
 	heads    map[answerer.ID][]wire.Header // of the first JSON resource each controller answers for
-	queried  queries
 }
 
 // New is the tree of the capture s.
 func New(s Store) *Tree {
-	t := &Tree{store: s, owners: map[string]answerer.ID{}, forms: map[string][]string{},
-		failedBy: map[string]answerer.ID{}, held: map[answerer.ID][]string{}, heads: map[answerer.ID][]wire.Header{}}
+	t := &Tree{store: s, examples: examplesOf(s), layout: &layout{owners: map[string]answerer.ID{},
+		forms: map[string][]string{}, failedBy: map[string]answerer.ID{}, held: map[answerer.ID][]string{},
+		heads: map[answerer.ID][]wire.Header{}}}
 	resources := slices.Collect(s.Lent()) // once: a replica's store rewrites every body at each call
 	for _, r := range resources {
 		c := cmp.Or(r.Controller, answerer.BMC)
@@ -43,13 +50,7 @@ func New(s Store) *Tree {
 		t.depth = max(t.depth, strings.Count(key, "/"))
 		t.forms[key] = append(t.forms[key], r.Path)
 	}
-	for _, p := range s.Probes() {
-		if p.Answer != nil {
-			t.examples = append(t.examples, *p.Answer)
-		}
-	}
 	for _, f := range s.Failures() {
-		t.examples = append(t.examples, f)
 		key := strings.TrimSuffix(f.Path, "/")
 		t.forms[key] = append(t.forms[key], f.Path)
 		if f.Controller != answerer.Unknown {
@@ -64,6 +65,21 @@ func New(s Store) *Tree {
 		}
 	}
 	return t
+}
+
+// Under is the tree of view, the capture of t under another identity: the two share what the identity leaves as it was.
+func (t *Tree) Under(view Store) *Tree {
+	return &Tree{store: view, examples: examplesOf(view), layout: t.layout}
+}
+
+func examplesOf(s Store) []importer.Resource {
+	var out []importer.Resource
+	for _, p := range s.Probes() {
+		if p.Answer != nil {
+			out = append(out, *p.Answer)
+		}
+	}
+	return append(out, s.Failures()...)
 }
 
 // Store is the capture the tree answers from.

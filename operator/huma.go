@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
@@ -38,8 +39,9 @@ const (
 )
 
 const (
-	apiPrefix   = "/admin/v1/"
-	maxActBytes = 4 << 10
+	apiPrefix    = "/admin/v1/"
+	documentPath = apiPrefix + "openapi.json"
+	maxActBytes  = 4 << 10
 )
 
 // refusal is an answer that is a status, and for a 400 or a 409 the one reason it gives: the only error body of the API.
@@ -147,12 +149,11 @@ func unmarshal(data []byte, v any) error {
 
 var format = huma.Format{Marshal: marshal, Unmarshal: unmarshal}
 
-// builder holds the registration list: what the gate, the mux and the document are all made from.
+// builder holds the registration list of one node's API: what the gate, the mux and the document are all made from.
 type builder struct {
-	api   huma.API
-	mux   *http.ServeMux
-	b     Backend
-	table map[string]route // by path
+	b        Backend
+	table    map[string]route // by path
+	register []func(huma.API) // registers each operation, in the order added; it holds nothing of the node
 }
 
 // route is one registered operation.
@@ -161,10 +162,43 @@ type route struct {
 	max    int64 // the most body bytes it reads; 0 when it reads none
 	// alone is an act a schedule entry may not name, as one would fire inside what fires it.
 	alone bool
+	turn  *sync.Mutex // held for each request, where the node takes one at a time; else nil
+	// handle is the node's handler, which the operation, one for every node of the process, finds in its request's context.
+	handle any
 }
 
-func newBuilder(b Backend) *builder {
-	mux := http.NewServeMux()
+// handleKey is the key of a route's handler in the context of a request.
+type handleKey struct{}
+
+func newBuilder(b Backend) *builder { return &builder{b: b, table: map[string]route{}} }
+
+// api is the operations of the nodes that hold the same routes, registered once, as describing their bodies to Huma costs
+// far more than a node's own part of them.
+type api struct {
+	huma.API
+	mux  *http.ServeMux
+	once sync.Once
+	doc  []byte
+}
+
+// apis holds the api of each set of routes built so far, by the routes and the read guard, each a func() *api that builds it
+// once: it is made of them alone.
+var apis sync.Map
+
+// api is the api of what the steps registered.
+func (bl *builder) api() *api {
+	key := make([]string, 0, len(bl.table))
+	for path, r := range bl.table {
+		key = append(key, fmt.Sprintf("%s %s %d", r.method, path, r.max))
+	}
+	slices.Sort(key)
+	key = append(key, bl.b.ReadGuard.String())
+	register := bl.register
+	a, _ := apis.LoadOrStore(strings.Join(key, "\n"), sync.OnceValue(func() *api { return newAPI(register) }))
+	return a.(func() *api)()
+}
+
+func newAPI(register []func(huma.API)) *api {
 	installErrors()
 	cfg := huma.Config{
 		OpenAPI: &huma.OpenAPI{
@@ -180,7 +214,28 @@ func newBuilder(b Backend) *builder {
 		Transformers:  []huma.Transformer{encode},
 	}
 	cfg.OnAddOperation = append(cfg.OnAddOperation, documented)
-	return &builder{api: humago.New(mux, cfg), mux: mux, b: b, table: map[string]route{}}
+	mux := http.NewServeMux()
+	a := &api{API: humago.New(mux, cfg), mux: mux}
+	for _, r := range register {
+		r(a)
+	}
+	mux.HandleFunc(http.MethodGet+" "+documentPath, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(a.document())
+	})
+	return a
+}
+
+// document describes the operations. It is made when it is first asked for, as that costs more than the rest of the API.
+func (a *api) document() []byte {
+	a.once.Do(func() {
+		var err error
+		if a.doc, err = a.OpenAPI().MarshalJSON(); err != nil {
+			panic("operator: the API cannot be described")
+		}
+		a.doc = append(a.doc, '\n')
+	})
+	return a.doc
 }
 
 // documented gives an operation the answer of each refusal it can make, in place of Huma's error model: a 400 and a
@@ -205,10 +260,13 @@ func documented(oapi *huma.OpenAPI, op *huma.Operation) {
 	}
 }
 
-// unschedulable is the metadata that marks an operation as one a schedule entry may not name.
-const unschedulable = "unschedulable"
+// The metadata that marks an operation as one a schedule entry may not name, and as one a node takes one request of at a time.
+const (
+	unschedulable = "unschedulable"
+	inTurn        = "in-turn"
+)
 
-// add registers one operation behind the mapper, so no plain error reaches Huma, and notes it on the list. An
+// add registers one operation behind the mapper, so no plain error reaches Huma, and notes h as this node's. An
 // operation that takes a body reads it to max bytes, within the backend's read guard.
 func add[I, O any](bl *builder, op huma.Operation, max int64, h func(context.Context, *I) (*O, error)) {
 	op.OperationID = strings.ReplaceAll(op.Path, "/", "-")
@@ -223,18 +281,24 @@ func add[I, O any](bl *builder, op huma.Operation, max int64, h func(context.Con
 			panic("operator: a held part takes a body and Backend.ReadGuard is not positive")
 		}
 	}
-	alone := op.Metadata[unschedulable] == true
+	r := route{method: op.Method, max: max, alone: op.Metadata[unschedulable] == true, handle: h}
+	if op.Metadata[inTurn] == true {
+		r.turn = new(sync.Mutex)
+	}
 	if op.Method != http.MethodGet {
 		refusals = append(refusals, http.StatusConflict)
 	}
 	op.Metadata = map[string]any{"refusals": refusals}
-	bl.table[op.Path] = route{method: op.Method, max: max, alone: alone}
-	huma.Register(bl.api, op, func(ctx context.Context, in *I) (*O, error) {
-		out, err := h(ctx, in)
-		if err != nil {
-			return nil, answer(err)
-		}
-		return out, nil
+	bl.table[op.Path] = r
+	bl.register = append(bl.register, func(api huma.API) {
+		huma.Register(api, op, func(ctx context.Context, in *I) (*O, error) {
+			handle := ctx.Value(handleKey{}).(func(context.Context, *I) (*O, error))
+			out, err := handle(ctx, in)
+			if err != nil {
+				return nil, answer(err)
+			}
+			return out, nil
+		})
 	})
 }
 

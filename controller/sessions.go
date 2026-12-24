@@ -293,7 +293,8 @@ func (t *table) arrive(r *Request, auth string) *logged {
 		t.logBytes -= size(t.log[drop].LogEntry)
 		drop++
 	}
-	t.log = slices.Delete(t.log, 0, drop)
+	clear(t.log[:drop]) // the array under the log holds no entry the log has dropped
+	t.log = t.log[drop:]
 	t.dropped += drop
 	return e
 }

@@ -116,6 +116,46 @@ func TestRunningCost(t *testing.T) {
 	}
 }
 
+// An answer that names no resource which shows a clock is not read, whoever's clock that would be; one that writes such a name
+// with escapes is.
+func TestRunningNowhere(t *testing.T) {
+	src := logCapture(nil)
+	src["/log"] = Resource{Status: 200, Body: []byte(`{"DateTime":"2026-01-01T00:00:00Z"}`)}
+	src["/far"] = src["/log"]
+	clk := clock.NewDriven(time.Unix(2000, 0))
+	made := func(log EventLog, opts ...Option) *Sim {
+		s, err := New(src, testErrs, null.New(clk), clk, append(opts, WithBootTime("bmc", 0),
+			WithWrites(Writes{Forms: writeForms(), Logs: []EventLog{log}}))...)
+		testkit.Must(t, err)
+		return s
+	}
+	relay := far{sim: made(EventLog{"log", "/far", "/log/Entries", platform.LogModel{Capacity: 8}})}
+	route := func(path string) Relayer {
+		if path == "/far" {
+			return relay
+		}
+		return nil
+	}
+	s := made(oneLog, WithRelays(route, far{}, relay))
+	const member = `{"@odata.id":"%s","DateTime":"%s"}`
+	body := func(id, at string) []byte {
+		return []byte(`{"Members":[` + strings.Repeat(fmt.Sprintf(member, "/x", "then")+",", 50) +
+			fmt.Sprintf(member, id, at) + `]}`)
+	}
+	for _, id := range []string{"/log", "/far", `\/log`, `\u002ffar`} {
+		for what, s := range map[string]*Sim{"every relay is known": s, "they are not": made(oneLog, WithRelays(route))} {
+			if got := s.run("/all", body(id, "2026-01-01T00:00:00Z"), nil, s.m.View()); string(got) !=
+				string(body(id, "1970-01-01T00:33:20Z")) {
+				t.Errorf("where %s a member named %s is shown as %s, want it at the time of its clock", what, id, got)
+			}
+		}
+	}
+	none, view := body("/y", "then"), s.m.View()
+	if n := testing.AllocsPerRun(10, func() { s.run("/all", none, nil, view) }); n > 8 {
+		t.Errorf("an answer that shows no clock takes %v allocations, as many as its reading", n)
+	}
+}
+
 // far is the relay of a controller.
 type far struct {
 	Relayer

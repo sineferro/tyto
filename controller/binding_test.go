@@ -39,3 +39,22 @@ func TestWrittenScalars(t *testing.T) {
 		})
 	}
 }
+
+// A defect is served as captured, whatever the binding holds for its places, since strict JSON reads none of it.
+func TestDefectUnbound(t *testing.T) {
+	t.Parallel()
+	const twice = `{"A":44,"B":1,"B":2}`
+	m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[machine.Key]machine.Value{
+		"q": {Text: "45.5", Validity: machine.Valid}})
+	s := &Sim{binding: &Binding{At: func(string) []Bound { return []Bound{{Pointer: "/A", Key: "q"}} }}}
+	for body, want := range map[string]string{twice: twice, `{"A":44,"B":1}`: `{"A":46,"B":1}`} {
+		res := Resource{Status: 200, Body: []byte(body), Defect: body == twice}
+		served, _, _, changed := s.asServedWith("/x", res, nil, m.View())
+		if string(served.Body) != want || changed != (body != want) {
+			t.Errorf("%s is served as %s, changed %v; want %s", body, served.Body, changed, want)
+		}
+		if got := s.rendered("/x", res, m.View()); string(got.Body) != want {
+			t.Errorf("%s, the answer to a query, is written as %s; want %s", body, got.Body, want)
+		}
+	}
+}

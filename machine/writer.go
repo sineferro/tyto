@@ -49,10 +49,11 @@ type Core struct {
 	pub published  // writer.go: all that readers see but what computers holds
 
 	// The writer's step (writer.go): the state as of the last batch, which the next step builds on, the batches that readers
-	// see once it ends, and the slot cells of a committed txn, cleared, for the next to take: a tick sets every signal.
+	// see once it ends, and the scratch of a committed txn, for the next to take: a tick may set every signal.
 	head    *view
 	unshown []unshownBatch
-	spare   []slotCell
+	spare   scratch
+	samples samples // tick.go
 
 	sched schedule // writer.go
 	hooks hookSet  // writer.go
@@ -313,10 +314,12 @@ func (m *Core) Takes(c Command) bool {
 type Hook interface {
 	// Take says whether the machine commits c, a command of the controller's that it would take: changes are what it
 	// would change and targets every key it would set, changed or not. False answers c as applied and commits nothing.
+	// Take and Took may read targets until they return, and no later.
 	Take(c Command, changes []Change, targets []Key, at time.Time) bool
 	// Took is told of each command and transition the machine took at at, a command that changed nothing included,
-	// every key it set, and the machine as it left it. apply applies a command at once, as from its source and at the
-	// same instant, before any other; no reader sees the machine between c and what apply lands.
+	// every key it set, and the machine as it left it. A tick straight after another sets only the signals that nothing
+	// but time changes. apply applies a command at once, as from its source and at the same instant, before any other; no
+	// reader sees the machine between c and what apply lands.
 	Took(c Command, at time.Time, targets []Key, truth Instant, apply func(Command) Result)
 	// Shown is told once readers see the machine as the writer's step left it, so that what the hook shows of what it
 	// changed in the step is never seen apart from the machine.
@@ -533,8 +536,10 @@ func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
 	if tx.cause.Act != nil {
 		cause = tx.cause
 	}
+	_, m.samples.same = cause.Act.(Tick)
 	old := m.head
-	changes, slots := m.diff(tx, old)
+	changes, slots := m.diff(tx, old, tx.changes, tx.slotted)
+	tx.changes, tx.slotted = changes[:0], slots[:0]
 	if len(changes) > 0 {
 		events := make([]Event, len(changes))
 		for i, c := range changes {
@@ -573,33 +578,23 @@ func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
 	m.release(tx)
 }
 
-// release keeps tx's slot cells, cleared, for the next txn: tx is done with once committed.
+// release keeps tx's scratch, its slot cells cleared, for the next txn: tx is done with once committed.
 func (m *Core) release(tx *txn) {
-	if tx.slots == nil {
-		return
-	}
 	for _, s := range tx.place {
 		if s >= 0 {
 			tx.slots[s] = slotCell{}
 		}
 	}
-	m.spare, tx.slots = tx.slots, nil
+	tx.order, tx.place = tx.order[:0], tx.place[:0]
+	m.spare, tx.scratch = tx.scratch, scratch{}
 }
 
-// diff is what tx changes of the view old, in the order it set the keys, once the validity of the signals is taken
-// again for what it changed, and the slot of each change, or -1 for a key outside them.
-func (m *Core) diff(tx *txn, old *view) ([]Change, []int) {
-	m.revalidate(tx)
-	n := 0
-	for i := range tx.order {
-		if _, ok := tx.change(i, old); ok {
-			n++
-		}
+// diff appends to changes what tx changes of the view old, in the order it set the keys, once the validity of the signals
+// is taken again for what it changed, and to slots the slot of each change, or -1 for a key outside them.
+func (m *Core) diff(tx *txn, old *view, changes []Change, slots []int) ([]Change, []int) {
+	if !tx.again {
+		m.revalidate(tx)
 	}
-	if n == 0 {
-		return nil, nil
-	}
-	changes, slots := make([]Change, 0, n), make([]int, 0, n)
 	for i := range tx.order {
 		if c, ok := tx.change(i, old); ok {
 			changes, slots = append(changes, c), append(slots, tx.place[i])
@@ -727,12 +722,11 @@ func (m *Core) show() {
 
 // txn is one command's working copy: nothing reaches the machine until it commits.
 type txn struct {
+	scratch
 	at    time.Time // the instant the command or transition applies at
 	base  *view
 	over  map[Key]cell // what it sets outside the slots
-	slots []slotCell   // what it sets in them, by slot, once it sets any
-	order []Key
-	place []int // by place in order, the key's slot, or -1 for one outside them
+	again bool         // whether it is a tick straight after another, which leaves the validity of every signal as it sets it
 	sched []pending
 
 	wrote    ConsoleWrite // what a host writes to its console
@@ -743,6 +737,17 @@ type txn struct {
 	asking   []string     // the computers whose start it holds for a BIOS
 	answered []string     // the computers whose hold it ends
 	cause    Command      // what the batch is caused by in place of the command that made it, when that has one
+}
+
+// scratch is what a txn uses that the next can use again, so nothing keeps any of it past the txn.
+type scratch struct {
+	slots []slotCell // what it sets in the slots, by slot, once it sets any
+	order []Key
+	place []int // by place in order, the key's slot, or -1 for one outside them
+
+	changes    []Change // what diff makes, for commit alone
+	slotted    []int
+	own, valid []Validity // what validities makes
 }
 
 type cell struct {
@@ -756,8 +761,8 @@ type slotCell struct {
 }
 
 func (m *Core) begin(at time.Time) *txn {
-	tx := &txn{at: at, base: m.head, slots: m.spare, sched: slices.Clone(m.sched.due)}
-	m.spare = nil
+	tx := &txn{at: at, base: m.head, scratch: m.spare, sched: slices.Clone(m.sched.due)}
+	m.spare = scratch{}
 	return tx
 }
 

@@ -51,7 +51,9 @@ type Config struct {
 	TestCA      *testca.CA     // the test CA the node's attested parts sign with; nil serves their evidence as captured
 	Index       int            // the node's number among its replicas, from 1; 0 is a lone node's 1
 	Log         io.Writer      // where the node writes its crash markers; nil for nowhere
-	view        recorded.Store // the capture under the node's own identity; nil serves it as captured
+	view        *recorded.Tree // the capture under the node's own identity; nil serves it as captured
+	// blueprint is the one that the nodes bound together share, derived when first asked for; nil has the node derive its own.
+	blueprint func() (*blueprint, error)
 	// Undelayed answers a query at once where the family answers it after a delay: compare holds the node's time still,
 	// on which the delay would never pass.
 	Undelayed bool
@@ -166,13 +168,7 @@ const MinToken = 16
 
 // New builds the node of a start resolved and binds its listeners.
 func New(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
-	if len(cfg.AdminToken) < MinToken || !made(r) {
-		return nil, ErrConfig
-	}
-	if cfg.RedfishAddr == "" || cfg.AdminAddr == "" || cfg.IPMIAddr == "" && servesIPMI(r) {
-		return nil, ErrAddr
-	}
-	n, err := start(r, cfg, clk)
+	n, err := unopened(r, cfg, clk)
 	if err != nil {
 		return nil, err
 	}
@@ -181,6 +177,17 @@ func New(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 		return nil, err
 	}
 	return n, nil
+}
+
+// unopened is the node that New builds, before it opens anything. Nodes of one start may be built side by side.
+func unopened(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
+	if len(cfg.AdminToken) < MinToken || !made(r) {
+		return nil, ErrConfig
+	}
+	if cfg.RedfishAddr == "" || cfg.AdminAddr == "" || cfg.IPMIAddr == "" && servesIPMI(r) {
+		return nil, ErrAddr
+	}
+	return start(r, cfg, clk)
 }
 
 // open starts what the node runs outside its model and binds its listeners. Close releases what one that failed made.
@@ -223,8 +230,15 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 	n.pins = pins.NewPins(n.clk.Now)
 	n.sched = newSchedule(n)
 	if r.Platform() != nil {
-		var err error
-		if n.model, err = modelOf(r, n.tree, n.clk, n.index, cfg.Seed, n.ledger, n.att); err != nil {
+		derive := cfg.blueprint
+		if derive == nil {
+			derive = func() (*blueprint, error) { return blueprintOf(r, n.tree) }
+		}
+		bp, err := derive()
+		if err != nil {
+			return nil, err
+		}
+		if n.model, err = modelOf(bp, r, n.tree, n.clk, n.index, cfg.Seed, n.ledger, n.att); err != nil {
 			return nil, err
 		}
 		n.att.start = n.model.att.start
@@ -300,7 +314,7 @@ func (n *Node) lifeSeed(number int) []byte {
 // treeOf is the capture of r as cfg's node serves it: with the node's own identity where it has one.
 func treeOf(r *admission.Resolved, cfg Config) *recorded.Tree {
 	if cfg.view != nil {
-		return recorded.New(cfg.view)
+		return cfg.view
 	}
 	return recorded.New(r.Store())
 }

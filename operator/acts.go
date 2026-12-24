@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -319,16 +318,11 @@ func (bl *builder) acts() {
 		if bl.b.RestoreBytes <= 0 {
 			panic("operator: Backend.RestoreBytes is not positive")
 		}
-		var restoring sync.Mutex // one restore body is held at a time
 		op := post("restore")
 		op.SkipValidateBody = true
 		op.RequestBody = &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{
 			"application/json": {Schema: &huma.Schema{}}}}
-		op.Middlewares = huma.Middlewares{func(ctx huma.Context, next func(huma.Context)) {
-			restoring.Lock()
-			defer restoring.Unlock()
-			next(ctx)
-		}}
+		op.Metadata = map[string]any{inTurn: true} // one restore body is held at a time
 		add(bl, op, int64(bl.b.RestoreBytes), func(_ context.Context, in *struct{ RawBody []byte }) (*ack, error) {
 			return nil, bl.b.Restore(in.RawBody)
 		})
